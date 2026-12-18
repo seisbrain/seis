@@ -93,6 +93,7 @@ user_guide:
   - section: Picking
     contents:
       - pick.qmd
+      - model_pick.qmd
       - seisbench.qmd
   - section: Association
     contents:
@@ -151,6 +152,7 @@ sections:
       - section: Picking
         contents:
           - pick.qmd
+          - model_pick.qmd
           - seisbench.qmd
       - section: Association
         contents:
@@ -344,6 +346,21 @@ reference:
         - pick.PickSkippedWarning
         - pick.PickWarning
         - pick.StationSkippedWarning
+    - subtitle: Deep-learning pickers
+      desc: PhaseNet and EQTransformer with SeisBench's pretrained weights, run without PyTorch, and the weights.
+      contents:
+        - pick.model_pick
+        - pick.model_detection
+        - pick.model_characteristic
+        - pick.model_pick_arrays
+        - pick.model_detection_arrays
+        - pick.model_characteristic_arrays
+        - pick.weights.available
+        - pick.weights.info
+        - pick.weights.fetch
+        - pick.weights.cache_dir
+        - pick.weights.MODELS
+        - pick.ModelInputWarning
     - subtitle: SeisBench
       desc: Picks, detections and characteristic functions of SeisBench's deep-learning models as seis tables and streams.
       contents:

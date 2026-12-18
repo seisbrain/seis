@@ -1,0 +1,435 @@
+"""
+seis's deep-learning pickers (`seis.pick.model_pick` and its siblings, run
+by seis-ml without PyTorch) against SeisBench 0.13.0 (PyPI ``seisbench``,
+CPU torch) with every pretrained weight seis supports, on a messy stream.
+
+Run with ``pytest tests/oracle_tests/test_ml.py --oracle`` after
+``pip install torch --index-url https://download.pytorch.org/whl/cpu`` and
+``pip install seisbench==0.13.0``. seis downloads each weight into its cache
+(`seis.pick.weights.cache_dir()`) and checks it against its pins; SeisBench
+then reads the same files, copied into its own cache.
+
+The stream (`messy()`): six stations of `seis.examples.make_source()`
+records, at 100, 200 (SeisBench decimates) and 40 Hz (SeisBench resamples by
+Fourier); float64, float32 and int32 counts with a DC offset; a gap, a
+masked gap, an overlap that repeats its samples, a component that starts 0.4
+samples late, a NaN, a vertical-only instrument and one with 1 and 2
+components.
+
+Tolerances:
+
+- Annotations: every sample within `TOL` (5e-5: tract against PyTorch,
+  `crates/seis-ml/PORTING.md`), NaN where SeisBench has NaN; ids, start
+  times, rates and lengths exact. PhaseNet's ``phasenet_sn`` is
+  ill-conditioned: PyTorch's own float32 differs from its float64 by 2e-4
+  on random windows and tract's by 4e-4, so its tolerance is 1e-3.
+- Picks and detections: the same rows, every time to the nanosecond, the
+  strength within the tolerance. A row may differ only where a probability
+  lies within the tolerance of a trigger level at the differing sample (a
+  start, an end, a split), or two candidate peaks are within twice the
+  tolerance of each other. Each such row is checked against SeisBench's
+  annotation; at most 5% of the rows (and at least 2) may differ so.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import shutil
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+from shared import requires_reference
+
+import seis.waveform as wf
+from seis import examples
+from seis.pick import (
+    ModelInputWarning,
+    _registry,
+    model_characteristic,
+    model_characteristic_arrays,
+    model_detection,
+    model_pick,
+)
+from seis.pick import weights as W
+from seis.pick.seisbench import core as sb
+
+pytestmark = requires_reference("seisbench")
+
+#: Columns that differ between two tables of the same picks.
+NEW = ["resource_id", "creation_time"]
+TOL = 5e-5
+TOLS = {("phasenet", "phasenet_sn"): 1e-3}
+WEIGHTS = sorted(_registry.WEIGHTS)
+IDS = ["-".join(k) for k in WEIGHTS]
+NS = 1_000_000_000
+
+
+@pytest.fixture(scope="module")
+def stream():
+    return messy()
+
+
+def messy():
+    data = examples.make_source(
+        n_events=3, n_stations=6, noise=0.03, fc=3.0, t_star=0.08
+    )
+    st = wf.to_obspy(data.stream)  # writable ObsPy traces
+    out = type(st)()
+    for tr in st:
+        sta, comp = tr.stats.station, tr.stats.channel[-1]
+        if sta == "S001":  # raw counts with a DC offset
+            tr.data = np.round(tr.data * 1e6 + 12345).astype(np.int32)
+        elif sta == "S002":  # 200 Hz, float32: SeisBench decimates it
+            tr.resample(200.0)
+            tr.data = tr.data.astype(np.float32)
+        elif sta == "S003":  # 40 Hz: SeisBench resamples it by Fourier
+            tr.resample(40.0)
+            if comp == "E":  # a masked gap
+                tr.data = np.ma.masked_array(tr.data, mask=False)
+                tr.data.mask[500:600] = True
+        elif sta == "S004":
+            if comp == "Z":  # a gap, and a NaN
+                tr.data[1234] = np.nan
+                out += tr.slice(tr.stats.starttime, tr.stats.starttime + 30)
+                out += tr.slice(tr.stats.starttime + 33.3, tr.stats.endtime)
+                continue
+            if comp == "N":  # an overlap repeating its samples
+                out += tr.slice(tr.stats.starttime + 20, tr.stats.starttime + 40).copy()
+            if comp == "E":  # 0.4 samples late
+                tr.stats.starttime += 0.004
+        elif sta == "S005":
+            if comp == "Z":
+                tr.stats.location = "00"
+                out += tr.copy()  # vertical only, at another location
+                tr.stats.location = ""
+            tr.stats.channel = {"Z": "HHZ", "N": "HH1", "E": "HH2"}[comp]
+        out += tr
+    return out
+
+
+def sb_model(model: str, weights: str):
+    """SeisBench's model, from the files seis downloaded and checked."""
+    import seisbench.models as sbm
+
+    cls = {"phasenet": sbm.PhaseNet, "eqtransformer": sbm.EQTransformer}[model]
+    entry = _registry.WEIGHTS[model, weights]
+    directory = W.fetch(model, weights)
+    pt, js = cls._pretrained_path(weights, entry["version"])
+    for kind, dest in (("pt", pt), ("json", js)):
+        file, sha = entry["files"][kind]
+        if not dest.is_file() or hashlib.sha256(dest.read_bytes()).hexdigest() != sha:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(directory / file, dest)
+    return cls.from_pretrained(weights, version_str=entry["version"]).eval()
+
+
+def quiet(f, *args, **kwargs):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return f(*args, **kwargs)
+
+
+def by_key(st):
+    return {(tr.id, tr.stats.starttime.ns): tr for tr in st}
+
+
+def assert_same_annotations(ours, theirs, tol):
+    ours, theirs = by_key(ours), by_key(theirs)
+    assert sorted(ours) == sorted(theirs)
+    for key, b in theirs.items():
+        a = ours[key]
+        assert a.stats.sampling_rate == b.stats.sampling_rate, key
+        assert len(a.data) == len(b.data), key
+        nan = np.isnan(b.data)
+        np.testing.assert_array_equal(np.isnan(a.data), nan, err_msg=str(key))
+        err = np.max(np.abs(a.data[~nan] - b.data[~nan]), initial=0.0)
+        assert err <= tol, f"{key}: {err}"
+
+
+def _ns(t) -> int:
+    return int(pd.Timestamp(t).value)
+
+
+class Explainer:
+    """Checks a row that differs against SeisBench's annotation: a sample
+    within the tolerance of a trigger level, or two tied peaks."""
+
+    def __init__(self, cf, names: dict, thresholds: dict, tol: float):
+        self.traces = list(cf)
+        self.names, self.thresholds, self.tol = names, thresholds, tol
+
+    def annotation(self, row) -> tuple[np.ndarray, int, float]:
+        label = self.names[row.phase_hint]
+        start = _ns(row.start_time)
+        for tr in self.traces:
+            s = tr.stats
+            if (s.network, s.station, s.location) != (
+                row.network,
+                row.station,
+                row.location,
+            ) or not s.channel.endswith("_" + label):
+                continue
+            t0, rate = s.starttime.ns, s.sampling_rate
+            if t0 <= start <= t0 + (s.npts - 1) * NS / rate + 1000:
+                return tr.data, t0, rate
+        raise AssertionError(f"no annotation for {row}")
+
+    def near(self, a, indices, level) -> bool:
+        return any(
+            0 <= i < len(a) and abs(float(a[i]) - level) <= self.tol for i in indices
+        )
+
+    def __call__(self, row, other=None) -> bool:
+        a, t0, rate = self.annotation(row)
+        thr = self.thresholds[row.phase_hint]
+
+        def index(t):
+            return round((_ns(t) - t0) * rate / NS)
+
+        i0, i1, ip = index(row.start_time), index(row.end_time), index(row.time)
+        start = self.near(a, (i0 - 1, i0), thr)
+        end = self.near(a, (i1 - 1, i1, i1 + 1), thr / 2)
+        split = self.near(a, range(i0, i1 + 1), thr / 2)
+        if other is None:  # no row of the other engine: barely or split
+            peak = float(np.nanmax(a[i0 : i1 + 1]))
+            return abs(peak - thr) <= self.tol or start or end or split
+        ok = True
+        if _ns(row.start_time) != _ns(other.start_time):
+            ok &= start or self.near(a, (index(other.start_time) - 1,), thr)
+        if _ns(row.end_time) != _ns(other.end_time):
+            ok &= end or split
+        if _ns(row.time) != _ns(other.time):
+            jp = index(other.time)
+            ok &= abs(float(a[ip]) - float(a[jp])) <= 2 * self.tol
+        return bool(ok)
+
+
+def assert_same_table(ours, theirs, explain) -> int:
+    """The two tables, equal but for rows `explain` accepts; returns how
+    many differ."""
+    assert list(ours.columns) == list(theirs.columns)
+    ours = ours.drop(columns=NEW).reset_index(drop=True)
+    theirs = theirs.drop(columns=NEW).reset_index(drop=True)
+    exact = [c for c in ours.columns if c != "strength"]
+    keyed = ["network", "station", "location", "phase_hint"]
+    times = ["time", "start_time", "end_time"]
+    o = ours.assign(_o=np.arange(len(ours)))
+    t = theirs.assign(_t=np.arange(len(theirs)))
+    both = o.merge(t, on=keyed + times, how="outer", suffixes=("", "_sb"))
+    matched = both.dropna(subset=["_o", "_t"])
+    pd.testing.assert_frame_equal(
+        ours.iloc[matched["_o"].astype(int)][exact].reset_index(drop=True),
+        theirs.iloc[matched["_t"].astype(int)][exact].reset_index(drop=True),
+    )
+    np.testing.assert_allclose(
+        matched["strength"], matched["strength_sb"], rtol=0, atol=explain.tol
+    )
+    left = ours.iloc[both["_o"][both["_t"].isna()].astype(int)]
+    right = theirs.iloc[both["_t"][both["_o"].isna()].astype(int)]
+    unpaired = list(right.itertuples())
+    for row in left.itertuples():
+        pair = next(
+            (
+                r
+                for r in unpaired
+                if (r.network, r.station, r.location, r.phase_hint)
+                == (row.network, row.station, row.location, row.phase_hint)
+                and r.start_time <= row.end_time
+                and row.start_time <= r.end_time
+            ),
+            None,
+        )
+        if pair is not None:
+            unpaired.remove(pair)
+            assert explain(pair, row), (row, pair)
+            assert abs(row.strength - pair.strength) <= 2 * explain.tol
+        else:
+            assert explain(row), row
+    for r in unpaired:
+        assert explain(r), r
+    differing = len(left) + len(unpaired)
+    assert differing <= max(2, 0.05 * len(theirs)), differing
+    return differing
+
+
+def compare(model, weights, m, stream, theirs_cf, tol, **params):
+    """Picks (and EQTransformer's detections) of both engines, at the
+    thresholds given or the weights' defaults."""
+    defaults = W.info(model, weights)["defaults"]
+    thr = {
+        "P": params.get("p_threshold", defaults["p_threshold"]),
+        "S": params.get("s_threshold", defaults["s_threshold"]),
+    }
+    annotate = {k: v for k, v in params.items() if not k.endswith("threshold")}
+    explain = Explainer(theirs_cf, {"P": "P", "S": "S"}, thr, tol)
+    pick_params = {k: v for k, v in params.items() if k != "detection_threshold"}
+    picks = quiet(model_pick, stream, model, weights=weights, **pick_params)
+    differing = assert_same_table(
+        picks, quiet(model_pick, stream, m, **pick_params), explain
+    )
+    rows = len(picks)
+    if model == "eqtransformer":
+        level = params.get("detection_threshold", defaults["detection_threshold"])
+        explain = Explainer(theirs_cf, {"": "Detection"}, {"": level}, tol)
+        ours = quiet(
+            model_detection,
+            stream,
+            model,
+            weights=weights,
+            detection_threshold=level,
+            **annotate,
+        )
+        theirs = quiet(
+            model_detection, stream, m, detection_threshold=level, **annotate
+        )
+        differing += assert_same_table(ours, theirs, explain)
+        rows += len(ours)
+    return rows, differing
+
+
+@pytest.mark.parametrize("key", WEIGHTS, ids=IDS)
+def test_annotations_picks_and_detections_match_seisbench(stream, key):
+    model, weights = key
+    tol = TOLS.get(key, TOL)
+    m = sb_model(model, weights)
+    theirs = quiet(sb.characteristic, m, stream.copy().split())
+    ours = quiet(model_characteristic, stream, model, weights=weights)
+    assert_same_annotations(ours, theirs, tol)
+    rows, differing = compare(model, weights, m, stream, theirs, tol)
+    low = {"p_threshold": 0.05, "s_threshold": 0.05}
+    if model == "eqtransformer":
+        low["detection_threshold"] = 0.05
+    n, d = compare(model, weights, m, stream, theirs, tol, **low)
+    assert n, "no picks at 0.05"
+    print(f"{model} {weights}: {rows + n} rows, {differing + d} near a level")
+
+
+@pytest.mark.parametrize(
+    "key", [("eqtransformer", "original"), ("phasenet", "diting")], ids=str
+)
+def test_keywords_reach_seisbench_alike(stream, key):
+    """With every annotation keyword set (diting: at 50 Hz), seis's engine
+    gives what SeisBench gives for the same keywords in its own names and
+    units, called directly."""
+    model, weights = key
+    m = sb_model(model, weights)
+    rate = m.sampling_rate
+    annotate = {
+        "overlap": 12.5,
+        "blinding": (2.0, 3.0),
+        "stacking": "max",
+        "strict": True,
+        "batch_size": 7,
+    }
+    direct = {
+        "overlap": round(12.5 * rate),
+        "blinding": (round(2.0 * rate), round(3.0 * rate)),
+        "stacking": "max",
+        "strict": True,
+        "batch_size": 7,
+    }
+    plain = sb._plain(stream.copy().split())
+    theirs_cf = sb.annotations(quiet(m.annotate, plain.copy(), **direct))
+    ours_cf = quiet(model_characteristic, stream, model, weights=weights, **annotate)
+    assert_same_annotations(ours_cf, theirs_cf, TOLS.get(key, TOL))
+    # half the highest probability of each phase: picks, whatever the weights
+    thr = {
+        p: round(
+            0.5
+            * max(
+                np.nanmax(tr.data)
+                for tr in theirs_cf
+                if tr.stats.channel.endswith("_" + p)
+            ),
+            4,
+        )
+        for p in "PS"
+    }
+    output = quiet(
+        m.classify, plain.copy(), P_threshold=thr["P"], S_threshold=thr["S"], **direct
+    )
+    ours = quiet(
+        model_pick,
+        stream,
+        model,
+        weights=weights,
+        p_threshold=thr["P"],
+        s_threshold=thr["S"],
+        **annotate,
+    )
+    theirs = sb.picks_table(output.picks).sort_values(
+        ["time", "network", "station", "location", "phase_hint"], ignore_index=True
+    )
+    assert len(ours) and len(theirs)
+    assert_same_table(
+        ours, theirs, Explainer(theirs_cf, {"P": "P", "S": "S"}, thr, TOL)
+    )
+
+
+@pytest.mark.parametrize(
+    "key",
+    [("phasenet", "original"), ("phasenet", "diting"), ("eqtransformer", "original")],
+    ids=str,
+)
+def test_windows_match_seisbench(key):
+    """`model_characteristic_arrays` against SeisBench's own normalisation
+    and network on the same windows."""
+    import torch
+
+    model, weights = key
+    m = sb_model(model, weights)
+    info = W.info(model, weights)
+    n = round(info["window"] * info["sampling_rate"])
+    rng = np.random.default_rng(5)
+    x = rng.standard_normal((6, 3, n)).astype(np.float32)
+    x[:, :, n // 3 : n // 3 + 300] *= 30
+    x[1] += 1e4  # a DC offset
+    x[2, 1] = 0.5  # a constant component
+    out = model_characteristic_arrays(x, model, weights=weights)
+    with torch.no_grad():
+        y = m(m.annotate_batch_pre(torch.from_numpy(x.copy()), {}))
+    y = torch.stack(y, 1) if isinstance(y, tuple) else y
+    assert out["label"].to_pylist() == list(m.labels)
+    np.testing.assert_allclose(out["probability"], y.numpy(), rtol=0, atol=TOL)
+
+
+#: SeisBench's warnings and the part of seis's that says the same.
+KINDS = {
+    "fragments shorter": "shorter than the model's window",
+    "did not agree": "disagreed",
+    "has both": "both 1 and N",
+}
+
+
+def test_both_engines_warn_about_the_same(stream):
+    """The messy stream, plus records that disagree, a station with both N
+    and 1 components and a short fragment: the same kinds of warning."""
+    st = stream.copy()
+    tr = st.select(station="S000", component="Z")[0]
+    other = tr.slice(tr.stats.starttime + 10, tr.stats.starttime + 50).copy()
+    other.data = other.data + 1.0
+    one = st.select(station="S000", component="N")[0].copy()
+    one.stats.channel = "HH1"
+    short = tr.slice(tr.stats.starttime, tr.stats.starttime + 5).copy()
+    short.stats.station = "S009"
+    st.extend([other, one, short])
+    m = sb_model("phasenet", "original")
+    records = []
+    handler = logging.Handler()
+    handler.emit = records.append
+    logger = logging.getLogger("seisbench")
+    logger.addHandler(handler)
+    try:
+        quiet(m.annotate, sb._plain(st.copy().split()))
+    finally:
+        logger.removeHandler(handler)
+    theirs = {k for k in KINDS if any(k in r.getMessage() for r in records)}
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        model_characteristic(st, "phasenet")
+    (ours,) = [str(w.message) for w in seen if w.category is ModelInputWarning]
+    assert theirs == set(KINDS)
+    assert {k for k, v in KINDS.items() if v in ours} == theirs

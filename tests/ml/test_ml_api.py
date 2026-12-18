@@ -1,0 +1,471 @@
+"""seis.pick.model_pick and its siblings, with random weights written as
+SeisBench serves weights (tests/oracle_tests/test_ml.py compares
+the trained weights with SeisBench)."""
+
+from __future__ import annotations
+
+import sys
+import types
+import warnings
+
+import numpy as np
+import obspy
+import pandas as pd
+import pytest
+from obspy import UTCDateTime
+
+import seis.waveform as wf
+from seis import examples
+from seis.pick import (
+    ModelInputWarning,
+    _registry,
+    model_characteristic,
+    model_characteristic_arrays,
+    model_detection,
+    model_detection_arrays,
+    model_pick,
+    model_pick_arrays,
+    seisbench,
+)
+from seis.pick import weights as W
+
+COLUMNS = list(seisbench.picks_table([]).columns)
+T0 = UTCDateTime(2024, 1, 1)
+
+
+@pytest.fixture(scope="module")
+def data():
+    return examples.make_source(n_events=2, n_stations=2, noise=0.03).stream
+
+
+def low(**extra):
+    return {"p_threshold": 0.05, "s_threshold": 0.05, **extra}
+
+
+# ----------------------------------------------------------------- picks
+
+
+def test_model_pick_gives_the_seisbench_table(synthetic, data):
+    picks = model_pick(data, "phasenet", weights="synthetic", **low())
+    assert list(picks.columns) == COLUMNS
+    assert len(picks)
+    assert set(picks["phase_hint"]) <= {"P", "S"}
+    assert (picks["channel"] == "").all()
+    assert set(picks["station"]) <= {"S000", "S001"}
+    assert picks["time"].is_monotonic_increasing
+    assert (picks["start_time"] <= picks["time"]).all()
+    assert (picks["time"] <= picks["end_time"]).all()
+    assert (picks["strength"] >= 0.05).all()
+
+
+def test_a_pick_is_the_peak_of_its_characteristic(synthetic, data):
+    picks = model_pick(data, "phasenet", weights="synthetic", **low())
+    cf = model_characteristic(data, "phasenet", weights="synthetic")
+    for row in picks.itertuples():
+        t = UTCDateTime(ns=int(pd.Timestamp(row.time).value))
+        found = cf.select(station=row.station, channel=f"PhaseNet_{row.phase_hint}")
+        (tr,) = [tr for tr in found if tr.stats.starttime <= t <= tr.stats.endtime]
+        i = round((t - tr.stats.starttime) * tr.stats.sampling_rate)
+        assert tr.data[i] == np.float32(row.strength)
+
+
+def test_defaults_come_from_the_weights(synthetic, data):
+    defaults = synthetic[("phasenet", "synthetic")]["defaults"]
+    a = model_pick(data, "phasenet", weights="synthetic")
+    b = model_pick(data, "phasenet", weights="synthetic", **defaults_of(defaults))
+    pd.testing.assert_frame_equal(
+        a.drop(columns=["resource_id", "creation_time"]),
+        b.drop(columns=["resource_id", "creation_time"]),
+    )
+
+
+def defaults_of(defaults):
+    return {k: v for k, v in defaults.items() if k != "detection_threshold"}
+
+
+def test_overlap_and_blinding_are_seconds(synthetic, data):
+    a = model_characteristic(data, "phasenet", weights="synthetic", blinding=(5, 5))
+    b = model_characteristic(data, "phasenet", weights="synthetic")
+    assert a[0].stats.starttime == b[0].stats.starttime + 2.5  # default 2.5 s
+    # Without overlap or blinding, each 30.01 s is one window, as predicted alone.
+    c = model_characteristic(
+        data, "phasenet", weights="synthetic", overlap=0, blinding=(0, 0)
+    )
+    order = W.info("phasenet", "synthetic")["component_order"]
+    first = wf.to_obspy(data).select(station="S000")
+    start = min(tr.stats.starttime for tr in first)
+    x = np.stack(
+        [first.select(component=k)[0].data[:3001] for k in order]
+    )  # every component starts at `start`
+    assert all(tr.stats.starttime == start for tr in first[:3])
+    alone = model_characteristic_arrays(x, "phasenet", weights="synthetic")
+    labels = alone["label"].to_pylist()
+    for tr in c.select(station="S000"):
+        if tr.stats.starttime == start:
+            k = labels.index(tr.stats.channel.split("_")[1])
+            np.testing.assert_allclose(
+                tr.data[:3001], alone["probability"][0, k], atol=1e-6
+            )
+    overlapping = model_characteristic(
+        data, "phasenet", weights="synthetic", blinding=(0, 0)
+    )
+    assert not np.array_equal(overlapping[0].data[:3001], c[0].data[:3001])
+
+
+def test_detections(synthetic, data):
+    found = model_detection(
+        data, "eqtransformer", weights="synthetic", detection_threshold=0.01
+    )
+    assert list(found.columns) == COLUMNS
+    assert len(found)
+    assert (found["phase_hint"] == "").all()
+    assert (found["time"] == found["start_time"]).all()
+    with pytest.raises(ValueError, match="no detection output"):
+        model_detection(data, "phasenet", weights="synthetic")
+
+
+def test_eqtransformer_picks_and_characteristic(synthetic, data):
+    picks = model_pick(data, "eqtransformer", weights="synthetic", **low())
+    assert list(picks.columns) == COLUMNS
+    cf = model_characteristic(data, "eqtransformer", weights="synthetic")
+    assert sorted({tr.stats.channel for tr in cf}) == [
+        "EQTransformer_Detection",
+        "EQTransformer_P",
+        "EQTransformer_S",
+    ]
+
+
+def test_characteristic_traces(synthetic, data):
+    cf = model_characteristic(data, "phasenet", weights="synthetic")
+    assert len(cf) == 12  # 2 stations, 2 records each, 3 classes
+    assert {tr.stats.channel for tr in cf} == {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
+    for tr in cf:
+        assert tr.data.dtype == np.float32
+        assert tr.stats.sampling_rate == 100.0
+        assert not tr.data.flags.writeable
+    s000 = cf.select(station="S000")
+    for start in {tr.stats.starttime.ns for tr in s000}:
+        same = [tr.data for tr in s000 if tr.stats.starttime.ns == start]
+        assert len(same) == 3
+        np.testing.assert_allclose(sum(same), 1, atol=1e-5)  # softmax
+
+
+def test_a_trace_and_gappy_streams(synthetic, data):
+    one = model_characteristic(data[0], "phasenet", weights="synthetic")
+    assert len(one) == 3  # Z only, N and E zero
+    gappy = wf.to_obspy(data)
+    tr = gappy[0]
+    masked = np.ma.masked_array(tr.data, mask=np.zeros(tr.stats.npts, bool))
+    masked.mask[4000:4100] = True
+    gappy[0] = obspy.Trace(masked, tr.stats.copy())
+    cf = model_characteristic(gappy, "phasenet", weights="synthetic")
+    whole = model_characteristic(data, "phasenet", weights="synthetic")
+    assert len(cf) == len(whole)  # N and E cover the gap of Z
+    # the first window, alone up to the second's start, has no gap
+    np.testing.assert_array_equal(cf[0].data[:1500], whole[0].data[:1500])
+    with pytest.raises(TypeError, match="Stream"):
+        model_pick([1, 2], "phasenet", weights="synthetic")
+
+
+def test_keywords_are_checked(synthetic, data):
+    with pytest.raises(TypeError, match="use p_threshold"):
+        model_pick(data, "phasenet", weights="synthetic", P_threshold=0.1)
+    with pytest.raises(TypeError, match="detection_threshold"):
+        model_pick(data, "eqtransformer", weights="synthetic", detection_threshold=0.1)
+    with pytest.raises(TypeError, match="p_threshold"):
+        model_characteristic(data, "phasenet", weights="synthetic", p_threshold=0.1)
+    with pytest.raises(TypeError, match="overlap"):
+        model_pick_arrays(np.zeros((3, 3001)), "phasenet", overlap=1)
+    for bad in (-1, float("nan"), "x"):
+        with pytest.raises(ValueError, match="overlap"):
+            model_pick(data, "phasenet", weights="synthetic", overlap=bad)
+    for bad in ("x", (1,), (1, -1)):
+        with pytest.raises(ValueError, match="blinding"):
+            model_pick(data, "phasenet", weights="synthetic", blinding=bad)
+    with pytest.raises(ValueError, match="stacking"):
+        model_pick(data, "phasenet", weights="synthetic", stacking="median")
+    with pytest.raises(ValueError, match="threshold"):
+        model_pick(data, "phasenet", weights="synthetic", p_threshold=-1)
+    with pytest.raises(ValueError, match="unknown model"):
+        model_pick(data, "gpd")
+    with pytest.raises(ValueError, match="unknown weights 'nope'"):
+        model_pick(data, "phasenet", weights="nope")
+    with pytest.raises(ValueError, match="weights must be a name"):
+        model_pick(data, "phasenet", weights=["original"])
+    with pytest.raises(TypeError, match="or a SeisBench model, not NoneType"):
+        model_pick(data, None)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("strict", "False"),
+        ("strict", 1),
+        ("flexible_horizontal_components", 0),
+        ("zerophase_resample", np.float64(1.0)),
+        ("batch_size", 1.5),
+        ("batch_size", 0),
+        ("batch_size", True),
+        ("stacking", 42),
+        ("stacking", np.array(["avg"])),
+        ("overlap", 1e308),
+        ("overlap", 10**400),
+        ("blinding", (1, 1e308)),
+        ("p_threshold", float("inf")),
+        ("p_threshold", "0.5"),
+        ("p_threshold", True),
+    ],
+)
+def test_values_are_checked_before_anything_runs(synthetic, data, key, value):
+    W._network.cache_clear()
+    with pytest.raises(ValueError, match=key):
+        model_pick(data, "phasenet", weights="synthetic", **{key: value})
+    assert not any(W.cache_dir().rglob("*.pt.*"))  # nothing downloaded
+    model = Model()
+    with pytest.raises(ValueError, match=key):
+        model_pick(data, model, **{key: value})
+    assert model.calls == []
+
+
+def test_thresholds_above_one_are_kept(synthetic, data):
+    # SeisBench's iquique PhaseNet picks P at about 1.12: never
+    assert _registry.WEIGHTS["phasenet", "iquique"]["defaults"]["p_threshold"] > 1
+    picks = model_pick(
+        data, "phasenet", weights="synthetic", p_threshold=1.12, s_threshold=0.05
+    )
+    assert len(picks) and (picks["phase_hint"] == "S").all()
+
+
+def warned(f, *args, **kwargs):
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        f(*args, **kwargs)
+    ours = [w for w in seen if w.category is ModelInputWarning]
+    assert len(ours) <= 1  # one warning per call
+    assert all(w.filename == __file__ for w in ours)  # pointing at the caller
+    return [str(w.message) for w in ours]
+
+
+def stream(*specs):
+    """Traces of (station, channel, start offset (s), samples, rate)."""
+    rng = np.random.default_rng(3)
+    out = obspy.Stream()
+    for sta, cha, offset, n, rate in specs:
+        header = {
+            "network": "XX",
+            "station": sta,
+            "channel": cha,
+            "sampling_rate": rate,
+            "starttime": T0 + offset,
+        }
+        out += obspy.Trace(rng.standard_normal(n), header)
+    return out
+
+
+def test_warnings_name_what_seisbench_warns_about(synthetic):
+    short = stream(("A", "HHZ", 0, 500, 100.0), ("B", "HHZ", 0, 4000, 100.0))
+    notes = warned(model_characteristic, short, "phasenet", weights="synthetic")
+    assert any("shorter than the model's window" in n for n in notes)
+    both = stream(*[("A", c, 0, 4000, 100.0) for c in ("HHZ", "HHN", "HHE", "HH1")])
+    notes = warned(model_characteristic, both, "phasenet", weights="synthetic")
+    assert any("XX.A." in n and "flexible_horizontal" in n for n in notes)
+    clash = stream(("A", "HHZ", 0, 4000, 100.0), ("A", "HHZ", 10, 4000, 100.0))
+    notes = warned(model_characteristic, clash, "phasenet", weights="synthetic")
+    assert any("disagreed" in n for n in notes)
+    one = stream(("A", "HHZ", 0, 4000, 100.0), ("B", "HHZ", 0, 2, 250.0))
+    notes = warned(model_characteristic, one, "phasenet", weights="synthetic")
+    assert any("single sample" in n for n in notes)
+
+
+def test_a_band_pass_above_nyquist_becomes_a_high_pass(synthetic, monkeypatch):
+    entry = dict(synthetic[("phasenet", "synthetic")])
+    entry["filter"] = (1.0, 45.0, 2, True)
+    monkeypatch.setitem(_registry.WEIGHTS, ("phasenet", "synthetic"), entry)
+    slow = stream(("A", "HHZ", 0, 2000, 50.0))
+    notes = warned(model_characteristic, slow, "phasenet", weights="synthetic")
+    assert any("high-pass" in n for n in notes)
+
+
+# ---------------------------------------------------------------- arrays
+
+
+def windows(n, c=3, samples=3001, seed=0):
+    return np.random.default_rng(seed).standard_normal((n, c, samples))
+
+
+def test_masked_windows_are_refused(synthetic):
+    x = np.ma.masked_array(windows(1), mask=False)
+    x.mask[0, 0, 5] = True
+    with pytest.raises(ValueError, match="masked"):
+        model_characteristic_arrays(x, "phasenet", weights="synthetic")
+
+
+def test_characteristic_arrays(synthetic):
+    out = model_characteristic_arrays(windows(2), "phasenet", weights="synthetic")
+    assert out["probability"].shape == (2, 3, 3001)
+    assert out["probability"].dtype == np.float32
+    assert out["label"].to_pylist() == list(
+        synthetic[("phasenet", "synthetic")]["labels"]
+    )
+    np.testing.assert_allclose(out["probability"].sum(axis=1), 1, atol=1e-5)
+    single = model_characteristic_arrays(windows(1)[0], "phasenet", weights="synthetic")
+    np.testing.assert_array_equal(single["probability"], out["probability"][:1])
+    for bad in (windows(1, 2), windows(1, samples=3000), np.zeros(5)):
+        with pytest.raises(ValueError, match="windows must be"):
+            model_characteristic_arrays(bad, "phasenet", weights="synthetic")
+
+
+def test_pick_arrays(synthetic):
+    x = windows(3)
+    probability = model_characteristic_arrays(x, "phasenet", weights="synthetic")
+    out = model_pick_arrays(x, "phasenet", weights="synthetic", **low())
+    assert set(out) == {"window", "phase", "time", "start_time", "end_time", "strength"}
+    assert len(out["window"])
+    assert np.all(np.diff(out["window"]) >= 0)
+    labels = probability["label"].to_pylist()
+    for w, p, t, s in zip(
+        out["window"],
+        out["phase"].to_pylist(),
+        out["time"],
+        out["strength"],
+        strict=True,
+    ):
+        assert probability["probability"][w, labels.index(p), round(t * 100)] == s
+    assert np.all(out["start_time"] <= out["time"])
+
+
+def test_detection_arrays(synthetic):
+    x = windows(2, samples=6000)
+    threshold = 0.3
+    out = model_detection_arrays(
+        x, "eqtransformer", weights="synthetic", detection_threshold=threshold
+    )
+    assert set(out) == {"window", "time", "start_time", "end_time", "strength"}
+    assert len(out["window"])
+    np.testing.assert_array_equal(out["time"], out["start_time"])
+    p = model_characteristic_arrays(x, "eqtransformer", weights="synthetic")
+    d = p["probability"][:, p["label"].to_pylist().index("Detection")]
+    for w, start, end, strength in zip(
+        out["window"], out["start_time"], out["end_time"], out["strength"], strict=True
+    ):
+        i, j = round(start * 100), round(end * 100)
+        assert d[w, i] >= np.float32(threshold) and (i == 0 or d[w, i - 1] < threshold)
+        assert strength == d[w, i : j + 1].max()
+    with pytest.raises(ValueError, match="no detection output"):
+        model_detection_arrays(windows(1), "phasenet", weights="synthetic")
+
+
+# ----------------------------------------------------------- SeisBench path
+
+
+class Model:
+    """A SeisBench model object: records the keywords it is given."""
+
+    sampling_rate = 50.0
+
+    def __init__(self, detections=True):
+        self.calls = []
+        self.detections = detections
+
+    def annotate(self, stream, **kwargs):
+        self.calls.append(kwargs)
+        out = obspy.Stream()
+        for tr in stream:
+            header = tr.stats.copy()
+            header.channel = "PhaseNet_P"
+            out += obspy.Trace(np.zeros(tr.stats.npts, dtype="f4"), header)
+        return out
+
+    def classify(self, stream, **kwargs):
+        self.calls.append(kwargs)
+        pick = types.SimpleNamespace(
+            trace_id="XX.A.",
+            start_time=T0,
+            end_time=T0 + 1,
+            peak_time=T0 + 0.5,
+            peak_value=0.9,
+            phase="P",
+            polarity=None,
+        )
+        out = types.SimpleNamespace(picks=[pick])
+        if self.detections:
+            out.detections = [
+                types.SimpleNamespace(
+                    trace_id="XX.A.", start_time=T0, end_time=T0 + 2, peak_value=0.7
+                )
+            ]
+        return out
+
+
+@pytest.fixture
+def fake_seisbench(monkeypatch):
+    module = types.ModuleType("seisbench")
+    module.__version__ = "0.13.0"
+    monkeypatch.setitem(sys.modules, "seisbench", module)
+
+
+def test_a_seisbench_object_takes_the_same_keywords(fake_seisbench, data):
+    model = Model()
+    picks = model_pick(data, model, p_threshold=0.2, overlap=10, blinding=(1, 2))
+    assert model.calls[-1] == {
+        "P_threshold": 0.2,
+        "overlap": 500,
+        "blinding": (50, 100),
+    }
+    assert list(picks.columns) == COLUMNS
+    found = model_detection(data, model, detection_threshold=0.4)
+    assert model.calls[-1] == {"detection_threshold": 0.4}
+    assert found["strength"].tolist() == [0.7]
+    cf = model_characteristic(data, model, stacking="max")
+    assert model.calls[-1] == {"stacking": "max"}
+    assert len(cf) == len(data)
+
+
+def test_a_seisbench_object_gets_the_stream_seis_annotates(fake_seisbench, data):
+    model = Model()
+    seen = []
+    model.classify = lambda stream, **kw: (
+        seen.append(stream),
+        Model().classify(stream),
+    )[1]
+    model_pick(data[0], model)
+    assert len(seen[-1]) == 1  # a Trace
+    gappy = wf.to_obspy(data)
+    tr = gappy[0]
+    masked = np.ma.masked_array(tr.data, mask=np.zeros(tr.stats.npts, bool))
+    masked.mask[4000:4100] = True
+    gappy[0] = obspy.Trace(masked, tr.stats.copy())
+    model_pick(gappy, model)
+    assert len(seen[-1]) == len(data) + 1  # split at the gap
+    assert not any(np.ma.isMaskedArray(t.data) for t in seen[-1])
+
+
+def test_a_seisbench_object_needs_no_rate_without_durations(fake_seisbench, data):
+    model = Model()
+    del Model.sampling_rate
+    try:
+        model_pick(data, model, p_threshold=0.2)
+        with pytest.raises(AttributeError):
+            model_pick(data, model, overlap=1)
+    finally:
+        Model.sampling_rate = 50.0
+
+
+def test_detections_cite_eqtransformer_only():
+    from seis import citations
+
+    keys = {r.key for r in citations.of(model_detection)}
+    assert "mousavi2020eqtransformer" in keys and "zhu2019phasenet" not in keys
+    keys = {r.key for r in citations.of(model_detection_arrays)}
+    assert "zhu2019phasenet" not in keys
+    assert "zhu2019phasenet" in {r.key for r in citations.of(model_pick)}
+
+
+def test_a_seisbench_object_is_checked(fake_seisbench, data):
+    for f in (model_pick, model_detection, model_characteristic):
+        with pytest.raises(ValueError, match="weights is for a named model"):
+            f(data, Model(), weights="original")
+    with pytest.raises(TypeError, match="use p_threshold"):
+        model_pick(data, Model(), P_threshold=0.1)
+    with pytest.raises(ValueError, match="no detection output"):
+        model_detection(data, Model(detections=False))

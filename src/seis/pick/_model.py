@@ -1,0 +1,805 @@
+"""Deep-learning pickers: PhaseNet and EQTransformer, run by seis-ml (no
+PyTorch) or by a SeisBench model object."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+import numpy as np
+import obspy
+import pandas as pd
+import pyarrow as pa
+
+from seis._seis import ml as _ml
+from seis.citations import cite
+from seis.core import warnings as aw
+from seis.core._params import reject_unknown
+from seis.core._traces import split_traces
+from seis.pick import weights as W
+from seis.pick._warnings import ModelInputWarning
+from seis.waveform import Stream as SeisStream
+from seis.waveform import Trace as SeisTrace
+
+#: The names SeisBench gives the models' outputs (``PhaseNet_P``).
+_NAMES = {"phasenet": "PhaseNet", "eqtransformer": "EQTransformer"}
+
+#: The keywords of every model function: how the streams are annotated.
+_ANNOTATE = (
+    "overlap",
+    "blinding",
+    "stacking",
+    "strict",
+    "flexible_horizontal_components",
+    "zerophase_resample",
+    "batch_size",
+)
+
+#: SeisBench's names of seis's keywords, for its model objects.
+_SEISBENCH_NAMES = {"p_threshold": "P_threshold", "s_threshold": "S_threshold"}
+
+#: Hints for SeisBench's names given to seis's functions.
+_REPLACED = {
+    "P_threshold": "use p_threshold",
+    "S_threshold": "use s_threshold",
+    "stride": "PhaseNet and EQTransformer predict windows; use overlap (s)",
+}
+
+_CITES = (
+    "zhu2019phasenet",
+    "mousavi2020eqtransformer",
+    "woollam2022seisbench",
+    "munchmeyer2022picker",
+)
+#: Detections are EQTransformer's alone.
+_DETECTION_CITES = (
+    "mousavi2020eqtransformer",
+    "woollam2022seisbench",
+    "munchmeyer2022picker",
+)
+
+#: Largest sample count a duration may give (overlap, blinding).
+_MAX_SAMPLES = 2**53
+
+
+def _sb():
+    """`seis.pick.seisbench`'s tables (imported on first use)."""
+    from seis.pick.seisbench import core
+
+    return core
+
+
+# ------------------------------------------------------------------ inputs
+
+
+def _keywords(function: str, params: Mapping[str, Any], allowed: tuple) -> dict:
+    """The given keywords (``TypeError`` for others), Nones dropped."""
+    reject_unknown(
+        function, {k: v for k, v in params.items() if k not in allowed}, _REPLACED
+    )
+    return {k: v for k, v in params.items() if v is not None}
+
+
+def _thresholds(kind: str, labels: tuple) -> tuple[str, ...]:
+    if kind == "pick":
+        return tuple(f"{p.lower()}_threshold" for p in labels if p in ("P", "S"))
+    return ("detection_threshold",) if kind == "detection" else ()
+
+
+def _is_seisbench(model, weights) -> bool:
+    """Whether `model` is a SeisBench object (else a name of seis's)."""
+    if isinstance(model, str):
+        return False
+    if not all(callable(getattr(model, m, None)) for m in ("annotate", "classify")):
+        raise TypeError(
+            "model must be 'phasenet', 'eqtransformer' or a SeisBench model, "
+            f"not {type(model).__name__}"
+        )
+    if weights is not None:
+        raise ValueError("weights is for a named model; a SeisBench object has its own")
+    return True
+
+
+def _check_detection(model: str, labels: tuple) -> None:
+    if "Detection" not in labels:
+        raise ValueError(
+            f"{model} has no detection output; use model_pick(), or "
+            "model='eqtransformer' for detections"
+        )
+
+
+def _number(value, name: str) -> float:
+    """A finite real number, at least 0."""
+    try:
+        x = float(value)
+    except (TypeError, ValueError, OverflowError):
+        x = np.nan
+    if isinstance(value, (bool, np.bool_, str)) or not (np.isfinite(x) and x >= 0):
+        raise ValueError(f"{name} must be a number of at least 0, got {value!r}")
+    return x
+
+
+def _duration(value, name: str) -> float:
+    try:
+        return _number(value, name)
+    except ValueError:
+        raise ValueError(
+            f"{name} must be a duration of at least 0 s, got {value!r}"
+        ) from None
+
+
+def _check(given: dict) -> dict:
+    """The keywords' values checked, as seis passes them on: thresholds and
+    durations (s) as floats, ``blinding`` as two."""
+    out = {}
+    for key, value in given.items():
+        if key.endswith("_threshold"):
+            out[key] = _number(value, key)
+        elif key == "overlap":
+            out[key] = _duration(value, key)
+        elif key == "blinding":
+            try:
+                before, after = value
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "blinding must be two durations (s), before and after, "
+                    f"got {value!r}"
+                ) from None
+            out[key] = (_duration(before, key), _duration(after, key))
+        elif key == "stacking":
+            if not isinstance(value, str) or value not in ("avg", "max"):
+                raise ValueError(f"stacking must be 'avg' or 'max', got {value!r}")
+            out[key] = value
+        elif key == "batch_size":
+            if (
+                isinstance(value, (bool, np.bool_))
+                or not isinstance(value, (int, np.integer))
+                or value < 1
+            ):
+                raise ValueError(
+                    f"batch_size must be a whole number of at least 1, got {value!r}"
+                )
+            out[key] = int(value)
+        else:  # strict, flexible_horizontal_components, zerophase_resample
+            if not isinstance(value, (bool, np.bool_)):
+                raise ValueError(f"{key} must be True or False, got {value!r}")
+            out[key] = bool(value)
+    return out
+
+
+def _samples(seconds: float, rate: float, name: str) -> int:
+    """A checked duration (s) in samples at `rate`."""
+    n = seconds * rate
+    if not n <= _MAX_SAMPLES:
+        raise ValueError(f"{name} of {seconds} s is too long at {rate} Hz")
+    return round(n)
+
+
+def _settings(model: str, weights, function: str, kind: str, params):
+    """The network, the registry entry and every keyword, checked and with
+    the weights' defaults, before anything is downloaded."""
+    _, name, entry = W._entry(model, weights)
+    if kind == "detection":
+        _check_detection(model, entry["labels"])
+    allowed = _ANNOTATE + _thresholds(kind, entry["labels"])
+    given = _check(_keywords(function, params, allowed))
+    rate = entry["sampling_rate"]
+    values = {k: given.get(k, entry["defaults"].get(k)) for k in allowed}
+    values["overlap"] = _samples(values["overlap"], rate, "overlap")
+    values["blinding"] = tuple(
+        _samples(b, rate, "blinding") for b in values["blinding"]
+    )
+    return W._network(model, name), entry, values
+
+
+def _traces(stream) -> list[obspy.Trace]:
+    if isinstance(stream, obspy.Trace):
+        stream = obspy.Stream([stream])
+    if not isinstance(stream, obspy.Stream):
+        raise TypeError(f"expected an obspy Stream, not {type(stream).__name__}")
+    return split_traces(stream)
+
+
+def _annotate(net, entry: dict, values: dict, stream) -> dict:
+    """seis-ml's annotate on the traces of `stream`, warning about what
+    SeisBench would warn about."""
+    traces = _traces(stream)
+    columns = {
+        "trace_network": [tr.stats.network for tr in traces],
+        "trace_station": [tr.stats.station for tr in traces],
+        "trace_location": [tr.stats.location for tr in traces],
+        "trace_channel": [tr.stats.channel for tr in traces],
+    }
+    out = _ml.annotate(
+        net,
+        [np.ascontiguousarray(tr.data, dtype=np.float64) for tr in traces],
+        np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
+        np.array([tr.stats.starttime.ns for tr in traces], dtype=np.int64),
+        **columns,
+        dtype=np.array([tr.data.dtype.num for tr in traces], dtype=np.int64),
+        calib=np.array([tr.stats.calib for tr in traces], dtype=np.float64),
+        component_order=entry["component_order"],
+        in_samples=entry["in_samples"],
+        model_sampling_rate=entry["sampling_rate"],
+        norm=entry["norm"],
+        norm_axes=entry["norm_axes"],
+        taper=entry["taper"],
+        filter=entry["filter"],
+        overlap=float(values["overlap"]),
+        blinding=values["blinding"],
+        stacking=values["stacking"],
+        strict=values["strict"],
+        flexible_horizontal_components=values["flexible_horizontal_components"],
+        zerophase_resample=values["zerophase_resample"],
+        batch_size=values["batch_size"],
+    )
+    _warn(out)
+    return out
+
+
+def _warn(out: dict) -> None:
+    """One warning naming everything SeisBench would warn about."""
+    notes = []
+    if out["short_fragments"]:
+        notes.append(
+            "parts of the stream are shorter than the model's window or misaligned "
+            "and were not annotated"
+        )
+    if out["mismatching_records"]:
+        notes.append("overlapping traces of one channel disagreed and were left out")
+    if out["became_highpass"]:
+        notes.append(
+            "the model's band-pass reaches the Nyquist frequency of some traces: "
+            "a high-pass was applied instead"
+        )
+    if out["one_sample"]:
+        notes.append("resampling left a trace with a single sample")
+    if out["both_horizontals"]:
+        notes.append(
+            "stations with both 1 and N (or 2 and E) components, which are "
+            f"taken as one: {', '.join(out['both_horizontals'])}; select one or "
+            "pass flexible_horizontal_components=False"
+        )
+    if notes:
+        aw.warn(ModelInputWarning, "; ".join(notes))
+
+
+def _rules(labels: tuple, values: dict, kind: str) -> list[tuple[int, float, str]]:
+    """The classification rules of `kind`: (label index, threshold, kind)."""
+    if kind == "pick":
+        return [
+            (i, values[f"{p.lower()}_threshold"], "pick")
+            for i, p in enumerate(labels)
+            if p in ("P", "S")
+        ]
+    i = labels.index("Detection")
+    return [(i, values["detection_threshold"], "detection")]
+
+
+def _found(entry: dict, values: dict, kind: str, ann: dict) -> pd.DataFrame:
+    """The picks or detections of the annotations, as SeisBench's
+    ``classify`` gives them, in the frame `seis.pick.seisbench` builds its
+    tables from."""
+    labels = entry["labels"]
+    rules = _rules(labels, values, kind)
+    found = _ml.classify_annotations(
+        ann["label"], ann["start"], ann["sampling_rate"], ann["data"], rules
+    )
+    trace = found["trace"]
+    ids = [
+        f"{n}.{s}.{loc}"
+        for n, s, loc in zip(
+            ann["network"].take(trace).to_pylist(),
+            ann["station"].take(trace).to_pylist(),
+            ann["location"].take(trace).to_pylist(),
+            strict=True,
+        )
+    ]
+    peak = found["peak"].astype("datetime64[ns]")
+    start = found["start"].astype("datetime64[ns]")
+    phase = [labels[rules[r][0]] if kind == "pick" else None for r in found["rule"]]
+    return pd.DataFrame(
+        {
+            "trace_id": ids,
+            "time": peak if kind == "pick" else start,
+            "start_time": start,
+            "end_time": found["end"].astype("datetime64[ns]"),
+            "peak_value": found["peak_value"].astype(np.float64),
+            "phase": pd.Series(phase, dtype=object),
+            "polarity": pd.Series([None] * len(ids), dtype=object),
+        }
+    )
+
+
+def _seisbench_detections(model, traces, kwargs: dict) -> pd.DataFrame:
+    """A SeisBench model's detections of `traces`, as a table."""
+    _sb()._require_seisbench()
+    output = model.classify(_sb()._plain(traces), **kwargs)
+    detections = getattr(output, "detections", None)
+    if detections is None:
+        raise ValueError(f"{type(model).__name__} has no detection output")
+    return _sb().detections_table(detections)
+
+
+def _seisbench_call(model, stream, params: Mapping[str, Any], kind: str):
+    """The stream as seis's engine takes it, and seis's keywords, checked,
+    under SeisBench's names, for a SeisBench model object."""
+    allowed = (
+        _ANNOTATE
+        + {
+            "pick": ("p_threshold", "s_threshold"),
+            "detection": ("detection_threshold",),
+            "characteristic": (),
+        }[kind]
+    )
+    given = _check(_keywords(f"model_{kind}", params, allowed))
+    traces = obspy.Stream(_traces(stream))
+    kwargs = {}
+    for key, value in given.items():
+        if key in ("overlap", "blinding"):
+            rate = float(model.sampling_rate)
+            if key == "overlap":
+                kwargs[key] = _samples(value, rate, key)
+            else:
+                kwargs[key] = tuple(_samples(b, rate, key) for b in value)
+        else:
+            kwargs[_SEISBENCH_NAMES.get(key, key)] = value
+    return traces, kwargs
+
+
+# ----------------------------------------------------------------- outputs
+
+
+def _annotation_stream(model: str, entry: dict, ann: dict) -> SeisStream:
+    name = _NAMES[model]
+    labels = entry["labels"]
+    traces = []
+    for i, data in enumerate(ann["data"]):
+        header = {
+            "network": ann["network"][i].as_py(),
+            "station": ann["station"][i].as_py(),
+            "location": ann["location"][i].as_py(),
+            "channel": f"{name}_{labels[int(ann['label'][i])]}",
+            "sampling_rate": float(ann["sampling_rate"][i]),
+            "starttime": obspy.UTCDateTime(ns=int(ann["start"][i])),
+        }
+        traces.append(SeisTrace(data=data, header=header))
+    return SeisStream(traces)
+
+
+# ------------------------------------------------------------------- public
+
+
+@cite(*_CITES)
+def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFrame:
+    """
+    Pick P and S phases with a deep-learning model: PhaseNet or
+    EQTransformer.
+
+    The stream is annotated as SeisBench annotates it (filtered and
+    resampled for the model, cut into overlapping windows, run through the
+    network, stacked) and a pick made at the peak of every stretch where a
+    phase's probability exceeds its threshold.
+
+    Parameters
+    ----------
+    stream : obspy.Stream
+        Raw waveforms, an ObsPy or seis Stream (or one Trace), any rate and
+        any number of stations; each instrument (the traces of one
+        ``NET.STA.LOC``) is picked on its own. Gaps (masked samples) split
+        traces; overlaps are merged.
+    model : str or seisbench.models.WaveformModel
+        ``"phasenet"`` or ``"eqtransformer"``, run by seis without PyTorch;
+        or a SeisBench model object, run by SeisBench (and PyTorch, the
+        ``seis[seisbench]`` extra) with the same keywords and the same
+        stream handling of gaps.
+    weights : str, optional
+        The pretrained weights of a named model (`seis.pick.weights.available()`;
+        default ``"original"``), downloaded on first use. Not for a SeisBench
+        object, which has its weights.
+    **params
+        Keywords, defaults from the weights (`seis.pick.weights.info()`):
+
+        - ``p_threshold``, ``s_threshold`` : float. The probabilities a
+          pick needs.
+        - ``overlap`` : float. Overlap of consecutive windows (s).
+        - ``blinding`` : tuple of float. The prediction left out at the
+          start and the end of each window (s).
+        - ``stacking`` : str. ``"avg"`` or ``"max"``: how overlapping
+          windows are combined.
+        - ``strict`` : bool. Annotate only where every component has data
+          (else missing components are zeros).
+        - ``flexible_horizontal_components`` : bool. Take components 1 and
+          2 for N and E.
+        - ``zerophase_resample`` : bool. Zero-phase anti-alias filter
+          before decimating.
+        - ``batch_size`` : int. Windows held in memory at once (no effect
+          on the result).
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per pick, sorted by time, the table of
+        `seis.pick.seisbench.picks_table()`: the pick schema without
+        ``event_id``, plus ``strength`` (the probability at the pick),
+        ``start_time`` and ``end_time`` (where the probability rose above
+        the threshold and fell below half of it). ``channel`` is empty, as
+        the model picks an instrument's components together.
+
+    Raises
+    ------
+    ValueError
+        For an unknown model or weights, or invalid keywords' values,
+        checked before anything is downloaded or run.
+    TypeError
+        For an unknown keyword, a ``stream`` that is not a Stream, or a
+        ``model`` that is neither a name nor a SeisBench model.
+    OSError
+        When the weights cannot be downloaded (`seis.pick.weights.fetch()`).
+
+    Warns
+    -----
+    ModelInputWarning
+        For what SeisBench warns about: fragments shorter than the window,
+        overlapping traces that disagree, stations with both 1 and N
+        components, a band-pass that became a high-pass.
+
+    Examples
+    --------
+    ```python
+    from seis import pick
+
+    picks = pick.model_pick(st, "phasenet", weights="instance", p_threshold=0.2)
+    ```
+    """
+    if _is_seisbench(model, weights):
+        traces, kwargs = _seisbench_call(model, stream, params, "pick")
+        return _sort(_sb().pick(model, traces, **kwargs))
+    net, entry, values = _settings(model, weights, "model_pick", "pick", params)
+    ann = _annotate(net, entry, values, stream)
+    return _sort(_sb()._table(_found(entry, values, "pick", ann)))
+
+
+@cite(*_DETECTION_CITES)
+def model_detection(
+    stream, model="eqtransformer", *, weights=None, **params
+) -> pd.DataFrame:
+    """
+    Detect earthquakes with a deep-learning model: EQTransformer.
+
+    As `model_pick()`, on the model's detection output: one row per stretch
+    where the probability of an earthquake exceeds ``detection_threshold``.
+
+    Parameters
+    ----------
+    stream : obspy.Stream
+        Raw waveforms, as for `model_pick()`.
+    model : str or seisbench.models.WaveformModel
+        ``"eqtransformer"``, or a SeisBench model object with detections.
+        PhaseNet has no detection output.
+    weights : str, optional
+        As for `model_pick()`.
+    **params
+        ``detection_threshold`` (float, the probability a detection needs)
+        and the annotation keywords of `model_pick()`: ``overlap``,
+        ``blinding`` (s), ``stacking``, ``strict``,
+        ``flexible_horizontal_components``, ``zerophase_resample``,
+        ``batch_size``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The table of `seis.pick.seisbench.detections_table()`: ``time``
+        and ``start_time`` the detection's start, ``end_time`` its end,
+        ``strength`` its peak probability, ``phase_hint`` empty.
+
+    Raises
+    ------
+    ValueError
+        For a model without a detection output (PhaseNet), unknown weights
+        or invalid keywords' values.
+    TypeError
+        For an unknown keyword.
+    OSError
+        When the weights cannot be downloaded.
+
+    Warns
+    -----
+    ModelInputWarning
+        As `model_pick()`.
+
+    Examples
+    --------
+    ```python
+    from seis import pick
+
+    detections = pick.model_detection(st, "eqtransformer", weights="stead")
+    ```
+    """
+    if _is_seisbench(model, weights):
+        traces, kwargs = _seisbench_call(model, stream, params, "detection")
+        return _sort(_seisbench_detections(model, traces, kwargs))
+    net, entry, values = _settings(
+        model, weights, "model_detection", "detection", params
+    )
+    ann = _annotate(net, entry, values, stream)
+    return _sort(_sb()._table(_found(entry, values, "detection", ann)))
+
+
+@cite(*_CITES)
+def model_characteristic(
+    stream, model="phasenet", *, weights=None, **params
+) -> SeisStream:
+    """
+    The probabilities of a deep-learning model: PhaseNet or EQTransformer.
+
+    Parameters
+    ----------
+    stream : obspy.Stream
+        Raw waveforms, as for `model_pick()`.
+    model : str or seisbench.models.WaveformModel
+        As for `model_pick()`.
+    weights : str, optional
+        As for `model_pick()`.
+    **params
+        The annotation keywords of `model_pick()`: ``overlap``,
+        ``blinding`` (s), ``stacking``, ``strict``,
+        ``flexible_horizontal_components``, ``zerophase_resample``,
+        ``batch_size``.
+
+    Returns
+    -------
+    seis.waveform.Stream
+        One trace per instrument, interval and model output, at the model's
+        rate, with probabilities from 0 to 1 (float32), named as SeisBench
+        names them: channel ``PhaseNet_P``, ``PhaseNet_S``, ``PhaseNet_N``,
+        ``EQTransformer_Detection``, ...
+
+    Raises
+    ------
+    ValueError
+        For an unknown model or weights, or invalid keywords' values.
+    TypeError
+        For an unknown keyword.
+    OSError
+        When the weights cannot be downloaded.
+
+    Warns
+    -----
+    ModelInputWarning
+        As `model_pick()`.
+
+    Examples
+    --------
+    ```python
+    from seis import pick
+
+    cf = pick.model_characteristic(st, "phasenet")
+    cf.select(channel="PhaseNet_P").plot()
+    ```
+    """
+    if _is_seisbench(model, weights):
+        traces, kwargs = _seisbench_call(model, stream, params, "characteristic")
+        return _sb().characteristic(model, traces, **kwargs)
+    net, entry, values = _settings(
+        model, weights, "model_characteristic", "characteristic", params
+    )
+    return _annotation_stream(model, entry, _annotate(net, entry, values, stream))
+
+
+def _sort(df: pd.DataFrame) -> pd.DataFrame:
+    """Both engines' tables in one order: by time, then id and phase."""
+    keys = ["time", "network", "station", "location", "phase_hint"]
+    return df.sort_values(keys, kind="stable", ignore_index=True)
+
+
+def _windows(windows, entry: dict) -> np.ndarray:
+    if np.ma.isMaskedArray(windows):
+        raise ValueError("windows must not be masked; fill the gaps first")
+    x = np.asarray(windows, dtype=np.float32)
+    shape = (len(entry["component_order"]), entry["in_samples"])
+    if x.ndim == 2:
+        x = x[None]
+    if x.ndim != 3 or x.shape[1:] != shape:
+        raise ValueError(
+            f"windows must be (n, {shape[0]}, {shape[1]}): components "
+            f"{entry['component_order']} at {entry['sampling_rate']} Hz; got {x.shape}"
+        )
+    return np.ascontiguousarray(x)
+
+
+def _predict(model: str, weights, windows) -> tuple[dict, np.ndarray]:
+    _, name, entry = W._entry(model, weights)
+    x = _windows(windows, entry)
+    out = _ml.predict(
+        W._network(model, name),
+        x,
+        component_order=entry["component_order"],
+        norm=entry["norm"],
+        norm_axes=entry["norm_axes"],
+        taper=entry["taper"],
+    )
+    return entry, out["prediction"]
+
+
+@cite(*_CITES)
+def model_characteristic_arrays(
+    windows, model: str = "phasenet", *, weights: str | None = None
+) -> dict[str, Any]:
+    """
+    The probabilities of a deep-learning model for windows of data.
+
+    Each window is normalised as the model expects and run through the
+    network once: no filter, resampling, stacking or blinding.
+
+    Parameters
+    ----------
+    windows : numpy.ndarray
+        ``(n, components, samples)`` (or one window, ``(components,
+        samples)``): the model's components in its order
+        (`seis.pick.weights.info()`'s ``component_order``) at its rate, its
+        window length long (3001 samples for PhaseNet, 6000 for
+        EQTransformer).
+    model : str
+        ``"phasenet"`` or ``"eqtransformer"``.
+    weights : str, optional
+        As for `model_pick()`.
+
+    Returns
+    -------
+    dict
+        ``probability``: float32 ``(n, classes, samples)``; ``label``: the
+        classes in order, a pyarrow string array (``.to_pylist()`` for a
+        list).
+
+    Raises
+    ------
+    ValueError
+        For an unknown model or weights, or windows of another shape or
+        masked.
+
+    Examples
+    --------
+    ```python
+    from seis import pick
+
+    info = pick.weights.info("phasenet")  # x: (n, 3, 3001) in this order
+    order, rate = info["component_order"], info["sampling_rate"]  # "ENZ", 100.0
+    out = pick.model_characteristic_arrays(x, "phasenet")
+    ```
+    """
+    entry, y = _predict(model, weights, windows)
+    return {"probability": y, "label": pa.array(entry["labels"], pa.large_string())}
+
+
+def _array_rows(model, weights, windows, kind: str, function: str, params) -> dict:
+    _, name, entry = W._entry(model, weights)
+    if kind == "detection":
+        _check_detection(model, entry["labels"])
+    names = _thresholds(kind, entry["labels"])
+    given = _check(_keywords(function, params, names))
+    values = {k: given.get(k, entry["defaults"][k]) for k in names}
+    entry, y = _predict(model, name, windows)
+    n, k, _ = y.shape
+    rate = entry["sampling_rate"]
+    data = [y[i, c] for i in range(n) for c in range(k)]
+    ann = {
+        "label": np.tile(np.arange(k, dtype=np.int64), n),
+        "start": np.zeros(n * k, dtype=np.int64),
+        "sampling_rate": np.full(n * k, rate),
+        "data": data,
+    }
+    labels = entry["labels"]
+    rules = _rules(labels, values, kind)
+    found = _ml.classify_annotations(**ann, rules=rules)
+    window = found["trace"] // k
+    order = np.lexsort((found["rule"], found["peak"], window))
+    out = {
+        "window": window[order],
+        "time": found["peak"][order] / 1e9,
+        "start_time": found["start"][order] / 1e9,
+        "end_time": found["end"][order] / 1e9,
+        "strength": found["peak_value"][order].astype(np.float64),
+    }
+    if kind == "pick":
+        out["phase"] = pa.array(
+            [labels[rules[r][0]] for r in found["rule"][order]], pa.large_string()
+        )
+    return out
+
+
+@cite(*_CITES)
+def model_pick_arrays(
+    windows, model: str = "phasenet", *, weights: str | None = None, **params
+) -> dict[str, Any]:
+    """
+    Picks of a deep-learning model in windows of data.
+
+    Parameters
+    ----------
+    windows : numpy.ndarray
+        As for `model_characteristic_arrays()`.
+    model : str
+        ``"phasenet"`` or ``"eqtransformer"``.
+    weights : str, optional
+        As for `model_pick()`.
+    **params
+        ``p_threshold``, ``s_threshold`` (float): the probabilities a pick
+        needs; defaults from the weights.
+
+    Returns
+    -------
+    dict
+        One entry per pick, by window, then time: ``window`` (its index),
+        ``phase`` (``"P"`` or ``"S"``, a pyarrow string array:
+        ``.to_pylist()`` for a list), ``time``
+        (s from the window's first sample, the probability's peak),
+        ``start_time`` and ``end_time`` (s, where it rose above the
+        threshold and fell below half of it) and ``strength`` (the peak
+        probability).
+
+    Raises
+    ------
+    ValueError
+        For an unknown model or weights, windows of another shape, or a
+        negative threshold.
+    TypeError
+        For an unknown keyword.
+
+    Examples
+    --------
+    ```python
+    from seis import pick
+
+    picks = pick.model_pick_arrays(x, "phasenet", p_threshold=0.5)
+    phases = picks["phase"].to_pylist()
+    ```
+    """
+    return _array_rows(model, weights, windows, "pick", "model_pick_arrays", params)
+
+
+@cite(*_DETECTION_CITES)
+def model_detection_arrays(
+    windows, model: str = "eqtransformer", *, weights: str | None = None, **params
+) -> dict[str, Any]:
+    """
+    Detections of a deep-learning model in windows of data: EQTransformer.
+
+    Parameters
+    ----------
+    windows : numpy.ndarray
+        As for `model_characteristic_arrays()`.
+    model : str
+        ``"eqtransformer"`` (PhaseNet has no detection output).
+    weights : str, optional
+        As for `model_pick()`.
+    **params
+        ``detection_threshold`` (float); default from the weights.
+
+    Returns
+    -------
+    dict
+        One entry per detection, by window, then time: ``window``,
+        ``time`` and ``start_time`` (s from the window's first sample, the
+        detection's start), ``end_time`` (s) and ``strength`` (the peak
+        probability).
+
+    Raises
+    ------
+    ValueError
+        For a model without a detection output, unknown weights or windows
+        of another shape.
+    TypeError
+        For an unknown keyword.
+
+    Examples
+    --------
+    ```python
+    from seis import pick
+
+    out = pick.model_detection_arrays(x, "eqtransformer", weights="stead")
+    ```
+    """
+    return _array_rows(
+        model, weights, windows, "detection", "model_detection_arrays", params
+    )

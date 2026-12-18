@@ -11,7 +11,7 @@ The public namespaces, by task:
 | `seis.inventory` | StationXML and instrument responses |
 | `seis.io` | one reader and writer per kind of data |
 | `seis.taup` | travel times, ray parameters and angles of any seismic phase in spherical 1D models (TauP), and the tables and grids of first arrivals other programs take |
-| `seis.pick` | pickers, triggers, polarities; `seis.pick.seisbench` runs SeisBench's models |
+| `seis.pick` | pickers, triggers, polarities, the deep-learning pickers PhaseNet and EQTransformer (`model_pick`; `seis.pick.weights` downloads their weights); `seis.pick.seisbench` runs SeisBench's models |
 | `seis.associate` | phase association: `seis.associate.octo`, `seis.associate.real` |
 | `seis.locate` | location and relocation: `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd`, and the differential times they share |
 | `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms, `seis.source.isola` for moment tensors |
@@ -35,6 +35,7 @@ The programs:
 | ISOLA-BaBoo 2024 | `crates/seis-isola` | `seis.source.isola` | not vendored: the Fortran release on Zenodo (doi:10.5281/zenodo.16745285, CC BY 4.0), downloaded and MD5-checked by `scripts/build_reference.sh`, with its Event20 example |
 | Pickers (FilterPicker, ObsPy triggers) | `crates/seis-pick` | `seis.pick` | not vendored: PyPI `filterpicker==1.1.0` (MIT, optional, installed locally) and `obspy.signal.trigger` (LGPL-3.0) |
 | SeisBench pickers | none (Python) | `seis.pick.seisbench` | not vendored: PyPI `seisbench==0.13.0` (GPL-3.0) with torch, installed locally for tests |
+| PhaseNet and EQTransformer (SeisBench 0.13.0's inference without PyTorch: `model_pick`, `model_detection`, `model_characteristic`, `weights`) | `crates/seis-ml` | `seis.pick` | not vendored: PyPI `seisbench==0.13.0` (GPL-3.0) with CPU torch, installed locally for tests; the weights are downloaded, never vendored |
 | Octo (port of PyOcto 0.2.2) | `crates/seis-octo` | `seis.associate.octo` | not vendored; the PyPI package `pyocto==0.2.2` (MIT), installed locally for tests |
 | REAL (GitHub master 6435ace) | `crates/seis-real` | `seis.associate.real` | `vendor/real` (C, MIT); demo picks fetched by `scripts/build_reference.sh` |
 | Waveform processing (ObsPy `Trace`/`Stream` methods) | `crates/seis-waveform` | `seis.waveform` | not vendored: ObsPy 1.5.2 (LGPL-3.0) and SciPy (BSD-3-Clause), run from Python as the oracle |

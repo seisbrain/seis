@@ -29,6 +29,17 @@ class PickUncertaintyWarning(PickWarning):
     """
 
 
+class ModelInputWarning(PickWarning):
+    """
+    `model_pick()`, `model_detection()` and `model_characteristic()`: what
+    SeisBench warns about in a stream it annotates. Parts shorter than the
+    model's window or misaligned, which are not annotated; overlapping
+    traces of one channel that disagree, which are left out; stations with
+    both 1 and N (or 2 and E) components; a band-pass that reaches the
+    Nyquist frequency, applied as a high-pass.
+    """
+
+
 class StationSkippedWarning(PickWarning):
     """
     Stations `ar_aic()` leaves out: no vertical and two horizontals at
@@ -38,6 +49,7 @@ class StationSkippedWarning(PickWarning):
 
 
 __all__ = [
+    "ModelInputWarning",
     "PickSkippedWarning",
     "PickUncertaintyWarning",
     "PickWarning",

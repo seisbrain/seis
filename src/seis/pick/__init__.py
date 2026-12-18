@@ -13,10 +13,26 @@ the pick schema (`seis.core.tables.SCHEMAS`) without ``event_id``, plus
 a characteristic function already computed. `polarity` adds the
 first-motion polarity to picks you already have (Pugh et al., 2016). Traces
 and picks run in parallel; results do not depend on the number of threads.
+
+`model_pick`, `model_detection` and `model_characteristic` run the
+deep-learning pickers PhaseNet (Zhu & Beroza, 2019) and EQTransformer
+(Mousavi et al., 2020) with SeisBench's pretrained weights (Woollam et al.,
+2022), without PyTorch, as SeisBench does; `weights` downloads and
+describes the weights.
 """
 
 from seis import _lazy
+from seis.pick import weights
+from seis.pick._model import (
+    model_characteristic,
+    model_characteristic_arrays,
+    model_detection,
+    model_detection_arrays,
+    model_pick,
+    model_pick_arrays,
+)
 from seis.pick._warnings import (
+    ModelInputWarning,
     PickSkippedWarning,
     PickUncertaintyWarning,
     PickWarning,
@@ -57,6 +73,7 @@ __all__ = [
     "POLARITY_COMMENT",
     "POLARITY_METHODS",
     "POLARITY_STATUS",
+    "ModelInputWarning",
     "PickSkippedWarning",
     "PickUncertaintyWarning",
     "PickWarning",
@@ -70,6 +87,12 @@ __all__ = [
     "empty_picks",
     "filterpicker",
     "filterpicker_arrays",
+    "model_characteristic",
+    "model_characteristic_arrays",
+    "model_detection",
+    "model_detection_arrays",
+    "model_pick",
+    "model_pick_arrays",
     "polarity",
     "polarity_arrays",
     "refine",
@@ -77,4 +100,5 @@ __all__ = [
     "trigger",
     "trigger_arrays",
     "trigger_onset_arrays",
+    "weights",
 ]

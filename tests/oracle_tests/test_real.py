@@ -211,14 +211,15 @@ def _demo_syn_picks(out: Path) -> tuple[Path, pd.DataFrame]:
     rows = []
     for _, e in cat.iterrows():
         d = _arc(e.latitude, e.longitude, st["latitude"], st["longitude"]) * 111_190.0
-        for phase in ("p", "s"):
-            t = table[f"{phase}_time"].interp(depth=e.depth * 1000.0, distance=d)
+        for phase in ("P", "S"):
+            times = table["time"].sel(phase=phase)
+            t = times.interp(depth=e.depth * 1000.0, distance=d)
             rows.append(
                 pd.DataFrame(
                     {
                         "network": st["network"],
                         "station": st["station"],
-                        "phase_hint": phase.upper(),
+                        "phase_hint": phase,
                         "time": e.time + pd.to_timedelta(t.values, "s"),
                     }
                 )

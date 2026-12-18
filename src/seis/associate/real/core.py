@@ -52,22 +52,20 @@ _LAYERED = (
     "tracer and come with seis's TauP"
 )
 
-#: The variables of a travel-time table Dataset.
-_TABLE_VARIABLES = (
-    "p_time",
-    "s_time",
-    "p_ray_parameter",
-    "s_ray_parameter",
-    "p_vertical_slowness",
-    "s_vertical_slowness",
-)
+#: The dims of a travel-time table Dataset's variables, and the phases REAL
+#: reads: the layout of `seis.taup.travel_time_table()`.
+_TABLE_DIMS = ("phase", "distance", "depth")
+_TABLE_PHASES = ("P", "S")
 
 
-#: The largest inputs of a call: ``max_grid_nodes`` (search grid),
-#: ``max_table_nodes`` (travel-time table), ``max_annealing_iterations``
-#: (``sanum``) and ``max_broadcast_rows`` (stations or picks given as
-#: broadcast arrays, which have no memory of their own).
 LIMITS = MappingProxyType(dict(_real.LIMITS))
+"""
+Largest inputs of a call (more are a ValueError): nodes of the search grid
+(``max_grid_nodes``) and of a travel-time table (``max_table_nodes``),
+annealing iterations (``max_annealing_iterations``, ``sanum``), and rows of
+stations or picks given as broadcast arrays, which have no memory of their
+own (``max_broadcast_rows``). Read-only.
+"""
 
 #: The settings `associate()` names in its signature.
 _KEYWORDS = (
@@ -115,40 +113,65 @@ def _constant(model: xr.Dataset) -> tuple[float, float]:
 
 
 def _check_table(table: xr.Dataset) -> xr.Dataset:
-    """``table`` if it is a travel-time table of REAL (see
+    """``table`` if it is a travel-time table REAL can read (see
     `travel_time_table()`); ``ValueError`` otherwise."""
-    missing = [v for v in _TABLE_VARIABLES if v not in table]
+    if not (
+        "time" in table
+        and "ray_parameter" in table
+        and ("vertical_slowness" in table or "takeoff_angle" in table)
+    ):
+        raise ValueError(
+            "a travel-time table needs time, ray_parameter and vertical_slowness "
+            "(or takeoff_angle) on the dims (phase, distance, depth)"
+        )
+    for name in ("time", "ray_parameter", "vertical_slowness", "takeoff_angle"):
+        if name in table and set(table[name].dims) != set(_TABLE_DIMS):
+            raise ValueError(
+                f"the travel-time table's {name} has the dims {table[name].dims}, "
+                "not (phase, distance, depth)"
+            )
+    if "phase_name" in table and not set(table["phase_name"].dims) <= set(_TABLE_DIMS):
+        raise ValueError(
+            f"the travel-time table's phase_name has the dims "
+            f"{table['phase_name'].dims}, not (phase, distance, depth) or fewer"
+        )
+    labels = {str(p) for p in table["phase"].to_numpy()}
+    missing = [p for p in _TABLE_PHASES if p not in labels]
     if missing:
         raise ValueError(
-            "a travel-time table needs the variables "
-            f"{list(_TABLE_VARIABLES)} on the dims (depth, distance); "
-            f"missing {missing}"
+            f"the travel-time table has no phase {missing} (its phases: "
+            f"{sorted(labels)}); REAL reads P and S"
         )
-    for name in _TABLE_VARIABLES:
-        if set(table[name].dims) != {"depth", "distance"}:
-            raise ValueError(
-                f"the travel-time table's {name} has the dims {table[name].dims}, "
-                "not (depth, distance)"
-            )
-    for name in ("p_phase", "s_phase"):
-        if name in table and set(table[name].dims) - {"depth", "distance"}:
-            raise ValueError(
-                f"the travel-time table's {name} has the dims {table[name].dims}, "
-                "not (depth, distance) or fewer"
-            )
     return table
 
 
-def _table_model(table: xr.Dataset, native: bool = False) -> _real.TravelTimeTable:
-    """The binding's table of a travel-time table Dataset (``native``:
-    REAL's units, for `seis.associate.real.compat`)."""
-    table = _check_table(table).transpose("depth", "distance")
+def _vertical_slowness(table: xr.Dataset) -> xr.DataArray:
+    """The vertical slowness (s/m, dT/d source depth) of a table: its own,
+    or, from a table of `seis.taup.travel_time_table()`, derived from the
+    ray parameter and the takeoff angle as REAL's table script does
+    (``-p / tan(takeoff)``)."""
+    if "vertical_slowness" in table:
+        return table["vertical_slowness"]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return -table["ray_parameter"] / np.tan(np.radians(table["takeoff_angle"]))
+
+
+def _table_columns(table: xr.Dataset) -> list[np.ndarray]:
+    """REAL's table columns (SI) of a travel-time table Dataset: distance,
+    depth, then the P and S times, ray parameters and vertical slownesses,
+    a row per node, depth by depth over the distances."""
+    table = _check_table(table)
     depth, distance = xr.broadcast(table["depth"], table["distance"])
-    columns = [
-        np.ascontiguousarray(a.to_numpy(), dtype=np.float64).ravel()
-        for a in (distance, depth, *(table[v] for v in _TABLE_VARIABLES))
-    ]
-    return _real.TravelTimeTable(*columns, _native=native)
+    by_phase = [table.sel(phase=p) for p in _TABLE_PHASES]
+    columns = [distance, depth]
+    for get in (lambda t: t["time"], lambda t: t["ray_parameter"], _vertical_slowness):
+        columns += [get(t).transpose("depth", "distance") for t in by_phase]
+    return [np.ascontiguousarray(a.to_numpy(), np.float64).ravel() for a in columns]
+
+
+def _table_model(table: xr.Dataset) -> _real.TravelTimeTable:
+    """The binding's table of a travel-time table Dataset."""
+    return _real.TravelTimeTable(*_table_columns(table))
 
 
 def _model(velocity_model):
@@ -161,7 +184,7 @@ def _model(velocity_model):
     model = sio.as_velocity_model(
         velocity_model, program="REAL", only_1d="give a (vp, vs) pair"
     )
-    if isinstance(model, xr.Dataset) and "p_time" in model:
+    if isinstance(model, xr.Dataset) and "time" in model:
         attrs = {k: float(model.attrs[k]) for k in ("vp0", "vs0") if k in model.attrs}
         return _table_model(model), attrs
     if isinstance(model, xr.Dataset):
@@ -801,7 +824,10 @@ def travel_time_table(
     times and their derivatives in distance (ray parameters) and depth
     (vertical slownesses), which REAL uses to correct the times of the
     nearest node. Today the velocities must be constant (straight rays);
-    layered models come with seis's TauP.
+    layered models come with seis's TauP. The layout is that of
+    ``seis.taup.travel_time_table()``, whose tables REAL reads too: their
+    vertical slownesses are derived from the ray parameters and takeoff
+    angles as REAL's table script does.
 
     Parameters
     ----------
@@ -821,12 +847,13 @@ def travel_time_table(
     Returns
     -------
     xarray.Dataset
-        ``p_time`` and ``s_time`` (s), ``p_ray_parameter`` and
-        ``s_ray_parameter`` (s/m, dT/d distance), ``p_vertical_slowness``
-        and ``s_vertical_slowness`` (s/m, dT/d depth) and the phase names
-        ``p_phase`` and ``s_phase`` on the dims (depth, distance), both m;
-        attrs ``vp0`` and ``vs0`` (m/s), the window velocities of a
-        constant model.
+        ``time`` (s), ``ray_parameter`` (s/m, dT/d distance),
+        ``vertical_slowness`` (s/m, dT/d source depth), ``takeoff_angle``
+        (degrees from the downward vertical at the source) and
+        ``incidence_angle`` (degrees from the vertical at the receiver) on
+        the dims (phase, distance, depth): phases ``"P"`` and ``"S"``,
+        distances and depths in m; attrs ``vp0`` and ``vs0`` (m/s), the
+        window velocities of a constant model.
 
     Raises
     ------
@@ -858,24 +885,29 @@ def travel_time_table(
         vp, vs = _constant(model)
     nx = int(np.floor(max_distance / distance_spacing + 1e-9)) + 1
     nz = int(np.floor(max_depth / depth_spacing + 1e-9)) + 1
-    if nx * nz > 1 << 20:
-        raise ValueError(f"the table would have {nx * nz} nodes; at most {1 << 20}")
+    limit = LIMITS["max_table_nodes"]
+    if nx * nz > limit:
+        raise ValueError(f"the table would have {nx * nz} nodes; at most {limit}")
     distance = np.arange(nx) * float(distance_spacing)
     depth = np.arange(nz) * float(depth_spacing)
-    z, x = np.meshgrid(depth, distance, indexing="ij")
+    x, z = np.meshgrid(distance, depth, indexing="ij")
     r = np.hypot(x, z)
     with np.errstate(invalid="ignore", divide="ignore"):
         cx = np.where(r > 0, x / r, 0.0)
         cz = np.where(r > 0, z / r, 0.0)
-    data = {}
-    for p, v in (("p", vp), ("s", vs)):
-        data[f"{p}_time"] = r / v
-        data[f"{p}_ray_parameter"] = cx / v
-        data[f"{p}_vertical_slowness"] = cz / v
-        data[f"{p}_phase"] = np.full(r.shape, p.upper())
-    dims = ("depth", "distance")
+    # straight rays up from the source: the angle from the vertical at the
+    # receiver, and its supplement from the downward vertical at the source
+    incidence = np.degrees(np.arctan2(x, z))
+    slowness = 1.0 / np.array([vp, vs])[:, None, None]
+    data = {
+        "time": r * slowness,
+        "ray_parameter": cx * slowness,
+        "vertical_slowness": cz * slowness,
+        "takeoff_angle": np.broadcast_to(180.0 - incidence, (2, nx, nz)),
+        "incidence_angle": np.broadcast_to(incidence, (2, nx, nz)),
+    }
     return xr.Dataset(
-        {k: (dims, v) for k, v in data.items()},
-        coords={"depth": depth, "distance": distance},
+        {k: (_TABLE_DIMS, np.array(v)) for k, v in data.items()},
+        coords={"phase": list(_TABLE_PHASES), "distance": distance, "depth": depth},
         attrs={"vp0": vp, "vs0": vs},
     )

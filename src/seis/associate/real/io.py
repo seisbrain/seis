@@ -28,8 +28,9 @@ import xarray as xr
 from seis._seis import real as _real
 from seis.associate.real.core import (
     _M_PER_DEGREE,
-    _TABLE_VARIABLES,
-    _check_table,
+    _TABLE_DIMS,
+    _TABLE_PHASES,
+    _table_columns,
 )
 from seis.core._checks import require_columns
 from seis.core.select import phase_kind
@@ -312,14 +313,21 @@ def _table_dataset(d: dict) -> xr.Dataset:
         "ray_parameter": 1.0 / _M_PER_DEGREE,
         "vertical_slowness": 1.0 / _M_PER_KM,
     }
-    data = {}
-    for v in _TABLE_VARIABLES:
-        factor = scale[v.split("_", 1)[1]]
-        data[v] = (("depth", "distance"), d[v].reshape(nz, nx) * factor)
-    for v in ("p_phase", "s_phase"):
-        data[v] = (("depth", "distance"), np.asarray(d[v], dtype=str).reshape(nz, nx))
+
+    def grid(column, dtype=float) -> np.ndarray:
+        """The P and S columns ``column`` of the rows on the table's dims."""
+        rows = [np.asarray(d[f"{p}_{column}"], dtype=dtype) for p in "ps"]
+        return np.stack([r.reshape(nz, nx).T for r in rows])
+
+    data = {v: (_TABLE_DIMS, grid(v) * f) for v, f in scale.items()}
+    data["phase_name"] = (_TABLE_DIMS, grid("phase", str))
     return xr.Dataset(
-        data, coords={"depth": grid_z * _M_PER_KM, "distance": grid_x * _M_PER_DEGREE}
+        data,
+        coords={
+            "phase": list(_TABLE_PHASES),
+            "distance": grid_x * _M_PER_DEGREE,
+            "depth": grid_z * _M_PER_KM,
+        },
     )
 
 
@@ -339,9 +347,10 @@ def read_travel_time_table(path=None, *, text: str | None = None) -> xr.Dataset:
     Returns
     -------
     xarray.Dataset
-        The table of `seis.associate.real.travel_time_table()`, in SI
-        units on the dims (depth, distance), both m (distances at REAL's
-        111.19 km a degree).
+        The table of `seis.associate.real.travel_time_table()`: ``time``,
+        ``ray_parameter``, ``vertical_slowness`` and the file's phase names
+        ``phase_name``, in SI units on the dims (phase, distance, depth),
+        distances and depths in m (at REAL's 111.19 km a degree).
 
     Raises
     ------
@@ -358,8 +367,10 @@ def write_travel_time_table(table: xr.Dataset, path) -> None:
     Parameters
     ----------
     table : xarray.Dataset
-        A table of `seis.associate.real.travel_time_table()` (SI units); phase
-        names ``p_phase`` and ``s_phase`` default to ``"P"`` and ``"S"``.
+        A table of `seis.associate.real.travel_time_table()` or
+        ``seis.taup.travel_time_table()`` (SI units, phases ``"P"`` and
+        ``"S"``); phase names ``phase_name`` default to ``"P"`` and
+        ``"S"``.
     path : str, os.PathLike or binary file object
         Where to write.
 
@@ -368,23 +379,19 @@ def write_travel_time_table(table: xr.Dataset, path) -> None:
     ValueError
         If ``table`` is not a travel-time table.
     """
-    table = _check_table(table).transpose("depth", "distance")
-    depth, distance = xr.broadcast(table["depth"], table["distance"])
-    cols = [
-        distance.to_numpy().ravel() / _M_PER_DEGREE,
-        depth.to_numpy().ravel() / _M_PER_KM,
-        table["p_time"].to_numpy().ravel(),
-        table["s_time"].to_numpy().ravel(),
-        table["p_ray_parameter"].to_numpy().ravel() * _M_PER_DEGREE,
-        table["s_ray_parameter"].to_numpy().ravel() * _M_PER_DEGREE,
-        table["p_vertical_slowness"].to_numpy().ravel() * _M_PER_KM,
-        table["s_vertical_slowness"].to_numpy().ravel() * _M_PER_KM,
-    ]
+    # REAL's units: degrees, km, s, s/degree and s/km
+    factors = (1 / _M_PER_DEGREE, 1 / _M_PER_KM, 1, 1) + (_M_PER_DEGREE,) * 2
+    factors += (_M_PER_KM,) * 2
+    cols = [c * f for c, f in zip(_table_columns(table), factors, strict=True)]
     n = len(cols[0])
-    names = [
-        table[v].to_numpy().ravel().astype(str) if v in table else np.full(n, p)
-        for v, p in (("p_phase", "P"), ("s_phase", "S"))
-    ]
+    if "phase_name" in table:
+        named = table["phase_name"].broadcast_like(table["time"]).astype(str)
+        names = [
+            named.sel(phase=p).transpose("depth", "distance").to_numpy().ravel()
+            for p in _TABLE_PHASES
+        ]
+    else:
+        names = [np.full(n, p) for p in _TABLE_PHASES]
     lines = [
         " ".join(repr(float(c[i])) for c in cols) + f" {names[0][i]} {names[1][i]}\n"
         for i in range(n)

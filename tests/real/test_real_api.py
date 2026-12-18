@@ -102,7 +102,7 @@ class TestAssociate:
             real.associate(pk, ds.inventory, 6000.0)
         with pytest.raises(TypeError, match="velocity_model"):
             real.travel_time_table(6000.0, max_distance=1e5, max_depth=1e4)
-        bad = xr.Dataset({"p_time": (("depth", "x"), np.zeros((2, 2)))})
+        bad = xr.Dataset({"time": (("depth", "x"), np.zeros((2, 2)))})
         with pytest.raises(ValueError, match="travel-time table"):
             real.associate(pk, ds.inventory, bad)
 
@@ -272,16 +272,49 @@ class TestTravelTimeTable:
             (VP, VS), max_distance=10_000.0, max_depth=5_000.0,
             distance_spacing=2_000.0, depth_spacing=2_500.0,
         )  # fmt: skip
-        assert t.sizes == {"depth": 3, "distance": 6}
-        assert t.p_time.sel(depth=0.0, distance=10_000.0) == pytest.approx(10_000 / VP)
-        assert t.s_ray_parameter.sel(depth=0.0, distance=4_000.0) == pytest.approx(
-            1 / VS
+        assert dict(t.sizes) == {"phase": 2, "distance": 6, "depth": 3}
+        assert t.time.dims == ("phase", "distance", "depth")
+        p, s = t.sel(phase="P"), t.sel(phase="S")
+        assert p.time.sel(depth=0.0, distance=10_000.0) == pytest.approx(10_000 / VP)
+        assert s.ray_parameter.sel(depth=0.0, distance=4_000.0) == pytest.approx(1 / VS)
+        node = p.sel(depth=5_000.0, distance=0.0)
+        assert node.vertical_slowness == pytest.approx(1 / VP)
+        assert node.takeoff_angle == 180.0 and node.incidence_angle == 0.0
+        assert p.ray_parameter.sel(depth=0.0, distance=0.0) == 0.0
+        node = s.sel(depth=5_000.0, distance=5_000.0 * 2)
+        assert node.incidence_angle == pytest.approx(np.degrees(np.arctan2(10, 5)))
+        assert t.attrs["vs0"] == VS
+
+    def test_taup_layout(self, table_case):
+        """A table of seis.taup's layout (time, ray_parameter and the angles,
+        no vertical slowness) gives the same events: REAL derives the
+        vertical slownesses from the takeoff angles."""
+        st, pk, _ = table_case
+        own = real.travel_time_table(
+            (VP, VS), max_distance=150_000.0, max_depth=30_000.0
         )
-        assert t.p_vertical_slowness.sel(depth=5_000.0, distance=0.0) == pytest.approx(
-            1 / VP
+        taup = own.drop_vars("vertical_slowness").drop_attrs()
+        # reordered dims and an extra phase, as seis.taup may give them
+        taup = xr.concat(
+            [taup, taup.sel(phase=["P"]).assign_coords(phase=["Pn"])], "phase"
+        ).transpose("depth", "phase", "distance")
+        kw = {**FAST, "vp0": VP, "vs0": VS}
+        a = real.associate_arrays(**arrays(st, pk), velocity_model=own, **kw)
+        b = real.associate_arrays(**arrays(st, pk), velocity_model=taup, **kw)
+        assert len(a["time"]) == len(b["time"]) == 6
+        # (at distance 0, -p/tan(180 degrees) is 0 rather than 1/v)
+        for k in ("grid_latitude", "grid_longitude", "grid_depth", "grid_time"):
+            np.testing.assert_allclose(a[k], b[k], atol=1e-9, err_msg=k)
+        derived = (
+            real_core._vertical_slowness(taup)
+            .sel(phase="P")
+            .transpose("distance", "depth")
         )
-        assert t.p_ray_parameter.sel(depth=0.0, distance=0.0) == 0.0
-        assert str(t.s_phase.values[0, 0]) == "S" and t.attrs["vs0"] == VS
+        np.testing.assert_allclose(
+            derived.isel(distance=slice(1, None)),
+            own.vertical_slowness.sel(phase="P").isel(distance=slice(1, None)),
+            atol=1e-15,
+        )
 
     def test_from_model(self):
         t = real.travel_time_table(MODEL, max_distance=4_000.0, max_depth=2_000.0)
@@ -396,9 +429,13 @@ class TestReviewFixes:
 
     def test_every_table_variable_is_checked(self):
         t = real.travel_time_table((VP, VS), max_distance=1e4, max_depth=1e4)
-        bad = t.assign(s_time=t["s_time"].isel(depth=0))
-        with pytest.raises(ValueError, match="s_time"):
-            real.associate_arrays([42.0], [13.0], [0.0], [], [], [], velocity_model=bad)
-        bad = t.assign(p_phase=t["p_phase"].expand_dims(extra=2))
-        with pytest.raises(ValueError, match="p_phase"):
-            real.associate_arrays([42.0], [13.0], [0.0], [], [], [], velocity_model=bad)
+        for bad, match in (
+            (t.assign(ray_parameter=t["ray_parameter"].isel(depth=0)), "ray_param"),
+            (t.assign(phase_name=t["time"].expand_dims(extra=2)), "phase_name"),
+            (t.drop_vars(["vertical_slowness", "takeoff_angle"]), "takeoff_angle"),
+            (t.sel(phase=["P"]), "no phase"),
+        ):
+            with pytest.raises(ValueError, match=match):
+                real.associate_arrays(
+                    [42.0], [13.0], [0.0], [], [], [], velocity_model=bad
+                )

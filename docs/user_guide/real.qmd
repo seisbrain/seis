@@ -34,7 +34,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 | `real.travel_time_table(...)` | a table of times and their derivatives (constant velocities for now), read at its nearest node with first-order corrections |
 | `real.io.read_travel_time_table(path)` | REAL's own table file (`ttdb.txt`, e.g. from REAL's `taup_tt.py`); give `vp0` and `vs0`, the velocities of the windows |
 
-Layered models raise a `ValueError` for now: their tables need a ray tracer, which comes with seis's TauP. Until then, build a table with REAL's own script and read it:
+Layered models raise a `ValueError` for now: their tables need a ray tracer, which comes with seis's TauP. A table is a Dataset of `time`, `ray_parameter` and `vertical_slowness` (or `takeoff_angle`, from which REAL derives it) on the dims (phase, distance, depth) with phases `"P"` and `"S"`, the layout of TauP's tables. Until then, build a table with REAL's own script and read it:
 
 ```python
 table = real.io.read_travel_time_table("ttdb.txt")

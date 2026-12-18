@@ -132,22 +132,27 @@ class TestTravelTimeTable:
         t = rio.read_travel_time_table(
             VENDOR / "demo_real" / "REAL" / "tt_db" / "ttdb.txt"
         )
-        assert t.sizes == {"depth": 21, "distance": 140}
+        assert dict(t.sizes) == {"phase": 2, "distance": 140, "depth": 21}
         assert t.depth.values[1] == 1_000.0
         assert t.distance.values[0] == pytest.approx(1_111.9)
-        assert str(t.p_phase.values[0, 0]) in ("p", "P")
+        assert str(t.phase_name.sel(phase="P").values[0, 0]) in ("p", "P")
 
     def test_round_trip(self, tmp_path):
         t = real.travel_time_table((VP, VS), max_distance=5_000.0, max_depth=2_000.0)
         rio.write_travel_time_table(t, tmp_path / "tt.txt")
         back = rio.read_travel_time_table(tmp_path / "tt.txt")
-        for v in ("p_time", "s_ray_parameter", "p_vertical_slowness"):
+        for v in ("time", "ray_parameter", "vertical_slowness"):
             np.testing.assert_allclose(back[v], t[v], rtol=1e-12, atol=1e-15)
         np.testing.assert_allclose(back.distance, t.distance, rtol=1e-12)
-        bare = t.drop_vars(["p_phase", "s_phase"])
         buf = pyio.BytesIO()
-        rio.write_travel_time_table(bare, buf)
+        rio.write_travel_time_table(t, buf)
         assert buf.getvalue().decode().splitlines()[0].endswith(" P S")
+        # the file's own phase names, and one name for every node
+        again = tmp_path / "again.txt"
+        rio.write_travel_time_table(
+            back.assign(phase_name=("phase", ["p", "s"])), again
+        )
+        assert again.read_text().splitlines()[-1].endswith(" p s")
 
     @pytest.mark.parametrize(
         "text",
@@ -167,7 +172,7 @@ class TestTravelTimeTable:
     def test_rejects_other_datasets(self, tmp_path):
         t = real.travel_time_table((VP, VS), max_distance=5_000.0, max_depth=2_000.0)
         with pytest.raises(ValueError, match="travel-time table"):
-            rio.write_travel_time_table(t.drop_vars("s_time"), tmp_path / "x")
+            rio.write_travel_time_table(t.drop_vars("time"), tmp_path / "x")
 
 
 @pytest.fixture(scope="module")

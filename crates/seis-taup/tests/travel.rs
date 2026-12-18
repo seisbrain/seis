@@ -129,9 +129,9 @@ const SPECIAL: &[&str] = &[
     "2kmps", "5.5kmps", "20kmps", "P410s", "S660p", "Pv410P", "Sv660S", "PvmP", "SvmS", "p^410P",
     "s^660S", "P^410P", "P^mP", "S^cS", "Pg", "Sg", "Pn", "Sn", "Pb", "Sb", "PmP", "SmS", "PcP",
     "ScS", "PcS", "ScP", "PKKP", "SKKS", "PKKKP", "PKIKKIKP", "Ped", "Sed", "pPed", "PKPPKP",
-    "P'P'", "S'S'", "PKPbc", "PP", "SS", "PPP", "SSS", "PS", "SP", "pP", "sP", "sS", "pS", "PvcP",
-    "PvicP", "PKvicKP", "PKiKKiKP", "PIP", "PKIIKP", "PKJJKP", "SKJKP", "PKJKS", "Pcp", "Pcs",
-    "PK^cKP", "PKI^iIKP", "P300s", "P1000P", "PKP200P",
+    "P'P'", "S'S'", "PP", "SS", "PPP", "SSS", "PS", "SP", "pP", "sP", "sS", "pS", "PvcP", "PvicP",
+    "PKvicKP", "PKiKKiKP", "PIP", "PKIIKP", "PKJJKP", "SKJKP", "PKJKS", "Pcp", "Pcs", "PK^cKP",
+    "PKI^iIKP", "P300s", "P1000P", "PKP200P",
 ];
 
 #[test]
@@ -499,12 +499,35 @@ fn every_short_phase_name() {
         .filter(|n| seis_taup::phase::tokenize(n).is_ok())
         .collect();
     assert!(readable.len() > 1000);
+    // a name must end in a leg that reaches the receiver: one that ends
+    // in a reflection, at an interface or in the core is refused
+    let (accepted, refused): (Vec<String>, Vec<String>) = readable
+        .into_iter()
+        .partition(|n| seis_taup::phase::phase_legs(n).is_ok());
+    assert!(refused.len() > 1000, "{}", refused.len());
+    for name in [
+        "Pv410", "Sv410", "Pvi", "PKi", "PKKdiff", "PP^410", "P410", "PK", "Pm", "PKPbc",
+    ] {
+        let got = seis_taup::phase::phase_legs(name);
+        assert!(matches!(got, Err(TaupError::Phase(_))), "{name}");
+    }
     let no_core = Model::from_profile("crust", &crust_profile()).unwrap();
     let models = [
         builtin("iasp91").unwrap(),
         builtin("prem").unwrap(),
         Arc::new(no_core),
     ];
+    for name in &refused {
+        let tt = travel_times(
+            &models[0],
+            &[0.0],
+            &[0.0],
+            &[10.0],
+            std::slice::from_ref(name),
+        );
+        assert!(matches!(tt, Err(TaupError::Phase(_))), "{name}: {tt:?}");
+    }
+    let distances = [10.0, 30.0, 150.0];
     for m in &models {
         for (s, r) in [
             (0.0, 0.0),
@@ -513,20 +536,42 @@ fn every_short_phase_name() {
             (3500.0, 0.0),
             (5500.0, 200.0),
         ] {
-            let tt = travel_times(m, &[s, s], &[r, r], &[30.0, 150.0], &readable).unwrap();
-            assert!(tt.rows.iter().all(|row| row.time.is_finite()));
+            let tt = travel_times(m, &[s; 3], &[r; 3], &distances, &accepted).unwrap();
             assert!(!tt.rows.is_empty());
-            // no phase's arrivals fail to compute (travel_times would drop
+            for row in &tt.rows {
+                let finite = row.time.is_finite()
+                    && row.takeoff_angle.is_finite()
+                    && row.incident_angle.is_finite();
+                assert!(finite, "{} {s} {r}: {row:?}", tt.names[row.phase]);
+            }
+            // no phase's arrivals fail to compute (travel_times would skip
             // them; PORTING.md deviation 8)
-            let (phases, _) = m.phases(&readable, s, r).unwrap();
+            let (phases, _) = m.phases(&accepted, s, r).unwrap();
             for ph in phases.iter().filter(|p| p.exists()) {
-                for d in [30.0, 150.0] {
+                for d in distances {
                     let got = ph.calc_time(d, seis_taup::RAY_PARAM_TOL);
                     assert!(got.is_ok(), "{} {s} {r} {d}: {got:?}", ph.name);
                 }
             }
         }
     }
+}
+
+/// A name ending at a reflector is refused, not taken for a ray that stops
+/// there: `Pv410` (a slip for `Pv410p`) would arrive 6.9 s before P at
+/// 10 degrees and win the first arrival.
+#[test]
+fn names_that_end_at_a_reflector_are_refused() {
+    let m = builtin("iasp91").unwrap();
+    let both = names(&["P", "Pv410"]);
+    let got = first_arrivals(&m, &[10.0], &[0.0], 0.0, &both);
+    assert!(matches!(&got, Err(TaupError::Phase(e)) if e.contains("Pv410 ends in v410")));
+    let got = travel_times(&m, &[0.0], &[0.0], &[10.0], &both);
+    assert!(matches!(got, Err(TaupError::Phase(_))));
+    let got = travel_times(&m, &[0.0], &[0.0], &[10.0], &names(&[""]));
+    assert!(matches!(got, Err(TaupError::Phase(e)) if e.contains("empty")));
+    let p = first_arrivals(&m, &[10.0], &[0.0], 0.0, &names(&["P", "Pv410p"])).unwrap();
+    assert!((p.time[0] - 144.896).abs() < 1e-3, "{}", p.time[0]);
 }
 
 /// Cases where ObsPy 1.5.2 raises (PORTING.md, deviations): a receiver or a

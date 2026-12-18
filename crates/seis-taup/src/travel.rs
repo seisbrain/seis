@@ -17,7 +17,8 @@ use crate::velocity::{Profile, VelocityModel, parse_nd, parse_tvel};
 /// The bits of a source and a receiver depth (a key of the cache).
 type DepthKey = (u64, u64);
 
-/// Phase names a model cannot have, with the reason.
+/// Phase names left out (the model cannot have them, or their arrivals
+/// cannot be computed), with the reason.
 pub type Skipped = Vec<(String, String)>;
 
 /// Number of depth-corrected models a [`Model`] keeps.
@@ -263,8 +264,9 @@ pub struct TravelTimes {
     pub purist_names: Vec<String>,
     /// The arrivals, by query, then by time.
     pub rows: Vec<Row>,
-    /// Phases the model cannot have, with the reason, without repeats.
-    pub skipped: Vec<(String, String)>,
+    /// Phases left out (the model cannot have them, or their arrivals
+    /// cannot be computed), with the reason, without repeats.
+    pub skipped: Skipped,
 }
 
 fn key(x: f64) -> u64 {
@@ -300,27 +302,29 @@ fn check_query_depth(depth: f64, radius: f64, what: &str, k: usize) -> Result<()
 fn checked_names(names: &[String]) -> Result<Vec<String>> {
     let names = phase_names(names);
     for name in &names {
-        crate::phase::tokenize(name)?;
+        crate::phase::phase_legs(name)?;
     }
     Ok(names)
 }
 
 /// The arrivals of `phases` at `degrees`, by time (the order of `phases`
 /// and of each phase's arrivals among exactly equal times), with the
-/// index of the phase in `phases`. A phase whose arrival cannot be
-/// computed has none.
-fn arrivals_at(phases: &[SeismicPhase], degrees: f64) -> Vec<(usize, Arrival)> {
+/// index of the phase in `phases`. A phase whose arrivals cannot be
+/// computed has none: it is in the second list, with the reason.
+fn arrivals_at(phases: &[SeismicPhase], degrees: f64) -> (Vec<(usize, Arrival)>, Skipped) {
     let mut out = vec![];
+    let mut skipped = vec![];
     for (i, ph) in phases.iter().enumerate() {
         if !ph.exists() {
             continue;
         }
-        if let Ok(arrivals) = ph.calc_time(degrees, crate::phase::RAY_PARAM_TOL) {
-            out.extend(arrivals.into_iter().map(|a| (i, a)));
+        match ph.calc_time(degrees, crate::phase::RAY_PARAM_TOL) {
+            Ok(arrivals) => out.extend(arrivals.into_iter().map(|a| (i, a))),
+            Err(e) => add_skipped(&mut skipped, vec![(ph.name.clone(), e.to_string())]),
         }
     }
     out.sort_by(|a, b| a.1.time.total_cmp(&b.1.time));
-    out
+    (out, skipped)
 }
 
 fn add_skipped(all: &mut Vec<(String, String)>, new: Vec<(String, String)>) {
@@ -411,11 +415,16 @@ where
             .par_iter()
             .map(|&id| -> Result<Done> {
                 let (s, r) = pairs[id];
-                let (phases, skip) = model.phases(&names, s, r)?;
-                let results = queries_of[id]
+                let (phases, mut skip) = model.phases(&names, s, r)?;
+                let found: Vec<_> = queries_of[id]
                     .par_iter()
                     .map(|&k| (k, arrivals_at(&phases, query(k).distance)))
                     .collect();
+                let mut results = Vec::with_capacity(found.len());
+                for (k, (arrivals, s)) in found {
+                    add_skipped(&mut skip, s);
+                    results.push((k, arrivals));
+                }
                 let about = phases
                     .iter()
                     .map(|p| (phase_index[p.name.as_str()], p.purist_name.clone()))
@@ -482,8 +491,9 @@ pub struct FirstArrivals {
     pub takeoff_angle: Vec<f64>,
     /// Incidence angle (degrees from up).
     pub incident_angle: Vec<f64>,
-    /// Phases the model cannot have, with the reason, without repeats.
-    pub skipped: Vec<(String, String)>,
+    /// Phases left out (the model cannot have them, or their arrivals
+    /// cannot be computed), with the reason, without repeats.
+    pub skipped: Skipped,
 }
 
 /// The first arrival among the phases `names` (expanded with
@@ -560,8 +570,10 @@ where
             let column = (0..nx)
                 .map(|i| {
                     let d = dist(i);
-                    let first = |phases: &[SeismicPhase]| {
-                        arrivals_at(phases, d).into_iter().next().map(|(_, a)| a)
+                    let mut first = |phases: &[SeismicPhase]| {
+                        let (arrivals, s) = arrivals_at(phases, d);
+                        add_skipped(&mut skipped, s);
+                        arrivals.into_iter().next().map(|(_, a)| a)
                     };
                     let direct = first(&phases);
                     let back = first(&reversed).map(|a| Arrival {

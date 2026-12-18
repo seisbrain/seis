@@ -317,29 +317,40 @@ def test_travel_times_skips_and_clamps(synthetic):
 
 
 def test_travel_times_receivers_below_and_above(synthetic):
+    """The model hangs at each station's ground by default, or at ``datum``
+    (as in seis.greens): a source's model depth is ``depth + datum``, a
+    receiver's ``datum - elevation`` (found by review: stations above sea
+    level were moved down to it without a word)."""
     chans = core.channel_table(synthetic.inventory)
-    chans = chans.assign(
-        elevation=np.where(
-            chans["station"] == chans["station"].iloc[0], -3000.0, 1000.0
-        )
-    )
-    df = taup.travel_times(synthetic.catalog[:1], chans, CRUST, phases="ttp")
+    first, last = chans["station"].iloc[0], chans["station"].iloc[-1]
+    chans = chans.assign(elevation=np.where(chans["station"] == first, -3000.0, 1000.0))
     origin = core.select.reference_origins(core.to_tables(synthetic.catalog[:1])).iloc[
         0
     ]
-    for st, rd in (
-        (chans["station"].iloc[0], 3000.0),
-        (chans["station"].iloc[-1], 0.0),
+    for datum, cases in (
+        (None, ((first, -3000.0, 0.0), (last, 1000.0, 0.0))),
+        (1500.0, ((first, 1500.0, 4500.0), (last, 1500.0, 500.0))),
     ):
-        row = df[df["station"] == st].iloc[0]
-        r = taup.travel_times_arrays(
-            origin["depth"],
-            row["distance"],
-            receiver_depth=rd,
-            phases="ttp",
-            velocity_model=CRUST,
+        df = taup.travel_times(
+            synthetic.catalog[:1], chans, CRUST, phases="ttp", datum=datum
         )
-        assert row["travel_time"] == r["time"][0]
+        for st, top, rd in cases:
+            row = df[df["station"] == st].iloc[0]
+            r = taup.travel_times_arrays(
+                origin["depth"] + top,
+                row["distance"],
+                receiver_depth=rd,
+                phases="ttp",
+                velocity_model=CRUST,
+            )
+            assert row["travel_time"] == r["time"][0]
+    with pytest.raises(ValueError, match=r"above the model's top .* higher datum"):
+        taup.travel_times(synthetic.catalog[:1], chans, CRUST, phases="P", datum=0.0)
+    with pytest.raises(ValueError, match="datum must be finite"):
+        taup.travel_times(synthetic.catalog[:1], chans, CRUST, datum=np.nan)
+    # a source above an ocean-bottom station's ground is moved down to it
+    with pytest.warns(taup.DepthClampedWarning, match="above the model's top"):
+        taup.travel_times(synthetic.catalog[:1], chans.assign(elevation=-1e5), CRUST)
 
 
 # ---------------------------------------------------------------- tables
@@ -373,7 +384,7 @@ def test_travel_time_table():
 def test_travel_time_table_phase_lists():
     t = taup.travel_time_table(
         CRUST,
-        phases={"Pg": ["Pg"], "first": ["p", "P", "Pn", "Pg"]},
+        grid_phases={"Pg": ["Pg"], "first": ["p", "P", "Pn", "Pg"]},
         grid_spacing=10000.0,
         max_distance=300000.0,
         max_depth=10000.0,
@@ -381,10 +392,10 @@ def test_travel_time_table_phase_lists():
     assert t.phase.values.tolist() == ["Pg", "first"]
     pg, first = t.time.sel(phase="Pg"), t.time.sel(phase="first")
     assert bool(((first <= pg) | pg.isnull()).all()) and bool(first.notnull().all())
-    with pytest.raises(ValueError, match="mapping"):
-        taup.travel_time_table(phases=["P"])
+    with pytest.raises(ValueError, match="grid_phases is a mapping"):
+        taup.travel_time_table(grid_phases=["P"])
     with pytest.raises(ValueError, match="labels"):
-        taup.travel_time_table(phases={"": ["P"]})
+        taup.travel_time_table(grid_phases={"": ["P"]})
     with pytest.raises(ValueError, match="grid_spacing"):
         taup.travel_time_table(grid_spacing=0.0)
     with pytest.raises(ValueError, match="max_depth"):
@@ -455,6 +466,105 @@ def test_grids_locate_with_nonlinloc(synthetic):
 def test_grids_errors(synthetic):
     with pytest.raises(ValueError, match="no stations"):
         taup.travel_time_grids(core.channel_table(synthetic.inventory).iloc[:0])
+
+
+def test_grids_keep_station_elevations(synthetic):
+    """Grids hang the model at each station's ground, or at ``datum``: the
+    depth axis (below sea level) starts at the model's top and the source
+    attr is the receiver's depth below sea level, as NonLinLoc's (found by
+    review: a station at 2000 m was moved down to sea level, 0.4 s early,
+    and events above sea level were off its grid)."""
+    chans = core.channel_table(synthetic.inventory)
+    high = chans["station"].iloc[0]
+    chans = chans.assign(elevation=np.where(chans["station"] == high, 2000.0, 0.0))
+    kw = {"grid_spacing": 1000.0, "max_distance": 30000.0, "max_depth": 10000.0}
+
+    def pick(grids, station):
+        return next(g for (label, ph), g in grids.items() if f"_{station}_" in label)
+
+    grids = taup.travel_time_grids(chans, CRUST, **kw)
+    up, low = pick(grids, high), pick(grids, chans["station"].iloc[-1])
+    assert up.depth.values[0] == -2000.0 and up.depth.values[-1] >= 10000.0
+    assert up.attrs["source"][2] == -2000.0
+    assert math.copysign(1.0, low.depth.values[0]) == 1.0 == low.depth.values[1] / 1e3
+    table = taup.travel_time_table(CRUST, **{**kw, "max_depth": 12000.0})
+    want = table.time.sel(phase="P", distance=10000.0, depth=7000.0).item()
+    assert up.sel(distance=10000.0, depth=5000.0).item() == want
+    # a common datum: every grid from -datum, the receivers buried below it
+    grids = taup.travel_time_grids(chans, CRUST, datum=2500.0, **kw)
+    up, low = pick(grids, high), pick(grids, chans["station"].iloc[-1])
+    assert up.depth.values[0] == low.depth.values[0] == -2500.0
+    assert (up.attrs["source"][2], low.attrs["source"][2]) == (-2000.0, 0.0)
+    table = taup.travel_time_table(
+        CRUST, **{**kw, "max_depth": 13000.0}, receiver_depth=500.0
+    )
+    want = table.time.sel(phase="P", distance=10000.0, depth=7000.0).item()
+    assert up.sel(distance=10000.0, depth=4500.0).item() == want
+    with pytest.raises(ValueError, match="higher datum"):
+        taup.travel_time_grids(chans, CRUST, datum=1000.0, **kw)
+    # ocean-bottom stations: the grids start at the sea floor
+    deep = chans.assign(elevation=-3000.0)
+    with pytest.raises(ValueError, match="max_depth is above the model's top"):
+        taup.travel_time_grids(deep, CRUST, **{**kw, "max_depth": 2000.0})
+    grids = taup.travel_time_grids(deep, CRUST, **kw)
+    assert next(iter(grids.values())).depth.values[0] == 3000.0
+
+
+def test_phase_names_must_end_at_the_receiver():
+    """A name ending at a reflector is refused, not taken for a ray that
+    stops there (found by review: ``Pv410`` won P's first arrival by 6.9 s
+    with a NaN incidence angle)."""
+    with pytest.raises(ValueError, match="Pv410 ends in v410"):
+        taup.travel_time_table(
+            grid_phases={"P": ["P"], "Pmix": ["P", "Pv410"]},
+            max_distance=2000.0,
+            max_depth=2000.0,
+        )
+    for name in ("Pv410", "PKi", "PKKdiff", "PP^410", ""):
+        with pytest.raises(ValueError, match="invalid phase name"):
+            taup.travel_times_arrays(0.0, 10 * DEG, phases=[name])
+
+
+def test_small_planets_and_the_antipode(tmp_path, synthetic):
+    """A crustal .nd read as a TauP profile is refused (found by review: a
+    planet of 60 km, P at 300 km in 12 s), and so is a table past the
+    antipode."""
+    crust = tmp_path / "crust.nd"
+    crust.write_text("0 5.8 3.3\n20 5.8 3.3\n20 6.5 3.75\n35 6.5 3.75\n60 8 4.5\n")
+    with pytest.raises(ValueError, match=r"radius 60000 m.*read_velocity_model"):
+        taup.travel_time_table(crust)
+    layered = sio.read_velocity_model(crust, gradient_step=1000.0)
+    t = taup.travel_time_table(layered, max_distance=300000.0, max_depth=10000.0)
+    assert t.time.sel(phase="P", distance=300000.0, depth=0.0).item() > 40.0
+    profile = taup.io.read_nd(crust)
+    with pytest.raises(ValueError, match="radius attr"):
+        taup.travel_times_arrays(
+            0.0, 1000.0, velocity_model=profile.assign_attrs(radius=1.0)
+        )
+    small = taup.travel_times_arrays(
+        0.0, 1000.0, phases="P", velocity_model=profile.assign_attrs(radius=60000.0)
+    )
+    assert np.isfinite(small["time"]).all()
+    with pytest.raises(ValueError, match="past the antipode"):
+        taup.travel_time_table(max_distance=math.pi * R + 1.0)
+    with pytest.raises(ValueError, match="past the antipode"):
+        taup.travel_time_grids(
+            synthetic.inventory, max_distance=2.1e7, max_depth=1000.0
+        )
+
+
+def test_unknown_model_names():
+    """An unknown model name is a ValueError naming the bundled models, not
+    a FileNotFoundError (found by review)."""
+    from seis.taup.compat import TauPyModel
+
+    for name in ("iasp92", "ak135f", "jb"):
+        with pytest.raises(ValueError, match=r"unknown model .*ak135, iasp91, prem"):
+            taup.travel_times_arrays(0.0, 1000.0, velocity_model=name)
+        with pytest.raises(ValueError, match="obspy/taup/data"):
+            TauPyModel(name)
+    with pytest.raises(FileNotFoundError):
+        taup.travel_times_arrays(0.0, 1000.0, velocity_model="models/iasp92")
 
 
 # ---------------------------------------------------------------- files
@@ -551,7 +661,7 @@ def test_tables_of_a_deeper_receiver():
 def test_tables_warn_skipped_phases_once(synthetic):
     with pytest.warns(taup.PhaseSkippedWarning, match="0kmps") as record:
         table = taup.travel_time_table(
-            phases={"P": ["0kmps", "p", "P"], "S": ["0kmps", "s", "S"]},
+            grid_phases={"P": ["0kmps", "p", "P"], "S": ["0kmps", "s", "S"]},
             max_distance=2000.0,
             max_depth=2000.0,
         )
@@ -560,7 +670,7 @@ def test_tables_warn_skipped_phases_once(synthetic):
     with pytest.warns(taup.PhaseSkippedWarning) as record:
         taup.travel_time_grids(
             synthetic.inventory,
-            phases={"P": ["0kmps", "p", "P"]},
+            grid_phases={"P": ["0kmps", "p", "P"]},
             max_distance=2000.0,
             max_depth=2000.0,
         )

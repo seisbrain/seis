@@ -31,7 +31,6 @@ from seis.core.stations import (
     StationsLike,
     channel_table,
     first_channels,
-    receiver_elevation,
     warn_split_positions,
 )
 from seis.core.tables import to_tables
@@ -49,7 +48,8 @@ Defaults of the keywords left ``None`` (read-only): ``velocity_model``
 (iasp91), ``phases`` (TauP's ``ttall``), ``receiver_depth`` (m) and, for
 `travel_time_table()` and `travel_time_grids()`, ``grid_phases`` (P the
 first of TauP's ``ttp`` phases, S of ``tts``), ``grid_spacing``,
-``max_distance`` and ``max_depth`` (m).
+``max_distance`` and ``max_depth`` (m). Each key is the keyword it is the
+default of.
 """
 
 LIMITS = MappingProxyType(dict(_taup.LIMITS))
@@ -67,6 +67,10 @@ MODELS = tuple(_taup.BUILTIN)
 PROFILE_DIM = "point"
 """The dim of a TauP profile (`seis.taup.io.read_nd()`): its points."""
 
+# Smallest planet (radius, m) a TauP profile may describe unless its attrs
+# state the radius: a profile runs from the surface to the planet's centre,
+# so a crustal model read as one would be a planet tens of km across.
+_MIN_RADIUS = 1.0e6
 _PROFILE_VARIABLES = ("depth", "vp", "vs")
 _DISCONTINUITIES = ("moho", "cmb", "iocb")
 _CACHE: OrderedDict[bytes, object] = OrderedDict()
@@ -101,6 +105,29 @@ def _floats(model: xr.Dataset, name: str) -> np.ndarray:
     return np.ascontiguousarray(values, dtype=np.float64)
 
 
+def _check_radius(model: xr.Dataset, depth: np.ndarray) -> None:
+    """Refuse a profile of a planet under ``_MIN_RADIUS``, unless its attrs
+    state that radius."""
+    radius = float(depth.max()) if depth.size else 0.0
+    stated = model.attrs.get("radius")
+    if stated is not None:
+        if float(stated) != radius:
+            raise ValueError(
+                f"the profile's radius attr ({stated} m) is not its deepest "
+                f"point ({radius} m), the planet's centre"
+            )
+        return
+    if not radius >= _MIN_RADIUS:
+        raise ValueError(
+            "a TauP profile runs from the surface to the planet's centre, so this "
+            f"one is a planet of radius {radius:g} m. For a crustal or regional "
+            "model, give a layered model (seis.io.read_velocity_model(path, "
+            "gradient_step=...)), which seis.taup extends to the centre of a "
+            f"planet of {geo.EARTH_RADIUS:g} m; a profile of a planet under "
+            f"{_MIN_RADIUS:g} m states its radius in attrs['radius']"
+        )
+
+
 def _profile_model(model: xr.Dataset):
     """The binding's model of a TauP profile, built once per content."""
     missing = [n for n in _PROFILE_VARIABLES if n not in model.variables]
@@ -109,6 +136,7 @@ def _profile_model(model: xr.Dataset):
     if any(model[n].dims != (PROFILE_DIM,) for n in _PROFILE_VARIABLES):
         raise ValueError("a TauP profile has depth, vp and vs on the single dim point")
     depth, vp, vs = (_floats(model, n) for n in _PROFILE_VARIABLES)
+    _check_radius(model, depth)
     name = str(model.attrs.get("name", "seis"))
     bounds = []
     for k in _DISCONTINUITIES:
@@ -187,6 +215,18 @@ def _model(velocity_model=None):
     value = DEFAULTS.value("velocity_model", velocity_model)
     if isinstance(value, str) and value.lower() in MODELS:
         return _taup.Model.builtin(value)
+    if (
+        isinstance(value, str)
+        and not os.path.splitext(value)[1]
+        and not os.path.dirname(value)
+        and not os.path.exists(value)
+    ):
+        raise ValueError(
+            f"velocity_model: unknown model {value!r}; the bundled models are "
+            f"{', '.join(MODELS)}, or give the path of a model file (ObsPy's "
+            "other models, such as ak135f_no_mud, jb or sp6, are the .nd files "
+            "in obspy/taup/data)"
+        )
     if isinstance(value, str | os.PathLike):
         value = _read_model(value)
     if is_profile(value):
@@ -216,16 +256,16 @@ def _phase_list(phases, default: str = "phases") -> list[str]:
     return out
 
 
-def _grid_phases(phases) -> dict[str, list[str]]:
-    """Label to phase list of `travel_time_table()`'s ``phases``."""
-    phases = DEFAULTS.value("grid_phases", phases)
-    if not isinstance(phases, Mapping) or not phases:
+def _grid_phases(grid_phases) -> dict[str, list[str]]:
+    """Label to phase list of `travel_time_table()`'s ``grid_phases``."""
+    grid_phases = DEFAULTS.value("grid_phases", grid_phases)
+    if not isinstance(grid_phases, Mapping) or not grid_phases:
         raise ValueError(
-            "phases is a mapping of labels to phase lists, such as "
-            f"{{'P': ['p', 'P', 'Pn']}}, not {phases!r}"
+            "grid_phases is a mapping of labels to phase lists, such as "
+            f"{{'P': ['p', 'P', 'Pn']}}, not {grid_phases!r}"
         )
     out = {}
-    for label, names in phases.items():
+    for label, names in grid_phases.items():
         if not isinstance(label, str) or not label:
             raise ValueError(f"phase labels must be non-empty text, not {label!r}")
         out[label] = _phase_list(names)
@@ -235,7 +275,7 @@ def _grid_phases(phases) -> dict[str, list[str]]:
 def _warn_skipped(skipped) -> None:
     aw.warn_events(
         PhaseSkippedWarning,
-        "left out, as the model cannot have them",
+        "left out, as the model cannot have them or their arrivals cannot be computed",
         [f"{name} ({reason})" for name, reason in skipped],
         noun="phase(s)",
         count=len(skipped),
@@ -286,16 +326,22 @@ def travel_times_arrays(
     phases : str or sequence of str, default ("ttall",)
         TauP phase names (any of TauP's: ``P``, ``pP``, ``PcP``, ``PKiKP``,
         ``Pdiff``, ``P'P'``, ``4kmps``, ``Pv410p``, ...) or groups
-        (``ttp``, ``tts``, ``ttp+``, ``tts+``, ``ttbasic``, ``ttall``).
+        (``ttp``, ``tts``, ``ttp+``, ``tts+``, ``ttbasic``, ``ttall``). A
+        name ends with a leg that reaches the receiver, a P or S leg
+        (``Pv410p``, not ``Pv410``, which ends at the reflector).
     velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
         A bundled model by name (`MODELS`, any case); the path of a TauP
         ``.nd`` or ``.tvel`` file (by its extension, read with
         `seis.taup.io.read_nd()` or `seis.taup.io.read_tvel()`) or of any
         1D model file `seis.io.read_velocity_model()` reads; a TauP profile
-        (a Dataset on the dim ``point``, as those readers return); or a 1D
-        layered model (`seis.core.velocity.layered_model()`), which becomes
-        a planet of `seis.core.geo.EARTH_RADIUS` m, each layer constant and
-        the last down to the centre, cut at sea level. A model is built on
+        (a Dataset on the dim ``point``, as those readers return), which
+        runs from the surface to the planet's centre, so a profile of a
+        planet under 1000 km is refused unless its attrs state the radius
+        (``radius``, m); or a 1D layered model
+        (`seis.core.velocity.layered_model()`, which a crustal ``.nd`` file
+        read with `seis.io.read_velocity_model()` is), which becomes a planet
+        of `seis.core.geo.EARTH_RADIUS` m, each layer constant and the last
+        down to the centre, cut at sea level. A model is built on
         first use: a bundled one once per process, any other once per
         content (the last 16 are kept), and each keeps its corrections for
         the last 128 pairs of source and receiver depths.
@@ -319,10 +365,11 @@ def travel_times_arrays(
     Raises
     ------
     ValueError
-        For an unknown phase name, depths outside the model (negative, or at
-        or below its centre), a distance that is not finite, inputs that do
-        not broadcast or are not 1D, more queries than
-        ``LIMITS["max_queries"]``, or a model that is not valid.
+        For an unknown phase name or one that does not end at the receiver,
+        an unknown model name, depths outside the model (negative, or at or
+        below its centre), a distance that is not finite, inputs that do not
+        broadcast or are not 1D, more queries than ``LIMITS["max_queries"]``,
+        or a model that is not valid (a profile of a planet under 1000 km).
 
     Examples
     --------
@@ -350,8 +397,7 @@ def travel_times_arrays(
 
 
 def _event_rows(catalog):
-    """The events' reference origins with a usable position, and their depth
-    (m, at least 0)."""
+    """The events' reference origins with a usable position."""
     tables = to_tables(catalog, read_picks=False)
     ref = reference_origins(tables)
     position = ref[["latitude", "longitude", "depth"]].to_numpy(dtype=np.float64)
@@ -363,15 +409,40 @@ def _event_rows(catalog):
         ref.loc[~usable, "event_id"],
         stacklevel=3,
     )
-    ref = ref[usable].reset_index(drop=True)
-    depth = ref["depth"].to_numpy(dtype=np.float64)
-    aw.warn_events(
-        DepthClampedWarning,
-        "above sea level, moved down to it (the model's surface)",
-        ref.loc[depth < 0, "event_id"],
-        stacklevel=3,
-    )
-    return ref, np.maximum(depth, 0.0)
+    return ref[usable].reset_index(drop=True)
+
+
+def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray]:
+    """
+    The model's top at each row's station (m above sea level: ``datum``, or
+    the station's ground, its elevation, if None) and the depth of its
+    receiver (the elevation less the burial depth) below that top (m), as
+    `seis.greens` places them. Missing elevations and burial depths count
+    as 0.
+    """
+
+    def column(name):
+        x = table[name].to_numpy(dtype=np.float64)
+        return np.where(np.isnan(x), 0.0, x)
+
+    ground = column("elevation")
+    if datum is None:
+        top = ground
+    else:
+        datum = float(datum)
+        if not math.isfinite(datum):
+            raise ValueError(f"datum must be finite, not {datum}")
+        top = np.full(len(table), datum)
+    depth = top - (ground - column("depth"))
+    above = np.flatnonzero(depth < 0)
+    if len(above):
+        i = above[0]
+        name = ".".join(str(table[c].iloc[i]) for c in ("network", "station"))
+        raise ValueError(
+            f"station {name}'s receiver is above the model's top ({top[i]} m "
+            "above sea level): give a higher datum"
+        )
+    return top, depth
 
 
 @cite("buland1983", "crotwell1999")
@@ -381,6 +452,7 @@ def travel_times(
     velocity_model=None,
     *,
     phases: str | Sequence[str] | None = None,
+    datum: float | None = None,
 ) -> pd.DataFrame:
     """
     Compute the arrivals of seismic phases from events at stations.
@@ -388,25 +460,30 @@ def travel_times(
     Each event's reference origin (its preferred one, else its last) is the
     source; each station's first channel (`seis.core.stations`) is the
     receiver. Distances are great-circle arcs on the model's sphere (TauP's
-    and ObsPy's, without ellipticity corrections).
+    and ObsPy's, without ellipticity corrections). The model's surface hangs
+    at ``datum`` (as in `seis.greens`): a source's depth in the model is its
+    ``depth + datum``, a receiver's ``datum - (elevation - burial depth)``.
 
     Parameters
     ----------
     catalog : Catalog, EventTables or Mapping
         Anything `seis.core.tables.to_tables()` reads. Events without a
         reference origin with a time and a position are left out with an
-        `EventSkippedWarning`; sources above sea level are moved down to it
-        with a `DepthClampedWarning`.
+        `EventSkippedWarning`; sources above the model's top are moved down
+        to it with a `DepthClampedWarning`.
     stations : Inventory or DataFrame
         Station coordinates (`seis.core.stations.channel_table()`); one
         receiver per network and station, at its first channel's elevation
-        less its burial depth, placed on the surface when above sea level
-        (TauP's models start at sea level) and on the surface when the
-        elevation is missing.
+        less its burial depth (missing ones count as 0).
     velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
         The model, as for `travel_times_arrays()`.
     phases : str or sequence of str, default ("ttall",)
         TauP phase names or groups, as for `travel_times_arrays()`.
+    datum : float, optional
+        Elevation of the model's surface (m above sea level). If None, each
+        station's ground (its elevation): each source-station pair then sees
+        the model below that station. With a datum, every receiver must be
+        at or below it.
 
     Returns
     -------
@@ -421,15 +498,14 @@ def travel_times(
     Raises
     ------
     ValueError
-        As `travel_times_arrays()`, or for an arrival after 2262 (the end of
-        ``datetime64[ns]``).
+        As `travel_times_arrays()`, for a receiver above ``datum``, or for an
+        arrival after 2262 (the end of ``datetime64[ns]``).
     """
     tm = _model(velocity_model)
     names = _phase_list(phases)
-    ref, source_depth = _event_rows(catalog)
+    ref = _event_rows(catalog)
     chans = first_channels(channel_table(stations)).reset_index(drop=True)
-    elevation = receiver_elevation(chans)
-    receiver_depth = np.maximum(np.nan_to_num(-elevation, nan=0.0), 0.0)
+    top, receiver_depth = _tops(chans, datum)
     ne, ns = len(ref), len(chans)
     if ne * ns > LIMITS["max_queries"]:
         raise ValueError(
@@ -444,7 +520,15 @@ def travel_times(
     slon = chans["longitude"].to_numpy(dtype=np.float64)
     angle = geo.distance(lat[e], lon[e], slat[s], slon[s]) / geo.EARTH_RADIUS
     distance = angle * tm.radius
-    out = tm.travel_times(source_depth[e], distance, receiver_depth[s], names)
+    source_depth = ref["depth"].to_numpy(dtype=np.float64)[e] + top[s]
+    aw.warn_events(
+        DepthClampedWarning,
+        "above the model's top, moved down to it",
+        ref["event_id"].iloc[np.unique(e[source_depth < 0])],
+        stacklevel=2,
+    )
+    source_depth = np.maximum(source_depth, 0.0)
+    out = tm.travel_times(source_depth, distance, receiver_depth[s], names)
     _warn_skipped(out.pop("skipped"))
     k = out.pop("index")
     ev, st = e[k], s[k]
@@ -471,12 +555,17 @@ def travel_times(
 # ---------------------------------------------------------------- tables
 
 
-def _count(name: str, reach, spacing: float) -> int:
+def _reach(name: str, value) -> float:
+    """The reach ``name`` of a table's axis (m), its default if None."""
+    value = float(DEFAULTS.value(name, value))
+    if not (math.isfinite(value) and value > 0):
+        raise ValueError(f"{name} must be finite and > 0, got {value!r}")
+    return value
+
+
+def _count(name: str, reach: float, spacing: float) -> int:
     """Number of nodes 0, spacing, ... up to the first at or beyond
     ``reach``."""
-    reach = float(DEFAULTS.value(name, reach))
-    if not (math.isfinite(reach) and reach > 0):
-        raise ValueError(f"{name} must be finite and > 0, got {reach!r}")
     ratio = reach / spacing
     if not ratio <= LIMITS["max_queries"]:
         raise ValueError(
@@ -486,11 +575,25 @@ def _count(name: str, reach, spacing: float) -> int:
     return max(math.ceil(round(ratio, 9)), 1) + 1
 
 
-def _axes(max_distance, max_depth, spacing: float) -> tuple[np.ndarray, np.ndarray]:
-    """The distance and depth axes of a table, checked before they are
-    made."""
-    nx = _count("max_distance", max_distance, spacing)
-    nz = _count("max_depth", max_depth, spacing)
+def _axes(
+    max_distance, max_depth, spacing: float, radius: float, top: float = 0.0
+) -> tuple[np.ndarray, np.ndarray]:
+    """The distance and depth axes of a table (m; the depths below the
+    model's top, ``top`` m above sea level, down to ``max_depth`` m below
+    sea level), checked before they are made."""
+    reach = _reach("max_distance", max_distance)
+    if reach > math.pi * radius:
+        raise ValueError(
+            f"max_distance ({reach:g} m) is past the antipode ({math.pi * radius:g} "
+            "m along the model's surface), where distances wrap"
+        )
+    nx = _count("max_distance", reach, spacing)
+    bottom = _reach("max_depth", max_depth) + top
+    if not bottom > 0:
+        raise ValueError(
+            f"max_depth is above the model's top ({-top:g} m below sea level)"
+        )
+    nz = _count("max_depth", bottom, spacing)
     if nx * nz > LIMITS["max_queries"]:
         raise ValueError(
             f"a table of {nx} distances and {nz} depths has more than "
@@ -534,7 +637,7 @@ _TABLE_ATTRS = {
 def travel_time_table(
     velocity_model=None,
     *,
-    phases: Mapping[str, Sequence[str]] | None = None,
+    grid_phases: Mapping[str, Sequence[str]] | None = None,
     grid_spacing: float | None = None,
     max_distance: float | None = None,
     max_depth: float | None = None,
@@ -555,18 +658,19 @@ def travel_time_table(
     ----------
     velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
         The model, as for `travel_times_arrays()`.
-    phases : mapping of str to sequence of str, default {"P": ("ttp",), "S": ("tts",)}
-        Each label of the table's ``phase`` dim and the TauP phase names or
-        groups whose first arrival it holds, e.g. ``{"P": ["p", "P", "Pn",
-        "Pg"]}``.
+    grid_phases : mapping, default {"P": ("ttp",), "S": ("tts",)}
+        Each label (str) of the table's ``phase`` dim and the TauP phase
+        names or groups (sequence of str) whose first arrival it holds,
+        e.g. ``{"P": ["p", "P", "Pn", "Pg"]}``.
     grid_spacing : float, default 1000.0
         Node spacing (m) of both axes.
     max_distance : float, default 300000.0
         Reach (m along the model's surface) of the distance axis: nodes 0,
-        ``grid_spacing``, ... up to the first at or beyond it.
+        ``grid_spacing``, ... up to the first at or beyond it; at most the
+        antipode's distance, pi times the model's radius.
     max_depth : float, default 100000.0
-        Bottom (m below sea level) of the source depth axis, from 0 (the
-        model's surface) as the distance axis.
+        Bottom (m below the model's surface, sea level) of the source depth
+        axis, from 0 as the distance axis.
     receiver_depth : float, default 0
         Depth of the receiver (m below the model's surface). Sources above
         it count the arrivals of the reversed paths too (reciprocity: same
@@ -589,8 +693,8 @@ def travel_time_table(
     ------
     ValueError
         For an unknown phase name, a spacing or reach that is not positive,
-        a table of more than ``LIMITS["max_queries"]`` nodes, or a model
-        that is not valid.
+        a distance past the antipode, a table of more than
+        ``LIMITS["max_queries"]`` nodes, or a model that is not valid.
 
     Examples
     --------
@@ -602,9 +706,9 @@ def travel_time_table(
     ```
     """
     tm = _model(velocity_model)
-    labels = _grid_phases(phases)
+    labels = _grid_phases(grid_phases)
     spacing = _spacing(grid_spacing)
-    distance, depth = _axes(max_distance, max_depth, spacing)
+    distance, depth = _axes(max_distance, max_depth, spacing, tm.radius)
     rd = float(DEFAULTS.value("receiver_depth", receiver_depth))
     skipped: list = []
     values = _table(tm, labels, distance, depth, rd, skipped)
@@ -617,9 +721,10 @@ def travel_time_table(
     )
 
 
-def _receivers(stations: StationsLike):
-    """label: (latitude, longitude, receiver depth m) of each grid label, at
-    its first channel, the depth at least 0 (the model's surface)."""
+def _receivers(stations: StationsLike, datum):
+    """label: (latitude, longitude, the model's top m above sea level, the
+    receiver's depth m below it) of each grid label, at its first channel
+    (`_tops()`)."""
     table = channel_table(stations)
     labels = [
         G.station_label(n, s, loc)
@@ -628,12 +733,12 @@ def _receivers(stations: StationsLike):
         )
     ]
     warn_split_positions(labels, table, "grid label")
-    depth = np.maximum(np.nan_to_num(-receiver_elevation(table), nan=0.0), 0.0)
-    rows: dict[str, tuple[float, float, float]] = {}
-    for label, lat, lon, z in zip(
-        labels, table["latitude"], table["longitude"], depth, strict=True
+    top, depth = _tops(table, datum)
+    rows: dict[str, tuple[float, float, float, float]] = {}
+    for label, lat, lon, t, z in zip(
+        labels, table["latitude"], table["longitude"], top, depth, strict=True
     ):
-        rows.setdefault(label, (float(lat), float(lon), float(z)))
+        rows.setdefault(label, (float(lat), float(lon), float(t), float(z)))
     return rows
 
 
@@ -653,10 +758,11 @@ def travel_time_grids(
     velocity_model=None,
     *,
     projection=None,
-    phases: Mapping[str, Sequence[str]] | None = None,
+    grid_phases: Mapping[str, Sequence[str]] | None = None,
     grid_spacing: float | None = None,
     max_distance: float | None = None,
     max_depth: float | None = None,
+    datum: float | None = None,
 ) -> dict[tuple[str, str], xr.DataArray]:
     """
     Compute travel-time grids of each station and phase from a TauP model.
@@ -665,7 +771,11 @@ def travel_time_grids(
     (`seis.core.grid`) that `seis.locate.nonlinloc.locate()` and
     `seis.locate.growclust.relocate()` take as ``grids=``, keyed and
     labelled as `seis.locate.nonlinloc.travel_time_grids()` keys and
-    labels its own. Stations at the same depth share one read-only table.
+    labels its own. The model's surface hangs at ``datum`` (as in
+    `seis.greens` and `travel_times()`), so each grid's depth axis (m below
+    sea level) starts at ``-datum``, and stations above sea level keep their
+    elevation. Stations at the same depth below the model's top share one
+    read-only table.
 
     Parameters
     ----------
@@ -673,48 +783,56 @@ def travel_time_grids(
         Station coordinates (`seis.core.stations.channel_table()`); one grid
         per network, station and location, labelled ``NET_STA_LOC``
         (`seis.core.grid.station_label()`), at the first channel's receiver
-        (elevation less burial depth), placed on the surface when above sea
-        level; a label whose channels or epochs are at different positions
-        gives a `seis.core.warnings.StationPositionWarning`.
+        (elevation less burial depth; missing ones count as 0); a label
+        whose channels or epochs are at different positions gives a
+        `seis.core.warnings.StationPositionWarning`.
     velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
         The model, as for `travel_times_arrays()`.
     projection : Projection or str, optional
         Map projection (`seis.core.proj.Projection` or its text) of the
         grids' frame (their ``source`` attrs); by default azimuthal
         equidistant around the mean station position.
-    phases : mapping of str to sequence of str, default {"P": ("ttp",), "S": ("tts",)}
+    grid_phases : mapping, default {"P": ("ttp",), "S": ("tts",)}
         Grid phase labels and the TauP phases whose first arrival each
         holds, as for `travel_time_table()` (NonLinLoc and GrowClust use
-        ``P`` and ``S``).
+        ``P`` and ``S``: the default).
     grid_spacing : float, default 1000.0
         Node spacing (m).
     max_distance : float, default 300000.0
         Reach (m) of the distance axis, as for `travel_time_table()`.
     max_depth : float, default 100000.0
-        Bottom (m below sea level) of the depth axis, which starts at 0.
+        Bottom (m below sea level) that every grid's depth axis reaches.
+    datum : float, optional
+        Elevation of the model's surface (m above sea level). If None, each
+        station's ground (its elevation): each station's grid sees the model
+        below that station, its depth axis from ``-elevation``. With a
+        datum, every receiver must be at or below it.
 
     Returns
     -------
     dict
         ``{(label, phase): grid}``: a ``TIME2D`` grid (s) per station and
-        phase with ``station``, ``source`` (the station's x, y and depth in
-        m, the depth used), ``phase`` and ``projection`` attrs. The distance
-        axis is the arc along the model's surface (m), which the locators
-        read as horizontal distance in their frame.
+        phase with ``station``, ``source`` (the station's x, y and receiver
+        depth in m below sea level), ``phase`` and ``projection`` attrs. The
+        distance axis is the arc along the model's surface (m), which the
+        locators read as horizontal distance in their frame.
 
     Raises
     ------
     ValueError
-        As `travel_time_table()`, or for no stations.
+        As `travel_time_table()`, for no stations, or for a receiver above
+        ``datum``.
     """
     tm = _model(velocity_model)
-    labels = _grid_phases(phases)
+    labels = _grid_phases(grid_phases)
     spacing = _spacing(grid_spacing)
-    distance, depth = _axes(max_distance, max_depth, spacing)
-    rows = _receivers(stations)
+    rows = _receivers(stations, datum)
     if not rows:
         raise ValueError("no stations")
-    lat, lon, z = (np.array(v) for v in zip(*rows.values(), strict=True))
+    lat, lon, top, z = (np.array(v) for v in zip(*rows.values(), strict=True))
+    distance, depth = _axes(
+        max_distance, max_depth, spacing, tm.radius, float(top.max())
+    )
     if projection is None:
         projection = _centre_projection(lat, lon)
     projection = as_projection(projection)
@@ -727,19 +845,20 @@ def travel_time_grids(
     }
     _warn_skipped(skipped)
     out = {}
-    for label, xi, yi, zi in zip(rows, x, y, z, strict=True):
+    z0 = 0.0 - top  # (the grids' top, m below sea level; 0.0 - 0.0 is not -0.0)
+    for label, xi, yi, ti, zi, z0i in zip(rows, x, y, top, z, z0, strict=True):
         times = tables[zi]
         for k, phase in enumerate(labels):
             out[label, phase] = G.make_grid(
                 times[k],
                 grid_type="TIME2D",
-                origin=(0.0, 0.0),
+                origin=(0.0, float(z0i)),
                 spacing=(spacing, spacing),
                 projection=projection,
                 x0=0.0,
                 dx=spacing,
                 station=label,
-                source=(float(xi), float(yi), float(zi)),
+                source=(float(xi), float(yi), float(zi - ti)),
                 phase=phase,
             )
     return out

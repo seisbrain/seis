@@ -17,7 +17,8 @@ class PhaseSkippedWarning(TaupWarning):
     """
     Phases the model cannot have (a reflection or conversion at a depth
     with no discontinuity, such as ``Pv410p`` in a crustal model or ``Pb``
-    without a Conrad, or a surface wave of no speed, ``0kmps``), left out.
+    without a Conrad, or a surface wave of no speed, ``0kmps``), or whose
+    arrivals cannot be computed, left out.
     """
 
 
@@ -26,7 +27,7 @@ class EventSkippedWarning(TaupWarning, aw.EventSkippedWarning):
 
 
 class DepthClampedWarning(TaupWarning, aw.DepthClampedWarning):
-    """Sources above sea level (the model's surface), moved down to it."""
+    """Sources above the model's top (its surface), moved down to it."""
 
 
 __all__ = [

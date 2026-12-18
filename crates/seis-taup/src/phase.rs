@@ -176,6 +176,27 @@ pub fn tokenize(name: &str) -> Result<Vec<String>> {
     Ok(legs)
 }
 
+/// The legs of a phase name, followed by `END` ([`tokenize`]), refusing
+/// a name whose last leg does not reach the receiver: one ending in
+/// a reflection (`Pv410`), at an interface (`P410`, `PKi`) or in the core
+/// (`PK`, `PKKdiff`). Only a P or S leg (`P`, `p`, `Pn`, `Pdiff`, `Ped`, the
+/// S ones) or a surface-wave speed (`4kmps`) ends at a receiver. ObsPy has no
+/// arrival for the others, or fails as it looks up the velocity at the
+/// receiver, and TauP Java fails too.
+pub fn phase_legs(name: &str) -> Result<Vec<String>> {
+    let legs = tokenize(name)?;
+    let Some(last) = legs.len().checked_sub(2).map(|k| legs[k].as_str()) else {
+        return Err(TaupError::Phase("invalid phase name: it is empty".into()));
+    };
+    if starts(last, &['P', 'S', 'p', 's']) || (legs.len() == 2 && last.ends_with("kmps")) {
+        return Ok(legs);
+    }
+    Err(TaupError::Phase(format!(
+        "invalid phase name: {name} ends in {last}, which does not reach the receiver; \
+         end it with a P or S leg (P, p, S, s, Pn, Pdiff, ...)"
+    )))
+}
+
 /// Whether `s` is all `\.?\d+\.?\d*`.
 fn valid_number(s: &[u8]) -> bool {
     let mut k = 0;
@@ -275,7 +296,7 @@ impl SeismicPhase {
     /// [`TaupError::Phase`]; a phase that the model cannot have is a
     /// [`TaupError::Tau`].
     pub fn new(name: &str, tm: Arc<TauModel>, receiver_depth: f64) -> Result<Self> {
-        let legs = tokenize(name)?;
+        let legs = phase_legs(name)?;
         let canonical = name.replace("P'", "PKP").replace("S'", "SKS");
         let mut ph = SeismicPhase {
             name: name.to_string(),
@@ -1142,10 +1163,18 @@ impl SeismicPhase {
         })
     }
 
-    fn with_angles(&self, mut a: Arrival) -> Arrival {
+    /// The arrival with its angles: an error if the velocity at the source
+    /// or the receiver cannot be looked up (ObsPy fails there too).
+    fn with_angles(&self, mut a: Arrival) -> Result<Arrival> {
         a.takeoff_angle = self.takeoff_angle(a.ray_param);
         a.incident_angle = self.incident_angle(a.ray_param);
-        a
+        if a.takeoff_angle.is_nan() || a.incident_angle.is_nan() {
+            return tau_err(format!(
+                "the velocity at the source or the receiver of {} cannot be looked up",
+                self.name
+            ));
+        }
+        Ok(a)
     }
 
     fn refine_arrival(&self, k: usize, dist: f64, tol: f64, limit: usize) -> Result<Arrival> {
@@ -1153,7 +1182,7 @@ impl SeismicPhase {
         let right = self.arrival(self.time[k + 1], self.dist[k + 1], self.ray_param[k + 1])?;
         let estimate = self.linear_interp(dist, &left, &right)?;
         if limit == 0 || self.is_kmps() || !self.head_or_diffract_seq.is_empty() {
-            return Ok(self.with_angles(estimate));
+            return self.with_angles(estimate);
         }
         let (lp, rp) = (left.ray_param, right.ray_param);
         let (ld, rd) = (left.purist_dist, right.purist_dist);
@@ -1181,11 +1210,11 @@ impl SeismicPhase {
             Ok(Some(r)) => r,
             Ok(None) => return tau_err("ray parameters do not bracket the distance"),
             // a shot outside the phase's rays: keep the linear estimate
-            Err(_) => return Ok(self.with_angles(estimate)),
+            Err(_) => return self.with_angles(estimate),
         };
         let theta = last.time + last.ray_param * (dist - last.purist_dist);
         let a = self.arrival(theta, dist, root)?;
-        Ok(self.with_angles(a))
+        self.with_angles(a)
     }
 
     /// Time and distance of the ray of ray parameter `p` (`shoot_ray`).

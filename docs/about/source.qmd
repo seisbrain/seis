@@ -179,6 +179,8 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - Spectral shapes other than Brune's (`n=`, `gamma=`); SourceSpec fits Brune's only.
 - Average radiation patterns only; no station-specific patterns from focal mechanisms yet.
 - Clipped records are found by their flat tops (at least `clip_samples` samples at the largest or smallest value; `seis.source.clipped_traces`), not by SourceSpec's kernel density of the amplitudes; `spectra` and `wood_anderson` leave them out with a `ClippedWarning`. Removing the response bends flat tops, so check the raw counts.
+- The hypocentral distance is to the sensor, the station's elevation less the channel's burial depth (the receiver position of the [Conventions](conventions.qmd)); SourceSpec measures to the station's elevation.
+- A window's first sample is its start rounded to a sample, and its length its duration rounded to samples plus one; SourceSpec trims to the sample nearest each end, so where an end falls between samples the two can differ by one sample.
 - More, with the original routine and the test of each, in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md).
 
 ## Licence and attribution

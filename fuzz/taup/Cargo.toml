@@ -45,3 +45,17 @@ path = "fuzz_targets/travel_times.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ray_paths"
+path = "fuzz_targets/ray_paths.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pierce_points"
+path = "fuzz_targets/pierce_points.rs"
+test = false
+doc = false
+bench = false

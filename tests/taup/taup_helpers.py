@@ -14,6 +14,8 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
+import numpy as np
+
 JAR_VARIABLE = "SEIS_TAUP_JAR"
 JAVA_VARIABLE = "SEIS_JAVA"
 
@@ -78,3 +80,63 @@ def taup_time(model: str, depths, distances, phases) -> dict:
             continue
         arrivals[(dist, depth)].append((parts[2], *numbers, parts[8]))
     return dict(arrivals)
+
+
+def taup_points(
+    tool: str,
+    model: str,
+    depth: float,
+    phases,
+    *,
+    deg=None,
+    evt=None,
+    sta=None,
+    pierce=(),
+) -> list:
+    """TauP Java's `TauP_Path` or `TauP_Pierce` (``tool``, "path" or
+    "pierce") for a source at ``depth`` (km) at ``deg`` degrees, or from
+    ``evt`` to ``sta`` (latitude, longitude): [(phase, purist name, time s,
+    ray parameter s/deg, points), ...] in TauP's order (by phase), each
+    points array with TauP's columns (path: distance degrees, radius km;
+    pierce: distance degrees, depth km, time s; then latitude and longitude
+    with ``evt`` and ``sta``; distances negative for a ray that leaves away
+    from the receiver), with pierce points at the depths ``pierce`` (km)
+    too."""
+    where = (
+        ["-deg", f"{deg}"]
+        if deg is not None
+        else ["-evt", *map(str, evt), "-sta", *map(str, sta)]
+    )
+    extra = ["-pierce", ",".join(map(str, pierce))] if pierce else []
+    name = {"path": "TauP_Path", "pierce": "TauP_Pierce"}[tool]
+    out = subprocess.run(
+        [
+            java(),
+            "-cp",
+            str(jar()),
+            f"edu.sc.seis.TauP.{name}",
+            "-mod",
+            model,
+            "-h",
+            f"{depth}",
+            "-ph",
+            ",".join(phases),
+            *where,
+            *extra,
+            "-o",
+            "stdout",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=600,
+    ).stdout
+    blocks = []
+    for line in out.splitlines():
+        if line.startswith(">"):
+            parts = line[1:].split()
+            name, _, purist = parts[0].rstrip(")").partition("(")
+            blocks.append((name, purist or name, float(parts[2]), float(parts[-2]), []))
+        elif line.strip() and blocks:
+            blocks[-1][4].append([float(v) for v in line.split()])
+    return [(*block[:4], np.array(block[4])) for block in blocks]

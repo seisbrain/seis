@@ -21,18 +21,15 @@
 //!   [`branch`] and [`model`] build the tau branches ([`TauModel`]) and
 //!   correct them for a source and receiver depth.
 //! * [`phase`] reads phase names into branch sequences
-//!   ([`SeismicPhase`]) and computes their arrivals.
+//!   ([`SeismicPhase`]) and computes their arrivals, and the ray paths
+//!   and pierce points of an arrival.
 //! * [`Model`] ties these together with a cache of depth-corrected
-//!   models, and [`travel_times`] and [`first_arrivals`] compute many
-//!   at once in parallel.
+//!   models, and [`travel_times`], [`first_arrivals`], [`ray_paths_by`]
+//!   and [`pierce_points_by`] compute many at once in parallel.
 //!
 //! Units are TauP's: depths in km, distances in degrees (input) or radians
 //! (purist distance), ray parameters in s/rad, angles in degrees. See
 //! `PORTING.md` for the differences from ObsPy.
-//!
-//! Ray paths and pierce points are not ported yet; they would follow
-//! ObsPy's `TauBranch.path` and `SeismicPhase.calc_path_from_arrival` on
-//! the same [`SeismicPhase`].
 
 pub mod branch;
 mod brent;
@@ -46,10 +43,11 @@ pub mod velocity;
 
 pub use error::{Result, TaupError};
 pub use model::TauModel;
-pub use phase::{Arrival, RAY_PARAM_TOL, SeismicPhase};
+pub use phase::{Arrival, PATH_RAY_PARAM_TOL, PathPoint, RAY_PARAM_TOL, SeismicPhase};
 pub use slowness::{Sampling, SlownessModel};
 pub use travel::{
-    BUILTIN, FirstArrivals, Model, Query, Row, TravelTimes, builtin, first_arrivals,
-    first_arrivals_by, phase_names, travel_times, travel_times_by,
+    BUILTIN, FirstArrivals, MAX_EXTRA_DEPTHS, Model, Paths, Query, Row, SplitDepths, TravelTimes,
+    builtin, first_arrivals, first_arrivals_by, phase_names, pierce_points_by, ray_paths_by,
+    travel_times, travel_times_by,
 };
 pub use velocity::{Profile, VelocityModel, Wave, parse_nd, parse_tvel};

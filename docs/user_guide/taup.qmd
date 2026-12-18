@@ -2,7 +2,7 @@
 title: "TauP"
 ---
 
-`seis.taup` computes the travel times, ray parameters, takeoff and incidence angles of any seismic phase in a spherical 1D model, as ObsPy's TauP does [@crotwell1999; @krischer2015], and the tables and grids of first arrivals that other programs take. Background, validation and licence: [About TauP](../about/taup.qmd).
+`seis.taup` computes the travel times, ray parameters, takeoff and incidence angles, ray paths and pierce points of any seismic phase in a spherical 1D model, as ObsPy's TauP does [@crotwell1999; @krischer2015], and the tables and grids of first arrivals that other programs take. Background, validation and licence: [About TauP](../about/taup.qmd).
 
 ## Travel times of a catalog
 
@@ -29,6 +29,54 @@ print(r["index"], r["phase"].to_pylist(), r["time"].round(2))
 ```
 
 Inputs broadcast together; the result has one entry per arrival, with `index` the query it belongs to.
+
+## Ray paths and pierce points
+
+```{python}
+paths = taup.ray_paths(ds.catalog, ds.inventory, "iasp91", phases=["p", "s"])
+print(paths[["station", "arrival", "phase", "point_distance", "point_depth", "point_travel_time"]].head(4))
+```
+
+- **Result:** one row per point of each arrival's ray, from the source to the receiver: `arrival` numbers the arrivals of the call (the rows of one ray share it), and the point's columns start with `point_` (the arrival's `distance` and `travel_time` are in `travel_times`): `point_distance` (m along the model's surface from the source), `point_depth` (m below sea level), `point_latitude` and `point_longitude` on the great circle from the event through the station, `point_time` (when the ray is there) and `point_travel_time` (s). Events, stations, phases and `datum` are as for `travel_times`.
+- **Pierce points:** `taup.pierce_points` gives the points where each ray crosses a discontinuity of the model, turns, or reaches one of `extra_depths` (m below sea level, where ObsPy's `add_depth` is in km), which are no discontinuities: `pierce["point_depth"] == 300000.0` selects where the rays cross 300 km. The source's, receiver's and extra depths are exact. They are computed apart from the paths, as ObsPy's, interpolated between the model's sampled rays: where a path crosses the same depth they mostly agree to a few metres, but near a turn or in a triplication they can be tens or hundreds of km apart.
+- **Arrays:** `ray_paths_arrays` and `pierce_points_arrays` take depths (m below the model's surface) and distances as `travel_times_arrays` does, with one entry per point and `index` the query. Plot `point_distance / radius` as the angle and `radius - point_depth` as the radius on polar axes:
+
+```{python}
+R = 6371000.0  # iasp91's radius
+rays = [("P", 30.0), ("P", 60.0), ("P", 90.0), ("PcP", 45.0), ("PKIKP", 150.0)]
+r = {(ph, d): taup.ray_paths_arrays(100000.0, np.radians(d) * R, phases=ph) for ph, d in rays}
+```
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| fig-alt: "Ray paths in iasp91 from a source at 100 km: P to 30, 60 and 90 degrees, PcP reflecting off the core to 45 degrees, and PKIKP through the inner core to 150 degrees."
+import matplotlib.pyplot as plt
+
+themes = {
+    "light": ("#191919", "#666666", "#ffffff", ["#257de0", "#f47230", "#00b894"]),
+    "dark": ("#efefef", "#9c9c9c", "#15191e", ["#338ced", "#e76624", "#00a888"]),
+}
+for ink, muted, paper, colors in themes.values():
+    fig, ax = plt.subplots(figsize=(5, 5), subplot_kw={"projection": "polar"}, facecolor=paper)
+    ax.set_facecolor(paper)
+    ax.set_theta_zero_location("N")
+    ax.set_theta_direction(-1)
+    theta = np.linspace(0, 2 * np.pi, 361)
+    for radius in (R, 3482000.0, 1217000.0):  # surface, core, inner core
+        ax.plot(theta, np.full_like(theta, radius), color=muted, lw=0.8)
+    color = dict(zip(["P", "PcP", "PKIKP"], colors))
+    for (ph, d), path in r.items():
+        first = path["arrival"] == path["arrival"][0]
+        angle, radius = path["point_distance"][first] / R, R - path["point_depth"][first]
+        ax.plot(angle, radius, color=color[ph], lw=2, label=None if d in (60.0, 90.0) else ph)
+        ax.annotate(f"{ph} {d:.0f}°", (angle[-1], R), xytext=(angle[-1], R * 1.09),
+                    color=ink, ha="center", va="center", fontsize=8)
+    ax.set_ylim(0, R * 1.15)
+    ax.set_axis_off()
+    ax.legend(loc="lower left", frameon=False, labelcolor=ink)
+    plt.show()
+```
 
 ## Tables and grids for other programs
 
@@ -83,7 +131,9 @@ print(arrivals)
 | one call per distance and depth | arrays and whole tables in one call, in parallel |
 | `P'P'` refused | read as `PKPPKP` |
 | prints "Error with this phase, skipping it" | `PhaseSkippedWarning` |
-| `get_ray_paths`, `get_pierce_points`, planet flattening | not yet: use `obspy.taup` |
+| `get_ray_paths`, `get_pierce_points` (per call, km and radians) | `ray_paths`, `pierce_points` and their `_arrays` forms (SI, catalogs and arrays, in parallel); `seis.taup.compat` has ObsPy's methods, `_geo` forms included |
+| `add_depth=` moves conversions named for a nearby depth (`P410s` converts at 410 km in PREM) | `extra_depths=` are no discontinuities (`P410s` converts at PREM's 400 km, as in TauP Java) |
+| planet flattening, `plot_rays` | not ported: use `obspy.taup` |
 | built-in models jb, 1066a, herrin, sp6, ... | iasp91, ak135 and PREM; others from their `.nd`/`.tvel` files |
 
 Details: [About TauP](../about/taup.qmd).

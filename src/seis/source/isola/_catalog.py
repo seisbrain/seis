@@ -56,9 +56,13 @@ ALIGNMENT = 0.01
 
 #: The noise record of the ``"noise"`` covariance without a
 #: ``noise_duration``, in windows: as much before the window as every
-#: station has, up to this, and at least one window. A record as long as
-#: the window leaves the errors of narrow-band data up to 1.6 times too
-#: small; four windows, 1.26 (`tests/isola/test_isola_calibration.py`).
+#: station has, up to this, and at least one window. In a 160-sample
+#: window of displacement band-passed to 0.02-0.08 Hz, a record as long
+#: as the window leaves the errors up to 1.6 times too small at 1 Hz and
+#: 1.9 at 2 Hz; four windows, 1.26 and 1.44, and 1.33 on velocity records
+#: at 1 Hz (`tests/isola/test_isola_calibration.py`).
+#: What matters is a tenth of the record against the noise's correlation,
+#: about ``sampling_rate / (freq_max - freq_min)`` samples.
 NOISE_WINDOWS = 4
 
 
@@ -307,6 +311,8 @@ def records(
     missing_waveforms: list,
     missing_stations: list,
     split_stations: list,
+    missing_noise: list,
+    short_noise: list,
 ) -> Records | None:
     """
     The usable records of an event: every station of ``traces`` (or of
@@ -319,7 +325,11 @@ def records(
     `seis.core.warnings.StationPositionWarning` and none where their
     rows disagree on the position). Stations left out are added to
     ``missing_waveforms``, ``missing_stations`` and, where the three
-    components are at different positions, ``split_stations``.
+    components are at different positions, ``split_stations``; those
+    whose window is covered but not the noise before it, to
+    ``missing_noise``. Without a ``noise_duration``, the station that
+    cuts the others' noise to less than they have is added to
+    ``short_noise``.
     """
     by_station: dict[tuple[str, str], list[obspy.Trace]] = {}
     for tr in traces:
@@ -337,26 +347,34 @@ def records(
         if key not in live_stations:
             missing_stations.append(f"{name} ({event_id})")
             continue
-        found = None
-        for comps in _components(by_station.get(key, [])).values():
-            found = _select(
-                comps,
-                rate,
-                origin_ns,
-                window_samples,
-                window_length,
-                noise,
-                noise_duration,
-            )
-            if found is not None:
-                break
+        instruments = list(_components(by_station.get(key, [])).values())
+        args = (rate, origin_ns, window_samples, window_length)
+        found = next(
+            (
+                f
+                for comps in instruments
+                if (f := _select(comps, *args, noise, noise_duration)) is not None
+            ),
+            None,
+        )
         if found is None:
-            missing_waveforms.append(f"{name} ({event_id})")
+            lacking = noise and any(
+                _select(comps, *args, False, None) is not None for comps in instruments
+            )
+            (missing_noise if lacking else missing_waveforms).append(
+                f"{name} ({event_id})"
+            )
             continue
         rate = found[0]
         chosen.append((key, found))
     if not chosen:
         return None
+    assert rate is not None  # set with the first chosen
+    if noise and noise_duration is not None and round(noise_duration * rate) < 2:
+        raise ValueError(
+            f"noise_duration={noise_duration} s is {round(noise_duration * rate)} "
+            f"sample(s) at {rate} Hz: the noise covariance needs 2 or more"
+        )
     ids = pd.DataFrame(
         [
             (*key, tr.stats.location, tr.stats.channel)
@@ -389,7 +407,17 @@ def records(
         used.extend((*key, tr.stats.location, tr.stats.channel) for tr in traces)
     if not rows:
         return None
-    assert rate is not None  # set with the first row
+    if noise and noise_duration is None:
+        # (each at most NOISE_WINDOWS windows)
+        have = [min(len(x) for x in r) for r in noise_rows]
+        least, most = min(have), max(have)
+        for row, m in zip(rows, have, strict=True):
+            if m == least < most:
+                name = ".".join(lookup.channels.iloc[row][["network", "station"]])
+                short_noise.append(
+                    f"{name} ({event_id}: {least} samples, others up to {most}; "
+                    f"a window is {data[0].shape[-1]})"
+                )
     table = lookup.channels.iloc[rows].reset_index(drop=True)
     ground = np.nan_to_num(table["elevation"].to_numpy(dtype=np.float64))
     burial = np.nan_to_num(table["depth"].to_numpy(dtype=np.float64))

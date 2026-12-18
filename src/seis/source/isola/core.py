@@ -224,13 +224,24 @@ def moment_tensors_arrays(
         ``"nonstationary"`` (the autocovariance scaled by the residual's
         moving standard deviation over ``moving_window``), or
         Bayesian ISOLA's ``"noise"`` (the autocovariance of ``noise``).
+        One block per station and component; the residual ones come from
+        the previous search's best fit, ``covariance_iterations`` times.
         The autocovariances' lags are tapered to a tenth of their record
         (untapered, ISOLA's residual ones understate the errors about
         twice; ``legacy_isola`` keeps them), so they resolve correlations
-        up to a tenth of it: a longer ``noise`` record resolves longer
-        ones. One block per
-        station and component; the residual ones come from the previous
-        search's best fit, ``covariance_iterations`` times.
+        up to a tenth of it. Band-passed noise is correlated over about
+        ``sampling_rate / (freq_max - freq_min)`` samples, so in narrow
+        bands the tapered ones still understate the errors. In the
+        calibration (`tests/isola/test_isola_calibration.py`: full mode,
+        a 160-sample window band-passed to 0.02-0.08 Hz), ``"toeplitz"``
+        and ``"nonstationary"`` understated them by up to 1.6 times at
+        1 Hz and 2 at 2 Hz (2 at 1 Hz on velocity records), ``"noise"``
+        with a record of four windows by up to 1.3 at 1 Hz and 1.4 at
+        2 Hz. ``"exponential"`` weighs the fit but understates the errors
+        several-fold at its default correlation: about 2 to 3.4 times for
+        white noise, 5.5 to 12 times in that band, and the centroid's 19
+        times on velocity records. For uncertainties, use ``"noise"``
+        with a record of four or more windows, the least biased.
     data_variance : float, optional
         $\sigma^2$ (m², the variance of one sample of the filtered
         displacement) of ``"none"``: scales the posterior and the model
@@ -473,9 +484,12 @@ def moment_tensors(
         ISOLA's ``crustal.dat`` by `seis.source.isola.io.read_crustal()`);
         None with ``store``. The store computed from it holds every
         source-station distance or, where fewer, distances at most
-        `DISTANCE_SPACING` of the shortest S wavelength of the band and
+        `DISTANCE_SPACING` of the shortest S wavelength of the band (less
+        for trial sources shallower than `SHALLOW_DEPTH`) and
         `GEOMETRY_SPACING` of the distance from the shallowest trial
-        source apart, interpolated.
+        source apart, interpolated; if hspec96 refuses that store as too
+        large, `DISTANCE_SPACING` apart whatever the depth, with a
+        `seis.greens.CoarseStoreWarning`.
     stream : Stream or mapping
         The records, corrected for the instrument response to ground
         ``motion`` (m/s or m) and sampled at one rate, a few times
@@ -562,7 +576,12 @@ def moment_tensors(
     ------
     ValueError
         If a parameter is invalid, neither ``velocity_model`` nor
-        ``store`` is given, or a receiver lies above the model's top.
+        ``store`` is given, a receiver lies above the model's top, a
+        ``noise_duration`` is under two samples, or the store of an
+        event cannot be computed from ``velocity_model`` (for example,
+        regional distances at a high sampling rate exceed hspec96's
+        work limit; the message names the event and its stations): give
+        a ``store`` then.
 
     Warns
     -----
@@ -575,7 +594,12 @@ def moment_tensors(
         For stations without coordinates, which are not used.
     MissingWaveformWarning
         For stations without three components at the event's sampling
-        rate covering the window, which are not used.
+        rate covering the window, or (``covariance="noise"``) without the
+        noise before it, which are not used; and for the station whose
+        shorter noise cuts the others' when ``noise_duration`` is None.
+    seis.greens.CoarseStoreWarning
+        For events whose store computed from ``velocity_model`` had to be
+        coarser than the depth of their trial sources asks.
     IllConditionedWarning, PoorFitWarning
         For solutions above ``max_condition_number`` or below
         ``min_variance_reduction``; the solutions are kept.
@@ -638,6 +662,8 @@ def moment_tensors(
 
     More in the [ISOLA guide](../user-guide/isola.qmd).
     """
+    from seis.greens import CoarseStoreWarning
+
     T.check_input(catalog)
     engine = DEFAULTS.collect(locals(), _ENGINE)
     _isola.check_params(**engine)
@@ -667,6 +693,9 @@ def moment_tensors(
     missing_waveforms: list[str] = []
     missing_stations: list[str] = []
     split_stations: list[str] = []
+    missing_noise: list[str] = []
+    short_noise: list[str] = []
+    coarse: list[str] = []
     skipped: list[str] = []
     mode = DEFAULTS.value("mode", engine.get("mode"))
     events = []
@@ -688,6 +717,8 @@ def moment_tensors(
             missing_waveforms=missing_waveforms,
             missing_stations=missing_stations,
             split_stations=split_stations,
+            missing_noise=missing_noise,
+            short_noise=short_noise,
         )
         if rec is None:
             skipped.append(f"{origin.event_id} (no usable station)")
@@ -705,7 +736,9 @@ def moment_tensors(
             continue
         points = points.reset_index(drop=True)
         try:
-            out = _invert(rec, points, origin, model, store, opts, motion_name, engine)
+            out = _invert(
+                rec, points, origin, model, store, opts, motion_name, engine, coarse
+            )
         except _StoreError:
             raise
         except ValueError as e:
@@ -737,6 +770,28 @@ def moment_tensors(
         "without three components at one sampling rate covering the window",
         missing_waveforms,
         noun="station(s)",
+    )
+    aw.warn_events(
+        MissingWaveformWarning,
+        "without the noise before the window (noise_duration, else one window)",
+        missing_noise,
+        noun="station(s)",
+    )
+    aw.warn_events(
+        MissingWaveformWarning,
+        "with the least noise of their event, to which every station's noise "
+        "is cut (noise_duration sets it; stations without it are left out)",
+        short_noise,
+        noun="station(s)",
+    )
+    aw.warn_events(
+        CoarseStoreWarning,
+        "whose store computed from the model hspec96 refused on the finer "
+        f"distances and is spaced 1/{1 / DISTANCE_SPACING:g} of the S "
+        "wavelength: trial sources "
+        f"shallower than {SHALLOW_DEPTH / 1000:g} km are interpolated less "
+        "accurately; give them a store=",
+        coarse,
     )
     aw.warn_events(EventSkippedWarning, "without a moment tensor", skipped)
     results = _rows(events, opts) if events else {}
@@ -800,35 +855,46 @@ class _StoreError(ValueError):
 
 
 #: The largest spacing of the distances of a store computed from a model,
-#: as a fraction of the shortest S wavelength in the band, and
-#: (`GEOMETRY_SPACING`) of the distance from the shallowest trial source:
-#: near the epicentre the Green's functions change with the takeoff angle
-#: over a length set by the source depth, not the wavelength. `seis.greens`
-#: interpolates linearly between them; measured against exact distances
-#: (relative L2 of the elementary seismograms band-passed to 0.02-0.08 Hz,
-#: 1 to 60 km): within 0.9 % out to two source depths, beyond within
-#: 0.4 % for sources at 9 km, 1.5 % at 4 km and 3.2 % at 2.5 km, whose
-#: Green's functions change fastest (1.3 % at 0.05-0.2 Hz).
-DISTANCE_SPACING = 1 / 24
+#: as a fraction of the shortest S wavelength in the band, for trial
+#: sources `SHALLOW_DEPTH` or more below the receivers; shallower ones,
+#: whose Green's functions change faster with distance (their surface
+#: waves are rich in content above ``freq_max`` that the band-pass's
+#: roll-off keeps), take a fraction smaller in proportion to their depth,
+#: down to a third of it. Near the epicentre the spacing is also at most
+#: `GEOMETRY_SPACING` of the distance from the shallowest trial source:
+#: there the Green's functions change with the takeoff angle over a
+#: length set by the source depth, not the wavelength. `seis.greens`
+#: interpolates linearly between the distances. Measured against exact
+#: distances (relative L2 of the elementary seismograms band-passed to
+#: 0.02-0.08 Hz, 1 to 60 km): within 1 % out to two source depths, and
+#: beyond within 0.7 % for a source at 15 km, 1.1 % at 9 km, 2.0 % at
+#: 6 km, 2.4 % at 4 km and 3.2 % at 2.5 km (1.3 % at 0.05-0.2 Hz).
+DISTANCE_SPACING = 1 / 8
+
+#: See `DISTANCE_SPACING` (m).
+SHALLOW_DEPTH = 8000.0
 
 #: See `DISTANCE_SPACING`.
 GEOMETRY_SPACING = 0.1
 
 
-def _store_distances(dist, model, freq_max: float, height: float):
+def _store_distances(dist, model, freq_max: float, height: float, shallow=True):
     """The distances of a store computed from ``model`` for the
     source-station distances ``dist`` and the interpolation of the
     elementary seismograms: ``dist`` themselves (``None``, nearest), or
     distances at most `DISTANCE_SPACING` of the shortest S wavelength
-    and `GEOMETRY_SPACING` of ``sqrt(r^2 + height^2)`` apart, ``height``
-    the shallowest source's depth below the receivers (``"linear"``),
-    when those are fewer."""
+    (less for a ``height`` under `SHALLOW_DEPTH`) and `GEOMETRY_SPACING`
+    of ``sqrt(r^2 + height^2)`` apart, ``height`` the shallowest source's
+    depth below the receivers (``"linear"``), when those are fewer;
+    without ``shallow``, at most `DISTANCE_SPACING` whatever the
+    ``height``."""
     exact = np.unique(dist)
     vs = np.asarray(model.get("vs", []), dtype=np.float64)
     vs = vs[np.isfinite(vs) & (vs > 0)]
     if len(exact) < 3 or not len(vs):  # (hspec96 judges a model without vs)
         return exact, None
-    wave = DISTANCE_SPACING * vs.min() / freq_max
+    scale = min(max(height / SHALLOW_DEPTH, 1 / 3), 1.0) if shallow else 1.0
+    wave = DISTANCE_SPACING * scale * vs.min() / freq_max
     nodes = [float(exact[0])]
     while nodes[-1] < exact[-1]:
         if len(nodes) >= len(exact) - 1:
@@ -839,11 +905,68 @@ def _store_distances(dist, model, freq_max: float, height: float):
     return np.array(nodes), "linear"
 
 
-def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dict:
-    """`moment_tensors_arrays()` for one event."""
-    from seis import greens
+def _computed_store(
+    model,
+    dist,
+    *,
+    source_depths,
+    receiver_depths,
+    sampling_rate: float,
+    duration: float,
+    freq_max: float,
+    height: float,
+    where: str,
+    names: list[str],
+    coarse: list[str],
+):
+    """The store hspec96 computes from ``model`` for the source-station
+    distances ``dist`` (`_store_distances()`) and its interpolation. A
+    request hspec96 refuses is tried again on the fewer distances
+    `DISTANCE_SPACING` of the wavelength apart whatever the depth (only
+    the distances differ, so if that works the refusal was their number:
+    the event, ``where``, is added to ``coarse``); a `_StoreError` naming
+    ``where``, the stations ``names`` and both refusals if not."""
     from seis.greens import hspec96
     from seis.greens._store import MOMENT_COMPONENTS
+
+    def compute(distances):
+        return hspec96.compute(
+            model,
+            source_depths=source_depths,
+            distances=distances,
+            receiver_depths=receiver_depths,
+            sampling_rate=sampling_rate,
+            duration=duration,
+            components=MOMENT_COMPONENTS,
+        )
+
+    distances, interpolation = _store_distances(dist, model, freq_max, height)
+    try:
+        return compute(distances), interpolation
+    except ValueError as e:
+        error, reason = e, str(e)
+    wider, how = _store_distances(dist, model, freq_max, height, shallow=False)
+    if how is not None and len(wider) < len(distances):
+        try:
+            store = compute(wider)
+        except ValueError as e:
+            reason += f"; on {len(wider)} distances, not {len(distances)}: {e}"
+        else:
+            coarse.append(where)
+            return store, how
+    raise _StoreError(
+        f"{where}: the Green's functions of its trial sources at stations "
+        f"{', '.join(names)} cannot be computed: {reason}; compute a store "
+        "covering them (seis.greens.hspec96.compute) and give it as store="
+    ) from error
+
+
+def _invert(
+    rec, points, origin, model, store, opts, motion: str, engine, coarse: list[str]
+) -> dict:
+    """`moment_tensors_arrays()` for one event; the event is added to
+    ``coarse`` if its computed store had to be coarser."""
+    from seis import greens
 
     dist, az, baz = C.geometry(points, rec.stations)
     depth = points["depth"].to_numpy(dtype=np.float64)
@@ -858,27 +981,20 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
                 "the flat band of the computed store"
             )
         height = float(np.abs(depth[:, None] + top[None, :] - rdepth[None, :]).min())
-        distances, interpolation = _store_distances(
-            dist, model, rec.freq_max.max(), height
+        names = [f"{a}.{b}" for a, b in rec.stations[["network", "station"]].values]
+        store, interpolation = _computed_store(
+            model,
+            dist,
+            source_depths=np.unique(depth[:, None] + top[None, :]),
+            receiver_depths=np.unique(rdepth),
+            sampling_rate=rate,
+            duration=(n - 1) / rate + float(np.max(rec.start)),
+            freq_max=float(rec.freq_max.max()),
+            height=height,
+            where=f"event {origin.event_id}",
+            names=names,
+            coarse=coarse,
         )
-        try:
-            store = hspec96.compute(
-                model,
-                source_depths=np.unique(depth[:, None] + top[None, :]),
-                distances=distances,
-                receiver_depths=np.unique(rdepth),
-                sampling_rate=rate,
-                duration=(n - 1) / rate + float(np.max(rec.start)),
-                components=MOMENT_COMPONENTS,
-            )
-        except ValueError as e:
-            names = [f"{a}.{b}" for a, b in rec.stations[["network", "station"]].values]
-            raise _StoreError(
-                f"event {origin.event_id}: the Green's functions of its trial "
-                f"sources at stations {', '.join(names)} cannot be computed: {e}; "
-                "compute a store covering them (seis.greens.hspec96.compute) and "
-                "give it as store="
-            ) from e
     else:
         interpolation = None
     stf = opts["source_time_function"]
@@ -1126,6 +1242,7 @@ __all__ = [
     "LIMITS",
     "MAX_CONDITION_NUMBER",
     "MIN_VARIANCE_REDUCTION",
+    "SHALLOW_DEPTH",
     "WINDOW_SAMPLES",
     "moment_tensors",
     "moment_tensors_arrays",

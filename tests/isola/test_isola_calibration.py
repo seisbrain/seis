@@ -22,6 +22,14 @@ grid's for depth and time). Measured ratios (the best cell's last):
 | 0.02-0.08 Hz | ``"noise"``, four windows | 1.07-1.26 | 1.09 |
 | 0.02-0.08 Hz | ``"toeplitz"``, ``"nonstationary"`` | 1.23-1.60 | 1.55 |
 | 0.02-0.08 Hz | ``"toeplitz"``, ISOLA's | 1.59-2.20 (depth, time 2.7) | 3.50 |
+| 0.02-0.08 Hz, 2 Hz | ``"noise"``, one window | 1.64-1.89 | 1.61 |
+| 0.02-0.08 Hz, 2 Hz | ``"noise"``, four windows | 0.98-1.44 | 1.32 |
+| 0.02-0.08 Hz, 2 Hz | ``"toeplitz"``, ``"nonstationary"`` | 1.73-2.01 | 2.07 |
+| white | ``"exponential"`` (ISOLA 2024's, 100 samples) | 2.03-3.40 | 3.60 |
+| 0.02-0.08 Hz | ``"exponential"`` | 6.60-11.82 | 11.85 |
+| 0.02-0.08 Hz, velocity | ``"noise"``, four windows | 1.10-1.33 | 1.12 |
+| 0.02-0.08 Hz, velocity | ``"toeplitz"`` | 1.46-1.95 | 1.46 |
+| 0.02-0.08 Hz, velocity | ``"exponential"`` | 5.52-19.01 | 19.05 |
 | rising | ``"nonstationary"``, 41-sample window | 1.00-1.22 | 1.23 |
 | rising | ``"toeplitz"`` (stationary) | 0.78-0.96 | 0.98 |
 
@@ -31,11 +39,16 @@ tapered to a tenth of the record; band-passed noise (correlated over
 about 1 / bandwidth, 17 samples here) has more beyond that, which the
 taper cuts unless the record is long: the residual covariances, whose
 record is the window, understate the errors of narrow bands by up to 1.6
-times.
+times at 1 Hz and 2 at 2 Hz.
 
-Band-passed at 1 Hz only: the band's width in samples sets the
-correlation length, so other rates and bands differ. "Rising" noise's
-standard deviation goes from a tenth to twice ``SIGMA`` over the window.
+The window is 160 samples of displacement records, at 1 Hz, in full
+mode, unless said otherwise; velocity records are integrated inside, so
+their white noise is red in displacement. What sets the band-passed bias
+is a tenth of the noise record against the correlation length, about
+rate / bandwidth samples: 17 at 1 Hz, 33 at 2 Hz. ``"exponential"``
+(ISOLA 2024's type 2, kept as defined) weighs the fit but understates the
+errors several-fold. "Rising" noise's standard deviation goes from a
+tenth to twice ``SIGMA`` over the window.
 
 The tolerances hold the sampling error of 150 realizations (about 6 %)
 and those biases. They would not see errors 10 % too large; the exact
@@ -181,21 +194,46 @@ def test_nonstationary_noise():
 
 
 @pytest.mark.parametrize(
-    ("covariance", "noise_windows", "low", "high"),
+    ("rate", "covariance", "noise_windows", "motion", "low", "high"),
     [
-        ("noise", 1, 1.1, 1.7),
-        ("noise", 4, 0.95, 1.35),
-        ("toeplitz", 1, 1.1, 1.7),
-        ("nonstationary", 1, 1.1, 1.7),
+        (1.0, "noise", 1, "displacement", 1.1, 1.7),
+        (1.0, "noise", 4, "displacement", 0.95, 1.35),
+        (1.0, "toeplitz", 1, "displacement", 1.1, 1.7),
+        (1.0, "nonstationary", 1, "displacement", 1.1, 1.7),
+        (2.0, "noise", 1, "displacement", 1.4, 2.0),
+        (2.0, "noise", 4, "displacement", 0.9, 1.55),
+        (2.0, "toeplitz", 1, "displacement", 1.5, 2.2),
+        (2.0, "nonstationary", 1, "displacement", 1.5, 2.2),
+        (1.0, "noise", 4, "velocity", 0.95, 1.45),
+        (1.0, "toeplitz", 1, "velocity", 1.3, 2.1),
     ],
 )
-def test_band_passed_errors(covariance, noise_windows, low, high):
-    """Noise band-passed to 0.02-0.08 Hz at 1 Hz: a noise record of four
-    windows (`moment_tensors`' default where the data have it) is within
-    the white-noise tolerance plus the sampling error; one window, and
-    the residual covariances, understate the errors up to 1.6 times."""
-    band = dict(freq_min=0.02, freq_max=0.08)
-    within(error_ratios(1.0, covariance, noise_windows, **band), low, high, high)
+def test_band_passed_errors(rate, covariance, noise_windows, motion, low, high):
+    """Noise band-passed to 0.02-0.08 Hz in a 160-sample window: a noise
+    record of four windows (`moment_tensors`' default where the data have
+    it) is the least biased; one window, and the residual covariances,
+    understate the errors up to 1.6 times at 1 Hz and 2 at 2 Hz, where
+    the band spans fewer samples' worth of correlation in a tenth of the
+    record, or on velocity records (integrated inside: white noise in
+    velocity is red in displacement)."""
+    band = dict(freq_min=0.02, freq_max=0.08, motion=motion)
+    within(error_ratios(rate, covariance, noise_windows, **band), low, high, high)
+
+
+@pytest.mark.parametrize(
+    ("kw", "low", "high", "best_cell"),
+    [
+        ({}, 1.9, 3.7, 3.7),
+        ({"freq_min": 0.02, "freq_max": 0.08}, 6.0, 12.5, 12.5),
+        ({"freq_min": 0.02, "freq_max": 0.08, "motion": "velocity"}, 5.0, 20.0, 20.0),
+    ],
+)
+def test_exponential_understates_the_errors(kw, low, high, best_cell):
+    """ISOLA 2024's ``"exponential"`` at its default correlation (100
+    samples), kept as defined: 2 to 3.6 times too small for white noise,
+    7 to 12 times at 0.02-0.08 Hz, and up to 19 times (the centroid's
+    depth and time) on velocity records in that band."""
+    within(error_ratios(1.0, "exponential", **kw), low, high, best_cell)
 
 
 @pytest.mark.parametrize("rate", [1.0, 10.0])

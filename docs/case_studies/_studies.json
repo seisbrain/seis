@@ -14,10 +14,10 @@
         "cross-correlation",
         "magnitudes and spectra"
       ],
-      "recorded": "after the run",
+      "recorded": "at the end of the run",
       "region": "Trona, California, USA",
-      "run_date": "2026-12-16",
-      "seis_commit": "db759e8a87c8ca63e596c5dc0a56d94a13b28b99",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
       "seis_version": "0.1.0",
       "slug": "01-trona-california",
       "subtitle": "16 December 2024 to 16 December 2026",
@@ -37,14 +37,294 @@
         "cross-correlation",
         "magnitudes and spectra"
       ],
-      "recorded": "after the run",
+      "recorded": "at the end of the run",
       "region": "Green River trona district, Wyoming, USA",
       "run_date": "2026-12-17",
-      "seis_commit": "1363348bbbee9f959844b707f34db78aa644b4a0",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
       "seis_version": "0.1.0",
       "slug": "02-green-river-wyoming",
       "subtitle": "1970 to 17 December 2026",
       "title": "Mining-induced seismicity in the Green River trona district, Wyoming"
+    },
+    {
+      "description": "The three HASH v1.2 examples, decoded and run with seis’s HASH: first-motion mechanisms from measured and modelled rays, then with S/P amplitude ratios, compared with the original’s outputs.",
+      "path": "studies/03-northridge-hash/",
+      "programs": [
+        "HASH"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Northridge, California, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "03-northridge-hash",
+      "subtitle": "HASH v1.2 examples 1–3: 24 events of the 1994 Northridge sequence",
+      "title": "HASH in seis recovers the Northridge mechanisms, with and without amplitudes"
+    },
+    {
+      "description": "One Geysers event located with seis’s Hypoinverse from its original phase cards, compared with the original’s archive and print output, and its depth expressed below sea level and below the model datum.",
+      "path": "studies/04-geysers-hypoinverse/",
+      "programs": [
+        "Hypoinverse"
+      ],
+      "recorded": "at the end of the run",
+      "region": "The Geysers geothermal field, California, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "04-geysers-hypoinverse",
+      "subtitle": "Hypoinverse 1.41 testone example: event 71329580, 3 January 2010",
+      "title": "Which depth goes on the reservoir map: Hypoinverse’s datum at The Geysers"
+    },
+    {
+      "description": "Relocating GrowClust’s own Spanish Springs example with seis: cluster membership, centroid and relative positions against the original program’s output.",
+      "path": "studies/05-spanish-springs-growclust/",
+      "programs": [
+        "GrowClust"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Spanish Springs, Nevada, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "05-spanish-springs-growclust",
+      "subtitle": "The 2012 Spanish Springs swarm, Nevada (GrowClust example)",
+      "title": "GrowClust in Python keeps every Spanish Springs cluster intact"
+    },
+    {
+      "description": "The ph2dt catalog differential times and the HypoDD relocations of HypoDD’s two bundled examples, recomputed with seis’s clean-room HypoDD and compared with the original’s files.",
+      "path": "studies/06-hayward-calaveras-hypodd/",
+      "programs": [
+        "HypoDD"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Hayward and Calaveras faults, California, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "06-hayward-calaveras-hypodd",
+      "subtitle": "HypoDD examples: a Hayward fault group and the Calaveras sequence, California",
+      "title": "Double-difference relocation of HypoDD’s two examples: example 1 matched to metres, example 2’s depths compressed by 5 %"
+    },
+    {
+      "description": "NonLinLoc’s own southern Alaska sample relocated with seis: maximum-likelihood hypocentres against the original’s output, and a check for solutions stuck at the search ceiling.",
+      "path": "studies/07-southern-alaska-nonlinloc/",
+      "programs": [
+        "NonLinLoc"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Southern Alaska, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "07-southern-alaska-nonlinloc",
+      "subtitle": "NonLinLoc sample: the 2018 Mw 7.1 Anchorage earthquake and six of its aftershocks, 30 November 2018",
+      "title": "NonLinLoc’s Alaska sample reproduced, and five peaks pinned at the top of the grid"
+    },
+    {
+      "description": "A small real-time network test: response removal checked against ObsPy, FilterPicker P picks, Octo association and a Hypoinverse location, scored against the NCSN analysts.",
+      "path": "studies/08-delta-waveforms-to-catalog/",
+      "programs": [
+        "response removal",
+        "FilterPicker",
+        "Octo",
+        "Hypoinverse"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Sacramento–San Joaquin Delta, California, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "08-delta-waveforms-to-catalog",
+      "subtitle": "NCEDC event 73948665, 18 October 2023, M 4.2, at 12 stations",
+      "title": "From two minutes of records to a located M4.2 in the Delta"
+    },
+    {
+      "description": "Eight UUSS events of the Crandall Canyon mine collapse located from P picks alone with seis’s Hypoinverse and NonLinLoc in the Trail Mountain model, against the network catalog and the depths of Pechmann et al. (2008).",
+      "path": "studies/09-crandall-canyon-location/",
+      "programs": [
+        "Hypoinverse",
+        "NonLinLoc"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Crandall Canyon, Utah, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "09-crandall-canyon-location",
+      "subtitle": "The 6 August 2007 collapse and seven nearby events, 6–7 August 2007",
+      "title": "Crandall Canyon: the regional network finds the events, not the mine depth"
+    },
+    {
+      "description": "A detector test on edited event windows: response removal, FilterPicker P picks, Octo association and Hypoinverse locations from the records alone, scored against the reviewed UUSS catalog.",
+      "path": "studies/10-bingham-canyon-detection/",
+      "programs": [
+        "FilterPicker",
+        "Octo",
+        "Hypoinverse"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Bingham Canyon, Utah, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "10-bingham-canyon-detection",
+      "subtitle": "obsplus bingham_test: 11 UUSS events around the Manefay slide, April 2013",
+      "title": "Bingham Canyon: which event windows support a location?"
+    },
+    {
+      "description": "Response removal, filtering and recursive STA/LTA triggers on ten days of long-period records, compared sample by sample and timed against ObsPy, with a circular-shift test of coincident onsets.",
+      "path": "studies/11-transportable-array-triggers/",
+      "programs": [
+        "response removal",
+        "STA/LTA triggers"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Western United States (USArray Transportable Array)",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "11-transportable-array-triggers",
+      "subtitle": "obsplus ta_test: M11A and M14A, VH channels, 15–25 February 2007",
+      "title": "Ten days on two Transportable Array stations: seis against ObsPy, and onsets above chance"
+    },
+    {
+      "description": "Catalog and cross-correlation differential times for eight UUSS events of the Crandall Canyon sequence, checked against ObsPy, then relocated with seis’s GrowClust and HypoDD: why both drop the collapse, how to keep it, and what the relative depths show.",
+      "path": "studies/12-crandall-canyon-relocation/",
+      "programs": [
+        "cross-correlation",
+        "GrowClust",
+        "HypoDD"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Crandall Canyon, Utah, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "12-crandall-canyon-relocation",
+      "subtitle": "The 6 August 2007 collapse and seven nearby events, relocated relative to each other",
+      "title": "Crandall Canyon: waveform delays do not put the collapse sequence at mine level"
+    },
+    {
+      "description": "ML, Mw, corner frequency, stress drop, radiated energy and peak ground velocity for eight UUSS events of the Crandall Canyon sequence, with ObsPy and SourceSpec 1.8 as independent checks.",
+      "path": "studies/13-crandall-canyon-source/",
+      "programs": [
+        "response removal",
+        "magnitudes and spectra"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Crandall Canyon, Utah, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "13-crandall-canyon-source",
+      "subtitle": "Local magnitudes, source spectra and peak velocities of the 6 August 2007 collapse and seven nearby events",
+      "title": "Crandall Canyon: the collapse’s size is right; its spectrum fits Brune scaling, which says nothing about its mechanism"
+    },
+    {
+      "description": "One hour of raw records at 16 stations, picked with SeisBench’s PhaseNet, associated with Octo and located with Hypoinverse, scored against the SCSN analysts and the published GaMMA catalog.",
+      "path": "studies/14-ridgecrest-phasenet-catalog/",
+      "programs": [
+        "PhaseNet (SeisBench)",
+        "Octo",
+        "Hypoinverse"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Ridgecrest, California, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "14-ridgecrest-phasenet-catalog",
+      "subtitle": "2019-07-08 00:00–01:00 UTC, two days after the M7.1 Ridgecrest mainshock",
+      "title": "PhaseNet, Octo and Hypoinverse in a busy Ridgecrest hour: 31 of 32 network events by origin time, 27 in place"
+    },
+    {
+      "description": "First-motion polarities measured with the Pugh method at the analysts’ P picks, then HASH mechanisms from analyst, automatic and restricted polarities, compared with the SCSN catalog.",
+      "path": "studies/15-borrego-springs-polarities/",
+      "programs": [
+        "polarities",
+        "HASH"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Borrego Springs, California, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "15-borrego-springs-polarities",
+      "subtitle": "37 SCSN A and B mechanisms after the 10 June 2016 Mw 5.2 Borrego Springs earthquake",
+      "title": "Automatic first motions for the Borrego Springs aftershocks: the default decides little, one keyword fixes it"
+    },
+    {
+      "description": "Cross-correlation differential times from the network’s event records, relocated with GrowClust and HypoDD and compared with the high-precision catalog of Pang et al. (2020).",
+      "path": "studies/16-magna-relocation/",
+      "programs": [
+        "GrowClust",
+        "HypoDD",
+        "cross-correlation"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Magna, Utah, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "16-magna-relocation",
+      "subtitle": "The first 48 hours of the 2020 Mw 5.7 Magna, Utah, sequence: 121 M ≥ 2 events",
+      "title": "Two days of Magna aftershocks tighten toward the published structure, but not all the way"
+    },
+    {
+      "description": "Daily autocorrelations prepared with ObsPy, NumPy, SciPy and seis, then dv/v measured with seis’s stretching, WCC and MWCS, against the drops Boschelli et al. (2021) found after the Ridgecrest Mw 7.1.",
+      "path": "studies/17-ridgecrest-dvv/",
+      "programs": [
+        "response removal",
+        "dv/v (stretching",
+        "WCC",
+        "MWCS)"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Ridgecrest, California, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "17-ridgecrest-dvv",
+      "subtitle": "Single-station noise autocorrelations at CI.CLC and CI.SRT, 26 June to 1 August 2019",
+      "title": "Did the Ridgecrest Mw 7.1 slow the near surface at CLC and SRT?"
+    },
+    {
+      "description": "P and S source spectra fitted with seis for the two co-located aftershocks of the SCEC/USGS stress-drop validation study, compared with the ranges of Shearer et al. (2024) and with a first-pass SourceSpec 1.8 run on the same records.",
+      "path": "studies/18-ridgecrest-corner-frequencies/",
+      "programs": [
+        "magnitudes and spectra"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Ridgecrest, California, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "18-ridgecrest-corner-frequencies",
+      "subtitle": "SCEDC events 38471103 and 38483215, 7 and 8 July 2019, catalog Ml 3.3 and 3.02",
+      "title": "Two Ridgecrest aftershocks: where seis’s corner frequencies fall in the published spread"
+    },
+    {
+      "description": "PhaseNet picks, Octo association, Hypoinverse locations, GrowClust relocation, Pugh polarities with HASH, and ML and Mw, each stage checked against the SCSN catalog, relocations and mechanisms.",
+      "path": "studies/19-la-habra-pipeline/",
+      "programs": [
+        "PhaseNet (SeisBench)",
+        "Octo",
+        "Hypoinverse",
+        "GrowClust",
+        "HASH",
+        "polarities",
+        "cross-correlation",
+        "magnitudes and spectra"
+      ],
+      "recorded": "at the end of the run",
+      "region": "La Habra, California, USA",
+      "run_date": "2026-12-17",
+      "seis_commit": "bbe14a08591c0b98bf95f18a02dc7ee951f35109",
+      "seis_version": "0.1.0",
+      "slug": "19-la-habra-pipeline",
+      "subtitle": "Four hours of 16 SCSN broadband stations around the 29 March 2014 Mw 5.1 La Habra earthquake",
+      "title": "La Habra from raw records: where an automatic catalog first departs from the network’s"
     }
   ]
 }

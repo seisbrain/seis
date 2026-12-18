@@ -4,7 +4,8 @@
    the same origin. When the frame has loaded a study page, this script
    - sizes the frame to the study's height, on load and on every resize, and
      turns off the frame's vertical scrolling, so only this page scrolls;
-   - gives the study this page's light or dark theme, and follows the toggle;
+   - gives the study this page's light or dark theme, and follows the toggle,
+     without changing the theme the studies site opens with;
    - lists the study's sections under "On this page";
    - makes the study's in-page anchors this page's: a click scrolls this page
      and adds the anchor to its address and history, and an address with an
@@ -72,14 +73,31 @@
       frame.style.height = height + "px";
     }
 
-    function syncTheme() {
+    // Watches the study's own theme changes (set in onLoad)
+    var studyWatch = null;
+
+    // `always` (on load) applies the theme even when the study's body class
+    // already matches: with storage blocked, Quarto stops before it switches
+    // the stylesheets, and a light-classed study keeps the dark one
+    function syncTheme(always) {
       // The frame may be navigating away: then its window is no longer doc's
       var win = studyWindow();
       if (!win) return;
-      var studyDark = doc.body.classList.contains("quarto-dark");
-      if (studyDark !== pageIsDark() && typeof win.quartoToggleColorScheme === "function") {
-        win.quartoToggleColorScheme();
+      var dark = pageIsDark();
+      var differs = doc.body.classList.contains("quarto-dark") !== dark;
+      try {
+        if (typeof win.seisStudyTheme === "function") {
+          // Applies the theme without storing it: the studies site keeps the
+          // theme its reader chose there (or none, and follows the OS)
+          if (differs || always === true) win.seisStudyTheme(dark);
+        } else if (differs && typeof win.quartoToggleColorScheme === "function") {
+          win.quartoToggleColorScheme();  // a study page built before seisStudyTheme
+        }
+      } catch (err) {
+        // the study keeps its theme; the frame still shows
       }
+      // Not our own class change again
+      if (studyWatch) studyWatch.takeRecords();
     }
 
     // Scroll this page to the study's element `id`; false if there is none
@@ -137,6 +155,29 @@
       else if (link.target !== "_blank") link.target = "_top";
     }
 
+    // A heading's text for "On this page", keeping its code spans
+    function headingText(heading) {
+      var out = document.createDocumentFragment();
+      (function add(node) {
+        node.childNodes.forEach(function (child) {
+          if (child.nodeType === 3) {
+            out.appendChild(document.createTextNode(child.data));
+          } else if (child.nodeType === 1 && child.tagName === "CODE") {
+            var code = document.createElement("code");
+            code.textContent = child.textContent;
+            out.appendChild(code);
+          } else if (child.nodeType === 1 && !child.classList.contains("anchorjs-link")) {
+            add(child);
+          }
+        });
+      })(heading);
+      var first = out.firstChild;
+      var last = out.lastChild;
+      if (first && first.nodeType === 3) first.data = first.data.replace(/^\s+/, "");
+      if (last && last.nodeType === 3) last.data = last.data.replace(/\s+$/, "");
+      return out;
+    }
+
     // "On this page": the study's second- and third-level sections
     function buildContents() {
       var old = box.querySelector(".seis-study-toc");
@@ -150,7 +191,7 @@
         if (!id || heading.closest("#title-block-header, .callout, details")) return;
         var link = document.createElement("a");
         link.href = "#" + encodeURIComponent(id);
-        link.textContent = heading.textContent.trim();
+        link.appendChild(headingText(heading));
         var item = document.createElement("li");
         item.appendChild(link);
         if (heading.tagName === "H2" || !list.lastChild) {
@@ -197,10 +238,14 @@
       fallback.hidden = true;
       frame.hidden = false;
       doc.documentElement.style.overflowY = "hidden";
-      syncTheme();
+      syncTheme(true);
       fit();
       frame.classList.add("is-ready");
       var win = frame.contentWindow;
+      // The study may change its theme on its own (it follows the OS when its
+      // reader stored none): turn it back to this page's
+      studyWatch = new win.MutationObserver(syncTheme);
+      studyWatch.observe(doc.body, { attributes: true, attributeFilter: ["class"] });
       new win.ResizeObserver(fit).observe(doc.body);
       doc.addEventListener("click", onClick);
       buildContents();

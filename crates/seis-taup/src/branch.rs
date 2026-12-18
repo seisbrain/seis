@@ -5,7 +5,10 @@
 use std::cmp::Ordering;
 
 use crate::error::{Result, tau_err};
-use crate::slowness::{SlownessModel, TimeDist};
+use crate::phase::PathPoint;
+use crate::slowness::{
+    SlownessLayer, SlownessModel, TimeDist, bullen_depth_for, bullen_radial_checked,
+};
 use crate::util::np_sum;
 use crate::velocity::Wave;
 
@@ -145,6 +148,91 @@ impl TauBranch {
             return tau_err("branch depths not compatible with the slowness sampling");
         }
         Ok((top_num, bot_num))
+    }
+
+    /// The path of ray parameter `p` through the branch, going down or
+    /// up (`TauBranch.path`): one point per slowness layer crossed, with
+    /// the time and distance increments of the layer and the depth where
+    /// the ray leaves it, the layer where it turns included (by the
+    /// Bullen law). Empty when `p` does not reach the branch.
+    pub(crate) fn path(&self, p: f64, down: bool, s_mod: &SlownessModel) -> Result<Vec<PathPoint>> {
+        if p > self.max_ray_param {
+            return Ok(vec![]);
+        }
+        if p.is_nan() || p < 0.0 {
+            return tau_err(format!("ray parameter {p} is negative"));
+        }
+        let (top, bot) = self.layer_range(s_mod)?;
+        if bot < top {
+            return tau_err("branch has no slowness layers");
+        }
+        let wave = self.wave;
+        let layers = s_mod.layers(wave);
+        let radius = s_mod.radius;
+        let thick = |l: &SlownessLayer| l.top_depth != l.bot_depth;
+        let point = |td: TimeDist, depth: f64| PathPoint {
+            ray_param: p,
+            time: td.time,
+            dist: td.dist,
+            depth,
+        };
+        // The part of layer `l` above the depth where `p` turns.
+        let turning = |l: &SlownessLayer| -> Result<(TimeDist, f64)> {
+            let turn = bullen_depth_for(l, p, radius, true)?;
+            let part = SlownessLayer {
+                top_p: l.top_p,
+                top_depth: l.top_depth,
+                bot_p: p,
+                bot_depth: turn,
+            };
+            Ok((bullen_radial_checked(&part, p, radius)?, turn))
+        };
+        let mut out = vec![];
+        if down {
+            // Down through the layers whose bottom `p` reaches (skipping
+            // those of no thickness), then turn in the next.
+            let mut next = top;
+            for (j, l) in layers.iter().enumerate().take(bot + 1).skip(top) {
+                // (not >=, NaN included)
+                if matches!(l.bot_p.partial_cmp(&p), None | Some(Ordering::Less)) {
+                    break;
+                }
+                if thick(l) {
+                    let td = s_mod.layer_time_dist(p, j, wave, true, false)?;
+                    out.push(point(td, l.bot_depth));
+                    next = j + 1;
+                }
+            }
+            if next <= bot && thick(&layers[next]) {
+                let (td, turn) = turning(&layers[next])?;
+                out.push(point(td, turn));
+            }
+        } else {
+            // Up from the layer where `p` turns: skip the layers below it
+            // (whose top `p` does not reach, or of no thickness), keeping
+            // the top layer whatever it is.
+            let up: Vec<usize> = (top..=bot).rev().collect();
+            let below = up
+                .iter()
+                .take_while(|&&j| layers[j].top_p <= p || !thick(&layers[j]))
+                .count()
+                .min(up.len() - 1);
+            let mut first = below;
+            let l = layers[up[below]];
+            if l.bot_p < p {
+                let (td, _) = turning(&l)?;
+                out.push(point(td, l.top_depth));
+                first += 1;
+            }
+            for &j in &up[first..] {
+                let l = layers[j];
+                if thick(&l) {
+                    let td = s_mod.layer_time_dist(p, j, wave, true, false)?;
+                    out.push(point(td, l.top_depth));
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Insert ray parameter `p` at `index` of the branch's arrays

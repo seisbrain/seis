@@ -375,6 +375,35 @@ fn default_radius(points: &[Point]) -> Option<f64> {
     (r > 0.0).then_some(r)
 }
 
+/// The stations' extent (degrees): the distance between the corners of
+/// their latitude and longitude ranges, REAL's (`legacy`), or with the
+/// longitudes taken about their circular mean, so that a network across
+/// the antimeridian has its own extent rather than the distance between
+/// its two stations nearest to it.
+fn extent(stations: &[Station], legacy: bool) -> f64 {
+    let lon: Vec<f64> = if legacy {
+        stations.iter().map(|s| s.longitude).collect()
+    } else {
+        let rad = std::f64::consts::PI / 180.0;
+        let (sin, cos) = stations.iter().fold((0.0, 0.0), |(s, c), st| {
+            (
+                s + (st.longitude * rad).sin(),
+                c + (st.longitude * rad).cos(),
+            )
+        });
+        let mean = sin.atan2(cos) / rad;
+        stations
+            .iter()
+            .map(|s| mean + (s.longitude - mean + 180.0).rem_euclid(360.0) - 180.0)
+            .collect()
+    };
+    let lat_min = stations.iter().map(|s| s.latitude).fold(1.0e8, f64::min);
+    let lat_max = stations.iter().map(|s| s.latitude).fold(-1.0e8, f64::max);
+    let lon_min = lon.iter().copied().fold(1.0e8, f64::min);
+    let lon_max = lon.iter().copied().fold(-1.0e8, f64::max);
+    geo::distaz(lat_min, lon_min, lat_max, lon_max, !legacy).0
+}
+
 /// Associates `picks` recorded at `stations` into events with REAL's
 /// method, using the travel times of `model`.
 pub fn associate(
@@ -412,6 +441,13 @@ pub fn associate(
             return Err(RealError::Table(
                 "the travel-time table is not a regular grid; only legacy_real reads such \
                  tables (as REAL does)"
+                    .into(),
+            ));
+        }
+        Model::Table(t) if legacy && !t.is_complete() => {
+            return Err(RealError::Table(
+                "the travel-time table has nodes without an arrival (NaN); legacy_real reads \
+                 only complete tables, as REAL has no such nodes"
                     .into(),
             ));
         }
@@ -487,7 +523,9 @@ pub fn associate(
     // the cutoff distance: REAL's 180 degrees unless given, within the
     // table (REAL: 0.05 degrees inside its -G extent, REAL.c:316; by
     // default the table's own extent), within the stations' extent
-    let mut gcarc0 = config.association_cutoff_distance.unwrap_or(180.0);
+    // (REAL caps a given cutoff too; the default mode uses it as given)
+    let given = config.association_cutoff_distance;
+    let mut gcarc0 = given.unwrap_or(180.0);
     if legacy {
         if let Some(trx) = model.trx()
             && trx > 0.0
@@ -502,14 +540,17 @@ pub fn associate(
                 "the travel-time table reaches no distance beyond 0".into(),
             ));
         }
+        if given.is_some_and(|g| g > reach) {
+            return Err(RealError::Config(
+                "association_cutoff_distance is beyond the travel-time table; give at most \
+                 the table's largest distance"
+                    .into(),
+            ));
+        }
         gcarc0 = gcarc0.min(reach);
     }
-    let lat_min = stations.iter().map(|s| s.latitude).fold(1.0e8, f64::min);
-    let lat_max = stations.iter().map(|s| s.latitude).fold(-1.0e8, f64::max);
-    let lon_min = stations.iter().map(|s| s.longitude).fold(1.0e8, f64::min);
-    let lon_max = stations.iter().map(|s| s.longitude).fold(-1.0e8, f64::max);
-    let (distmax, _) = geo::distaz(lat_min, lon_min, lat_max, lon_max, !legacy);
-    if distmax < gcarc0 {
+    let distmax = extent(stations, legacy);
+    if (legacy || given.is_none()) && distmax < gcarc0 {
         gcarc0 = distmax;
     }
 

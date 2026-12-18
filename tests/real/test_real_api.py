@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import io
 import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from real_helpers import FAST, VP, VS, arrays, picks, stations
+from real_helpers import FAST, M_PER_DEGREE, VP, VS, arc, arrays, picks, stations
 
 import seis.associate.real as real
 from seis import core
 from seis.associate.real import core as real_core
+from seis.associate.real import io as rio
 from seis.core.geo import gps2dist_azimuth
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
@@ -32,6 +34,29 @@ def table_case():
     st = stations()
     pk, ev = picks(st, 6, false_picks=30)
     return st, pk, ev
+
+
+def _at(table, node: dict) -> xr.DataArray:
+    """Where ``table`` is at ``node`` (phase, distance, depth)."""
+    return (
+        (table["phase"] == node["phase"])
+        & (table["distance"] == node["distance"])
+        & (table["depth"] == node["depth"])
+    )
+
+
+def _events_at(st: pd.DataFrame, rows: list[int]) -> pd.DataFrame:
+    """Noise-free P and S picks of events 0.001 degrees north of the
+    stations ``rows`` (5 km deep, 30 s apart)."""
+    out = []
+    for i, k in enumerate(rows):
+        lat, lon = st["latitude"][k] + 0.001, st["longitude"][k]
+        d = arc(lat, lon, st["latitude"], st["longitude"]) * M_PER_DEGREE
+        r = np.hypot(d, 5_000.0)
+        for phase, v in (("P", VP), ("S", VS)):
+            t = 100.0 + 30.0 * i + r / v
+            out.append(pd.DataFrame({"station": st["id"], "phase": phase, "time": t}))
+    return pd.concat(out, ignore_index=True)
 
 
 def _errors(origins, truth):
@@ -285,11 +310,11 @@ class TestTravelTimeTable:
         assert node.incidence_angle == pytest.approx(np.degrees(np.arctan2(10, 5)))
         assert t.attrs["vs0"] == VS
 
-    def test_taup_layout(self, table_case):
+    def test_taup_layout(self):
         """A table of seis.taup's layout (time, ray_parameter and the angles,
-        no vertical slowness) gives the same events: REAL derives the
-        vertical slownesses from the takeoff angles."""
-        st, pk, _ = table_case
+        no vertical slowness) gives the same events and origins: REAL
+        derives the vertical slownesses from the takeoff angles, and those
+        of vertical rays (distance 0) from the nearest ray."""
         own = real.travel_time_table(
             (VP, VS), max_distance=150_000.0, max_depth=30_000.0
         )
@@ -298,23 +323,41 @@ class TestTravelTimeTable:
         taup = xr.concat(
             [taup, taup.sel(phase=["P"]).assign_coords(phase=["Pn"])], "phase"
         ).transpose("depth", "phase", "distance")
+        derived = real_core._vertical_slowness(taup).sel(phase=["P", "S"])
+        expected = own.vertical_slowness
+        np.testing.assert_allclose(derived.transpose(*expected.dims), expected,
+                                   rtol=1e-12, atol=1e-18)  # fmt: skip
+        # (horizontal rays: -p / tan(90 degrees), about 1e-20 s/m)
+        assert float(expected.sel(phase="P", distance=0.0, depth=5_000.0)) == 1 / VP
+        # events within 100 m of stations, where the distance-0 nodes count
+        st = stations()
+        pk = _events_at(st, [3, 12, 21])
         kw = {**FAST, "vp0": VP, "vs0": VS}
         a = real.associate_arrays(**arrays(st, pk), velocity_model=own, **kw)
         b = real.associate_arrays(**arrays(st, pk), velocity_model=taup, **kw)
-        assert len(a["time"]) == len(b["time"]) == 6
-        # (at distance 0, -p/tan(180 degrees) is 0 rather than 1/v)
-        for k in ("grid_latitude", "grid_longitude", "grid_depth", "grid_time"):
-            np.testing.assert_allclose(a[k], b[k], atol=1e-9, err_msg=k)
-        derived = (
-            real_core._vertical_slowness(taup)
-            .sel(phase="P")
-            .transpose("distance", "depth")
-        )
-        np.testing.assert_allclose(
-            derived.isel(distance=slice(1, None)),
-            own.vertical_slowness.sel(phase="P").isel(distance=slice(1, None)),
-            atol=1e-15,
-        )
+        assert len(a["time"]) == len(b["time"]) == 3
+        for k in ("grid_depth", "grid_time", "latitude", "longitude", "depth", "rms"):
+            np.testing.assert_allclose(a[k], b[k], rtol=1e-9, atol=1e-9, err_msg=k)
+
+    def test_nodes_without_an_arrival(self, table_case):
+        st, pk, _ = table_case
+        t = real.travel_time_table((VP, VS), max_distance=150_000.0, max_depth=30_000.0)
+        node = {"phase": "S", "distance": 150_000.0, "depth": 20_000.0}
+        gap = t.assign(time=t["time"].where(~_at(t, node)))
+        out = real.associate_arrays(**arrays(st, pk), velocity_model=gap, **FAST)
+        assert len(out["time"]) == 6
+        with pytest.raises(ValueError, match="S time is nan at distance 150000 m"):
+            real.associate_arrays(
+                **arrays(st, pk), velocity_model=gap, legacy_real=True, **FAST
+            )
+        with pytest.raises(ValueError, match="REAL has no node"):
+            rio.write_travel_time_table(gap, io.BytesIO())
+        bad = t.assign(ray_parameter=t["ray_parameter"].where(~_at(t, node), np.inf))
+        with pytest.raises(ValueError, match="S ray_parameter is inf at distance"):
+            real.associate_arrays(**arrays(st, pk), velocity_model=bad, **FAST)
+        bad = t.assign_coords(depth=t["depth"].where(t["depth"] < 30_000.0))
+        with pytest.raises(ValueError, match="depth must be finite"):
+            real.associate_arrays(**arrays(st, pk), velocity_model=bad, **FAST)
 
     def test_from_model(self):
         t = real.travel_time_table(MODEL, max_distance=4_000.0, max_depth=2_000.0)
@@ -439,3 +482,42 @@ class TestReviewFixes:
                 real.associate_arrays(
                     [42.0], [13.0], [0.0], [], [], [], velocity_model=bad
                 )
+
+
+class TestSecondReview:
+    def test_legacy_drops_late_picks_with_a_warning(self, table_case, synthetic):
+        st, pk, _ = table_case
+        late = pk["time"] > pk["time"].median()
+        moved = pk.assign(time=pk["time"].where(~late, pk["time"] + 32 * 86_400.0))
+        events, _ = real.associate_tables(moved, st, (VP, VS), **FAST)
+        assert len(events) == 6
+        with pytest.warns(real.PickSkippedWarning, match="2,700,000 s"):
+            events, _ = real.associate_tables(
+                moved, st, (VP, VS), legacy_real=True, **FAST
+            )
+        assert 0 < len(events) < 6
+        ds, picks = synthetic
+        shifted = picks.assign(time=picks["time"] + pd.Timedelta(days=32))
+        both = pd.concat([picks, shifted], ignore_index=True)
+        with pytest.warns(real.PickSkippedWarning, match="2,700,000 s"):
+            real.associate(both, ds.inventory, (VP, VS), legacy_real=True)
+
+    def test_tables_and_inventory_take_the_same_stations(self, synthetic):
+        """`associate_tables` takes the stations with picks, as `associate`
+        does, so that quiet stations leave the defaults alone."""
+        ds, picks = synthetic
+        st = core.station_table(ds.inventory)
+        st["id"] = st["network"] + "." + st["station"]
+        quiet = st.iloc[:3].assign(
+            id=["XX.Q1", "XX.Q2", "XX.Q3"], latitude=st["latitude"].max() + 1.0
+        )
+        pk = picks.assign(
+            station=picks["network"] + "." + picks["station"], phase=picks["phase_hint"]
+        )
+        tables = real.associate(picks, ds.inventory, (VP, VS))
+        for stations_table in (st, pd.concat([st, quiet], ignore_index=True)):
+            events, _ = real.associate_tables(pk, stations_table, (VP, VS))
+            o = tables.origins.sort_values("time").reset_index(drop=True)
+            np.testing.assert_allclose(events["latitude"], o["latitude"], atol=1e-9)
+            np.testing.assert_allclose(events["longitude"], o["longitude"], atol=1e-9)
+            np.testing.assert_allclose(events["depth"], o["depth"], atol=1e-6)

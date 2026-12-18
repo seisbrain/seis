@@ -56,6 +56,9 @@ pub struct Table {
     grid: Grid,
     /// Whether the rows form that grid (only REAL's lookup reads others).
     regular: bool,
+    /// Whether every node has its times and derivatives (NaN marks a node
+    /// without an arrival).
+    complete: bool,
 }
 
 /// The rows as a regular grid (when they are one).
@@ -77,15 +80,17 @@ impl Table {
     /// depth, distance spacing, depth spacing); `None` takes them from the
     /// rows. The rows must form a regular grid, depth by depth over the
     /// same increasing distances, unless `irregular_ok` (REAL's own
-    /// lookup, which only needs `g`, reads them as they are).
+    /// lookup, which only needs `g`, reads them as they are). A NaN time
+    /// or derivative marks a node without that arrival: a station whose
+    /// nearest node it is has no predicted time there (the default mode
+    /// only; legacy mode refuses such tables, as REAL has no such node).
     pub fn new(rows: Vec<Row>, g: Option<[f64; 4]>, irregular_ok: bool) -> Result<Self> {
         if rows.is_empty() {
             return Err(RealError::Table("the travel-time table has no rows".into()));
         }
+        let mut complete = true;
         for (i, r) in rows.iter().enumerate() {
-            let v = [
-                r.distance,
-                r.depth,
+            let values = [
                 r.p_time,
                 r.s_time,
                 r.p_ray_parameter,
@@ -93,12 +98,18 @@ impl Table {
                 r.p_vertical_slowness,
                 r.s_vertical_slowness,
             ];
-            if v.iter().any(|x| !x.is_finite()) {
+            if !(r.distance.is_finite() && r.depth.is_finite())
+                || values.iter().any(|x| x.is_infinite())
+            {
                 return Err(RealError::Table(format!(
-                    "row {} of the travel-time table is not finite",
-                    i + 1
+                    "row {} of the travel-time table (distance {} degrees, depth {} km) is \
+                     not finite",
+                    i + 1,
+                    r.distance,
+                    r.depth
                 )));
             }
+            complete &= values.iter().all(|x| x.is_finite());
         }
         let grid = Grid::of(&rows);
         let regular = grid.is_ok();
@@ -138,12 +149,18 @@ impl Table {
             tdh,
             grid,
             regular,
+            complete,
         })
     }
 
     /// Whether the rows form a regular grid (see [`Table::new`]).
     pub fn is_regular(&self) -> bool {
         self.regular
+    }
+
+    /// Whether every node has its arrivals (see [`Table::new`]).
+    pub fn is_complete(&self) -> bool {
+        self.complete
     }
 
     /// The rows, in file order.
@@ -423,8 +440,20 @@ mod tests {
         rows.pop();
         assert!(Table::new(rows, None, false).is_err());
         assert!(Table::new(vec![], None, false).is_err());
+        // NaN: a node without the arrival; infinite values are refused
         let mut rows = homogeneous_rows(0.01, 0.01, 4, 1.0, 3);
         rows[2].p_time = f64::NAN;
+        let t = Table::new(rows.clone(), None, false).unwrap();
+        assert!(!t.is_complete());
+        assert!(
+            Model::Table(Arc::new(t))
+                .time(Phase::P, 0.03, 0.0, false, false)
+                .is_nan()
+        );
+        rows[2].p_time = f64::INFINITY;
+        assert!(Table::new(rows.clone(), None, false).is_err());
+        rows[2].p_time = 0.1;
+        rows[2].depth = f64::NAN;
         assert!(Table::new(rows, None, false).is_err());
         let mut rows = homogeneous_rows(0.01, 0.01, 4, 1.0, 3);
         rows[1].distance = 0.0;

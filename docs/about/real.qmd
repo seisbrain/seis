@@ -59,6 +59,8 @@ REAL seeds its relocation from the clock, so the refined locations are compared 
 - **The relocation is reproducible** and its trial draws are bounded; REAL's is seeded from the clock inside a parallel loop and redraws without limit.
 - **No limits** of 500 stations, 20000 picks a station and phase, one month of picks or 20000 table lines; inputs are checked, with clear errors.
 - **Refined longitudes are wrapped** into [−180, 180], as REAL wraps the grid node's.
+- **The stations' extent** (the default cutoff) takes the longitudes about their mean, so that a network across the antimeridian keeps its extent, and a cutoff given is used as given (REAL caps it at the extent; one beyond a table is refused). `legacy_real` keeps REAL's corners.
+- **Nodes without an arrival.** A table node may be NaN (TauP's mark of no arrival): stations whose nearest node it is have no predicted time there. `legacy_real` and REAL's table file need every node.
 - **One origin per event**, the refined one; the grid node is in `associate_arrays` only. Its azimuthal gap is that of its own arrivals; REAL's gap, of the grid node's azimuths, is in `associate_tables` and `associate_arrays`.
 - **No magnitudes** (REAL's preliminary ML from pick amplitudes): use `seis.source`. No resolution file.
 - **Absolute times and calendar dates**, where REAL writes day 32 past the end of a month.
@@ -72,7 +74,7 @@ REAL is © 2019 Miao Zhang, MIT licence. The port is distributed with seis under
 
 ## Limits
 
-- Layered velocity models need a travel-time table; until seis's TauP is available, build it with REAL's own `taup_tt.py` and read it with `seis.associate.real.io.read_travel_time_table`. Tables have the layout of TauP's (`time`, `ray_parameter` and the angles on (phase, distance, depth)); a table without vertical slownesses gets them from its ray parameters and takeoff angles, $-p/\tan i$, as REAL's `taup_tt.py` computes them.
+- Layered velocity models need a travel-time table; until seis's TauP is available, build it with REAL's own `taup_tt.py` and read it with `seis.associate.real.io.read_travel_time_table`. Tables have the layout of TauP's (`time`, `ray_parameter` and the angles on (phase, distance, depth)); a table without vertical slownesses gets them from its ray parameters and takeoff angles, $-p/\tan i$, as REAL's `taup_tt.py` computes them, and for vertical rays (distance 0, where $p = 0$) from the slowness $p/\sin i$ of the nearest ray from the same depth.
 - The cost is the number of P picks times the grid nodes times the stations: keep `search_radius` near the station spacing and the grid coarse.
 
 ## References

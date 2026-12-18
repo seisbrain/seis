@@ -61,6 +61,10 @@ impl Ctx<'_> {
         for s in picks {
             let d = self.distance(s.station, &node);
             let t = self.predicted(s, d, dep);
+            // a table node without the arrival: no residual there
+            if !(self.legacy || t.is_finite()) {
+                continue;
+            }
             let w = if d > gcarc0 { 0.0 } else { self.weight(d) };
             let r = s.pk - offset - t;
             res += w * r * r;

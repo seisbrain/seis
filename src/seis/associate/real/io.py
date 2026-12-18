@@ -377,12 +377,14 @@ def write_travel_time_table(table: xr.Dataset, path) -> None:
     Raises
     ------
     ValueError
-        If ``table`` is not a travel-time table.
+        If ``table`` is not a travel-time table, or has a node without an
+        arrival (NaN), which REAL's format cannot hold.
     """
     # REAL's units: degrees, km, s, s/degree and s/km
     factors = (1 / _M_PER_DEGREE, 1 / _M_PER_KM, 1, 1) + (_M_PER_DEGREE,) * 2
     factors += (_M_PER_KM,) * 2
-    cols = [c * f for c, f in zip(_table_columns(table), factors, strict=True)]
+    cols = _table_columns(table, complete=True)
+    cols = [c * f for c, f in zip(cols, factors, strict=True)]
     n = len(cols[0])
     if "phase_name" in table:
         named = table["phase_name"].broadcast_like(table["time"]).astype(str)

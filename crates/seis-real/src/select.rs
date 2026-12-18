@@ -206,7 +206,9 @@ impl Ctx<'_> {
             };
             let mut puse = false;
             let ok_p = |p: f64| (p - tp_pre).abs() < bound && p > c.time;
-            if let Some(j) = picks::first_in(&sp.p_time, tp_b, tp_e, 0, usize::MAX, ok_p) {
+            if tp_pre.is_finite()
+                && let Some(j) = picks::first_in(&sp.p_time, tp_b, tp_e, 0, usize::MAX, ok_p)
+            {
                 slots.push(slot(&sp.p[j], Phase::P, tp_pre));
                 n_p += 1;
                 weight += weig;

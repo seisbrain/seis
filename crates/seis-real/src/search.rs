@@ -138,7 +138,11 @@ impl Ctx<'_> {
             };
             let mut puse = false;
             let mut azimuth = None;
-            if inside && let Some(j) = picks::first_in(&sp.p_time, tp_b, tp_e, p0, p1, |_| true) {
+            // (no predicted time: a table node without the arrival)
+            if inside
+                && tp_pre.is_finite()
+                && let Some(j) = picks::first_in(&sp.p_time, tp_b, tp_e, p0, p1, |_| true)
+            {
                 let a = self.points[k].azimuth(&node);
                 azimuth = Some(a);
                 torg.push(sp.p_time[j] - tp_cal);
@@ -344,7 +348,9 @@ pub(crate) fn search(ctx: &Ctx) -> Vec<Candidate> {
                     let lo = ctx.lower(tp_pre - drt * ptw / 2.0);
                     let hi = ctx.upper(tp_pre + drt * ptw / 2.0);
                     let end = if ctx.legacy { nps2 } else { usize::MAX };
-                    if let Some(j) = picks::first_in(v, lo, hi, 0, end, |_| true) {
+                    if tp_pre.is_finite()
+                        && let Some(j) = picks::first_in(v, lo, hi, 0, end, |_| true)
+                    {
                         v.remove(j);
                         removed_any = true;
                     }

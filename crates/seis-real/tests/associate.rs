@@ -15,6 +15,7 @@ const VS: f64 = 3.3;
 
 /// Stations and picks (time, station, phase, weight) of a synthetic case,
 /// and the true events (time, latitude, longitude, depth).
+#[derive(Clone)]
 struct Case {
     stations: Vec<Station>,
     picks: Vec<(f64, i64, i64, f64)>,
@@ -274,12 +275,20 @@ fn tables_are_read_by_coordinates() {
     };
     let l = case.run(&one_out, &legacy).unwrap();
     assert_eq!(l.events.len(), 8);
-    // a cutoff beyond the table is cut to it (REAL.c:316)
+    // a cutoff beyond the table: REAL cuts it to the table (REAL.c:316);
+    // the default mode refuses it rather than change a value given
     let far = Config {
         association_cutoff_distance: Some(50.0),
         ..c.clone()
     };
-    assert_eq!(case.run(&at_zero, &far).unwrap().events.len(), 8);
+    assert!(matches!(case.run(&at_zero, &far), Err(RealError::Config(m)) if m.contains("beyond")));
+    let far = Config {
+        legacy_real: true,
+        ..far
+    };
+    let cut = case.run(&one_out, &far).unwrap();
+    assert_eq!(cut.events.len(), 8);
+    assert!(cut.resolved.association_cutoff_distance < table(0.01).extent().0);
     let deep = Config {
         max_depth: 30.0,
         ..c.clone()
@@ -594,6 +603,99 @@ fn compact(reach: f64) -> (Case, Model) {
         events: vec![[t0, lat, lon, dep]],
     };
     (case, table)
+}
+
+#[test]
+fn networks_across_the_antimeridian() {
+    // the same network centred on longitude 0 and on 180 (where its
+    // longitudes run from 179.75 to -179.75): the same extent, events and
+    // picks; a cutoff given is used as given in the default mode, and
+    // capped at REAL's extent in legacy mode
+    let base = synthetic(5, 4, 17, 0.02, false, 0, 30.0);
+    let centred = |lon0: f64| {
+        let mut case = base.clone();
+        for s in &mut case.stations {
+            let lon = s.longitude - 13.25 + lon0;
+            s.longitude = (lon + 180.0).rem_euclid(360.0) - 180.0;
+        }
+        case
+    };
+    let run = |lon0: f64, c: &Config| centred(lon0).run(&HOMOGENEOUS, c).unwrap();
+    let extent = run(0.0, &config(false))
+        .resolved
+        .association_cutoff_distance;
+    for given in [None, Some(3.0)] {
+        let c = Config {
+            association_cutoff_distance: given,
+            ..config(false)
+        };
+        let (a, b) = (run(0.0, &c), run(180.0, &c));
+        let cutoff = a.resolved.association_cutoff_distance;
+        assert!((cutoff - b.resolved.association_cutoff_distance).abs() < 1e-9);
+        assert!(given.is_none_or(|g| cutoff == g), "{cutoff}");
+        assert!(cutoff > 0.5, "{cutoff}");
+        assert_eq!(a.events.len(), 4);
+        assert_eq!(a.events.len(), b.events.len());
+        for (e, f) in a.events.iter().zip(&b.events) {
+            let rows = |e: &seis_real::Event| e.picks.iter().map(|p| p.row).collect::<Vec<_>>();
+            assert_eq!(rows(e), rows(f));
+            assert!((e.grid_latitude - f.grid_latitude).abs() < 1e-9);
+            let dlon = (f.grid_longitude - e.grid_longitude).rem_euclid(360.0);
+            assert!((dlon - 180.0).abs() < 1e-9, "{dlon}");
+            assert!((e.depth - f.depth).abs() < 1e-6 && (e.latitude - f.latitude).abs() < 1e-6);
+        }
+    }
+    // REAL's corners: the longitudes of the two stations nearest the
+    // antimeridian, which cut the extent; centred on 0 they agree
+    let legacy = Config {
+        association_cutoff_distance: Some(3.0),
+        ..config(true)
+    };
+    let cut = |lon0| run(lon0, &legacy).resolved.association_cutoff_distance;
+    assert!((cut(0.0) - extent).abs() < 1e-12);
+    assert!(cut(180.0) < extent - 0.05, "{} {extent}", cut(180.0));
+}
+
+#[test]
+fn nodes_without_an_arrival() {
+    // S has no arrival beyond 0.3 degrees: the stations there give no S
+    // pick in the default mode; legacy mode refuses the table
+    let case = synthetic(6, 4, 18, 0.0, false, 0, 30.0);
+    let full = table(0.0);
+    let rows: Vec<Row> = full
+        .rows()
+        .iter()
+        .map(|r| Row {
+            s_time: if r.distance > 0.3 { f64::NAN } else { r.s_time },
+            ..*r
+        })
+        .collect();
+    let partial = Model::Table(Arc::new(Table::new(rows, None, false).unwrap()));
+    let c = Config {
+        vp0: Some(VP),
+        vs0: Some(VS),
+        ..config(false)
+    };
+    let s_picks = |a: &Association| {
+        a.events
+            .iter()
+            .flat_map(|e| &e.picks)
+            .filter(|p| p.phase == Phase::S)
+            .count()
+    };
+    let a = case.run(&Model::Table(Arc::new(full)), &c).unwrap();
+    let b = case.run(&partial, &c).unwrap();
+    assert_eq!(a.events.len(), 4);
+    assert_eq!(b.events.len(), 4);
+    assert!(s_picks(&b) < s_picks(&a), "{} {}", s_picks(&b), s_picks(&a));
+    for e in &b.events {
+        assert!(e.rms.is_finite());
+    }
+    let legacy = Config {
+        legacy_real: true,
+        ..c
+    };
+    assert!(matches!(case.run(&partial, &legacy), Err(RealError::Table(m)) if m.contains("NaN")));
 }
 
 #[test]

@@ -146,35 +146,96 @@ def _check_table(table: xr.Dataset) -> xr.Dataset:
 
 
 def _vertical_slowness(table: xr.Dataset) -> xr.DataArray:
-    """The vertical slowness (s/m, dT/d source depth) of a table: its own,
+    """
+    The vertical slowness (s/m, dT/d source depth) of a table: its own,
     or, from a table of `seis.taup.travel_time_table()`, derived from the
-    ray parameter and the takeoff angle as REAL's table script does
-    (``-p / tan(takeoff)``)."""
+    ray parameter ``p`` and the takeoff angle ``i`` as REAL's table script
+    does, ``-p / tan(i)``.
+
+    That is ``-cos(i) u`` with ``u = p / sin(i)`` the slowness at the
+    source, which a vertical ray (distance 0: ``p = 0``, ``sin(i) = 0``)
+    does not give; there ``u`` is that of the nearest ray from the same
+    depth, so that the vertical slowness is the source's ``u`` as well.
+    """
     if "vertical_slowness" in table:
         return table["vertical_slowness"]
+    # (distance last)
+    angle = table["takeoff_angle"].transpose(..., "distance")
+    takeoff = np.radians(angle.to_numpy())
+    p = table["ray_parameter"].transpose(*angle.dims).to_numpy()
+    sin, cos = np.sin(takeoff), np.cos(takeoff)
+    vertical = np.abs(sin) < 1e-6
     with np.errstate(divide="ignore", invalid="ignore"):
-        return -table["ray_parameter"] / np.tan(np.radians(table["takeoff_angle"]))
+        u = np.where(vertical, np.nan, p / sin)
+        values = -p / np.tan(takeoff)
+    # the slowness of the nearest ray from the same depth (NaN if none)
+    n = u.shape[-1]
+    index = np.arange(n)
+    known = ~np.isnan(u)
+    before = np.maximum.accumulate(np.where(known, index, -1), axis=-1)
+    after = np.minimum.accumulate(np.where(known, index, n)[..., ::-1], axis=-1)
+    after = after[..., ::-1]
+    use_before = (before >= 0) & ((after == n) | (index - before <= after - index))
+    take = np.where(use_before, before, after)
+    padded = np.concatenate([u, np.full((*u.shape[:-1], 1), np.nan)], axis=-1)
+    near = np.take_along_axis(padded, np.where(take < 0, n, take), axis=-1)
+    values = np.where(vertical, -cos * near, values)
+    return xr.DataArray(values, coords=angle.coords, dims=angle.dims)
 
 
-def _table_columns(table: xr.Dataset) -> list[np.ndarray]:
-    """REAL's table columns (SI) of a travel-time table Dataset: distance,
+def _check_nodes(name: str, values: xr.DataArray, complete: bool, why: str) -> None:
+    """``ValueError`` naming the first node of ``values`` (a variable of a
+    phase) that is infinite, or NaN when the table must be ``complete``."""
+    a = values.to_numpy()
+    bad = np.isinf(a) | (complete & np.isnan(a))
+    if bad.any():
+        node = values[np.unravel_index(int(np.argmax(bad)), a.shape)]
+        raise ValueError(
+            f"the travel-time table's {name} is {float(node):g} at distance "
+            f"{float(node['distance']):g} m and depth {float(node['depth']):g} m; "
+            f"{why}"
+        )
+
+
+def _table_columns(table: xr.Dataset, complete: bool = False) -> list[np.ndarray]:
+    """
+    REAL's table columns (SI) of a travel-time table Dataset: distance,
     depth, then the P and S times, ray parameters and vertical slownesses,
-    a row per node, depth by depth over the distances."""
+    a row per node, depth by depth over the distances. NaN marks a node
+    without the arrival; ``complete`` refuses such nodes.
+    """
     table = _check_table(table)
     depth, distance = xr.broadcast(table["depth"], table["distance"])
-    by_phase = [table.sel(phase=p) for p in _TABLE_PHASES]
+    for name, axis in (("distance", distance), ("depth", depth)):
+        if not np.isfinite(axis.to_numpy()).all():
+            raise ValueError(f"the travel-time table's {name} must be finite")
+    by_phase = {p: table.sel(phase=p) for p in _TABLE_PHASES}
+    why = (
+        "legacy_real and REAL's table file need every node (REAL has no node "
+        "without an arrival)"
+        if complete
+        else "NaN marks a node without the arrival; other values must be finite"
+    )
     columns = [distance, depth]
-    for get in (lambda t: t["time"], lambda t: t["ray_parameter"], _vertical_slowness):
-        columns += [get(t).transpose("depth", "distance") for t in by_phase]
+    for column, get in (
+        ("time", lambda t: t["time"]),
+        ("ray_parameter", lambda t: t["ray_parameter"]),
+        ("vertical_slowness", _vertical_slowness),
+    ):
+        for p, t in by_phase.items():
+            values = get(t).transpose("depth", "distance")
+            _check_nodes(f"{p} {column}", values, complete, why)
+            columns.append(values)
     return [np.ascontiguousarray(a.to_numpy(), np.float64).ravel() for a in columns]
 
 
-def _table_model(table: xr.Dataset) -> _real.TravelTimeTable:
-    """The binding's table of a travel-time table Dataset."""
-    return _real.TravelTimeTable(*_table_columns(table))
+def _table_model(table: xr.Dataset, legacy: bool) -> _real.TravelTimeTable:
+    """The binding's table of a travel-time table Dataset (complete for
+    ``legacy``)."""
+    return _real.TravelTimeTable(*_table_columns(table, complete=legacy))
 
 
-def _model(velocity_model):
+def _model(velocity_model, legacy: bool):
     """The binding's model of ``velocity_model``: a ``(vp, vs)`` tuple or
     a `seis.associate.real` travel-time table, and the table's ``vp0``
     and ``vs0`` attributes (m/s, None without them)."""
@@ -186,7 +247,7 @@ def _model(velocity_model):
     )
     if isinstance(model, xr.Dataset) and "time" in model:
         attrs = {k: float(model.attrs[k]) for k in ("vp0", "vs0") if k in model.attrs}
-        return _table_model(model), attrs
+        return _table_model(model, legacy), attrs
     if isinstance(model, xr.Dataset):
         return _constant(model), {}
     raise TypeError(
@@ -238,7 +299,9 @@ def associate_arrays(
     velocity_model : tuple or xarray.Dataset
         A ``(vp, vs)`` pair (m/s; straight rays), a 1D model with constant
         velocities, or a travel-time table (`travel_time_table()`,
-        `seis.associate.real.io.read_travel_time_table()`).
+        `seis.associate.real.io.read_travel_time_table()`, or a table of
+        that layout); NaN marks a node without the arrival, which gives a
+        station no predicted time there.
     station_network, station_code : sequence of str, optional
         The network and station codes of the stations, which the legacy
         mode compares as REAL does (default the row numbers).
@@ -271,16 +334,26 @@ def associate_arrays(
         If ``params`` holds an unknown setting.
     ValueError
         If a setting or an array is invalid, or ``velocity_model`` is a
-        layered model.
+        layered model or a table with infinite values (or NaN nodes, with
+        ``legacy_real``).
+
+    Warns
+    -----
+    PickSkippedWarning
+        With ``legacy_real``, for picks after REAL's 2,700,000 s.
     """
-    model, attrs = _model(velocity_model)
+    legacy = _legacy(params)
+    model, attrs = _model(velocity_model, legacy)
     settings = {**attrs, **_settings(params, "associate_arrays")}
+    times = as_1d(pick_time, np.float64, "pick_time")
+    if legacy:
+        _warn_late(times)
     extra = {} if _debug_input_addresses is None else {"_debug_input_addresses": True}
     return _real.associate(
         as_1d(station_latitude, np.float64, "station_latitude"),
         as_1d(station_longitude, np.float64, "station_longitude"),
         as_1d(station_elevation, np.float64, "station_elevation"),
-        as_1d(pick_time, np.float64, "pick_time"),
+        times,
         _as_index(pick_station, "pick_station"),
         _as_index(pick_phase, "pick_phase"),
         as_1d(pick_weight, np.float64, "pick_weight"),
@@ -290,6 +363,28 @@ def associate_arrays(
         **extra,
         **settings,
     )
+
+
+#: REAL's last pick time (s after the midnight of its day, ``MAXTIME``).
+_MAXTIME = 2_700_000.0
+
+
+def _legacy(settings: Mapping) -> bool:
+    """Whether ``settings`` ask for ``legacy_real``."""
+    value = settings.get("legacy_real")
+    return bool(DEFAULTS["legacy_real"] if value is None else value)
+
+
+def _warn_late(seconds: np.ndarray | None) -> None:
+    """A `PickSkippedWarning` for the picks REAL drops: more than
+    2,700,000 s (31.25 days) after the midnight its times start from."""
+    late = 0 if seconds is None else int(np.count_nonzero(seconds > _MAXTIME))
+    if late:
+        aw.warn(
+            PickSkippedWarning,
+            f"{late} pick(s) more than 2,700,000 s (31.25 days) after the midnight "
+            "the times start from left out: REAL's limit, kept by legacy_real",
+        )
 
 
 def _as_index(x, name: str) -> np.ndarray:
@@ -376,7 +471,9 @@ def associate_tables(
     inventory. Picks are classified as `associate()` classifies them: P
     and S first arrivals count (`seis.core.select.phase_kind()`); other
     picks, picks without a time and picks at unknown stations are left out
-    with a warning.
+    with a warning. As in `associate()`, only the stations with picks take
+    part, so that the defaults that come from the stations (the search
+    radius, the latitude centre and the cutoff distance) are the same.
 
     Parameters
     ----------
@@ -417,7 +514,8 @@ def associate_tables(
     Warns
     -----
     PickSkippedWarning
-        For picks that are not P or S first arrivals or have no time.
+        For picks that are not P or S first arrivals or have no time, and
+        with ``legacy_real`` for picks after REAL's 2,700,000 s.
     MissingStationWarning
         For picks at stations not in ``stations``.
 
@@ -444,20 +542,26 @@ def associate_tables(
     )
     use = ok & (station >= 0)
     seconds, phase, reference = _pick_inputs(kind, ns, use)
+    # the stations with picks, as `associate()` takes them (the defaults
+    # of the search grid and cutoff come from them)
+    used = np.unique(station[use])
+    kept = stations.iloc[used]
+    row = np.full(len(index), -1, dtype=np.int64)
+    row[used] = np.arange(len(used))
     codes = {
-        "station_network": stations["network"].astype(str).tolist()
-        if "network" in stations.columns
-        else [""] * len(index),
-        "station_code": stations["code"].astype(str).tolist()
-        if "code" in stations.columns
-        else index.tolist(),
+        "station_network": kept["network"].astype(str).tolist()
+        if "network" in kept.columns
+        else [""] * len(kept),
+        "station_code": kept["code"].astype(str).tolist()
+        if "code" in kept.columns
+        else index[used].tolist(),
     }
     out = associate_arrays(
-        stations["latitude"].to_numpy(dtype=np.float64),
-        stations["longitude"].to_numpy(dtype=np.float64),
-        stations["elevation"].to_numpy(dtype=np.float64),
+        kept["latitude"].to_numpy(dtype=np.float64),
+        kept["longitude"].to_numpy(dtype=np.float64),
+        kept["elevation"].to_numpy(dtype=np.float64),
         seconds[use],
-        station[use].astype(np.int64),
+        row[station[use]],
         phase[use],
         _weights(picks)[use],
         velocity_model=velocity_model,
@@ -617,9 +721,12 @@ def associate(
         REAL's ``-D`` latitude). Default the stations' mean latitude.
     association_cutoff_distance : float, optional
         Picks of stations farther from a node are not counted (m;
-        ``GCarc0``). Default the stations' extent, and at most the table's
-        largest distance (with ``legacy_real``, as REAL: 0.05 degrees less
-        than the table's ``-G`` extent).
+        ``GCarc0``). Default the stations' extent (the distance across the
+        corners of their latitude and longitude ranges, the longitudes
+        taken about their mean), and at most the table's largest distance.
+        A value given is used as given; one beyond the table is refused.
+        With ``legacy_real``, as REAL: capped at the extent of REAL's
+        corners and 0.05 degrees inside the table's ``-G`` extent.
     max_gap : float, optional
         Largest azimuthal gap of an event (degrees; ``gap``).
     min_interevent_time : float, optional
@@ -652,7 +759,10 @@ def associate(
         Seed of the relocation's random streams, one per event.
     legacy_real : bool, optional
         Reproduce REAL's association exactly, accidents included (see the
-        About page).
+        About page). Pick times then count from the midnight of the first
+        pick's day, and, as REAL, picks more than 2,700,000 s (31.25 days)
+        later are left out with a `PickSkippedWarning`; travel-time tables
+        must have every node.
     **params
         Further settings of `DEFAULTS`: ``use_elevation``,
         ``surface_p_velocity`` and ``surface_s_velocity`` (m/s, of the
@@ -681,7 +791,15 @@ def associate(
         If ``params`` holds an unknown setting.
     ValueError
         If a setting has a bad value or ``velocity_model`` is a layered
-        model.
+        model or a table it cannot read (see `associate_arrays()`).
+
+    Warns
+    -----
+    PickSkippedWarning
+        For picks that are not P or S first arrivals or have no time, and
+        with ``legacy_real`` for picks after REAL's 2,700,000 s.
+    MissingStationWarning
+        For picks at stations without coordinates.
 
     Examples
     --------
@@ -703,7 +821,7 @@ def associate(
     """
     keywords = DEFAULTS.collect(locals(), _KEYWORDS)
     settings = _check_model_params({**params, **keywords}, "associate")
-    model, attrs = _model(velocity_model)
+    model, attrs = _model(velocity_model, _legacy(settings))
     require_columns(
         picks,
         ("network", "station", "location", "channel", "phase_hint", "time"),
@@ -729,6 +847,8 @@ def associate(
         return T.EventTables()
     station = pd.Index(ids).get_indexer(keys).astype(np.int64)
     seconds, phase, reference = _pick_inputs(kind, ns, use)
+    if _legacy(settings):
+        _warn_late(seconds[use])
     network, code = _station_codes(ids)
     out = _real.associate(
         first["latitude"].to_numpy(dtype=np.float64),
@@ -892,9 +1012,10 @@ def travel_time_table(
     depth = np.arange(nz) * float(depth_spacing)
     x, z = np.meshgrid(distance, depth, indexing="ij")
     r = np.hypot(x, z)
+    # (at the receiver itself, the vertical ray: 1/v down)
     with np.errstate(invalid="ignore", divide="ignore"):
         cx = np.where(r > 0, x / r, 0.0)
-        cz = np.where(r > 0, z / r, 0.0)
+        cz = np.where(r > 0, z / r, 1.0)
     # straight rays up from the source: the angle from the vertical at the
     # receiver, and its supplement from the downward vertical at the source
     incidence = np.degrees(np.arctan2(x, z))

@@ -245,10 +245,10 @@ def _select(
     for r in dict.fromkeys(rates):
         n = window_samples if window_length is None else round(window_length * r)
         before, more = 0, 0
-        if noise and noise_duration is None:
-            before, more = n, (NOISE_WINDOWS - 1) * n
-        elif noise:
+        if noise and noise_duration is not None:
             before = round(noise_duration * r)
+        elif noise:
+            before, more = n, (NOISE_WINDOWS - 1) * n
         covering = [
             [
                 (w, tr)

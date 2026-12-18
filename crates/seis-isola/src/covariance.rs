@@ -2,7 +2,9 @@
 //! 2024's block-diagonal matrices; Zahradník & Sokos, 2025, Text S1), and
 //! the products with `Cd^-1` the inversion needs. `Cd^-1` is never
 //! formed: the exponential matrix has a tridiagonal inverse, the others
-//! are factored by Cholesky.
+//! are factored by Cholesky. The Gram matrices of shifted seismograms in
+//! a Toeplitz metric follow from shift to shift in `O(n)` by the
+//! Gohberg–Semencul structure of its inverse, not `O(n^2)` each.
 //!
 //! * `Exponential` (ISOLA type 2): `Cd_ij = s^2 exp(-|i - j| / L)` with
 //!   `s^2` the variance of the residual (mean removed, divided by n) and
@@ -14,7 +16,15 @@
 //!   divided by its length minus one), its autocovariance `c`, then
 //!   `Cd_ij = c(|i - j|) s_i s_j + e delta_ij`.
 //! * `Noise` (BayesISOLA; Vackář et al., 2017): as `Toeplitz`, from a
-//!   record of noise before the event; lags beyond it are zero.
+//!   record of `m` samples of noise before the event, its lags `k`
+//!   tapered by `max(0, 1 - k / (m / 10))` (Bartlett's lag window to a
+//!   tenth of the record, `NOISE_LAG_FRACTION`). Untapered, the
+//!   autocovariance of a record as long as the window is a raw
+//!   periodogram, and whitening by it made the errors 1.5 to 2 times too
+//!   small; the spectral estimate of a lag window of `M` lags has a
+//!   relative variance near `2 M / (3 m)`, which a tenth keeps near 7 %
+//!   (`tests/isola/test_isola_calibration.py`). A longer record resolves
+//!   longer correlations.
 //!
 //! `e` is the regularization times the largest variance of the station's
 //! three components (ISOLA's `max / 100`). The exponential matrix is
@@ -24,6 +34,10 @@
 use rayon::prelude::*;
 
 use crate::error::{IsolaError, Result};
+
+/// The longest lag of the `Noise` autocovariance, as a fraction of the
+/// noise record (the Bartlett taper reaches zero there).
+pub const NOISE_LAG_FRACTION: f64 = 0.1;
 
 /// Largest memory (bytes) the factored covariance matrices may take.
 pub const MAX_COVARIANCE_BYTES: usize = 4 << 30;
@@ -104,6 +118,25 @@ impl Cholesky {
         }
     }
 
+    /// `L^-1` of six vectors at once, interleaved (`v[i][a]` is sample
+    /// `i` of vector `a`): one pass over the factor for all six, each
+    /// vector's arithmetic in `forward`'s order (identical results).
+    pub fn forward_six(&self, v: &mut [[f64; 6]]) {
+        for i in 0..self.n {
+            let ri = row(i);
+            let mut s = v[i];
+            for (l, vk) in self.l[ri..ri + i].iter().zip(&v[..i]) {
+                for a in 0..6 {
+                    s[a] -= l * vk[a];
+                }
+            }
+            let d = self.l[ri + i];
+            for a in 0..6 {
+                v[i][a] = s[a] / d;
+            }
+        }
+    }
+
     /// `L^-T v` in place.
     pub fn backward(&self, v: &mut [f64]) {
         for i in (0..self.n).rev() {
@@ -131,6 +164,9 @@ pub enum Operator {
     },
     /// A factored matrix.
     Dense(Cholesky),
+    /// A factored symmetric Toeplitz matrix and the first column of its
+    /// inverse.
+    Toeplitz(Cholesky, Vec<f64>),
 }
 
 impl Operator {
@@ -158,7 +194,7 @@ impl Operator {
                     })
                     .collect()
             }
-            Self::Dense(c) => {
+            Self::Dense(c) | Self::Toeplitz(c, _) => {
                 let mut x = v.to_vec();
                 c.forward(&mut x);
                 c.backward(&mut x);
@@ -173,28 +209,30 @@ impl Operator {
         dot(v, &self.solve(v))
     }
 
+    /// `(S G)^T Cd^-1 (S G)` of the six traces `g` shifted by each of
+    /// `shifts` (samples, `shifted()`), added to `out` (one per shift).
+    pub fn add_shifted_grams(&self, g: &[&[f64]; 6], shifts: &[i64], out: &mut [[f64; 36]]) {
+        if let Self::Toeplitz(c, first) = self
+            && let Some(grams) = toeplitz_grams(c, first, g, shifts)
+        {
+            for (o, q) in out.iter_mut().zip(grams) {
+                for (x, y) in o.iter_mut().zip(q) {
+                    *x += y;
+                }
+            }
+            return;
+        }
+        for (o, &tau) in out.iter_mut().zip(shifts) {
+            let sg: [Vec<f64>; 6] = std::array::from_fn(|e| shifted(g[e], tau));
+            let gs: [&[f64]; 6] = std::array::from_fn(|e| sg[e].as_slice());
+            self.add_gram(&gs, o);
+        }
+    }
+
     /// `G^T Cd^-1 G` of the six traces `g` added to `out` (row major).
     pub fn add_gram(&self, g: &[&[f64]; 6], out: &mut [f64; 36]) {
         match self {
-            Self::Dense(c) => {
-                let z: Vec<Vec<f64>> = g
-                    .iter()
-                    .map(|gk| {
-                        let mut v = gk.to_vec();
-                        c.forward(&mut v);
-                        v
-                    })
-                    .collect();
-                for k in 0..6 {
-                    for l in k..6 {
-                        let s = dot(&z[k], &z[l]);
-                        out[k * 6 + l] += s;
-                        if l != k {
-                            out[l * 6 + k] += s;
-                        }
-                    }
-                }
-            }
+            Self::Dense(c) | Self::Toeplitz(c, _) => add_factored_gram(c, g, out),
             _ => {
                 let w: Vec<Vec<f64>> = g.iter().map(|gk| self.solve(gk)).collect();
                 for k in 0..6 {
@@ -209,6 +247,142 @@ impl Operator {
             }
         }
     }
+}
+
+/// `g` shifted by `tau` samples within its window: `out[v] = g[v - tau]`,
+/// zero where `v - tau` is outside.
+#[must_use]
+pub fn shifted(g: &[f64], tau: i64) -> Vec<f64> {
+    let n = g.len();
+    let t = (tau.unsigned_abs() as usize).min(n);
+    let mut out = vec![0.0; n];
+    if tau >= 0 {
+        out[t..].copy_from_slice(&g[..n - t]);
+    } else {
+        out[..n - t].copy_from_slice(&g[t..]);
+    }
+    out
+}
+
+/// `G^T C^-1 G = (L^-1 G)^T (L^-1 G)` of the six traces `g` added to
+/// `out`, `L` the factor `c`.
+fn add_factored_gram(c: &Cholesky, g: &[&[f64]; 6], out: &mut [f64; 36]) {
+    let mut z: Vec<[f64; 6]> = (0..g[0].len())
+        .map(|i| std::array::from_fn(|a| g[a][i]))
+        .collect();
+    c.forward_six(&mut z);
+    for k in 0..6 {
+        for l in k..6 {
+            let s = z.iter().fold(0.0, |s, v| s + v[k] * v[l]);
+            out[k * 6 + l] += s;
+            if l != k {
+                out[l * 6 + k] += s;
+            }
+        }
+    }
+}
+
+/// The Gram matrix `G^T C^-1 G` of six traces, `C` of factor `c`.
+fn gram_of(c: &Cholesky, g: &[&[f64]; 6]) -> [f64; 36] {
+    let mut out = [0.0; 36];
+    add_factored_gram(c, g, &mut out);
+    out
+}
+
+/// Largest difference, relative to the largest element, between the
+/// Gram matrix of the shift recursion and the direct one at the last
+/// shift: beyond it the recursion is not trusted.
+const RECURSION_TOLERANCE: f64 = 1e-8;
+
+/// `(S G)^T C^-1 (S G)` of `g` for each of `shifts`, `C` a symmetric
+/// Toeplitz matrix of factor `c` whose inverse `W` has the first column
+/// `x`; `None` (compute each directly) for a shift beyond the traces, or
+/// if the recursion drifted (a nearly singular `C`).
+///
+/// `W` is persymmetric and, by the Gohberg–Semencul formula,
+/// `W[i+1][j+1] = W[i][j] + (x[i+1] x[j+1] - z[i+1] z[j+1]) / x[0]` with
+/// `z[0] = 0`, `z[i] = x[n-i]`. So with `Q(t) = sum W[a+t][b+t] g[a] g[b]`
+/// over `a, b <= m = n - 1 - t` (the delay `t`),
+/// `Q(t+1) = Q(t) - g[m] R^T - R g[m]^T + x[0] g[m] g[m]^T + D D^T - P P^T`
+/// with `R = sum_a x[m-a] g[a]` (the last row of `W`), and `D`, `P` the
+/// sums of `x[a+t+1] g[a]` and `z[a+t+1] g[a]` over `a < m`, over
+/// `sqrt(x[0])`. Advances are delays of the reversed traces.
+fn toeplitz_grams(
+    c: &Cholesky,
+    x: &[f64],
+    g: &[&[f64]; 6],
+    shifts: &[i64],
+) -> Option<Vec<[f64; 36]>> {
+    let n = x.len();
+    if shifts.iter().any(|t| t.unsigned_abs() as usize >= n)
+        || !x.iter().all(|v| v.is_finite())
+        || x[0] <= 0.0
+    {
+        return None;
+    }
+    let root = x[0].sqrt();
+    let d: Vec<f64> = x.iter().map(|v| v / root).collect();
+    let z: Vec<f64> = (0..n)
+        .map(|i| if i == 0 { 0.0 } else { x[n - i] / root })
+        .collect();
+    let q0 = gram_of(c, g);
+    let mut out = vec![[0.0; 36]; shifts.len()];
+    for sign in [1i64, -1] {
+        let traces: Vec<Vec<f64>> = g
+            .iter()
+            .map(|t| {
+                if sign > 0 {
+                    t.to_vec()
+                } else {
+                    t.iter().rev().copied().collect()
+                }
+            })
+            .collect();
+        let reach = shifts.iter().map(|&t| sign * t).max().unwrap_or(0).max(0) as usize;
+        let mut q = q0;
+        for tau in 0..=reach {
+            for (o, &t) in out.iter_mut().zip(shifts) {
+                if sign * t == tau as i64 {
+                    *o = q;
+                }
+            }
+            if tau == reach {
+                break;
+            }
+            let m = n - 1 - tau;
+            let mut r = [0.0; 6];
+            let mut dd = [0.0; 6];
+            let mut pp = [0.0; 6];
+            for e in 0..6 {
+                let t = &traces[e];
+                r[e] = (0..=m).map(|a| x[m - a] * t[a]).sum();
+                dd[e] = (0..m).map(|a| d[a + tau + 1] * t[a]).sum();
+                pp[e] = (0..m).map(|a| z[a + tau + 1] * t[a]).sum();
+            }
+            for e in 0..6 {
+                let ge = traces[e][m];
+                for f in 0..6 {
+                    let gf = traces[f][m];
+                    q[e * 6 + f] +=
+                        -ge * r[f] - gf * r[e] + x[0] * ge * gf + dd[e] * dd[f] - pp[e] * pp[f];
+                }
+            }
+        }
+        // the last shift directly: the recursion must agree
+        let sg: [Vec<f64>; 6] = std::array::from_fn(|e| shifted(&traces[e], reach as i64));
+        let gs: [&[f64]; 6] = std::array::from_fn(|e| sg[e].as_slice());
+        let direct = gram_of(c, &gs);
+        let top = direct.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let off = direct
+            .iter()
+            .zip(&q)
+            .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        let finite = direct.iter().chain(&q).all(|v| v.is_finite());
+        if !finite || off > RECURSION_TOLERANCE * top {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 /// `x . y`.
@@ -311,7 +485,15 @@ fn shape(kind: Kind, x: &[f64], n: usize, window: usize) -> Shape {
             };
             Shape::Scaled(autocovariance(&scaled, n), s)
         }
-        // Toeplitz and Noise
+        Kind::Noise => {
+            let longest = NOISE_LAG_FRACTION * x.len() as f64;
+            let mut c = autocovariance(x, n);
+            for (k, v) in c.iter_mut().enumerate() {
+                *v *= (1.0 - k as f64 / longest).max(0.0);
+            }
+            Shape::Toeplitz(c)
+        }
+        // Toeplitz
         _ => Shape::Toeplitz(autocovariance(x, n)),
     }
 }
@@ -329,6 +511,13 @@ pub fn station(
         return Err(IsolaError::Covariance(
             "a covariance needs one or more samples and a moving window of one or more".into(),
         ));
+    }
+    let (corr, reg) = (settings.correlation_samples, settings.regularization);
+    if !(corr.is_finite() && corr > 0.0 && reg.is_finite() && reg >= 0.0) {
+        return Err(IsolaError::Covariance(format!(
+            "a covariance needs a positive finite correlation length and a non-negative \
+             finite regularization, not {corr} and {reg}"
+        )));
     }
     for c in (0..3).filter(|&c| used[c]) {
         let m = records[c].len();
@@ -366,12 +555,23 @@ pub fn station(
                         "a component's residual is constant: its variance is zero".into(),
                     ));
                 }
-                Operator::Exponential {
-                    variance,
-                    rho: (-1.0 / settings.correlation_samples).exp(),
+                let rho = (-1.0 / corr).exp();
+                if rho >= 1.0 {
+                    return Err(IsolaError::Covariance(format!(
+                        "a correlation length of {corr} samples makes neighbouring samples \
+                         correlate to 1 in double precision: the covariance is singular"
+                    )));
                 }
+                Operator::Exponential { variance, rho }
             }
-            Shape::Toeplitz(cf) => Operator::Dense(factor(n, |i, j| cf[i - j], eps)?),
+            Shape::Toeplitz(cf) => {
+                let c = factor(n, |i, j| cf[i - j], eps)?;
+                let mut first = vec![0.0; n];
+                first[0] = 1.0;
+                c.forward(&mut first);
+                c.backward(&mut first);
+                Operator::Toeplitz(c, first)
+            }
             Shape::Scaled(cf, sd) => {
                 Operator::Dense(factor(n, |i, j| cf[i - j] * sd[i] * sd[j], eps)?)
             }
@@ -445,6 +645,96 @@ mod tests {
         a.iter().map(|r| dot(r, x)).collect()
     }
 
+    /// The shifted Gram matrices of `op`, by `add_shifted_grams` and
+    /// directly.
+    fn both_grams(
+        op: &Operator,
+        g: &[Vec<f64>; 6],
+        shifts: &[i64],
+    ) -> (Vec<[f64; 36]>, Vec<[f64; 36]>) {
+        let gs: [&[f64]; 6] = std::array::from_fn(|e| g[e].as_slice());
+        let mut fast = vec![[0.0; 36]; shifts.len()];
+        op.add_shifted_grams(&gs, shifts, &mut fast);
+        let slow = shifts
+            .iter()
+            .map(|&tau| {
+                let sg: [Vec<f64>; 6] = std::array::from_fn(|e| shifted(&g[e], tau));
+                let gs: [&[f64]; 6] = std::array::from_fn(|e| sg[e].as_slice());
+                let mut out = [0.0; 36];
+                op.add_gram(&gs, &mut out);
+                out
+            })
+            .collect();
+        (fast, slow)
+    }
+
+    #[test]
+    fn toeplitz_shifts_follow_by_recursion() {
+        let n = 120;
+        let x: Vec<f64> = (0..400)
+            .map(|i| ((i * i % 37) as f64 * 0.37).sin())
+            .collect();
+        let s = settings(Kind::Noise);
+        let ops = station(&s, [&x, &x, &x], [true, false, false], n).unwrap();
+        let Operator::Toeplitz(c, first) = &ops[0] else {
+            panic!("{:?}", ops[0]);
+        };
+        let g: [Vec<f64>; 6] = std::array::from_fn(|e| {
+            (0..n)
+                .map(|i| {
+                    ((i as f64 - 40.0 - 5.0 * e as f64) / 9.0).sin() * (-(i as f64) / 60.0).exp()
+                })
+                .collect()
+        });
+        // delays and advances, not every sample, not sorted
+        let shifts = [11, -9, 0, 3, -4, 37];
+        let (fast, slow) = both_grams(&ops[0], &g, &shifts);
+        for (f, s) in fast.iter().zip(&slow) {
+            let top = s.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            for (a, b) in f.iter().zip(s) {
+                assert_abs_diff_eq!(a, b, epsilon = 1e-10 * top);
+            }
+        }
+        // the recursion itself, and where it gives up (then the shifts
+        // are computed directly)
+        let gs: [&[f64]; 6] = std::array::from_fn(|e| g[e].as_slice());
+        assert!(toeplitz_grams(c, first, &gs, &shifts).is_some());
+        let wrong: Vec<f64> = first.iter().map(|v| v * 1.01).collect();
+        let mut negative = first.clone();
+        negative[0] = -negative[0];
+        let mut infinite = first.clone();
+        infinite[7] = f64::INFINITY;
+        for x in [&wrong, &negative, &infinite] {
+            assert!(toeplitz_grams(c, x, &gs, &shifts).is_none());
+        }
+        for t in [n as i64, -(n as i64), n as i64 + 3] {
+            assert!(toeplitz_grams(c, first, &gs, &[2, t]).is_none());
+        }
+        let wrong = Operator::Toeplitz(c.clone(), wrong);
+        let (fast, slow) = both_grams(&wrong, &g, &shifts);
+        assert_eq!(fast, slow);
+        let (fast, slow) = both_grams(&ops[0], &g, &[2, n as i64]);
+        assert_eq!(fast, slow);
+        assert!(fast[1].iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn noise_lags_are_tapered() {
+        // a tenth of 40 samples: lag k weighs 1 - k / 4
+        let x: Vec<f64> = (0..40).map(|i| ((i * 7) as f64).sin()).collect();
+        let raw = autocovariance(&x, 8);
+        let Shape::Toeplitz(c) = shape(Kind::Noise, &x, 8, 1) else {
+            panic!("not Toeplitz");
+        };
+        for k in 0..8 {
+            assert_abs_diff_eq!(c[k], raw[k] * (1.0 - k as f64 / 4.0).max(0.0));
+        }
+        let Shape::Toeplitz(c) = shape(Kind::Toeplitz, &x, 8, 1) else {
+            panic!("not Toeplitz");
+        };
+        assert_eq!(c, autocovariance(&x, 8));
+    }
+
     #[test]
     fn cholesky_solves() {
         let n = 7;
@@ -452,12 +742,29 @@ mod tests {
         let c = Cholesky::new(n, f).unwrap();
         let a = dense(n, f);
         let v: Vec<f64> = (0..n).map(|i| (i as f64).sin() + 0.3).collect();
-        let x = Operator::Dense(c).solve(&v);
+        let x = Operator::Dense(c.clone()).solve(&v);
         for (p, q) in matvec(&a, &x).iter().zip(&v) {
             assert_abs_diff_eq!(p, q, epsilon = 1e-12);
         }
         assert!(Cholesky::new(2, |_, _| 1.0).is_none());
         assert!(Cholesky::new(1, |_, _| f64::NAN).is_none());
+        // six at once, bit for bit as one at a time
+        let mut six: Vec<[f64; 6]> = (0..n)
+            .map(|i| std::array::from_fn(|a| ((i * (a + 1)) as f64 * 0.43).cos()))
+            .collect();
+        let singles: Vec<Vec<f64>> = (0..6)
+            .map(|a| {
+                let mut v: Vec<f64> = six.iter().map(|r| r[a]).collect();
+                c.forward(&mut v);
+                v
+            })
+            .collect();
+        c.forward_six(&mut six);
+        for (i, r) in six.iter().enumerate() {
+            for a in 0..6 {
+                assert_eq!(r[a].to_bits(), singles[a][i].to_bits());
+            }
+        }
     }
 
     #[test]
@@ -621,6 +928,24 @@ mod tests {
         assert!(e.to_string().contains("one or more"), "{e}");
         // an unused component may be anything
         assert!(station(&s, [&r, &empty, &r], [true, false, true], n).is_ok());
+        // a correlation length or regularization out of range
+        for (corr, reg) in [
+            (f64::NAN, 0.01),
+            (0.0, 0.01),
+            (f64::INFINITY, 0.01),
+            (3.0, -1.0),
+        ] {
+            let mut bad = settings(Kind::Exponential);
+            bad.correlation_samples = corr;
+            bad.regularization = reg;
+            let e = station(&bad, [&r, &r, &r], [true; 3], n).unwrap_err();
+            assert!(e.to_string().contains("correlation length"), "{e}");
+        }
+        // so long a correlation that rho rounds to 1
+        let mut long = settings(Kind::Exponential);
+        long.correlation_samples = 1e17;
+        let e = station(&long, [&r, &r, &r], [true; 3], n).unwrap_err();
+        assert!(e.to_string().contains("singular"), "{e}");
     }
 
     #[test]
@@ -630,7 +955,7 @@ mod tests {
         let recs = vec![[r.clone(), r.clone(), r.clone()]; 2];
         let used = vec![[true; 3], [false; 3]];
         let ops = stations(&settings(Kind::Toeplitz), &recs, &used, n).unwrap();
-        assert!(matches!(ops[0][0], Operator::Dense(_)));
+        assert!(matches!(ops[0][0], Operator::Toeplitz(..)));
         assert_eq!(ops[1][0], Operator::Identity);
         let none = stations(&settings(Kind::None), &recs, &used, n).unwrap();
         assert_eq!(none[0][0], Operator::Identity);

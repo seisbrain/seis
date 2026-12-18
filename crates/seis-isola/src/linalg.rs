@@ -6,13 +6,20 @@ use nalgebra::{DMatrix, SymmetricEigen};
 /// A matrix of the first `k` rows and columns of a 6 x 6 one.
 pub type M6 = [f64; 36];
 
-/// Smallest pivot of `cholesky`, relative to its diagonal element: below
-/// it a column is a combination of the earlier ones to round-off.
-pub const MIN_PIVOT: f64 = 1e-12;
+/// The smallest squared distance of a column of a Gram matrix from the
+/// span of all the others, relative to its squared norm, that
+/// `cholesky` accepts: below it a column is a combination of the others
+/// but for a part of 1e-3 of its norm. It is `1 / (A^-1)_ii` of the
+/// diagonally scaled Gram matrix, so it also catches dependences that
+/// round-off hides from the pivots (each pivot measures the distance
+/// from the earlier columns only, and an exact dependence through a
+/// chain of nearly dependent columns can leave a pivot near 1e-5).
+pub const MIN_PIVOT: f64 = 1e-6;
 
 /// The Cholesky factor `L` (lower, in a 6 x 6 array) of the leading
-/// `k x k` block of `a`; `None` unless numerically positive definite
-/// (every pivot above `MIN_PIVOT` times its diagonal element).
+/// `k x k` block of `a`; `None` unless numerically positive definite:
+/// every column farther from the span of the others than `MIN_PIVOT`
+/// (relative, squared).
 #[must_use]
 pub fn cholesky(a: &M6, k: usize) -> Option<M6> {
     let mut l = [0.0; 36];
@@ -23,13 +30,28 @@ pub fn cholesky(a: &M6, k: usize) -> Option<M6> {
                 s -= l[i * 6 + m] * l[j * 6 + m];
             }
             if i == j {
-                if !(s > MIN_PIVOT * a[i * 6 + i] && s > 0.0 && s.is_finite()) {
+                if !(s > 0.0 && s.is_finite()) {
                     return None;
                 }
                 l[i * 6 + i] = s.sqrt();
             } else {
                 l[i * 6 + j] = s / l[j * 6 + j];
             }
+        }
+    }
+    // (A^-1)_ii = sum_j (L^-1)_ji^2, column by column of L^-1
+    for i in 0..k {
+        let mut v = [0.0; 6];
+        v[i] = 1.0 / l[i * 6 + i];
+        let mut norm = v[i] * v[i];
+        for j in i + 1..k {
+            let s: f64 = (i..j).map(|m| l[j * 6 + m] * v[m]).sum();
+            v[j] = -s / l[j * 6 + j];
+            norm += v[j] * v[j];
+        }
+        let closeness = a[i * 6 + i] * norm * MIN_PIVOT;
+        if closeness.is_nan() || closeness >= 1.0 {
+            return None;
         }
     }
     Some(l)
@@ -219,6 +241,60 @@ mod tests {
         let gram: M6 = std::array::from_fn(|i| obs.iter().map(|o| o[i / 6] * o[i % 6]).sum());
         assert!(cholesky(&gram, 3).is_some());
         assert!(cholesky(&gram, 6).is_none());
+        // columns e1, e1 + 1e-5 e2 and e2 (the second a combination of the
+        // others): round-off pivots 1, 1e-10 and 8e-8, all positive; the
+        // second lies within MIN_PIVOT of the others' span. Columns e1,
+        // e1 + 1e-2 e2 and (1, 1, 1) are far enough apart.
+        let gram3 = |eps: f64, third: [f64; 2]| -> M6 {
+            let cols = [[1.0, 0.0], [1.0, eps], third];
+            std::array::from_fn(|i| {
+                let (r, c) = (i / 6, i % 6);
+                if r < 3 && c < 3 {
+                    cols[r][0] * cols[c][0] + cols[r][1] * cols[c][1]
+                } else {
+                    0.0
+                }
+            })
+        };
+        assert!(cholesky(&gram3(1e-5, [0.0, 1.0]), 3).is_none());
+        assert!(cholesky(&gram3(1e-5, [0.0, 1.0]), 2).is_none());
+        let cols3 = [[1.0, 0.0, 0.0], [1.0, 1e-2, 0.0], [1.0, 1.0, 1.0]];
+        let ok: M6 = std::array::from_fn(|i| {
+            let (r, c) = (i / 6, i % 6);
+            if r < 3 && c < 3 {
+                (0..3).map(|o| cols3[r][o] * cols3[c][o]).sum()
+            } else {
+                0.0
+            }
+        });
+        assert!(cholesky(&ok, 3).is_some());
+        // a chain: e1, e1 + d e2, e2 + d e3, e3, e4, e5 (the fourth an exact
+        // combination): every pivot passes the earlier-columns test (round
+        // off leaves the fourth near 1e-5), the span of all others does not
+        let d = 0.0015;
+        let cols = [
+            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [1.0, d, 0.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, d, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        ];
+        let chain: M6 =
+            std::array::from_fn(|i| (0..6).map(|o| cols[i / 6][o] * cols[i % 6][o]).sum());
+        let mut l = [0.0; 36];
+        for i in 0..6 {
+            for j in 0..=i {
+                let s = chain[i * 6 + j] - (0..j).map(|m| l[i * 6 + m] * l[j * 6 + m]).sum::<f64>();
+                if i == j {
+                    assert!(s > MIN_PIVOT * chain[i * 7], "pivot {i}: {s}");
+                    l[i * 7] = s.sqrt();
+                } else {
+                    l[i * 6 + j] = s / l[j * 7];
+                }
+            }
+        }
+        assert!(cholesky(&chain, 6).is_none());
         let zero = [0.0; 36];
         assert_eq!(condition_number(&zero, 3), f64::INFINITY);
         let id = std::array::from_fn(|i| if i % 7 == 0 { 2.0 } else { 0.0 });

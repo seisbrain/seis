@@ -43,7 +43,7 @@ st = st.trim(t0 - 20, t0 + 150, pad=True, fill_value=0.0)
 
 cat = Catalog([Event(origins=[Origin(latitude=0.0, longitude=0.0, depth=8000.0, time=t0)])])
 out = isola.moment_tensors(
-    cat, stations, st, store=store, freq_min=0.02, freq_max=0.1,
+    cat, stations, None, st, store=store, freq_min=0.02, freq_max=0.1,
     depths=depths, window_length=100.0, mode="deviatoric",
 )
 fm = out[0].preferred_focal_mechanism()
@@ -55,7 +55,7 @@ print(f"centroid depth {centroid.depth:.0f} m, {centroid.time - t0:+.1f} s")
 print(fm.comments[0].text)
 ```
 
-- **Trial sources:** `depths` under the epicentre (by default the origin's depth and 1 to 5 km above and below it), on a square grid of `horizontal_spacing` out to `horizontal_extent` (0, the epicentre only, by default), or any `trial_sources` table (latitude, longitude, depth).
+- **Trial sources:** `depths` under the epicentre (by default the origin's depth and 1 to 5 km above and below it), on a square grid of `horizontal_spacing` out to `horizontal_extent` (0, the epicentre only, by default), or any `trial_sources` table (latitude, longitude, depth). Without `store=`, the Green's functions of a grid are computed on distances an eighth of the shortest S wavelength apart and interpolated; for many events on one network, compute a store once and pass it.
 - **Window:** `window_length` seconds from the origin time (ISOLA's 1024 samples by default). The records must cover it; a station without three components at one sampling rate covering it is left out with a `MissingWaveformWarning`.
 - **Stations:** every station of the stream with coordinates, or those of `station_settings` (columns `network`, `station`, and optionally `use_z`, `use_n`, `use_e`, `weight`, `freq_min`, `freq_max`).
 - **Filter:** both records and Green's functions are band-passed between `freq_min` and `freq_max` (ISOLA's causal 4th-order Butterworth) and integrated to displacement.
@@ -76,7 +76,7 @@ print(fm.comments[0].text)
 
 Every option, with its unit, is in [`seis.source.isola.moment_tensors`](../reference/source.isola.moment_tensors.qmd).
 
-A `"noise"` covariance takes as much record before the origin time as the window is long. The other covariances are estimated from the residual of a first inversion without one, then the search is repeated (`covariance_iterations`).
+A `"noise"` covariance takes as much record before the origin time as the window is long; its autocovariance is tapered to a tenth of that length, so it resolves correlations up to a tenth of the window. The other covariances are estimated from the residual of a first inversion without one, then the search is repeated (`covariance_iterations`).
 
 ## Read the results
 
@@ -147,4 +147,4 @@ res = isola.moment_tensors_arrays(
 )
 ```
 
-ISOLA's results are read by `io.read_inv1`, `io.read_inv3` and `io.read_corr`.
+ISOLA's results are read by `io.read_inv1`, `io.read_inv3` and `io.read_corr`. Its crustal model is read by `io.read_crustal` as the table of layers, with density and Q, that `velocity_model` takes: `isola.moment_tensors(cat, stations, io.read_crustal("crustal.dat"), st, ...)`.

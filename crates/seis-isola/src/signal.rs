@@ -20,14 +20,19 @@ pub enum Motion {
 ///
 /// `freq_min` 0 is `1 / (n dt)`, as ISOLA (a band-pass cannot start at
 /// zero); `freq_max` at or above Nyquist makes a high-pass; `freq_min` 0
-/// with an infinite `freq_max` filters nothing. `sampling_rate` must be
-/// positive and finite.
+/// with an infinite `freq_max` filters nothing. An error unless
+/// `sampling_rate` is positive and finite.
 pub fn station_filter(
     freq_min: f64,
     freq_max: f64,
     sampling_rate: f64,
     n: usize,
 ) -> Result<Option<Sos>> {
+    if !(sampling_rate.is_finite() && sampling_rate > 0.0) {
+        return Err(IsolaError::invalid(format!(
+            "sampling_rate must be positive and finite, not {sampling_rate}"
+        )));
+    }
     if !(freq_min.is_finite() && freq_min >= 0.0) || freq_max.is_nan() || freq_max <= freq_min {
         return Err(IsolaError::invalid(format!(
             "each station needs 0 <= freq_min < freq_max (Hz), not {freq_min} and {freq_max}"
@@ -62,8 +67,7 @@ pub fn station_filter(
         corners: 4,
         zerophase: false,
     };
-    let d = design(&spec, sampling_rate)
-        .map_err(|e| IsolaError::invalid(format!("the band-pass filter: {e}")))?;
+    let d = design(&spec, sampling_rate).map_err(|e| IsolaError::invalid(e.to_string()))?;
     Ok(Some(d.sos))
 }
 
@@ -143,8 +147,11 @@ mod tests {
         // freq_min 0 starts at 1 / (n dt) = 0.1 Hz, above freq_max
         let e = station_filter(0.0, 0.05, 10.0, 100).unwrap_err();
         assert!(e.to_string().contains("1 / (n dt)"), "{e}");
-        // the design's own errors are returned, never a panic
-        let e = station_filter(0.1, 1.0, f64::NAN, 100).unwrap_err();
-        assert!(e.to_string().contains("band-pass filter"), "{e}");
+        // a sampling rate that is not positive and finite, also where
+        // nothing would be filtered
+        for rate in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
+            let e = station_filter(0.0, f64::INFINITY, rate, 100).unwrap_err();
+            assert!(e.to_string().contains("sampling_rate"), "{e}");
+        }
     }
 }

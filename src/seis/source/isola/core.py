@@ -7,6 +7,7 @@ Every quantity is in SI base units (m, s, N·m, Hz; angles in degrees).
 from __future__ import annotations
 
 import math
+import warnings
 from types import MappingProxyType
 from typing import Any
 
@@ -19,7 +20,7 @@ from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core._uncertainty import ONE_SIGMA
-from seis.core.stations import channel_table
+from seis.core.stations import StationLookup
 from seis.source.isola import _catalog as C
 from seis.source.isola._warnings import (
     EventSkippedWarning,
@@ -219,11 +220,14 @@ def moment_tensors_arrays(
         ``"toeplitz"`` (the residual's autocovariance),
         ``"nonstationary"`` (the autocovariance scaled by the residual's
         moving standard deviation over ``moving_window``), or
-        Bayesian ISOLA's ``"noise"`` (the autocovariance of ``noise``). One
+        Bayesian ISOLA's ``"noise"`` (the autocovariance of ``noise``,
+        its lags tapered to a tenth of the record: a longer record
+        resolves longer correlations). One
         block per station and component; the residual ones come from the
         previous search's best fit, ``covariance_iterations`` times.
     data_variance : float, optional
-        $\sigma^2$ (m²) of ``"none"``: scales the posterior and the model
+        $\sigma^2$ (m², the variance of one sample of the filtered
+        displacement) of ``"none"``: scales the posterior and the model
         covariance only. If None, the square of the largest filtered
         displacement of the farthest used station (ISOLA's guide; the
         weakest without ``distance``).
@@ -245,17 +249,25 @@ def moment_tensors_arrays(
     n_bootstrap : int, default 100
         Bayesian-bootstrap replicates (ISOLA-BaBoo; 0 for none).
     n_best : int, default 1
-        Solutions kept per replicate, by variance reduction.
+        Solutions kept per replicate, by correlation (as the best one).
     jackknife : bool, default False
         Repeat the search without each used station.
     seed : int, default 0
         Seed of the posterior samples and the bootstrap weights.
     legacy_isola : bool, default False
-        ISOLA's unshifted Gram matrix for every time shift, and with a
-        covariance its fit of the plain (not whitened) data: the
+        ISOLA's unshifted Gram matrix for every time shift, with a
+        covariance its fit of the plain (not whitened) data (the
         correlation, and the double-couple and fixed-mechanism
-        solutions. seis's default is the Gram matrix of each shift and,
-        with a covariance, the whitened fit throughout.
+        solutions), and its sample interval $\Delta t$ in the posterior's
+        misfit and model covariance (ISOLA's integral norm). seis's
+        default is the Gram matrix of each shift, with a covariance the
+        whitened fit throughout, and per-sample variances without
+        $\Delta t$. The Gram matrices of the shifts cost little more
+        than ISOLA's one with the ``"toeplitz"`` and ``"noise"``
+        covariances (by a recursion from shift to shift), but the
+        ``"nonstationary"`` one has no such structure: $O(n^2)$ per shift
+        and component, about 10 times ISOLA's at 1024 samples and 67
+        shifts.
 
     Returns
     -------
@@ -306,13 +318,16 @@ def moment_tensors_arrays(
     (ISOLA's psi; $\sqrt{\mathrm{VR}}$ without a covariance). The best
     solution has the highest correlation. The condition number is
     $\sqrt{e_\mathrm{max} / e_\mathrm{min}}$ of the eigenvalues of the
-    Gram matrix.
+    Gram matrix (1 for a ``"fixed"`` mechanism: one unknown, its
+    moment).
 
     The posterior over the grid (Vackář et al., 2017) weighs each cell by
     $\sqrt{\det C_M}\,\exp(-\mathrm{misfit}/2)$, with
-    $C_M = \sigma^2 (G_\tau^T G_\tau\,\Delta t)^{-1}$ (or
-    $(G_\tau^T C_D^{-1} G_\tau\,\Delta t)^{-1}$) and
-    $\mathrm{misfit} = \Delta t\,r^T C_D^{-1} r / \sigma^2$; samples are
+    $C_M = \sigma^2 (G_\tau^T G_\tau)^{-1}$ (or
+    $(G_\tau^T C_D^{-1} G_\tau)^{-1}$) and
+    $\mathrm{misfit} = r^T C_D^{-1} r / \sigma^2$, with $\sigma^2$ and
+    $C_D$ per-sample variances (ISOLA multiplies $G^T G$ and the misfit
+    by $\Delta t$: ``legacy_isola``); samples are
     shared among the cells by their probability and drawn from each
     cell's Gaussian. The bootstrap (Zahradník et al., 2026) draws
     Dirichlet(1, ..., 1) station weights per replicate and repeats the
@@ -384,8 +399,8 @@ def moment_tensors_arrays(
 def moment_tensors(
     catalog,
     stations,
+    velocity_model,
     stream,
-    velocity_model=None,
     *,
     freq_min: float,
     freq_max: float,
@@ -445,18 +460,24 @@ def moment_tensors(
         mapping of table names to DataFrames).
     stations : Inventory or DataFrame
         Station coordinates (see `seis.core.stations.channel_table()`).
+    velocity_model : xarray.Dataset, DataFrame, path or None
+        A 1D model with density and Q (`seis.greens.hspec96.compute()`;
+        ISOLA's ``crustal.dat`` by `seis.source.isola.io.read_crustal()`);
+        None with ``store``. The store computed from it holds every
+        source-station distance or, where fewer, an even grid of
+        distances `DISTANCE_SPACING` of the shortest S wavelength of the
+        band apart, interpolated.
     stream : Stream or mapping
         The records, corrected for the instrument response to ground
         ``motion`` (m/s or m) and sampled at one rate, a few times
         ``freq_max`` (``Stream.resample()``): one stream for all events,
         or a mapping of event ids to streams.
-    velocity_model : xarray.Dataset, DataFrame or path, optional
-        A 1D model with density and Q (`seis.greens.hspec96.compute()`),
-        needed without ``store``.
     freq_min, freq_max : float
         The band (Hz) of every station, unless ``station_settings`` gives
-        its own. Without ``store``, ``freq_max`` must lie in the store's
-        flat band, a quarter of the sampling rate.
+        its own. Required: the band a 1D model can fit depends on the
+        event's size and distances (ISOLA's guide chooses it per event),
+        so no default would suit. Without ``store``, ``freq_max`` must lie
+        in the store's flat band, a quarter of the sampling rate.
     store : seis.greens.Store, optional
         A layered store covering the trial sources and stations, used
         instead of one computed from ``velocity_model``.
@@ -531,8 +552,9 @@ def moment_tensors(
     -----
     EventSkippedWarning
         For events without a reference origin with a time and position,
-        without usable stations or trial sources, or whose inversion
-        failed (with the reason).
+        without usable stations or trial sources, whose inversion failed
+        (with the reason), or whose ``"fixed"`` mechanism fits only with
+        a negative moment (the reversed mechanism, rake + 180°).
     MissingStationWarning
         For stations without coordinates, which are not used.
     MissingWaveformWarning
@@ -550,9 +572,11 @@ def moment_tensors(
     sample after the origin time is the start of its elementary
     seismograms, so records need not be sampled at the origin time.
 
-    The moment tensor's errors, and the uncertainties of the centroid's
-    depth and time and of Mw, are the standard deviations of the
-    posterior samples (``n_samples``; none for the double-couple modes).
+    The moment tensor's errors and the uncertainty of Mw are the
+    standard deviations of the posterior samples (``n_samples``), those
+    of the centroid's depth and time the standard deviations of the
+    posterior's probability over the trial sources and time shifts (none
+    for the double-couple and fixed modes).
     A comment records the variance reduction, the condition number, the
     trial source and time shift and, with ``n_bootstrap``, the median
     Kagan angle of the bootstrap solutions from the best one.
@@ -588,7 +612,7 @@ def moment_tensors(
     st = st.trim(t0 - 10, t0 + 120, pad=True, fill_value=0.0)
     event = Event(origins=[Origin(latitude=0, longitude=0, depth=8000, time=t0)])
     out = isola.moment_tensors(
-        Catalog([event]), stations, st, store=store, freq_min=0.02,
+        Catalog([event]), stations, None, st, store=store, freq_min=0.02,
         freq_max=0.1, depths=[7000.0, 8000.0, 9000.0], window_length=100.0,
         mode="deviatoric", n_bootstrap=0,
     )
@@ -618,13 +642,14 @@ def moment_tensors(
     if store is None and velocity_model is None:
         raise ValueError("give a velocity_model or a store")
     model = None if store is not None else _model(velocity_model)
-    channels = channel_table(stations)
+    lookup = StationLookup(stations)
     tables = T.to_tables(catalog, read_picks=False)
     refs = C.origins(tables)
     noise = DEFAULTS.value("covariance", covariance) == "noise"
     motion_name = DEFAULTS.value("motion", motion)
     missing_waveforms: list[str] = []
     missing_stations: list[str] = []
+    split_stations: list[str] = []
     skipped: list[str] = []
     mode = DEFAULTS.value("mode", engine.get("mode"))
     events = []
@@ -632,7 +657,7 @@ def moment_tensors(
         rec = C.records(
             origin.event_id,
             C.stream_for(stream, origin.event_id),
-            channels,
+            lookup,
             settings,
             int(origin.time.value),
             window_length=opts["window_length"],
@@ -644,6 +669,7 @@ def moment_tensors(
             receiver_depth=receiver_depth,
             missing_waveforms=missing_waveforms,
             missing_stations=missing_stations,
+            split_stations=split_stations,
         )
         if rec is None:
             skipped.append(f"{origin.event_id} (no usable station)")
@@ -662,8 +688,17 @@ def moment_tensors(
         points = points.reset_index(drop=True)
         try:
             out = _invert(rec, points, origin, model, store, opts, motion_name, engine)
+        except _StoreError:
+            raise
         except ValueError as e:
             skipped.append(f"{origin.event_id} ({e})")
+            continue
+        if not out["tensor"][out["best_point"], out["best_shift"]].any():
+            # the fixed mechanism's moment is negative wherever it fits
+            skipped.append(
+                f"{origin.event_id} (the fixed mechanism fits only with a "
+                "negative moment: try its rake + 180)"
+            )
             continue
         # rows now: the records and grids of each event are not kept
         events.append(_event_rows(origin, rec, points, out, opts, mode))
@@ -671,6 +706,12 @@ def moment_tensors(
         MissingStationWarning,
         "without coordinates",
         missing_stations,
+        noun="station(s)",
+    )
+    aw.warn_events(
+        aw.StationPositionWarning,
+        "with components at different positions, not used",
+        split_stations,
         noun="station(s)",
     )
     aw.warn_events(
@@ -735,6 +776,37 @@ def _model(velocity_model):
     )
 
 
+class _StoreError(ValueError):
+    """The store of a model cannot be computed: an error, not a skipped
+    event."""
+
+
+#: The spacing of the distances of a store computed from a model, as a
+#: fraction of the shortest S wavelength in the band: `seis.greens`'s
+#: linear interpolation between them is within 2 % (relative L2 of
+#: band-passed elementary seismograms, measured at 30 to 60 km), 0.7 %
+#: at a sixteenth.
+DISTANCE_SPACING = 1 / 8
+
+
+def _store_distances(dist, model, freq_max: float):
+    """The distances of a store computed from ``model`` for the
+    source-station distances ``dist`` and the interpolation of the
+    elementary seismograms: ``dist`` themselves (``None``, nearest), or
+    an even grid over them at `DISTANCE_SPACING` of the shortest S
+    wavelength (``"linear"``) when that has fewer."""
+    exact = np.unique(dist)
+    vs = np.asarray(model.get("vs", []), dtype=np.float64)
+    vs = vs[np.isfinite(vs) & (vs > 0)]
+    if not len(vs):  # hspec96 says what is wrong with the model
+        return exact, None
+    step = DISTANCE_SPACING * vs.min() / freq_max
+    count = int(np.ceil((exact[-1] - exact[0]) / step)) + 1
+    if count >= len(exact):
+        return exact, None
+    return np.linspace(exact[0], exact[-1], count), "linear"
+
+
 def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dict:
     """`moment_tensors_arrays()` for one event."""
     from seis import greens
@@ -753,37 +825,53 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
                 f"freq_max must be at most a quarter of the sampling rate ({rate} Hz), "
                 "the flat band of the computed store"
             )
-        store = hspec96.compute(
-            model,
-            source_depths=np.unique(depth[:, None] + top[None, :]),
-            distances=np.unique(dist),
-            receiver_depths=np.unique(rdepth),
-            sampling_rate=rate,
-            duration=(n - 1) / rate + float(np.max(rec.start)),
-            components=MOMENT_COMPONENTS,
-        )
+        distances, interpolation = _store_distances(dist, model, rec.freq_max.max())
+        try:
+            store = hspec96.compute(
+                model,
+                source_depths=np.unique(depth[:, None] + top[None, :]),
+                distances=distances,
+                receiver_depths=np.unique(rdepth),
+                sampling_rate=rate,
+                duration=(n - 1) / rate + float(np.max(rec.start)),
+                components=MOMENT_COMPONENTS,
+            )
+        except ValueError as e:
+            raise _StoreError(
+                f"the Green's functions of the trial sources cannot be computed: {e}; "
+                "compute a store covering them and the stations "
+                "(seis.greens.hspec96.compute) and give it as store="
+            ) from e
+    else:
+        interpolation = None
     stf = opts["source_time_function"]
     per_point = ns * 3 * 6 * n * 8
     chunk = max(1, CHUNK_BYTES // per_point)
 
     def elementary(start, stop):
         k = stop - start
-        out = greens.basis_seismograms_arrays(
-            store,
-            source_depth=(depth[start:stop, None] + top[None, :]).ravel(),
-            receiver_depth=np.tile(rdepth, k),
-            distance=dist[start:stop].ravel(),
-            azimuth=az[start:stop].ravel(),
-            back_azimuth=baz[start:stop].ravel(),
-            elements=C.ELEMENTS,
-            source_time_function=stf,
-            duration=opts["source_duration"],
-            quantity=motion,
-            components=C.COMPONENTS,
-            sampling_rate=rate,
-            start=np.tile(rec.start, k),
-            npts=n,
-        )
+        with warnings.catch_warnings():
+            if interpolation is not None:
+                # the computed store's nodes are spaced for the band, to
+                # which the elementary seismograms are filtered
+                warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+            out = greens.basis_seismograms_arrays(
+                store,
+                source_depth=(depth[start:stop, None] + top[None, :]).ravel(),
+                receiver_depth=np.tile(rdepth, k),
+                distance=dist[start:stop].ravel(),
+                azimuth=az[start:stop].ravel(),
+                back_azimuth=baz[start:stop].ravel(),
+                elements=C.ELEMENTS,
+                source_time_function=stf,
+                duration=opts["source_duration"],
+                quantity=motion,
+                components=C.COMPONENTS,
+                sampling_rate=rate,
+                start=np.tile(rec.start, k),
+                npts=n,
+                interpolation=interpolation,
+            )
         return out["data"].reshape(k, ns, 3, 6, n)
 
     epicentral = C.geometry(
@@ -826,7 +914,7 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         if vr < opts["min_variance_reduction"]
         else None
     )
-    stats = _posterior(out["samples"], points, out["shifts"])
+    stats = _posterior(out["samples"], out["probability"], points, out["shifts"])
     oid = T.new_ids(C.PROGRAM, "origin", 1)[0]
     mid = T.new_ids(C.PROGRAM, "magnitude", 1)[0]
     stf = opts["source_time_function"]
@@ -946,27 +1034,32 @@ def _period(frequency: float) -> float | None:
     return 1.0 / frequency if 0 < frequency < np.inf else None
 
 
-def _posterior(samples: dict, points: pd.DataFrame, shifts) -> dict:
-    """Standard deviations of the posterior samples: of the tensor's
-    elements, the centroid's depth (m) and time (s) and Mw (NaN without
-    samples)."""
+def _posterior(samples: dict, probability, points: pd.DataFrame, shifts) -> dict:
+    """Standard deviations of the posterior: of the tensor's elements and
+    Mw from its samples (NaN with fewer than two), of the centroid's depth
+    (m) and time (s) from the ``probability`` grid (point, shift; NaN
+    without one)."""
     from seis import source
 
-    n = len(samples["point"])
-    if n < 2:
-        return {
-            "errors": np.full(6, np.nan),
-            "depth": np.nan,
-            "time": np.nan,
-            "mw": np.nan,
-        }
-    mw = source.decompose_moment_tensor(samples["tensor"])["moment_magnitude"]
-    return {
-        "errors": samples["tensor"].std(axis=0, ddof=1),
-        "depth": float(points["depth"].to_numpy()[samples["point"]].std(ddof=1)),
-        "time": float(np.asarray(shifts)[samples["shift"]].std(ddof=1)),
-        "mw": float(np.nanstd(mw.to_numpy(), ddof=1)),
-    }
+    p = np.asarray(probability, dtype=np.float64)
+    total = p.sum()
+    depth = time = np.nan
+    if total > 0:  # NaN without a posterior
+        p = p / total
+        depth = _spread(points["depth"].to_numpy(dtype=np.float64), p.sum(axis=1))
+        time = _spread(np.asarray(shifts, dtype=np.float64), p.sum(axis=0))
+    errors, mw = np.full(6, np.nan), np.nan
+    if len(samples["point"]) >= 2:
+        errors = samples["tensor"].std(axis=0, ddof=1)
+        mws = source.decompose_moment_tensor(samples["tensor"])["moment_magnitude"]
+        mw = float(np.nanstd(mws.to_numpy(), ddof=1))
+    return {"errors": errors, "depth": depth, "time": time, "mw": mw}
+
+
+def _spread(values: np.ndarray, weights: np.ndarray) -> float:
+    """The standard deviation of ``values`` of probabilities ``weights``."""
+    mean = (weights * values).sum()
+    return float(np.sqrt((weights * (values - mean) ** 2).sum()))
 
 
 def _bootstrap_kagan(bootstrap: dict, best) -> float | None:
@@ -991,6 +1084,7 @@ def _bootstrap_kagan(bootstrap: dict, best) -> float | None:
 __all__ = [
     "CHUNK_BYTES",
     "DEFAULTS",
+    "DISTANCE_SPACING",
     "LIMITS",
     "MAX_CONDITION_NUMBER",
     "MIN_VARIANCE_REDUCTION",

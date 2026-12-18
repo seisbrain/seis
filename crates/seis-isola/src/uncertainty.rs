@@ -30,14 +30,15 @@ pub struct Candidate {
     pub variance_reduction: f64,
 }
 
-/// Candidates ordered by variance reduction (descending), then point
-/// and shift; NaN last.
+/// Candidates ordered by correlation (descending, as the best solution
+/// is chosen: with a covariance, of the whitened data), then point and
+/// shift; NaN last.
 pub fn rank(c: &mut [Candidate]) {
     let key = |c: &Candidate| {
-        if c.variance_reduction.is_nan() {
+        if c.correlation.is_nan() {
             f64::NEG_INFINITY
         } else {
-            c.variance_reduction
+            c.correlation
         }
     };
     c.sort_by(|x, y| {
@@ -64,10 +65,12 @@ pub fn bootstrap_weights(seed: u64, r: u64, used: &[bool]) -> Vec<f64> {
 
 /// Sample counts of `n` draws among cells of log weights `lw` by
 /// systematic resampling: `n` evenly spaced points from one random offset
-/// (stream `ALLOCATION_STREAM` of `seed`) over the cumulative
-/// probabilities. Each cell gets `n p` rounded down or up, `n p` on
-/// average, whatever its index. `None` if no weight is finite. Also the
-/// normalized probabilities.
+/// over the cumulative probabilities of the cells in a random order (both
+/// from stream `ALLOCATION_STREAM` of `seed`). Each cell gets `n p`
+/// rounded down or up, `n p` on average; which cells get the extra
+/// samples is random, so it does not follow the grid (every other shift,
+/// say). `None` if no weight is finite. Also the normalized
+/// probabilities.
 #[must_use]
 pub fn allocate(lw: &[f64], n: usize, seed: u64) -> Option<(Vec<usize>, Vec<f64>)> {
     let top = lw
@@ -84,13 +87,23 @@ pub fn allocate(lw: &[f64], n: usize, seed: u64) -> Option<(Vec<usize>, Vec<f64>
         .collect();
     let total: f64 = w.iter().sum();
     let p: Vec<f64> = w.iter().map(|v| v / total).collect();
-    let offset = Rng::for_stream(seed, ALLOCATION_STREAM).uniform();
+    let mut rng = Rng::for_stream(seed, ALLOCATION_STREAM);
+    let offset = rng.uniform();
+    // Fisher-Yates
+    let mut order: Vec<usize> = (0..p.len()).collect();
+    for i in (1..order.len()).rev() {
+        order.swap(i, rng.below(i + 1));
+    }
     let mut counts = vec![0; p.len()];
     // the points (offset + j) / n, j = 0..n, in the cumulative probability
     let mut cumulative = 0.0;
     let mut j = 0;
-    let last = p.iter().rposition(|v| *v > 0.0).expect("a positive weight");
-    for (i, v) in p.iter().enumerate() {
+    let last = *order
+        .iter()
+        .rfind(|&&i| p[i] > 0.0)
+        .expect("a positive weight");
+    for &i in &order {
+        let v = p[i];
         cumulative += v * n as f64;
         if i == last {
             // round-off: the remaining points are the last cell's
@@ -191,20 +204,20 @@ mod tests {
         assert!(allocate(&[f64::NEG_INFINITY, f64::NAN], 5, 3).is_none());
         let (zero, _) = allocate(&[1.0], 0, 3).unwrap();
         assert_eq!(zero, vec![0]);
-        // twenty equal cells, ten samples: every other cell, which half
-        // depends on the seed, not on the cells' order
+        // twenty equal cells (ten sources by two shifts, the shift
+        // alternating), ten samples: one sample in each of ten cells, not
+        // every other cell (which would put every sample at one shift)
         let flat = vec![0.0; 20];
-        let mut starts = std::collections::BTreeSet::new();
+        let mut chosen = std::collections::BTreeSet::new();
         for seed in 0..40 {
             let (counts, _) = allocate(&flat, 10, seed).unwrap();
             assert_eq!(counts.iter().sum::<usize>(), 10);
             assert!(counts.iter().all(|c| *c <= 1));
-            let first = counts.iter().position(|c| *c == 1).unwrap();
-            assert!(first < 2);
-            assert!((first..20).step_by(2).all(|i| counts[i] == 1));
-            starts.insert(first);
+            let even = (0..20).step_by(2).filter(|&i| counts[i] == 1).count();
+            assert!(0 < even && even < 10, "{seed}: {counts:?}");
+            chosen.insert(counts);
         }
-        assert_eq!(starts.len(), 2);
+        assert_eq!(chosen.len(), 40);
         // n p rounded down or up, the sum exact
         let lw: Vec<f64> = (0..7).map(|i| (1.0 + i as f64).ln()).collect();
         let (counts, p) = allocate(&lw, 101, 5).unwrap();
@@ -227,12 +240,14 @@ mod tests {
 
     #[test]
     fn ranking() {
-        let c = |p, vr| Candidate {
+        // by correlation, not variance reduction (which a covariance
+        // makes differ)
+        let c = |p, corr| Candidate {
             point: p,
             shift: 0,
             a: [0.0; 6],
-            correlation: 0.0,
-            variance_reduction: vr,
+            correlation: corr,
+            variance_reduction: -corr,
         };
         let mut v = vec![c(0, 0.1), c(1, f64::NAN), c(2, 0.5), c(3, 0.5)];
         rank(&mut v);

@@ -81,12 +81,17 @@ def store():
     )
 
 
-def records(tensor=TRUTH, depth=TRUE_DEPTH, shift=TRUE_SHIFT, stations=STATIONS):
+def records(
+    tensor=TRUTH, depth=TRUE_DEPTH, shift=TRUE_SHIFT, stations=STATIONS, **time_function
+):
     """Velocity records of a source at the epicentre, padded with zeros to
-    start 20 s before `T0`."""
+    start 20 s before `T0`; ``time_function``: `seis.greens.source()`'s
+    ``source_time_function`` and ``duration`` (a step by default)."""
     from seis import greens
 
-    src = greens.source(0.0, 0.0, depth, T0 + shift, moment_tensor=tensor)
+    src = greens.source(
+        0.0, 0.0, depth, T0 + shift, moment_tensor=tensor, **time_function
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         st = greens.seismograms(

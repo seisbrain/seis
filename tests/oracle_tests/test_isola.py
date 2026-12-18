@@ -41,9 +41,14 @@ Tolerances, and why:
 - End to end (`test_event20_end_to_end`, seis's Green's functions against
   ISOLA's): the centroid within one trial depth (1 km) and one time step
   (0.3 s), Mw within 0.05 and the variance reduction within 0.03. The
-  event's tensor is far from a double couple (DC ~18 %), so the best double
-  couple turns quickly between neighbouring cells: the Kagan angle is
-  compared at ISOLA's best cell, within 5° (measured 3.1°).
+  event's tensor is far from a double couple (DC ~18 %), so its best double
+  couple turns quickly with the tensor. At ISOLA's best cell (3 km, 0 s)
+  the Kagan angle is within 5° (measured 3.1°). seis's own best cell is
+  its neighbour (4 km, -0.3 s; variance reduction 0.682 against 0.647 at
+  ISOLA's, with seis's Green's functions, which differ from ISOLA's by 2
+  to 21 %): its tensor's normalized product with ISOLA's is within 0.02
+  of 1 (measured 0.990) and its double couple within 15° (measured
+  11.3°, DC 23 % against 18 %).
 """
 
 from __future__ import annotations
@@ -376,3 +381,15 @@ def test_event20_end_to_end():
     assert mw[1] == pytest.approx(mw[2], abs=0.05)
     planes = parts[["strike_1", "dip_1", "rake_1"]].to_numpy()
     assert source.kagan_angle(*planes[1], *planes[2]) <= 5.0
+    # seis's own best tensor, at the neighbouring cell its Green's
+    # functions prefer, against ISOLA's: the normalized tensor product
+    # (Frobenius) and the double couple
+    norm = np.array([1.0, 1.0, 1.0, 2.0, 2.0, 2.0])
+
+    def product(a, b):
+        return (norm * a * b).sum() / np.sqrt(
+            (norm * a * a).sum() * (norm * b * b).sum()
+        )
+
+    assert product(out["tensor"][p, s], want) >= 0.98
+    assert source.kagan_angle(*planes[0], *planes[2]) <= 15.0

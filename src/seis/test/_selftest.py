@@ -575,6 +575,7 @@ def _check_isola(data: _Data) -> str:
     out = isola.moment_tensors(
         Catalog([event]),
         stations,
+        None,
         st,
         store=store,
         freq_min=0.02,

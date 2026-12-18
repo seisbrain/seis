@@ -183,6 +183,14 @@ impl<'a> Event<'a> {
         self.weights.len()
     }
 
+    /// The sample interval of the misfit's sum: ISOLA's `dt` (its
+    /// integral norm) with `legacy`, else 1, as `sigma^2` and `Cd` are
+    /// per-sample variances.
+    #[must_use]
+    pub fn interval(&self) -> f64 {
+        if self.legacy { self.dt } else { 1.0 }
+    }
+
     /// The elementary seismograms of one trial source,
     /// `out[s][c][k]` (ISOLA's basis, processed), from the element
     /// seismograms `g` (station, component, element `Mrr..Mtp`, time);
@@ -235,25 +243,11 @@ fn lagged(g: &[f64], y: &[f64], tau: i64) -> f64 {
     }
 }
 
-/// `g` shifted by `tau` samples within its window: `out[v] = g[v - tau]`,
-/// zero where `v - tau` is outside.
-fn shifted(g: &[f64], tau: i64) -> Vec<f64> {
-    let n = g.len();
-    let t = tau.unsigned_abs() as usize;
-    let mut out = vec![0.0; n];
-    if tau >= 0 {
-        out[t..].copy_from_slice(&g[..n - t]);
-    } else {
-        out[..n - t].copy_from_slice(&g[t..]);
-    }
-    out
-}
-
 /// Smallest share of the elementary seismograms' energy (the trace of
-/// their Gram matrix) a time shift may leave in the window: below it a
-/// cell has no solution. A window emptied by the shift constrains the
-/// coefficients so weakly that the flat prior's volume would hand it the
-/// posterior.
+/// their Gram matrix; the fixed mechanism's seismogram's energy) a time
+/// shift may leave in the window: below it a cell has no solution. A
+/// window emptied by the shift constrains the coefficients so weakly
+/// that the flat prior's volume would hand it the posterior.
 pub const MIN_WINDOW_ENERGY: f64 = 0.5;
 
 /// Per-station terms of one trial source.
@@ -261,9 +255,9 @@ pub struct Blocks {
     nt: usize,
     /// Used components per station.
     components: Vec<usize>,
-    /// The elementary seismograms' energy per station and coefficient
-    /// (the diagonal of their unshifted plain Gram matrix).
-    energy: Vec<[f64; 6]>,
+    /// The elementary seismograms' unshifted plain Gram matrix per
+    /// station (their energy on the diagonal).
+    energy: Vec<M6>,
     /// `G^T Cd^-1 G` (unshifted) per station; empty if `exact`.
     r: Vec<M6>,
     /// `(S G)^T Cd^-1 (S G)` per station and shift; empty unless `exact`
@@ -323,7 +317,7 @@ impl Blocks {
             Vec::new()
         };
         let mut components = vec![0; ns];
-        let mut energy = vec![[0.0; 6]; ns];
+        let mut energy = vec![[0.0; 36]; ns];
         let mut b = vec![[0.0; 6]; ns * nt];
         let mut c = if ev.plain {
             Vec::new()
@@ -341,11 +335,8 @@ impl Blocks {
                 } else if !ev.plain {
                     // the Gram matrix of the shifted seismograms in the
                     // metric of Cd: one per shift
-                    for (t, &tau) in ev.shifts.iter().enumerate() {
-                        let sg: [Vec<f64>; 6] = std::array::from_fn(|e| shifted(&g[s][k][e], tau));
-                        let gs: [&[f64]; 6] = std::array::from_fn(|e| sg[e].as_slice());
-                        ev.ops[s][k].add_gram(&gs, &mut q[s * nt + t]);
-                    }
+                    let gs: [&[f64]; 6] = std::array::from_fn(|e| g[s][k][e].as_slice());
+                    ev.ops[s][k].add_shifted_grams(&gs, ev.shifts, &mut q[s * nt..(s + 1) * nt]);
                 }
             }
             for (t, &tau) in ev.shifts.iter().enumerate() {
@@ -381,7 +372,7 @@ impl Blocks {
             }
             let at = |m: usize| snaps[marks.binary_search(&m).expect("a mark")];
             let full = at(n);
-            energy[s] = std::array::from_fn(|e| symmetric(&full)[e * 7]);
+            energy[s] = symmetric(&full);
             for (t, &tau) in ev.shifts.iter().enumerate() {
                 let q = if tau >= 0 {
                     at(n - tau as usize)
@@ -409,8 +400,8 @@ impl Blocks {
 pub struct Sums {
     /// Used components of the stations of non-zero weight.
     components: usize,
-    /// The weighted energy per coefficient.
-    energy: [f64; 6],
+    /// The weighted unshifted plain Gram matrix.
+    energy: M6,
     r: M6,
     q: Vec<M6>,
     b: Vec<[f64; 6]>,
@@ -429,7 +420,7 @@ impl Sums {
         let weight = |s: usize| u.map_or(1.0, |u| u[s]);
         let mut out = Self {
             components: 0,
-            energy: [0.0; 6],
+            energy: [0.0; 36],
             r: [0.0; 36],
             q: vec![[0.0; 36]; if blocks.q.is_empty() { 0 } else { nt }],
             b: vec![[0.0; 6]; nt],
@@ -513,14 +504,19 @@ pub fn cell(ev: &Event<'_>, sums: &Sums, t: usize, scoring: Scoring) -> (Cell, O
     let c = if ev.plain { b } else { &sums.c[t] };
     let p = &sums.p[t];
     let dd = sums.dd;
-    // fewer samples left in the window than coefficients, or too little
-    // of the seismograms: no solution
+    // fewer samples left in the window than unknowns, or too little of
+    // the seismograms: no solution
     let overlap = ev.n - ev.shifts[t].unsigned_abs() as usize;
-    let kept: f64 = (0..k).map(|e| p[e * 7]).sum();
-    let energy: f64 = sums.energy[..k].iter().sum();
+    let (unknowns, kept, energy) = if ev.mode == Mode::Fixed {
+        let a0 = &ev.fixed;
+        (1, form(p, a0, a0, 6), form(&sums.energy, a0, a0, 6))
+    } else {
+        let trace = |m: &M6| (0..k).map(|e| m[e * 7]).sum::<f64>();
+        (k, trace(p), trace(&sums.energy))
+    };
     if dd.is_nan()
         || dd <= 0.0
-        || overlap * sums.components < k
+        || overlap * sums.components < unknowns
         || kept < MIN_WINDOW_ENERGY * energy
     {
         return (Cell::NONE, None);
@@ -542,8 +538,8 @@ pub fn cell(ev: &Event<'_>, sums: &Sums, t: usize, scoring: Scoring) -> (Cell, O
             };
             let a = solve(&l, k, b);
             if let Some(noise) = scoring.posterior {
-                let scale = noise / ev.dt;
-                let misfit = ev.dt * (sums.dcd - dot(&a, b, k)) / noise;
+                let scale = noise / ev.interval();
+                let misfit = ev.interval() * (sums.dcd - dot(&a, b, k)) / noise;
                 let log_weight = 0.5 * (k as f64 * scale.ln() - log_det(&l, k)) - 0.5 * misfit;
                 post = Some(Post { log_weight, l });
             }
@@ -581,10 +577,13 @@ pub fn cell(ev: &Event<'_>, sums: &Sums, t: usize, scoring: Scoring) -> (Cell, O
         }
     };
     let vr = 1.0 - (dd - 2.0 * dot(&a, c, 6) + form(p, &a, &a, 6)) / dd;
-    let cn = if scoring.condition_number {
-        condition_number(gram, k)
-    } else {
+    let cn = if !scoring.condition_number {
         f64::NAN
+    } else if ev.mode == Mode::Fixed {
+        // one unknown, the moment, with energy (else no solution above)
+        1.0
+    } else {
+        condition_number(gram, k)
     };
     (
         Cell {
@@ -642,6 +641,7 @@ pub fn check_point(g: &ArrayView4<'_, f64>, ns: usize, n: usize, point: usize) -
 mod tests {
     use super::*;
     use crate::basis::{coefficients, tensor};
+    use crate::covariance::shifted;
     use approx::assert_abs_diff_eq;
     use ndarray::Array4;
 
@@ -707,6 +707,94 @@ mod tests {
         condition_number: true,
         posterior: Some(1.0),
     };
+
+    #[test]
+    fn a_fixed_mechanism_needs_one_observation() {
+        // one component of one station, the seismograms in their first two
+        // samples; shift 6 of 8 samples keeps those two: too few for six
+        // coefficients, enough for the fixed mechanism's moment
+        let n = 8;
+        let g = Array4::from_shape_fn((1, 3, 6, n), |(_, c, j, t)| {
+            if c == 0 && t < 2 {
+                1.0 + j as f64 + 3.0 * t as f64 * (j as f64 - 2.5)
+            } else {
+                0.0
+            }
+        });
+        let m = seis_source::tensor::tensor_from_plane(30.0, 60.0, 20.0, 2.0);
+        let shifts = [0, 6];
+        let filters = vec![None];
+        let weights = vec![[1.0, 0.0, 0.0]];
+        let ops = vec![[Operator::Identity, Operator::Identity, Operator::Identity]];
+        for (mode, solved) in [(Mode::Full, false), (Mode::Fixed, true)] {
+            let (ev, w) = setup(&g, m, 6, &shifts, &filters, &weights, &ops, mode, true);
+            let blocks = Blocks::new(&ev, &w);
+            let sums = Sums::new(&ev, &blocks, None);
+            let (c, _) = cell(&ev, &sums, 1, SCORE);
+            assert_eq!(c.valid(), solved, "{mode:?}");
+            if solved {
+                assert_abs_diff_eq!(c.correlation, 1.0, epsilon = 1e-9);
+                assert_eq!(c.condition_number, 1.0);
+                for (x, y) in c.a.iter().zip(ev.fixed) {
+                    assert_abs_diff_eq!(*x, 2.0 * y, epsilon = 1e-9);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_fixed_mode_weighs_the_fixed_seismograms_energy() {
+        // one component; shift 20 of 40 samples keeps the first 20. The
+        // fixed mechanism's seismogram has `early` of its energy there,
+        // the other directions (five times stronger) lie in the other
+        // half: the fixed cell is kept or not by its own seismogram's
+        // energy, the opposite of the elementary seismograms' total
+        let n = 40;
+        // the fixed tensor (elements, as `g`) and a direction across it
+        let mt = seis_source::tensor::tensor_from_plane(30.0, 60.0, 20.0, 1.0);
+        let norm2 = dot(&mt, &mt, 6);
+        let b: [f64; 6] = std::array::from_fn(|j| f64::from(j == 0) - mt[0] * mt[j] / norm2);
+        let pulse = |t: usize, half: usize| {
+            if t / 20 == half {
+                (std::f64::consts::PI * (t % 20) as f64 / 19.0).sin()
+            } else {
+                0.0
+            }
+        };
+        let m = seis_source::tensor::tensor_from_plane(30.0, 60.0, 20.0, 2.0);
+        let shifts = [0, 20];
+        let filters = vec![None];
+        let weights = vec![[1.0, 0.0, 0.0]];
+        let ops = vec![[Operator::Identity, Operator::Identity, Operator::Identity]];
+        for (early, kept) in [(0.7f64, true), (0.3, false)] {
+            let (e, l) = (early.sqrt(), (1.0 - early).sqrt());
+            let other = usize::from(kept);
+            let g = Array4::from_shape_fn((1, 3, 6, n), |(_, c, j, t)| {
+                if c > 0 {
+                    return 0.0;
+                }
+                mt[j] / norm2 * (e * pulse(t, 0) + l * pulse(t, 1)) + 5.0 * b[j] * pulse(t, other)
+            });
+            let (ev, w) = setup(
+                &g,
+                m,
+                0,
+                &shifts,
+                &filters,
+                &weights,
+                &ops,
+                Mode::Fixed,
+                true,
+            );
+            let blocks = Blocks::new(&ev, &w);
+            let sums = Sums::new(&ev, &blocks, None);
+            let (c, _) = cell(&ev, &sums, 1, SCORE);
+            assert_eq!(c.valid(), kept, "{early}");
+            let trace = |m: &M6| (0..6).map(|e| m[e * 7]).sum::<f64>();
+            let total = trace(&sums.p[1]) / trace(&sums.energy);
+            assert_eq!(total >= MIN_WINDOW_ENERGY, !kept, "{total}");
+        }
+    }
 
     #[test]
     fn recovers_a_tensor_at_its_shift() {
@@ -869,22 +957,29 @@ mod tests {
 
     /// Dense least squares of the shifted, weighted elementary seismograms
     /// `A` in the metric of `Cd`: the coefficients and `|w d - A a|^2_Cd`.
-    fn dense_fit(
+    /// The normal equations of shift `tau` from the dense `Cd` (`whiten`)
+    /// or without it.
+    fn dense_normal(
         ev: &Event<'_>,
         w: &[[[Vec<f64>; 6]; 3]],
         tau: i64,
-        a: Option<&[f64; 6]>,
-    ) -> ([f64; 6], f64) {
+        whiten: bool,
+    ) -> (M6, [f64; 6]) {
         let mut ata = [0.0; 36];
         let mut atb = [0.0; 6];
-        let cols = |s: usize, c: usize| -> Vec<Vec<f64>> {
-            (0..6).map(|e| shifted(&w[s][c][e], tau)).collect()
-        };
-        let used = |s: usize, c: usize| !w[s][c][0].is_empty();
         for s in 0..ev.n_stations() {
-            for c in (0..3).filter(|&c| used(s, c)) {
-                let cs = cols(s, c);
-                let solved: Vec<Vec<f64>> = cs.iter().map(|x| ev.ops[s][c].solve(x)).collect();
+            for c in (0..3).filter(|&c| !w[s][c][0].is_empty()) {
+                let cs: Vec<Vec<f64>> = (0..6).map(|e| shifted(&w[s][c][e], tau)).collect();
+                let solved: Vec<Vec<f64>> = cs
+                    .iter()
+                    .map(|x| {
+                        if whiten {
+                            ev.ops[s][c].solve(x)
+                        } else {
+                            x.clone()
+                        }
+                    })
+                    .collect();
                 for e in 0..6 {
                     atb[e] += dotv(&solved[e], &ev.wd[s][c]);
                     for f in 0..6 {
@@ -893,6 +988,22 @@ mod tests {
                 }
             }
         }
+        (ata, atb)
+    }
+
+    /// The whitened least squares of shift `tau` (or the coefficients
+    /// `a`) and its whitened misfit, from the dense `Cd`.
+    fn dense_fit(
+        ev: &Event<'_>,
+        w: &[[[Vec<f64>; 6]; 3]],
+        tau: i64,
+        a: Option<&[f64; 6]>,
+    ) -> ([f64; 6], f64) {
+        let (ata, atb) = dense_normal(ev, w, tau, true);
+        let cols = |s: usize, c: usize| -> Vec<Vec<f64>> {
+            (0..6).map(|e| shifted(&w[s][c][e], tau)).collect()
+        };
+        let used = |s: usize, c: usize| !w[s][c][0].is_empty();
         let a = a
             .copied()
             .unwrap_or_else(|| solve(&cholesky(&ata, 6).unwrap(), 6, &atb));
@@ -1011,6 +1122,60 @@ mod tests {
                 );
             }
         }
+        // and solved in it: the fixed mechanism's moment is the vertex of
+        // the whitened misfit's parabola (none if negative), the double
+        // couple a stationary point of the whitened misfit over strike,
+        // dip, rake and log moment; ISOLA's plain metric gives others
+        let whitened = |tau: i64, a: &[f64; 6]| dense_fit(&ev, &w, tau, Some(a)).1;
+        let (ev_fixed, legacy_fixed) = (event(Mode::Fixed, false), event(Mode::Fixed, true));
+        let sums_fixed = Sums::new(&ev_fixed, &Blocks::new(&ev_fixed, &w), None);
+        let sums_legacy = Sums::new(&legacy_fixed, &Blocks::new(&legacy_fixed, &w), None);
+        let mut positive = 0;
+        for (t, &tau) in shifts.iter().enumerate() {
+            let at = |mu: f64| whitened(tau, &fixed.map(|v| v * mu));
+            let (f0, f1, f2) = (at(0.0), at(1.0), at(-1.0));
+            let vertex = -(f1 - f2) / (2.0 * (f1 + f2 - 2.0 * f0));
+            let want = vertex.max(0.0);
+            let (got, _) = cell(&ev_fixed, &sums_fixed, t, SCORE);
+            let (old, _) = cell(&legacy_fixed, &sums_legacy, t, SCORE);
+            let moment = |a: &[f64; 6]| dot(a, &fixed, 6) / dot(&fixed, &fixed, 6);
+            assert_abs_diff_eq!(
+                moment(&got.a),
+                want,
+                epsilon = 1e-9 * vertex.abs().max(1e-3)
+            );
+            if vertex > 0.0 {
+                positive += 1;
+                assert!((moment(&old.a) - want).abs() > 1e-3 * want, "{tau}");
+            }
+        }
+        assert!(positive > 0);
+        // the double couple at shift 0: LAGRA from the deviatoric whitened
+        // solution in the whitened metric, both built here from the dense
+        // Cd; in the plain metric it differs
+        let (ata, atb) = dense_normal(&ev, &w, 0, true);
+        let (plain, _) = dense_normal(&ev, &w, 0, false);
+        let free = solve(&cholesky(&ata, 5).unwrap(), 5, &atb);
+        let want = constrain(&free, &ata);
+        let other = constrain(&free, &plain);
+        let ev_dc = event(Mode::DoubleCouple, false);
+        let (got, _) = cell(
+            &ev_dc,
+            &Sums::new(&ev_dc, &Blocks::new(&ev_dc, &w), None),
+            1,
+            SCORE,
+        );
+        assert!(got.constrained && want.accepted && other.accepted);
+        let scale = want.a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        for (x, y) in got.a.iter().zip(&want.a) {
+            assert_abs_diff_eq!(x, y, epsilon = 1e-8 * scale);
+        }
+        let off = other
+            .a
+            .iter()
+            .zip(&want.a)
+            .fold(0.0f64, |m, (x, y)| m.max((x - y).abs()));
+        assert!(off > 1e-3 * scale, "{off}");
     }
 
     #[test]

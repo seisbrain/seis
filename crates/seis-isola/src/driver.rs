@@ -52,7 +52,8 @@ pub struct Params {
     pub time_shift_step: Option<f64>,
     /// The data covariance.
     pub covariance: Kind,
-    /// `sigma^2` (m²) of `Kind::None`, for the posterior; if `None`, the
+    /// `sigma^2` (m², per sample) of `Kind::None`, for the posterior; if
+    /// `None`, the
     /// square of the largest filtered displacement of the farthest used
     /// station (ISOLA's guide), or of the weakest without distances.
     pub data_variance: Option<f64>,
@@ -69,15 +70,15 @@ pub struct Params {
     pub n_samples: usize,
     /// Bayesian-bootstrap replicates.
     pub n_bootstrap: usize,
-    /// Solutions kept per replicate.
+    /// Solutions kept per replicate, by correlation.
     pub n_best: usize,
     /// Repeat the search without each station.
     pub jackknife: bool,
     /// Seed of the random streams.
     pub seed: u64,
-    /// ISOLA's unshifted Gram matrix for every shift and, with a
-    /// covariance, its fit of the plain data (correlation, double-couple
-    /// and fixed solutions).
+    /// ISOLA's unshifted Gram matrix for every shift, with a covariance
+    /// its fit of the plain data (correlation, double-couple and fixed
+    /// solutions), and its `dt` in the posterior's misfit and `Cm`.
     pub legacy_isola: bool,
 }
 
@@ -276,8 +277,9 @@ pub struct Output {
     /// Variance reduction of the best solution weighted by `Cd^-1`
     /// (`1 - r^T Cd^-1 r / d^T Cd^-1 d`).
     pub variance_reduction_cd: f64,
-    /// (6, 6): covariance of the best tensor (QuakeML's order, ISOLA's
-    /// `Cm` with its `dt`); NaN unless full or deviatoric.
+    /// (6, 6): covariance of the best tensor (QuakeML's order,
+    /// `sigma^2 (G^T Cd^-1 G)^-1`; ISOLA's, over `dt`, with
+    /// `legacy_isola`); NaN unless full or deviatoric.
     pub model_covariance: Array2<f64>,
     /// (station, component, time): the processed data (filtered
     /// displacement).
@@ -768,7 +770,7 @@ fn finish(
     }
     // posterior
     let k = p.mode.n_coefficients();
-    let scale = noise / ev.dt;
+    let scale = noise / ev.interval();
     let mut probability = Array2::from_elem((np, nt), f64::NAN);
     let mut samples = Replicates::default();
     if posterior {

@@ -5,6 +5,7 @@ and streams, and its result rows, all in SI base units.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -20,6 +21,7 @@ from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
 from seis.core.select import reference_origins
+from seis.core.stations import StationLookup, split_positions
 from seis.source.isola._warnings import (
     EventSkippedWarning,
 )
@@ -220,11 +222,11 @@ def _select(
     noise: bool,
 ):
     """
-    One instrument's window: per component the first trace at the
-    sampling rate (``rate``, else the first vertical trace's that works)
-    covering it, the components aligned within `ALIGNMENT` samples. The
-    rate, the window's samples, the windows of `_window()` and the
-    traces, or None. Segments are not joined.
+    One instrument's window: the first three traces, one per component
+    in their order, at the sampling rate (``rate``, else the first
+    vertical trace's that works) that cover it and align within
+    `ALIGNMENT` samples. The rate, the window's samples, the windows of
+    `_window()` and the traces, or None. Segments are not joined.
     """
     rates = (
         [rate]
@@ -233,37 +235,20 @@ def _select(
     )
     for r in dict.fromkeys(rates):
         n = window_samples if window_length is None else round(window_length * r)
-        chosen = {}
-        for c in COMPONENTS:
-            for tr in comps[c]:
-                if float(tr.stats.sampling_rate) == r:
-                    w = _window(tr, origin_ns, r, n, n if noise else 0)
-                    if w is not None:
-                        chosen[c] = (w, tr)
-                        break
-        if len(chosen) < 3:
-            continue
-        starts = [chosen[c][0][1] for c in COMPONENTS]
-        if max(starts) - min(starts) > ALIGNMENT / r:
-            continue
-        return (
-            r,
-            n,
-            [chosen[c][0] for c in COMPONENTS],
-            [chosen[c][1] for c in COMPONENTS],
-        )
+        covering = [
+            [
+                (w, tr)
+                for tr in comps[c]
+                if float(tr.stats.sampling_rate) == r
+                and (w := _window(tr, origin_ns, r, n, n if noise else 0)) is not None
+            ]
+            for c in COMPONENTS
+        ]
+        for trio in itertools.product(*covering):
+            starts = [w[1] for w, _ in trio]
+            if max(starts) - min(starts) <= ALIGNMENT / r:
+                return r, n, [w for w, _ in trio], [tr for _, tr in trio]
     return None
-
-
-def _position(rows: list, location: str, traces: list[obspy.Trace]):
-    """The live channel row of the instrument whose ``traces`` were
-    chosen: one of its own channels, else the first of its location, else
-    the station's first."""
-    names = {tr.stats.channel for tr in traces}
-    for r in rows:
-        if r.location == location and r.channel in names:
-            return r
-    return next((r for r in rows if r.location == location), rows[0])
 
 
 def _window(tr: obspy.Trace, origin_ns: int, rate: float, n: int, before: int):
@@ -283,7 +268,7 @@ def _window(tr: obspy.Trace, origin_ns: int, rate: float, n: int, before: int):
 def records(
     event_id: str,
     traces: list[obspy.Trace],
-    channels: pd.DataFrame,
+    lookup: StationLookup,
     settings: pd.DataFrame | None,
     origin_ns: int,
     *,
@@ -296,13 +281,18 @@ def records(
     receiver_depth: float | None,
     missing_waveforms: list,
     missing_stations: list,
+    split_stations: list,
 ) -> Records | None:
     """
     The usable records of an event: every station of ``traces`` (or of
     ``settings``) with coordinates and three components at one sampling
     rate covering the window, the window's length ``window_length`` (s)
-    or ``window_samples``. Stations left out are added to
-    ``missing_waveforms`` and ``missing_stations``.
+    or ``window_samples``; each at the receiver ``lookup`` resolves for
+    its chosen channels at the origin time (a
+    `seis.core.warnings.StationPositionWarning` and none where their
+    rows disagree on the position). Stations left out are added to
+    ``missing_waveforms``, ``missing_stations`` and, where the three
+    components are at different positions, ``split_stations``.
     """
     by_station: dict[tuple[str, str], list[obspy.Trace]] = {}
     for tr in traces:
@@ -311,14 +301,13 @@ def records(
         wanted = list(zip(settings["network"], settings["station"], strict=True))
     else:
         wanted = list(by_station)
-    coords: dict[tuple[str, str], list] = {}
-    for r in rows_of(epoch_channels(channels, origin_ns)):
-        coords.setdefault((r.network, r.station), []).append(r)
+    live = epoch_channels(lookup.channels, origin_ns)
+    live_stations = set(zip(live["network"], live["station"], strict=True))
     rate = None
-    rows, data, noise_rows, start, used = [], [], [], [], []
+    chosen = []
     for key in wanted:
         name = ".".join(key)
-        if key not in coords:
+        if key not in live_stations:
             missing_stations.append(f"{name} ({event_id})")
             continue
         found = None
@@ -331,18 +320,44 @@ def records(
         if found is None:
             missing_waveforms.append(f"{name} ({event_id})")
             continue
-        rate, n, parts, traces = found
-        loc = traces[0].stats.location
-        rows.append(_position(coords[key], loc, traces))
+        rate = found[0]
+        chosen.append((key, found))
+    if not chosen:
+        return None
+    ids = pd.DataFrame(
+        [
+            (*key, tr.stats.location, tr.stats.channel)
+            for key, found in chosen
+            for tr in found[3]
+        ],
+        columns=["network", "station", "location", "channel"],
+    )
+    at = np.full(len(ids), origin_ns, dtype="datetime64[ns]")
+    receivers = lookup.resolve(ids, at).reshape(-1, 3)
+    # the three components must be at one position too
+    whole = (receivers >= 0).all(axis=1)
+    names = np.array([".".join(key) for key, _ in chosen], dtype=object)
+    split = split_positions(
+        np.repeat(names[whole], 3), lookup.channels.iloc[receivers[whole].ravel()]
+    )
+    split_stations.extend(f"{name} ({event_id})" for name in split)
+    rows, data, noise_rows, start, used = [], [], [], [], []
+    for (key, (_, n, parts, traces)), rx in zip(chosen, receivers, strict=True):
+        if ".".join(key) in split:
+            continue
+        if (rx < 0).any():
+            missing_stations.append(f"{'.'.join(key)} ({event_id})")
+            continue
+        rows.append(rx[0])
         data.append(np.stack([p[0][-n:] for p in parts]))
         if noise:
             noise_rows.append(np.stack([p[0][:n] for p in parts]))
         start.append(parts[0][1])
-        used.extend((key[0], key[1], loc, tr.stats.channel) for tr in traces)
+        used.extend((*key, tr.stats.location, tr.stats.channel) for tr in traces)
     if not rows:
         return None
     assert rate is not None  # set with the first row
-    table = pd.DataFrame(rows).reset_index(drop=True)
+    table = lookup.channels.iloc[rows].reset_index(drop=True)
     ground = np.nan_to_num(table["elevation"].to_numpy(dtype=np.float64))
     burial = np.nan_to_num(table["depth"].to_numpy(dtype=np.float64))
     top = ground if datum is None else np.full(len(table), float(datum))
@@ -459,10 +474,10 @@ def rows_of(table: pd.DataFrame) -> Iterable[Any]:
 
 def epoch_channels(channels: pd.DataFrame, time_ns: int) -> pd.DataFrame:
     """The channels of a channel table whose epoch contains ``time_ns``
-    (ns since 1970)."""
+    (ns since 1970; the end excluded, as `StationLookup`)."""
     t = pd.Timestamp(time_ns, unit="ns")
     start, end = channels["start_date"], channels["end_date"]
-    live = (start.isna() | (start <= t)) & (end.isna() | (end >= t))
+    live = (start.isna() | (start <= t)) & (end.isna() | (end > t))
     return channels[live.to_numpy()]
 
 

@@ -286,6 +286,7 @@ def write_inpinv(settings: dict, path) -> None:
     )
     if mode not in MODES:
         raise ValueError(f"mode must be one of {tuple(MODES)}, not {mode!r}")
+    # ISOLA's comment lines (its example's "12 shifts" corrected to 13)
     lines = [
         "    mode of inversion: 1=full MT, 2=deviatoric MT (recommended), 3= DC MT, "
         "4=known fixed DC MT",
@@ -295,7 +296,7 @@ def write_inpinv(settings: dict, path) -> None:
         "    number of trial source positions (isourmax), max. 51",
         str(n_sources),
         "    trial time shifts (max. 100 shifts): from (>-3500), step, to (<3500)",
-        "    example: -10,5,50 means -10dt to 50dt, step = 5dt, i.e. 12 shifts",
+        "    example: -10,5,50 means -10dt to 50dt, step = 5dt, i.e. 13 shifts",
         f"{shift_first} {shift_step} {shift_last}",
         "    number of subevents to be searched (isubmax), ",
         str(n_subevents),

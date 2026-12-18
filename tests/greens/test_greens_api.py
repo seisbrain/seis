@@ -20,9 +20,9 @@ from obspy.core.event import (
     Tensor,
 )
 
-from seis import greens
+from seis import greens, source
 from seis.core._mechanism import tensor_from_planes
-from seis.greens._source import event_source
+from seis.greens._source import event_origin, event_source
 
 T = obspy.UTCDateTime(2020, 1, 1)
 
@@ -102,6 +102,23 @@ def _event(**kw):
     return ev
 
 
+def test_an_event_without_a_preferred_origin_takes_its_last():
+    """As everywhere in seis (`seis.core.select`): the preferred origin,
+    else the last one, not the first."""
+    first = Origin(latitude=0.0, longitude=0.0, depth=3000.0, time=T)
+    last = Origin(latitude=0.1, longitude=0.2, depth=5000.0, time=T + 1)
+    planes = NodalPlanes(nodal_plane_1=NodalPlane(strike=30.0, dip=60.0, rake=90.0))
+    fm = FocalMechanism(
+        nodal_planes=planes, moment_tensor=MomentTensor(scalar_moment=1e16)
+    )
+    ev = Event(origins=[first, last], focal_mechanisms=[fm])
+    s = event_source(ev)
+    assert (s.latitude, s.longitude, s.depth) == (0.1, 0.2, 5000.0)
+    assert event_origin(ev) is last
+    ev.preferred_origin_id = first.resource_id
+    assert event_origin(ev) is first
+
+
 def test_event_sources():
     mt = [1e15, -2e15, 1e15, 3e14, -1e14, 2e14]
     tensor = Tensor(
@@ -138,8 +155,8 @@ def test_event_sources():
         preferred_magnitude_id=ml.resource_id,
     )
     s = event_source(ev)
-    m0 = 10 ** (1.5 * 5.0 + 9.1)
-    np.testing.assert_allclose(
+    m0 = source.seismic_moment(5.0)  # Mw 5, as seis.source computes it
+    np.testing.assert_array_equal(
         s.moment_tensor, tensor_from_planes(30.0, 60.0, 90.0, m0)
     )
     ev = _event(

@@ -15,6 +15,7 @@ from obspy.core.event import Event
 
 from seis.citations import cite
 from seis.core._mechanism import tensor_from_planes
+from seis.source.core import seismic_moment
 
 #: The named source time functions (``"step"`` and those with a duration).
 SHAPES = ("step", "triangle", "boxcar", "brune")
@@ -273,9 +274,9 @@ def _moment_magnitude(event: Event) -> float | None:
 
 
 def event_origin(event: Event):
-    """An ObsPy event's preferred (else first) origin, which must have a
-    position and a depth."""
-    origin = event.preferred_origin() or (event.origins[0] if event.origins else None)
+    """An ObsPy event's preferred (else last) origin, as the rest of seis
+    takes it (`seis.core.select`), which must have a position and a depth."""
+    origin = event.preferred_origin() or (event.origins[-1] if event.origins else None)
     if origin is None or None in (origin.latitude, origin.longitude, origin.depth):
         raise ValueError(
             f"event {event.resource_id} has no origin with a position and depth"
@@ -285,7 +286,7 @@ def event_origin(event: Event):
 
 def event_source(event: Event) -> Source:
     """
-    The source of an ObsPy event: its preferred (else first) origin, and
+    The source of an ObsPy event: its preferred (else last) origin, and
     its preferred (else first) focal mechanism's moment tensor, or its
     first nodal plane with the scalar moment or Mw. A triangle or box car
     source time function of the moment tensor is kept; otherwise a step.
@@ -313,7 +314,7 @@ def event_source(event: Event) -> Source:
         m0 = mt.scalar_moment if mt is not None else None
         if m0 is None:
             mw = _moment_magnitude(event)
-            m0 = None if mw is None else 10 ** (1.5 * mw + 9.1)
+            m0 = None if mw is None else float(seismic_moment(mw))
         if plane is None or m0 is None:
             raise ValueError(
                 f"event {name} has no moment tensor, nor a nodal plane with a "

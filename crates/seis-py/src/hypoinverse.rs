@@ -39,8 +39,8 @@ use seis_hypoinverse::{
 use crate::common::settings::{Setting, apply, dump};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, Strings, Table, Text, columns, detach, functions, limit,
-    rows_checked, same_len, settings, value_error, view, view_opt,
+    Addresses, Columns, MAX_ROWS, Strings, Table, Text, columns, detach, drop_detached, functions,
+    limit, rows_checked, same_len, settings, value_error, view, view_opt,
 };
 
 /// s/m of a slowness in s/km (``dtdr``, ``dtdz``, the CRT ``redv``).
@@ -755,6 +755,7 @@ fn read_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict
         .put("longitude", col(|r| r.longitude))?
         .put("elevation", col(|r| r.elevation))?
         .put("weight", col(|r| r.weight))?;
+    drop_detached(py, recs);
     Ok(out.into_dict())
 }
 
@@ -822,6 +823,7 @@ fn read_delays<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
     out.put_text("station", station)?
         .put_text("network", network)?
         .put("delay", recs.iter().map(|r| r.delay).collect::<Vec<f64>>())?;
+    drop_detached(py, recs);
     Ok(out.into_dict())
 }
 
@@ -1042,7 +1044,9 @@ fn read_archive<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>
     let events = py
         .detach(|| formats::read_archive(text))
         .map_err(value_error)?;
-    archive_columns(py, &events)
+    let out = archive_columns(py, &events)?;
+    drop_detached(py, events);
+    Ok(out)
 }
 
 /// The one-character values of the text column `column` (an empty value

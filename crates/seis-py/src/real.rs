@@ -29,8 +29,8 @@ use seis_real::{Config, Model, Phase, Picks, Row, Station, Table, associate as r
 use crate::common::settings::{apply, dump};
 use crate::common::units::{km, m};
 use crate::common::{
-    Addresses, Columns, Rows, Text, detach, functions, rows_checked, same_len, settings,
-    value_error, view,
+    Addresses, Columns, Rows, Text, detach, drop_detached, functions, rows_checked, same_len,
+    settings, value_error, view,
 };
 
 /// Metres of one degree of arc (REAL's 111.19 km).
@@ -498,6 +498,7 @@ fn parse_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDic
         .put_text("station", station)?
         .put_text("channel", channel)?
         .put("elevation", s.iter().map(|r| r.elevation).collect())?;
+    drop_detached(py, s);
     Ok(c.into_dict())
 }
 
@@ -536,6 +537,7 @@ fn parse_table<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
         .put("s_vertical_slowness", col(|r| r.s_vertical_slowness))?
         .put_text("p_phase", p_phase)?
         .put_text("s_phase", s_phase)?;
+    drop_detached(py, t);
     Ok(c.into_dict())
 }
 
@@ -603,6 +605,7 @@ fn parse_phase_sel<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDi
         .put("pick_residual", x(|l| l.residual))?
         .put("pick_weight", x(|l| l.weight))?
         .put("pick_backazimuth", x(|l| l.backazimuth))?;
+    drop_detached(py, p);
     Ok(c.into_dict())
 }
 
@@ -657,6 +660,7 @@ fn parse_hypophase<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDi
             p.iter().map(|l| l.travel_time).collect(),
         )?
         .put_text("pick_phase", phase)?;
+    drop_detached(py, p);
     Ok(c.into_dict())
 }
 

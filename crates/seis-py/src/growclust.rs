@@ -38,7 +38,9 @@ use crate::common::grid::Grid3;
 use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply_with, choice_name, dump, skip_none};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
-use crate::common::{Addresses, Columns, columns, detach, functions, settings, value_error, view};
+use crate::common::{
+    Addresses, Columns, Text, columns, detach, functions, settings, value_error, view,
+};
 
 /// ``ValueError("<name>: <why>")``.
 fn bad(name: &str, why: impl std::fmt::Display) -> PyErr {
@@ -408,7 +410,7 @@ fn parse_station_list<'py>(
         .detach(|| seis_growclust::io::parse_station_list(text, fmt, path))
         .map_err(value_error)?;
     let out = Columns::new(py);
-    out.put_str("station", &st.name)?
+    out.put_text("station", Text::detached(py, st.name))?
         .put("latitude", st.lat)?
         .put("longitude", st.lon)?
         .put("elevation", st.elev)?;
@@ -430,7 +432,7 @@ fn parse_xcor<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'p
     let out = Columns::new(py);
     out.put("id1", x.id1)?
         .put("id2", x.id2)?
-        .put_str("station", &x.station)?
+        .put_text("station", Text::detached(py, x.station))?
         .put("dt", x.dt)?
         .put("rxcor", x.rxcor)?
         .put("phase", x.phase)?

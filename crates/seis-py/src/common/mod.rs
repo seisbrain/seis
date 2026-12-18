@@ -1038,8 +1038,8 @@ impl Addresses {
 /// once into the buffers of an Arrow ``large_string`` array, which
 /// [`Columns::put_text`] hands to pyarrow without a copy. Every value is
 /// kept exactly (trailing NULs too). Build it inside the binding's
-/// ``detach`` (``py.detach(|| Text::new(...))``, or with the rest of the
-/// work), never with the GIL held.
+/// ``detach`` with [`Text::new`], or with [`Text::detached`], never with
+/// the GIL held.
 pub(crate) struct Text(LargeStringArray);
 
 impl Text {
@@ -1048,11 +1048,21 @@ impl Text {
         Self(LargeStringArray::from_iter_values(values))
     }
 
-    /// [`Text::new`] of the strings `v` with the GIL released, for values
-    /// that already sit in a slice ([`Columns::put_str`]).
-    fn detached<S: AsRef<str> + Sync>(py: Python<'_>, v: &[S]) -> Self {
-        py.detach(|| Self::new(v))
+    /// [`Text::new`] with the GIL released. Owned `values` (a
+    /// ``Vec<String>``) are moved in and freed without the GIL too.
+    pub(crate) fn detached<I>(py: Python<'_>, values: I) -> Self
+    where
+        I: IntoIterator + Send,
+        I::Item: AsRef<str>,
+    {
+        py.detach(move || Self::new(values))
     }
+}
+
+/// Drop `value` with the GIL released: parsed records whose strings went
+/// into [`Text`] columns, freed once the columns are put.
+pub(crate) fn drop_detached<T: Send>(py: Python<'_>, value: T) {
+    py.detach(move || drop(value));
 }
 
 /// A dict of result columns. Owned vectors and arrays are moved into numpy
@@ -1104,11 +1114,16 @@ impl<'py> Columns<'py> {
     }
 
     /// The strings `v` as a pyarrow ``large_string`` array named `name`:
-    /// [`Text::new`] without the GIL, then [`Columns::put_text`]. For
-    /// values that already sit in a slice; build a column computed from
-    /// other values as a [`Text`] inside the binding's ``detach``.
+    /// [`Text::detached`], then [`Columns::put_text`]. For values that
+    /// already sit in a slice; build a column computed from other values as
+    /// a [`Text`] inside the binding's ``detach``.
     pub(crate) fn put_str<S: AsRef<str> + Sync>(&self, name: &str, v: &[S]) -> PyResult<&Self> {
-        self.put_text(name, Text::detached(self.0.py(), v))
+        self.put_text(name, Text::detached(self.py(), v))
+    }
+
+    /// The Python token the dict belongs to.
+    pub(crate) fn py(&self) -> Python<'py> {
+        self.0.py()
     }
 
     /// Put any other value (a number, a nested dict) named `name`.
@@ -1132,8 +1147,9 @@ impl<'py> Columns<'py> {
 /// ```
 ///
 /// Kinds: none (a ``Vec``, [`Columns::put`]), ``array`` (an n-dimensional
-/// ``Array``, [`Columns::put_array`]), ``text`` (strings, built without
-/// the GIL, [`Columns::put_str`]), ``scalar`` (a plain value,
+/// ``Array``, [`Columns::put_array`]), ``text`` (strings, moved into a
+/// [`Text`] built and freed without the GIL, [`Text::detached`]),
+/// ``scalar`` (a plain value,
 /// [`Columns::put_value`]). A bare field is named as itself; ``"name" =>
 /// field`` renames it. Errors propagate with ``?``.
 macro_rules! columns {
@@ -1147,11 +1163,11 @@ macro_rules! columns {
         $crate::common::columns!(@put $c, $s; $($($rest)*)?);
     };
     (@put $c:ident, $s:expr; text $name:literal => $f:ident $(, $($rest:tt)*)?) => {
-        $c.put_str($name, &$s.$f)?;
+        $c.put_text($name, $crate::common::Text::detached($c.py(), $s.$f))?;
         $crate::common::columns!(@put $c, $s; $($($rest)*)?);
     };
     (@put $c:ident, $s:expr; text $f:ident $(, $($rest:tt)*)?) => {
-        $c.put_str(stringify!($f), &$s.$f)?;
+        $c.put_text(stringify!($f), $crate::common::Text::detached($c.py(), $s.$f))?;
         $crate::common::columns!(@put $c, $s; $($($rest)*)?);
     };
     (@put $c:ident, $s:expr; scalar $name:literal => $f:ident $(, $($rest:tt)*)?) => {
@@ -1562,13 +1578,28 @@ mod testing {
         Ok(out)
     }
 
-    /// The number of values of the text column [`Columns::put_str`] builds
-    /// from the strings ``values`` (a list of str, copied with the GIL
-    /// held), not handed to pyarrow (whose import releases the GIL too): a
-    /// test window onto building text without the GIL.
+    /// The strings ``values`` (a list of str, copied with the GIL held) as
+    /// ``{"text": large_string array}``, put as [`columns!`] puts the
+    /// ``text`` field of a result struct or, with ``borrowed``, by
+    /// [`Columns::put_str`]: a test window onto building text columns
+    /// without the GIL.
     #[pyfunction]
-    fn _text_len(py: Python<'_>, values: Vec<String>) -> usize {
-        Text::detached(py, &values).0.len()
+    #[pyo3(signature = (values, *, borrowed=false))]
+    fn _text_column(
+        py: Python<'_>,
+        values: Vec<String>,
+        borrowed: bool,
+    ) -> PyResult<Bound<'_, PyDict>> {
+        if borrowed {
+            let out = Columns::new(py);
+            out.put_str("text", &values)?;
+            return Ok(out.into_dict());
+        }
+        struct Parsed {
+            text: Vec<String>,
+        }
+        let r = Parsed { text: values };
+        Ok(columns!(py, r; text text).into_dict())
     }
 
     /// Test hook for the shared helpers: reads a float64 array of any
@@ -1665,7 +1696,7 @@ mod testing {
         m.add_function(wrap_pyfunction!(_pool_threads, m)?)?;
         m.add_function(wrap_pyfunction!(_rows_checked, m)?)?;
         m.add_function(wrap_pyfunction!(_sum_on_global_pool, m)?)?;
-        m.add_function(wrap_pyfunction!(_text_len, m)?)?;
+        m.add_function(wrap_pyfunction!(_text_column, m)?)?;
         Ok(())
     }
 }

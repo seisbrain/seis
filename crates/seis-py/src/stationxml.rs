@@ -19,7 +19,7 @@ use seis_stationxml::model::Document as Model;
 use seis_stationxml::time::Time;
 use seis_stationxml::{Part, fragment, read};
 
-use crate::common::{Columns, Text, value_error};
+use crate::common::{self, Columns, value_error};
 use crate::waveform::{detach_if, pool_threads};
 
 /// Documents at least this large are read in parallel.
@@ -163,12 +163,13 @@ impl Document {
     fn columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let m = &self.model;
         let as_i64 = |v: usize| i64::try_from(v).expect("an index fits i64");
+        // (`common::Text`: this module's `Text` is a document's text)
         let [net_code, sta_code, cha_code, cha_location] = py.detach(|| {
             [
-                Text::new(m.networks.iter().map(|n| n.code.as_str())),
-                Text::new(m.stations.iter().map(|s| s.code.as_str())),
-                Text::new(m.channels.iter().map(|c| c.code.as_str())),
-                Text::new(m.channels.iter().map(|c| c.location.as_str())),
+                common::Text::new(m.networks.iter().map(|n| n.code.as_str())),
+                common::Text::new(m.stations.iter().map(|s| s.code.as_str())),
+                common::Text::new(m.channels.iter().map(|c| c.code.as_str())),
+                common::Text::new(m.channels.iter().map(|c| c.location.as_str())),
             ]
         });
         let net = Columns::new(py);

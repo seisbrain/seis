@@ -539,6 +539,84 @@ def kagan_angle(strike_1, dip_1, rake_1, strike_2, dip_2, rake_2):
     )
 
 
+@cite("silver1982", "vavrycuk2001", "aki2002", *_CITE_MOMENT)
+def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
+    r"""
+    Decompose moment tensors into their isotropic, CLVD and double-couple
+    parts, scalar moment, moment magnitude, nodal planes and principal axes.
+
+    Parameters
+    ----------
+    moment_tensor : array_like
+        Shape (6,) or (..., 6): the elements ``(m_rr, m_tt, m_pp, m_rt,
+        m_rp, m_tp)`` in N·m, QuakeML's order with r up, t south, p east
+        ([Conventions](../about/conventions.qmd)).
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per tensor (the leading dimensions flattened in C order):
+        ``scalar_moment`` (N·m), ``moment_magnitude``, the fractions
+        ``iso``, ``clvd`` and ``double_couple``, the nodal planes
+        ``strike_1``, ``dip_1``, ``rake_1``, ``strike_2``, ``dip_2``,
+        ``rake_2`` and the principal axes ``t_azimuth``, ``t_plunge``,
+        ``t_length``, ``p_*``, ``n_*`` (degrees, the plunge below the
+        horizontal; length N·m), the columns of the focal-mechanism table
+        (`seis.core.tables.EventTables`). A row is NaN where the tensor is
+        zero or not finite.
+
+    Raises
+    ------
+    ValueError
+        If the last dimension is not 6.
+
+    Notes
+    -----
+    The scalar moment is Silver & Jordan's (1982),
+    $M_0 = \sqrt{\sum_{ij} M_{ij}^2 / 2}$, and the moment magnitude
+    `moment_magnitude()` of it. With the eigenvalues
+    $m_1 \ge m_2 \ge m_3$, the isotropic part
+    $M_\mathrm{iso} = (m_1 + m_2 + m_3)/3$ and the deviatoric ones
+    $m_i^* = m_i - M_\mathrm{iso}$, the fractions are Vavryčuk's (2001):
+
+    $$
+    c_\mathrm{iso} = \frac{M_\mathrm{iso}}{|M_\mathrm{iso}| + |m^*|_\mathrm{max}},
+    \quad
+    c_\mathrm{clvd} = 2\varepsilon\,(1 - |c_\mathrm{iso}|),
+    \quad
+    c_\mathrm{dc} = 1 - |c_\mathrm{iso}| - |c_\mathrm{clvd}|,
+    $$
+
+    with $\varepsilon = -m^*_\mathrm{min} / |m^*|_\mathrm{max}$, the
+    deviatoric eigenvalue smallest in magnitude over the largest in
+    magnitude. The signed ``iso`` and ``clvd`` say an explosion (positive)
+    from an implosion and which way the CLVD points; their absolute
+    values and ``double_couple`` sum to 1. The nodal planes and axes are
+    those of the best double couple, from the eigenvectors of the T (the
+    largest eigenvalue), P (the smallest) and N axes (Aki & Richards, 2002):
+    plane 1 has the normal $(t + p)/\sqrt{2}$ and the slip
+    $(t - p)/\sqrt{2}$. Tensors run in parallel in Rust.
+
+    Examples
+    --------
+    ```python
+    from seis import source
+
+    # A left-lateral strike-slip of 1e15 N·m on a vertical fault striking north.
+    parts = source.decompose_moment_tensor([0.0, 0.0, 0.0, 0.0, 0.0, -1e15])
+    print(parts[["scalar_moment", "double_couple", "strike_1", "dip_1", "rake_1"]])
+    ```
+    """
+    m = np.asarray(moment_tensor, dtype=np.float64)
+    if m.ndim == 0 or m.shape[-1] != 6:
+        raise ValueError(
+            "moment_tensor must have a last dimension of 6 (m_rr, m_tt, m_pp, "
+            f"m_rt, m_rp, m_tp), not shape {m.shape}"
+        )
+    rows = np.ascontiguousarray(m.reshape(-1, 6))
+    return pd.DataFrame(_src.decompose_moment_tensors(rows))
+
+
 @cite(*_CITE_LOCAL)
 def local_magnitude(amplitude, distance, *, distance_correction=None):
     r"""

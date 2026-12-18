@@ -32,6 +32,9 @@ PROGRAMS = {
     "hprep96": "Computer Programs in Seismology",
     "hspec96": "Computer Programs in Seismology",
     "hpulse96": "Computer Programs in Seismology",
+    "isola_nocova": "ISOLA",
+    "isola_gr_xyz": "ISOLA",
+    "isola_elemse": "ISOLA",
     "REAL": "REAL",
 }
 

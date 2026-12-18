@@ -32,6 +32,7 @@ PROGRAMS = (
     "growclust",
     "hypodd",
     "hash",
+    "isola",
     "source",
     "taup",
 )

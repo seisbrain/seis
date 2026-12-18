@@ -207,6 +207,64 @@ def test_row_inputs_are_checked():
         )
 
 
+def test_basis_on_a_given_time_axis():
+    # start and npts put every receiver on one axis from the origin time
+    store = small_store()
+    args = {
+        "source_depth": 3000.0,
+        "receiver_depth": 0.0,
+        "distance": [2000.0, 4000.0],
+        "azimuth": 0.0,
+        "elements": ["Mrr", "Mtp"],
+    }
+    with _quiet():
+        own = greens.basis_seismograms_arrays(store, **args)
+        same = greens.basis_seismograms_arrays(
+            store, **args, start=own["t0"], npts=own["data"].shape[-1]
+        )
+        axis = greens.basis_seismograms_arrays(store, **args, start=0.0, npts=400)
+    # the store's own axis reproduces the default
+    np.testing.assert_allclose(same["data"], own["data"], rtol=1e-12, atol=0.0)
+    dt = 1.0 / own["sampling_rate"]
+    assert axis["data"].shape[-1] == 400
+    np.testing.assert_array_equal(axis["t0"], [0.0, 0.0])
+    for r in range(2):
+        lag = int(own["t0"][r] / dt)
+        assert lag > 0
+        # nothing before the store's trace, its final values after it
+        assert not axis["data"][r, ..., :lag].any()
+        np.testing.assert_allclose(
+            axis["data"][r, ..., -1], own["data"][r, ..., -1], rtol=1e-12
+        )
+    # velocity and acceleration of a window are the slice of a longer
+    # trace, also at its first and last sample (differentiated with their
+    # neighbours, not one-sided), down to a window of one sample
+    for quantity in ("velocity", "acceleration"):
+        with _quiet():
+            long = greens.basis_seismograms_arrays(store, **args, quantity=quantity)
+            peak = int(np.argmax(np.abs(long["data"][0, 0, 0])))
+            for first, n in ((5, 25), (peak, 1)):
+                part = greens.basis_seismograms_arrays(
+                    store,
+                    **args,
+                    quantity=quantity,
+                    start=long["t0"] + first * dt,
+                    npts=n,
+                )
+                np.testing.assert_allclose(
+                    part["data"],
+                    long["data"][..., first : first + n],
+                    rtol=1e-9,
+                    atol=1e-12 * np.abs(long["data"]).max(),
+                )
+                assert np.abs(part["data"]).max() > 0
+    for bad in (0, -1, 2.5, True):
+        with pytest.raises(ValueError, match="npts"):
+            greens.basis_seismograms_arrays(store, **args, npts=bad)
+    with pytest.raises(ValueError, match="start"):
+        greens.basis_seismograms_arrays(store, **args, start=[0.0, 1.0, 2.0])
+
+
 def test_basis_from_an_event_without_a_mechanism():
     origin = Origin(latitude=0.0, longitude=0.0, depth=3000.0, time=0.0)
     ev = Event(origins=[origin])

@@ -10,8 +10,9 @@ stress), event averages (`source_parameters()`) written to catalogs as
 motion (`peak_ground_motion()`, `horizontal_peaks()`), and local
 magnitudes from Wood-Anderson amplitudes (`wood_anderson()`,
 `local_magnitudes()`), flat-topped (clipped) records
-(`clipped_traces()`), and the Kagan angle between focal mechanisms
-(`kagan_angle()`). The spectral method follows SourceSpec (Satriano,
+(`clipped_traces()`), the Kagan angle between focal mechanisms
+(`kagan_angle()`) and the decomposition of moment tensors
+(`decompose_moment_tensor()`). The spectral method follows SourceSpec (Satriano,
 2025). Every quantity is in SI base units.
 
 ```python
@@ -41,6 +42,7 @@ from seis.source.core import (
     STATUS,
     averaged_fits,
     clipped_traces,
+    decompose_moment_tensor,
     energy_magnitude,
     fit_spectra,
     fit_spectra_arrays,
@@ -64,7 +66,7 @@ from seis.source.core import (
 )
 
 # The program subpackages, imported on first access (``seis.source.hash``).
-__getattr__, __dir__ = _lazy.attributes(__name__, globals(), modules=("hash",))
+__getattr__, __dir__ = _lazy.attributes(__name__, globals(), modules=("hash", "isola"))
 
 __all__ = [
     "DEFAULTS",
@@ -85,6 +87,7 @@ __all__ = [
     "SpectrumSkippedWarning",
     "averaged_fits",
     "clipped_traces",
+    "decompose_moment_tensor",
     "energy_magnitude",
     "fit_spectra",
     "fit_spectra_arrays",

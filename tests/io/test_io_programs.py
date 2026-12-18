@@ -26,6 +26,7 @@ from seis.locate.hypoinverse import CrustModel
 from seis.locate.hypoinverse import io as hio
 from seis.locate.nonlinloc import io as nio
 from seis.source.hash import io as hash_io
+from seis.source.isola import io as isola_io
 
 VENDOR = Path(__file__).parents[2] / "vendor"
 NLL_DATA = Path(__file__).parents[1] / "nonlinloc" / "data"
@@ -36,10 +37,17 @@ PROGRAMS = {
     "seis.locate.growclust": gio,
     "seis.locate.hypodd": dio,
     "seis.source.hash": hash_io,
+    "seis.source.isola": isola_io,
 }
 
 # Readers of several files, or of a binary file, take no ``text=``.
-NOT_ONE_TEXT_FILE = {hio.read_inputs, dio.read_inputs, nio.read_scatter}
+NOT_ONE_TEXT_FILE = {
+    hio.read_inputs,
+    dio.read_inputs,
+    nio.read_scatter,
+    isola_io.read_elemse,
+    isola_io.read_elemse_inputs,
+}
 # Writers of relocation results, tested on a relocation's results in
 # tests/hypodd/test_hypodd_io.py::test_relocation_outputs_round_trip.
 HYPODD_RESULTS = {dio.write_reloc, dio.write_loc, dio.write_res, dio.write_sta}
@@ -122,6 +130,47 @@ RES = "S013      -0.7528607         1         2 4    1.0000     0.340640    0.49
 STA = "S000      40.2282 -120.0000    0.0000    0.0000       0       0      48      36    0.0000    0.0046   1\n"  # noqa: E501
 
 
+ALLSTAT = "AAA 1 1 1 2 0.0200 0.0300 0.0800 0.1000\nBBB 0 0 0.5 1 0.03 0.04 0.09 0.11\n"
+INPINV = "".join(
+    f"{line}\n"
+    for line in (
+        "  mode",
+        "2",
+        "  time step",
+        "0.3",
+        "  trial sources",
+        "5",
+        "  shifts",
+        "  example",
+        "-7 1 7",
+        "  subevents",
+        "1",
+        "  filter",
+        "  tapered",
+        "0.03 0.04 0.05 0.06",
+        "  data variance",
+        "1.5e-11",
+    )
+)
+RAW = "0.0 1e-6 -2e-6 3e-6\n0.25 4e-6 5e-6 -6e-6\n"
+CRUSTAL = (
+    "model\nnumber of layers\n    2\nParameters of the layers\nheader\n"
+    "    0.000                5.000        2.900         2.500          300.0  150.0\n"
+    "    3.000                6.200        3.600         2.800          600.0  300.0\n"
+)
+INV1 = (
+    " isour,ishift,corr,moment,DC%,str,dip,rak,str,dip,rak\n"
+    "     1     -3    0.414265       0.2169E+17     1.738"
+    "    294     85    -27     26     62   -175\n"
+)
+INV3 = "     2     0  -1.0e+15  9.3e+15  -1.3e+15  8.8e+15  -4.8e+15  1.6e+15\n"
+CORR = (
+    " 2D correlation for isub=           1\n"
+    "     1   -2.1000    0.3960       303.   82.  -42.        40.   48. -169."
+    "    1.05   98.40  0.32665E-06  0.19119E+17\n"
+)
+
+
 def _stations():
     return dio.read_stations(text=STATION_DAT)
 
@@ -166,6 +215,13 @@ READERS = [
     (hash_io.read_stations, lambda: vendor("hash", "scsn.stations"), dict),
     (hash_io.read_stations_5char, lambda: vendor("hash", "scsn.stations_5char"), dict),
     (hash_io.read_velocity, lambda: vendor("hash", "vz.socal"), dict),
+    (isola_io.read_allstat, lambda: ALLSTAT, dict),
+    (isola_io.read_inpinv, lambda: INPINV, dict),
+    (isola_io.read_raw, lambda: RAW, dict),
+    (isola_io.read_crustal, lambda: CRUSTAL, dict),
+    (isola_io.read_inv1, lambda: INV1, dict),
+    (isola_io.read_inv3, lambda: INV3, dict),
+    (isola_io.read_corr, lambda: CORR, dict),
 ]
 
 
@@ -255,6 +311,33 @@ WRITERS = [
     ),
     (dio.write_ph2dt_inp, _ph2dt, dio.read_ph2dt_inp, dict),
     (dio.write_hypodd_inp, _hypodd_inp, dio.read_hypodd_inp, dict),
+    (
+        isola_io.write_allstat,
+        lambda: ([isola_io.read_allstat(text=ALLSTAT)], {}),
+        isola_io.read_allstat,
+        dict,
+    ),
+    (
+        isola_io.write_inpinv,
+        lambda: ([isola_io.read_inpinv(text=INPINV)], {}),
+        isola_io.read_inpinv,
+        dict,
+    ),
+    (
+        isola_io.write_raw,
+        lambda: (
+            [isola_io.read_raw(text=RAW)[["n", "e", "z"]].to_numpy().T],
+            {"dt": 0.25},
+        ),
+        isola_io.read_raw,
+        dict,
+    ),
+    (
+        isola_io.write_crustal,
+        lambda: ([isola_io.read_crustal(text=CRUSTAL)], {}),
+        isola_io.read_crustal,
+        dict,
+    ),
 ]
 
 
@@ -331,7 +414,9 @@ def test_every_reader_and_writer_has_the_form():
     """Each public reader and writer of each io module has the documented
     signature, and the tests above cover it."""
     tested = {r[0] for r in READERS} | NOT_ONE_TEXT_FILE
-    tested_writers = {w[0] for w in WRITERS} | HYPODD_RESULTS | {nio.write_scatter}
+    # binary files, tested in tests/nonlinloc and tests/isola
+    binary = {nio.write_scatter, isola_io.write_elemse}
+    tested_writers = {w[0] for w in WRITERS} | HYPODD_RESULTS | binary
     for module in PROGRAMS.values():
         for func in _public_functions(module):
             params = list(inspect.signature(func).parameters.values())

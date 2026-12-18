@@ -1,0 +1,20 @@
+seis-isola is a translation into Rust, with modifications, of the moment-tensor
+inversion of ISOLA-BaBoo 2024:
+
+  Jiří Zahradník (Charles University, Prague) and Efthimios Sokos (University
+  of Patras), "ISOLA-BaBoo codes and data of two 2025 Anydros earthquake
+  examples", Zenodo, 2025. https://doi.org/10.5281/zenodo.16745285
+
+which is licensed under the Creative Commons Attribution 4.0 International
+licence (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+The Fortran and MATLAB of that release were translated to Rust and modified: double
+precision, no fixed array limits, exact normal equations per time shift and an
+exact double-couple constraint, among the changes listed in
+crates/seis-isola/PORTING.md. Routines of other authors bundled with the
+release were not used. The original authors do not endorse seis.
+
+The translation is distributed as part of seis under the GNU General Public
+License version 3 (see LICENSE). The CC BY 4.0 licence of the original
+disclaims warranties: the original is provided as-is and as-available, and its
+licensors make no representations or warranties of any kind concerning it.

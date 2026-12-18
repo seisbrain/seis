@@ -1,0 +1,55 @@
+[package]
+name = "seis-isola-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ndarray = "0.17"
+seis-isola = { path = "../../crates/seis-isola" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "run"
+path = "fuzz_targets/run.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "covariance"
+path = "fuzz_targets/covariance.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "constrain"
+path = "fuzz_targets/constrain.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cubic"
+path = "fuzz_targets/cubic.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "signal"
+path = "fuzz_targets/signal.rs"
+test = false
+doc = false
+bench = false

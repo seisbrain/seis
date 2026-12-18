@@ -695,6 +695,35 @@ def test_reference_station_reader_reads_missing_values(dataset, tmp_path, monkey
     assert ref._max_distance_km(events, coords) == whole
 
 
+def test_reference_xcordata_keeps_exact_values(dataset, tmp_path):
+    """The reference wrapper writes dt and rxcor in full, so the original
+    reads the values the port uses (before: dt to five decimals and rxcor
+    to four, which reordered near-tied pairs and changed the original's
+    merges in case study 16). A time that prints with an exponent and a cc
+    without a value (rxcor 1.0) come back exactly too, and every line fits
+    the 100 characters READ_XCORDATA reads."""
+    from seis.test.reference.growclust import core as ref
+
+    d = catalog_differential_times(dataset.catalog)
+    rng = np.random.default_rng(11)
+    dt = d["dt"].to_numpy() + rng.normal(0, 0.004, len(d))
+    dt[0] = -1.2345678901234567e-7
+    cc = rng.uniform(0.5, 1.0, len(d))
+    cc[1] = np.nan
+    given = d.assign(dt=dt, cc=cc)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ref.write_inputs(
+            tmp_path, dataset.catalog, dataset.inventory, given, dataset.model
+        )
+    lines = (tmp_path / "xcordata.txt").read_text().splitlines()
+    assert max(map(len, lines)) <= 100
+    rows = [line.split() for line in lines if not line.startswith("#")]
+    written = sorted((float(r[1]), float(r[2])) for r in rows)
+    rxcor = np.where(np.isnan(cc), 1.0, cc)
+    assert written == sorted(zip(dt.tolist(), rxcor.tolist(), strict=True))
+
+
 def test_table_inputs_are_counted_before_reading(dataset, dts, monkeypatch):
     """The size limit applies to event tables given as a mapping as well,
     on the count of their events table, before anything is read."""

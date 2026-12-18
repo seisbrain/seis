@@ -310,13 +310,18 @@ def write_inputs(
         else 0.0
     )
     dt = dt.assign(rxcor=np.where(np.isnan(cc), 1.0, cc), dt=dt["dt"] - otc)
+    # dt and rxcor in full (.17g gives back every double), so that the
+    # original reads the values seis uses, to its own precision.
+    # READ_XCORDATA reads them list-directed from lines of up to 100
+    # characters. Rounding rxcor to four decimals reorders near-tied pairs,
+    # and with them which mergers the original accepts.
     with open(os.path.join(workdir, "xcordata.txt"), "w") as fh:
         for (e1, e2), group in dt.groupby(["event_id_1", "event_id_2"], sort=False):
             fh.write(f"# {numbers[e1]} {numbers[e2]} 0.0\n")
             for row in group.itertuples(index=False):
                 fh.write(
-                    f"{codes[(row.network, row.station)]} {row.dt:.5f} "
-                    f"{row.rxcor:.4f} {row.phase}\n"
+                    f"{codes[(row.network, row.station)]} {row.dt:.17g} "
+                    f"{row.rxcor:.17g} {row.phase}\n"
                 )
 
     # GrowClust's datum: the mean elevation (km) of the listed stations

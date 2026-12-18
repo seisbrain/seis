@@ -2,8 +2,9 @@
 
 Both run on the same catalog, stations, differential times and model. The
 reference writes its inputs as text (latitudes to 1e-6 degrees, depths to
-0.1 m, origin times to 0.1 ms, dt to 0.01 ms, cc to 1e-4), so the
-test data are rounded to these digits first. It computes in single
+0.1 m, origin times to 0.1 ms; dt and cc in full), so the test data are
+rounded to these digits first; their dt (to 0.01 ms) and cc (to 1e-4) are
+rounded as the reference wrote them before. The original computes in single
 precision and prints locations to 1e-5 degrees, depths to 1 m and times
 to 1 ms, and RMS to 0.01 s (0.00 for none, NaN in the rewrite).
 
@@ -425,6 +426,11 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
         seed=21,
     )
     dts = catalog_differential_times(ds.catalog)
+    # dt to 0.01 ms, as the reference wrote it before it wrote dt in full.
+    # With dt in full the same clusters form, but single precision moves
+    # positions by up to 7.5 m horizontally and 10 m in depth, beyond this
+    # test's digit (a double-precision build stays within 0.7 m and 0.5 m).
+    dts["dt"] = dts["dt"].round(5)
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

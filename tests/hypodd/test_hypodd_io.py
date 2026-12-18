@@ -316,6 +316,18 @@ def test_writer_and_reader_errors(tmp_path):
 INP = dict(solver="svd", min_obs_ct=4, min_obs_cc=4)
 
 
+def test_impossible_dates_are_errors():
+    # The hypoDD binary rolls 1985-02-31 over to 1985-03-03 (PORTING.md).
+    line = "19850231 2195871 37.8832 -122.2415 9.8 1.4 0.15 0.51 0.02 38542\n"
+    with pytest.raises(ValueError, match=r"invalid date: day 31 is outside 1\.\.=28"):
+        io.read_events(text=line)
+    assert len(io.read_events(text=line.replace("19850231", "20000229"))) == 1
+    phase = "# 1985 2 31 2 19 58.71 37.8832 -122.2415 9.8 1.4 0.15 0.51 0.02 38542\n"
+    stations = io.read_stations(text="AAA 37.0 -122.0\n")
+    with pytest.raises(ValueError, match="invalid date"):
+        io.read_phase(text=phase, stations=stations)
+
+
 def test_read_inputs_relocates_as_relocate_arrays(tmp_path):
     """relocate_tables on read_inputs gives what relocate_arrays gives on the
     file contents: the names, units, origin time corrections and hypoDD.inp

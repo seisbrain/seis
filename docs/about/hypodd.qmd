@@ -103,6 +103,7 @@ The first iterations agree to under a metre; over long LSQR runs the two program
 - **Failures:** a numerical failure fails only its cluster. There is no `legacy_*` switch.
 - **Station elevation:** each station is given the elevation of its sensor, the inventory's elevation less the channel's burial depth (the original takes one elevation per station; see [Stations](../user-guide/basics.qmd#stations)).
 - **Catalogs:** new origins carry the arrivals of the origin they started from (distances and azimuths recomputed, no takeoff angles or residuals); errors are recorded at confidence level 95.
+- **Dates:** a date that does not exist, such as 31 February, is an error; the original rolls it over into the next month.
 - **Units:** the Python API takes metres, so separation limits such as hypoDD's -9 (km) are -9000 (m); any WDCC or WDCT that is not positive is off.
 
 More, with the test of each: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypodd/PORTING.md).

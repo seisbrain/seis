@@ -18,7 +18,7 @@ use crate::data::{
 };
 use crate::error::{Error, Result};
 use rayon::prelude::*;
-use seis_core::time::{CivilTime, MAX_YEAR, epoch_seconds};
+use seis_core::time::{CivilTime, checked_days_from_civil, epoch_seconds};
 
 /// The value of an unknown origin time correction in dt.cc.
 pub const OTC_UNKNOWN: f64 = -999.0;
@@ -97,7 +97,8 @@ fn coordinate(file: &str, line: usize, field: &str, what: &str) -> Result<f64> {
     Ok(d + sign * m / 60.0)
 }
 
-/// Epoch time of a civil date, checking the year, month and day.
+/// Epoch time of a civil date, checking that the date exists (hypoDD
+/// rolls 1985-02-31 over to 1985-03-03; PORTING.md).
 pub(crate) fn epoch(
     file: &str,
     line: usize,
@@ -105,9 +106,8 @@ pub(crate) fn epoch(
     hms: (u32, u32, f64),
 ) -> Result<f64> {
     let (year, month, day) = ymd;
-    if year.abs() > MAX_YEAR || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return Err(Error::parse(file, line, "invalid date"));
-    }
+    checked_days_from_civil(year, month.into(), day.into())
+        .map_err(|e| Error::parse(file, line, format!("invalid date: {e}")))?;
     Ok(epoch_seconds(
         year,
         month.into(),
@@ -785,6 +785,16 @@ AAA       2.920   0.500   P
         let line = |date: &str| format!("# {date} 2 19 58.71 37.8 -122.2 9.8 1.4 0.1 0.5 0.0 1\n");
         assert!(parse_phase(&line("1985 13 24"), &c).is_err());
         assert!(parse_phase(&line("99999999 1 24"), &c).is_err());
+        // Dates that do not exist are errors, not rolled over.
+        let err = parse_phase(&line("1985 2 31"), &c).unwrap_err().to_string();
+        assert!(
+            err.contains("invalid date: day 31 is outside 1..=28 for 1985-02"),
+            "{err}"
+        );
+        assert!(parse_phase(&line("1900 2 29"), &c).is_err());
+        assert!(parse_phase(&line("1985 4 31"), &c).is_err());
+        assert!(parse_phase(&line("1985 1 0"), &c).is_err());
+        assert!(parse_phase(&line("2000 2 29"), &c).is_ok());
         let bad_phase = PHA.replace("   S\n", "   X\n");
         assert!(parse_phase(&bad_phase, &c).is_err());
         assert!(parse_phase(&PHA.replace("2.920   0.500   P", "2.920"), &c).is_err());
@@ -859,6 +869,11 @@ AAA       2.920   0.500   P
         assert!(format_events(r.view()).is_err());
         assert!(parse_events("19850124 2195871 37.8\n").is_err());
         assert!(parse_events("19851324 2195871 37.8 -122 9.8 1.4 0.1 0.5 0.0 1\n").is_err());
+        let err = parse_events("19850231 2195871 37.8 -122 9.8 1.4 0.1 0.5 0.0 1\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("invalid date: day 31 is outside 1..=28"), "{err}");
+        assert!(parse_events("20000229 2195871 37.8 -122 9.8 1.4 0.1 0.5 0.0 1\n").is_ok());
         assert!(parse_events("19850124 -1 37.8 -122 9.8 1.4 0.1 0.5 0.0 1\n").is_err());
         assert!(parse_events("9999999990101 0 37.8 -122 9.8 1.4 0.1 0.5 0.0 1\n").is_err());
     }

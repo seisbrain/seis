@@ -255,7 +255,7 @@ def test_catalogs(kind):
     noted = T.to_tables(out)
     picks = noted.picks
     picks["comments"] = [("checked", *c) for c in picks["comments"]]
-    noted = T.EventTables(**{**noted.as_dict(), "picks": picks})
+    noted = noted.replace(picks=picks)
     noted = {"obspy": T.to_obspy, "pydantic": T.to_pydantic}.get(kind, lambda t: t)(
         noted
     )

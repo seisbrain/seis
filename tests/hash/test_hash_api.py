@@ -1110,9 +1110,7 @@ def test_ray_azimuth_is_preferred(with_arrivals):
     before = collect(t, None, False, sp_ratios=None, takeoff_uncertainty=10.0)
     assert np.isin(before.observations["azimuth"], station).all()
     ray = (station + 40.0) % 360.0
-    t = T.EventTables(
-        **{**t.as_dict(), "arrivals": t.arrivals.assign(takeoff_azimuth=ray)}
-    )
+    t = t.replace(arrivals=t.arrivals.assign(takeoff_azimuth=ray))
     after = collect(t, None, False, sp_ratios=None, takeoff_uncertainty=10.0)
     used = after.observations["azimuth"].to_numpy()
     assert len(used) == len(before.observations) > 0

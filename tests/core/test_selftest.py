@@ -211,7 +211,7 @@ def test_a_relocation_that_does_not_move_fails():
 
     def unmoved(tables, *args, **kwargs):
         origins = tables.origins.assign(method_id="smi:local/seis/method/hypodd")
-        return core.EventTables(**{**tables.as_dict(), "origins": origins})
+        return tables.replace(origins=origins)
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(hdd, "relocate", unmoved)

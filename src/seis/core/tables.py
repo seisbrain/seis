@@ -85,7 +85,7 @@ import datetime as _dt
 import hashlib
 import warnings
 from collections.abc import Collection, Mapping
-from typing import Any, overload
+from typing import Any, NoReturn, overload
 
 import numpy as np
 import pandas as pd
@@ -116,8 +116,10 @@ class _Table:
     """One table of `EventTables`, held in the instance's ``__dict__``
     under its name. Each read gives a fresh shallow copy (cheap under
     pandas' copy on write: it shares the data until one side is changed),
-    so editing it with pandas leaves the tables as they were; assigning
-    stores a shallow copy of the frame given."""
+    so editing it with pandas leaves the tables as they were. A table
+    cannot be assigned (`EventTables.replace()` makes new tables); the
+    ``__set__`` that refuses it also keeps the instance's ``__dict__``
+    from shadowing the descriptor."""
 
     def __set_name__(self, owner: type, name: str) -> None:
         self.name = name
@@ -131,10 +133,27 @@ class _Table:
     def __get__(self, obj, owner=None):
         if obj is None:
             return self
-        return obj.__dict__[self.name].copy(deep=False)
+        try:
+            df = obj.__dict__[self.name]
+        except KeyError:
+            raise AttributeError(
+                f"'EventTables' object has no attribute {self.name!r}",
+                name=self.name,
+                obj=obj,
+            ) from None
+        return df.copy(deep=False)
 
-    def __set__(self, obj: EventTables, df: pd.DataFrame) -> None:
-        obj.__dict__[self.name] = df.copy(deep=False)
+    def __set__(self, obj: EventTables, df: pd.DataFrame) -> NoReturn:
+        raise _immutable(self.name)
+
+
+def _immutable(name: str) -> AttributeError:
+    """The error for changing `EventTables`: they are immutable."""
+    hint = f"tables.replace({name}=...)" if name in TABLES else "tables.replace()"
+    return AttributeError(
+        f"EventTables are immutable: cannot set {name!r}; {hint} gives new "
+        "tables with a table replaced"
+    )
 
 
 class EventTables:
@@ -214,15 +233,17 @@ class EventTables:
     for empty ones: `output_results()` checks new rows of those
     tables against the source's objects instead.
 
-    Each table (``tables.picks``, and each value of `as_dict()`) is a
-    fresh copy on every access, cheap under pandas' copy on write: edit it
-    with pandas (``.loc`` writes, new or changed columns) and the tables
-    stay as they were. The constructor keeps such copies of the frames it
-    is given, so editing those afterwards does not reach the tables
-    either. To keep an edit, make new tables (``core.EventTables(picks=
-    picks, ...)``). Objects inside cells (comments, descriptions) and
-    arrays written to directly (``picks["time"].array[0] = t``) are
-    shared, as with any pandas copy.
+    Event tables are immutable. Each table (``tables.picks``, and each
+    value of `as_dict()`) is a fresh copy on every access, cheap under
+    pandas' copy on write: edit it with pandas (``.loc`` writes, new or
+    changed columns) and the tables stay as they were. The constructor
+    keeps such copies of the frames it is given, so editing those
+    afterwards does not reach the tables either. To keep an edit, make
+    new tables with `replace()`: ``tables = tables.replace(picks=picks)``.
+    A table cannot be assigned (``tables.picks = picks`` raises
+    ``AttributeError``). Objects inside cells (comments, descriptions) are
+    shared, as with any pandas copy, and so may be arrays written to
+    directly (``picks["time"].array[0] = t``).
 
     Parameters
     ----------
@@ -311,7 +332,7 @@ class EventTables:
             "magnitudes": magnitudes,
         }
         for name, df in _normalize(frames).items():
-            setattr(self, name, df)
+            self.__dict__[name] = df.copy(deep=False)
 
     @classmethod
     def _trusted(
@@ -321,10 +342,79 @@ class EventTables:
         out = cls.__new__(cls)
         for name in TABLES:
             df = frames.get(name)
-            setattr(out, name, empty_table(name) if df is None else df)
+            out.__dict__[name] = (
+                empty_table(name) if df is None else df.copy(deep=False)
+            )
         if unread:
-            out.unread = frozenset(unread)
+            out.__dict__["unread"] = frozenset(unread)
         return out
+
+    def __setattr__(self, name: str, value: object) -> NoReturn:
+        raise _immutable(name)
+
+    def __delattr__(self, name: str) -> NoReturn:
+        raise _immutable(name)
+
+    def replace(self, **tables: pd.DataFrame) -> EventTables:
+        """
+        New tables with some tables replaced, the others kept.
+
+        The tables given are normalized as the constructor normalizes them
+        (missing columns take their missing value, extra columns are
+        dropped, dtypes are set, enumerations checked), and the links of
+        all the tables are checked again: an event that only the new rows
+        name is added, and rows and events that cannot be used are left
+        out with a warning, as by the constructor. The other tables are
+        kept as they are (copies, as on every access), and so is
+        `unread`: a source's objects of an unread table are still not in
+        these tables.
+
+        Parameters
+        ----------
+        **tables : pandas.DataFrame
+            The new tables, by name: ``events``, ``origins``, ``picks``,
+            ``arrivals``, ``amplitudes``, ``focal_mechanisms`` or
+            ``magnitudes``.
+
+        Returns
+        -------
+        EventTables
+            New tables; these stay as they were.
+
+        Raises
+        ------
+        TypeError
+            If a name is not that of a table, or a table is not a
+            DataFrame.
+        ValueError
+            As the constructor raises it: a column that cannot take its
+            schema dtype, an enumerated value that is not allowed, rows
+            without an ``event_id``.
+
+        Examples
+        --------
+        Edit a table with pandas, then make tables with it:
+
+        ```python
+        from seis import core, examples
+
+        tables = core.to_tables(examples.load().catalog)
+        picks = tables.picks
+        picks.loc[picks["phase_hint"] == "S", "uncertainty"] = 0.05
+        tables = tables.replace(picks=picks)
+
+        cleared = tables.replace(picks=tables.picks.assign(polarity=""))
+        ```
+        """
+        unknown = sorted(set(tables) - set(TABLES))
+        if unknown:
+            raise TypeError(
+                f"replace() got names that are not tables: {unknown}; the "
+                f"tables are {list(TABLES)}"
+            )
+        frames = {**self._stored(), **tables}
+        kept = [name for name in TABLES if name not in tables]
+        return EventTables._trusted(_normalize(frames, kept=kept), self.unread)
 
     def as_dict(self) -> dict[str, pd.DataFrame]:
         """The tables by name, each a fresh copy (as the attributes)."""
@@ -636,12 +726,20 @@ def _derive_from_summary(frames: dict) -> dict:
 
 
 def _normalize(
-    frames: Mapping[str, pd.DataFrame | None], need_origin: bool = True
+    frames: Mapping[str, pd.DataFrame | None],
+    need_origin: bool = True,
+    kept: Collection[str] = (),
 ) -> dict[str, pd.DataFrame]:
+    """The tables of ``frames`` normalized and their links checked; those
+    named in ``kept`` already follow the schemas (`EventTables.replace()`)
+    and are not conformed again."""
     frames = _derive_from_summary(dict(frames))
     out, bad = {}, {}
     for name in TABLES:
         bad[name] = {}
+        if name in kept:
+            out[name] = frames[name]
+            continue
         out[name] = _fill_ids(conform(frames.get(name), name, _bad=bad[name]), name)
     arrivals = out["arrivals"]
     # Arrivals take the event of their origin when they do not name one.

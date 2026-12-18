@@ -7,6 +7,22 @@
   --gd-link-color: var(--seis-ink);
   --gd-accent-blue: var(--seis-accent);
 }
+/* Light theme: soft cool greys instead of great-docs' near-white #fcfeff,
+   which is glaring on a large screen. The page, sidebar and navbar share one
+   grey so they read as one surface; code, table headers and borders sit a
+   step darker so they stay visible on it. Cards and pop-ups keep their white,
+   so they lift off the page. Dark mode sets every one of these variables
+   again, so none of them leaks into it. */
+:root {
+  --gd-bg-primary: #f1f3f5;
+  --gd-sidebar-bg: #f1f3f5;
+  --gd-navbar-bg: #f1f3f5;
+  --gd-bg-secondary: #e8ebee;
+  --gd-code-bg: #e7eaed;
+  --gd-blockquote-bg: #e4e7ea;
+  --gd-border-color: #d8dde2;
+  --gd-border-light: #dde1e6;
+}
 html.quarto-dark,
 body.quarto-dark {
   --seis-ink: #e6e9ec;
@@ -112,6 +128,10 @@ body.quarto-dark :not(pre) > code { color: #d7dde3; }
 
 /* Figures from executed cells shrink to the column on phones */
 .cell-output-display img { max-width: 100%; height: auto; }
+/* The light figures are drawn on #fcfeff (docs/benchmarks/_plots.py), the
+   background the program colours are checked against; on the grey page they
+   become framed panels, as on the case-studies site */
+body:not(.quarto-dark) .cell-output-display img { border: 1px solid var(--gd-border-color); border-radius: 6px; }
 
 /* A program card for a step that is not available yet: no link, no hover */
 .seis-programs .seis-coming { border-style: dashed; opacity: .65; box-shadow: none; transform: none; cursor: default; }

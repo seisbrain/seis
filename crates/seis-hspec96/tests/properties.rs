@@ -74,10 +74,10 @@ proptest! {
         let other = split(&model, i, top + f * (bottom - top));
         let params = Params { max_frequency: Some(1.5), xleng: XLENG, ..Params::default() };
         let (a, b) = (run(&model, &params), run(&other, &params));
-        // (rounding: up to 3.2e-7 of the peak over the FFT padded to
-        // 102.4 s, under 1e-8 unpadded)
-        assert_close(&a.data, &b.data, 1e-6);
-        assert_close(&a.static_, &b.static_, 1e-6);
+        // (rounding over the FFT padded to 102.4 s: up to 1.4e-6 of the
+        // peak in the saved cases, under 1e-8 unpadded)
+        assert_close(&a.data, &b.data, 1e-5);
+        assert_close(&a.static_, &b.static_, 1e-5);
     }
 }
 

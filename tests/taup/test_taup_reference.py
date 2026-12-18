@@ -6,11 +6,16 @@ tests, and against TauP's published tables.
 Tolerances:
 
 - ObsPy: the same algorithm in float64, with the same sampling and the same
-  root finder (scipy's brentq, ported exactly), so the results agree to the
-  last bits (measured: at most 4e-12 s in time, 5e-10 relative in ray
-  parameter over the grids below). The tests allow 1e-7 s, 1e-8 relative
-  and 1e-6 degrees, far tighter than ObsPy's own 1e-3 s or relative 1e-4,
-  with room for numpy's summation and libm differences between machines.
+  root finder (scipy's brentq, ported exactly), so on x86-64 the results
+  agree to the last bits (measured: at most 6e-12 s in time, 5e-10
+  relative in ray parameter over the grids below). The tests allow 1e-7 s,
+  1e-8 relative and 1e-6 degrees there, far tighter than ObsPy's own 1e-3 s
+  or relative 1e-4. On other machines (the linux-aarch64 CI runner) ObsPy's
+  arithmetic differs in the last bits, so brentq, which stops within
+  0.1 s/rad of the ray parameter (ObsPy's tolerance), can stop at another
+  one (measured: 2e-7 relative, 1.3e-6 degrees); times are stationary in
+  the ray parameter and still agree to 1e-7 s, while ray parameters are
+  allowed 1e-5 relative and angles 0.01 degrees.
 - TauP Java's printed output: rounded to 0.01 s, 0.001 s/deg and 0.01
   degrees, and computed by TauP Java's own model build: ObsPy's test
   tolerances (0.02 s, 0.02 s/deg, 0.2 degrees).
@@ -24,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import io
 import math
+import platform
 import warnings
 from collections import defaultdict
 from pathlib import Path
@@ -37,6 +43,9 @@ from seis import taup
 from seis.taup.compat import TauPyModel
 
 DATA = Path(obspy.taup.__file__).parent / "tests" / "data"
+SAME_ARITHMETIC = platform.machine().lower() in ("x86_64", "amd64")
+RAY_PARAM_RTOL = 1e-8 if SAME_ARITHMETIC else 1e-5
+ANGLE_TOL = 1e-6 if SAME_ARITHMETIC else 1e-2
 JAVA = DATA / "TauP_test_data"
 
 #: Phases with every kind of branch: depth phases, core phases,
@@ -93,9 +102,10 @@ def _assert_same(ours, theirs, where):
         for x, y in zip(a[name], b[name], strict=True):
             assert x.purist_name == y.purist_name, where
             assert abs(x.time - y.time) <= 1e-7, (where, name, x.time, y.time)
-            assert math.isclose(x.ray_param, y.ray_param, rel_tol=1e-8, abs_tol=1e-9)
-            assert abs(x.takeoff_angle - y.takeoff_angle) <= 1e-6, (where, name)
-            assert abs(x.incident_angle - y.incident_angle) <= 1e-6, (where, name)
+            rp = (x.ray_param, y.ray_param)
+            assert math.isclose(*rp, rel_tol=RAY_PARAM_RTOL, abs_tol=1e-9), (where, rp)
+            assert abs(x.takeoff_angle - y.takeoff_angle) <= ANGLE_TOL, (where, name)
+            assert abs(x.incident_angle - y.incident_angle) <= ANGLE_TOL, (where, name)
             assert abs(x.purist_dist - y.purist_dist) <= 1e-12, (where, name)
 
 
@@ -148,10 +158,16 @@ def test_obspy_dense_first_arrivals():
                 deg = math.degrees(d / 6371000.0)
                 ref = _quiet(theirs.get_travel_times, z / 1000.0, deg, [group])
                 assert abs(t.time.values[i, j] - ref[0].time) <= 1e-7
-                assert abs(t.takeoff_angle.values[i, j] - ref[0].takeoff_angle) <= 1e-6
+                assert (
+                    abs(t.takeoff_angle.values[i, j] - ref[0].takeoff_angle)
+                    <= ANGLE_TOL
+                )
                 want = ref[0].ray_param / 6371000.0
                 assert math.isclose(
-                    t.ray_parameter.values[i, j], want, rel_tol=1e-8, abs_tol=1e-15
+                    t.ray_parameter.values[i, j],
+                    want,
+                    rel_tol=RAY_PARAM_RTOL,
+                    abs_tol=1e-15,
                 )
                 compared += 1
     assert compared == 2 * table.sizes["distance"] * 3

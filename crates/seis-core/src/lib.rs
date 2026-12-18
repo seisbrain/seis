@@ -19,6 +19,29 @@
 //!   angles.
 //! * [`text`]: decoding and line endings of text files, and atomic writes.
 //! * [`units`]: lengths in messages, in seis's metres.
+//!
+//! Original software and copyright of the code moved here from the ports:
+//!
+//! * NonLinLoc, Copyright (C) 1999-2026 Anthony Lomax (ALomax Scientific,
+//!   <http://alomax.net/nlloc>) and contributors, distributed under the
+//!   GNU General Public License, version 3: the `TRANS` projections and
+//!   their text forms ([`proj`]; `GridLib.c`, with map projections adapted
+//!   by A. Lomax from GMT's `map_project.c`, "Copyright (c) 1991-1995 by
+//!   P. Wessel and W. H. F. Smith. See README file for copying and
+//!   redistribution conditions"), the grid header, `.buf` file and packed
+//!   take-off angle formats and the grid interpolation ([`grid`]).
+//! * GrowClust3D.jl, Copyright Daniel T. Trugman, with Calum J.
+//!   Chamberlain, Alexandros Savvaidis and Anthony Lomax, distributed under
+//!   the GNU General Public License v3: the PROJ projections
+//!   (`projection.jl`; [`proj`]).
+//! * GrowClust, Copyright 2016-2024 Daniel T. Trugman (with Peter M.
+//!   Shearer), distributed under the GNU General Public License v3, and
+//!   HASH v1.2 by Jeanne L. Hardebeck and Peter M. Shearer, a US Government
+//!   public domain work: `LAYERTRACE` ([`ray`]; `vel_subs.f90` and
+//!   `vel_subs.f`).
+//!
+//! These parts are derivative works, and this crate is distributed under
+//! the GNU General Public License, version 3 (GPL-3.0-only).
 
 pub mod env;
 pub mod geo;

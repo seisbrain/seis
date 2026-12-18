@@ -1,5 +1,5 @@
 ---
-title: "8. From two minutes of records to a located M4.2 in the Delta"
+title: "8. Delta: an M4.2 from records to location"
 subtitle: "NCEDC event 73948665, 18 October 2023, M 4.2, at 12 stations"
 repo-actions: false
 ---
@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/08-delta-waveforms-to-catalog/">
 <p class="seis-study-summary">A small real-time network test: response removal checked against ObsPy, FilterPicker P picks, Octo association and a Hypoinverse location, scored against the NCSN analysts.</p>
 <p class="seis-study-meta">Sacramento–San Joaquin Delta, California, USA · response removal, FilterPicker, Octo, Hypoinverse · seis 0.1.0 (bbe14a0), run 2026-12-17 · <a href="https://seisbrain.github.io/seis_studies/studies/08-delta-waveforms-to-catalog/">View on its own</a></p>
-<iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/08-delta-waveforms-to-catalog/" title="From two minutes of records to a located M4.2 in the Delta"></iframe>
+<iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/08-delta-waveforms-to-catalog/" title="Delta: an M4.2 from records to location"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>
 ```

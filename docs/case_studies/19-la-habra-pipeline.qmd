@@ -1,5 +1,5 @@
 ---
-title: "19. La Habra from raw records: where an automatic catalog first departs from the network’s"
+title: "19. La Habra: raw records to a catalog"
 subtitle: "Four hours of 16 SCSN broadband stations around the 29 March 2014 Mw 5.1 La Habra earthquake"
 repo-actions: false
 ---
@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/19-la-habra-pipeline/">
 <p class="seis-study-summary">PhaseNet picks, Octo association, Hypoinverse locations, GrowClust relocation, Pugh polarities with HASH, and ML and Mw, each stage checked against the SCSN catalog, relocations and mechanisms.</p>
 <p class="seis-study-meta">La Habra, California, USA · PhaseNet (SeisBench), Octo, Hypoinverse, GrowClust, HASH, polarities, cross-correlation, magnitudes and spectra · seis 0.1.0 (bbe14a0), run 2026-12-17 · <a href="https://seisbrain.github.io/seis_studies/studies/19-la-habra-pipeline/">View on its own</a></p>
-<iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/19-la-habra-pipeline/" title="La Habra from raw records: where an automatic catalog first departs from the network’s"></iframe>
+<iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/19-la-habra-pipeline/" title="La Habra: raw records to a catalog"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>
 ```

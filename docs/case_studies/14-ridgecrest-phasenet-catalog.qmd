@@ -1,5 +1,5 @@
 ---
-title: "14. PhaseNet, Octo and Hypoinverse in a busy Ridgecrest hour: 31 of 32 network events by origin time, 27 in place"
+title: "14. Ridgecrest: a PhaseNet catalog"
 subtitle: "2019-07-08 00:00–01:00 UTC, two days after the M7.1 Ridgecrest mainshock"
 repo-actions: false
 ---
@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/14-ridgecrest-phasenet-catalog/">
 <p class="seis-study-summary">One hour of raw records at 16 stations, picked with SeisBench’s PhaseNet, associated with Octo and located with Hypoinverse, scored against the SCSN analysts and the published GaMMA catalog.</p>
 <p class="seis-study-meta">Ridgecrest, California, USA · PhaseNet (SeisBench), Octo, Hypoinverse · seis 0.1.0 (bbe14a0), run 2026-12-17 · <a href="https://seisbrain.github.io/seis_studies/studies/14-ridgecrest-phasenet-catalog/">View on its own</a></p>
-<iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/14-ridgecrest-phasenet-catalog/" title="PhaseNet, Octo and Hypoinverse in a busy Ridgecrest hour: 31 of 32 network events by origin time, 27 in place"></iframe>
+<iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/14-ridgecrest-phasenet-catalog/" title="Ridgecrest: a PhaseNet catalog"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>
 ```

@@ -1,5 +1,5 @@
 ---
-title: "10. Bingham Canyon: which event windows support a location?"
+title: "10. Bingham Canyon: event detection"
 subtitle: "obsplus bingham_test: 11 UUSS events around the Manefay slide, April 2013"
 repo-actions: false
 ---
@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/10-bingham-canyon-detection/">
 <p class="seis-study-summary">A detector test on edited event windows: response removal, FilterPicker P picks, Octo association and Hypoinverse locations from the records alone, scored against the reviewed UUSS catalog.</p>
 <p class="seis-study-meta">Bingham Canyon, Utah, USA · FilterPicker, Octo, Hypoinverse · seis 0.1.0 (bbe14a0), run 2026-12-17 · <a href="https://seisbrain.github.io/seis_studies/studies/10-bingham-canyon-detection/">View on its own</a></p>
-<iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/10-bingham-canyon-detection/" title="Bingham Canyon: which event windows support a location?"></iframe>
+<iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/10-bingham-canyon-detection/" title="Bingham Canyon: event detection"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>
 ```

@@ -1,5 +1,5 @@
 ---
-title: "16. Two days of Magna aftershocks tighten toward the published structure, but not all the way"
+title: "16. Magna: aftershock relocation"
 subtitle: "The first 48 hours of the 2020 Mw 5.7 Magna, Utah, sequence: 121 M ≥ 2 events"
 repo-actions: false
 ---
@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/16-magna-relocation/">
 <p class="seis-study-summary">Cross-correlation differential times from the network’s event records, relocated with GrowClust and HypoDD and compared with the high-precision catalog of Pang et al. (2020).</p>
 <p class="seis-study-meta">Magna, Utah, USA · GrowClust, HypoDD, cross-correlation · seis 0.1.0 (bbe14a0), run 2026-12-17 · <a href="https://seisbrain.github.io/seis_studies/studies/16-magna-relocation/">View on its own</a></p>
-<iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/16-magna-relocation/" title="Two days of Magna aftershocks tighten toward the published structure, but not all the way"></iframe>
+<iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/16-magna-relocation/" title="Magna: aftershock relocation"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>
 ```

@@ -29,7 +29,7 @@ The port keeps REAL's units (degrees of arc at 111.19 km, km, km/s, s) and its a
 
 These look odd but are REAL's method; both modes keep them.
 
-- S times scaled by 1.731 in the outlier passes (1194, 1205).
+- P travel times scaled by 1.731 (to compare with S times) in the outlier passes (1194, 1205, 1219, 1228).
 - The signed test `res < 2·std` in the duplicate resolution (1304), possibly meant as `|res|`.
 - The node offset of 0.01234 grid steps (578-579).
 - Spreads about the median with `n − 1` (1516).

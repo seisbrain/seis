@@ -6,7 +6,7 @@ Background on `seis.associate.real`; to use it, see [REAL](../user-guide/real.qm
 
 ## Based on
 
-`seis.associate.real` is seis's port of REAL, the Rapid Earthquake Association and Location of Miao Zhang, William Ellsworth and Gregory Beroza [@zhang2019real]: the C program `REAL.c` of `github.com/Dal-mzhang/REAL` at commit `6435ace` (2022, its usage string calls it the August 2021 version), vendored in `vendor/real`. Its defaults are the settings for machine-learning picks of LOC-FLOW [@zhang2022locflow], the workflow that runs REAL after PhaseNet.
+`seis.associate.real` is seis's port of REAL, the Rapid Earthquake Association and Location of Miao Zhang, William Ellsworth and Gregory Beroza [@zhang2019real]: the C program `REAL.c` of `github.com/Dal-mzhang/REAL` at commit `6435ace` (its usage string calls it the August 2021 version), vendored in `vendor/real`. Its defaults are the settings for machine-learning picks of LOC-FLOW [@zhang2022locflow], the workflow that runs REAL after PhaseNet.
 
 ## Method
 
@@ -28,7 +28,7 @@ $$
 
 of the origin times $t_{0,k} = t_k - T_k$ about their median $\tilde t_0$, and the distance weight $W = \sum_k \cos\!\big(\pi \Delta_k / (3\Delta_c)\big)$. The node with the most picks, then the smallest $\sigma$, is a candidate event if it passes the thresholds: `n_p_picks`, `n_s_picks`, `n_picks` and `n_p_and_s_picks`, $\sigma \le$ `std0`, its azimuthal gap at most `max_gap`, and, for events with at most `rnps` times `n_picks` picks, $W \ge$ `rweig` times their number. The picks within $\pm$`drt`$\,w_P/2$ of its predicted P times then initiate no more searches.
 
-**Selection.** Of two candidates closer in time than `min_interevent_time` (at least `nrt`$\,w_S$), taken in time order, one is kept over the other when its $W$ is larger, or within 1 of the other's with a smaller $\sigma$. Each event then takes its picks again, within `rsel`$\,\sigma$ of the predictions; it is dropped if its nearest station is farther than `nxd`$\,\Delta_c$; picks whose travel times (P scaled by 1.731) lie beyond the median plus $0.75\,$`rsel` times their spread are removed, twice; a pick taken by two events goes to the later one if the earlier has the smaller $W$ and the pick's residual is below twice the later event's $\sigma$; and the thresholds are applied again.
+**Selection.** Of two candidates closer in time than `min_interevent_time` (at least `nrt`$\,w_S$), taken in time order, one is kept over the other when its $W$ is larger, or within 1 of the other's with a smaller $\sigma$. Each event then takes its picks again, within `rsel`$\,\sigma$ of the predictions; it is dropped if its shortest travel time (P scaled by 1.731 to S), times $v_{S0}$, is beyond `nxd`$\,\Delta_c$, that is if its nearest station is too far; picks whose travel times (scaled so) lie beyond the median plus $0.75\,$`rsel` times their spread are removed, twice; a pick taken by two events goes to the later one if the earlier has the smaller $W$ and the pick's residual is below twice the later event's $\sigma$; and the thresholds are applied again.
 
 **Relocation.** Each event is relocated by very fast simulated annealing [@ingber1989] in two stages of `sanum` trials: first the epicentre within two grid steps of the node, then the depth (0 to `max_depth`) and the origin time (within $w_P$). At trial $i$, with temperature $T_i = $ `sacoef`$^{\,i}$ and a uniform deviate $u$, each parameter moves from its best value so far by $T_i\,h\,y$, where $h$ is the half-width of its range and
 

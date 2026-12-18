@@ -56,7 +56,7 @@ Options left `None` take `seis.associate.real.DEFAULTS`; lengths in m, times in 
 | `drt`, `nrt`, `nxd`, `rsel`, `dtps` | 0, 1.2, 0.5, 4, 0.1 | REAL's ratios and S−P minimum, as in LOC-FLOW for machine-learning picks. |
 | `seed` | 0 | Seed of the relocation, which is reproducible. |
 
-The grid is the costly part: its size is `(2·search_radius/grid_spacing + 1)² · (max_depth/depth_spacing + 1)` nodes for every P pick. Keep `search_radius` near the station spacing and `grid_spacing` coarse; the relocation refines within two grid steps. For REAL's original STA/LTA settings, raise the thresholds (`n_picks=12`, `n_p_and_s_picks=3`, `dtps=0.2`, `drt=0.25`, `nrt=1`). The other settings are documented with [`associate`](../reference/associate.real.associate.qmd).
+The grid is the costly part: its size is `(2·search_radius/grid_spacing + 1)² · (max_depth/depth_spacing + 1)` nodes for every P pick. Keep `search_radius` near the station spacing and `grid_spacing` coarse; the relocation refines within two grid steps. For STA/LTA picks, REAL's demo raises the thresholds (`n_picks=12`, `n_p_and_s_picks=3`, `dtps=0.2`, `nrt=1`, `drt=0.25`, `nxd=0.2`). The other settings are documented with [`associate`](../reference/associate.real.associate.qmd).
 
 ## Run REAL command lines {#run-real-command-lines}
 
@@ -81,7 +81,7 @@ The options are REAL's strings in REAL's units, read as REAL reads them; the ass
 | REAL | `seis.associate.real` |
 |---|---|
 | `-R` rx/rh/dx/dh/tint/gap/GCarc0/latref0/lonref0 (degrees, km, s) | `search_radius`, `max_depth`, `grid_spacing`, `depth_spacing`, `min_interevent_time`, `max_gap`, `association_cutoff_distance`, `search_center` (m, degrees) |
-| `-V` vp0/vs0/s_vp0/s_vs0/ielev (km/s) | `velocity_model=(vp, vs)` (m/s); `vp0`, `vs0`, `surface_p_velocity`, `surface_s_velocity`, `use_elevation` |
+| `-V` vp0/vs0/s_vp0/s_vs0/ielev (km/s) | `velocity_model=(vp, vs)` (m/s); `vp0`, `vs0`, `surface_p_velocity`, `surface_s_velocity`, `use_elevation` (default true, where REAL's `ielev` is 0) |
 | `-S` np0/ns0/nps0/npsboth0/std0/dtps/nrt/drt/nxd/rsel | `n_p_picks`, `n_s_picks`, `n_picks`, `n_p_and_s_picks`, `std0`, `dtps`, `nrt`, `drt`, `nxd`, `rsel` |
 | `-D` year/month/day/latitude | absolute pick times; `latitude_center` (default the stations' mean latitude) |
 | `-G` and `ttdb.txt` | a travel-time table Dataset (`travel_time_table`, `io.read_travel_time_table`) |

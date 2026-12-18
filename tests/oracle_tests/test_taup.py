@@ -1,5 +1,5 @@
 """
-Differential tests against TauP Java (`tests/taup/taup_java.py`); they run
+Differential tests against TauP Java (`tests/taup/taup_helpers.py`); they run
 with ``pytest --oracle`` and need ``SEIS_TAUP_JAR``.
 
 The jar is TauP 2.1.1 (2012), an older TauP than the one ObsPy ported, and
@@ -30,7 +30,7 @@ from collections import defaultdict
 
 import numpy as np
 import pytest
-import taup_java
+import taup_helpers
 from shared import TAUP_JAVA, requires_reference
 
 from seis.taup.compat import TauPyModel
@@ -49,7 +49,7 @@ def test_taup_java_times(model):
     """Every phase of ``ttall`` on a grid of distances and source depths."""
     depths = [0.0, 100.0, 300.0, 600.0]
     distances = [float(d) for d in np.arange(15.0, 180.0, 7.5)]
-    reference = taup_java.taup_time(model, depths, distances, ["ttall"])
+    reference = taup_helpers.taup_time(model, depths, distances, ["ttall"])
     assert len(reference) == len(depths) * len(distances)
     ours = TauPyModel(model)
     compared = 0

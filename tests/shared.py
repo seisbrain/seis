@@ -83,7 +83,7 @@ HYPODD_EXAMPLES = "hypodd_examples"
 #: project and ``SEIS_JULIA`` the Julia executable (else ``julia`` on PATH).
 SEISDVV = "seisdvv"
 
-#: TauP Java's ``TauP_Time`` (``tests/taup/taup_java.py``) is an oracle of
+#: TauP Java's ``TauP_Time`` (``tests/taup/taup_helpers.py``) is an oracle of
 #: ``seis.taup``: ``SEIS_TAUP_JAR`` names the TauP jar and ``SEIS_JAVA``
 #: the Java executable (else ``java`` on PATH).
 TAUP_JAVA = "taup-java"
@@ -168,13 +168,13 @@ def missing_oracles(names) -> list[str]:
                 "to Julia (1.10) unless julia is on PATH"
             )
     if TAUP_JAVA in names:
-        import taup_java
+        import taup_helpers as th
 
-        if not taup_java.have_taup_java():
+        if not th.have_taup_java():
             problems.append(
-                f"TauP Java is missing: set {taup_java.JAR_VARIABLE} to a TauP 2.x "
-                f"jar (such as TauP-2.1.1.jar) and {taup_java.JAVA_VARIABLE} to Java "
-                "unless java is on PATH"
+                f"TauP Java is missing: set {th.JAR_VARIABLE} to a TauP 2.x jar "
+                f"(such as TauP-2.1.1.jar) and {th.JAVA_VARIABLE} to Java unless "
+                "java is on PATH"
             )
     return problems
 

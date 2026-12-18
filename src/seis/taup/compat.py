@@ -215,7 +215,19 @@ class Arrivals(list):
         return "[" + ", ".join(repr(a) for a in self) + "]"
 
     def append(self, arrival):
-        """Append one `Arrival` (anything else raises ``TypeError``)."""
+        """
+        Append one `Arrival`.
+
+        Parameters
+        ----------
+        arrival : Arrival
+            The arrival.
+
+        Raises
+        ------
+        TypeError
+            For anything but an `Arrival`, as ObsPy.
+        """
         if not isinstance(arrival, Arrival):
             raise TypeError("Append only supports a single Arrival object as argument.")
         super().append(arrival)
@@ -225,15 +237,51 @@ class Arrivals(list):
         return self.__class__(super().copy(), model=self.model)
 
     def plot_times(self, *args, **kwargs):
-        """Not ported yet: raises ``NotImplementedError``."""
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         _not_ported("plots")
 
     def plot_rays(self, *args, **kwargs):
-        """Not ported yet: raises ``NotImplementedError``."""
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         _not_ported("plots")
 
     def plot(self, *args, **kwargs):
-        """Not ported yet: raises ``NotImplementedError``."""
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         _not_ported("plots")
 
 
@@ -411,19 +459,67 @@ class TauPyModel:
         )
 
     def get_pierce_points(self, *args, **kwargs):
-        """Not ported yet: raises ``NotImplementedError``."""
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         _not_ported("pierce points")
 
     def get_ray_paths(self, *args, **kwargs):
-        """Not ported yet: raises ``NotImplementedError``."""
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         _not_ported("ray paths")
 
     def get_pierce_points_geo(self, *args, **kwargs):
-        """Not ported yet: raises ``NotImplementedError``."""
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         _not_ported("pierce points")
 
     def get_ray_paths_geo(self, *args, **kwargs):
-        """Not ported yet: raises ``NotImplementedError``."""
+        """
+        Not ported yet: raises ``NotImplementedError``.
+
+        Parameters
+        ----------
+        *args, **kwargs
+            ObsPy's arguments, not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         _not_ported("ray paths")
 
 

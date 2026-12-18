@@ -43,24 +43,29 @@ from seis.taup._warnings import (
     PhaseSkippedWarning,
 )
 
-#: The defaults of the keywords (read-only): ``velocity_model`` (iasp91),
-#: ``phases`` (TauP's ``ttall``), ``receiver_depth`` (m) and, for
-#: `travel_time_table()` and `travel_time_grids()`, ``grid_phases`` (P the
-#: first of TauP's ``ttp`` phases, S of ``tts``), ``grid_spacing``,
-#: ``max_distance`` and ``max_depth`` (m).
 DEFAULTS = Defaults(_taup.DEFAULTS)
+"""
+Defaults of the keywords left ``None`` (read-only): ``velocity_model``
+(iasp91), ``phases`` (TauP's ``ttall``), ``receiver_depth`` (m) and, for
+`travel_time_table()` and `travel_time_grids()`, ``grid_phases`` (P the
+first of TauP's ``ttp`` phases, S of ``tts``), ``grid_spacing``,
+``max_distance`` and ``max_depth`` (m).
+"""
 
-#: The largest inputs of a call (read-only): ``max_queries`` (queries of
-#: `travel_times_arrays()` and `travel_times()`, nodes of a table) and
-#: ``max_slowness_layers`` (the slowness layers a model may need per wave,
-#: unless it has more than an eighth of that in layers; then 8 per layer).
 LIMITS = MappingProxyType(dict(_taup.LIMITS))
+"""
+Largest inputs of a call (read-only; more are a ValueError):
+``max_queries`` (queries of `travel_times_arrays()` and `travel_times()`,
+nodes of a table) and ``max_slowness_layers`` (the slowness layers a model
+may need per wave, unless it has more than an eighth of that in layers;
+then 8 per layer).
+"""
 
-#: The bundled models, by name (any case): ``ak135``, ``iasp91``, ``prem``.
 MODELS = tuple(_taup.BUILTIN)
+"""The bundled models, by name (any case): ``ak135``, ``iasp91``, ``prem``."""
 
-#: The dim of a TauP profile (`seis.taup.io.read_nd()`): its points.
 PROFILE_DIM = "point"
+"""The dim of a TauP profile (`seis.taup.io.read_nd()`): its points."""
 
 _PROFILE_VARIABLES = ("depth", "vp", "vs")
 _DISCONTINUITIES = ("moho", "cmb", "iocb")

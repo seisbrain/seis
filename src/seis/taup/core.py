@@ -58,8 +58,9 @@ Largest inputs of a call (read-only; more are a ValueError):
 ``max_queries`` (queries of `travel_times_arrays()`, `travel_times()`
 and the ray path functions, nodes of a table), ``max_points`` (points of
 one call of `ray_paths_arrays()`, `pierce_points_arrays()` and their
-catalog forms: at the limit a catalog form peaks at about 0.9 GB of
-memory, an ``_arrays`` form at about 0.6 GB), ``max_extra_depths`` (the
+catalog forms: at the limit an ``_arrays`` form peaks at about 0.6 GB
+of memory, a catalog form at about 0.9 GB plus about 200 bytes for each
+event-station pair, as `travel_times()` takes), ``max_extra_depths`` (the
 ``extra_depths`` of the pierce point functions) and
 ``max_slowness_layers`` (the slowness layers a model may need per wave,
 unless it has more than an eighth of that in layers; then 8 per layer).
@@ -451,10 +452,17 @@ class _Pairs:
         self.lon = ref["longitude"].to_numpy(dtype=np.float64)[e]
         self.station_lat = chans["latitude"].to_numpy(dtype=np.float64)[s]
         self.station_lon = chans["longitude"].to_numpy(dtype=np.float64)[s]
-        _, _, angle = _great_circle(
-            self.lat, self.lon, self.station_lat, self.station_lon
-        )
-        self.distance = angle * tm.radius
+        # (in chunks, which bound the great circles' temporaries)
+        self.distance = np.empty(ne * ns)
+        for start in range(0, ne * ns, _CHUNK):
+            rows = slice(start, start + _CHUNK)
+            _, _, angle = _great_circle(
+                self.lat[rows],
+                self.lon[rows],
+                self.station_lat[rows],
+                self.station_lon[rows],
+            )
+            self.distance[rows] = angle * tm.radius
         depth = ref["depth"].to_numpy(dtype=np.float64)[e]
         source_depth = depth + top[s]
         above = source_depth < 0
@@ -732,9 +740,11 @@ def pierce_points_arrays(
     ``get_pierce_points``). They are computed apart from the paths, with
     times and distances interpolated between the model's sampled rays, so
     they are not points of `ray_paths_arrays()`: where a path crosses the
-    same depth they agree to about 1e-6 of the distance, but up to 2e-2
-    near a turn or a triplication (20 km and 4.5 s for S at 9.13 degrees
-    from 108 km in iasp91), as ObsPy's.
+    same depth they mostly agree to about 1e-6 of the distance, but near
+    a turn or in a triplication they can be far apart, as ObsPy's (in
+    iasp91, S at 9.13 degrees from 108 km crosses its source's depth 20 km
+    and 4.5 s from its pierce point there; the second S at 12.4 degrees
+    from 200 km crosses 210 km 187 km from it).
 
     Parameters
     ----------

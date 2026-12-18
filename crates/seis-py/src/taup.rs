@@ -20,7 +20,7 @@ use ndarray::{ArrayView1, Ix1};
 use numpy::IntoPyArray;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use seis_taup::{Model, Paths, Profile, Query, TaupError, TravelTimes};
+use seis_taup::{Model, Paths, Profile, Query, SplitDepths, TaupError, TravelTimes};
 
 use crate::common::units::{km, m};
 use crate::common::{Addresses, Columns, array_arg, detach, functions, value_error};
@@ -439,17 +439,25 @@ impl PyModel {
             } else {
                 seis_taup::ray_paths_by(&model, n, query, &phases, budget)
             }?;
-            // (a point within 1e-6 km of the query's depths, which the
-            // model is split at as one, has the first of them exactly)
+            // (a point at a depth the query's model is split at has the
+            // depth given for it: the source's, the receiver's or an extra
+            // depth kept, as `split_depths` puts them; the points come by
+            // query, so each query's depths are found once)
+            let mut split: Option<(usize, SplitDepths)> = None;
             let rows = point_rows(&paths, radius, |k, depth| {
-                let q = query(k);
-                let near = |z: f64| (depth - z).abs() < seis_taup::SAME_DEPTH;
-                if near(q.source_depth) {
+                if split.as_ref().is_none_or(|(at, _)| *at != k) {
+                    let q = query(k);
+                    let s = model.split_depths(q.source_depth, q.receiver_depth, &ed_km);
+                    // (the query's model was split so: it cannot fail now)
+                    split = Some((k, s.expect("the query was split before")));
+                }
+                let s = &split.as_ref().expect("set above").1;
+                if depth == s.source {
                     sd[k]
-                } else if near(q.receiver_depth) {
+                } else if depth == s.receiver {
                     rd[k]
-                } else if let Some(j) = ed_km.iter().position(|&z| near(z)) {
-                    ed.as_ref().map_or(depth, |e| e[j])
+                } else if let Some(i) = s.extra.iter().position(|&z| z == depth) {
+                    ed.as_ref().map_or(depth, |e| e[s.kept[i]])
                 } else {
                     m(depth)
                 }
@@ -504,7 +512,11 @@ struct PointRows {
 
 /// The rows of `paths`, with distances in m on a sphere of `radius_m`
 /// and depths in m by `depth_m(query, depth km)`.
-fn point_rows(paths: &Paths, radius_m: f64, depth_m: impl Fn(usize, f64) -> f64) -> PointRows {
+fn point_rows(
+    paths: &Paths,
+    radius_m: f64,
+    mut depth_m: impl FnMut(usize, f64) -> f64,
+) -> PointRows {
     let n = paths.points.len();
     let mut out = PointRows {
         index: Vec::with_capacity(n),

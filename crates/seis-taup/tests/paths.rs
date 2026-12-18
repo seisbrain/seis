@@ -339,7 +339,8 @@ fn nearly_equal_split_depths_are_one() {
         SplitDepths {
             source: 1.0,
             receiver: 1.0,
-            extra: vec![2.0, 3.0]
+            extra: vec![2.0, 3.0],
+            kept: vec![0, 3],
         }
     );
     // depths within 1e-6 km of a discontinuity (iasp91's 210 km, 35 km,
@@ -352,9 +353,27 @@ fn nearly_equal_split_depths_are_one() {
         SplitDepths {
             source: 210.0,
             receiver: 0.0,
-            extra: vec![35.0, 100.0]
+            extra: vec![35.0, 100.0],
+            kept: vec![1, 2],
         }
     );
+    // a receiver near both the source and a discontinuity is on the
+    // discontinuity, and so compared with the source: 1.2e-6 km apart, two
+    // depths (the receiver's within 1e-6 km of the source's no more)
+    let split = m.split_depths(34.9999988, 34.9999995, &[]).unwrap();
+    assert_eq!((split.source, split.receiver), (34.9999988, 35.0));
+    let at = |r: f64| {
+        seis_taup::travel_times(&m, &[34.9999988], &[r], &[50.0], &names(&["P"]))
+            .unwrap()
+            .rows
+    };
+    assert_eq!(at(34.9999995), at(35.0));
+    // an extra depth left out near the source does not hide one kept
+    // (10.0000011 km is 1.1e-6 km from the source, 3e-7 from the first)
+    let split = m
+        .split_depths(10.0, 0.0, &[10.0000008, 10.0000011])
+        .unwrap();
+    assert_eq!((split.extra, split.kept), (vec![10.0000011], vec![1]));
     let many: Vec<f64> = (0..=seis_taup::MAX_EXTRA_DEPTHS)
         .map(|k| 10.0 + k as f64)
         .collect();

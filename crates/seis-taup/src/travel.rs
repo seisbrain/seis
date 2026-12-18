@@ -31,7 +31,7 @@ pub const MAX_EXTRA_DEPTHS: usize = 64;
 /// Depths (km) closer than this are one depth when the model is split
 /// (the tolerance within which `split_layer` moves a sample instead of
 /// splitting a layer, which would undo a split already made there).
-pub const SAME_DEPTH: f64 = 1e-6;
+const SAME_DEPTH: f64 = 1e-6;
 
 /// The models that come with the crate: name, file text, and whether the
 /// text is `.nd` (else `.tvel`).
@@ -97,6 +97,7 @@ impl Model {
             source: source_depth,
             receiver: receiver_depth,
             extra: extra_depths,
+            ..
         } = self.split_depths(source_depth, receiver_depth, extra_depths)?;
         let key = (key(source_depth), key(receiver_depth));
         if extra_depths.is_empty() {
@@ -182,17 +183,21 @@ pub struct SplitDepths {
     /// The extra depths to split at, in order, none within 1e-6 km of
     /// the source's, the receiver's or another.
     pub extra: Vec<f64>,
+    /// The index in `extra_depths` of each of `extra`.
+    pub kept: Vec<usize>,
 }
 
 impl Model {
     /// The depths (km) the model is split at for a source and receiver
     /// depth and `extra_depths`, checked. A depth within 1e-6 km of a
     /// discontinuity of the model (a branch boundary) is that
-    /// discontinuity, a receiver's within 1e-6 km of the source's is the
-    /// source's, and an extra depth within 1e-6 km of the source's, the
-    /// receiver's or an extra depth before it is left out (a split there
-    /// is already made). Splitting at two such depths fails (as in
-    /// ObsPy): the second moves a sample of the first's boundary.
+    /// discontinuity; then a receiver's within 1e-6 km of the source's is
+    /// the source's, and an extra depth within 1e-6 km of the source's,
+    /// the receiver's or an extra depth before it is left out (a split
+    /// there is already made). Splitting at two such depths fails (as in
+    /// ObsPy): the second moves a sample of the first's boundary. The
+    /// depths kept are at least 1e-6 km from each other and from every
+    /// other discontinuity.
     pub fn split_depths(
         &self,
         source_depth: f64,
@@ -220,23 +225,24 @@ impl Model {
                 .unwrap_or(d)
         };
         let source = on_boundary(source_depth);
-        let receiver = if near(receiver_depth, source_depth) {
-            source
-        } else {
-            on_boundary(receiver_depth)
+        let receiver = match on_boundary(receiver_depth) {
+            r if near(r, source) => source,
+            r => r,
         };
-        let mut extra: Vec<f64> = vec![];
-        for &d in extra_depths {
+        let (mut extra, mut kept) = (vec![], vec![]);
+        for (j, &d) in extra_depths.iter().enumerate() {
             check_depth(d, radius, "extra")?;
             let d = on_boundary(d);
             if !near(d, source) && !near(d, receiver) && !extra.iter().any(|&k| near(d, k)) {
                 extra.push(d);
+                kept.push(j);
             }
         }
         Ok(SplitDepths {
             source,
             receiver,
             extra,
+            kept,
         })
     }
 }

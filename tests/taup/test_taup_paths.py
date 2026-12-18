@@ -886,6 +886,23 @@ def test_depths_near_a_discontinuity_are_on_it():
         # depth, and the 35 km discontinuity's, kept at the depth asked for)
         assert 210000.0005 not in p["point_depth"] or source == 210000.0005
         assert 35000.0001 in p["point_depth"] and 35000.0 not in p["point_depth"]
+    # a receiver within 1 mm of the discontinuity and of a source 1.2 mm
+    # above it is on the discontinuity, not at the source's depth
+    at = {
+        r: taup.travel_times_arrays(34999.9988, 50 * DEG, receiver_depth=r, phases="P")
+        for r in (34999.9995, 35000.0)
+    }
+    assert at[34999.9995]["incidence_angle"] == at[35000.0]["incidence_angle"]
+    p = taup.pierce_points_arrays(
+        34999.9988, 50 * DEG, receiver_depth=34999.9995, phases="P"
+    )
+    assert p["point_depth"][0] == 34999.9988 and p["point_depth"][-1] == 34999.9995
+    # an extra depth left out (within 1 mm of the source's) does not take
+    # the place of one kept 0.3 mm from it
+    p = taup.pierce_points_arrays(
+        10000.0, 50 * DEG, phases="P", extra_depths=[10000.0008, 10000.0011]
+    )
+    assert 10000.0011 in p["point_depth"] and 10000.0008 not in p["point_depth"]
     p = taup.pierce_points_arrays(
         10000.0, 50 * DEG, phases="P", extra_depths=210000.0005
     )

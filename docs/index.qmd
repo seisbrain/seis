@@ -50,6 +50,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 - **I have a catalog to locate or relocate:** the [Tutorial](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
 - **I want magnitudes or stress drops:** [Source parameters](user-guide/source.qmd).
 - **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd).
+- **I want travel times of any phase (P, PcP, PKiKP, ...):** [TauP](user-guide/taup.qmd).
 - **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
 
 Next: the [Tutorial](user-guide/workflow.qmd) runs these steps on your own picks. seis is experimental: see [Validation and limits](about/seis.qmd#validation-and-limits).

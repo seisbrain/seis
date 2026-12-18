@@ -28,6 +28,7 @@ seis-quakeml = { path = "../seis-quakeml" }
 seis-response = { path = "../seis-response" }
 seis-source = { path = "../seis-source" }
 seis-stationxml = { path = "../seis-stationxml" }
+seis-taup = { path = "../seis-taup" }
 seis-waveform = { path = "../seis-waveform" }
 seis-xcorr = { path = "../seis-xcorr" }
 arrow-array = { version = "60.1", features = ["ffi"] }

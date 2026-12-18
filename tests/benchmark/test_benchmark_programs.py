@@ -39,10 +39,11 @@ SMALL = {
     "hash": (3, {}),
     "isola": (2, {"N_STATIONS": 3, "SAMPLES": 256}),
     "source": (2, {}),
+    "taup": (1, {"DEPTHS": 2}),
 }
 
 #: The programs whose original is always installed.
-ALWAYS = ("waveform", "inventory", "xcorr", "cluster")
+ALWAYS = ("waveform", "inventory", "xcorr", "cluster", "taup")
 
 
 @pytest.fixture

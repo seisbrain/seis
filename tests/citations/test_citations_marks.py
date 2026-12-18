@@ -57,6 +57,7 @@ PROGRAMS = {
         "zahradnik2025isolababoo",
         "vackar2017",
     },
+    "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},
 }
 #: For packages of several methods: the functions that carry the papers.
 FUNCTIONS = {

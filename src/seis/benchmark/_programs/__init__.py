@@ -33,4 +33,5 @@ PROGRAMS = (
     "hash",
     "isola",
     "source",
+    "taup",
 )

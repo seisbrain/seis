@@ -41,5 +41,6 @@ seis is licensed under the [GNU General Public License v3.0](https://github.com/
 | ISOLA | ISOLA-BaBoo 2024 (Zahradník & Sokos) | CC BY 4.0 | [About ISOLA](isola.qmd) |
 | Source parameters | SourceSpec 1.8 (method), ObsPy 1.5.2 | CeCILL-2.1; LGPL-3.0 | [About source parameters](source.qmd) |
 | Green's functions | none (from Aki and Richards, 2002) | — | [About Green's-function stores](greens.qmd) |
+| TauP | ObsPy 1.5.2 `obspy.taup` (a port of TauP Java), model files iasp91, ak135 and PREM from ObsPy | LGPL-3.0 | [About TauP](taup.qmd) |
 
 File handling is described in [About file handling](io.qmd).

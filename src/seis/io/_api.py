@@ -262,6 +262,11 @@ def read_velocity_model(
     - ``hypodd.inp``: the model of a hypoDD.inp file, 1D, with its first
       layer top at 0 as `seis.locate.hypodd.io.read_inputs()` puts it; only
       with ``format="hypodd.inp"``.
+    - ``taup.nd`` (``.nd``), ``taup.tvel`` (``.tvel``): TauP's model files,
+      1D. Their velocities are linear between points: gradients are refused
+      unless ``gradient_step=`` (m) is given, which cuts them into layers
+      that thin (each at its mean velocity); fluid layers (an ocean, a core)
+      are refused. `seis.taup` takes the files themselves, whole.
 
     Parameters
     ----------
@@ -288,8 +293,9 @@ def read_velocity_model(
     TypeError
         For a keyword the format does not take.
     ValueError
-        For a CRH file without ``vp_vs`` or ``s_source``, a CRT file, or
-        NonLinLoc velocity gradients without ``gradient_step``.
+        For a CRH file without ``vp_vs`` or ``s_source``, a CRT file,
+        NonLinLoc or TauP velocity gradients without ``gradient_step``, or
+        a TauP model with fluid layers.
 
     Examples
     --------

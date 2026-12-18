@@ -1139,6 +1139,7 @@ dependencies = [
  "seis-response",
  "seis-source",
  "seis-stationxml",
+ "seis-taup",
  "seis-waveform",
  "seis-xcorr",
 ]
@@ -1191,6 +1192,16 @@ dependencies = [
  "rayon",
  "seis-core",
  "seis-response",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-taup"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "proptest",
+ "rayon",
  "thiserror",
 ]
 

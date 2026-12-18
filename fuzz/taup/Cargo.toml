@@ -1,0 +1,47 @@
+[package]
+name = "seis-taup-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+seis-taup = { path = "../../crates/seis-taup" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "model_file"
+path = "fuzz_targets/model_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "profile"
+path = "fuzz_targets/profile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "phase_name"
+path = "fuzz_targets/phase_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "travel_times"
+path = "fuzz_targets/travel_times.rs"
+test = false
+doc = false
+bench = false

@@ -40,6 +40,7 @@ A layered model itself raises a `ValueError`: give its table. A table is a Datas
 ```python
 from seis import taup
 
+layered = velocity.layered_model([0.0, 10_000.0], [5_000.0, 6_500.0], [2_900.0, 3_700.0])
 table = taup.travel_time_table(layered, max_distance=150_000.0, max_depth=30_000.0)
 events = real.associate(picks, ds.inventory, table, vp0=6200.0, vs0=3300.0)
 ```

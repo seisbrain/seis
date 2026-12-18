@@ -123,7 +123,8 @@ impl Ctx<'_> {
         }
         let time = e.c.time + offset;
         let node = Point::new(lat, lon);
-        // the trial may cross the antimeridian of the wrapped grid node
+        // the trial may cross the antimeridian (or, by default, the grid
+        // node lie beyond it)
         let lon = crate::select::wrap_longitude(lon, false);
         let picks = picks
             .iter()
@@ -147,7 +148,11 @@ impl Ctx<'_> {
         Event {
             grid_time: e.c.time,
             grid_latitude: e.c.lat,
-            grid_longitude: e.c.lon,
+            grid_longitude: if self.legacy {
+                e.c.lon
+            } else {
+                crate::select::wrap_longitude(e.c.lon, false)
+            },
             grid_depth: e.c.dep,
             std: e.std,
             gap: e.gap,

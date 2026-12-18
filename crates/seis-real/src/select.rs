@@ -539,7 +539,11 @@ pub(crate) fn collect(ctx: &Ctx, selected: &[Candidate], stations: &[Station]) -
         .into_iter()
         .filter(|e| ctx.passes(e))
         .map(|mut e| {
-            e.c.lon = wrap_longitude(e.c.lon, ctx.legacy);
+            // (REAL relocates from the wrapped node; the default mode from
+            // the node the picks were selected at, wrapping its output)
+            if ctx.legacy {
+                e.c.lon = wrap_longitude(e.c.lon, true);
+            }
             e
         })
         .collect()
@@ -549,7 +553,12 @@ pub(crate) fn collect(ctx: &Ctx, selected: &[Candidate], stations: &[Station]) -
 /// turn into [-180, 180] (REAL.c 862-867).
 pub(crate) fn wrap_longitude(lon: f64, legacy: bool) -> f64 {
     if !legacy {
-        (lon + 180.0).rem_euclid(360.0) - 180.0
+        if (-180.0..180.0).contains(&lon) {
+            return lon;
+        }
+        // (a remainder just below 0 rounds to 360)
+        let w = (lon + 180.0).rem_euclid(360.0) - 180.0;
+        if w >= 180.0 { w - 360.0 } else { w }
     } else if lon > 180.0 {
         lon - 360.0
     } else if lon < -180.0 {
@@ -571,10 +580,17 @@ mod tests {
             (1093.1, 13.1, 733.1),
             (-540.0, -180.0, -180.0),
             (12.5, 12.5, 12.5),
+            (-180.00000000000003, -180.0, 180.0),
+            (179.99999999999997, 179.99999999999997, 179.99999999999997),
         ] {
             assert!((wrap_longitude(lon, false) - seis).abs() < 1e-9, "{lon}");
             assert!((wrap_longitude(lon, true) - real).abs() < 1e-9, "{lon}");
         }
+        // in range: untouched, to the bit
+        for lon in [-180.0, -179.123456789, 0.1, 179.99999999999997] {
+            assert_eq!(wrap_longitude(lon, false).to_bits(), lon.to_bits());
+        }
+        assert_eq!(wrap_longitude(-180.00000000000003, false), -180.0);
     }
 
     use super::*;

@@ -415,6 +415,18 @@ class TestTravelTimeTable:
         assert 0 < s.sum() < (full["pick_phase"] == 1).sum()
         assert out["pick_distance"][s].max() < 25_000.0
         assert np.isfinite(out["pick_residual"]).all() and np.isfinite(out["rms"]).all()
+        # P arrives only within 20 km, S everywhere: an S pick needs its P
+        # time (REAL's S window follows it), so neither phase comes from
+        # farther stations
+        p_near = (t["phase"] == "S") | (t["distance"] <= 20_000.0)
+        no_p = real.associate_arrays(
+            **arrays(st, pk), velocity_model=t.assign(time=t["time"].where(p_near)),
+            **FAST,
+        )  # fmt: skip
+        assert len(no_p["time"]) == 6
+        s = no_p["pick_phase"] == 1
+        assert 0 < s.sum() < (full["pick_phase"] == 1).sum()
+        assert no_p["pick_distance"].max() < 25_000.0
         # no arrival above 6 km but P within 3.5 km: the event's grid node
         # is deep; its relocation stays where every pick has a time (the
         # nearest node at 6 km or deeper: the table is read at its
@@ -432,6 +444,31 @@ class TestTravelTimeTable:
         assert len(out["time"]) == 1
         assert np.isfinite(out["pick_residual"]).all()
         assert out["depth"][0] >= 5_500.0
+
+    def test_relocation_starts_where_the_picks_were_selected(self):
+        """The spacing puts a station's distance from the grid node on the
+        midpoint of nodes 23 and 24 (found by review), and node 24 has no S:
+        the relocation must start from the node's own longitude (a wrap
+        that rounds it moved the station to node 24, and the event came
+        back with a NaN residual)."""
+        st = stations()
+        pk, _ = picks(st, 1)
+        dx = 969.7779151499745
+        t = real.travel_time_table(
+            (VP, VS), max_distance=100_000.0, max_depth=20_000.0, distance_spacing=dx
+        )
+        gap = t.assign(
+            time=t["time"].where((t["distance"] != 24 * dx) | (t["phase"] == "P"))
+        )
+        for sanum in (0, 1, 2):
+            out = real.associate_arrays(
+                **arrays(st, pk), velocity_model=gap, vp0=VP, vs0=VS,
+                **{**FAST, "search_radius": 1.0, "search_center": (42.0, 13.1),
+                   "latitude_center": 42.0, "sanum": sanum},
+            )  # fmt: skip
+            assert len(out["pick_row"]) == 47
+            assert np.isfinite(out["pick_residual"]).all()
+            assert np.isfinite(out["rms"]).all()
 
     def test_table_checks(self, table_case):
         st, pk, _ = table_case
@@ -670,12 +707,18 @@ class TestSecondReview:
         assert "1 not P or S" in str(skipped[0].message)
         assert "1 more than 2,700,000 s" in str(skipped[0].message)
         a = arrays(st, pk)
+        # each input alone, as an array or wrapped (no memory of its own,
+        # which a conversion would allocate), and one more dimension
         n = real.LIMITS["max_broadcast_rows"] + 1
-        for name in ("pick_phase", "pick_station"):
-            wide = {**a, "pick_time": np.broadcast_to(0.0, n)}
-            wide[name] = np.broadcast_to(0.0, n)
-            with pytest.raises(ValueError, match="repeats one value"):
-                real.associate_arrays(**wide, velocity_model=(VP, VS))
+        wide = np.broadcast_to(0.0, n)
+        for name in [*a, "pick_weight"]:
+            for x in (wide, memoryview(wide), xr.DataArray(wide)):
+                with pytest.raises(ValueError, match=f"{name} repeats one value"):
+                    real.associate_arrays(**{**a, name: x}, velocity_model=(VP, VS))
+            with pytest.raises(ValueError, match=f"{name} must be one-dim"):
+                real.associate_arrays(
+                    **{**a, name: np.broadcast_to(0.0, (2, n))}, velocity_model=(VP, VS)
+                )
         late = {**a, "pick_time": a["pick_time"] + 2_700_000.0}
         with pytest.warns(real.PickSkippedWarning, match="2,700,000 s"):
             real.associate_arrays(**late, velocity_model=(VP, VS), legacy_real=True)

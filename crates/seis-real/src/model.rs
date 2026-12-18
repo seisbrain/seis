@@ -59,6 +59,8 @@ pub struct Table {
     /// Whether every node has its times and derivatives (NaN marks a node
     /// without an arrival).
     complete: bool,
+    /// The largest distance (degrees) and depth (km) of the rows.
+    reach: (f64, f64),
 }
 
 /// The rows as a regular grid (when they are one).
@@ -141,6 +143,9 @@ impl Table {
                  {trx}/{trh}/{tdx}/{tdh}"
             )));
         }
+        let reach = rows.iter().fold((f64::MIN, f64::MIN), |(x, z), r| {
+            (x.max(r.distance), z.max(r.depth))
+        });
         Ok(Self {
             rows,
             trx,
@@ -150,6 +155,7 @@ impl Table {
             grid,
             regular,
             complete,
+            reach,
         })
     }
 
@@ -174,12 +180,10 @@ impl Table {
         [self.trx, self.trh, self.tdx, self.tdh]
     }
 
-    /// The largest distance (degrees) and depth (km) of the grid.
+    /// The largest distance (degrees) and depth (km) of the rows (of the
+    /// grid's last nodes as they are given, not as its spacing gives them).
     pub fn extent(&self) -> (f64, f64) {
-        (
-            self.grid.x0 + self.grid.dx * (self.grid.nx - 1) as f64,
-            self.grid.z0 + self.grid.dz * (self.grid.nz - 1) as f64,
-        )
+        self.reach
     }
 
     /// The first distance (degrees) and depth (km) of the grid.

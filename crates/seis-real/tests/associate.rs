@@ -290,6 +290,29 @@ fn tables_are_read_by_coordinates() {
     };
     let at_edge = case.run(&at_zero, &edge).unwrap();
     assert_eq!(at_edge.resolved.association_cutoff_distance, reach);
+    // last nodes a little off the spacing's (float32 coordinates, within
+    // the grid check's tolerance): their own values are the reach and the
+    // deepest node, which a cutoff and a max_depth may name
+    let mut rows = table(0.0).rows().to_vec();
+    let (x_last, z_last) = table(0.0).extent();
+    for r in &mut rows {
+        if r.distance == x_last {
+            r.distance += 5e-9;
+        }
+        if r.depth == z_last {
+            r.depth += 5e-7;
+        }
+    }
+    let nudged = Table::new(rows, None, false).unwrap();
+    assert!(nudged.is_regular());
+    assert_eq!(nudged.extent(), (x_last + 5e-9, z_last + 5e-7));
+    let last = Config {
+        association_cutoff_distance: Some(x_last + 5e-9),
+        max_depth: z_last + 5e-7,
+        ..c.clone()
+    };
+    let at_last = case.run(&Model::Table(Arc::new(nudged)), &last).unwrap();
+    assert_eq!(at_last.resolved.association_cutoff_distance, x_last + 5e-9);
     let far = Config {
         legacy_real: true,
         ..far

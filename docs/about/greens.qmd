@@ -39,7 +39,7 @@ A store's depths are below its model's top, the free surface. `seismograms` and 
 
 Every trace is the displacement for a **step** source at the origin time: a moment tensor or force that switches on at t = 0 and stays. Other source time functions, and velocity or acceleration, are made from it at retrieval.
 
-The components are Z (up), R (horizontal, away from the source) and T (90° clockwise from R seen from above, ObsPy's `NE->RT`). With the moment tensor $M$ in north, east, down axes ($x$, $y$, $z$; from ObsPy's order $M_{xx} = M_{\theta\theta}$, $M_{yy} = M_{\phi\phi}$, $M_{zz} = M_{rr}$, $M_{xy} = -M_{\theta\phi}$, $M_{xz} = M_{r\theta}$, $M_{yz} = -M_{r\phi}$) and $\phi$ the azimuth from the source to the station,
+The components are Z (up), R (horizontal, away from the source) and T (90° clockwise from R seen from above, ObsPy's `NE->RT`). With the moment tensor $M$ in north, east, down axes ($x$, $y$, $z$; from QuakeML's r, t, p order ([Conventions](conventions.qmd#moment-tensors-and-forces)) $M_{xx} = m_{tt}$, $M_{yy} = m_{pp}$, $M_{zz} = m_{rr}$, $M_{xy} = -m_{tp}$, $M_{xz} = m_{rt}$, $M_{yz} = -m_{rp}$) and $\phi$ the azimuth from the source to the station,
 
 $$
 \begin{aligned}
@@ -67,7 +67,7 @@ The interpolated basis traces are combined for the moment tensor and force at th
 
 - **Whole space against the closed form:** seismograms from a whole-space store at its nodes (`interpolation="nearest"`) match an independent implementation of Aki and Richards (2002, eqs. 4.23 and 4.29) to 1e-6 relative, for arbitrary moment tensors, forces and their sum, at arbitrary azimuths.
 - **Statics:** the static displacement of a force matches Kelvin's solution, and that of a moment tensor the spatial derivative of the force solution.
-- **Polarity:** first motions match ObsPy's far-field radiation pattern (`obspy.imaging.source.farfield`) for moment tensors in ObsPy's order.
+- **Polarity:** first motions match ObsPy's far-field radiation pattern (`obspy.imaging.source.farfield`) for moment tensors in QuakeML's r, t, p order.
 - **Rotation:** ZRT output matches ObsPy's `rotate_ne_rt` of the ZNE output.
 - **Resampling:** for a 1 s triangle source at nodes 1 km and 3 km from it, seismograms from a store at 100 Hz and 50 Hz, resampled to 50 Hz, match those of a 50 Hz store within 0.5 % of the peak; between nodes 2 m apart at 100 Hz and 10 Hz, the P arrival stays at its time. Other source durations and grids are not tested.
 - **Store round trip:** a store written and read back has the same `store_id` and gives identical seismograms.

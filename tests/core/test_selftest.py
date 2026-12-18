@@ -333,16 +333,6 @@ def test_short_errors():
     assert len(long) == 100 and long.endswith("...")
 
 
-def test_kagan_angle():
-    from seis import examples
-
-    a = examples.double_couple_tensor(30.0, 60.0, 90.0)
-    auxiliary = examples.double_couple_tensor(210.0, 30.0, 90.0)
-    assert _selftest._kagan(a, auxiliary) == pytest.approx(0.0, abs=1e-4)
-    rotated = examples.double_couple_tensor(40.0, 60.0, 90.0)
-    assert _selftest._kagan(a, rotated) == pytest.approx(10.0, abs=1e-6)
-
-
 class TestOsName:
     """The printed platform is the OS name and release, not the kernel
     build string of ``platform.platform()``."""

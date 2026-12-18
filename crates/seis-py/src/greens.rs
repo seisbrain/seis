@@ -314,9 +314,9 @@ fn corner_rows(
 /// component, time), t0, static float32 (node, component), slots int64,
 /// dt)``; source ``s`` has the terms ``source_offsets[s]`` to
 /// ``source_offsets[s + 1]``; term ``i`` is a moment tensor (``term_kind``
-/// 0; ``term_vector[i]`` in ObsPy's order Mrr, Mtt, Mpp, Mrt, Mrp, Mtp)
-/// or a force (1; east, north, up in the first three), with the weights
-/// ``term_weights[term_offsets[i]:term_offsets[i + 1]]``; pair ``p`` has
+/// 0; ``term_vector[i]`` in QuakeML's r, t, p order Mrr, Mtt, Mpp, Mrt,
+/// Mrp, Mtp) or a force (1; east, north, up in the first three), with the
+/// weights ``term_weights[term_offsets[i]:term_offsets[i + 1]]``; pair ``p`` has
 /// the corners of row ``p`` (a negative set ends them); group ``g`` sums
 /// the pairs ``group_offsets[g]`` to ``group_offsets[g + 1]``, rotated to
 /// Z, R, T for ``group_rotate[g]`` (NaN: Z, N, E) from ``group_start[g]``

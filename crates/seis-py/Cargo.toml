@@ -20,6 +20,7 @@ seis-hash = { path = "../seis-hash" }
 seis-hypodd = { path = "../seis-hypodd" }
 seis-hspec96 = { path = "../seis-hspec96" }
 seis-hypoinverse = { path = "../seis-hypoinverse" }
+seis-isola = { path = "../seis-isola" }
 seis-nonlinloc = { path = "../seis-nonlinloc" }
 seis-pick = { path = "../seis-pick" }
 seis-octo = { path = "../seis-octo" }

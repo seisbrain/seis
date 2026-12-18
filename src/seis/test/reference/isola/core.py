@@ -1,0 +1,203 @@
+"""Run ISOLA's ``isola_nocova``, ``isola_gr_xyz`` and ``isola_elemse``."""
+
+from __future__ import annotations
+
+import os
+
+import numpy as np
+import pandas as pd
+
+from seis.source.isola import io
+from seis.test.reference._programs import run_program
+from seis.test.reference._workdir import working_directory
+
+#: ISOLA's fixed record length (``NBO``, ``ntim``): every record and
+#: elementary seismogram has exactly this many samples.
+MAX_SAMPLES = 1024
+
+#: ISOLA's most stations (``NBS``, ``nrp``).
+MAX_STATIONS = 21
+
+
+def invert(
+    data,
+    elementary,
+    *,
+    dt: float,
+    freq_min,
+    freq_max,
+    weights=None,
+    mode: str = "deviatoric",
+    shift_first: int = -10,
+    shift_step: int = 1,
+    shift_last: int = 10,
+    data_variance: float = 1.0,
+    workdir: str | os.PathLike | None = None,
+    timeout: float | None = 600.0,
+) -> dict:
+    """
+    Run ``isola_nocova`` on records and elementary seismograms.
+
+    Parameters
+    ----------
+    data : array_like of float
+        Shape (station, 3, 1024): velocity records, NS, EW, Z, sample 0
+        at the origin time.
+    elementary : array_like of float
+        Shape (trial source, station, 3, 6, 1024): the seismograms of the
+        unit elements ``Mrr .. Mtp`` (`seis.source.isola.io.read_elemse_inputs()`).
+    dt : float
+        s.
+    freq_min, freq_max : float or array_like of float
+        The band per station (Hz): ISOLA's ``f1`` and ``f4``.
+    weights : array_like of float, optional
+        Shape (station, 3); all 1 if None.
+    mode : str, default "deviatoric"
+        `seis.source.isola.io.MODES`; ``"fixed"`` is not supported.
+    shift_first, shift_step, shift_last : int
+        The time shifts (samples), from ``shift_first`` to ``shift_last``.
+    data_variance : float, default 1
+        m².
+    workdir : path, optional
+        Keep the run's files there.
+    timeout : float, optional
+        Seconds.
+
+    Returns
+    -------
+    dict
+        ``inv1`` (`seis.source.isola.io.read_inv1()`), ``inv3``
+        (`seis.source.isola.io.read_inv3()`) and ``corr``
+        (`seis.source.isola.io.read_corr()`).
+    """
+    d = np.asarray(data, dtype=np.float64)
+    g = np.asarray(elementary, dtype=np.float64)
+    ns = d.shape[0]
+    if d.shape != (ns, 3, MAX_SAMPLES) or g.shape[1:] != (ns, 3, 6, MAX_SAMPLES):
+        raise ValueError(f"ISOLA takes records of exactly {MAX_SAMPLES} samples")
+    if ns > MAX_STATIONS:
+        raise ValueError(f"ISOLA takes at most {MAX_STATIONS} stations")
+    if mode == "fixed":
+        raise ValueError("the fixed mode is not supported")
+    w = np.ones((ns, 3)) if weights is None else np.asarray(weights, dtype=np.float64)
+    fmin = np.broadcast_to(np.asarray(freq_min, dtype=np.float64), (ns,))
+    fmax = np.broadcast_to(np.asarray(freq_max, dtype=np.float64), (ns,))
+    names = [f"S{i:02d}" for i in range(ns)]
+    with working_directory(workdir) as wd:
+        io.write_allstat(
+            pd.DataFrame(
+                {
+                    "station": names,
+                    "use": True,
+                    "weight_n": w[:, 0],
+                    "weight_e": w[:, 1],
+                    "weight_z": w[:, 2],
+                    "f1": fmin,
+                    "f2": fmin,
+                    "f3": fmax,
+                    "f4": fmax,
+                }
+            ),
+            wd / "allstat.dat",
+        )
+        settings = {
+            "mode": {v: k for k, v in io.MODES.items()}[mode],
+            "dt": dt,
+            "n_sources": g.shape[0],
+            "shift_first": shift_first,
+            "shift_step": shift_step,
+            "shift_last": shift_last,
+            "n_subevents": 1,
+            "band": (fmin[0], fmin[0], fmax[0], fmax[0]),
+            "data_variance": data_variance,
+        }
+        io.write_inpinv(settings, wd / "inpinv.dat")
+        (wd / "mechan.dat").write_text("\n")
+        for name, record in zip(names, d, strict=True):
+            io.write_raw(record, wd / f"{name}raw.dat", dt=dt)
+        for i, point in enumerate(g):
+            io.write_elemse(point, wd / f"elemse{i + 1:02d}.dat", dt=dt)
+        run_program("isola_nocova", cwd=wd, stdin="\n", timeout=timeout)
+        return {
+            "inv1": io.read_inv1(wd / "inv1.dat"),
+            "inv3": io.read_inv3(wd / "inv3.dat"),
+            "corr": io.read_corr(wd / "corr01.dat"),
+        }
+
+
+def elementary_seismograms(
+    velocity_model,
+    *,
+    north,
+    east,
+    depth: float,
+    dt: float,
+    xl: float | None = None,
+    nfreq: int = 512,
+    workdir: str | os.PathLike | None = None,
+    timeout: float | None = 600.0,
+) -> np.ndarray:
+    """
+    Run ``isola_gr_xyz`` and ``isola_elemse`` for one trial source.
+
+    Parameters
+    ----------
+    velocity_model : pandas.DataFrame
+        The columns of `seis.source.isola.io.read_crustal()`.
+    north, east : array_like of float
+        The stations' offsets from the epicentre (m).
+    depth : float
+        The source's depth below the model's top (m).
+    dt : float
+        s; the records last 1024 samples.
+    xl : float, optional
+        Bouchon's source spacing (m); twice the distance the fastest
+        P wave travels in the record, plus twice the farthest station, if
+        None.
+    nfreq : int, default 512
+        Frequencies computed.
+    workdir : path, optional
+        Keep the run's files there.
+    timeout : float, optional
+        Seconds per program.
+
+    Returns
+    -------
+    numpy.ndarray
+        Shape (station, 3, 6, 1024): the velocity seismograms of the unit
+        elements ``Mrr .. Mtp`` for a step of moment, NS, EW, Z.
+    """
+    x = np.atleast_1d(np.asarray(north, dtype=np.float64))
+    y = np.atleast_1d(np.asarray(east, dtype=np.float64))
+    ns = len(x)
+    if ns > MAX_STATIONS:
+        raise ValueError(f"ISOLA takes at most {MAX_STATIONS} stations")
+    tl = MAX_SAMPLES * dt
+    if xl is None:
+        xl = 2.0 * (
+            float(velocity_model["vp"].max()) * tl + float(np.hypot(x, y).max())
+        )
+    with working_directory(workdir) as wd:
+        io.write_crustal(velocity_model, wd / "crustal.dat")
+        (wd / "grdat.hed").write_text(
+            "&input\n"
+            f"nc={len(velocity_model)}\nnfreq={nfreq}\ntl={tl}\naw=1.0\n"
+            f"nr={ns}\nns=1\nxl={xl:.1f}\nikmax=100000\nuconv=0.1E-03\nfref=1.\n"
+            "/end\n"
+        )
+        (wd / "station.dat").write_text(
+            " Station co-ordinates\n x(N>0,km),y(E>0,km),z(km),azim.,dist.,stat.\n"
+            + "".join(
+                f"{a / 1000:12.4f} {b / 1000:12.4f} 0.0 0.0 0.0 S{i:02d}\n"
+                for i, (a, b) in enumerate(zip(x, y, strict=True))
+            )
+        )
+        (wd / "source.dat").write_text(
+            " Source parameters\n x(N>0,km),y(E>0,km),z(km),magnitude,date\n"
+            f"0.0 0.0 {depth / 1000:.4f} 5.0 '20000101'\n"
+        )
+        # a step of moment (7), no duration, velocity output (2)
+        (wd / "soutype.dat").write_text("7\n0.0\n0.0\n2\n")
+        run_program("isola_gr_xyz", cwd=wd, timeout=timeout)
+        run_program("isola_elemse", cwd=wd, timeout=timeout)
+        return io.read_elemse_inputs(wd / "elemse.dat", n_stations=ns)

@@ -1,0 +1,21 @@
+[package]
+name = "seis-isola"
+description = "ISOLA moment-tensor inversion: least squares over a space-time grid of trial centroids with data covariance, posterior sampling, Bayesian bootstrap and jackknife"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-core = { path = "../seis-core" }
+seis-source = { path = "../seis-source" }
+seis-waveform = { path = "../seis-waveform" }
+nalgebra = { version = "0.33", default-features = false, features = ["std"] }
+ndarray.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true

@@ -78,6 +78,9 @@ ORACLE_REQUIREMENTS = {"sourcespec": ("six",)}
 #: The HypoDD example data (``hypodd_examples``) is an oracle too.
 HYPODD_EXAMPLES = "hypodd_examples"
 
+#: So is ISOLA-BaBoo's Event20 example (``isola_example``).
+ISOLA_EXAMPLE = "isola_example"
+
 #: SeisDvv.jl, run through Julia (`seis.test.reference.dvv`), is the oracle of
 #: the dv/v measurements: ``SEIS_SEISDVV_PROJECT`` names its pinned Julia
 #: project and ``SEIS_JULIA`` the Julia executable (else ``julia`` on PATH).
@@ -93,14 +96,18 @@ def requires_reference(*names: str):
     """Mark a test that compares with the named oracles: reference programs
     (:data:`seis.test.reference._programs.PROGRAMS`, built by
     ``scripts/build_reference.sh`` and found through ``SEIS_BIN_DIR``),
-    :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES`, :data:`SEISDVV` or
-    :data:`TAUP_JAVA`.
+    :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES`, :data:`ISOLA_EXAMPLE`,
+    :data:`SEISDVV` or :data:`TAUP_JAVA`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
     them unless pytest runs with ``--oracle``, and then refuses to run when
     an oracle they name is missing (:func:`missing_oracles`).
     """
-    known = set(PROGRAMS) | set(ORACLE_PACKAGES) | {HYPODD_EXAMPLES, SEISDVV, TAUP_JAVA}
+    known = (
+        set(PROGRAMS)
+        | set(ORACLE_PACKAGES)
+        | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA}
+    )
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
     return pytest.mark.oracle(*names)
@@ -118,6 +125,19 @@ def hypodd_examples() -> Path | None:
             root = Path(directory).resolve().parent.parent
             candidates.append(root / "cmake/_deps/hypodd_upstream-src/examples")
     return next((c for c in candidates if (c / "example1").is_dir()), None)
+
+
+def isola_example() -> Path | None:
+    """ISOLA-BaBoo 2024's Event20 example: ``SEIS_ISOLA_EXAMPLE``, else the
+    download of the ISOLA build next to a directory of ``SEIS_BIN_DIR``."""
+    candidates = []
+    if os.environ.get("SEIS_ISOLA_EXAMPLE"):
+        candidates.append(Path(os.environ["SEIS_ISOLA_EXAMPLE"]))
+    for directory in os.environ.get("SEIS_BIN_DIR", "").split(os.pathsep):
+        if directory:
+            root = Path(directory).resolve().parent.parent
+            candidates.append(root / "cmake/_deps/isola_event20-src")
+    return next((c for c in candidates if (c / "invert/inpinv.dat").is_file()), None)
 
 
 def _package_version(name: str) -> str | None:
@@ -156,6 +176,13 @@ def missing_oracles(names) -> list[str]:
         problems.append(
             "the HypoDD example data is missing: set SEIS_HYPODD_EXAMPLES to its "
             "examples directory (the one holding example1), or build HypoDD with "
+            "scripts/build_reference.sh and set SEIS_BIN_DIR"
+        )
+    if ISOLA_EXAMPLE in names and isola_example() is None:
+        problems.append(
+            "ISOLA's Event20 example is missing: set SEIS_ISOLA_EXAMPLE to the "
+            "extracted EXAMPLE_Event20.zip of doi:10.5281/zenodo.16745285 (the "
+            "directory holding invert and green), or build ISOLA with "
             "scripts/build_reference.sh and set SEIS_BIN_DIR"
         )
     if SEISDVV in names:

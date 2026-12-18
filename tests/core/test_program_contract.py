@@ -221,7 +221,12 @@ PROGRAMS = {
         verb="moment_tensors",
         data=_isola_data,
         call=lambda f, x, d, **kw: f(
-            x, d.inventory, d.stream, store=d.store, **(d.kw | dict(n_bootstrap=0) | kw)
+            x,
+            d.inventory,
+            None,
+            d.stream,
+            store=d.store,
+            **(d.kw | dict(n_bootstrap=0) | kw),
         ),
         bad=(dict(horizontal_spacing=0.0), "horizontal_spacing"),
         summary=mechanisms,

@@ -558,8 +558,10 @@ def seismograms(
     store : Store
         A layered store.
     sources : Event, Source or list
-        An ObsPy Event (its preferred origin and moment tensor, or its
-        nodal plane with the scalar moment or Mw), a `seis.greens.source()`,
+        An ObsPy Event (its preferred origin, else its last, and moment
+        tensor, or its nodal plane with the scalar moment or Mw; the source
+        time function of a centroid origin is centred on its time), a
+        `seis.greens.source()`,
         or a list (or Catalog) of either: their seismograms are summed.
     stations : obspy.Inventory or pandas.DataFrame
         Anything `seis.core.stations.channel_table()` reads; one output per
@@ -1040,8 +1042,9 @@ def basis_seismograms(
     store : Store
         A layered store.
     location : Event, Source or tuple
-        Where the source is: an ObsPy Event or a `seis.greens.source()`
-        (its position, depth and origin time), or ``(latitude, longitude,
+        Where the source is: an ObsPy Event (its preferred origin, else its
+        last) or a `seis.greens.source()` (its position, depth and origin
+        time), or ``(latitude, longitude,
         depth)`` (degrees, m) with the origin time 1970-01-01.
     stations : obspy.Inventory or pandas.DataFrame
         As `seismograms()`.

@@ -117,6 +117,35 @@ def test_an_event_without_a_preferred_origin_takes_its_last():
     assert event_origin(ev) is last
     ev.preferred_origin_id = first.resource_id
     assert event_origin(ev) is first
+    # the reference origin needs a time: the first origin's does not stand in
+    ev = Event(origins=[first, Origin(latitude=0.1, longitude=0.2, depth=5000.0)])
+    with pytest.raises(ValueError, match="no origin with a time"):
+        event_source(ev)
+
+
+def test_a_centroid_time_is_the_middle_of_the_source_time_function():
+    """`seis.source.isola` writes a centroid origin, whose time is the middle
+    of its triangle or boxcar: the function starts half its duration earlier.
+    A step, or a hypocentre, starts at the origin time."""
+    tensor = Tensor(m_rr=1e15, m_tt=-1e15, m_pp=0.0, m_rt=0.0, m_rp=0.0, m_tp=0.0)
+
+    def start(origin_type, stf):
+        origin = Origin(
+            latitude=0.0, longitude=0.0, depth=3000.0, time=T, origin_type=origin_type
+        )
+        mt = MomentTensor(tensor=tensor, source_time_function=stf)
+        ev = Event(
+            origins=[origin], focal_mechanisms=[FocalMechanism(moment_tensor=mt)]
+        )
+        return event_source(ev).time - T
+
+    triangle = SourceTimeFunction(type="triangle", duration=1.5)
+    box = SourceTimeFunction(type="box car", duration=2.0)
+    assert start("centroid", triangle) == -0.75
+    assert start("centroid", box) == -1.0
+    assert start("centroid", None) == 0.0
+    assert start("hypocenter", triangle) == 0.0
+    assert start(None, box) == 0.0
 
 
 def test_event_sources():

@@ -14,6 +14,7 @@ import obspy
 from obspy.core.event import Event
 
 from seis.citations import cite
+from seis.core._events import reference_origin
 from seis.core._mechanism import tensor_from_planes
 from seis.source.core import seismic_moment
 
@@ -274,22 +275,31 @@ def _moment_magnitude(event: Event) -> float | None:
 
 
 def event_origin(event: Event):
-    """An ObsPy event's preferred (else last) origin, as the rest of seis
-    takes it (`seis.core.select`), which must have a position and a depth."""
-    origin = event.preferred_origin() or (event.origins[-1] if event.origins else None)
-    if origin is None or None in (origin.latitude, origin.longitude, origin.depth):
+    """An ObsPy event's reference origin (the preferred one, else the last,
+    as everywhere in seis), which must have a time, a position and a
+    depth."""
+    origin = reference_origin(event)
+    if origin is None or None in (
+        origin.time,
+        origin.latitude,
+        origin.longitude,
+        origin.depth,
+    ):
         raise ValueError(
-            f"event {event.resource_id} has no origin with a position and depth"
+            f"event {event.resource_id} has no origin with a time, position and depth"
         )
     return origin
 
 
 def event_source(event: Event) -> Source:
     """
-    The source of an ObsPy event: its preferred (else last) origin, and
-    its preferred (else first) focal mechanism's moment tensor, or its
+    The source of an ObsPy event: its reference origin (`event_origin()`),
+    and its preferred (else first) focal mechanism's moment tensor, or its
     first nodal plane with the scalar moment or Mw. A triangle or box car
     source time function of the moment tensor is kept; otherwise a step.
+    The function starts at the origin time, or half its duration before
+    it when the origin is a centroid (``origin_type="centroid"``, as
+    `seis.source.isola` writes it), whose time is the function's middle.
     """
     name = str(event.resource_id)
     origin = event_origin(event)
@@ -321,11 +331,14 @@ def event_source(event: Event) -> Source:
                 "scalar moment or Mw"
             )
         tensor = tensor_from_planes(plane.strike, plane.dip, plane.rake, m0)
+    start = origin.time
+    if duration is not None and str(origin.origin_type or "") == "centroid":
+        start = start - duration / 2
     return source(
         origin.latitude,
         origin.longitude,
         origin.depth,
-        origin.time,
+        start,
         moment_tensor=tensor,
         source_time_function=kind,
         duration=duration,

@@ -29,9 +29,9 @@ const SOURCE_DEPTH: f64 = 8000.0;
 const RECEIVER_DEPTHS: [f64; 2] = [0.0, SOURCE_DEPTH];
 /// The distances of the level receiver. At one depth nothing but QSEIS's
 /// Gaussian wavenumber taper damps the near field, which it smooths over
-/// half a P wavelength at the Nyquist frequency (1.5 km at 4 samples a
-/// second, QSEIS item 15): 3 km from the source the engines differ by up
-/// to 34 % of the peak, 10 km from it by 4 %. hspec96's statics, read late
+/// half a wavelength at the Nyquist frequency, of S in these solid layers
+/// (0.87 km at 4 samples a second, QSEIS item 15): 3 km from the source
+/// the engines differ by up to 34 % of the peak, 10 km from it by 4 %. hspec96's statics, read late
 /// in a long period, differ there by up to 7.5 % between windows (up to
 /// 39 % at `alp = ln 2`, whose lowest frequencies are capped below the
 /// wavenumbers of the free surface's reflection; hspec96 item 16). Beyond
@@ -39,8 +39,9 @@ const RECEIVER_DEPTHS: [f64; 2] = [0.0, SOURCE_DEPTH];
 const LEVEL_DISTANCES: [f64; 2] = [30e3, 100e3];
 const DISTANCES: [f64; 6] = [3e3, 10e3, 30e3, 100e3, 300e3, 1000e3];
 const WINDOWS: [f64; 4] = [10.0, 30.0, 100.0, 450.0];
-/// QSEIS's `aliasing_suppression` and hspec96's `alp` of the same damping
-/// per FFT period (the default `alp`, 2.5, for 0.1).
+/// QSEIS's `aliasing_suppression` and hspec96's `alp`: the engines'
+/// defaults (0.1, and 2.5 for e^-2.5 = 0.082), and one damping (0.5 and
+/// ln 2).
 const DAMPINGS: [(f64, f64); 2] = [(0.1, 2.5), (0.5, std::f64::consts::LN_2)];
 
 struct Layers {
@@ -236,8 +237,8 @@ fn tolerance(what: &str, r: f64, suppression: f64, level: bool) -> f64 {
         "hspec96 static" if level => 0.03,
         "hspec96 static" => 0.02,
         // The engines against each other. Within 10 km QSEIS's Gaussian
-        // wavenumber taper smooths the near field over half a P wavelength
-        // at the Nyquist frequency (1.5 to 2 km here), which hspec96
+        // wavenumber taper smooths the near field over half an S
+        // wavelength at the Nyquist frequency (0.87 km here), which hspec96
         // integrates analytically.
         "engines" | "same damping" if r <= 10e3 => 0.04,
         "engines" | "same damping" => 0.02,

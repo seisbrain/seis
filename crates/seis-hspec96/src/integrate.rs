@@ -184,8 +184,8 @@ fn solu(y1: &[C; 15], y2: &[C; 15], x1: f64, x2: f64, h: f64, fit: &[u8; 15]) ->
 /// ZDD RDD ZDS RDS TDS ZSS RSS TSS ZEX REX ZVF RVF ZHF RHF THF.
 type Sums = [C; 15];
 
-/// `intini`: start the sums at the analytic integrals of the trend, less
-/// what the sums of the trend's samples miss at k = 0 (`dk` the step).
+/// `intini`: start the sums at the analytic integrals of the trend, and add
+/// back what the sums subtract of it in excess at k = 0 (`dk` the step).
 fn initial(t: &Trend, j: &Jnk, r: f64, dk: f64) -> Sums {
     let (a, b, c) = (&t.a, &t.b, &t.c);
     let j0 = |i: usize| a[i] * j.j0k1 + b[i] * j.j0k2 + c[i] * j.j0k3;
@@ -214,12 +214,13 @@ fn initial(t: &Trend, j: &Jnk, r: f64, dk: f64) -> Sums {
         -((a[11] + a[14]) * j.j1km1r + (b[11] + b[14]) * j.j1k0r + (c[11] + c[14]) * j.j1k1r);
     s[13] = near + a[11] * j.j0k0 + b[11] * j.j0k1 + c[11] * j.j0k2;
     s[14] = near + a[14] * j.j0k0 + b[14] * j.j0k1 + c[14] * j.j0k2;
-    // The sums sample at (i + OFFSET) dk, which misses (1/2 - OFFSET) dk
-    // f(0) of an integrand f that is not zero at k = 0 (Euler-Maclaurin).
-    // The kernels' integrands are zero there (RHF's and THF's,
+    // The sums sample at (i + OFFSET) dk, which exceeds the integral of an
+    // integrand f by (1/2 - OFFSET) dk f(0) (Euler-Maclaurin). The
+    // kernels' integrands tend to zero there (RHF's and THF's,
     // +-(g11 - g14) / 2, as R and T are alike at k = 0), but not those of
-    // a trend of form 2 for g11 and g14, or of form 1 for ZVF (d), which
-    // this puts back
+    // a trend of form 2 for g11 and g14, or of form 1 for ZVF (d): the
+    // sums of kernel less trend subtract that much too much of the trend,
+    // which this adds back
     let end = (0.5 - OFFSET) * dk;
     s[10] += end * t.d;
     s[13] += end * 0.5 * (a[11] - a[14]);

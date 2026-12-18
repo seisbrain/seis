@@ -31,13 +31,16 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 | `velocity_model` | Travel times |
 |---|---|
 | `(vp, vs)` pair (m/s), or a 1D model with constant velocities | straight rays |
-| `real.travel_time_table(...)` | a table of times and their derivatives (constant velocities for now), read at its nearest node with first-order corrections |
-| `real.io.read_travel_time_table(path)` | REAL's own table file (`ttdb.txt`, e.g. from REAL's `taup_tt.py`); give `vp0` and `vs0`, the velocities of the windows |
+| `taup.travel_time_table(model, ...)` | a layered model's table of first arrivals (`seis.taup`); give `vp0` and `vs0`, the velocities of the windows |
+| `real.travel_time_table(...)` | a table of times and their derivatives for constant velocities, read at its nearest node with first-order corrections |
+| `real.io.read_travel_time_table(path)` | REAL's own table file (`ttdb.txt`, e.g. from REAL's `taup_tt.py`); give `vp0` and `vs0` |
 
-Layered models raise a `ValueError` for now: their tables need a ray tracer, which comes with seis's TauP. A table is a Dataset of `time`, `ray_parameter` and `vertical_slowness` (or `takeoff_angle`, from which REAL derives it) on the dims (phase, distance, depth) with phases `"P"` and `"S"`, the layout of TauP's tables. Until then, build a table with REAL's own script and read it:
+A layered model itself raises a `ValueError`: give its table. A table is a Dataset of `time`, `ray_parameter` and `vertical_slowness` (or `takeoff_angle`, from which REAL derives it) on the dims (phase, distance, depth) with phases `"P"` and `"S"`, the layout of TauP's tables; NaN marks a node without an arrival. Cover the stations' distances and the search depth:
 
 ```python
-table = real.io.read_travel_time_table("ttdb.txt")
+from seis import taup
+
+table = taup.travel_time_table(layered, max_distance=150_000.0, max_depth=30_000.0)
 events = real.associate(picks, ds.inventory, table, vp0=6200.0, vs0=3300.0)
 ```
 

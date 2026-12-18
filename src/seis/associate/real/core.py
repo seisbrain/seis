@@ -44,12 +44,12 @@ machine-learning picks (Zhang et al., 2022).
 #: Metres of a degree of arc (REAL's 111.19 km).
 _M_PER_DEGREE = float(_real.M_PER_DEGREE)
 
-#: Where a layered model goes until seis has a ray tracer for REAL.
+#: Where a layered model goes: its table.
 _LAYERED = (
-    "REAL takes constant velocities, a (vp, vs) pair, or a travel-time table "
-    "(seis.associate.real.travel_time_table(), or REAL's own table file through "
-    "seis.associate.real.io.read_travel_time_table()); layered models need a ray "
-    "tracer and come with seis's TauP"
+    "REAL takes constant velocities, a (vp, vs) pair, or a travel-time table; "
+    "give a layered model's table, seis.taup.travel_time_table(model, "
+    "max_distance=..., max_depth=...), with vp0 and vs0 (or REAL's own table "
+    "file through seis.associate.real.io.read_travel_time_table())"
 )
 
 #: The dims of a travel-time table Dataset's variables, and the phases REAL
@@ -779,8 +779,8 @@ def associate(
         `seis.io.as_velocity_model()`), or a travel-time table
         (`travel_time_table()`, or REAL's own table file through
         `seis.associate.real.io.read_travel_time_table()`). Layered models
-        raise ``ValueError``: they need a ray tracer, which comes with
-        seis's TauP.
+        raise ``ValueError``: give their table,
+        `seis.taup.travel_time_table()`, with ``vp0`` and ``vs0``.
     search_radius : float, optional
         Half-width of the grid of trial hypocentres around the initiating
         station (m along the surface, at REAL's 111.19 km a degree; REAL's
@@ -1025,11 +1025,11 @@ def travel_time_table(
     epicentral distances 0 to ``max_distance``, the P and S first-arrival
     times and their derivatives in distance (ray parameters) and depth
     (vertical slownesses), which REAL uses to correct the times of the
-    nearest node. Today the velocities must be constant (straight rays);
-    layered models come with seis's TauP. The layout is that of
-    ``seis.taup.travel_time_table()``, whose tables REAL reads too: their
-    vertical slownesses are derived from the ray parameters and takeoff
-    angles as REAL's table script does.
+    nearest node. The velocities must be constant (straight rays); the
+    table of a layered model is `seis.taup.travel_time_table()`'s, whose
+    layout this one has and which REAL reads as it is: its vertical
+    slownesses are derived from the ray parameters and takeoff angles as
+    REAL's table script does.
 
     Parameters
     ----------

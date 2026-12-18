@@ -12,7 +12,7 @@ import xarray as xr
 from real_helpers import FAST, M_PER_DEGREE, VP, VS, arc, arrays, picks, stations
 
 import seis.associate.real as real
-from seis import core
+from seis import core, taup
 from seis.associate.real import core as real_core
 from seis.associate.real import io as rio
 from seis.core.geo import gps2dist_azimuth
@@ -113,13 +113,18 @@ class TestAssociate:
         epi, dep, _ = _errors(ev.origins, ds.truth)
         assert epi.max() < 1_000 and dep.max() < 2_000
 
-    def test_layered_model_waits_for_taup(self, synthetic):
+    def test_layered_models_take_their_table(self, synthetic):
         ds, pk = synthetic
         layered = layered_model([0.0, 10_000.0], [5_000.0, 6_500.0], [2_900.0, 3_700.0])
-        with pytest.raises(ValueError, match="TauP"):
+        with pytest.raises(ValueError, match=r"seis\.taup\.travel_time_table"):
             real.associate(pk, ds.inventory, layered)
-        with pytest.raises(ValueError, match="TauP"):
+        with pytest.raises(ValueError, match=r"seis\.taup\.travel_time_table"):
             real.travel_time_table(layered, max_distance=1e5, max_depth=1e4)
+        table = taup.travel_time_table(
+            layered, max_distance=60_000.0, max_depth=20_000.0
+        )
+        out = real.associate(pk, ds.inventory, table, vp0=5_000.0, vs0=2_900.0, **FAST)
+        assert len(out.events) > 0
 
     def test_rejects_other_models(self, synthetic):
         ds, pk = synthetic
@@ -318,12 +323,12 @@ class TestTravelTimeTable:
         own = real.travel_time_table(
             (VP, VS), max_distance=150_000.0, max_depth=30_000.0
         )
-        taup = own.drop_vars("vertical_slowness").drop_attrs()
+        layout = own.drop_vars("vertical_slowness").drop_attrs()
         # reordered dims and an extra phase, as seis.taup may give them
-        taup = xr.concat(
-            [taup, taup.sel(phase=["P"]).assign_coords(phase=["Pn"])], "phase"
+        layout = xr.concat(
+            [layout, layout.sel(phase=["P"]).assign_coords(phase=["Pn"])], "phase"
         ).transpose("depth", "phase", "distance")
-        derived = real_core._vertical_slowness(taup).sel(phase=["P", "S"])
+        derived = real_core._vertical_slowness(layout).sel(phase=["P", "S"])
         expected = own.vertical_slowness
         np.testing.assert_allclose(derived.transpose(*expected.dims), expected,
                                    rtol=1e-12, atol=1e-18)  # fmt: skip
@@ -334,10 +339,46 @@ class TestTravelTimeTable:
         pk = _events_at(st, [3, 12, 21])
         kw = {**FAST, "vp0": VP, "vs0": VS}
         a = real.associate_arrays(**arrays(st, pk), velocity_model=own, **kw)
-        b = real.associate_arrays(**arrays(st, pk), velocity_model=taup, **kw)
+        b = real.associate_arrays(**arrays(st, pk), velocity_model=layout, **kw)
         assert len(a["time"]) == len(b["time"]) == 3
         for k in ("grid_depth", "grid_time", "latitude", "longitude", "depth", "rms"):
             np.testing.assert_allclose(a[k], b[k], rtol=1e-9, atol=1e-9, err_msg=k)
+
+    def test_seis_taup_tables(self, table_case):
+        """A table of `seis.taup.travel_time_table()` plugs in as it is. Its
+        vertical rays (distance 0, no ray parameter) get the source slowness
+        p / sin i of the nearest ray, which on TauP's sphere is (r / R) / v:
+        the factor that REAL's -p / tan i carries at every other node. It
+        finds the events of REAL's straight-ray table, at the same nodes; the
+        refined origins differ by the sphere's few ms (well within a grid
+        step of 2.5 km), with an RMS within 0.01 s."""
+        t = taup.travel_time_table(MODEL, max_distance=150_000.0, max_depth=30_000.0)
+        derived = real_core._vertical_slowness(t)
+        r = 6_371_000.0 - t["depth"].to_numpy()
+        for phase, v in (("P", VP), ("S", VS)):
+            at_zero = derived.sel(phase=phase, distance=0.0).to_numpy()
+            np.testing.assert_allclose(at_zero[1:], r[1:] / 6_371_000.0 / v, rtol=1e-9)
+        own = real.travel_time_table(
+            (VP, VS), max_distance=150_000.0, max_depth=30_000.0
+        )
+        kw = {**FAST, "vp0": VP, "vs0": VS}
+        st, pk, _ = table_case
+        near = _events_at(stations(), [3, 12, 21])
+        for s, p, n in ((st, pk, 6), (stations(), near, 3)):
+            a = real.associate_arrays(**arrays(s, p), velocity_model=own, **kw)
+            b = real.associate_arrays(**arrays(s, p), velocity_model=t, **kw)
+            assert len(a["time"]) == len(b["time"]) == n
+            for k in ("grid_latitude", "grid_longitude", "grid_depth"):
+                np.testing.assert_array_equal(a[k], b[k], err_msg=k)
+            for k, tol in (
+                ("grid_time", 0.01),
+                ("latitude", 0.005),
+                ("longitude", 0.005),
+                ("depth", 1000.0),
+                ("time", 0.1),
+            ):
+                np.testing.assert_allclose(a[k], b[k], rtol=0, atol=tol, err_msg=k)
+            assert (b["rms"] <= a["rms"] + 0.01).all()
 
     def test_nodes_without_an_arrival(self, table_case):
         st, pk, _ = table_case

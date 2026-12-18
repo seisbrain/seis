@@ -4,10 +4,13 @@ Write ``src/seis/pick/_registry.py``: the pretrained weights of
 
 For each supported weight of SeisBench's PhaseNet and EQTransformer (the
 latest version on SeisBench's host), the registry records where SeisBench
-serves its two files and their SHA-256, the graph template of seis-ml it
+serves its weights file and its SHA-256, the graph template of seis-ml it
 fills, the model's inputs and outputs (components, rate, window,
 normalisation, filter, labels) and SeisBench's defaults for annotating and
-picking, all as SeisBench computes them. Licences, training data and
+picking, all as SeisBench computes them from its metadata file (JSON),
+whose SHA-256 is recorded too. seis downloads the weights file only: all it
+needs of the metadata is in the registry, and the oracle tests check that
+the two agree. Licences, training data and
 citations are written here by hand, from the weights' docstrings.
 
 Run with SeisBench 0.13.0 and PyTorch 2.6 or newer (CPU) installed, with
@@ -140,9 +143,9 @@ def check_pins(cls, name: str, old: dict | None) -> None:
     if old is None:
         return
     pt, js = cls._pretrained_path(name, old["version"])
-    for kind, path in (("json", js), ("pt", pt)):
+    for path, (_, pin) in ((js, old["metadata"]), (pt, old["files"]["pt"])):
         if path.is_file():
-            assert sha256(path) == old["files"][kind][1], f"{path} is not pinned"
+            assert sha256(path) == pin, f"{path} is not pinned"
 
 
 def entry(model: str, name: str, old: dict | None) -> dict:
@@ -151,11 +154,22 @@ def entry(model: str, name: str, old: dict | None) -> dict:
     m = cls.from_pretrained(name)
     version = m.weights_version
     pt, js = cls._pretrained_path(name, version)
-    files = {}
-    for kind, path in (("json", js), ("pt", pt)):
-        files[kind] = (path.name, sha256(path))
+    files = {"pt": (pt.name, sha256(pt))}
+    metadata = (js.name, sha256(js))
     if old is not None and old["version"] == str(version):
-        assert files == old["files"], f"{model} {name}: the files changed"
+        same = files == old["files"] and metadata == old["metadata"]
+        assert same, f"{model} {name}: the files changed"
+    return {
+        "version": str(version),
+        "files": files,
+        "metadata": metadata,
+        **config(model, name, m),
+    }
+
+
+def config(model: str, name: str, m) -> dict:
+    """The registry's entry for SeisBench's model `m` of weights `name`, but
+    its files: what seis takes from SeisBench's metadata file."""
     args = {k: v[1] for k, v in m._annotate_args.items()}
     args.update(m.default_args)
     rate = float(m.sampling_rate)
@@ -189,8 +203,6 @@ def entry(model: str, name: str, old: dict | None) -> dict:
         licence = LICENCES.get((model, name), UNSTATED)
     cites = tuple(dict.fromkeys((PAPERS[model], *SEISBENCH, *data_cites)))
     return {
-        "version": str(version),
-        "files": files,
         "template": template(model, m),
         "labels": labels,
         "component_order": m.component_order,
@@ -237,11 +249,13 @@ def main():
         "``scripts/ml_registry.py`` from SeisBench "
         f"{seisbench.__version__}; do not edit).\n\n"
         "``URLS``: SeisBench's host and its mirror, each followed by\n"
-        "``<model>/<file>``. ``WEIGHTS``: by ``(model, weights)``, the files\n"
-        "(name and SHA-256), the graph template, the model's inputs and outputs,\n"
-        "SeisBench's defaults (seconds for ``overlap`` and ``blinding``), and the\n"
-        "training data, licence and citations. ``EXCLUDED``: SeisBench's weights\n"
-        'that need another architecture.\n"""\n\n'
+        "``<model>/<file>``. ``WEIGHTS``: by ``(model, weights)``, the file seis\n"
+        "downloads (name and SHA-256), SeisBench's metadata file the entry is\n"
+        "computed from (``metadata``: name and SHA-256; not downloaded), the\n"
+        "graph template, the model's inputs and outputs, SeisBench's defaults\n"
+        "(seconds for ``overlap`` and ``blinding``), and the training data,\n"
+        "licence and citations. ``EXCLUDED``: SeisBench's weights that need\n"
+        'another architecture.\n"""\n\n'
         f"URLS = {pprint.pformat(urls, width=80)}\n\n"
         f"WEIGHTS = {pprint.pformat(weights, width=80, sort_dicts=False)}\n\n"
         f"EXCLUDED = {pprint.pformat(EXCLUDED, width=80)}\n"

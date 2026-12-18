@@ -8,7 +8,6 @@ import collections
 import contextlib
 import hashlib
 import io
-import json
 import pickle
 import sys
 import types
@@ -140,19 +139,18 @@ def sha256(path: Path) -> str:
 
 def synthetic_entry(model: str, template: str, mirror: Path, seed: int = 0) -> dict:
     """Write random weights for `template` into `mirror/<model>/` as SeisBench
-    serves them (``synthetic.json.v1``, ``synthetic.pt.v1``) and return a
-    registry entry for them, like the entry of the model's ``original``."""
+    serves them (``synthetic.pt.v1``) and return a registry entry for them,
+    like the entry of the model's ``original``."""
     folder = mirror / model
     folder.mkdir(parents=True, exist_ok=True)
     pt = folder / "synthetic.pt.v1"
-    js = folder / "synthetic.json.v1"
     write_pt(pt, random_state(template, seed))
-    js.write_text(json.dumps({"docstring": "random weights", "version": "1"}))
     base = dict(_registry.WEIGHTS[(model, "original")])
     base.update(
         version="1",
         template=template,
-        files={"json": (js.name, sha256(js)), "pt": (pt.name, sha256(pt))},
+        files={"pt": (pt.name, sha256(pt))},
+        metadata=("synthetic.json.v1", "0" * 64),  # not downloaded
         training_data="none: random weights",
     )
     return base

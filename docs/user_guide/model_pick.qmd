@@ -98,10 +98,10 @@ info["training_data"], info["citations"], info["defaults"]["p_threshold"]
 
 Cite the model, SeisBench and the weight's training data: `seis citations` finds the functions you used, and the keys of `info["citations"]` are in `seis.citations`. `info["licence"]` gives the weight's licence; [About the deep-learning pickers](../about/model_pick.qmd#weights-and-licences) has them all.
 
-The files go to `~/.cache/seis/models` (or `$XDG_CACHE_HOME/seis/models`; `$SEIS_CACHE/models` when `SEIS_CACHE` is set), each checked against the SHA-256 seis pins. For a machine without internet access, fetch them beforehand, or copy the two files the error names into the directory it names:
+A weight is one file, which goes to `~/.cache/seis/models` (or `$XDG_CACHE_HOME/seis/models`; `$SEIS_CACHE/models` when `SEIS_CACHE` is set), checked against the SHA-256 seis pins. Cached files are readable as your umask allows, so one `SEIS_CACHE` on shared storage can serve a group. For a machine without internet access, fetch the weights beforehand, or copy the file the error names into the directory it names:
 
 ```python
-pick.weights.fetch("eqtransformer", "original")  # the directory of the two files
+pick.weights.fetch("eqtransformer", "original")  # the directory of its file
 ```
 
 ## Detections
@@ -136,7 +136,11 @@ XX.S000..PhaseNet_S | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z 
 
 ## Messy streams
 
-Gaps split a trace; overlapping traces of one channel merge where their samples agree. An instrument is the traces of one network, station and location code, so two location codes at one station are two instruments, each with its own picks. What SeisBench warns about comes as a `pick.ModelInputWarning`: parts shorter than the model's window (not annotated), overlapping traces that disagree (left out), stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`), and a band-pass that reaches a trace's Nyquist frequency (applied as a high-pass).
+Gaps split a trace; overlapping traces of one channel merge where their samples agree. An instrument is the traces of one network, station and location code, so two location codes at one station are two instruments, each with its own picks. What SeisBench warns about comes as a `pick.ModelInputWarning`, one per kind, so each can be filtered on its own:
+
+- `pick.ModelDataSkippedWarning`: parts shorter than the model's window (not annotated), and overlapping traces that disagree (left out).
+- `pick.ModelPreprocessingWarning`: a band-pass that reaches a trace's Nyquist frequency (applied as a high-pass).
+- `pick.ModelComponentsWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
 
 By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. Pass `strict=True` to annotate only where every component is recorded.
 

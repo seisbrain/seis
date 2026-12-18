@@ -32,7 +32,10 @@ from seis.pick._model import (
     model_pick_arrays,
 )
 from seis.pick._warnings import (
+    ModelComponentsWarning,
+    ModelDataSkippedWarning,
     ModelInputWarning,
+    ModelPreprocessingWarning,
     PickSkippedWarning,
     PickUncertaintyWarning,
     PickWarning,
@@ -73,7 +76,10 @@ __all__ = [
     "POLARITY_COMMENT",
     "POLARITY_METHODS",
     "POLARITY_STATUS",
+    "ModelComponentsWarning",
+    "ModelDataSkippedWarning",
     "ModelInputWarning",
+    "ModelPreprocessingWarning",
     "PickSkippedWarning",
     "PickUncertaintyWarning",
     "PickWarning",

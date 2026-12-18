@@ -17,7 +17,11 @@ from seis.core import warnings as aw
 from seis.core._params import reject_unknown
 from seis.core._traces import split_traces
 from seis.pick import weights as W
-from seis.pick._warnings import ModelInputWarning
+from seis.pick._warnings import (
+    ModelComponentsWarning,
+    ModelDataSkippedWarning,
+    ModelPreprocessingWarning,
+)
 from seis.waveform import Stream as SeisStream
 from seis.waveform import Trace as SeisTrace
 
@@ -175,21 +179,31 @@ def _samples(seconds: float, rate: float, name: str) -> int:
     return round(n)
 
 
-def _settings(model: str, weights, function: str, kind: str, params):
-    """The network, the registry entry and every keyword, checked and with
-    the weights' defaults, before anything is downloaded."""
+def _settings(model: str, weights, function: str, kind: str, params, stream):
+    """The network, the registry entry, every keyword (with the weights'
+    defaults, durations in samples) and the traces of `stream`, all checked
+    before anything is downloaded."""
     _, name, entry = W._entry(model, weights)
     if kind == "detection":
         _check_detection(model, entry["labels"])
     allowed = _ANNOTATE + _thresholds(kind, entry["labels"])
     given = _check(_keywords(function, params, allowed))
-    rate = entry["sampling_rate"]
+    traces = _traces(stream)
+    rate, n = entry["sampling_rate"], entry["in_samples"]
     values = {k: given.get(k, entry["defaults"].get(k)) for k in allowed}
-    values["overlap"] = _samples(values["overlap"], rate, "overlap")
-    values["blinding"] = tuple(
-        _samples(b, rate, "blinding") for b in values["blinding"]
-    )
-    return W._network(model, name), entry, values
+    overlap, blinding = values["overlap"], tuple(values["blinding"])
+    values["overlap"] = _samples(overlap, rate, "overlap")
+    if values["overlap"] >= n:
+        raise ValueError(
+            f"overlap must be below the window's {n / rate:g} s, got {overlap:g} s"
+        )
+    values["blinding"] = tuple(_samples(b, rate, "blinding") for b in blinding)
+    if max(values["blinding"]) > n:
+        raise ValueError(
+            f"blinding must be at most the window's {n / rate:g} s at each end, "
+            f"got {blinding[0]:g} s and {blinding[1]:g} s"
+        )
+    return W._network(model, name), entry, values, traces
 
 
 def _traces(stream) -> list[obspy.Trace]:
@@ -200,10 +214,9 @@ def _traces(stream) -> list[obspy.Trace]:
     return split_traces(stream)
 
 
-def _annotate(net, entry: dict, values: dict, stream) -> dict:
-    """seis-ml's annotate on the traces of `stream`, warning about what
-    SeisBench would warn about."""
-    traces = _traces(stream)
+def _annotate(net, entry: dict, values: dict, traces: list) -> dict:
+    """seis-ml's annotate on `traces`, warning about what SeisBench would
+    warn about."""
     columns = {
         "trace_network": [tr.stats.network for tr in traces],
         "trace_station": [tr.stats.station for tr in traces],
@@ -238,30 +251,45 @@ def _annotate(net, entry: dict, values: dict, stream) -> dict:
 
 
 def _warn(out: dict) -> None:
-    """One warning naming everything SeisBench would warn about."""
-    notes = []
-    if out["short_fragments"]:
-        notes.append(
-            "parts of the stream are shorter than the model's window or misaligned "
-            "and were not annotated"
+    """What SeisBench would warn about: one warning per kind."""
+    skipped = [
+        text
+        for flag, text in (
+            (
+                "short_fragments",
+                "parts of the stream shorter than the model's window or "
+                "misaligned were not annotated",
+            ),
+            (
+                "mismatching_records",
+                "overlapping traces of one channel disagreed and were left out",
+            ),
         )
-    if out["mismatching_records"]:
-        notes.append("overlapping traces of one channel disagreed and were left out")
-    if out["became_highpass"]:
-        notes.append(
-            "the model's band-pass reaches the Nyquist frequency of some traces: "
-            "a high-pass was applied instead"
+        if out[flag]
+    ]
+    if skipped:
+        aw.warn(ModelDataSkippedWarning, "; ".join(skipped))
+    adjusted = [
+        text
+        for flag, text in (
+            (
+                "became_highpass",
+                "the model's band-pass reaches the Nyquist frequency of some "
+                "traces: a high-pass was applied instead",
+            ),
+            ("one_sample", "resampling left a trace with a single sample"),
         )
-    if out["one_sample"]:
-        notes.append("resampling left a trace with a single sample")
-    if out["both_horizontals"]:
-        notes.append(
-            "stations with both 1 and N (or 2 and E) components, which are "
-            f"taken as one: {', '.join(out['both_horizontals'])}; select one or "
-            "pass flexible_horizontal_components=False"
-        )
-    if notes:
-        aw.warn(ModelInputWarning, "; ".join(notes))
+        if out[flag]
+    ]
+    if adjusted:
+        aw.warn(ModelPreprocessingWarning, "; ".join(adjusted))
+    aw.warn_events(
+        ModelComponentsWarning,
+        "have both 1 and N (or 2 and E) components, taken as one instrument "
+        "(select one, or pass flexible_horizontal_components=False)",
+        out["both_horizontals"],
+        noun="station(s)",
+    )
 
 
 def _rules(labels: tuple, values: dict, kind: str) -> list[tuple[int, float, str]]:
@@ -402,9 +430,10 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
 
         - ``p_threshold``, ``s_threshold`` : float. The probabilities a
           pick needs.
-        - ``overlap`` : float. Overlap of consecutive windows (s).
+        - ``overlap`` : float. Overlap of consecutive windows (s), below
+          the model's window.
         - ``blinding`` : tuple of float. The prediction left out at the
-          start and the end of each window (s).
+          start and the end of each window (s), each at most the window.
         - ``stacking`` : str. ``"avg"`` or ``"max"``: how overlapping
           windows are combined.
         - ``strict`` : bool. Annotate only where every component has data
@@ -439,10 +468,19 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
 
     Warns
     -----
-    ModelInputWarning
-        For what SeisBench warns about: fragments shorter than the window,
-        overlapping traces that disagree, stations with both 1 and N
-        components, a band-pass that became a high-pass.
+    ModelDataSkippedWarning
+        For fragments shorter than the model's window or misaligned (not
+        annotated) and overlapping traces of one channel that disagree
+        (left out).
+    ModelPreprocessingWarning
+        For a band-pass that reaches a trace's Nyquist frequency (applied
+        as a high-pass) and a resampling that leaves a single sample.
+    ModelComponentsWarning
+        For stations with both 1 and N (or 2 and E) components, taken as
+        one instrument.
+
+    All three are `ModelInputWarning`s: what SeisBench warns about, one
+    warning per kind and call.
 
     Examples
     --------
@@ -455,8 +493,10 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     if _is_seisbench(model, weights):
         traces, kwargs = _seisbench_call(model, stream, params, "pick")
         return _sort(_sb().pick(model, traces, **kwargs))
-    net, entry, values = _settings(model, weights, "model_pick", "pick", params)
-    ann = _annotate(net, entry, values, stream)
+    net, entry, values, traces = _settings(
+        model, weights, "model_pick", "pick", params, stream
+    )
+    ann = _annotate(net, entry, values, traces)
     return _sort(_sb()._table(_found(entry, values, "pick", ann)))
 
 
@@ -506,7 +546,7 @@ def model_detection(
     Warns
     -----
     ModelInputWarning
-        As `model_pick()`.
+        Its kinds, as `model_pick()`.
 
     Examples
     --------
@@ -519,10 +559,10 @@ def model_detection(
     if _is_seisbench(model, weights):
         traces, kwargs = _seisbench_call(model, stream, params, "detection")
         return _sort(_seisbench_detections(model, traces, kwargs))
-    net, entry, values = _settings(
-        model, weights, "model_detection", "detection", params
+    net, entry, values, traces = _settings(
+        model, weights, "model_detection", "detection", params, stream
     )
-    ann = _annotate(net, entry, values, stream)
+    ann = _annotate(net, entry, values, traces)
     return _sort(_sb()._table(_found(entry, values, "detection", ann)))
 
 
@@ -567,7 +607,7 @@ def model_characteristic(
     Warns
     -----
     ModelInputWarning
-        As `model_pick()`.
+        Its kinds, as `model_pick()`.
 
     Examples
     --------
@@ -581,10 +621,10 @@ def model_characteristic(
     if _is_seisbench(model, weights):
         traces, kwargs = _seisbench_call(model, stream, params, "characteristic")
         return _sb().characteristic(model, traces, **kwargs)
-    net, entry, values = _settings(
-        model, weights, "model_characteristic", "characteristic", params
+    net, entry, values, traces = _settings(
+        model, weights, "model_characteristic", "characteristic", params, stream
     )
-    return _annotation_stream(model, entry, _annotate(net, entry, values, stream))
+    return _annotation_stream(model, entry, _annotate(net, entry, values, traces))
 
 
 def _sort(df: pd.DataFrame) -> pd.DataFrame:

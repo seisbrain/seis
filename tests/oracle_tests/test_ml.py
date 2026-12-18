@@ -6,8 +6,10 @@ CPU torch) with every pretrained weight seis supports, on a messy stream.
 Run with ``pytest tests/oracle_tests/test_ml.py --oracle`` after
 ``pip install torch --index-url https://download.pytorch.org/whl/cpu`` and
 ``pip install seisbench==0.13.0``. seis downloads each weight into its cache
-(`seis.pick.weights.cache_dir()`) and checks it against its pins; SeisBench
-then reads the same files, copied into its own cache.
+(`seis.pick.weights.cache_dir()`) and checks it against its pin; SeisBench
+then reads the same file, copied into its own cache, with its metadata file,
+downloaded and checked against the pin the registry keeps for it. The
+registry's values are what SeisBench reads from each metadata file.
 
 The stream (`messy()`): six stations of `seis.examples.make_source()`
 records, at 100, 200 (SeisBench decimates) and 40 Hz (SeisBench resamples by
@@ -34,9 +36,11 @@ Tolerances:
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import logging
 import shutil
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -110,20 +114,45 @@ def messy():
     return out
 
 
+def _pinned(path, sha: str) -> bool:
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha
+
+
 def sb_model(model: str, weights: str):
-    """SeisBench's model, from the files seis downloaded and checked."""
+    """SeisBench's model, from the weights file seis downloaded and checked,
+    and SeisBench's metadata file, downloaded and checked against its pin."""
     import seisbench.models as sbm
 
     cls = {"phasenet": sbm.PhaseNet, "eqtransformer": sbm.EQTransformer}[model]
     entry = _registry.WEIGHTS[model, weights]
-    directory = W.fetch(model, weights)
     pt, js = cls._pretrained_path(weights, entry["version"])
-    for kind, dest in (("pt", pt), ("json", js)):
-        file, sha = entry["files"][kind]
-        if not dest.is_file() or hashlib.sha256(dest.read_bytes()).hexdigest() != sha:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(directory / file, dest)
+    pt.parent.mkdir(parents=True, exist_ok=True)
+    file, sha = entry["files"]["pt"]
+    if not _pinned(pt, sha):
+        shutil.copyfile(W.fetch(model, weights) / file, pt)
+    file, sha = entry["metadata"]
+    if not _pinned(js, sha):
+        W._download(f"{_registry.URLS[0]}{model}/{file}", js, sha)
     return cls.from_pretrained(weights, version_str=entry["version"]).eval()
+
+
+def _generator():
+    """``scripts/ml_registry.py``, which writes the registry."""
+    path = Path(__file__).resolve().parents[2] / "scripts" / "ml_registry.py"
+    spec = importlib.util.spec_from_file_location("ml_registry", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("key", WEIGHTS, ids=IDS)
+def test_the_registry_holds_what_seisbench_reads_from_its_metadata(key):
+    """Everything seis takes from a weight's metadata file (which it does
+    not download), as SeisBench reads that file."""
+    model, weights = key
+    config = _generator().config(model, weights, sb_model(model, weights))
+    entry = _registry.WEIGHTS[key]
+    assert config == {k: entry[k] for k in config}
 
 
 def quiet(f, *args, **kwargs):
@@ -430,6 +459,8 @@ def test_both_engines_warn_about_the_same(stream):
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
         model_characteristic(st, "phasenet")
-    (ours,) = [str(w.message) for w in seen if w.category is ModelInputWarning]
+    ours = " ".join(
+        str(w.message) for w in seen if issubclass(w.category, ModelInputWarning)
+    )
     assert theirs == set(KINDS)
     assert {k for k, v in KINDS.items() if v in ours} == theirs

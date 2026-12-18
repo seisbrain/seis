@@ -361,6 +361,9 @@ reference:
         - pick.weights.cache_dir
         - pick.weights.MODELS
         - pick.ModelInputWarning
+        - pick.ModelDataSkippedWarning
+        - pick.ModelPreprocessingWarning
+        - pick.ModelComponentsWarning
     - subtitle: SeisBench
       desc: Picks, detections and characteristic functions of SeisBench's deep-learning models as seis tables and streams.
       contents:

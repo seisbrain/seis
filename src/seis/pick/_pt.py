@@ -36,16 +36,19 @@ from pathlib import Path
 
 import numpy as np
 
-#: torch's storage classes and their numpy types.
+#: torch's storage classes and their numpy types, little-endian as
+#: ``torch.save`` writes them on every host seis builds for (a file says so
+#: in its ``byteorder`` member, which older files lack).
 _STORAGES = {
-    "FloatStorage": np.float32,
-    "DoubleStorage": np.float64,
-    "HalfStorage": np.float16,
-    "LongStorage": np.int64,
-    "IntStorage": np.int32,
-    "BoolStorage": np.bool_,
+    "FloatStorage": "<f4",
+    "DoubleStorage": "<f8",
+    "HalfStorage": "<f2",
+    "LongStorage": "<i8",
+    "IntStorage": "<i4",
+    "BoolStorage": "|b1",
 }
-_DTYPES = frozenset(np.dtype(t) for t in _STORAGES.values())
+#: The arrays' types: the same in the host's byte order.
+_DTYPES = frozenset(np.dtype(t).newbyteorder("=") for t in _STORAGES.values())
 
 #: The opcodes of a state dict's pickle (``torch.save`` writes protocol 2;
 #: the protocol 0 forms of the same operations are allowed too).
@@ -134,7 +137,7 @@ def _tensor(storage, offset, size, stride, budget: list[int]) -> np.ndarray:
     count = nbytes // storage.dtype.itemsize
     budget[0] -= nbytes
     if count == 0:
-        return np.zeros(size, dtype=storage.dtype)
+        return np.zeros(size, dtype=storage.dtype.newbyteorder("="))
     last = offset + sum((n - 1) * s for n, s in zip(size, stride, strict=True))
     if last >= storage.size:
         raise ValueError(f"a tensor reaches past its storage of {storage.size} values")
@@ -142,7 +145,7 @@ def _tensor(storage, offset, size, stride, budget: list[int]) -> np.ndarray:
     view = np.lib.stride_tricks.as_strided(
         storage[offset:], shape=size, strides=[s * item for s in stride]
     )
-    return np.array(view)
+    return view.astype(storage.dtype.newbyteorder("="))  # a copy
 
 
 def _check_opcodes(name: str, data: bytes) -> None:
@@ -198,6 +201,9 @@ def read_state_dict(source: str | os.PathLike | bytes) -> dict[str, np.ndarray]:
         if len(pickles) != 1 or pickles[0].count("/") != 1:
             raise ValueError(f"{name} holds no single <root>/data.pkl")
         root = pickles[0][: -len("data.pkl")]
+        order = f"{root}byteorder"
+        if order in zf.namelist() and zf.read(order) != b"little":
+            raise ValueError(f"{name} is not little-endian")
         storages: dict[str, np.ndarray] = {}
         budget = [MAX_STORAGE]  # bytes of storages and arrays left
 

@@ -4,15 +4,18 @@ The pretrained weights of `seis.pick.model_pick` and its siblings.
 The weights are SeisBench's (Woollam et al., 2022) for PhaseNet and
 EQTransformer: the originals of their authors, converted by SeisBench (MIT),
 and the models SeisBench and others trained on public datasets. seis bundles
-none of them. On first use a weight's two files (``<weights>.json.v<N>``
-and ``<weights>.pt.v<N>``) are downloaded from SeisBench's host, or its
-mirror, into the cache, checked against the SHA-256 that seis pins for them,
-and read without PyTorch into the network seis ships for the architecture.
+none of them. On first use a weight's file (``<weights>.pt.v<N>``) is
+downloaded from SeisBench's host, or its mirror, into the cache, checked
+against the SHA-256 that seis pins for it, and read without PyTorch into the
+network seis ships for the architecture. All else seis needs of a weight
+(its inputs, outputs and defaults) is in seis, taken from SeisBench's
+metadata file, which seis does not download.
 
 The cache is ``~/.cache/seis/models`` (``$XDG_CACHE_HOME/seis/models``
 where that is set), or ``$SEIS_CACHE/models`` when ``SEIS_CACHE`` is set.
-Offline, put the two files there yourself: the error names them, where to
-get them, and where they go.
+Its files are written as any other file, readable as the umask allows, so
+one cache can serve several users. Offline, put the file there yourself:
+the error names it, where to get it, and where it goes.
 
 ```python
 from seis import pick
@@ -29,7 +32,6 @@ import functools
 import hashlib
 import http.client
 import os
-import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -38,6 +40,7 @@ from typing import Any
 
 import pandas as pd
 
+from seis._seis import common as _common
 from seis.pick import _registry
 
 MODELS = MappingProxyType({"phasenet": "original", "eqtransformer": "original"})
@@ -90,7 +93,7 @@ def _entry(model: str, weights: str | None) -> tuple[str, str, dict[str, Any]]:
 
 
 def _directory(model: str, weights: str, entry: dict[str, Any]) -> Path:
-    """Each weight's files in a directory of their own."""
+    """Each weight's file in a directory of its own."""
     return cache_dir() / model / f"{weights}.v{entry['version']}"
 
 
@@ -125,31 +128,19 @@ def _cached(directory: Path, entry: dict[str, Any]) -> bool:
 
 
 def _download(url: str, dest: Path, sha256: str) -> None:
-    """Download `url` to `dest` through a temporary file in the same
-    directory, keeping it only if its SHA-256 is `sha256`."""
+    """Download `url` into memory (it is small) and write it to `dest`
+    atomically, only if its SHA-256 is `sha256`."""
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
-    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".part-")
-    try:
-        h = hashlib.sha256()
-        size = 0
-        with (
-            os.fdopen(fd, "wb") as out,
-            _OPENER.open(request, timeout=_TIMEOUT) as response,
-        ):
-            while block := response.read(_CHUNK):
-                size += len(block)
-                if size > _MAX_DOWNLOAD:
-                    raise OSError(f"{url} is larger than {_MAX_DOWNLOAD} bytes")
-                h.update(block)
-                out.write(block)
-        if h.hexdigest() != sha256:
-            raise OSError(
-                f"{url} has SHA-256 {h.hexdigest()}, not the {sha256} seis pins"
-            )
-        os.replace(tmp, dest)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    data = bytearray()
+    with _OPENER.open(request, timeout=_TIMEOUT) as response:
+        while block := response.read(_CHUNK):
+            data += block
+            if len(data) > _MAX_DOWNLOAD:
+                raise OSError(f"{url} is larger than {_MAX_DOWNLOAD} bytes")
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != sha256:
+        raise OSError(f"{url} has SHA-256 {digest}, not the {sha256} seis pins")
+    _common.write_file(dest, data)
 
 
 def fetch(model: str, weights: str | None = None) -> Path:
@@ -167,17 +158,17 @@ def fetch(model: str, weights: str | None = None) -> Path:
     Returns
     -------
     pathlib.Path
-        The directory holding the weight's two files.
+        The directory holding the weight's file.
 
     Raises
     ------
     ValueError
         For an unknown model or weight.
     OSError
-        When a file cannot be downloaded from SeisBench's host or its mirror
-        (offline, say), or a cached or downloaded file is not the one seis
-        pins (its SHA-256 differs). The message names the files, where to
-        download them and where to put them.
+        When the file cannot be downloaded from SeisBench's host or its
+        mirror (offline, say), or a cached or downloaded file is not the one
+        seis pins (its SHA-256 differs). The message names the file, where
+        to download it and where to put it.
 
     Examples
     --------
@@ -214,7 +205,7 @@ def fetch(model: str, weights: str | None = None) -> Path:
         raise OSError(
             f"cannot download the {model} weights {name!r}:\n"
             + "".join(f"  {e}\n" for _, _, errors in failed for e in errors)
-            + f"Download these files and put them in {directory}/:\n"
+            + f"Download it and put it in {directory}/:\n"
             + "\n".join(f"  {url}" for _, url, _ in failed)
         )
     return directory
@@ -229,7 +220,7 @@ def available() -> pd.DataFrame:
     pandas.DataFrame
         One row per weight: ``model``, ``weights`` (its name),
         ``version``, ``sampling_rate`` (Hz), ``component_order``,
-        ``training_data``, ``licence`` and ``cached`` (whether its files are
+        ``training_data``, ``licence`` and ``cached`` (whether its file is
         in the cache).
 
     Examples
@@ -280,8 +271,8 @@ def info(model: str, weights: str | None = None) -> dict[str, Any]:
         ``window`` (s), ``labels`` (the classes of its probabilities, in
         order); ``defaults``, the keywords of `seis.pick.model_pick()` and
         its siblings as SeisBench sets them for the weight (``overlap``
-        and ``blinding`` in s); ``files``, the two files and their SHA-256;
-        ``directory``, where they are cached, and ``cached``.
+        and ``blinding`` in s); ``files``, the file seis downloads and its
+        SHA-256; ``directory``, where it is cached, and ``cached``.
 
     Examples
     --------

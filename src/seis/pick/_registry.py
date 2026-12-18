@@ -2,11 +2,13 @@
 ``scripts/ml_registry.py`` from SeisBench 0.13.0; do not edit).
 
 ``URLS``: SeisBench's host and its mirror, each followed by
-``<model>/<file>``. ``WEIGHTS``: by ``(model, weights)``, the files
-(name and SHA-256), the graph template, the model's inputs and outputs,
-SeisBench's defaults (seconds for ``overlap`` and ``blinding``), and the
-training data, licence and citations. ``EXCLUDED``: SeisBench's weights
-that need another architecture.
+``<model>/<file>``. ``WEIGHTS``: by ``(model, weights)``, the file seis
+downloads (name and SHA-256), SeisBench's metadata file the entry is
+computed from (``metadata``: name and SHA-256; not downloaded), the
+graph template, the model's inputs and outputs, SeisBench's defaults
+(seconds for ``overlap`` and ``blinding``), and the training data,
+licence and citations. ``EXCLUDED``: SeisBench's weights that need
+another architecture.
 """
 
 URLS = (
@@ -18,15 +20,15 @@ WEIGHTS = {
     ("phasenet", "aq2009"): {
         "version": "1",
         "files": {
-            "json": (
-                "aq2009.json.v1",
-                "9bb3374b94471c77c26ec7119affdb11c91dd8f74652b34ff60b478aa0b14c47",
-            ),
             "pt": (
                 "aq2009.pt.v1",
                 "302cef33ded8ee41333487539482df19d52d2fb93ac6b8d8f4f4497700f7641f",
-            ),
+            )
         },
+        "metadata": (
+            "aq2009.json.v1",
+            "9bb3374b94471c77c26ec7119affdb11c91dd8f74652b34ff60b478aa0b14c47",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -61,15 +63,15 @@ WEIGHTS = {
     ("phasenet", "diting"): {
         "version": "2",
         "files": {
-            "json": (
-                "diting.json.v2",
-                "b7840eb1cb986ce027862a595f49ef49021762abe4d278cf652d89cac74e5399",
-            ),
             "pt": (
                 "diting.pt.v2",
                 "a0e39e9af526709dd3d1a867bff3467cf4d3719f29219d8701b5214f48164deb",
-            ),
+            )
         },
+        "metadata": (
+            "diting.json.v2",
+            "b7840eb1cb986ce027862a595f49ef49021762abe4d278cf652d89cac74e5399",
+        ),
         "template": "phasenet",
         "labels": ("N", "P", "S"),
         "component_order": "ZNE",
@@ -104,15 +106,15 @@ WEIGHTS = {
     ("phasenet", "ethz"): {
         "version": "2",
         "files": {
-            "json": (
-                "ethz.json.v2",
-                "70189b12602b36e0e71c477a3fba1cd95f19a47c7a7ba8066d4931150bbc8fe5",
-            ),
             "pt": (
                 "ethz.pt.v2",
                 "89cb5ff3272ea91df7d6a3c347fdd067f5a6c2aab91aa884c448a93a482cd848",
-            ),
+            )
         },
+        "metadata": (
+            "ethz.json.v2",
+            "70189b12602b36e0e71c477a3fba1cd95f19a47c7a7ba8066d4931150bbc8fe5",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -146,15 +148,15 @@ WEIGHTS = {
     ("phasenet", "geofon"): {
         "version": "2",
         "files": {
-            "json": (
-                "geofon.json.v2",
-                "212d4d8b79b8a9acfc0a473b091a3d3c22f7922b8600a918c39a9f00eba7bfa6",
-            ),
             "pt": (
                 "geofon.pt.v2",
                 "e9d91bb76d61e94c8cd2b903c1258803ecb0ad60866905ed8cd99f7471283b47",
-            ),
+            )
         },
+        "metadata": (
+            "geofon.json.v2",
+            "212d4d8b79b8a9acfc0a473b091a3d3c22f7922b8600a918c39a9f00eba7bfa6",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -188,15 +190,15 @@ WEIGHTS = {
     ("phasenet", "instance"): {
         "version": "2",
         "files": {
-            "json": (
-                "instance.json.v2",
-                "d0f33eb054818b6eef1dcf090947f7239b68f290c2e9180d9a807df325300182",
-            ),
             "pt": (
                 "instance.pt.v2",
                 "dddcc3d872106a8cd2013ce7a035c972a7f435749b5c02a015efd5ce3767da6d",
-            ),
+            )
         },
+        "metadata": (
+            "instance.json.v2",
+            "d0f33eb054818b6eef1dcf090947f7239b68f290c2e9180d9a807df325300182",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -232,15 +234,15 @@ WEIGHTS = {
     ("phasenet", "iquique"): {
         "version": "2",
         "files": {
-            "json": (
-                "iquique.json.v2",
-                "966321c03b91a5558e2af9c0ca13026a561b73e32ff40a1896e33559d05029d5",
-            ),
             "pt": (
                 "iquique.pt.v2",
                 "4b7768a1a79f114cea0caa2f67fbba0085b2e2e9f164a281111960d244b090b2",
-            ),
+            )
         },
+        "metadata": (
+            "iquique.json.v2",
+            "966321c03b91a5558e2af9c0ca13026a561b73e32ff40a1896e33559d05029d5",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -276,15 +278,15 @@ WEIGHTS = {
     ("phasenet", "jma"): {
         "version": "1",
         "files": {
-            "json": (
-                "jma.json.v1",
-                "0add806da592a261da3665cb77b2d094643f4d8bcec4fb705c80733efab298f8",
-            ),
             "pt": (
                 "jma.pt.v1",
                 "422f478f7b3a2a8e96a42c6011dfab3e18a4c4ae87e702bf26b8c520273b6b04",
-            ),
+            )
         },
+        "metadata": (
+            "jma.json.v1",
+            "0add806da592a261da3665cb77b2d094643f4d8bcec4fb705c80733efab298f8",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -319,15 +321,15 @@ WEIGHTS = {
     ("phasenet", "lendb"): {
         "version": "2",
         "files": {
-            "json": (
-                "lendb.json.v2",
-                "94e2118f8870df2b97682b40e80dde23fd649cd20076eb9320f618788f8b4a5c",
-            ),
             "pt": (
                 "lendb.pt.v2",
                 "13381b67a8cd1b3ff50dec1ebfd4a445e72cc9f419d1a0d4077a773bc616bbf2",
-            ),
+            )
         },
+        "metadata": (
+            "lendb.json.v2",
+            "94e2118f8870df2b97682b40e80dde23fd649cd20076eb9320f618788f8b4a5c",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -362,15 +364,15 @@ WEIGHTS = {
     ("phasenet", "neic"): {
         "version": "2",
         "files": {
-            "json": (
-                "neic.json.v2",
-                "61698db6219bf456ca3fd9faf244142773f7836031f80bccfda7e7e83f54a8a4",
-            ),
             "pt": (
                 "neic.pt.v2",
                 "1a0ff41c57a9eef9ff2709f59bf669efeefeb20883cb14e9ac943453ffe57307",
-            ),
+            )
         },
+        "metadata": (
+            "neic.json.v2",
+            "61698db6219bf456ca3fd9faf244142773f7836031f80bccfda7e7e83f54a8a4",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -405,15 +407,15 @@ WEIGHTS = {
     ("phasenet", "original"): {
         "version": "2",
         "files": {
-            "json": (
-                "original.json.v2",
-                "33a2540c49b87ebc78fe7a913c4d369f394d21b03f2a791713a23eb512b4e282",
-            ),
             "pt": (
                 "original.pt.v2",
                 "184dd85b896eebf8d5967ee15a722a477fa2e4ce479a3b113ecbcb8a6419113f",
-            ),
+            )
         },
+        "metadata": (
+            "original.json.v2",
+            "33a2540c49b87ebc78fe7a913c4d369f394d21b03f2a791713a23eb512b4e282",
+        ),
         "template": "phasenet",
         "labels": ("N", "P", "S"),
         "component_order": "ENZ",
@@ -449,15 +451,15 @@ WEIGHTS = {
     ("phasenet", "phasenet_sn"): {
         "version": "1",
         "files": {
-            "json": (
-                "phasenet_sn.json.v1",
-                "6133626ed03b7b2b44d1b5ec10af1848006802190d552631ec48ff26761e3ca3",
-            ),
             "pt": (
                 "phasenet_sn.pt.v1",
                 "81d939bb7a14d58723baf9755b7a08795eeec1391a275efe685cc00c4b3f8042",
-            ),
+            )
         },
+        "metadata": (
+            "phasenet_sn.json.v1",
+            "6133626ed03b7b2b44d1b5ec10af1848006802190d552631ec48ff26761e3ca3",
+        ),
         "template": "phasenet",
         "labels": ("N", "P", "S"),
         "component_order": "ENZ",
@@ -494,15 +496,15 @@ WEIGHTS = {
     ("phasenet", "pisdl"): {
         "version": "1",
         "files": {
-            "json": (
-                "pisdl.json.v1",
-                "9051fb76627399f79cdc671543939d6a7ed2a5b1ae140d45af0fd53ed27fac4e",
-            ),
             "pt": (
                 "pisdl.pt.v1",
                 "b1c743beb3e3086a28fce79740c4bf6c00a141153bb253ba9d8da20efa9c9c7d",
-            ),
+            )
         },
+        "metadata": (
+            "pisdl.json.v1",
+            "9051fb76627399f79cdc671543939d6a7ed2a5b1ae140d45af0fd53ed27fac4e",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -537,15 +539,15 @@ WEIGHTS = {
     ("phasenet", "scedc"): {
         "version": "2",
         "files": {
-            "json": (
-                "scedc.json.v2",
-                "be5382732f673ba802ac1ad684e39aba725db6e2740a19d6743af29b69ba33f6",
-            ),
             "pt": (
                 "scedc.pt.v2",
                 "c71b8857cde02cd4d0ab6e3d5e429b16ae82cfd9e39928bef9ec229a4a64502c",
-            ),
+            )
         },
+        "metadata": (
+            "scedc.json.v2",
+            "be5382732f673ba802ac1ad684e39aba725db6e2740a19d6743af29b69ba33f6",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -580,15 +582,15 @@ WEIGHTS = {
     ("phasenet", "stead"): {
         "version": "2",
         "files": {
-            "json": (
-                "stead.json.v2",
-                "a500dd76b8507a96da36e8cbf6b1051f29fd71fd5d5fc1be450ac9020634e00c",
-            ),
             "pt": (
                 "stead.pt.v2",
                 "761c46496139e9917a7480ff56f660914124c806511ea794f0005518358b09ec",
-            ),
+            )
         },
+        "metadata": (
+            "stead.json.v2",
+            "a500dd76b8507a96da36e8cbf6b1051f29fd71fd5d5fc1be450ac9020634e00c",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -623,15 +625,15 @@ WEIGHTS = {
     ("phasenet", "volpick"): {
         "version": "1",
         "files": {
-            "json": (
-                "volpick.json.v1",
-                "b8f8d003970e0e6729555344bc0ca5f5aec662e567fd3e142de1bfea5d1714c5",
-            ),
             "pt": (
                 "volpick.pt.v1",
                 "53f5db1adfbe3609888c08b05fe75fe68a16941e6c32ef9bdb221aa3bcecdc50",
-            ),
+            )
         },
+        "metadata": (
+            "volpick.json.v1",
+            "b8f8d003970e0e6729555344bc0ca5f5aec662e567fd3e142de1bfea5d1714c5",
+        ),
         "template": "phasenet",
         "labels": ("P", "S", "N"),
         "component_order": "ZNE",
@@ -667,15 +669,15 @@ WEIGHTS = {
     ("eqtransformer", "ethz"): {
         "version": "2",
         "files": {
-            "json": (
-                "ethz.json.v2",
-                "c41f3aad7ed7cd3030a8eed7b9fe80b96d6a21bec85387ac0de9dc4200a3c89e",
-            ),
             "pt": (
                 "ethz.pt.v2",
                 "3c5b7d687fd3572027719655ac3f10fa03e14f4250da51ada499a2d3b2b329b4",
-            ),
+            )
         },
+        "metadata": (
+            "ethz.json.v2",
+            "c41f3aad7ed7cd3030a8eed7b9fe80b96d6a21bec85387ac0de9dc4200a3c89e",
+        ),
         "template": "eqtransformer",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",
@@ -711,15 +713,15 @@ WEIGHTS = {
     ("eqtransformer", "geofon"): {
         "version": "2",
         "files": {
-            "json": (
-                "geofon.json.v2",
-                "b57ab47f60603a4eca8e73c097b1a1115b19851901875e31c550f29f60311d36",
-            ),
             "pt": (
                 "geofon.pt.v2",
                 "631e513429826c22e31275bc6fd03dde64c083a76c5c966dfe9bd52128031c8c",
-            ),
+            )
         },
+        "metadata": (
+            "geofon.json.v2",
+            "b57ab47f60603a4eca8e73c097b1a1115b19851901875e31c550f29f60311d36",
+        ),
         "template": "eqtransformer",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",
@@ -755,15 +757,15 @@ WEIGHTS = {
     ("eqtransformer", "instance"): {
         "version": "2",
         "files": {
-            "json": (
-                "instance.json.v2",
-                "02238489868cb12a91e4079c2edb722e8a7d56f721a5432f1c96ddf58b6ece6b",
-            ),
             "pt": (
                 "instance.pt.v2",
                 "78f7b98b030019e352bcbdb75fa49755c704252747176a0e1f02df3bb39d6261",
-            ),
+            )
         },
+        "metadata": (
+            "instance.json.v2",
+            "02238489868cb12a91e4079c2edb722e8a7d56f721a5432f1c96ddf58b6ece6b",
+        ),
         "template": "eqtransformer",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",
@@ -800,15 +802,15 @@ WEIGHTS = {
     ("eqtransformer", "iquique"): {
         "version": "2",
         "files": {
-            "json": (
-                "iquique.json.v2",
-                "8c73fcb4f9ecf0ca8593285eb339673bfed863b77089f13da8aa99f907a0834c",
-            ),
             "pt": (
                 "iquique.pt.v2",
                 "b091591fde88c706f948544f83d711dde921671012315d8cd27de005191b9b0f",
-            ),
+            )
         },
+        "metadata": (
+            "iquique.json.v2",
+            "8c73fcb4f9ecf0ca8593285eb339673bfed863b77089f13da8aa99f907a0834c",
+        ),
         "template": "eqtransformer",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",
@@ -845,15 +847,15 @@ WEIGHTS = {
     ("eqtransformer", "lendb"): {
         "version": "2",
         "files": {
-            "json": (
-                "lendb.json.v2",
-                "8ebd4881a519c63a72f965205fb227e4f9a497e1e8c363d9fc77985ad0df2566",
-            ),
             "pt": (
                 "lendb.pt.v2",
                 "6581c86db65dd543cdfdb4819d14b1e341cdf2e6de5c6eae1dcb84d799f72933",
-            ),
+            )
         },
+        "metadata": (
+            "lendb.json.v2",
+            "8ebd4881a519c63a72f965205fb227e4f9a497e1e8c363d9fc77985ad0df2566",
+        ),
         "template": "eqtransformer",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",
@@ -890,15 +892,15 @@ WEIGHTS = {
     ("eqtransformer", "neic"): {
         "version": "2",
         "files": {
-            "json": (
-                "neic.json.v2",
-                "fe8152d7dd83e1a6f1fabf3bd4463daa884849f585769c0cd0cf227aa59924d3",
-            ),
             "pt": (
                 "neic.pt.v2",
                 "19a8f44c966768b13f0d42e21ce2c34c58eecb04bd6ab8a53b9cd458e2ceab1b",
-            ),
+            )
         },
+        "metadata": (
+            "neic.json.v2",
+            "fe8152d7dd83e1a6f1fabf3bd4463daa884849f585769c0cd0cf227aa59924d3",
+        ),
         "template": "eqtransformer",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",
@@ -935,15 +937,15 @@ WEIGHTS = {
     ("eqtransformer", "original"): {
         "version": "3",
         "files": {
-            "json": (
-                "original.json.v3",
-                "e499eeee66e3e86e19caee0f640d6d3ab26b4a99142b9d73d75b078f18df389b",
-            ),
             "pt": (
                 "original.pt.v3",
                 "c363c59dfb4562ba3b1356fb03dc9c776bbcfe3384b5db22e5ee3689de0a4df9",
-            ),
+            )
         },
+        "metadata": (
+            "original.json.v3",
+            "e499eeee66e3e86e19caee0f640d6d3ab26b4a99142b9d73d75b078f18df389b",
+        ),
         "template": "eqtransformer_conservative",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",
@@ -981,15 +983,15 @@ WEIGHTS = {
     ("eqtransformer", "original_nonconservative"): {
         "version": "1",
         "files": {
-            "json": (
-                "original_nonconservative.json.v1",
-                "6011413946a683b7c82da194f1a3c0ebade3e331e30b30590c412b15c5fb3404",
-            ),
             "pt": (
                 "original_nonconservative.pt.v1",
                 "2b9d843994429f73ce6eb5c94d40c75972032d4cdb660d29a1fa8ead6ac357d0",
-            ),
+            )
         },
+        "metadata": (
+            "original_nonconservative.json.v1",
+            "6011413946a683b7c82da194f1a3c0ebade3e331e30b30590c412b15c5fb3404",
+        ),
         "template": "eqtransformer_nonconservative",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",
@@ -1030,15 +1032,15 @@ WEIGHTS = {
     ("eqtransformer", "scedc"): {
         "version": "2",
         "files": {
-            "json": (
-                "scedc.json.v2",
-                "813cbf44b1dd10561b31aca9bec17264d099e3f8c1f44cfccd59739e44045621",
-            ),
             "pt": (
                 "scedc.pt.v2",
                 "c4b5b346ebdb630fcc92b3469613185e4c9e1d5e3bf304665dd09d126ab80b75",
-            ),
+            )
         },
+        "metadata": (
+            "scedc.json.v2",
+            "813cbf44b1dd10561b31aca9bec17264d099e3f8c1f44cfccd59739e44045621",
+        ),
         "template": "eqtransformer",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",
@@ -1075,15 +1077,15 @@ WEIGHTS = {
     ("eqtransformer", "stead"): {
         "version": "2",
         "files": {
-            "json": (
-                "stead.json.v2",
-                "11c8f429dc5c5714ad010389e1824b9b18a6d192db06f413d972dbaa54b3c68a",
-            ),
             "pt": (
                 "stead.pt.v2",
                 "a7c0dead4bfc07df2e316e9230c28250f356841135ef13ccd4db33ed1a15c62e",
-            ),
+            )
         },
+        "metadata": (
+            "stead.json.v2",
+            "11c8f429dc5c5714ad010389e1824b9b18a6d192db06f413d972dbaa54b3c68a",
+        ),
         "template": "eqtransformer",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",
@@ -1120,15 +1122,15 @@ WEIGHTS = {
     ("eqtransformer", "volpick"): {
         "version": "1",
         "files": {
-            "json": (
-                "volpick.json.v1",
-                "e26a52e344780ae8e729365ffd9bb33bface29b7b497345be24a8d8437ab83d6",
-            ),
             "pt": (
                 "volpick.pt.v1",
                 "edf08221cfc30cd9319c806de1740ad22b2a46a42cf33d3631a64e437b8e4ebd",
-            ),
+            )
         },
+        "metadata": (
+            "volpick.json.v1",
+            "e26a52e344780ae8e729365ffd9bb33bface29b7b497345be24a8d8437ab83d6",
+        ),
         "template": "eqtransformer",
         "labels": ("Detection", "P", "S"),
         "component_order": "ZNE",

@@ -10,6 +10,7 @@ import io
 import json
 import os
 import pickle
+import stat
 import subprocess
 import sys
 import threading
@@ -44,7 +45,7 @@ def test_fetch_downloads_once_from_the_first_host_that_answers(synthetic):
     directory = W.fetch("phasenet", "synthetic")
     assert directory == W.cache_dir() / "phasenet" / "synthetic.v1"
     files = sorted(p.name for p in directory.iterdir())
-    assert files == ["synthetic.json.v1", "synthetic.pt.v1"]  # no partial files
+    assert files == ["synthetic.pt.v1"]  # no metadata, no partial files
     stamp = (directory / "synthetic.pt.v1").stat().st_mtime_ns
     assert W.fetch("phasenet", "synthetic") == directory
     assert (directory / "synthetic.pt.v1").stat().st_mtime_ns == stamp
@@ -100,19 +101,30 @@ def test_redirects_are_followed_without_reading_their_bodies(
         server.shutdown()
         server.server_close()  # joins the handlers
         thread.join()
-    assert len(sent) == 2
+    assert len(sent) == 1
     assert all(n < blocks * len(block) for n in sent)
 
 
-def test_offline_the_error_names_the_files_and_where_they_go(synthetic, monkeypatch):
+def test_offline_the_error_names_the_file_and_where_it_goes(synthetic, monkeypatch):
     nowhere = W.cache_dir().parent / "nowhere"
     monkeypatch.setattr(_registry, "URLS", (nowhere.as_uri() + "/",))
     with pytest.raises(OSError, match="cannot download the phasenet weights") as e:
         W.fetch("phasenet", "synthetic")
     directory = W.cache_dir() / "phasenet" / "synthetic.v1"
-    assert f"put them in {directory}" in str(e.value)
-    for file in ("synthetic.json.v1", "synthetic.pt.v1"):
-        assert f"nowhere/phasenet/{file}" in str(e.value)
+    assert f"put it in {directory}" in str(e.value)
+    assert "nowhere/phasenet/synthetic.pt.v1" in str(e.value)
+    assert "json" not in str(e.value)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_cached_files_are_readable_as_the_umask_allows(synthetic):
+    old = os.umask(0o022)
+    try:
+        directory = W.fetch("phasenet", "synthetic")
+    finally:
+        os.umask(old)
+    mode = (directory / "synthetic.pt.v1").stat().st_mode
+    assert stat.S_IMODE(mode) == 0o644  # not 0o600: one cache, many users
 
 
 def test_an_interrupted_download_falls_back_to_the_mirror(synthetic, monkeypatch):
@@ -167,24 +179,24 @@ def test_concurrent_fetches_leave_the_pinned_files(synthetic):
     ]
     assert all(r.wait(timeout=120) == 0 for r in runs)
     directory = W.cache_dir() / "phasenet" / "synthetic.v1"
-    assert sorted(p.name for p in directory.iterdir()) == [
-        "synthetic.json.v1",
-        "synthetic.pt.v1",
-    ]
+    assert sorted(p.name for p in directory.iterdir()) == ["synthetic.pt.v1"]
     for file, sha in synthetic[key]["files"].values():
         assert _sha(directory / file) == sha
 
 
 def test_downloads_are_checked(synthetic, monkeypatch):
     entry = dict(synthetic[("phasenet", "synthetic")])
-    entry["files"] = dict(entry["files"], json=("synthetic.json.v1", "0" * 64))
+    entry["files"] = {"pt": ("synthetic.pt.v1", "0" * 64)}
     monkeypatch.setitem(_registry.WEIGHTS, ("phasenet", "synthetic"), entry)
     directory = W.cache_dir() / "phasenet" / "synthetic.v1"
     with pytest.raises(OSError, match=r"not the 0+ seis pins"):
         W.fetch("phasenet", "synthetic")
-    # the other file is downloaded; neither the bad one nor a partial file kept
-    assert [p.name for p in directory.iterdir()] == ["synthetic.pt.v1"]
-    (directory / "synthetic.pt.v1").unlink()
+    assert not any(directory.iterdir())  # neither the file nor a part of it
+    monkeypatch.setitem(
+        _registry.WEIGHTS,
+        ("phasenet", "synthetic"),
+        synthetic[("phasenet", "synthetic")],
+    )
     monkeypatch.setattr(W, "_MAX_DOWNLOAD", 10)
     with pytest.raises(OSError, match="larger than 10 bytes"):
         W.fetch("phasenet", "synthetic")
@@ -252,6 +264,7 @@ def test_every_weight_is_complete():
     keys = {
         "version",
         "files",
+        "metadata",
         "template",
         "labels",
         "component_order",
@@ -269,9 +282,10 @@ def test_every_weight_is_complete():
     for (model, name), e in _registry.WEIGHTS.items():
         assert set(e) == keys, (model, name)
         assert model in W.MODELS
-        assert set(e["files"]) == {"json", "pt"}
-        for file, sha in e["files"].values():
+        assert set(e["files"]) == {"pt"}
+        for file, sha in (*e["files"].values(), e["metadata"]):
             assert file.startswith(f"{name}.") and len(sha) == 64
+        assert e["metadata"][0] == e["files"]["pt"][0].replace(".pt.", ".json.")
         assert e["template"].startswith(model)
         assert e["citations"][:2] in (
             ("zhu2019phasenet", "woollam2022seisbench"),
@@ -317,10 +331,12 @@ def test_views_of_shared_storages(tmp_path):
     np.testing.assert_array_equal(got["tail"], [10, 11])
 
 
-def archive(tmp_path, pkl: bytes, **files) -> Path:
+def archive(tmp_path, pkl: bytes, byteorder_: bytes | None = None, **files) -> Path:
     path = tmp_path / "w.pt"
     with zipfile.ZipFile(path, "w") as zf:
         zf.writestr("archive/data.pkl", pkl)
+        if byteorder_ is not None:
+            zf.writestr("archive/byteorder", byteorder_)
         for name, data in files.items():
             zf.writestr(f"archive/data/{name}", data)
     return path
@@ -408,6 +424,22 @@ def storage_pickle(key="0", kind="FloatStorage", tensors=(("w", 0, (1,), (1,)),)
         out += b"I%d\n" % offset + tup + st + b"I00\n" + b"tR"
         out += b"s"
     return out + b"."
+
+
+def test_storages_are_little_endian(tmp_path):
+    data = np.array([1.5, -2.0], "<f4").tobytes()
+    out = _pt.read_state_dict(
+        archive(
+            tmp_path, storage_pickle(tensors=(("w", 0, (2,), (1,)),)), **{"0": data}
+        )
+    )["w"]
+    assert out.dtype == np.dtype("=f4") and out.tolist() == [1.5, -2.0]
+    assert all(np.dtype(t).str[0] in "<|" for t in _pt._STORAGES.values())
+    big = archive(tmp_path, storage_pickle(), byteorder_=b"big", **{"0": data})
+    with pytest.raises(ValueError, match="not little-endian"):
+        _pt.read_state_dict(big)
+    little = archive(tmp_path, storage_pickle(), byteorder_=b"little", **{"0": data})
+    assert _pt.read_state_dict(little)["w"].tolist() == [1.5]
 
 
 def test_storages_are_checked(tmp_path):

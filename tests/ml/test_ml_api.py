@@ -15,7 +15,7 @@ import pytest
 from obspy import UTCDateTime
 
 import seis.waveform as wf
-from seis import examples
+from seis import examples, pick
 from seis.pick import (
     ModelInputWarning,
     _registry,
@@ -227,6 +227,33 @@ def test_values_are_checked_before_anything_runs(synthetic, data, key, value):
     assert model.calls == []
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        # seconds, whatever SeisBench makes of such numbers (samples, fractions)
+        ({"overlap": 1500}, r"overlap must be below the window's 30\.01 s, got 1500 s"),
+        ({"overlap": 30.01}, r"below the window's 30\.01 s"),
+        ({"blinding": (1e6, 0)}, r"blinding must be at most the window's 30\.01 s"),
+        ({"blinding": (0, 31.0)}, r"at most the window's 30\.01 s"),
+    ],
+)
+def test_durations_are_seconds_within_the_window(synthetic, data, kwargs, match):
+    W._network.cache_clear()
+    with pytest.raises(ValueError, match=match):
+        model_pick(data, "phasenet", weights="synthetic", **kwargs)
+    assert not any(W.cache_dir().rglob("*.pt.*"))  # nothing downloaded
+    # half a window is 15 s, not 0.5 (SeisBench's fraction of a window)
+    half = model_characteristic(data, "phasenet", weights="synthetic", overlap=15.005)
+    assert len(half)
+
+
+def test_the_stream_is_checked_before_anything_runs(synthetic):
+    W._network.cache_clear()
+    with pytest.raises(TypeError, match="expected an obspy Stream, not ndarray"):
+        model_pick(np.zeros(3), "phasenet", weights="synthetic")
+    assert not any(W.cache_dir().rglob("*.pt.*"))  # nothing downloaded
+
+
 def test_thresholds_above_one_are_kept(synthetic, data):
     # SeisBench's iquique PhaseNet picks P at about 1.12: never
     assert _registry.WEIGHTS["phasenet", "iquique"]["defaults"]["p_threshold"] > 1
@@ -240,10 +267,12 @@ def warned(f, *args, **kwargs):
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
         f(*args, **kwargs)
-    ours = [w for w in seen if w.category is ModelInputWarning]
-    assert len(ours) <= 1  # one warning per call
+    ours = [w for w in seen if issubclass(w.category, ModelInputWarning)]
+    kinds = [w.category for w in ours]
+    assert len(kinds) == len(set(kinds))  # one warning per kind and call
+    assert ModelInputWarning not in kinds  # always a kind of it
     assert all(w.filename == __file__ for w in ours)  # pointing at the caller
-    return [str(w.message) for w in ours]
+    return {w.category: str(w.message) for w in ours}
 
 
 def stream(*specs):
@@ -265,16 +294,35 @@ def stream(*specs):
 def test_warnings_name_what_seisbench_warns_about(synthetic):
     short = stream(("A", "HHZ", 0, 500, 100.0), ("B", "HHZ", 0, 4000, 100.0))
     notes = warned(model_characteristic, short, "phasenet", weights="synthetic")
-    assert any("shorter than the model's window" in n for n in notes)
+    assert "shorter than the model's window" in notes[pick.ModelDataSkippedWarning]
     both = stream(*[("A", c, 0, 4000, 100.0) for c in ("HHZ", "HHN", "HHE", "HH1")])
     notes = warned(model_characteristic, both, "phasenet", weights="synthetic")
-    assert any("XX.A." in n and "flexible_horizontal" in n for n in notes)
+    assert set(notes) == {pick.ModelComponentsWarning}
+    assert notes[pick.ModelComponentsWarning].startswith("1 station(s) have both")
+    assert "XX.A." in notes[pick.ModelComponentsWarning]
     clash = stream(("A", "HHZ", 0, 4000, 100.0), ("A", "HHZ", 10, 4000, 100.0))
     notes = warned(model_characteristic, clash, "phasenet", weights="synthetic")
-    assert any("disagreed" in n for n in notes)
+    assert "disagreed" in notes[pick.ModelDataSkippedWarning]
     one = stream(("A", "HHZ", 0, 4000, 100.0), ("B", "HHZ", 0, 2, 250.0))
     notes = warned(model_characteristic, one, "phasenet", weights="synthetic")
-    assert any("single sample" in n for n in notes)
+    assert "single sample" in notes[pick.ModelPreprocessingWarning]
+
+
+def test_the_stations_a_warning_lists_are_capped(synthetic):
+    specs = [
+        (f"S{i:02d}", c, 0, 3001, 100.0)
+        for i in range(25)
+        for c in ("HHZ", "HHN", "HH1")
+    ]
+    notes = warned(
+        model_characteristic, stream(*specs), "phasenet", weights="synthetic"
+    )
+    text = notes[pick.ModelComponentsWarning]
+    assert text.startswith("25 station(s)") and text.endswith("and 5 more")
+    with warnings.catch_warnings():  # each kind filtered on its own
+        warnings.simplefilter("error")
+        warnings.simplefilter("ignore", pick.ModelComponentsWarning)
+        model_characteristic(stream(*specs), "phasenet", weights="synthetic")
 
 
 def test_a_band_pass_above_nyquist_becomes_a_high_pass(synthetic, monkeypatch):
@@ -283,7 +331,7 @@ def test_a_band_pass_above_nyquist_becomes_a_high_pass(synthetic, monkeypatch):
     monkeypatch.setitem(_registry.WEIGHTS, ("phasenet", "synthetic"), entry)
     slow = stream(("A", "HHZ", 0, 2000, 50.0))
     notes = warned(model_characteristic, slow, "phasenet", weights="synthetic")
-    assert any("high-pass" in n for n in notes)
+    assert "high-pass" in notes[pick.ModelPreprocessingWarning]
 
 
 # ---------------------------------------------------------------- arrays

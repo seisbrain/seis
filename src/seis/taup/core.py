@@ -721,8 +721,8 @@ def pierce_points_arrays(
         More depths (m below the model's surface) to give the pierce
         points at (ObsPy's ``add_depth``). They are no discontinuities:
         a phase named with a depth (``P410s``) still converts at the
-        discontinuity closest to it. Depths within 1 mm of each other, the
-        source's or the receiver's are one, as that.
+        discontinuity closest to it. An extra depth within 1 mm of the
+        source's, the receiver's or an earlier extra depth is that depth.
     velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
         The model, as for `travel_times_arrays()`.
 
@@ -826,7 +826,7 @@ def _path_table(q: _Pairs, out: dict, radius: float) -> pd.DataFrame:
     top), the source's and receiver's depths kept exact."""
     k = out["index"]
     model_depth = out["depth"]
-    depth = out.get("sea_depth", model_depth - q.top[k])
+    depth = out["sea_depth"] if "sea_depth" in out else model_depth - q.top[k]
     snaps = [
         (q.source_depth[k], q.source_sea[k]),
         (q.receiver_depth[k], q.receiver_sea[k]),

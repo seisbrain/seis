@@ -22,6 +22,7 @@ ORIGINALS = {
     "growclust": (8, ("growclust",)),
     "hypodd": (8, ("ph2dt", "hypoDD")),
     "octo": (5, ("pyocto",)),
+    "real": (3, ("REAL",)),
     "source": (2, ("sourcespec",)),
     "dvv": (2, (SEISDVV,)),
 }

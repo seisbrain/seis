@@ -113,13 +113,18 @@ user_guide:
       - cli.qmd
       - citations.qmd
 
-# The about-notes (background, validation, licences) and the developer pages
-# (tests, building, contributing): top-level navbar sections with their own
-# sidebars, after the API reference.
+# The navbar reads User Guide, About, Case Studies, Development, Benchmarks,
+# API Reference: each section names the item it follows, so they are listed
+# here in that order. A section's navbar link opens its first page in file
+# order, so each section's landing page carries a numeric prefix (00-seis.qmd,
+# 00-tests.qmd); Great Docs strips it from the published name, so the
+# sidebars below and links elsewhere use the plain names.
+#
+# About: the about-notes (background, validation, licences).
 sections:
   - title: About
     dir: about
-    navbar_after: API Reference
+    navbar_after: User Guide
     sidebar_groups:
       - section: About seis
         contents:
@@ -160,26 +165,27 @@ sections:
         contents:
           - greens.qmd
           - hspec96.qmd
-  # Benchmarks: timings against the originals, next to About; its pages in
-  # docs/benchmarks (numeric prefixes set the sidebar order).
-  - title: Benchmarks
-    dir: benchmarks
+  # Case Studies: seis on real data, embedded from the case-studies site
+  # (https://seisbrain.github.io/seis_studies/). The pages are generated
+  # from _studies.json by docs/case_studies/_refresh.py; do not edit them.
+  - title: Case Studies
+    dir: case_studies
     navbar_after: About
-  - title: Developers
+  # Development: running the tests, building, contributing.
+  - title: Development
     dir: developers
-    navbar_after: Benchmarks
+    navbar_after: Case Studies
     sidebar_groups:
-      - section: Developers
+      - section: Development
         contents:
           - tests.qmd
           - building.qmd
           - contributing.qmd
-  # Case studies: seis on real data, embedded from the case-studies site
-  # (https://seisbrain.github.io/seis_studies/). The pages are generated
-  # from _studies.json by docs/case_studies/_refresh.py; do not edit them.
-  - title: Case studies
-    dir: case_studies
-    navbar_after: Developers
+  # Benchmarks: timings against the originals; its pages in docs/benchmarks
+  # (numeric prefixes set the sidebar order).
+  - title: Benchmarks
+    dir: benchmarks
+    navbar_after: Development
 
 members_on_same_page: true
 

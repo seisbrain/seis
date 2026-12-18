@@ -991,6 +991,25 @@ class TestMappingInput:
         assert c is not full_tables and c.picks is not full_tables.picks
         pd.testing.assert_frame_equal(c.picks, full_tables.picks)
 
+    def test_tables_are_fresh_copies(self, full_tables):
+        """Each access gives a new frame: editing one, ``.loc`` writes
+        included, leaves the tables as they were, and editing a frame
+        after building tables of it does not reach them."""
+        t = full_tables.copy()
+        before = {k: v.copy(deep=True) for k, v in t.as_dict().items()}
+        picks = t.picks
+        assert picks is not t.picks
+        picks.loc[picks.index[0], "station"] = "CHANGED"
+        origins = t.as_dict()["origins"]
+        origins.loc[0, "latitude"] = -89.0
+        for name, frame in t.as_dict().items():
+            pd.testing.assert_frame_equal(frame, before[name])
+        events = before["events"].copy()
+        own = T.EventTables(events=events)
+        events.loc[0, "event_id"] = "changed"
+        assert own.events["event_id"].tolist() == before["events"]["event_id"].tolist()
+        assert isinstance(T.EventTables.picks, T._Table)
+
     def test_bad_input(self):
         with pytest.raises(TypeError, match="expected an ObsPy"):
             T.to_tables(42)

@@ -85,7 +85,7 @@ import datetime as _dt
 import hashlib
 import warnings
 from collections.abc import Collection, Mapping
-from typing import Any
+from typing import Any, overload
 
 import numpy as np
 import pandas as pd
@@ -110,6 +110,30 @@ PREFERRED = {
     "focal_mechanisms": "preferred_focal_mechanism_id",
     "magnitudes": "preferred_magnitude_id",
 }
+
+
+class _Table:
+    """One table of `EventTables`. Each read gives a fresh shallow copy
+    (cheap under pandas' copy on write: it shares the data until one side
+    is changed), so editing it, ``.loc`` writes included, leaves the
+    tables as they were; assigning stores a copy of the frame given."""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+
+    @overload
+    def __get__(self, obj: None, owner: type | None = None) -> _Table: ...
+
+    @overload
+    def __get__(self, obj: EventTables, owner: type | None = None) -> pd.DataFrame: ...
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        return obj._frames[self.name].copy(deep=False)
+
+    def __set__(self, obj: EventTables, df: pd.DataFrame) -> None:
+        obj._frames[self.name] = df.copy(deep=False)
 
 
 class EventTables:
@@ -189,6 +213,12 @@ class EventTables:
     for empty ones: `output_results()` checks new rows of those
     tables against the source's objects instead.
 
+    Each table (``tables.picks``, and each value of `as_dict()`) is a
+    fresh copy on every access, cheap under pandas' copy on write: edit
+    it as you like, ``.loc`` writes included, and the tables stay as they
+    were. The constructor keeps copies of the frames it is given, so
+    editing those afterwards does not reach the tables either.
+
     Parameters
     ----------
     events : pandas.DataFrame, optional
@@ -248,13 +278,14 @@ class EventTables:
     #: The names of the tables that were not read (empty, but not empty
     #: in the source).
     unread: frozenset[str] = frozenset()
-    events: pd.DataFrame
-    origins: pd.DataFrame
-    picks: pd.DataFrame
-    arrivals: pd.DataFrame
-    amplitudes: pd.DataFrame
-    focal_mechanisms: pd.DataFrame
-    magnitudes: pd.DataFrame
+    _frames: dict[str, pd.DataFrame]
+    events = _Table()
+    origins = _Table()
+    picks = _Table()
+    arrivals = _Table()
+    amplitudes = _Table()
+    focal_mechanisms = _Table()
+    magnitudes = _Table()
 
     def __init__(
         self,
@@ -275,8 +306,9 @@ class EventTables:
             "focal_mechanisms": focal_mechanisms,
             "magnitudes": magnitudes,
         }
-        for name, df in _normalize(frames).items():
-            setattr(self, name, df)
+        self._frames = {
+            name: df.copy(deep=False) for name, df in _normalize(frames).items()
+        }
 
     @classmethod
     def _trusted(
@@ -284,15 +316,16 @@ class EventTables:
     ) -> EventTables:
         """Tables from frames that already follow the schemas (no checks)."""
         out = cls.__new__(cls)
+        out._frames = {}
         for name in TABLES:
             df = frames.get(name)
-            setattr(out, name, empty_table(name) if df is None else df)
+            out._frames[name] = empty_table(name) if df is None else df.copy(deep=False)
         if unread:
             out.unread = frozenset(unread)
         return out
 
     def as_dict(self) -> dict[str, pd.DataFrame]:
-        """The tables by name."""
+        """The tables by name, each a fresh copy (as the attributes)."""
         return {name: getattr(self, name) for name in TABLES}
 
     def copy(self) -> EventTables:

@@ -242,6 +242,15 @@ fn run_port(case: &Case, legacy: bool) -> (Association, Vec<Station>, Vec<f64>) 
 }
 
 /// Compares the legacy port with REAL's outputs.
+/// REAL's deepest node of `case` (km; the `-R` rh).
+fn max_depth(case: &Case) -> f64 {
+    case.r
+        .split('/')
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .expect("-R rh")
+}
+
 fn compare(case: &Case, out: &Outputs) {
     let (a, stations, _) = run_port(case, true);
     eprintln!(
@@ -298,23 +307,32 @@ fn compare(case: &Case, out: &Outputs) {
             near(p.weight, r.weight, 0.00005 + 1e-9, "weight");
         }
     }
-    // the annealing: statistically
+    // the annealing: statistically, inside REAL's box (REAL prints 1e-4
+    // degrees and 1 m)
+    assert_eq!(a.events.len(), out.hypo.len());
     let mut worse = 0;
+    let (dx, dlon) = (a.resolved.grid_spacing, a.resolved.longitude_spacing);
+    let (window, deepest) = (a.resolved.p_window, max_depth(case));
     for (i, (e, h)) in a.events.iter().zip(&out.hypo).enumerate() {
-        let dx = a.resolved.grid_spacing;
-        let dlon = a.resolved.longitude_spacing;
-        assert!(
-            (e.latitude - e.grid_latitude).abs() <= 2.0 * dx + 1e-9,
-            "event {i}"
-        );
-        assert!(
-            (e.longitude - e.grid_longitude).abs() <= 2.0 * dlon + 1e-9,
-            "event {i}"
-        );
-        assert!(
-            (h.latitude - e.grid_latitude).abs() <= 2.0 * dx + 1e-4,
-            "event {i}"
-        );
+        for (lat, lon, dep, slack) in [
+            (e.latitude, e.longitude, e.depth, 1e-9),
+            (h.latitude, h.longitude, h.depth, 1e-4),
+        ] {
+            assert!(
+                (lat - e.grid_latitude).abs() <= 2.0 * dx + slack,
+                "event {i}"
+            );
+            assert!(
+                (lon - e.grid_longitude).abs() <= 2.0 * dlon + slack,
+                "event {i}"
+            );
+            assert!(
+                (-slack..=deepest + slack * 10.0).contains(&dep),
+                "event {i}"
+            );
+        }
+        assert!((e.time - e.grid_time).abs() <= window + 1e-9, "event {i}");
+        assert!(e.rms.is_finite(), "event {i}");
         assert_eq!(h.picks as usize, e.picks.len());
         if e.rms > h.rms + 0.01 {
             worse += 1;

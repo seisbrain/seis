@@ -38,7 +38,7 @@ Layered models raise a `ValueError` for now: their tables need a ray tracer, whi
 
 ```python
 table = real.io.read_travel_time_table("ttdb.txt")
-events = real.associate(picks, inventory, table, vp0=6200.0, vs0=3300.0)
+events = real.associate(picks, ds.inventory, table, vp0=6200.0, vs0=3300.0)
 ```
 
 ## Set the main options
@@ -56,7 +56,7 @@ Options left `None` take `seis.associate.real.DEFAULTS`; lengths in m, times in 
 | `drt`, `nrt`, `nxd`, `rsel`, `dtps` | 0, 1.2, 0.5, 4, 0.1 | REAL's ratios and S−P minimum, as in LOC-FLOW for machine-learning picks. |
 | `seed` | 0 | Seed of the relocation, which is reproducible. |
 
-The grid is the costly part: its size is `(2·search_radius/grid_spacing + 1)² · (max_depth/depth_spacing + 1)` nodes for every P pick. Keep `search_radius` near the station spacing and `grid_spacing` coarse; the relocation refines within two grid steps. For STA/LTA picks, REAL's demo raises the thresholds (`n_picks=12`, `n_p_and_s_picks=3`, `dtps=0.2`, `nrt=1`, `drt=0.25`, `nxd=0.2`). The other settings are documented with [`associate`](../reference/associate.real.associate.qmd).
+The grid is the costly part: about `(2·search_radius/grid_spacing + 1)² · (max_depth/depth_spacing + 1)` nodes for every P pick. Keep `search_radius` near the station spacing and `grid_spacing` coarse; the relocation refines within two grid steps. For STA/LTA picks, REAL's demo raises the thresholds (`n_picks=12`, `n_p_and_s_picks=3`, `dtps=0.2`, `nrt=1`, `drt=0.25`, `nxd=0.2`). The other settings are documented with [`associate`](../reference/associate.real.associate.qmd).
 
 ## Run REAL command lines {#run-real-command-lines}
 

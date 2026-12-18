@@ -104,6 +104,18 @@ class TestPicks:
         assert sorted(p.name for p in (tmp_path / "p").iterdir()) == ["X.A.P.txt"]
         assert (tmp_path / "p" / "X.A.P.txt").read_text() == "1.0 1.0 0.0\n"
 
+    def test_writes_whole_directories(self, files, tmp_path):
+        _, _, pick_table, _ = files
+        rio.write_picks(pick_table, tmp_path / "p", date=DATE)
+        with pytest.raises(FileExistsError):
+            rio.write_picks(pick_table.iloc[:1], tmp_path / "p", date=DATE)
+        for code in ("a/b", "..", ""):
+            with pytest.raises(ValueError, match="path separators"):
+                rio.write_picks(
+                    pick_table.assign(station=code), tmp_path / "q", date=DATE
+                )
+        assert not (tmp_path / "q").exists()
+
     def test_rejects(self, files, tmp_path):
         _, st, pick_table, _ = files
         with pytest.raises(ValueError, match="not a date"):
@@ -293,6 +305,27 @@ class TestCompat:
         )
         assert s["n_p_picks"] == 0 and s["latitude_center"] == 0.0
         assert s["use_elevation"] is False and s["surface_p_velocity"] == 1e6
+
+    def test_centre_sentinels(self):
+        """REAL's -10000/-10000 centre means the initiating station."""
+        r = [0.1, 20, 0.04, 2, 5, 360, 1.0]
+        args = ([2016, 10, 14], None, [3, 2, 8, 2, 0.5, 0.1, 1.2], [6, 3])
+        auto = compat._settings(args[0], [*r, -10000, -10000], *args[2:])
+        assert "search_center" not in auto
+        fixed = compat._settings(args[0], [*r, 42.7, 13.2], *args[2:])
+        assert fixed["search_center"] == (42.7, 13.2)
+
+    @pytest.mark.parametrize(
+        ("t", "expected"),
+        [
+            (-1.25, ("2016 10 13", 23, 59, 58.75)),
+            (86400 * 18 + 3661.5, ("2016 11 01", 1, 1, 1.5)),
+            (-86400 * 287 - 0.5, ("2015 12 31", 23, 59, 59.5)),
+        ],
+    )
+    def test_clock_on_calendar_dates(self, t, expected):
+        date, hh, mm, ss = compat._clock(np.datetime64("2016-10-14"), t)
+        assert (date, hh, mm) == expected[:3] and ss == pytest.approx(expected[3])
 
 
 class TestOutputReaders:

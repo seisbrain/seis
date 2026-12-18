@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -62,6 +63,12 @@ _TABLE_VARIABLES = (
 )
 
 
+#: The largest inputs of a call: ``max_grid_nodes`` (search grid),
+#: ``max_table_nodes`` (travel-time table), ``max_annealing_iterations``
+#: (``sanum``) and ``max_broadcast_rows`` (stations or picks given as
+#: broadcast arrays, which have no memory of their own).
+LIMITS = MappingProxyType(dict(_real.LIMITS))
+
 #: The settings `associate()` names in its signature.
 _KEYWORDS = (
     "search_radius",
@@ -111,12 +118,24 @@ def _check_table(table: xr.Dataset) -> xr.Dataset:
     """``table`` if it is a travel-time table of REAL (see
     `travel_time_table()`); ``ValueError`` otherwise."""
     missing = [v for v in _TABLE_VARIABLES if v not in table]
-    if missing or set(table[_TABLE_VARIABLES[0]].dims) != {"depth", "distance"}:
+    if missing:
         raise ValueError(
             "a travel-time table needs the variables "
             f"{list(_TABLE_VARIABLES)} on the dims (depth, distance); "
             f"missing {missing}"
         )
+    for name in _TABLE_VARIABLES:
+        if set(table[name].dims) != {"depth", "distance"}:
+            raise ValueError(
+                f"the travel-time table's {name} has the dims {table[name].dims}, "
+                "not (depth, distance)"
+            )
+    for name in ("p_phase", "s_phase"):
+        if name in table and set(table[name].dims) - {"depth", "distance"}:
+            raise ValueError(
+                f"the travel-time table's {name} has the dims {table[name].dims}, "
+                "not (depth, distance) or fewer"
+            )
     return table
 
 
@@ -173,8 +192,8 @@ def associate_arrays(
     Associate picks into events from arrays with REAL.
 
     Stations are rows of the ``station_*`` arrays and picks rows of the
-    ``pick_*`` arrays. Arrays of the right dtype (float64, int64) are used
-    without copying.
+    ``pick_*`` arrays. Pick arrays of the right dtype (float64, int64) are
+    read without copying; the stations, few, are copied with their codes.
 
     Parameters
     ----------
@@ -183,7 +202,9 @@ def associate_arrays(
     station_elevation : array_like of float
         Station elevations (m above sea level).
     pick_time : array_like of float
-        Pick times (s, any epoch).
+        Pick times (s, any epoch). With ``legacy_real`` they are REAL's:
+        seconds after the midnight of a day, as REAL drops picks after
+        2,700,000 s and clamps windows before 0.
     pick_station : array_like of int
         The station row of each pick.
     pick_phase : array_like of int
@@ -207,14 +228,16 @@ def associate_arrays(
     dict
         Columns per event (by grid origin time): ``grid_time`` (s, on the
         scale of ``pick_time``), ``grid_latitude``, ``grid_longitude``,
-        ``grid_depth`` (m), ``std`` (s), ``gap`` (degrees), ``n_p``,
+        ``grid_depth`` (m), ``std`` (s), ``gap`` (degrees, REAL's: of the
+        grid node's azimuths), ``n_p``,
         ``n_s``, ``n_p_and_s``, ``weight``, the refined ``time``,
         ``latitude``, ``longitude``, ``depth`` (m) and ``rms`` (s), and
         ``n_picks``; per pick (grouped by event): ``pick_event``,
         ``pick_row``, ``pick_station``, ``pick_phase``, ``pick_time``,
         ``pick_weight``, ``pick_grid_residual`` (s),
         ``pick_grid_backazimuth`` (degrees), ``pick_residual`` (s, at the
-        refined origin), ``pick_distance`` (degrees) and
+        refined origin), ``pick_distance`` (m, REAL's arc at 111.19 km a
+        degree, from the refined epicentre) and
         ``pick_backazimuth`` (degrees); and ``resolved``, the settings used
         (SI units; ``p_window`` and ``s_window`` are the travel times
         across one grid cell, s).
@@ -235,8 +258,8 @@ def associate_arrays(
         as_1d(station_longitude, np.float64, "station_longitude"),
         as_1d(station_elevation, np.float64, "station_elevation"),
         as_1d(pick_time, np.float64, "pick_time"),
-        as_1d(pick_station, np.int64, "pick_station"),
-        as_1d(pick_phase, np.int64, "pick_phase"),
+        _as_index(pick_station, "pick_station"),
+        _as_index(pick_phase, "pick_phase"),
         as_1d(pick_weight, np.float64, "pick_weight"),
         model=model,
         station_network=None if station_network is None else list(station_network),
@@ -244,6 +267,27 @@ def associate_arrays(
         **extra,
         **settings,
     )
+
+
+def _as_index(x, name: str) -> np.ndarray:
+    """``x`` as one-dimensional int64 (no copy when it is one); ``ValueError``
+    for values that are not integers of int64's range, rather than
+    truncating them."""
+    a = np.asarray(x)
+    kind = a.dtype.kind
+    if kind == "f":
+        ok = bool(
+            np.isfinite(a).all()
+            and (a == np.trunc(a)).all()
+            and (abs(a) < 2.0**63).all()
+        )
+    else:
+        ok = kind in "bi" or (
+            kind == "u" and not (a.size and a.max() > np.iinfo(np.int64).max)
+        )
+    if not ok:
+        raise ValueError(f"{name} must hold integers (of int64's range)")
+    return as_1d(a, np.int64, name)
 
 
 def _usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -331,10 +375,12 @@ def associate_tables(
     events : pandas.DataFrame
         One row per event, in time order: idx (the event's number), time
         (``datetime64[ns]``, UTC), latitude, longitude, depth (m), rms (s),
-        gap (degrees), std (s), n_picks, n_p, n_s and n_p_and_s.
+        gap (degrees; REAL's, of the azimuths from the grid node), std
+        (s), n_picks, n_p, n_s and n_p_and_s.
     assignments : pandas.DataFrame
         event_idx, pick_idx (the row of ``picks``), residual (s, observed
-        minus predicted), distance (degrees), and the columns of ``picks``.
+        minus predicted), distance (m, from the refined epicentre), and
+        the columns of ``picks``.
 
     Raises
     ------
@@ -547,7 +593,8 @@ def associate(
     association_cutoff_distance : float, optional
         Picks of stations farther from a node are not counted (m;
         ``GCarc0``). Default the stations' extent, and at most the table's
-        largest distance less 0.05 degrees.
+        largest distance (with ``legacy_real``, as REAL: 0.05 degrees less
+        than the table's ``-G`` extent).
     max_gap : float, optional
         Largest azimuthal gap of an event (degrees; ``gap``).
     min_interevent_time : float, optional
@@ -594,7 +641,8 @@ def associate(
         One event per association: a preferred origin (REAL's refined
         location: time, latitude, longitude, depth in m below sea level,
         the root-mean-square residual as standard error and the azimuthal
-        gap; method ``smi:local/seis/method/real``, automatic), the
+        gap of its arrivals; method ``smi:local/seis/method/real``,
+        automatic), the
         event's picks and their arrivals (time residual at that origin,
         epicentral distance in degrees and azimuth). Events are ordered by
         time; each event's id, ``smi:local/seis/real/event/<digest>``,
@@ -684,6 +732,13 @@ def _tables(out, picks, ns, reference, kind, joined, rows) -> T.EventTables:
         {"event": ev, "station": out["pick_station"]}
     ).drop_duplicates()
     n_stations = np.bincount(pairs["event"].to_numpy(), minlength=n)
+    _, az, _ = gps2dist_azimuth(
+        np.asarray(lat)[ev],
+        np.asarray(lon)[ev],
+        joined["latitude"].to_numpy(dtype=float)[rows],
+        joined["longitude"].to_numpy(dtype=float)[rows],
+    )
+    az = np.asarray(az, dtype=float)
     origins = T.new_rows(
         "origins",
         "real",
@@ -697,13 +752,8 @@ def _tables(out, picks, ns, reference, kind, joined, rows) -> T.EventTables:
         associated_station_count=np.asarray(n_stations, dtype=float),
         used_station_count=np.asarray(n_stations, dtype=float),
         standard_error=out["rms"],
-        azimuthal_gap=out["gap"],
-    )
-    _, az, _ = gps2dist_azimuth(
-        np.asarray(lat)[ev],
-        np.asarray(lon)[ev],
-        joined["latitude"].to_numpy(dtype=float)[rows],
-        joined["longitude"].to_numpy(dtype=float)[rows],
+        # the gap of the origin's own arrivals (REAL's is of the grid node's)
+        azimuthal_gap=_gaps(ev, az, n),
     )
     return T.new_events(
         "real",
@@ -713,9 +763,23 @@ def _tables(out, picks, ns, reference, kind, joined, rows) -> T.EventTables:
         arrival_pick=rows,
         phase=kind[rows],
         time_residual=out["pick_residual"],
-        distance=out["pick_distance"],
-        azimuth=np.asarray(az, dtype=float),
+        # QuakeML's degrees, REAL's arc
+        distance=out["pick_distance"] / _M_PER_DEGREE,
+        azimuth=az,
     )
+
+
+def _gaps(event: np.ndarray, azimuth: np.ndarray, n: int) -> np.ndarray:
+    """The largest azimuthal gap (degrees) between the ``azimuth`` of each
+    of the ``n`` events (``event``: the event of each azimuth)."""
+    gaps = np.full(n, 360.0)
+    order = np.lexsort((azimuth, event))
+    event, azimuth = event[order], azimuth[order]
+    starts = np.flatnonzero(np.r_[True, event[1:] != event[:-1]]) if len(event) else []
+    for begin, end in zip(starts, [*starts[1:], len(event)], strict=True):
+        a = azimuth[begin:end]
+        gaps[event[begin]] = np.diff(np.append(a, a[0] + 360.0)).max()
+    return gaps
 
 
 @cite("zhang2019real")

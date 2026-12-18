@@ -133,10 +133,26 @@ fn recovers_noise_free_events() {
 
 #[test]
 fn default_mode_matches_legacy_on_most_events() {
+    // with REAL's demo drt, so that the window removal (and its rule for
+    // the initiating pick) takes part
+    let config = |legacy| Config {
+        drt: 0.25,
+        ..config(legacy)
+    };
     for seed in 0..2 {
         let case = synthetic(5, 16, 10 + seed, 0.05, true, 80, 12.0);
         let d = case.run(&HOMOGENEOUS, &config(false)).unwrap();
         let l = case.run(&HOMOGENEOUS, &config(true)).unwrap();
+        // the default resolution leaves each pick to one event at most
+        let mut rows: Vec<usize> = d
+            .events
+            .iter()
+            .flat_map(|e| e.picks.iter().map(|p| p.row))
+            .collect();
+        let n = rows.len();
+        rows.sort_unstable();
+        rows.dedup();
+        assert_eq!(rows.len(), n, "seed {seed}: a pick in two events");
         let tint = l.resolved.min_interevent_time;
         let matched = l
             .events
@@ -520,10 +536,131 @@ fn longitudes_wrap_across_the_antimeridian() {
         let a = case.run(&HOMOGENEOUS, &config(false)).unwrap();
         assert_eq!(a.events.len(), 3);
         assert!(a.events.iter().any(|e| e.grid_longitude.abs() > 179.0));
-        assert!(
-            a.events
-                .iter()
-                .all(|e| (-180.0..=180.0).contains(&e.grid_longitude))
-        );
+        for e in &a.events {
+            assert!((-180.0..=180.0).contains(&e.grid_longitude));
+            assert!((-180.0..=180.0).contains(&e.longitude), "{}", e.longitude);
+        }
+    }
+}
+
+/// A 4 × 4 network 0.03 degrees across with one noise-free event, and a
+/// straight-ray table from 0 to `reach` degrees (steps of 0.005) and 0 to
+/// 10 km.
+fn compact(reach: f64) -> (Case, Model) {
+    let stations: Vec<Station> = (0..16)
+        .map(|i| Station {
+            latitude: 42.735 + 0.01 * (i / 4) as f64,
+            longitude: 13.235 + 0.01 * (i % 4) as f64,
+            elevation: 0.0,
+            network: "XX".into(),
+            code: format!("C{i}"),
+        })
+        .collect();
+    let (lat, lon, dep, t0) = (42.75, 13.25, 4.0, 30.0);
+    let mut picks = Vec::new();
+    for (k, s) in stations.iter().enumerate() {
+        let (d, _) = distaz(s.latitude, s.longitude, lat, lon, true);
+        for (ph, phase) in [(0, Phase::P), (1, Phase::S)] {
+            picks.push((
+                t0 + HOMOGENEOUS.time(phase, d, dep, false, false),
+                k as i64,
+                ph,
+                1.0,
+            ));
+        }
+    }
+    let mut rows = Vec::new();
+    let nx = (reach / 0.005).round() as usize + 1;
+    for iz in 0..=10 {
+        for ix in 0..nx {
+            let (x, z) = (0.005 * ix as f64, iz as f64);
+            let (h, r) = (x * 111.19, (x * 111.19).hypot(z).max(1e-12));
+            rows.push(Row {
+                distance: x,
+                depth: z,
+                p_time: r / VP,
+                s_time: r / VS,
+                p_ray_parameter: h / r / VP * 111.19,
+                s_ray_parameter: h / r / VS * 111.19,
+                p_vertical_slowness: z / r / VP,
+                s_vertical_slowness: z / r / VS,
+            });
+        }
+    }
+    let table = Model::Table(Arc::new(Table::new(rows, None, false).unwrap()));
+    let case = Case {
+        stations,
+        picks,
+        events: vec![[t0, lat, lon, dep]],
+    };
+    (case, table)
+}
+
+#[test]
+fn short_tables_keep_their_reach() {
+    // REAL's cutoff is 0.05 degrees inside its table (REAL.c:316): a table
+    // of 0.04 degrees leaves none and REAL finds nothing; the default mode
+    // counts the stations the table reaches
+    let (case, table) = compact(0.04);
+    let c = |legacy| Config {
+        search_radius: Some(0.01),
+        grid_spacing: Some(0.005),
+        max_depth: 10.0,
+        depth_spacing: 1.0,
+        latitude_center: Some(42.75),
+        vp0: Some(VP),
+        vs0: Some(VS),
+        sanum: 0,
+        legacy_real: legacy,
+        ..Config::default()
+    };
+    let d = case.run(&table, &c(false)).unwrap();
+    assert_eq!(d.events.len(), 1);
+    assert!((d.resolved.association_cutoff_distance - 0.04).abs() < 1e-12);
+    let l = case.run(&table, &c(true)).unwrap();
+    assert!(l.events.is_empty());
+    // a table that reaches no distance at all
+    let (_, point) = compact(0.0);
+    assert!(
+        matches!(case.run(&point, &c(false)), Err(RealError::Table(m)) if m.contains("reaches"))
+    );
+}
+
+#[test]
+fn reported_rms_is_that_of_the_residuals() {
+    // with elevations, which REAL's azimuth sort misplaces in legacy mode:
+    // the residuals and the RMS use the same ones
+    let mut case = synthetic(5, 4, 16, 0.02, false, 0, 30.0);
+    for (i, s) in case.stations.iter_mut().enumerate() {
+        s.elevation = 0.05 * i as f64;
+    }
+    for legacy in [false, true] {
+        for sanum in [0, 300] {
+            let c = Config {
+                sanum,
+                ..config(legacy)
+            };
+            let a = case.run(&HOMOGENEOUS, &c).unwrap();
+            assert!(!a.events.is_empty());
+            let cutoff = a.resolved.association_cutoff_distance;
+            for e in &a.events {
+                let (mut sum, mut weight) = (0.0, 0.0);
+                for p in &e.picks {
+                    let w = if p.distance > cutoff {
+                        0.0
+                    } else {
+                        (p.distance * std::f64::consts::PI / 3.0 / cutoff).cos()
+                    };
+                    sum += w * p.residual * p.residual;
+                    weight += w;
+                }
+                let rms = (sum / weight).sqrt();
+                assert!(
+                    (rms - e.rms).abs() < 1e-9,
+                    "legacy {legacy}: {rms} {}",
+                    e.rms
+                );
+            }
+        }
     }
 }

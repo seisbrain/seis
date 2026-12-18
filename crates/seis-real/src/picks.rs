@@ -261,4 +261,25 @@ mod tests {
         let got: Vec<f64> = thin(picks, 1.0, false).iter().map(|q| q.time).collect();
         assert_eq!(got, vec![0.0, 0.9]);
     }
+
+    #[test]
+    fn equal_times_keep_the_input_order_by_default() {
+        // three picks at one time, then an earlier one: the default mode
+        // sorts the ties in input order and keeps the heaviest; REAL's
+        // exchange sort reorders them, and its chain keeps another
+        let picks = vec![
+            p(10.0, 0.9, 0),
+            p(10.0, 0.8, 1),
+            p(10.0, 0.2, 2),
+            p(9.0, 0.5, 3),
+        ];
+        let rows = |legacy| -> Vec<usize> {
+            thin(picks.clone(), 2.0, legacy)
+                .iter()
+                .map(|q| q.row)
+                .collect()
+        };
+        assert_eq!(rows(false), vec![0]);
+        assert_eq!(rows(true), vec![1]);
+    }
 }

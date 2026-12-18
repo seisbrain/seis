@@ -333,6 +333,7 @@ reference:
         - associate.real.associate_arrays
         - associate.real.travel_time_table
         - associate.real.DEFAULTS
+        - associate.real.LIMITS
         - associate.real.MissingStationWarning
         - associate.real.PickSkippedWarning
         - associate.real.RealWarning

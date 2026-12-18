@@ -93,7 +93,20 @@ def _sel_lines(text: str) -> list[str]:
     return out
 
 
-def _compare(original: dict[str, str], port_dir: Path, sa_box: tuple[float, float]):
+def _box(options: dict) -> tuple[float, float, float, float]:
+    """The relocation's search box of REAL's options: latitude and
+    longitude half-widths (degrees), the deepest depth (m) and the
+    origin-time half-width (s, the P window)."""
+    r = [float(v) for v in options["R"].split("/")]
+    d = options["D"].split("/")
+    vp0 = float(options["V"].split("/")[0])
+    lat_center = float(d[3]) if len(d) > 3 else 0.0
+    dx, rh, dh = r[2], r[1], r[3]
+    window = np.hypot(np.sqrt(2) * dx * 111.19, dh) / vp0
+    return 2 * dx, 2 * dx / np.cos(np.radians(lat_center)), rh * 1000, window
+
+
+def _compare(original: dict[str, str], port_dir: Path, options: dict):
     """REAL's outputs against the port's: identical association, the
     relocations compared statistically."""
     port = {name: (port_dir / name).read_text() for name in ref.FILES}
@@ -104,10 +117,15 @@ def _compare(original: dict[str, str], port_dir: Path, sa_box: tuple[float, floa
     grid = rio.read_catalog_sel(text=original["catalog_sel.txt"])
     assert len(a) == len(b) == len(grid)
     np.testing.assert_array_equal(a["n_picks"], b["n_picks"])
-    dx, rh = sa_box
-    assert (np.abs(b["latitude"] - grid["latitude"]) <= 2 * dx + 1e-4).all()
-    assert b["depth"].between(0, rh * 1000 + 1).all()
-    worse = (b["rms"] > a["rms"] + 0.01).mean() if len(a) else 0.0
+    dlat, dlon, deepest, window = _box(options)
+    for refined in (a, b):  # (printed to 1e-4 degrees, 1 m and 1 ms)
+        assert (np.abs(refined["latitude"] - grid["latitude"]) <= dlat + 1e-4).all()
+        assert (np.abs(refined["longitude"] - grid["longitude"]) <= dlon + 1e-4).all()
+        assert refined["depth"].between(0, deepest + 1).all()
+        offset = (refined["time"] - grid["time"]).dt.total_seconds()
+        assert (offset.abs() <= window + 1e-3).all()
+    assert np.isfinite(b["rms"]).all()
+    worse = (~(b["rms"] <= a["rms"] + 0.01)).mean() if len(a) else 0.0
     assert worse <= 0.05, f"{worse:.1%} of the relocations are worse than REAL's"
     _, pa = rio.read_hypophase(text=original["hypophase.dat"])
     _, pb = rio.read_hypophase(text=port["hypophase.dat"])
@@ -131,7 +149,7 @@ def test_demo_slices(demo_zip, tmp_path, hours):
     pickdir = _slice(demo_zip, tmp_path / "picks", hours[0] * 3600, hours[1] * 3600)
     original, port = _run_both(STATIONS, pickdir, TTDB, tmp_path, **DEMO_OPTIONS)
     assert len(rio.read_catalog_sel(text=original["catalog_sel.txt"])) > 10
-    _compare(original, port, (0.04, 20))
+    _compare(original, port, DEMO_OPTIONS)
 
 
 @pytest.mark.skipif(not env_flag("SEIS_SLOW_TESTS"), reason="SEIS_SLOW_TESTS")
@@ -139,7 +157,7 @@ def test_demo_day(demo_zip, tmp_path):
     pickdir = _slice(demo_zip, tmp_path / "picks", 0, 86400)
     original, port = _run_both(STATIONS, pickdir, TTDB, tmp_path, **DEMO_OPTIONS)
     assert len(rio.read_catalog_sel(text=original["catalog_sel.txt"])) > 800
-    _compare(original, port, (0.04, 20))
+    _compare(original, port, DEMO_OPTIONS)
 
 
 def _phasenet(out: Path, start: float, end: float) -> Path:
@@ -175,7 +193,7 @@ def test_demo_phasenet(tmp_path):
     options = {**DEMO_OPTIONS, "S": "3/2/8/2/0.5/0.1/1.2/0"}
     original, port = _run_both(STATIONS, pickdir, TTDB, tmp_path, **options)
     assert len(rio.read_catalog_sel(text=original["catalog_sel.txt"])) > 10
-    _compare(original, port, (0.04, 20))
+    _compare(original, port, options)
 
 
 def _demo_syn_picks(out: Path) -> tuple[Path, pd.DataFrame]:
@@ -229,7 +247,7 @@ def test_demo_syn(tmp_path, layered):
         ttime = VENDOR / "demo_syn" / "tt_db" / "ttdb.txt"
     stations_file = VENDOR / "demo_syn" / "station.dat"
     original, port = _run_both(stations_file, pickdir, ttime, tmp_path, **options)
-    _compare(original, port, (0.02, 20))
+    _compare(original, port, options)
     if layered:
         found = rio.read_hypoloc_sa(tmp_path / "port" / "hypolocSA.dat")
         assert len(found) >= 0.95 * len(truth)

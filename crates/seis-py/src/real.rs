@@ -28,7 +28,10 @@ use seis_real::{Config, Model, Phase, Picks, Row, Station, Table, associate as r
 
 use crate::common::settings::{apply, dump};
 use crate::common::units::{km, m};
-use crate::common::{Addresses, Columns, detach, functions, same_len, settings, value_error, view};
+use crate::common::{
+    Addresses, Columns, Rows, detach, functions, rows_checked, same_len, settings, value_error,
+    view,
+};
 
 /// Metres of one degree of arc (REAL's 111.19 km).
 const M_PER_DEG: f64 = 111_190.0;
@@ -135,6 +138,7 @@ impl PyTable {
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
+        py: Python<'_>,
         distance: PyReadonlyArray1<'_, f64>,
         depth: PyReadonlyArray1<'_, f64>,
         p_time: PyReadonlyArray1<'_, f64>,
@@ -177,21 +181,26 @@ impl PyTable {
         } else {
             (deg, km, arc_m, m)
         };
-        let c = |k: usize, i: usize| cols[k].1[i];
-        let rows: Vec<Row> = (0..n)
-            .map(|i| Row {
-                distance: x(c(0, i)),
-                depth: z(c(1, i)),
-                p_time: c(2, i),
-                s_time: c(3, i),
-                p_ray_parameter: slow_x(c(4, i)),
-                s_ray_parameter: slow_x(c(5, i)),
-                p_vertical_slowness: slow_z(c(6, i)),
-                s_vertical_slowness: slow_z(c(7, i)),
-            })
-            .collect();
         let g = g.map(|(a, b, c, d)| [x(a), z(b), x(c), z(d)]);
-        let t = Table::new(rows, g, _native && _irregular).map_err(value_error)?;
+        // the table owns its rows, in REAL's units (it is built once and
+        // shared by the calls that use it)
+        let t = detach(py, || {
+            let c = |k: usize, i: usize| cols[k].1[i];
+            let rows: Vec<Row> = (0..n)
+                .map(|i| Row {
+                    distance: x(c(0, i)),
+                    depth: z(c(1, i)),
+                    p_time: c(2, i),
+                    s_time: c(3, i),
+                    p_ray_parameter: slow_x(c(4, i)),
+                    s_ray_parameter: slow_x(c(5, i)),
+                    p_vertical_slowness: slow_z(c(6, i)),
+                    s_vertical_slowness: slow_z(c(7, i)),
+                })
+                .collect();
+            Table::new(rows, g, _native && _irregular)
+        })?
+        .map_err(value_error)?;
         Ok(Self(Arc::new(t)))
     }
 
@@ -268,6 +277,67 @@ fn texts(
     Ok(v)
 }
 
+/// The broadcast rows (stride 0) a call accepts for its stations or picks;
+/// arrays that store their rows are bounded by their memory.
+const MAX_BROADCAST_ROWS: usize = 10_000_000;
+
+/// An output column.
+enum Col {
+    F(Vec<f64>),
+    I(Vec<i64>),
+}
+
+/// The output columns of an association (SI unless `native`): per event,
+/// then per event pick.
+fn event_columns(out: &seis_real::Association, native: bool) -> Vec<(&'static str, Col)> {
+    let to_m = |v: f64| if native { v } else { m(v) };
+    let arc = |v: f64| if native { v } else { arc_m(v) };
+    let ev = &out.events;
+    let f = |g: &dyn Fn(&seis_real::Event) -> f64| Col::F(ev.iter().map(g).collect());
+    let count =
+        |g: fn(&seis_real::Event) -> usize| Col::I(ev.iter().map(|e| g(e) as i64).collect());
+    let picks: Vec<(usize, &seis_real::EventPick)> = ev
+        .iter()
+        .enumerate()
+        .flat_map(|(i, e)| e.picks.iter().map(move |p| (i, p)))
+        .collect();
+    let pf = |g: &dyn Fn(&seis_real::EventPick) -> f64| {
+        Col::F(picks.iter().map(|(_, p)| g(p)).collect())
+    };
+    let pi = |g: &dyn Fn(usize, &seis_real::EventPick) -> i64| {
+        Col::I(picks.iter().map(|(i, p)| g(*i, p)).collect())
+    };
+    vec![
+        ("grid_time", f(&|e| e.grid_time)),
+        ("grid_latitude", f(&|e| e.grid_latitude)),
+        ("grid_longitude", f(&|e| e.grid_longitude)),
+        ("grid_depth", f(&|e| to_m(e.grid_depth))),
+        ("std", f(&|e| e.std)),
+        ("gap", f(&|e| e.gap)),
+        ("n_p", count(|e| e.n_p)),
+        ("n_s", count(|e| e.n_s)),
+        ("n_p_and_s", count(|e| e.n_p_and_s)),
+        ("weight", f(&|e| e.weight)),
+        ("time", f(&|e| e.time)),
+        ("latitude", f(&|e| e.latitude)),
+        ("longitude", f(&|e| e.longitude)),
+        ("depth", f(&|e| to_m(e.depth))),
+        ("rms", f(&|e| e.rms)),
+        ("n_picks", count(|e| e.picks.len())),
+        ("pick_event", pi(&|i, _| i as i64)),
+        ("pick_row", pi(&|_, p| p.row as i64)),
+        ("pick_station", pi(&|_, p| p.station as i64)),
+        ("pick_phase", pi(&|_, p| i64::from(p.phase == Phase::S))),
+        ("pick_time", pf(&|p| p.time)),
+        ("pick_weight", pf(&|p| p.weight)),
+        ("pick_grid_residual", pf(&|p| p.grid_residual)),
+        ("pick_grid_backazimuth", pf(&|p| p.grid_backazimuth)),
+        ("pick_residual", pf(&|p| p.residual)),
+        ("pick_distance", pf(&|p| arc(p.distance))),
+        ("pick_backazimuth", pf(&|p| p.backazimuth)),
+    ]
+}
+
 /// Associate picks into events with REAL.
 ///
 /// Stations are rows of the ``station_*`` arrays (latitude and longitude
@@ -287,7 +357,7 @@ fn texts(
 /// per pick (grouped by event) ``pick_event``, ``pick_row``,
 /// ``pick_station``, ``pick_phase``, ``pick_time``, ``pick_weight``,
 /// ``pick_grid_residual``, ``pick_grid_backazimuth``, ``pick_residual``,
-/// ``pick_distance`` (degrees) and ``pick_backazimuth``; and ``resolved``,
+/// ``pick_distance`` (m of arc; degrees with ``_native``) and ``pick_backazimuth``; and ``resolved``,
 /// a dict of the settings used.
 #[pyfunction]
 #[pyo3(signature = (
@@ -318,13 +388,13 @@ fn associate<'py>(
     let lat = addr.view(&station_latitude, "station_latitude")?;
     let lon = addr.view(&station_longitude, "station_longitude")?;
     let elev = addr.view(&station_elevation, "station_elevation")?;
-    let n_stations = same_len(
+    let n_stations = rows_checked(
         &[
-            ("station_latitude", lat.len()),
-            ("station_longitude", lon.len()),
-            ("station_elevation", elev.len()),
+            ("station_latitude", &lat),
+            ("station_longitude", &lon),
+            ("station_elevation", &elev),
         ],
-        u32::MAX as usize,
+        MAX_BROADCAST_ROWS,
     )?;
     let network = texts(station_network, "station_network", n_stations, |_| {
         String::new()
@@ -334,90 +404,49 @@ fn associate<'py>(
     let station = addr.view(&pick_station, "pick_station")?;
     let phase = addr.view(&pick_phase, "pick_phase")?;
     let weight = addr.view_opt(&pick_weight, "pick_weight")?;
-    let mut lens = vec![
-        ("pick_time", time.len()),
-        ("pick_station", station.len()),
-        ("pick_phase", phase.len()),
+    let mut rows: Vec<(&str, &dyn Rows)> = vec![
+        ("pick_time", &time),
+        ("pick_station", &station),
+        ("pick_phase", &phase),
     ];
     if let Some(w) = &weight {
-        lens.push(("pick_weight", w.len()));
+        rows.push(("pick_weight", w));
     }
-    let n_picks = same_len(&lens, u32::MAX as usize)?;
-    let ones = Array1::from_elem(if weight.is_some() { 0 } else { n_picks }, 1.0);
-    let weight = weight.unwrap_or_else(|| ones.view());
-    let to_km = |v: f64| if _native { v } else { km(v) };
-    let stations: Vec<Station> = (0..n_stations)
-        .map(|i| Station {
-            latitude: lat[i],
-            longitude: lon[i],
-            elevation: to_km(elev[i]),
-            network: network[i].clone(),
-            code: code[i].clone(),
-        })
-        .collect();
-    let picks = Picks {
-        time,
-        station,
-        phase,
-        weight,
-    };
-    let out = detach(py, || run_associate(&stations, picks, &model, &c))?.map_err(value_error)?;
-    let to_m = |v: f64| if _native { v } else { m(v) };
-    let ev = &out.events;
-    let col = |f: fn(&seis_real::Event) -> f64| ev.iter().map(f).collect::<Vec<f64>>();
-    let count =
-        |f: fn(&seis_real::Event) -> usize| ev.iter().map(|e| f(e) as i64).collect::<Vec<i64>>();
+    let n_picks = rows_checked(&rows, MAX_BROADCAST_ROWS)?;
+    drop(rows);
+    let (columns, resolved) = detach(py, || {
+        let ones = Array1::from_elem(if weight.is_some() { 0 } else { n_picks }, 1.0);
+        let weight = weight.unwrap_or_else(|| ones.view());
+        let to_km = |v: f64| if _native { v } else { km(v) };
+        // (the stations' codes make them rows of their own; they are few)
+        let stations: Vec<Station> = (0..n_stations)
+            .map(|i| Station {
+                latitude: lat[i],
+                longitude: lon[i],
+                elevation: to_km(elev[i]),
+                network: network[i].clone(),
+                code: code[i].clone(),
+            })
+            .collect();
+        let picks = Picks {
+            time,
+            station,
+            phase,
+            weight,
+        };
+        run_associate(&stations, picks, &model, &c)
+            .map(|out| (event_columns(&out, _native), out.resolved))
+    })?
+    .map_err(value_error)?;
     let cols = Columns::new(py);
-    cols.put("grid_time", col(|e| e.grid_time))?
-        .put("grid_latitude", col(|e| e.grid_latitude))?
-        .put("grid_longitude", col(|e| e.grid_longitude))?
-        .put(
-            "grid_depth",
-            ev.iter().map(|e| to_m(e.grid_depth)).collect(),
-        )?
-        .put("std", col(|e| e.std))?
-        .put("gap", col(|e| e.gap))?
-        .put("n_p", count(|e| e.n_p))?
-        .put("n_s", count(|e| e.n_s))?
-        .put("n_p_and_s", count(|e| e.n_p_and_s))?
-        .put("weight", col(|e| e.weight))?
-        .put("time", col(|e| e.time))?
-        .put("latitude", col(|e| e.latitude))?
-        .put("longitude", col(|e| e.longitude))?
-        .put("depth", ev.iter().map(|e| to_m(e.depth)).collect())?
-        .put("rms", col(|e| e.rms))?
-        .put("n_picks", count(|e| e.picks.len()))?;
-    let picks: Vec<(usize, &seis_real::EventPick)> = ev
-        .iter()
-        .enumerate()
-        .flat_map(|(i, e)| e.picks.iter().map(move |p| (i, p)))
-        .collect();
-    let pcol =
-        |f: fn(&seis_real::EventPick) -> f64| picks.iter().map(|(_, p)| f(p)).collect::<Vec<f64>>();
-    cols.put("pick_event", picks.iter().map(|(i, _)| *i as i64).collect())?
-        .put(
-            "pick_row",
-            picks.iter().map(|(_, p)| p.row as i64).collect(),
-        )?
-        .put(
-            "pick_station",
-            picks.iter().map(|(_, p)| p.station as i64).collect(),
-        )?
-        .put(
-            "pick_phase",
-            picks
-                .iter()
-                .map(|(_, p)| i64::from(p.phase == Phase::S))
-                .collect(),
-        )?
-        .put("pick_time", pcol(|p| p.time))?
-        .put("pick_weight", pcol(|p| p.weight))?
-        .put("pick_grid_residual", pcol(|p| p.grid_residual))?
-        .put("pick_grid_backazimuth", pcol(|p| p.grid_backazimuth))?
-        .put("pick_residual", pcol(|p| p.residual))?
-        .put("pick_distance", pcol(|p| p.distance))?
-        .put("pick_backazimuth", pcol(|p| p.backazimuth))?;
-    let r = &out.resolved;
+    for (name, col) in columns {
+        match col {
+            Col::F(v) => cols.put(name, v)?,
+            Col::I(v) => cols.put(name, v)?,
+        };
+    }
+    let r = &resolved;
+    let to_m = |v: f64| if _native { v } else { m(v) };
     let arc = |v: f64| if _native { v } else { arc_m(v) };
     let resolved = PyDict::new(py);
     for (name, v) in [
@@ -453,7 +482,7 @@ fn associate<'py>(
 /// ``network``, ``station``, ``channel`` and ``elevation`` (km).
 #[pyfunction]
 fn parse_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let s = io::parse_stations(text).map_err(value_error)?;
+    let s = detach(py, || io::parse_stations(text))?.map_err(value_error)?;
     let c = Columns::new(py);
     c.put("longitude", s.iter().map(|r| r.longitude).collect())?
         .put("latitude", s.iter().map(|r| r.latitude).collect())?
@@ -477,7 +506,7 @@ fn parse_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDic
 /// ``amplitude``.
 #[pyfunction]
 fn parse_picks<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let p = io::parse_picks(text).map_err(value_error)?;
+    let p = detach(py, || io::parse_picks(text))?.map_err(value_error)?;
     let c = Columns::new(py);
     for (k, name) in ["time", "weight", "amplitude"].into_iter().enumerate() {
         c.put(name, p.iter().map(|r| r[k]).collect())?;
@@ -489,7 +518,7 @@ fn parse_picks<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
 /// s/degree, s/km) and the phase names ``p_phase`` and ``s_phase``.
 #[pyfunction]
 fn parse_table<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let t = io::parse_table(text).map_err(value_error)?;
+    let t = detach(py, || io::parse_table(text))?.map_err(value_error)?;
     let c = Columns::new(py);
     let col = |f: fn(&Row) -> f64| t.iter().map(|l| f(&l.row)).collect::<Vec<f64>>();
     c.put("distance", col(|r| r.distance))?
@@ -540,7 +569,7 @@ fn catalog_columns(c: &Columns<'_>, e: &[CatalogLine]) -> PyResult<()> {
 /// REAL's ``catalog_sel.txt`` as columns (REAL's units).
 #[pyfunction]
 fn parse_catalog<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let e = io::parse_catalog(text).map_err(value_error)?;
+    let e = detach(py, || io::parse_catalog(text))?.map_err(value_error)?;
     let c = Columns::new(py);
     catalog_columns(&c, &e)?;
     Ok(c.into_dict())
@@ -553,7 +582,7 @@ fn parse_catalog<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict
 /// ``pick_backazimuth``.
 #[pyfunction]
 fn parse_phase_sel<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let (e, p) = io::parse_phase_sel(text).map_err(value_error)?;
+    let (e, p) = detach(py, || io::parse_phase_sel(text))?.map_err(value_error)?;
     let c = Columns::new(py);
     catalog_columns(&c, &e)?;
     let x = |f: fn(&io::PhaseLine) -> f64| p.iter().map(f).collect::<Vec<f64>>();
@@ -603,7 +632,7 @@ fn hypo_columns(c: &Columns<'_>, e: &[HypoLine]) -> PyResult<()> {
 /// REAL's ``hypolocSA.dat`` as columns (REAL's units).
 #[pyfunction]
 fn parse_hypoloc<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let e = io::parse_hypoloc(text).map_err(value_error)?;
+    let e = detach(py, || io::parse_hypoloc(text))?.map_err(value_error)?;
     let c = Columns::new(py);
     hypo_columns(&c, &e)?;
     Ok(c.into_dict())
@@ -614,7 +643,7 @@ fn parse_hypoloc<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict
 /// ``pick_station``, ``pick_travel_time`` and ``pick_phase``.
 #[pyfunction]
 fn parse_hypophase<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let (e, p) = io::parse_hypophase(text).map_err(value_error)?;
+    let (e, p) = detach(py, || io::parse_hypophase(text))?.map_err(value_error)?;
     let c = Columns::new(py);
     hypo_columns(&c, &e)?;
     c.put("pick_event", p.iter().map(|l| l.event as i64).collect())?
@@ -649,5 +678,15 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     );
     m.add("DEFAULTS", defaults(m.py())?)?;
     m.add("M_PER_DEGREE", M_PER_DEG)?;
+    // The largest inputs of a call (``seis.associate.real.LIMITS``).
+    let limits = PyDict::new(m.py());
+    limits.set_item("max_grid_nodes", seis_real::config::MAX_NODES)?;
+    limits.set_item("max_table_nodes", seis_real::config::MAX_NODES)?;
+    limits.set_item(
+        "max_annealing_iterations",
+        seis_real::config::MAX_ANNEALING_ITERATIONS,
+    )?;
+    limits.set_item("max_broadcast_rows", MAX_BROADCAST_ROWS)?;
+    m.add("LIMITS", limits)?;
     Ok(())
 }

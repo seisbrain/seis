@@ -198,7 +198,12 @@ impl Ctx<'_> {
                 net: codes[k].0.clone(),
                 sta: codes[k].1.clone(),
             };
-            let mut ptemp = -100.0;
+            // (no P pick: REAL's -100 s, none in the default mode)
+            let mut ptemp = if self.legacy {
+                -100.0
+            } else {
+                f64::NEG_INFINITY
+            };
             let mut puse = false;
             let ok_p = |p: f64| (p - tp_pre).abs() < bound && p > c.time;
             if let Some(j) = picks::first_in(&sp.p_time, tp_b, tp_e, 0, usize::MAX, ok_p) {
@@ -532,15 +537,21 @@ pub(crate) fn collect(ctx: &Ctx, selected: &[Candidate], stations: &[Station]) -
         .into_iter()
         .filter(|e| ctx.passes(e))
         .map(|mut e| {
-            if e.c.lon > 180.0 {
-                e.c.lon -= 360.0;
-            }
-            if e.c.lon < -180.0 {
-                e.c.lon += 360.0;
-            }
+            e.c.lon = wrap_longitude(e.c.lon);
             e
         })
         .collect()
+}
+
+/// REAL's longitude wrap into [-180, 180] (REAL.c 862-867).
+pub(crate) fn wrap_longitude(lon: f64) -> f64 {
+    if lon > 180.0 {
+        lon - 360.0
+    } else if lon < -180.0 {
+        lon + 360.0
+    } else {
+        lon
+    }
 }
 
 #[cfg(test)]

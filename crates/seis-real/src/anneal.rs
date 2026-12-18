@@ -39,6 +39,18 @@ fn draw(rng: &mut Rng, t: f64, from: f64, scale: f64, lo: f64, hi: f64) -> f64 {
 }
 
 impl Ctx<'_> {
+    /// The predicted travel time of the pick in `s` at distance `d` from a
+    /// source at depth `dep`, with the elevation the pick carries (in
+    /// legacy mode REAL's, which its azimuth sort may have moved; REAL.c
+    /// 1240-1282).
+    fn predicted(&self, s: &Slot, d: f64, dep: f64) -> f64 {
+        let v = match s.phase {
+            Phase::P => self.r.surface_p_velocity,
+            Phase::S => self.r.surface_s_velocity,
+        };
+        self.model.time(s.phase, d, dep, self.legacy, false) + s.elev / v
+    }
+
     /// The distance-weighted root-mean-square residual of `picks` for a
     /// source at (`lat`, `lon`, `dep`) with origin `offset` s after the
     /// grid origin.
@@ -48,11 +60,7 @@ impl Ctx<'_> {
         let (mut res, mut weight) = (0.0, 0.0);
         for s in picks {
             let d = self.distance(s.station, &node);
-            let v = match s.phase {
-                Phase::P => self.r.surface_p_velocity,
-                Phase::S => self.r.surface_s_velocity,
-            };
-            let t = self.model.time(s.phase, d, dep, self.legacy, false) + s.elev / v;
+            let t = self.predicted(s, d, dep);
             let w = if d > gcarc0 { 0.0 } else { self.weight(d) };
             let r = s.pk - offset - t;
             res += w * r * r;
@@ -113,6 +121,8 @@ impl Ctx<'_> {
         }
         let time = e.c.time + offset;
         let node = Point::new(lat, lon);
+        // the trial may cross the antimeridian of the wrapped grid node
+        let lon = crate::select::wrap_longitude(lon);
         let picks = picks
             .iter()
             .map(|s| {
@@ -125,7 +135,8 @@ impl Ctx<'_> {
                     weight: s.weight,
                     grid_residual: s.res,
                     grid_backazimuth: s.backazimuth,
-                    residual: s.abs - (time + self.time(s.phase, s.station, d, dep)),
+                    // as the objective computes it, so that `rms` is theirs
+                    residual: s.abs - (time + self.predicted(s, d, dep)),
                     distance: d,
                     backazimuth: self.points[s.station].azimuth(&node),
                 }

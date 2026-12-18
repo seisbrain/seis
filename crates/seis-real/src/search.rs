@@ -129,7 +129,13 @@ impl Ctx<'_> {
             } else {
                 (0, usize::MAX)
             };
-            let mut ptemp = -100.0;
+            // the P pick an S pick must follow: REAL's -100 s when there is
+            // none, which binds picks before -100 s; none in the default mode
+            let mut ptemp = if self.legacy {
+                -100.0
+            } else {
+                f64::NEG_INFINITY
+            };
             let mut puse = false;
             let mut azimuth = None;
             if inside && let Some(j) = picks::first_in(&sp.p_time, tp_b, tp_e, p0, p1, |_| true) {

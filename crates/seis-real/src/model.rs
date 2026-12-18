@@ -175,8 +175,9 @@ impl Table {
     /// `round(z/tdh)` when `round` (REAL's initiating station). That
     /// assumes rows from distance 0; tables written by REAL's own script
     /// start one step out, so the node one step farther is read. Past the
-    /// rows REAL reads its unfilled table allocation, which holds zeros:
-    /// a row of zeros. `None` for a NaN position or a negative row.
+    /// rows REAL reads its unfilled `malloc` allocation, whose contents C
+    /// leaves undefined; fresh pages hold zeros, which this assumes: a row
+    /// of zeros. `None` for a NaN position or a negative row.
     fn legacy_row(&self, distance: f64, depth: f64, round: bool) -> Option<&Row> {
         const ZERO: Row = Row {
             distance: 0.0,
@@ -280,7 +281,8 @@ impl Model {
     /// The travel time (s) of `phase` to epicentral distance `distance`
     /// (degrees) from depth `depth` (km), without the station term. `legacy`
     /// reads the table row as REAL does (`round` for its initiating
-    /// station); NaN where REAL reads past its table.
+    /// station): a row of zeros past the table's end, and NaN for a
+    /// negative row or a NaN position.
     #[inline]
     pub fn time(&self, phase: Phase, distance: f64, depth: f64, legacy: bool, round: bool) -> f64 {
         match self {

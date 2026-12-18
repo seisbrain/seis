@@ -28,6 +28,7 @@ from seis.associate.real._warnings import (
 )
 from seis.associate.real.core import (
     DEFAULTS,
+    LIMITS,
     associate,
     associate_arrays,
     associate_tables,
@@ -39,6 +40,7 @@ __cite__ = ("zhang2019real",)
 
 __all__ = [
     "DEFAULTS",
+    "LIMITS",
     "MissingStationWarning",
     "PickSkippedWarning",
     "RealWarning",

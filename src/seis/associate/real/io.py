@@ -19,7 +19,6 @@ not) or ``text=``; the files are parsed by the Rust crate's parsers.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import numpy as np
@@ -35,7 +34,7 @@ from seis.associate.real.core import (
 from seis.core._checks import require_columns
 from seis.core.select import phase_kind
 from seis.core.times import to_datetime64
-from seis.io._source import open_source, write_text
+from seis.io._source import creating_directory, open_source, write_text
 
 #: m per km.
 _M_PER_KM = 1000.0
@@ -144,12 +143,26 @@ def write_stations(stations: pd.DataFrame, path) -> None:
         strict=True,
     ):
         for code in (net, sta, cha):
-            if not str(code) or any(c.isspace() for c in str(code)):
-                raise ValueError(f"REAL's codes must be non-empty words, got {code!r}")
+            _check_code(code)
         lines.append(
             f"{float(lon)!r} {float(lat)!r} {net} {sta} {cha} {elev / _M_PER_KM!r}\n"
         )
     write_text(path, "".join(lines))
+
+
+def _check_code(code) -> None:
+    """``ValueError`` unless ``code`` can be one of REAL's codes, and a part
+    of its pick file names: a non-empty word without path separators."""
+    text = str(code)
+    if (
+        not text
+        or text in (".", "..")
+        or any(c.isspace() or c in "/\\\0" for c in text)
+    ):
+        raise ValueError(
+            "REAL's codes must be non-empty words without path separators, "
+            f"got {code!r}"
+        )
 
 
 def read_picks(directory, stations: pd.DataFrame, *, date) -> pd.DataFrame:
@@ -230,8 +243,9 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
         amplitude (default 0). P and S first arrivals are written
         (`seis.core.select.phase_kind()`); other picks are left out.
     directory : str or os.PathLike
-        The directory (created if missing) of the files
-        ``<NET>.<STA>.P.txt`` and ``<NET>.<STA>.S.txt``.
+        The directory of the files ``<NET>.<STA>.P.txt`` and
+        ``<NET>.<STA>.S.txt``, written whole: it must not exist, and
+        appears only complete.
     date : str, datetime64 or UTCDateTime
         The day of REAL's ``-D``: times are written as seconds after its
         midnight (UTC).
@@ -239,7 +253,10 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
     Raises
     ------
     ValueError
-        If a column is missing.
+        If a column is missing, or a network or station code is not a
+        non-empty word without path separators.
+    FileExistsError
+        If ``directory`` exists.
     """
     require_columns(picks, ("network", "station", "phase_hint", "time"), "picks")
     day = _day(date)
@@ -258,14 +275,16 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
         }
     )
     rows = rows[(rows["kind"] != "") & np.isfinite(rows["t"])]
-    out = Path(directory)
-    os.makedirs(out, exist_ok=True)
-    for (net, sta, k), g in rows.groupby(["net", "sta", "kind"], sort=True):
-        text = "".join(
-            f"{t!r} {w!r} {a!r}\n"
-            for t, w, a in zip(g["t"], g["w"], g["a"], strict=True)
-        )
-        write_text(out / f"{net}.{sta}.{k}.txt", text)
+    for code in pd.unique(np.concatenate([rows["net"], rows["sta"]])):
+        _check_code(code)
+    with creating_directory(Path(directory)) as out:
+        out.mkdir()
+        for (net, sta, k), g in rows.groupby(["net", "sta", "kind"], sort=True):
+            text = "".join(
+                f"{t!r} {w!r} {a!r}\n"
+                for t, w, a in zip(g["t"], g["w"], g["a"], strict=True)
+            )
+            (out / f"{net}.{sta}.{k}.txt").write_text(text)
 
 
 def _table_dataset(d: dict) -> xr.Dataset:

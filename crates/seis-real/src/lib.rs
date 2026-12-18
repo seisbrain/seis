@@ -289,14 +289,11 @@ pub(crate) fn gap(backazimuth: &[f64]) -> f64 {
     gap0
 }
 
-/// Checks the stations and picks and sorts the picks by station.
-fn station_picks(
-    stations: &[Station],
-    picks: &Picks,
-    p_window: f64,
-    s_window: f64,
-    legacy: bool,
-) -> Result<Vec<StationPicks>> {
+/// The P and S picks of each station, unsorted.
+type Grouped = Vec<(Vec<Pick>, Vec<Pick>)>;
+
+/// Checks the picks against the stations and groups them by station.
+fn group_picks(stations: &[Station], picks: &Picks, legacy: bool) -> Result<Grouped> {
     let n = picks.time.len();
     if picks.station.len() != n || picks.phase.len() != n || picks.weight.len() != n {
         return Err(RealError::Input(format!(
@@ -307,7 +304,7 @@ fn station_picks(
             picks.weight.len()
         )));
     }
-    let mut raw: Vec<(Vec<Pick>, Vec<Pick>)> = vec![(Vec::new(), Vec::new()); stations.len()];
+    let mut raw: Grouped = vec![(Vec::new(), Vec::new()); stations.len()];
     for row in 0..n {
         let time = picks.time[row];
         let weight = picks.weight[row];
@@ -338,8 +335,12 @@ fn station_picks(
             }
         }
     }
-    Ok(raw
-        .into_par_iter()
+    Ok(raw)
+}
+
+/// The picks of each station sorted by time and thinned with the windows.
+fn station_picks(raw: Grouped, p_window: f64, s_window: f64, legacy: bool) -> Vec<StationPicks> {
+    raw.into_par_iter()
         .map(|(p, s)| {
             let p = picks::thin(p, p_window, legacy);
             let s = picks::thin(s, s_window, legacy);
@@ -352,7 +353,7 @@ fn station_picks(
                 s_time,
             }
         })
-        .collect())
+        .collect()
 }
 
 /// Twice the median distance (degrees) from a station to its nearest
@@ -425,6 +426,8 @@ pub fn associate(
             }
         },
     };
+    // the picks are checked before any shortcut
+    let grouped = group_picks(stations, &picks, legacy)?;
     let (svp, svs) = surface.unwrap_or((vp0, vs0));
     let s_vp0 = config.surface_p_velocity.unwrap_or(svp);
     let s_vs0 = config.surface_s_velocity.unwrap_or(svs);
@@ -482,13 +485,24 @@ pub fn associate(
     }
 
     // the cutoff distance: REAL's 180 degrees unless given, within the
-    // table, within the stations' extent
+    // table (REAL: 0.05 degrees inside its -G extent, REAL.c:316; by
+    // default the table's own extent), within the stations' extent
     let mut gcarc0 = config.association_cutoff_distance.unwrap_or(180.0);
-    if let Some(trx) = model.trx()
-        && trx > 0.0
-        && (gcarc0 == 180.0 || gcarc0 > trx - 0.05)
-    {
-        gcarc0 = trx - 0.05;
+    if legacy {
+        if let Some(trx) = model.trx()
+            && trx > 0.0
+            && (gcarc0 == 180.0 || gcarc0 > trx - 0.05)
+        {
+            gcarc0 = trx - 0.05;
+        }
+    } else if let Model::Table(t) = model {
+        let reach = t.extent().0;
+        if reach <= 0.0 {
+            return Err(RealError::Table(
+                "the travel-time table reaches no distance beyond 0".into(),
+            ));
+        }
+        gcarc0 = gcarc0.min(reach);
     }
     let lat_min = stations.iter().map(|s| s.latitude).fold(1.0e8, f64::min);
     let lat_max = stations.iter().map(|s| s.latitude).fold(-1.0e8, f64::max);
@@ -543,7 +557,7 @@ pub fn associate(
                 .or_insert(next)
         })
         .collect();
-    let station_picks = station_picks(stations, &picks, ptw, stw, legacy)?;
+    let station_picks = station_picks(grouped, ptw, stw, legacy);
     let resolved = Resolved {
         search_radius: rx,
         grid_spacing: dx,

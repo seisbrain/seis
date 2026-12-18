@@ -315,3 +315,90 @@ def test_warnings_quiet_for_clean_input(synthetic):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         real.associate(pk, ds.inventory, (VP, VS))
+
+
+def test_limits_are_read_only():
+    assert real.LIMITS["max_grid_nodes"] > 0
+    with pytest.raises(TypeError):
+        real.LIMITS["max_grid_nodes"] = 1
+
+
+class TestReviewFixes:
+    def test_time_translation(self):
+        """S picks at stations without a P pick count on any time scale
+        (REAL's -100 s sentinel bound them to times after midnight)."""
+        st = stations()
+        pk, _ = picks(st, 1)
+        keep_p = pk["phase"].eq("S") | pk["station"].isin(st["id"][:10])
+        a = arrays(st, pk[keep_p])
+        counts = []
+        for offset in (0.0, -1000.0, 1.7e9):
+            out = real.associate_arrays(
+                **{**a, "pick_time": a["pick_time"] + offset},
+                velocity_model=(VP, VS),
+                **FAST,
+            )
+            counts.append((int(out["n_p"].sum()), int(out["n_s"].sum())))
+        assert counts == [(10, 25)] * 3
+
+    def test_distances_in_metres_and_quakeml_degrees(self, table_case):
+        st, pk, _ = table_case
+        out = real.associate_arrays(**arrays(st, pk), velocity_model=(VP, VS), **FAST)
+        _, assignments = real.associate_tables(pk, st, (VP, VS), **FAST)
+        np.testing.assert_allclose(assignments["distance"], out["pick_distance"])
+        # the same distance as seis computes it (m), within the sphere's
+        e = out["pick_event"]
+        d, _, _ = gps2dist_azimuth(
+            out["latitude"][e], out["longitude"][e],
+            st["latitude"].to_numpy()[out["pick_station"]],
+            st["longitude"].to_numpy()[out["pick_station"]],
+        )  # fmt: skip
+        np.testing.assert_allclose(out["pick_distance"], d, rtol=0.01)
+        ds = make_synthetic(n_events=2, n_stations=16, model=MODEL)
+        tables = real.associate(
+            core.to_tables(ds.catalog).picks.drop(columns="event_id"),
+            ds.inventory,
+            (VP, VS),
+        )
+        arr = tables.arrivals
+        assert 0 < arr["distance"].max() < 1.0  # degrees
+        # the origin's gap is that of its own arrivals
+        az = np.sort(arr["azimuth"].to_numpy()[arr["origin_id"] == arr["origin_id"][0]])
+        gap = np.diff(np.append(az, az[0] + 360.0)).max()
+        assert tables.origins["azimuthal_gap"].iloc[0] == pytest.approx(gap)
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [("pick_station", 0.9), ("pick_phase", 0.9), ("pick_station", 2**70)],
+    )
+    def test_index_arrays_are_integers(self, table_case, name, value):
+        st, pk, _ = table_case
+        a = arrays(st, pk)
+        bad = a[name].astype(object if value == 2**70 else float)
+        bad[0] = bad[0] + value
+        with pytest.raises(ValueError, match="integers"):
+            real.associate_arrays(**{**a, name: bad}, velocity_model=(VP, VS))
+
+    def test_picks_checked_without_stations(self):
+        empty = np.array([], float)
+        with pytest.raises(ValueError, match="not finite"):
+            real.associate_arrays(
+                empty, empty, empty, [np.nan], [3], [1], velocity_model=(VP, VS)
+            )
+        with pytest.raises(ValueError, match="station"):
+            real.associate_arrays(
+                empty, empty, empty, [1.0], [3], [1], velocity_model=(VP, VS)
+            )
+        out = real.associate_arrays(
+            empty, empty, empty, empty, [], [], velocity_model=(VP, VS)
+        )
+        assert len(out["time"]) == 0
+
+    def test_every_table_variable_is_checked(self):
+        t = real.travel_time_table((VP, VS), max_distance=1e4, max_depth=1e4)
+        bad = t.assign(s_time=t["s_time"].isel(depth=0))
+        with pytest.raises(ValueError, match="s_time"):
+            real.associate_arrays([42.0], [13.0], [0.0], [], [], [], velocity_model=bad)
+        bad = t.assign(p_phase=t["p_phase"].expand_dims(extra=2))
+        with pytest.raises(ValueError, match="p_phase"):
+            real.associate_arrays([42.0], [13.0], [0.0], [], [], [], velocity_model=bad)

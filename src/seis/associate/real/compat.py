@@ -123,7 +123,9 @@ def _settings(d, r, s, v) -> dict:
         "nxd": s[8] if len(s) > 8 else 0.5,
         "rsel": s[9] if len(s) > 9 else 4.0,
     }
-    if len(r) > 8:
+    # REAL centres the grid on the initiating station unless both are given
+    # and not its -10000 sentinels (REAL.c 523-525)
+    if len(r) > 8 and not (r[7] < -999 and r[8] < -999):
         settings["search_center"] = (r[7], r[8])
     for name in ("n_p_picks", "n_s_picks", "n_picks", "n_p_and_s_picks"):
         settings[name] = max(settings[name], 0)
@@ -164,11 +166,13 @@ def _inputs(station, pickdir) -> tuple[dict, dict]:
 
 
 def _clock(day: np.datetime64, t: float) -> tuple[str, int, int, float]:
-    """REAL's date (``YYYY MM DD``), hour, minute and second of ``t`` s after
-    midnight of ``day`` (REAL's arithmetic, on calendar dates)."""
-    days = int(t / 86400)
-    hh = int((t - days * 86400) / 3600)
-    mm = int((t - days * 86400 - hh * 3600) / 60)
+    """The date (``YYYY MM DD``), hour, minute and second of ``t`` s after
+    midnight of ``day``, on calendar dates (REAL truncates toward zero and
+    writes day 32 after a month's end, or negative clock fields before
+    ``day``)."""
+    days = math.floor(t / 86400)
+    hh = math.floor((t - days * 86400) / 3600)
+    mm = math.floor((t - days * 86400 - hh * 3600) / 60)
     ss = t - days * 86400 - hh * 3600 - mm * 60
     date = (day + np.timedelta64(days, "D")).astype(object)
     return f"{date.year:04d} {date.month:02d} {date.day:02d}", hh, mm, ss

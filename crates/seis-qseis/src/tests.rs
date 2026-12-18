@@ -1710,8 +1710,9 @@ fn legacy_runs_default_to_a_fixed_step() {
 /// QSEIS's differential transforms (`sw_algorithm`) speed up the
 /// wavenumber sum at distances many times the source depth, where they
 /// keep within 3 % of the plain sum (1.3 % at most here). Near the source
-/// they are far off, in QSEIS as well (by factors of 2 to 1e5 within 30 km
-/// of sources 3 to 10 km deep; PORTING.md).
+/// they are far off, in QSEIS as well (up to twice the peak with one
+/// transform and 2e5 times with four within 30 km of sources 3 to 10 km
+/// deep; PORTING.md).
 #[test]
 fn differential_transforms_hold_far_from_the_source() {
     let inf = f64::INFINITY;

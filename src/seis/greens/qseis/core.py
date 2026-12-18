@@ -479,9 +479,9 @@ def compute(
         Number of QSEIS's differential transforms (0 to 4), which speed up
         the convergence of the wavenumber integral at distances many times
         the source depth (within 3 % of 0 at 200 and 400 km). At distances
-        comparable to the depths they are far off, in QSEIS too (by
-        factors of 2 to 10⁵ within 30 km of sources 3 to 10 km deep). 0,
-        the default, suits full wave fields.
+        comparable to the depths they are far off, in QSEIS too (within
+        30 km of sources 3 to 10 km deep, by up to twice the peak with one
+        transform and 2·10⁵ times with four). Keep the default 0 there.
     slowness_window : sequence of 4 float, optional
         Slowness cut-offs (s/m) with cosine tapers from the first to the
         second and from the third to the fourth; all zero for the full

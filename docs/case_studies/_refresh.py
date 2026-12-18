@@ -1,5 +1,5 @@
 """
-Refresh the Case studies pages from the case-studies site's studies.json.
+Refresh the Case Studies pages from the case-studies site's studies.json.
 
 The case studies live in their own repository and site
 (https://seisbrain.github.io/seis_studies/), which publishes the list of
@@ -199,7 +199,7 @@ def index_page(studies: list[dict]) -> str:
     )
     lines = [
         "---",
-        'title: "Case studies"',
+        'title: "Case Studies"',
         "repo-actions: false",
         "---",
         "",

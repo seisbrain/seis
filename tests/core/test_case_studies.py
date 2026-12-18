@@ -1,4 +1,4 @@
-"""The Case studies pages of the docs are those of their committed studies.json."""
+"""The Case Studies pages of the docs are those of their committed studies.json."""
 
 import importlib.util
 import json

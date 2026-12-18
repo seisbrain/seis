@@ -198,6 +198,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `import seis.waveform as wf` | waveform processing, cross-correlation, dv/v |
 | `from seis import inventory` | StationXML and instrument responses |
 | `import seis.io as sio` | one reader and writer per kind of data |
+| `from seis import taup` | TauP travel times, ray parameters and angles of any phase |
 | `from seis import pick` | pickers, triggers and polarities |
 | `from seis.pick import seisbench` | SeisBench's deep-learning pickers (SeisBench's own: `import seisbench.models as sbm`) |
 | `import seis.associate.octo as octo` | Octo phase association |

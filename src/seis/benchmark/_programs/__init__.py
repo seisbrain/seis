@@ -33,4 +33,5 @@ PROGRAMS = (
     "hypodd",
     "hash",
     "source",
+    "taup",
 )

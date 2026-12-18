@@ -1,0 +1,66 @@
+---
+title: "About TauP"
+---
+
+Background on `seis.taup`; to use it, see [TauP](../user-guide/taup.qmd).
+
+## Based on
+
+`seis.taup` is a port of ObsPy's TauP (`obspy.taup` of ObsPy 1.5.2) [@krischer2015], itself a port of the Java TauP Toolkit of Crotwell, Owens and Ritsema [@crotwell1999]. Both compute travel times with the tau-p method of Buland and Chapman [@buland1983]. The bundled models are ObsPy's model files of iasp91 [@kennett1991], ak135 [@kennett1995] and PREM [@dziewonski1981].
+
+## Method
+
+A ray of ray parameter $p$ (s/rad) in a spherical model with slowness $u(r) = r / v(r)$ (s/rad) at radius $r$ turns where $u = p$. Its travel time $T$ and distance $X$ (rad) through a depth range follow from the delay time
+
+$$
+\tau(p) = T(p) - p\,X(p) = 2 \int \sqrt{u(r)^2 - p^2}\,\frac{dr}{r}, \qquad X(p) = -\frac{d\tau}{dp},
+$$
+
+which, unlike $T(X)$, is single-valued and smooth even across triplications [@buland1983].
+
+**Model.** The velocity model is sampled in slowness: layers are split by slowness steps of about 11 s/rad, until each layer is at most 115 km thick, the distance step at most 2.5 degrees and the error of interpolating time at most 0.05 s. Within a layer the slowness follows the Bullen law $u = A r^B$, which gives $\tau$ and $X$ in closed form. The layers between discontinuities and critical depths form branches, and $\tau(p)$ and $X(p)$ of each branch are tabulated for the sampled ray parameters, for P and S. For a source and a receiver the branches are split at their depths.
+
+**Phases.** A phase name (`PcP`, `sSKS`, `Pv410p`, ...) is read leg by leg into the branches the ray crosses, up or down, as P or S. Its $\tau$ and $X$ are the sums over those branches, so $T = \tau + pX$ is known at every sampled ray parameter.
+
+**Arrivals.** At a distance $\Delta$, every interval of sampled rays whose distances bracket $\Delta$ (or $\Delta$ plus whole laps) gives an arrival. Its ray parameter is refined with Brent's method, shooting rays through the branches, to 0.1 s/rad. The time comes from the stationarity of $\tau$, $T(\Delta) = T_i + p_i (\Delta - X_i)$ at the last ray shot [@buland1983, eqs. 16 and 20]. Diffracted and head waves keep the interpolated estimate, and surface waves of a given speed (`4kmps`) take distance over speed. The takeoff angle is $\arcsin(v_s\,p / r_s)$ from the downward vertical at the source, 180 degrees less for a ray leaving upward, and the incidence angle the same at the receiver.
+
+## How it was made
+
+The Rust crate `seis-taup` translates ObsPy's Python and C (`slowness_model.py`, `tau_branch.py`, `tau_model.py`, `seismic_phase.py`, `inner_tau_loops.c` and the others), consulting TauP Java for its behaviour. numpy's summation order and its handling of NaN and overflow are reproduced where they change results, so on x86-64 the bundled models give ObsPy's travel times to 6e-12 s. Each distinct pair of source and receiver depths gets its own corrected model, kept in a cache; queries run in parallel, with results identical for any number of threads. The bundled models are compiled in as text and built on first use, in about 25 ms each.
+
+`seis.taup` adds the catalog layer (`travel_times`), arrays (`travel_times_arrays`), tables of first arrivals by distance and depth (`travel_time_table`) and `TIME2D` grids for NonLinLoc and GrowClust (`travel_time_grids`), all in SI units. `seis.taup.compat` keeps ObsPy's `TauPyModel` interface in its units.
+
+## Validation
+
+- ObsPy 1.5.2, run in the tests: every phase of `ttall` (and the diffracted phases) on grids of distances every 6.5 degrees and sources from the surface to 3000 km, for the three bundled models with receivers at the surface and buried; four of ObsPy's test models built from files (two- and five-layer planets, odd discontinuities, a low-velocity crust); a model with a fluid inner core. On x86-64, times agree within 1e-7 s, ray parameters within 1e-8 relative and angles within 1e-6 degrees; the largest differences seen are about 6e-12 s. On ARM (the linux-aarch64 test runner) ObsPy's arithmetic differs in the last bits, so Brent's method, which stops within 0.1 s/rad, can stop at another ray parameter (2e-7 relative, 1e-6 degrees and, for S in a two-layer planet, 1.6e-5 s seen); there the tests use ObsPy's own tolerances, 1e-3 s and 1e-4 relative, and 0.01 degrees.
+- TauP Java: the outputs ObsPy ships from TauP Java (times, buried receivers, underside reflections), with ObsPy's tolerances; and TauP 2.1.1 run as an oracle (`pytest --oracle`, `SEIS_TAUP_JAR`) on every phase of `ttall` at teleseismic distances, within 0.1 s, 0.05 s/deg and 1.5 degrees, the differences between that older TauP and the one ObsPy ported.
+- Published tables: Kennett's ak135 tables (within 0.07 s), the iasp91 and ak135 sample tables (0.05 s) and surface-wave tables.
+- Properties: first arrivals later at greater distance, reciprocity of source and receiver, distances that wrap around the sphere, thousands of generated phase names through three models: each is refused or gives arrivals with finite times and angles, none of which fails to compute.
+
+## Differences from ObsPy
+
+- `P'` and `S'` read as `PKP` and `SKS` (`P'P'`, `S'S'`), which ObsPy refuses.
+- A phase name must end with a leg that reaches the receiver, a P or S leg, unless it is a surface-wave speed alone (`4kmps`): `Pv410`, `PKi`, `PKKdiff` or `PKPbc` (read as `P`, `K`, `Pb`, `c`) are refused, and so are two reflections or interfaces in a row (`Pv410v660P`, `PcmP`, which ObsPy reads as `Pv410P` and `PcP`; TauP Java gives no arrival). ObsPy fails on them as it computes the incidence angle, or has no arrival; read as written they would give the time of a ray that stops at the reflector.
+- Inputs that make ObsPy fail are handled: a source or receiver just below the surface or just above the centre, a surface wave of speed 0 or so slow its time overflows (skipped), a phase with more than 100 arrivals (ObsPy's C loop writes past its buffer), a distance so large that ObsPy's loop subtracting 360 degrees never ends, and the branch at the centre (ObsPy takes the second branch).
+- An arrival whose refinement fails keeps its interpolated estimate, and a phase whose arrivals cannot be computed is left out with a `PhaseSkippedWarning` naming the reason, where ObsPy fails the whole call.
+- Depths outside the model are refused before any work, and so are a TauP profile of a planet under 1000 km unless its attrs state the radius (a crustal model file read as a whole planet), a table that reaches past the antipode, and a model whose sampling needs more than 10 000 slowness layers, or 8 per layer of a model with more (the bundled ones need about 600; a model file in m read as km needs 55 000), where ObsPy samples without bound.
+- Tables of first arrivals (`travel_time_table`, `travel_time_grids`) count, for a source above the receiver, the arrivals of the reversed path too: TauP's phases as ObsPy ports them have no ray going straight down to a deeper receiver (TauP 2's `Ped`), so a borehole station would otherwise get core phases or nothing at the nodes above it. `travel_times` and the compat interface keep ObsPy's phases.
+- Not ported yet: ray paths and pierce points, planet flattening, the other model files ObsPy bundles (they read from their files).
+
+The full list, with the original locations and tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-taup/PORTING.md).
+
+## Performance
+
+The [benchmark](../benchmarks/15-taup.qmd) compares with ObsPy 1.5.2 (medians of 3 runs, on a laptop that was busy for the first cases). All arrivals of P and S on a grid of 1000 distances by 100 source depths take 0.74 s (0.68 to 0.75 s) on 16 threads and 3.4 s on one, against 842 s (841 to 845 s) for ObsPy, which depth-corrects its model once per depth and computes one query at a time. Building a model from its file takes 28 ms against ObsPy's 0.91 s. ObsPy is faster to get a bundled model ready, as it loads one it ships prebuilt: 7 ms against seis's 25 ms to build it on first use, once per process.
+
+## Licence and attribution
+
+ObsPy's TauP is copyright the ObsPy Development Team and licensed under the GNU Lesser General Public License v3, as is TauP Java. `seis-taup` is a derivative work, licensed under seis's GPL-3.0-only as the LGPL permits, with an attribution header in its `lib.rs`. The model files are ObsPy's.
+
+## Limits
+
+- Spherical, radially symmetric models only; no ellipticity corrections.
+- A layered model (`seis.core.velocity.layered_model`) becomes a planet of 6371 km whose last layer reaches the centre: it has no core phases.
+- Station elevations: in `travel_times` and `travel_time_grids` the model's surface hangs at `datum` (each station's ground by default), as in `seis.greens`, so its layers move with it; `seis.locate.nonlinloc.travel_time_grids` instead extends a layered model's top layer up to the highest station, keeping its interfaces at their depths below sea level, so the two differ near the surface (by about 5 % for a station at 2000 m over a 5 km source in the synthetic model).
+
+## References

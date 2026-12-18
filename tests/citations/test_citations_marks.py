@@ -50,6 +50,7 @@ PROGRAMS = {
     "seis.associate.real": {"zhang2019real"},
     "seis.waveform": {*_bib.OBSPY, "virtanen2020"},
     "seis.source": {"satriano2024sourcespec", "hutton1987"},
+    "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},
 }
 #: For packages of several methods: the functions that carry the papers.
 FUNCTIONS = {

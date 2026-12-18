@@ -1015,6 +1015,9 @@ class TestMappingInput:
         assert t.picks["station"].iloc[0] == before["picks"]["station"].iloc[0]
         # the frames are held where pickles of earlier versions keep them
         assert set(vars(t)) >= set(T.TABLES)
+        # on the class, a table is its descriptor (as inspect and the docs
+        # see it), not a frame
+        assert T.EventTables.picks.name == "picks"
 
     def test_bad_input(self):
         with pytest.raises(TypeError, match="expected an ObsPy"):

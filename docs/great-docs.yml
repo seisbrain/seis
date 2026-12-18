@@ -54,6 +54,10 @@ quarto:
     repo-url: https://github.com/seisbrain/seis
     repo-branch: main
     repo-actions: [edit]
+    # No names in the footer: drop the "Developed by" credit great-docs builds
+    # from the authors, and keep only its "Site created with Great Docs" line
+    page-footer:
+      center: null
   format:
     html:
       css: [assets/seis.css, assets/programs.css]

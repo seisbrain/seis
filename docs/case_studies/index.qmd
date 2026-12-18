@@ -18,7 +18,7 @@ names, and rerun only on purpose, so its scripts may use older names than this
 documentation.
 
 ```{=html}
-<ul>
+<ul style="list-style: none; padding-left: 0">
 <li><a href="trona-california.html">1. Two years of seismicity near Trona, California</a>: The 2019 Ridgecrest rupture zone, a shallow swarm north of Trona and the Garlock fault, from SCSN catalogs, picks and waveforms: location, relocation, mechanisms and magnitudes. <em>Trona, California, USA · Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, polarities, cross-correlation, magnitudes and spectra · seis 0.1.0 (bbe14a0), run 2026-12-17.</em></li>
 <li><a href="green-river-wyoming.html">2. Mining-induced seismicity in the Green River trona district, Wyoming</a>: Mine collapses and a recurring cluster at the edge of the trona workings: depth resolution, relocation, what first-motion polarities can say about collapses, and magnitudes from clipped and regional records. <em>Green River trona district, Wyoming, USA · Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PhaseNet (SeisBench), polarities, cross-correlation, magnitudes and spectra · seis 0.1.0 (bbe14a0), run 2026-12-17.</em></li>
 <li><a href="northridge-hash.html">3. HASH in seis recovers the Northridge mechanisms, with and without amplitudes</a>: The three HASH v1.2 examples, decoded and run with seis’s HASH: first-motion mechanisms from measured and modelled rays, then with S/P amplitude ratios, compared with the original’s outputs. <em>Northridge, California, USA · HASH · seis 0.1.0 (bbe14a0), run 2026-12-17.</em></li>

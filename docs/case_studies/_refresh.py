@@ -110,6 +110,8 @@ def validate(record: object) -> list[dict]:
     if not isinstance(studies, list):
         raise ValueError("studies.json: 'studies' must be a list")
     seen = set()
+    numbers: set[int] = set()
+    widths: set[int] = set()
     names = {"index.qmd"}
     for study in studies:
         if not isinstance(study, dict):
@@ -123,6 +125,16 @@ def validate(record: object) -> list[dict]:
         if slug in seen:
             raise ValueError(f"studies.json: {slug!r} is listed twice")
         seen.add(slug)
+        # The sidebar sorts file names as text and the pages show the number, so
+        # every number must be unique and written with the same width
+        prefix = slug.split("-", 1)[0]
+        if int(prefix) in numbers or (widths and len(prefix) not in widths):
+            raise ValueError(
+                f"studies.json: {slug!r} repeats a study number or changes the"
+                " width of the numbers"
+            )
+        numbers.add(int(prefix))
+        widths.add(len(prefix))
         if published_name(study) in names:  # great-docs drops the number
             raise ValueError(f"studies.json: {slug!r} would replace another page")
         names.add(published_name(study))
@@ -222,7 +234,15 @@ def index_page(studies: list[dict]) -> str:
         )
     # Raw HTML, so that nothing in studies.json is read as Markdown or a shortcode
     listing = (
-        "\n".join(["```{=html}", "<ul>", *items, "</ul>", "```"])
+        "\n".join(
+            [
+                "```{=html}",
+                '<ul style="list-style: none; padding-left: 0">',
+                *items,
+                "</ul>",
+                "```",
+            ]
+        )
         if items
         else "No case studies yet."
     )

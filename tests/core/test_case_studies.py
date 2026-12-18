@@ -217,7 +217,7 @@ def test_main_check_and_from(refresh, tmp_path, monkeypatch, capsys):
 
 
 def test_numbers_come_from_the_slug(refresh):
-    """Two-digit prefixes read as plain numbers, so 12 follows 9."""
+    """Two-digit prefixes read as plain numbers: 12-late is study 12."""
     study = _record("12-late")["studies"][0]
     assert refresh.numbered_title(study) == "12. Study 12-late & relocation_test [x]"
 
@@ -230,3 +230,12 @@ def test_every_page_warns_it_is_unreviewed_agent_work(refresh, tmp_path):
         first = body.split(refresh.MARKER, 1)[1].lstrip().splitlines()[0]
         assert first.startswith("::: {.callout-warning"), name
         assert "have not been reviewed by a human" in body, name
+
+
+@pytest.mark.parametrize(
+    "slugs", [("09-a", "1-b"), ("01-a", "01-b"), ("01-a", "001-b")]
+)
+def test_study_numbers_are_unique_and_one_width(refresh, slugs):
+    """The sidebar sorts names as text, so "12." would precede "9."."""
+    with pytest.raises(ValueError, match="study number"):
+        refresh.validate(_record(*slugs))

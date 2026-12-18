@@ -16,9 +16,19 @@ pub(crate) const RLIM: f64 = 1.0e-7;
 
 const ZERO: C = C::new(0.0, 0.0);
 
-/// The fit of each kernel used for the asymptotic trend (`imap` of
-/// `solu`): 2 for (a + b k) exp(-k h), 3 for (b + c k) k exp(-k h).
+/// hspec96's fit of each kernel for the asymptotic trend (`imap` of
+/// `solu`): 2 for (a + b k) exp(-k h), 3 for (b + c k) k exp(-k h); with
+/// `legacy_hspec96` only.
 const FIT: [u8; 15] = [2, 2, 3, 2, 3, 3, 2, 3, 2, 2, 2, 3, 2, 2, 3];
+
+/// The fits by default, with form 1 for (d / k + a) exp(-k h). Where
+/// source and receiver are at one depth, the kernels of form 3 tend to a
+/// constant, which (b + c k) k cannot follow, and ZVF's (8) to d / k
+/// (PORTING.md).
+const ONE_DEPTH_FIT: [u8; 15] = [2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2];
+
+/// Where the sums sample each wavenumber step: at (i + `OFFSET`) dk.
+const OFFSET: f64 = 0.218;
 
 /// The largest k |omega|^-1 vmin at which the kernels are evaluated when
 /// source and receiver are close in depth (see `PORTING.md`).
@@ -57,6 +67,8 @@ pub(crate) struct Plan<'a> {
     pub bounds: (Boundary, Boundary),
     /// Limit the wavenumbers at low frequency (false: hspec96's limits).
     pub cap_wavenumbers: bool,
+    /// Fit the trends as [`ONE_DEPTH_FIT`] says (false: hspec96's [`FIT`]).
+    pub one_depth_trends: bool,
 }
 
 /// The analytic integrals int exp(-k z) k^m J_n(k r) dk (`setup`).
@@ -122,27 +134,42 @@ fn setup(r: f64, z: f64) -> Jnk {
     j
 }
 
-/// The asymptotic trend (a + b k + c k^2) exp(-k h) of each kernel.
+/// The asymptotic trend (d / k + a + b k + c k^2) exp(-k h) of each kernel
+/// (d of ZVF's alone).
 #[derive(Clone, Copy)]
 struct Trend {
     a: [C; 15],
     b: [C; 15],
     c: [C; 15],
+    d: C,
+}
+
+impl Trend {
+    /// The trend of kernel `j` at wavenumber `k`, without exp(-k h).
+    fn at(&self, j: usize, k: f64) -> C {
+        let d = if j == 8 { self.d / k } else { ZERO };
+        d + self.a[j] + k * (self.b[j] + k * self.c[j])
+    }
 }
 
 /// `solu`: fit the trend through the kernel values `y1`, `y2` at `x1`,
-/// `x2`.
-fn solu(y1: &[C; 15], y2: &[C; 15], x1: f64, x2: f64, h: f64) -> Trend {
+/// `x2`, of the forms `fit`.
+fn solu(y1: &[C; 15], y2: &[C; 15], x1: f64, x2: f64, h: f64, fit: &[u8; 15]) -> Trend {
     let mut t = Trend {
         a: [ZERO; 15],
         b: [ZERO; 15],
         c: [ZERO; 15],
+        d: ZERO,
     };
     let (e1, e2) = ((x1 * h).exp(), (x2 * h).exp());
     let det = x2 - x1;
     for j in 0..15 {
         let (u1, u2) = (y1[j] * e1, y2[j] * e2);
-        if FIT[j] == 2 {
+        if fit[j] == 1 {
+            assert_eq!(j, 8, "only ZVF's kernel takes form 1");
+            t.d = (u1 - u2) * (x1 * x2 / det);
+            t.a[j] = u1 - t.d / x1;
+        } else if fit[j] == 2 {
             t.a[j] = (x2 * u1 - x1 * u2) / det;
             t.b[j] = (u2 - u1) / det;
         } else {
@@ -157,8 +184,9 @@ fn solu(y1: &[C; 15], y2: &[C; 15], x1: f64, x2: f64, h: f64) -> Trend {
 /// ZDD RDD ZDS RDS TDS ZSS RSS TSS ZEX REX ZVF RVF ZHF RHF THF.
 type Sums = [C; 15];
 
-/// `intini`: start the sums at the analytic integrals of the trend.
-fn initial(t: &Trend, j: &Jnk, r: f64) -> Sums {
+/// `intini`: start the sums at the analytic integrals of the trend, less
+/// what the sums of the trend's samples miss at k = 0 (`dk` the step).
+fn initial(t: &Trend, j: &Jnk, r: f64, dk: f64) -> Sums {
     let (a, b, c) = (&t.a, &t.b, &t.c);
     let j0 = |i: usize| a[i] * j.j0k1 + b[i] * j.j0k2 + c[i] * j.j0k3;
     let j1 = |i: usize| a[i] * j.j1k1 + b[i] * j.j1k2 + c[i] * j.j1k3;
@@ -179,13 +207,23 @@ fn initial(t: &Trend, j: &Jnk, r: f64) -> Sums {
     s[7] = near + j1(13);
     s[8] = j0(6);
     s[9] = j1(7);
-    s[10] = j0(8);
+    s[10] = j0(8) + t.d * j.j0k0;
     s[11] = j1(9);
     s[12] = j1(10);
     let near =
         -((a[11] + a[14]) * j.j1km1r + (b[11] + b[14]) * j.j1k0r + (c[11] + c[14]) * j.j1k1r);
     s[13] = near + a[11] * j.j0k0 + b[11] * j.j0k1 + c[11] * j.j0k2;
     s[14] = near + a[14] * j.j0k0 + b[14] * j.j0k1 + c[14] * j.j0k2;
+    // The sums sample at (i + OFFSET) dk, which misses (1/2 - OFFSET) dk
+    // f(0) of an integrand f that is not zero at k = 0 (Euler-Maclaurin).
+    // The kernels' integrands are zero there (RHF's and THF's,
+    // +-(g11 - g14) / 2, as R and T are alike at k = 0), but not those of
+    // a trend of form 2 for g11 and g14, or of form 1 for ZVF (d), which
+    // this puts back
+    let end = (0.5 - OFFSET) * dk;
+    s[10] += end * t.d;
+    s[13] += end * 0.5 * (a[11] - a[14]);
+    s[14] -= end * 0.5 * (a[11] - a[14]);
     s
 }
 
@@ -323,11 +361,16 @@ pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
     for (pm, pair) in plan.pairs.iter().zip(&pairs) {
         let depth = pm.z;
         let (wave1, wave2, m) = limits(plan, pm, omega, om);
-        let wv = (m as f64 - 1.0) * dk + 0.218 * dk;
+        let wv = (m as f64 - 1.0) * dk + OFFSET * dk;
         let trend = (wv <= wave1).then(|| {
             let g1 = kernel(pair, wave1, om, &plan.att, plan.bounds, &mut scratch);
             let g2 = kernel(pair, wave2, om, &plan.att, plan.bounds, &mut scratch);
-            solu(&g1, &g2, wave1, wave2, depth)
+            let fit = if plan.one_depth_trends {
+                &ONE_DEPTH_FIT
+            } else {
+                &FIT
+            };
+            solu(&g1, &g2, wave1, wave2, depth, fit)
         });
         mk.push(m);
         trends.push(trend);
@@ -338,14 +381,14 @@ pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
     for (pm, trend) in plan.pairs.iter().zip(&trends) {
         for &r in plan.distances {
             sums.push(match trend {
-                Some(t) => initial(t, &setup(r, pm.z), r),
+                Some(t) => initial(t, &setup(r, pm.z), r, dk),
                 None => [ZERO; 15],
             });
         }
     }
     let mut g = vec![[ZERO; 15]; pairs.len()];
     for ik in (1..=nk).rev() {
-        let k = (ik as f64 - 1.0) * dk + 0.218 * dk;
+        let k = (ik as f64 - 1.0) * dk + OFFSET * dk;
         for (p, pair) in pairs.iter().enumerate() {
             if ik > mk[p] {
                 continue;
@@ -353,8 +396,8 @@ pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
             g[p] = kernel(pair, k, om, &plan.att, plan.bounds, &mut scratch);
             if let Some(t) = &trends[p] {
                 let ex = (-k * plan.pairs[p].z).exp();
-                for j in 0..15 {
-                    g[p][j] -= ex * (t.a[j] + k * (t.b[j] + k * t.c[j]));
+                for (j, v) in g[p].iter_mut().enumerate() {
+                    *v -= ex * t.at(j, k);
                 }
             }
         }
@@ -398,12 +441,44 @@ mod tests {
         let y1 = [C::new(1.0, 0.5); 15];
         let y2 = [C::new(0.3, -0.2); 15];
         let (x1, x2, h) = (2.0, 1.0, 0.5);
-        let t = solu(&y1, &y2, x1, x2, h);
-        for j in 0..15 {
-            for (x, y) in [(x1, y1[j]), (x2, y2[j])] {
-                let v = (-x * h).exp() * (t.a[j] + x * (t.b[j] + x * t.c[j]));
-                assert!((v - y).norm() < 1e-12);
+        for fit in [&FIT, &ONE_DEPTH_FIT] {
+            let t = solu(&y1, &y2, x1, x2, h, fit);
+            for j in 0..15 {
+                for (x, y) in [(x1, y1[j]), (x2, y2[j])] {
+                    let v = (-x * h).exp() * t.at(j, x);
+                    assert!((v - y).norm() < 1e-12);
+                }
             }
+        }
+    }
+
+    /// Trends whose ZVF, RHF and THF integrands are not zero at k = 0 (of
+    /// forms 1 and 2): their samples, summed as the kernels are, cancel
+    /// their analytic integrals (without the end terms, by 0.28 dk of each
+    /// integrand at 0).
+    #[test]
+    fn trend_samples_cancel_the_trend_from_zero_wavenumber() {
+        let mut t = Trend {
+            a: [ZERO; 15],
+            b: [ZERO; 15],
+            c: [ZERO; 15],
+            d: C::new(0.7, 0.0),
+        };
+        t.a[11] = C::new(1.0, 0.0);
+        t.a[14] = C::new(-1.5, 0.0);
+        let (z, dk) = (1.0, 0.01);
+        let mut s = initial(&t, &setup(0.0, z), 0.0, dk);
+        // the integrals: d / z, and (a11 - a14) / (2 z) and its negative
+        let end = (0.5 - OFFSET) * dk;
+        assert!((s[10].re - 0.7 * (1.0 + end)).abs() < 1e-12);
+        assert!((s[13].re - 1.25 * (1.0 + end)).abs() < 1e-12);
+        for i in 0..5000 {
+            let k = (i as f64 + OFFSET) * dk;
+            let g: [C; 15] = std::array::from_fn(|j| -(-k * z).exp() * t.at(j, k));
+            accumulate(&mut s, &g, k, dk, 0.0, 1.0, 0.0);
+        }
+        for i in [10, 13, 14] {
+            assert!(s[i].norm() < 1e-5, "{i}: {}", s[i]);
         }
     }
 

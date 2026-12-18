@@ -17,14 +17,6 @@ const RHO: f64 = 2700.0;
 /// extreme values.
 const TOLERANCE: f64 = 0.03;
 
-/// The exception, with source and receiver at one depth, for an explosion's
-/// radial trace between P and S. The FFT period reaches the settling time,
-/// 20.48 s here rather than the 10.24 s of the window, and puts it 3.1 %
-/// off (2.0 % at 10.24 s): for a pair at one depth the wavenumbers of the
-/// lowest frequencies are capped in proportion to the damping `alp / T`
-/// (PORTING.md item 9).
-const SAME_DEPTH_REX: (&str, &str, f64) = ("REX", "between P and S", 0.035);
-
 /// The elementary source of a component: a moment tensor (NED) or a force
 /// (NED), and the receiver direction read (0 Z up, 1 R north, 2 T east).
 type Source = (Option<[[f64; 3]; 3]>, Option<[f64; 3]>, usize);
@@ -111,7 +103,8 @@ fn closed_form(c: Component, x: [f64; 3], t: f64) -> [f64; 3] {
 }
 
 /// Every basis trace against the closed form, within [`TOLERANCE`] but for
-/// the `exceptions` (component, check, tolerance).
+/// the `exceptions` (component, check, tolerance); between P and S only
+/// where they are a second apart or more.
 fn check(hs: f64, hr: f64, dist: f64, exceptions: &[(&str, &str, f64)]) {
     let model = Model {
         top: vec![0.0],
@@ -125,12 +118,13 @@ fn check(hs: f64, hr: f64, dist: f64, exceptions: &[(&str, &str, f64)]) {
     // (900 samples from 0.2 s end by 9.19 s, within an FFT period of
     // 10.24 s for the damping; the settling time may lengthen it)
     let (dt, n) = (0.01, 900);
-    // traces start 0.2 s after the origin time
+    // traces start 0.2 s after the origin time (or 0.2 s before the first
+    // arrival, if earlier)
     let first = (dist * dist + (hr - hs) * (hr - hs)).sqrt() / VP;
     let params = Params {
         top_boundary: Boundary::Halfspace,
         bottom_boundary: Boundary::Halfspace,
-        lead: Some(first - 0.2),
+        lead: Some((first - 0.2).max(0.2)),
         ..Params::default()
     };
     let req = Request {
@@ -164,7 +158,7 @@ fn check(hs: f64, hr: f64, dist: f64, exceptions: &[(&str, &str, f64)]) {
             / 41.0
     };
     let between = 0.5 * (tp + ts);
-    assert!(ts - tp > 1.0, "the arrivals are too close for the test");
+    let apart = ts - tp > 1.0;
     let late = ts + 2.0;
     // each trace against the larger of its own extremes and 1 % of the
     // largest of its source kind (moment or force), so that nodal traces
@@ -190,7 +184,7 @@ fn check(hs: f64, hr: f64, dist: f64, exceptions: &[(&str, &str, f64)]) {
             ("after S", mean(trace, late), exact(*c, late)),
             ("static", out.static_[ic], exact(*c, ts + 5.0)),
         ];
-        for (what, ours, want) in checks {
+        for (what, ours, want) in checks.into_iter().skip(usize::from(!apart)) {
             let rel = (ours - want).abs() / scale;
             worst = worst.max(rel);
             let tolerance = exceptions
@@ -221,5 +215,15 @@ fn receiver_below_the_source() {
 
 #[test]
 fn same_depth() {
-    check(10000.0, 10000.0, 20000.0, &[SAME_DEPTH_REX]);
+    check(10000.0, 10000.0, 20000.0, &[]);
+}
+
+/// At one depth the kernels of ZDS, ZSS, RSS, TSS, REX, RHF and THF tend to
+/// a constant, which hspec96's trends of the form (b + c k) k could not
+/// follow: 100 m from the source, RSS's static was 25 % off and the trend
+/// of the forces left the near field to the lowest wavenumbers (the
+/// re-check of the Green's functions, F2 and F8).
+#[test]
+fn same_depth_near_the_source() {
+    check(10000.0, 10000.0, 100.0, &[]);
 }

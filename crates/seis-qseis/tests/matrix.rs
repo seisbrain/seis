@@ -1,7 +1,8 @@
 //! The equivalence matrix: short windows against long ones and QSEIS
 //! against hspec96, over a half-space and a layered crust, distances from
 //! 3 to 1000 km, windows from 10 to 450 s, moment tensors and forces, and
-//! weak and default damping. Each cell is its own run, so that it gets
+//! weak and default damping, for a receiver at the surface and one level
+//! with the source (30 and 100 km). Each cell is its own run, so that it gets
 //! its own padding. Slow (minutes in release), so ignored: CI's `greens
 //! equivalence matrix` job runs it with `--ignored --nocapture`, and it
 //! prints its grid.
@@ -24,6 +25,18 @@ use seis_qseis::{COMPONENTS, Model, Params, Sampling, compute_with_starts};
 /// The lead before the first P arrival (s).
 const LEAD: f64 = 4.0;
 const SOURCE_DEPTH: f64 = 8000.0;
+/// A receiver at the surface, and one level with the source (`lvl`).
+const RECEIVER_DEPTHS: [f64; 2] = [0.0, SOURCE_DEPTH];
+/// The distances of the level receiver. At one depth nothing but QSEIS's
+/// Gaussian wavenumber taper damps the near field, which it smooths over
+/// half a P wavelength at the Nyquist frequency (1.5 km at 4 samples a
+/// second, QSEIS item 15): 3 km from the source the engines differ by up
+/// to 34 % of the peak, 10 km from it by 4 %. hspec96's statics, read late
+/// in a long period, differ there by up to 7.5 % between windows (up to
+/// 39 % at `alp = ln 2`, whose lowest frequencies are capped below the
+/// wavenumbers of the free surface's reflection; hspec96 item 16). Beyond
+/// 100 km the depths matter little and the cells cost the most.
+const LEVEL_DISTANCES: [f64; 2] = [30e3, 100e3];
 const DISTANCES: [f64; 6] = [3e3, 10e3, 30e3, 100e3, 300e3, 1000e3];
 const WINDOWS: [f64; 4] = [10.0, 30.0, 100.0, 450.0];
 /// QSEIS's `aliasing_suppression` and hspec96's `alp` of the same damping
@@ -75,7 +88,7 @@ fn samples(window: f64, r: f64) -> usize {
     (window / band(r).0).round() as usize + 1
 }
 
-fn hspec96(l: &Layers, r: f64, window: f64, alp: f64) -> Run {
+fn hspec96(l: &Layers, zr: f64, r: f64, window: f64, alp: f64) -> Run {
     let n = samples(window, r);
     let (dt, max_frequency) = band(r);
     let inf = vec![f64::INFINITY; l.top.len()];
@@ -91,7 +104,7 @@ fn hspec96(l: &Layers, r: f64, window: f64, alp: f64) -> Run {
         &model,
         &hs::Request {
             source_depths: &[SOURCE_DEPTH],
-            receiver_depths: &[0.0],
+            receiver_depths: &[zr],
             distances: &[r],
             dt,
             n,
@@ -125,7 +138,7 @@ fn hspec96(l: &Layers, r: f64, window: f64, alp: f64) -> Run {
     }
 }
 
-fn qseis(l: &Layers, r: f64, window: f64, t0: f64, suppression: f64) -> Run {
+fn qseis(l: &Layers, zr: f64, r: f64, window: f64, t0: f64, suppression: f64) -> Run {
     let n = samples(window, r);
     let (dt, max_frequency) = band(r);
     let inf = vec![f64::INFINITY; l.top.len()];
@@ -135,7 +148,7 @@ fn qseis(l: &Layers, r: f64, window: f64, t0: f64, suppression: f64) -> Run {
     let out = compute_with_starts(
         &model,
         &[SOURCE_DEPTH],
-        &[0.0],
+        &[zr],
         &[r],
         &all,
         Sampling { dt, n },
@@ -207,7 +220,7 @@ fn static_errors(a: &Run, b: &Run) -> [f64; 2] {
 /// The tolerance of a comparison in a cell, a fraction of the peak
 /// (moment tensors and forces alike), at distance `r` (m) and damping
 /// `suppression` per FFT period.
-fn tolerance(what: &str, r: f64, suppression: f64) -> f64 {
+fn tolerance(what: &str, r: f64, suppression: f64, level: bool) -> f64 {
     match what {
         // The same engine, short windows against long ones. What is left
         // of the settling (forces settle slowly after the surface waves,
@@ -219,6 +232,8 @@ fn tolerance(what: &str, r: f64, suppression: f64) -> f64 {
         // hspec96's static is read late in the period, where undoing the
         // damping amplifies the errors of the spectra most (its statics
         // are within 3 % of the whole space's closed form)
+        // (level with the source, up to 2.7 % at 30 km)
+        "hspec96 static" if level => 0.03,
         "hspec96 static" => 0.02,
         // The engines against each other. Within 10 km QSEIS's Gaussian
         // wavenumber taper smooths the near field over half a P wavelength
@@ -235,7 +250,7 @@ fn tolerance(what: &str, r: f64, suppression: f64) -> f64 {
 fn short_and_long_windows_and_both_engines_agree() {
     let mut failures = vec![];
     println!(
-        "{:<10} {:>7} {:>6} {:>4} | {:^15} | {:^15} | {:^15} | {:^15} | {:^15}",
+        "{:<14} {:>7} {:>6} {:>4} | {:^15} | {:^15} | {:^15} | {:^15} | {:^15}",
         "model",
         "r (km)",
         "L (s)",
@@ -248,56 +263,61 @@ fn short_and_long_windows_and_both_engines_agree() {
     );
     let clock = std::time::Instant::now();
     for layers in [half_space(), crust()] {
-        for &r in &DISTANCES {
-            let reference = hspec96(&layers, r, 450.0, 2.5);
-            let t0 = reference.t0;
-            for &(suppression, alp) in &DAMPINGS {
-                let long = qseis(&layers, r, 450.0, t0, suppression);
-                for &window in &WINDOWS {
-                    let m = samples(window, r);
-                    let short = qseis(&layers, r, window, t0, suppression);
-                    let h = hspec96(&layers, r, window, alp);
-                    assert_eq!(h.t0, t0);
-                    // (None where a run would be compared with itself)
-                    let longest = window == 450.0;
-                    let itself = longest && alp == 2.5;
-                    let cells = [
-                        ("qseis short", (!longest).then(|| errors(&short, &long, m))),
-                        ("engines", Some(errors(&short, &reference, m))),
-                        ("same damping", Some(errors(&short, &h, m))),
-                        (
-                            "hspec96 short",
-                            (!itself).then(|| errors(&h, &reference, m)),
-                        ),
-                        (
-                            "hspec96 static",
-                            (!itself).then(|| static_errors(&h, &reference)),
-                        ),
-                    ];
-                    let mut line = format!(
-                        "{:<10} {:>7} {:>6} {:>4} |",
-                        layers.name,
-                        r / 1e3,
-                        window,
-                        suppression
-                    );
-                    for (what, cell) in cells {
-                        let Some([mt, f]) = cell else {
-                            line += &format!(" {:^15} |", "-");
-                            continue;
-                        };
-                        let tol = tolerance(what, r, suppression);
-                        let bad = mt > tol || f > tol || !(mt.is_finite() && f.is_finite());
-                        line += &format!(
-                            " {:>6.3}% {:>6.3}%{}|",
-                            100.0 * mt,
-                            100.0 * f,
-                            if bad { "!" } else { " " }
+        for &zr in &RECEIVER_DEPTHS {
+            let name = format!("{}{}", layers.name, if zr > 0.0 { " lvl" } else { "" });
+            for &r in DISTANCES
+                .iter()
+                .filter(|&&r| zr == 0.0 || LEVEL_DISTANCES.contains(&r))
+            {
+                let reference = hspec96(&layers, zr, r, 450.0, 2.5);
+                let t0 = reference.t0;
+                for &(suppression, alp) in &DAMPINGS {
+                    let long = qseis(&layers, zr, r, 450.0, t0, suppression);
+                    for &window in &WINDOWS {
+                        let m = samples(window, r);
+                        let short = qseis(&layers, zr, r, window, t0, suppression);
+                        let h = hspec96(&layers, zr, r, window, alp);
+                        assert_eq!(h.t0, t0);
+                        // (None where a run would be compared with itself)
+                        let longest = window == 450.0;
+                        let itself = longest && alp == 2.5;
+                        let cells = [
+                            ("qseis short", (!longest).then(|| errors(&short, &long, m))),
+                            ("engines", Some(errors(&short, &reference, m))),
+                            ("same damping", Some(errors(&short, &h, m))),
+                            (
+                                "hspec96 short",
+                                (!itself).then(|| errors(&h, &reference, m)),
+                            ),
+                            (
+                                "hspec96 static",
+                                (!itself).then(|| static_errors(&h, &reference)),
+                            ),
+                        ];
+                        let mut line = format!(
+                            "{:<14} {:>7} {:>6} {:>4} |",
+                            name,
+                            r / 1e3,
+                            window,
+                            suppression
                         );
-                        if bad {
-                            failures.push(format!(
+                        for (what, cell) in cells {
+                            let Some([mt, f]) = cell else {
+                                line += &format!(" {:^15} |", "-");
+                                continue;
+                            };
+                            let tol = tolerance(what, r, suppression, zr > 0.0);
+                            let bad = mt > tol || f > tol || !(mt.is_finite() && f.is_finite());
+                            line += &format!(
+                                " {:>6.3}% {:>6.3}%{}|",
+                                100.0 * mt,
+                                100.0 * f,
+                                if bad { "!" } else { " " }
+                            );
+                            if bad {
+                                failures.push(format!(
                                 "{} {} km {} s eps {}: {what} MT {:.3} % F {:.3} % (tolerance {} %)",
-                                layers.name,
+                                name,
                                 r / 1e3,
                                 window,
                                 suppression,
@@ -305,9 +325,10 @@ fn short_and_long_windows_and_both_engines_agree() {
                                 100.0 * f,
                                 100.0 * tol
                             ));
+                            }
                         }
+                        println!("{line} {:.0} s", clock.elapsed().as_secs_f64());
                     }
-                    println!("{line} {:.0} s", clock.elapsed().as_secs_f64());
                 }
             }
         }

@@ -704,6 +704,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         },
         bounds: (params.top_boundary, params.bottom_boundary),
         cap_wavenumbers: !params.legacy_hspec96,
+        one_depth_trends: !params.legacy_hspec96,
     };
     // per wavenumber: the layer matrices and a Bessel sum per distance
     let layers = pairs.iter().map(|p| p.layers.len()).sum::<usize>() as f64 / npairs;

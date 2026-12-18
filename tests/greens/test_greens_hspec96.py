@@ -66,7 +66,7 @@ def _smooth(x: np.ndarray, half: int) -> np.ndarray:
 
 # The largest difference after two 1 s triangles, relative to the largest
 # value among the components of the same source kind (moment or force):
-# measured 0.3, 0.8 and 1.1 % at 50 Hz (at lower rates, the whole space's
+# measured 0.3, 0.8, 0.08 and 0.02 % at 50 Hz (at lower rates, the whole space's
 # mean over a sample moves an impulse by up to half a sample, which the
 # smoothing turns into several percent).
 WHOLE_SPACE_TOLERANCE = 0.02
@@ -78,6 +78,9 @@ WHOLE_SPACE_TOLERANCE = 0.02
         (3000.0, 16000.0, 12000.0),
         (20000.0, 4000.0, 15000.0),
         (10000.0, 10000.0, 20000.0),
+        # at one depth near the source, where the trends of hspec96's own
+        # forms left the near field to the lowest wavenumbers
+        (10000.0, 10000.0, 100.0),
     ],
 )
 def test_matches_the_whole_space(source_depth, receiver_depth, distance):

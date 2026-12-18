@@ -872,7 +872,10 @@ AAA       2.920   0.500   P
         let err = parse_events("19850231 2195871 37.8 -122 9.8 1.4 0.1 0.5 0.0 1\n")
             .unwrap_err()
             .to_string();
-        assert!(err.contains("invalid date: day 31 is outside 1..=28"), "{err}");
+        assert!(
+            err.contains("invalid date: day 31 is outside 1..=28"),
+            "{err}"
+        );
         assert!(parse_events("20000229 2195871 37.8 -122 9.8 1.4 0.1 0.5 0.0 1\n").is_ok());
         assert!(parse_events("19850124 -1 37.8 -122 9.8 1.4 0.1 0.5 0.0 1\n").is_err());
         assert!(parse_events("9999999990101 0 37.8 -122 9.8 1.4 0.1 0.5 0.0 1\n").is_err());

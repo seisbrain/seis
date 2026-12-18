@@ -2547,7 +2547,10 @@ mod tests {
             ]
         );
         assert_eq!(r.clusters.status, vec![cluster_status::FAILED]);
-        assert_eq!(r.clusters.message, vec!["none of its 2 events was relocated"]);
+        assert_eq!(
+            r.clusters.message,
+            vec!["none of its 2 events was relocated"]
+        );
         assert_eq!(r.clusters.n_events, vec![2]);
         assert!(r.clusters.lat[0].is_nan() && r.clusters.depth[0].is_nan());
         assert!(r.events.depth.iter().all(|d| d.is_nan()));

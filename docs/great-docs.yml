@@ -93,6 +93,7 @@ user_guide:
   - section: Association
     contents:
       - octo.qmd
+      - real.qmd
   - section: Location
     contents:
       - hypoinverse.qmd
@@ -144,6 +145,7 @@ sections:
       - section: Association
         contents:
           - octo.qmd
+          - real.qmd
       - section: Location
         contents:
           - hypoinverse.qmd
@@ -356,6 +358,30 @@ reference:
         - associate.octo.compat.VelocityModel0D
         - associate.octo.compat.VelocityModel1D
         - associate.octo.compat.StationSpecificVelocityModel1D
+
+    - subtitle: REAL
+      desc: Rapid earthquake association and location by grid search around each initiating P pick.
+      contents:
+        - associate.real.associate
+        - associate.real.associate_tables
+        - associate.real.associate_arrays
+        - associate.real.travel_time_table
+        - associate.real.DEFAULTS
+        - associate.real.LIMITS
+        - associate.real.MissingStationWarning
+        - associate.real.PickSkippedWarning
+        - associate.real.RealWarning
+        - associate.real.io.read_stations
+        - associate.real.io.write_stations
+        - associate.real.io.read_picks
+        - associate.real.io.write_picks
+        - associate.real.io.read_travel_time_table
+        - associate.real.io.write_travel_time_table
+        - associate.real.io.read_catalog_sel
+        - associate.real.io.read_phase_sel
+        - associate.real.io.read_hypoloc_sa
+        - associate.real.io.read_hypophase
+        - associate.real.compat.run
     - title: Location
       desc: Absolute location and relative relocation, and the differential times the relocation programs share.
       contents:

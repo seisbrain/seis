@@ -88,9 +88,14 @@ Meaning of the ``status`` codes of `ph2dt_differential_times_arrays()`
 CLUSTER_STATUS = dict(_hypodd.CLUSTER_STATUS)
 """
 Meaning of the ``status`` codes of the ``clusters`` table of
-`relocate_arrays()` (0: relocated, 1: not selected by ``cluster``,
-2: failed, with the reason in its ``message``).
+`relocate_arrays()` (0: relocated, at least one of its events; 1: not selected
+by ``cluster``; 2: failed, with the reason in its ``message``: a numerical
+failure, or none of its events was relocated).
 """
+
+#: The event status of the events of a cluster that failed numerically
+#: (`STATUS`); only these take the cluster's message as their reason.
+_CLUSTER_FAILED = 9
 
 #: Columns of the iteration sets holding the type weights of
 #: cross-correlation (WTCCP, WTCCS) and catalog (WTCTP, WTCTS) data.
@@ -344,8 +349,8 @@ def relocate_arrays(
         events not relocated), ``clusters`` (one row per cluster, largest
         first: ``number`` (1-based), ``n_events``, ``status`` (see
         `CLUSTER_STATUS`), the ``latitude``, ``longitude`` and ``depth`` (m) of
-        its centroid (NaN unless relocated), and ``message``, why it failed or was not
-        selected (empty if relocated)), ``stations`` (residuals per station),
+        its centroid (NaN unless relocated), and ``message``, why it failed (empty
+        otherwise)), ``stations`` (residuals per station),
         ``residuals`` (per differential time of the last iteration, with ``input_row``
         the row of its input table and ``kind`` 1 to 4 for cc P, cc S, ct P and ct S),
         ``iterations`` (the iteration log) and ``selection``, counts of the data
@@ -891,7 +896,8 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
     for k, r in enumerate(rows):
         s, c = int(ev["status"][k]), int(ev["cluster"][k])
         if s:
-            reason[r] = STATUS[s] + (f": {messages[c]}" if messages.get(c) else "")
+            note = messages.get(c) if s == _CLUSTER_FAILED else None
+            reason[r] = STATUS[s] + (f": {note}" if note else "")
 
     def spread(values, fill=np.nan, dtype=np.float64):
         out = np.full(n, fill, dtype=dtype)

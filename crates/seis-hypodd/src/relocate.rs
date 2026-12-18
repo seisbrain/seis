@@ -383,10 +383,14 @@ pub enum EventStatus {
     AirQuake,
     /// Its cluster could not be relocated (9; see the cluster message).
     ClusterFailed,
+    /// Lost all its data because every event it was linked to left the
+    /// cluster (as an air quake or by losing its own data), while the
+    /// cutoffs kept some of its data (10).
+    PartnersRemoved,
 }
 
 impl EventStatus {
-    /// Numeric code (0-9, in the order of the variants).
+    /// Numeric code (0-10, in the order of the variants).
     pub fn code(self) -> i64 {
         self as i64
     }
@@ -479,11 +483,13 @@ impl EventResults {
 
 /// Cluster status codes of [`Clusters::status`].
 pub mod cluster_status {
-    /// Relocated.
+    /// Relocated: at least one of its events was relocated.
     pub const RELOCATED: i64 = 0;
     /// Not selected by CID.
     pub const NOT_SELECTED: i64 = 1;
-    /// Failed; see the message.
+    /// Failed, with the reason in the message: a numerical failure (its
+    /// events have [`EventStatus::ClusterFailed`](super::EventStatus)), or
+    /// none of its events was relocated (they keep their own statuses).
     pub const FAILED: i64 = 2;
 }
 
@@ -1048,7 +1054,20 @@ pub fn relocate_counted(
     results.sort_by_key(|r| r.0);
     for (c, r) in results {
         match r {
-            Ok(o) => o.append_to(&mut out),
+            Ok(o) => {
+                let n = o.events.len();
+                let relocated = o.events.iter().any(|e| e.status == EventStatus::Relocated);
+                o.append_to(&mut out);
+                if !relocated {
+                    // Every event left the cluster (air quakes, cutoffs): the
+                    // events keep their own statuses.
+                    out.clusters.status[c] = cluster_status::FAILED;
+                    out.clusters.message[c] = format!("none of its {n} events was relocated");
+                    out.clusters.lat[c] = f64::NAN;
+                    out.clusters.lon[c] = f64::NAN;
+                    out.clusters.depth[c] = f64::NAN;
+                }
+            }
             Err(e) => {
                 out.clusters.status[c] = cluster_status::FAILED;
                 out.clusters.message[c] = e.to_string();
@@ -1326,17 +1345,31 @@ fn relocate_cluster(
                     compute_rays(&cfg.model, &keys, &state, &st_pos, Some(&needed))
                 };
                 let mut w = weigh(&obs, &ray_of, &rays, &mut state, set);
-                // Events that lost all their data leave the cluster.
+                // Events that lost all their data leave the cluster: to the
+                // cutoffs, or, when the cutoffs kept some, with the events
+                // they were linked to.
                 let mut linked = vec![false; n];
+                let mut kept = vec![false; n];
                 for (l, o) in obs.iter().enumerate() {
                     if state.usable(l, o) {
                         linked[o.ev1] = true;
                         linked[o.ev2] = true;
                     }
+                    if state.alive[l] {
+                        kept[o.ev1] = true;
+                        kept[o.ev2] = true;
+                    }
                 }
-                for (k, &is_linked) in linked.iter().enumerate() {
-                    if state.active[k] && !is_linked {
-                        state.deactivate(k, EventStatus::RemovedByCutoff);
+                for k in 0..n {
+                    if state.active[k] && !linked[k] {
+                        state.deactivate(
+                            k,
+                            if kept[k] {
+                                EventStatus::PartnersRemoved
+                            } else {
+                                EventStatus::RemovedByCutoff
+                            },
+                        );
                     }
                 }
                 let n_active = state.active.iter().filter(|&&a| a).count();
@@ -2458,6 +2491,86 @@ mod tests {
         let r = run(&s, Some(&ct), None, &cfg);
         assert_eq!(r.events.status[0], EventStatus::Relocated.code());
         assert!(r.events.depth.iter().all(|&d| d >= 0.0));
+    }
+
+    /// Two events at 0.5 km whose only data are five P pairs: the second
+    /// relocates above the surface (issue #35).
+    fn stranded_pair() -> (Events, Stations, CatalogDt, HypoddConfig) {
+        let mut ev = Events::default();
+        for (id, time) in [(1, 1e9), (2, 1e9 + 100.0)] {
+            ev.push(id, time, [39.0, -111.0, 0.5, 1.0, 0.0, 0.0, 0.0]);
+        }
+        let mut st = Stations::default();
+        for (code, lat, lon) in [
+            ("A", 39.01, -111.0),
+            ("B", 39.1, -111.0),
+            ("C", 38.9, -111.0),
+            ("D", 39.0, -111.1),
+            ("E", 39.0, -110.9),
+        ] {
+            st.push(code, lat, lon, 0.0);
+        }
+        let mut ct = CatalogDt::default();
+        for (station, (tt1, tt2)) in [(0.6, 0.2), (2.0, 2.0), (2.0, 2.0), (1.5, 1.5), (1.5, 1.5)]
+            .into_iter()
+            .enumerate()
+        {
+            ct.push(crate::data::CatalogObs {
+                ev1: 0,
+                ev2: 1,
+                station,
+                tt1,
+                tt2,
+                weight: 1.0,
+                phase: Phase::P,
+                picks: (NO_ROW, NO_ROW),
+            });
+        }
+        let mut cfg = config(Solver::Svd, DataTypes::Catalog, vec![set(1, 70.0)]);
+        cfg.obs_ct = 4;
+        cfg.model = LayeredModel::new(&[0.0], &[6.0], &[6.0 / 3.5]).unwrap();
+        (ev, st, ct, cfg)
+    }
+
+    /// A cluster none of whose events was relocated has failed, and an
+    /// event that lost its data with its partner says so, not that the
+    /// cutoffs (all off here) removed it (issue #35).
+    #[test]
+    fn a_cluster_without_relocated_events_fails() {
+        let (ev, st, ct, cfg) = stranded_pair();
+        let r = relocate(ev.view(), st.view(), Some(ct.view()), None, &cfg).unwrap();
+        assert_eq!(
+            r.events.status,
+            vec![
+                EventStatus::PartnersRemoved.code(),
+                EventStatus::AirQuake.code()
+            ]
+        );
+        assert_eq!(r.clusters.status, vec![cluster_status::FAILED]);
+        assert_eq!(r.clusters.message, vec!["none of its 2 events was relocated"]);
+        assert_eq!(r.clusters.n_events, vec![2]);
+        assert!(r.clusters.lat[0].is_nan() && r.clusters.depth[0].is_nan());
+        assert!(r.events.depth.iter().all(|d| d.is_nan()));
+        // With a residual cutoff that removes all their data before they
+        // move, the cutoffs are the reason.
+        let mut misfit = ct.clone();
+        misfit.tt2.iter_mut().for_each(|t| *t += 0.3);
+        let mut cut = cfg.clone();
+        cut.iterations[0].wr_ct = 1e-6;
+        let r = relocate(ev.view(), st.view(), Some(misfit.view()), None, &cut).unwrap();
+        assert_eq!(
+            r.events.status,
+            vec![EventStatus::RemovedByCutoff.code(); 2]
+        );
+        assert_eq!(r.clusters.status, vec![cluster_status::FAILED]);
+        // Kept above the surface, both relocate and the cluster with them.
+        let mut kept = cfg.clone();
+        kept.remove_airquakes = false;
+        let r = relocate(ev.view(), st.view(), Some(ct.view()), None, &kept).unwrap();
+        assert_eq!(r.events.status, vec![EventStatus::Relocated.code(); 2]);
+        assert_eq!(r.clusters.status, vec![cluster_status::RELOCATED]);
+        assert_eq!(r.clusters.message, vec![String::new()]);
+        assert!(r.clusters.lat[0].is_finite());
     }
 
     #[test]

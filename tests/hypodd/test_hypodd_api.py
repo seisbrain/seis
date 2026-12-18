@@ -638,7 +638,8 @@ def test_defaults_and_status_tables():
     assert hypodd.DEFAULTS["solver"] == "lsqr"
     assert hypodd.DEFAULTS["iterations_ct"].shape == (3, 10)
     assert hypodd.DEFAULTS["iterations_both"].shape == (4, 10)
-    assert hypodd.STATUS[0] == "relocated" and len(hypodd.STATUS) == 11
+    assert hypodd.STATUS[0] == "relocated" and len(hypodd.STATUS) == 12
+    assert hypodd.STATUS[hypodd.core._CLUSTER_FAILED] == "its cluster failed"
     assert hypodd.STATUS[-1].startswith("skipped")
     assert hypodd.PH2DT_STATUS[0] == "linked" and len(hypodd.PH2DT_STATUS) == 4
 
@@ -1250,6 +1251,51 @@ def test_cluster_status_codes():
         1: "not selected (cluster)",
         2: "failed (see its message)",
     }
+
+
+def test_a_cluster_without_relocated_events_failed():
+    # Issue #35: the second event relocates above the surface, which leaves
+    # the first without data, although every cutoff is off.
+    model = layered_model([0.0], [6000.0], [3500.0])
+    events = dict(
+        id=np.array([1, 2]),
+        time=np.array([1e9, 1e9 + 100]),
+        latitude=np.array([39.0, 39.0]),
+        longitude=np.array([-111.0, -111.0]),
+        depth=np.array([500.0, 500.0]),
+    )
+    stations = dict(
+        latitude=np.array([39.01, 39.1, 38.9, 39.0, 39.0]),
+        longitude=np.array([-111.0, -111.0, -111.0, -111.1, -110.9]),
+        elevation=np.zeros(5),
+    )
+    obs = dict(
+        event_1=np.zeros(5, dtype=int),
+        event_2=np.ones(5, dtype=int),
+        station=np.arange(5),
+        phase=np.zeros(5, dtype=int),
+        weight=np.ones(5),
+        travel_time_1=np.array([0.6, 2.0, 2.0, 1.5, 1.5]),
+        travel_time_2=np.array([0.2, 2.0, 2.0, 1.5, 1.5]),
+    )
+    r = hypodd.relocate_arrays(
+        events,
+        stations,
+        model,
+        catalog_dt=obs,
+        solver="svd",
+        min_obs_ct=4,
+        iterations=[(1, 1, 0.5, -9, -9000, 1, 0.5, -9, -9000, 70)],
+    )
+    status = [hypodd.STATUS[int(s)] for s in r["events"]["status"]]
+    assert status == ["no linked events left", "relocated above the surface"]
+    assert [hypodd.CLUSTER_STATUS[int(s)] for s in r["clusters"]["status"]] == [
+        "failed (see its message)"
+    ]
+    assert r["clusters"]["message"].to_pylist() == [
+        "none of its 2 events was relocated"
+    ]
+    assert np.isnan(r["clusters"]["latitude"]).all()
 
 
 def test_cluster_status_of_a_relocation(dataset):

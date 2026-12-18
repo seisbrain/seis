@@ -1,5 +1,5 @@
 """
-Refresh the Case studies pages from the case-studies site's studies.json.
+Refresh the Case Studies pages from the case-studies site's studies.json.
 
 The case studies live in their own repository and site
 (https://seisbrain.github.io/seis_studies/), which publishes the list of
@@ -62,6 +62,26 @@ FRONT = ("title", "subtitle")
 # Line breaks would end the HTML block; Quarto reads "{{" as a shortcode even
 # when escaped (it decodes entities first), so neither may appear
 UNSAFE = re.compile(r"[\x00-\x1f\x7f]|\{\{|\}\}")
+# Every page opens with this warning, above the study (user, 2026-12-18); the
+# studies site shows its own when read on its own and hides it when embedded
+WARNING = "\n".join(
+    [
+        "::: {.callout-warning"
+        ' title="Conducted by an AI agent, not reviewed by a human"}',
+        "This case study was conducted by an AI agent, and its results have not been"
+        " reviewed by a human. Check them before relying on them.",
+        ":::",
+    ]
+)
+INDEX_WARNING = "\n".join(
+    [
+        "::: {.callout-warning"
+        ' title="Conducted by AI agents, not reviewed by a human"}',
+        "These case studies were conducted by AI agents, and their results have not"
+        " been reviewed by a human. Check them before relying on them.",
+        ":::",
+    ]
+)
 INTRO = """\
 seis on real earthquake data and on the original programs' own examples: detection,
 picking and association, location and relocation, focal mechanisms, magnitudes and
@@ -90,6 +110,8 @@ def validate(record: object) -> list[dict]:
     if not isinstance(studies, list):
         raise ValueError("studies.json: 'studies' must be a list")
     seen = set()
+    numbers: set[int] = set()
+    widths: set[int] = set()
     names = {"index.qmd"}
     for study in studies:
         if not isinstance(study, dict):
@@ -103,6 +125,16 @@ def validate(record: object) -> list[dict]:
         if slug in seen:
             raise ValueError(f"studies.json: {slug!r} is listed twice")
         seen.add(slug)
+        # The sidebar sorts file names as text and the pages show the number, so
+        # every number must be unique and written with the same width
+        prefix = slug.split("-", 1)[0]
+        if int(prefix) in numbers or (widths and len(prefix) not in widths):
+            raise ValueError(
+                f"studies.json: {slug!r} repeats a study number or changes the"
+                " width of the numbers"
+            )
+        numbers.add(int(prefix))
+        widths.add(len(prefix))
         if published_name(study) in names:  # great-docs drops the number
             raise ValueError(f"studies.json: {slug!r} would replace another page")
         names.add(published_name(study))
@@ -148,6 +180,8 @@ def study_page(study: dict) -> str:
         "",
         MARKER,
         "",
+        WARNING,
+        "",
         "```{=html}",
         f'<div class="seis-study" data-src="{url}">',
         f'<p class="seis-study-summary">{html.escape(study["description"])}</p>',
@@ -162,15 +196,22 @@ def study_page(study: dict) -> str:
 
 
 def _front_matter(study: dict) -> list[str]:
-    """The page's front matter: the title and subtitle as plain YAML strings
-    (`validate` refused any markup in them), and no edit link, since the page is
-    generated and the study's source is in the studies repository."""
+    """The page's front matter: the numbered title and the subtitle as plain YAML
+    strings (`validate` refused any markup in them), and no edit link, since the
+    page is generated and the study's source is in the studies repository."""
+    values = {**study, "title": numbered_title(study)}
     front = [
-        f"{key}: {json.dumps(study[key], ensure_ascii=False)}"
+        f"{key}: {json.dumps(values[key], ensure_ascii=False)}"
         for key in FRONT
         if study.get(key)
     ]
     return [*front, "repo-actions: false"]
+
+
+def numbered_title(study: dict) -> str:
+    """The title the docs show, numbered by the slug's prefix ("01-trona" is 1),
+    so a study keeps its number in the sidebar and the index."""
+    return f"{int(study['slug'].split('-', 1)[0])}. {study['title']}"
 
 
 def published_name(study: dict) -> str:
@@ -184,7 +225,7 @@ def index_page(studies: list[dict]) -> str:
     for study in studies:
         href = html.escape(published_name(study).removesuffix(".qmd") + ".html")
         item = (
-            f'<li><a href="{href}">{html.escape(study["title"])}</a>: '
+            f'<li><a href="{href}">{html.escape(numbered_title(study))}</a>: '
             f"{html.escape(study['description'])}"
         )
         meta = _meta_line(study)
@@ -193,17 +234,27 @@ def index_page(studies: list[dict]) -> str:
         )
     # Raw HTML, so that nothing in studies.json is read as Markdown or a shortcode
     listing = (
-        "\n".join(["```{=html}", "<ul>", *items, "</ul>", "```"])
+        "\n".join(
+            [
+                "```{=html}",
+                '<ul style="list-style: none; padding-left: 0">',
+                *items,
+                "</ul>",
+                "```",
+            ]
+        )
         if items
         else "No case studies yet."
     )
     lines = [
         "---",
-        'title: "Case studies"',
+        'title: "Case Studies"',
         "repo-actions: false",
         "---",
         "",
         MARKER,
+        "",
+        INDEX_WARNING,
         "",
         INTRO,
         "",

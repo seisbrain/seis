@@ -12,6 +12,7 @@ from isola_helpers import (
     DEPTHS,
     MODEL,
     QUICK,
+    RATE,
     STATIONS,
     T0,
     TRUE_DEPTH,
@@ -134,6 +135,24 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
         centroid = mt.derived_origin_id.get_referred_object()
         assert centroid.time == T0 + TRUE_SHIFT + duration / 2
         assert mt.variance_reduction > 99.9
+        # modelled from the result (its last origin, the centroid), the
+        # records come back on time
+        assert out[0].preferred_origin() is None and out[0].origins[-1] is centroid
+        data = records(dc, source_time_function=shape, duration=duration)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            model = seis.greens.seismograms(
+                dataset().store,
+                out[0],
+                STATIONS,
+                quantity="velocity",
+                sampling_rate=RATE,
+                datum=0.0,
+            ).trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
+        for a, b in zip(model, data, strict=True):
+            assert a.stats.starttime == b.stats.starttime
+            scale = np.abs(b.data).max()
+            np.testing.assert_allclose(a.data, b.data, atol=1e-2 * scale)
     arrays = isola.core.moment_tensors_arrays
 
     def refused(*args, **kw):

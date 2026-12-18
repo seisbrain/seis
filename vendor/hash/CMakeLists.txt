@@ -11,10 +11,12 @@ target_compile_options(hash_subs PRIVATE ${SEIS_LEGACY_FFLAGS})
 #   that builds its saved tables. At -O0 every later call reads a stale stack
 #   slot and ignores the S/P ratios; -O1 and up fold in the first call's
 #   value by chance. -fno-automatic keeps the first call's value.
-# - MECH_ROT (uncert_subs.f) reads `iuse`, and its result index `irot`, unset
-#   when no rotation is defined. -finit-integer=1 sets both to 1 on every
-#   call: the first combination, as in the rewrite. A stale stack value can
-#   index out of bounds (a segmentation fault at -O0).
+# - MECH_ROT (uncert_subs.f) reads `iuse` unset when its rotation axis is
+#   NaN, and its result index `irot` when no form gives an angle below 180
+#   degrees, as for many mechanisms compared with themselves.
+#   -finit-integer=1 sets both to 1 on every call, as in the earlier -O3
+#   build. A stale `iuse` can index out of bounds (a segmentation fault at
+#   -O0), and a stale value of either can silently change a result.
 # Not -finit-local-zero: a zero `astep` ignores the S/P ratios too, and a
 # zero `iuse` indexes out of bounds.
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")

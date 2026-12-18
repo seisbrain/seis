@@ -150,9 +150,11 @@ Either nodal plane may come first. The mechanisms differ by the Monte-Carlo nois
 
 - **Bug fixes:** misfits computed from the wrong mechanism (radians passed where degrees are expected), gaps truncated to whole degrees, the largest rotation truncated in MECH_PROB. Grades are better on average; `legacy_hash_v12=True` restores the originals.
 - **S/P ratios in every event:** HASH v1.2 sets the step of its S/P ratio tables only on its first call and does not save it. Depending on the compiler, the later events of a run then ignore their S/P ratios: a gfortran `-O0` build does, and HASH's own `example3.out` is consistent with such a build. seis and its oracle use the ratios of every event, as the method describes.
+- **Rotation angles:** exact, in double precision. The original's MECH_ROT gives about 180° between a mechanism and itself for about a third of mechanisms (from single-precision rounding), which can mislead its averaging and probabilities; seis gives 0°.
 - **Random streams:** per event, from `seed` and the event's picks (their times, codes and phase hints, not resource ids, which ObsPy makes at random), so the same data give the same result on every run, independent of other events and threads; equal to the original within Monte-Carlo noise.
 - **Limits:** no fixed array limits; `grid_spacing` down to 1°.
-- **Errors:** invalid data fail only their event; depths clamped to the takeoff tables give a `DepthClampedWarning`.
+- **Depths outside the takeoff tables:** trial depths are clamped to the tables, with a `DepthClampedWarning`, as seis's reference driver does. HASH's sample drivers do not clamp: they use the takeoff angle of 999° that the table lookup returns there.
+- **Errors:** invalid data fail only their event.
 - **Coverage warnings:** a mechanism from polarities 90% or more of one sign, or from rays in a takeoff ring narrower than 15°, gives a `PolarityCoverageWarning`; the original grades it silently.
 - **Conventions:** takeoff from the downward vertical (QuakeML; HASH measures from the upward vertical); depths in m below sea level.
 - **Catalog inputs:** an origin's depth uncertainty and an arrival's takeoff angle uncertainty become standard deviations by their confidence level (95%: divided by 1.96; GrowClust's 50% MAD: times 1.4826; none: as given). Without velocity models, NonLinLoc's ray azimuth (`takeoff_azimuth`) is used where an arrival has one, else the station azimuth.

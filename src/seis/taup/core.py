@@ -296,6 +296,17 @@ def _vector(name: str, values) -> np.ndarray:
     return np.atleast_1d(a)
 
 
+def _queries(source_depth, distance, receiver_depth) -> list[np.ndarray]:
+    """The source depths, distances and receiver depths of an ``_arrays``
+    function, broadcast together."""
+    rd = DEFAULTS.value("receiver_depth", receiver_depth)
+    return np.broadcast_arrays(
+        _vector("source_depth", source_depth),
+        _vector("distance", distance),
+        _vector("receiver_depth", rd),
+    )
+
+
 @cite("buland1983", "crotwell1999")
 def travel_times_arrays(
     source_depth,
@@ -386,13 +397,7 @@ def travel_times_arrays(
     """
     tm = _model(velocity_model)
     names = _phase_list(phases)
-    rd = DEFAULTS.value("receiver_depth", receiver_depth)
-    sd, d, rd = np.broadcast_arrays(
-        _vector("source_depth", source_depth),
-        _vector("distance", distance),
-        _vector("receiver_depth", rd),
-    )
-    out = tm.travel_times(sd, d, rd, names)
+    out = tm.travel_times(*_queries(source_depth, distance, receiver_depth), names)
     _warn_skipped(out.pop("skipped"))
     return out
 
@@ -416,13 +421,69 @@ def _event_rows(catalog):
     return ref[usable].reset_index(drop=True)
 
 
-def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray]:
+class _Pairs:
+    """
+    The queries of a catalog function: every event (its reference origin)
+    at every station (its first channel), in that order, with the model's
+    top at the station (`_tops()`), the source and receiver depths in the
+    model (sources above its top moved down to it, with a
+    `DepthClampedWarning`) and the distances (m along the model's surface,
+    great-circle arcs on its sphere).
+    """
+
+    def __init__(self, catalog, stations, tm, datum):
+        ref = _event_rows(catalog)
+        chans = first_channels(channel_table(stations)).reset_index(drop=True)
+        top, receiver_depth, receiver_sea = _tops(chans, datum)
+        ne, ns = len(ref), len(chans)
+        if ne * ns > LIMITS["max_queries"]:
+            raise ValueError(
+                f"{ne} events at {ns} stations are more than "
+                f"{LIMITS['max_queries']} queries; split the catalog"
+            )
+        e = np.repeat(np.arange(ne), ns)
+        s = np.tile(np.arange(ns), ne)
+        self.lat = ref["latitude"].to_numpy(dtype=np.float64)[e]
+        self.lon = ref["longitude"].to_numpy(dtype=np.float64)[e]
+        self.station_lat = chans["latitude"].to_numpy(dtype=np.float64)[s]
+        self.station_lon = chans["longitude"].to_numpy(dtype=np.float64)[s]
+        angle = geo.distance(self.lat, self.lon, self.station_lat, self.station_lon)
+        self.distance = angle / geo.EARTH_RADIUS * tm.radius
+        depth = ref["depth"].to_numpy(dtype=np.float64)[e]
+        source_depth = depth + top[s]
+        above = source_depth < 0
+        aw.warn_events(
+            DepthClampedWarning,
+            "above the model's top, moved down to it",
+            ref["event_id"].iloc[np.unique(e[above])],
+            stacklevel=3,
+        )
+        self.source_depth = np.maximum(source_depth, 0.0)
+        self.receiver_depth = receiver_depth[s]
+        self.top = top[s]
+        # The depths (m below sea level) of the sources and receivers.
+        self.source_sea = np.where(above, -self.top, depth)
+        self.receiver_sea = receiver_sea[s]
+        self.ref, self.chans, self.event, self.station = ref, chans, e, s
+
+    def keys(self, k: np.ndarray) -> dict:
+        """The ``event_id``, ``network`` and ``station`` columns of queries
+        ``k``."""
+        ev, st = self.event[k], self.station[k]
+        return {
+            "event_id": pd.array(self.ref["event_id"].to_numpy()[ev], dtype="str"),
+            "network": pd.array(self.chans["network"].to_numpy()[st], dtype="str"),
+            "station": pd.array(self.chans["station"].to_numpy()[st], dtype="str"),
+        }
+
+
+def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     The model's top at each row's station (m above sea level: ``datum``, or
-    the station's ground, its elevation, if None) and the depth of its
+    the station's ground, its elevation, if None), the depth of its
     receiver (the elevation less the burial depth) below that top (m), as
-    `seis.greens` places them. Missing elevations and burial depths count
-    as 0.
+    `seis.greens` places them, and below sea level (m). Missing elevations
+    and burial depths count as 0.
     """
 
     def column(name):
@@ -437,7 +498,8 @@ def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray]:
         if not math.isfinite(datum):
             raise ValueError(f"datum must be finite, not {datum}")
         top = np.full(len(table), datum)
-    depth = top - (ground - column("depth"))
+    height = ground - column("depth")
+    depth = top - height
     above = np.flatnonzero(depth < 0)
     if len(above):
         i = above[0]
@@ -446,7 +508,7 @@ def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray]:
             f"station {name}'s receiver is above the model's top ({top[i]} m "
             "above sea level): give a higher datum"
         )
-    return top, depth
+    return top, depth, -height
 
 
 @cite("buland1983", "crotwell1999")
@@ -507,43 +569,17 @@ def travel_times(
     """
     tm = _model(velocity_model)
     names = _phase_list(phases)
-    ref = _event_rows(catalog)
-    chans = first_channels(channel_table(stations)).reset_index(drop=True)
-    top, receiver_depth = _tops(chans, datum)
-    ne, ns = len(ref), len(chans)
-    if ne * ns > LIMITS["max_queries"]:
-        raise ValueError(
-            f"{ne} events at {ns} stations are more than {LIMITS['max_queries']} "
-            "queries; split the catalog"
-        )
-    e = np.repeat(np.arange(ne), ns)
-    s = np.tile(np.arange(ns), ne)
-    lat = ref["latitude"].to_numpy(dtype=np.float64)
-    lon = ref["longitude"].to_numpy(dtype=np.float64)
-    slat = chans["latitude"].to_numpy(dtype=np.float64)
-    slon = chans["longitude"].to_numpy(dtype=np.float64)
-    angle = geo.distance(lat[e], lon[e], slat[s], slon[s]) / geo.EARTH_RADIUS
-    distance = angle * tm.radius
-    source_depth = ref["depth"].to_numpy(dtype=np.float64)[e] + top[s]
-    aw.warn_events(
-        DepthClampedWarning,
-        "above the model's top, moved down to it",
-        ref["event_id"].iloc[np.unique(e[source_depth < 0])],
-        stacklevel=2,
-    )
-    source_depth = np.maximum(source_depth, 0.0)
-    out = tm.travel_times(source_depth, distance, receiver_depth[s], names)
+    q = _Pairs(catalog, stations, tm, datum)
+    out = tm.travel_times(q.source_depth, q.distance, q.receiver_depth, names)
     _warn_skipped(out.pop("skipped"))
     k = out.pop("index")
-    ev, st = e[k], s[k]
+    ev, st = q.event[k], q.station[k]
     seconds = out["time"]
-    origin = ref["time"].to_numpy(dtype="datetime64[ns]")[ev]
+    origin = q.ref["time"].to_numpy(dtype="datetime64[ns]")[ev]
     return pd.DataFrame(
         {
-            "event_id": pd.array(ref["event_id"].to_numpy()[ev], dtype="str"),
-            "network": pd.array(chans["network"].to_numpy()[st], dtype="str"),
-            "station": pd.array(chans["station"].to_numpy()[st], dtype="str"),
-            "distance": distance[k],
+            **q.keys(k),
+            "distance": q.distance[k],
             "phase": pd.array(out["phase"], dtype="str"),
             "time": from_seconds(seconds, reference=origin),
             "travel_time": seconds,
@@ -554,6 +590,413 @@ def travel_times(
             "purist_name": pd.array(out["purist_name"], dtype="str"),
         }
     )
+
+
+# ---------------------------------------------------------------- paths
+
+def _extra_depths(extra_depths) -> np.ndarray:
+    if extra_depths is None:
+        return np.empty(0)
+    extra = _vector("extra_depths", extra_depths)
+    if not np.isfinite(extra).all():
+        raise ValueError(f"extra_depths must be finite, not {extra}")
+    return extra
+
+
+def _points(out: dict) -> dict:
+    """The ``_arrays`` result of the binding's ``ray_paths`` or
+    ``pierce_points``."""
+    out.pop("skipped")
+    out.pop("arrival_purist_distance")
+    return out
+
+
+@cite("buland1983", "crotwell1999")
+def ray_paths_arrays(
+    source_depth,
+    distance,
+    *,
+    receiver_depth=None,
+    phases: str | Sequence[str] | None = None,
+    velocity_model=None,
+) -> dict[str, np.ndarray]:
+    """
+    Compute the ray paths of seismic phases for sources and receivers.
+
+    The arrivals of `travel_times_arrays()`, each with its path through the
+    model: a point at the bottom (going down) or top (going up) of every
+    slowness layer the ray crosses and where it turns, with the distance
+    and time travelled to it, from the source to the receiver. The ray
+    parameters are refined further than for travel times (to 1e-6 s/rad,
+    as ObsPy's ``get_ray_paths``), so times can differ from
+    `travel_times_arrays()`'s in the last milliseconds.
+
+    Parameters
+    ----------
+    source_depth : float or array_like of float
+        Source depths (m below the model's surface, sea level).
+    distance : float or array_like of float
+        Epicentral distances (m along the model's surface).
+    receiver_depth : float or array_like of float, default 0
+        Receiver depths (m below the model's surface).
+    phases : str or sequence of str, default ("ttall",)
+        TauP phase names or groups, as for `travel_times_arrays()`.
+    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+        The model, as for `travel_times_arrays()`.
+
+    Returns
+    -------
+    dict
+        One entry per point, by query, then arrival (by time), then along
+        the ray from the source: ``index`` (the query, int64), ``arrival``
+        (the arrival's number in the result, 0, 1, ..., int64: the points
+        of one arrival share it), ``phase`` and ``purist_name`` (as
+        `travel_times_arrays()`), ``ray_parameter`` (the arrival's, s/m),
+        ``distance`` (m along the model's surface from the source, laps
+        included: the angle travelled times the radius), ``depth`` (m below
+        the model's surface) and ``time`` (s from the source). Numbers are
+        numpy arrays, text pyarrow string arrays (``pd.DataFrame`` of the
+        dict is a table).
+
+    Raises
+    ------
+    ValueError
+        As `travel_times_arrays()`, or for more points than
+        ``LIMITS["max_points"]``.
+
+    Examples
+    --------
+    ```python
+    from seis import taup
+
+    r = taup.ray_paths_arrays(10000.0, 3335847.8, phases=["P", "PcP"])
+    r["distance"], r["depth"]  # the paths of P and PcP at 30 degrees
+    ```
+    """
+    tm = _model(velocity_model)
+    names = _phase_list(phases)
+    out = tm.ray_paths(*_queries(source_depth, distance, receiver_depth), names)
+    _warn_skipped(out["skipped"])
+    return _points(out)
+
+
+@cite("buland1983", "crotwell1999")
+def pierce_points_arrays(
+    source_depth,
+    distance,
+    *,
+    receiver_depth=None,
+    phases: str | Sequence[str] | None = None,
+    extra_depths=None,
+    velocity_model=None,
+) -> dict[str, np.ndarray]:
+    """
+    Compute where the rays of seismic phases cross the model's
+    discontinuities.
+
+    The arrivals of `ray_paths_arrays()`, each with its pierce points: the
+    source, the points where the ray crosses a discontinuity of the model,
+    the receiver's depth or one of ``extra_depths``, where it turns, and
+    the ends of its head or diffracted legs (as ObsPy's
+    ``get_pierce_points``). Times and distances are interpolated between
+    the model's sampled rays, so they differ slightly (about 1e-4 of the
+    distance) from the points of `ray_paths_arrays()`.
+
+    Parameters
+    ----------
+    source_depth : float or array_like of float
+        Source depths (m below the model's surface, sea level).
+    distance : float or array_like of float
+        Epicentral distances (m along the model's surface).
+    receiver_depth : float or array_like of float, default 0
+        Receiver depths (m below the model's surface).
+    phases : str or sequence of str, default ("ttall",)
+        TauP phase names or groups, as for `travel_times_arrays()`.
+    extra_depths : float or array_like of float, optional
+        More depths (m below the model's surface) to give the pierce
+        points at (ObsPy's ``add_depth``). They are no discontinuities:
+        a phase named with a depth (``P410s``) still converts at the
+        discontinuity closest to it.
+    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+        The model, as for `travel_times_arrays()`.
+
+    Returns
+    -------
+    dict
+        The entries of `ray_paths_arrays()`, one per pierce point. A point
+        at a source, receiver or extra depth has that depth exactly
+        (``r["depth"] == 300000.0`` selects the points at an extra depth of
+        300 km).
+
+    Raises
+    ------
+    ValueError
+        As `ray_paths_arrays()`, or for an extra depth that is not finite
+        or not in the model.
+
+    Examples
+    --------
+    ```python
+    from seis import taup
+
+    r = taup.pierce_points_arrays(10000.0, 5559746.3, phases="P", extra_depths=300000.0)
+    r["distance"][r["depth"] == 300000.0]  # where P crosses 300 km, at 50 degrees
+    ```
+    """
+    tm = _model(velocity_model)
+    names = _phase_list(phases)
+    extra = _extra_depths(extra_depths)
+    out = tm.pierce_points(
+        *_queries(source_depth, distance, receiver_depth), names, extra
+    )
+    _warn_skipped(out["skipped"])
+    return _points(out)
+
+
+def _along(lat, lon, lat2, lon2, angle) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Latitudes and longitudes (degrees) of the points ``angle`` (radians,
+    negative away from the second point) along the great circle from each
+    first point to its second one, on a sphere. Where the two points are
+    the same or antipodal, along the meridian to the north.
+    """
+    p, lam = np.radians(lat), np.radians(lon)
+    a = np.stack([np.cos(p) * np.cos(lam), np.cos(p) * np.sin(lam), np.sin(p)])
+    p2, lam2 = np.radians(lat2), np.radians(lon2)
+    b = np.stack([np.cos(p2) * np.cos(lam2), np.cos(p2) * np.sin(lam2), np.sin(p2)])
+    n = np.cross(a, b, axis=0)
+    size = np.linalg.norm(n, axis=0)
+    north = np.stack([-np.sin(p) * np.cos(lam), -np.sin(p) * np.sin(lam), np.cos(p)])
+    flat = size < 1e-12
+    t = np.where(flat, north, np.cross(n, a, axis=0) / np.where(flat, 1.0, size))
+    x = np.cos(angle) * a + np.sin(angle) * t
+    lat_out = np.degrees(np.arctan2(x[2], np.hypot(x[0], x[1])))
+    lon_out = np.degrees(np.arctan2(x[1], x[0]))
+    return lat_out, lon_out
+
+
+def _signed_angle(distance, purist, radius):
+    """The angles (radians) of points ``distance`` (m) along their rays,
+    negative for an arrival whose purist distance ``purist`` (m) modulo a
+    lap is over half one: its ray left the source away from the station
+    (as ObsPy's ``add_geo_to_arrivals``)."""
+    lap = np.degrees(purist / radius) % 360.0
+    return np.where(lap > 180.0, -1.0, 1.0) * (distance / radius)
+
+
+def _path_table(q: _Pairs, out: dict, radius: float, extra=()) -> pd.DataFrame:
+    """The DataFrame of `ray_paths()` or `pierce_points()` from the
+    binding's points of the queries ``q``; ``extra`` the pairs of extra
+    depths (m below sea level and in the model, per point) to keep exact."""
+    k = out["index"]
+    model_depth = out["depth"]
+    depth = model_depth - q.top[k]
+    snaps = [
+        (q.source_depth[k], q.source_sea[k]),
+        (q.receiver_depth[k], q.receiver_sea[k]),
+        *extra,
+    ]
+    for model, sea in reversed(snaps):
+        depth = np.where(model_depth == model, sea, depth)
+    angle = _signed_angle(out["distance"], out["purist_distance"], radius)
+    lat, lon = _along(q.lat[k], q.lon[k], q.station_lat[k], q.station_lon[k], angle)
+    origin = q.ref["time"].to_numpy(dtype="datetime64[ns]")[q.event[k]]
+    seconds = out["time"]
+    return pd.DataFrame(
+        {
+            **q.keys(k),
+            "arrival": out["arrival"],
+            "phase": pd.array(out["phase"], dtype="str"),
+            "purist_name": pd.array(out["purist_name"], dtype="str"),
+            "ray_parameter": out["ray_parameter"],
+            "distance": out["distance"],
+            "depth": depth,
+            "latitude": lat,
+            "longitude": lon,
+            "time": from_seconds(seconds, reference=origin),
+            "travel_time": seconds,
+        }
+    )
+
+
+def _per_point(out: dict) -> dict:
+    """The binding's points with the purist distance of each point's
+    arrival, ``skipped`` popped."""
+    purist = out.pop("arrival_purist_distance")
+    out.pop("skipped")
+    out["purist_distance"] = purist[out["arrival"]]
+    return out
+
+
+@cite("buland1983", "crotwell1999")
+def ray_paths(
+    catalog,
+    stations: StationsLike,
+    velocity_model=None,
+    *,
+    phases: str | Sequence[str] | None = None,
+    datum: float | None = None,
+) -> pd.DataFrame:
+    """
+    Compute the ray paths of seismic phases from events to stations.
+
+    The arrivals of `travel_times()` (events, stations, distances and
+    ``datum`` as there), each with its path through the model as
+    `ray_paths_arrays()` gives it, placed on the great circle from the
+    event to the station.
+
+    Parameters
+    ----------
+    catalog : Catalog, EventTables or Mapping
+        Anything `seis.core.tables.to_tables()` reads, as for
+        `travel_times()`.
+    stations : Inventory or DataFrame
+        Station coordinates, as for `travel_times()`.
+    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+        The model, as for `travel_times_arrays()`.
+    phases : str or sequence of str, default ("ttall",)
+        TauP phase names or groups, as for `travel_times_arrays()`.
+    datum : float, optional
+        Elevation of the model's surface (m above sea level), as for
+        `travel_times()`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per point, by event, station, arrival (by time) and along
+        the ray from the source: ``event_id``, ``network``, ``station``,
+        ``arrival`` (the arrival's number in the result, 0, 1, ...: the
+        rows of one arrival share it), ``phase``, ``purist_name``,
+        ``ray_parameter`` (s/m), ``distance`` (m along the model's surface
+        from the source, laps included), ``depth`` (m below sea level),
+        ``latitude`` and ``longitude`` (degrees, on the great circle from
+        the event through the station, on the model's sphere), ``time``
+        (when the ray is there, UTC ``datetime64[ns]``) and ``travel_time``
+        (s from the origin).
+
+    Raises
+    ------
+    ValueError
+        As `travel_times()`, or for more points than
+        ``LIMITS["max_points"]``.
+    """
+    tm = _model(velocity_model)
+    names = _phase_list(phases)
+    q = _Pairs(catalog, stations, tm, datum)
+    out = tm.ray_paths(q.source_depth, q.distance, q.receiver_depth, names)
+    _warn_skipped(out["skipped"])
+    return _path_table(q, _per_point(out), tm.radius)
+
+
+@cite("buland1983", "crotwell1999")
+def pierce_points(
+    catalog,
+    stations: StationsLike,
+    velocity_model=None,
+    *,
+    phases: str | Sequence[str] | None = None,
+    extra_depths=None,
+    datum: float | None = None,
+) -> pd.DataFrame:
+    """
+    Compute where the rays of seismic phases from events to stations cross
+    the model's discontinuities.
+
+    The arrivals of `travel_times()` (events, stations, distances and
+    ``datum`` as there), each with its pierce points as
+    `pierce_points_arrays()` gives them, placed on the great circle from
+    the event to the station.
+
+    Parameters
+    ----------
+    catalog : Catalog, EventTables or Mapping
+        Anything `seis.core.tables.to_tables()` reads, as for
+        `travel_times()`.
+    stations : Inventory or DataFrame
+        Station coordinates, as for `travel_times()`.
+    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+        The model, as for `travel_times_arrays()`.
+    phases : str or sequence of str, default ("ttall",)
+        TauP phase names or groups, as for `travel_times_arrays()`.
+    extra_depths : float or array_like of float, optional
+        More depths (m below sea level) to give the pierce points at, as
+        for `pierce_points_arrays()`; one above the model's top at a
+        station has none there.
+    datum : float, optional
+        Elevation of the model's surface (m above sea level), as for
+        `travel_times()`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The columns of `ray_paths()`, one row per pierce point. A point at
+        an event's, station's or extra depth has that depth exactly.
+
+    Raises
+    ------
+    ValueError
+        As `ray_paths()`, or for an extra depth that is not finite or
+        below the model's centre.
+    """
+    tm = _model(velocity_model)
+    names = _phase_list(phases)
+    extra = _extra_depths(extra_depths)
+    q = _Pairs(catalog, stations, tm, datum)
+    parts, skipped = [], []
+    # One call per height of the model's top, which puts the extra depths
+    # at their depths in the model (one call when there are no queries).
+    for top in np.unique(q.top) if len(q.top) else [0.0]:
+        idx = np.flatnonzero(q.top == top)
+        shifted = extra + top
+        if np.any(shifted >= tm.radius):
+            raise ValueError(
+                f"extra_depths {extra[shifted >= tm.radius]} m are below the "
+                "model's centre"
+            )
+        model_extra = shifted[shifted >= 0.0]
+        out = tm.pierce_points(
+            q.source_depth[idx], q.distance[idx], q.receiver_depth[idx], names, model_extra
+        )
+        skipped += out["skipped"]
+        out = _per_point(out)
+        out["index"] = idx[out["index"]]
+        parts.append(out)
+    _warn_skipped(list(dict(skipped).items()))
+    out = _merge(parts)
+    k = out["index"]
+    extra_pairs = [(d + q.top[k], d) for d in extra]
+    return _path_table(q, out, tm.radius, extra_pairs)
+
+
+def _merge(parts: list[dict]) -> dict:
+    """The points of several calls, in the order of their queries, with
+    the arrivals numbered again in that order."""
+    import pyarrow as pa
+
+    if len(parts) == 1:
+        return parts[0]
+    out = {}
+    for name, first in parts[0].items():
+        values = [p[name] for p in parts]
+        out[name] = (
+            pa.concat_arrays(values)
+            if isinstance(first, pa.Array)
+            else np.concatenate(values)
+        )
+    offset, arrival = 0, []
+    for p in parts:
+        arrival.append(p["arrival"] + offset)
+        offset += int(p["arrival"].max()) + 1 if len(p["arrival"]) else 0
+    order = np.argsort(out["index"], kind="stable")
+    out = {
+        name: v.take(pa.array(order)) if isinstance(v, pa.Array) else v[order]
+        for name, v in out.items()
+    }
+    a = np.concatenate(arrival)[order]
+    new = np.ones(len(a), dtype=bool)
+    new[1:] = a[1:] != a[:-1]
+    out["arrival"] = np.cumsum(new) - 1
+    return out
 
 
 # ---------------------------------------------------------------- tables
@@ -740,7 +1183,7 @@ def _receivers(stations: StationsLike, datum):
     ]
     warn_split_positions(labels, table, "grid label")
     first = table[~pd.Series(labels).duplicated().to_numpy()]
-    top, depth = _tops(first, datum)
+    top, depth, _ = _tops(first, datum)
     rows = zip(first["latitude"], first["longitude"], top, depth, strict=True)
     return {
         label: tuple(float(v) for v in row)
@@ -878,6 +1321,10 @@ __all__ = [
     "MODELS",
     "PROFILE_DIM",
     "is_profile",
+    "pierce_points",
+    "pierce_points_arrays",
+    "ray_paths",
+    "ray_paths_arrays",
     "travel_time_grids",
     "travel_time_table",
     "travel_times",

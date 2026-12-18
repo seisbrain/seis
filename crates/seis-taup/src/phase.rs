@@ -23,6 +23,9 @@ const MAX_DIFFRACTION: f64 = 60.0 * (PI / 180.0);
 const MAX_RECURSION: usize = 50;
 /// Tolerance (s/rad) of the ray parameter search.
 pub const RAY_PARAM_TOL: f64 = 0.1;
+/// Tolerance (s/rad) of the ray parameter search of ray paths and pierce
+/// points (ObsPy's `default_path_ray_param_tol`).
+pub const PATH_RAY_PARAM_TOL: f64 = 1e-6;
 
 /// What a ray does at the end of a segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +65,20 @@ pub struct Arrival {
     /// The interval of the phase's sampled rays (index into
     /// [`SeismicPhase::ray_param`]) the arrival was found in.
     pub ray_param_index: usize,
+}
+
+/// A point of a ray path, or a pierce point (ObsPy's `TimeDist`): the
+/// time and distance the ray has travelled to reach a depth.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PathPoint {
+    /// Ray parameter (s/rad).
+    pub ray_param: f64,
+    /// Time from the source (s).
+    pub time: f64,
+    /// Distance from the source (rad).
+    pub dist: f64,
+    /// Depth (km).
+    pub depth: f64,
 }
 
 fn idx(k: isize, n: usize) -> Result<usize> {
@@ -299,6 +316,9 @@ pub struct SeismicPhase {
     pub max_distance: f64,
     branch_seq: Vec<isize>,
     head_or_diffract_seq: Vec<usize>,
+    /// Depth (km) of the boundary each head or diffracted wave of
+    /// `head_or_diffract_seq` travels along.
+    head_or_diffract_depth: Vec<f64>,
     segments: Vec<Segment>,
     down_going: Vec<bool>,
     wave_type: Vec<bool>,
@@ -332,6 +352,7 @@ impl SeismicPhase {
             max_distance: 1e300,
             branch_seq: vec![],
             head_or_diffract_seq: vec![],
+            head_or_diffract_depth: vec![],
             segments: vec![],
             down_going: vec![],
             wave_type: vec![],
@@ -654,6 +675,7 @@ impl SeismicPhase {
                         }
                         self.head_or_diffract_seq
                             .push(self.branch_seq.len().wrapping_sub(1));
+                        self.head_or_diffract_depth.push(tm.cmb_depth);
                         self.max_ray_param = turn;
                         self.min_ray_param = turn;
                         if next_leg == "END" {
@@ -699,6 +721,7 @@ impl SeismicPhase {
                             self.add_to_branch(cb, moho, is_p, end_action)?;
                             self.head_or_diffract_seq
                                 .push(self.branch_seq.len().wrapping_sub(1));
+                            self.head_or_diffract_depth.push(tm.moho_depth);
                             end_action = Action::TransUp;
                             self.add_to_branch(self.current_branch, moho, is_p, end_action)?;
                             self.min_ray_param = self.max_ray_param;
@@ -764,6 +787,7 @@ impl SeismicPhase {
                     }
                     self.head_or_diffract_seq
                         .push(self.branch_seq.len().wrapping_sub(1));
+                    self.head_or_diffract_depth.push(tm.iocb_depth);
                     self.max_ray_param = turn;
                     self.min_ray_param = turn;
                     if nl0 == 'K' {
@@ -1335,6 +1359,169 @@ impl SeismicPhase {
         let x = (v * ray_param / (self.tm.radius - self.receiver_depth)).clamp(-1.0, 1.0);
         let a = x.asin() * (180.0 / PI);
         if down { 180.0 - a } else { a }
+    }
+
+    /// The branches of the phase in order: index, branch, wave (true for
+    /// P) and direction (true down).
+    fn legs_in_order(&self) -> impl Iterator<Item = (usize, isize, bool, bool)> + '_ {
+        self.branch_seq
+            .iter()
+            .zip(&self.wave_type)
+            .zip(&self.down_going)
+            .enumerate()
+            .map(|(i, ((&b, &p), &d))| (i, b, p, d))
+    }
+
+    /// The head or diffracted wave after branch `i`: its share of the
+    /// distance travelled along boundaries and the boundary's depth.
+    fn head_or_diffract_at(&self, i: usize, a: &Arrival) -> Option<(f64, f64)> {
+        let k = self.head_or_diffract_seq.iter().position(|&j| j == i)?;
+        let n = self.head_or_diffract_seq.len() as f64;
+        let start = self.dist.first().copied().unwrap_or(f64::NAN);
+        Some(((a.purist_dist - start) / n, self.head_or_diffract_depth[k]))
+    }
+
+    /// The ray path of arrival `a` of this phase (`calc_path_from_arrival`):
+    /// from the source, a point at the bottom (going down) or top (going
+    /// up) of each slowness layer crossed and where the ray turns, with
+    /// the time and distance travelled to it.
+    pub fn path(&self, a: &Arrival) -> Result<Vec<PathPoint>> {
+        let tm = &self.tm;
+        let p = a.ray_param;
+        let mut out = vec![PathPoint {
+            ray_param: p,
+            time: 0.0,
+            dist: 0.0,
+            depth: tm.source_depth,
+        }];
+        for (i, b, is_p, down) in self.legs_in_order() {
+            let part = self.br(b, is_p)?.path(p, down, &tm.s_mod)?;
+            if part.iter().any(|x| x.dist < 0.0) {
+                return tau_err(format!("the path of {} goes backwards", self.name));
+            }
+            out.extend(part);
+            if let Some((dist, depth)) = self.head_or_diffract_at(i, a) {
+                out.push(PathPoint {
+                    ray_param: p,
+                    time: dist * p,
+                    dist,
+                    depth,
+                });
+            }
+        }
+        if self.is_kmps() {
+            out.push(PathPoint {
+                ray_param: p,
+                time: a.purist_dist * p,
+                dist: a.purist_dist,
+                depth: 0.0,
+            });
+        }
+        for k in 1..out.len() {
+            out[k].time += out[k - 1].time;
+            out[k].dist += out[k - 1].dist;
+        }
+        self.finite(out)
+    }
+
+    /// The pierce points of arrival `a` of this phase
+    /// (`calc_pierce_from_arrival`): the source, then where the ray leaves
+    /// each branch (a boundary, or where it turns), each head or
+    /// diffracted wave's end, and the receiver of a surface wave. The
+    /// times and distances are interpolated between the model's sampled
+    /// rays, at the ray parameter interpolated between the phase's.
+    pub fn pierce(&self, a: &Arrival) -> Result<Vec<PathPoint>> {
+        let tm = &self.tm;
+        let s_mod = &tm.s_mod;
+        let n_rays = tm.ray_params.len();
+        let ray_num = tm.ray_params[..n_rays.saturating_sub(1)]
+            .iter()
+            .take_while(|&&rp| rp >= a.ray_param)
+            .count()
+            .saturating_sub(1);
+        let k = a.ray_param_index;
+        if k + 1 >= self.ray_param.len() || ray_num + 1 >= n_rays {
+            return tau_err(format!("arrival of {} outside the phase's rays", self.name));
+        }
+        let (dist_a, dist_b) = (self.dist[k], self.dist[k + 1]);
+        let ratio = (a.purist_dist - dist_a) / (dist_b - dist_a);
+        let (rp_a, rp_b) = (self.ray_param[k], self.ray_param[k + 1]);
+        let p = ratio * (rp_b - rp_a) + rp_a;
+        let mut out = vec![PathPoint {
+            ray_param: p,
+            time: 0.0,
+            dist: 0.0,
+            depth: tm.source_depth,
+        }];
+        let (mut dist, mut time) = (0.0, 0.0);
+        for (i, b, is_p, down) in self.legs_in_order() {
+            let br = self.br(b, is_p)?;
+            let turn = if p > br.max_ray_param {
+                br.top_depth
+            } else if p <= br.min_ray_param {
+                br.bot_depth
+            } else {
+                let fluid = s_mod.depth_in_fluid((br.top_depth + br.bot_depth) / 2.0);
+                let wave = if is_p || fluid { Wave::P } else { Wave::S };
+                s_mod.find_depth_from_depths(p, br.top_depth, br.bot_depth, wave)?
+            };
+            let (d_a, t_a) = (br.dist[ray_num], br.time[ray_num]);
+            let (d_b, t_b) = if self.head_or_diffract_seq.is_empty() {
+                (br.dist[ray_num + 1], br.time[ray_num + 1])
+            } else {
+                (d_a, t_a)
+            };
+            dist += ratio * (d_b - d_a) + d_a;
+            let before = time;
+            time += ratio * (t_b - t_a) + t_a;
+            let depth = pymin(if down { br.bot_depth } else { br.top_depth }, turn);
+            // (a branch the ray does not reach adds no time)
+            if (before - time).abs() > 1e-10 {
+                out.push(PathPoint {
+                    ray_param: p,
+                    time,
+                    dist,
+                    depth,
+                });
+            }
+            if let Some((along, _)) = self.head_or_diffract_at(i, a) {
+                let t = along * a.ray_param;
+                out.push(PathPoint {
+                    ray_param: p,
+                    time: time + t,
+                    dist: dist + along,
+                    depth,
+                });
+                dist += along;
+                time += t;
+            }
+        }
+        if self.is_kmps() {
+            out.push(PathPoint {
+                ray_param: p,
+                time: a.time,
+                dist: a.purist_dist,
+                depth: 0.0,
+            });
+        }
+        self.finite(out)
+    }
+
+    /// `points`, or an error if any is not finite (ObsPy gives NaN).
+    fn finite(&self, points: Vec<PathPoint>) -> Result<Vec<PathPoint>> {
+        let ok = |x: &PathPoint| {
+            x.ray_param.is_finite()
+                && x.time.is_finite()
+                && x.dist.is_finite()
+                && x.depth.is_finite()
+        };
+        if !points.iter().all(ok) {
+            return tau_err(format!(
+                "a point of the path of {} is not finite",
+                self.name
+            ));
+        }
+        Ok(points)
     }
 }
 

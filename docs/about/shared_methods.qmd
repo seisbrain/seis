@@ -50,7 +50,7 @@ where $z$ is the source depth below sea level (m) and $\Delta$ the epicentral di
 
 ## Uncertainties as standard deviations
 
-seis writes each uncertainty with the confidence level that says what it is: 68.27 % for a standard deviation (Hypoinverse, NonLinLoc, magnitudes), 95 % for HypoDD's errors (1.96 standard deviations) and 50 % for GrowClust's bootstrap median absolute deviation (MAD). A program that needs a standard deviation takes an uncertainty $u$ at level $p$ (%) as the half-width of a Gaussian's central $p$ % interval:
+seis writes each uncertainty with the confidence level that says what it is: 68.27 % for a standard deviation (Hypoinverse, NonLinLoc, magnitudes), 95 % for HypoDD's errors (1.96 standard deviations; its horizontal ellipse 2.4477, which holds 95 % in two dimensions) and 50 % for GrowClust's bootstrap median absolute deviation (MAD). A program that needs a standard deviation takes an uncertainty $u$ at level $p$ (%) as the half-width of a Gaussian's central $p$ % interval:
 
 $$
 \sigma = \frac{u}{\Phi^{-1}\!\left(\tfrac{1}{2} + \tfrac{p}{200}\right)},

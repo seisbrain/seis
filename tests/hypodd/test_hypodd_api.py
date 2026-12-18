@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 from hypodd_helpers import PH, SMALL, exact_dataset, relative
 from obspy import UTCDateTime
@@ -398,37 +399,73 @@ def test_station_level_inventories(dataset):
     pd.testing.assert_frame_equal(a, b)
 
 
-def test_horizontal_ellipse_holds_95_percent(dataset, monkeypatch):
-    # HypoDD's east and north errors are 1.96 sigma each; the ellipse with
-    # those semi-axes holds 85.4% of a bivariate normal, the one written as
-    # 95% must have semi-axes of sqrt(chi2(2).ppf(0.95)) = 2.4477 sigma.
-    from scipy.stats import chi2
-
+def _relocated_with(monkeypatch, dataset, edit=None):
+    """`relocate_tables` of ``dataset``, and the `relocate_arrays` result it
+    used, after ``edit`` (in place) when given."""
     from seis.locate.hypodd import core
 
     results, real = [], core.relocate_arrays
 
     def spy(*args, **kw):
         results.append(real(*args, **kw))
+        if edit is not None:
+            edit(results[-1])
         return results[-1]
 
     monkeypatch.setattr(core, "relocate_arrays", spy)
     frame = dd(
         hypodd.relocate_tables, dataset.catalog, dataset.inventory, dataset.model
     )
-    ev = results[0]["events"]
+    return frame, results[0]
+
+
+def test_horizontal_ellipse_holds_95_percent(dataset, monkeypatch):
+    # HypoDD's east and north errors are 1.96 sigma each; the ellipse with
+    # those semi-axes holds 85.4% of a bivariate normal, the one written as
+    # 95% must have semi-axes of sqrt(chi2(2).ppf(0.95)) = 2.4477 sigma. An
+    # ellipse needs both errors: one unknown makes all its columns NaN.
+    from scipy.stats import chi2
+
+    def one_unknown(result):
+        result["events"]["x_error"][1] = np.nan
+
+    frame, result = _relocated_with(monkeypatch, dataset, one_unknown)
+    ev = result["events"]
     ok = ev["status"] == 0
     ex, ey = ev["x_error"][ok], ev["y_error"][ok]
     scale = np.sqrt(chi2.ppf(0.95, 2)) / 1.96
-    assert frame["relocated"].all() and len(frame) == ok.sum()
+    moved = frame[frame["relocated"]]
+    assert ok.all() and len(moved) == ok.sum()
     for column, axis in (
-        ("max_horizontal_uncertainty", np.fmax(ex, ey)),
-        ("horizontal_uncertainty", np.fmax(ex, ey)),
-        ("min_horizontal_uncertainty", np.fmin(ex, ey)),
+        ("max_horizontal_uncertainty", np.maximum(ex, ey)),
+        ("horizontal_uncertainty", np.maximum(ex, ey)),
+        ("min_horizontal_uncertainty", np.minimum(ex, ey)),
     ):
-        np.testing.assert_allclose(
-            np.sort(frame[column]), np.sort(axis * scale), rtol=1e-12
-        )
+        np.testing.assert_allclose(moved[column], axis * scale, rtol=1e-12)
+        assert np.isnan(moved[column].iloc[1])
+    assert np.isnan(moved["azimuth_max_horizontal_uncertainty"].iloc[1])
+    assert np.isfinite(moved["depth_uncertainty"]).all()
+    assert np.isfinite(moved["horizontal_uncertainty"].drop(moved.index[1])).all()
+
+
+def test_only_failed_clusters_give_their_message(dataset, monkeypatch):
+    # The cluster's message is the reason of the events of a cluster that
+    # failed numerically (status 9), not of events that left a cluster on
+    # their own (issue #35).
+    def statuses(result):
+        ev, clusters = result["events"], result["clusters"]
+        ev["status"][:3] = [9, 10, 8]
+        assert (ev["cluster"][:3] == ev["cluster"][0]).all()
+        message = clusters["message"].to_pylist()
+        message[list(clusters["number"]).index(ev["cluster"][0])] = "boom"
+        result["clusters"]["message"] = pa.array(message, pa.large_string())
+
+    frame, _ = _relocated_with(monkeypatch, dataset, statuses)
+    assert frame["reason"].iloc[:3].tolist() == [
+        "its cluster failed: boom",
+        "no linked events left",
+        "relocated above the surface",
+    ]
 
 
 def test_errors_reach_the_catalog(dataset):

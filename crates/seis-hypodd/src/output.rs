@@ -179,9 +179,10 @@ fn or_missing(v: f64) -> f64 {
     if v.is_finite() { v } else { -9.0 }
 }
 
-/// Write hypoDD.loc: the initial locations of the events of relocated
-/// clusters, by cluster and row (errors are the catalog EH, EH and EZ in
-/// m).
+/// Write hypoDD.loc: the initial locations of the events of the clusters
+/// whose relocation ran (whether or not any of their events relocated; not
+/// those that failed numerically or were not selected), by cluster and row
+/// (errors are the catalog EH, EH and EZ in m).
 pub fn format_loc(r: &EventColumns<'_>, events: EventsRef<'_>) -> Result<String> {
     const T: &str = "events";
     r.validate(&events)?;

@@ -23,6 +23,9 @@ pub enum TaupError {
     /// An input value out of range.
     #[error("{0}")]
     Input(String),
+    /// More points than the limit of a call of ray paths or pierce points.
+    #[error("more than {0} points; ask for fewer queries or phases")]
+    TooManyPoints(usize),
 }
 
 /// Result of the crate.

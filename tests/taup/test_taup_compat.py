@@ -157,14 +157,6 @@ def test_skipped_phases_warn(model):
 
 
 def test_not_ported_and_refused(model, tmp_path):
-    for method in (
-        model.get_pierce_points,
-        model.get_ray_paths,
-        model.get_pierce_points_geo,
-        model.get_ray_paths_geo,
-    ):
-        with pytest.raises(NotImplementedError, match="not ported"):
-            method(10.0, 30.0)
     with pytest.raises(NotImplementedError, match="planet_flattening"):
         TauPyModel(planet_flattening=1 / 298.257)
     with pytest.raises(ValueError, match="npz"):

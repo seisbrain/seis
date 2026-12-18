@@ -20,13 +20,15 @@ use ndarray::{ArrayView1, Ix1};
 use numpy::IntoPyArray;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use seis_taup::{Model, Profile, Query, TaupError, TravelTimes};
+use seis_taup::{Model, Paths, Profile, Query, SplitDepths, TaupError, TravelTimes};
 
 use crate::common::units::{km, m};
 use crate::common::{Addresses, Columns, array_arg, detach, functions, value_error};
 
 /// Largest number of queries of one call.
 const MAX_QUERIES: usize = 1 << 26;
+/// Largest number of path or pierce points of one call.
+const MAX_POINTS: usize = 1 << 21;
 
 /// Degrees of an arc of `metres` on a sphere of `radius_m` (as
 /// ``numpy.degrees``).
@@ -35,7 +37,11 @@ fn degrees(metres: f64, radius_m: f64) -> f64 {
 }
 
 fn error(e: TaupError) -> PyErr {
-    value_error(e)
+    match e {
+        // (the limit of the whole result, whatever earlier calls made)
+        TaupError::TooManyPoints(_) => value_error(TaupError::TooManyPoints(MAX_POINTS)),
+        e => value_error(e),
+    }
 }
 
 /// A model ready for travel times (``seis_taup::Model``).
@@ -154,23 +160,9 @@ impl PyModel {
         let sd = a.view(&source_depth, "source_depth")?;
         let d = a.view(&distance, "distance")?;
         let rd = a.view(&receiver_depth, "receiver_depth")?;
-        let n = sd.len();
-        if d.len() != n || rd.len() != n {
-            return Err(value_error(format!(
-                "source_depth, distance and receiver_depth must have the same length, not \
-                 {n}, {} and {}",
-                d.len(),
-                rd.len()
-            )));
-        }
-        crate::common::limit("queries", n, MAX_QUERIES)?;
         let model = Arc::clone(&self.0);
         let radius = m(model.radius());
-        for k in 0..n {
-            check_distance(d[k], "distance", k)?;
-            check_depth(sd[k], radius, "source_depth", k)?;
-            check_depth(rd[k], radius, "receiver_depth", k)?;
-        }
+        let n = check_queries(&sd, &d, &rd, radius)?;
         let (tt, numbers) = detach(py, || {
             let query = |k: usize| Query {
                 source_depth: km(sd[k]),
@@ -217,6 +209,116 @@ impl PyModel {
         let out = columns(py, &tt, numbers)?;
         let index: Vec<i64> = tt.rows.iter().map(|r| r.ray_param_index as i64).collect();
         out.set_item("ray_param_index", index.into_pyarray(py))?;
+        Ok(out)
+    }
+
+    /// The ray paths of the arrivals of ``phases`` for each query ``k``
+    /// (as ``travel_times``, ray parameters refined as ObsPy's
+    /// ``get_ray_paths``): one row per point, from the source to the
+    /// receiver. A dict of ``index`` (the query, int64), ``arrival`` (the
+    /// arrival's number in the call, int64), ``phase``, ``purist_name``,
+    /// ``ray_parameter`` (the arrival's, s/m), ``point_distance`` (m along
+    /// the model's surface travelled from the source), ``point_depth`` (m)
+    /// and ``point_time`` (s from the source), ``arrival_purist_distance`` (m, one
+    /// per arrival) and ``skipped``.
+    #[pyo3(signature = (source_depth, distance, receiver_depth, phases, _debug_input_addresses=false))]
+    fn ray_paths<'py>(
+        &self,
+        py: Python<'py>,
+        source_depth: &Bound<'py, PyAny>,
+        distance: &Bound<'py, PyAny>,
+        receiver_depth: &Bound<'py, PyAny>,
+        phases: Vec<String>,
+        _debug_input_addresses: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        self.points(
+            py,
+            (source_depth, distance, receiver_depth),
+            phases,
+            (None, 0),
+            _debug_input_addresses,
+        )
+    }
+
+    /// The pierce points of the arrivals of ``phases`` for each query
+    /// ``k``: where each crosses a discontinuity of the model, the source
+    /// or receiver depth, or one of ``extra_depths`` (m), turns, or ends a
+    /// head or diffracted wave, as ObsPy's ``get_pierce_points``. The dict
+    /// of ``ray_paths``; a point at one of the depths of its query
+    /// (``source_depth``, ``receiver_depth``, ``extra_depths``) has that
+    /// depth exactly (the first of them; depths within 1 mm of each other
+    /// or of a discontinuity are one).
+    /// ``points_before``: the points earlier calls made toward the limit
+    /// ``LIMITS["max_points"]`` of one result.
+    #[pyo3(signature = (source_depth, distance, receiver_depth, phases, extra_depths, points_before=0, _debug_input_addresses=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn pierce_points<'py>(
+        &self,
+        py: Python<'py>,
+        source_depth: &Bound<'py, PyAny>,
+        distance: &Bound<'py, PyAny>,
+        receiver_depth: &Bound<'py, PyAny>,
+        phases: Vec<String>,
+        extra_depths: &Bound<'py, PyAny>,
+        points_before: usize,
+        _debug_input_addresses: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        self.points(
+            py,
+            (source_depth, distance, receiver_depth),
+            phases,
+            (Some(extra_depths), points_before),
+            _debug_input_addresses,
+        )
+    }
+
+    /// ``ray_paths`` (``extra_depths`` None) or ``pierce_points`` in
+    /// TauP's units for one query, for ``seis.taup.compat``: the columns
+    /// of ``travel_times_taup`` per arrival, ``starts`` (int64: arrival
+    /// ``i``'s points are rows ``starts[i]`` to ``starts[i + 1]``) and
+    /// ``points``, a dict of ObsPy's ``p`` (s/rad), ``time`` (s),
+    /// ``dist`` (rad) and ``depth`` (km).
+    #[pyo3(signature = (source_depth, distance, receiver_depth, phases, extra_depths=None))]
+    fn paths_taup<'py>(
+        &self,
+        py: Python<'py>,
+        source_depth: f64,
+        distance: f64,
+        receiver_depth: f64,
+        phases: Vec<String>,
+        extra_depths: Option<Vec<f64>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let model = Arc::clone(&self.0);
+        let paths = detach(py, || {
+            let query = |_| Query {
+                source_depth,
+                receiver_depth,
+                distance,
+            };
+            match &extra_depths {
+                None => seis_taup::ray_paths_by(&model, 1, query, &phases, MAX_POINTS),
+                Some(d) => seis_taup::pierce_points_by(&model, 1, query, &phases, d, MAX_POINTS),
+            }
+            .map(|p| {
+                let numbers = numbers(&p.arrivals, |p| p, |d| d);
+                (p, numbers)
+            })
+        })?
+        .map_err(error)?;
+        let (paths, numbers) = paths;
+        let out = columns(py, &paths.arrivals, numbers)?;
+        let rows = &paths.arrivals.rows;
+        let index: Vec<i64> = rows.iter().map(|r| r.ray_param_index as i64).collect();
+        out.set_item("ray_param_index", index.into_pyarray(py))?;
+        let starts: Vec<i64> = paths.starts.iter().map(|&k| k as i64).collect();
+        out.set_item("starts", starts.into_pyarray(py))?;
+        let pts = &paths.points;
+        let c = Columns::new(py);
+        c.put("p", pts.iter().map(|x| x.ray_param).collect())?;
+        c.put("time", pts.iter().map(|x| x.time).collect())?;
+        c.put("dist", pts.iter().map(|x| x.dist).collect())?;
+        c.put("depth", pts.iter().map(|x| x.depth).collect())?;
+        out.set_item("points", c.into_dict())?;
         Ok(out)
     }
 
@@ -285,6 +387,184 @@ impl PyModel {
         a.attach(&out)?;
         Ok(out)
     }
+}
+
+impl PyModel {
+    /// ``ray_paths`` (``extra_depths`` None) or ``pierce_points``, with
+    /// the points made before.
+    fn points<'py>(
+        &self,
+        py: Python<'py>,
+        inputs: (&Bound<'py, PyAny>, &Bound<'py, PyAny>, &Bound<'py, PyAny>),
+        phases: Vec<String>,
+        (extra_depths, before): (Option<&Bound<'py, PyAny>>, usize),
+        debug_addresses: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let (source_depth, distance, receiver_depth) = (
+            array_arg::<f64, Ix1>(inputs.0, "source_depth")?,
+            array_arg::<f64, Ix1>(inputs.1, "distance")?,
+            array_arg::<f64, Ix1>(inputs.2, "receiver_depth")?,
+        );
+        let extra = extra_depths
+            .map(|e| array_arg::<f64, Ix1>(e, "extra_depths"))
+            .transpose()?;
+        let mut a = Addresses::new(debug_addresses);
+        let sd = a.view(&source_depth, "source_depth")?;
+        let d = a.view(&distance, "distance")?;
+        let rd = a.view(&receiver_depth, "receiver_depth")?;
+        let ed = match &extra {
+            Some(e) => Some(a.view(e, "extra_depths")?),
+            None => None,
+        };
+        let model = Arc::clone(&self.0);
+        let radius = m(model.radius());
+        let n = check_queries(&sd, &d, &rd, radius)?;
+        if let Some(ed) = &ed {
+            crate::common::limit("extra_depths", ed.len(), seis_taup::MAX_EXTRA_DEPTHS)?;
+            for (k, &z) in ed.iter().enumerate() {
+                check_depth(z, radius, "extra_depths", k)?;
+            }
+        }
+        let (paths, rows) = detach(py, || {
+            let query = |k: usize| Query {
+                source_depth: km(sd[k]),
+                receiver_depth: km(rd[k]),
+                distance: degrees(d[k], radius),
+            };
+            // (at most MAX_EXTRA_DEPTHS, so searched in order below)
+            let ed_km: Vec<f64> = ed.iter().flatten().map(|&z| km(z)).collect();
+            let budget = MAX_POINTS.saturating_sub(before);
+            let paths = if ed.is_some() {
+                seis_taup::pierce_points_by(&model, n, query, &phases, &ed_km, budget)
+            } else {
+                seis_taup::ray_paths_by(&model, n, query, &phases, budget)
+            }?;
+            // (a point at a depth the query's model is split at has the
+            // depth given for it: the source's, the receiver's or an extra
+            // depth kept, as `split_depths` puts them; the points come by
+            // query, so each query's depths are found once)
+            let mut split: Option<(usize, SplitDepths)> = None;
+            let rows = point_rows(&paths, radius, |k, depth| {
+                if split.as_ref().is_none_or(|(at, _)| *at != k) {
+                    let q = query(k);
+                    let s = model.split_depths(q.source_depth, q.receiver_depth, &ed_km);
+                    // (the query's model was split so: it cannot fail now)
+                    split = Some((k, s.expect("the query was split before")));
+                }
+                let s = &split.as_ref().expect("set above").1;
+                if depth == s.source {
+                    sd[k]
+                } else if depth == s.receiver {
+                    rd[k]
+                } else if let Some(i) = s.extra.iter().position(|&z| z == depth) {
+                    ed.as_ref().map_or(depth, |e| e[s.kept[i]])
+                } else {
+                    m(depth)
+                }
+            });
+            // (the points are in the rows now: free them before the text)
+            Ok::<_, TaupError>((paths.arrivals, rows))
+        })?
+        .map_err(error)?;
+        let tt = &paths;
+        let row = |&r: &i64| &tt.rows[r as usize];
+        let c = Columns::new(py);
+        // (one text column at a time, to hold one list of names at once)
+        let phase: Vec<&str> = rows
+            .arrival
+            .iter()
+            .map(|r| tt.names[row(r).phase].as_str())
+            .collect();
+        c.put_str("phase", &phase)?;
+        drop(phase);
+        let purist: Vec<&str> = rows
+            .arrival
+            .iter()
+            .map(|r| tt.purist_names[row(r).purist_name].as_str())
+            .collect();
+        c.put_str("purist_name", &purist)?;
+        drop(purist);
+        c.put("index", rows.index)?;
+        c.put("arrival", rows.arrival)?;
+        c.put("ray_parameter", rows.ray_parameter)?;
+        c.put("point_distance", rows.distance)?;
+        c.put("point_depth", rows.depth)?;
+        c.put("point_time", rows.time)?;
+        let purist: Vec<f64> = tt.rows.iter().map(|r| r.purist_dist * radius).collect();
+        c.put("arrival_purist_distance", purist)?;
+        let out = c.into_dict();
+        out.set_item("skipped", skipped(py, &tt.skipped)?)?;
+        a.attach(&out)?;
+        Ok(out)
+    }
+}
+
+/// The columns of path or pierce points in SI units, one row per point,
+/// made without the GIL; `arrival` is each point's row of the arrivals.
+struct PointRows {
+    index: Vec<i64>,
+    arrival: Vec<i64>,
+    ray_parameter: Vec<f64>,
+    distance: Vec<f64>,
+    depth: Vec<f64>,
+    time: Vec<f64>,
+}
+
+/// The rows of `paths`, with distances in m on a sphere of `radius_m`
+/// and depths in m by `depth_m(query, depth km)`.
+fn point_rows(
+    paths: &Paths,
+    radius_m: f64,
+    mut depth_m: impl FnMut(usize, f64) -> f64,
+) -> PointRows {
+    let n = paths.points.len();
+    let mut out = PointRows {
+        index: Vec::with_capacity(n),
+        arrival: Vec::with_capacity(n),
+        ray_parameter: Vec::with_capacity(n),
+        distance: Vec::with_capacity(n),
+        depth: Vec::with_capacity(n),
+        time: Vec::with_capacity(n),
+    };
+    for (i, r) in paths.arrivals.rows.iter().enumerate() {
+        for x in &paths.points[paths.starts[i]..paths.starts[i + 1]] {
+            out.index.push(r.index as i64);
+            out.arrival.push(i as i64);
+            out.ray_parameter.push(r.ray_param / radius_m);
+            out.distance.push(x.dist * radius_m);
+            out.depth.push(depth_m(r.index, x.depth));
+            out.time.push(x.time);
+        }
+    }
+    out
+}
+
+/// The number of queries of the source depths `sd`, distances `d` and
+/// receiver depths `rd` (m), checked: the same length, at most
+/// `MAX_QUERIES`, finite distances and depths in the model of radius
+/// `radius` (m).
+fn check_queries(
+    sd: &ArrayView1<'_, f64>,
+    d: &ArrayView1<'_, f64>,
+    rd: &ArrayView1<'_, f64>,
+    radius: f64,
+) -> PyResult<usize> {
+    let n = sd.len();
+    if d.len() != n || rd.len() != n {
+        return Err(value_error(format!(
+            "source_depth, distance and receiver_depth must have the same length, not \
+             {n}, {} and {}",
+            d.len(),
+            rd.len()
+        )));
+    }
+    crate::common::limit("queries", n, MAX_QUERIES)?;
+    for k in 0..n {
+        check_distance(d[k], "distance", k)?;
+        check_depth(sd[k], radius, "source_depth", k)?;
+        check_depth(rd[k], radius, "receiver_depth", k)?;
+    }
+    Ok(n)
 }
 
 /// ``ValueError`` for a distance (m) that is not finite.
@@ -428,6 +708,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // The largest inputs of a call (``seis.taup.LIMITS``).
     let limits = PyDict::new(m.py());
     limits.set_item("max_queries", MAX_QUERIES)?;
+    limits.set_item("max_points", MAX_POINTS)?;
+    limits.set_item("max_extra_depths", seis_taup::MAX_EXTRA_DEPTHS)?;
     limits.set_item("max_slowness_layers", seis_taup::slowness::MAX_LAYERS)?;
     m.add("LIMITS", limits)?;
     Ok(())

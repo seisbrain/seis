@@ -140,6 +140,16 @@ fn bad(td: TimeDist) -> bool {
     td.time < 0.0 || td.time.is_nan() || td.dist < 0.0 || td.dist.is_nan()
 }
 
+/// [`bullen_radial`] with the check of ObsPy's `bullen_radial_slowness`:
+/// an error for a negative or NaN time or distance.
+pub(crate) fn bullen_radial_checked(l: &SlownessLayer, p: f64, radius: f64) -> Result<TimeDist> {
+    let td = bullen_radial(l, p, radius);
+    if bad(td) {
+        return slowness_err("timedist.time or .dist < 0 or NaN");
+    }
+    Ok(td)
+}
+
 fn linear_depth(l: &SlownessLayer, p: f64) -> f64 {
     (l.bot_depth - l.top_depth) / (l.bot_p - l.top_p) * (p - l.top_p) + l.top_depth
 }
@@ -621,6 +631,30 @@ impl SlownessModel {
             self.fluid.push(fluid_zone);
         }
         self.validate()
+    }
+
+    /// The depth of slowness `p` between two depths (km), the velocity
+    /// layers below `top_depth` and above `bot_depth` searched
+    /// (`find_depth_from_depths`).
+    pub(crate) fn find_depth_from_depths(
+        &self,
+        p: f64,
+        top_depth: f64,
+        bot_depth: f64,
+        wave: Wave,
+    ) -> Result<f64> {
+        let v = &self.v_mod;
+        let none = || {
+            TaupError::Slowness(format!(
+                "no velocity layer contains depth {top_depth} or {bot_depth}"
+            ))
+        };
+        let mut top = v.layer_below(top_depth).ok_or_else(none)?;
+        if v.layers[top].bot_depth == top_depth {
+            top += 1;
+        }
+        let bot = v.layer_above(bot_depth).ok_or_else(none)?;
+        self.find_depth_from_layers(p, top, bot, wave)
     }
 
     /// The depth of slowness `p` between two velocity layers

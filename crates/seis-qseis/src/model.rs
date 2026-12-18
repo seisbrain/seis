@@ -92,6 +92,16 @@ impl Model {
         })
     }
 
+    /// The slowest wave speed of the model (m/s): its smallest S velocity,
+    /// or P velocity in a fluid.
+    pub(crate) fn slowest(&self) -> f64 {
+        self.vp
+            .iter()
+            .zip(&self.vs)
+            .map(|(&p, &s)| if s <= VS_VP_MIN * p { p } else { s })
+            .fold(f64::INFINITY, f64::min)
+    }
+
     /// A model of homogeneous layers: the top of each layer (m, strictly
     /// increasing; the first is the free surface, the last layer the
     /// half-space) and its values.

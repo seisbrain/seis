@@ -477,11 +477,10 @@ def compute(
         the longest wavelet's duration if None, at least half of it.
     sw_algorithm : int, optional
         Number of QSEIS's differential transforms (0 to 4), which speed up
-        the convergence of the wavenumber integral at distances many times
-        the source depth (within 3 % of 0 at 200 and 400 km). At distances
-        comparable to the depths they are far off, in QSEIS too (within
-        30 km of sources 3 to 10 km deep, by up to twice the peak with one
-        transform and 2·10⁵ times with four). Keep the default 0 there.
+        the convergence of the wavenumber integral; only with
+        ``legacy_qseis``, to reproduce QSEIS. They are off by factors near
+        the source and, for forces, by tens of percent at regional
+        distances, in QSEIS too. 0, the default, is the plain sum.
     slowness_window : sequence of 4 float, optional
         Slowness cut-offs (s/m) with cosine tapers from the first to the
         second and from the third to the fourth; all zero for the full
@@ -492,16 +491,20 @@ def compute(
         repeats the source on rings ``2π / dk`` apart, whose waves and
         static field reach the receivers. If None, the default, the step
         follows from the windows, as `seis.greens.hspec96` chooses
-        ``xleng``: the first image arrives three FFT periods after the
-        latest window ends, and whole-space traces of 6, 30 and 140 s stay
-        within 2 % of their peak. A fixed value holds only for windows
+        ``xleng``: the first image arrives after enough FFT periods past
+        the latest window's end to damp it by 1e-3 (three at the default
+        ``aliasing_suppression``, ten at 0.5), and whole-space traces of
+        6, 30 and 140 s stay within 2 % of their peak. A fixed value holds only for windows
         about as long as the travel time: 10 erred by 15 % at 30 s and
         68 % at 140 s, QSEIS's usual 2.5 by 20 % at 6 s. The cost grows in
         proportion. With ``legacy_qseis``, None is 10: QSEIS has no
         automatic step.
     aliasing_suppression : float, optional
         Factor (0 to 1, exclusive) by which waves wrapped around from
-        after the window are damped at its start.
+        after the FFT period are damped at its start. The period is padded
+        past the window to reach each trace's settling time (twice the
+        slowest wave's travel time over the source-receiver distance), so
+        that what wraps around is the settled response.
     filter_surface_effects : int, optional
         0 with the free surface; 1 without it (the top layer continues
         upward, so a homogeneous model is a whole space); 2 without it but

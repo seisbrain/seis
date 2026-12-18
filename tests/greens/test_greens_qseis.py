@@ -762,7 +762,9 @@ out = [greens.qseis.compute_arrays(
     **{c if c != "top" else "depth": model[c].to_numpy() for c in model.columns},
     source_depths=[3000.0, 6000.0], receiver_depths=[0.0, 500.0],
     distances=[5000.0, 15000.0], sampling_rate=10.0, duration=8.0, **kw,
-)["data"] for kw in ({}, {"sw_algorithm": 2, "filter_surface_effects": 1})]
+)["data"] for kw in (
+    {}, {"sw_algorithm": 2, "filter_surface_effects": 1, "legacy_qseis": True}
+)]
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 

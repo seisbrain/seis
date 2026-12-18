@@ -266,8 +266,11 @@ fn limits(plan: &Plan, pm: &PairModel, omega: f64, om: C) -> (f64, f64, usize) {
     let wvmm = 5.0 / dpth + plan.xfac * wvbm;
     // beyond k = KCAP |omega| / vmin the propagators lose their precision
     // (gam = 2 (beta k / omega)^2 cancels in its square): a pair close in
-    // depth is summed as one at the same depth
+    // depth is summed as one at the same depth. The kernels of a pair z
+    // apart decay as exp(-k z), and so does that loss: the cap rises by
+    // exp(k z / 4) (at most e^2), since the loss grows as k^4 (PORTING.md)
     let kp = KCAP * om.norm() / plan.vmin;
+    let kp = kp * (0.25 * (kp * depth).min(8.0)).exp();
     let capped = plan.cap_wavenumbers && wvmm > kp;
     let (wave1, wave2, m) = if wvmm * depth > 5.0 && !capped {
         (6.0 / depth, 2.5 / depth, wvmm / plan.dk)

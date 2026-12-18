@@ -61,14 +61,6 @@ pub const MAX_FREQUENCY_TAU: f64 = 0.176_812_262_765_858_8;
 /// None.
 pub const LEGACY_WAVELET_SAMPLES: f64 = 4.0;
 
-/// The FFT periods, after the latest window's end, before the first
-/// periodic image of the source arrives when [`Params::wavenumber_sampling`]
-/// is None (as `seis-hspec96` chooses `xleng`): what arrives later wraps
-/// into the windows damped by `aliasing_suppression` at least three times.
-/// Whole-space traces in a 6 s window at 100 Hz were 8 % off with one
-/// period, 2.9 % with two and 1.5 % with three.
-pub const IMAGE_PERIODS: f64 = 3.0;
-
 /// The shortest time from a trace's first sample to its first P arrival,
 /// in periods of [`Output::max_frequency`] (not with
 /// [`Params::legacy_qseis`]). The band-limited response rings before each
@@ -169,7 +161,9 @@ pub struct Params {
     /// distance with [`Params::legacy_qseis`], as in QSEIS). If None, the
     /// step follows from the windows: the wavenumber sum repeats the source
     /// on rings `2π / dk` apart, and their first arrival comes
-    /// [`IMAGE_PERIODS`] FFT periods after the latest window's end; with
+    /// `seis_greens::band::image_periods` FFT periods after the latest
+    /// window's end, damped by 1e-3 (three periods at the default
+    /// `aliasing_suppression`, ten at 0.5); with
     /// [`Params::legacy_qseis`], which reproduces QSEIS and its fixed step,
     /// None is [`LEGACY_WAVENUMBER_SAMPLING`].
     pub wavenumber_sampling: Option<f64>,
@@ -238,6 +232,14 @@ impl Params {
                 "sw_algorithm must be 0 to 4, got {}",
                 self.sw_algorithm
             )));
+        }
+        if self.sw_algorithm > 0 && !self.legacy_qseis {
+            return Err(invalid(
+                "sw_algorithm > 0 needs legacy_qseis: QSEIS's differential transforms are \
+                 off by factors near the source and, for forces, by tens of percent at \
+                 regional distances (in QSEIS too); the plain wavenumber sum (0) is \
+                 accurate",
+            ));
         }
         let s = self.slowness_window;
         if s.iter().any(|v| !v.is_finite()) {
@@ -422,6 +424,7 @@ pub fn compute_with_starts(
         }
     }
     let grid = check_request(
+        model,
         params,
         source_depths,
         receiver_depths,
@@ -598,7 +601,9 @@ fn band_top(params: &Params, dt: f64) -> f64 {
 }
 
 /// Check a request and return the frequencies of its runs.
+#[allow(clippy::too_many_arguments)]
 fn check_request(
+    model: &Model,
     params: &Params,
     source_depths: &[f64],
     receiver_depths: &[f64],
@@ -692,7 +697,30 @@ fn check_request(
             "dt is out of range: the windows do not end at a finite time",
         ));
     }
-    let grid = grid(params, sampling, end)?;
+    // The longest time from a window's start to the settling of its step
+    // response, which the FFT period covers.
+    let slowest = model.slowest();
+    let mut settle = f64::NEG_INFINITY;
+    for (is, &zs) in source_depths.iter().enumerate() {
+        for (ir, &zr) in receiver_depths.iter().enumerate() {
+            for (id, &r) in distances.iter().enumerate() {
+                let start = match starts {
+                    Some(s) => s[[is, ir, id]],
+                    None if params.t_reduce > 0.0 => params.t_start + r / params.t_reduce,
+                    None => params.t_start,
+                };
+                let arrival = seis_greens::band::settle_time(r.hypot(zs - zr), slowest);
+                settle = settle.max(arrival - start);
+            }
+        }
+    }
+    if !settle.is_finite() {
+        return Err(invalid(
+            "the step responses do not settle at a finite time: the velocities are too \
+             small for the distances",
+        ));
+    }
+    let grid = grid(params, sampling, end, settle)?;
     if !params.legacy_qseis && fmax < grid.df {
         return Err(invalid(format!(
             "max_frequency must be at least one frequency step ({:.3e} Hz, the inverse \
@@ -740,24 +768,27 @@ struct Grid {
 }
 
 /// The frequencies of runs at `sampling` whose windows end by `end` (s
-/// after the origin time): QSEIS's (every frequency below the Nyquist
-/// frequency, damped over the window) with [`Params::legacy_qseis`];
-/// otherwise those up to twice `max_frequency`, over an FFT padded as
-/// `seis_greens::band::fft_length` says and damped over its period.
-fn grid(params: &Params, sampling: Sampling, end: f64) -> Result<Grid> {
+/// after the origin time) and settle at most `settle` s after they start:
+/// QSEIS's (every frequency below the Nyquist frequency, damped over the
+/// window) with [`Params::legacy_qseis`]; otherwise those up to twice
+/// `max_frequency`, over an FFT padded as `seis_greens::band::fft_length`
+/// says and damped over its period.
+fn grid(params: &Params, sampling: Sampling, end: f64, settle: f64) -> Result<Grid> {
     let dt = sampling.dt;
     let fmax = band_top(params, dt);
     let (fft, damped) = if params.legacy_qseis {
         (sampling.n.next_power_of_two(), sampling.n - 1)
     } else {
         let damping = -params.aliasing_suppression.ln();
-        let fft =
-            seis_greens::band::fft_length(sampling.n, dt, fmax, damping, end).ok_or_else(|| {
+        let fft = seis_greens::band::fft_length(sampling.n, dt, fmax, damping, end, settle)
+            .ok_or_else(|| {
                 invalid(format!(
-                    "a window ending {end:.3} s after the origin time needs an FFT of more \
-                     than {} samples to undo its damping by less than {MAX_UNDAMPING} (which \
-                     amplifies the errors of the spectra): start it nearer the origin time, \
-                     lower the sampling rate or raise aliasing_suppression towards 1",
+                    "a window ending {end:.3} s after the origin time, or settling \
+                         {settle:.3} s after its start, needs an FFT of more than {} samples \
+                         (to undo its damping by less than {MAX_UNDAMPING}, which amplifies \
+                         the errors of the spectra, and to keep the waves after it from \
+                         wrapping in): start it nearer the origin time or lower the \
+                         sampling rate",
                     seis_greens::band::MAX_FFT_SAMPLES
                 ))
             })?;
@@ -820,7 +851,8 @@ fn run(
     // No periodic image of the source arrives before this (s after the
     // origin time) with the automatic wavenumber step.
     let end = t0_shifted.iter().fold(f64::NEG_INFINITY, |a, &t| a.max(t)) + twindow;
-    let image_time = end.max(0.0) + IMAGE_PERIODS / df;
+    let damping = -params.aliasing_suppression.ln();
+    let image_time = end.max(0.0) + seis_greens::band::image_periods(damping) / df;
     let structure = model::Structure::new(
         model,
         zs,

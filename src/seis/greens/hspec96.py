@@ -277,7 +277,8 @@ def compute(
     xleng : float, optional
         Bouchon's source spacing $L$ (m), the wavenumber step being
         $2\pi/L$; if None, long enough that no periodic image of the
-        source arrives within three FFT periods after the last sample.
+        source arrives until enough FFT periods after the last sample to
+        damp it by 1e-3 (three at the default ``alp``, ten at ln 2).
     xfac : float, default 4.0
         The highest wavenumber at high frequency, as a multiple of
         $\omega/v_\mathrm{min}$ (hprep96 ``-XF``).
@@ -286,11 +287,14 @@ def compute(
         (the default): a half-cosine taper takes the response to zero
         between it and twice it. The traces are point samples of this
         band-limited, zero-phase response, and each block records it as
-        given. The FFT is padded to at least 128 periods of it (up to
-        65,536 samples), and long enough that undoing the damping at the
-        end of the latest trace amplifies by at most 10, as
-        `seis.greens.qseis` does, so short traces hold what long ones do;
-        and by four periods more on either side of the static sample.
+        given. The FFT is padded as `seis.greens.qseis` pads it: to at
+        least 128 periods of it (up to 65,536 samples), long enough that
+        undoing the damping at the end of the latest trace amplifies by at
+        most 10 (or ``exp(alp)``, if larger), and long enough to reach
+        each trace's settling time, twice the slowest S wave's travel time
+        over the source-receiver distance; and by four periods more on
+        either side of the static sample, read at the later of the
+        settling time and halfway to the period's end.
     causal_q : bool, default True
         Futterman's causal attenuation; False for the non-causal operator.
     reference_frequency : float, default 1.0

@@ -300,7 +300,7 @@ fn bad_requests_are_refused() {
         ..crust()
     };
     let long = Request {
-        distances: &[1.0e6],
+        distances: &[1.0e4],
         dt: 0.01,
         n: 4096,
         ..good.clone()
@@ -494,6 +494,54 @@ fn short_windows_match_long_ones() {
             let a = &short.data[(d * nc + c) * 101..][..101];
             let b = &long.data[(d * nc + c) * 2561..][..101];
             assert_close(a, b, 0.005);
+        }
+    }
+}
+
+/// Far from the source a short window's padding ended in the surface waves:
+/// the static read halfway into it offset every sample of a 10 s window
+/// 150 km away by 41 times its peak (the Opus re-check). The period now
+/// reaches each trace's settling time, and the static is read after it:
+/// 10 s windows at 150 and 300 km match 300 s ones within 1 % of the
+/// largest trace of each source kind.
+#[test]
+fn far_short_windows_in_a_crust_match_long_ones() {
+    let distances = [150000.0, 300000.0];
+    let run = |n: usize| {
+        let req = Request {
+            source_depths: &[8000.0],
+            receiver_depths: &[0.0],
+            distances: &distances,
+            dt: 0.5,
+            n,
+            components: &Component::ALL,
+        };
+        let params = Params {
+            lead: Some(4.0),
+            ..Params::default()
+        };
+        compute(&crust(), &req, &params).unwrap()
+    };
+    let (short, long) = (run(21), run(601));
+    assert_eq!(short.t0, long.t0);
+    let nc = Component::ALL.len();
+    for d in 0..distances.len() {
+        let (mut err, mut peak) = ([0.0f64; 2], [0.0f64; 2]);
+        for (c, comp) in Component::ALL.iter().enumerate() {
+            let kind = usize::from(comp.name().ends_with('F'));
+            let a = &short.data[(d * nc + c) * 21..][..21];
+            let b = &long.data[(d * nc + c) * 601..][..21];
+            for (x, y) in a.iter().zip(b) {
+                err[kind] = err[kind].max((x - y).abs());
+                peak[kind] = peak[kind].max(y.abs());
+            }
+        }
+        for kind in 0..2 {
+            assert!(
+                err[kind] < 0.01 * peak[kind],
+                "{d} {kind}: {:.4}",
+                err[kind] / peak[kind]
+            );
         }
     }
 }

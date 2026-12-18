@@ -1141,6 +1141,7 @@ dependencies = [
  "rayon",
  "realfft",
  "seis-greens",
+ "seis-hspec96",
  "thiserror",
 ]
 

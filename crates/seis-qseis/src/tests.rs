@@ -388,20 +388,23 @@ fn message(e: QseisError) -> String {
 
 #[test]
 fn thread_count_does_not_change_results() {
-    let params = Params {
+    let transforms = Params {
         sw_algorithm: 2,
+        legacy_qseis: true,
         ..Params::default()
     };
-    let run = |threads| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| crust_run(&[8000.0, 20000.0], &params).unwrap())
-    };
-    let one = run(1);
-    assert_eq!(one, run(4));
-    assert_eq!(one, run(7));
+    for params in [Params::default(), transforms] {
+        let run = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| crust_run(&[8000.0, 20000.0], &params).unwrap())
+        };
+        let one = run(1);
+        assert_eq!(one, run(4));
+        assert_eq!(one, run(7));
+    }
 }
 
 #[test]
@@ -443,6 +446,7 @@ fn every_algorithm_option_runs() {
     let cases = [
         Params {
             sw_algorithm: 4,
+            legacy_qseis: true,
             ..Params::default()
         },
         Params {
@@ -453,6 +457,7 @@ fn every_algorithm_option_runs() {
         Params {
             flat_earth: true,
             sw_algorithm: 1,
+            legacy_qseis: true,
             ..Params::default()
         },
     ];
@@ -794,31 +799,30 @@ fn invalid_requests() {
     assert!(
         matches!(spectrum, Err(QseisError::TooLarge { what, .. }) if what.contains("frequencies"))
     );
-    let far = |params: Params| {
+    // a wavenumber step of π / 1.4e9 m (a far distance's step, without its
+    // long settling time)
+    let fine = |params: Params| {
         compute(
             &m,
             &[1e3],
             &[0.0],
-            &[1e3, 1e7],
+            &[1e3],
             &[0],
             Sampling { dt: 1e-3, n: 64 },
             &Params {
-                // every trace starts before its P wave (0.354 s, 1430.56 s),
-                // damped so little that the far window keeps its precision
-                t_start: 0.2,
-                t_reduce: 7000.0,
-                wavenumber_sampling: Some(100.0),
-                aliasing_suppression: 0.999,
+                // the window holds the P wave (0.354 s)
+                t_start: 0.3,
+                wavenumber_sampling: Some(1e6),
                 ..params
             },
         )
     };
-    let scan = far(p);
+    let scan = fine(p);
     assert!(
         matches!(&scan, Err(QseisError::Failed(m)) if m.contains("did not decay")),
         "{scan:?}"
     );
-    let wavenumbers = far(Params {
+    let wavenumbers = fine(Params {
         slowness_window: [0.0, 0.0, 5e-4, 7e-4],
         ..p
     });
@@ -826,7 +830,8 @@ fn invalid_requests() {
         matches!(&wavenumbers, Err(QseisError::TooLarge { what, .. }) if what.contains("per frequency")),
         "{wavenumbers:?}"
     );
-    // 700 000 wavenumbers (up to 0.22 / m, π / 1e7 m apart) at 60 distances
+    // 700 000 wavenumbers (up to 4.4e-3 / m, π / 5e8 m apart) at 60
+    // distances, over few frequencies (a 0.5 Hz band)
     let many: Vec<f64> = (1..=60).map(|i| 4e4 + f64::from(i) * 1e3).collect();
     let bessel = compute(
         &m,
@@ -837,7 +842,8 @@ fn invalid_requests() {
         Sampling { dt: 0.01, n: 1000 },
         &Params {
             slowness_window: [0.0, 0.0, 5e-4, 7e-4],
-            wavenumber_sampling: Some(100.0),
+            wavenumber_sampling: Some(5000.0),
+            max_frequency: Some(0.5),
             ..p
         },
     );
@@ -978,7 +984,8 @@ mod properties {
                 &[q, q], &[if vs0 > 0.0 { q } else { 0.0 }, q],
             ).unwrap();
             let params = Params {
-                t_start: -1.0, filter_surface_effects: surface, sw_algorithm: sw, ..Params::default()
+                t_start: -1.0, filter_surface_effects: surface, sw_algorithm: sw,
+                legacy_qseis: sw > 0, ..Params::default()
             };
             let sampling = Sampling { dt: 0.2, n: 64 };
             let run = || compute(&model, &[zs], &[zr], &[r], &[0, 5, 11, 14], sampling, &params);
@@ -1646,6 +1653,54 @@ fn far_windows_long_after_the_origin_keep_their_amplitude() {
     }
 }
 
+/// Far from the source in a crust the first arrival is a small head wave,
+/// and the surface waves arrive long after a short window: what the FFT
+/// wraps around from after its period comes back damped by only
+/// `aliasing_suppression`. Padded until the window's end alone, 10 s
+/// windows 200 to 1000 km away were 14 % to 3390 % off (the Opus
+/// re-check). The period now reaches each trace's settling time: 10 s
+/// windows 300 km away match the first 10 s of 300 s ones within 1 % of
+/// the largest trace of each source kind.
+#[test]
+fn short_far_windows_in_a_crust_match_long_ones() {
+    let crust = crust();
+    let (zs, r, dt) = (8000.0, [3.0e5], 0.5);
+    let all: Vec<usize> = (0..COMPONENTS.len()).collect();
+    let tp = first_p_times(&crust, &[zs], &[0.0], &r, &Params::default(), Some(dt)).unwrap();
+    let starts = tp.mapv(|t| t - 8.0);
+    let run = |n| {
+        compute_with_starts(
+            &crust,
+            &[zs],
+            &[0.0],
+            &r,
+            &all,
+            Sampling { dt, n },
+            Some(starts.view()),
+            &Params::default(),
+        )
+        .unwrap()
+    };
+    let (short, long) = (run(21), run(601));
+    let (mut err, mut peak) = ([0.0_f64; 2], [0.0_f64; 2]);
+    for (ic, name) in COMPONENTS.iter().enumerate() {
+        let kind = usize::from(name.ends_with('F'));
+        let a = short.data.slice(ndarray::s![0, 0, 0, ic, ..]);
+        let b = long.data.slice(ndarray::s![0, 0, 0, ic, ..21]);
+        for (x, y) in a.iter().zip(&b) {
+            err[kind] = err[kind].max((x - y).abs());
+            peak[kind] = peak[kind].max(y.abs());
+        }
+    }
+    for kind in 0..2 {
+        assert!(
+            err[kind] < 0.01 * peak[kind],
+            "{kind}: {:.4}",
+            err[kind] / peak[kind]
+        );
+    }
+}
+
 /// The automatic wavenumber step follows the windows: whole-space traces
 /// 6, 30 and 140 s long (a 1 Hz band at 10 samples per second) keep within
 /// 2 % of the closed form (1.63 % at most at every length). A fixed
@@ -1707,49 +1762,23 @@ fn legacy_runs_default_to_a_fixed_step() {
     assert_eq!(a.data, b.data);
 }
 
-/// QSEIS's differential transforms (`sw_algorithm`) speed up the
-/// wavenumber sum at distances many times the source depth, where they
-/// keep within 3 % of the plain sum (1.3 % at most here). Near the source
-/// they are far off, in QSEIS as well (up to twice the peak with one
-/// transform and 2e5 times with four within 30 km of sources 3 to 10 km
-/// deep; PORTING.md).
+/// QSEIS's differential transforms (`sw_algorithm`) are refused unless
+/// `legacy_qseis`: near the source they are off by factors, and at
+/// regional distances forces by tens of percent, in QSEIS too
+/// (PORTING.md).
 #[test]
-fn differential_transforms_hold_far_from_the_source() {
-    let inf = f64::INFINITY;
-    let model = Model::from_layers(
-        &[0.0, 30000.0],
-        &[6000.0, 8000.0],
-        &[3464.0, 4600.0],
-        &[2700.0, 3300.0],
-        &[inf, inf],
-        &[inf, inf],
-    )
-    .unwrap();
-    let run = |sw_algorithm| {
-        compute(
-            &model,
-            &[10000.0],
-            &[0.0],
-            &[200000.0, 400000.0],
-            &[6, 0],
-            Sampling { dt: 0.5, n: 241 },
-            &Params {
-                sw_algorithm,
-                ..Params::default()
-            },
-        )
-        .unwrap()
-        .data
+fn differential_transforms_need_legacy() {
+    let transforms = Params {
+        sw_algorithm: 1,
+        ..Params::default()
     };
-    let plain = run(0);
-    let peak = plain.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    for sw in [1, 2] {
-        let diff = run(sw)
-            .iter()
-            .zip(&plain)
-            .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
-        assert!(diff < 0.03 * peak, "sw_algorithm {sw}: {:.4}", diff / peak);
-    }
+    let err = crust_run(&[8000.0], &transforms).unwrap_err();
+    assert!(message(err).contains("needs legacy_qseis"));
+    let legacy = Params {
+        legacy_qseis: true,
+        ..transforms
+    };
+    assert!(crust_run(&[8000.0], &legacy).is_ok());
 }
 
 /// The automatic wavenumber step follows the windows' end, so long, late

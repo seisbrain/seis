@@ -301,15 +301,11 @@ pub struct Request<'a> {
 /// displacement (see `PORTING.md`).
 pub const TAPER: f64 = 0.5;
 
-/// The FFT periods, after the end of the last, before the first periodic
-/// image of the source arrives with the automatic `xleng` (0 in hprep96).
-const IMAGE_WINDOWS: f64 = 3.0;
-
-/// The periods of `max_frequency` the FFT keeps between the static
-/// displacement's sample, halfway from the end of the window to the end of
-/// the period, and the first arrival wrapped around from the next period,
-/// whose band-limited onset reaches back that far (the windows may start
-/// at their first arrival).
+/// The periods of `max_frequency` the FFT keeps between the window's end
+/// and the static displacement's sample, and between that sample and the
+/// first arrival wrapped around from the next period, whose band-limited
+/// onset reaches back that far (the windows may start at their first
+/// arrival).
 const STATIC_GUARD_PERIODS: f64 = 4.0;
 
 /// The largest `alp` accepted.
@@ -516,26 +512,53 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                 .into(),
         ));
     }
+    // the time from each trace's start to the settling of its step
+    // response, after which its static is read (not legacy)
+    let vs_min = model.vs.iter().copied().fold(f64::INFINITY, f64::min);
+    let mut settle = Vec::with_capacity(t0.len());
+    for &hs in &sd {
+        for &hr in &rd {
+            for &r in &dist {
+                let at = seis_greens::band::settle_time(1000.0 * r.hypot(hs - hr), vs_min);
+                settle.push(at - t0[settle.len()]);
+            }
+        }
+    }
     // the FFT: hspec96's, the window's next power of two, if legacy;
     // otherwise padded as `seis_greens::band::fft_length` says, so that the
-    // damping undone after the band limit hardly weights it and the errors
-    // of the spectra are not amplified at the end of late windows, and by
-    // STATIC_GUARD_PERIODS on either side of the static sample
+    // damping undone after the band limit hardly weights it, the errors of
+    // the spectra are not amplified at the end of late windows and the
+    // waves after the windows do not wrap into them, and by
+    // STATIC_GUARD_PERIODS around the static sample (after the window and
+    // the settling)
+    let guard = (STATIC_GUARD_PERIODS / (fmax * dt))
+        .ceil()
+        .min(seis_greens::band::MAX_PADDED_SAMPLES as f64) as usize;
     let nfft = if legacy {
         n.next_power_of_two()
     } else {
-        let guard = (2.0 * STATIC_GUARD_PERIODS / (fmax * dt))
-            .ceil()
-            .min(seis_greens::band::MAX_PADDED_SAMPLES as f64) as usize;
-        seis_greens::band::fft_length(n + guard, dt, fmax, params.alp, end).ok_or_else(|| {
-            Error::Input(format!(
-                "a trace ending {end:.3} s after the origin time needs an FFT of more than \
-                 {} samples to undo its damping by less than {}: start it nearer the \
-                 origin time, lower the sampling rate or lower alp",
-                seis_greens::band::MAX_FFT_SAMPLES,
-                seis_greens::band::MAX_UNDAMPING
-            ))
-        })?
+        let cover =
+            settle.iter().copied().fold(f64::NEG_INFINITY, f64::max) + (guard + 1) as f64 * dt;
+        if !cover.is_finite() {
+            return Err(Error::Input(
+                "the step responses do not settle at a finite time: the S velocities are \
+                 too small for the distances"
+                    .into(),
+            ));
+        }
+        seis_greens::band::fft_length(n + 2 * guard, dt, fmax, params.alp, end, cover).ok_or_else(
+            || {
+                Error::Input(format!(
+                    "a trace ending {end:.3} s after the origin time, or settling {cover:.3} \
+                     s after its start, needs an FFT of more than {} samples (to undo its \
+                     damping by less than {} and to keep the waves after it from wrapping \
+                     in): start it nearer the origin time, lower the sampling rate or lower \
+                     alp",
+                    seis_greens::band::MAX_FFT_SAMPLES,
+                    seis_greens::band::MAX_UNDAMPING
+                ))
+            },
+        )?
     };
     let window = nfft as f64 * dt;
     let alpha = params.alp / window;
@@ -582,10 +605,11 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             let mut tmax =
                 t0.iter().copied().fold(f64::NEG_INFINITY, f64::max) + (nfft - 1) as f64 * dt;
             if !params.legacy_hspec96 {
-                // the periodic images of the source arrive after IMAGE_WINDOWS
-                // more windows, where the damping has made them negligible
-                // (and at least that long after the origin time)
-                tmax = tmax.max(0.0) + IMAGE_WINDOWS * window;
+                // the periodic images of the source arrive after enough
+                // more periods that the damping has made them negligible
+                // (`seis_greens::band::image_periods`; at least that long
+                // after the origin time)
+                tmax = tmax.max(0.0) + seis_greens::band::image_periods(params.alp) * window;
             }
             estimate_xleng(model, &sd, &rd, rmax, tmax)
         }
@@ -761,11 +785,18 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                     // the static and the correction of the static aliased
                     // from the following periods (`q` times it): the last
                     // sample of the FFT if legacy; otherwise the sample
-                    // halfway from the window's end to it, after the
-                    // window's waves but before the period's end, where
-                    // the errors of the spectra at the origin time wrap in,
-                    // amplified by up to exp(alp) (PORTING.md)
-                    let last = out[if legacy { nfft - 1 } else { (n + nfft) / 2 - 1 }];
+                    // halfway from the window's end to it, or the first
+                    // after the settling if later, before the period's
+                    // end, where the errors of the spectra at the origin
+                    // time wrap in, amplified by up to exp(alp)
+                    // (PORTING.md)
+                    let at = if legacy {
+                        nfft - 1
+                    } else {
+                        let settled = (settle[it] / dt).ceil().max(0.0) as usize;
+                        ((n + nfft) / 2 - 1).max(settled).min(nfft - 1 - guard)
+                    };
+                    let last = out[at];
                     let correction = if legacy { 0.0 } else { q * last };
                     let trace = &mut traces[ic * n..(ic + 1) * n];
                     for (t, x) in trace.iter_mut().zip(out.iter()) {

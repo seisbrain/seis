@@ -42,7 +42,7 @@ hero:
 repo_style: icon
 
 announcement:
-  content: "**Warning: Highly experimental software.** Validate before serious use."
+  content: "**Warning: Highly experimental software, use for evaluation only.**"
   url: https://seisbrain.github.io/seis/about/seis.html#validation-and-limits
   type: warning
   dismissable: true

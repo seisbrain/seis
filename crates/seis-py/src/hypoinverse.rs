@@ -39,8 +39,8 @@ use seis_hypoinverse::{
 use crate::common::settings::{Setting, apply, dump};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, Strings, Table, columns, detach, functions, limit, rows_checked,
-    same_len, settings, value_error, view, view_opt,
+    Addresses, Columns, MAX_ROWS, Strings, Table, Text, columns, detach, functions, limit,
+    rows_checked, same_len, settings, value_error, view, view_opt,
 };
 
 /// s/m of a slowness in s/km (``dtdr``, ``dtdz``, the CRT ``redv``).
@@ -501,10 +501,10 @@ fn location_columns<'py>(py: Python<'py>, mut r: Locations) -> PyResult<Bound<'p
     to_metres(&mut r);
     let out = Columns::new(py);
     // The remark and quality letters (ASCII) as text.
-    let letters =
-        |v: &[u8]| -> Vec<String> { v.iter().map(|&c| char::from(c).to_string()).collect() };
-    out.put_str("remark", &letters(&r.remark))?
-        .put_str("quality", &letters(&r.quality))?;
+    let letters = |v: &[u8]| Text::new(v.iter().map(|&c| char::from(c).to_string()));
+    let (remark, quality) = py.detach(|| (letters(&r.remark), letters(&r.quality)));
+    out.put_text("remark", remark)?
+        .put_text("quality", quality)?;
     columns!(into out, r;
         status, invalid_pick, origin_time, latitude, longitude, depth, model_depth,
         depth_datum, datum_stations, rms, erh, erz, n_weighted, n_s_weighted, n_valid, gap,
@@ -734,14 +734,23 @@ fn read_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict
     let recs = py
         .detach(|| formats::read_stations(text))
         .map_err(value_error)?;
-    let text = |f: fn(&StationRecord) -> &str| recs.iter().map(f).collect::<Vec<_>>();
+    let text = |f: fn(&StationRecord) -> &str| Text::new(recs.iter().map(f));
+    let [station, network, component, channel, location] = py.detach(|| {
+        [
+            text(|r| &r.station),
+            text(|r| &r.network),
+            text(|r| &r.component1),
+            text(|r| &r.channel),
+            text(|r| &r.location),
+        ]
+    });
     let col = |f: fn(&StationRecord) -> f64| recs.iter().map(f).collect::<Vec<_>>();
     let out = Columns::new(py);
-    out.put_str("station", &text(|r| &r.station))?
-        .put_str("network", &text(|r| &r.network))?
-        .put_str("component", &text(|r| &r.component1))?
-        .put_str("channel", &text(|r| &r.channel))?
-        .put_str("location", &text(|r| &r.location))?
+    out.put_text("station", station)?
+        .put_text("network", network)?
+        .put_text("component", component)?
+        .put_text("channel", channel)?
+        .put_text("location", location)?
         .put("latitude", col(|r| r.latitude))?
         .put("longitude", col(|r| r.longitude))?
         .put("elevation", col(|r| r.elevation))?
@@ -807,10 +816,11 @@ fn read_delays<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
     let recs = py
         .detach(|| formats::read_delays(text))
         .map_err(value_error)?;
-    let text = |f: fn(&DelayRecord) -> &str| recs.iter().map(f).collect::<Vec<_>>();
+    let text = |f: fn(&DelayRecord) -> &str| Text::new(recs.iter().map(f));
+    let [station, network] = py.detach(|| [text(|r| &r.station), text(|r| &r.network)]);
     let out = Columns::new(py);
-    out.put_str("station", &text(|r| &r.station))?
-        .put_str("network", &text(|r| &r.network))?
+    out.put_text("station", station)?
+        .put_text("network", network)?
         .put("delay", recs.iter().map(|r| r.delay).collect::<Vec<f64>>())?;
     Ok(out.into_dict())
 }
@@ -894,11 +904,17 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
         }
     }
     let [az, dip, size] = axes;
-    let remark: Vec<String> = events.iter().map(|e| e.header.remark.to_string()).collect();
-    let model: Vec<&str> = events
-        .iter()
-        .map(|e| e.header.crust_model.as_str())
-        .collect();
+    let [remark, model, fix] = py.detach(|| {
+        [
+            Text::new(events.iter().map(|e| e.header.remark.to_string())),
+            Text::new(events.iter().map(|e| e.header.crust_model.as_str())),
+            Text::new(events.iter().map(|e| {
+                e.terminator
+                    .as_ref()
+                    .map_or_else(String::new, |t| t.fix.to_string())
+            })),
+        ]
+    });
     out.put("header_minute", hdr(|h| h.minute))?
         .put("header_seconds", hdr(|h| h.seconds))?
         .put("header_latitude", hdr(|h| h.latitude))?
@@ -911,12 +927,12 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
         .put_array("header_error_azimuth", az)?
         .put_array("header_error_dip", dip)?
         .put_array("header_error_length", size)?
-        .put_str("header_remark", &remark)?
+        .put_text("header_remark", remark)?
         .put("header_n_s_weighted", hdr_i(|h| h.n_s_weighted))?
         .put("header_erh", hdr(|h| m(h.erh)))?
         .put("header_erz", hdr(|h| m(h.erz)))?
         .put("header_n_valid", hdr_i(|h| h.n_valid))?
-        .put_str("header_crust_model", &model)?
+        .put_text("header_crust_model", model)?
         .put("header_event_id", hdr_i(|h| h.event_id))?
         .put("header_datum", hdr(|h| h.datum))?
         .put("header_geoid_depth", hdr(|h| m(h.geoid_depth)))?;
@@ -933,14 +949,6 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
             .map(|e| e.terminator.as_ref().map_or(-1, f))
             .collect::<Vec<_>>()
     };
-    let fix: Vec<String> = events
-        .iter()
-        .map(|e| {
-            e.terminator
-                .as_ref()
-                .map_or_else(String::new, |t| t.fix.to_string())
-        })
-        .collect();
     out.put(
         "has_terminator",
         events
@@ -954,7 +962,7 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
     .put("terminator_latitude", term(|t| t.latitude))?
     .put("terminator_longitude", term(|t| t.longitude))?
     .put("terminator_depth", term(|t| m(t.depth)))?
-    .put_str("terminator_fix", &fix)?
+    .put_text("terminator_fix", fix)?
     .put("terminator_event_id", term_i(|t| t.event_id))?;
 
     let phases: Vec<(i64, &ArchivePhase)> = events
@@ -963,7 +971,16 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
         .flat_map(|(i, e)| e.phases.iter().map(move |p| (i as i64, p)))
         .collect();
     let ph = |f: fn(&ArchivePhase) -> f64| phases.iter().map(|(_, p)| f(p)).collect::<Vec<_>>();
-    let ph_s = |f: fn(&ArchivePhase) -> &str| phases.iter().map(|(_, p)| f(p)).collect::<Vec<_>>();
+    let ph_s = |f: fn(&ArchivePhase) -> &str| Text::new(phases.iter().map(|(_, p)| f(p)));
+    let [station, network, component, channel, location] = py.detach(|| {
+        [
+            ph_s(|p| &p.station),
+            ph_s(|p| &p.network),
+            ph_s(|p| &p.component1),
+            ph_s(|p| &p.channel),
+            ph_s(|p| &p.location),
+        ]
+    });
     out.put(
         "phase_event",
         phases.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
@@ -972,11 +989,11 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
         "phase_line",
         phases.iter().map(|(_, p)| p.line).collect::<Vec<_>>(),
     )?
-    .put_str("phase_station", &ph_s(|p| &p.station))?
-    .put_str("phase_network", &ph_s(|p| &p.network))?
-    .put_str("phase_component", &ph_s(|p| &p.component1))?
-    .put_str("phase_channel", &ph_s(|p| &p.channel))?
-    .put_str("phase_location", &ph_s(|p| &p.location))?
+    .put_text("phase_station", station)?
+    .put_text("phase_network", network)?
+    .put_text("phase_component", component)?
+    .put_text("phase_channel", channel)?
+    .put_text("phase_location", location)?
     .put("phase_minute", ph(|p| p.minute))?
     .put("phase_distance", ph(|p| m(p.distance)))?
     .put("phase_takeoff", ph(|p| p.takeoff))?
@@ -995,16 +1012,19 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
                 .collect::<Vec<_>>()
         };
         let has: Vec<bool> = phases.iter().map(|(_, p)| get(p).is_some()).collect();
-        let remark: Vec<&str> = phases
-            .iter()
-            .map(|(_, p)| get(p).map_or("", |r| r.remark.as_str()))
-            .collect();
+        let remark = py.detach(|| {
+            Text::new(
+                phases
+                    .iter()
+                    .map(|(_, p)| get(p).map_or("", |r| r.remark.as_str())),
+            )
+        });
         let codes: Vec<i64> = phases
             .iter()
             .map(|(_, p)| get(p).map_or(-1, |r| r.weight_code))
             .collect();
         out.put(&format!("has_{prefix}"), has)?
-            .put_str(&format!("{prefix}_remark"), &remark)?
+            .put_text(&format!("{prefix}_remark"), remark)?
             .put(&format!("{prefix}_weight_code"), codes)?
             .put(&format!("{prefix}_time"), rd(|r| r.time))?
             .put(&format!("{prefix}_residual"), rd(|r| r.residual))?

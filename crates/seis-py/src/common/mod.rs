@@ -26,8 +26,10 @@
 //!   They wrap ``seis_core::limits``.
 //! * Outputs: [`Columns`] moves owned ``Vec``/``Array`` values into numpy
 //!   (``into_pyarray``, no copy) and text into pyarrow ``large_string``
-//!   arrays (built once in Rust, exported without a copy;
-//!   ``pd.array(a, dtype="str")`` wraps them without a copy too).
+//!   arrays: a [`Text`] built once in Rust without the GIL
+//!   ([`Columns::put_text`]; [`Columns::put_str`] for a slice of strings),
+//!   exported without a copy (``pd.array(a, dtype="str")`` wraps it
+//!   without a copy too).
 //! * Tables passed as dicts of columns: [`Table`], typed getters by
 //!   column name (``t.f64("latitude")``), errors and zero-copy addresses
 //!   naming ``table['column']``, one length check ([`Table::same_len`]).
@@ -1032,9 +1034,30 @@ impl Addresses {
     }
 }
 
+/// A text result column, built in Rust without the GIL: the values written
+/// once into the buffers of an Arrow ``large_string`` array, which
+/// [`Columns::put_text`] hands to pyarrow without a copy. Every value is
+/// kept exactly (trailing NULs too). Build it inside the binding's
+/// ``detach`` (``py.detach(|| Text::new(...))``, or with the rest of the
+/// work), never with the GIL held.
+pub(crate) struct Text(LargeStringArray);
+
+impl Text {
+    /// The values in order.
+    pub(crate) fn new<S: AsRef<str>>(values: impl IntoIterator<Item = S>) -> Self {
+        Self(LargeStringArray::from_iter_values(values))
+    }
+
+    /// [`Text::new`] of the strings `v` with the GIL released, for values
+    /// that already sit in a slice ([`Columns::put_str`]).
+    fn detached<S: AsRef<str> + Sync>(py: Python<'_>, v: &[S]) -> Self {
+        py.detach(|| Self::new(v))
+    }
+}
+
 /// A dict of result columns. Owned vectors and arrays are moved into numpy
 /// without a copy; text becomes pyarrow ``large_string`` arrays (never
-/// ``bytes``).
+/// ``bytes``), built without the GIL ([`Text`]).
 pub(crate) struct Columns<'py>(Bound<'py, PyDict>);
 
 impl<'py> Columns<'py> {
@@ -1059,19 +1082,17 @@ impl<'py> Columns<'py> {
         Ok(self)
     }
 
-    /// Text values as a pyarrow ``large_string`` array named `name`: the
-    /// strings are written once into Arrow buffers, which pyarrow imports
-    /// without a copy (the Arrow C data interface), and pandas 3 wraps as
-    /// dtype ``str`` without a copy (``pd.array(a, dtype="str")``, which
-    /// stores ``large_string``). Every value is kept exactly (trailing NULs
-    /// too), with any numpy version.
-    pub(crate) fn put_str<S: AsRef<str>>(&self, name: &str, v: &[S]) -> PyResult<&Self> {
-        let array = LargeStringArray::from_iter_values(v.iter().map(|s| s.as_ref()));
+    /// The text column `text` as a pyarrow ``large_string`` array named
+    /// `name`. Only the import holds the GIL: pyarrow takes the Arrow
+    /// buffers through the C data interface without a copy, and pandas 3
+    /// wraps them as dtype ``str`` without a copy too
+    /// (``pd.array(a, dtype="str")``, which stores ``large_string``).
+    pub(crate) fn put_text(&self, name: &str, text: Text) -> PyResult<&Self> {
         let py = self.0.py();
         // The C data interface by hand (pyo3-arrow's array class would link
         // its whole compute surface, several MB, for this one export).
         let schema = FFI_ArrowSchema::try_from(&DataType::LargeUtf8).map_err(value_error)?;
-        let data = FFI_ArrowArray::new(&array.to_data());
+        let data = FFI_ArrowArray::new(&text.0.to_data());
         let schema = PyCapsule::new_with_value(py, schema, c"arrow_schema")?;
         let data = PyCapsule::new_with_value(py, data, c"arrow_array")?;
         let out = py
@@ -1080,6 +1101,14 @@ impl<'py> Columns<'py> {
             .call_method1("_import_from_c_capsule", (schema, data))?;
         self.0.set_item(name, out)?;
         Ok(self)
+    }
+
+    /// The strings `v` as a pyarrow ``large_string`` array named `name`:
+    /// [`Text::new`] without the GIL, then [`Columns::put_text`]. For
+    /// values that already sit in a slice; build a column computed from
+    /// other values as a [`Text`] inside the binding's ``detach``.
+    pub(crate) fn put_str<S: AsRef<str> + Sync>(&self, name: &str, v: &[S]) -> PyResult<&Self> {
+        self.put_text(name, Text::detached(self.0.py(), v))
     }
 
     /// Put any other value (a number, a nested dict) named `name`.
@@ -1103,8 +1132,8 @@ impl<'py> Columns<'py> {
 /// ```
 ///
 /// Kinds: none (a ``Vec``, [`Columns::put`]), ``array`` (an n-dimensional
-/// ``Array``, [`Columns::put_array`]), ``text`` (strings,
-/// [`Columns::put_str`]), ``scalar`` (a plain value,
+/// ``Array``, [`Columns::put_array`]), ``text`` (strings, built without
+/// the GIL, [`Columns::put_str`]), ``scalar`` (a plain value,
 /// [`Columns::put_value`]). A bare field is named as itself; ``"name" =>
 /// field`` renames it. Errors propagate with ``?``.
 macro_rules! columns {
@@ -1533,6 +1562,15 @@ mod testing {
         Ok(out)
     }
 
+    /// The number of values of the text column [`Columns::put_str`] builds
+    /// from the strings ``values`` (a list of str, copied with the GIL
+    /// held), not handed to pyarrow (whose import releases the GIL too): a
+    /// test window onto building text without the GIL.
+    #[pyfunction]
+    fn _text_len(py: Python<'_>, values: Vec<String>) -> usize {
+        Text::detached(py, &values).0.len()
+    }
+
     /// Test hook for the shared helpers: reads a float64 array of any
     /// dimension through [`view`] and returns its data address, and builds result columns with [`Columns`] (a float
     /// vector, a 2D array and a text column).
@@ -1627,6 +1665,7 @@ mod testing {
         m.add_function(wrap_pyfunction!(_pool_threads, m)?)?;
         m.add_function(wrap_pyfunction!(_rows_checked, m)?)?;
         m.add_function(wrap_pyfunction!(_sum_on_global_pool, m)?)?;
+        m.add_function(wrap_pyfunction!(_text_len, m)?)?;
         Ok(())
     }
 }

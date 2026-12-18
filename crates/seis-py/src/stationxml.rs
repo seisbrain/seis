@@ -19,7 +19,7 @@ use seis_stationxml::model::Document as Model;
 use seis_stationxml::time::Time;
 use seis_stationxml::{Part, fragment, read};
 
-use crate::common::{Columns, value_error};
+use crate::common::{Columns, Text, value_error};
 use crate::waveform::{detach_if, pool_threads};
 
 /// Documents at least this large are read in parallel.
@@ -163,15 +163,17 @@ impl Document {
     fn columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let m = &self.model;
         let as_i64 = |v: usize| i64::try_from(v).expect("an index fits i64");
+        let [net_code, sta_code, cha_code, cha_location] = py.detach(|| {
+            [
+                Text::new(m.networks.iter().map(|n| n.code.as_str())),
+                Text::new(m.stations.iter().map(|s| s.code.as_str())),
+                Text::new(m.channels.iter().map(|c| c.code.as_str())),
+                Text::new(m.channels.iter().map(|c| c.location.as_str())),
+            ]
+        });
         let net = Columns::new(py);
-        net.put_str(
-            "code",
-            &m.networks
-                .iter()
-                .map(|n| n.code.as_str())
-                .collect::<Vec<_>>(),
-        )?
-        .put(
+        net.put_text("code", net_code)?;
+        net.put(
             "station_start",
             m.networks
                 .iter()
@@ -186,37 +188,31 @@ impl Document {
         net.set_item("start", times(py, m.networks.iter().map(|n| &n.start))?)?;
         net.set_item("end", times(py, m.networks.iter().map(|n| &n.end))?)?;
         let sta = Columns::new(py);
-        sta.put_str(
-            "code",
-            &m.stations
-                .iter()
-                .map(|s| s.code.as_str())
-                .collect::<Vec<_>>(),
-        )?
-        .put("latitude", m.stations.iter().map(|s| s.latitude).collect())?
-        .put(
-            "longitude",
-            m.stations.iter().map(|s| s.longitude).collect(),
-        )?
-        .put(
-            "elevation",
-            m.stations.iter().map(|s| s.elevation).collect(),
-        )?
-        .put(
-            "network",
-            m.stations.iter().map(|s| as_i64(s.network)).collect(),
-        )?
-        .put(
-            "channel_start",
-            m.stations
-                .iter()
-                .map(|s| as_i64(s.channels.start))
-                .collect(),
-        )?
-        .put(
-            "channel_end",
-            m.stations.iter().map(|s| as_i64(s.channels.end)).collect(),
-        )?;
+        sta.put_text("code", sta_code)?;
+        sta.put("latitude", m.stations.iter().map(|s| s.latitude).collect())?
+            .put(
+                "longitude",
+                m.stations.iter().map(|s| s.longitude).collect(),
+            )?
+            .put(
+                "elevation",
+                m.stations.iter().map(|s| s.elevation).collect(),
+            )?
+            .put(
+                "network",
+                m.stations.iter().map(|s| as_i64(s.network)).collect(),
+            )?
+            .put(
+                "channel_start",
+                m.stations
+                    .iter()
+                    .map(|s| as_i64(s.channels.start))
+                    .collect(),
+            )?
+            .put(
+                "channel_end",
+                m.stations.iter().map(|s| as_i64(s.channels.end)).collect(),
+            )?;
         let sta = sta.into_dict();
         sta.set_item(
             "site_name",
@@ -226,51 +222,39 @@ impl Document {
         sta.set_item("end", times(py, m.stations.iter().map(|s| &s.end))?)?;
         let cha = Columns::new(py);
         let resp = |c: &seis_stationxml::model::Channel| c.response.map(|r| &m.responses[r]);
-        cha.put_str(
-            "code",
-            &m.channels
-                .iter()
-                .map(|c| c.code.as_str())
-                .collect::<Vec<_>>(),
-        )?
-        .put_str(
-            "location",
-            &m.channels
-                .iter()
-                .map(|c| c.location.as_str())
-                .collect::<Vec<_>>(),
-        )?
-        .put("latitude", m.channels.iter().map(|c| c.latitude).collect())?
-        .put(
-            "longitude",
-            m.channels.iter().map(|c| c.longitude).collect(),
-        )?
-        .put(
-            "elevation",
-            m.channels.iter().map(|c| c.elevation).collect(),
-        )?
-        .put("depth", m.channels.iter().map(|c| c.depth).collect())?
-        .put("azimuth", m.channels.iter().map(|c| c.azimuth).collect())?
-        .put("dip", m.channels.iter().map(|c| c.dip).collect())?
-        .put(
-            "sample_rate",
-            m.channels.iter().map(|c| c.sample_rate).collect(),
-        )?
-        .put(
-            "station",
-            m.channels.iter().map(|c| as_i64(c.station)).collect(),
-        )?
-        .put(
-            "has_response",
-            m.channels.iter().map(|c| c.response.is_some()).collect(),
-        )?
-        .put(
-            "compilable",
-            m.channels
-                .iter()
-                .map(|c| resp(c).is_some_and(compilable))
-                .collect(),
-        )?;
+        cha.put_text("code", cha_code)?
+            .put_text("location", cha_location)?;
+        cha.put("latitude", m.channels.iter().map(|c| c.latitude).collect())?
+            .put(
+                "longitude",
+                m.channels.iter().map(|c| c.longitude).collect(),
+            )?
+            .put(
+                "elevation",
+                m.channels.iter().map(|c| c.elevation).collect(),
+            )?
+            .put("depth", m.channels.iter().map(|c| c.depth).collect())?
+            .put("azimuth", m.channels.iter().map(|c| c.azimuth).collect())?
+            .put("dip", m.channels.iter().map(|c| c.dip).collect())?
+            .put(
+                "sample_rate",
+                m.channels.iter().map(|c| c.sample_rate).collect(),
+            )?
+            .put(
+                "station",
+                m.channels.iter().map(|c| as_i64(c.station)).collect(),
+            )?
+            .put(
+                "has_response",
+                m.channels.iter().map(|c| c.response.is_some()).collect(),
+            )?
+            .put(
+                "compilable",
+                m.channels
+                    .iter()
+                    .map(|c| resp(c).is_some_and(compilable))
+                    .collect(),
+            )?;
         let cha = cha.into_dict();
         cha.set_item("start", times(py, m.channels.iter().map(|c| &c.start))?)?;
         cha.set_item("end", times(py, m.channels.iter().map(|c| &c.end))?)?;

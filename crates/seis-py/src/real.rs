@@ -29,8 +29,8 @@ use seis_real::{Config, Model, Phase, Picks, Row, Station, Table, associate as r
 use crate::common::settings::{apply, dump};
 use crate::common::units::{km, m};
 use crate::common::{
-    Addresses, Columns, Rows, detach, functions, rows_checked, same_len, settings, value_error,
-    view,
+    Addresses, Columns, Rows, Text, detach, functions, rows_checked, same_len, settings,
+    value_error, view,
 };
 
 /// Metres of one degree of arc (REAL's 111.19 km).
@@ -483,21 +483,20 @@ fn associate<'py>(
 #[pyfunction]
 fn parse_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
     let s = detach(py, || io::parse_stations(text))?.map_err(value_error)?;
+    let text = |f: fn(&io::StationLine) -> &str| Text::new(s.iter().map(f));
+    let [network, station, channel] = py.detach(|| {
+        [
+            text(|r| &r.network),
+            text(|r| &r.station),
+            text(|r| &r.channel),
+        ]
+    });
     let c = Columns::new(py);
     c.put("longitude", s.iter().map(|r| r.longitude).collect())?
         .put("latitude", s.iter().map(|r| r.latitude).collect())?
-        .put_str(
-            "network",
-            &s.iter().map(|r| r.network.as_str()).collect::<Vec<_>>(),
-        )?
-        .put_str(
-            "station",
-            &s.iter().map(|r| r.station.as_str()).collect::<Vec<_>>(),
-        )?
-        .put_str(
-            "channel",
-            &s.iter().map(|r| r.channel.as_str()).collect::<Vec<_>>(),
-        )?
+        .put_text("network", network)?
+        .put_text("station", station)?
+        .put_text("channel", channel)?
         .put("elevation", s.iter().map(|r| r.elevation).collect())?;
     Ok(c.into_dict())
 }
@@ -519,6 +518,12 @@ fn parse_picks<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
 #[pyfunction]
 fn parse_table<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
     let t = detach(py, || io::parse_table(text))?.map_err(value_error)?;
+    let [p_phase, s_phase] = py.detach(|| {
+        [
+            Text::new(t.iter().map(|l| l.p_phase.as_str())),
+            Text::new(t.iter().map(|l| l.s_phase.as_str())),
+        ]
+    });
     let c = Columns::new(py);
     let col = |f: fn(&Row) -> f64| t.iter().map(|l| f(&l.row)).collect::<Vec<f64>>();
     c.put("distance", col(|r| r.distance))?
@@ -529,14 +534,8 @@ fn parse_table<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
         .put("s_ray_parameter", col(|r| r.s_ray_parameter))?
         .put("p_vertical_slowness", col(|r| r.p_vertical_slowness))?
         .put("s_vertical_slowness", col(|r| r.s_vertical_slowness))?
-        .put_str(
-            "p_phase",
-            &t.iter().map(|l| l.p_phase.as_str()).collect::<Vec<_>>(),
-        )?
-        .put_str(
-            "s_phase",
-            &t.iter().map(|l| l.s_phase.as_str()).collect::<Vec<_>>(),
-        )?;
+        .put_text("p_phase", p_phase)?
+        .put_text("s_phase", s_phase)?;
     Ok(c.into_dict())
 }
 
@@ -583,22 +582,21 @@ fn parse_catalog<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict
 #[pyfunction]
 fn parse_phase_sel<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
     let (e, p) = detach(py, || io::parse_phase_sel(text))?.map_err(value_error)?;
+    let text = |f: fn(&io::PhaseLine) -> &str| Text::new(p.iter().map(f));
+    let [network, station, phase] = py.detach(|| {
+        [
+            text(|l| &l.network),
+            text(|l| &l.station),
+            text(|l| &l.phase),
+        ]
+    });
     let c = Columns::new(py);
     catalog_columns(&c, &e)?;
     let x = |f: fn(&io::PhaseLine) -> f64| p.iter().map(f).collect::<Vec<f64>>();
     c.put("pick_event", p.iter().map(|l| l.event as i64).collect())?
-        .put_str(
-            "pick_network",
-            &p.iter().map(|l| l.network.as_str()).collect::<Vec<_>>(),
-        )?
-        .put_str(
-            "pick_station",
-            &p.iter().map(|l| l.station.as_str()).collect::<Vec<_>>(),
-        )?
-        .put_str(
-            "pick_phase",
-            &p.iter().map(|l| l.phase.as_str()).collect::<Vec<_>>(),
-        )?
+        .put_text("pick_network", network)?
+        .put_text("pick_station", station)?
+        .put_text("pick_phase", phase)?
         .put("pick_time", x(|l| l.time))?
         .put("pick_travel_time", x(|l| l.travel_time))?
         .put("pick_amplitude", x(|l| l.amplitude))?
@@ -644,21 +642,21 @@ fn parse_hypoloc<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict
 #[pyfunction]
 fn parse_hypophase<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
     let (e, p) = detach(py, || io::parse_hypophase(text))?.map_err(value_error)?;
+    let [station, phase] = py.detach(|| {
+        [
+            Text::new(p.iter().map(|l| l.station.as_str())),
+            Text::new(p.iter().map(|l| l.phase.as_str())),
+        ]
+    });
     let c = Columns::new(py);
     hypo_columns(&c, &e)?;
     c.put("pick_event", p.iter().map(|l| l.event as i64).collect())?
-        .put_str(
-            "pick_station",
-            &p.iter().map(|l| l.station.as_str()).collect::<Vec<_>>(),
-        )?
+        .put_text("pick_station", station)?
         .put(
             "pick_travel_time",
             p.iter().map(|l| l.travel_time).collect(),
         )?
-        .put_str(
-            "pick_phase",
-            &p.iter().map(|l| l.phase.as_str()).collect::<Vec<_>>(),
-        )?;
+        .put_text("pick_phase", phase)?;
     Ok(c.into_dict())
 }
 

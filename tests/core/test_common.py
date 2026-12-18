@@ -7,6 +7,8 @@ import math
 import os
 import subprocess
 import sys
+import threading
+import time
 
 import numpy as np
 import pandas as pd
@@ -517,6 +519,35 @@ class TestArrowStrings:
         assert out["uniques"].to_pylist() == ["a", "b\x00"]  # trailing NUL kept
         wrapped = pd.array(out["uniques"], dtype="str")
         assert str(wrapped.dtype) == "str"
+
+    def test_built_without_the_gil(self):
+        # The spinning thread hands the GIL back at every sleep, and the
+        # switch interval is too long for it to take the GIL by force: it
+        # runs only while this thread releases the GIL.
+        values = [f"station-{i:07d}" for i in range(1_000_000)]
+        ticks, stop = [0], threading.Event()
+
+        def spin():
+            while not stop.is_set():
+                ticks[0] += 1
+                time.sleep(1e-5)
+
+        interval = sys.getswitchinterval()
+        sys.setswitchinterval(1000.0)
+        thread = threading.Thread(target=spin)
+        try:
+            thread.start()
+            before = ticks[0]
+            sum(range(10**6))  # Python holding the GIL: the thread waits
+            held = ticks[0] - before
+            assert testing._text_len(values) == len(values)
+            released = ticks[0] - before - held
+        finally:
+            stop.set()
+            thread.join()
+            sys.setswitchinterval(interval)
+        assert held == 0
+        assert released > 0, "the text column was built with the GIL held"
 
     def test_move_check_detects_copies(self):
         def copied():

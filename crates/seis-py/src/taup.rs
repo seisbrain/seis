@@ -23,7 +23,7 @@ use pyo3::types::{PyDict, PyList};
 use seis_taup::{Model, Paths, Profile, Query, SplitDepths, TaupError, TravelTimes};
 
 use crate::common::units::{km, m};
-use crate::common::{Addresses, Columns, array_arg, detach, functions, value_error};
+use crate::common::{Addresses, Columns, Text, array_arg, detach, functions, value_error};
 
 /// Largest number of queries of one call.
 const MAX_QUERIES: usize = 1 << 26;
@@ -469,21 +469,18 @@ impl PyModel {
         let tt = &paths;
         let row = |&r: &i64| &tt.rows[r as usize];
         let c = Columns::new(py);
-        // (one text column at a time, to hold one list of names at once)
-        let phase: Vec<&str> = rows
-            .arrival
-            .iter()
-            .map(|r| tt.names[row(r).phase].as_str())
-            .collect();
-        c.put_str("phase", &phase)?;
-        drop(phase);
-        let purist: Vec<&str> = rows
-            .arrival
-            .iter()
-            .map(|r| tt.purist_names[row(r).purist_name].as_str())
-            .collect();
-        c.put_str("purist_name", &purist)?;
-        drop(purist);
+        let [phase, purist] = py.detach(|| {
+            [
+                Text::new(rows.arrival.iter().map(|r| &tt.names[row(r).phase])),
+                Text::new(
+                    rows.arrival
+                        .iter()
+                        .map(|r| &tt.purist_names[row(r).purist_name]),
+                ),
+            ]
+        });
+        c.put_text("phase", phase)?
+            .put_text("purist_name", purist)?;
         c.put("index", rows.index)?;
         c.put("arrival", rows.arrival)?;
         c.put("ray_parameter", rows.ray_parameter)?;
@@ -625,18 +622,19 @@ fn columns<'py>(
     numbers: Numbers,
 ) -> PyResult<Bound<'py, PyDict>> {
     let rows = &tt.rows;
+    let [phase, purist] = py.detach(|| {
+        [
+            Text::new(rows.iter().map(|r| &tt.names[r.phase])),
+            Text::new(rows.iter().map(|r| &tt.purist_names[r.purist_name])),
+        ]
+    });
     let c = Columns::new(py);
     c.put("index", numbers.index)?;
-    let phase: Vec<&str> = rows.iter().map(|r| tt.names[r.phase].as_str()).collect();
-    c.put_str("phase", &phase)?;
+    c.put_text("phase", phase)?;
     for (name, values) in numbers.floats {
         c.put(name, values)?;
     }
-    let purist: Vec<&str> = rows
-        .iter()
-        .map(|r| tt.purist_names[r.purist_name].as_str())
-        .collect();
-    c.put_str("purist_name", &purist)?;
+    c.put_text("purist_name", purist)?;
     let out = c.into_dict();
     out.set_item("skipped", skipped(py, &tt.skipped)?)?;
     Ok(out)

@@ -162,23 +162,6 @@ def _relative_difference(out, ref) -> float:
     return float(max(diffs))
 
 
-def _kagan(a: np.ndarray, b: np.ndarray) -> float:
-    """The smallest rotation (degrees) between two double couples, given
-    as moment tensors (Kagan, 1991)."""
-
-    def axes(m):
-        _, v = np.linalg.eigh(m)  # P, B, T by ascending eigenvalue
-        t, p = v[:, 2], v[:, 0]
-        return np.column_stack([t, p, np.cross(t, p)])
-
-    r = axes(a).T @ axes(b)
-    angles = [
-        np.degrees(np.arccos(np.clip((np.trace(r @ np.diag(s)) - 1) / 2, -1, 1)))
-        for s in ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1))
-    ]
-    return float(min(angles))
-
-
 def _pick_errors(found: pd.DataFrame, truth: pd.DataFrame) -> np.ndarray:
     """The time (s) from each true pick to the nearest found pick of its
     station."""
@@ -548,20 +531,19 @@ def _check_hypodd(data: _Data) -> str:
 
 def _check_hash(data: _Data) -> str:
     import seis.source.hash as hash
-    from seis import core, examples
+    from seis import core, source
 
     ex = data.example
     result = hash.focal_mechanisms(data.located, ex.inventory, ex.model)
     fm = core.to_tables(result).focal_mechanisms
     fm = fm[fm["preferred"]]
     _expect(len(fm) == len(ex.truth), f"{len(fm)} of {len(ex.truth)} mechanisms")
-    true = examples.double_couple_tensor(30.0, 60.0, 90.0)  # the example's
-    angles = [
-        _kagan(true, examples.double_couple_tensor(s, d, r))
-        for s, d, r in zip(fm["strike_1"], fm["dip_1"], fm["rake_1"], strict=True)
-    ]
-    _expect(max(angles) < 30.0, f"a mechanism {max(angles):.0f} deg from the truth")
-    return f"{len(fm)} mechanisms within {max(angles):.0f} deg of 30/60/90"
+    angles = source.kagan_angle(  # from the example's mechanism
+        30.0, 60.0, 90.0, *(fm[k].to_numpy() for k in ("strike_1", "dip_1", "rake_1"))
+    )
+    worst = float(np.max(angles))
+    _expect(worst < 30.0, f"a mechanism {worst:.0f} deg from the truth")
+    return f"{len(fm)} mechanisms within {worst:.0f} deg of 30/60/90"
 
 
 def _check_spectra(data: _Data) -> str:

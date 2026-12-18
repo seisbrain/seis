@@ -1,8 +1,8 @@
 ---
-description: "Process waveforms, pick and associate phases, locate and relocate earthquakes and find focal mechanisms in Python, on ObsPy streams and catalogs, pandas tables or numpy arrays."
+description: "The Seismic Environment of Integrated Software."
 ---
 
-Every step from waveforms and picks to locations, mechanisms and magnitudes, on ObsPy objects, pandas tables or numpy arrays. seis runs established programs (Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PyOcto as Octo, FilterPicker, ObsPy's processing) rewritten in Rust: one `pip install`, nothing to compile.
+A bundled set of compiled, interoperable seismology software with a convenient python interface.
 
 ## Install
 
@@ -16,17 +16,6 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 :::
 <!-- End of pre-release note. -->
 
-Python 3.14 or newer; see [Installation](user-guide/installation.qmd).
-
-## Where to start
-
-- **I have continuous waveforms:** process them with [Waveforms](user-guide/waveform.qmd) and [Instrument responses](user-guide/inventory.qmd), then [pick phases](user-guide/pick.qmd).
-- **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with Octo, then locate.
-- **I have a catalog to locate or relocate:** the [Tutorial](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
-- **I want magnitudes or stress drops:** [Source parameters](user-guide/source.qmd).
-- **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd).
-- **I want travel times of any phase (P, PcP, PKiKP, ...):** [TauP](user-guide/taup.qmd).
-- **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
 
 ## Programs
 
@@ -52,77 +41,14 @@ Python 3.14 or newer; see [Installation](user-guide/installation.qmd).
 [[Measure · Source]{.gd-cta-title} [Mw, stress drop, ML, peak motion]{.gd-cta-desc}](user-guide/source.qmd){.gd-cta-card}
 :::
 
-## Quick tour
+## Where to start
 
-Locate, relocate and find mechanisms on the bundled example: `examples.load()` gives 12 synthetic events at 16 stations with exact picks, starting locations a few kilometres off and the true locations, so nothing needs downloading. Relocation starts from the Hypoinverse locations, with differential times made from them.
-
-```{python}
-import seis.locate.growclust as grow
-import seis.locate.hypoinverse as hypo
-import seis.locate.hypodd as hdd
-import seis.locate.nonlinloc as nll
-import seis.source.hash as hash
-from seis import examples, locate
-
-ex = examples.load()
-cat, inv, model = ex.catalog, ex.inventory, ex.model
-
-located = hypo.locate(cat, inv, model)
-
-probabilistic = nll.locate(cat, inv, model)
-dt = locate.catalog_differential_times(located)
-clustered = grow.relocate(located, inv, model, differential_times=dt)
-pairs = hdd.ph2dt_differential_times(located, inv)  # ph2dt
-relocated = hdd.relocate(located, inv, model, differential_times=pairs)
-mechanisms = hash.focal_mechanisms(located, inv, model)
-```
-
-Median distance of the final catalog from the true hypocenters (exact synthetic picks, not a benchmark). GrowClust leaves events that no cluster takes at their Hypoinverse locations:
-
-```{python}
-#| code-fold: true
-#| code-summary: "How the location error is calculated"
-import numpy as np
-import pandas as pd
-
-from seis import core
-
-truth = ex.truth.set_index("event_id")
-
-
-def preferred(catalog):
-    return core.to_tables(catalog).origins.query("preferred").set_index("event_id")
-
-
-def median_error(catalog):
-    """Median distance (m) of the preferred origins from the truth."""
-    o = preferred(catalog)
-    t = truth.loc[o.index]
-    m_per_degree = 111_195
-    east = (o.longitude - t.longitude) * np.cos(np.radians(t.latitude))
-    east *= m_per_degree
-    north = (o.latitude - t.latitude) * m_per_degree
-    down = o.depth - t.depth
-    return np.hypot(np.hypot(east, north), down).median()
-
-
-results = {
-    "input catalog": cat,
-    "Hypoinverse": located,
-    "NonLinLoc": probabilistic,
-    "GrowClust": clustered,
-    "HypoDD": relocated,
-}
-pd.DataFrame(
-    {
-        "median error (m)": [round(median_error(c)) for c in results.values()],
-        "events it moved": [
-            (preferred(c)["method_id"].str.endswith(name.lower())).sum()
-            for name, c in results.items()
-        ],
-    },
-    index=list(results),
-)
-```
+- **I have continuous waveforms:** process them with [Waveforms](user-guide/waveform.qmd) and [Instrument responses](user-guide/inventory.qmd), then [pick phases](user-guide/pick.qmd).
+- **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with Octo, then locate.
+- **I have a catalog to locate or relocate:** the [Tutorial](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
+- **I want magnitudes or stress drops:** [Source parameters](user-guide/source.qmd).
+- **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd).
+- **I want travel times of any phase (P, PcP, PKiKP, ...):** [TauP](user-guide/taup.qmd).
+- **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
 
 Next: the [Tutorial](user-guide/workflow.qmd) runs these steps on your own picks. seis is experimental: see [Validation and limits](about/seis.qmd#validation-and-limits).

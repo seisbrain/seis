@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from importlib.resources import files
 from pathlib import Path
 
@@ -33,6 +33,7 @@ PROGRAMS = {
     "hprep96": "Computer Programs in Seismology",
     "hspec96": "Computer Programs in Seismology",
     "hpulse96": "Computer Programs in Seismology",
+    "REAL": "REAL",
 }
 
 _HYPODD_HINT = (
@@ -105,6 +106,19 @@ def available_programs() -> dict[str, Path]:
     return found
 
 
+def _address_space(limit: int | None) -> Callable[[], None] | None:
+    """A ``preexec_fn`` that caps a child's address space at ``limit``
+    bytes, or None (no limit, or not POSIX)."""
+    if limit is None or os.name != "posix":
+        return None
+    import resource
+
+    def cap() -> None:
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+    return cap
+
+
 def run_program(
     name: str,
     args: Sequence[str | os.PathLike] = (),
@@ -113,13 +127,18 @@ def run_program(
     stdin: str | None = None,
     timeout: float | None = None,
     check: bool = True,
+    env: Mapping[str, str] | None = None,
+    memory_limit: int | None = None,
 ) -> subprocess.CompletedProcess:
     """
     Run a bundled program in ``cwd`` and return the completed process.
 
     Output is captured as text. With ``check`` a non-zero exit code raises
     ProgramError; several of the legacy programs exit with zero on error, so
-    the wrappers also validate the files the programs write.
+    the wrappers also validate the files the programs write. ``env`` adds
+    to the environment; ``memory_limit`` (bytes) caps the program's address
+    space (``RLIMIT_AS``, POSIX only), so that a run that would exhaust
+    the machine fails instead.
     """
     path = program_path(name)
     proc = subprocess.run(
@@ -130,6 +149,8 @@ def run_program(
         text=True,
         errors="replace",
         timeout=timeout,
+        env=None if env is None else {**os.environ, **env},
+        preexec_fn=_address_space(memory_limit),
     )
     if check and proc.returncode != 0:
         raise ProgramError(name, proc.returncode, proc.stdout, proc.stderr)

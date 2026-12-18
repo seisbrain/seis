@@ -9,22 +9,10 @@
 
 **The Seismic Environment of Integrated Software.**
 
-**Documentation:** <https://seisbrain.github.io/seis/>
+[**Documentation**](<https://seisbrain.github.io/seis/>)
 
 > [!WARNING]
 > **Warning: Highly experimental software, use for evaluation only.** 
-
-| Step | Program | Docs |
-|---|---|---|
-| Process | `Trace` and `Stream`: ObsPy's, with filter, detrend, taper, trim and merge in Rust | [seis.waveform](https://seisbrain.github.io/seis/user-guide/waveform.html) |
-| Process | Inventories and instrument responses: `read_inventory` (StationXML), `remove_response`, `remove_sensitivity` and response spectra in Rust | [seis.inventory](https://seisbrain.github.io/seis/user-guide/inventory.html) |
-| Pick | STA/LTA triggers, FilterPicker, Baer and AR-AIC | [seis.pick](https://seisbrain.github.io/seis/user-guide/pick.html) |
-| Associate | Octo (based on PyOcto): octree search | [seis.associate.octo](https://seisbrain.github.io/seis/user-guide/octo.html) |
-| Locate | Hypoinverse: damped least squares in 1D models | [seis.locate.hypoinverse](https://seisbrain.github.io/seis/user-guide/hypoinverse.html) |
-| Locate | NonLinLoc: probabilistic, full uncertainty | [seis.locate.nonlinloc](https://seisbrain.github.io/seis/user-guide/nonlinloc.html) |
-| Relocate | GrowClust: hierarchical clustering | [seis.locate.growclust](https://seisbrain.github.io/seis/user-guide/growclust.html) |
-| Relocate | HypoDD: double difference | [seis.locate.hypodd](https://seisbrain.github.io/seis/user-guide/hypodd.html) |
-| Focal mechanisms | HASH: P polarities and S/P ratios | [seis.source.hash](https://seisbrain.github.io/seis/user-guide/hash.html) |
 
 ## License
 

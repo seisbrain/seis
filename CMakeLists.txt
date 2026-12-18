@@ -13,6 +13,7 @@ option(SEIS_GROWCLUST "Build GrowClust" ON)
 # vendor/qseis/CMakeLists.txt), so builds with it must not be redistributed.
 option(SEIS_QSEIS "Build QSEIS (downloads its Numerical Recipes routines)" OFF)
 option(SEIS_CPS "Build hprep96, hspec96 and hpulse96 (Computer Programs in Seismology)" ON)
+option(SEIS_REAL "Build REAL" ON)
 # HypoDD has no redistribution license, so it is fetched from its upstream
 # repository and built only on request. Wheels built with this option must
 # not be redistributed.
@@ -41,6 +42,9 @@ if(SEIS_QSEIS)
 endif()
 if(SEIS_CPS)
   add_subdirectory(vendor/cps)
+endif()
+if(SEIS_REAL)
+  add_subdirectory(vendor/real)
 endif()
 if(SEIS_HYPODD)
   add_subdirectory(cmake/hypodd)

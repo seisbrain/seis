@@ -1,0 +1,17 @@
+[package]
+name = "seis-real"
+description = "Rust port of REAL, the Rapid Earthquake Association and Location of Zhang et al. (2019)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-core = { path = "../seis-core" }
+ndarray.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

@@ -47,6 +47,7 @@ PROGRAMS = {
     "seis.pick": {"lomax2012", "allen1978", "withers1998", "baer1987"},
     "seis.pick.seisbench": {"woollam2022seisbench"},
     "seis.associate.octo": {"munchmeyer2024pyocto"},
+    "seis.associate.real": {"zhang2019real"},
     "seis.waveform": {*_bib.OBSPY, "virtanen2020"},
     "seis.source": {"satriano2024sourcespec", "hutton1987"},
     "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},

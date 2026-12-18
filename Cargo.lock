@@ -1121,6 +1121,7 @@ dependencies = [
  "seis-pick",
  "seis-qseis",
  "seis-quakeml",
+ "seis-real",
  "seis-response",
  "seis-source",
  "seis-stationxml",
@@ -1152,6 +1153,17 @@ dependencies = [
  "rayon",
  "seis-core",
  "seis-stationxml",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-real"
+version = "0.1.0"
+dependencies = [
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-core",
  "thiserror",
 ]
 

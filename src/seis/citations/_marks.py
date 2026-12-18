@@ -21,6 +21,7 @@ EXTERNAL = {"obspy": OBSPY}
 #: (``hypo.CrustModel`` is defined in ``seis._seis.hypoinverse``).
 BINDINGS = {
     "seis._seis.octo": "seis.associate.octo",
+    "seis._seis.real": "seis.associate.real",
     "seis._seis.growclust": "seis.locate.growclust",
     "seis._seis.hypodd": "seis.locate.hypodd",
     "seis._seis.hypoinverse": "seis.locate.hypoinverse",

@@ -321,7 +321,6 @@ fn group_picks(stations: &[Station], picks: &Picks, legacy: bool) -> Result<Grou
             )));
         };
         // the default mode has no MAXTIME (legacy: see `legacy_prefix`)
-
         let pick = Pick { time, weight, row };
         match picks.phase[row] {
             0 => raw[k].0.push(pick),

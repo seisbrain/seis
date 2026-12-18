@@ -58,7 +58,8 @@ Largest inputs of a call (read-only; more are a ValueError):
 ``max_queries`` (queries of `travel_times_arrays()`, `travel_times()`
 and the ray path functions, nodes of a table), ``max_points`` (points of
 one call of `ray_paths_arrays()`, `pierce_points_arrays()` and their
-catalog forms) and ``max_slowness_layers`` (the slowness layers a model
+catalog forms), ``max_extra_depths`` (the ``extra_depths`` of the pierce
+point functions) and ``max_slowness_layers`` (the slowness layers a model
 may need per wave, unless it has more than an eighth of that in layers;
 then 8 per layer).
 """
@@ -449,8 +450,10 @@ class _Pairs:
         self.lon = ref["longitude"].to_numpy(dtype=np.float64)[e]
         self.station_lat = chans["latitude"].to_numpy(dtype=np.float64)[s]
         self.station_lon = chans["longitude"].to_numpy(dtype=np.float64)[s]
-        angle = geo.distance(self.lat, self.lon, self.station_lat, self.station_lon)
-        self.distance = angle / geo.EARTH_RADIUS * tm.radius
+        _, _, angle = _great_circle(
+            self.lat, self.lon, self.station_lat, self.station_lon
+        )
+        self.distance = angle * tm.radius
         depth = ref["depth"].to_numpy(dtype=np.float64)[e]
         source_depth = depth + top[s]
         above = source_depth < 0
@@ -718,7 +721,8 @@ def pierce_points_arrays(
         More depths (m below the model's surface) to give the pierce
         points at (ObsPy's ``add_depth``). They are no discontinuities:
         a phase named with a depth (``P410s``) still converts at the
-        discontinuity closest to it.
+        discontinuity closest to it. Depths within 1 mm of each other, the
+        source's or the receiver's are one, as that.
     velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
         The model, as for `travel_times_arrays()`.
 
@@ -733,8 +737,8 @@ def pierce_points_arrays(
     Raises
     ------
     ValueError
-        As `ray_paths_arrays()`, or for an extra depth that is not finite
-        or not in the model.
+        As `ray_paths_arrays()`, for an extra depth that is not finite or
+        not in the model, or for more than ``LIMITS["max_extra_depths"]``.
 
     Examples
     --------
@@ -755,12 +759,16 @@ def pierce_points_arrays(
     return _points(out)
 
 
-def _along(lat, lon, lat2, lon2, angle) -> tuple[np.ndarray, np.ndarray]:
+def _great_circle(lat, lon, lat2, lon2):
     """
-    Latitudes and longitudes (degrees) of the points ``angle`` (radians,
-    negative away from the second point) along the great circle from each
-    first point to its second one, on a sphere. Where the two points are
-    the same or antipodal, along the meridian to the north.
+    The great circles from points to second points (degrees) on a sphere:
+    the unit vectors of the first points and the unit tangents at them
+    toward the second points (both 3 by n), and the angles between the
+    points (radians, accurate at every distance). Points within 1e-12
+    radians of each other or of antipodes are the same or antipodal (0 or
+    pi apart; TauP finds an arrival both ways round for a distance of
+    nearly 180 degrees, one at 180): the tangent then points south, or
+    north (as GeographicLib's on a sphere, which ObsPy uses).
     """
     p, lam = np.radians(lat), np.radians(lon)
     a = np.stack([np.cos(p) * np.cos(lam), np.cos(p) * np.sin(lam), np.sin(p)])
@@ -768,9 +776,34 @@ def _along(lat, lon, lat2, lon2, angle) -> tuple[np.ndarray, np.ndarray]:
     b = np.stack([np.cos(p2) * np.cos(lam2), np.cos(p2) * np.sin(lam2), np.sin(p2)])
     n = np.cross(a, b, axis=0)
     size = np.linalg.norm(n, axis=0)
-    north = np.stack([-np.sin(p) * np.cos(lam), -np.sin(p) * np.sin(lam), np.cos(p)])
+    cos = (a * b).sum(axis=0)
     flat = size < 1e-12
+    north = np.stack([-np.sin(p) * np.cos(lam), -np.sin(p) * np.sin(lam), np.cos(p)])
+    north = np.where(cos > 0.0, -1.0, 1.0) * north
     t = np.where(flat, north, np.cross(n, a, axis=0) / np.where(flat, 1.0, size))
+    angle = np.where(flat, np.where(cos > 0.0, 0.0, np.pi), np.arctan2(size, cos))
+    return a, t, angle
+
+
+def _azimuth(lat, lon, lat2, lon2) -> np.ndarray:
+    """The azimuths (degrees clockwise from north, in (-180, 180]) of the
+    great circles of `_great_circle()` at their first points."""
+    _, t, _ = _great_circle(lat, lon, lat2, lon2)
+    p, lam = np.radians(lat), np.radians(lon)
+    north = -np.sin(p) * np.cos(lam) * t[0] - np.sin(p) * np.sin(lam) * t[1]
+    north = north + np.cos(p) * t[2]
+    east = -np.sin(lam) * t[0] + np.cos(lam) * t[1]
+    azimuth = np.degrees(np.arctan2(east, north))
+    return np.where(azimuth == -180.0, 180.0, azimuth)
+
+
+def _along(lat, lon, lat2, lon2, angle) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Latitudes and longitudes (degrees) of the points ``angle`` (radians,
+    negative away from the second point) along the great circles of
+    `_great_circle()`.
+    """
+    a, t, _ = _great_circle(lat, lon, lat2, lon2)
     x = np.cos(angle) * a + np.sin(angle) * t
     lat_out = np.degrees(np.arctan2(x[2], np.hypot(x[0], x[1])))
     lon_out = np.degrees(np.arctan2(x[1], x[0]))
@@ -786,17 +819,17 @@ def _signed_angle(distance, purist, radius):
     return np.where(lap > 180.0, -1.0, 1.0) * (distance / radius)
 
 
-def _path_table(q: _Pairs, out: dict, radius: float, extra=()) -> pd.DataFrame:
+def _path_table(q: _Pairs, out: dict, radius: float) -> pd.DataFrame:
     """The DataFrame of `ray_paths()` or `pierce_points()` from the
-    binding's points of the queries ``q``; ``extra`` the pairs of extra
-    depths (m below sea level and in the model, per point) to keep exact."""
+    binding's points of the queries ``q`` (with their depths below sea
+    level in ``sea_depth``, if given, else the model's depths less its
+    top), the source's and receiver's depths kept exact."""
     k = out["index"]
     model_depth = out["depth"]
-    depth = model_depth - q.top[k]
+    depth = out.get("sea_depth", model_depth - q.top[k])
     snaps = [
         (q.source_depth[k], q.source_sea[k]),
         (q.receiver_depth[k], q.receiver_sea[k]),
-        *extra,
     ]
     for model, sea in reversed(snaps):
         depth = np.where(model_depth == model, sea, depth)
@@ -937,16 +970,17 @@ def pierce_points(
     Raises
     ------
     ValueError
-        As `ray_paths()`, or for an extra depth that is not finite or
-        below the model's centre.
+        As `ray_paths()`, for an extra depth that is not finite or below
+        the model's centre, or for more than ``LIMITS["max_extra_depths"]``.
     """
     tm = _model(velocity_model)
     names = _phase_list(phases)
     extra = _extra_depths(extra_depths)
     q = _Pairs(catalog, stations, tm, datum)
-    parts, skipped = [], []
+    parts, skipped, made = [], [], 0
     # One call per height of the model's top, which puts the extra depths
-    # at their depths in the model (one call when there are no queries).
+    # at their depths in the model (one call when there are no queries);
+    # the calls share one limit of points.
     for top in np.unique(q.top) if len(q.top) else [0.0]:
         idx = np.flatnonzero(q.top == top)
         shifted = extra + top
@@ -955,23 +989,26 @@ def pierce_points(
                 f"extra_depths {extra[shifted >= tm.radius]} m are below the "
                 "model's centre"
             )
-        model_extra = shifted[shifted >= 0.0]
+        keep = shifted >= 0.0
         out = tm.pierce_points(
             q.source_depth[idx],
             q.distance[idx],
             q.receiver_depth[idx],
             names,
-            model_extra,
+            shifted[keep],
+            points_before=made,
         )
+        made += len(out["depth"])
         skipped += out["skipped"]
         out = _per_point(out)
         out["index"] = idx[out["index"]]
+        sea = out["depth"] - top
+        for model, depth in zip(shifted[keep][::-1], extra[keep][::-1], strict=True):
+            sea[out["depth"] == model] = depth
+        out["sea_depth"] = sea
         parts.append(out)
     _warn_skipped(list(dict(skipped).items()))
-    out = _merge(parts)
-    k = out["index"]
-    extra_pairs = [(d + q.top[k], d) for d in extra]
-    return _path_table(q, out, tm.radius, extra_pairs)
+    return _path_table(q, _merge(parts), tm.radius)
 
 
 def _merge(parts: list[dict]) -> dict:

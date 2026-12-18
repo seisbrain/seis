@@ -4,7 +4,7 @@
 //! `parse_phase_list`).
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rayon::prelude::*;
@@ -15,9 +15,8 @@ use crate::phase::{Arrival, PATH_RAY_PARAM_TOL, PathPoint, SeismicPhase};
 use crate::slowness::{Sampling, SlownessModel};
 use crate::velocity::{Profile, VelocityModel, parse_nd, parse_tvel};
 
-/// The bits of a source and a receiver depth and of the extra depths the
-/// model is split at (a key of the cache).
-type DepthKey = (u64, u64, Vec<u64>);
+/// The bits of a source and a receiver depth (a key of the cache).
+type DepthKey = (u64, u64);
 
 /// Phase names left out (the model cannot have them, or their arrivals
 /// cannot be computed), with the reason.
@@ -25,6 +24,14 @@ pub type Skipped = Vec<(String, String)>;
 
 /// Number of depth-corrected models a [`Model`] keeps.
 const CACHE_SIZE: usize = 128;
+/// Most extra depths (km) a model may be split at: each adds a branch to
+/// the model of every depth pair of a call (64 make a model about twice
+/// its size; ObsPy has no bound).
+pub const MAX_EXTRA_DEPTHS: usize = 64;
+/// Depths (km) closer than this are one depth when the model is split
+/// (the tolerance within which `split_layer` moves a sample instead of
+/// splitting a layer, which would undo a split already made there).
+const SAME_DEPTH: f64 = 1e-6;
 
 /// The models that come with the crate: name, file text, and whether the
 /// text is `.nd` (else `.tvel`).
@@ -77,24 +84,19 @@ impl Model {
 
     /// [`Model::corrected`] with branch boundaries at `extra_depths` (km)
     /// too, split in order before the source's (as ObsPy's
-    /// `TauPPierce.depth_correct`), for pierce points there.
+    /// `TauPPierce.depth_correct`), for pierce points there. Depths within
+    /// 1e-6 km of each other are one ([`Model::split_depths`]). Models
+    /// with extra depths are not cached.
     pub fn corrected_at(
         &self,
         source_depth: f64,
         receiver_depth: f64,
         extra_depths: &[f64],
     ) -> Result<Arc<TauModel>> {
-        check_depth(source_depth, self.radius(), "source")?;
-        check_depth(receiver_depth, self.radius(), "receiver")?;
-        for &d in extra_depths {
-            check_depth(d, self.radius(), "extra")?;
-        }
-        let key = (
-            key(source_depth),
-            key(receiver_depth),
-            extra_depths.iter().map(|&d| key(d)).collect(),
-        );
-        {
+        let (receiver_depth, extra_depths) =
+            self.split_depths(source_depth, receiver_depth, extra_depths)?;
+        let key = (key(source_depth), key(receiver_depth));
+        if extra_depths.is_empty() {
             let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(k) = cache.iter().position(|(c, _)| *c == key) {
                 let hit = cache.remove(k);
@@ -104,7 +106,7 @@ impl Model {
             }
         }
         let mut surface = std::borrow::Cow::Borrowed(&*self.tau);
-        for &d in extra_depths {
+        for &d in &extra_depths {
             surface = std::borrow::Cow::Owned(surface.split_branch(d)?);
         }
         let mut tm = if source_depth == 0.0 {
@@ -116,6 +118,9 @@ impl Model {
             tm = tm.split_branch(receiver_depth)?;
         }
         let tm = Arc::new(tm);
+        if !extra_depths.is_empty() {
+            return Ok(tm);
+        }
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if !cache.iter().any(|(c, _)| *c == key) {
             cache.push((key, Arc::clone(&tm)));
@@ -148,6 +153,7 @@ impl Model {
         extra_depths: &[f64],
     ) -> Result<(Vec<SeismicPhase>, Skipped)> {
         let tm = self.corrected_at(source_depth, receiver_depth, extra_depths)?;
+        let (receiver_depth, _) = self.split_depths(source_depth, receiver_depth, &[])?;
         let mut phases = vec![];
         let mut skipped = vec![];
         for name in names {
@@ -158,6 +164,45 @@ impl Model {
             }
         }
         Ok((phases, skipped))
+    }
+}
+
+impl Model {
+    /// The depths (km) the model is split at for a source and receiver
+    /// depth and `extra_depths`, checked: the receiver's (the source's if
+    /// within 1e-6 km of it) and the extra depths not within 1e-6 km of
+    /// the source, the receiver or an extra depth before them. Splitting
+    /// at two such depths fails (as in ObsPy): the second moves a sample
+    /// of the first's boundary.
+    pub fn split_depths(
+        &self,
+        source_depth: f64,
+        receiver_depth: f64,
+        extra_depths: &[f64],
+    ) -> Result<(f64, Vec<f64>)> {
+        let radius = self.radius();
+        check_depth(source_depth, radius, "source")?;
+        check_depth(receiver_depth, radius, "receiver")?;
+        if extra_depths.len() > MAX_EXTRA_DEPTHS {
+            return Err(TaupError::Input(format!(
+                "{} extra depths are more than {MAX_EXTRA_DEPTHS}",
+                extra_depths.len()
+            )));
+        }
+        let near = |a: f64, b: f64| (a - b).abs() < SAME_DEPTH;
+        let receiver = if near(receiver_depth, source_depth) {
+            source_depth
+        } else {
+            receiver_depth
+        };
+        let mut kept: Vec<f64> = vec![];
+        for &d in extra_depths {
+            check_depth(d, radius, "extra")?;
+            if !near(d, source_depth) && !near(d, receiver) && !kept.iter().any(|&k| near(d, k)) {
+                kept.push(d);
+            }
+        }
+        Ok((receiver, kept))
     }
 }
 
@@ -485,11 +530,32 @@ where
         .map(|(i, n)| (n.as_str(), i))
         .collect();
     type Found = Vec<(usize, Arrival, Vec<PathPoint>)>;
-    let mut per: Vec<Vec<(usize, Arrival, usize, Vec<PathPoint>)>> = vec![Vec::new(); n];
+    // (phase, arrival, purist name, points) of each query
+    type Kept = Vec<(usize, Arrival, usize, Vec<PathPoint>)>;
+    let mut per: Vec<Kept> = vec![Vec::new(); n];
     let mut purist: Vec<String> = vec![];
     let mut purist_of: HashMap<String, usize> = HashMap::new();
     let mut skipped: Vec<(String, String)> = vec![];
+    // Points are counted as each arrival's are made, so a call stops
+    // within one arrival's points of the limit (and errs iff the points
+    // made exceed it, whatever the threads).
     let points = AtomicUsize::new(0);
+    let over = AtomicBool::new(false);
+    let too_many = TaupError::TooManyPoints(how.max_points);
+    let counted = |ph: &SeismicPhase, a: &Arrival| -> Result<Vec<PathPoint>> {
+        if over.load(Ordering::Relaxed) {
+            return Err(too_many.clone());
+        }
+        let made = more(ph, a)?;
+        let total = points
+            .fetch_add(made.len(), Ordering::Relaxed)
+            .saturating_add(made.len());
+        if total > how.max_points {
+            over.store(true, Ordering::Relaxed);
+            return Err(too_many.clone());
+        }
+        Ok(made)
+    };
     type Done = (Vec<(usize, String)>, Skipped, Vec<(usize, Found)>);
     let ids: Vec<usize> = (0..pairs.len()).collect();
     for batch in ids.chunks(PAIRS_AT_ONCE) {
@@ -501,18 +567,11 @@ where
                 let found: Vec<_> = queries_of[id]
                     .par_iter()
                     .map(|&k| -> Result<_> {
-                        let (arrivals, s) = arrivals_at(&phases, query(k).distance, how.tol, more);
-                        let count: usize = arrivals.iter().map(|a| a.2.len()).sum();
-                        let total = points
-                            .fetch_add(count, Ordering::Relaxed)
-                            .saturating_add(count);
-                        if total > how.max_points {
-                            return Err(TaupError::Input(format!(
-                                "more than {} points; ask for fewer queries or phases",
-                                how.max_points
-                            )));
+                        let found = arrivals_at(&phases, query(k).distance, how.tol, &counted);
+                        if over.load(Ordering::Relaxed) {
+                            return Err(too_many.clone());
                         }
-                        Ok((k, (arrivals, s)))
+                        Ok((k, found))
                     })
                     .collect::<Result<_>>()?;
                 let mut results = Vec::with_capacity(found.len());

@@ -31,7 +31,14 @@ import os
 
 import numpy as np
 
-from seis.taup.core import _along, _model, _phase_list, _warn_skipped
+from seis.taup.core import (
+    _along,
+    _azimuth,
+    _great_circle,
+    _model,
+    _phase_list,
+    _warn_skipped,
+)
 
 #: ObsPy's default ``ray_param_tol`` of travel times (s), the only one.
 RAY_PARAM_TOL = 0.1
@@ -299,29 +306,8 @@ class Arrivals(list):
 
 
 def _central_angle(lat1, lon1, lat2, lon2) -> float:
-    """The great-circle angle (degrees) between two points of a sphere
-    (Vincenty's formula, accurate at every distance)."""
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dl = math.radians(lon2 - lon1)
-    y = math.hypot(
-        math.cos(p2) * math.sin(dl),
-        math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl),
-    )
-    x = math.sin(p1) * math.sin(p2) + math.cos(p1) * math.cos(p2) * math.cos(dl)
-    return math.degrees(math.atan2(y, x))
-
-
-def _azimuth(lat1, lon1, lat2, lon2) -> float:
-    """The azimuth (degrees clockwise from north, in (-180, 180]) of the
-    great circle from point 1 to point 2 of a sphere, at point 1."""
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dl = math.radians(lon2 - lon1)
-    return math.degrees(
-        math.atan2(
-            math.sin(dl) * math.cos(p2),
-            math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl),
-        )
-    )
+    """The great-circle angle (degrees) between two points of a sphere."""
+    return float(np.degrees(_great_circle(lat1, lon1, lat2, lon2)[2]))
 
 
 def _not_ported(what: str):
@@ -522,7 +508,7 @@ class TauPyModel:
         points on the great circle between ``points`` (source latitude and
         longitude, receiver latitude and longitude), as ObsPy's
         ``add_geo_to_arrivals``."""
-        azimuth = _azimuth(*points)
+        azimuth = float(_azimuth(*points))
         radius = self.model.radius / 1000.0
         for a in arrivals:
             sign = 1.0
@@ -606,7 +592,7 @@ class TauPyModel:
         receiver_depth_in_km : float, default 0.0
             Receiver depth (km).
         add_depth : sequence of float, default ()
-            More depths (km) to give pierce points at.
+            More depths (km) to give pierce points at (None for none).
         ray_param_tol : float, default 1e-6
             Absolute tolerance (s) of the ray parameter search; only
             ObsPy's default is supported.
@@ -623,7 +609,7 @@ class TauPyModel:
             distance_in_degree,
             phase_list,
             receiver_depth_in_km,
-            add_depth,
+            () if add_depth is None else add_depth,
             ray_param_tol,
         )
 

@@ -159,7 +159,7 @@ impl TauBranch {
         if p > self.max_ray_param {
             return Ok(vec![]);
         }
-        if !(p >= 0.0) {
+        if p.is_nan() || p < 0.0 {
             return tau_err(format!("ray parameter {p} is negative"));
         }
         let (top, bot) = self.layer_range(s_mod)?;

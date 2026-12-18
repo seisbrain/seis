@@ -241,9 +241,78 @@ fn too_many_points_are_an_error() {
     let at = |limit| ray_paths_by(&m, 50, query(10.0, 0.0, 30.0), &names(&["P", "S"]), limit);
     assert!(at(50 * n).is_ok());
     let e = at(50 * n - 1).unwrap_err();
+    assert_eq!(e, TaupError::TooManyPoints(50 * n - 1));
     assert!(
-        matches!(e, TaupError::Input(ref s) if s.contains("points")),
-        "{e}"
+        e.to_string()
+            .starts_with(&format!("more than {} points", 50 * n - 1))
+    );
+    // one query of one phase with many long arrivals stops within one
+    // arrival's points of the limit
+    let long = "P".repeat(60);
+    let one = ray_paths_by(&m, 1, query(10.0, 0.0, 35.0), &names(&[&long]), usize::MAX).unwrap();
+    assert!(one.points.len() > 500_000 && one.arrivals.rows.len() > 10);
+    let e = ray_paths_by(&m, 1, query(10.0, 0.0, 35.0), &names(&[&long]), 10_000).unwrap_err();
+    assert_eq!(e, TaupError::TooManyPoints(10_000));
+}
+
+/// Depths within 1e-6 km of each other are one when the model is split
+/// (deviation 20; ObsPy and the split fail on "TauBranch not compatible
+/// with slowness sampling"), and more than `MAX_EXTRA_DEPTHS` extra depths
+/// are refused.
+#[test]
+fn nearly_equal_split_depths_are_one() {
+    let m = builtin("iasp91").unwrap();
+    // a receiver 1e-10 km from the source, an extra depth 1e-14 km from
+    // the receiver, two extra depths 1e-10 km apart
+    let tt = seis_taup::travel_times(&m, &[1.0000000001], &[1.0], &[27.0], &names(&["P"])).unwrap();
+    let same = seis_taup::travel_times(
+        &m,
+        &[1.0000000001],
+        &[1.0000000001],
+        &[27.0],
+        &names(&["P"]),
+    )
+    .unwrap();
+    assert_eq!(tt.rows, same.rows);
+    let p = pierce(
+        &m,
+        0.0,
+        2.0000000000000284e-4,
+        27.0,
+        &["P"],
+        &[1.9999999999998863e-4],
+    );
+    assert!(!p.arrivals.rows.is_empty());
+    let p = pierce(&m, 0.0, 0.0, 27.0, &["P"], &[1.0, 1.0000000001]);
+    let q = pierce(&m, 0.0, 0.0, 27.0, &["P"], &[1.0]);
+    assert_eq!(p, q);
+    let (r, kept) = m
+        .split_depths(1.0, 1.0 + 1e-7, &[2.0, 1.0 + 5e-7, 2.0 + 1e-9, 3.0])
+        .unwrap();
+    assert_eq!((r, kept), (1.0, vec![2.0, 3.0]));
+    let many: Vec<f64> = (0..=seis_taup::MAX_EXTRA_DEPTHS)
+        .map(|k| 10.0 + k as f64)
+        .collect();
+    let e = pierce_points_by(
+        &m,
+        1,
+        query(0.0, 0.0, 30.0),
+        &names(&["P"]),
+        &many,
+        usize::MAX,
+    );
+    assert!(matches!(e, Err(TaupError::Input(ref s)) if s.contains("extra depths")));
+    let fine = &many[..seis_taup::MAX_EXTRA_DEPTHS];
+    assert!(
+        pierce_points_by(
+            &m,
+            1,
+            query(0.0, 0.0, 30.0),
+            &names(&["P"]),
+            fine,
+            usize::MAX
+        )
+        .is_ok()
     );
 }
 
@@ -292,11 +361,13 @@ fn points_that_are_not_finite_are_errors() {
         ..a.clone()
     };
     assert!(phases[0].path(&bad).is_err());
-    let bad = Arrival {
-        ray_param_index: usize::MAX - 1,
-        ..a
-    };
-    assert!(phases[0].pierce(&bad).is_err());
+    for index in [usize::MAX - 1, usize::MAX] {
+        let bad = Arrival {
+            ray_param_index: index,
+            ..a.clone()
+        };
+        assert!(phases[0].pierce(&bad).is_err());
+    }
 }
 
 proptest! {

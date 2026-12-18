@@ -16,8 +16,9 @@ Tolerances:
   (`test_taup_reference.py`); there the tests allow ObsPy's travel-time
   tolerance, 1e-3 s and 1e-4 relative in ray parameter, and a tenth of
   ObsPy's pierce-point test tolerances (0.01 degrees, 0.1 km): 1e-4 rad
-  and 0.01 km, and compare the ends of a path whose number of points
-  differs (a turning point on the other side of a layer's edge).
+  and 0.01 km. Where the number of points differs (a turning point on
+  the other side of a layer's edge), the points of the same depths are
+  compared, and at most two of each are left over (`_matched`).
 - TauP Java's printed output: ObsPy's own tests' tolerances (pierce points
   rounded to 0.01 degrees, 0.1 km and 0.1 s; paths interpolated at 100
   distances with a relative tolerance of 1e-4 in radius).
@@ -26,6 +27,7 @@ Tolerances:
 from __future__ import annotations
 
 import contextlib
+import difflib
 import io
 import math
 import platform
@@ -107,10 +109,32 @@ def _quiet(f, *args, **kwargs):
         return f(*args, **kwargs)
 
 
+def _matched(ours, theirs, where):
+    """The points (`TIME_DIST` arrays) of ObsPy and seis of the same depths
+    (to 0.01 km), in order: the ends and all others but at most two of
+    each (a turning point another arithmetic puts on the other side of a
+    layer's edge)."""
+    match = difflib.SequenceMatcher(
+        None,
+        np.round(ours["depth"], 2).tolist(),
+        np.round(theirs["depth"], 2).tolist(),
+        autojunk=False,
+    )
+    pairs = [
+        (i + k, j + k)
+        for i, j, size in match.get_matching_blocks()
+        for k in range(size)
+    ]
+    i, j = (list(x) for x in zip(*pairs, strict=True))
+    assert i[0] == j[0] == 0 and (i[-1], j[-1]) == (len(ours) - 1, len(theirs) - 1)
+    assert len(ours) - len(i) <= 2 and len(theirs) - len(j) <= 2, where
+    return ours[i], theirs[j]
+
+
 def _assert_points(ours, theirs, where):
     """Points (`TIME_DIST` arrays) of ObsPy and seis agree."""
     if not SAME_ARITHMETIC and ours.shape != theirs.shape:
-        ours, theirs = ours[[0, -1]], theirs[[0, -1]]
+        ours, theirs = _matched(ours, theirs, where)
     assert ours.shape == theirs.shape, where
     np.testing.assert_allclose(
         ours["p"], theirs["p"], rtol=RAY_PARAM_RTOL, err_msg=where
@@ -119,6 +143,19 @@ def _assert_points(ours, theirs, where):
         np.testing.assert_allclose(
             ours[name], theirs[name], rtol=0, atol=TOLS[name], err_msg=where
         )
+
+
+def test_matched_points(models):
+    """`_matched` (the comparison on other machines) pairs the points of a
+    path with a point more or less and refuses more."""
+    path = models["iasp91"].get_ray_paths(10.0, 60.0, ["P"])[0].path
+    ours, theirs = _matched(path, np.delete(path, 7), "")
+    assert len(ours) == len(theirs) == len(path) - 1
+    _assert_points(ours, theirs, "")
+    with pytest.raises(AssertionError):
+        _matched(path, np.delete(path, [3, 7, 9]), "")
+    with pytest.raises(AssertionError):
+        _matched(path, path[1:], "")
 
 
 def _cases(seed, n):
@@ -347,6 +384,14 @@ def test_compat_paths_as_obspy(models, obspy_models):
         models["iasp91"].get_ray_paths(10.0)
     with pytest.raises(ValueError, match="extra depth"):
         models["iasp91"].get_pierce_points(10.0, 35.0, add_depth=[-5.0])
+    # add_depth None is none (as ObsPy)
+    none = models["iasp91"].get_pierce_points(10.0, 35.0, ["P"], add_depth=None)
+    np.testing.assert_array_equal(none[0].pierce, ours[0].pierce)
+    assert none[0].path is None
+    geo_none = models["iasp91"].get_pierce_points_geo(
+        10.0, 0.0, 0.0, 0.0, 35.0, ["P"], add_depth=None
+    )
+    np.testing.assert_array_equal(geo_none[0].pierce["dist"], ours[0].pierce["dist"])
 
 
 def _arc_degrees(lat, lon, lat2, lon2):
@@ -412,6 +457,35 @@ def test_compat_geo(models, resample):
     a = models["iasp91"].get_pierce_points_geo(10.0, *src, *rcv, ["PKIKP"], True)[0]
     b = models["iasp91"].get_pierce_points(10.0, total, ["PKIKP"])[0]
     np.testing.assert_allclose(a.pierce["dist"], b.pierce["dist"], rtol=1e-12)
+
+
+def test_compat_geo_same_and_antipodal_points(models):
+    """Every great circle joins two points that are the same or antipodal
+    (within roundoff): the rays go south from the same point and north to
+    the antipode (as GeographicLib's on a sphere, which ObsPy uses), with
+    that azimuth, and an antipode is 180 degrees away (one PP)."""
+    m = models["iasp91"]
+    for rcv in ((0.0, 180.0), (0.0, -180.0)):
+        (a,) = m.get_ray_paths_geo(10.0, 0.0, 0.0, *rcv, ["PP"])
+        assert a.azimuth == 0.0 and a.distance == 180.0
+        assert np.all(np.diff(a.path["lat"][a.path["dist"] < np.pi / 2]) >= 0)
+        # (over the north pole: longitude 0, then 180)
+        lon = np.abs(a.path["lon"])
+        assert a.path["lat"].max() > 80.0 and np.all(np.minimum(lon, 180 - lon) < 1e-9)
+        assert _arc_degrees(*rcv, a.path["lat"][-1], a.path["lon"][-1]) < 1e-6
+    lat, lon = 39.95404782028901, -119.94350299568512
+    for rcv in ((-lat, lon + 180.0), (-lat, lon - 180.0)):
+        (a,) = m.get_pierce_points_geo(10.0, lat, lon, *rcv, ["PP"])
+        assert a.azimuth == pytest.approx(0.0, abs=1e-12) and a.distance == 180.0
+    (a,) = m.get_ray_paths_geo(10.0, 10.0, 20.0, 10.0, 20.0, ["PcP"])
+    assert a.azimuth == 180.0 and a.distance == 0.0
+    arrivals = m.get_ray_paths_geo(10.0, 10.0, 20.0, 10.0, 20.0, ["PKIKKIKP"])
+    assert len(arrivals) > 1
+    for a in arrivals:
+        south = a.purist_distance % 360 <= 180
+        assert a.azimuth == (180.0 if south else 0.0)
+        first = a.path["lat"][np.flatnonzero(a.path["dist"] > 0.01)[0]]
+        assert (first < 10.0) == south
 
 
 # ---------------------------------------------------------------- arrays
@@ -586,6 +660,7 @@ def test_catalog_depths_below_sea_level(synthetic):
     chans = _stations(synthetic, elevation=[1000.0, -3000.0], depth=[0.0, 200.0])
     for datum in (None, 1500.0):
         df = taup.ray_paths(cat, chans, CRUST, phases="p", datum=datum)
+        assert set(df["station"]) == {"S000", "S001"}
         tops = {"S000": 1000.0, "S001": -3000.0} if datum is None else None
         for station, rows in df.groupby("station"):
             top = tops[station] if tops else datum
@@ -603,6 +678,7 @@ def test_catalog_depths_below_sea_level(synthetic):
         p = taup.pierce_points(
             cat, chans, CRUST, phases="p", datum=datum, extra_depths=[-500.0, 4000.0]
         )
+        assert set(p["station"]) == {"S000", "S001"}
         for station, rows in p.groupby("station"):
             # 500 m above sea level is above the ocean-bottom station's
             # model when the model's top is there (datum None), and above
@@ -660,7 +736,8 @@ def test_catalog_edge_cases(synthetic):
     )
     chans = _stations(synthetic, elevation=[100.0, 100.0])
     with pytest.warns(taup.DepthClampedWarning, match="1 event"):
-        df = taup.pierce_points(_obspy.Catalog([up]), chans, CRUST, phases="p")
+        df = taup.pierce_points(_obspy.Catalog([up]), chans, CRUST, phases="P")
+    assert set(df["station"]) == {"S000", "S001"}
     assert (df.groupby("arrival")["depth"].first() == -100.0).all()
     # skipped phases warn once, whatever the groups
     chans = _stations(synthetic, elevation=[100.0, -100.0])
@@ -671,6 +748,87 @@ def test_catalog_edge_cases(synthetic):
     assert len(skipped) == 1 and "Pb" in str(skipped[0].message)
     with pytest.warns(taup.PhaseSkippedWarning, match="Pb"):
         taup.ray_paths(synthetic.catalog[:1], chans, CRUST, phases=["p", "Pb"])
+
+
+def test_catalog_antipodes(synthetic):
+    """A station at the antipode (within roundoff) is 180 degrees away: one
+    PP, along the meridian to the north."""
+    cat = synthetic.catalog[:1]
+    o = _origin(cat)
+    lat, lon = -o["latitude"], o["longitude"]
+    chans = _stations(synthetic, latitude=[lat, lat], longitude=[lon + 180, lon - 180])
+    for f in (taup.ray_paths, taup.pierce_points):
+        df = f(cat, chans, phases="PP")
+        assert df.groupby("station")["arrival"].nunique().to_dict() == {
+            "S000": 1,
+            "S001": 1,
+        }
+        assert df.groupby("arrival")["latitude"].max().gt(80.0).all()
+        assert df["distance"].iloc[-1] == pytest.approx(math.pi * R, rel=1e-9)
+
+
+def test_catalog_pierce_points_share_the_limit(synthetic, monkeypatch):
+    """The calls of `pierce_points()` (one per height of the model's top)
+    share ``LIMITS["max_points"]``: each is given the points made before."""
+    calls = []
+
+    class Recording:
+        def __init__(self, model):
+            self.model = model
+            self.radius = model.radius
+
+        def pierce_points(self, *args, points_before):
+            calls.append(points_before)
+            out = self.model.pierce_points(*args, points_before=points_before)
+            calls.append(len(out["depth"]))
+            return out
+
+    real = taup.core._model
+    monkeypatch.setattr(taup.core, "_model", lambda m: Recording(real(m)))
+    chans = _stations(synthetic, elevation=[100.0, -100.0])
+    taup.pierce_points(synthetic.catalog[:1], chans, CRUST, phases="p")
+    assert len(calls) == 4 and calls[0] == 0 and calls[2] == calls[1] > 0
+    sd, d, rd = np.array([10000.0]), np.array([3e6]), np.zeros(1)
+    limit = taup.LIMITS["max_points"]
+    with pytest.raises(ValueError, match=f"more than {limit} points"):
+        MODEL.pierce_points(sd, d, rd, ["P"], np.empty(0), points_before=limit - 5)
+    ok = MODEL.pierce_points(sd, d, rd, ["P"], np.empty(0), points_before=limit - 50)
+    assert len(ok["depth"]) <= 50
+
+
+def test_nearly_equal_depths_are_one(synthetic):
+    """Source, receiver and extra depths within 1 mm of each other are one
+    depth of the model (TauP fails on them: "TauBranch not compatible with
+    slowness sampling"); the point there has the first of them (the
+    source's, the receiver's, then the extra depths in order)."""
+    r = taup.travel_times_arrays(1000.0000001, 3e6, receiver_depth=1000.0, phases="P")
+    s = taup.travel_times_arrays(1000.0000001, 3e6, receiver_depth=1000.0000001)
+    assert r["time"][0] == s["time"][0]
+    p = taup.pierce_points_arrays(
+        0.0, 3e6, phases="P", extra_depths=[1000.0, 1000.0000001, 1000.0005]
+    )
+    q = taup.pierce_points_arrays(0.0, 3e6, phases="P", extra_depths=[1000.0])
+    for k in p:
+        np.testing.assert_array_equal(np.asarray(p[k]), np.asarray(q[k]))
+    p = taup.pierce_points_arrays(
+        10000.0,
+        3e6,
+        receiver_depth=5000.0,
+        phases="P",
+        extra_depths=[10000.0001, 4999.9999],
+    )
+    assert 10000.0001 not in p["depth"] and 4999.9999 not in p["depth"]
+    assert p["depth"][0] == 10000.0 and p["depth"][-1] == 5000.0
+    # a station at 100.1 m with its sensor 0.2 m down, and a pierce depth
+    # of 99.9 m above sea level: one depth (0.2 m in the model, within
+    # roundoff), the receiver's
+    chans = _stations(synthetic, elevation=[100.1, 100.1], depth=[0.2, 0.2])
+    df = taup.pierce_points(synthetic.catalog[:1], chans, CRUST, extra_depths=[-99.9])
+    ends = df.groupby("arrival")["depth"].last()
+    assert len(ends) and (ends == 0.0 - (100.1 - 0.2)).all()
+    with pytest.raises(ValueError, match="extra_depths is 65, more than the limit 64"):
+        taup.pierce_points_arrays(0.0, 3e6, extra_depths=np.arange(65) * 1000.0)
+    assert taup.LIMITS["max_extra_depths"] == 64
 
 
 # ---------------------------------------------------------------- binding

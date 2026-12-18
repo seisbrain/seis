@@ -1440,7 +1440,7 @@ impl SeismicPhase {
             .count()
             .saturating_sub(1);
         let k = a.ray_param_index;
-        if k + 1 >= self.ray_param.len() || ray_num + 1 >= n_rays {
+        if k >= self.ray_param.len().saturating_sub(1) || ray_num + 1 >= n_rays {
             return tau_err(format!("arrival of {} outside the phase's rays", self.name));
         }
         let (dist_a, dist_b) = (self.dist[k], self.dist[k + 1]);

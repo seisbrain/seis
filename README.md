@@ -9,7 +9,7 @@
 
 **The Seismic Environment of Integrated Software.**
 
-**Documentation:** <https://seisbrain.github.io/seis/>
+[**Documentation**](<https://seisbrain.github.io/seis/>)
 
 > [!WARNING]
 > **Warning: Highly experimental software, use for evaluation only.** 

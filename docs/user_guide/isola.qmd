@@ -80,8 +80,8 @@ A `"noise"` covariance takes as much record before the origin time as the window
 
 ## Read the results
 
-- **Moment tensor:** one `FocalMechanism` per event, not preferred, with a `MomentTensor` (`m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` in N·m; [Conventions](../about/conventions.qmd)), its scalar moment, DC, CLVD and ISO fractions and variance reduction (%), the nodal planes and principal axes of its best double couple, and the waveform ids used.
-- **Centroid:** a new origin (`origin_type` `"centroid"`, not preferred) at the best trial source and time, the tensor's `derived_origin_id`; the event's preferred origin is not changed.
+- **Moment tensor:** one `FocalMechanism` per event, preferred, with a `MomentTensor` (`m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` in N·m; [Conventions](../about/conventions.qmd)), its scalar moment, DC, CLVD and ISO fractions and variance reduction (%), the nodal planes and principal axes of its best double couple, and the waveform ids used.
+- **Centroid:** a new origin (`origin_type` `"centroid"`, not preferred) at the best trial source and time, the tensor's `derived_origin_id`; the event's preferred origin is not changed. A triangle or boxcar source time function starts at the time shift, so its centroid time is half the `source_duration` later.
 - **Mw:** a new magnitude (`Mw`, not preferred), the tensor's `moment_magnitude_id`.
 - **Uncertainty:** the standard deviations of the posterior samples, as the tensor's element errors and the centroid's depth and time uncertainties; the median Kagan angle of the bootstrap solutions from the best one is in the comment.
 - **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `MissingWaveformWarning`, `IllConditionedWarning` (condition number above `max_condition_number`), `PoorFitWarning` (variance reduction below `min_variance_reduction`), all subclasses of `seis.source.isola.IsolaWarning` ([Warnings](basics.qmd#warnings)).
@@ -135,14 +135,15 @@ st = io.read_allstat("invert/allstat.dat")
 settings = io.read_inpinv("invert/inpinv.dat")
 data = np.stack([io.read_raw(f"invert/{s}raw.dat")[["n", "e", "z"]].to_numpy().T
                  for s in st["station"]])
-g = np.stack([io.read_elemse(f"invert/elemse{i:02d}.dat", len(st))
+g = np.stack([io.read_elemse_inputs(f"invert/elemse{i:02d}.dat", n_stations=len(st))
               for i in range(1, settings["n_sources"] + 1)])
 dt = settings["dt"]
 res = isola.moment_tensors_arrays(
     data, g, sampling_rate=1 / dt, freq_min=st["f1"], freq_max=st["f4"],
     weights=st[["weight_n", "weight_e", "weight_z"]].to_numpy() * st[["use"]].to_numpy(),
-    mode=settings["mode"], time_shift_min=settings["shift_first"] * dt,
-    time_shift_max=settings["shift_last"] * dt, data_variance=settings["data_variance"],
+    mode=io.MODES[settings["mode"]], time_shift_min=settings["shift_first"] * dt,
+    time_shift_step=settings["shift_step"] * dt, time_shift_max=settings["shift_last"] * dt,
+    data_variance=settings["data_variance"],
 )
 ```
 

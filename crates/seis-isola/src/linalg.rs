@@ -6,8 +6,13 @@ use nalgebra::{DMatrix, SymmetricEigen};
 /// A matrix of the first `k` rows and columns of a 6 x 6 one.
 pub type M6 = [f64; 36];
 
+/// Smallest pivot of `cholesky`, relative to its diagonal element: below
+/// it a column is a combination of the earlier ones to round-off.
+pub const MIN_PIVOT: f64 = 1e-12;
+
 /// The Cholesky factor `L` (lower, in a 6 x 6 array) of the leading
-/// `k x k` block of `a`; `None` unless positive definite.
+/// `k x k` block of `a`; `None` unless numerically positive definite
+/// (every pivot above `MIN_PIVOT` times its diagonal element).
 #[must_use]
 pub fn cholesky(a: &M6, k: usize) -> Option<M6> {
     let mut l = [0.0; 36];
@@ -18,7 +23,7 @@ pub fn cholesky(a: &M6, k: usize) -> Option<M6> {
                 s -= l[i * 6 + m] * l[j * 6 + m];
             }
             if i == j {
-                if !(s > 0.0 && s.is_finite()) {
+                if !(s > MIN_PIVOT * a[i * 6 + i] && s > 0.0 && s.is_finite()) {
                     return None;
                 }
                 l[i * 6 + i] = s.sqrt();
@@ -204,6 +209,16 @@ mod tests {
         let mut sing = a;
         sing[0] = -1.0;
         assert!(cholesky(&sing, 6).is_none());
+        // the Gram matrix of three observations of six unknowns: rank 3,
+        // positive pivots of round-off only
+        let obs = [
+            [0.3, -1.1, 0.7, 2.0, 0.1, -0.4],
+            [1.3, 0.2, -0.9, 0.5, 1.7, 0.6],
+            [-0.8, 0.4, 1.9, -1.2, 0.3, 1.1],
+        ];
+        let gram: M6 = std::array::from_fn(|i| obs.iter().map(|o| o[i / 6] * o[i % 6]).sum());
+        assert!(cholesky(&gram, 3).is_some());
+        assert!(cholesky(&gram, 6).is_none());
         let zero = [0.0; 36];
         assert_eq!(condition_number(&zero, 3), f64::INFINITY);
         let id = std::array::from_fn(|i| if i % 7 == 0 { 2.0 } else { 0.0 });

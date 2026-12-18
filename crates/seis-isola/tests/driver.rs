@@ -593,3 +593,40 @@ fn rejects_wrong_chunks() {
     // whole chunks are right, but the best source comes back as three
     assert!(msg(run(&setup.inputs(), &mut Liar(g.clone(), 3), &params())).contains("asked for"));
 }
+
+#[test]
+fn nearly_empty_windows_have_no_solution() {
+    // shifts to the end of the records: past the pulses the window holds
+    // nothing (or fewer samples than coefficients); those cells have no
+    // solution and no posterior weight
+    let g = elements(2);
+    let setup = Setup::new(records(&g, 1, TRUTH, 4, 0.01));
+    let p = Params {
+        time_shift_min: -((N - 2) as f64) / SR,
+        time_shift_max: (N - 1) as f64 / SR,
+        n_bootstrap: 0,
+        jackknife: false,
+        ..params()
+    };
+    let out = run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap();
+    assert_eq!(out.best_point, 1);
+    assert_abs_diff_eq!(out.shifts[out.best_shift], 4.0 / SR, epsilon = 1e-12);
+    let last = out.shifts.len() - 1;
+    for point in 0..2 {
+        for t in [0, last] {
+            assert!(out.correlation[[point, t]].is_nan(), "{point} {t}");
+            assert_eq!(out.probability[[point, t]], 0.0);
+        }
+    }
+    let total: f64 = out.probability.iter().sum();
+    assert_abs_diff_eq!(total, 1.0, epsilon = 1e-9);
+    // the posterior stays where the window holds the pulses (before
+    // MIN_WINDOW_ENERGY, a one-sample window took 0.9995 of it)
+    let inside: f64 = out
+        .probability
+        .indexed_iter()
+        .filter(|((_, t), _)| out.shifts[*t].abs() < (N / 4) as f64 / SR)
+        .map(|(_, v)| v)
+        .sum();
+    assert!(inside > 0.999, "{inside}");
+}

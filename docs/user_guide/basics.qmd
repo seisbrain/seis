@@ -18,6 +18,7 @@ What every program takes and returns, in which units. The location, relocation a
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
 | Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection) |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
+| Moment tensors | `isola.moment_tensors(catalog, stations, stream, velocity_model, freq_min=..., freq_max=...)`: records and a 1D model (or `store=`) |
 | Pick | `pick.filterpicker(st)` and the other pickers: a stream only |
 
 ## Events and picks
@@ -85,6 +86,7 @@ Evenly sampled grids are xarray objects in a map projection (`seis.core.proj.Pro
 | GrowClust | yes | as its grids (`nll.travel_time_grids`) | yes (`grids=`, GrowClust3D) |
 | HypoDD | yes | no | no |
 | HASH | yes | no | no |
+| ISOLA | yes (or a `seis.greens` store) | no | no |
 
 : Velocity models by program {tbl-colwidths="[25,20,25,30]"}
 
@@ -207,6 +209,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `import seis.locate.hypodd as hdd` | HypoDD relocation |
 | `from seis import source` | source parameters and magnitudes |
 | `import seis.source.hash as hash` | HASH focal mechanisms |
+| `import seis.source.isola as isola` | ISOLA moment tensors |
 | `from seis import core, examples, locate, test` | shared tables and models, example data, differential times, the self-test |
 | `from seis.core import grid, proj, select, tables, velocity, ...` | `seis.core` modules by their own names; `import seis.core.warnings as aw` |
 

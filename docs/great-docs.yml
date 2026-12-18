@@ -566,6 +566,7 @@ reference:
         - source.isola.io.read_raw
         - source.isola.io.write_raw
         - source.isola.io.read_elemse
+        - source.isola.io.read_elemse_inputs
         - source.isola.io.write_elemse
         - source.isola.io.read_crustal
         - source.isola.io.write_crustal

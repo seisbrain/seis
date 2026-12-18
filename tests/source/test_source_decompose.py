@@ -11,17 +11,21 @@ from seis import source
 from seis.examples import double_couple_tensor
 
 
-def plane_misfit(row, strike, dip, rake) -> float:
-    """The smaller angle (degrees) between the double couple of
-    (strike, dip, rake) and either plane of ``row`` (as tensors)."""
+def plane_misfits(row, strike, dip, rake) -> list[float]:
+    """The largest difference between the unit double couple of (strike,
+    dip, rake) and that of each plane of ``row``."""
     want = double_couple_tensor(strike, dip, rake)
-    out = []
-    for k in ("1", "2"):
-        got = double_couple_tensor(
-            row[f"strike_{k}"], row[f"dip_{k}"], row[f"rake_{k}"]
+    return [
+        float(
+            np.abs(
+                double_couple_tensor(
+                    row[f"strike_{k}"], row[f"dip_{k}"], row[f"rake_{k}"]
+                )
+                - want
+            ).max()
         )
-        out.append(np.abs(got - want).max())
-    return min(out)
+        for k in ("1", "2")
+    ]
 
 
 @pytest.mark.parametrize(
@@ -35,9 +39,15 @@ def test_double_couples(mechanism):
     assert row["moment_magnitude"] == pytest.approx((np.log10(m0) - 9.1) / 1.5)
     assert row["double_couple"] == pytest.approx(1.0, abs=1e-12)
     assert abs(row["iso"]) < 1e-12 and abs(row["clvd"]) < 1e-12
-    # Both planes are the same double couple; plane 1 is one of them.
-    assert plane_misfit(row, *mechanism) < 1e-9
-    assert plane_misfit(row, row["strike_2"], row["dip_2"], row["rake_2"]) < 1e-9
+    # each plane alone gives the mechanism's double couple, and the two
+    # planes are different planes (their normals perpendicular)
+    assert max(plane_misfits(row, *mechanism)) < 1e-9
+
+    def normal(k):
+        s, d = np.radians(row[f"strike_{k}"]), np.radians(row[f"dip_{k}"])
+        return np.array([-np.sin(d) * np.sin(s), np.sin(d) * np.cos(s), -np.cos(d)])
+
+    assert abs(normal("1") @ normal("2")) < 1e-9
     assert row["t_length"] == pytest.approx(m0) and row["p_length"] == pytest.approx(
         -m0
     )

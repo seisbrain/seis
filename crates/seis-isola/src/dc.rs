@@ -65,8 +65,8 @@ fn multiplier(a: &[f64; 6], b: &[f64; 6]) -> Option<f64> {
 }
 
 /// The double-couple solution from the unconstrained deviatoric `a_free`
-/// with the exact Gram matrix `p` of the elementary seismograms (5 x 5
-/// used).
+/// with the Gram matrix `p` of the elementary seismograms in the metric
+/// of the fit (5 x 5 used).
 #[must_use]
 pub fn constrain(a_free: &[f64; 6], p: &M6) -> Constrained {
     let mut free = *a_free;
@@ -102,7 +102,7 @@ pub fn constrain(a_free: &[f64; 6], p: &M6) -> Constrained {
             da[k] = a2[k] - andc[k];
         }
         let kept = 100.0 * (power - form(&pn, &da, &da, 5)) / power;
-        if !(kept >= 0.0) {
+        if kept.is_nan() || kept < 0.0 {
             return unchanged;
         }
         let dc = decompose(&tensor(&a2)).map_or(0.0, |d| 100.0 * d.double_couple);

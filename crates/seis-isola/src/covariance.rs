@@ -17,7 +17,9 @@
 //!   record of noise before the event; lags beyond it are zero.
 //!
 //! `e` is the regularization times the largest variance of the station's
-//! three components (ISOLA's `max / 100`).
+//! three components (ISOLA's `max / 100`). The exponential matrix is
+//! positive definite for any `L > 0` and, as in ISOLA 2024
+//! (`prep_COMPVAR.m`), is not regularized.
 
 use rayon::prelude::*;
 
@@ -323,6 +325,24 @@ pub fn station(
     used: [bool; 3],
     n: usize,
 ) -> Result<[Operator; 3]> {
+    if n == 0 || settings.window_samples == 0 {
+        return Err(IsolaError::Covariance(
+            "a covariance needs one or more samples and a moving window of one or more".into(),
+        ));
+    }
+    for c in (0..3).filter(|&c| used[c]) {
+        let m = records[c].len();
+        if m == 0 || (settings.kind.from_residual() && m != n) {
+            return Err(IsolaError::Covariance(format!(
+                "a component's record has {m} samples; the covariance needs {} samples",
+                if settings.kind.from_residual() {
+                    format!("{n}")
+                } else {
+                    "one or more".to_string()
+                }
+            )));
+        }
+    }
     let shapes: Vec<Option<Shape>> = (0..3)
         .map(|c| used[c].then(|| shape(settings.kind, records[c], n, settings.window_samples)))
         .collect();
@@ -330,7 +350,7 @@ pub fn station(
         .iter()
         .flatten()
         .fold(0.0f64, |m, s| m.max(s.max_variance()));
-    if !(top > 0.0) {
+    if top.is_nan() || top <= 0.0 {
         return Err(IsolaError::Covariance(
             "a station's residual (or noise) is zero: its covariance cannot be estimated".into(),
         ));
@@ -341,7 +361,7 @@ pub fn station(
         let Some(s) = s else { continue };
         out[c] = match s {
             Shape::Exponential(variance) => {
-                if !(variance > 0.0) {
+                if variance.is_nan() || variance <= 0.0 {
                     return Err(IsolaError::Covariance(
                         "a component's residual is constant: its variance is zero".into(),
                     ));
@@ -585,6 +605,22 @@ mod tests {
         // a flat nonstationary residual
         let ns = settings(Kind::Nonstationary);
         assert!(station(&ns, [&ones, &ones, &ones], [true; 3], n).is_err());
+        // dimensions: no samples, no window, a residual of another length,
+        // an empty noise record (noise may be longer or shorter than n)
+        let short = vec![1.0, -1.0];
+        let empty: Vec<f64> = Vec::new();
+        assert!(station(&s, [&r, &r, &r], [true; 3], 0).is_err());
+        let mut no_window = ns;
+        no_window.window_samples = 0;
+        assert!(station(&no_window, [&r, &r, &r], [true; 3], n).is_err());
+        let e = station(&ns, [&r, &short, &r], [true; 3], n).unwrap_err();
+        assert!(e.to_string().contains("8 samples"), "{e}");
+        let noise = settings(Kind::Noise);
+        assert!(station(&noise, [&short, &short, &short], [true; 3], n).is_ok());
+        let e = station(&noise, [&r, &empty, &r], [true; 3], n).unwrap_err();
+        assert!(e.to_string().contains("one or more"), "{e}");
+        // an unused component may be anything
+        assert!(station(&s, [&r, &empty, &r], [true, false, true], n).is_ok());
     }
 
     #[test]

@@ -198,17 +198,72 @@ class Records:
 
 def _components(
     traces: list[obspy.Trace],
-) -> dict[tuple[str, str], dict[str, obspy.Trace]]:
-    """The traces of a station by component letter (Z, N, E) and
-    instrument (location and the first two letters of the channel)."""
-    out: dict[tuple[str, str], dict[str, obspy.Trace]] = {}
+) -> dict[tuple[str, str], dict[str, list[obspy.Trace]]]:
+    """The traces of a station by instrument (location and the first two
+    letters of the channel) and component letter (Z, N, E), in their
+    order; instruments with all three components."""
+    out: dict[tuple[str, str], dict[str, list[obspy.Trace]]] = {}
     for tr in traces:
         c = tr.stats.channel[-1:].upper()
         if c in COMPONENTS:
-            out.setdefault((tr.stats.location, tr.stats.channel[:-1]), {}).setdefault(
-                c, tr
-            )
+            key = (tr.stats.location, tr.stats.channel[:-1])
+            out.setdefault(key, {}).setdefault(c, []).append(tr)
     return {k: v for k, v in out.items() if len(v) == 3}
+
+
+def _select(
+    comps: dict[str, list[obspy.Trace]],
+    rate: float | None,
+    origin_ns: int,
+    window_samples: int,
+    window_length: float | None,
+    noise: bool,
+):
+    """
+    One instrument's window: per component the first trace at the
+    sampling rate (``rate``, else the first vertical trace's that works)
+    covering it, the components aligned within `ALIGNMENT` samples. The
+    rate, the window's samples, the windows of `_window()` and the
+    traces, or None. Segments are not joined.
+    """
+    rates = (
+        [rate]
+        if rate is not None
+        else [float(tr.stats.sampling_rate) for tr in comps["Z"]]
+    )
+    for r in dict.fromkeys(rates):
+        n = window_samples if window_length is None else round(window_length * r)
+        chosen = {}
+        for c in COMPONENTS:
+            for tr in comps[c]:
+                if float(tr.stats.sampling_rate) == r:
+                    w = _window(tr, origin_ns, r, n, n if noise else 0)
+                    if w is not None:
+                        chosen[c] = (w, tr)
+                        break
+        if len(chosen) < 3:
+            continue
+        starts = [chosen[c][0][1] for c in COMPONENTS]
+        if max(starts) - min(starts) > ALIGNMENT / r:
+            continue
+        return (
+            r,
+            n,
+            [chosen[c][0] for c in COMPONENTS],
+            [chosen[c][1] for c in COMPONENTS],
+        )
+    return None
+
+
+def _position(rows: list, location: str, traces: list[obspy.Trace]):
+    """The live channel row of the instrument whose ``traces`` were
+    chosen: one of its own channels, else the first of its location, else
+    the station's first."""
+    names = {tr.stats.channel for tr in traces}
+    for r in rows:
+        if r.location == location and r.channel in names:
+            return r
+    return next((r for r in rows if r.location == location), rows[0])
 
 
 def _window(tr: obspy.Trace, origin_ns: int, rate: float, n: int, before: int):
@@ -256,9 +311,9 @@ def records(
         wanted = list(zip(settings["network"], settings["station"], strict=True))
     else:
         wanted = list(by_station)
-    coords = {
-        (r.network, r.station): r for r in rows_of(epoch_channels(channels, origin_ns))
-    }
+    coords: dict[tuple[str, str], list] = {}
+    for r in rows_of(epoch_channels(channels, origin_ns)):
+        coords.setdefault((r.network, r.station), []).append(r)
     rate = None
     rows, data, noise_rows, start, used = [], [], [], [], []
     for key in wanted:
@@ -266,36 +321,24 @@ def records(
         if key not in coords:
             missing_stations.append(f"{name} ({event_id})")
             continue
-        groups = _components(by_station.get(key, []))
         found = None
-        for (loc, prefix), comps in groups.items():
-            rates = {float(tr.stats.sampling_rate) for tr in comps.values()}
-            if len(rates) != 1 or (rate is not None and rates != {rate}):
-                continue
-            r = rates.pop()
-            n = window_samples if window_length is None else round(window_length * r)
-            parts = [
-                _window(comps[c], origin_ns, r, n, n if noise else 0)
-                for c in COMPONENTS
-            ]
-            if any(p is None for p in parts):
-                continue
-            starts = [p[1] for p in parts]
-            if max(starts) - min(starts) > ALIGNMENT / r:
-                continue
-            found = (r, n, parts, starts[0], loc, prefix, comps)
-            break
+        for comps in _components(by_station.get(key, [])).values():
+            found = _select(
+                comps, rate, origin_ns, window_samples, window_length, noise
+            )
+            if found is not None:
+                break
         if found is None:
             missing_waveforms.append(f"{name} ({event_id})")
             continue
-        r, n, parts, t0, loc, prefix, comps = found
-        rate = r
-        rows.append(coords[key])
+        rate, n, parts, traces = found
+        loc = traces[0].stats.location
+        rows.append(_position(coords[key], loc, traces))
         data.append(np.stack([p[0][-n:] for p in parts]))
         if noise:
             noise_rows.append(np.stack([p[0][:n] for p in parts]))
-        start.append(t0)
-        used.extend((key[0], key[1], loc, comps[c].stats.channel) for c in COMPONENTS)
+        start.append(parts[0][1])
+        used.extend((key[0], key[1], loc, tr.stats.channel) for tr in traces)
     if not rows:
         return None
     assert rate is not None  # set with the first row
@@ -415,12 +458,12 @@ def rows_of(table: pd.DataFrame) -> Iterable[Any]:
 
 
 def epoch_channels(channels: pd.DataFrame, time_ns: int) -> pd.DataFrame:
-    """The first channel of each network and station of a channel table
-    whose epoch contains ``time_ns`` (ns since 1970)."""
+    """The channels of a channel table whose epoch contains ``time_ns``
+    (ns since 1970)."""
     t = pd.Timestamp(time_ns, unit="ns")
     start, end = channels["start_date"], channels["end_date"]
     live = (start.isna() | (start <= t)) & (end.isna() | (end >= t))
-    return channels[live.to_numpy()].drop_duplicates(["network", "station"])
+    return channels[live.to_numpy()]
 
 
 __all__ = [

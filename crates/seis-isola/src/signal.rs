@@ -47,6 +47,11 @@ pub fn station_filter(
             "freq_min {freq_min} Hz is not below the Nyquist frequency {nyquist} Hz"
         )));
     }
+    if lo >= freq_max {
+        return Err(IsolaError::invalid(format!(
+            "freq_min 0 starts the band at 1 / (n dt) = {lo} Hz, not below freq_max {freq_max} Hz"
+        )));
+    }
     let band = if freq_max >= nyquist {
         Band::Highpass(lo)
     } else {
@@ -57,8 +62,8 @@ pub fn station_filter(
         corners: 4,
         zerophase: false,
     };
-    // the band is checked above and the sampling rate by the caller
-    let d = design(&spec, sampling_rate).expect("a valid band");
+    let d = design(&spec, sampling_rate)
+        .map_err(|e| IsolaError::invalid(format!("the band-pass filter: {e}")))?;
     Ok(Some(d.sos))
 }
 
@@ -135,5 +140,11 @@ mod tests {
         ] {
             assert!(station_filter(lo, hi, 10.0, 100).is_err(), "{lo} {hi}");
         }
+        // freq_min 0 starts at 1 / (n dt) = 0.1 Hz, above freq_max
+        let e = station_filter(0.0, 0.05, 10.0, 100).unwrap_err();
+        assert!(e.to_string().contains("1 / (n dt)"), "{e}");
+        // the design's own errors are returned, never a panic
+        let e = station_filter(0.1, 1.0, f64::NAN, 100).unwrap_err();
+        assert!(e.to_string().contains("band-pass filter"), "{e}");
     }
 }

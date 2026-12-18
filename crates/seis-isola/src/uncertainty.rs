@@ -12,6 +12,9 @@ use crate::linalg::{M6, back};
 /// uses stream `r`).
 pub const POSTERIOR_STREAM: u64 = 1 << 40;
 
+/// The random stream of the posterior's allocation of samples to cells.
+pub const ALLOCATION_STREAM: u64 = 1 << 41;
+
 /// One solution kept by a bootstrap or jackknife replicate.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Candidate {
@@ -59,11 +62,14 @@ pub fn bootstrap_weights(seed: u64, r: u64, used: &[bool]) -> Vec<f64> {
     g.iter().map(|v| (v / total) * (v / total)).collect()
 }
 
-/// Sample counts of `n` draws among cells of log weights `lw` by the
-/// largest remainder (ties to the lower index); `None` if no weight is
-/// finite. Also the normalized probabilities.
+/// Sample counts of `n` draws among cells of log weights `lw` by
+/// systematic resampling: `n` evenly spaced points from one random offset
+/// (stream `ALLOCATION_STREAM` of `seed`) over the cumulative
+/// probabilities. Each cell gets `n p` rounded down or up, `n p` on
+/// average, whatever its index. `None` if no weight is finite. Also the
+/// normalized probabilities.
 #[must_use]
-pub fn allocate(lw: &[f64], n: usize) -> Option<(Vec<usize>, Vec<f64>)> {
+pub fn allocate(lw: &[f64], n: usize, seed: u64) -> Option<(Vec<usize>, Vec<f64>)> {
     let top = lw
         .iter()
         .copied()
@@ -78,16 +84,23 @@ pub fn allocate(lw: &[f64], n: usize) -> Option<(Vec<usize>, Vec<f64>)> {
         .collect();
     let total: f64 = w.iter().sum();
     let p: Vec<f64> = w.iter().map(|v| v / total).collect();
-    let exact: Vec<f64> = p.iter().map(|v| v * n as f64).collect();
-    let mut counts: Vec<usize> = exact.iter().map(|v| v.floor() as usize).collect();
-    let short = n.saturating_sub(counts.iter().sum());
-    let mut order: Vec<usize> = (0..p.len()).collect();
-    order.sort_by(|&i, &j| {
-        let (fi, fj) = (exact[i] - exact[i].floor(), exact[j] - exact[j].floor());
-        fj.total_cmp(&fi).then(i.cmp(&j))
-    });
-    for &i in order.iter().take(short) {
-        counts[i] += 1;
+    let offset = Rng::for_stream(seed, ALLOCATION_STREAM).uniform();
+    let mut counts = vec![0; p.len()];
+    // the points (offset + j) / n, j = 0..n, in the cumulative probability
+    let mut cumulative = 0.0;
+    let mut j = 0;
+    let last = p.iter().rposition(|v| *v > 0.0).expect("a positive weight");
+    for (i, v) in p.iter().enumerate() {
+        cumulative += v * n as f64;
+        if i == last {
+            // round-off: the remaining points are the last cell's
+            counts[i] = n - j;
+            break;
+        }
+        while j < n && offset + (j as f64) < cumulative {
+            counts[i] += 1;
+            j += 1;
+        }
     }
     Some((counts, p))
 }
@@ -169,14 +182,37 @@ mod tests {
 
     #[test]
     fn allocation() {
-        let (counts, p) = allocate(&[0.0, 0.0, f64::NEG_INFINITY, (2.0f64).ln()], 10).unwrap();
+        let (counts, p) = allocate(&[0.0, 0.0, f64::NEG_INFINITY, (2.0f64).ln()], 10, 3).unwrap();
         assert_eq!(counts.iter().sum::<usize>(), 10);
         assert_abs_diff_eq!(p[3], 0.5, epsilon = 1e-12);
         assert_eq!(counts[2], 0);
-        assert_eq!(counts, vec![3, 2, 0, 5]);
-        assert!(allocate(&[f64::NEG_INFINITY, f64::NAN], 5).is_none());
-        let (zero, _) = allocate(&[1.0], 0).unwrap();
+        assert_eq!(counts[3], 5);
+        assert!(counts[0] + counts[1] == 5 && (2..=3).contains(&counts[0]));
+        assert!(allocate(&[f64::NEG_INFINITY, f64::NAN], 5, 3).is_none());
+        let (zero, _) = allocate(&[1.0], 0, 3).unwrap();
         assert_eq!(zero, vec![0]);
+        // twenty equal cells, ten samples: every other cell, which half
+        // depends on the seed, not on the cells' order
+        let flat = vec![0.0; 20];
+        let mut starts = std::collections::BTreeSet::new();
+        for seed in 0..40 {
+            let (counts, _) = allocate(&flat, 10, seed).unwrap();
+            assert_eq!(counts.iter().sum::<usize>(), 10);
+            assert!(counts.iter().all(|c| *c <= 1));
+            let first = counts.iter().position(|c| *c == 1).unwrap();
+            assert!(first < 2);
+            assert!((first..20).step_by(2).all(|i| counts[i] == 1));
+            starts.insert(first);
+        }
+        assert_eq!(starts.len(), 2);
+        // n p rounded down or up, the sum exact
+        let lw: Vec<f64> = (0..7).map(|i| (1.0 + i as f64).ln()).collect();
+        let (counts, p) = allocate(&lw, 101, 5).unwrap();
+        assert_eq!(counts.iter().sum::<usize>(), 101);
+        for (c, v) in counts.iter().zip(&p) {
+            let x = v * 101.0;
+            assert!(*c as f64 >= x.floor() && *c as f64 <= x.ceil(), "{c} {x}");
+        }
     }
 
     #[test]

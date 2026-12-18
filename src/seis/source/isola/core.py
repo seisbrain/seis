@@ -232,9 +232,11 @@ def moment_tensors_arrays(
     moving_window : float, optional
         Of ``"nonstationary"`` (s); ISOLA's 301 samples if None.
     regularization : float, default 0.01
-        Added to the diagonal of the residual and noise covariances, as a
-        fraction of the largest variance of the station's components
-        (ISOLA's 1/100).
+        Added to the diagonal of the ``"toeplitz"``, ``"nonstationary"``
+        and ``"noise"`` covariances, as a fraction of the largest variance
+        of the station's components (ISOLA's 1/100). The
+        ``"exponential"`` covariance is positive definite without it and,
+        as in ISOLA, takes none.
     covariance_iterations : int, default 1
         Searches with a residual covariance after the first (white) one.
     n_samples : int, default 3000
@@ -249,9 +251,11 @@ def moment_tensors_arrays(
     seed : int, default 0
         Seed of the posterior samples and the bootstrap weights.
     legacy_isola : bool, default False
-        ISOLA's unshifted Gram matrix for every time shift with
-        ``covariance="none"``, and its correlation of the plain (not
-        whitened) data with a covariance.
+        ISOLA's unshifted Gram matrix for every time shift, and with a
+        covariance its fit of the plain (not whitened) data: the
+        correlation, and the double-couple and fixed-mechanism
+        solutions. seis's default is the Gram matrix of each shift and,
+        with a covariance, the whitened fit throughout.
 
     Returns
     -------
@@ -510,9 +514,12 @@ def moment_tensors(
         one-sigma errors from the posterior samples, the scalar moment,
         the fractions ``double_couple``, ``clvd`` and ``iso``, the
         variance reduction in percent), its nodal planes and principal
-        axes, and the channels used; a centroid origin (``origin_type``
-        ``"centroid"``, not preferred) at the best trial source and time,
-        and an Mw magnitude (not preferred) of the scalar moment.
+        axes, and the channels used (inversion type ``"zero trace"``
+        where ``"double_couple"`` refused the constraint); a centroid
+        origin (``origin_type`` ``"centroid"``, not preferred) at the best
+        trial source and time shift (plus half the ``source_duration`` of
+        a triangle or boxcar, which start at the shift), and an Mw
+        magnitude (not preferred) of the scalar moment.
 
     Raises
     ------
@@ -619,7 +626,8 @@ def moment_tensors(
     missing_waveforms: list[str] = []
     missing_stations: list[str] = []
     skipped: list[str] = []
-    solutions = []
+    mode = DEFAULTS.value("mode", engine.get("mode"))
+    events = []
     for origin in C.rows_of(refs):
         rec = C.records(
             origin.event_id,
@@ -657,7 +665,8 @@ def moment_tensors(
         except ValueError as e:
             skipped.append(f"{origin.event_id} ({e})")
             continue
-        solutions.append((origin, rec, points, out))
+        # rows now: the records and grids of each event are not kept
+        events.append(_event_rows(origin, rec, points, out, opts, mode))
     aw.warn_events(
         MissingStationWarning,
         "without coordinates",
@@ -671,7 +680,7 @@ def moment_tensors(
         noun="station(s)",
     )
     aw.warn_events(EventSkippedWarning, "without a moment tensor", skipped)
-    results = _rows(solutions, opts, engine) if solutions else {}
+    results = _rows(events, opts) if events else {}
     return T.output_results(catalog, tables, results)
 
 
@@ -796,138 +805,129 @@ def _invert(rec, points, origin, model, store, opts, motion: str, engine) -> dic
     )
 
 
-def _rows(solutions, opts, engine) -> dict[str, pd.DataFrame]:
-    """The new origins, magnitudes and focal mechanisms of the solutions."""
+def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
+    """The new origin, magnitude and focal mechanism rows of one event's
+    solution, and its notes for an `IllConditionedWarning` and a
+    `PoorFitWarning` (None if not)."""
     from seis import source
 
-    mode = DEFAULTS.value("mode", engine.get("mode"))
-    best = np.array(
-        [out["tensor"][out["best_point"], out["best_shift"]] for *_, out in solutions]
+    p, s = out["best_point"], out["best_shift"]
+    best = out["tensor"][p, s]
+    row = source.decompose_moment_tensor(best[None]).iloc[0]
+    vr = float(out["variance_reduction"][p, s])
+    cn = float(out["condition_number"][p, s])
+    ill = (
+        f"{origin.event_id} (CN {cn:.1f})"
+        if cn > opts["max_condition_number"]
+        else None
     )
-    parts = source.decompose_moment_tensor(best)
-    origin_rows, magnitude_rows, mechanism_rows = [], [], []
-    ill, poor = [], []
-    for i, (origin, rec, points, out) in enumerate(solutions):
-        p, s = out["best_point"], out["best_shift"]
-        vr = float(out["variance_reduction"][p, s])
-        cn = float(out["condition_number"][p, s])
-        if cn > opts["max_condition_number"]:
-            ill.append(f"{origin.event_id} (CN {cn:.1f})")
-        if vr < opts["min_variance_reduction"]:
-            poor.append(f"{origin.event_id} (VR {vr:.2f})")
-        samples = out["samples"]
-        stats = _posterior(samples, points, out["shifts"])
-        oid = T.new_ids(C.PROGRAM, "origin", 1)[0]
-        mid = T.new_ids(C.PROGRAM, "magnitude", 1)[0]
-        time = origin.time + pd.Timedelta(seconds=float(out["shifts"][s]))
-        origin_rows.append(
-            {
-                "event_id": origin.event_id,
-                "resource_id": oid,
-                "preferred": False,
-                "time": time,
-                "latitude": float(points["latitude"][p]),
-                "longitude": float(points["longitude"][p]),
-                "depth": float(points["depth"][p]),
-                "time_uncertainty": stats["time"],
-                "time_confidence_level": ONE_SIGMA
-                if np.isfinite(stats["time"])
-                else np.nan,
-                "depth_uncertainty": stats["depth"],
-                "depth_confidence_level": ONE_SIGMA
-                if np.isfinite(stats["depth"])
-                else np.nan,
-                "origin_type": "centroid",
-                "evaluation_mode": "automatic",
-            }
-        )
-        row = parts.iloc[i]
-        magnitude_rows.append(
-            {
-                "event_id": origin.event_id,
-                "resource_id": mid,
-                "origin_id": oid,
-                "mag": float(row["moment_magnitude"]),
-                "mag_uncertainty": stats["mw"],
-                "mag_confidence_level": ONE_SIGMA
-                if np.isfinite(stats["mw"])
-                else np.nan,
-                "station_count": float(len(rec.stations)),
-            }
-        )
-        used = rec.weights > 0
-        data_used = {
-            "wave_type": "combined",
-            "station_count": int(used.any(axis=1).sum()),
-            "component_count": int(used.sum()),
-            "shortest_period": _period(rec.freq_max.max()),
-            "longest_period": _period(rec.freq_min.min()),
-        }
-        stf = opts["source_time_function"]
-        mt = C.moment_tensor(
-            best[i],
-            stats["errors"],
-            row,
-            vr,
-            _INVERSION_TYPES[mode],
-            oid,
-            mid,
-            data_used,
-            None if stf == "step" else (_STF_TYPES[stf], opts["source_duration"]),
-        )
-        text = (
-            f"ISOLA variance reduction {vr:.4f}; condition number {cn:.2f}; "
-            f"trial source {p + 1} of {len(points)}; time shift "
-            f"{out['shifts'][s]:g} s; stations {data_used['station_count']}"
-        )
-        kagan = _bootstrap_kagan(out["bootstrap"], row)
-        if kagan is not None:
-            text += f"; bootstrap median Kagan angle {kagan:.1f} deg"
-        mechanism_rows.append(
-            {
-                "event_id": origin.event_id,
-                "triggering_origin_id": origin.resource_id,
-                **{
-                    k: float(row[k])
-                    for k in parts.columns
-                    if k
-                    not in (
-                        "scalar_moment",
-                        "moment_magnitude",
-                        "iso",
-                        "clvd",
-                        "double_couple",
-                    )
-                },
-                "moment_tensor": (mt,),
-                "waveform_ids": C.waveform_ids(
-                    [c for c, u in zip(rec.channels, used.ravel(), strict=True) if u]
-                ),
-                "comments": (text,),
-            }
-        )
+    poor = (
+        f"{origin.event_id} (VR {vr:.2f})"
+        if vr < opts["min_variance_reduction"]
+        else None
+    )
+    stats = _posterior(out["samples"], points, out["shifts"])
+    oid = T.new_ids(C.PROGRAM, "origin", 1)[0]
+    mid = T.new_ids(C.PROGRAM, "magnitude", 1)[0]
+    stf = opts["source_time_function"]
+    # a triangle or boxcar starts at the time shift: its centroid is half
+    # its duration later
+    half = 0.0 if stf == "step" else 0.5 * opts["source_duration"]
+    shift = float(out["shifts"][s])
+    origin_row = {
+        "event_id": origin.event_id,
+        "resource_id": oid,
+        "preferred": False,
+        "time": origin.time + pd.Timedelta(seconds=shift + half),
+        "latitude": float(points["latitude"][p]),
+        "longitude": float(points["longitude"][p]),
+        "depth": float(points["depth"][p]),
+        "time_uncertainty": stats["time"],
+        "time_confidence_level": ONE_SIGMA if np.isfinite(stats["time"]) else np.nan,
+        "depth_uncertainty": stats["depth"],
+        "depth_confidence_level": ONE_SIGMA if np.isfinite(stats["depth"]) else np.nan,
+        "origin_type": "centroid",
+        "evaluation_mode": "automatic",
+    }
+    magnitude_row = {
+        "event_id": origin.event_id,
+        "resource_id": mid,
+        "origin_id": oid,
+        "mag": float(row["moment_magnitude"]),
+        "mag_uncertainty": stats["mw"],
+        "mag_confidence_level": ONE_SIGMA if np.isfinite(stats["mw"]) else np.nan,
+        "station_count": float(len(rec.stations)),
+    }
+    used = rec.weights > 0
+    data_used = {
+        "wave_type": "combined",
+        "station_count": int(used.any(axis=1).sum()),
+        "component_count": int(used.sum()),
+        "shortest_period": _period(rec.freq_max.max()),
+        "longest_period": _period(rec.freq_min.min()),
+    }
+    # a refused double-couple constraint leaves the deviatoric solution
+    if mode == "double_couple" and not out["constrained"][p, s]:
+        mode = "deviatoric"
+    mt = C.moment_tensor(
+        best,
+        stats["errors"],
+        row,
+        vr,
+        _INVERSION_TYPES[mode],
+        oid,
+        mid,
+        data_used,
+        None if stf == "step" else (_STF_TYPES[stf], opts["source_duration"]),
+    )
+    text = (
+        f"ISOLA variance reduction {vr:.4f}; condition number {cn:.2f}; "
+        f"trial source {p + 1} of {len(points)}; time shift "
+        f"{shift:g} s; stations {data_used['station_count']}"
+    )
+    kagan = _bootstrap_kagan(out["bootstrap"], row)
+    if kagan is not None:
+        text += f"; bootstrap median Kagan angle {kagan:.1f} deg"
+    skip = ("scalar_moment", "moment_magnitude", "iso", "clvd", "double_couple")
+    mechanism_row = {
+        "event_id": origin.event_id,
+        "triggering_origin_id": origin.resource_id,
+        **{k: float(v) for k, v in row.items() if k not in skip},
+        "moment_tensor": (mt,),
+        "waveform_ids": C.waveform_ids(
+            [c for c, u in zip(rec.channels, used.ravel(), strict=True) if u]
+        ),
+        "comments": (text,),
+    }
+    return origin_row, magnitude_row, mechanism_row, ill, poor
+
+
+def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
+    """The new origins, magnitudes and focal mechanisms of the events'
+    `_event_rows()`."""
+    origin_rows, magnitude_rows, mechanism_rows, ill, poor = zip(*events, strict=True)
     aw.warn_events(
         IllConditionedWarning,
         f"with a condition number above {opts['max_condition_number']:g}",
-        ill,
+        [x for x in ill if x is not None],
     )
     aw.warn_events(
         PoorFitWarning,
         f"with a variance reduction below {opts['min_variance_reduction']:g}",
-        poor,
+        [x for x in poor if x is not None],
     )
     return {
-        "origins": _new("origins", origin_rows),
+        "origins": _new("origins", list(origin_rows)),
         "magnitudes": _new(
             "magnitudes",
-            magnitude_rows,
+            list(magnitude_rows),
             magnitude_type="Mw",
             method_id=f"smi:local/seis/method/{C.PROGRAM}/Mw",
             evaluation_mode="automatic",
             preferred=False,
         ),
         "focal_mechanisms": _new(
-            "focal_mechanisms", mechanism_rows, evaluation_mode="automatic"
+            "focal_mechanisms", list(mechanism_rows), evaluation_mode="automatic"
         ),
     }
 

@@ -236,6 +236,28 @@ def test_basis_on_a_given_time_axis():
         np.testing.assert_allclose(
             axis["data"][r, ..., -1], own["data"][r, ..., -1], rtol=1e-12
         )
+    # velocity and acceleration of a window are the slice of a longer
+    # trace, also at its first and last sample (differentiated with their
+    # neighbours, not one-sided), down to a window of one sample
+    for quantity in ("velocity", "acceleration"):
+        with _quiet():
+            long = greens.basis_seismograms_arrays(store, **args, quantity=quantity)
+            peak = int(np.argmax(np.abs(long["data"][0, 0, 0])))
+            for first, n in ((5, 25), (peak, 1)):
+                part = greens.basis_seismograms_arrays(
+                    store,
+                    **args,
+                    quantity=quantity,
+                    start=long["t0"] + first * dt,
+                    npts=n,
+                )
+                np.testing.assert_allclose(
+                    part["data"],
+                    long["data"][..., first : first + n],
+                    rtol=1e-9,
+                    atol=1e-12 * np.abs(long["data"]).max(),
+                )
+                assert np.abs(part["data"]).max() > 0
     for bad in (0, -1, 2.5, True):
         with pytest.raises(ValueError, match="npts"):
             greens.basis_seismograms_arrays(store, **args, npts=bad)

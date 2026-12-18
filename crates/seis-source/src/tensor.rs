@@ -249,9 +249,13 @@ mod tests {
         };
         assert!(d.planes.iter().any(|p| same_plane(*p, want)), "{d:?}");
         assert!(d.planes.iter().any(|p| same_plane(*p, other)), "{d:?}");
-        // a thrust: T vertical, P horizontal
-        assert_abs_diff_eq!(d.axes[0].plunge, 90.0, epsilon = 1e-6);
-        assert_abs_diff_eq!(d.axes[1].plunge, 0.0, epsilon = 1e-6);
+        // a thrust on a 60 degree plane: T and P 45 degrees from it in the
+        // vertical plane normal to the strike, T steep, P shallow
+        assert_abs_diff_eq!(d.axes[0].plunge, 75.0, epsilon = 1e-6);
+        assert_abs_diff_eq!(d.axes[1].plunge, 15.0, epsilon = 1e-6);
+        let across = |az: f64| ((az - 30.0).rem_euclid(180.0) - 90.0).abs();
+        assert_abs_diff_eq!(across(d.axes[0].azimuth), 0.0, epsilon = 1e-6);
+        assert_abs_diff_eq!(across(d.axes[1].azimuth), 0.0, epsilon = 1e-6);
         assert_abs_diff_eq!(d.axes[0].length, 1e16, epsilon = 1e3);
         assert_abs_diff_eq!(d.axes[1].length, -1e16, epsilon = 1e3);
         assert_abs_diff_eq!(d.moment_magnitude, (16.0 - 9.1) / 1.5, epsilon = 1e-12);

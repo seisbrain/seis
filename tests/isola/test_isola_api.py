@@ -88,7 +88,10 @@ def test_kinds(result, kind):
     np.testing.assert_allclose(fm["strike_1"], want["strike_1"])
 
 
-def test_double_couple_mode_and_source_time_function():
+def test_double_couple_mode_and_source_time_function(monkeypatch):
+    """The double-couple label (deviatoric where the constraint was
+    refused), and the centroid time of a triangle: half its duration
+    after the time shift it starts at."""
     from seis.examples import double_couple_tensor
 
     dc = 1e15 * double_couple_tensor(30.0, 60.0, 90.0)
@@ -115,8 +118,28 @@ def test_double_couple_mode_and_source_time_function():
         n_samples=0,
         n_bootstrap=0,
     )
-    stf = tri[0].preferred_focal_mechanism().moment_tensor.source_time_function
+    mt = tri[0].preferred_focal_mechanism().moment_tensor
+    stf = mt.source_time_function
     assert stf.type == "triangle" and stf.duration == 2.0
+    # the step source at T0 + 1 s is a 2 s triangle starting at T0
+    assert mt.derived_origin_id.get_referred_object().time == T0 + TRUE_SHIFT
+    arrays = isola.core.moment_tensors_arrays
+
+    def refused(*args, **kw):
+        out = arrays(*args, **kw)
+        return out | {"constrained": np.zeros_like(out["constrained"])}
+
+    monkeypatch.setattr(isola.core, "moment_tensors_arrays", refused)
+    out = run(
+        catalog(),
+        STATIONS,
+        records(dc),
+        mode="double_couple",
+        n_samples=0,
+        n_bootstrap=0,
+    )
+    mt = out[0].preferred_focal_mechanism().moment_tensor
+    assert mt.inversion_type == "zero trace"
 
 
 def test_station_settings_and_warnings():
@@ -356,3 +379,46 @@ def test_catalog_helpers():
     origin = SimpleNamespace(latitude=0.0, longitude=0.0, depth=8000.0)
     points = C.trial_sources(origin, None, None, 1000.0, 0.0)
     np.testing.assert_array_equal(points["depth"], 8000.0 + 1000.0 * np.arange(-5, 6))
+
+
+def test_records_take_the_covering_segment_and_its_instrument():
+    """Of several segments of an instrument, the one covering the window;
+    the coordinates of the instrument recorded, not the station's first."""
+    from seis.core.stations import channel_table
+    from seis.source.isola import _catalog as C
+
+    d = dataset()
+    a = d.stream.select(station="A")
+    buried = seis.Stream([tr.replace_stats(location="10") for tr in a])
+    early = seis.Stream(
+        [tr.slice(T0 - 20, T0 - 5).replace_stats(location="10") for tr in a]
+    )
+    inventory = pd.concat(
+        [
+            STATIONS.iloc[:1].assign(location="00", channel=["XXZ"], depth=0.0),
+            STATIONS.iloc[:1].assign(location="10", channel=["XXZ"], depth=200.0),
+        ]
+    )
+    missing: list[str] = []
+    rec = C.records(
+        "x",
+        list(early + buried),
+        channel_table(inventory),
+        None,
+        T0.ns,
+        window_length=100.0,
+        window_samples=1024,
+        freq_min=0.02,
+        freq_max=0.1,
+        noise=False,
+        datum=0.0,
+        receiver_depth=None,
+        missing_waveforms=missing,
+        missing_stations=missing,
+    )
+    assert not missing
+    assert rec is not None
+    assert rec.stations["location"].tolist() == ["10"]
+    assert rec.stations["receiver_depth"].tolist() == [200.0]
+    assert [c[2] for c in rec.channels] == ["10"] * 3
+    np.testing.assert_array_equal(rec.data[0, 0], buried[0].slice(T0).data[:200])

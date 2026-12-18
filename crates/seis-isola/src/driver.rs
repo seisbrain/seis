@@ -75,8 +75,9 @@ pub struct Params {
     pub jackknife: bool,
     /// Seed of the random streams.
     pub seed: u64,
-    /// ISOLA's unshifted Gram matrix for every shift with `Kind::None`,
-    /// and its correlation of the plain data with a covariance.
+    /// ISOLA's unshifted Gram matrix for every shift and, with a
+    /// covariance, its fit of the plain data (correlation, double-couple
+    /// and fixed solutions).
     pub legacy_isola: bool,
 }
 
@@ -376,6 +377,7 @@ fn search_point(ev: &Event<'_>, g: ArrayView4<'_, f64>, point: usize, x: &Extras
                 .collect();
             rank(&mut c);
             c.truncate(x.n_best);
+            c.shrink_to_fit();
             c
         })
         .collect();
@@ -679,7 +681,6 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
     loop {
         done += 1;
         let last = done == passes;
-        let first_kind_none = ops.iter().flatten().all(|o| *o == Operator::Identity);
         let ev = Event::new(
             &data,
             dt,
@@ -689,7 +690,7 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
             &weights,
             p.mode,
             fixed,
-            first_kind_none && !p.legacy_isola,
+            !p.legacy_isola,
             p.legacy_isola,
             &ops,
         );
@@ -775,7 +776,7 @@ fn finish(
             .iter()
             .flat_map(|o| o.log_weight.iter().copied())
             .collect();
-        if let Some((counts, prob)) = allocate(&lw, p.n_samples) {
+        if let Some((counts, prob)) = allocate(&lw, p.n_samples, p.seed) {
             for (i, v) in prob.iter().enumerate() {
                 probability[[i / nt, i % nt]] = *v;
             }

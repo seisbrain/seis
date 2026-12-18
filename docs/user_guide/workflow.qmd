@@ -24,6 +24,7 @@ Relocation and focal mechanisms are optional and independent: HASH takes located
 | Relocate clusters with cross-correlation times, or in a 3D model | [GrowClust](growclust.qmd) | Hierarchical clustering of differential times you supply (catalog times are one call) |
 | Relocate linked events by double differences in a 1D model | [HypoDD](hypodd.qmd) | Pairs chosen from the catalog picks, optional cross-correlation times, iterative inversion |
 | Focal mechanisms | [HASH](hash.qmd) | P polarities and ray geometry of located events, optionally S/P ratios |
+| Moment tensors | [ISOLA](isola.qmd) | Three-component records at regional distances, a 1D model, the band where it fits |
 
 : {.table-stack}
 

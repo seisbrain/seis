@@ -45,7 +45,7 @@ def invert(
         at the origin time.
     elementary : array_like of float
         Shape (trial source, station, 3, 6, 1024): the seismograms of the
-        unit elements ``Mrr .. Mtp`` (`seis.source.isola.io.read_elemse()`).
+        unit elements ``Mrr .. Mtp`` (`seis.source.isola.io.read_elemse_inputs()`).
     dt : float
         s.
     freq_min, freq_max : float or array_like of float
@@ -85,7 +85,6 @@ def invert(
     names = [f"S{i:02d}" for i in range(ns)]
     with working_directory(workdir) as wd:
         io.write_allstat(
-            wd / "allstat.dat",
             pd.DataFrame(
                 {
                     "station": names,
@@ -99,23 +98,25 @@ def invert(
                     "f4": fmax,
                 }
             ),
+            wd / "allstat.dat",
         )
-        io.write_inpinv(
-            wd / "inpinv.dat",
-            mode=mode,
-            dt=dt,
-            n_sources=g.shape[0],
-            shift_first=shift_first,
-            shift_step=shift_step,
-            shift_last=shift_last,
-            band=(fmin[0], fmin[0], fmax[0], fmax[0]),
-            data_variance=data_variance,
-        )
+        settings = {
+            "mode": {v: k for k, v in io.MODES.items()}[mode],
+            "dt": dt,
+            "n_sources": g.shape[0],
+            "shift_first": shift_first,
+            "shift_step": shift_step,
+            "shift_last": shift_last,
+            "n_subevents": 1,
+            "band": (fmin[0], fmin[0], fmax[0], fmax[0]),
+            "data_variance": data_variance,
+        }
+        io.write_inpinv(settings, wd / "inpinv.dat")
         (wd / "mechan.dat").write_text("\n")
         for name, record in zip(names, d, strict=True):
-            io.write_raw(wd / f"{name}raw.dat", record, dt)
+            io.write_raw(record, wd / f"{name}raw.dat", dt=dt)
         for i, point in enumerate(g):
-            io.write_elemse(wd / f"elemse{i + 1:02d}.dat", point, dt)
+            io.write_elemse(point, wd / f"elemse{i + 1:02d}.dat", dt=dt)
         run_program("isola_nocova", cwd=wd, stdin="\n", timeout=timeout)
         return {
             "inv1": io.read_inv1(wd / "inv1.dat"),
@@ -177,7 +178,7 @@ def elementary_seismograms(
             float(velocity_model["vp"].max()) * tl + float(np.hypot(x, y).max())
         )
     with working_directory(workdir) as wd:
-        io.write_crustal(wd / "crustal.dat", velocity_model)
+        io.write_crustal(velocity_model, wd / "crustal.dat")
         (wd / "grdat.hed").write_text(
             "&input\n"
             f"nc={len(velocity_model)}\nnfreq={nfreq}\ntl={tl}\naw=1.0\n"
@@ -199,4 +200,4 @@ def elementary_seismograms(
         (wd / "soutype.dat").write_text("7\n0.0\n0.0\n2\n")
         run_program("isola_gr_xyz", cwd=wd, timeout=timeout)
         run_program("isola_elemse", cwd=wd, timeout=timeout)
-        return io.read_elemse(wd / "elemse.dat", ns)
+        return io.read_elemse_inputs(wd / "elemse.dat", n_stations=ns)

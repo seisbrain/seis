@@ -10,17 +10,24 @@ Tolerances, and why:
 - The inversion on ISOLA's own elementary seismograms (`test_event20`,
   `test_synthetic_modes`): tensors within 1e-4 of the scalar moment,
   correlations and variance reductions within 1e-4, the same best trial
-  source and time shift. ISOLA keeps the records and elementary
-  seismograms in single precision (its files are float32 and ASCII with 6
-  to 7 digits) and filters them in single precision; seis works in double
-  precision. Measured on Event20: 2.3e-5 of M0, 2.5e-5 in correlation.
+  source and time shift, and the correlation of every trial source and
+  time shift (ISOLA's ``corr01.dat``) within 1e-4. ISOLA keeps the records
+  and elementary seismograms in single precision (its files are float32
+  and ASCII with 6 to 7 digits) and filters them in single precision; seis
+  works in double precision; ``corr01.dat`` has four decimals. Measured on
+  Event20: 2.3e-5 of M0, 2.5e-5 in the best correlations, 7.2e-5 over all
+  cells.
 - ISOLA's double-couple mode iterates towards a zero determinant (its
   LAGRA routine) and stops short of it: its tensors have 90 to 99.5 % DC,
   where seis solves the constraint exactly (a cubic) and gives pure double
-  couples. Their correlations are within 5e-3 (measured 3e-3), the best
-  cell the same, there the correlation within 1e-3 (measured 6e-5), the
-  Kagan angle within 1° (measured 0.3°) and the tensors within 3 % of M0
-  (measured 1.6 %).
+  couples. Their correlations (every cell) are within 5e-3 (measured
+  3e-3), the best cell the same, there ISOLA's correlation the higher one
+  (it is not held to a double couple), by at most 5e-3 (measured 6e-5 and
+  3e-3), the Kagan angle within 1° (measured 0.3° and 0.8°) and the
+  tensors within 4 % of M0. The tensors differ by about ISOLA's
+  remainder from a double couple: measured 1.6 % where ISOLA's is 99.5 %
+  DC (shifts of one sample) and 3.3 % where it is 92 % DC (shifts of
+  three samples, the true shift between two of them).
 - The decomposition of ISOLA's tensor: DC, ISO and CLVD within 0.1 % (ISOLA
   prints one decimal); strike, dip and rake within 1° (ISOLA truncates them
   to whole degrees).
@@ -79,7 +86,7 @@ def event20() -> SimpleNamespace:
     )
     elementary = np.stack(
         [
-            io.read_elemse(inv / f"elemse{i:02d}.dat", len(stations))
+            io.read_elemse_inputs(inv / f"elemse{i:02d}.dat", n_stations=len(stations))
             for i in range(1, settings["n_sources"] + 1)
         ]
     )
@@ -120,7 +127,7 @@ def isola_run():
         freq_min=ex.stations["f1"].to_numpy(),
         freq_max=ex.stations["f4"].to_numpy(),
         weights=weights(ex),
-        mode=s["mode"],
+        mode=io.MODES[s["mode"]],
         shift_first=s["shift_first"],
         shift_step=s["shift_step"],
         shift_last=s["shift_last"],
@@ -138,7 +145,7 @@ def seis_run(ex, elementary, **kw):
         freq_min=ex.stations["f1"].to_numpy(),
         freq_max=ex.stations["f4"].to_numpy(),
         weights=weights(ex),
-        mode=s["mode"],
+        mode=io.MODES[s["mode"]],
         time_shift_min=s["shift_first"] * dt,
         time_shift_max=s["shift_last"] * dt,
         time_shift_step=s["shift_step"] * dt,
@@ -150,11 +157,19 @@ def seis_run(ex, elementary, **kw):
 
 
 def compare(out, theirs, dt: float, atol: float = 1e-4, tensor: float = 1e-4) -> None:
-    """seis's grid search against isola_nocova's results: the best cell,
-    the best shift and correlation (within ``atol``) of every trial
-    source, the tensor (within ``tensor`` of M0) and its variance
-    reduction."""
-    inv1, inv3 = theirs["inv1"], theirs["inv3"]
+    """seis's grid search against isola_nocova's results: the same time
+    shifts, the correlation of every cell (within ``atol``), the best
+    cell, the best shift and correlation of every trial source, the tensor
+    (within ``tensor`` of M0) and its variance reduction."""
+    inv1, inv3, cells = theirs["inv1"], theirs["inv3"], theirs["corr"]
+    shifts = np.round(out["shifts"] / dt).astype(np.int64)
+    k = np.round(cells["time_shift"].to_numpy() / dt).astype(np.int64)
+    np.testing.assert_array_equal(np.unique(k), shifts)
+    np.testing.assert_allclose(
+        out["correlation"][cells["point"].to_numpy() - 1, np.searchsorted(shifts, k)],
+        cells["correlation"],
+        atol=atol,
+    )
     p, s = out["best_point"], out["best_shift"]
     assert p + 1 == inv3["point"][0]
     assert round(out["shifts"][s] / dt) == inv3["shift"][0]
@@ -201,12 +216,15 @@ def test_event20_decomposition():
 
 
 @requires_reference("isola_nocova")
+@pytest.mark.parametrize("grid", [(-6, 1, 6), (-5, 3, 7)])
 @pytest.mark.parametrize("mode", ["full", "deviatoric", "double_couple"])
-def test_synthetic_modes(mode):
+def test_synthetic_modes(mode, grid):
     """Noisy records of a known source at one of four trial sources: every
     mode isola_nocova has (the fixed mechanism is not compared: ISOLA
-    perturbs the strike, see PORTING.md). The double couples as the module
-    docstring says."""
+    perturbs the strike, see PORTING.md), with time shifts of one and of
+    three samples (ISOLA's first, step and last shift). The double couples
+    as the module docstring says."""
+    first, step, last = grid
     dt = 0.5
     g = 1e-14 * elementary_arrays(n_points=4, n_stations=5, n=1024, seed=4)
     m = 1e15 * np.array([0.8, -0.3, -0.5, 0.4, -0.2, 0.6])
@@ -215,15 +233,23 @@ def test_synthetic_modes(mode):
     data = data + 0.05 * np.abs(data).max() * rng.standard_normal(data.shape)
     band = dict(freq_min=0.02, freq_max=0.3)
     theirs = ref.invert(
-        data, g, dt=dt, mode=mode, shift_first=-6, shift_step=1, shift_last=6, **band
+        data,
+        g,
+        dt=dt,
+        mode=mode,
+        shift_first=first,
+        shift_step=step,
+        shift_last=last,
+        **band,
     )
     out = isola.moment_tensors_arrays(
         data,
         g,
         sampling_rate=1 / dt,
         mode=mode,
-        time_shift_min=-6 * dt,
-        time_shift_max=6 * dt,
+        time_shift_min=first * dt,
+        time_shift_step=step * dt,
+        time_shift_max=last * dt,
         n_samples=0,
         n_bootstrap=0,
         **band,
@@ -231,11 +257,11 @@ def test_synthetic_modes(mode):
     if mode != "double_couple":
         compare(out, theirs, dt)
         return
-    compare(out, theirs, dt, atol=5e-3, tensor=3e-2)
+    compare(out, theirs, dt, atol=5e-3, tensor=4e-2)
+    # ISOLA's tensor, not quite a double couple, fits at least as well
     p, s = out["best_point"], out["best_shift"]
-    assert out["correlation"][p, s] == pytest.approx(
-        theirs["inv1"]["correlation"][p], abs=1e-3
-    )
+    gap = theirs["inv1"]["correlation"][p] - out["correlation"][p, s]
+    assert -1e-4 <= gap <= 5e-3
     parts = source.decompose_moment_tensor(
         np.stack([out["tensor"][p, s], theirs["inv3"][ELEMENTS].to_numpy()[0]])
     )

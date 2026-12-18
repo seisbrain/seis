@@ -359,6 +359,100 @@ class TestTravelTimeTable:
         with pytest.raises(ValueError, match="depth must be finite"):
             real.associate_arrays(**arrays(st, pk), velocity_model=bad, **FAST)
 
+    def test_missing_arrivals_inside_the_network(self, table_case):
+        """S arrives only within 20 km: stations farther have no S pick,
+        and every residual of the refined origins is that of a predicted
+        time (the relocation never takes a trial that loses a pick)."""
+        st, pk, _ = table_case
+        t = real.travel_time_table((VP, VS), max_distance=150_000.0, max_depth=30_000.0)
+        near = (t["phase"] == "P") | (t["distance"] <= 20_000.0)
+        gap = t.assign(time=t["time"].where(near))
+        full = real.associate_arrays(**arrays(st, pk), velocity_model=t, **FAST)
+        out = real.associate_arrays(**arrays(st, pk), velocity_model=gap, **FAST)
+        assert len(out["time"]) == 6
+        s = out["pick_phase"] == 1
+        assert 0 < s.sum() < (full["pick_phase"] == 1).sum()
+        assert out["pick_distance"][s].max() < 25_000.0
+        assert np.isfinite(out["pick_residual"]).all() and np.isfinite(out["rms"]).all()
+        # no arrival above 6 km but P within 3.5 km: the event's grid node
+        # is deep; its relocation stays where every pick has a time (the
+        # nearest node at 6 km or deeper: the table is read at its
+        # nearest node)
+        one, _ = picks(stations(), 1)
+        deep = t.assign(
+            time=t["time"].where(
+                (t["depth"] >= 6_000.0)
+                | ((t["distance"] <= 3_500.0) & (t["phase"] == "P"))
+            )
+        )
+        out = real.associate_arrays(
+            **arrays(stations(), one), velocity_model=deep, **FAST
+        )
+        assert len(out["time"]) == 1
+        assert np.isfinite(out["pick_residual"]).all()
+        assert out["depth"][0] >= 5_500.0
+
+    def test_table_checks(self, table_case):
+        st, pk, _ = table_case
+        t = real.travel_time_table((VP, VS), max_distance=150_000.0, max_depth=30_000.0)
+        taup = t.drop_vars("vertical_slowness")
+        node = {"phase": "P", "distance": 1_000.0, "depth": 5_000.0}
+        bad = taup.assign(
+            takeoff_angle=taup["takeoff_angle"].where(~_at(t, node), np.inf)
+        )
+        with pytest.raises(
+            ValueError, match="P takeoff_angle is inf at distance 1000 m"
+        ):
+            real.associate_arrays(**arrays(st, pk), velocity_model=bad, **FAST)
+        for name in ("distance", "depth"):
+            with pytest.raises(ValueError, match=f"needs a {name} coordinate"):
+                real.associate_arrays(
+                    **arrays(st, pk), velocity_model=t.drop_vars(name), **FAST
+                )
+        twice = xr.concat([t, t.sel(phase=["S"])], "phase")
+        with pytest.raises(ValueError, match="phases repeat"):
+            real.associate_arrays(**arrays(st, pk), velocity_model=twice, **FAST)
+        # the cutoff at the table's own reach, rounded apart in degrees
+        out = real.associate_arrays(
+            **arrays(st, pk), velocity_model=t, association_cutoff_distance=150_000.0,
+            **FAST,
+        )  # fmt: skip
+        assert out["resolved"]["association_cutoff_distance"] == pytest.approx(
+            150_000.0
+        )
+        with pytest.raises(ValueError, match="beyond the travel-time table"):
+            real.associate_arrays(
+                **arrays(st, pk), velocity_model=t,
+                association_cutoff_distance=151_000.0, **FAST,
+            )  # fmt: skip
+        # a table too large is refused before it is read
+        ones = np.broadcast_to(1.0, (2, 2048, 1024))
+        big = xr.Dataset(
+            {
+                v: (("phase", "distance", "depth"), ones)
+                for v in ("time", "ray_parameter", "vertical_slowness")
+            },
+            coords={"phase": ["P", "S"], "distance": np.arange(2048.0),
+                    "depth": np.arange(1024.0)},
+        )  # fmt: skip
+        with pytest.raises(ValueError, match="nodes; at most"):
+            real.associate_arrays(**arrays(st, pk), velocity_model=big, **FAST)
+
+    def test_vertical_rays_take_a_ray_with_an_arrival(self):
+        """The nearest ray of a vertical one must have an arrival: here the
+        node next to it has none (and a zero ray parameter), so the one
+        after it gives the slowness."""
+        t = real.travel_time_table((VP, VS), max_distance=10_000.0, max_depth=10_000.0)
+        node = (t["distance"] == 1_000.0) & (t["depth"] == 5_000.0)
+        taup = t.drop_vars("vertical_slowness").assign(
+            time=t["time"].where(~node),
+            ray_parameter=t["ray_parameter"].where(~node, 0),
+        )
+        derived = real_core._vertical_slowness(taup)
+        at = {"distance": 0.0, "depth": 5_000.0}
+        assert float(derived.sel(phase="P", **at)) == pytest.approx(1 / VP)
+        assert float(derived.sel(phase="S", **at)) == pytest.approx(1 / VS)
+
     def test_from_model(self):
         t = real.travel_time_table(MODEL, max_distance=4_000.0, max_depth=2_000.0)
         assert t.attrs["vp0"] == VP
@@ -521,3 +615,26 @@ class TestSecondReview:
             np.testing.assert_allclose(events["latitude"], o["latitude"], atol=1e-9)
             np.testing.assert_allclose(events["longitude"], o["longitude"], atol=1e-9)
             np.testing.assert_allclose(events["depth"], o["depth"], atol=1e-6)
+
+    def test_one_skipped_pick_warning_and_broadcast_limits(self, table_case):
+        st, pk, _ = table_case
+        bad = pk.copy()
+        bad.loc[0, "phase"] = "AMP"
+        bad.loc[1, "time"] = bad.loc[1, "time"] + 32 * 86_400.0
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            real.associate_tables(bad, st, (VP, VS), legacy_real=True, **FAST)
+        skipped = [w for w in caught if issubclass(w.category, real.PickSkippedWarning)]
+        assert len(skipped) == 1
+        assert "1 not P or S" in str(skipped[0].message)
+        assert "1 more than 2,700,000 s" in str(skipped[0].message)
+        a = arrays(st, pk)
+        n = real.LIMITS["max_broadcast_rows"] + 1
+        for name in ("pick_phase", "pick_station"):
+            wide = {**a, "pick_time": np.broadcast_to(0.0, n)}
+            wide[name] = np.broadcast_to(0.0, n)
+            with pytest.raises(ValueError, match="repeats one value"):
+                real.associate_arrays(**wide, velocity_model=(VP, VS))
+        late = {**a, "pick_time": a["pick_time"] + 2_700_000.0}
+        with pytest.warns(real.PickSkippedWarning, match="2,700,000 s"):
+            real.associate_arrays(**late, velocity_model=(VP, VS), legacy_real=True)

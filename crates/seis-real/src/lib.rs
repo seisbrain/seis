@@ -320,10 +320,8 @@ fn group_picks(stations: &[Station], picks: &Picks, legacy: bool) -> Result<Grou
                 stations.len()
             )));
         };
-        // REAL drops picks after its MAXTIME
-        if legacy && time > MAXTIME {
-            continue;
-        }
+        // the default mode has no MAXTIME (legacy: see `legacy_prefix`)
+
         let pick = Pick { time, weight, row };
         match picks.phase[row] {
             0 => raw[k].0.push(pick),
@@ -335,7 +333,36 @@ fn group_picks(stations: &[Station], picks: &Picks, legacy: bool) -> Result<Grou
             }
         }
     }
+    if legacy {
+        legacy_prefix(&mut raw);
+    }
     Ok(raw)
+}
+
+/// REAL's reading of picks after its `MAXTIME`: they become sentinels in
+/// file order (REAL.c 366-367, 385-386), and `DetermineNg` (1667-1695)
+/// then reads every station's list only up to one past the largest index
+/// at which some list turns from a pick to a sentinel (its end included),
+/// before the sort (496). So a station's picks listed after a late pick
+/// may be left out too. The sentinels themselves are dropped.
+fn legacy_prefix(raw: &mut Grouped) {
+    let late = |p: &Pick| p.time > MAXTIME;
+    let turn = |list: &[Pick]| {
+        (1..=list.len()).find(|&j| list.get(j).is_none_or(late) && !late(&list[j - 1]))
+    };
+    let nps = raw
+        .iter()
+        .flat_map(|(p, s)| [turn(p), turn(s)])
+        .flatten()
+        .max()
+        .unwrap_or(0)
+        + 1;
+    for (p, s) in raw.iter_mut() {
+        for list in [p, s] {
+            list.truncate(nps);
+            list.retain(|x| !late(x));
+        }
+    }
 }
 
 /// The picks of each station sorted by time and thinned with the windows.
@@ -540,7 +567,8 @@ pub fn associate(
                 "the travel-time table reaches no distance beyond 0".into(),
             ));
         }
-        if given.is_some_and(|g| g > reach) {
+        // (the cutoff and the reach in m, rounded apart in degrees)
+        if given.is_some_and(|g| g > reach * (1.0 + 1e-9)) {
             return Err(RealError::Config(
                 "association_cutoff_distance is beyond the travel-time table; give at most \
                  the table's largest distance"

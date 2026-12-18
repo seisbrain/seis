@@ -282,6 +282,14 @@ fn tables_are_read_by_coordinates() {
         ..c.clone()
     };
     assert!(matches!(case.run(&at_zero, &far), Err(RealError::Config(m)) if m.contains("beyond")));
+    // the table's own reach, rounded apart: taken
+    let reach = table(0.0).extent().0;
+    let edge = Config {
+        association_cutoff_distance: Some(reach * (1.0 + 1e-12)),
+        ..c.clone()
+    };
+    let at_edge = case.run(&at_zero, &edge).unwrap();
+    assert_eq!(at_edge.resolved.association_cutoff_distance, reach);
     let far = Config {
         legacy_real: true,
         ..far
@@ -489,6 +497,22 @@ fn legacy_drops_picks_after_a_month() {
     let l = case.run(&HOMOGENEOUS, &config(true)).unwrap();
     assert_eq!(d.events.len(), 2);
     assert!(l.events.len() < 2);
+    // a late pick listed between the two events' picks at every station:
+    // REAL reads each list only up to it (DetermineNg), so the second
+    // event's picks go too; the default mode keeps them
+    let mut case = synthetic(4, 2, 12, 0.0, false, 0, 30.0);
+    let half = case.picks.len() / 2;
+    let late: Vec<_> = (0..16)
+        .flat_map(|k| [(3.0e6, k, 0, 1.0), (3.0e6, k, 1, 1.0)])
+        .collect();
+    case.picks.splice(half..half, late);
+    assert_eq!(
+        case.run(&HOMOGENEOUS, &config(false)).unwrap().events.len(),
+        2
+    );
+    let l = case.run(&HOMOGENEOUS, &config(true)).unwrap();
+    assert_eq!(l.events.len(), 1);
+    assert!(l.events[0].picks.iter().all(|p| p.row < half));
 }
 
 #[test]
@@ -644,6 +668,38 @@ fn networks_across_the_antimeridian() {
             assert!((dlon - 180.0).abs() < 1e-9, "{dlon}");
             assert!((e.depth - f.depth).abs() < 1e-6 && (e.latitude - f.latitude).abs() < 1e-6);
         }
+    }
+    // an event whose grid node and refined epicentre lie on either side
+    // of the antimeridian once the network is moved so that it runs
+    // between them: the refined longitude is wrapped too, into [-180, 180)
+    let c = config(false);
+    let a = run(0.0, &c);
+    let e = a
+        .events
+        .iter()
+        .max_by(|x, y| {
+            let gap = |e: &&seis_real::Event| (e.longitude - e.grid_longitude).abs();
+            gap(x).total_cmp(&gap(y))
+        })
+        .unwrap();
+    assert!((e.longitude - e.grid_longitude).abs() > 1e-4);
+    let lon0 = 180.0 - (e.longitude + e.grid_longitude) / 2.0;
+    let b = run(lon0, &c);
+    let f = b
+        .events
+        .iter()
+        .find(|f| (f.grid_time - e.grid_time).abs() < 1e-6)
+        .unwrap();
+    assert!(f.grid_longitude.signum() != f.longitude.signum());
+    for (x, y) in [
+        (f.grid_longitude, e.grid_longitude),
+        (f.longitude, e.longitude),
+    ] {
+        assert!((-180.0..180.0).contains(&x), "{x}");
+        assert!(
+            ((x - y - lon0).rem_euclid(360.0) + 1e-6) % 360.0 < 2e-6,
+            "{x} {y}"
+        );
     }
     // REAL's corners: the longitudes of the two stations nearest the
     // antimeridian, which cut the extent; centred on 0 they agree

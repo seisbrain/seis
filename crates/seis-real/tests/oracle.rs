@@ -489,6 +489,33 @@ fn dense_synthetic_matches_real() {
     }
 }
 
+/// Picks after REAL's MAXTIME listed third in every pick file (first and
+/// third in one): REAL reads each file only up to them (`DetermineNg`).
+#[test]
+fn late_picks_match_real() {
+    let Some(bin) = real() else { return };
+    let mut case = synthetic(6, 12, 9, None, 40.0);
+    let late = [3.0e6, 0.5, 0.0];
+    let mut first = true;
+    for (p, s) in &mut case.picks {
+        for rows in [p, s].into_iter().flatten() {
+            rows.insert(rows.len().min(2), late);
+            if first {
+                rows.insert(0, late);
+                first = false;
+            }
+        }
+    }
+    let out = run_real(&bin, &case, &scratch("late"));
+    let (all, _, _) = run_port(&case, false);
+    assert!(
+        out.catalog.len() < all.events.len(),
+        "{}",
+        out.catalog.len()
+    );
+    compare(&case, &out);
+}
+
 /// REAL's demo: `SEIS_REAL_DEMO` names a directory of its pick files.
 #[test]
 fn demo_matches_real() {

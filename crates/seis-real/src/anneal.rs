@@ -53,7 +53,9 @@ impl Ctx<'_> {
 
     /// The distance-weighted root-mean-square residual of `picks` for a
     /// source at (`lat`, `lon`, `dep`) with origin `offset` s after the
-    /// grid origin.
+    /// grid origin: NaN where a pick has no predicted time (a table node
+    /// without the arrival), so that such trials are never taken and the
+    /// event keeps the picks it was associated with.
     fn rms(&self, picks: &[Slot], lat: f64, lon: f64, dep: f64, offset: f64) -> f64 {
         let node = Point::new(lat, lon);
         let gcarc0 = self.r.association_cutoff_distance;
@@ -61,10 +63,6 @@ impl Ctx<'_> {
         for s in picks {
             let d = self.distance(s.station, &node);
             let t = self.predicted(s, d, dep);
-            // a table node without the arrival: no residual there
-            if !(self.legacy || t.is_finite()) {
-                continue;
-            }
             let w = if d > gcarc0 { 0.0 } else { self.weight(d) };
             let r = s.pk - offset - t;
             res += w * r * r;
@@ -126,7 +124,7 @@ impl Ctx<'_> {
         let time = e.c.time + offset;
         let node = Point::new(lat, lon);
         // the trial may cross the antimeridian of the wrapped grid node
-        let lon = crate::select::wrap_longitude(lon);
+        let lon = crate::select::wrap_longitude(lon, false);
         let picks = picks
             .iter()
             .map(|s| {

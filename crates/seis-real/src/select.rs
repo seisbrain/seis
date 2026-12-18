@@ -539,15 +539,18 @@ pub(crate) fn collect(ctx: &Ctx, selected: &[Candidate], stations: &[Station]) -
         .into_iter()
         .filter(|e| ctx.passes(e))
         .map(|mut e| {
-            e.c.lon = wrap_longitude(e.c.lon);
+            e.c.lon = wrap_longitude(e.c.lon, ctx.legacy);
             e
         })
         .collect()
 }
 
-/// REAL's longitude wrap into [-180, 180] (REAL.c 862-867).
-pub(crate) fn wrap_longitude(lon: f64) -> f64 {
-    if lon > 180.0 {
+/// `lon` in [-180, 180), seis's convention; with `legacy`, REAL's one
+/// turn into [-180, 180] (REAL.c 862-867).
+pub(crate) fn wrap_longitude(lon: f64, legacy: bool) -> f64 {
+    if !legacy {
+        (lon + 180.0).rem_euclid(360.0) - 180.0
+    } else if lon > 180.0 {
         lon - 360.0
     } else if lon < -180.0 {
         lon + 360.0
@@ -558,6 +561,22 @@ pub(crate) fn wrap_longitude(lon: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn longitudes_wrap_into_seis_range() {
+        use super::wrap_longitude;
+        for (lon, seis, real) in [
+            (180.0, -180.0, 180.0),
+            (-180.0, -180.0, -180.0),
+            (373.1, 13.1, 13.1),
+            (1093.1, 13.1, 733.1),
+            (-540.0, -180.0, -180.0),
+            (12.5, 12.5, 12.5),
+        ] {
+            assert!((wrap_longitude(lon, false) - seis).abs() < 1e-9, "{lon}");
+            assert!((wrap_longitude(lon, true) - real).abs() < 1e-9, "{lon}");
+        }
+    }
+
     use super::*;
 
     #[test]

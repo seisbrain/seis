@@ -135,7 +135,15 @@ def _check_table(table: xr.Dataset) -> xr.Dataset:
             f"the travel-time table's phase_name has the dims "
             f"{table['phase_name'].dims}, not (phase, distance, depth) or fewer"
         )
-    labels = {str(p) for p in table["phase"].to_numpy()}
+    for name in _TABLE_DIMS:
+        if name not in table.coords or table[name].dims != (name,):
+            raise ValueError(
+                f"the travel-time table needs a {name} coordinate on its {name} dim"
+            )
+    names = [str(p) for p in table["phase"].to_numpy()]
+    if len(set(names)) != len(names):
+        raise ValueError(f"the travel-time table's phases repeat: {names}")
+    labels = set(names)
     missing = [p for p in _TABLE_PHASES if p not in labels]
     if missing:
         raise ValueError(
@@ -155,7 +163,8 @@ def _vertical_slowness(table: xr.Dataset) -> xr.DataArray:
     That is ``-cos(i) u`` with ``u = p / sin(i)`` the slowness at the
     source, which a vertical ray (distance 0: ``p = 0``, ``sin(i) = 0``)
     does not give; there ``u`` is that of the nearest ray from the same
-    depth, so that the vertical slowness is the source's ``u`` as well.
+    depth (a node with an arrival), so that the vertical slowness is the
+    source's ``u`` as well.
     """
     if "vertical_slowness" in table:
         return table["vertical_slowness"]
@@ -163,10 +172,11 @@ def _vertical_slowness(table: xr.Dataset) -> xr.DataArray:
     angle = table["takeoff_angle"].transpose(..., "distance")
     takeoff = np.radians(angle.to_numpy())
     p = table["ray_parameter"].transpose(*angle.dims).to_numpy()
+    arrives = np.isfinite(table["time"].transpose(*angle.dims).to_numpy())
     sin, cos = np.sin(takeoff), np.cos(takeoff)
     vertical = np.abs(sin) < 1e-6
     with np.errstate(divide="ignore", invalid="ignore"):
-        u = np.where(vertical, np.nan, p / sin)
+        u = np.where(vertical | ~arrives, np.nan, p / sin)
         values = -p / np.tan(takeoff)
     # the slowness of the nearest ray from the same depth (NaN if none)
     n = u.shape[-1]
@@ -205,6 +215,12 @@ def _table_columns(table: xr.Dataset, complete: bool = False) -> list[np.ndarray
     without the arrival; ``complete`` refuses such nodes.
     """
     table = _check_table(table)
+    nodes = table.sizes["distance"] * table.sizes["depth"]
+    if nodes > LIMITS["max_table_nodes"]:
+        raise ValueError(
+            f"the travel-time table has {nodes} nodes; at most "
+            f"{LIMITS['max_table_nodes']}"
+        )
     depth, distance = xr.broadcast(table["depth"], table["distance"])
     for name, axis in (("distance", distance), ("depth", depth)):
         if not np.isfinite(axis.to_numpy()).all():
@@ -216,6 +232,10 @@ def _table_columns(table: xr.Dataset, complete: bool = False) -> list[np.ndarray
         if complete
         else "NaN marks a node without the arrival; other values must be finite"
     )
+    if "vertical_slowness" not in table:
+        for p, t in by_phase.items():
+            angle = t["takeoff_angle"].transpose("depth", "distance")
+            _check_nodes(f"{p} takeoff_angle", angle, False, why)
     columns = [distance, depth]
     for column, get in (
         ("time", lambda t: t["time"]),
@@ -301,7 +321,8 @@ def associate_arrays(
         velocities, or a travel-time table (`travel_time_table()`,
         `seis.associate.real.io.read_travel_time_table()`, or a table of
         that layout); NaN marks a node without the arrival, which gives a
-        station no predicted time there.
+        station no predicted time there (and no relocation trial is taken
+        where one of the event's picks has none).
     station_network, station_code : sequence of str, optional
         The network and station codes of the stations, which the legacy
         mode compares as REAL does (default the row numbers).
@@ -342,18 +363,56 @@ def associate_arrays(
     PickSkippedWarning
         With ``legacy_real``, for picks after REAL's 2,700,000 s.
     """
+    for name, x in (
+        ("station_latitude", station_latitude),
+        ("station_longitude", station_longitude),
+        ("station_elevation", station_elevation),
+        ("pick_time", pick_time),
+        ("pick_station", pick_station),
+        ("pick_phase", pick_phase),
+        ("pick_weight", pick_weight),
+    ):
+        _check_broadcast(x, name)
+    times = as_1d(pick_time, np.float64, "pick_time")
+    if _legacy(params) and times is not None:
+        rows = np.flatnonzero(times > _MAXTIME)
+        aw.warn_events(PickSkippedWarning, _LATE, rows, noun="pick(s)")
+    return _arrays(
+        station_latitude, station_longitude, station_elevation, times,
+        pick_station, pick_phase, pick_weight,
+        velocity_model=velocity_model, station_network=station_network,
+        station_code=station_code, _debug_input_addresses=_debug_input_addresses,
+        **params,
+    )  # fmt: skip
+
+
+def _arrays(
+    station_latitude,
+    station_longitude,
+    station_elevation,
+    pick_time,
+    pick_station,
+    pick_phase,
+    pick_weight,
+    *,
+    velocity_model,
+    station_network,
+    station_code,
+    _debug_input_addresses=None,
+    **params,
+) -> dict:
+    """`associate_arrays()` without its checks of broadcast arrays and its
+    warning (for the callers that give one aggregated warning of their
+    own)."""
     legacy = _legacy(params)
     model, attrs = _model(velocity_model, legacy)
     settings = {**attrs, **_settings(params, "associate_arrays")}
-    times = as_1d(pick_time, np.float64, "pick_time")
-    if legacy:
-        _warn_late(times)
     extra = {} if _debug_input_addresses is None else {"_debug_input_addresses": True}
     return _real.associate(
         as_1d(station_latitude, np.float64, "station_latitude"),
         as_1d(station_longitude, np.float64, "station_longitude"),
         as_1d(station_elevation, np.float64, "station_elevation"),
-        times,
+        as_1d(pick_time, np.float64, "pick_time"),
         _as_index(pick_station, "pick_station"),
         _as_index(pick_phase, "pick_phase"),
         as_1d(pick_weight, np.float64, "pick_weight"),
@@ -375,16 +434,43 @@ def _legacy(settings: Mapping) -> bool:
     return bool(DEFAULTS["legacy_real"] if value is None else value)
 
 
-def _warn_late(seconds: np.ndarray | None) -> None:
-    """A `PickSkippedWarning` for the picks REAL drops: more than
-    2,700,000 s (31.25 days) after the midnight its times start from."""
-    late = 0 if seconds is None else int(np.count_nonzero(seconds > _MAXTIME))
-    if late:
-        aw.warn(
-            PickSkippedWarning,
-            f"{late} pick(s) more than 2,700,000 s (31.25 days) after the midnight "
-            "the times start from left out: REAL's limit, kept by legacy_real",
-        )
+#: Why `legacy_real` leaves picks out after `_MAXTIME`.
+_LATE = (
+    "more than 2,700,000 s (31.25 days) after the midnight the times start "
+    "from left out (REAL's limit, kept by legacy_real; as REAL, a station's "
+    "picks listed after one may go too)"
+)
+
+
+def _check_broadcast(x, name: str) -> None:
+    """``ValueError`` for an array that repeats one value (stride 0) over
+    more rows than ``LIMITS["max_broadcast_rows"]``, before any copy."""
+    if isinstance(x, np.ndarray) and x.ndim == 1 and x.strides[0] == 0:
+        limit = LIMITS["max_broadcast_rows"]
+        if x.size > limit:
+            raise ValueError(
+                f"{name} repeats one value over {x.size} rows; broadcast arrays "
+                f"may have at most {limit}"
+            )
+
+
+def _warn_skipped(hints, skipped: np.ndarray, late: np.ndarray) -> None:
+    """One `PickSkippedWarning` for the picks left out: not P or S first
+    arrivals or without a time (``skipped``), and with ``legacy_real``
+    those after REAL's 2,700,000 s (``late``)."""
+    reasons = []
+    if skipped.any():
+        reasons.append(f"{int(skipped.sum())} not P or S, or without a time")
+    if late.any():
+        reasons.append(f"{int(late.sum())} {_LATE}")
+    out = skipped | late
+    aw.warn_events(
+        PickSkippedWarning,
+        "left out: " + "; ".join(reasons),
+        pd.Series(hints)[out].astype(str),
+        noun="pick(s)",
+        count=int(out.sum()),
+    )
 
 
 def _as_index(x, name: str) -> np.ndarray:
@@ -414,19 +500,12 @@ def _usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     The phase kind (`seis.core.select.phase_kind()`), the time
     (`seis.core.times.to_datetime64()`) and whether each pick can be
-    associated (a P or S first arrival with a time), with one
-    `PickSkippedWarning` for the others.
+    associated (a P or S first arrival with a time); `_warn_skipped()`
+    warns of the others.
     """
     kind = phase_kind(hints)
     ns = to_datetime64(times)
     ok = (kind != "") & ~np.isnat(ns)
-    aw.warn_events(
-        PickSkippedWarning,
-        "not P or S, or without a time, left out",
-        pd.Series(hints)[~ok].astype(str),
-        noun="pick(s)",
-        count=int((~ok).sum()),
-    )
     return kind, ns, ok
 
 
@@ -542,6 +621,7 @@ def associate_tables(
     )
     use = ok & (station >= 0)
     seconds, phase, reference = _pick_inputs(kind, ns, use)
+    _warn_skipped(picks["phase"], ~ok, use & _legacy(settings) & (seconds > _MAXTIME))
     # the stations with picks, as `associate()` takes them (the defaults
     # of the search grid and cutoff come from them)
     used = np.unique(station[use])
@@ -556,7 +636,7 @@ def associate_tables(
         if "code" in kept.columns
         else index[used].tolist(),
     }
-    out = associate_arrays(
+    out = _arrays(
         kept["latitude"].to_numpy(dtype=np.float64),
         kept["longitude"].to_numpy(dtype=np.float64),
         kept["elevation"].to_numpy(dtype=np.float64),
@@ -761,8 +841,9 @@ def associate(
         Reproduce REAL's association exactly, accidents included (see the
         About page). Pick times then count from the midnight of the first
         pick's day, and, as REAL, picks more than 2,700,000 s (31.25 days)
-        later are left out with a `PickSkippedWarning`; travel-time tables
-        must have every node.
+        later are left out with a `PickSkippedWarning` (and, as REAL reads
+        them, a station's picks listed after one of them may go too);
+        travel-time tables must have every node.
     **params
         Further settings of `DEFAULTS`: ``use_elevation``,
         ``surface_p_velocity`` and ``surface_s_velocity`` (m/s, of the
@@ -840,15 +921,16 @@ def associate(
         noun="station(s) with picks",
     )
     use = ok & has_coords
+    seconds, phase, reference = _pick_inputs(kind, ns, use)
+    _warn_skipped(
+        picks["phase_hint"], ~ok, use & _legacy(settings) & (seconds > _MAXTIME)
+    )
     warn_split_positions(keys[use], joined[use], "network, station and location")
     first = joined[use].assign(key=keys[use]).drop_duplicates("key")
     ids = first["key"].tolist()
     if len(ids) == 0:
         return T.EventTables()
     station = pd.Index(ids).get_indexer(keys).astype(np.int64)
-    seconds, phase, reference = _pick_inputs(kind, ns, use)
-    if _legacy(settings):
-        _warn_late(seconds[use])
     network, code = _station_codes(ids)
     out = _real.associate(
         first["latitude"].to_numpy(dtype=np.float64),

@@ -428,7 +428,7 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
     dts = catalog_differential_times(ds.catalog)
     # dt to 0.01 ms, as the reference wrote it before it wrote dt in full.
     # With dt in full the same clusters form, but single precision moves
-    # positions by up to 7.5 m horizontally and 10 m in depth, beyond this
+    # positions by up to 7.5 m horizontally and 10.5 m in depth, beyond this
     # test's digit (a double-precision build stays within 0.7 m and 0.5 m).
     dts["dt"] = dts["dt"].round(5)
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)

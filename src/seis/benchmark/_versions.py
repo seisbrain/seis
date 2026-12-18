@@ -181,10 +181,14 @@ def _seisdvv() -> str | None:
     return f"commit {core.SEISDVV_COMMIT[:10]}"
 
 
+#: The ISOLA release `scripts/build_reference.sh` builds.
+ISOLA_RELEASE = "ISOLA-BaBoo 2024 (doi:10.5281/zenodo.16745285)"
+
 #: The originals' entries of `software`, besides `PACKAGES`.
 ORIGINALS = (
     "Hypoinverse",
     "HASH",
+    "ISOLA",
     "GrowClust",
     "NonLinLoc",
     "hypoDD",
@@ -207,6 +211,8 @@ def software(originals: bool = True) -> dict[str, str | None]:
     vendored = _vendored()
     out["Hypoinverse"] = _banner("hyp2000", r"VERSION (\S+)", stdin="stop\n")
     out["HASH"] = vendored.get("HASH") if _bin("hash_seis") else None
+    # Built from the Zenodo release whose MD5 cmake/isola checks.
+    out["ISOLA"] = ISOLA_RELEASE if _bin("isola_nocova") else None
     out["GrowClust"] = vendored.get("GrowClust") if _bin("growclust") else None
     nll = _nonlinloc_version()
     if _bin("NLLoc") and nll:

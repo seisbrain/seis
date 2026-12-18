@@ -524,7 +524,15 @@ fn group_output(
             "an output trace would have more than {MAX_SAMPLES} samples"
         )));
     }
-    let mut data = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+    // a chosen window is differentiated with its neighbours, as a slice
+    // of a longer trace: `pad` samples each side, trimmed afterwards
+    let pad = if group.start.is_some() || n_out.is_some() {
+        quantity.derivatives()
+    } else {
+        0
+    };
+    let total = n + 2 * pad;
+    let mut data = [vec![0.0; total], vec![0.0; total], vec![0.0; total]];
     let mut last = [0.0; 3];
     for (part, offset) in parts.iter().zip(&offsets) {
         for c in 0..3 {
@@ -532,7 +540,7 @@ fn group_output(
                 data: &part.1[c],
                 last: part.2[c],
             };
-            add_shifted(&mut data[c], src, *offset);
+            add_shifted(&mut data[c], src, offset + pad as f64);
             last[c] += part.2[c];
         }
     }
@@ -541,7 +549,7 @@ fn group_output(
             return Err(invalid("back azimuths must be finite"));
         }
         let direction = back + 180.0;
-        for k in 0..n {
+        for k in 0..total {
             let (r, t) = ne_to_rt(data[1][k], data[2][k], direction);
             data[1][k] = r;
             data[2][k] = t;
@@ -552,6 +560,9 @@ fn group_output(
     for _ in 0..quantity.derivatives() {
         data = data.map(|x| gradient(&x, dt));
         last = [0.0; 3];
+    }
+    if pad > 0 {
+        data = data.map(|x| x[pad..pad + n].to_vec());
     }
     Ok(Output { start, data, last })
 }

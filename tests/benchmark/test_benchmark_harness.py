@@ -153,7 +153,15 @@ def sources(tmp_path, monkeypatch):
     build = tmp_path / "build" / "reference"
     bin_dir = build / "seis" / "bin"
     bin_dir.mkdir(parents=True)
-    for name in ("hyp2000", "hash_seis", "growclust", "NLLoc", "hypoDD", "ph2dt"):
+    for name in (
+        "hyp2000",
+        "hash_seis",
+        "isola_nocova",
+        "growclust",
+        "NLLoc",
+        "hypoDD",
+        "ph2dt",
+    ):
         fake_program(bin_dir, name)
     files = build / "cmake" / "CMakeFiles" / "4.0"
     files.mkdir(parents=True)
@@ -191,6 +199,7 @@ def test_the_software_of_a_full_setup(sources, monkeypatch):
         "Rust": "1.90.0",
         "Hypoinverse": "1.41",
         "HASH": "v1.2",
+        "ISOLA": _versions.ISOLA_RELEASE,
         "GrowClust": "commit aaaaaaaaaa",
         "NonLinLoc": "7.1.07 (commit bbbbbbbbbb)",
         "hypoDD": "2.1beta - 06/15/2016 (commit cccccccccc)",

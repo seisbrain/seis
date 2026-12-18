@@ -13,6 +13,7 @@ REQUIRED = [
     "LICENSE",
     "THIRD_PARTY_LICENSES.txt",
     "crates/seis-hspec96/LICENSE-CPS",
+    "crates/seis-isola/LICENSE-ISOLA",
     "crates/seis-octo/LICENSE-PYOCTO",
     "crates/seis-pick/LICENSE-FILTERPICKER",
     "crates/seis-real/LICENSE-REAL",

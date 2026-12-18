@@ -69,6 +69,7 @@ mod hash;
 mod hspec96;
 mod hypodd;
 mod hypoinverse;
+mod isola;
 mod nonlinloc;
 mod octo;
 mod pick;
@@ -110,6 +111,7 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "hspec96", hspec96::register)?;
     add_submodule(m, "hypodd", hypodd::register)?;
     add_submodule(m, "hypoinverse", hypoinverse::register)?;
+    add_submodule(m, "isola", isola::register)?;
     add_submodule(m, "nonlinloc", nonlinloc::register)?;
     add_submodule(m, "pick", pick::register)?;
     add_submodule(m, "octo", octo::register)?;

@@ -57,6 +57,7 @@ def run_suite(tmp_path, *args, bin_dir, files=None):
         (root / name).write_text(text)
     env = dict(os.environ, SEIS_BIN_DIR=str(bin_dir))
     env.pop("SEIS_HYPODD_EXAMPLES", None)
+    env.pop("SEIS_ISOLA_EXAMPLE", None)
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-rs", "-p", "no:cacheprovider", *args],
         cwd=root,
@@ -138,6 +139,17 @@ def test_missing_oracles(tmp_path, monkeypatch):
     assert shared.hypodd_examples() == examples.resolve()
     monkeypatch.setenv("SEIS_HYPODD_EXAMPLES", str(examples))
     assert shared.hypodd_examples() == examples
+    # ISOLA's Event20 example, the same way.
+    monkeypatch.delenv("SEIS_ISOLA_EXAMPLE", raising=False)
+    (problem,) = shared.missing_oracles(["isola_example"])
+    assert "SEIS_ISOLA_EXAMPLE" in problem and "zenodo.16745285" in problem
+    event20 = tmp_path / "cmake/_deps/isola_event20-src"
+    (event20 / "invert").mkdir(parents=True)
+    (event20 / "invert/inpinv.dat").write_text("")
+    assert shared.isola_example() == event20.resolve()
+    assert shared.missing_oracles(["isola_example"]) == []
+    monkeypatch.setenv("SEIS_ISOLA_EXAMPLE", str(event20))
+    assert shared.isola_example() == event20
     # SeisDvv.jl: a Julia project with a Manifest.toml.
     monkeypatch.setenv("SEIS_SEISDVV_PROJECT", str(tmp_path / "none"))
     (problem,) = shared.missing_oracles(["seisdvv"])

@@ -164,7 +164,7 @@ pub enum RaySource<'a> {
     /// every trial but the first the source ``depth`` (km, per event) is
     /// perturbed by ``depth_sigma`` (km; values not above zero mean
     /// [`DEFAULT_DEPTH_SIGMA`], 1 km as in HASH) and the tables are cycled through (hash_driver2). Trial
-    /// depths outside a table are clamped to it, as in HASH, and counted in
+    /// depths outside a table are clamped to it, as in `seis_driver.f`, and counted in
     /// [`FocalMechanisms::n_depth_above_table`] and
     /// [`FocalMechanisms::n_depth_below_table`]. Depths are on the tables'
     /// scale (see [`TakeoffTable::new`]).

@@ -154,6 +154,7 @@ Either nodal plane may come first. The mechanisms differ by the Monte-Carlo nois
 - **Random streams:** per event, from `seed` and the event's picks (their times, codes and phase hints, not resource ids, which ObsPy makes at random), so the same data give the same result on every run, independent of other events and threads; equal to the original within Monte-Carlo noise.
 - **Limits:** no fixed array limits; `grid_spacing` down to 1°.
 - **Depths outside the takeoff tables:** trial depths are clamped to the tables, with a `DepthClampedWarning`, as seis's reference driver does. HASH's sample drivers do not clamp: they use the takeoff angle of 999° that the table lookup returns there.
+- **Station distances and azimuths:** with takeoff tables, on the WGS84 ellipsoid (Karney's geodesic). HASH's sample drivers 2 to 4 compute them on a flat earth (111.2 km per degree), off by a few tenths of a percent in distance and up to about a degree in azimuth (at Northridge, 34°N, and 200 km: up to 0.5 % and 0.8°), which usually moves mechanisms by a fraction of a degree, sometimes more. Takeoff angles are traced the same way in both; `legacy_hash_v12` keeps the geodesic.
 - **Errors:** invalid data fail only their event.
 - **Coverage warnings:** a mechanism from polarities 90% or more of one sign, or from rays in a takeoff ring narrower than 15°, gives a `PolarityCoverageWarning`; the original grades it silently.
 - **Conventions:** takeoff from the downward vertical (QuakeML; HASH measures from the upward vertical); depths in m below sea level.

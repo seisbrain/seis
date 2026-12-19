@@ -861,6 +861,73 @@ fn s_times_from_p_grids() {
     }
 }
 
+/// Locating with station delays is locating picks corrected beforehand,
+/// also where the delays change the order of the arrivals: NLLoc sorts them
+/// by the corrected times (`SortArrivalsTime`). The order matters for
+/// `EdtOtWt`, whose origin times are weighted by the pairs with the later
+/// arrivals, and for picks without absolute timing, which pair with the
+/// later picks of their own instrument only.
+#[test]
+fn delays_equal_picks_corrected_beforehand() {
+    let g = grids(TimeGridMode::Grid2D);
+    let mut plain = synthetic(g, [1.0, -2.0, 5.0], 20.0, 0);
+    for (k, a) in plain.iter_mut().enumerate() {
+        // whole 1/256 s: adding and subtracting the delays is exact
+        let late = [0.1, -0.05, 0.0, 0.3, -0.1, 0.02, -0.2][k % 7];
+        a.second = ((a.second + late) * 256.0).round() / 256.0;
+    }
+    let delays: Vec<StationDelay> = [("A", "P", 4.0), ("C", "S", -3.5), ("E", "P", 2.25)]
+        .iter()
+        .map(|&(station, phase, delay)| StationDelay {
+            station: station.into(),
+            phase: phase.into(),
+            delay,
+        })
+        .collect();
+    for relative in [false, true] {
+        if relative {
+            for a in plain.iter_mut().filter(|a| a.station == "B") {
+                a.instrument = "*rel".into();
+            }
+        }
+        let mut late = plain.clone();
+        for a in &mut late {
+            let same = |d: &&StationDelay| d.station == a.station && d.phase == a.phase;
+            a.second += delays.iter().find(same).map_or(0.0, |d| d.delay);
+        }
+        let order = |picks: &[Arrival]| {
+            let mut k: Vec<usize> = (0..picks.len()).collect();
+            k.sort_by(|&a, &b| picks[a].second.total_cmp(&picks[b].second));
+            k
+        };
+        assert_ne!(order(&plain), order(&late));
+        for method in [
+            Method::EdtOtWt,
+            Method::EdtOtWtMl,
+            Method::Edt,
+            Method::GauAnalytic,
+        ] {
+            let mut cfg = config(Search::Grid { num_scatter: 0 }, method);
+            let want = locate_one(&plain, g, &cfg);
+            cfg.delays = delays.clone();
+            let got = locate_one(&late, g, &cfg);
+            assert_eq!(got.status, Status::Located);
+            let of = |l: &EventLocation| {
+                // a pick without absolute timing has no residual (NaN)
+                let residual = |r: f64| (!r.is_nan()).then_some(r);
+                let a = l.arrivals.iter();
+                (
+                    (l.hypocenter, l.origin_time, l.rms, l.prob_max),
+                    (l.expectation, l.covariance),
+                    a.map(|a| (a.pick, residual(a.residual), a.weight))
+                        .collect::<Vec<_>>(),
+                )
+            };
+            assert_eq!(of(&got), of(&want), "{method:?}, relative {relative}");
+        }
+    }
+}
+
 #[test]
 fn code_names() {
     for (i, (s, _)) in Status::NAMES.iter().enumerate() {

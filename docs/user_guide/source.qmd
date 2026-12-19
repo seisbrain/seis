@@ -239,7 +239,7 @@ Amplitudes are simulated at a static magnification of 2080, not the nominal 2800
 
 ## Leave out clipped records {#clipped}
 
-A saturated digitizer holds its full-scale value, so a clipped record is flat-topped, and its spectra and amplitudes come out too small. `source.clipped_traces` marks records with at least `clip_samples` (10) samples on a flat top: at their largest or smallest value, or on a noisy plateau near it (a constant plus noise, within 2 % of the record's range of the extreme, for at least 5 samples and a quarter of the half cycle); `source.spectra` and `source.wood_anderson` apply the same test and leave such records out with a `ClippedWarning` (`clip_samples=0` keeps them). Here station S000 saturates:
+A saturated digitizer holds its full-scale value, so a clipped record is flat-topped, and its spectra and amplitudes come out too small. `source.clipped_traces` marks records with at least `clip_samples` (10) samples on a flat top: at their largest or smallest value, or on a noisy plateau near it (a constant plus noise near the extreme for at least 5 samples, filling much of its half cycle or leaving it steeply; the `clipped_traces` docstring has the rule and its limits); `source.spectra` and `source.wood_anderson` apply the same test and leave such records out with a `ClippedWarning` (`clip_samples=0` keeps them). Here station S000 saturates:
 
 ```{python}
 import seis

@@ -356,7 +356,6 @@ def test_epochs_round_trip(tmp_path, name):
 
 def test_inventories_write_as_they_are(tmp_path, synthetic):
     inv = synthetic.inventory
-    assert stationxml._inventory_of(inv) is inv
     sio.write_stations(inv, tmp_path / "inv.xml")
     got = sio.read_stations(tmp_path / "inv.xml")
     pd.testing.assert_frame_equal(got, channel_table(inv))
@@ -364,8 +363,12 @@ def test_inventories_write_as_they_are(tmp_path, synthetic):
 
 
 def test_stationxml_errors(tmp_path):
-    bad = stations().assign(elevation=np.nan)
-    with pytest.raises(ValueError, match="out of bounds"):
+    for name, value in (("elevation", np.nan), ("depth", np.inf), ("latitude", 91.0)):
+        bad = stations().assign(**{name: value})
+        with pytest.raises(ValueError, match=f"the {name} of .* is not between"):
+            sio.write_stations(bad, tmp_path / "s.xml")
+    bad = stations().assign(station="A\x01")
+    with pytest.raises(ValueError, match="cannot be written in XML"):
         sio.write_stations(bad, tmp_path / "s.xml")
     with pytest.raises(ValueError, match="not readable as STATIONXML"):
         sio.read_stations(b"<FDSNStationXML><broken", format="stationxml")

@@ -1,8 +1,9 @@
-//! What the readers of XML formats (StationXML, QuakeML) share: the text of
-//! a document ([`decode`]), a pull reader with namespaces and lxml's checks
-//! ([`Xml`]), the error of a document that was not read ([`XmlError`]), and
-//! numbers, text and dates converted as Python and ObsPy convert them
-//! ([`text`], [`date`]).
+//! What the readers and writers of XML formats (StationXML, QuakeML) share:
+//! the text of a document ([`decode`]), a pull reader with namespaces and
+//! lxml's checks ([`Xml`]), the error of a document that was not read
+//! ([`XmlError`]), numbers, text and dates converted as Python and ObsPy
+//! convert them, from text ([`text`], [`date`]) and to text ([`pyfmt`]),
+//! and text as lxml escapes it ([`escape_text`], [`escape_attribute`]).
 //!
 //! A format is its enumeration of the kinds of error ([`Format`]).
 //!
@@ -16,6 +17,8 @@
 pub mod date;
 mod decode;
 mod error;
+mod escape;
+pub mod pyfmt;
 mod reader;
 pub mod text;
 
@@ -24,4 +27,5 @@ mod tests;
 
 pub use decode::decode;
 pub use error::{Format, Result, XmlError};
+pub use escape::{escape_attribute, escape_text};
 pub use reader::{Binding, Elem, Tok, Xml, check_document, xml_char};

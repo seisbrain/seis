@@ -2,9 +2,29 @@
 
 use seis_stationxml::compile::{compilable, compile};
 use seis_stationxml::index::Index;
-use seis_stationxml::{Part, fragment, read};
+use seis_stationxml::model::{Document, Place};
+use seis_stationxml::{Part, fragment, read, write};
+
+/// What a document holds, without the places of its parts and what is not
+/// written (channels that were not read).
+fn bare(doc: &Document) -> String {
+    let (mut networks, mut stations, mut channels) =
+        (doc.networks.clone(), doc.stations.clone(), doc.channels.clone());
+    for n in &mut networks {
+        (n.place, n.children) = (Place::default(), Vec::new());
+    }
+    for s in &mut stations {
+        (s.place, s.children) = (Place::default(), Vec::new());
+        s.child_channels.clear();
+    }
+    for c in &mut channels {
+        c.place = Place::default();
+    }
+    format!("{networks:?}{stations:?}{channels:?}{:?}", doc.responses)
+}
 
 /// Read `bytes` sequentially and in parallel (the same result), then
+/// write it and read that (the same networks, stations and channels),
 /// resolve its dates, index it, look up every channel, build fragments
 /// and compile the responses.
 pub fn exercise(bytes: &[u8]) {
@@ -15,6 +35,10 @@ pub fn exercise(bytes: &[u8]) {
     let Ok((text, mut doc)) = sequential else {
         return;
     };
+    let written = write(&text, &doc, None);
+    let (again, copy) = read(written.as_bytes(), false).expect("a written document");
+    assert_eq!(bare(&copy), bare(&doc));
+    assert_eq!(write(&again, &copy, None), written);
     let texts = doc.time_texts();
     let values: Vec<Option<i128>> = (0..texts.len())
         .map(|i| (i % 2 == 0).then_some(i as i128 * 1_000_000_007))

@@ -731,7 +731,7 @@ proptest! {
 
     #[test]
     fn floats_round_trip(x in any::<f64>().prop_filter("finite", |x| x.is_finite())) {
-        let r = crate::pyfmt::repr_f64(x);
+        let r = seis_xml::pyfmt::repr_f64(x);
         prop_assert_eq!(r.parse::<f64>().unwrap().to_bits(), x.to_bits());
     }
 }

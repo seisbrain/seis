@@ -1,6 +1,6 @@
 [package]
 name = "seis-stationxml"
-description = "FDSN StationXML reader (ObsPy semantics) building seis's response model"
+description = "FDSN StationXML reader (ObsPy semantics) and writer, building seis's response model"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

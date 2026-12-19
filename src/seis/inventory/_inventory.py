@@ -669,6 +669,60 @@ class Inventory(obspy.Inventory):
         inv.__dict__["_lazy"] = _View(src, tuple(networks))
         return inv
 
+    def write(self, path_or_file_object, format, **kwargs):
+        """
+        Write the inventory to a file.
+
+        An inventory read from StationXML by `seis.read_inventory()`, or a
+        selection of it, is written as StationXML with everything the file
+        has for its networks, stations and channels, as the file has it (the
+        schema version included), with elements out of the schema's order put
+        into it. ObsPy writes every other format, with options, and once the
+        inventory's ObsPy objects were used (they may have been changed).
+
+        Parameters
+        ----------
+        path_or_file_object : str, os.PathLike or file object
+            A path or a binary file object.
+        format : str
+            As in `obspy.core.inventory.inventory.Inventory.write()`
+            (``"STATIONXML"``, ...).
+        **kwargs
+            Passed on to ObsPy's writer of the format.
+        """
+        stationxml = str(format).upper() == "STATIONXML" and not kwargs
+        data = self._document() if stationxml else None
+        if data is None:
+            return super().write(path_or_file_object, format, **kwargs)
+        # (Not at the top: seis.io imports this module.)
+        from seis.io._source import write_bytes
+
+        write_bytes(path_or_file_object, data)
+
+    def _document(self) -> bytes | None:
+        """The StationXML file of the inventory, from the document it was read
+        from; None if it was not read by seis, or if it, or a channel of it,
+        may have been changed since."""
+        view = _view(self)
+        if view is None:
+            return None
+        src = view.source
+        members = view.members()
+        if src.channels and (members is None or not members.isdisjoint(src.channels)):
+            return None
+        own = {k: v for k, v in self.__dict__.items() if k != "_lazy"}
+        if own != src.header():
+            return None
+        if members is None:
+            return src.doc.write()
+        tree = view.tree()
+        kept = (
+            [n for n, _ in tree],
+            [s for _, stations in tree for s, _ in stations],
+            sorted(members),
+        )
+        return src.doc.write(*(np.array(k, dtype=np.int64) for k in kept))
+
     def get_response(self, seed_id, datetime):
         view = _view(self)
         if view is None or not isinstance(seed_id, str) or seed_id.count(".") != 3:

@@ -5,10 +5,10 @@
 
 use std::collections::HashSet;
 
-use seis_xml::xml_char;
+use seis_xml::pyfmt::{repr_f64, utc_str};
+use seis_xml::{escape_attribute, escape_text};
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::pyfmt::{repr_f64, utc_str};
 use crate::schema::{Cls, Kind, Write};
 use crate::store::{Cell, ColKind, Column, ExtraItem, ExtraValue, Store, columns};
 
@@ -135,35 +135,16 @@ fn clark(key: &str) -> Option<(&str, &str)> {
     key.strip_prefix('{')?.split_once('}')
 }
 
+fn not_xml(c: char) -> Error {
+    invalid(format!("character {c:?} cannot be written in XML"))
+}
+
 fn text_escape(out: &mut String, s: &str) -> Result<()> {
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\r' => out.push_str("&#13;"),
-            c if xml_char(c) => out.push(c),
-            c => return Err(invalid(format!("character {c:?} cannot be written in XML"))),
-        }
-    }
-    Ok(())
+    escape_text(out, s).map_err(not_xml)
 }
 
 fn attr_escape(out: &mut String, s: &str) -> Result<()> {
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            '\t' => out.push_str("&#9;"),
-            c if xml_char(c) => out.push(c),
-            c => return Err(invalid(format!("character {c:?} cannot be written in XML"))),
-        }
-    }
-    Ok(())
+    escape_attribute(out, s).map_err(not_xml)
 }
 
 struct Writer<'a> {

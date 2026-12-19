@@ -1,4 +1,4 @@
-//! An FDSN StationXML reader that reproduces ObsPy's.
+//! An FDSN StationXML reader that reproduces ObsPy's, and a writer.
 //!
 //! [`read`] parses a StationXML 1.0, 1.1 or 1.2 document into a
 //! [`Document`]: network, station and channel epochs with the attributes
@@ -9,7 +9,10 @@
 //! [`fragment`] cuts a network, station or channel out of the document so
 //! that ObsPy's own reader can build that part (seis's lazy
 //! ``Inventory``). Stations are parsed in parallel; the result does not
-//! depend on the number of threads.
+//! depend on the number of threads. [`write()`] writes a document that was
+//! read, or some of its networks, stations and channels, with everything
+//! the file says about them; [`write_new`] writes a new document of
+//! networks, stations and channels with coordinates.
 //!
 //! Each value follows ObsPy 1.5.2's reader (``obspy.io.stationxml.core``,
 //! and the ``Response._attempt_to_fix_units`` and response compilation
@@ -33,6 +36,7 @@ pub mod model;
 pub mod parse;
 pub mod text;
 pub mod time;
+pub mod write;
 
 #[cfg(test)]
 mod tests;
@@ -41,6 +45,7 @@ use std::borrow::Cow;
 
 pub use error::{Error, ErrorKind, Result};
 pub use model::Document;
+pub use write::{write, write_new};
 
 /// Read the StationXML document `bytes`: its text (decoded, without a byte
 /// order mark) and the [`Document`]. Stations are read in parallel on the

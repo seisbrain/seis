@@ -1,0 +1,280 @@
+"""
+Inventories written as StationXML by seis (`seis.inventory`, `seis.io`):
+ObsPy reads from them what it reads from the original file and from its own
+writer's file, they follow the FDSN schemas, and everything else in the
+original file is kept.
+"""
+
+from __future__ import annotations
+
+import io
+import pickle
+import random
+import warnings
+from pathlib import Path
+
+import numpy as np
+import obspy
+import pandas as pd
+import pytest
+from lxml import etree
+from obspy.io.stationxml.core import validate_stationxml
+from seis._seis import stationxml as _sx
+
+import seis
+import seis.io as sio
+from seis.inventory._inventory import _view
+
+
+def _files():
+    for path in sorted(Path(obspy.__path__[0]).rglob("*.xml")):
+        data = path.read_bytes()
+        if b"FDSNStationXML" in data[:2000] and len(data) < 3_000_000:
+            yield pytest.param(path, id=path.name)
+
+
+FILES = list(_files())
+
+
+def _read(data, reader=obspy.read_inventory):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return reader(io.BytesIO(data), format="STATIONXML")
+
+
+def _written(inv, **kwargs) -> bytes:
+    buf = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        inv.write(buf, format="STATIONXML", **kwargs)
+    return buf.getvalue()
+
+
+def _lazy(inv) -> bool:
+    return _view(inv) is not None
+
+
+def _valid(data: bytes) -> bool:
+    """Whether the FDSN schema of the file's version allows it."""
+    if etree.fromstring(data).get("schemaVersion") not in ("1.0", "1.1", "1.2"):
+        return False
+    return validate_stationxml(io.BytesIO(data))[0]
+
+
+def _infoset(element) -> tuple:
+    """An element without the white space between elements."""
+    text = element.text if len(element) == 0 else (element.text or "").strip()
+    return (
+        element.tag,
+        dict(element.attrib),
+        text,
+        [_infoset(e) for e in element if isinstance(e.tag, str)],
+    )
+
+
+@pytest.mark.parametrize("path", FILES)
+class TestObsPyFiles:
+    def test_whole(self, path):
+        data = path.read_bytes()
+        inv = _read(data, seis.read_inventory)
+        if not _lazy(inv):
+            pytest.skip("read by ObsPy")
+        ours = _written(inv)
+        assert _lazy(inv)
+        # ObsPy reads the same inventory as from the file.
+        assert _read(ours) == _read(data)
+        # A valid file stays valid.
+        if _valid(data):
+            assert _valid(ours)
+        # Written again, the same file.
+        assert _written(_read(ours, seis.read_inventory)) == ours
+
+    def test_selections(self, path):
+        data = path.read_bytes()
+        inv = _read(data, seis.read_inventory)
+        if not _lazy(inv):
+            pytest.skip("read by ObsPy")
+        original = _read(data)
+        for choice in (
+            {"channel": "*Z"},
+            {"station": "[A-M]*"},
+            {"network": "no such"},
+            {"starttime": obspy.UTCDateTime(2010, 1, 1), "keep_empty": True},
+        ):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                part = inv.select(**choice)
+                want = original.select(**choice)
+            assert _read(_written(part)) == want
+            assert _lazy(part)
+
+
+def test_keeps_what_obspy_has_no_place_for():
+    data = b"""<?xml version="1.0" encoding="ISO-8859-1"?>
+<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" xmlns:x="urn:x"
+ schemaVersion="1.1">
+  <Source>J\xf6rg</Source>
+  <Created>2020-01-01T00:00:00</Created>
+  <Network code="N" x:flag="1">
+    <x:note>kept <x:b/></x:note>
+    <Station code="S">
+      <!-- surveyed twice -->
+      <Latitude>1.50</Latitude><Longitude>2</Longitude><Elevation>3</Elevation>
+      <Site><Name>site</Name></Site>
+    </Station>
+  </Network>
+</FDSNStationXML>"""
+    ours = _written(seis.read_inventory(data))
+    assert "<Source>J\xf6rg</Source>".encode() in ours
+    for text in (b"surveyed twice", b"1.50", b'x:flag="1"', b"kept <x:b/>"):
+        assert text in ours
+    assert _infoset(etree.fromstring(ours)) == _infoset(etree.fromstring(data))
+
+
+def _shuffle(element, rng) -> None:
+    """Put the children of ``element``, at every depth, in a random order
+    (those of one name stay in order)."""
+    key = {name: rng.random() for name in {e.tag for e in element}}
+    for child in element:
+        _shuffle(child, rng)
+    element[:] = sorted(element, key=lambda e: key[e.tag])
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.1", "1.2"])
+def test_orders_elements_as_the_schema(version):
+    """Files with their elements in any order are written in the schema's."""
+    checked = 0
+    for param in FILES:
+        data = param.values[0].read_bytes()
+        root = etree.fromstring(data)
+        if root.get("schemaVersion") != version or not _valid(data):
+            continue
+        _shuffle(root, random.Random(checked))
+        shuffled = etree.tostring(root)
+        inv = _read(shuffled, seis.read_inventory)
+        if not _lazy(inv):
+            continue
+        ours = _written(inv)
+        assert _valid(ours)
+        assert _read(ours) == _read(data)
+        checked += 1
+    assert checked >= 2
+
+
+def test_changed_inventories_are_written_by_obspy(tmp_path):
+    path = FILES[0].values[0]
+    data = path.read_bytes()
+
+    def read():
+        return _read(data, seis.read_inventory)
+
+    inv = read()
+    inv.source = "me"
+    assert _read(_written(inv)).source == "me"
+    inv = read()
+    inv[0].code = "QQ"
+    assert _read(_written(inv))[0].code == "QQ"
+    # A channel handed out, in the inventory and in selections with it only.
+    inv = seis.read_inventory(TWO)
+    response = inv.get_response("N.A.00.HHZ", obspy.UTCDateTime(2020, 1, 1))
+    response.instrument_sensitivity.value = 7.0
+    assert b"kept" in _written(inv.select(channel="HHN"))
+    for changed in (inv.select(channel="HHZ"), inv):
+        out = _read(_written(changed))
+        assert out[0][0][0].response.instrument_sensitivity.value == 7.0
+    # Options are ObsPy's.
+    inv = seis.read_inventory(TWO)
+    assert b"<Channel" not in _written(inv, level="station")
+    with pytest.raises(TypeError, match="not int"):
+        seis.read_inventory(TWO).write(7, format="stationxml")
+
+
+def _channel(code: str) -> str:
+    return (
+        f'<Channel code="{code}" locationCode="00"><!-- kept -->'
+        "<Latitude>1</Latitude><Longitude>2</Longitude><Elevation>3</Elevation>"
+        "<Depth>0</Depth><Response><InstrumentSensitivity><Value>2</Value>"
+        "<Frequency>1</Frequency><InputUnits><Name>M/S</Name></InputUnits>"
+        "<OutputUnits><Name>V</Name></OutputUnits></InstrumentSensitivity>"
+        "</Response></Channel>"
+    )
+
+
+TWO = (
+    '<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">'
+    '<Source>s</Source><Created>2020-01-01T00:00:00</Created><Network code="N">'
+    '<Station code="A"><Latitude>1</Latitude><Longitude>2</Longitude>'
+    "<Elevation>3</Elevation><Site><Name>n</Name></Site>"
+    f"{_channel('HHZ')}{_channel('HHN')}</Station></Network></FDSNStationXML>"
+).encode()
+
+
+def test_files(tmp_path):
+    inv = seis.read_inventory(TWO)
+    for name in ("a.xml", "a.xml.gz"):
+        inv.write(tmp_path / name, format="stationxml")
+        assert seis.read_inventory(tmp_path / name) == seis.read_inventory(TWO)
+    sio.write_stations(inv.select(channel="HHN"), tmp_path / "b.xml")
+    assert (tmp_path / "b.xml").read_bytes().count(b"kept") == 1
+    copy = pickle.loads(pickle.dumps(inv))
+    assert _written(copy) == _written(seis.read_inventory(TWO))
+
+
+def _table() -> pd.DataFrame:
+    times = np.array(
+        ["2020-01-01", "NaT", "2021-01-01T01:02:03.000004567", "2022-01-01", "NaT"],
+        "datetime64[ns]",
+    )
+    return pd.DataFrame(
+        {
+            "network": ["XX", "YY", "XX", "XX", "Y&"],
+            "station": ["A", "B", "A", "A", "C"],
+            "location": ["00", "", "", "", ""],
+            "channel": ["HHZ", "", "HHN", "HHN", "BHZ"],
+            "latitude": [1.5, -90.0, 1.5, 1.6, 12.123456789],
+            "longitude": [2.0, 180.0, 2.0, 2.1, -170.0],
+            "elevation": [10.0, 1e-7, 10.0, 10.0, -5000.0],
+            "depth": [0.0, 0.0, 5.5, 5.5, 1e3],
+            "start_date": times,
+            "end_date": np.roll(times, -2),
+        }
+    )
+
+
+def test_tables_as_obspy_writes_them():
+    """The file of a table: valid, and the one ObsPy writes of the networks
+    read from it, but for the names of the programs."""
+    buf = io.BytesIO()
+    sio.write_stations(_table(), buf, format="stationxml")
+    ours = buf.getvalue()
+    assert _valid(ours)
+    inv = _read(ours)
+    assert inv.module == f"seis {seis.__version__}" and inv.source == "seis"
+    assert _written(inv) == ours
+    assert [n.code for n in inv] == ["XX", "YY", "Y&"]
+    assert [len(s) for n in inv for s in n] == [3, 0, 1]
+    got = sio.read_stations(ours)
+    want = seis.core.channel_table(_table().sort_values("network", kind="stable"))
+    pd.testing.assert_frame_equal(
+        got.sort_values([*got.columns[:4], "latitude"], ignore_index=True),
+        want.assign(start_date=want["start_date"].dt.round("us"),
+                    end_date=want["end_date"].dt.round("us"))
+        .sort_values([*got.columns[:4], "latitude"], ignore_index=True),
+    )  # fmt: skip
+
+
+def test_tables_in_obspys_other_formats(tmp_path):
+    table = _table().query("channel != ''")
+    sio.write_stations(table, tmp_path / "s.txt", format="STATIONTXT", level="channel")
+    lines = (tmp_path / "s.txt").read_text().splitlines()[1:]
+    assert sorted(line.split("|")[1] for line in lines) == ["A", "A", "A", "C"]
+
+
+def test_binding_checks_its_input():
+    doc = _sx.parse(TWO)
+    ints = lambda *v: np.array(v, dtype=np.int64)  # noqa: E731
+    assert doc.write(ints(0), ints(0), ints(1)).count(b"kept") == 1
+    assert doc.write(channels=ints()).count(b"<Channel") == 0
+    for bad in ((ints(1),), (ints(0), ints(-1)), (ints(0), ints(0), ints(1, 0))):
+        with pytest.raises(ValueError, match=r"out of range|not ascending"):
+            doc.write(*bad)

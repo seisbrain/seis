@@ -230,13 +230,22 @@ def _clip_samples(value) -> int:
     return int(value)
 
 
-def _flat_samples(data: np.ndarray, mask: np.ndarray | None = None) -> int:
+def _flat_samples(
+    data: np.ndarray,
+    mask: np.ndarray | None = None,
+    extremes: tuple[float, float] | None = None,
+) -> int:
     """
     The flat-top samples of ``data`` (`clipped_traces()`), masked samples
     (``mask``) and non-finite ones being gaps: those at its largest or
     smallest value (within 1e-9 of the peak, for records scaled by a
     gain), or, if more, those in noisy plateaus at either
     (`_plateaus()`); 0 for a constant record or one without valid samples.
+    With ``extremes``, the largest and smallest values of the whole record
+    that ``data`` is a window of, a plateau is found only among the
+    samples within 2 % of the record's range of the record's extreme on
+    its side: a digitizer saturates only there, and a quiet window's
+    broad noisy trough is no clip.
     """
     data = np.asarray(data, dtype=np.float64)
     valid = np.isfinite(data)
@@ -252,16 +261,21 @@ def _flat_samples(data: np.ndarray, mask: np.ndarray | None = None) -> int:
     exact = max((values >= hi - tol).sum(), (values <= lo + tol).sum())
     median = float(np.median(values))
     band = _FLAT_BAND * (hi - lo)
+    floor = (-np.inf, -np.inf)
+    if extremes is not None:
+        top, bottom = extremes
+        near = 2.0 * _FLAT_BAND * (top - bottom)
+        floor = (top - near, -(bottom + near))
     return int(
         max(
             exact,
-            _plateaus(data, valid, median, hi - median, band, 1.0),
-            _plateaus(data, valid, median, median - lo, band, -1.0),
+            _plateaus(data, valid, median, hi - median, band, 1.0, floor[0]),
+            _plateaus(data, valid, median, median - lo, band, -1.0, floor[1]),
         )
     )
 
 
-def _plateaus(data, valid, median, top, band, sign) -> int:
+def _plateaus(data, valid, median, top, band, sign, floor=-np.inf) -> int:
     """
     The samples of ``data`` in noisy plateaus at its extreme on one side
     (``sign`` 1: the largest value, ``top`` above the median; -1: the
@@ -275,12 +289,13 @@ def _plateaus(data, valid, median, top, band, sign) -> int:
     extreme is within four ``band`` of the median: that side has no
     excursion (a quiet baseline below one-sided peaks, or a record
     saturated most of the time, which only its samples at the extreme
-    can show).
+    can show). Only samples at or beyond ``floor`` (times ``sign``) make
+    runs.
     """
     if top <= 4.0 * band:
         return 0
-    stay = sign * median + top - 2.0 * band
-    enter = stay + band
+    enter = sign * median + top - band
+    stay = max(enter - band, floor)
     # (Compared with the sign, not on a negated copy of a long record.)
     above = (data >= stay if sign > 0 else data <= -stay) & valid
     edges = np.flatnonzero(np.diff(above, prepend=False, append=False))
@@ -342,8 +357,8 @@ def _next(stop: np.ndarray, start: int, step: int, room: int) -> int:
 def _warn_clipped(names: list[str], clip_samples: int, what: str) -> None:
     aw.warn_events(
         ClippedWarning,
-        f"flat-topped (at least {clip_samples} samples on a flat top: "
-        f"clipped?) left out{what}",
+        f"flat-topped (at least {clip_samples} samples at or near their "
+        f"largest or smallest value: clipped?) left out{what}",
         names,
         noun="record(s)",
         count=len(names),
@@ -383,10 +398,11 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     wave's shape) unless their samples sit exactly at full scale; noisy
     plateaus of fewer than 5 samples (clipped signals above about a tenth
     of the sampling rate); and noisy plateaus on the median's side (a
-    record saturated most of the time). It takes a smooth wave whose top
-    stays within 2 % of its peak for 40 % of its half cycle (a
-    flat-topped wave, such as a sine with a third harmonic of a ninth of
-    its amplitude) for a clipped one. Run it on the raw
+    record saturated most of the time). It can take a noisy smooth wave
+    whose top stays within 2 % of its peak for 40 % of its half cycle (a
+    flat-topped wave, such as ``tanh(3 sin(2 pi f t))`` sampled 50 times
+    a cycle) for a clipped one; a sine with a third harmonic of a ninth
+    of its amplitude, the flattest such sum, is not. Run it on the raw
     records (counts): removing the response (a deconvolution with a
     high-pass) bends the flat tops, so response-removed records hide most
     clipping.
@@ -415,9 +431,14 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     extreme for many samples, and a record constant but for a few spikes
     sits at its median extreme. `spectra()` and `wood_anderson()` apply the
     same test to the records they are given and leave the flat-topped
-    ones out with a `ClippedWarning`. SourceSpec detects clipping from
-    the shape of the amplitude distribution instead (About source
-    parameters).
+    ones out with a `ClippedWarning`: `wood_anderson()` to each trace,
+    `spectra()` to each signal window. In a window, the 1 % and 2 % bands
+    are of the window's range, and a noisy plateau is found only among
+    the samples within 2 % of the channel's whole range (all its traces
+    in the stream) of the channel's extreme on that side: a quiet
+    window's broad noisy trough is no clip. SourceSpec
+    detects clipping from the shape of the amplitude distribution instead
+    (About source parameters).
 
     Examples
     --------
@@ -1034,8 +1055,9 @@ def spectra(
         The stream's ground motion: ``"displacement"`` (m),
         ``"velocity"`` (m/s, default) or ``"acceleration"`` (m/s²).
     clip_samples : int, optional
-        Flat-top samples of a signal window (`clipped_traces()`) that make
-        it clipped (default 10; 0: no check).
+        Flat-top samples of a signal window (`clipped_traces()`; a noisy
+        plateau only near the extremes of the channel's whole record) that
+        make it clipped (default 10; 0: no check).
     **kwargs
         Unknown keywords raise ``TypeError``.
 
@@ -1085,7 +1107,7 @@ def spectra(
     rows = _spectra_rows(tables, traces, phase, window_length, pre, noise_pre)
     data, rates = _trace_inputs(traces)
     if clip:
-        rows = _unclipped(rows, data, rates, clip)
+        rows = _unclipped(rows, data, rates, [tr.id for tr in traces], clip)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
     out = _src.spectra(
         data,
@@ -1101,12 +1123,20 @@ def spectra(
     return _spectra_dataset(rows, out, phase)
 
 
-def _unclipped(rows: list[dict], data, rates, clip: int) -> list[dict]:
+def _unclipped(rows: list[dict], data, rates, ids, clip: int) -> list[dict]:
     """
     The rows of `spectra()` without the instruments (groups) of which a
-    channel's signal window is flat-topped, with one `ClippedWarning`;
-    the groups renumbered.
+    channel's signal window is flat-topped, its noisy plateaus found only
+    near the extremes of the channel's whole record (``ids``: of each
+    trace in ``data``; all its traces, split at gaps or not;
+    `_flat_samples()`), with one `ClippedWarning`; the groups renumbered.
     """
+    extremes: dict[str, tuple[float, float]] = {}
+    for d, name in zip(data, ids, strict=True):
+        finite = d[np.isfinite(d)]
+        if len(finite):
+            top, bottom = extremes.get(name, (-np.inf, np.inf))
+            extremes[name] = (max(top, finite.max()), min(bottom, finite.min()))
     clipped, names = set(), []
     for r in rows:
         d, rate = data[r["trace"]], rates[r["trace"]]
@@ -1117,7 +1147,8 @@ def _unclipped(rows: list[dict], data, rates, clip: int) -> list[dict]:
             continue  # no window (the spectrum's status says why)
         start = int(np.copysign(np.floor(abs(s * rate) + 0.5), s * rate))
         n = int(np.floor((e - s) * rate + 0.5)) + 1
-        if _flat_samples(d[max(start, 0) : max(start + n, 0)]) >= clip:
+        window = d[max(start, 0) : max(start + n, 0)]
+        if _flat_samples(window, extremes=extremes.get(ids[r["trace"]])) >= clip:
             clipped.add(r["group"])
             names.append(
                 f"{r['event_id']}:{r['network']}.{r['station']}."

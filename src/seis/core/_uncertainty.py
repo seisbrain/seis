@@ -4,11 +4,14 @@ that needs a sigma from a catalog's uncertainty and its confidence level.
 
 seis writes an uncertainty with the confidence level that says what it is
 (`ONE_SIGMA` for a standard deviation, 95 for HypoDD's 1.96 sigma,
-`MAD_LEVEL` for GrowClust's bootstrap median absolute deviation).
+`MAD_LEVEL` for GrowClust's bootstrap median absolute deviation). The level
+of a horizontal ellipse is its coverage in two dimensions (95 for HypoDD's
+2.4477 sigma, `ONE_SIGMA` for NonLinLoc's 1.515 sigma).
 """
 
 from __future__ import annotations
 
+import math
 from statistics import NormalDist
 
 import numpy as np
@@ -31,30 +34,39 @@ ONE_SIGMA_TOLERANCE = 0.05
 MAD_LEVEL = 50.0
 
 
-def standard_deviation(uncertainty, confidence_level) -> np.ndarray:
+def standard_deviation(uncertainty, confidence_level, dimensions=1) -> np.ndarray:
     """
     Standard deviations (float64) of uncertainties given at confidence
     levels (%; arrays that broadcast).
 
-    An uncertainty at level p is taken as the half-width of a Gaussian's
-    central p% interval and divided by its normal quantile (1.959964 at
-    95%, 0.674490 at 50%, so a median absolute deviation becomes 1.4826
-    times itself). An uncertainty at a one-sigma level as catalogs round
-    it (68.27, 68.3; within `ONE_SIGMA_TOLERANCE` of 68.2689), without a
-    level (NaN), or with one outside (0, 100), is taken as one standard
-    deviation, unchanged. NaN uncertainties stay NaN.
+    With ``dimensions=1`` (one quantity, such as a depth), an uncertainty
+    at level p is taken as the half-width of a Gaussian's central p%
+    interval and divided by its normal quantile (1.959964 at 95%, 0.674490
+    at 50%, so a median absolute deviation becomes 1.4826 times itself);
+    one at a one-sigma level as catalogs round it (68.27, 68.3; within
+    `ONE_SIGMA_TOLERANCE` of 68.2689) is unchanged. With ``dimensions=2``
+    (the semi-axes of a horizontal ellipse), it is taken as the semi-axis
+    of the ellipse that holds p% of a two-dimensional Gaussian and divided
+    by sqrt(-2 ln(1 - p/100)) (2.447747 at 95%, 1.515195 at 68.27%). An
+    uncertainty without a level (NaN), or with one outside (0, 100), is
+    taken as one standard deviation, unchanged. NaN uncertainties stay NaN.
+    ``ValueError`` for other dimensions.
     """
+    if dimensions not in (1, 2):
+        raise ValueError(f"dimensions must be 1 or 2, got {dimensions!r}")
     value = np.asarray(uncertainty, dtype=np.float64)
     level = np.asarray(confidence_level, dtype=np.float64)
     value, level = np.broadcast_arrays(value, level)
-    one = np.abs(level - _EXACT_ONE_SIGMA) <= ONE_SIGMA_TOLERANCE
-    known = (level > 0.0) & (level < 100.0) & ~one
+    known = (level > 0.0) & (level < 100.0)
+    if dimensions == 1:
+        known &= np.abs(level - _EXACT_ONE_SIGMA) > ONE_SIGMA_TOLERANCE
     factor = np.ones(value.shape)
     levels, where = np.unique(level[known], return_inverse=True)
-    quantiles = np.array(
-        [NormalDist().inv_cdf(0.5 + p / 200.0) for p in levels], dtype=np.float64
-    )
-    factor[known] = quantiles[where]
+    if dimensions == 1:
+        scale = [NormalDist().inv_cdf(0.5 + p / 200.0) for p in levels]
+    else:
+        scale = [math.sqrt(-2.0 * math.log1p(-p / 100.0)) for p in levels]
+    factor[known] = np.array(scale, dtype=np.float64)[where]
     return value / factor
 
 

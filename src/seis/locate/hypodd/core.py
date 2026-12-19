@@ -681,6 +681,8 @@ def ph2dt_differential_times(
     (`seis.core.stations.StationLookup`); HypoDD has one position per station
     code, that of the station's first pick's sensor (a
     `seis.core.warnings.StationPositionWarning` where other picks' are elsewhere).
+    Picks that fit several positions of their station (without channel codes, or at
+    a time no epoch holds) are used at its first listed channel with coordinates.
     The P and S picks (`seis.core.select.phase_picks()`; the first per event,
     station and phase) of events with a complete reference origin (preferred, else
     last) at known stations are paired.
@@ -1133,8 +1135,10 @@ def relocate_tables(
     `seis.core.stations.channel_table()`. Each station takes the position of the
     sensor of its first differential time (its elevation less its burial depth): the
     row's channel and location (`seis.core.stations.StationLookup`) at the origin time
-    of its first event. Events relocated above the top of ``velocity_model`` are air
-    quakes, and stations below it are put on it.
+    of its first event. Rows that fit several positions of their station (files have no
+    channel codes) are used at its first listed channel with coordinates. Events
+    relocated above the top of ``velocity_model`` are air quakes, and stations below it
+    are put on it.
 
     ``differential_times`` is the differential time table of the
     [io guide](../user-guide/io.qmd#differential-times):
@@ -1336,8 +1340,10 @@ def relocate(
     `seis.core.stations.channel_table()`. Each station takes the position of the
     sensor of its first differential time (its elevation less its burial depth): the
     row's channel and location (`seis.core.stations.StationLookup`) at the origin time
-    of its first event. Events relocated above the top of ``velocity_model`` are air
-    quakes, and stations below it are put on it.
+    of its first event. Rows that fit several positions of their station (files have no
+    channel codes) are used at its first listed channel with coordinates. Events
+    relocated above the top of ``velocity_model`` are air quakes, and stations below it
+    are put on it.
 
     ``differential_times`` is the differential time table of the
     [io guide](../user-guide/io.qmd#differential-times):

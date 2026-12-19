@@ -50,6 +50,7 @@ from seis.core import to_obspy
 from seis.core._relative import DT_COLUMNS, catalog_differential_times
 from seis.core.stations import channel_table, station_table
 from seis.core.velocity import layered_model
+from seis.core.warnings import StationPositionWarning
 from seis.examples import make_synthetic
 from seis.locate.hypodd import io
 from seis.test.reference import hypodd as reference
@@ -416,6 +417,29 @@ def test_moved_stations_match(noisy, tmp_path):
     compare(ours, theirs, 2.9, 2.1)
     again = io.read_stations(tmp_path / "dt" / "station.dat")
     pd.testing.assert_frame_equal(again, here)
+
+
+def test_data_without_channel_codes_match(noisy, tmp_path):
+    """Differential times without channel codes, as in dt.ct files, at
+    stations with two sensors 100 m apart in depth: both programs use them
+    all, at the first listed, and relocate as with one sensor."""
+    table = channel_table(noisy.inventory)
+    sensors = [table.assign(location="00"), table.assign(location="10", depth=100.0)]
+    both = pd.concat(sensors)
+    dt = hypodd.ph2dt_differential_times(noisy.catalog, table, **PH)
+    dt = dt.assign(location="", channel="")
+    args = (noisy.catalog, both, noisy.model)
+    kw = dict(SMALL, solver="lsqr")
+    with pytest.warns(StationPositionWarning, match="do not say which"):
+        ours = hypodd.relocate(*args, differential_times=dt, **kw)
+    with pytest.warns(StationPositionWarning, match="do not say which"):
+        theirs = reference.relocate(*args, catalog_dt=dt, workdir=tmp_path, **kw)
+    # The caps of test_moved_stations_match, whose table this is.
+    compare(ours, theirs, 2.9, 2.1)
+    here = io.read_stations(tmp_path / "station.dat")
+    np.testing.assert_allclose(
+        here["elevation"], table.drop_duplicates("station")["elevation"]
+    )
 
 
 def test_reference_reads_travel_time_columns(noisy, tmp_path):

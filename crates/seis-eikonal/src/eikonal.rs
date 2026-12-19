@@ -56,8 +56,8 @@ pub fn check_slowness<'a>(hs: impl Iterator<Item = &'a f64>, shape: &[usize]) ->
         }
         max = max.max(v);
     }
-    let extent: usize = shape.iter().sum();
-    if max * extent as f64 > f64::from(f32::MAX) / 16.0 {
+    let extent: f64 = shape.iter().map(|&n| n as f64).sum();
+    if max * extent > f64::from(f32::MAX) / 16.0 {
         return Err(EikonalError::Eikonal(format!(
             "slowness {max} too large for float32 times"
         )));
@@ -91,6 +91,21 @@ pub(crate) const fn other_axes(a: usize) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slowness_of_any_shape_is_checked() {
+        check_slowness([0.0, 0.2].iter(), &[2, 3]).unwrap();
+        for (hs, shape) in [
+            (f64::NAN, 2),
+            (-0.1, 2),
+            (1e-310, 2),
+            (1e300, 2),
+            (0.2, usize::MAX),
+        ] {
+            let err = check_slowness([hs].iter(), &[shape, usize::MAX / 2]).unwrap_err();
+            assert!(matches!(err, EikonalError::Eikonal(_)), "{err}");
+        }
+    }
 
     #[test]
     fn source_cells_at_nodes_and_between() {

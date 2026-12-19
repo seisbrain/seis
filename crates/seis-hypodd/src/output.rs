@@ -10,7 +10,7 @@
 
 use std::fmt::Write as _;
 
-use crate::data::{Col, EventsRef, MAX_DIFF_TIMES, MAX_EVENTS, StationsRef};
+use crate::data::{Col, EventsRef, MAX_EVENTS, StationsRef};
 use crate::error::{Error, Result};
 use crate::io::{epoch, float, num, optional, records, required};
 use crate::relocate::{DataResiduals, EventResults, EventStatus, StationResiduals};
@@ -261,7 +261,7 @@ impl DataResiduals {
 /// ids and `codes` the station codes the rows refer to.
 pub fn format_res(r: &ResidualColumns<'_>, ids: Col<'_, i64>, codes: &[String]) -> Result<String> {
     const T: &str = "residuals";
-    let rows = Rows::checked(T, r.station.len(), MAX_DIFF_TIMES)?;
+    let rows = Rows::unlimited(T, r.station.len());
     let n = rows.count();
     for (c, len) in [
         ("event_1", r.ev1.len()),
@@ -345,7 +345,7 @@ pub fn format_sta(
     const T: &str = "station_residuals";
     stations.validate()?;
     require_len("stations.code", codes.len(), stations.len())?;
-    let rows = Rows::checked(T, r.station.len(), MAX_DIFF_TIMES)?;
+    let rows = Rows::unlimited(T, r.station.len());
     let n = rows.count();
     for (c, len) in [
         ("n_cc_p", r.n_cc_p.len()),

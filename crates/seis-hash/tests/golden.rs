@@ -12,7 +12,7 @@
 //!   quality values must be equal, NaN must be NaN, and other floats must
 //!   be within [`tolerance`];
 //! - exact digests [`GOLDEN`] of every column, bit for bit, only when
-//!   ``SEIS_GOLDEN_EXACT`` is on (set, not empty, not ``0``) on linux
+//!   ``SEIS_GOLDEN_EXACT`` is on ([`seis_core::env::flag`]) on linux
 //!   x86-64; otherwise a mismatch prints a note, and setting it on another
 //!   platform prints that the exact check was skipped. Other math libraries
 //!   (or glibc's non-FMA code path) change the last bits of some results.

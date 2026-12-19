@@ -19,7 +19,6 @@ use seis_check::{
     require_len,
 };
 use seis_core::rng::Rng;
-use seis_core::units::in_m;
 
 use crate::GridGeometry;
 use crate::Projection;
@@ -347,7 +346,7 @@ impl LocateConfig {
         self.grid.validate()?;
         let g = &self.gaussian;
         nonnegative("LOCGAU sigma_t", g.sigma_t)?;
-        finite("LOCGAU corr_len", in_m(g.corr_len))?;
+        finite("LOCGAU corr_len", g.corr_len)?;
         if let Some(g) = self.gaussian2
             && !(g.fraction >= 0.0 && g.min >= 0.0 && g.max >= g.min && g.max.is_finite())
         {

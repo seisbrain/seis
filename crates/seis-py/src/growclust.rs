@@ -28,6 +28,7 @@ use numpy::ndarray::{Array1, Array2, ArrayView, ArrayView1, Dimension, aview1};
 use numpy::{PyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
+use seis_check::CheckError;
 use seis_growclust::{
     Config, Datum, DiffTimes, Events, GridKind, GrowClust3DOptions, Norm, Output, SampleType,
     ShallowMode, StationGrids, Stations, TdifFormat, TravelTimeGrid, TravelTimeModel,
@@ -94,7 +95,9 @@ macro_rules! code {
     ($t:ty) => {
         impl Setting for $t {
             fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-                <$t>::from_code(i64::get(value, name)?).map_err(|e| bad(name, e))
+                let name = name.to_string();
+                <$t>::from_code(i64::get(value, &name)?)
+                    .map_err(|e| value_error(CheckError { name, ..e }))
             }
             fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
                 self.code().put(py)
@@ -906,7 +909,7 @@ fn grid_index(
 ) -> PyResult<Vec<Option<usize>>> {
     let v = view(a, name)?;
     seis_check::require_len(name, v.len(), n_stations).map_err(value_error)?;
-    let rule = format!("must be -1 (none) or below the number of grids {n_grids}");
+    let rule = format!("must be -1 (none), or at least 0 and below the number of grids {n_grids}");
     let in_grids = |i: i64| usize::try_from(i).ok().filter(|&i| i < n_grids);
     seis_check::each(name, v, &rule, |&i| i == -1 || in_grids(i).is_some()).map_err(value_error)?;
     Ok(v.iter().map(|&i| in_grids(i)).collect())

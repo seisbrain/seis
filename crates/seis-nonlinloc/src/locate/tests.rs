@@ -1350,3 +1350,14 @@ fn location_pins_catch_changes() {
         crate::testutil::nudge_two_unsampled(v)
     }));
 }
+
+#[test]
+fn any_finite_correlation_length_is_valid() {
+    // (1e306 km is infinite in metres.)
+    let mut c = config(oct(), Method::GauAnalytic);
+    c.gaussian.corr_len = 1e306;
+    c.validate().unwrap();
+    c.gaussian.corr_len = f64::INFINITY;
+    let err = c.validate().unwrap_err().to_string();
+    assert_eq!(err, "LOCGAU corr_len: must be finite, got inf");
+}

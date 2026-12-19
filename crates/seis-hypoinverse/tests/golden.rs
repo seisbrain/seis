@@ -10,7 +10,7 @@
 //!   by element. Integer, letter and flag values match exactly, NaN matches
 //!   NaN, and float values match within [`tolerance`];
 //! - exact digests [`GOLDEN`] of every column, bit for bit, only when
-//!   ``SEIS_GOLDEN_EXACT`` is on (set, not empty, not ``0``) on linux
+//!   ``SEIS_GOLDEN_EXACT`` is on ([`seis_core::env::flag`]) on linux
 //!   x86-64; otherwise a mismatch prints a note. Other math libraries (or
 //!   glibc's non-FMA code path) change the last bits of some results.
 //!
@@ -35,6 +35,7 @@ mod common;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use common::synth::{self, SynthTrial};
 use seis_core::env::flag;
@@ -319,8 +320,11 @@ const GOLDEN: &[(&str, [u64; 2])] = &[
     ("crh_fixed_depth", [0x7c2a4e99c7318fd0, 0x446d437570cf5b30]),
 ];
 
-/// The digest of one case and mode, its pins and those of its fixture.
+/// The result of one case and mode, with the first pick time of each
+/// event, its digest, its pins and those of its fixture.
 struct Run {
+    out: Locations,
+    reference: Vec<f64>,
     digest: u64,
     got: Pins,
     want: Pins,
@@ -350,7 +354,8 @@ fn run_cases() -> Vec<(&'static str, [Run; 2])> {
                     "{} legacy={legacy}: one thread differs from all threads",
                     case.name
                 );
-                (d, pins(&out, &reference))
+                let p = pins(&out, &reference);
+                (out, d, p)
             });
             let path = fixture_path(case.name);
             if flag("SEIS_GOLDEN_PRINT") {
@@ -359,7 +364,7 @@ fn run_cases() -> Vec<(&'static str, [Run; 2])> {
                      SEIS_GOLDEN_PRINT=1.\n",
                     case.name
                 );
-                for ((_, p), mode) in got.iter().zip(MODES) {
+                for ((_, _, p), mode) in got.iter().zip(MODES) {
                     text.push_str(&format!("mode {mode}\n"));
                     p.write_rows(&mut text);
                 }
@@ -368,21 +373,30 @@ fn run_cases() -> Vec<(&'static str, [Run; 2])> {
             let text = read_gz(&path);
             let mut fixture = read_fixture(&text);
             let mut modes = MODES.iter();
-            let runs = got.map(|(digest, got)| {
-                let want = fixture.remove(modes.next().unwrap()).unwrap();
-                Run { digest, got, want }
+            let runs = got.map(|(out, digest, got)| Run {
+                out,
+                reference: reference.clone(),
+                digest,
+                got,
+                want: fixture.remove(modes.next().unwrap()).unwrap(),
             });
             (case.name, runs)
         })
         .collect()
 }
 
+/// [`run_cases`], once for all tests.
+fn runs() -> &'static [(&'static str, [Run; 2])] {
+    static RUNS: OnceLock<Vec<(&'static str, [Run; 2])>> = OnceLock::new();
+    RUNS.get_or_init(run_cases)
+}
+
 #[test]
 fn outputs_match_golden_results() {
-    let results = run_cases();
+    let results = runs();
     if flag("SEIS_GOLDEN_PRINT") {
         println!("const GOLDEN: &[(&str, [u64; 2])] = &[");
-        for (name, [d, l]) in &results {
+        for (name, [d, l]) in results {
             println!(
                 "    (\"{name}\", [{:#018x}, {:#018x}]),",
                 d.digest, l.digest
@@ -415,7 +429,7 @@ fn pins_catch_changes() {
     // column, in every case and mode. Columns with repeated values (delays,
     // rounded values) have swaps that cancel in position-weighted sums.
     let mut cancelling = 0;
-    for (name, runs) in run_cases() {
+    for (name, runs) in runs() {
         for (r, mode) in runs.iter().zip(MODES) {
             let case = format!("{name} {mode}");
             cancelling += r
@@ -424,4 +438,46 @@ fn pins_catch_changes() {
         }
     }
     assert!(cancelling >= 14, "only {cancelling} cancelling swaps");
+}
+
+#[test]
+fn pins_hold_every_column_of_a_result() {
+    // A change in the result itself reaches the pins: the last value of
+    // each column, and changes found by review (2026-12-14) to pass the
+    // earlier pins (256 sampled pick rows and 4 random-weight sums): two
+    // delays outside the sample, and five distances moved along a null
+    // vector of the sums.
+    let (name, [r, _]) = &runs()[0];
+    assert_eq!(*name, "crh_sal");
+    let caught = |column: &str, out: &Locations| {
+        let bad = pins(out, &r.reference).mismatches(&r.want, column_tolerance);
+        let found = bad.len() == 1 && bad[0].starts_with(&format!("{column}["));
+        assert!(found, "{column}: {bad:?}");
+    };
+    macro_rules! change_last {
+        ($where:expr, $change:expr, $($column:ident)*) => {$(
+            let mut out = r.out.clone();
+            $change(out.$column.iter_mut().filter($where).last().unwrap());
+            caught(stringify!($column), &out);
+        )*};
+    }
+    change_last!(|x| x.is_finite(), |x: &mut f64| *x += 1e-6,
+        origin_time latitude longitude depth model_depth depth_datum rms erh erz gap
+        min_distance trial_depth error_axis_length error_axis_azimuth error_axis_dip
+        covariance singular_values pick_residual pick_weight pick_distance pick_azimuth
+        pick_takeoff pick_travel_time pick_delay pick_importance);
+    change_last!(|_| true, |x: &mut i64| *x += 1,
+        status invalid_pick datum_stations n_weighted n_s_weighted n_valid iterations n_free);
+    change_last!(|_| true, |x: &mut u8| *x ^= 1, remark quality);
+    change_last!(|_| true, |x: &mut bool| *x = !*x, stopped_far pick_skipped);
+    let mut out = r.out.clone();
+    out.pick_delay[5] += 1e-6;
+    out.pick_delay[1231] -= 1e-6;
+    caught("pick_delay", &out);
+    let mut out = r.out.clone();
+    let rows = [3, 610, 1198, 1797, 2397];
+    for (k, dx) in rows.into_iter().zip([-0.127, -0.178, 0.139, 0.5, -0.201]) {
+        out.pick_distance[k] += dx;
+    }
+    caught("pick_distance", &out);
 }

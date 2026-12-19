@@ -19,10 +19,9 @@ use seis_testsupport::scratch_dir;
 const TOLERANCE: f64 = 5e-4;
 
 fn bin_dir() -> Option<PathBuf> {
-    for p in ["hprep96", "hspec96", "hpulse96"] {
-        program(p)?;
-    }
-    program("hspec96").map(|p| p.parent().unwrap().to_path_buf())
+    program("hprep96")?;
+    program("hpulse96")?;
+    Some(program("hspec96")?.parent()?.to_path_buf())
 }
 
 /// The model96 file of `model` (km, km/s, g/cm³; Q, 0 for none).

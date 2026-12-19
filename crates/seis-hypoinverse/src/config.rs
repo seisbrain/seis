@@ -227,18 +227,27 @@ impl Config {
         }
         for (name, v) in [
             ("reading_error", self.reading_error),
-            ("min_adjustment", self.min_adjustment),
             ("min_rms_change", self.min_rms_change),
-            ("damping.dzmax", self.damping.dzmax),
             ("damping.damp", self.damping.damp),
-            ("damping.dxmax", self.damping.dxmax),
-            ("damping.d2far", self.damping.d2far),
         ] {
             positive(name, v)?;
         }
+        // (Lengths are km here, and m in the messages.)
+        for (name, km) in [
+            ("min_adjustment", self.min_adjustment),
+            ("damping.dzmax", self.damping.dzmax),
+            ("damping.dxmax", self.damping.dxmax),
+            ("damping.d2far", self.damping.d2far),
+        ] {
+            let ok = km.is_finite() && km > 0.0;
+            require(name, in_m(km), ok, "must be finite and positive")?;
+        }
+        let dxfix = self.damping.dxfix;
+        let ok = dxfix.is_finite() && dxfix >= 0.0;
+        let rule = "must be finite and not negative";
+        require("damping.dxfix", in_m(dxfix), ok, rule)?;
         for (name, v) in [
             ("rms_error_factor", self.rms_error_factor),
-            ("damping.dxfix", self.damping.dxfix),
             ("damping.eigtol", self.damping.eigtol),
             ("damping.rback", self.damping.rback),
             ("s_weight", self.s_weight),
@@ -251,7 +260,6 @@ impl Config {
         ] {
             within(name, v, 0.0, 1.0)?;
         }
-        let rule = "must be finite and not negative";
         each("code_weights", &self.code_weights, rule, |w| {
             w.is_finite() && *w >= 0.0
         })?;
@@ -304,6 +312,30 @@ mod tests {
         Config::default().validate().unwrap();
         Config::hypoinverse().validate().unwrap();
         assert_eq!(Config::default().trial_depths, vec![5.0]);
+    }
+
+    #[test]
+    fn messages_give_lengths_in_metres() {
+        let message = |change: fn(&mut Config)| {
+            let mut c = Config::default();
+            change(&mut c);
+            c.validate().unwrap_err().to_string()
+        };
+        let want = "damping.dxfix: must be finite and not negative, got -1000";
+        assert_eq!(message(|c| c.damping.dxfix = -1.0), want);
+        let want = "min_adjustment: must be finite and positive, got -40";
+        assert_eq!(message(|c| c.min_adjustment = -0.04), want);
+        for change in [
+            (|c| c.damping.dzmax = 0.0) as fn(&mut Config),
+            |c| c.damping.dxmax = f64::NAN,
+            |c| c.damping.d2far = f64::INFINITY,
+        ] {
+            message(change);
+        }
+        // (A length that only overflows in metres is valid.)
+        let mut c = Config::default();
+        c.damping.dxmax = 1e306;
+        c.validate().unwrap();
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Algorithm parameters: the numeric lines of the control file plus the
 //! auxiliary parameters of `grow_params.f90` (the namelist).
 
-use seis_check::{check_size, finite, nonnegative, positive, require};
+use seis_check::{CheckError, check_size, finite, nonnegative, positive, require};
 use seis_core::units::in_m;
 
 use crate::error::{GrowClustError, Result};
@@ -28,15 +28,12 @@ impl Norm {
     }
 
     /// Norm from its `irelonorm` code.
-    pub fn from_code(code: i64) -> Result<Self> {
+    pub fn from_code(code: i64) -> std::result::Result<Self, CheckError> {
         match code {
             1 => Ok(Norm::L1),
             2 => Ok(Norm::L2),
             3 => Ok(Norm::RobustL2),
-            _ => Err(GrowClustError::param(
-                "irelonorm",
-                format!("must be 1, 2 or 3, got {code}"),
-            )),
+            _ => Err(CheckError::value("irelonorm", "must be 1, 2 or 3").got(code)),
         }
     }
 }
@@ -62,14 +59,11 @@ impl SampleType {
     }
 
     /// Sample type from its `samp_type` code.
-    pub fn from_code(code: i64) -> Result<Self> {
+    pub fn from_code(code: i64) -> std::result::Result<Self, CheckError> {
         match code {
             1 => Ok(SampleType::PerPair),
             2 => Ok(SampleType::Global),
-            _ => Err(GrowClustError::param(
-                "samp_type",
-                format!("must be 1 or 2, got {code}"),
-            )),
+            _ => Err(CheckError::value("samp_type", "must be 1 or 2").got(code)),
         }
     }
 }
@@ -93,14 +87,11 @@ impl VzModelType {
     }
 
     /// Model type from its `vzmodel_type` code.
-    pub fn from_code(code: i64) -> Result<Self> {
+    pub fn from_code(code: i64) -> std::result::Result<Self, CheckError> {
         match code {
             1 | 3 => Ok(VzModelType::Depth),
             2 => Ok(VzModelType::Radius),
-            _ => Err(GrowClustError::param(
-                "vzmodel_type",
-                format!("must be 1, 2 or 3, got {code}"),
-            )),
+            _ => Err(CheckError::value("vzmodel_type", "must be 1, 2 or 3").got(code)),
         }
     }
 }
@@ -125,14 +116,11 @@ impl TdifFormat {
     }
 
     /// Convention from its `tdif_fmt` code.
-    pub fn from_code(code: i64) -> Result<Self> {
+    pub fn from_code(code: i64) -> std::result::Result<Self, CheckError> {
         match code {
             12 => Ok(TdifFormat::T1MinusT2),
             21 => Ok(TdifFormat::T2MinusT1),
-            _ => Err(GrowClustError::param(
-                "tdif_fmt",
-                format!("must be 12 or 21, got {code}"),
-            )),
+            _ => Err(CheckError::value("tdif_fmt", "must be 12 or 21").got(code)),
         }
     }
 

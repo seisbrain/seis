@@ -222,7 +222,8 @@ pub fn cancelling_swap(column: &[f64]) -> Option<[usize; 4]> {
 }
 
 /// Assert that `got`, which matches the fixture `want`, no longer does
-/// after each of these changes of any one column: [`CHANGE`] added to its
+/// ([`compare`] names the changed column) after each of these changes of
+/// any one column: [`CHANGE`] added to its
 /// first or its last finite value, or added to one value and taken from
 /// another; a value turned NaN; an exact value changed; the rows reversed;
 /// two rows swapped; and two swaps that keep its sums
@@ -240,12 +241,16 @@ pub fn assert_catches_changes<T: Pinned>(
         _ => a != b,
     };
     let mut cancelling = 0;
-    for ((name, column), (_, want)) in got.iter().zip(want) {
-        let caught = |what: &str, change: &dyn Fn(&mut Vec<T>)| {
-            let mut changed = column.clone();
-            change(&mut changed);
-            let found = mismatch(name, &changed, want, &tolerance);
-            assert!(found.is_some(), "{case}: {name}, {what}: not caught");
+    let mut changed = got.clone();
+    for (c, (name, column)) in got.iter().enumerate() {
+        // The whole comparison finds the change, in its column alone.
+        let row = format!("{name}[");
+        let mut caught = |what: &str, change: &dyn Fn(&mut Vec<T>)| {
+            change(&mut changed[c].1);
+            let bad = compare(&changed, want, &tolerance);
+            let found = !bad.is_empty() && bad.iter().all(|b| b.starts_with(&row));
+            assert!(found, "{case}: {name}, {what}: not caught ({bad:?})");
+            changed[c].1.clone_from(column);
         };
         let n = column.len();
         let is_finite = |k: &usize| column[*k].float().is_none_or(f64::is_finite);

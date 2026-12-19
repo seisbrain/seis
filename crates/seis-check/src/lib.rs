@@ -182,8 +182,7 @@ pub fn check_indices<'a>(
     })
 }
 
-/// The rows of a table: their number, checked against a limit, and the
-/// table's name.
+/// The rows of a table: their number, and the table's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rows<'a> {
     table: &'a str,
@@ -195,6 +194,11 @@ impl<'a> Rows<'a> {
     pub fn checked(table: &'a str, n: usize, limit: usize) -> Result<Self> {
         check_size(&format!("the number of {table}"), n, limit)?;
         Ok(Self { table, n })
+    }
+
+    /// The `n` rows of `table`, however many.
+    pub fn unlimited(table: &'a str, n: usize) -> Self {
+        Self { table, n }
     }
 
     /// The number of rows.

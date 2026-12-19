@@ -31,7 +31,7 @@
 //! - exact digests [`GOLDEN`] of the `Debug` text of each result (which
 //!   prints every f64 so that it reads back to the same bits) and of the
 //!   dt.ct text that ph2dt's output is written as, only when
-//!   ``SEIS_GOLDEN_EXACT`` is on (set, not empty, not ``0``) on linux
+//!   ``SEIS_GOLDEN_EXACT`` is on ([`seis_core::env::flag`]) on linux
 //!   x86-64; otherwise a mismatch prints a note. Other math libraries (or
 //!   glibc's non-FMA code path) change the last bits of some results.
 //!

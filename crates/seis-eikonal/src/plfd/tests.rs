@@ -381,3 +381,12 @@ fn reciprocity() {
     eprintln!("reciprocity over {k} pairs: median {median:e}, p99 {p99:e}, max {max:e}");
     assert!(median <= 5.5e-3 && p99 <= 2.9e-2 && max <= 4.2e-2);
 }
+
+#[test]
+fn a_slab_has_two_planes() {
+    for planes in [1, 3] {
+        let hs = Array3::from_elem((planes, 3, 3), 0.2);
+        let err = slab_checked(hs.view(), [1.0, 1.0]).unwrap_err();
+        assert!(err.to_string().contains("2 planes"), "{err}");
+    }
+}

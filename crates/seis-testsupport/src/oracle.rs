@@ -26,12 +26,14 @@ fn skip_unless<T>(required: bool, why: &str) -> Option<T> {
 /// The original program `name` of `SEIS_BIN_DIR`, else [`skip`].
 #[track_caller]
 pub fn program(name: &str) -> Option<PathBuf> {
+    // (Read first: a bad value fails even where the oracle is found.)
+    let required = required();
     let Some(dir) = std::env::var_os("SEIS_BIN_DIR") else {
-        return skip("SEIS_BIN_DIR is not set");
+        return skip_unless(required, "SEIS_BIN_DIR is not set");
     };
     match find(Path::new(&dir), name) {
         Ok(path) => Some(path),
-        Err(why) => skip(&why),
+        Err(why) => skip_unless(required, &why),
     }
 }
 

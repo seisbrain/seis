@@ -17,8 +17,8 @@
 //!   column's change measured with other math libraries ([`NOISE`]), at
 //!   least about 1000 ulps;
 //! - exact digests [`GOLDEN`] (FNV-1a of the Debug text, every `f64` bit
-//!   for bit), only when ``SEIS_GOLDEN_EXACT`` is on (set, not empty, not
-//!   ``0``) on linux x86-64; otherwise a mismatch prints a note. Other math
+//!   for bit), only when ``SEIS_GOLDEN_EXACT`` is on
+//!   ([`seis_core::env::flag`]) on linux x86-64; otherwise a mismatch prints a note. Other math
 //!   libraries (or glibc's non-FMA code path) change the last bits of some
 //!   results.
 //!

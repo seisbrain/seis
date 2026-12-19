@@ -37,7 +37,7 @@ mod face;
 use ndarray::{Array2, Array3, ArrayView2, ArrayView3, s};
 
 use crate::eikonal::{check_grid, check_input, other_axes, source_cells};
-use crate::error::Result;
+use crate::error::{EikonalError, Result};
 use face::Face;
 
 /// Relative slowness tolerance of the homogeneous box around the source
@@ -155,7 +155,11 @@ pub fn podvin_lecomte_2d(hs: ArrayView2<f64>, source: [f64; 2]) -> Result<Array2
 /// `(0, y, z)`, without copying the model if it is in standard layout.
 pub fn slab_checked(hs: ArrayView3<f64>, source: [f64; 2]) -> Result<Array2<f32>> {
     let (nx, ny, nz) = hs.dim();
-    assert_eq!(nx, 2, "a slab has two planes");
+    if nx != 2 {
+        return Err(EikonalError::InvalidParameter(format!(
+            "a slab must have 2 planes, got {nx}"
+        )));
+    }
     check_grid(&[ny, nz], &source)?;
     let hs = hs.as_standard_layout();
     let mut t = solve(

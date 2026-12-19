@@ -750,9 +750,7 @@ mod tests {
             [Source {
                 terms: vec![Term {
                     radiator: Radiator::Moment([0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
-                    weights: Stf::Boxcar(0.2)
-                        .weights(dt, quantity.derivative())
-                        .unwrap(),
+                    weights: Stf::Boxcar(0.2).weights(dt, quantity.derivative()).unwrap(),
                 }],
             }]
         };

@@ -371,6 +371,35 @@ def test_read_inputs_relocates_as_relocate_arrays(tmp_path):
     assert out["n_cc_p"].sum() > 0 and out["n_ct_p"].sum() > 0
 
 
+def test_read_inputs_numbers_equal_clusters_as_the_files(tmp_path):
+    """Two clusters of one size in an event.dat that is not in the order of
+    its ids: relocate_tables numbers them as relocate_arrays does with the
+    files' ids, so the CID of hypoDD.inp selects the same events either way.
+    (relocate_tables numbers events by row, so read_inputs sorts them.)"""
+    write_hypodd_files(tmp_path, data="ct", **INP)
+    events = io.read_events(tmp_path / "event.dat")
+    stations = io.read_stations(tmp_path / "station.dat")
+    dt = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)
+    half = len(events) // 2
+    number = pd.Series(
+        [100 + i if i < half else i - half + 1 for i in range(2 * half)],
+        index=events["id"][: 2 * half],
+    )
+    first = dt["id_1"].map(number) >= 100
+    dt = dt[first == (dt["id_2"].map(number) >= 100)]
+    dt = dt.assign(id_1=dt["id_1"].map(number), id_2=dt["id_2"].map(number))
+    events = events[: 2 * half].assign(id=number.to_numpy())
+    io.write_events(events, tmp_path / "event.dat")
+    io.write_dt_ct(dt, tmp_path / "dt.ct")
+    arrays = file_arrays(tmp_path)
+    result = hypodd.relocate_arrays(**{**arrays, "cross_dt": None})
+    expected = pd.Series(result["events"]["cluster"], index=events["id"])
+    assert (expected == np.repeat([1, 2], half)).all()
+    out = hypodd.relocate_tables(**io.read_inputs(tmp_path / "hypoDD.inp"))
+    cluster = out.set_index(out["event_id"].astype(int))["cluster"]
+    assert (cluster.sort_index() == expected.sort_index()).all()
+
+
 def test_read_inputs_by_data_selection(tmp_path):
     """IDAT selects the tables; a cross-correlation time is DT - OTC, and
     those of unknown OTC are dropped (with a warning) whatever the data."""

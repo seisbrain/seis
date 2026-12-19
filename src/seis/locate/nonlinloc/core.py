@@ -1586,8 +1586,8 @@ def locate(
     LocationFailedWarning
         One warning listing the events not located.
     PickSkippedWarning
-        One per reason, listing the picks left out (no time, an infinite or
-        negative uncertainty, or dropped by the location).
+        Picks without a time or with an infinite or negative time
+        uncertainty, and picks dropped by the location.
     MissingStationWarning
         Picks on channels without coordinates.
     DuplicatePickWarning

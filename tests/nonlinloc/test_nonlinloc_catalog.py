@@ -210,7 +210,7 @@ def test_infinite_or_negative_uncertainty_skips_the_pick(synthetic, two, errors)
     if errors.uncertainty is not None:
         level = errors.confidence_level
         given = f"{errors.uncertainty}" + ("" if level is None else f" at {level} %")
-        assert f"{bad.resource_id} ({given})" in str(record[0].message)
+        assert f"{bad.resource_id} (time uncertainty {given})" in str(record[0].message)
     used = {str(a.pick_id) for a in out[0].preferred_origin().arrivals}
     assert str(bad.resource_id) not in used
     assert len(used) == len(cat[0].picks) - 1

@@ -15,8 +15,7 @@ import pandas as pd
 from seis.core import _objects
 from seis.core import tables as T
 from seis.core import warnings as aw
-from seis.core._uncertainty import standard_deviation
-from seis.core.select import derived_uncertainty, phase_kind, phase_picks
+from seis.core.select import phase_kind, phase_picks, pick_errors
 from seis.core.times import to_datetime64
 from seis.pick._warnings import PickSkippedWarning
 from seis.waveform._xcorr import CHANNELS, _Lookup
@@ -61,12 +60,6 @@ def _text(df: pd.DataFrame, name: str) -> np.ndarray:
     if name not in df:
         return np.full(len(df), "", dtype=object)
     return df[name].astype(object).where(df[name].notna(), "").astype(str).to_numpy()
-
-
-def _float(df: pd.DataFrame, name: str) -> np.ndarray:
-    if name not in df:
-        return np.full(len(df), np.nan)
-    return pd.to_numeric(df[name], errors="coerce").to_numpy(dtype=np.float64)
 
 
 def pick_labels(df: pd.DataFrame) -> list[str]:
@@ -197,21 +190,13 @@ def plan(traces: list, given: Rows) -> Plan:
     )
     used, trace = np.unique(found, return_inverse=True)
     # as one standard deviation, the sigma of the "pugh" method
-    unc = standard_deviation(
-        derived_uncertainty(
-            *(
-                _float(picks, c)[rows]
-                for c in ("uncertainty", "lower_uncertainty", "upper_uncertainty")
-            )
-        ),
-        _float(picks, "confidence_level")[rows],
-    )
+    sigma = pick_errors(picks)[1][rows]
     return Plan(
         rows=rows,
         traces=[traces[k] for k in used],
         trace=np.ascontiguousarray(trace, dtype=np.int64),
         index=np.asarray(index, dtype=np.float64),
-        uncertainty=np.ascontiguousarray(unc, dtype=np.float64),
+        uncertainty=np.ascontiguousarray(sigma, dtype=np.float64),
     )
 
 

@@ -196,13 +196,14 @@ class TestSelect:
         assert ref["latitude"].tolist() == [1.0, 2.0]
         assert reference_origin(first) is b
 
-    def test_event_picks_and_offsets(self, small_synthetic):
+    def test_located_picks_and_offsets(self, small_synthetic):
         """Picks sorted by event row, each event's in table order, with
         their table position; offsets of the grouped rows."""
         t = T.to_tables(small_synthetic.catalog)
         reversed_picks = t.picks.iloc[::-1].reset_index(drop=True)
         t = t.replace(picks=reversed_picks)
-        picks = select._event_picks(t, ("P",))
+        located = select.located_picks(t, small_synthetic.inventory, phases=("P",))
+        picks = located.picks
         assert (np.diff(picks["event"].to_numpy()) >= 0).all()
         assert (picks["phase"] == "P").all() and "time_weight" not in picks
         for _, group in picks.groupby("event"):
@@ -215,7 +216,68 @@ class TestSelect:
             np.diff(off), np.bincount(row, minlength=len(t.events))
         )
         np.testing.assert_array_equal(select.offsets([], 2), [0, 0, 0])
-        assert "time_weight" in select._event_picks(t, arrivals=True)
+        assert located.usable.all()
+        stations = located.channels["station"].to_numpy()[located.receiver]
+        np.testing.assert_array_equal(stations, picks["station"])
+
+    def test_a_pick_is_reported_under_its_first_problem(self, small_synthetic):
+        """Time, then station, then uncertainty; one warning per kind."""
+        t = T.to_tables(small_synthetic.catalog)
+        picks = t.picks.iloc[:8].copy()
+        picks["phase_hint"] = "P"
+        picks["uncertainty"] = 0.1
+        picks["confidence_level"] = np.nan
+        name = picks.columns.get_loc
+        picks.iloc[[0, 1, 2, 3], name("time")] = pd.NaT
+        picks.iloc[[1, 3, 4, 5], name("station")] = "NOPE"
+        picks.iloc[[2, 3, 5, 6], name("uncertainty")] = -0.1
+        picks.iloc[[3, 6], name("confidence_level")] = 95.0
+        t = T.EventTables(events=t.events, picks=picks)
+        located = select.located_picks(t, small_synthetic.inventory)
+        by_row = dict(zip(located.picks["listed"], located.problem, strict=True))
+        assert [by_row[k] for k in range(8)] == [
+            *["time"] * 4,
+            *["station"] * 2,
+            "uncertainty",
+            "",
+        ]
+        assert located.usable.sum() == 1
+        with pytest.warns(aw.SeisWarning) as record:
+            located.warn(aw.PickSkippedWarning, aw.MissingStationWarning)
+        messages = {type(w.message): str(w.message) for w in record}
+        assert len(record) == len(messages) == 2
+        channel = select.seed_ids(picks.iloc[[4]]).iat[0]
+        assert channel in messages[aw.MissingStationWarning]
+        skipped = messages[aw.PickSkippedWarning]
+        ids = picks["resource_id"].tolist()
+        assert skipped.startswith("5 pick(s) without a time or with an infinite")
+        assert all(f"{i} (no time)" in skipped for i in ids[:4])
+        assert f"{ids[6]} (time uncertainty -0.1 at 95.0 %)" in skipped
+
+    def test_pick_errors(self):
+        """As given, as one standard deviation, and whether they are errors."""
+        rows = pd.DataFrame(
+            {
+                "uncertainty": [0.1, 0.1, np.nan, np.nan, np.inf, -0.1, 0.0],
+                "lower_uncertainty": [np.nan, 9.0, 0.1, np.nan, 0.1, 0.1, 0.1],
+                "upper_uncertainty": [np.nan, 9.0, 0.3, np.nan, 0.1, 0.1, 0.1],
+                "confidence_level": [np.nan, 95.0, 68.3, 95.0, 95.0, 95.0, 95.0],
+            }
+        )
+        reported, sigma, invalid = select.pick_errors(rows)
+        np.testing.assert_array_equal(
+            reported, [0.1, 0.1, 0.2, np.nan, np.inf, -0.1, 0.0]
+        )
+        np.testing.assert_allclose(
+            sigma,
+            [0.1, 0.1 / 1.959964, 0.2, np.nan, np.inf, -0.1 / 1.959964, 0.0],
+            rtol=1e-6,
+        )
+        assert invalid.tolist() == [False] * 4 + [True] * 2 + [False]
+        # Absent columns count as missing.
+        reported, sigma, invalid = select.pick_errors(pd.DataFrame({"time": [0, 1]}))
+        assert np.isnan(reported).all() and np.isnan(sigma).all()
+        assert not invalid.any()
 
     def test_seed_ids(self):
         rows = pd.DataFrame(

@@ -18,13 +18,16 @@ A typical pick input for a program::
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 
+from seis.core import warnings as aw
 from seis.core._keys import isin, keys
+from seis.core._uncertainty import standard_deviation
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import seconds_since
 
@@ -418,16 +421,142 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     return out.reset_index(drop=True)
 
 
-def _event_picks(tables, phases=("P", "S"), *, arrivals: bool = False) -> pd.DataFrame:
+def pick_errors(rows: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    `phase_picks()` with ``event``, the row in ``tables.events`` of each
-    pick's event, and ``listed``, the pick's position in the picks table:
-    sorted by event, each event's picks in table order (a stable sort).
+    The time error of each pick, for the programs that weight picks by it.
+
+    Parameters
+    ----------
+    rows : pandas.DataFrame
+        The picks, with the columns ``uncertainty``, ``lower_uncertainty``,
+        ``upper_uncertainty`` (s) and ``confidence_level`` (%); a column
+        that is absent counts as missing.
+
+    Returns
+    -------
+    reported : numpy.ndarray
+        The error as given (s, `derived_uncertainty()`), NaN where missing.
+    sigma : numpy.ndarray
+        The same as one standard deviation (s), converted from its
+        confidence level; NaN where missing, 0 where given as 0.
+    invalid : numpy.ndarray
+        Whether the standard deviation is infinite or negative: an error of
+        the pick, not a missing value.
     """
-    picks = phase_picks(tables, phases, arrivals=arrivals)
+
+    def column(name: str) -> np.ndarray:
+        if name not in rows:
+            return np.full(len(rows), np.nan)
+        return pd.to_numeric(rows[name], errors="coerce").to_numpy(dtype=np.float64)
+
+    reported = derived_uncertainty(
+        *(column(c) for c in ("uncertainty", "lower_uncertainty", "upper_uncertainty"))
+    )
+    sigma = standard_deviation(reported, column("confidence_level"))
+    return reported, sigma, np.isinf(sigma) | (sigma < 0)
+
+
+@dataclass(frozen=True)
+class LocatedPicks:
+    """
+    The P and S picks of the events of a catalog with their receivers, for a
+    program that locates events with them (`located_picks()`).
+    """
+
+    #: `phase_picks()` with ``event``, the row in ``tables.events`` of each
+    #: pick's event, and ``listed``, the pick's position among the P and S
+    #: picks; sorted by event, each event's picks in table order.
+    picks: pd.DataFrame
+    #: The channels of the stations (`seis.core.stations.StationLookup`).
+    channels: pd.DataFrame
+    #: The row in ``channels`` of each pick's receiver, -1 without
+    #: coordinates.
+    receiver: np.ndarray
+    #: The picks' errors, as `pick_errors()` gives them.
+    reported: np.ndarray
+    sigma: np.ndarray
+    #: Why each pick cannot be used: ``"time"``, ``"station"`` or
+    #: ``"uncertainty"``, the first that applies; ``""`` for a usable pick.
+    problem: np.ndarray
+
+    @property
+    def usable(self) -> np.ndarray:
+        """Whether each pick can be used."""
+        return self.problem == ""
+
+    def warn(self, skipped: type[Warning], missing: type[Warning]) -> None:
+        """
+        Name the picks that cannot be used: those without a time or with an
+        invalid uncertainty in one warning of the class ``skipped``, the
+        channels without coordinates in one of the class ``missing``.
+        """
+        lost = self.picks[self.problem == "station"]
+        aw.warn_events(
+            missing,
+            "without coordinates, their picks are left out",
+            sorted(set(seed_ids(lost))),
+            noun="channel(s)",
+        )
+        ids = self.picks["resource_id"].to_numpy(dtype=object)
+        bad = self.problem == "uncertainty"
+        level = self.picks["confidence_level"].to_numpy(dtype=np.float64)
+        names = [f"{r} (no time)" for r in ids[self.problem == "time"]]
+        names += [
+            f"{r} (time uncertainty {u}{'' if np.isnan(p) else f' at {p} %'})"
+            for r, u, p in zip(ids[bad], self.reported[bad], level[bad], strict=True)
+        ]
+        aw.warn_events(
+            skipped,
+            "without a time or with an infinite or negative time uncertainty left out",
+            names,
+            noun="pick(s)",
+            count=len(names),
+        )
+
+
+def located_picks(tables, stations: StationsLike, *, phases=("P", "S")) -> LocatedPicks:
+    """
+    The picks of the given phases with their receivers and errors, and which
+    of them a location can use: those with a time, a receiver with
+    coordinates (`seis.core.stations.StationLookup`, at the pick's time) and
+    no infinite or negative uncertainty. `LocatedPicks.warn()` names the
+    others.
+
+    Parameters
+    ----------
+    tables : seis.core.tables.EventTables
+        The event tables (`seis.core.tables.to_tables()` of a catalog).
+    stations : obspy.Inventory or pandas.DataFrame
+        Anything `seis.core.stations.channel_table()` reads.
+    phases : tuple of str, default ("P", "S")
+        The phase kinds of the picks to keep (`phase_picks()`).
+
+    Returns
+    -------
+    LocatedPicks
+        Every pick of the phases, in event order.
+    """
+    picks = phase_picks(tables, phases, arrivals=False)
     picks["event"] = pd.Index(tables.events["event_id"]).get_indexer(picks["event_id"])
     picks = picks.assign(listed=np.arange(len(picks)))
-    return picks.iloc[np.argsort(picks["event"].to_numpy(), kind="stable")]
+    picks = picks.iloc[np.argsort(picks["event"].to_numpy(), kind="stable")]
+    lookup = StationLookup(stations)
+    receiver = lookup.resolve(picks, picks["time"])
+    # (A receiver with a NaN latitude has no coordinates.)
+    found = np.append(lookup.channels["latitude"].notna(), False)[receiver]
+    reported, sigma, invalid = pick_errors(picks)
+    return LocatedPicks(
+        picks=picks,
+        channels=lookup.channels,
+        receiver=np.where(found, receiver, -1),
+        reported=reported,
+        sigma=sigma,
+        problem=np.select(
+            [picks["time"].isna(), ~found, invalid],
+            ["time", "station", "uncertainty"],
+            default="",
+        ),
+    )
 
 
 def offsets(event, n_events: int) -> np.ndarray:
@@ -538,13 +667,16 @@ __all__ = [
     "NSLC",
     "PHASE_CODES",
     "POLARITY_CODES",
+    "LocatedPicks",
     "derived_uncertainty",
     "join_stations",
+    "located_picks",
     "missing_stations",
     "offsets",
     "phase_codes",
     "phase_kind",
     "phase_picks",
+    "pick_errors",
     "pick_weights",
     "polarity_codes",
     "preferred_origins",

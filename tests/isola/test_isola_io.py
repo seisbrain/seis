@@ -241,3 +241,83 @@ def test_readers_never_crash(tmp_path_factory, lines, raw):
         for read in READERS:
             with contextlib.suppress(ValueError):
                 read(path)
+
+
+#: The run files of `seis.test.reference.isola` for the inputs of the test
+#: below. ISOLA reads words, not columns, and skips the comment lines.
+REFERENCE_FILES = {
+    "allstat": b"S00 1 1 0.5 0    0.0200    0.0200    0.0800    0.0800\n"
+    b"S01 1 1 1 1    0.0300    0.0300    0.1000    0.1000\n",
+    "inpinv": b"comment\n2\ncomment\n0.3\ncomment\n5\ncomment\ncomment\n-7 2 9\n"
+    b"comment\n1\ncomment\ncomment\n0.02 0.02 0.08 0.08\ncomment\n1.500000e-11\n",
+    "raw": b"  0.000000e+00   1.000000e-06  -3.000000e-06   5.000000e-07\n"
+    b"  2.500000e-01   2.000000e-06   4.000000e-06   0.000000e+00\n",
+    "crustal": b"title\nnumber of layers\n    2\nparameters\ncolumns\n"
+    b"    0.000                5.000        2.900         2.500"
+    b"          300.0  150.0\n"
+    b"    2.000                6.000        3.500         2.700"
+    b"          600.0  300.0\n" + b"*" * 73 + b"\n",
+}
+
+
+def test_the_oracle_wrapper_writes_its_own_files():
+    """ISOLA's inputs in the reference wrapper, pinned byte for byte, so that
+    the oracle does not depend on this module's writers; read back they are
+    the inputs, as this module's files are."""
+    from seis.test.reference.isola import core as ref
+
+    weights, band = [[1.0, 0.5, 0.0], [1.0] * 3], ([0.02, 0.03], [0.08, 0.1])
+    record = np.array([[1e-6, 2e-6], [-3e-6, 4e-6], [5e-7, 0.0]])
+    model = pd.DataFrame(
+        {
+            "top": [0.0, 2000.0],
+            "vp": [5000.0, 6000.0],
+            "vs": [2900.0, 3500.0],
+            "density": [2500.0, 2700.0],
+            "qp": [300.0, 600.0],
+            "qs": [150.0, 300.0],
+        }
+    )
+    files = {
+        "allstat": ref._allstat(["S00", "S01"], weights, *band),
+        "inpinv": ref._inpinv(
+            "deviatoric", 0.3, 5, (-7, 2, 9), (0.02, 0.02, 0.08, 0.08), 1.5e-11
+        ),
+        "raw": ref._raw(record, 0.25),
+        "crustal": ref._crustal(model),
+    }
+    assert {k: v.encode() for k, v in files.items()} == REFERENCE_FILES
+    table = io.read_allstat(text=files["allstat"])
+    assert table["station"].tolist() == ["S00", "S01"] and table["use"].all()
+    np.testing.assert_array_equal(
+        table[["weight_n", "weight_e", "weight_z"]], np.array(weights)
+    )
+    np.testing.assert_array_equal(
+        table[["f1", "f2", "f3", "f4"]].T, np.repeat(np.array(band), 2, axis=0)
+    )
+    settings_ = io.read_inpinv(text=files["inpinv"])
+    assert settings_ == dict(
+        mode=2,
+        dt=0.3,
+        n_sources=5,
+        shift_first=-7,
+        shift_step=2,
+        shift_last=9,
+        n_subevents=1,
+        band=(0.02, 0.02, 0.08, 0.08),
+        data_variance=1.5e-11,
+    )
+    raw = io.read_raw(text=files["raw"])
+    np.testing.assert_allclose(raw[["n", "e", "z"]].T, record, rtol=1e-12)
+    pd.testing.assert_frame_equal(io.read_crustal(text=files["crustal"]), model)
+    # One sample per element (Mrr .. Mtp) and component of a station: the
+    # basis tensors (x north, y east, z down) M_xy = -M_tp, M_xz = M_rt,
+    # -M_yz = M_rp, M_zz - M_xx, M_zz - M_yy and the isotropic one.
+    g = np.array([[1.0, 2.0, 4.0, 8.0, 16.0, 32.0]] * 3) * [[1.0], [10.0], [100.0]]
+    basis = np.array([-32.0, 8.0, 16.0, -1.0, -3.0, 7.0], dtype="<f4")
+    want = np.stack([np.zeros(6, "<f4"), basis, 10 * basis, 100 * basis], axis=1)
+    got = ref._elemse(g[None, :, :, None], 0.5)
+    assert got == want.tobytes()
+    np.testing.assert_allclose(
+        io.read_elemse_inputs(got, n_stations=1)[0, ..., 0], g, rtol=1e-6
+    )

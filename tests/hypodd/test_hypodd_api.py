@@ -13,14 +13,15 @@ import pyarrow as pa
 import pytest
 from hypodd_helpers import PH, SMALL, exact_dataset, relative
 from obspy import UTCDateTime
-from obspy.core.event import Arrival, Event, Origin
+from obspy.core.event import Arrival, Event, Origin, Pick, WaveformStreamID
 from shared import Unreadable
 
 import seis.locate.hypodd as hypodd
 from seis.core import to_obspy
+from seis.core import warnings as aw
 from seis.core._relative import DT_COLUMNS
 from seis.core._relative import catalog_differential_times as core_dt
-from seis.core.stations import station_table
+from seis.core.stations import channel_table, station_table
 from seis.core.velocity import layered_model, layered_to_grid
 
 
@@ -397,6 +398,109 @@ def test_station_level_inventories(dataset):
     )
     assert a["relocated"].all()
     pd.testing.assert_frame_equal(a, b)
+
+
+def test_picks_left_out_are_named(dataset):
+    """Picks without a time, at unknown stations, and second picks of an
+    event, station and phase are left out with a warning each; a pick with
+    several faults is named once."""
+    base = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
+    catalog = to_obspy(dataset.catalog)
+    event, pick = catalog[0], catalog[0].picks[0]
+    at = {"network_code": "XX", "station_code": "NOPE"}
+    for changes in (
+        dict(time=None),
+        dict(time=None, waveform_id=WaveformStreamID(**at)),
+        dict(waveform_id=WaveformStreamID(**at)),
+        dict(time=pick.time + 0.5),
+    ):
+        event.picks.append(
+            Pick(
+                **{
+                    "time": pick.time,
+                    "waveform_id": pick.waveform_id,
+                    "phase_hint": "P",
+                    **changes,
+                }
+            )
+        )
+    ids = [str(p.resource_id) for p in event.picks]
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        dt = hypodd.ph2dt_differential_times(catalog, dataset.inventory, **PH)
+    pd.testing.assert_frame_equal(dt, base)
+    assert [(w.category, str(w.message)) for w in record] == [
+        (
+            hypodd.PickSkippedWarning,
+            f"2 pick(s) without a time left out: {ids[-4]}, {ids[-3]}",
+        ),
+        (
+            hypodd.MissingStationWarning,
+            "1 pick(s) at stations without coordinates dropped: XX.NOPE",
+        ),
+        (
+            hypodd.DuplicatePickWarning,
+            "1 duplicate pick(s) left out (the first P or S pick of an event at a "
+            f"station is used): {event.resource_id} P XX.S000..HHZ",
+        ),
+    ]
+    assert {w.filename for w in record} == {__file__}
+
+
+def _moved(dataset, time):
+    """The channel table of ``dataset`` with its first station elsewhere
+    until ``time``, that epoch listed first, and the table without it."""
+    table = channel_table(dataset.inventory)
+    first = table["station"] == table["station"][0]
+    old = table[first].assign(end_date=time)
+    old[["latitude", "elevation"]] += [0.2, 900.0]
+    new = table.assign(start_date=table["start_date"].mask(first, time))
+    return pd.concat([old, new], ignore_index=True), new
+
+
+def test_stations_are_read_at_the_time_of_the_data(dataset):
+    """A station that moved has the position of the epoch its data are in,
+    not of its first; one whose data are in both epochs has that of the
+    first datum's, with a warning."""
+    times = [e.preferred_origin().time for e in dataset.catalog]
+    kw = dict(velocity_model=dataset.model, min_obs_ct=4, max_distance=200000.0)
+
+    def run(stations):
+        dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
+        return dt, hypodd.relocate_tables(
+            dataset.catalog, stations, differential_times=dt, **kw
+        )
+
+    table, new = _moved(dataset, (min(times) - 1).datetime)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        got, want = run(table), run(new)
+    for a, b in zip(got, want, strict=True):
+        pd.testing.assert_frame_equal(a, b)
+    # The first event in the old epoch, the others in the new one.
+    table, _ = _moved(dataset, (sorted(times)[1] - 1).datetime)
+    with pytest.warns(aw.StationPositionWarning, match="1 station.*: XX") as record:
+        both = run(table)
+    assert len(record) == 2  # (the pairs' stations, and the relocation's)
+    old = table[~table.duplicated(["network", "station", "location", "channel"])]
+    old = old.assign(end_date=pd.NaT)
+    for a, b in zip(both, run(old), strict=True):
+        pd.testing.assert_frame_equal(a, b)
+
+
+def test_a_station_without_coordinates_is_missing(dataset):
+    """A station in the table without a latitude has no coordinates: its
+    data are dropped with the warning of a station not in the table."""
+    table = channel_table(dataset.inventory)
+    first = table["station"] == table["station"][0]
+    for stations in (
+        table[~first],
+        table.assign(latitude=table["latitude"].mask(first)),
+    ):
+        with pytest.warns(hypodd.MissingStationWarning, match="24 pick.*XX") as record:
+            dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
+        assert len(record) == 1
+        assert table["station"][0] not in set(dt["station"]) and len(dt)
 
 
 def _relocated_with(monkeypatch, dataset, edit=None):

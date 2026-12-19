@@ -421,8 +421,8 @@ def test_receivers_are_at_the_sensor(prog):
     )
 
 
-#: Programs with one position per station code, whatever the pick times.
-_STATION_LEVEL = ("hypodd", "growclust")
+#: Programs whose one position per station ignores the pick times.
+_STATION_LEVEL = ("growclust",)
 
 
 def test_receivers_are_in_the_epoch_of_the_pick(prog):

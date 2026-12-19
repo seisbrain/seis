@@ -1021,6 +1021,10 @@ class TestEpochs:
         )
         lookup = StationLookup(self.inventory())
         assert lookup.get("XX", "A", "", "HHZ", UTCDateTime(2003, 1, 1)).latitude == 40
+        # the channels open at a time, an epoch's end excluded
+        for time, latitude in (("2005", [40.0]), ("2010", [41.0]), ("1990", [])):
+            rows = lookup.open_at(pd.Timestamp(time).value)
+            assert rows["latitude"].tolist() == latitude
         # a time outside every epoch: both positions are candidates
         with pytest.warns(aw.StationPositionWarning):
             assert lookup.get("XX", "A", "", "HHZ", UTCDateTime(1990, 1, 1)) is None

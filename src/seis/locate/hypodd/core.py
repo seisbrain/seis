@@ -649,8 +649,13 @@ def ph2dt_differential_times(
     -----
     EventSkippedWarning
         Events without a complete origin, skipped.
+    PickSkippedWarning
+        Picks without a time, dropped; its subclass `DuplicatePickWarning` for
+        second P or S picks of an event at a station.
     MissingStationWarning
-        Picks at stations not in ``stations``, dropped.
+        Picks at stations without coordinates, dropped.
+    seis.core.warnings.StationPositionWarning
+        Stations whose picks are on sensors at different positions.
 
     Notes
     -----
@@ -665,12 +670,14 @@ def ph2dt_differential_times(
     ``catalog`` is anything `seis.core.tables.to_tables()` reads (an ObsPy or
     obsplus pydantic Catalog or Event, or event tables); ``stations`` an Inventory
     (station or channel level) or a DataFrame with network, station, latitude, longitude
-    and elevation (m), or a `seis.core.stations.channel_table()`. Each station
-    takes the position of its first channel's sensor (HypoDD has one position per
-    station code; `seis.core.stations.first_channels()`). The P and S picks
-    (`seis.core.select.phase_picks()`; the first per event, station and phase)
-    of events with a complete reference origin (preferred, else last) at known
-    stations are paired.
+    and elevation (m), or a `seis.core.stations.channel_table()`. A pick's sensor is
+    that of its channel and location at its time
+    (`seis.core.stations.StationLookup`); HypoDD has one position per station
+    code, that of the station's first pick's sensor (a
+    `seis.core.warnings.StationPositionWarning` where other picks' are elsewhere).
+    The P and S picks (`seis.core.select.phase_picks()`; the first per event,
+    station and phase) of events with a complete reference origin (preferred, else
+    last) at known stations are paired.
 
     A pick's a-priori weight w is the ``time_weight`` of its arrival at the reference
     origin where that is finite, else 1 (the rule of `seis.core._relative`). As in
@@ -1090,6 +1097,8 @@ def relocate_tables(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
+    seis.core.warnings.StationPositionWarning
+        Stations whose differential times are of sensors at different positions.
     DataDroppedWarning
         Differential times of unknown events, dropped, and those with a negative
         weight (hypoDD uses no weight below 1e-5, as the original does).
@@ -1114,10 +1123,11 @@ def relocate_tables(
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
-    `seis.core.stations.channel_table()`. Each station takes the position of its
-    first channel's sensor (its elevation less its burial depth,
-    `seis.core.stations.first_channels()`). Events relocated above the top of
-    ``velocity_model`` are air quakes, and stations below it are put on it.
+    `seis.core.stations.channel_table()`. Each station takes the position of the
+    sensor of its first differential time (its elevation less its burial depth): the
+    row's channel and location (`seis.core.stations.StationLookup`) at the origin time
+    of its first event. Events relocated above the top of ``velocity_model`` are air
+    quakes, and stations below it are put on it.
 
     ``differential_times`` is the differential time table of the
     [io guide](../user-guide/io.qmd#differential-times):
@@ -1288,6 +1298,8 @@ def relocate(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
+    seis.core.warnings.StationPositionWarning
+        Stations whose differential times are of sensors at different positions.
     DataDroppedWarning
         Differential times of unknown events, dropped, and those with a negative
         weight (hypoDD uses no weight below 1e-5, as the original does).
@@ -1312,10 +1324,11 @@ def relocate(
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
-    `seis.core.stations.channel_table()`. Each station takes the position of its
-    first channel's sensor (its elevation less its burial depth,
-    `seis.core.stations.first_channels()`). Events relocated above the top of
-    ``velocity_model`` are air quakes, and stations below it are put on it.
+    `seis.core.stations.channel_table()`. Each station takes the position of the
+    sensor of its first differential time (its elevation less its burial depth): the
+    row's channel and location (`seis.core.stations.StationLookup`) at the origin time
+    of its first event. Events relocated above the top of ``velocity_model`` are air
+    quakes, and stations below it are put on it.
 
     ``differential_times`` is the differential time table of the
     [io guide](../user-guide/io.qmd#differential-times):

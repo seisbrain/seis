@@ -335,7 +335,7 @@ def records(
         wanted = list(zip(settings["network"], settings["station"], strict=True))
     else:
         wanted = list(by_station)
-    live = epoch_channels(lookup.channels, origin_ns)
+    live = lookup.open_at(origin_ns)
     live_stations = set(zip(live["network"], live["station"], strict=True))
     rate = None
     chosen = []
@@ -530,15 +530,6 @@ def rows_of(table: pd.DataFrame) -> Iterable[Any]:
     return table.itertuples(index=False)
 
 
-def epoch_channels(channels: pd.DataFrame, time_ns: int) -> pd.DataFrame:
-    """The channels of a channel table whose epoch contains ``time_ns``
-    (ns since 1970; the end excluded, as `StationLookup`)."""
-    t = pd.Timestamp(time_ns, unit="ns")
-    start, end = channels["start_date"], channels["end_date"]
-    live = (start.isna() | (start <= t)) & (end.isna() | (end > t))
-    return channels[live.to_numpy()]
-
-
 __all__ = [
     "COMPONENTS",
     "DEPTH_OFFSETS",
@@ -548,7 +539,6 @@ __all__ = [
     "Records",
     "check_station_settings",
     "check_trial_sources",
-    "epoch_channels",
     "geometry",
     "moment_tensor",
     "origins",

@@ -403,6 +403,23 @@ class StationLookup:
                 groups.setdefault(k, []).append(i)
             self._levels.append({k: np.array(v) for k, v in groups.items()})
 
+    def open_at(self, time: int) -> pd.DataFrame:
+        """
+        The channels whose epoch contains a time.
+
+        Parameters
+        ----------
+        time : int
+            Nanoseconds since 1970 (10⁻⁹ s), UTC.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Their rows of ``self.channels``.
+        """
+        rows = np.arange(len(self.channels))
+        return self.channels[self._inside(rows, np.array([[time]]))[0]]
+
     def _candidates(self, key: tuple[str, ...]) -> list[np.ndarray]:
         """The candidate rows of each level with rows (channel, location,
         station), most specific first; each level holds the next."""

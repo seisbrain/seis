@@ -73,7 +73,7 @@ The location engine is a Rust rewrite of the original Fortran (`hyloc.for` for t
 
 ## Validation
 
-The compiled original (`hyp2000`, built from the distributed source) is the reference. `seis.test.reference.hypoinverse.locate` runs it on the same catalog with the same settings. The tests compare:
+The compiled original (`hyp2000`, built from the distributed source) is the reference. `seis.test.reference.hypoinverse.locate` runs it on the same catalog with the same settings, written to Hypoinverse's files at their precision: pick and trial origin times to 0.01 s, the trial epicenter to 0.01 minute and its depth to 0.01 km, and the velocity model to 0.01 km/s and 0.01 km. seis uses the catalog's values in full. The tests compare:
 
 - Hypoinverse's test event `testone`, with the archive shipped with the original;
 - synthetic cases of 30 events (layered models with P/S ratios or S models, delays and weighting, fixed depths and hypocenters, header trials, CRL, CRV and CRT models) written with seis's file writers so both programs see identical inputs, in both default and legacy mode, and two cases of 10,000 events;
@@ -90,6 +90,8 @@ Main tolerances, set by the original's file precision and single-precision arith
 | Residual | 0.025 s | 0.03 s |
 
 A few events per case take another branch of a discrete decision (a ray branch at a crossover distance, a singular value at the `eigtol` cutoff, a depth trapped at a layer top) and are accepted only under stated rules. The full tolerance table, the rules and the last run's counts are in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypoinverse/PORTING.md).
+
+The convergence test is one of these decisions. When the depth is poorly resolved, the RMS changes little from one iteration to the next, and the first iteration that changes it by less than `min_rms_change` (0.001 s), or steps less than `min_adjustment`, ends the location. The rounding of the trial and the model to the original's files, or the default mode's exact travel times and azimuths, can move that iteration, and so the depth, by more than 100 m: in the case studies [Delta](../case-studies/delta-waveforms-to-catalog.qmd) and [Bingham Canyon](../case-studies/bingham-canyon-detection.qmd) the two stopped up to 170 m and 0.13 s apart. On the files the original read, legacy mode stops where the original does (PORTING.md, "Reference inputs and the stop test").
 
 ### The test event
 

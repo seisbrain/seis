@@ -84,10 +84,12 @@ def test_radiated_energy_matches_the_brune_closed_form():
         ("spectra", "freq_min", "freqmin"),
         ("fit_spectra", "energy_freq_max", "energy_freqmax"),
         ("fit_spectra", "radiation_s", "s_radiation"),
+        ("fit_spectra_arrays", "radiation_p", "p_radiation"),
     ],
 )
 def test_former_keywords_name_the_new_one(function, old, new):
-    args = (None,) * (2 if function == "spectra" else 4)
+    n_inputs = {"spectra": 2, "fit_spectra": 4, "fit_spectra_arrays": 12}
+    args = (None,) * n_inputs[function]
     with pytest.raises(TypeError, match=f"'{old}': use {new}$"):
         getattr(source, function)(*args, **{old: 1.0})
 

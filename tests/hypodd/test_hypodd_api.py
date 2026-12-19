@@ -1005,6 +1005,11 @@ def test_travel_times():
     assert far["refracted"][0] and far["takeoff"][0] < 90.0
     with pytest.raises(ValueError, match="'P' or 'S'"):
         hypodd.travel_times(model, "X", 0.0, 0.0, 2000.0, 1000.0, 0.0, 0.0)
+    old = dict(source_x=0, source_y=0, receiver_x=0, receiver_y=0)
+    with pytest.raises(TypeError, match="'source_depth' and 'receiver_depth'"):
+        hypodd.travel_times(model, "P", **old, source_z=1.0, receiver_z=0.0)
+    with pytest.raises(TypeError, match=r"keyword argument 'z'$"):
+        hypodd.travel_times(model, "P", 0.0, 0.0, 2000.0, 1000.0, 0.0, 0.0, z=1)
     with pytest.raises(ValueError, match="phase codes"):
         hypodd.travel_times(model, 2, 0.0, 0.0, 2000.0, 1000.0, 0.0, 0.0)
     with pytest.raises(ValueError, match="finite"):

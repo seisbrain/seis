@@ -1515,6 +1515,7 @@ dependencies = [
  "approx",
  "proptest",
  "rayon",
+ "seis-waveform",
  "thiserror",
 ]
 

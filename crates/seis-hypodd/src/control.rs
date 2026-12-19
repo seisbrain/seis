@@ -16,7 +16,7 @@ use crate::velocity::LayeredModel;
 
 /// Non-comment, non-blank lines with their 1-based line numbers.
 fn content_lines(text: &str) -> Vec<(usize, &str)> {
-    text.lines()
+    seis_core::text::lines(text)
         .enumerate()
         .filter(|(_, l)| !l.trim_start().starts_with('*') && !l.trim().is_empty())
         .map(|(k, l)| (k + 1, l.trim()))
@@ -167,7 +167,7 @@ fn model_values(file: &'static str, ln: usize, line: &str, what: &str) -> Result
 /// Velocity models IMOD 0 and 1 are supported.
 pub fn parse_hypodd_inp(text: &str) -> Result<HypoddControl> {
     const F: &str = "hypoDD.inp";
-    let first = text.lines().next().unwrap_or("").trim();
+    let first = seis_core::text::lines(text).next().unwrap_or("").trim();
     if !first.starts_with("hypoDD_2") {
         return Err(Error::parse(
             F,
@@ -457,6 +457,24 @@ hypoDD.res
         assert_eq!(again.config.model.top(), c.config.model.top());
         for (a, b) in again.config.model.vs().iter().zip(c.config.model.vs()) {
             assert!((a - b).abs() < 1e-12);
+        }
+    }
+
+    /// Lines end at `\n`, `\r\n` or a lone `\r`.
+    #[test]
+    fn line_endings() {
+        let want = format_hypodd_inp(&parse_hypodd_inp(EXAMPLE).unwrap());
+        let ph2dt = "* c\nstation.dat\nEl16.pha\n0 120 10 10 8 1 100\n";
+        let stations = "AAA 38.0 -122.0\nBBB 38.1 -122.1\n";
+        for end in ["\r\n", "\r"] {
+            let c = parse_hypodd_inp(&EXAMPLE.replace('\n', end)).unwrap();
+            assert_eq!(format_hypodd_inp(&c), want);
+            assert_eq!(
+                parse_ph2dt_inp(&ph2dt.replace('\n', end)).unwrap(),
+                parse_ph2dt_inp(ph2dt).unwrap()
+            );
+            let s = crate::io::parse_stations(&stations.replace('\n', end)).unwrap();
+            assert_eq!(s.code, ["AAA", "BBB"]);
         }
     }
 

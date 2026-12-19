@@ -3,8 +3,12 @@
 use std::fmt::Write as _;
 
 use seis_check::{CheckError, require, within};
+use seis_core::text::{
+    fixed::{constant, items, records},
+    lines,
+};
 
-use super::fortran::{check_format, parse_int, parse_real, tokens};
+use super::fortran::{check_format, parse_int};
 use crate::config::{Config, Datum, Norm, SampleType, TdifFormat, VzModelType};
 use crate::error::{GrowClustError, Result};
 
@@ -55,18 +59,16 @@ pub fn is_none_path(p: &str) -> bool {
 /// Parse a control file. Lines whose first non-blank character is `*`
 /// and blank lines are skipped; the remaining 20 lines are read in order.
 pub fn parse_control_file(text: &str, path: &str) -> Result<ControlFile> {
-    let mut lines = text
-        .lines()
-        .enumerate()
-        .filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('*'));
+    let mut cards =
+        records(text).filter(|r| !r.is_blank() && !r.line().trim_start().starts_with('*'));
     let mut next = |what: &str| {
-        lines
+        cards
             .next()
-            .map(|(n, l)| (n + 1, l.trim().to_string()))
+            .map(|r| (r.number(), r.line().trim().to_string()))
             .ok_or_else(|| GrowClustError::parse(path, 0, format!("missing line: {what}")))
     };
     fn reals(path: &str, line: (usize, String), n: usize) -> Result<Vec<f64>> {
-        let t = tokens(&line.1);
+        let t = items(&line.1);
         if t.len() < n {
             return Err(GrowClustError::parse(
                 path,
@@ -77,13 +79,13 @@ pub fn parse_control_file(text: &str, path: &str) -> Result<ControlFile> {
         t[..n]
             .iter()
             .map(|s| {
-                parse_real(s)
+                constant(s)
                     .ok_or_else(|| GrowClustError::parse(path, line.0, format!("bad number {s:?}")))
             })
             .collect()
     }
     fn ints(path: &str, line: (usize, String), n: usize) -> Result<Vec<i64>> {
-        let t = tokens(&line.1);
+        let t = items(&line.1);
         if t.len() < n {
             return Err(GrowClustError::parse(
                 path,
@@ -116,7 +118,7 @@ pub fn parse_control_file(text: &str, path: &str) -> Result<ControlFile> {
     let l14 = reals(path, next("rmin, delmax, rmsmax")?, 3)?;
     let l15line = next("rpsavgmin, rmincut, ngoodmin, iponly")?;
     let l15 = reals(path, l15line.clone(), 2)?;
-    let l15i = tokens(&l15line.1)
+    let l15i = items(&l15line.1)
         .get(2..4)
         .and_then(|t| t.iter().map(|s| parse_int(s)).collect::<Option<Vec<_>>>())
         .ok_or_else(|| {
@@ -247,8 +249,7 @@ pub fn format_control_file(c: &ControlFile) -> String {
 /// variables present change).
 pub fn apply_namelist(text: &str, config: &mut Config, path: &str) -> Result<()> {
     // Drop comments, then find the group.
-    let body: String = text
-        .lines()
+    let body: String = lines(text)
         .map(|l| l.split('!').next().unwrap_or(""))
         .collect::<Vec<_>>()
         .join("\n");
@@ -266,7 +267,7 @@ pub fn apply_namelist(text: &str, config: &mut Config, path: &str) -> Result<()>
         .or_else(|| rest.to_ascii_lowercase().find("$end"))
         .ok_or_else(|| GrowClustError::parse(path, 0, "namelist is not terminated by '/'"))?;
     let spaced = rest[..end].replace('=', " = ");
-    let toks = tokens(&spaced);
+    let toks = items(&spaced);
     let mut k = 0;
     while k < toks.len() {
         if toks.get(k + 1) != Some(&"=") || k + 2 >= toks.len() {
@@ -280,7 +281,7 @@ pub fn apply_namelist(text: &str, config: &mut Config, path: &str) -> Result<()>
         let val = toks[k + 2];
         k += 3;
         let real = |n: &'static str| {
-            parse_real(val)
+            constant(val)
                 .ok_or_else(|| GrowClustError::param(n, format!("must be a number, got {val:?}")))
         };
         let int = |n: &'static str| {

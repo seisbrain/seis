@@ -1150,8 +1150,6 @@ def locate_arrays(
     """
     projection = as_projection(projection)
     _check_octree(octree)
-    # one pass over the phases, read again by position for the warnings
-    phase = list(phase)
     out = _locate(
         station,
         phase,
@@ -1177,6 +1175,7 @@ def _warn_dropped(out: dict, phase) -> None:
     reasons), each counting the picks by reason and phase.
     """
     picks, reasons = out["dropped_pick"], out["dropped_reason"]
+    phase = list(phase) if len(picks) else []  # (a Series is read by position)
     duplicate = np.array(
         [DROP_REASONS[int(r)] == "duplicate" for r in reasons], dtype=bool
     )
@@ -1219,19 +1218,18 @@ def _locate(
 ) -> dict:
     """`locate_arrays` without its warnings (`locate` gives its own)."""
     projection = params.get("projection")
-    station = [str(s) for s in station]
     grid_inputs = _grid_inputs(grids)
     _check_delay_labels(params.get("delays"), station, grid_inputs["grid_station"])
     out = _nll.locate(
         station,
-        [str(s) for s in phase],
+        phase,
         np.asarray(time, dtype=np.float64),
         np.asarray(error, dtype=np.float64),
         np.asarray(offsets, dtype=np.int64),
         **grid_inputs,
         **_search_inputs(search_grid),
         weight=None if weight is None else np.asarray(weight, dtype=np.float64),
-        instrument=None if instrument is None else [str(s) for s in instrument],
+        instrument=instrument,
         stream=None if stream is None else np.asarray(stream, dtype=np.int64),
         _debug_input_addresses=_debug_input_addresses,
         **params,
@@ -1246,7 +1244,7 @@ def _locate(
     return out
 
 
-def _check_delay_labels(delays, station: list[str], grid_station: list[str]) -> None:
+def _check_delay_labels(delays, station, grid_station: list[str]) -> None:
     """
     ``ValueError`` for ``delays`` (as `locate_arrays()` takes them) whose
     station is neither a pick's label nor a grid's: NLLoc ignores them, a
@@ -1254,7 +1252,7 @@ def _check_delay_labels(delays, station: list[str], grid_station: list[str]) -> 
     """
     if not delays:
         return
-    known = set(station) | set(grid_station)
+    known = set(map(str, station)) | set(grid_station)
     unknown = [key for key, _ in _delays.check_delays(delays) if key not in known]
     if unknown:
         raise ValueError(

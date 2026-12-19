@@ -8,7 +8,7 @@ use numpy::PyReadonlyArray1;
 use numpy::ndarray::{ArrayView1, Ix1};
 use pyo3::prelude::*;
 
-use super::{Addresses, MAX_ROWS, array_arg, limit, value_error, view};
+use super::{Addresses, MAX_ROWS, array_arg, limit, slice, value_error, view};
 
 /// The traces and their rates, borrowed.
 pub(crate) struct Traces<'py> {
@@ -70,8 +70,7 @@ pub(crate) fn arrays<'py>(
     Ok(out)
 }
 
-/// Each array's data: borrowed when contiguous, else copied (at most
-/// ``MAX_ROWS`` samples, so a broadcast array cannot claim terabytes).
+/// Each array's data as a [`slice`].
 pub(crate) fn slices<'a>(
     arrays: &'a [PyReadonlyArray1<'_, f64>],
     a: &mut Addresses,
@@ -82,18 +81,7 @@ pub(crate) fn slices<'a>(
         .enumerate()
         .map(|(i, arr)| {
             let label = format!("{name}[{i}]");
-            let v = a.view(arr, &label)?;
-            match v.to_slice() {
-                Some(s) => Ok(Cow::Borrowed(s)),
-                None => {
-                    limit(
-                        &format!("the samples of strided {label}"),
-                        v.len(),
-                        MAX_ROWS,
-                    )?;
-                    Ok(Cow::Owned(v.to_vec()))
-                }
-            }
+            slice(a.view(arr, &label)?, &label)
         })
         .collect()
 }

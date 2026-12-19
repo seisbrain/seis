@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 rayon.workspace = true
+seis-waveform = { path = "../seis-waveform" }
 thiserror.workspace = true
 
 [dev-dependencies]

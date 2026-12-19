@@ -263,7 +263,7 @@ fn catalog_line(t: &[&str], place: &str) -> Result<CatalogLine> {
 
 /// The non-blank lines of `text` with their numbers, split into fields.
 fn lines(text: &str) -> impl Iterator<Item = (usize, Vec<&str>)> {
-    text.lines()
+    seis_core::text::lines(text)
         .enumerate()
         .map(|(i, l)| (i + 1, l.split_whitespace().collect::<Vec<_>>()))
         .filter(|(_, t)| !t.is_empty())
@@ -431,6 +431,9 @@ mod tests {
         assert!(parse_catalog(&head.replace("00:00:09.048", "a:00:09.048")).is_err());
         let pick = "   IV    T1202     P      11.6100    2.5620 2.00e-01  0.0539  20.7071   0.4674";
         let (e, p) = parse_phase_sel(&format!("{head}\n{pick}\n")).unwrap();
+        assert_eq!((e.len(), p.len()), (1, 1));
+        // a lone CR ends a line too
+        let (e, p) = parse_phase_sel(&format!("{head}\r{pick}\r\r\n")).unwrap();
         assert_eq!((e.len(), p.len()), (1, 1));
         assert_eq!(p[0].amplitude, 0.2);
         assert!(parse_phase_sel(pick).is_err());

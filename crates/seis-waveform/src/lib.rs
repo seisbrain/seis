@@ -45,6 +45,7 @@ pub mod nfft;
 pub mod normalize;
 pub mod par;
 pub mod pyslice;
+pub mod resample;
 pub mod sum;
 pub mod taper;
 pub mod time;

@@ -16,7 +16,8 @@ fuzz_target!(|data: &[u8]| {
     let Some((&kind, rest)) = data.split_first() else {
         return;
     };
-    let text = String::from_utf8_lossy(rest);
+    // (a file's leading byte order mark is dropped before its text is parsed)
+    let text = String::from_utf8_lossy(rest.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(rest));
     match kind % 4 {
         0 => {
             let fmt = i64::from(kind / 4 % 5) - 1;

@@ -4,10 +4,12 @@
 use std::fmt::Write as _;
 
 use seis_check::require_len;
-
-use super::fortran::{
-    date_fields, f, f_sep, field, fixed_int, fixed_real, i, id_field, parse_int, parse_real, tokens,
+use seis_core::text::{
+    fixed::{Record, constant, items, records},
+    lines,
 };
+
+use super::fortran::{date_fields, f, f_sep, fixed_int, fixed_real, i, id_field, parse_int};
 use super::inputs::EventList;
 use crate::config::Config;
 use crate::error::{GrowClustError, Result};
@@ -154,28 +156,15 @@ const CAT_WIDTHS: [usize; 26] = [
     4, 3, 3, 3, 3, 7, 10, 10, 11, 8, 6, 8, 8, 8, 6, 6, 6, 6, 6, 8, 8, 8, 2, 10, 11, 8,
 ];
 
-fn fixed_fields(line: &str, widths: &[usize]) -> Vec<String> {
-    let b = line.as_bytes();
-    let mut pos = 0;
-    widths
-        .iter()
-        .map(|&w| {
-            let s = field(b, pos, w);
-            pos += w;
-            s
-        })
-        .collect()
-}
-
 /// Parse a relocated catalog file (fixed columns, see [`format_catalog`]).
 pub fn parse_catalog(text: &str, path: &str) -> Result<CatalogFile> {
     let mut c = CatalogFile::default();
-    for (n, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
+    for r in records(text) {
+        if r.is_blank() {
             continue;
         }
-        let ln = n + 1;
-        let v = Fields::complete(line, &CAT_WIDTHS, path, ln)?;
+        let ln = r.number();
+        let v = Fields::complete(r, &CAT_WIDTHS, path)?;
         let int = |k: usize| v.int(k);
         let real = |k: usize| v.real(k);
         let t = file_time(int(0)?, int(1)?, int(2)?, int(3)?, int(4)?, real(5)?);
@@ -351,19 +340,15 @@ pub fn parse_clusters(text: &str, path: &str) -> Result<ClusterFile> {
         )
     };
     let mut last_line = 0;
-    for (n, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
+    for r in records(text) {
+        if r.is_blank() {
             continue;
         }
-        let ln = n + 1;
+        let ln = r.number();
         last_line = ln;
-        let header = line.trim_end().len() <= CLUST_HEAD.iter().sum::<usize>();
-        let v = Fields::complete(
-            line,
-            if header { &CLUST_HEAD } else { &CLUST_EVENT },
-            path,
-            ln,
-        )?;
+        let header = r.end() <= CLUST_HEAD.iter().sum::<usize>();
+        let widths: &[usize] = if header { &CLUST_HEAD } else { &CLUST_EVENT };
+        let v = Fields::complete(r, widths, path)?;
         let int = |k: usize| v.int(k);
         let real = |k: usize| v.real(k);
         if header {
@@ -538,76 +523,81 @@ const BOOT_SAMPLE: [usize; 9] = [10, 1, 11, 1, 8, 1, 8, 1, 8];
 
 /// Fixed-column fields of one line of a file, with typed accessors.
 struct Fields<'a> {
-    v: Vec<String>,
+    record: Record<'a>,
+    /// First and last column of each field.
+    at: Vec<(usize, usize)>,
     path: &'a str,
-    line: usize,
 }
 
 impl<'a> Fields<'a> {
-    fn new(line: &str, widths: &[usize], path: &'a str, ln: usize) -> Self {
-        Self {
-            v: fixed_fields(line, widths),
-            path,
-            line: ln,
-        }
+    fn new(record: Record<'a>, widths: &[usize], path: &'a str) -> Self {
+        let mut end = 0;
+        let at = widths
+            .iter()
+            .map(|w| {
+                end += w;
+                (end + 1 - w, end)
+            })
+            .collect();
+        Self { record, at, path }
     }
 
     /// The fields of a line that reaches the end of its last field: the
     /// writers right-justify every value in its field, so a shorter line
     /// is cut off (its missing columns would read as blanks, which Fortran
     /// reads as zeros: a cut-off 6.720 would read as 6.7).
-    fn complete(line: &str, widths: &[usize], path: &'a str, ln: usize) -> Result<Self> {
-        let end = widths.iter().sum::<usize>();
-        let len = line.trim_end().len();
+    fn complete(record: Record<'a>, widths: &[usize], path: &'a str) -> Result<Self> {
+        let (len, end) = (record.end(), widths.iter().sum::<usize>());
+        let v = Self::new(record, widths, path);
         if len < end {
-            return Err(GrowClustError::parse(
-                path,
-                ln,
-                format!(
-                    "line ends at column {len}, before column {end}, the end of its last field"
-                ),
-            ));
+            return Err(v.error(format!(
+                "line ends at column {len}, before column {end}, the end of its last field"
+            )));
         }
-        Ok(Self::new(line, widths, path, ln))
+        Ok(v)
+    }
+
+    fn error(&self, why: String) -> GrowClustError {
+        GrowClustError::parse(self.path, self.record.number(), why)
+    }
+
+    /// The text of field `k`, with its blanks.
+    fn raw(&self, k: usize) -> &'a str {
+        self.record.raw(self.at[k].0, self.at[k].1)
+    }
+
+    fn bad(&self, k: usize, what: &str) -> GrowClustError {
+        let (a, b) = self.at[k];
+        self.error(format!("columns {a}-{b}: bad {what} {:?}", self.raw(k)))
     }
 
     fn int(&self, k: usize) -> Result<i64> {
-        fixed_int(&self.v[k]).ok_or_else(|| {
-            GrowClustError::parse(self.path, self.line, format!("bad integer {:?}", self.v[k]))
-        })
+        fixed_int(&self.record, self.at[k].0, self.at[k].1).ok_or_else(|| self.bad(k, "integer"))
     }
 
     /// A real field; asterisks (a value that did not fit) and gfortran's
-    /// NaN read as NaN.
+    /// NaN read as NaN. No decimals are implied in digits without a point:
+    /// GrowClust always writes the point, and reads its catalog back
+    /// list-directed (event list format 2), where `5` is 5.
     fn real(&self, k: usize) -> Result<f64> {
-        let t = self.v[k].trim();
+        let t = self.raw(k).trim();
         if (!t.is_empty() && t.bytes().all(|c| c == b'*')) || t.eq_ignore_ascii_case("nan") {
             return Ok(f64::NAN);
         }
-        fixed_real(&self.v[k], 0).ok_or_else(|| {
-            GrowClustError::parse(self.path, self.line, format!("bad number {:?}", self.v[k]))
-        })
+        let (a, b) = self.at[k];
+        fixed_real(&self.record, a, b, 0).ok_or_else(|| self.bad(k, "number"))
     }
 }
 
 /// Parse a bootstrap file (fixed columns, see [`format_bootstrap`]).
 pub fn parse_bootstrap(text: &str, path: &str) -> Result<BootstrapFile> {
-    let mut lines = text
-        .lines()
-        .enumerate()
-        .filter(|(_, l)| !l.trim().is_empty())
-        .map(|(n, l)| (n + 1, l));
+    let mut rows = records(text).filter(|r| !r.is_blank());
     let mut next = |what: &str| {
-        lines
-            .next()
+        rows.next()
             .ok_or_else(|| GrowClustError::parse(path, 0, format!("file ends before {what}")))
     };
-    let (ln, head) = next("the header")?;
-    let h = Fields::new(head, &BOOT_HEAD, path, ln);
-    let count = |k: usize| {
-        let v = h.int(k)?;
-        usize::try_from(v).map_err(|_| GrowClustError::parse(path, ln, "negative count"))
-    };
+    let h = Fields::new(next("the header")?, &BOOT_HEAD, path);
+    let count = |k: usize| usize::try_from(h.int(k)?).map_err(|_| h.error("negative count".into()));
     let (nq, nboot) = (count(0)?, count(1)?);
     let mut b = BootstrapFile {
         nq,
@@ -615,8 +605,7 @@ pub fn parse_bootstrap(text: &str, path: &str) -> Result<BootstrapFile> {
         ..BootstrapFile::default()
     };
     for _ in 0..nq {
-        let (ln, l) = next("an event line")?;
-        let v = Fields::new(l, &BOOT_EVENT, path, ln);
+        let v = Fields::new(next("an event line")?, &BOOT_EVENT, path);
         b.id.push(v.int(1)?);
         b.location.push([v.real(2)?, v.real(3)?, v.real(4)?]);
         b.cluster.push([v.int(5)?, v.int(6)?]);
@@ -632,8 +621,7 @@ pub fn parse_bootstrap(text: &str, path: &str) -> Result<BootstrapFile> {
             v.real(18)?,
         ]);
         for _ in 0..nboot {
-            let (ln, l) = next("a resample line")?;
-            let v = Fields::new(l, &BOOT_SAMPLE, path, ln);
+            let v = Fields::new(next("a resample line")?, &BOOT_SAMPLE, path);
             b.samples.push([v.real(0)?, v.real(2)?, v.real(4)?]);
             b.sample_cluster.push(v.int(6)?);
             b.sizes.push(v.int(8)?);
@@ -833,7 +821,7 @@ pub fn format_table(t: &TravelTimeTable, model_name: &str) -> String {
 
 /// Parse a travel-time table written by [`format_table`] or the original.
 pub fn parse_table(text: &str, path: &str) -> Result<TravelTimeTable> {
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = lines(text).collect();
     let bad = |ln: usize, why: &str| GrowClustError::parse(path, ln, why.to_string());
     if lines.len() < 3 {
         return Err(bad(0, "too short for a travel-time table"));
@@ -842,7 +830,7 @@ pub fn parse_table(text: &str, path: &str) -> Result<TravelTimeTable> {
     let after = |key: &str| {
         head.find(key)
             .map(|p| &head[p + key.len()..])
-            .and_then(|r| tokens(r).first().map(|s| s.to_string()))
+            .and_then(|r| items(r).first().map(|s| s.to_string()))
     };
     let phase = match after("iw =").as_deref().and_then(parse_int) {
         Some(2) => Phase::S,
@@ -850,10 +838,10 @@ pub fn parse_table(text: &str, path: &str) -> Result<TravelTimeTable> {
     };
     let pmax = after("pmax=")
         .as_deref()
-        .and_then(parse_real)
+        .and_then(constant)
         .unwrap_or(f64::NAN);
     let n_rays = after("nray=").as_deref().and_then(parse_int).unwrap_or(0) as usize;
-    let dims: Vec<usize> = tokens(lines[1])
+    let dims: Vec<usize> = items(lines[1])
         .iter()
         .filter_map(|s| parse_int(s))
         .map(|v| v.max(0) as usize)
@@ -862,19 +850,16 @@ pub fn parse_table(text: &str, path: &str) -> Result<TravelTimeTable> {
         return Err(bad(2, "missing table dimensions"));
     }
     let (ndel, ndep) = (dims[0], dims[1]);
-    let depth: Vec<f64> = tokens(lines[2])
-        .iter()
-        .filter_map(|s| parse_real(s))
-        .collect();
+    let depth: Vec<f64> = items(lines[2]).iter().filter_map(|s| constant(s)).collect();
     if depth.len() != ndep || lines.len() < 3 + ndel {
         return Err(bad(3, "table size does not match its header"));
     }
     let mut distance = Vec::with_capacity(ndel);
     let mut time = Vec::with_capacity(ndel * ndep);
     for (k, l) in lines[3..3 + ndel].iter().enumerate() {
-        let v: Vec<f64> = tokens(l)
+        let v: Vec<f64> = items(l)
             .iter()
-            .map(|s| parse_real(s).ok_or_else(|| bad(k + 4, "bad number")))
+            .map(|s| constant(s).ok_or_else(|| bad(k + 4, "bad number")))
             .collect::<Result<_>>()?;
         if v.len() != ndep + 1 {
             return Err(bad(k + 4, "wrong number of columns"));
@@ -919,15 +904,15 @@ pub fn parse_fine_model(text: &str, path: &str) -> Result<FineModel> {
         zmin: 0.0,
         zmax: 0.0,
     };
-    for (n, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
+    for r in records(text) {
+        if r.is_blank() {
             continue;
         }
-        let v: Vec<f64> = tokens(line).iter().filter_map(|s| parse_real(s)).collect();
+        let v: Vec<f64> = items(r.line()).iter().filter_map(|s| constant(s)).collect();
         if v.len() < 3 {
             return Err(GrowClustError::parse(
                 path,
-                n + 1,
+                r.number(),
                 "expected depth, vp and vs",
             ));
         }
@@ -954,6 +939,40 @@ mod tests {
             nbranch_min,
             ..Config::default()
         }
+    }
+
+    /// Digits without a point are whole numbers, as where GrowClust reads
+    /// its catalog back (event list format 2), and an error names the
+    /// columns.
+    #[test]
+    fn digits_without_a_point_are_whole() {
+        let record = |widths: &[usize], real: &str, reals: &[usize]| {
+            let text = |(k, w): (usize, &usize)| match (reals.contains(&k), w) {
+                (true, _) => format!("{real:>w$}"),
+                (false, 1 | 2) => " ".repeat(*w),
+                _ => format!("{:>w$}", 1),
+            };
+            widths.iter().enumerate().map(text).collect::<String>()
+        };
+        let reals = [5, 7, 8, 9, 10, 17, 18, 19, 20, 21, 23, 24, 25];
+        for (real, want) in [("5", 5.0), ("5.", 5.0), ("12D1", 120.0)] {
+            let second = record(&CAT_WIDTHS, real, &reals[1..]);
+            let c = parse_catalog(&second, "c").unwrap();
+            assert_eq!((c.lat[0], c.depth[0], c.mag[0]), (want, want, want));
+            let text = format!(
+                "{}\n{}\n",
+                record(&CLUST_HEAD, real, &[2, 3, 4, 5]),
+                record(&CLUST_EVENT, real, &[10, 11, 12, 13, 14, 15, 22])
+            );
+            let c = parse_clusters(&text, "c").unwrap();
+            assert_eq!((c.clusters[0].lon, c.members[0].depth_cat), (want, want));
+        }
+        let catalog = record(&CAT_WIDTHS, "5", &reals[1..]);
+        let list = crate::io::parse_event_list(&catalog, 2, "c").unwrap();
+        assert_eq!((list.lat[0], list.depth[0]), (5.0, 5.0));
+        let e = parse_catalog(&record(&CAT_WIDTHS, "5x", &reals), "c").unwrap_err();
+        let want = "columns 17-23: bad number \"     5x\"";
+        assert!(e.to_string().contains(want), "{e}");
     }
 
     fn catalog() -> EventList {

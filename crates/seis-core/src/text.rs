@@ -9,6 +9,7 @@
 //!   same on every platform. [`read_text`] reads and decodes a file.
 //! * Lines: [`lines`] splits text at the same three endings, for text that
 //!   did not come through [`decode`] (`str::lines` keeps a lone `\r`).
+//!   [`fixed`] reads the columns and numbers of fixed-column lines.
 //! * Writing: writers produce `\n` endings and [`replace_file`] puts the
 //!   bytes in place as they are (no translation to the platform's ending):
 //!   it writes a temporary file next to the target and renames it over the
@@ -18,6 +19,8 @@
 use std::borrow::Cow;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+pub mod fixed;
 
 /// The UTF-8 byte order mark, dropped at the start of a file.
 pub const BOM: &[u8] = b"\xEF\xBB\xBF";

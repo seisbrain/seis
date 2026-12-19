@@ -1,6 +1,8 @@
 //! Station (format #2), station delay, CRH and CRT crust model files.
 
-use super::fortran::{Blanks, Line, lines};
+use seis_core::text::fixed::Blanks;
+
+use super::fortran::{Line, lines};
 use crate::error::{HypoError, format_error};
 use crate::model::{LayeredModel, TableGrid, TravelTimeTable};
 use ndarray::{Array2, aview1};

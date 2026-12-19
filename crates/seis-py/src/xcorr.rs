@@ -18,9 +18,7 @@
 //! all) and their start times (float64 s on any common origin), with its
 //! own parameters (``CLUSTER_DEFAULTS``, ``check_cluster_params``).
 
-use std::borrow::Cow;
-
-use numpy::ndarray::{Array2, ArrayView1, ArrayView2, Axis, Ix1, Ix2, IxDyn};
+use numpy::ndarray::{Array2, ArrayView2, Axis, Ix1, Ix2, IxDyn};
 use numpy::{Element, PyReadonlyArrayDyn};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -30,7 +28,9 @@ use seis_xcorr::{Combine, MAX_ROWS, Params, Rows, STATUS};
 
 use crate::common::settings::{Setting, apply, dump, expected};
 use crate::common::traces::Traces;
-use crate::common::{Addresses, array_arg, columns, detach, functions, settings, value_error};
+use crate::common::{
+    Addresses, array_arg, columns, detach, functions, settings, slice, value_error,
+};
 
 /// [`Combine`] by name.
 struct CombineName(Combine);
@@ -213,14 +213,6 @@ fn check_cluster_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
     cluster_params(params, "check_cluster_params").map(drop)
 }
 
-/// A view as a slice, borrowed when contiguous.
-fn slice<'a>(v: ArrayView1<'a, f64>) -> Cow<'a, [f64]> {
-    match v.to_slice() {
-        Some(s) => Cow::Borrowed(s),
-        None => Cow::Owned(v.to_vec()),
-    }
-}
-
 /// Cluster traces by similarity and walk the dendrogram (see
 /// ``seis_xcorr::align``: ``cluster``, then ``align`` along it). Returns a
 /// dict of ``cluster`` (int64), ``shift`` (s, to add to each start time to
@@ -254,7 +246,10 @@ fn cluster<'py>(
             data.len()
         )));
     }
-    let (rates, start) = (slice(t.rates(&mut a)?), slice(start));
+    let (rates, start) = (
+        slice(t.rates(&mut a)?, "sampling_rate")?,
+        slice(start, "starttime")?,
+    );
     let (clustering, out) = detach(py, || {
         let c = alignment::cluster(&data, &rates, &start, &p)?;
         let a = alignment::align(&data, &rates, &start, &c.pairs, &c.linkage, &p)?;

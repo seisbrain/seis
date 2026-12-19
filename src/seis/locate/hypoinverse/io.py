@@ -21,25 +21,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pandas as pd
-import pyarrow as pa
-
 from seis._seis import hypoinverse as _hyp
-from seis.io._source import source_text, write_text
+from seis.io._source import source_text, text_arrays, write_text
 
 if TYPE_CHECKING:
     from seis.locate.hypoinverse.core import CrustModel
-
-
-def _text_arrays(columns: dict) -> dict:
-    """
-    The dict with its text columns (pyarrow ``large_string`` arrays from
-    the binding) as pandas ``str`` arrays, without a copy.
-    """
-    return {
-        k: pd.array(v, dtype="str") if isinstance(v, pa.Array) else v
-        for k, v in columns.items()
-    }
 
 
 def read_stations(path=None, *, text: str | None = None) -> dict:
@@ -61,7 +47,7 @@ def read_stations(path=None, *, text: str | None = None) -> dict:
         and location (text), latitude and longitude (degrees), elevation (m)
         and weight (0 to 1).
     """
-    return _text_arrays(_hyp.read_stations(source_text(path, text=text)))
+    return text_arrays(_hyp.read_stations(source_text(path, text=text)))
 
 
 def write_stations(
@@ -126,7 +112,7 @@ def read_delays(path=None, *, text: str | None = None) -> dict:
     dict
         Columns: station and network (text) and delay (s).
     """
-    return _text_arrays(_hyp.read_delays(source_text(path, text=text)))
+    return text_arrays(_hyp.read_delays(source_text(path, text=text)))
 
 
 def write_delays(station, network, delay, path) -> None:
@@ -250,7 +236,7 @@ def read_archive(path=None, *, text: str | None = None) -> dict:
         floats, -1 integers and empty text; blank latitudes, longitudes and
         depths read as 0. The file holds km; the columns are metres.
     """
-    return _text_arrays(_hyp.read_archive(source_text(path, text=text)))
+    return text_arrays(_hyp.read_archive(source_text(path, text=text)))
 
 
 def write_archive(columns: dict, path) -> None:

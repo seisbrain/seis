@@ -72,11 +72,13 @@ impl PySpool {
             detach_serial(py, |_| self.0.iselect(&named(&queries)))
         } else {
             // a number on times is a time, so the kind of labels a name
-            // holds is read off the first patch
-            let first = detach_serial(py, |_| self.0.get(0)).ok();
+            // holds is read off the first patch that has the coordinate
             let kind_of = |name: &str| -> Option<LabelKind> {
-                let coord = first.as_ref()?.coordinate(name).ok()?;
-                Some(coord.kind())
+                detach_serial(py, |_| {
+                    (0..self.0.len().ok()?)
+                        .filter_map(|k| self.0.get(k).ok())
+                        .find_map(|patch| Some(patch.coordinate(name).ok()?.kind()))
+                })
             };
             let queries = values::spool_queries(queries, kind_of)?;
             detach_serial(py, |_| self.0.select(&named(&queries)))

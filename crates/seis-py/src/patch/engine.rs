@@ -10,12 +10,15 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 use dasrust::{Coord, CoordManager, MAX_INDEX_RUNS, Num, Ratio, Result};
+use dasrust_core::coords::build;
+use dasrust_core::coords::exact_grid::ExactGrid;
 use dasrust_core::coords::request::{self, Data, Held, Request};
-use dasrust_core::coords::stored::{step_from_interval, step_from_rate};
+use dasrust_core::coords::run::Run;
 use dasrust_core::error::Error;
 use dasrust_core::manager::build::{Form, Input, get_coord_manager};
 use dasrust_core::manager::reshape;
 use dasrust_core::units;
+use dasrust_core::values::dtype::CoordDType;
 use dasrust_core::values::{Column, DType, Frac, Store};
 
 pub(super) use dasrust_core::coords::build::Step;
@@ -33,14 +36,19 @@ pub(super) struct Spec {
     pub units: Option<String>,
 }
 
+/// The dtype of numpy's `descr`, and whether it is big-endian.
+fn parsed(descr: &str) -> Result<(DType, bool)> {
+    let refuse = || Error::coord(format!("Labels of dtype {descr} are not read."));
+    Ok(DType::parse(descr).ok_or_else(refuse)?)
+}
+
 /// The coordinate dascore's `get_coord` makes of these arguments: evenly
 /// spaced labels are found and held as their exact grid.
 pub(super) fn coord(spec: Spec) -> Result<Coord> {
     let data = match spec.labels {
         None => None,
         Some((descr, shape, bytes)) => {
-            let (dtype, big_endian) = DType::parse(&descr)
-                .ok_or_else(|| Error::coord(format!("Labels of dtype {descr} are not read.")))?;
+            let (dtype, big_endian) = parsed(&descr)?;
             let store = Arc::new(Store::new(dtype, big_endian, shape, bytes));
             Some(Data {
                 held: Held::Labels(store),
@@ -70,16 +78,63 @@ pub(super) fn fraction(num: i128, den: i128) -> Step {
     Step::Frac(Frac::new(num, den))
 }
 
-/// The step of `seconds`: the simple fraction it is nearest to a float of,
-/// else the nearest nanosecond. None where it is not finite.
-pub(super) fn interval(seconds: f64) -> Option<Step> {
-    step_from_interval(seconds)
+/// The simplest fraction within `rounding` of `x`, relative to it: at 0,
+/// one that `x` is the nearest float to. So a step or a rate given as a
+/// float is the number it was written as, and labels made with it do not
+/// drift. None where `x` is not finite, or out of reach.
+pub(super) fn simplest(x: f64, rounding: f64) -> Option<Frac> {
+    let (mut num, mut den) = (x, 1i128);
+    while num.is_finite() && num.fract() != 0.0 {
+        (num, den) = (num * 2.0, den.checked_mul(2)?);
+    }
+    if !num.is_finite() || num.abs() >= 2f64.powi(100) {
+        return None;
+    }
+    let exact = Frac::new(num as i128, den);
+    (3..=15).find_map(|k| {
+        let near = exact.limit_denominator(10i128.pow(k))?;
+        ((near.to_f64() - x).abs() <= rounding * x.abs()).then_some(near)
+    })
 }
 
-/// The step of samples taken at `rate` (Hz), as the miniSEED and SAC
-/// readers make it. None for a rate that has no step.
-pub(super) fn rate(rate: f64) -> Option<Step> {
-    step_from_rate(rate)
+/// Seconds as whole nanoseconds, None past an int64 of them.
+pub(super) fn nanoseconds(seconds: Frac) -> Option<i64> {
+    let ns = seconds.checked_mul(Frac::int(1_000_000_000))?;
+    i64::try_from(ns.round()).ok()
+}
+
+/// The terms of a grid in ticks (nanoseconds, for times): label k is
+/// `origin + (phase + k * num) // den`.
+pub(super) type Grid = (i128, i128, i128, i64, i128);
+
+/// The exact grid of evenly spaced times or integers: origin, numerator
+/// and denominator of the step, count and phase.
+pub(super) fn grid(coord: &Coord) -> Option<Grid> {
+    match coord.numeric()?.runs() {
+        [Run::Exact(g)] => Some((g.origin, g.num, g.den, g.count, g.phase)),
+        _ => None,
+    }
+}
+
+/// The coordinate of a grid, its labels of numpy's `descr`.
+pub(super) fn of_grid(grid: Grid, descr: &str, units: Option<String>) -> Result<Coord> {
+    let (origin, num, den, count, phase) = grid;
+    if den < 1 {
+        return Err(Error::coord("A grid's denominator is positive.").into());
+    }
+    let run = Run::Exact(ExactGrid::new(origin, num, den, count, 0, phase)?);
+    let dtype = CoordDType::native(parsed(descr)?.0);
+    let coord = build::from_runs(vec![run], Some(dtype), units.map(Arc::from), None)?;
+    Ok(Coord::Numeric(Arc::new(coord)))
+}
+
+/// What turns a number of `units` into metres; None for units of no
+/// length. A number without units is one of metres.
+pub(super) fn metres(units: Option<&str>) -> Option<f64> {
+    match units::factors(units, Some("m"), &mut Default::default())? {
+        None => Some(1.0),
+        Some([first, add, second]) => (add.float() == 0.0).then(|| first.float() * second.float()),
+    }
 }
 
 /// The manager of these coordinates, each on the dimensions named, or a

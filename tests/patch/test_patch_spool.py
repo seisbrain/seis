@@ -82,13 +82,19 @@ class TestSelect:
         assert len(spool.select(station="[AB]")) == 2
         assert len(spool.select(station="C")) == 0
 
+    def test_numbers_are_times_wherever_the_times_are(self):
+        strain = seis.Patch(np.zeros(3), {"distance": [0.0, 1.0, 2.0]}, "distance")
+        spool = seis.Spool([strain, *hours(0, 200)])
+        start = START.astype("i8") / 1e9
+        assert len(spool.select(time=(start + 1.5, start + 2.5))) == 1
+
     @pytest.mark.parametrize(
         "end", ["2024-01-01T00:00:02.5", START + np.timedelta64(2500, "ms"), None]
     )
     def test_times_cut_the_members(self, end):
         spool = seis.Spool(hours(0, 200, 400))
-        if end is None:  # seconds since 1970
-            end = START.astype("i8") / 1e9 + 2.5
+        if end is None:  # seconds since 1970, past what float nanoseconds hold
+            end = float(START.astype("i8") // 10**9) + 2.5
         cut = spool.select(time=(None, end))
         assert [p.shape for p in cut] == [(2, 100), (2, 51)]
 
@@ -105,12 +111,17 @@ class TestSelect:
 class TestChunk:
     def test_adjacent_patches_join(self):
         whole = make_patch(n=300)
-        spool = seis.Spool(hours(200, 0, 100))
-        (joined,) = spool.chunk(time=None)
-        assert joined.shape == (2, 300)
+        parts = [whole.select(time=(k, k + 100), samples=True) for k in (200, 0, 100)]
+        (joined,) = seis.Spool(parts).chunk(time=None)
         np.testing.assert_array_equal(joined.get_array("time"), whole.get_array("time"))
-        expected = np.hstack([make_patch().data] * 3)
-        np.testing.assert_array_equal(joined.data, expected)
+        np.testing.assert_array_equal(joined.data, whole.data)
+
+    def test_a_gap_below_the_tolerance_closes(self):
+        """As DASCore: the labels after it move onto one even grid."""
+        late = make_patch(start=START + np.timedelta64(1002, "ms"))
+        (joined,) = seis.Spool([make_patch(), late]).chunk(time=None)
+        assert joined.shape == (2, 200)
+        assert joined.get_coord("time").max() == START + np.timedelta64(1990, "ms")
 
     def test_gaps_stay(self):
         spool = seis.Spool(hours(0, 100, 250)).chunk(time=...)

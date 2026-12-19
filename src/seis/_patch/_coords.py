@@ -110,23 +110,17 @@ class Coord:
 
     def _request(self) -> dict:
         """The arguments of ``get_coord`` (seis's or DASCore's) that make
-        this coordinate again, its exact step included."""
+        this coordinate again, where it is not an exact grid."""
         raw = self._raw
         if raw.is_text:
             return {"data": np.array(raw.labels.to_pylist(), dtype=str)}
         if raw.is_blank:
             return {"shape": raw.shape, "step": self.step_exact, "units": raw.units}
-        units = None if _is_time(raw.labels.dtype) else raw.units
-        if self.evenly_sampled and self.size and raw.step_exact is not None:
-            even = {
-                "start": self.values[0],
-                "step": self.step_exact if _is_time(self.dtype) else self.step,
-                "shape": self.shape,
-                "units": units,
-            }
-            # (not where the first label was itself rounded to a nanosecond)
+        if self.evenly_sampled and self.size:
+            even = {"start": self.values[0], "step": self.step, "shape": self.shape}
             if np.array_equal(get_coord(**even).values, self.values):
-                return even
+                return even | {"units": raw.units}
+        units = None if _is_time(self.dtype) else raw.units
         return {"data": self.values, "units": units}
 
     def __len__(self) -> int:
@@ -143,6 +137,8 @@ class Coord:
     __hash__ = None  # compares to rounding, so equal ones could not hash alike
 
     def __reduce__(self):
+        if self._raw.grid is not None:
+            return _of_grid, (self._raw.grid, self.dtype.str, self.units)
         return _unpickled, (self._request(),)
 
     def __repr__(self) -> str:
@@ -170,6 +166,15 @@ class Coord:
 
 def _unpickled(request: dict) -> Coord:
     return get_coord(**request)
+
+
+def _of_grid(grid: tuple, dtype: str, units: str | None) -> Coord:
+    """
+    The coordinate of an exact grid: origin, numerator and denominator of
+    the step, count and phase, in nanoseconds for times. Label k is
+    ``origin + (phase + k * numerator) // denominator``.
+    """
+    return Coord._of(_bindings.Coord.of_grid(grid, dtype, units))
 
 
 def _is_time(dtype) -> bool:

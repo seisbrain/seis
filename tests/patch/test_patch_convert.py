@@ -21,10 +21,12 @@ class TestObsPy:
         assert [p.dims for p in spool] == [("channel", "time")] * 3
         for a, b in zip(spool.to_obspy(), stream, strict=True):
             assert type(a) is obspy.Trace
-            assert a.id == b.id and a.stats.starttime == b.stats.starttime
+            assert a.id == b.id and a.stats.starttime.ns == b.stats.starttime.ns
             assert a.stats.delta == b.stats.delta
             np.testing.assert_array_equal(a.data, b.data)
-            a.data[0] = 1  # its own samples
+        before = spool[0].data.copy()
+        spool[0].to_obspy()[0].data[:] = -1  # the trace's own samples
+        np.testing.assert_array_equal(spool[0].data, before)
 
     def test_aligned_traces_make_one_patch(self):
         stream = obspy.read()
@@ -42,6 +44,42 @@ class TestObsPy:
         assert not np.shares_memory(patch.data, trace.data)
         trace = seis.waveform.from_obspy(trace)
         assert np.shares_memory(seis.Patch.from_obspy(trace).data, trace.data)
+
+    @pytest.mark.parametrize(
+        "rate", [1 / 3, 3, 7, 30, 99.98, 120, 512, 2000.1234, 2499.99, 44100]
+    )
+    def test_times_are_obspys(self, rate):
+        start = obspy.UTCDateTime(ns=int(START.astype("i8")) + 123_456_789)
+        trace = obspy.Trace(np.arange(5000), {"sampling_rate": rate})
+        trace.stats.starttime = start
+        patch = seis.Patch.from_obspy(trace)
+        for k in (0, 1, 2, 3, 10, 1001, 4999):
+            time = start + k * trace.stats.delta
+            assert patch.get_array("time")[k].astype("i8") == time.ns
+            assert patch.select(time=(time, None)).data[0, 0] == k
+            assert patch.select(time=(None, time)).data[0, -1] == k
+        (back,) = patch.to_obspy()
+        assert back.stats.sampling_rate == trace.stats.sampling_rate
+        assert back.stats.endtime.ns == trace.stats.endtime.ns
+
+    def test_a_long_trace_of_an_odd_rate(self):
+        """Its step is held to below a nanosecond over the whole trace."""
+        data = np.broadcast_to(np.zeros(1, "i1"), 3 * 10**9)
+        trace = obspy.Trace(header={"sampling_rate": 99.98765432101234})
+        object.__setattr__(trace, "data", data)
+        trace.stats.__dict__["npts"] = len(data)
+        coord = seis.Patch.from_obspy(trace).get_coord("time")
+        end = (len(data) - 1) / Fraction(trace.stats.sampling_rate) * 10**9
+        assert abs(coord.max().astype("i8") - end) < 2
+
+    def test_times_of_files_agree(self, tmp_path):
+        header = {"network": "IU", "station": "ANMO", "sampling_rate": 30}
+        trace = obspy.Trace(np.arange(100, dtype="i4"), header)
+        trace.write(tmp_path / "a.mseed", "MSEED")
+        (read,) = seis.spool(tmp_path / "a.mseed")
+        patch = seis.Patch.from_obspy(trace)
+        apart = patch.get_array("time") - read.get_array("time")
+        assert set(apart.astype("i8")) == {0, 1}  # rounded, and rounded down
 
     def test_other_channel_codes(self):
         for channel, source in (("XY12", "XY12"), ("", "__")):
@@ -72,20 +110,49 @@ class TestObsPy:
         assert [tr.stats.distance for tr in stream] == [10.0, 20.0]
         assert stream[1].data.tolist() == [1, 3, 5, 7]
 
+    @pytest.mark.parametrize("units, metres", [("m", 2.0), ("km", 2000.0)])
+    def test_distances_are_in_metres(self, units, metres):
+        coords = {
+            "distance": seis.get_coord([2.0], units=units),
+            "time": seis.get_coord(start=START, step=0.5, shape=4),
+        }
+        patch = seis.Patch(np.zeros((1, 4)), coords, ("distance", "time"))
+        assert patch.to_obspy()[0].stats.distance == metres
+
+    def test_distances_of_no_length(self):
+        coords = {
+            "distance": seis.get_coord([2.0], units="degrees"),
+            "time": seis.get_coord(start=START, step=0.5, shape=4),
+        }
+        patch = seis.Patch(np.zeros((1, 4)), coords, ("distance", "time"))
+        with pytest.raises(ValueError, match="degrees, no length"):
+            patch.to_obspy()
+
     def test_refusals(self):
         with pytest.raises(ValueError, match="at most one other"):
             seis.Patch(np.zeros((2, 2)), {}, ("x", "y")).to_obspy()
         with pytest.raises(ValueError, match="not evenly sampled"):
             seis.Patch(np.zeros(3), {"time": [0, 1, 5]}, "time").to_obspy()
         stream = obspy.read()
-        stream[1].stats.starttime += 1
+        start = stream[0].stats.starttime
+        stream[1].stats.starttime = obspy.UTCDateTime(ns=start.ns + 400)
+        assert stream[1].stats.starttime == start  # to ObsPy, not to seis
         with pytest.raises(ValueError, match="differ in starttime"):
             seis.Patch.from_obspy(stream)
         with pytest.raises(ValueError, match="is empty"):
             seis.Patch.from_obspy(obspy.Stream())
+        stream = obspy.read()
+        stream[0].data = stream[0].data.astype("f4")
+        with pytest.raises(ValueError, match="differ in dtype"):
+            seis.Patch.from_obspy(stream)
+        stream = obspy.read()
         stream[0].data = np.ma.masked_less(stream[0].data, 0)
-        with pytest.raises(ValueError, match="masked"):
-            seis.Patch.from_obspy(stream[0])
+        for masked in (stream, stream[0]):
+            with pytest.raises(ValueError, match="masked"):
+                seis.Patch.from_obspy(masked)
+        stream[1].stats.sampling_rate = 0
+        with pytest.raises(ValueError, match="sampling rate of 0"):
+            seis.Patch.from_obspy(stream[1])
 
 
 class TestXarray:
@@ -94,7 +161,8 @@ class TestXarray:
         array = patch.to_xarray()
         assert array.dims == ("time", "channel")
         assert np.shares_memory(array.values, patch.data)
-        assert array.attrs["units"] == "m/s" and "gain" not in array.attrs
+        assert array.attrs["units"] == "m/s"
+        assert "gain" not in array.attrs and "data_units" not in array.attrs
         assert array.station.values.tolist() == ["ANMO", "COLA"]
         back = seis.Patch.from_xarray(array)
         assert back == patch
@@ -106,6 +174,25 @@ class TestXarray:
         array = patch.to_xarray()
         assert array.x.attrs == {"units": "m"} and "k" not in array.coords
         assert seis.Patch.from_xarray(array) == patch
+
+    def test_units_changed_in_xarray(self):
+        array = make_patch(data_units="m/s").to_xarray()
+        scaled = (array * 1000).assign_attrs(units="mm/s")
+        assert seis.Patch.from_xarray(scaled).attrs["data_units"] == "mm/s"
+
+    def test_one_channel_of_an_array(self):
+        array = seis.Patch.from_obspy(obspy.read()).to_xarray()
+        patch = seis.Patch.from_xarray(array.isel(channel=1))
+        assert patch.dims == ("time",) and patch.attrs["station"] == "RJOB"
+        (trace,) = patch.to_obspy()
+        assert trace.id == "BW.RJOB..EHN"
+        np.testing.assert_array_equal(trace.data, obspy.read()[1].data)
+
+    def test_another_library_cannot_reshape_the_patch(self):
+        patch = make_patch()
+        patch.to_xarray().data.resize((20, 10), refcheck=False)
+        patch.get_array("time").resize((50, 2), refcheck=False)
+        assert patch.data.shape == (2, 100) and patch.get_array("time").ndim == 1
 
     def test_samples_are_copied(self):
         array = xr.DataArray(np.zeros(4), dims="time")
@@ -137,6 +224,11 @@ class TestDascore:
             make_patch(data_units="m/s", gain=2.5),
             make_patch(step=0.5, n=1),
             seis.Patch(np.arange(10), {"time": third}, "time"),
+            # grids whose first label lies between nanoseconds
+            seis.Patch(np.arange(10), {"time": third}, "time").select(
+                time=(1, 9), samples=True
+            ),
+            seis.Patch.from_obspy(obspy.Trace(np.arange(9), {"sampling_rate": 7})),
             seis.Patch(np.arange(6), {}, "time").select(time=(1, 4), samples=True),
             seis.Patch(
                 np.zeros((2, 3), "f4"),
@@ -159,6 +251,8 @@ class TestDascore:
             assert list(back.coords) == list(patch.coords)
             for name, coord in patch.coords.items():
                 assert back.coords[name].step_exact == coord.step_exact
+                assert there.coords.coord_map[name].step_exact == coord.step_exact
+                assert back.coords[name]._raw.grid == coord._raw.grid
                 assert back.coords[name].units == coord.units
             assert there == back.to_dascore()
 

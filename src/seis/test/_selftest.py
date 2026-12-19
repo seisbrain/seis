@@ -224,6 +224,7 @@ def _check_patches(data: _Data) -> str:
     for trace in stream[1:]:
         same = trace.id in back and np.array_equal(back[trace.id].data, trace.data)
         _expect(same, f"{trace.id} is not as ObsPy wrote it")
+    _expect(len(back) == 2, f"selected {sorted(back)}, not EHN and EHE")
     return f"{len(back)} of {len(stream)} channels read from miniSEED: ObsPy's exactly"
 
 

@@ -86,7 +86,8 @@ class Spool:
         **queries
             What to keep of each attr or coordinate by name: for a
             coordinate as in `seis.Patch.select()`; for an attr its value,
-            a pattern or a list of values.
+            a pattern or a list of values. A name that some patch holds as
+            an attr is looked up among the attrs of every patch.
 
         Returns
         -------
@@ -106,6 +107,10 @@ class Spool:
         """
         Join the patches that follow one another along a dimension.
 
+        Patches join across a gap of up to 1.5 steps, as DASCore's do. The
+        joined patch has one evenly spaced coordinate from its first label,
+        so labels after a small gap or overlap can move by part of a step.
+
         Parameters
         ----------
         **dims
@@ -117,7 +122,7 @@ class Spool:
         -------
         Spool
             One patch for each stretch without gaps. Overlapping samples
-            are kept once.
+            are kept once. Patches of different dtypes do not join.
         """
         if len(dims) != 1:
             raise TypeError("chunk takes one dimension, as chunk(time=None)")

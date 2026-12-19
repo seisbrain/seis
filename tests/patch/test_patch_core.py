@@ -8,6 +8,7 @@ import os
 import pickle
 import subprocess
 import sys
+import types
 from fractions import Fraction
 
 import numpy as np
@@ -39,7 +40,7 @@ class TestData:
     def test_data_is_read_only_and_one_object(self):
         patch = make_patch()
         data = patch.data
-        assert data is patch.data
+        assert np.shares_memory(data, patch.data)
         assert not data.flags.writeable
         assert not data.flags.owndata and data.base is not None
         with pytest.raises(ValueError, match="WRITEABLE"):
@@ -103,7 +104,7 @@ class TestData:
 
     def test_as_an_array(self):
         patch = make_patch()
-        assert np.asarray(patch) is patch.data
+        assert np.shares_memory(np.asarray(patch), patch.data)
         own = np.array(patch, dtype="f8")
         assert own.flags.writeable and own.dtype == "f8"
 
@@ -227,9 +228,8 @@ class TestEquality:
 
     def test_itself(self):
         patch = seis.Patch([np.nan], {}, "time")
-        assert patch == copy.copy(patch) and patch == copy.deepcopy(patch)
-        # as numpy: NaN equals nothing
-        assert patch != seis.Patch([np.nan], {}, "time")
+        assert copy.copy(patch) is patch and copy.deepcopy(patch) is patch
+        assert patch != patch  # as numpy and DASCore: NaN equals nothing
 
     def test_unhashable(self):
         with pytest.raises(TypeError):
@@ -295,7 +295,7 @@ class TestSelect:
         patch = seis.Patch(np.arange(5.0), {"lag": lag}, "lag")
         assert patch.select(lag=(0, None)).shape == (3,)
         assert patch.select(lag=(-0.5, np.timedelta64(500, "ms"))).shape == (3,)
-        with pytest.raises(ValueError, match="not a duration"):
+        with pytest.raises(ValueError, match="out of range"):
             patch.select(lag=(0, 1e300))
 
     def test_samples(self):
@@ -307,6 +307,8 @@ class TestSelect:
         with pytest.raises(ValueError, match="samples are an int"):
             patch.select(time="1", samples=True)
         assert patch.select(channel=7, samples=True).shape == (0, 100)
+        with pytest.raises(ValueError, match="does not fit a 64-bit integer"):
+            patch.select(time=(0, 2**63), samples=True)
 
     def test_open_queries(self):
         patch = make_patch()
@@ -352,6 +354,10 @@ class TestTranspose:
 
 
 class TestCoord:
+    def test_a_float_step_is_the_number_written(self):
+        coord = seis.get_coord(start=START, step=1 / 2499.99, shape=10**9)
+        assert coord.step_exact == Fraction(100, 249999)
+
     def test_start_step_shape(self):
         coord = seis.get_coord(start="2024-01-01", step=0.01, shape=100)
         assert coord.evenly_sampled and coord.sorted and not coord.reverse_sorted
@@ -394,7 +400,7 @@ class TestCoord:
     def test_labels_are_read_only_views(self):
         coord = seis.get_coord([0.0, 10.0, 25.0])
         values = coord.values
-        assert values is coord.values
+        assert np.shares_memory(values, coord.values)
         assert not values.flags.owndata and values.base is not None
         with pytest.raises(ValueError, match="WRITEABLE"):
             values.flags.writeable = True
@@ -496,7 +502,8 @@ class TestCoord:
             seis.get_coord(np.ma.masked_less([1, 2], 2))
         with pytest.raises(ValueError, match="start: "):
             seis.get_coord(start=object(), step=1, shape=3)
-        for step in (object(), "x", np.nan, np.datetime64(1, "s")):
+        none = types.SimpleNamespace(numerator=1, denominator=0)
+        for step in (object(), "x", np.nan, np.datetime64(1, "s"), none):
             with pytest.raises((ValueError, TypeError)):
                 seis.get_coord(start=START, step=step, shape=3)
         with pytest.raises(ValueError):

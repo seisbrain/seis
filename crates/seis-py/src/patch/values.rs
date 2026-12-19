@@ -16,7 +16,8 @@ use numpy::{
     PyUntypedArrayMethods,
 };
 use pyo3::exceptions::{
-    PyFileNotFoundError, PyIndexError, PyNotImplementedError, PyOSError, PyTypeError,
+    PyFileNotFoundError, PyIndexError, PyNotImplementedError, PyOSError, PyOverflowError,
+    PyTypeError,
 };
 use pyo3::prelude::*;
 use pyo3::types::{
@@ -114,6 +115,12 @@ unsafe fn array_over<'py>(
         }
         Ok(array)
     }
+}
+
+/// Another array over the same memory: what is done to the shape or dtype
+/// of an array handed out (`x.resize(...)`) must not reach the one kept.
+pub(super) fn viewed<'py>(array: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    array.call_method0("view")
 }
 
 /// A patch's samples as a read-only numpy array over the patch's memory,
@@ -360,9 +367,15 @@ pub(super) fn scalar_in(value: &Bound<'_, PyAny>) -> PyResult<Option<Scalar>> {
     })
 }
 
+/// An integer of any type, refused as a wrong value where it is too large.
 fn int(value: &Bound<'_, PyAny>) -> PyResult<i64> {
-    let refuse = |_| value_error(format!("{value} does not fit a 64-bit integer"));
-    value.extract().map_err(refuse)
+    value.extract().map_err(|e: PyErr| {
+        if e.is_instance_of::<PyOverflowError>(value.py()) {
+            value_error(format!("{value} does not fit a 64-bit integer"))
+        } else {
+            e
+        }
+    })
 }
 
 /// The nanoseconds of a numpy time scalar.
@@ -373,8 +386,8 @@ fn ticks(value: &Bound<'_, PyAny>, dtype: &str) -> PyResult<i64> {
     ns.ok_or_else(|| value_error("a time is missing (NaT)"))
 }
 
-/// Nanoseconds since the epoch of anything `seis.core.times` reads as a
-/// time: text, numbers of seconds, `datetime`, `UTCDateTime`.
+/// Nanoseconds since the epoch of text, a `datetime` or a `UTCDateTime`,
+/// as `seis.core.times` reads them.
 fn epoch_ns(value: &Bound<'_, PyAny>) -> PyResult<i64> {
     let py = value.py();
     let ns = (py.import("seis.core.times")?)
@@ -394,23 +407,20 @@ fn end_in(value: &Bound<'_, PyAny>, kind: Option<LabelKind>) -> PyResult<End> {
     if value.is_none() || value.is(value.py().Ellipsis()) {
         return Ok(End::Open);
     }
-    let times = kind == Some(LabelKind::Time);
     if value.is_instance_of::<PyString>() {
         return Ok(End::Time(epoch_ns(value)?));
     }
-    let seconds = |x: f64| -> PyResult<i64> {
-        let ns = (x * 1e9).round();
-        if ns.is_finite() && ns.abs() < i64::MAX as f64 {
-            Ok(ns as i64)
-        } else {
-            Err(value_error(format!("{x} s is not a duration")))
-        }
+    let scalar = scalar_in(value)?;
+    let seconds = match scalar {
+        Some(Scalar::Int(s)) => s.checked_mul(1_000_000_000),
+        Some(Scalar::Float(s)) => engine::simplest(s, 0.0).and_then(engine::nanoseconds),
+        _ => None,
     };
-    let durations = kind == Some(LabelKind::Duration);
-    Ok(match scalar_in(value)? {
-        Some(Scalar::Int(_) | Scalar::Float(_)) if times => End::Time(epoch_ns(value)?),
-        Some(Scalar::Int(i)) if durations => End::Duration(seconds(i as f64)?),
-        Some(Scalar::Float(x)) if durations => End::Duration(seconds(x)?),
+    let seconds = || seconds.ok_or_else(|| value_error(format!("{value} s is out of range")));
+    let number = matches!(scalar, Some(Scalar::Int(_) | Scalar::Float(_)));
+    Ok(match scalar {
+        _ if number && kind == Some(LabelKind::Time) => End::Time(seconds()?),
+        _ if number && kind == Some(LabelKind::Duration) => End::Duration(seconds()?),
         Some(Scalar::Time(ns)) => End::Time(ns),
         Some(Scalar::Duration(ns)) => End::Duration(ns),
         Some(Scalar::Int(i)) => End::Int(i),
@@ -554,11 +564,7 @@ pub(super) fn spool_queries(
 /// range counted as Python counts a slice.
 pub(super) fn sample_queries(queries: &Bound<'_, PyDict>) -> PyResult<Vec<(String, Samples)>> {
     let end = |v: &Bound<'_, PyAny>| -> PyResult<Option<i64>> {
-        if whole(v) {
-            Ok(None)
-        } else {
-            v.extract().map(Some)
-        }
+        if whole(v) { Ok(None) } else { int(v).map(Some) }
     };
     let mut out = vec![];
     for (name, value) in queries {

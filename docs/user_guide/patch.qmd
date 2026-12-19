@@ -81,13 +81,15 @@ second.write(folder / "b.mseed", "MSEED")
 ```{python}
 spool = seis.spool(sorted(folder.glob("*.mseed")))
 print(spool)
-joined = spool.chunk(time=None)  # join patches without a gap between them
+joined = spool.chunk(time=None)  # join patches that follow one another
 joined[0]
 ```
 
 A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through DASCore, where it is installed: `seis.spool(dascore.spool(path))`.
 
-Join the files of one station at a time (`spool.select(station="ANMO").chunk(time=None)`): the patches of different stations with one channel code do not join.
+Join a file's patches before you use them: one recording can be read as several, as miniSEED stores times to the microsecond and the samples of, say, 30 Hz data fall between them. `chunk(time=None)` closes gaps of up to 1.5 samples, as DASCore's does, and puts all samples on one even grid.
+
+Join one station at a time (`spool.select(station="ANMO").chunk(time=None)`): the patches of different stations with one channel code do not join.
 
 ## Convert
 

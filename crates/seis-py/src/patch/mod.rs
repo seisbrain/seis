@@ -45,16 +45,23 @@ impl From<Coord> for PyCoord {
 /// A step: an exact fraction (a `numerator` and a `denominator`), or a
 /// number; along times, both are seconds.
 fn step_in(step: &Bound<'_, PyAny>, times: bool) -> PyResult<engine::Step> {
+    let refuse = || value_error(format!("step: {step} is not a step"));
     let whole = step.is_instance_of::<pyo3::types::PyInt>();
     if !whole && step.hasattr("numerator")? && !step.hasattr("dtype")? {
-        let (num, den) = (step.getattr("numerator")?, step.getattr("denominator")?);
-        return Ok(engine::fraction(num.extract()?, den.extract()?));
+        let term = |name: &str| step.getattr(name)?.extract::<i128>().map_err(|_| refuse());
+        let (num, den) = (term("numerator")?, term("denominator")?);
+        if den < 1 {
+            return Err(refuse());
+        }
+        return Ok(engine::fraction(num, den));
     }
-    let refuse = || value_error(format!("step: {step} is not a step"));
     Ok(match scalar_in(step)?.ok_or_else(refuse)? {
         Scalar::Float(x) if !x.is_finite() => return Err(refuse()),
         Scalar::Int(s) if times => engine::fraction(s.into(), 1),
-        Scalar::Float(s) if times => engine::interval(s).ok_or_else(refuse)?,
+        // (a step is often one over a rate, and so rounded twice)
+        Scalar::Float(s) if times => {
+            engine::Step::Frac(engine::simplest(s, f64::EPSILON).ok_or_else(refuse)?)
+        }
         Scalar::Time(_) => return Err(refuse()),
         step => engine::Step::Num(step.num()),
     })
@@ -106,16 +113,20 @@ impl PyCoord {
         Ok(dasrust::labels(&labels).map_err(raised)?.into())
     }
 
-    /// The step (s) of samples taken at `rate` (Hz) as an exact fraction,
-    /// where the rate is a simple one; else to the nanosecond.
+    /// The coordinate of an exact grid (`grid`), its labels of this dtype.
     #[staticmethod]
-    fn step_from_rate(rate: f64) -> PyResult<(i128, i128)> {
-        let refuse = || value_error(format!("sampling rate: {rate} Hz gives no step"));
-        match engine::rate(rate).ok_or_else(refuse)? {
-            engine::Step::Frac(f) => Ok((f.num, f.den)),
-            engine::Step::Num(n) => Ok((n.ns_ticks().ok_or_else(refuse)?.into(), 1_000_000_000)),
-            engine::Step::Pair(num, den) => Ok((num, den)),
-        }
+    fn of_grid(grid: engine::Grid, dtype: &str, units: Option<String>) -> PyResult<PyCoord> {
+        size_engine();
+        let coord = engine::of_grid(grid, dtype, units).map_err(raised)?;
+        Ok(coord.into())
+    }
+
+    /// The terms of the exact grid of evenly spaced times or integers, None
+    /// for other labels: label k is `origin + (phase + k * num) // den`, in
+    /// nanoseconds for times.
+    #[getter]
+    fn grid(&self) -> Option<engine::Grid> {
+        engine::grid(&self.coord)
     }
 
     #[getter]
@@ -145,9 +156,14 @@ impl PyCoord {
     }
 
     #[getter]
-    fn labels(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    fn labels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let make = || Ok::<_, PyErr>(values::labels_out(py, &self.coord)?.unbind());
-        Ok(self.labels.get_or_try_init(py, make)?.clone_ref(py))
+        let labels = self.labels.get_or_try_init(py, make)?.bind(py);
+        if self.is_text() {
+            Ok(labels.clone())
+        } else {
+            values::viewed(labels)
+        }
     }
 
     #[getter]
@@ -203,9 +219,8 @@ impl PyCoord {
 #[pyclass(frozen, name = "Patch", module = "seis._seis.patch")]
 pub(super) struct PyPatch {
     patch: Patch,
-    /// The numpy array over the data, the same one at each call: its base
-    /// is a holder of the Rust patch, not this object, so it makes no
-    /// cycle.
+    /// The numpy array over the data. Its base is a holder of the Rust
+    /// patch, not this object, so it makes no cycle.
     data: PyOnceLock<Py<PyAny>>,
     attrs: PyOnceLock<Py<PyAny>>,
 }
@@ -280,9 +295,9 @@ impl PyPatch {
     }
 
     #[getter]
-    fn data(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    fn data<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let make = || Ok::<_, PyErr>(values::data_out(py, &self.patch)?.unbind());
-        Ok(self.data.get_or_try_init(py, make)?.clone_ref(py))
+        values::viewed(self.data.get_or_try_init(py, make)?.bind(py))
     }
 
     #[getter]
@@ -367,8 +382,22 @@ fn same_units(a: Option<&str>, b: Option<&str>) -> bool {
     engine::same_units(a, b)
 }
 
+/// The simplest fraction that `x` is the nearest float to, as its
+/// numerator and denominator.
+#[pyfunction]
+fn simplest_fraction(x: f64) -> PyResult<(i128, i128)> {
+    let found = engine::simplest(x, 0.0).map(|f| (f.num, f.den));
+    found.ok_or_else(|| value_error(format!("{x} is no fraction")))
+}
+
+/// What turns a number of `units` into metres, None for units of no length.
+#[pyfunction]
+fn metres(units: Option<&str>) -> Option<f64> {
+    engine::metres(units)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; same_units);
+    functions!(m; same_units, simplest_fraction, metres);
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;
     m.add_class::<spool::PySpool>()?;

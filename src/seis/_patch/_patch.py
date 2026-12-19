@@ -305,7 +305,10 @@ class Patch:
         -------
         xarray.DataArray
             The same samples (read-only), coordinates and attrs. Units are
-            in the attribute ``units`` of the array and of each coordinate.
+            in the attribute ``units`` of the array and of each coordinate,
+            ``data_units`` included. A coordinate there is its labels alone:
+            back in seis, the step of times is found again from them, as
+            closely as their nanoseconds tell.
         """
         return _convert.to_xarray(self)
 
@@ -318,6 +321,9 @@ class Patch:
         ----------
         array : xarray.DataArray
             The array. Its samples are copied, unless they are read-only.
+            Its ``units`` become ``data_units``, and text that labels the
+            whole array, such as the station of ``array.isel(channel=0)``,
+            becomes an attr.
 
         Returns
         -------
@@ -333,7 +339,8 @@ class Patch:
         The patch needs an evenly sampled ``time`` and at most one other
         dimension. The codes are read from the coordinates ``network``,
         ``station``, ``location`` and ``seed_channel`` along that
-        dimension, else from the attrs of those names.
+        dimension, else from the attrs of those names. The labels of a
+        ``distance`` dimension become ``stats.distance``, in metres.
 
         Returns
         -------
@@ -351,8 +358,9 @@ class Patch:
         ----------
         trace : obspy.Trace or obspy.Stream
             The trace, or a stream whose traces all have the same start,
-            sampling rate and number of samples. The samples are copied,
-            unless one trace's are read-only (those of `seis.read()`).
+            sampling rate, number of samples and dtype. The samples are
+            copied, unless one trace's are read-only (those of
+            `seis.read()`).
 
         Returns
         -------
@@ -360,7 +368,10 @@ class Patch:
             The patch, as miniSEED files are read: one channel for each
             trace, with the codes as the coordinates ``network``,
             ``station``, ``location``, ``seed_channel`` and ``source_id``.
-            Other header fields are not kept.
+            Times are rounded to the nanosecond as ObsPy's are; those of
+            files and of `seis.get_coord()` are rounded down, as DASCore's.
+            Other header fields are not kept, nor is the start of a trace
+            without samples.
         """
         return _convert.from_obspy(cls, trace)
 
@@ -370,8 +381,6 @@ class Patch:
     def __eq__(self, other) -> bool:
         if not isinstance(other, Patch):
             return NotImplemented
-        if self._raw is other._raw:
-            return True
         return (
             self.dims == other.dims
             and self.shape == other.shape

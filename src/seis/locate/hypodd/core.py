@@ -88,9 +88,21 @@ Meaning of the ``status`` codes of `ph2dt_differential_times_arrays()`
 CLUSTER_STATUS = dict(_hypodd.CLUSTER_STATUS)
 """
 Meaning of the ``status`` codes of the ``clusters`` table of
-`relocate_arrays()` (0: relocated, 1: not selected by ``cluster``,
-2: failed, with the reason in its ``message``).
+`relocate_arrays()` (0: relocated, at least one of its events; 1: not selected
+by ``cluster``; 2: failed, with the reason in its ``message``: a numerical
+failure, or none of its events was relocated).
 """
+
+#: Factor from HypoDD's east and north errors, 1.96 standard deviations each,
+#: to the semi-axes of the horizontal ellipse that holds 95% of a bivariate
+#: normal with uncorrelated east and north errors (HypoDD gives no covariance):
+#: sqrt(-2 ln 0.05) = 2.4477 standard deviations. Per-axis 1.96 sigma would
+#: hold 1 - exp(-1.96**2 / 2) = 85.4%.
+_ELLIPSE_95 = math.sqrt(-2.0 * math.log(0.05)) / 1.96
+
+#: The event status of the events of a cluster that failed numerically
+#: (`STATUS`); only these take the cluster's message as their reason.
+_CLUSTER_FAILED = 9
 
 #: Columns of the iteration sets holding the type weights of
 #: cross-correlation (WTCCP, WTCCS) and catalog (WTCTP, WTCTS) data.
@@ -344,8 +356,8 @@ def relocate_arrays(
         events not relocated), ``clusters`` (one row per cluster, largest
         first: ``number`` (1-based), ``n_events``, ``status`` (see
         `CLUSTER_STATUS`), the ``latitude``, ``longitude`` and ``depth`` (m) of
-        its centroid (NaN unless relocated), and ``message``, why it failed or was not
-        selected (empty if relocated)), ``stations`` (residuals per station),
+        its centroid (NaN unless relocated), and ``message``, why it failed (empty
+        otherwise)), ``stations`` (residuals per station),
         ``residuals`` (per differential time of the last iteration, with ``input_row``
         the row of its input table and ``kind`` 1 to 4 for cc P, cc S, ct P and ct S),
         ``iterations`` (the iteration log) and ``selection``, counts of the data
@@ -891,7 +903,8 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
     for k, r in enumerate(rows):
         s, c = int(ev["status"][k]), int(ev["cluster"][k])
         if s:
-            reason[r] = STATUS[s] + (f": {messages[c]}" if messages.get(c) else "")
+            note = messages.get(c) if s == _CLUSTER_FAILED else None
+            reason[r] = STATUS[s] + (f": {note}" if note else "")
 
     def spread(values, fill=np.nan, dtype=np.float64):
         out = np.full(n, fill, dtype=dtype)
@@ -915,9 +928,9 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
             "latitude": lat,
             "longitude": lon,
             "depth": depth,
-            "horizontal_uncertainty": np.fmax(ex, ey),
-            "min_horizontal_uncertainty": np.fmin(ex, ey),
-            "max_horizontal_uncertainty": np.fmax(ex, ey),
+            "horizontal_uncertainty": np.maximum(ex, ey) * _ELLIPSE_95,
+            "min_horizontal_uncertainty": np.minimum(ex, ey) * _ELLIPSE_95,
+            "max_horizontal_uncertainty": np.maximum(ex, ey) * _ELLIPSE_95,
             "azimuth_max_horizontal_uncertainty": np.where(
                 np.isfinite(ex) & np.isfinite(ey), np.where(ex >= ey, 90.0, 0.0), np.nan
             ),
@@ -1039,8 +1052,11 @@ def relocate_tables(
         the solution covariance times the variance of the weighted residuals, 1.96 found
         by black-box comparison; with LSQR its standard errors times 1.96, which the
         user guide calls not meaningful), relative to the other events of the cluster,
-        not absolute: ``horizontal_uncertainty`` (m, the larger of the east and north
-        errors, with the min, max and azimuth of the max), ``depth_uncertainty`` (m) and
+        not absolute: ``horizontal_uncertainty`` (m) with the min, max and azimuth of
+        the max, the semi-axes of an ellipse along east and north that holds 95% in
+        two dimensions if the east and north errors are uncorrelated (HypoDD gives no
+        covariance): the east and north errors times 2.4477/1.96, 2.4477 sigma, NaN
+        unless both are known; ``depth_uncertainty`` (m) and
         ``time_uncertainty`` (s). The same column of `seis.locate.growclust` holds a
         bootstrap MAD, not a 95% half-width; `relocate()` writes these errors with
         ``confidence_level`` 95. Then ``relocated``, ``status`` (see
@@ -1151,7 +1167,10 @@ def relocate_tables(
     weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
     the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
     (Waldhauser & Ellsworth, 2000, eqs. 12-13;
-    [About HypoDD](../about/hypodd.qmd#method)).
+    [About HypoDD](../about/hypodd.qmd#method)). The horizontal ellipse has
+    semi-axes of 2.4477 sigma along east and north, the east and north errors
+    times 2.4477/1.96, so that it holds 95% in two dimensions if they are
+    uncorrelated (HypoDD gives no covariance).
     """
     options = {k: v for k, v in locals().items() if k in _KEYWORDS}
     return _run(events_input(catalog), stations, velocity_model, options)[1]
@@ -1346,7 +1365,10 @@ def relocate(
     weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
     the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
     (Waldhauser & Ellsworth, 2000, eqs. 12-13;
-    [About HypoDD](../about/hypodd.qmd#method)).
+    [About HypoDD](../about/hypodd.qmd#method)). The horizontal ellipse has
+    semi-axes of 2.4477 sigma along east and north, the east and north errors
+    times 2.4477/1.96, so that it holds 95% in two dimensions if they are
+    uncorrelated (HypoDD gives no covariance).
 
     ``catalog`` is not changed. An ObsPy result is immutable
     (`seis.core.to_catalog()`) and shares unchanged objects (picks, origins,

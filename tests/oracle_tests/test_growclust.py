@@ -1,11 +1,13 @@
 """The rewrite against the original GrowClust (``seis.test.reference.growclust``).
 
 Both run on the same catalog, stations, differential times and model. The
-reference writes its inputs as text (latitudes to 1e-6 degrees, depths to
-0.1 m, origin times to 0.1 ms, dt to 0.01 ms, cc to 1e-4), so the
-test data are rounded to these digits first. It computes in single
-precision and prints locations to 1e-5 degrees, depths to 1 m and times
-to 1 ms, and RMS to 0.01 s (0.00 for none, NaN in the rewrite).
+reference writes its inputs as text, in full but for origin times (to
+0.1 ms), so the test data are rounded to that digit first. Their
+latitudes (to 1e-6 degrees), depths (to 0.1 m), dt (to 0.01 ms) and cc
+(to 1e-4) are rounded too, as the reference wrote them before. The
+original computes in single precision and prints locations to 1e-5
+degrees, depths to 1 m and times to 1 ms, and RMS to 0.01 s (0.00 for
+none, NaN in the rewrite).
 
 Cluster numbers, sizes, pair and differential-time counts must be
 identical, and RMS within half a printed digit. Locations: the grid search
@@ -83,8 +85,9 @@ CASES = {
 @pytest.fixture(scope="module")
 def dataset():
     """
-    A synthetic dataset whose coordinates and times are rounded as the
-    reference writes them, so that both programs see the same numbers.
+    A synthetic dataset whose times are rounded as the reference writes
+    them, so that both programs see the same numbers, and whose coordinates
+    and depths are rounded as it wrote them before.
     """
     ds = make_synthetic(
         n_events=16,
@@ -425,6 +428,11 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
         seed=21,
     )
     dts = catalog_differential_times(ds.catalog)
+    # dt to 0.01 ms, as the reference wrote it before it wrote dt in full.
+    # With dt in full the same clusters form, but single precision moves
+    # positions by up to 7.5 m horizontally and 10.5 m in depth, beyond this
+    # test's digit (a double-precision build stays within 0.7 m and 0.5 m).
+    dts["dt"] = dts["dt"].round(5)
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

@@ -12,11 +12,10 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from obspy import Catalog, Inventory, UTCDateTime
-from obspy.core.event import Event, Origin, OriginUncertainty, QuantityError
+from obspy.core.event import OriginUncertainty, QuantityError
 
 from seis.core import to_catalog, to_obspy
 from seis.core import warnings as aw
-from seis.core._events import attach_origin, make_origin
 from seis.core._relative import (
     check_differential_times,
     event_numbers,
@@ -24,6 +23,7 @@ from seis.core._relative import (
 )
 from seis.core.velocity import check_layered_model, layer_nodes, layered_model
 from seis.test.reference import km_model
+from seis.test.reference._events import attach_origin, make_origin, reference_origin
 from seis.test.reference._programs import ProgramError, run_program
 from seis.test.reference._workdir import working_directory
 
@@ -109,20 +109,6 @@ def _magnitude(event) -> float:
         event.magnitudes[0] if event.magnitudes else None
     )
     return mag.mag if mag is not None and mag.mag is not None else 0.0
-
-
-def _reference_origin(event: Event) -> Origin | None:
-    """
-    The event's preferred origin if it is one of the event's own origins
-    (by id), else its last origin: ObsPy's ``preferred_origin`` follows the
-    id to any origin in memory, even another event's.
-    """
-    want = event.preferred_origin_id
-    if want is not None:
-        for origin in event.origins:
-            if origin.resource_id == want:
-                return origin
-    return event.origins[-1] if event.origins else None
 
 
 def _code(value) -> str:
@@ -240,6 +226,13 @@ def write_inputs(
     its own precision; it reads them list-directed. Only origin seconds
     (to 0.1 ms) and magnitudes (to 0.01) are rounded, which pass through to
     the output alone.
+
+    An event whose reference origin lacks a time, latitude, longitude or
+    depth is left out of the event list, and its differential times with
+    it (the original stops at a pair it has no event for), as
+    `seis.locate.growclust.relocate()` leaves it out. The stations are those
+    of the other differential times: GrowClust's datum is their mean
+    elevation.
     """
     numbers = event_numbers(catalog)
     dt = check_differential_times(differential_times)
@@ -252,6 +245,31 @@ def write_inputs(
                 stacklevel=2,
             )
         dt = dt.assign(cc=np.nan)
+    depths, located, listed = [], [], set()
+    with open(os.path.join(workdir, "evlist.txt"), "w") as fh:
+        for event, (key, number) in zip(catalog, numbers.items(), strict=True):
+            origin = reference_origin(event)
+            if (
+                origin is None
+                or origin.time is None
+                or origin.latitude is None
+                or origin.longitude is None
+                or origin.depth is None
+            ):
+                continue
+            listed.add(key)
+            t = origin.time
+            depth = origin.depth / 1000.0
+            depths.append(depth)
+            located.append((origin.latitude, origin.longitude))
+            sec = t.second + t.microsecond / 1e6
+            fh.write(
+                f"{t.year} {t.month} {t.day} {t.hour} {t.minute} {sec:.4f} "
+                f"{origin.latitude:.17g} {origin.longitude:.17g} {depth:.17g} "
+                f"{_magnitude(event):.2f} 0.0 0.0 0.0 "
+                f"{number}\n"
+            )
+    dt = dt[dt["event_id_1"].isin(listed) & dt["event_id_2"].isin(listed)]
     stas = _station_rows(stations)
     used = set(zip(dt["network"], dt["station"], strict=True))
     stas = stas[
@@ -270,29 +288,6 @@ def write_inputs(
         ]
         dt = dt[keep]
     codes = station_codes(zip(stas["network"], stas["station"], strict=True), 5)
-
-    depths, located = [], []
-    with open(os.path.join(workdir, "evlist.txt"), "w") as fh:
-        for event, number in zip(catalog, numbers.values(), strict=True):
-            origin = _reference_origin(event)
-            if (
-                origin is None
-                or origin.time is None
-                or origin.latitude is None
-                or origin.longitude is None
-            ):
-                continue
-            t = origin.time
-            depth = (origin.depth or 0.0) / 1000.0
-            depths.append(depth)
-            located.append((origin.latitude, origin.longitude))
-            sec = t.second + t.microsecond / 1e6
-            fh.write(
-                f"{t.year} {t.month} {t.day} {t.hour} {t.minute} {sec:.4f} "
-                f"{origin.latitude:.17g} {origin.longitude:.17g} {depth:.17g} "
-                f"{_magnitude(event):.2f} 0.0 0.0 0.0 "
-                f"{number}\n"
-            )
     coords, elevations = {}, []
     with open(os.path.join(workdir, "stlist.txt"), "w") as fh:
         for row in stas.itertuples(index=False):
@@ -304,7 +299,6 @@ def write_inputs(
                 f"{row.elevation:.17g}\n"
             )
 
-    dt = dt[dt["event_id_1"].isin(numbers) & dt["event_id_2"].isin(numbers)]
     # GrowClust's rxcor (which min_cc selects on) is the correlation
     # coefficient as given, or 1.0 where none was measured (NaN), never
     # weight; the time written is dt less any origin time correction (which

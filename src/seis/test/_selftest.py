@@ -28,7 +28,7 @@ import pandas as pd
 TESTS_URL = "https://seisbrain.github.io/seis/developers/tests.html"
 
 #: The columns of the result, one row per check.
-COLUMNS = ("check", "status", "seconds", "detail", "error")
+COLUMNS = ("check", "status", "duration", "detail", "error")
 
 
 class _Skip(Exception):
@@ -627,8 +627,8 @@ def _check_isola(data: _Data) -> str:
         None,
         st,
         store=store,
-        freq_min=0.02,
-        freq_max=0.15,
+        freqmin=0.02,
+        freqmax=0.15,
         depths=depths,
         window_length=90.0,
         time_shift_min=-2.0,
@@ -820,10 +820,10 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     -------
     pandas.DataFrame
         One row per check: ``check`` (its name), ``status`` (``"ok"``,
-        ``"FAILED"`` or ``"skipped"``), ``seconds``, ``detail`` (a
+        ``"FAILED"`` or ``"skipped"``), ``duration`` (s), ``detail`` (a
         one-line summary, or the short error) and ``error`` (the full
         traceback of a failed check, else empty). ``attrs`` holds
-        ``"seconds"`` (the total), ``"versions"`` and ``"threads"`` (seis's
+        ``"duration"`` (the total, s), ``"versions"`` and ``"threads"`` (seis's
         thread count, None if its thread pool cannot start).
 
     Examples
@@ -859,13 +859,13 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
         except Exception as exc:
             detail, status = _short(exc), "FAILED"
             error = traceback.format_exc()
-        seconds = time.perf_counter() - t0
-        rows.append((name, status, seconds, detail, error))
+        duration = time.perf_counter() - t0
+        rows.append((name, status, duration, detail, error))
         if verbose:
-            _print(f"{name:<{width}}  {status:<7}  {seconds:5.2f}s  {detail}")
+            _print(f"{name:<{width}}  {status:<7}  {duration:5.2f}s  {detail}")
     total = time.perf_counter() - start
     result = pd.DataFrame(rows, columns=list(COLUMNS))
-    result.attrs.update(seconds=total, versions=_versions(), threads=_threads())
+    result.attrs.update(duration=total, versions=_versions(), threads=_threads())
     if verbose:
         counts = result["status"].value_counts()
         _print(

@@ -8,6 +8,8 @@ import os
 import sys
 
 import numpy as np
+import pandas as pd
+import pyarrow as pa
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -193,6 +195,20 @@ class TestAssociate:
             R.associate(**arrays(st_, pk), model=(VP, VS), station_code=["a"], **FAST)
         with pytest.raises(ValueError, match="station_network"):
             R.associate(**arrays(st_, pk), model=(VP, VS), station_network=3, **FAST)
+        # text columns in any form, as in every binding; no missing code
+        code = pa.array(list(st_["code"]), pa.large_string())
+        for codes in (code, pd.Series(code, dtype="str"), code.to_numpy(False)):
+            same = R.associate(
+                **arrays(st_, pk), model=(VP, VS), station_code=codes, **FAST
+            )
+            np.testing.assert_array_equal(same["time"], out["time"])
+        with pytest.raises(ValueError, match="station_code must not hold missing"):
+            R.associate(
+                **arrays(st_, pk),
+                model=(VP, VS),
+                station_code=pa.nulls(n, pa.string()),
+                **FAST,
+            )
 
     def test_no_picks(self, case):
         st_, pk, _ = case

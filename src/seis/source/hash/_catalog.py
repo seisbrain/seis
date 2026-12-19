@@ -28,7 +28,7 @@ from seis.core.select import (
     offsets,
     phase_picks,
     polarity_codes,
-    reference_origins,
+    usable_origins,
 )
 from seis.core.stations import StationsLike
 from seis.core.velocity import check_layered_model, require_1d
@@ -127,11 +127,11 @@ def _known(values) -> np.ndarray:
 def _events(tables: T.EventTables, bottom: float | None):
     """The events with a usable reference origin, and the skipped ones."""
     ev = tables.events
-    ref = reference_origins(tables)
+    position = ["latitude", "longitude", "depth"]
+    ref, complete, _ = usable_origins(tables, position)
     ids = ev["event_id"].to_numpy(dtype=object)
-    coords = ref[["latitude", "longitude", "depth"]].to_numpy(dtype=np.float64)
+    coords = ref[position].to_numpy(dtype=np.float64)
     found = ref["found"].to_numpy()
-    complete = found & np.isfinite(coords).all(axis=1)
     skipped = [
         f"{eid} (origin without latitude, longitude or depth)"
         if has

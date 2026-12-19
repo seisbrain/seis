@@ -36,22 +36,26 @@ from seis.core.select import (
     phase_codes,
     phase_picks,
     pick_weights,
-    reference_origins,
     relative_seconds,
+    seed_ids,
+    usable_origins,
 )
 from seis.core.stations import (
+    StationLookup,
     StationsLike,
-    channel_table,
-    first_channels,
     receiver_elevation,
+    split_positions,
+    warn_split_positions,
 )
 from seis.core.times import epoch_seconds
 from seis.core.velocity import check_layered_model, require_1d
 from seis.locate._relocated import carried_arrivals
 from seis.locate.hypodd._warnings import (
     DataDroppedWarning,
+    DuplicatePickWarning,
     EventSkippedWarning,
     MissingStationWarning,
+    PickSkippedWarning,
 )
 
 PROGRAM = "hypodd"
@@ -119,14 +123,21 @@ class Inputs:
     #: depth in m below sea level; errors in m; NaN when unknown).
     events: dict[str, np.ndarray]
     #: Reference origin of each event given to HypoDD, indexed by event id
-    #: (`seis.core.select.preferred_origins()`).
+    #: (`seis.core.select.usable_origins()`).
     origins: pd.DataFrame
+    #: The receivers of the stations given.
+    lookup: StationLookup
     #: (network, station) of each station row.
     station_keys: list[tuple[str, str]]
     #: HypoDD station code of each station row.
     codes: list[str]
-    #: Station columns (elevation in m above sea level).
+    #: The receiver of each station row: a row of ``lookup.channels``, the
+    #: station's first until `_place()` gives it that of its data.
+    receivers: np.ndarray
+    #: Station columns of these receivers (elevation in m above sea level).
     stations: dict[str, np.ndarray]
+    #: Whether each station row has channels or epochs at several positions.
+    moved: np.ndarray
     #: Why each events-table row was skipped ('' for the events given to
     #: HypoDD).
     reasons: list[str]
@@ -136,32 +147,70 @@ class Inputs:
     start: dict[str, np.ndarray]
 
 
-def _station_rows(stations: StationsLike):
-    """One row per network and station: the coordinates of its first
-    channel's receiver (`seis.core.stations.first_channels()`; HypoDD has
-    one position per station code), the elevation its receiver's
-    (`seis.core.stations.receiver_elevation()`)."""
-    first = first_channels(channel_table(stations))
-    keys = list(
-        zip(
-            first["network"].astype(str),
-            first["station"].astype(str),
-            strict=True,
-        )
-    )
-    codes = station_codes(keys, STATION_CODE_LENGTH)
-
-    def column(name):
-        return np.ascontiguousarray(
-            pd.to_numeric(first[name], errors="coerce").to_numpy(np.float64)
-        )
-
-    columns = {
-        "latitude": column("latitude"),
-        "longitude": column("longitude"),
-        "elevation": receiver_elevation(first),
+def _station_columns(rows: pd.DataFrame) -> dict[str, np.ndarray]:
+    """The station columns of the receivers ``rows`` (of a channel table),
+    the elevation `seis.core.stations.receiver_elevation()`'s."""
+    return {
+        "latitude": np.ascontiguousarray(rows["latitude"].to_numpy(np.float64)),
+        "longitude": np.ascontiguousarray(rows["longitude"].to_numpy(np.float64)),
+        "elevation": receiver_elevation(rows),
     }
-    return keys, [codes[k] for k in keys], columns
+
+
+def _require_elevations(inputs: Inputs, station: np.ndarray) -> None:
+    """A ValueError for the stations (rows ``station``) without an
+    elevation: one at the top of the model would move the events."""
+    used = np.unique(station)
+    lost = used[~np.isfinite(inputs.stations["elevation"][used])]
+    if len(lost):
+        names = [".".join(inputs.station_keys[k]) for k in lost]
+        more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+        raise ValueError(
+            f"stations: no elevation for {', '.join(names[:5])}{more}; give it in m "
+            "above sea level (0 for sea level), or leave out the differential "
+            "times at the station"
+        )
+
+
+def _receivers(inputs: Inputs, rows: pd.DataFrame, times: np.ndarray):
+    """
+    The station row (of ``inputs.station_keys``) and the receiver (row of
+    ``inputs.lookup.channels``) of each of ``rows`` (network, station,
+    location and channel), -1 where it has no coordinates: the one
+    `seis.core.stations.StationLookup` finds at ``times`` where the station's
+    channels or epochs are at several positions, and its first channel
+    otherwise, and for rows whose codes or time do not say which (files
+    without channel codes), as HypoDD has one position per station.
+    """
+    station = _station_rows_of(rows, inputs.station_keys)
+    receiver = np.append(inputs.receivers, -1)[station]
+    moved = np.append(inputs.moved, False)[station]
+    if moved.any():
+        receiver[moved] = inputs.lookup._resolve_by_station(rows[moved], times[moved])
+    found = np.append(inputs.lookup.located, False)[receiver]
+    return np.where(found, station, -1), np.where(found, receiver, -1)
+
+
+def _place(inputs: Inputs, station: np.ndarray, receiver: np.ndarray) -> None:
+    """
+    Put each station of ``inputs`` at the receiver of its first row
+    (HypoDD has one position per station code; a station without rows
+    keeps its first channel), with one
+    `seis.core.warnings.StationPositionWarning` for the stations whose rows
+    have receivers at different positions.
+    """
+    used = pd.DataFrame({"station": station, "receiver": receiver})
+    used = used[np.append(inputs.moved, False)[station]].drop_duplicates()
+    if not len(used):
+        return
+    names = [".".join(inputs.station_keys[k]) for k in used["station"]]
+    warn_split_positions(
+        names, inputs.lookup.channels.iloc[used["receiver"]], "station"
+    )
+    first = used.drop_duplicates("station")
+    inputs.receivers = inputs.receivers.copy()
+    inputs.receivers[first["station"]] = first["receiver"]
+    inputs.stations = _station_columns(inputs.lookup.channels.iloc[inputs.receivers])
 
 
 #: The columns of an events table (`seis.locate.events_table()`) that
@@ -184,27 +233,22 @@ def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
     The events of ``catalog`` (anything `seis.core.tables.to_tables()`
     reads) whose
     reference origin (preferred, else last) has a time, latitude,
-    longitude and depth, and the stations, in HypoDD's terms; the other
-    events are skipped with an `EventSkippedWarning`. Without
+    longitude and depth, and the stations, in HypoDD's terms (one row per
+    network and station); the other events are skipped with an
+    `EventSkippedWarning`. Without
     ``read_picks`` the picks and arrivals are not read (`catalog_picks()`
     then finds none).
     """
     tables = T.to_tables(catalog, read_picks=read_picks)
     ev = tables.events
     ids = ev["event_id"].to_numpy(dtype=object)
-    ref = reference_origins(tables)
+    ref, usable, missing = usable_origins(tables)
 
     def value(name):
         return ref[name].to_numpy(dtype=np.float64)
 
     ns = ref["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
     lat, lon, depth = value("latitude"), value("longitude"), value("depth")
-    missing = {
-        "time": ns == np.iinfo(np.int64).min,
-        "latitude": ~np.isfinite(lat),
-        "longitude": ~np.isfinite(lon),
-        "depth": ~np.isfinite(depth),
-    }
     reasons = []
     for i in range(len(ids)):
         absent = [k for k, m in missing.items() if m[i]]
@@ -212,13 +256,19 @@ def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
             reasons.append("no origin")
         else:
             reasons.append(f"no {', '.join(absent)} in its origin" if absent else "")
-    rows = np.flatnonzero([not r for r in reasons])
+    rows = np.flatnonzero(usable)
     aw.warn_events(
         EventSkippedWarning,
         "without a complete origin skipped (returned unchanged)",
         [f"{ids[i]} ({reasons[i]})" for i in range(len(ids)) if reasons[i]],
     )
-    keys, codes, station_columns = _station_rows(stations)
+    lookup = StationLookup(stations)
+    channels = lookup.channels
+    names = (channels["network"] + _SEP + channels["station"]).to_numpy(dtype=object)
+    receivers = np.flatnonzero(~channels.duplicated(["network", "station"]).to_numpy())
+    first = channels.iloc[receivers]
+    keys = list(zip(first["network"], first["station"], strict=True))
+    codes = station_codes(keys, STATION_CODE_LENGTH)
     cols = {
         "id": rows.astype(np.int64) + 1,
         "time": epoch_seconds(ns[rows].astype("datetime64[ns]")),
@@ -237,9 +287,12 @@ def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
         event_ids=ids[rows],
         events={k: np.ascontiguousarray(v) for k, v in cols.items()},
         origins=ref.iloc[rows].set_index("event_id", drop=False),
+        lookup=lookup,
         station_keys=keys,
-        codes=codes,
-        stations=station_columns,
+        codes=[codes[k] for k in keys],
+        receivers=receivers,
+        stations=_station_columns(first),
+        moved=np.isin(names[receivers], split_positions(names, channels)),
         reasons=reasons,
         start={"time": ns, "latitude": lat, "longitude": lon, "depth": depth},
     )
@@ -251,46 +304,54 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     events of ``inputs``, the first per event, station and phase, as pick
     columns (time: travel time in s from the event's reference origin;
     weight: `seis.core.select.pick_weights()`), and their rows of
-    `seis.core.select.phase_picks()`. Picks without a
-    time are left out, and picks at stations without coordinates with one
-    `MissingStationWarning`.
+    `seis.core.select.phase_picks()`. Picks without a time, at stations
+    without coordinates and, of these, second picks of a station and phase
+    are left out with one warning each. The stations of ``inputs`` are put
+    at the receivers of these picks, at the picks' times (`_place()`).
     """
     picks = phase_picks(inputs.tables, ("P", "S"))
     event = pd.Index(inputs.event_ids).get_indexer(picks["event_id"])
-    station_row = {k: r for r, k in enumerate(inputs.station_keys)}
-    keys = list(
-        zip(
-            picks["network"].to_numpy(dtype=object),
-            picks["station"].to_numpy(dtype=object),
-            strict=True,
-        )
+    picks = picks.assign(event=event)[event >= 0]
+    timed = picks["time"].notna().to_numpy()
+    aw.warn_events(
+        PickSkippedWarning,
+        "without a time left out",
+        picks.loc[~timed, "resource_id"],
+        noun="pick(s)",
+        count=int((~timed).sum()),
     )
-    station = np.array([station_row.get(k, -1) for k in keys], dtype=np.int64)
-    time = picks["time"].to_numpy(dtype="datetime64[ns]")
-    usable = (event >= 0) & ~np.isnat(time)
+    picks = picks[timed]
+    station, receiver = _receivers(inputs, picks, picks["time"].to_numpy())
     known = station >= 0
+    lost = picks[~known]
     aw.warn_events(
         MissingStationWarning,
         "at stations without coordinates dropped",
-        [".".join(keys[k]) for k in np.flatnonzero(usable & ~known)],
+        lost["network"] + "." + lost["station"],
         noun="pick(s)",
-        count=int((usable & ~known).sum()),
+        count=len(lost),
     )
-    table = pd.DataFrame(
-        {"event": event, "station": station, "phase": picks["phase"].to_numpy()}
-    )[usable & known]
-    table = table[~table.duplicated(["event", "station", "phase"]).to_numpy()]
-    pos = table.index.to_numpy()
-    rows = picks.iloc[pos]
-    weight = pick_weights(rows["time_weight"])
+    picks = picks.assign(row=station, receiver=receiver)[known]
+    again = picks.duplicated(["event", "row", "phase"]).to_numpy()
+    extra = picks[again]
+    aw.warn_events(
+        DuplicatePickWarning,
+        "left out (the first P or S pick of an event at a station is used)",
+        extra["event_id"] + " " + extra["phase"] + " " + seed_ids(extra),
+        noun="duplicate pick(s)",
+        count=len(extra),
+    )
+    rows = picks[~again]
+    station = rows["row"].to_numpy(np.int64)
+    _place(inputs, station, rows["receiver"].to_numpy(np.int64))
     out = {
-        "event": table["event"].to_numpy(np.int64),
-        "station": table["station"].to_numpy(np.int64),
+        "event": rows["event"].to_numpy(np.int64),
+        "station": station,
         "time": np.ascontiguousarray(relative_seconds(rows, inputs.origins)),
-        "weight": weight,
-        "phase": phase_codes(table["phase"].to_numpy()),
+        "weight": pick_weights(rows["time_weight"]),
+        "phase": phase_codes(rows["phase"].to_numpy()),
     }
-    return out, rows.reset_index(drop=True)
+    return out, rows.drop(columns=["event", "row", "receiver"]).reset_index(drop=True)
 
 
 @dataclass
@@ -413,20 +474,27 @@ def differential_time_columns(
     applied here (`seis.core._relative.travel_time_differences()`, DT -
     OTC as hypoDD applies it), to ``dt`` and to the catalog rows'
     ``travel_time_1``, so hypoDD gets no correction of its own. Rows of
-    events or stations not in ``inputs`` are dropped. Rows with a negative
-    weight, or one above 0 but below 1e-5, are kept, and counted: the crate
-    drops them when it reads them (no weight below 1e-5; the original
-    drops them at its first iteration set with a cutoff, PORTING.md).
-    Returns the columns by kind and what was dropped.
+    events or stations not in ``inputs`` are dropped, and the stations of
+    ``inputs`` are put at the receivers of the others, at the origin times
+    of their first events (`_place()`); one that needs an elevation and has
+    none is a ValueError. Rows with a negative weight, or one
+    above 0 but below 1e-5, are kept, and counted: the crate drops them when
+    it reads them (no weight below 1e-5; the original drops them at its
+    first iteration set with a cutoff, PORTING.md). Returns the columns by
+    kind and what was dropped.
     """
     events = dt_events(table, inputs.event_ids)
     e1, e2, events_ok = events.event_1, events.event_2, events.known
-    sta = _station_rows_of(table, inputs.station_keys)
+    sta = np.full(len(table), -1, dtype=np.int64)
+    at = inputs.origins["time"].to_numpy()[e1[events_ok]]
+    sta[events_ok], receiver = _receivers(inputs, table[events_ok], at)
     keep = events_ok & (sta >= 0)
+    _place(inputs, sta[keep], receiver[receiver >= 0])
     no_station = events_ok & (sta < 0)
     unknown = table.loc[no_station, ["network", "station"]].drop_duplicates()
     stations = sorted(f"{n}.{c}" for n, c in unknown.itertuples(index=False))
     weight = table["weight"].to_numpy(np.float64)
+    _require_elevations(inputs, sta[keep & (weight >= 1e-5)])
     dropped = Dropped(
         events=events.unknown,
         event_rows=int((~events_ok).sum()),

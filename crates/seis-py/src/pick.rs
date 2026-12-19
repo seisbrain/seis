@@ -10,8 +10,6 @@
 //! number of threads. Outputs are Rust vectors moved into numpy. Unknown
 //! parameters raise ``TypeError``, other invalid input ``ValueError``.
 
-use std::borrow::Cow;
-
 use numpy::IntoPyArray;
 use numpy::ndarray::{Array2, Ix1};
 use pyo3::prelude::*;
@@ -28,7 +26,8 @@ use crate::common::settings::{
 };
 use crate::common::traces::{Traces, arrays, slices};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, array_arg, columns, detach, functions, settings, value_error,
+    Addresses, Columns, MAX_ROWS, array_arg, columns, detach, functions, settings, slice,
+    value_error,
 };
 
 /// Windows (s) of the classic, recursive and delayed STA/LTA.
@@ -91,7 +90,7 @@ settings! { Baer {
     max_down, min_up, trigger_threshold, update_threshold, noise_window, amplitude_window,
 } }
 settings! { ArParams {
-    low, high, lta_p, sta_p, lta_s, sta_s, order_p, order_s, window_p, window_s, s_pick,
+    low, high, p_lta, p_sta, s_lta, s_sta, p_order, s_order, p_window, s_window, s_pick,
     legacy_obspy,
 } }
 settings! { Refine { before, after } }
@@ -837,12 +836,6 @@ fn refine<'py>(
     Ok(out.into_pyarray(py))
 }
 
-/// A 1-D view as a slice (borrowed when contiguous).
-fn slice_of<'a, T: Clone>(v: &'a numpy::ndarray::ArrayView1<'_, T>) -> Cow<'a, [T]> {
-    v.as_slice()
-        .map_or_else(|| Cow::Owned(v.to_vec()), Cow::Borrowed)
-}
-
 /// First-motion polarities (``seis_pick::polarities``) of the picks at
 /// sample positions ``index`` (float64, fractional) of the traces
 /// ``trace`` (int64), with pick-time standard deviations ``uncertainty``
@@ -891,9 +884,9 @@ fn polarity<'py>(
         lens.push(("uncertainty", u.len()));
     }
     crate::common::same_len(&lens, MAX_ROWS)?;
-    let (tr, ix) = (slice_of(&tr), slice_of(&ix));
-    let un = un.as_ref().map(slice_of);
-    let rates = slice_of(&rates);
+    let (tr, ix) = (slice(tr, "trace")?, slice(ix, "index")?);
+    let un = un.map(|u| slice(u, "uncertainty")).transpose()?;
+    let rates = slice(rates, "sampling_rate")?;
     let m = detach(py, || {
         seis_pick::polarities(&data, &rates, &tr, &ix, un.as_deref(), &p)
     })?

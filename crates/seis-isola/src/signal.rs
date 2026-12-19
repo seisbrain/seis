@@ -35,7 +35,7 @@ pub fn station_filter(
     }
     if !(freq_min.is_finite() && freq_min >= 0.0) || freq_max.is_nan() || freq_max <= freq_min {
         return Err(IsolaError::invalid(format!(
-            "each station needs 0 <= freq_min < freq_max (Hz), not {freq_min} and {freq_max}"
+            "each station needs 0 <= freqmin < freqmax (Hz), not {freq_min} and {freq_max}"
         )));
     }
     if freq_min == 0.0 && freq_max == f64::INFINITY {
@@ -49,12 +49,12 @@ pub fn station_filter(
     };
     if lo >= nyquist {
         return Err(IsolaError::invalid(format!(
-            "freq_min {freq_min} Hz is not below the Nyquist frequency {nyquist} Hz"
+            "freqmin {freq_min} Hz is not below the Nyquist frequency {nyquist} Hz"
         )));
     }
     if lo >= freq_max {
         return Err(IsolaError::invalid(format!(
-            "freq_min 0 starts the band at 1 / (n dt) = {lo} Hz, not below freq_max {freq_max} Hz"
+            "freqmin 0 starts the band at 1 / (n dt) = {lo} Hz, not below freqmax {freq_max} Hz"
         )));
     }
     let band = if freq_max >= nyquist {

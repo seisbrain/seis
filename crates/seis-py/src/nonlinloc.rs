@@ -22,19 +22,19 @@
 use seis_nonlinloc::angles::AngleValues;
 use seis_nonlinloc::control::{Control, Statement, Value};
 use seis_nonlinloc::grid::GridValues;
-use seis_nonlinloc::hyp::{PHASE_VALUES, parse_hyp as rs_parse_hyp};
+use seis_nonlinloc::hyp::{HypEvent, PHASE_VALUES, parse_hyp as rs_parse_hyp};
 use seis_nonlinloc::locate::{
     MAX_ARRIVALS, MAX_EVENTS, MAX_OCTREE_NODES, MAX_SCATTER, MAX_SEARCH_NODES, SearchInfo,
 };
 use seis_nonlinloc::{
-    DuplicatePolicy, Events, Exclude, Gaussian2, GridGeometry, Layer, LocateConfig, Locations,
-    MAX_GRID_NODES, Method, ModelGridType, NllError, ObsOptions, OctTreeParams, PhaseIds, Picks,
-    Projection, Search, Station, StationDelay, TimeGridMode, TimeGridOptions, TravelTimeGrid,
-    WaveType,
+    Arrival, DuplicatePolicy, Events, Exclude, Gaussian2, GridGeometry, Layer, LocateConfig,
+    Locations, MAX_GRID_NODES, Method, ModelGridType, NllError, ObsOptions, OctTreeParams,
+    PhaseIds, Picks, Projection, Search, Station, StationDelay, TimeGridMode, TimeGridOptions,
+    TravelTimeGrid, WaveType,
 };
 use std::path::PathBuf;
 
-use numpy::ndarray::{Array2, ArrayView3};
+use numpy::ndarray::{Array1, Array2, ArrayView3};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyTuple};
@@ -44,8 +44,8 @@ use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump, expected};
 use crate::common::units::{Metres, km, m, to_m};
 use crate::common::{
-    Addresses, MAX_ROWS, Text, columns, detach, detach_serial, functions, limit, same_len,
-    settings, value_error, view,
+    Addresses, Built, Columns, MAX_ROWS, Strings, Text, Unlocked, columns, detach, detach_serial,
+    functions, limit, same_len, settings, value_error, view,
 };
 
 // ---------------------------------------------------------------- grids
@@ -184,7 +184,7 @@ fn grid2time<'py>(
     model: OneOrMany<PyReadonlyArray3<'py, f64>>,
     origin: Vec<f64>,
     spacing: Vec<f64>,
-    station: Vec<String>,
+    station: &Bound<'py, PyAny>,
     station_xyz: PyReadonlyArray2<'py, f64>,
     phase: OneOrMany<String>,
     mode: Option<&str>,
@@ -196,6 +196,7 @@ fn grid2time<'py>(
     solver: Option<&str>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyList>> {
+    let station = Strings::extract_owned(station, "station")?;
     let (arrays, phases) = (model.into_vec(), phase.into_vec());
     if arrays.len() != phases.len() {
         return Err(value_error(format!(
@@ -708,15 +709,15 @@ fn check_params(
 #[allow(clippy::too_many_arguments)]
 fn locate<'py>(
     py: Python<'py>,
-    station: Vec<String>,
-    phase: Vec<String>,
+    station: &Bound<'py, PyAny>,
+    phase: &Bound<'py, PyAny>,
     time: PyReadonlyArray1<'py, f64>,
     error: PyReadonlyArray1<'py, f64>,
     offsets: PyReadonlyArray1<'py, i64>,
     grid_times: Vec<Bound<'py, PyAny>>,
-    grid_station: Vec<String>,
-    grid_phase: Vec<String>,
-    grid_mode: Vec<String>,
+    grid_station: &Bound<'py, PyAny>,
+    grid_phase: &Bound<'py, PyAny>,
+    grid_mode: &Bound<'py, PyAny>,
     grid_origin: PyReadonlyArray2<'py, f64>,
     grid_spacing: PyReadonlyArray2<'py, f64>,
     grid_source: PyReadonlyArray2<'py, f64>,
@@ -724,7 +725,7 @@ fn locate<'py>(
     search_origin: Vec<f64>,
     search_spacing: Vec<f64>,
     weight: Option<PyReadonlyArray1<'py, f64>>,
-    instrument: Option<Vec<String>>,
+    instrument: Option<&Bound<'py, PyAny>>,
     stream: Option<PyReadonlyArray1<'py, i64>>,
     grid_angles: Option<Vec<Option<PyReadonlyArray3<'py, f32>>>>,
     _debug_input_addresses: bool,
@@ -738,6 +739,11 @@ fn locate<'py>(
     )?)?;
 
     // Picks and events.
+    let station = Strings::extract_owned(station, "station")?;
+    let phase = Strings::extract_owned(phase, "phase")?;
+    let instrument = instrument
+        .map(|v| Strings::extract_owned(v, "instrument"))
+        .transpose()?;
     let mut addresses = Addresses::new(_debug_input_addresses);
     let picks = Picks {
         station: &station,
@@ -753,6 +759,9 @@ fn locate<'py>(
     };
 
     // Grids.
+    let grid_station = Strings::extract_owned(grid_station, "grid_station")?;
+    let grid_phase = Strings::extract_owned(grid_phase, "grid_phase")?;
+    let grid_mode = Strings::extract_owned(grid_mode, "grid_mode")?;
     let k = grid_times.len();
     let (go, gs, gx) = (
         view(&grid_origin, "grid_origin")?,
@@ -988,42 +997,61 @@ fn obs_options(
     o
 }
 
-fn arrival_columns<'py>(
-    py: Python<'py>,
-    d: &Bound<'py, PyDict>,
-    a: &[&seis_nonlinloc::Arrival],
-) -> PyResult<()> {
-    macro_rules! text {
-        ($($name:literal => $f:ident),*) => {
-            $( d.set_item($name, a.iter().map(|x| x.$f.clone()).collect::<Vec<_>>())?; )*
-        };
-    }
-    macro_rules! num {
-        ($($name:literal => $f:ident),*) => {
-            $( d.set_item($name, a.iter().map(|x| x.$f).collect::<Vec<_>>().into_pyarray(py))?; )*
-        };
-    }
-    text!("station" => station, "instrument" => instrument, "component" => component,
-          "onset" => onset, "phase" => phase, "first_motion" => first_motion,
-          "error_type" => error_type);
-    d.set_item(
-        "time",
-        a.iter()
-            .map(|x| x.epoch())
-            .collect::<Vec<_>>()
-            .into_pyarray(py),
-    )?;
-    num!("error" => error, "coda_duration" => coda_duration, "amplitude" => amplitude,
-         "period" => period, "weight" => prior_weight);
-    Ok(())
+/// The values of `a`, a new contiguous array, moved out.
+fn into_vec<T>(a: Array1<T>) -> Vec<T> {
+    let (v, start) = a.into_raw_vec_and_offset();
+    debug_assert!(start.unwrap_or(0) == 0, "the array is not sliced");
+    v
+}
+
+/// The columns of `arrivals`, with `weight` as ``weight``; built without
+/// the GIL.
+fn arrival_columns(u: &Unlocked, arrivals: &[&Arrival], weight: Vec<f64>) -> Built {
+    let x = |f: fn(&Arrival) -> f64| arrivals.iter().map(|a| f(a)).collect::<Vec<f64>>();
+    let [
+        station,
+        instrument,
+        component,
+        onset,
+        phase,
+        first_motion,
+        error_type,
+    ] = u.fields(
+        arrivals,
+        [
+            |a| &a.station,
+            |a| &a.instrument,
+            |a| &a.component,
+            |a| &a.onset,
+            |a| &a.phase,
+            |a| &a.first_motion,
+            |a| &a.error_type,
+        ],
+    );
+    let mut b = Built::default();
+    b.add("station", station)
+        .add("instrument", instrument)
+        .add("component", component)
+        .add("onset", onset)
+        .add("phase", phase)
+        .add("first_motion", first_motion)
+        .add("error_type", error_type)
+        .add("time", x(Arrival::epoch))
+        .add("error", x(|a| a.error))
+        .add("coda_duration", x(|a| a.coda_duration))
+        .add("amplitude", x(|a| a.amplitude))
+        .add("period", x(|a| a.period))
+        .add("weight", weight);
+    b
 }
 
 /// Parse NLLOC_OBS text into pick columns (``station``, ``instrument``,
 /// ``component``, ``onset``, ``phase``, ``first_motion``, ``time`` (s
 /// since 1970), ``error_type``, ``error`` (s), ``coda_duration``,
 /// ``amplitude``, ``period``, ``weight``), ``offsets`` (int64, per event)
-/// and ``public_id`` (per event, None if absent). ``qual2err`` and
-/// ``phase_ids`` as for ``LOCQUAL2ERR`` and ``LOCPHASEID``.
+/// and ``public_id`` (a list, per event, None if absent). Text columns are
+/// pyarrow ``large_string`` arrays. ``qual2err`` and ``phase_ids`` as for
+/// ``LOCQUAL2ERR`` and ``LOCPHASEID``.
 #[pyfunction]
 #[pyo3(signature = (text, *, qual2err=None, phase_ids=None))]
 fn parse_obs<'py>(
@@ -1033,19 +1061,23 @@ fn parse_obs<'py>(
     phase_ids: Option<Vec<(String, Vec<String>)>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let opts = obs_options(qual2err, phase_ids);
-    let obs = py
-        .detach(|| seis_nonlinloc::parse_nlloc_obs(text, &opts))
-        .map_err(value_error)?;
-    let d = PyDict::new(py);
-    let all: Vec<&seis_nonlinloc::Arrival> = obs.arrivals.iter().collect();
-    arrival_columns(py, &d, &all)?;
-    d.set_item("offsets", obs.offsets().into_pyarray(py))?;
-    d.set_item("public_id", obs.public_ids.clone())?;
-    Ok(d)
+    let (built, public_ids) = detach_serial(py, |u| {
+        seis_nonlinloc::parse_nlloc_obs(text, &opts).map(|obs| {
+            let all: Vec<&Arrival> = obs.arrivals.iter().collect();
+            let weight = all.iter().map(|a| a.prior_weight).collect();
+            let mut b = arrival_columns(u, &all, weight);
+            b.add("offsets", into_vec(obs.offsets()));
+            (b, obs.public_ids)
+        })
+    })
+    .map_err(value_error)?;
+    let c = Columns::new(py);
+    c.put_built(built)?.put_value("public_id", public_ids)?;
+    Ok(c.into_dict())
 }
 
 /// Pick columns of NLLOC_OBS text as ``locate_arrays`` reads them:
-/// ``station``, ``phase``, ``instrument`` (lists of str), ``time`` (s since
+/// ``station``, ``phase``, ``instrument`` (text), ``time`` (s since
 /// 1970), ``error`` (s), ``weight`` (the prior weight; 0 for ``BOX``
 /// errors, which NLLoc ignores) and ``offsets`` (int64, per event).
 /// ``qual2err`` and ``phase_ids`` as for ``parse_obs``.
@@ -1058,23 +1090,26 @@ fn obs_inputs<'py>(
     phase_ids: Option<Vec<(String, Vec<String>)>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let opts = obs_options(qual2err, phase_ids);
-    let (obs, p) = py
-        .detach(|| {
-            seis_nonlinloc::parse_nlloc_obs(text, &opts).map(|obs| {
-                let p = obs.picks();
-                (obs, p)
-            })
+    let built = detach_serial(py, |u| {
+        seis_nonlinloc::parse_nlloc_obs(text, &opts).map(|obs| {
+            let mut p = obs.picks();
+            let [station, phase, instrument] =
+                u.take([&mut p.station, &mut p.phase, &mut p.instrument]);
+            let mut b = Built::default();
+            b.add("station", station)
+                .add("phase", phase)
+                .add("instrument", instrument)
+                .add("time", into_vec(p.time))
+                .add("error", into_vec(p.error))
+                .add("weight", into_vec(p.weight))
+                .add("offsets", into_vec(obs.offsets()));
+            b
         })
-        .map_err(value_error)?;
-    let d = PyDict::new(py);
-    d.set_item("station", p.station)?;
-    d.set_item("phase", p.phase)?;
-    d.set_item("instrument", p.instrument)?;
-    d.set_item("time", p.time.into_pyarray(py))?;
-    d.set_item("error", p.error.into_pyarray(py))?;
-    d.set_item("weight", p.weight.into_pyarray(py))?;
-    d.set_item("offsets", obs.offsets().into_pyarray(py))?;
-    Ok(d)
+    })
+    .map_err(value_error)?;
+    let c = Columns::new(py);
+    c.put_built(built)?;
+    Ok(c.into_dict())
 }
 
 /// NLLOC_OBS text of pick columns (those of ``parse_obs``): ``station``,
@@ -1093,16 +1128,16 @@ fn obs_inputs<'py>(
 #[allow(clippy::too_many_arguments)]
 fn format_obs(
     py: Python<'_>,
-    station: Vec<String>,
-    phase: Vec<String>,
+    station: &Bound<'_, PyAny>,
+    phase: &Bound<'_, PyAny>,
     time: PyReadonlyArray1<'_, f64>,
     error: PyReadonlyArray1<'_, f64>,
     offsets: PyReadonlyArray1<'_, i64>,
-    instrument: Option<Vec<String>>,
-    component: Option<Vec<String>>,
-    onset: Option<Vec<String>>,
-    first_motion: Option<Vec<String>>,
-    error_type: Option<Vec<String>>,
+    instrument: Option<&Bound<'_, PyAny>>,
+    component: Option<&Bound<'_, PyAny>>,
+    onset: Option<&Bound<'_, PyAny>>,
+    first_motion: Option<&Bound<'_, PyAny>>,
+    error_type: Option<&Bound<'_, PyAny>>,
     coda_duration: Option<PyReadonlyArray1<'_, f64>>,
     amplitude: Option<PyReadonlyArray1<'_, f64>>,
     period: Option<PyReadonlyArray1<'_, f64>>,
@@ -1123,13 +1158,19 @@ fn format_obs(
     for r in numbers {
         num.push(r?);
     }
-    let texts = [
-        ("instrument", &instrument),
-        ("component", &component),
-        ("onset", &onset),
-        ("first_motion", &first_motion),
-        ("error_type", &error_type),
-    ];
+    let station = Strings::extract_owned(station, "station")?;
+    let phase = Strings::extract_owned(phase, "phase")?;
+    let mut texts = Vec::with_capacity(5);
+    for (name, values) in [
+        ("instrument", instrument),
+        ("component", component),
+        ("onset", onset),
+        ("first_motion", first_motion),
+        ("error_type", error_type),
+    ] {
+        let column = values.map(|v| Strings::extract_owned(v, name));
+        texts.push((name, column.transpose()?));
+    }
     let mut lens = vec![
         ("station", station.len()),
         ("phase", phase.len()),
@@ -1160,24 +1201,24 @@ fn format_obs(
     }
     // the arrivals are built and formatted without the GIL
     py.detach(|| {
-        let text = |v: &Option<Vec<String>>, i: usize, null: &str| {
-            v.as_ref()
-                .map_or_else(|| null.to_string(), |v| v[i].clone())
+        let text = |k: usize, i: usize, null: &str| {
+            let column = texts[k].1.as_ref();
+            column.map_or_else(|| null.to_string(), |v| v[i].clone())
         };
         let number = |k: usize, i: usize, null: f64| num[k].1.as_ref().map_or(null, |v| v[i]);
         let arrivals = (0..n)
             .map(|i| {
                 let day = (time[i] / 86400.0).floor();
-                seis_nonlinloc::Arrival {
+                Arrival {
                     station: station[i].clone(),
-                    instrument: text(&instrument, i, "?"),
-                    component: text(&component, i, "?"),
-                    onset: text(&onset, i, "?"),
+                    instrument: text(0, i, "?"),
+                    component: text(1, i, "?"),
+                    onset: text(2, i, "?"),
                     phase: phase[i].clone(),
-                    first_motion: text(&first_motion, i, "?"),
+                    first_motion: text(3, i, "?"),
                     day: day as i64,
                     second: time[i] - day * 86400.0,
-                    error_type: text(&error_type, i, "GAU"),
+                    error_type: text(4, i, "GAU"),
                     error: error[i],
                     coda_duration: number(0, i, -1.0),
                     amplitude: number(1, i, -1.0),
@@ -1196,19 +1237,6 @@ fn format_obs(
     .map_err(value_error)
 }
 
-/// Parse hyp text (one or more ``NLLOC ... END_NLLOC`` blocks). Returns
-/// one dict per event: ``file_root``, ``status``, ``status_comment``,
-/// ``text`` (tag -> text of ``PUBLIC_ID``, ``SIGNATURE``, ``COMMENT``,
-/// ``GRID``, ``SEARCH``, ``TRANSFORM``...), ``values`` ("TAG.key" -> number,
-/// e.g. ``"HYPOCENTER.x"``, ``"QUALITY.RMS"``; lengths in m, covariances
-/// in m², volumes in m³ (`HYP_UNITS`), a grid search's ``QUALITY.Pmax``
-/// per m³ (an oct-tree's is a likelihood, as written), NonLinLoc's -1 for
-/// an unknown length kept), ``origin_time`` (s since 1970, NaN if absent) and
-/// ``phases`` (pick columns as ``parse_obs`` plus ``travel_time``,
-/// ``residual``, ``weight`` (posterior), ``station_x``, ``station_y``,
-/// ``station_z``, ``distance`` (m), ``azimuth``, ``ray_azimuth``,
-/// ``takeoff_angle``, ``ray_quality``, ``delay``, ``travel_time_error``).
-/// The ``text`` lines are as written (km).
 /// The hyp values in km, by key: the power of 1000 that gives SI units
 /// (1 m, 2 m², 3 m³) and whether a negative value is NonLinLoc's
 /// "unknown" (-1), kept as it is.
@@ -1262,9 +1290,94 @@ fn hyp_value(key: &str, x: f64) -> f64 {
     }
 }
 
+/// The phase columns of the hyp `events` (see [`parse_hyp`]), built
+/// without the GIL.
+fn hyp_phases(u: &Unlocked, events: &[HypEvent]) -> Result<Built, String> {
+    let phases = || events.iter().flat_map(|e| &e.phases);
+    let arrivals: Vec<&Arrival> = phases().map(|x| &x.0).collect();
+    let values = |name: &str| {
+        let j = PHASE_VALUES.iter().position(|n| *n == name);
+        let j = j.expect("a phase value");
+        phases().map(|x| x.1[j]).collect::<Vec<f64>>()
+    };
+    let mut end = 0;
+    let ends = events.iter().map(|e| {
+        end += e.phases.len() as i64;
+        end
+    });
+    let offsets: Vec<i64> = std::iter::once(0).chain(ends).collect();
+    let mut b = arrival_columns(u, &arrivals, values("weight"));
+    b.add(
+        "prior_weight",
+        arrivals.iter().map(|a| a.prior_weight).collect::<Vec<_>>(),
+    );
+    for name in PHASE_VALUES {
+        let mut col = values(name);
+        match name {
+            "weight" => {}
+            "station_x" | "station_y" | "station_z" | "distance" => {
+                to_m(&mut col);
+                b.add(name, col);
+            }
+            "ray_dip" => {
+                b.add("takeoff_angle", col);
+            }
+            "tt_error" => {
+                b.add("travel_time_error", col);
+            }
+            "ray_quality" => {
+                let class = |q: &f64| q.fract() == 0.0 && (0.0..=10.0).contains(q);
+                if let Some(mut k) = col.iter().position(|q| !class(q)) {
+                    let mut event = 0; // (the position, then, in its event)
+                    while k >= events[event].phases.len() {
+                        k -= events[event].phases.len();
+                        event += 1;
+                    }
+                    return Err(format!(
+                        "hyp event {event}, phase {k}: the ray quality must be an integer \
+                         from 0 to 10"
+                    ));
+                }
+                b.add(name, col.iter().map(|&q| q as i64).collect::<Vec<_>>());
+            }
+            _ => {
+                b.add(name, col);
+            }
+        }
+    }
+    b.add("offsets", offsets);
+    Ok(b)
+}
+
+/// Parse hyp text (one or more ``NLLOC ... END_NLLOC`` blocks). Returns
+/// ``(events, phases)``. ``events`` has one dict per event: ``file_root``,
+/// ``status``, ``status_comment``, ``text`` (tag -> text of ``PUBLIC_ID``,
+/// ``SIGNATURE``, ``COMMENT``, ``GRID``, ``SEARCH``, ``TRANSFORM``...),
+/// ``values`` ("TAG.key" -> number, e.g. ``"HYPOCENTER.x"``,
+/// ``"QUALITY.RMS"``; lengths in m, covariances in m², volumes in m³
+/// (`HYP_UNITS`), a grid search's ``QUALITY.Pmax`` per m³ (an oct-tree's is
+/// a likelihood, as written), NonLinLoc's -1 for an unknown length kept)
+/// and ``origin_time`` (s since 1970, NaN if absent). ``phases`` holds the
+/// phase lines of every event: pick columns as ``parse_obs`` (``offsets``,
+/// int64, per event) plus ``prior_weight``, ``travel_time``, ``residual``,
+/// ``weight`` (posterior), ``station_x``, ``station_y``, ``station_z``,
+/// ``distance`` (m), ``azimuth``, ``ray_azimuth``, ``takeoff_angle``,
+/// ``ray_quality``, ``delay`` and ``travel_time_error``. The ``text`` lines
+/// are as written (km).
 #[pyfunction]
-fn parse_hyp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyList>> {
-    let events = py.detach(|| rs_parse_hyp(text)).map_err(value_error)?;
+fn parse_hyp<'py>(
+    py: Python<'py>,
+    text: &str,
+) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyDict>)> {
+    let (events, phases) = detach_serial(py, |u| -> Result<_, String> {
+        let mut events = rs_parse_hyp(text).map_err(|e| e.to_string())?;
+        let phases = hyp_phases(u, &events)?;
+        for e in &mut events {
+            e.phases = Vec::new(); // (freed here, without the GIL)
+        }
+        Ok((events, phases))
+    })
+    .map_err(value_error)?;
     let out = PyList::empty(py);
     for e in events {
         // TRANSFORM GLOBAL's x and y are degrees, not km: they cannot be
@@ -1308,39 +1421,11 @@ fn parse_hyp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyList>> {
         }
         d.set_item("values", v)?;
         d.set_item("origin_time", e.origin_time)?;
-        let p = PyDict::new(py);
-        let arr: Vec<&seis_nonlinloc::Arrival> = e.phases.iter().map(|x| &x.0).collect();
-        arrival_columns(py, &p, &arr)?;
-        p.set_item("prior_weight", p.get_item("weight")?)?;
-        for (j, name) in PHASE_VALUES.iter().enumerate() {
-            let mut col: Vec<f64> = e.phases.iter().map(|x| x.1[j]).collect();
-            if matches!(*name, "station_x" | "station_y" | "station_z" | "distance") {
-                to_m(&mut col);
-            }
-            let key = match *name {
-                "ray_dip" => "takeoff_angle",
-                "tt_error" => "travel_time_error",
-                n => n,
-            };
-            if key == "ray_quality" {
-                if col
-                    .iter()
-                    .any(|q| q.fract() != 0.0 || !(0.0..=10.0).contains(q))
-                {
-                    return Err(value_error(
-                        "hyp phase ray quality must be an integer from 0 to 10",
-                    ));
-                }
-                let q: Vec<i64> = col.iter().map(|&q| q as i64).collect();
-                p.set_item(key, q.into_pyarray(py))?;
-            } else {
-                p.set_item(key, col.into_pyarray(py))?;
-            }
-        }
-        d.set_item("phases", p)?;
         out.append(d)?;
     }
-    Ok(out)
+    let c = Columns::new(py);
+    c.put_built(phases)?;
+    Ok((out, c.into_dict()))
 }
 
 fn value_py<'py>(py: Python<'py>, v: &Value) -> PyResult<Bound<'py, PyAny>> {

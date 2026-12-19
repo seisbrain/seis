@@ -12,6 +12,7 @@
 
 use std::borrow::Cow;
 
+use numpy::ndarray::ArrayView1;
 use numpy::{Ix1, Ix3, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -24,7 +25,7 @@ use seis_qseis::{
 
 use crate::common::settings::{apply, dump};
 use crate::common::{
-    Addresses, array_arg, columns, detach, functions, settings, value_error, view,
+    Addresses, array_arg, columns, detach, functions, settings, slice, value_error, view,
 };
 
 settings! { Params {
@@ -48,14 +49,28 @@ fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
     self::params(params, "compute").map(drop)
 }
 
-/// A 1-D view as a slice (borrowed when contiguous).
-fn slice_of<'a>(v: &'a numpy::ndarray::ArrayView1<'_, f64>) -> Cow<'a, [f64]> {
-    v.as_slice()
-        .map_or_else(|| Cow::Owned(v.to_vec()), Cow::Borrowed)
-}
-
 const MODEL: [&str; 6] = ["depth", "vp", "vs", "density", "qp", "qs"];
 const POINTS: [&str; 3] = ["source_depths", "receiver_depths", "distances"];
+
+/// The views `v` as slices; run it without the GIL, as it copies strided
+/// arrays ([`slice`]).
+fn slices<'a, const N: usize>(
+    v: &[ArrayView1<'a, f64>],
+    names: [&str; N],
+) -> PyResult<Vec<Cow<'a, [f64]>>> {
+    v.iter().zip(names).map(|(v, n)| slice(*v, n)).collect()
+}
+
+/// The model of the columns `v` ([`MODEL`]).
+fn model(v: &[ArrayView1<'_, f64>], layers: bool) -> PyResult<Model> {
+    let m = slices(v, MODEL)?;
+    let new = if layers {
+        Model::from_layers
+    } else {
+        Model::new
+    };
+    new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5]).map_err(value_error)
+}
 
 /// Step-response Green's functions (``seis_qseis::compute``).
 ///
@@ -110,7 +125,7 @@ fn compute_py<'py>(
             .zip(POINTS)
             .map(|(m, name)| array_arg(m, name))
             .collect::<PyResult<_>>()?;
-    let model_views = model_arrays
+    let m = model_arrays
         .iter()
         .zip(MODEL)
         .map(|(m, name)| a.view(m, name))
@@ -121,19 +136,13 @@ fn compute_py<'py>(
         Some(t) => Some(a.view(t, "t0")?),
         None => None,
     };
-    let point_views = point_arrays
+    let pts = point_arrays
         .iter()
         .zip(POINTS)
         .map(|(m, name)| a.view(m, name))
         .collect::<PyResult<Vec<_>>>()?;
     let out = detach(py, || {
-        let m: Vec<Cow<'_, [f64]>> = model_views.iter().map(slice_of).collect();
-        let model = if layers {
-            Model::from_layers(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
-        } else {
-            Model::new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
-        }?;
-        let pts: Vec<Cow<'_, [f64]>> = point_views.iter().map(slice_of).collect();
+        let (model, pts) = (self::model(&m, layers)?, slices(&pts, POINTS)?);
         seis_qseis::compute_with_starts(
             &model,
             &pts[0],
@@ -144,8 +153,8 @@ fn compute_py<'py>(
             t0_view,
             &p,
         )
-    })?
-    .map_err(value_error)?;
+        .map_err(value_error)
+    })??;
     let c = columns!(py, out; array data, array t0, array "static" => static_, scalar dt,
         scalar max_frequency);
     let out = c.into_dict();
@@ -193,27 +202,20 @@ fn first_p_times<'py>(
             .zip(POINTS)
             .map(|(m, name)| array_arg(m, name))
             .collect::<PyResult<_>>()?;
-    let model_views = model_arrays
+    let m = model_arrays
         .iter()
         .zip(MODEL)
         .map(|(m, name)| view(m, name))
         .collect::<PyResult<Vec<_>>>()?;
-    let point_views = point_arrays
+    let pts = point_arrays
         .iter()
         .zip(POINTS)
         .map(|(m, name)| view(m, name))
         .collect::<PyResult<Vec<_>>>()?;
     let out = detach(py, || {
-        let m: Vec<Cow<'_, [f64]>> = model_views.iter().map(slice_of).collect();
-        let model = if layers {
-            Model::from_layers(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
-        } else {
-            Model::new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
-        }?;
-        let pts: Vec<Cow<'_, [f64]>> = point_views.iter().map(slice_of).collect();
-        seis_qseis::first_p_times(&model, &pts[0], &pts[1], &pts[2], &p, dt)
-    })?
-    .map_err(value_error)?;
+        let (model, pts) = (self::model(&m, layers)?, slices(&pts, POINTS)?);
+        seis_qseis::first_p_times(&model, &pts[0], &pts[1], &pts[2], &p, dt).map_err(value_error)
+    })??;
     Ok(numpy::IntoPyArray::into_pyarray(out, py))
 }
 

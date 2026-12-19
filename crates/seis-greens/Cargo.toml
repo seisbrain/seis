@@ -11,6 +11,7 @@ publish = false
 ndarray.workspace = true
 rayon.workspace = true
 thiserror.workspace = true
+seis-core = { path = "../seis-core" }
 seis-waveform = { path = "../seis-waveform" }
 
 [dev-dependencies]

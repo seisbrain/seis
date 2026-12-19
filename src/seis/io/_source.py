@@ -37,6 +37,9 @@ import zlib
 from collections.abc import Generator
 from pathlib import Path, PurePath
 
+import pandas as pd
+import pyarrow as pa
+
 from seis._seis import common as _common
 
 #: Bytes read from the start of a source for format detection.
@@ -248,6 +251,15 @@ def source_text(source=None, *, text: str | None = None) -> str:
     """The text of a reader's ``source`` (or ``path``) or ``text=``, exactly
     one of them, decoded as `open_source()` says."""
     return open_source(source, text=text).text()
+
+
+def text_arrays(columns: dict) -> dict:
+    """The ``columns`` of a reader's binding with the text ones (pyarrow
+    ``large_string`` arrays) as pandas ``str`` arrays, without a copy."""
+    return {
+        k: pd.array(v, dtype="str") if isinstance(v, pa.Array) else v
+        for k, v in columns.items()
+    }
 
 
 # ------------------------------------------------------------------ writing

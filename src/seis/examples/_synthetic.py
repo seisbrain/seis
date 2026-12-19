@@ -236,7 +236,9 @@ def make_synthetic(
         lon = wrap_longitude(lon0 + r * math.sin(th) / m_lon)
         depth = float(rng.uniform(*depth_range))
         time = start + 3600 * e + float(rng.uniform(0, 60))
-        event = Event(resource_id=ResourceIdentifier(f"smi:local/synthetic/event/{e}"))
+        event = Event(
+            resource_id=ResourceIdentifier(f"smi:local/seis/examples/event/{e}")
+        )
         for sta in stations:
             dist_m, az, _ = gps2dist_azimuth(lat, lon, sta.latitude, sta.longitude)
             for phase, cha in (("P", "HHZ"), ("S", "HHE")):

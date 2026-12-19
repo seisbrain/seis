@@ -29,7 +29,14 @@ import numpy as np
 
 from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
-from seis.io._source import is_path, open_source, source_text, write_bytes, write_text
+from seis.io._source import (
+    is_path,
+    open_source,
+    source_text,
+    text_arrays,
+    write_bytes,
+    write_text,
+)
 
 CONTROL_FIELDS = {k: tuple(v) for k, v in _nll.CONTROL_FIELDS.items()}
 """Field names of the parsed control statements, by keyword."""
@@ -218,15 +225,16 @@ def read_obs(
     -------
     dict
         ``station``, ``instrument``, ``component``, ``onset``, ``phase``,
-        ``first_motion``, ``error_type`` (lists of str), ``time`` (s since
+        ``first_motion``, ``error_type`` (text), ``time`` (s since
         1970), ``error`` (s), ``coda_duration`` (s), ``amplitude`` (as
         written), ``period`` (s), ``weight`` (prior weight; float64
         arrays), ``offsets`` (int64; event
-        ``i`` is ``offsets[i]:offsets[i + 1]``) and ``public_id`` (per
-        event, None if absent).
+        ``i`` is ``offsets[i]:offsets[i + 1]``) and ``public_id`` (a
+        list, per event, None if absent). Text columns are pandas ``str``
+        arrays.
     """
     text = source_text(path, text=text)
-    return _nll.parse_obs(text, qual2err=qual2err, phase_ids=phase_ids)
+    return text_arrays(_nll.parse_obs(text, qual2err=qual2err, phase_ids=phase_ids))
 
 
 def read_obs_inputs(
@@ -258,12 +266,12 @@ def read_obs_inputs(
     Returns
     -------
     dict
-        ``station``, ``phase``, ``instrument`` (lists of str), ``time`` (s
+        ``station``, ``phase``, ``instrument`` (pandas ``str`` arrays), ``time`` (s
         since 1970), ``error`` (s), ``weight`` and ``offsets``: the
         arguments of the same names of `seis.locate.nonlinloc.locate_arrays()`.
     """
     text = source_text(path, text=text)
-    return _nll.obs_inputs(text, qual2err=qual2err, phase_ids=phase_ids)
+    return text_arrays(_nll.obs_inputs(text, qual2err=qual2err, phase_ids=phase_ids))
 
 
 def write_obs(
@@ -348,16 +356,16 @@ def write_obs(
     periods below 1e-30 read back as -1 (not given).
     """
     text = _nll.format_obs(
-        list(station),
-        list(phase),
+        station,
+        phase,
         np.asarray(time, dtype=np.float64),
         np.asarray(error, dtype=np.float64),
         np.asarray(offsets, dtype=np.int64),
-        instrument=_strings(instrument),
-        component=_strings(component),
-        onset=_strings(onset),
-        first_motion=_strings(first_motion),
-        error_type=_strings(error_type),
+        instrument=instrument,
+        component=component,
+        onset=onset,
+        first_motion=first_motion,
+        error_type=error_type,
         coda_duration=_floats(coda_duration),
         amplitude=_floats(amplitude),
         period=_floats(period),
@@ -365,10 +373,6 @@ def write_obs(
         public_id=None if public_id is None else list(public_id),
     )
     write_text(path, text)
-
-
-def _strings(values) -> list[str] | None:
-    return None if values is None else list(values)
 
 
 def _floats(values) -> np.ndarray | None:
@@ -414,7 +418,12 @@ def read_hyp(path=None, *, text: str | None = None) -> list[dict]:
         If the text is not a hyp file, or an event's ``TRANSFORM`` is
         ``GLOBAL`` (x and y in degrees, which cannot be read as lengths).
     """
-    return _nll.parse_hyp(source_text(path, text=text))
+    events, phases = _nll.parse_hyp(source_text(path, text=text))
+    offsets = phases.pop("offsets").tolist()
+    phases = text_arrays(phases)
+    for event, start, end in zip(events, offsets[:-1], offsets[1:], strict=True):
+        event["phases"] = {key: column[start:end] for key, column in phases.items()}
+    return events
 
 
 def read_scatter(path) -> tuple[float, np.ndarray]:

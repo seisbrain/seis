@@ -13,14 +13,16 @@ import pyarrow as pa
 import pytest
 from hypodd_helpers import PH, SMALL, exact_dataset, relative
 from obspy import UTCDateTime
-from obspy.core.event import Arrival, Event, Origin
+from obspy.core.event import Arrival, Event, Origin, Pick, WaveformStreamID
 from shared import Unreadable
 
 import seis.locate.hypodd as hypodd
 from seis.core import to_obspy
+from seis.core import warnings as aw
 from seis.core._relative import DT_COLUMNS
 from seis.core._relative import catalog_differential_times as core_dt
-from seis.core.stations import station_table
+from seis.core.stations import channel_table, station_table
+from seis.core.tables import to_tables
 from seis.core.velocity import layered_model, layered_to_grid
 
 
@@ -399,6 +401,306 @@ def test_station_level_inventories(dataset):
     pd.testing.assert_frame_equal(a, b)
 
 
+def test_picks_left_out_are_named(dataset):
+    """Picks without a time, at unknown stations, and second picks of an
+    event, station and phase are left out with a warning each; a pick with
+    several faults is named once."""
+    base = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
+    catalog = to_obspy(dataset.catalog)
+    event, pick = catalog[0], catalog[0].picks[0]
+    at = {"network_code": "XX", "station_code": "NOPE"}
+    for changes in (
+        dict(time=None),
+        dict(time=None, waveform_id=WaveformStreamID(**at)),
+        dict(waveform_id=WaveformStreamID(**at)),
+        dict(time=pick.time + 0.5),
+    ):
+        event.picks.append(
+            Pick(
+                **{
+                    "time": pick.time,
+                    "waveform_id": pick.waveform_id,
+                    "phase_hint": "P",
+                    **changes,
+                }
+            )
+        )
+    ids = [str(p.resource_id) for p in event.picks]
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        dt = hypodd.ph2dt_differential_times(catalog, dataset.inventory, **PH)
+    pd.testing.assert_frame_equal(dt, base)
+    assert [(w.category, str(w.message)) for w in record] == [
+        (
+            hypodd.PickSkippedWarning,
+            f"2 pick(s) without a time left out: {ids[-4]}, {ids[-3]}",
+        ),
+        (
+            hypodd.MissingStationWarning,
+            "1 pick(s) at stations without coordinates dropped: XX.NOPE",
+        ),
+        (
+            hypodd.DuplicatePickWarning,
+            "1 duplicate pick(s) left out (the first P or S pick of an event at a "
+            f"station is used): {event.resource_id} P XX.S000..HHZ",
+        ),
+    ]
+    assert {w.filename for w in record} == {__file__}
+
+
+def _moved(dataset, time):
+    """The channel table of ``dataset`` with its first station elsewhere
+    until ``time``, that epoch listed first, and the table without it."""
+    table = channel_table(dataset.inventory)
+    first = table["station"] == table["station"][0]
+    old = table[first].assign(end_date=time)
+    old[["latitude", "elevation"]] += [0.2, 900.0]
+    new = table.assign(start_date=table["start_date"].mask(first, time))
+    return pd.concat([old, new], ignore_index=True), new
+
+
+def test_stations_are_read_at_the_time_of_the_data(dataset):
+    """A station that moved has the position of the epoch its data are in,
+    not of its first; one whose data are in both epochs has that of the
+    first datum's, with a warning."""
+    times = [e.preferred_origin().time for e in dataset.catalog]
+    kw = dict(velocity_model=dataset.model, min_obs_ct=4, max_distance=200000.0)
+
+    def run(stations):
+        dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
+        return dt, hypodd.relocate_tables(
+            dataset.catalog, stations, differential_times=dt, **kw
+        )
+
+    table, new = _moved(dataset, (min(times) - 1).datetime)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        got, want = run(table), run(new)
+    for a, b in zip(got, want, strict=True):
+        pd.testing.assert_frame_equal(a, b)
+    # The first event in the old epoch, the others in the new one.
+    table, _ = _moved(dataset, (sorted(times)[1] - 1).datetime)
+    with pytest.warns(aw.StationPositionWarning, match="1 station.*: XX") as record:
+        both = run(table)
+    assert len(record) == 2  # (the pairs' stations, and the relocation's)
+    old = table[~table.duplicated(["network", "station", "location", "channel"])]
+    old = old.assign(end_date=pd.NaT)
+    for a, b in zip(both, run(old), strict=True):
+        pd.testing.assert_frame_equal(a, b)
+
+
+def two_sensors(table):
+    """Channel table ``table`` with two sensors at every station, more than
+    1 m apart: the broadband (HH?) in a vault 1.2 m down, listed first, and
+    an accelerometer (HN?) at the surface. With it the table of the first
+    sensor only."""
+    broadband = table.assign(depth=1.2)
+    channel = table["channel"].str.replace("HH", "HN")
+    surface = table.assign(channel=channel, depth=0.0)
+    return pd.concat([broadband, surface], ignore_index=True), broadband
+
+
+def _first_sensor_used(run, stations, n=16):
+    """The result of ``run(stations)``, whose one warning names ``n``
+    stations with data that do not say which sensor they are of."""
+    with pytest.warns(aw.StationPositionWarning) as record:
+        out = run(stations)
+    assert len(record) == 1
+    assert re.match(
+        rf"{n} station\(s\) have .* data whose codes or time do not say which; "
+        r"these data are used at the station's first listed channel with "
+        r"coordinates: XX\.S0",
+        str(record[0].message),
+    )
+    return out
+
+
+@pytest.mark.parametrize("function", ["ph2dt", "relocate", "relocate_tables"])
+def test_data_without_channel_codes_are_used(dataset, function):
+    """Picks (a phase.dat) and differential times (dt.ct and dt.cc files)
+    without location and channel codes, at stations with two sensors: all
+    are used, at the first listed, as if there were no other."""
+    both, first = two_sensors(channel_table(dataset.inventory))
+    tables = to_tables(dataset.catalog)
+    bare = tables.replace(picks=tables.picks.assign(location="", channel=""))
+    dt = hypodd.ph2dt_differential_times(bare, first, **PH)
+    assert len(dt) == 1529 and (dt["channel"] == "").all()
+
+    def run(stations):
+        if function == "ph2dt":
+            return hypodd.ph2dt_differential_times(bare, stations, **PH)
+        return getattr(hypodd, function)(
+            tables, stations, dataset.model, differential_times=dt, **SMALL
+        )
+
+    out = _first_sensor_used(run, both)
+    if function == "relocate":
+        one, two = run(first).origins, out.origins
+        new = two["method_id"].str.endswith("hypodd")
+        assert new.sum() == 12
+        columns = ["latitude", "longitude", "depth", "time"]
+        pd.testing.assert_frame_equal(two[columns], one[columns])
+        return
+    pd.testing.assert_frame_equal(out, run(first))
+    if function == "relocate_tables":
+        assert out["relocated"].all()
+        assert out.attrs["selection"]["ct_kept"] == 1529
+
+
+def test_pairs_of_picks_on_two_sensors_are_used(dataset):
+    """seis's own differential times have no location and channel where the
+    two picks of a pair are on different sensors: those of
+    catalog_differential_times and correlation_differential_times are all
+    used."""
+    import seis
+    import seis.waveform as wf
+
+    both, _ = two_sensors(channel_table(dataset.inventory))
+    tables = to_tables(dataset.catalog)
+    picks = tables.picks
+    other = picks["event_id"].isin(tables.events["event_id"][1::2])
+    channel = picks["channel"].mask(other, picks["channel"].str.replace("HH", "HN"))
+    tables = tables.replace(picks=picks.assign(channel=channel))
+    t = np.arange(400) / 100.0 - 2.0
+    wavelet = (1 - 2 * (np.pi * 4 * t) ** 2) * np.exp(-((np.pi * 4 * t) ** 2))
+    stream = seis.Stream(
+        seis.Trace(
+            wavelet,
+            header=dict(
+                network=p.network,
+                station=p.station,
+                channel=p.channel[:2] + c,
+                sampling_rate=100.0,
+                starttime=UTCDateTime(p.time.value / 1e9) - 2.0,
+            ),
+        )
+        for p in tables.picks.itertuples()
+        for c in ("Z" if p.phase_hint == "P" else "NE")
+    )
+    for dt, n in (
+        (core_dt(tables), 1536),
+        (wf.correlation_differential_times(tables, stream), 1536),
+    ):
+        assert len(dt) == n and 0 < (dt["channel"] == "").sum() < n
+        kw = dict(differential_times=dt, min_obs_ct=0, min_obs_cc=0) | {
+            "max_distance": SMALL["max_distance"]
+        }
+        with pytest.warns(aw.StationPositionWarning, match="do not say which"):
+            out = hypodd.relocate_tables(tables, both, dataset.model, **kw)
+        selection = out.attrs["selection"]
+        assert selection["ct_kept"] + selection["cc_kept"] == n
+        assert out["relocated"].all()
+
+
+def test_a_channel_without_coordinates_at_a_station_with_others(dataset):
+    """Picks of a channel listed without coordinates are left out; data
+    without channel codes are used at the station's first channel that has
+    them."""
+    table = channel_table(dataset.inventory)
+    here = table["station"] == "S000"
+    # (HHZ, the P picks' channel, is listed first)
+    lost = here & (table["channel"] == "HHZ")
+    stations = table.assign(latitude=table["latitude"].mask(lost))
+    with pytest.warns(hypodd.MissingStationWarning, match="12 pick.*XX.S000") as record:
+        dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
+    assert len(record) == 1
+    assert set(dt.loc[dt["station"] == "S000", "phase"]) == {"S"}
+    dt = core_dt(dataset.catalog).assign(location="", channel="")
+    kw = dict(velocity_model=dataset.model, differential_times=dt, **SMALL)
+    got = _first_sensor_used(
+        lambda s: hypodd.relocate_tables(dataset.catalog, s, **kw), stations, n=1
+    )
+    pd.testing.assert_frame_equal(
+        got, hypodd.relocate_tables(dataset.catalog, table, **kw)
+    )
+
+
+def test_data_between_the_epochs_of_a_moved_station_are_used(dataset):
+    """Picks with full codes at a time that no epoch holds, at a station at
+    different places before and after."""
+    table = channel_table(dataset.inventory)
+    here = table["station"] == "S000"
+    times = sorted(e.preferred_origin().time for e in dataset.catalog)
+    before = table.assign(
+        end_date=table["end_date"].mask(here, (times[4] - 60).datetime)
+    )
+    after = table[here].assign(start_date=(times[8] - 60).datetime)
+    after["latitude"] += 0.002
+    stations = pd.concat([before, after], ignore_index=True)
+    want = hypodd.ph2dt_differential_times(dataset.catalog, table, **PH)
+    with pytest.warns(aw.StationPositionWarning, match="1 station.*do not say which"):
+        got = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
+    n = (want["station"] == "S000").sum()
+    assert n and (got["station"] == "S000").sum() == n
+
+
+def test_a_station_without_coordinates_is_missing(dataset):
+    """A station in the table without a latitude has no coordinates: its
+    data are dropped with the warning of a station not in the table."""
+    table = channel_table(dataset.inventory)
+    first = table["station"] == table["station"][0]
+    for stations in (
+        table[~first],
+        table.assign(latitude=table["latitude"].mask(first)),
+    ):
+        with pytest.warns(hypodd.MissingStationWarning, match="24 pick.*XX") as record:
+            dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
+        assert len(record) == 1
+        assert table["station"][0] not in set(dt["station"]) and len(dt)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+@pytest.mark.parametrize("column", ["latitude", "longitude"])
+def test_data_of_a_station_without_coordinates(dataset, column, value):
+    """Differential times at a station without coordinates are left out as
+    those of one that is not listed: the same warnings, locations and counts
+    of the data read and dropped."""
+    table = channel_table(dataset.inventory)
+    first = table["station"] == table["station"][0]
+    dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
+    dt.loc[dt.index[dt["station"] == table["station"][0]][0], "weight"] = -1.0
+    got = []
+    for stations in (
+        table[~first],
+        table.assign(**{column: table[column].mask(first, value)}),
+    ):
+        with pytest.warns(hypodd.HypoddWarning) as record:
+            frame = hypodd.relocate_tables(
+                dataset.catalog,
+                stations,
+                dataset.model,
+                differential_times=dt,
+                **SMALL,
+            )
+        got.append((frame, [(w.category, str(w.message)) for w in record]))
+    (want, expected), (frame, messages) = got
+    pd.testing.assert_frame_equal(frame, want)
+    assert frame.attrs["selection"] == want.attrs["selection"]
+    assert frame.attrs["selection"]["bad_station"] == 0
+    assert messages == expected
+    assert [c for c, _ in messages] == [hypodd.MissingStationWarning]
+
+
+def test_an_elevation_is_needed_where_there_are_data(dataset):
+    """A station with differential times and no elevation is an error that
+    names it (it was put at the top of the model); one without data is not."""
+    table = channel_table(dataset.inventory)
+    first = table["station"] == table["station"][0]
+    dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
+    name = f"{table['network'][0]}.{table['station'][0]}"
+    lost = table.assign(elevation=table["elevation"].mask(first))
+
+    def relocate(stations, rows):
+        return hypodd.relocate_tables(
+            dataset.catalog, stations, dataset.model, differential_times=rows, **SMALL
+        )
+
+    with pytest.raises(ValueError, match=rf"no elevation for {name};.*0 for sea level"):
+        relocate(lost, dt)
+    others = dt[dt["station"] != table["station"][0]]
+    pd.testing.assert_frame_equal(relocate(lost, others), relocate(table, others))
+
+
 def _relocated_with(monkeypatch, dataset, edit=None):
     """`relocate_tables` of ``dataset``, and the `relocate_arrays` result it
     used, after ``edit`` (in place) when given."""
@@ -522,8 +824,6 @@ def test_svd_limits(dataset, monkeypatch):
 def test_dt_is_the_data(dataset):
     """Edits to ``dt`` count (and contradict the travel time columns), and
     tables with repeated index labels are read by position."""
-    from seis.core.tables import to_tables
-
     events = to_tables(dataset.catalog)
     dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
     args = (events, dataset.inventory, dataset.model)
@@ -725,6 +1025,11 @@ def test_travel_times():
     assert far["refracted"][0] and far["takeoff"][0] < 90.0
     with pytest.raises(ValueError, match="'P' or 'S'"):
         hypodd.travel_times(model, "X", 0.0, 0.0, 2000.0, 1000.0, 0.0, 0.0)
+    old = dict(source_x=0, source_y=0, receiver_x=0, receiver_y=0)
+    with pytest.raises(TypeError, match="'source_depth' and 'receiver_depth'"):
+        hypodd.travel_times(model, "P", **old, source_z=1.0, receiver_z=0.0)
+    with pytest.raises(TypeError, match=r"keyword argument 'z'$"):
+        hypodd.travel_times(model, "P", 0.0, 0.0, 2000.0, 1000.0, 0.0, 0.0, z=1)
     with pytest.raises(ValueError, match="phase codes"):
         hypodd.travel_times(model, 2, 0.0, 0.0, 2000.0, 1000.0, 0.0, 0.0)
     with pytest.raises(ValueError, match="finite"):
@@ -807,8 +1112,6 @@ def test_tables_in_and_out(dataset):
 
 def test_table_and_type_errors(dataset):
     import obsplus
-
-    from seis.core.tables import to_tables
 
     tables = to_tables(dataset.catalog)
     stations = obsplus.stations_to_df(dataset.inventory)
@@ -939,8 +1242,6 @@ def test_unchanged_input_and_shared_objects(dataset, kind):
 
 def test_tables_are_unchanged(dataset):
     """Event tables in: new tables out, the input's as they were."""
-    from seis.core.tables import to_tables
-
     tables = to_tables(dataset.catalog)
     frames = copy.deepcopy(tables.as_dict())
     n = len(tables.origins)
@@ -992,7 +1293,7 @@ def test_events_and_picks_without_ids(dataset):
         pick.resource_id = None
     base = dd(hypodd.relocate_tables, dataset.catalog, dataset.inventory, dataset.model)
     frame = dd(hypodd.relocate_tables, catalog, dataset.inventory, dataset.model)
-    assert frame["event_id"][5].startswith("smi:local/seis/event/")
+    assert frame["event_id"][5].startswith("smi:local/seis/tables/event/")
     assert frame["relocated"].all()
     # The same relocation (the content id changes no input).
     for col in ("latitude", "longitude", "depth"):

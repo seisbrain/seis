@@ -57,6 +57,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zeros_sum_to_a_positive_zero() {
+        for n in [0, 1, 7, 8, 200] {
+            assert!(sum(&vec![-0.0; n]).is_sign_positive(), "{n}");
+        }
+    }
+
+    #[test]
     fn pairwise_matches_exact_sums() {
         for n in [0usize, 1, 7, 8, 9, 127, 128, 129, 1000, 4097] {
             let x: Vec<f64> = (0..n).map(|i| i as f64).collect();

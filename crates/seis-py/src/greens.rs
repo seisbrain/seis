@@ -10,9 +10,7 @@
 //! arrays moved into numpy. Work that scales runs without the GIL on
 //! seis's pool, and results do not depend on the number of threads.
 
-use std::borrow::Cow;
-
-use ndarray::{Array2, Array3, ArrayView1};
+use ndarray::{Array2, Array3};
 use numpy::{Ix1, Ix2, Ix3, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
@@ -22,7 +20,9 @@ use seis_greens::stf::Stf;
 use seis_greens::synth::{self, Corner, Group, NodeSet, Pair, Quantity, Radiator, Source, Term};
 use seis_greens::wholespace::{Grid, Medium, compute as wholespace_compute};
 
-use crate::common::{Addresses, Columns, array_arg, detach, functions, value_error, view};
+use crate::common::{
+    Addresses, Columns, MAX_ROWS, array_arg, detach, functions, limit, slice, value_error, view,
+};
 
 type F64x1<'py> = PyReadonlyArray<'py, f64, Ix1>;
 type F64x2<'py> = PyReadonlyArray<'py, f64, Ix2>;
@@ -66,10 +66,12 @@ fn wholespace<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let slots = slots_of(&components)?;
     let mut a = Addresses::new(_debug_input_addresses);
-    let sd = a.view(&source_depths, "source_depths")?;
-    let rd = a.view(&receiver_depths, "receiver_depths")?;
-    let d = a.view(&distances, "distances")?;
-    let (sd, rd, d) = (slice(&sd), slice(&rd), slice(&d));
+    let sd = slice(a.view(&source_depths, "source_depths")?, "source_depths")?;
+    let rd = slice(
+        a.view(&receiver_depths, "receiver_depths")?,
+        "receiver_depths",
+    )?;
+    let d = slice(a.view(&distances, "distances")?, "distances")?;
     let medium = Medium { vp, vs, density };
     let grid = Grid {
         source_depths: &sd,
@@ -107,19 +109,21 @@ fn corners<'py>(
     let method = Method::from_name(method).map_err(value_error)?;
     let mut a = Addresses::new(false);
     let axes = [
-        a.view(&source_depths, "source_depths")?,
-        a.view(&receiver_depths, "receiver_depths")?,
-        a.view(&distances, "distances")?,
+        slice(a.view(&source_depths, "source_depths")?, "source_depths")?,
+        slice(
+            a.view(&receiver_depths, "receiver_depths")?,
+            "receiver_depths",
+        )?,
+        slice(a.view(&distances, "distances")?, "distances")?,
     ];
     let p = a.view(&points, "points")?;
     if p.ncols() != 3 {
         return Err(value_error("points must have 3 columns"));
     }
-    let axes = axes.each_ref().map(slice);
     for (x, name) in axes.iter().zip(seis_greens::interp::AXES) {
         check_axis(x, name).map_err(value_error)?;
     }
-    let n = p.nrows();
+    let n = limit("the number of points", p.nrows(), MAX_ROWS)?;
     let found = py
         .detach(|| {
             (0..n)
@@ -180,7 +184,7 @@ fn stf_weights<'py>(
             .ok_or_else(|| value_error(format!("{kind}: needs values")))?;
         let sr =
             sampling_rate.ok_or_else(|| value_error(format!("{kind}: needs a sampling rate")))?;
-        Ok((view(v, "values")?.to_vec(), 1.0 / sr))
+        Ok((slice(view(v, "values")?, "values")?.into_owned(), 1.0 / sr))
     };
     let stf = match kind {
         "step" => Stf::Step,
@@ -203,15 +207,6 @@ fn stf_weights<'py>(
     };
     let w = py.detach(|| stf.weights(dt, order)).map_err(value_error)?;
     Ok(numpy::IntoPyArray::into_pyarray(w, py))
-}
-
-/// An axis as a slice: borrowed when contiguous (as from numpy), else
-/// copied.
-fn slice<'a, T: Clone>(x: &ArrayView1<'a, T>) -> Cow<'a, [T]> {
-    match x.to_slice() {
-        Some(s) => Cow::Borrowed(s),
-        None => Cow::Owned(x.to_vec()),
-    }
 }
 
 /// The arrays of one node set, borrowed.
@@ -252,7 +247,7 @@ fn node_sets<'a>(arrays: &'a [SetArrays<'_>], a: &mut Addresses) -> PyResult<Vec
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let slots = view(&s.slots, "slots")?
+            let slots = slice(view(&s.slots, "slots")?, "slots")?
                 .iter()
                 .map(|&v| {
                     usize::try_from(v)
@@ -261,9 +256,19 @@ fn node_sets<'a>(arrays: &'a [SetArrays<'_>], a: &mut Addresses) -> PyResult<Vec
                         .ok_or_else(|| value_error(format!("sets[{i}].slots: unknown slot {v}")))
                 })
                 .collect::<PyResult<Vec<_>>>()?;
+            let data = a.view(&s.data, &format!("sets[{i}].data"))?;
+            let t0 = a.view(&s.t0, &format!("sets[{i}].t0"))?;
+            // Whole traces are copied, and all of them at another interval:
+            // a broadcast array must not claim more than memory holds.
+            let name = |what: &str| format!("the number of {what} of sets[{i}].data");
+            limit(&name("nodes"), t0.len(), MAX_ROWS)?;
+            limit(&name("samples per trace"), data.dim().2, MAX_ROWS)?;
+            if !data.is_standard_layout() {
+                limit(&name("samples"), data.len(), synth::MAX_SAMPLES)?;
+            }
             Ok(NodeSet {
-                data: a.view(&s.data, &format!("sets[{i}].data"))?,
-                t0: a.view(&s.t0, &format!("sets[{i}].t0"))?,
+                data,
+                t0,
                 statics: a.view(&s.statics, &format!("sets[{i}].static"))?,
                 slots,
                 dt: s.dt,
@@ -301,6 +306,7 @@ fn corner_rows(
             "corner_set, corner_node and corner_weight must have one shape",
         ));
     }
+    limit("the number of corners", set.len(), synth::MAX_SAMPLES)?;
     Ok((0..set.nrows())
         .map(|i| {
             (0..set.ncols())
@@ -383,9 +389,14 @@ fn synthesize<'py>(
     // Everything from here on is input-sized: without the GIL.
     let (outputs, data, last) = detach(py, || -> PyResult<_> {
         if vectors.dim() != (kinds.len(), 6) {
-            return Err(value_error("term_vector must have one row of 6 per term"));
+            return Err(value_error(
+                "term_vector must have one row of 6 per term (term_kind)",
+            ));
         }
-        let term_ranges = ranges(&slice(&term_offsets), weights.len(), "term_offsets")?;
+        limit("the number of terms", kinds.len(), MAX_ROWS)?;
+        let weights = slice(weights, "term_weights")?;
+        let term_offsets = slice(term_offsets, "term_offsets")?;
+        let term_ranges = ranges(&term_offsets, weights.len(), "term_offsets")?;
         if term_ranges.len() != kinds.len() {
             return Err(value_error(
                 "term_offsets must have one more entry than terms",
@@ -401,21 +412,22 @@ fn synthesize<'py>(
                 };
                 Ok(Term {
                     radiator,
-                    weights: weights.slice(ndarray::s![term_ranges[i].clone()]).to_vec(),
+                    weights: weights[term_ranges[i].clone()].to_vec(),
                 })
             })
             .collect::<PyResult<Vec<_>>>()?;
-        let sources: Vec<Source> = ranges(&slice(&source_offsets), terms.len(), "source_offsets")?
+        let source_offsets = slice(source_offsets, "source_offsets")?;
+        let sources: Vec<Source> = ranges(&source_offsets, terms.len(), "source_offsets")?
             .into_iter()
             .map(|r| Source {
                 terms: terms[r].to_vec(),
             })
             .collect();
-        let rows = corner_rows(corner_set, corner_node, corner_weight)?;
-        let np = ps.len();
-        if po.len() != np || pa.len() != np || pb.len() != np || rows.len() != np {
+        let np = limit("the number of pairs", ps.len(), MAX_ROWS)?;
+        if po.len() != np || pa.len() != np || pb.len() != np || corner_set.nrows() != np {
             return Err(value_error("the pair arrays must have one length"));
         }
+        let rows = corner_rows(corner_set, corner_node, corner_weight)?;
         let pairs = rows
             .into_iter()
             .enumerate()
@@ -429,7 +441,8 @@ fn synthesize<'py>(
                 })
             })
             .collect::<PyResult<Vec<_>>>()?;
-        let group_ranges = ranges(&slice(&group_offsets), np, "group_offsets")?;
+        let group_offsets = slice(group_offsets, "group_offsets")?;
+        let group_ranges = ranges(&group_offsets, np, "group_offsets")?;
         if rotate.len() != group_ranges.len() || start.len() != group_ranges.len() {
             return Err(value_error(
                 "group_rotate and group_start need one value per group",

@@ -8,8 +8,9 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+use seis_waveform::sum::sum;
+
 use crate::error::{Result, TaupError, slowness_err};
-use crate::util::np_sum;
 use crate::velocity::{VelocityLayer, VelocityModel, Wave};
 
 /// One slowness layer: the slowness at its top and bottom.
@@ -1144,8 +1145,8 @@ impl SlownessModel {
             dists.push(td.dist);
         }
         Ok(TimeDist {
-            time: 2.0 * np_sum(&times),
-            dist: 2.0 * np_sum(&dists),
+            time: 2.0 * sum(&times),
+            dist: 2.0 * sum(&dists),
         })
     }
 

@@ -11,12 +11,19 @@ import xarray as xr
 
 import seis.io as sio
 from seis._seis import octo as _po
+from seis.associate._picks import (
+    new_associations,
+    prepare,
+    relative_inputs,
+    usable_picks,
+)
 from seis.associate.octo._warnings import (
     MissingStationWarning,
     PickSkippedWarning,
 )
 from seis.associate.octo.models import (
     _THREE_D_ALTERNATIVE,
+    _Z_RENAMED,
     StationTables,
     TravelTimeModel,
     TravelTimeTable,
@@ -28,16 +35,13 @@ from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._checks import as_1d, require_columns
 from seis.core._params import Defaults, reject_unknown
-from seis.core.geo import gps2dist_azimuth, metres_to_degrees, wrap_longitude
+from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
-from seis.core.select import PHASE_CODES, phase_kind
 from seis.core.stations import (
-    StationLookup,
     StationsLike,
     receiver_elevation,
-    warn_split_positions,
 )
-from seis.core.times import from_seconds, seconds_since, to_datetime64
+from seis.core.times import from_seconds
 from seis.core.velocity import check_layered_model, require_1d, velocity_at
 
 DEFAULTS = Defaults(
@@ -48,7 +52,7 @@ DEFAULTS = Defaults(
         "location_cutoff_distance": None,
         "table_spacing": 1000.0,
         "solver": "plfd",
-        "zlim": (0.0, 50000.0),
+        "depth_range": (0.0, 50000.0),
         "padding": 20000.0,
         "time_before": None,
     }
@@ -62,8 +66,8 @@ a second counting as 5000 m; ``time_slicing``, ``pick_match_tolerance``,
 ``association_cutoff_distance`` and ``location_cutoff_distance`` (m,
 None for none) configure models given as velocities, tables or files;
 ``table_spacing`` (m) and ``solver`` the tables built from 1D velocity
-models; ``zlim`` (m below sea level) and ``padding`` (m around the
-stations) the search volume of `associate()`; ``time_before`` None is
+models; ``depth_range`` (m below sea level) and ``padding`` (m around
+the stations) the search volume of `associate()`; ``time_before`` None is
 computed from the model.
 """
 
@@ -71,10 +75,18 @@ computed from the model.
 _SETTINGS = frozenset(_po.DEFAULTS)
 
 
+#: PyOcto's names of keywords that have another here.
+_REPLACED = {
+    "zlim": "use depth_range (m below sea level)",
+    "station_z": "use station_depth (m below sea level)",
+}
+
+
 def _settings(params: Mapping, function: str) -> dict:
     """The association settings of ``params`` that are not None;
     ``TypeError`` for unknown names."""
-    reject_unknown(function, {k: v for k, v in params.items() if k not in _SETTINGS})
+    unknown = {k: v for k, v in params.items() if k not in _SETTINGS}
+    reject_unknown(function, unknown, _REPLACED)
     return {k: v for k, v in params.items() if v is not None}
 
 
@@ -82,7 +94,7 @@ def _settings(params: Mapping, function: str) -> dict:
 def associate_arrays(
     station_x,
     station_y,
-    station_z,
+    station_depth,
     pick_time,
     pick_station,
     pick_phase,
@@ -90,7 +102,7 @@ def associate_arrays(
     model: TravelTimeModel,
     xlim: tuple[float, float],
     ylim: tuple[float, float],
-    zlim: tuple[float, float],
+    depth_range: tuple[float, float],
     time_before: float,
     location_model: TravelTimeModel | None = None,
     station_p_residual=None,
@@ -109,8 +121,9 @@ def associate_arrays(
     ----------
     station_x, station_y : array_like of float
         Station coordinates (m, in a local projection).
-    station_z : array_like of float
-        Station depth (m below the datum, i.e. minus the elevation).
+    station_depth : array_like of float
+        Station depth (m below sea level: minus the receiver's elevation,
+        `seis.core.stations.receiver_elevation()`).
     pick_time : array_like of float
         Pick times (s, any epoch).
     pick_station : array_like of int
@@ -119,8 +132,10 @@ def associate_arrays(
         The phase of each pick: 0 for P, 1 for S.
     model : TravelTimeModel
         The association model.
-    xlim, ylim, zlim : tuple of float
-        The search volume (m).
+    xlim, ylim : tuple of float
+        The search area (m).
+    depth_range : tuple of float
+        The search volume's top and bottom (m below sea level).
     time_before : float
         The overlap of the time slices (s, at least the longest travel time
         through the network).
@@ -146,7 +161,7 @@ def associate_arrays(
     dict of numpy.ndarray
         Columns per event (in time order): ``time`` (s, on the scale of
         ``pick_time``), ``x``, ``y`` (m, as ``station_x`` and ``station_y``),
-        ``z`` (m below the datum, as ``station_z``) and ``n_picks``; per
+        ``depth`` (m below sea level, as ``station_depth``) and ``n_picks``; per
         assignment (grouped by event):
         ``assignment_event``, ``assignment_pick`` (pick row) and
         ``assignment_residual`` (s, observed minus predicted). A pick belongs
@@ -158,12 +173,12 @@ def associate_arrays(
         If ``params`` holds an unknown setting.
     """
     return _associate(
-        (station_x, station_y, station_z, pick_time, pick_station, pick_phase),
+        (station_x, station_y, station_depth, pick_time, pick_station, pick_phase),
         model=model,
         location_model=location_model,
         xlim=xlim,
         ylim=ylim,
-        zlim=zlim,
+        depth_range=depth_range,
         time_before=time_before,
         station_p_residual=station_p_residual,
         station_s_residual=station_s_residual,
@@ -177,7 +192,7 @@ def associate_arrays(
 _ARRAY_NAMES = (
     "station_x",
     "station_y",
-    "station_z",
+    "station_depth",
     "pick_time",
     "pick_station",
     "pick_phase",
@@ -191,7 +206,7 @@ def _associate(
     location_model,
     xlim,
     ylim,
-    zlim,
+    depth_range,
     time_before,
     station_p_residual=None,
     station_s_residual=None,
@@ -213,7 +228,7 @@ def _associate(
         location_model=location_model,
         xlim=tuple(map(float, xlim)),
         ylim=tuple(map(float, ylim)),
-        zlim=tuple(map(float, zlim)),
+        depth_range=tuple(map(float, depth_range)),
         time_before=float(time_before),
         station_p_residual=as_1d(station_p_residual, np.float64, "station_p_residual"),
         station_s_residual=as_1d(station_s_residual, np.float64, "station_s_residual"),
@@ -381,7 +396,7 @@ def _model_top(model: xr.Dataset | pd.DataFrame) -> float:
 
 
 def _check_search_depths(
-    model: TravelTimeModel, zlim, station_z, name: str = "model", used=None
+    model: TravelTimeModel, depth_range, station_depth, name: str = "model", used=None
 ) -> None:
     """
     Refuse a search the travel times of a table model cannot serve.
@@ -401,9 +416,9 @@ def _check_search_depths(
     ----------
     model : TravelTimeModel
         A resolved model; homogeneous models are not checked.
-    zlim : tuple of float
+    depth_range : tuple of float
         The search volume's depths (m below sea level).
-    station_z : array_like of float
+    station_depth : array_like of float
         The stations' depths (m below sea level).
     name : str, default "model"
         The model's name in the message.
@@ -414,36 +429,36 @@ def _check_search_depths(
     Raises
     ------
     ValueError
-        If ``zlim[0]`` is above the table's top (above a station's table's
+        If ``depth_range[0]`` is above the table's top (above a station's table's
         top, for a station-specific model), or above sea level and above a
         station that is below the table's top.
     """
-    sz = np.asarray(station_z, dtype=float)
+    sz = np.asarray(station_depth, dtype=float)
     used = np.ones(len(sz), bool) if used is None else np.asarray(used, bool)
     if model.kind == "station_tables":
-        _check_station_tables(model, float(zlim[0]), sz, used, name)
+        _check_station_tables(model, float(depth_range[0]), sz, used, name)
         return
     if model.kind != "table":
         return
-    top, z0 = model.datum, float(zlim[0])
+    top, z0 = model.datum, float(depth_range[0])
     if z0 < top:
         raise ValueError(
-            f"zlim[0] = {z0} m is above the top of the {name}'s travel-time table "
-            f"({top} m below sea level), which has no travel times from sources "
-            "above it: raise zlim[0], or give a velocity model that starts at or "
-            "above it (a table built from a 1D model starts at the model's top, or "
+            f"depth_range[0] = {z0} m is above the top of the {name}'s travel-time "
+            f"table ({top} m below sea level), which has no travel times from sources "
+            "above it: raise depth_range[0], or give a velocity model that starts at "
+            "or above it (a table built from a 1D model starts at the model's top, or "
             "at sea level)"
         )
     below = sz[used & (sz > top) & (z0 < np.minimum(sz, 0.0))]
     if len(below):
         deepest = float(below.max())
         raise ValueError(
-            f"zlim[0] = {z0} m reaches above {len(below)} station(s) below the top "
-            f"of the {name}'s travel-time table ({top} m below sea level), the "
+            f"depth_range[0] = {z0} m reaches above {len(below)} station(s) below the "
+            f"top of the {name}'s travel-time table ({top} m below sea level), the "
             f"deepest at {deepest} m: one table moves the stations to its top, "
             "which gives wrong travel times from sources above a station below it; "
-            f"set zlim[0] to at least {min(deepest, 0.0)} m, or give one table per "
-            "station (station_tables())"
+            f"set depth_range[0] to at least {min(deepest, 0.0)} m, or give one table "
+            "per station (station_tables())"
         )
 
 
@@ -462,16 +477,18 @@ def _check_station_tables(
         return
     worst = int(np.argmax(top))
     raise ValueError(
-        f"zlim[0] = {z0} m is above the top of the {name}'s travel-time tables of "
-        f"{int(short.sum())} station(s), which have no travel times from sources "
+        f"depth_range[0] = {z0} m is above the top of the {name}'s travel-time tables "
+        f"of {int(short.sum())} station(s), which have no travel times from sources "
         f"above them; the deepest top is {float(top[worst])} m below sea level (a "
         f"station at {float(sz[worst])} m with {float(pad[worst])} m of padding): "
-        f"raise zlim[0] to at least {float(top[worst])} m, or rebuild the tables "
-        f"to reach it (station_tables(..., zlim=({z0}, ...)))"
+        f"raise depth_range[0] to at least {float(top[worst])} m, or rebuild the "
+        f"tables to reach it (station_tables(..., depth_range=({z0}, ...)))"
     )
 
 
-def _table_extent(sx, sy, xlim, ylim, zlim, margin: float) -> tuple[float, float]:
+def _table_extent(
+    sx, sy, xlim, ylim, depth_range, margin: float
+) -> tuple[float, float]:
     """
     The epicentral distance and depth a travel-time table needs (in the
     units of the arguments).
@@ -480,7 +497,7 @@ def _table_extent(sx, sy, xlim, ylim, zlim, margin: float) -> tuple[float, float
     ----------
     sx, sy : array_like of float
         Station coordinates.
-    xlim, ylim, zlim : tuple of float
+    xlim, ylim, depth_range : tuple of float
         The search volume.
     margin : float
         Added to both.
@@ -497,37 +514,18 @@ def _table_extent(sx, sy, xlim, ylim, zlim, margin: float) -> tuple[float, float
     sx, sy = np.asarray(sx, dtype=float), np.asarray(sy, dtype=float)
     dx = np.maximum(np.abs(sx - xlim[0]), np.abs(sx - xlim[1]))
     dy = np.maximum(np.abs(sy - ylim[0]), np.abs(sy - ylim[1]))
-    return float(np.hypot(dx, dy).max()) + margin, float(zlim[1]) + margin
+    return float(np.hypot(dx, dy).max()) + margin, float(depth_range[1]) + margin
 
 
-def _usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    The phase kind (`seis.core.select.phase_kind()`), the time
-    (`seis.core.times.to_datetime64()`) and whether each pick can be
-    associated (a P or S first arrival with a time), with one
-    `PickSkippedWarning` for the others.
-    """
-    kind = phase_kind(hints)
-    ns = to_datetime64(times)
-    ok = (kind != "") & ~np.isnat(ns)
+def _warn_skipped(hints: pd.Series, usable: np.ndarray) -> None:
+    """One `PickSkippedWarning` for the picks that are not ``usable``."""
     aw.warn_events(
         PickSkippedWarning,
         "not P or S, or without a time, left out",
-        pd.Series(hints)[~ok].astype(str),
+        hints[~usable].astype(str),
         noun="pick(s)",
-        count=int((~ok).sum()),
+        count=int((~usable).sum()),
     )
-    return kind, ns, ok
-
-
-def _pick_inputs(kind, ns, station) -> tuple[np.ndarray, np.ndarray, np.datetime64]:
-    """The pick times (s since the earliest pick with a station row) and
-    phase codes of the picks, and that reference time."""
-    use = station >= 0
-    reference = ns[use].min() if use.any() else np.datetime64(0, "ns")
-    seconds = np.where(use, seconds_since(ns, reference), 0.0)
-    phase = np.where(kind == "S", PHASE_CODES["S"], PHASE_CODES["P"]).astype(np.int64)
-    return seconds, phase, reference
 
 
 #: Settings of `resolve_model()` (``table_spacing`` and ``solver`` too).
@@ -540,6 +538,27 @@ _MODEL_SETTINGS = (
 )
 
 
+def _refuse_channel_table(stations: pd.DataFrame) -> None:
+    """Refuse a station table that looks like a channel table: its depth
+    is a burial depth, not the receiver's depth below sea level (anything
+    but a DataFrame is left to `require_columns()`)."""
+    cols = set(stations.columns) if isinstance(stations, pd.DataFrame) else set()
+    if "z" in cols:
+        raise ValueError(_Z_RENAMED)
+    if {"latitude", "longitude"} & cols or (
+        "elevation" in cols and "depth" not in cols
+    ):
+        raise ValueError(
+            "stations looks like a channel table (latitude, longitude or elevation "
+            "columns): associate_tables() takes projected stations with id, x, y "
+            "and depth, the receiver's depth in m below sea level, not a channel "
+            "table's burial depth; give the channels to associate(), which "
+            "projects them, or build the column as "
+            "-seis.core.stations.receiver_elevation("
+            "seis.core.stations.channel_table(channels))"
+        )
+
+
 @cite("lomax2000", *EIKONAL)
 def associate_tables(
     picks: pd.DataFrame,
@@ -548,7 +567,7 @@ def associate_tables(
     *,
     xlim: tuple[float, float],
     ylim: tuple[float, float],
-    zlim: tuple[float, float],
+    depth_range: tuple[float, float],
     time_before: float,
     location_model=None,
     **params,
@@ -556,8 +575,8 @@ def associate_tables(
     """
     Associate a pick table with a table of stations in projected coordinates.
 
-    The layer for stations already in a local frame (x, y, z in m); for
-    geographic stations, `associate()` projects them. Picks are
+    The layer for stations already in a local frame (x, y and depth in m);
+    for geographic stations, `associate()` projects them. Picks are
     classified as `associate()` classifies them: P and S first arrivals
     count (`seis.core.select.phase_kind()`: ``Pg``, ``Sn``, a lowercase
     ``p`` ...); other picks, picks without a time and picks at unknown
@@ -571,14 +590,18 @@ def associate_tables(
         `seis.core.times.to_datetime64()`); its columns are carried into
         the assignments.
     stations : pandas.DataFrame
-        Columns id, x, y, z (m; z is minus the elevation) and optionally
-        p_residual and s_residual (s; NaN is 0).
+        Columns id, x, y (m), depth and optionally p_residual and
+        s_residual (s; NaN is 0). The depth is in m below sea level of the
+        receiver, which is -`seis.core.stations.receiver_elevation()` of
+        its channel, not a channel table's burial depth; a table with
+        latitude or longitude columns, or with an elevation and no depth,
+        is refused.
     velocity_model : object
         The association model: anything `resolve_model()` takes.
-    xlim, ylim, zlim : tuple of float
-        The search volume (m), as for `associate_arrays()`; zlim must not
-        reach above the top of a table model or of the table of a station
-        with picks of station tables.
+    xlim, ylim, depth_range : tuple of float
+        The search volume (m), as for `associate_arrays()`; depth_range must
+        not reach above the top of a table model or of the table of a
+        station with picks of station tables.
     time_before : float
         The overlap of the time slices (s), as for `associate_arrays()`.
     location_model : object, optional
@@ -591,7 +614,7 @@ def associate_tables(
     -------
     events : pandas.DataFrame
         One row per event, in time order: idx (the event's number), time
-        (``datetime64[ns]``, UTC), x, y, z (m) and n_picks.
+        (``datetime64[ns]``, UTC), x, y, depth (m) and n_picks.
     assignments : pandas.DataFrame
         event_idx, pick_idx (the row of ``picks``), residual (s, observed
         minus predicted), and the columns of ``picks``.
@@ -601,9 +624,10 @@ def associate_tables(
     TypeError
         If ``params`` holds an unknown setting.
     ValueError
-        If a setting has a bad value, ``stations`` repeats an id, or ``zlim``
-        reaches above the top of a table model or of the table of a station
-        with picks of station tables.
+        If a setting has a bad value, ``stations`` looks like a channel
+        table or repeats an id, or ``depth_range`` reaches above the top of
+        a table model or of the table of a station with picks of station
+        tables.
 
     Warns
     -----
@@ -621,13 +645,15 @@ def associate_tables(
     # Bad values fail before the picks are read.
     _po.check_params(**_settings(params, "associate_tables"))
     velocity_model, location_model = map(_model_file, (velocity_model, location_model))
-    require_columns(stations, ("id", "x", "y", "z"), "stations")
+    _refuse_channel_table(stations)
+    require_columns(stations, ("id", "x", "y", "depth"), "stations")
     require_columns(picks, ("station", "phase", "time"), "picks")
     index = pd.Index(stations["id"].astype(str))
     if index.has_duplicates:
         dup = sorted(set(index[index.duplicated()]))
         raise ValueError(f"station ids must be unique; repeated: {dup}")
-    kind, ns, ok = _usable_picks(picks["phase"].reset_index(drop=True), picks["time"])
+    kind, ns, ok = usable_picks(picks["phase"], picks["time"])
+    _warn_skipped(picks["phase"], ok)
     pick_ids = picks["station"].astype(str).reset_index(drop=True)
     station = index.get_indexer(pick_ids)
     aw.warn_events(
@@ -643,17 +669,19 @@ def associate_tables(
         stations["y"],
         xlim,
         ylim,
-        zlim,
+        depth_range,
         2 * float(DEFAULTS.value("padding", None)),
     )
     ids = index.tolist()
     assoc = resolve_model(velocity_model, ids, xdist=xdist, zdist=zdist, **model_kw)
-    _check_search_depths(assoc, zlim, stations["z"], "velocity model", used)
+    _check_search_depths(assoc, depth_range, stations["depth"], "velocity model", used)
     loc = None
     if location_model is not None:
         loc = resolve_model(location_model, ids, xdist=xdist, zdist=zdist, **model_kw)
-        _check_search_depths(loc, zlim, stations["z"], "location model", used)
-    seconds, phase, reference = _pick_inputs(kind, ns, station)
+        _check_search_depths(
+            loc, depth_range, stations["depth"], "location model", used
+        )
+    seconds, phase, reference = relative_inputs(kind, ns, station >= 0)
     residuals = {
         f"station_{p}_residual": np.nan_to_num(
             stations[f"{p}_residual"].to_numpy(dtype=np.float64), nan=0.0
@@ -664,7 +692,7 @@ def associate_tables(
     out = associate_arrays(
         stations["x"].to_numpy(dtype=np.float64),
         stations["y"].to_numpy(dtype=np.float64),
-        stations["z"].to_numpy(dtype=np.float64),
+        stations["depth"].to_numpy(dtype=np.float64),
         seconds,
         station,
         phase,
@@ -672,7 +700,7 @@ def associate_tables(
         location_model=loc,
         xlim=xlim,
         ylim=ylim,
-        zlim=zlim,
+        depth_range=depth_range,
         time_before=time_before,
         **residuals,
         **params,
@@ -683,7 +711,7 @@ def associate_tables(
             "time": from_seconds(out["time"], reference),
             "x": out["x"],
             "y": out["y"],
-            "z": out["z"],
+            "depth": out["depth"],
             "n_picks": out["n_picks"],
         }
     )
@@ -741,26 +769,6 @@ def station_projection(latitude, longitude) -> Projection:
     return Projection.from_proj("tmerc", "WGS84", (lat.min() + lat.max()) / 2, centre)
 
 
-def _receivers(picks: pd.DataFrame, stations) -> tuple[pd.DataFrame, pd.Series]:
-    """
-    ``picks`` joined to their receivers' coordinates (NaN without one), as
-    `seis.core.select.join_stations()` joins them, and the station key of
-    each pick: ``NET.STA.LOC`` of its receiver's channel (that of
-    `station_tables()`, also when the pick's own location code fell back to
-    the station's), else of the pick.
-    """
-    lookup = StationLookup(stations)
-    pos = lookup.resolve(picks, picks["time"])
-    ch = lookup.channels
-    joined = picks.copy()
-    for col in ("latitude", "longitude", "elevation", "depth"):
-        joined[col] = np.append(ch[col].to_numpy(dtype=np.float64), np.nan)[pos]
-    own = picks["network"] + "." + picks["station"] + "." + picks["location"]
-    codes = ch["network"] + "." + ch["station"] + "." + ch["location"]
-    found = np.append(codes.to_numpy(dtype=object), "")[pos]
-    return joined, pd.Series(np.where(pos >= 0, found, own), index=picks.index)
-
-
 @cite("lomax2000", *EIKONAL)
 def associate(
     picks: pd.DataFrame,
@@ -771,7 +779,7 @@ def associate(
     projection: Projection | str | None = None,
     xlim: tuple[float, float] | None = None,
     ylim: tuple[float, float] | None = None,
-    zlim: tuple[float, float] | None = None,
+    depth_range: tuple[float, float] | None = None,
     padding: float | None = None,
     time_before: float | None = None,
     tolerance: float | None = None,
@@ -825,10 +833,10 @@ def associate(
         The map projection (m) of the search; default a transverse
         Mercator projection centred on the picked stations
         (`station_projection()`).
-    xlim, ylim, zlim
-        The search volume (m; zlim below sea level, negative above it).
-        xlim and ylim default to the projected stations' extent plus
-        ``padding`` m on each side. zlim bounds the association's search
+    xlim, ylim, depth_range
+        The search volume (m; depth_range below sea level, negative above
+        it). xlim and ylim default to the projected stations' extent plus
+        ``padding`` m on each side. depth_range bounds the association's search
         only: a locator run on the result can move events outside it.
     padding
         Margin (m) of the default xlim and ylim and of the travel-time
@@ -881,7 +889,7 @@ def associate(
     Raises
     ------
     ValueError
-        If ``zlim`` reaches above the top of a travel-time table (a table
+        If ``depth_range`` reaches above the top of a travel-time table (a table
         model has no travel times from sources above its top; one built
         from a 1D model starts at the model's top or at sea level; a
         station-specific table starts its ``z_padding_thickness`` above its
@@ -908,26 +916,9 @@ def associate(
     # Bad values fail before the picks are read.
     _po.check_params(**_settings(params, "associate"))
     velocity_model, location_model = map(_model_file, (velocity_model, location_model))
-    require_columns(
-        picks,
-        ("network", "station", "location", "channel", "phase_hint", "time"),
-        "picks",
-    )
-    picks = picks.reset_index(drop=True)
-    for col in ("network", "station", "location", "channel"):
-        picks[col] = picks[col].astype(object).where(picks[col].notna(), "").astype(str)
-    kind, ns, ok = _usable_picks(picks["phase_hint"], picks["time"])
-    joined, keys = _receivers(picks, stations)
-    has_coords = joined["latitude"].notna().to_numpy()
-    aw.warn_events(
-        MissingStationWarning,
-        "without coordinates left out",
-        (picks["network"] + "." + picks["station"])[ok & ~has_coords],
-        noun="station(s) with picks",
-    )
-    use = ok & has_coords
-    warn_split_positions(keys[use], joined[use], "network, station and location")
-    first = joined[use].assign(key=keys[use]).drop_duplicates("key")
+    prepared = prepare(picks, stations, MissingStationWarning)
+    _warn_skipped(prepared.picks["phase_hint"], prepared.usable)
+    first = prepared.stations
     ids = first["key"].tolist()
     if len(ids) == 0:
         return T.EventTables()
@@ -942,8 +933,8 @@ def associate(
     pad = float(DEFAULTS.value("padding", padding))
     xlim = xlim or (float(sx.min()) - pad, float(sx.max()) + pad)
     ylim = ylim or (float(sy.min()) - pad, float(sy.max()) + pad)
-    zlim = tuple(DEFAULTS.value("zlim", zlim))
-    xdist, zdist = _table_extent(sx, sy, xlim, ylim, zlim, 2 * pad)
+    depth_range = tuple(DEFAULTS.value("depth_range", depth_range))
+    xdist, zdist = _table_extent(sx, sy, xlim, ylim, depth_range, 2 * pad)
 
     def resolve(m) -> TravelTimeModel:
         return resolve_model(
@@ -959,17 +950,18 @@ def associate(
         )
 
     assoc = resolve(velocity_model)
-    _check_search_depths(assoc, zlim, sz, "velocity model")
+    _check_search_depths(assoc, depth_range, sz, "velocity model")
     loc = assoc
     if location_model is not None:
         loc = resolve(location_model)
-        _check_search_depths(loc, zlim, sz, "location model")
+        _check_search_depths(loc, depth_range, sz, "location model")
     if time_before is None:
-        time_before = _time_before(loc, sx, sy, sz, xlim, ylim, zlim)
+        time_before = _time_before(loc, sx, sy, sz, xlim, ylim, depth_range)
         time_before += float(DEFAULTS.value("tolerance", tolerance))
-    station = pd.Index(ids).get_indexer(keys).astype(np.int64)
-    station[~use] = -1
-    seconds, phase, reference = _pick_inputs(kind, ns, station)
+    station = prepared.station
+    seconds, phase, reference = relative_inputs(
+        prepared.kind, prepared.picks["time"].to_numpy(), prepared.use
+    )
     out = associate_arrays(
         sx,
         sy,
@@ -981,20 +973,34 @@ def associate(
         location_model=loc,
         xlim=xlim,
         ylim=ylim,
-        zlim=zlim,
+        depth_range=depth_range,
         time_before=time_before,
         **params,
     )
-    return _tables(out, picks, ns, reference, projection, kind, joined, station)
+    latitude, longitude = projection.to_latlon(out["x"], out["y"])
+    origins, arrivals = new_associations(
+        "octo",
+        prepared,
+        reference,
+        time=out["time"],
+        latitude=latitude,
+        longitude=wrap_longitude(longitude),
+        depth=out["depth"],
+        n_picks=out["n_picks"],
+        event=out["assignment_event"],
+        pick=out["assignment_pick"],
+        residual=out["assignment_residual"],
+    )
+    return T.new_events("octo", origins, prepared.picks, **arrivals)
 
 
-def _time_before(model, sx, sy, sz, xlim, ylim, zlim) -> float:
+def _time_before(model, sx, sy, sz, xlim, ylim, depth_range) -> float:
     """The longest S travel time of ``model`` to a station from points of
     the search volume (a 9 x 9 x 5 grid, which also finds points within
     cutoff distances; P where S is not defined)."""
     best = np.nan
     grid = np.meshgrid(
-        np.linspace(*xlim, 9), np.linspace(*ylim, 9), np.linspace(*zlim, 5)
+        np.linspace(*xlim, 9), np.linspace(*ylim, 9), np.linspace(*depth_range, 5)
     )
     cx, cy, cz = (np.ascontiguousarray(g.ravel(), dtype=float) for g in grid)
     for i in range(len(sx)):
@@ -1018,47 +1024,3 @@ def _time_before(model, sx, sy, sz, xlim, ylim, zlim) -> float:
             "give time_before"
         )
     return float(best)
-
-
-def _tables(
-    out, picks, ns, reference, projection, kind, joined, station
-) -> T.EventTables:
-    """The event tables of the associated events (``station``: the station
-    index of each pick)."""
-    n = len(out["time"])
-    lat, lon = projection.to_latlon(out["x"], out["y"])
-    lon = wrap_longitude(lon)
-    rows = out["assignment_pick"]
-    ev = out["assignment_event"]
-    # distinct stations per event
-    pairs = pd.DataFrame({"event": ev, "station": station[rows]}).drop_duplicates()
-    n_stations = np.bincount(pairs["event"].to_numpy(), minlength=n)
-    origins = T.new_rows(
-        "origins",
-        "octo",
-        time=from_seconds(out["time"], reference),
-        latitude=lat,
-        longitude=lon,
-        depth=out["z"],
-        evaluation_mode=["automatic"] * n,
-        associated_phase_count=out["n_picks"].astype(float),
-        used_phase_count=out["n_picks"].astype(float),
-        associated_station_count=np.asarray(n_stations, dtype=float),
-    )
-    dist_m, az, _ = gps2dist_azimuth(
-        np.asarray(lat)[ev],
-        np.asarray(lon)[ev],
-        joined["latitude"].to_numpy(dtype=float)[rows],
-        joined["longitude"].to_numpy(dtype=float)[rows],
-    )
-    return T.new_events(
-        "octo",
-        origins,
-        picks.assign(time=ns),
-        arrival_origin=ev,
-        arrival_pick=rows,
-        phase=kind[rows],
-        time_residual=out["assignment_residual"],
-        distance=metres_to_degrees(dist_m),
-        azimuth=np.asarray(az, dtype=float),
-    )

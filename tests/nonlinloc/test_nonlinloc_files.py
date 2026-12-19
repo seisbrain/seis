@@ -15,6 +15,8 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
+import pyarrow as pa
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -24,6 +26,7 @@ from seis._seis import nonlinloc as _nll
 from shared import SAMPLE_SEED, written
 
 from seis.locate import nonlinloc as nll
+from seis.test import assert_strings_moved
 
 DATA = Path(__file__).parent / "data"
 HYP = (DATA / "event.hyp").read_text()
@@ -74,10 +77,9 @@ def test_hyp():
     assert h["text"]["PUBLIC_ID"] == "1"
     assert h["origin_time"] == pytest.approx(1714564853.574124, abs=1e-6)
     ph = h["phases"]
-    assert ph["station"][:2] == ["XX_S012_--", "XX_S012_--"] and ph["phase"][:2] == [
-        "P",
-        "S",
-    ]
+    assert list(ph["station"][:2]) == ["XX_S012_--", "XX_S012_--"]
+    assert list(ph["phase"][:2]) == ["P", "S"]
+    assert ph["station"].dtype == ph["phase"].dtype == "str"
     assert ph["first_motion"][0] == "U"
     np.testing.assert_allclose(ph["residual"][:2], [0.0002, -0.0093])
     np.testing.assert_allclose(ph["takeoff_angle"][:2], [155.6, 155.6])
@@ -88,6 +90,30 @@ def test_hyp():
     # multi-event text
     two = nll.io.read_hyp(text=HYP + HYP)
     assert len(two) == 2
+    for event in two:
+        assert event["phases"].keys() == ph.keys()
+        for key, column in event["phases"].items():
+            assert list(column) == list(ph[key]), key
+    # events of 0, 2, 0, 0, 1 and 0 phases, each with its own
+    head, rest = HYP.split("PHASE ID", 1)
+    title, *rows = rest.split("END_PHASE", 1)[0].splitlines()
+    tail = rest.split("END_PHASE", 1)[1]
+
+    def block(rows):
+        return "\n".join([f"{head}PHASE ID{title}", *rows, f"END_PHASE{tail}"])
+
+    parts = ([], rows[:2], [], [], rows[2:3], [])
+    several = nll.io.read_hyp(text="".join(block(r) for r in parts))
+    at = 0
+    for event, part in zip(several, parts, strict=True):
+        assert event["phases"].keys() == ph.keys()
+        for key, column in event["phases"].items():
+            assert list(column) == list(ph[key][at : at + len(part)]), key
+        at += len(part)
+    bad = [rows[0], rows[1].replace(" 9 ", " 11 ")]
+    assert bad[1] != rows[1]
+    with pytest.raises(ValueError, match="event 1, phase 1: the ray quality"):
+        nll.io.read_hyp(text=block([]) + block(bad))
     for bad in (
         HYP.replace("END_NLLOC", ""),
         HYP + HYP.split("\n", 1)[0],
@@ -135,7 +161,10 @@ def test_hyp_maximum_likelihood_and_sed_lines_in_metres():
 def test_obs():
     obs = nll.io.read_obs(text=OBS)
     assert obs["public_id"] == ["1"] and list(obs["offsets"]) == [0, 8]
-    assert obs["station"][0] == "XX_S000_--" and obs["phase"][:2] == ["P", "S"]
+    for key in ("station", "instrument", "component", "onset", "phase"):
+        assert obs[key].dtype == "str", key
+    assert obs["first_motion"].dtype == obs["error_type"].dtype == "str"
+    assert obs["station"][0] == "XX_S000_--" and list(obs["phase"][:2]) == ["P", "S"]
     assert (
         obs["instrument"][0] == "?"
         and obs["component"][1] == "HHE"
@@ -155,7 +184,7 @@ def test_obs():
     alt = nll.io.read_obs(
         text=text, qual2err=[0.1, 0.5, 0.7], phase_ids=[("P", ["Pg", "Pn"])]
     )
-    assert alt["phase"] == ["Pg", "Px"] and list(alt["error"]) == [0.1, 0.7]
+    assert list(alt["phase"]) == ["Pg", "Px"] and list(alt["error"]) == [0.1, 0.7]
     alt = nll.io.read_obs(
         text=text, qual2err=[0.1, 0.5, 0.7], phase_ids=[("P", ["Pn"])]
     )
@@ -163,10 +192,8 @@ def test_obs():
     two = nll.io.read_obs(text=OBS + "\n" + OBS)
     assert list(two["offsets"]) == [0, 8, 16] and two["public_id"] == ["1", "1"]
     # lines that are not phase lines are skipped, as by the original
-    assert (
-        nll.io.read_obs(text="STA ? ? ? P ? 2024 0000 x GAU 0.1 -1 -1 -1\n")["station"]
-        == []
-    )
+    none = nll.io.read_obs(text="STA ? ? ? P ? 2024 0000 x GAU 0.1 -1 -1 -1\n")
+    assert len(none["station"]) == 0 and none["station"].dtype == "str"
     # classes beyond the table take its last error, as in the original
     assert (
         nll.io.read_obs(
@@ -383,13 +410,47 @@ def test_obs_round_trip(tmp_path):
     picks = pick_arrays(small_grids(), [(2000.0, -1500.0, 6000.0)], [1.7e9])
     nll.io.write_obs(**picks, path=tmp_path / "c.obs")
     c = nll.io.read_obs(tmp_path / "c.obs")
-    assert c["station"] == picks["station"] and c["phase"] == picks["phase"]
+    assert list(c["station"]) == picks["station"]
+    assert list(c["phase"]) == picks["phase"]
     np.testing.assert_allclose(c["time"], picks["time"], rtol=0, atol=TIME_TOL)
-    assert set(c["instrument"] + c["onset"]) == {"?"} and set(c["error_type"]) == {
-        "GAU"
-    }
+    assert {*c["instrument"], *c["onset"]} == {"?"}
+    assert set(c["error_type"]) == {"GAU"}
     assert np.all(c["weight"] == 1) and np.all(c["amplitude"] == -1)
     assert c["public_id"] == [None]
+
+
+def test_text_columns_are_moved():
+    """The bindings' text columns are Arrow arrays built by Rust, which the
+    readers wrap as pandas ``str`` without a copy."""
+    assert_strings_moved(_nll.parse_obs, OBS)
+    assert_strings_moved(_nll.obs_inputs, OBS)
+    assert_strings_moved(lambda: _nll.parse_hyp(HYP)[1])
+
+
+def test_text_inputs_of_every_kind(tmp_path):
+    """Text columns go in as pandas ``str`` arrays and Series, pyarrow
+    arrays, numpy ``U`` arrays or lists, with the same result; a missing
+    value, a number and a single ``str`` are refused by name."""
+    obs = nll.io.read_obs(text=OBS)
+    names = [k for k, v in obs.items() if getattr(v, "dtype", None) == "str"]
+    assert len(names) == 7
+    nll.io.write_obs(**obs, path=tmp_path / "a.obs")
+    expected = (tmp_path / "a.obs").read_text()
+    kinds = {
+        "Series": pd.Series,
+        "pyarrow": lambda a: pa.array(list(a), pa.string()),
+        "numpy": lambda a: np.array(list(a)),
+        "list": list,
+    }
+    for kind, make in kinds.items():
+        columns = {k: make(obs[k]) for k in names}
+        nll.io.write_obs(**{**obs, **columns}, path=tmp_path / "b.obs")
+        assert (tmp_path / "b.obs").read_text() == expected, kind
+    n = len(obs["station"])
+    for name in names:
+        for bad in ([None] * n, pa.array([None] * n, pa.string()), [1] * n, "P"):
+            with pytest.raises(ValueError, match=f"^{name} must"):
+                nll.io.write_obs(**{**obs, name: bad}, path=tmp_path / "c.obs")
 
 
 def test_write_obs_refuses_what_the_format_cannot_hold(tmp_path):
@@ -476,7 +537,7 @@ def test_obs_inputs_pass_to_locate_arrays(tmp_path):
     for key in ("time", "error", "weight", "offsets"):
         # moved from Rust into numpy, not copied
         assert inputs[key].flags.owndata is False and inputs[key].base is not None
-    assert inputs["instrument"] == ["?"] * len(picks["station"])
+    assert list(inputs["instrument"]) == ["?"] * len(picks["station"])
     res = nll.locate_arrays(**inputs, grids=grids, **kw)
     assert list(res["status"]) == [0]
     np.testing.assert_allclose(res["hypocenter"][0], truth, atol=200.0)
@@ -486,7 +547,7 @@ def test_obs_inputs_pass_to_locate_arrays(tmp_path):
     # the same as read_obs's text input
     text = (tmp_path / "p.obs").read_text()
     same = nll.io.read_obs_inputs(text=text)
-    assert same["station"] == inputs["station"]
+    assert list(same["station"]) == list(inputs["station"])
     np.testing.assert_array_equal(same["time"], inputs["time"])
 
 
@@ -641,7 +702,7 @@ def check_obs(case, with_options: bool, outcomes: Counter) -> None:
         again = attempt(outcomes, "write obs", lambda o: _nll.format_obs(**o), out)
         if again is not None:
             back = nll.io.read_obs(text=again)
-            assert back["station"] == out["station"]
+            assert list(back["station"]) == list(out["station"])
             np.testing.assert_array_equal(back["offsets"], out["offsets"])
             assert back["public_id"] == out["public_id"]
 
@@ -678,7 +739,8 @@ def check_write_obs(d: Draws, outcomes: Counter) -> None:
     out = attempt(outcomes, "write obs columns", lambda c: _nll.format_obs(**c), cols)
     if out is not None:
         back = nll.io.read_obs(text=out)
-        assert back["station"] == cols["station"] and back["phase"] == cols["phase"]
+        assert list(back["station"]) == cols["station"]
+        assert list(back["phase"]) == cols["phase"]
         np.testing.assert_array_equal(back["offsets"], cols["offsets"])
         np.testing.assert_allclose(back["time"], cols["time"], rtol=0, atol=TIME_TOL)
 

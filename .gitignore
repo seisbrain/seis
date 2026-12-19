@@ -99,6 +99,7 @@ docs/index.quarto_ipynb
 .claude
 CLAUDE.md
 .agents/worktrees/
+/worktrees/
 
 # profile stuff
 prof/

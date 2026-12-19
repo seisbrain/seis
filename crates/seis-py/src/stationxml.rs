@@ -19,8 +19,8 @@ use seis_stationxml::model::Document as Model;
 use seis_stationxml::time::Time;
 use seis_stationxml::{Part, fragment, read};
 
-use crate::common::{Columns, value_error};
-use crate::waveform::{detach_if, pool_threads};
+use crate::common::{self, Columns, value_error};
+use crate::waveform::pool_threads;
 
 /// Documents at least this large are read in parallel.
 const PARALLEL_BYTES: usize = 1 << 22;
@@ -40,6 +40,31 @@ pub struct Document {
     text: Text,
     model: Model,
     index: Option<Index>,
+    codes: Codes,
+}
+
+/// The text columns of [`Document::columns`], built once without the GIL
+/// as the document is read: network, station and channel codes, and
+/// channel location codes. Each call hands pyarrow clones sharing them.
+struct Codes {
+    network: common::Text,
+    station: common::Text,
+    channel: common::Text,
+    location: common::Text,
+}
+
+impl Codes {
+    fn new(u: &common::Unlocked, m: &Model) -> Self {
+        let [network] = u.fields(&m.networks, [|n| &n.code]);
+        let [station] = u.fields(&m.stations, [|s| &s.code]);
+        let [channel, location] = u.fields(&m.channels, [|c| &c.code, |c| &c.location]);
+        Self {
+            network,
+            station,
+            channel,
+            location,
+        }
+    }
 }
 
 fn time<'py>(py: Python<'py>, t: &Time) -> PyResult<Bound<'py, PyAny>> {
@@ -163,15 +188,10 @@ impl Document {
     fn columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let m = &self.model;
         let as_i64 = |v: usize| i64::try_from(v).expect("an index fits i64");
+        let codes = &self.codes;
         let net = Columns::new(py);
-        net.put_str(
-            "code",
-            &m.networks
-                .iter()
-                .map(|n| n.code.as_str())
-                .collect::<Vec<_>>(),
-        )?
-        .put(
+        net.put_text("code", codes.network.clone())?;
+        net.put(
             "station_start",
             m.networks
                 .iter()
@@ -186,37 +206,31 @@ impl Document {
         net.set_item("start", times(py, m.networks.iter().map(|n| &n.start))?)?;
         net.set_item("end", times(py, m.networks.iter().map(|n| &n.end))?)?;
         let sta = Columns::new(py);
-        sta.put_str(
-            "code",
-            &m.stations
-                .iter()
-                .map(|s| s.code.as_str())
-                .collect::<Vec<_>>(),
-        )?
-        .put("latitude", m.stations.iter().map(|s| s.latitude).collect())?
-        .put(
-            "longitude",
-            m.stations.iter().map(|s| s.longitude).collect(),
-        )?
-        .put(
-            "elevation",
-            m.stations.iter().map(|s| s.elevation).collect(),
-        )?
-        .put(
-            "network",
-            m.stations.iter().map(|s| as_i64(s.network)).collect(),
-        )?
-        .put(
-            "channel_start",
-            m.stations
-                .iter()
-                .map(|s| as_i64(s.channels.start))
-                .collect(),
-        )?
-        .put(
-            "channel_end",
-            m.stations.iter().map(|s| as_i64(s.channels.end)).collect(),
-        )?;
+        sta.put_text("code", codes.station.clone())?;
+        sta.put("latitude", m.stations.iter().map(|s| s.latitude).collect())?
+            .put(
+                "longitude",
+                m.stations.iter().map(|s| s.longitude).collect(),
+            )?
+            .put(
+                "elevation",
+                m.stations.iter().map(|s| s.elevation).collect(),
+            )?
+            .put(
+                "network",
+                m.stations.iter().map(|s| as_i64(s.network)).collect(),
+            )?
+            .put(
+                "channel_start",
+                m.stations
+                    .iter()
+                    .map(|s| as_i64(s.channels.start))
+                    .collect(),
+            )?
+            .put(
+                "channel_end",
+                m.stations.iter().map(|s| as_i64(s.channels.end)).collect(),
+            )?;
         let sta = sta.into_dict();
         sta.set_item(
             "site_name",
@@ -226,51 +240,39 @@ impl Document {
         sta.set_item("end", times(py, m.stations.iter().map(|s| &s.end))?)?;
         let cha = Columns::new(py);
         let resp = |c: &seis_stationxml::model::Channel| c.response.map(|r| &m.responses[r]);
-        cha.put_str(
-            "code",
-            &m.channels
-                .iter()
-                .map(|c| c.code.as_str())
-                .collect::<Vec<_>>(),
-        )?
-        .put_str(
-            "location",
-            &m.channels
-                .iter()
-                .map(|c| c.location.as_str())
-                .collect::<Vec<_>>(),
-        )?
-        .put("latitude", m.channels.iter().map(|c| c.latitude).collect())?
-        .put(
-            "longitude",
-            m.channels.iter().map(|c| c.longitude).collect(),
-        )?
-        .put(
-            "elevation",
-            m.channels.iter().map(|c| c.elevation).collect(),
-        )?
-        .put("depth", m.channels.iter().map(|c| c.depth).collect())?
-        .put("azimuth", m.channels.iter().map(|c| c.azimuth).collect())?
-        .put("dip", m.channels.iter().map(|c| c.dip).collect())?
-        .put(
-            "sample_rate",
-            m.channels.iter().map(|c| c.sample_rate).collect(),
-        )?
-        .put(
-            "station",
-            m.channels.iter().map(|c| as_i64(c.station)).collect(),
-        )?
-        .put(
-            "has_response",
-            m.channels.iter().map(|c| c.response.is_some()).collect(),
-        )?
-        .put(
-            "compilable",
-            m.channels
-                .iter()
-                .map(|c| resp(c).is_some_and(compilable))
-                .collect(),
-        )?;
+        cha.put_text("code", codes.channel.clone())?
+            .put_text("location", codes.location.clone())?;
+        cha.put("latitude", m.channels.iter().map(|c| c.latitude).collect())?
+            .put(
+                "longitude",
+                m.channels.iter().map(|c| c.longitude).collect(),
+            )?
+            .put(
+                "elevation",
+                m.channels.iter().map(|c| c.elevation).collect(),
+            )?
+            .put("depth", m.channels.iter().map(|c| c.depth).collect())?
+            .put("azimuth", m.channels.iter().map(|c| c.azimuth).collect())?
+            .put("dip", m.channels.iter().map(|c| c.dip).collect())?
+            .put(
+                "sample_rate",
+                m.channels.iter().map(|c| c.sample_rate).collect(),
+            )?
+            .put(
+                "station",
+                m.channels.iter().map(|c| as_i64(c.station)).collect(),
+            )?
+            .put(
+                "has_response",
+                m.channels.iter().map(|c| c.response.is_some()).collect(),
+            )?
+            .put(
+                "compilable",
+                m.channels
+                    .iter()
+                    .map(|c| resp(c).is_some_and(compilable))
+                    .collect(),
+            )?;
         let cha = cha.into_dict();
         cha.set_item("start", times(py, m.channels.iter().map(|c| &c.start))?)?;
         cha.set_item("end", times(py, m.channels.iter().map(|c| &c.end))?)?;
@@ -456,7 +458,7 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
         Some(p) => p,
         None => bytes.len() >= PARALLEL_BYTES && pool_threads(py)? > 1,
     };
-    let (text, model) = detach_if(py, parallel, || {
+    let (text, model, codes) = common::detach_if_with(py, parallel, |u| {
         read(bytes, parallel).map(|(text, model)| {
             let text = match text {
                 std::borrow::Cow::Borrowed(s) => {
@@ -464,7 +466,8 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
                 }
                 std::borrow::Cow::Owned(s) => Text::Owned(s),
             };
-            (text, model)
+            let codes = Codes::new(u, &model);
+            (text, model, codes)
         })
     })?
     .map_err(value_error)?;
@@ -473,6 +476,7 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
         text,
         model,
         index: None,
+        codes,
     })
 }
 

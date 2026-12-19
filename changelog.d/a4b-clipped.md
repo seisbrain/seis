@@ -1,0 +1,7 @@
+### Fixed
+
+- `seis.source.clipped_traces` finds saturated records with noise on the plateau (#34). Samples at the record's largest or smallest value count as before. Now samples on noisy plateaus near either also count: runs of at least 5 samples near the extreme that are a constant plus noise and fill much of their half cycle, or leave it steeply. `seis.source.spectra` and `seis.source.wood_anderson` apply the same test, so they now leave such records out with a `ClippedWarning`. In `spectra`'s signal windows, a noisy plateau counts only near the extremes of the channel's whole record, since a quiet window's broad noisy trough is no clip. The test is a heuristic that would rather miss a clip than flag clean data. The `clipped_traces` docstring states the rule and what it misses: plateaus with noise above about 1 % of their level or noise that is not white; plateaus that a spike or an overshoot sets more than 1 % of the range below the record's extreme (it misses at least two clipped channels of the La Habra mainshock this way); mild clips; short noisy plateaus; and records saturated most of the time. It also says that a noisy smooth wave with a flat top can read as clipped.
+
+### Changed
+
+- The `ClippedWarning` of `seis.source.spectra` and `seis.source.wood_anderson` reads "flat-topped (at least N samples at or near their largest or smallest value: clipped?) left out ..." (was "... at their largest or smallest value ..."): it now covers noisy plateaus.

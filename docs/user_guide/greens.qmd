@@ -7,6 +7,7 @@ title: "Synthetic seismograms from Green's functions"
 ## Compute a store
 
 ```{python}
+import pandas as pd
 from seis import greens
 
 store = greens.wholespace.compute(
@@ -26,15 +27,17 @@ Each block of a store is a read-only `xarray.DataArray` with dims `(source_depth
 | `sampling_rate` | Hz; a scalar, a function of distance, or `(from_distance, rate)` rows for coarser rates far away |
 | `duration` | trace length (s) after the first sample; by default each trace reaches its static displacement |
 | `components` | the basis traces to keep (default: all 15, `greens.MOMENT_COMPONENTS` and `greens.FORCE_COMPONENTS`) |
-| `max_frequency` | the highest frequency the store is valid to (Hz; default a tenth of the sampling rate) |
+| `max_frequency` | the top of the band the store is computed for (Hz; default a tenth of the sampling rate; what a sample means in it depends on the engine, see [About](../about/greens.qmd#conventions)) |
 
 : Engine keywords {tbl-colwidths="[25,75]"}
+
+### Layered media
+
+Two engines compute stores of layered, attenuating models with the same model table, grid keywords and band limit: `greens.qseis`, Wang's reflectivity method ([Layered models (QSEIS)](qseis.qmd)), and `greens.hspec96`, Herrmann's wavenumber integration ([Layered models (hspec96)](hspec96.qmd)).
 
 ## Compute seismograms
 
 ```{python}
-import pandas as pd
-
 event = greens.source(
     latitude=0.0, longitude=0.0, depth=10000.0, time="2024-01-01T00:00:00",
     moment_tensor=[0.0, 1e15, -1e15, 0.0, 0.0, 0.0],   # Mrr Mtt Mpp Mrt Mrp Mtp, N·m

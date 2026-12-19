@@ -16,6 +16,7 @@ from seis.core import _objects
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._keys import id_string
+from seis.core._uncertainty import standard_deviation
 from seis.core.select import derived_uncertainty, phase_kind, phase_picks
 from seis.core.times import to_datetime64
 from seis.pick._warnings import PickSkippedWarning
@@ -196,11 +197,15 @@ def plan(traces: list, given: Rows) -> Plan:
         noun="pick(s)",
     )
     used, trace = np.unique(found, return_inverse=True)
-    unc = derived_uncertainty(
-        *(
-            _float(picks, c)[rows]
-            for c in ("uncertainty", "lower_uncertainty", "upper_uncertainty")
-        )
+    # as one standard deviation, the sigma of the "pugh" method
+    unc = standard_deviation(
+        derived_uncertainty(
+            *(
+                _float(picks, c)[rows]
+                for c in ("uncertainty", "lower_uncertainty", "upper_uncertainty")
+            )
+        ),
+        _float(picks, "confidence_level")[rows],
     )
     return Plan(
         rows=rows,

@@ -8,7 +8,8 @@
 //! spectrum `X = F_ref conj(F_cur)` and both power spectra are smoothed by
 //! a moving mean over `2 smoothing_half_window + 1` frequencies; the
 //! coherence is `|X| / sqrt(|F_ref|^2 |F_cur|^2)` (smoothed). The phase of
-//! `X`, unwrapped from 0 Hz, grows as `2 pi f dt` for a delay `dt` of the
+//! `X`, unwrapped across the band from its lowest bin (its principal
+//! value), grows as `2 pi f dt` for a delay `dt` of the
 //! current window: `dt` is the slope of a weighted least-squares line
 //! through the origin over the frequencies of `[freqmin, freqmax]`, with
 //! Clarke et al.'s weights `sqrt(c^2 / (1 - c^2) sqrt(|X|))` (coherence
@@ -240,9 +241,10 @@ impl Setup {
             )
         };
         // Phase of the smoothed cross spectrum, unwrapped across the band
-        // from its lowest bin, whose phase is taken in (-pi, pi] (0 at 0
-        // Hz): the delay is less than half a period there. Bins below the
-        // band, where the traces may hold only noise, do not move it by
+        // from its lowest bin, whose phase is its principal value (0 at 0
+        // Hz): the true delay is less than half a period there, so that is
+        // right unless noise moves the phase by half a cycle. Bins below
+        // the band, where the traces may hold only noise, do not move it by
         // whole cycles (SeisDvv.jl and MSNoise unwrap from 0 Hz).
         w.phase.clear();
         w.weights.clear();

@@ -2,8 +2,10 @@
 //! station channel and a terminator line per event (`hyphs.for`,
 //! `hylst.for`, `hysum.for`).
 
+use seis_core::text::fixed::Blanks;
+
 use super::files::{code, degrees_minutes, fit};
-use super::fortran::{Blanks, Line, epoch_minute, lines, minute_text};
+use super::fortran::{Line, epoch_minute, lines, minute_text};
 use crate::error::{HypoError, format_error};
 
 /// Fields of a Y2000 summary (header) line. Input files use the time,

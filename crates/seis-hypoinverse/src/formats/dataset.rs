@@ -3,10 +3,10 @@
 
 use super::archive::ArchiveEvent;
 use super::files::{DelayRecord, StationRecord};
-use super::fortran::pad_chars;
 use crate::error::{HypoError, invalid};
 use crate::input::{Picks, Stations, Trials};
 use ndarray::aview1;
+use seis_core::text::fixed::pad;
 use std::collections::HashMap;
 
 /// Number of letters compared when matching phase lines to stations (the
@@ -174,10 +174,10 @@ impl StationIndex {
         loc: &str,
     ) -> (String, String, String, String) {
         (
-            pad_chars(sta, l[0]),
-            pad_chars(net, l[1]),
-            pad_chars(cha, l[2]),
-            pad_chars(loc, l[3]),
+            pad(sta, l[0]),
+            pad(net, l[1]),
+            pad(cha, l[2]),
+            pad(loc, l[3]),
         )
     }
 
@@ -207,12 +207,7 @@ pub fn build_dataset(
     // Later delay lines override earlier ones, as in `hydel.for`.
     let delay_of: HashMap<(String, String), f64> = delays
         .iter()
-        .map(|r| {
-            (
-                (pad_chars(&r.station, ls), pad_chars(&r.network, ln)),
-                r.delay,
-            )
-        })
+        .map(|r| ((pad(&r.station, ls), pad(&r.network, ln)), r.delay))
         .collect();
     let mut site_ids: HashMap<(&str, &str, &str), i64> = HashMap::new();
     for s in stations {
@@ -220,7 +215,7 @@ pub fn build_dataset(
         d.longitude.push(s.longitude);
         d.elevation.push(s.elevation);
         d.weight.push(s.weight);
-        let key = (pad_chars(&s.station, ls), pad_chars(&s.network, ln));
+        let key = (pad(&s.station, ls), pad(&s.network, ln));
         d.p_delay.push(delay_of.get(&key).copied().unwrap_or(0.0));
         let n = site_ids.len() as i64;
         let site = *site_ids

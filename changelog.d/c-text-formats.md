@@ -6,4 +6,4 @@
 
 ### Changed
 
-- A tab in a fixed-column number is read in the same way by the HASH and GrowClust readers: blank at either end of the field, and an error inside the number. HASH's readers ignored a tab inside a number.
+- A tab in a fixed-column number is read in the same way by the HASH, GrowClust and Hypoinverse readers: blank at either end of the field, and an error inside the number. HASH's readers ignored a tab inside a number, and Hypoinverse's refused one after it. Hypoinverse's phase cards still refuse it, as a blank after a number is a zero there.

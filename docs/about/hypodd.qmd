@@ -102,7 +102,9 @@ The first iterations agree to under a metre; over long LSQR runs the two program
 - **LSQR errors** are NaN unless `lsqr_errors=True`, and differ from the original's.
 - **Failures:** a numerical failure fails only its cluster. There is no `legacy_*` switch.
 - **Station elevation:** each station is given the elevation of its sensor, the inventory's elevation less the channel's burial depth (the original takes one elevation per station; see [Stations](../user-guide/basics.qmd#stations)).
-- **Catalogs:** new origins carry the arrivals of the origin they started from (distances and azimuths recomputed, no takeoff angles or residuals); errors are recorded at confidence level 95.
+- **Catalogs:** new origins carry the arrivals of the origin they started from (distances and azimuths recomputed, no takeoff angles or residuals); errors are recorded at confidence level 95, the horizontal ellipse along east and north with semi-axes of 2.4477 σ (the original's 1.96 σ errors times 1.249), which hold 95% in two dimensions if the east and north errors are uncorrelated (the original gives no covariance; 1.96 σ per axis holds 85.4%).
+- **Dates:** a date that does not exist, such as 31 February, is an error; the original rolls it over into the next month.
+- **Clusters:** a cluster none of whose events was relocated has failed (`CLUSTER_STATUS` 2, with a message), and an event that lost its data because the events it was still linked to left the cluster says so (`STATUS` 10, "no linked events left"), not that the cutoffs removed it; one the cutoffs cut off from partners still in the cluster keeps "all data removed by the cutoffs".
 - **Units:** the Python API takes metres, so separation limits such as hypoDD's -9 (km) are -9000 (m); any WDCC or WDCT that is not positive is off.
 
 More, with the test of each: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypodd/PORTING.md).

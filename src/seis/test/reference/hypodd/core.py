@@ -22,6 +22,7 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 import xarray as xr
+from scipy.stats import chi2
 
 from seis.core import tables as T
 from seis.core._relative import check_differential_times, event_numbers, station_codes
@@ -336,15 +337,22 @@ def _read_reloc(path) -> pd.DataFrame:
 
 def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
     """New origins rows (`seis.core.tables.new_rows()`) of the
-    relocated events (errors, 1.96 sigma, at 95% only from SVD)."""
+    relocated events (errors, 1.96 sigma, at 95% only from SVD; the
+    horizontal ellipse scaled to hold 95% in two dimensions, as seis's)."""
     n = len(reloc)
 
     def error(name):
         return reloc[name].to_numpy(np.float64) if errors else np.full(n, np.nan)
 
     ex, ey, ez = error("x_error"), error("y_error"), error("z_error")
-    h = np.fmax(ex, ey)
-    at_95 = np.where(np.isfinite(h), 95.0, np.nan)
+    # hypoDD's EX and EY are 1.96 sigma (PORTING.md); an ellipse needs both.
+    to_2d = np.sqrt(chi2.ppf(0.95, 2)) / 1.96
+    ex, ey = ex * to_2d, ey * to_2d
+    h = np.maximum(ex, ey)
+
+    def at_95(x):
+        return np.where(np.isfinite(x), 95.0, np.nan)
+
     comments = [
         (
             f"HypoDD cluster {r.cluster}; {r.n_cc_p} P and {r.n_cc_s} S "
@@ -364,7 +372,7 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
         depth=(reloc["depth"].to_numpy(np.float64) + datum) * 1000.0,
         depth_type="from location",
         horizontal_uncertainty=h,
-        min_horizontal_uncertainty=np.fmin(ex, ey),
+        min_horizontal_uncertainty=np.minimum(ex, ey),
         max_horizontal_uncertainty=h,
         azimuth_max_horizontal_uncertainty=np.where(
             np.isfinite(h), np.where(ex >= ey, 90.0, 0.0), np.nan
@@ -372,9 +380,9 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
         preferred_description=np.where(
             np.isfinite(h), "uncertainty ellipse", np.array(None)
         ).astype(object),
-        confidence_level=at_95,
+        confidence_level=at_95(h),
         depth_uncertainty=ez,
-        depth_confidence_level=at_95,
+        depth_confidence_level=at_95(ez),
         comments=comments,
     )
 

@@ -21,7 +21,9 @@ from seis.greens._source import (
     TENSOR_ELEMENTS,
     Source,
     as_sources,
+    centroid_delay,
     event_origin,
+    is_centroid,
     source,
 )
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store
@@ -558,8 +560,11 @@ def seismograms(
     store : Store
         A layered store.
     sources : Event, Source or list
-        An ObsPy Event (its preferred origin and moment tensor, or its
-        nodal plane with the scalar moment or Mw), a `seis.greens.source()`,
+        An ObsPy Event (its moment tensor, or its nodal plane with the
+        scalar moment or Mw, at the origin its moment tensor was computed
+        at, else its reference origin, and timed as
+        [Conventions](../about/conventions.qmd#greens-functions) say), a
+        `seis.greens.source()`,
         or a list (or Catalog) of either: their seismograms are summed.
     stations : obspy.Inventory or pandas.DataFrame
         Anything `seis.core.stations.channel_table()` reads; one output per
@@ -1040,9 +1045,12 @@ def basis_seismograms(
     store : Store
         A layered store.
     location : Event, Source or tuple
-        Where the source is: an ObsPy Event or a `seis.greens.source()`
-        (its position, depth and origin time), or ``(latitude, longitude,
-        depth)`` (degrees, m) with the origin time 1970-01-01.
+        Where the source is: an ObsPy Event (its origin as in
+        `seismograms()`, the source time function timed as
+        [Conventions](../about/conventions.qmd#greens-functions) say), a
+        `seis.greens.source()` (its position, depth and origin time), or
+        ``(latitude, longitude, depth)`` (degrees, m) with the origin time
+        1970-01-01.
     stations : obspy.Inventory or pandas.DataFrame
         As `seismograms()`.
     elements : sequence of str, optional
@@ -1069,7 +1077,8 @@ def basis_seismograms(
         ``NET.STA.LOC`` ids, ``time`` the lag (s) from ``t0``, a
         coordinate on ``station`` with the time of each station's first
         sample after the origin time (s); ``attrs`` hold ``origin_time``
-        (ISO text), ``quantity`` and ``sampling_rate``. A source's
+        (ISO text: the start of the source time function), ``quantity``
+        and ``sampling_rate``. A source's
         seismograms are ``(G * m).sum("element")`` with ``m`` the elements'
         values.
     """
@@ -1079,9 +1088,22 @@ def basis_seismograms(
         lat, lon, depth = (float(v) for v in location)
         time = obspy.UTCDateTime(0)
     elif isinstance(location, Event):
-        # Its origin only: a design matrix is for events without a mechanism.
+        # Its origin only (a design matrix is for the mechanism unknown),
+        # the one its seismograms() would use, with the keyword function.
         o = event_origin(location)
         lat, lon, depth, time = o.latitude, o.longitude, o.depth, o.time
+        if is_centroid(o):
+            shape = source(
+                lat,
+                lon,
+                depth,
+                time,
+                moment_tensor=np.zeros(6),
+                source_time_function=source_time_function,
+                duration=duration,
+                sampling_rate=stf_sampling_rate,
+            )
+            time = time - centroid_delay(shape)
     else:
         (src,) = as_sources(location)
         lat, lon, depth, time = src.latitude, src.longitude, src.depth, src.time

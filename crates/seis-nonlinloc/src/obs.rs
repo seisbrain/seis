@@ -7,6 +7,7 @@ use ndarray::Array1;
 use crate::cfmt::e;
 use crate::error::{NllError, Result};
 use crate::locate::Picks;
+use seis_core::text::lines;
 use seis_core::time::{CivilTime, days_from_civil};
 
 /// Null string field (`ARRIVAL_NULL_STR`).
@@ -358,7 +359,7 @@ pub fn parse_nlloc_obs(text: &str, opts: &ObsOptions) -> Result<Observations> {
     };
     let mut in_event = false;
     let mut public_id: Option<String> = None;
-    for (i, line) in text.lines().enumerate() {
+    for (i, line) in lines(text).enumerate() {
         let mut t = line.split_whitespace();
         let first = t.next();
         if first == Some("PUBLIC_ID") {
@@ -544,6 +545,9 @@ STA4 ? HHZ ? Pn ? 20200102 2359 59.0000 GAU -1 0 0 0\n";
     #[test]
     fn format_round_trip_and_errors() {
         let o = parse_nlloc_obs(OBS, &ObsOptions::default()).unwrap();
+        // a lone CR ends a line too
+        let cr = parse_nlloc_obs(&OBS.replace('\n', "\r"), &ObsOptions::default()).unwrap();
+        assert_eq!(cr, o);
         let text = format_nlloc_obs(&o).unwrap();
         assert!(text.starts_with("PUBLIC_ID 1\nSTA1 "), "{text}");
         let back = parse_nlloc_obs(&text, &ObsOptions::default()).unwrap();

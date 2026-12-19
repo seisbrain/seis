@@ -4,12 +4,13 @@
 
 use std::cmp::Ordering;
 
+use seis_waveform::sum::sum;
+
 use crate::error::{Result, tau_err};
 use crate::phase::PathPoint;
 use crate::slowness::{
     SlownessLayer, SlownessModel, TimeDist, bullen_depth_for, bullen_radial_checked,
 };
-use crate::util::np_sum;
 use crate::velocity::Wave;
 
 /// One branch of a tau model.
@@ -256,8 +257,8 @@ impl TauBranch {
                 dists.push(td.dist);
             }
             if !times.is_empty() {
-                new_time = np_sum(&times);
-                new_dist = np_sum(&dists);
+                new_time = sum(&times);
+                new_dist = sum(&dists);
             }
         }
         let new_tau = new_time - p * new_dist;

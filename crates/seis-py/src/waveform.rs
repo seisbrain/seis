@@ -16,7 +16,7 @@
 //!   on float64, float32, int64, int32 and int16.
 //! * Invalid parameters raise ``ValueError``; nothing panics on user input.
 
-use numpy::ndarray::{Array2, ArrayView1};
+use numpy::ndarray::{Array2, ArrayView1, Ix1};
 use numpy::{
     Element, IntoPyArray, PyArray1, PyArrayDescrMethods, PyReadonlyArray1, PyUntypedArray,
     PyUntypedArrayMethods,
@@ -30,12 +30,13 @@ use seis_waveform::detrend::{Detrend, detrend};
 use seis_waveform::filter::{Band, Butterworth, design};
 use seis_waveform::merge::{Fill, MergeSpec, MergeTrace, Sample, merge};
 use seis_waveform::normalize::{normalize, normalize_into, peak, trace_max};
+use seis_waveform::resample;
 use seis_waveform::taper::{Side, Taper, half_length, taper, taper_into};
 use seis_waveform::trim::{Bound as TrimBound, Piece, Segment, TrimSpec, trim_plan};
 use seis_waveform::window::{Window, WindowParams};
 use seis_waveform::{Result as WResult, for_each, par};
 
-use crate::common::{detach, detach_if_with, value_error, view};
+use crate::common::{array_arg, count, detach, detach_if_with, slice, value_error, view};
 
 /// A read-only trace array of a supported numeric type.
 enum Src<'py> {
@@ -1310,6 +1311,25 @@ fn merge_arrays<'py>(
 }
 
 /// The ``seis._seis.waveform`` module.
+/// `n` samples of ``data`` (float64, any strides, borrowed), interpolated
+/// with a Lanczos kernel of 20 samples every ``step`` of its samples from
+/// the first one; 0 is taken outside it.
+#[pyfunction]
+fn lanczos_resample<'py>(
+    py: Python<'py>,
+    data: &Bound<'py, PyAny>,
+    step: f64,
+    n: i64,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let data = array_arg::<f64, Ix1>(data, "data")?;
+    let data = slice(view(&data, "data")?, "data")?;
+    let n = count("n", n)?;
+    let out = py
+        .detach(|| resample::lanczos_resample(&data, step, n))
+        .map_err(value_error)?;
+    Ok(out.into_pyarray(py))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detrend_arrays, m)?)?;
     m.add_function(wrap_pyfunction!(taper_arrays, m)?)?;
@@ -1322,5 +1342,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(trim_plans, m)?)?;
     m.add_function(wrap_pyfunction!(assemble_arrays, m)?)?;
     m.add_function(wrap_pyfunction!(merge_arrays, m)?)?;
+    m.add_function(wrap_pyfunction!(lanczos_resample, m)?)?;
     Ok(())
 }

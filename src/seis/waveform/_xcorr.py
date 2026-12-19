@@ -12,6 +12,7 @@ import numpy as np
 import obspy
 import pandas as pd
 
+from seis._seis import waveform as _waveform
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
 from seis.core import warnings as aw
@@ -586,15 +587,13 @@ def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
     sample times. Fourier resampling (ObsPy's ``resample``) would stretch
     a record whose length is not a whole number of new samples.
     """
-    from obspy.signal.interpolation import lanczos_interpolation
     from scipy.signal import butter, sosfiltfilt
 
     sos = butter(8, 0.45 * new_rate, fs=rate, output="sos")
     mean = data.mean()
     smooth = sosfiltfilt(sos, data - mean) + mean
     n = int(np.floor((len(data) - 1) * new_rate / rate + 1e-9)) + 1
-    out = lanczos_interpolation(smooth, 0.0, 1.0 / rate, 0.0, 1.0 / new_rate, n, a=20)
-    return np.ascontiguousarray(out, dtype=np.float64)
+    return _waveform.lanczos_resample(smooth, (1.0 / new_rate) / (1.0 / rate), n)
 
 
 def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> None:

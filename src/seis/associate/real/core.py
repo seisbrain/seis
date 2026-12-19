@@ -415,8 +415,8 @@ def _arrays(
         _as_index(pick_phase, "pick_phase"),
         as_1d(pick_weight, np.float64, "pick_weight"),
         model=model,
-        station_network=None if station_network is None else list(station_network),
-        station_code=None if station_code is None else list(station_code),
+        station_network=station_network,
+        station_code=station_code,
         **extra,
         **settings,
     )

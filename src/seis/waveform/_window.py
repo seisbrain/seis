@@ -111,8 +111,9 @@ def cluster_arrays(
         cluster; the shifts of a cluster average zero) and ``stack_cc``.
         Per pair ``(i, j)``, ``i < j``, in SciPy's condensed order (that
         of `scipy.spatial.distance.squareform`): ``cc`` (the peak
-        correlation coefficient), ``lag`` (s, to add to the start of trace
-        ``j`` to align it with trace ``i``) and ``status``
+        correlation coefficient), ``lag`` (s, the delay of trace ``j``
+        behind trace ``i``, positive when ``j`` arrives later, the sign of
+        `correlation_differential_times()`) and ``status``
         (`CLUSTER_STATUS`; ``cc`` and ``lag`` are NaN where it is not 0).
         ``linkage``: the dendrogram, a SciPy linkage matrix of ``n - 1``
         rows on the distance ``1 - cc`` (2 for a pair not measured), for
@@ -229,8 +230,9 @@ def cluster(
           ``starttime`` (datetime64[ns]) on ``trace``; ``entry``:
           ``cluster_1``, ``cluster_2``, ``distance``, ``count``.
         - ``cc``, ``lag``, ``status`` (``trace``, ``other``): each pair's
-          peak correlation coefficient, its lag (s, to add to the start of
-          trace ``other`` to line it up with trace ``trace``; ``lag`` is
+          peak correlation coefficient, its lag (s, the delay of trace
+          ``other`` behind trace ``trace``, positive when ``other`` arrives
+          later, the sign of `correlation_differential_times()`; ``lag`` is
           antisymmetric) and its status (`CLUSTER_STATUS`; ``cc`` and
           ``lag`` are NaN where it is not 0). The diagonal is 1, 0 and 0.
         - ``linkage`` (``step``, ``entry``): the dendrogram, a SciPy
@@ -274,10 +276,12 @@ def cluster(
     refined between samples as in `correlation_differential_times()`; a
     peak at ``max_lag``, no positive peak or too little overlap leaves the
     pair unmeasured (distance 2). Walking the dendrogram from its leaves,
-    each merge of two clusters shifts the second by the lag of the most
-    correlated pair of traces across them (for single linkage, the pair
-    that made the merge), corrected for the shifts those traces already
-    have. The method is that of Detex (Chambers), with sub-sample lags.
+    each merge of two clusters shifts every trace of the second by the same
+    amount, so that the most correlated pair of traces across them (for
+    single linkage, the pair that made the merge), $p$ of the first and $q$
+    of the second, ends with $s_q - s_p = -\tau_{pq}$, the delay of $q$
+    behind $p$ taken out ($s$ the ``time_shift``): a later trace moves
+    earlier. The method is that of Detex (Chambers), with sub-sample lags.
     Pairs run in parallel; the result does not depend on the number of
     threads.
 

@@ -29,7 +29,7 @@ Splitting the one function into `cluster` and `align` (the walk, which reads the
 ## Tolerances
 
 - The linkage equals SciPy's on the same distances: merges and counts exactly, distances to 1e-12 (the same Lance-Williams updates; SciPy's order of floating-point operations differs at most in the last bits).
-- Pair lags and coefficients equal ObsPy's `correlate_template(normalize="full")` refined by the same cosine to 1e-9, and `correlate` with `xcorr_max` gives the same whole-sample lag.
+- Pair lags and coefficients equal ObsPy's `correlate_template(normalize="full")` refined by the same cosine to 1e-9, and `xcorr_max` of `correlate(a, b)` gives the same whole-sample lag with the opposite sign (ObsPy's shift is that of `a` behind `b`).
 
 ## Speed
 

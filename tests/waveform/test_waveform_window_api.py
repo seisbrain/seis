@@ -700,8 +700,8 @@ def test_pair_lags_match_obspy(shift, noise):
     """A pair of equal traces starting together: ObsPy's
     ``correlate_template(normalize="full")`` of the middle of the first
     (``max_lag`` in from each end) with the second, refined by the same
-    cosine, gives the lag and cc to 1e-9; ``correlate`` with
-    ``xcorr_max`` the same whole-sample lag."""
+    cosine, gives the lag and cc to 1e-9; ``xcorr_max`` of
+    ``correlate(a, b)`` the same whole-sample lag with the opposite sign."""
     rng = np.random.default_rng(7)
     t = np.arange(800) / RATE
     a = wavelet(t, 4.0) + noise * rng.standard_normal(t.size)
@@ -716,9 +716,47 @@ def test_pair_lags_match_obspy(shift, noise):
     ym, y0, yp = cc[k - 1 : k + 2]
     w = np.arccos((ym + yp) / (2 * y0))
     p = np.arctan2(ym - yp, 2 * y0 * np.sin(w))
-    # The lag to add to b's start to align it with a.
-    assert out["lag"][0] == pytest.approx(-(k - lags - p / w) / RATE, abs=1e-9)
+    # The delay of b behind a (ObsPy's shift is that of a behind b).
+    assert out["lag"][0] == pytest.approx((k - lags - p / w) / RATE, abs=1e-9)
     assert out["cc"][0] == pytest.approx(y0 / np.cos(p), abs=1e-9)
     full = correlate(a, b, lags, demean=True, normalize="naive")
     whole, _ = xcorr_max(full, abs_max=False)
-    assert round(out["lag"][0] * RATE) == whole
+    assert round(out["lag"][0] * RATE) == -whole
+
+
+@pytest.mark.parametrize("shift", [0.0137, -0.0421, 0.13])
+def test_pair_lags_have_the_sign_of_the_differential_times(shift):
+    """A second trace ``shift`` s late has the lag ``shift`` in
+    `cluster_arrays` and `cluster`, as in
+    `correlation_differential_times_arrays` (regression: the clustering's
+    lag had the opposite sign)."""
+    t = np.arange(800) / RATE
+    a, b = wavelet(t, 4.0), wavelet(t, 4.0 + shift)
+    pair = wf.cluster_arrays([a, b], RATE, max_lag=0.3)
+    measured = wf.correlation_differential_times_arrays(
+        [a, b], RATE, [0], [400.0], [1], [400.0], max_lag=0.3
+    )
+    assert measured["lag"][0] == pytest.approx(shift, abs=1e-4)
+    assert pair["lag"][0] == pytest.approx(measured["lag"][0], abs=1e-4)
+    ds = wf.cluster(seis.Stream([trace(a), trace(b, station="B")]), max_lag=0.3)
+    assert ds.lag.sel(trace=0, other=1) == pair["lag"][0]
+    assert ds.lag.sel(trace=1, other=0) == -pair["lag"][0]
+
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_pair_lags_keep_their_sign_with_a_shorter_trace(swap):
+    """A shorter trace, starting 1.5123 s after the longer one, whose
+    wavelet lies 52.3 ms after the longer trace's on those times: the lag is
+    the delay of the second trace behind the first in either order (the
+    shorter trace is the template when it comes first or second), and the
+    shifts take it out."""
+    long, short = (
+        wavelet(np.arange(800) / RATE, 4.0),
+        wavelet(np.arange(500) / RATE, 2.54),
+    )
+    data, start, delay = [long, short], [0.0, 1.5123], 0.0523
+    if swap:
+        data, start, delay = data[::-1], start[::-1], -delay
+    out = wf.cluster_arrays(data, RATE, start, max_lag=0.3)
+    assert out["lag"][0] == pytest.approx(delay, abs=1e-4)
+    assert out["shift"][1] - out["shift"][0] == pytest.approx(-out["lag"][0], abs=1e-12)

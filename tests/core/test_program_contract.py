@@ -458,7 +458,7 @@ def test_a_coordinate_out_of_range_is_an_error(name, column, value):
     """A finite coordinate out of range is not a missing one."""
     table = channel_table(PROGRAMS[name].data().inventory)
     first = table["station"] == table["station"][0]
-    with pytest.raises(ValueError, match=r"\blat|coordinates"):
+    with pytest.raises(ValueError, match=r"\blat|\blongitude|coordinates"):
         _run_with_stations(
             PROGRAMS[name], table.assign(**{column: table[column].mask(first, value)})
         )

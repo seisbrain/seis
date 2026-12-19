@@ -36,8 +36,8 @@ class SpectrumSkippedWarning(SourceWarning):
 class ClippedWarning(SourceWarning):
     """
     Flat-topped (clipped) records left out: at least ``clip_samples``
-    samples at their largest or smallest value (see
-    `seis.source.clipped_traces()`).
+    samples at their largest or smallest value, or on noisy plateaus near
+    it (see `seis.source.clipped_traces()`).
     """
 
 

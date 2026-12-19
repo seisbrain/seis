@@ -1,5 +1,6 @@
-# Tests on every pull request and every push to main; release.yaml calls it
-# before publishing, so a release ships the wheels tested here.
+# Tests on every pull request and every push to main, except those that change
+# only the agent instructions (AGENTS.md); release.yaml calls it before
+# publishing, so a release ships the wheels tested here.
 #
 # - lint: ruff, ty, rustfmt, clippy.
 # - coverage: Python and Rust line coverage with floors.
@@ -21,9 +22,13 @@
 name: test
 
 on:
+  # tests/citations/test_citations_marks.py checks AGENTS.md's program table:
+  # run it locally when that table changes.
   pull_request:
+    paths-ignore: ["AGENTS.md"]
   push:
     branches: [main]
+    paths-ignore: ["AGENTS.md"]
   workflow_dispatch:
   workflow_call:
 
@@ -125,7 +130,9 @@ jobs:
   coverage-rust:
     name: coverage (Rust)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The instrumented wavenumber-integration tests (seis-qseis, seis-hspec96)
+    # take about 40 minutes of the usual 58, and a slow runner takes more.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -352,3 +359,26 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
         if: env.USE_CACHE == 'true'
       - run: cargo test --workspace --release --locked
+
+  greens-matrix:
+    name: greens equivalence matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      # Tests only; no published file is built in this job.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
+        if: env.USE_CACHE == 'true'
+      # The ignored, slow test that compares short windows with long ones
+      # and the two wavenumber-integration engines over a grid of models,
+      # distances, windows and dampings; it prints the grid.
+      - run: cargo test --release --locked -p seis-qseis --test matrix -- --ignored --nocapture
+      # hspec96's statics near a free surface against Boussinesq, Cerruti
+      # and Mindlin, with today's errors as known limits: ignored by default,
+      # too slow for the instrumented coverage job.
+      - run: cargo test --release --locked -p seis-hspec96 --test free_surface -- --ignored

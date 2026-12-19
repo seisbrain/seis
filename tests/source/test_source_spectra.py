@@ -3,6 +3,8 @@ the Dataset."""
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 import xarray as xr
@@ -241,12 +243,266 @@ def test_clipped_traces():
         source.clipped_traces(d.stream, clip_samples=-3)
 
 
+def _counts(x, rate=100.0) -> Trace:
+    return Trace(np.round(x).astype(np.int32), header=dict(sampling_rate=rate))
+
+
+def test_noisy_plateaus_are_flat_tops():
+    """
+    Issue #34: a saturated record with noise on its plateau (telemetry,
+    a broadband overload) has one sample at its extreme, but plateaus
+    near it that are a constant plus noise: it is clipped. Before, only
+    the samples at the extreme counted, and it passed.
+    """
+    rng = np.random.default_rng(0)
+    t = np.arange(6000) / 100.0
+    envelope = np.exp(-(((t - 30) / 10) ** 2))
+    hard = np.clip(4000 * np.sin(2 * np.pi * t) * envelope, -1000, 1000)
+    t5 = np.arange(501) / 100.0
+    records = {
+        "hard": hard,
+        "noisy": hard + rng.normal(0, 5, t.size),
+        "noisier": hard + rng.normal(0, 8, t.size),
+        # a milder clip, on a DC offset
+        "mild": np.clip(1300 * np.sin(2 * np.pi * t) * envelope, -1000, 1000)
+        + rng.normal(0, 3, t.size)
+        + 2e5,
+        # La Habra's CI.BRE..HHZ: only its minimum saturates, wobbling
+        "one-sided": np.maximum(
+            1.2e7 * np.sin(2 * np.pi * 0.8 * t) * envelope,
+            -1.02e7 + rng.normal(0, 3e4, t.size),
+        ),
+        # samples exactly at full scale count however mild the clip
+        "exact": np.minimum(1020 * np.sin(2 * np.pi * 0.2 * t5), 1000),
+        # a hard clip sampled a few times a half cycle
+        "hard 20 Hz": np.clip(4000 * np.sin(2 * np.pi * 20 * t) * envelope, -1e3, 1e3),
+    }
+    table = source.clipped_traces(Stream([_counts(x) for x in records.values()]))
+    assert table.clipped.all(), table.flat_samples.tolist()
+    assert table.flat_samples.iloc[1] > 400  # was 1
+    # spectra() tests the signal windows the same way
+    assert core._flat_samples(np.round(records["noisy"])[2500:3500]) > 10
+
+
+def test_steps_are_not_flat_tops():
+    """A record that steps from one quiet level to another (a mass
+    recentring) sits near its extremes for half its length each, but
+    neither level is a plateau within a half cycle: the record's ends
+    bound them, gap or none."""
+    rng = np.random.default_rng(4)
+    for noise in (0.5, 1.0, 2.0):
+        x = np.r_[np.zeros(3000), np.full(3000, 500.0)] + rng.normal(0, noise, 6000)
+        assert core._flat_samples(x) < 10
+        x[2990:3010] = np.nan
+        assert core._flat_samples(x) < 10
+
+
+def test_flat_topped_smooth_waves_can_read_as_clipped():
+    """A known false positive the `clipped_traces()` docstring states: a
+    noisy smooth wave whose top stays within 2 % of its peak for 40 % of
+    its half cycle, here ``tanh(3 sin(2 pi f t))`` at 2 Hz sampled at
+    100 Hz with 0.3 % noise, has noisy plateaus near its extremes."""
+    rng = np.random.default_rng(0)
+    t = np.arange(2000) / 100.0
+    x = np.tanh(3.0 * np.sin(2.0 * np.pi * 2.0 * t + 0.3))
+    assert core._flat_samples(x + rng.normal(0, 0.003, t.size)) >= 10
+
+
+def test_smooth_peaks_are_not_flat_tops():
+    """
+    A smooth peak's spread near its top is its curve, not noise: unclipped
+    records are not flagged, slow or fast, with noise or none, on a DC
+    offset or not, nor peaks flattened by a third harmonic, with noise
+    too and at a few hertz, a step, microseisms, or a quiet baseline
+    below a one-sided pulse.
+    """
+    rng = np.random.default_rng(1)
+    t = np.arange(6000) / 100.0
+    envelope = np.exp(-(((t - 30) / 10) ** 2))
+    records = [
+        4000 * np.sin(2 * np.pi * f * t + 0.3) * envelope
+        + rng.normal(0, noise, t.size)
+        + offset
+        for f in (0.05, 0.2, 1.0, 5.0, 20.0)
+        for noise in (5.0, 50.0, 200.0)
+        for offset in (0.0, 1e5)
+    ]
+    for c in (0.08, 0.1, 1 / 9, 0.12, 0.14, 1 / 6, 0.2, 0.25):
+        for phase in (0.0, 0.5, 1.0):
+            a = 2 * np.pi * t + phase
+            records.append(4000 * (np.sin(a) + c * np.sin(3 * a)) * envelope)
+    # the flattest of them with noise: plateaus a quarter of a half cycle
+    # long, whose gentle shoulders tell them from clips
+    for f in (1.0, 3.0, 4.0):  # (at 4 Hz, a plateau of 5 samples looks steep)
+        a = 2 * np.pi * f * t + 0.3
+        records += [
+            4000 * (np.sin(a) + np.sin(3 * a) / 9) * envelope
+            + rng.normal(0, 20, t.size)
+            for _ in range(10)
+        ]
+    pulse = rng.normal(0, 10, t.size)
+    pulse[2900:3000] += 3000 * np.exp(-np.linspace(0, 5, 100))
+    records += [
+        np.r_[np.zeros(3000), np.full(3000, 500.0)] + rng.normal(0, 2, t.size),
+        3000 * np.sin(2 * np.pi * 0.15 * t)
+        + 2000 * np.sin(2 * np.pi * 3 * t) * envelope
+        + rng.normal(0, 20, t.size),
+        pulse,
+    ]
+    table = source.clipped_traces(Stream([_counts(x) for x in records]))
+    assert not table.clipped.any(), table.flat_samples.tolist()
+    # signal windows that start or end at a peak
+    x = np.round(4000 * np.cos(2 * np.pi * 0.5 * t) * envelope)
+    k = int(np.argmax(x))
+    assert core._flat_samples(x[k : k + 400]) < 10
+    assert core._flat_samples(x[k - 400 : k + 1]) < 10
+
+
+def _quiet_with_troughs(rng, n: int, rate: float) -> np.ndarray:
+    """A quiet record (counts) with, every 2 s, a broad noisy trough near
+    -8 and a smooth pulse to 470 (Green River's UU.BSUT.01.HHZ)."""
+    t = np.arange(n) / rate
+    phase = t % 2.0
+    x = (
+        30.0
+        + rng.normal(0, 1.0, n)
+        + 440.0 * np.exp(-0.5 * ((phase - 1.5) / 0.06) ** 2)
+    )
+    trough = (phase >= 0.5) & (phase < 0.7)
+    x[trough] = -8.0 + rng.normal(0, 1.5, trough.sum())
+    return x
+
+
+def test_quiet_window_troughs_are_not_flat_tops():
+    """A broad noisy trough in a quiet window of a loud record (Green
+    River's UU.BSUT.01.HHZ: 20 samples near -8 counts in a window of -12 to
+    470, on a trace that peaks at 7714) is a plateau at the window's
+    extreme, not at the record's, where a digitizer saturates: `spectra()`
+    finds a window's plateaus only among the samples within 2 % of the
+    range of the channel's whole record (all its traces, split at gaps or
+    not) of its extreme. Samples at the window's extreme count as before.
+    Before, the window was clipped."""
+    rng = np.random.default_rng(3)
+    t = np.arange(501)
+    window = 30.0 + rng.normal(0, 1.0, 501)
+    window += 440.0 * np.exp(-0.5 * ((t - 400) / 6.0) ** 2)
+    window[200:220] = -8.0 + rng.normal(0, 1.5, 20)
+    for sign in (1.0, -1.0):
+        w = sign * window
+        loud = (7714.0, -7000.0) if sign > 0 else (7000.0, -7714.0)
+        quiet = (w.max(), w.min())
+        assert core._flat_samples(w) == 20
+        assert core._flat_samples(w, extremes=loud) == 1
+        # at the record's extreme, it counts
+        at = (7714.0, w.min()) if sign > 0 else (w.max(), -7714.0)
+        assert core._flat_samples(w, extremes=at) == 20
+        assert core._flat_samples(w, extremes=quiet) == 20
+        # samples exactly at the window's extreme count whatever the record
+        exact = w.copy()
+        exact[100:110] = sign * 500.0
+        assert core._flat_samples(exact, extremes=loud) == 10
+    # only the samples within 2 % of the record's range make a plateau: a
+    # plateau of 10 at 990 is found next to 14 at 975 to 979 that the
+    # window's band joins to it
+    joined = np.full(501, 500.0)
+    joined[0] = 0.0
+    joined[200:224] = [990.0, 992.0] * 5 + [975.0, 979.0] * 7
+    assert core._flat_samples(joined) == 24
+    assert core._flat_samples(joined, extremes=(1000.0, 0.0)) == 10
+    assert core._flat_samples(joined, extremes=(1000.0, -1000.0)) == 24
+    assert core._flat_samples(np.array([]), extremes=(1.0, 0.0)) == 0
+    assert core._flat_samples(np.full(9, np.nan), extremes=(1.0, 0.0)) == 0
+
+    # through spectra(): S001's Z record of the first event is quiet with
+    # troughs, and loud after a gap (masked, or a NaN), out of every window
+    d = dataset()
+    first = next(tr for tr in d.stream if tr.id == "XX.S001..HHZ")
+    rate, n = first.stats.sampling_rate, first.stats.npts
+    quiet = _quiet_with_troughs(rng, n, rate)
+    tail = 7700.0 * np.sin(2.0 * np.pi * 2.0 * np.arange(500) / rate)
+    gap = np.r_[quiet, 0.0, tail]
+    masked = np.ma.masked_array(gap, mask=np.arange(len(gap)) == n)
+
+    def spectra_with(data):
+        traces = [
+            Trace(data, header=dict(first.stats, npts=len(data))) if tr is first else tr
+            for tr in d.stream
+        ]
+        return source.spectra(d.catalog, Stream(traces))
+
+    every = s_spectra().sizes["spectrum"]
+    for data in (masked, np.where(np.arange(len(gap)) == n, np.nan, gap)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", source.ClippedWarning)
+            assert spectra_with(data).sizes["spectrum"] == every
+    # without the loud part, the troughs are at the record's extreme: the
+    # instrument's spectra of that event are left out
+    with pytest.warns(source.ClippedWarning, match="event/0:XX.S001..HHZ"):
+        assert spectra_with(quiet).sizes["spectrum"] < every
+    # a channel without a finite sample has no extremes, and no window
+    dead = np.full(n, np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", source.ClippedWarning)
+        spectra_with(dead)
+
+
+def test_gaps_end_plateaus():
+    """A run never crosses a gap, masked or NaN: a noisy plateau split
+    by one is judged in pieces, where its samples closed up (the gap
+    compressed away) would be one plateau again."""
+    plateau = np.tile([1000.0, 998, 999, 1001, 1000], 2)
+    x = np.r_[np.arange(30.0), plateau, np.arange(29.0, -1.0, -1.0)]
+    assert core._flat_samples(x) == 10
+    gap = np.arange(x.size) == 35
+    assert core._flat_samples(np.where(gap, np.nan, x)) == 2  # the two 1001s
+    assert core._flat_samples(x, gap) == 2
+    assert core._flat_samples(x[~gap]) == 9
+    trace = Trace(np.ma.masked_array(x, mask=gap), header=dict(sampling_rate=100.0))
+    assert source.clipped_traces(trace, clip_samples=3).flat_samples.iloc[0] == 2
+    # the plateaus of a clipped record with a gap now and then still count
+    rng = np.random.default_rng(2)
+    hard = np.clip(4000 * np.sin(2 * np.pi * np.arange(600) / 100.0), -1000, 1000)
+    noisy = np.round(hard + rng.normal(0, 5, hard.size))
+    gappy = np.ma.masked_array(noisy, mask=np.arange(600) % 50 == 0)
+    assert core._flat_samples(gappy.data, gappy.mask) > 10
+
+
+def test_half_cycle_searches_are_bounded(monkeypatch):
+    """Each run's half-cycle search stops once the half cycle is too long
+    for the run to count, so the work is linear in the record, also for
+    many short runs on one long excursion (searched to its end, each run
+    would make it quadratic)."""
+    assert core._next(np.zeros(10**6, dtype=bool), 0, 1, 10) == 11
+    assert core._next(np.zeros(10**6, dtype=bool), 10**6 - 1, -1, 10) == 10**6 - 12
+    assert core._next(np.zeros(5, dtype=bool), 1, 1, 100) == 5
+    assert core._next(np.zeros(5, dtype=bool), 3, -1, 100) == -1
+    assert core._next(np.r_[False, False, True], 0, 1, 100) == 2
+    rng = np.random.default_rng(3)
+    runs = np.tile(np.r_[np.full(9, 1000.0), 900.0], 5000)
+    x = np.r_[rng.normal(0, 2, runs.size), runs + rng.normal(0, 1, runs.size)]
+    rooms = []
+    search = core._next
+
+    def spy(stop, start, step, room):
+        rooms.append(room)
+        return search(stop, start, step, room)
+
+    monkeypatch.setattr(core, "_next", spy)
+    assert core._flat_samples(x) < 10  # each run a sliver of its half cycle
+    # two searches a run, each of at most three times its length
+    assert len(rooms) > 5000 and sum(rooms) <= 12 * x.size
+
+
 def test_spectra_leave_out_clipped_instruments():
     d = dataset()
     st = _clipped(d.stream, "S001")
     with pytest.warns(source.ClippedWarning, match="S001") as caught:
         spec = source.spectra(d.catalog, st)
     assert "S001" not in caught[0].message.args[0].replace("XX.S001", "")
+    assert str(caught[0].message).startswith(
+        "4 record(s) flat-topped (at least 10 samples at or near their largest or "
+        "smallest value: clipped?) left out with their instrument's other channels: "
+    )
     assert "S001" not in spec.station.values
     assert set(spec.station.values) == set(s_spectra().station.values) - {"S001"}
     # the combined spectra of the others are unchanged
@@ -271,6 +527,10 @@ def test_wood_anderson_leaves_out_clipped_traces():
     with pytest.warns(source.ClippedWarning, match="6 record") as caught:
         wa = source.wood_anderson(st)
     assert "XX.S001..HHZ" in str(caught[0].message)
+    assert str(caught[0].message).startswith(
+        "6 record(s) flat-topped (at least 10 samples at or near their largest or "
+        "smallest value: clipped?) left out: "
+    )
     assert {tr.stats.station for tr in wa} == {tr.stats.station for tr in d.stream} - {
         "S001"
     }
@@ -312,6 +572,8 @@ def test_clipping_reads_the_window_the_spectrum_uses():
         "channel": "HHZ",
     }
     with pytest.warns(source.ClippedWarning, match="e:XX.A..HHZ"):
-        assert core._unclipped([row], [data], [1.0], 10) == []
+        assert core._unclipped([row], [data], [1.0], ["XX.A..HHZ"], 10) == []
     # no window: left to the spectrum's status
-    assert core._unclipped([dict(row, relative=(np.nan,) * 4)], [data], [1.0], 10)
+    assert core._unclipped(
+        [dict(row, relative=(np.nan,) * 4)], [data], [1.0], ["XX.A..HHZ"], 10
+    )

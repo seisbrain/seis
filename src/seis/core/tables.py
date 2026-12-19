@@ -220,10 +220,11 @@ class EventTables:
     horizontal ellipse is its coverage in two dimensions: 95 for HypoDD's
     2.4477 sigma, 68.27 for NonLinLoc's 1.5152 sigma (Hypoinverse's
     horizontal uncertainty, a largest one-sigma error, is labelled 68.27 as
-    one quantity). A program that needs a standard deviation (HASH) divides
-    a value by the Gaussian half-width of its level in its dimensions (1.96
-    at 95%, 0.6745 at 50% for one quantity; 2.4477 at 95% for an ellipse)
-    and takes a value without a level as one standard deviation.
+    one quantity). A program that needs a standard deviation (HASH;
+    NonLinLoc and polarity analysis for pick times) divides a value by the
+    Gaussian half-width of its level in its dimensions (1.96 at 95%, 0.6745
+    at 50% for one quantity; 2.4477 at 95% for an ellipse) and takes a
+    value without a level as one standard deviation.
     seis's own fields (named above) are not in QuakeML:
     ObsPy objects hold them in ``extra`` (namespace
     ``https://seisbrain.github.io/seis``, written to QuakeML as elements of

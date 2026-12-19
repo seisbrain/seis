@@ -25,6 +25,7 @@ seis-isola = { path = "../seis-isola" }
 seis-ml = { path = "../seis-ml" }
 seis-nonlinloc = { path = "../seis-nonlinloc" }
 seis-pick = { path = "../seis-pick" }
+seis-qseis = { path = "../seis-qseis" }
 seis-octo = { path = "../seis-octo" }
 seis-real = { path = "../seis-real" }
 seis-quakeml = { path = "../seis-quakeml" }

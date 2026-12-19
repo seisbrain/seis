@@ -1418,6 +1418,7 @@ dependencies = [
  "seis-nonlinloc",
  "seis-octo",
  "seis-pick",
+ "seis-qseis",
  "seis-quakeml",
  "seis-real",
  "seis-response",
@@ -1426,6 +1427,21 @@ dependencies = [
  "seis-taup",
  "seis-waveform",
  "seis-xcorr",
+]
+
+[[package]]
+name = "seis-qseis"
+version = "0.1.0"
+dependencies = [
+ "approx",
+ "libm",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "realfft",
+ "seis-greens",
+ "seis-hspec96",
+ "thiserror",
 ]
 
 [[package]]

@@ -202,7 +202,7 @@ Where seis does not follow this page yet. Each is open for a decision; none is a
 | `grow.relocate_arrays` `summary` | `mean_res_p` and `mean_res_s` are predicted − observed |
 | `grow.relocate` | the horizontal uncertainty states no confidence level |
 | `hypo.locate` | the horizontal uncertainty (Hypoinverse's ERH, the largest horizontal one-sigma error) is labelled 68.27 %, a level for one quantity: as a circle it holds 39.3–68.3 % in two dimensions, depending on the ellipse's shape |
-| `nll.locate` with pick uncertainties at a stated confidence level; `pick.polarity` | the level is ignored: the uncertainty is taken as one standard deviation |
+| `hypo.locate` with pick uncertainties at a stated confidence level | the level is ignored: the weight codes compare the uncertainty as given with `weight_thresholds` |
 | `hypo.locate_arrays` `singular_values`, `eigtol` | in Hypoinverse's s/km |
 | `nll.locate_arrays` ellipse azimuths | clockwise from the frame's y axis |
 | `hypo` `trial_depth`, `hypo.CrustModel.table` | a depth below the model top named `trial_depth`; a table taken as the file's integer codes |

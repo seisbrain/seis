@@ -514,7 +514,7 @@ def test_a_channel_without_coordinates_is_missing(dataset):
         assert used and str(cat[0].picks[0].resource_id) not in used
     bad = stations.copy()
     bad.loc[row, "elevation"] = np.nan
-    with pytest.raises(ValueError, match="station 0 has"):
+    with pytest.raises(ValueError, match=r"stations\.elevation\[0\]: must be "):
         locate(cat, bad, dataset.model)
 
 

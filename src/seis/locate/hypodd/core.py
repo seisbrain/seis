@@ -17,7 +17,7 @@ from seis._seis import hypodd as _hypodd
 from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._params import Defaults
+from seis.core._params import Defaults, reject_unknown
 from seis.core.select import phase_codes
 from seis.core.stations import StationsLike
 from seis.core.velocity import check_layered_model, require_1d
@@ -515,6 +515,7 @@ def travel_times(
     receiver_x,
     receiver_y,
     receiver_depth,
+    **kwargs,
 ) -> dict[str, np.ndarray]:
     """
     First-arrival rays through a layered model, as HypoDD traces them.
@@ -538,6 +539,8 @@ def travel_times(
         North offsets of the receivers (m).
     receiver_depth : array_like
         Depths of the receivers (m below sea level; at elevation e m, -e).
+    **kwargs
+        Unknown keywords raise ``TypeError``.
 
     Returns
     -------
@@ -568,6 +571,8 @@ def travel_times(
     never traces such paths, because it raises stations below the top of the model to
     the top.
     """
+    # (Python names source_depth where source_z was given in its place.)
+    reject_unknown("travel_times", kwargs)
     velocity_model = model_path(velocity_model)
     require_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
     model = check_layered_model(velocity_model)

@@ -17,37 +17,25 @@ pub enum ErrorKind {
     Unsupported,
 }
 
+impl std::fmt::Display for ErrorKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Malformed => "malformed XML",
+            Self::NotStationXml => "not StationXML",
+            Self::Invalid => "invalid StationXML",
+            Self::Unsupported => "unsupported StationXML",
+        })
+    }
+}
+
+impl seis_xml::Format for ErrorKind {
+    const MALFORMED: Self = Self::Malformed;
+    const UNSUPPORTED: Self = Self::Unsupported;
+    const NAMESPACE: &'static str = "http://www.fdsn.org/xml/station/1";
+}
+
 /// A document that was not read, with the byte offset of the cause.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{}: {message} (at byte {position})", kind_name(*kind))]
-pub struct Error {
-    /// What kind of problem.
-    pub kind: ErrorKind,
-    /// The byte offset in the document.
-    pub position: usize,
-    /// What was wrong.
-    pub message: String,
-}
-
-fn kind_name(kind: ErrorKind) -> &'static str {
-    match kind {
-        ErrorKind::Malformed => "malformed XML",
-        ErrorKind::NotStationXml => "not StationXML",
-        ErrorKind::Invalid => "invalid StationXML",
-        ErrorKind::Unsupported => "unsupported StationXML",
-    }
-}
-
-impl Error {
-    /// An error of `kind` at `position`.
-    pub fn new(kind: ErrorKind, position: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind,
-            position,
-            message: message.into(),
-        }
-    }
-}
+pub type Error = seis_xml::XmlError<ErrorKind>;
 
 /// Result of the reader.
 pub type Result<T> = std::result::Result<T, Error>;

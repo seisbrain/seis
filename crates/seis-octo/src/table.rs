@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use ndarray::Array2;
-pub use seis_nonlinloc::Solver;
+pub use seis_eikonal::Solver;
 
 use crate::error::{PyOctoError, Result};
 use crate::model::Phase;
@@ -177,10 +177,8 @@ impl TravelTimeTable {
             let hs = Array2::from_shape_fn((nx, nz), |(_, k)| delta / v[k.min(nz - 2)]);
             let src = [0.0, source as f64];
             let t = match solver {
-                Solver::PodvinLecomte => seis_nonlinloc::plfd::podvin_lecomte_2d(hs.view(), src)?,
-                Solver::FastMarching => {
-                    seis_nonlinloc::fmm::fast_marching_2d(hs.view(), src, true)?
-                }
+                Solver::PodvinLecomte => seis_eikonal::plfd::podvin_lecomte_2d(hs.view(), src)?,
+                Solver::FastMarching => seis_eikonal::fmm::fast_marching_2d(hs.view(), src, true)?,
             };
             Ok(t.iter().map(|&t| f64::from(t)).collect())
         };
@@ -448,7 +446,7 @@ fn check_shape(nx: usize, nz: usize, delta: f64) -> Result<()> {
             "a table needs at least 2 nodes per axis, not {nx} x {nz}"
         )));
     }
-    seis_core::limits::checked_product("the table nodes", &[nx, nz], MAX_TABLE_NODES)?;
+    seis_check::checked_product("the number of table nodes", &[nx, nz], MAX_TABLE_NODES)?;
     // no value: a table file holds km, seis's API m
     if !(delta.is_finite() && delta > 0.0) {
         return Err(PyOctoError::Table(

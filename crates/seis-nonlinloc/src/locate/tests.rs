@@ -1,6 +1,7 @@
 use std::sync::OnceLock;
 
 use ndarray::{Array1, Array3};
+use seis_testsupport::on_threads;
 
 use super::*;
 use crate::grid::GridValues;
@@ -317,13 +318,7 @@ fn deterministic_across_thread_counts_and_batches() {
         .collect();
     let mut cfg = config(oct(), Method::EdtOtWt);
     cfg.keep_scatter = true;
-    let run = |threads: usize| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| run_events(&events, g, &cfg, None).unwrap())
-    };
+    let run = |threads: usize| on_threads(threads, || run_events(&events, g, &cfg, None).unwrap());
     let one = run(1);
     let many = run(4);
     assert_eq!(one.len(), 6);
@@ -497,11 +492,14 @@ fn parameter_errors() {
     let obs = Observations::single(arr.clone());
     let cols = obs.picks();
     let views: Vec<TravelTimeGrid> = g.iter().map(TimeGrid::view).collect();
-    // offsets are checked by seis_core::limits::check_offsets
+    // offsets are checked by seis_check::check_offsets
     for (bad, want) in [
-        (vec![0i64, 3], "must end at"),
-        (vec![1i64, cols.view().len() as i64], "must start at 0"),
-        (vec![], "at least one element"),
+        (vec![0i64, 3], "must be the number of rows"),
+        (
+            vec![1i64, cols.view().len() as i64],
+            "offsets[0]: must be 0, got 1",
+        ),
+        (vec![], "at least one value"),
     ] {
         let bad_off = Array1::from(bad);
         let ev = Events {
@@ -858,6 +856,109 @@ fn s_times_from_p_grids() {
     for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         cfg.vp_vs_ratio = Some(bad);
         assert!(cfg.validate().is_err(), "{bad}");
+    }
+}
+
+/// Locating with station delays is locating picks corrected beforehand,
+/// also where the delays change the order of the arrivals: NLLoc sorts them
+/// by the corrected times (`SortArrivalsTime`). The order matters for
+/// `EdtOtWt`, whose origin times are weighted by the pairs with the later
+/// arrivals, and for picks without absolute timing, which pair with the
+/// later picks of their own instrument only.
+#[test]
+fn delays_equal_picks_corrected_beforehand() {
+    let g = grids(TimeGridMode::Grid2D);
+    let mut plain = synthetic(g, [1.0, -2.0, 5.0], 20.0, 0);
+    for (k, a) in plain.iter_mut().enumerate() {
+        // whole 1/256 s: adding and subtracting the delays is exact
+        let late = [0.1, -0.05, 0.0, 0.3, -0.1, 0.02, -0.2][k % 7];
+        a.second = ((a.second + late) * 256.0).round() / 256.0;
+    }
+    let delays: Vec<StationDelay> = [("A", "P", 4.0), ("C", "S", -3.5), ("E", "P", 2.25)]
+        .iter()
+        .map(|&(station, phase, delay)| StationDelay {
+            station: station.into(),
+            phase: phase.into(),
+            delay,
+        })
+        .collect();
+    for relative in [false, true] {
+        if relative {
+            for a in plain.iter_mut().filter(|a| a.station == "B") {
+                a.instrument = "*rel".into();
+            }
+        }
+        let mut late = plain.clone();
+        for a in &mut late {
+            let same = |d: &&StationDelay| d.station == a.station && d.phase == a.phase;
+            a.second += delays.iter().find(same).map_or(0.0, |d| d.delay);
+        }
+        let order = |picks: &[Arrival]| {
+            let mut k: Vec<usize> = (0..picks.len()).collect();
+            k.sort_by(|&a, &b| picks[a].second.total_cmp(&picks[b].second));
+            k
+        };
+        assert_ne!(order(&plain), order(&late));
+        for method in [
+            Method::EdtOtWt,
+            Method::EdtOtWtMl,
+            Method::Edt,
+            Method::GauAnalytic,
+        ] {
+            let mut cfg = config(Search::Grid { num_scatter: 0 }, method);
+            let want = locate_one(&plain, g, &cfg);
+            cfg.delays = delays.clone();
+            let got = locate_one(&late, g, &cfg);
+            assert_eq!(got.status, Status::Located);
+            let of = |l: &EventLocation| {
+                // a pick without absolute timing has no residual (NaN)
+                let residual = |r: f64| (!r.is_nan()).then_some(r);
+                let a = l.arrivals.iter();
+                (
+                    (l.hypocenter, l.origin_time, l.rms, l.prob_max),
+                    (l.expectation, l.covariance),
+                    a.map(|a| (a.pick, residual(a.residual), a.weight))
+                        .collect::<Vec<_>>(),
+                )
+            };
+            assert_eq!(of(&got), of(&want), "{method:?}, relative {relative}");
+        }
+    }
+}
+
+/// Two arrivals with the same time less their delays keep the order of the
+/// times as picked at any date: in epoch seconds 16.425 s - 0.3 s is
+/// 16.125 s in 1970 but 16.12499995 s in 2025. One of the two picks is
+/// 0.18 s early, so that their order changes the variance of the origin
+/// times and the solution.
+#[test]
+fn delays_that_make_times_equal_keep_the_order_of_the_times_as_picked() {
+    let g = grids(TimeGridMode::Grid2D);
+    let (c, d) = (2, 3);
+    for day in [0, 20089] {
+        let mut plain = synthetic(g, [1.0, -2.0, 5.0], 13.8036, day);
+        plain.truncate(5); // the P picks
+        assert!((plain[c].second - 16.125).abs() < 0.01);
+        assert!((plain[d].second - 16.3036).abs() < 0.01);
+        plain[c].second = 16.125;
+        plain[d].second = 16.125;
+        let mut late = plain.clone();
+        late[d].second = 16.425;
+        let mut cfg = config(Search::Grid { num_scatter: 0 }, Method::EdtOtWt);
+        let want = locate_one(&plain, g, &cfg);
+        let mut swapped = plain.clone();
+        swapped.swap(c, d);
+        let other = locate_one(&swapped, g, &cfg);
+        let change = other.prob_max / want.prob_max - 1.0;
+        assert!(change.abs() > 1e-3, "{change:e}");
+        cfg.delays = vec![StationDelay {
+            station: plain[d].station.clone(),
+            phase: plain[d].phase.clone(),
+            delay: 0.3,
+        }];
+        let got = locate_one(&late, g, &cfg);
+        assert_eq!(got.hypocenter, want.hypocenter, "day {day}");
+        approx::assert_relative_eq!(got.prob_max, want.prob_max, max_relative = 1e-5);
     }
 }
 
@@ -1351,4 +1452,15 @@ fn location_pins_catch_changes() {
     assert!(changed("scatter0", &|v| {
         crate::testutil::nudge_two_unsampled(v)
     }));
+}
+
+#[test]
+fn any_finite_correlation_length_is_valid() {
+    // (1e306 km is infinite in metres.)
+    let mut c = config(oct(), Method::GauAnalytic);
+    c.gaussian.corr_len = 1e306;
+    c.validate().unwrap();
+    c.gaussian.corr_len = f64::INFINITY;
+    let err = c.validate().unwrap_err().to_string();
+    assert_eq!(err, "LOCGAU corr_len: must be finite, got inf");
 }

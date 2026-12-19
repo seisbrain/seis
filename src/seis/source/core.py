@@ -1302,6 +1302,7 @@ def fit_spectra_arrays(
     max_misfit=None,
     energy_freqmin=None,
     energy_freqmax=None,
+    **kwargs,
 ) -> dict[str, np.ndarray]:
     """
     Source-model fits of displacement spectra and their source
@@ -1336,12 +1337,15 @@ def fit_spectra_arrays(
         As for `fit_spectra()`.
     mw_variability, max_misfit, energy_freqmin, energy_freqmax : optional
         As for `fit_spectra()`.
+    **kwargs
+        Unknown keywords raise ``TypeError``.
 
     Returns
     -------
     dict of numpy.ndarray
         The columns of `fit_spectra()` from ``status`` on.
     """
+    reject_unknown("fit_spectra_arrays", kwargs, _REPLACED)
     params = DEFAULTS.collect(locals(), _FIT)
     if phase is not None:
         params["phase"] = phase

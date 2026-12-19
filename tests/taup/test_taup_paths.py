@@ -890,7 +890,7 @@ def test_nearly_equal_depths_are_one(synthetic):
     df = taup.pierce_points(synthetic.catalog[:1], chans, CRUST, extra_depths=[-99.9])
     ends = df.groupby("arrival")["point_depth"].last()
     assert len(ends) and (ends == 0.0 - (100.1 - 0.2)).all()
-    with pytest.raises(ValueError, match="extra_depths is 65, more than the limit 64"):
+    with pytest.raises(ValueError, match="extra_depths: must be at most 64, got 65"):
         taup.pierce_points_arrays(0.0, 3e6, extra_depths=np.arange(65) * 1000.0)
     assert taup.LIMITS["max_extra_depths"] == 64
 

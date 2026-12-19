@@ -4,9 +4,10 @@
 use super::archive::ArchiveEvent;
 use super::files::{DelayRecord, StationRecord};
 use super::fortran::pad_chars;
-use crate::error::{HypoError, invalid};
+use crate::error::HypoError;
 use crate::input::{Picks, Stations, Trials};
 use ndarray::aview1;
+use seis_check::within;
 use std::collections::HashMap;
 
 /// Number of letters compared when matching phase lines to stations (the
@@ -37,12 +38,7 @@ impl Letters {
         .into_iter()
         .enumerate()
         {
-            if !(0..=width).contains(&n) {
-                return Err(invalid(format!(
-                    "{name} letters must be between 0 and {width}, got {n}"
-                )));
-            }
-            out[k] = n as usize;
+            out[k] = within(&format!("{name} letters"), n, 0, width)? as usize;
         }
         Ok(out)
     }

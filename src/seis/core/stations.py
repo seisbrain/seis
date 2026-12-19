@@ -582,7 +582,8 @@ class StationLookup:
         with one `seis.warnings.StationPositionWarning` naming the
         stations. -1 only where the row's own channel, or every channel of
         the station, has no finite latitude and longitude, and where the
-        station is not listed.
+        station is not listed. A time outside the epochs of the row's own
+        channel falls back to the station, as in `resolve()`.
         """
         found = self._find(rows, times)
         located = np.append(self.located, False)[found.receiver]

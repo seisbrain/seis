@@ -18,8 +18,8 @@ Stations are read in parallel on the current rayon pool when asked (`seis._seis.
 
 ## Values
 
-- Numbers follow Python's `float()` and `int()` on `str` (underscores, `inf`, `nan`, surrounding whitespace), exactly for ASCII text (`text.rs`). Element text follows lxml's `element.text` (the text before the first child node; CDATA and references included).
-- Dates `YYYY-MM-DD` and `YYYY-MM-DDThh:mm:ss[.ffffff][Z]` are converted in Rust to nanoseconds as `UTCDateTime` converts them (`time.rs`, checked against `UTCDateTime` in `test_inventory_stationxml_bindings.py::test_dates_like_utcdatetime`); every other form is left as text and converted by Python with `UTCDateTime`, with `_attr2obj`'s rule (`None` when it raises).
+- Numbers follow Python's `float()` and `int()` on `str` (underscores, `inf`, `nan`, surrounding whitespace), exactly for ASCII text (`crates/seis-xml/src/text.rs`). Element text follows lxml's `element.text` (the text before the first child node; CDATA and references included).
+- Dates `YYYY-MM-DD` and `YYYY-MM-DDThh:mm:ss[.ffffff][Z]` are converted in Rust to nanoseconds as `UTCDateTime` converts them (`crates/seis-xml/src/date.rs`, checked against `UTCDateTime` in `test_inventory_stationxml_bindings.py::test_dates_like_utcdatetime`); every other form is left as text and converted by Python with `UTCDateTime`, with `_attr2obj`'s rule (`None` when it raises).
 - `-0.0` in a pole or zero is read as `+0.0` (ObsPy's `real or 0`).
 
 ## Strictness: what is left to ObsPy

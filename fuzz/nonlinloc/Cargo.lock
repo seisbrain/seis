@@ -248,6 +248,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-check"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "seis-core"
 version = "0.1.0"
 dependencies = [
@@ -258,12 +265,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-eikonal"
+version = "0.1.0"
+dependencies = [
+ "ndarray",
+ "thiserror",
+]
+
+[[package]]
 name = "seis-nonlinloc"
 version = "0.1.0"
 dependencies = [
  "ndarray",
  "rayon",
+ "seis-check",
  "seis-core",
+ "seis-eikonal",
  "thiserror",
 ]
 

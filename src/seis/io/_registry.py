@@ -16,8 +16,9 @@ import functools
 import pandas as pd
 
 from seis.core._params import reject_unknown
+from seis.exceptions import FormatError
 from seis.io import _models, _obspy, grid, quakeml, stationxml, table, xarray
-from seis.io._format import KINDS, Format, FormatError
+from seis.io._format import KINDS, Format
 from seis.io._source import Source
 
 

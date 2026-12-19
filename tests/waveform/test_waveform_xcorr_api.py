@@ -30,6 +30,7 @@ from seis.core._relative import (
     pick_pairs,
     travel_time_differences,
 )
+from seis.warnings import MissingWaveformWarning
 
 KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
 #: The columns of a correlation table, in the order of the shared schema.
@@ -148,7 +149,7 @@ def test_pair_selection_and_channels():
         warnings.simplefilter("error")
         p_only = wf.correlation_differential_times(noisy, st, channels={"S": ""})
     assert set(p_only["phase"]) == {"P"}
-    with pytest.warns(wf.MissingWaveformWarning, match="without a trace"):
+    with pytest.warns(MissingWaveformWarning, match="without a trace"):
         no_p = wf.correlation_differential_times(noisy, st, channels={"P": "X"})
     assert set(no_p["phase"]) == {"S"}
     best = wf.correlation_differential_times(noisy, st, combine="best")
@@ -191,7 +192,7 @@ def test_traces_are_matched_by_location_band_and_time():
     for ev in located:
         for pick in ev.picks:
             pick.waveform_id.location_code = "00"
-    with pytest.warns(wf.MissingWaveformWarning, match="without a trace"):
+    with pytest.warns(MissingWaveformWarning, match="without a trace"):
         assert len(wf.correlation_differential_times(located, st)) == 0
     for tr in st:
         tr.stats.location = "00"
@@ -214,14 +215,14 @@ def test_missing_and_partial_waveforms():
     assert len(wf.correlation_differential_times(noisy, gappy)) == len(full)
     # Short traces: windows outside them.
     short = st.copy().trim(endtime=st[0].stats.starttime + 1)
-    with pytest.warns(wf.MissingWaveformWarning, match="not measured") as rec:
+    with pytest.warns(MissingWaveformWarning, match="not measured") as rec:
         assert len(wf.correlation_differential_times(noisy, short)) == 0
     assert len(rec) == 1
     # One trace with NaN, another resampled: counted by reason.
     odd = st.copy()
     odd[0].data[:] = np.nan
     odd[1].stats.sampling_rate = 50.0
-    with pytest.warns(wf.MissingWaveformWarning) as rec:
+    with pytest.warns(MissingWaveformWarning) as rec:
         part = wf.correlation_differential_times(noisy, odd)
     assert "non-finite" in str(rec[0].message)
     assert 0 < len(part) < len(full)
@@ -246,7 +247,7 @@ def test_pairs_at_different_rates_are_measured_at_the_slower_rate():
     assert {tr.stats.sampling_rate for tr in mixed} == {40.0, 100.0}
     before = [tr.copy() for tr in mixed]
     with warnings.catch_warnings():
-        warnings.simplefilter("error", wf.MissingWaveformWarning)
+        warnings.simplefilter("error", MissingWaveformWarning)
         out = wf.correlation_differential_times(noisy, mixed)
     assert [tr.stats.sampling_rate for tr in mixed] == [
         tr.stats.sampling_rate for tr in before
@@ -280,7 +281,7 @@ def test_missing_stations_are_counted_apart_from_missing_event_traces():
             and not (tr.stats.station == gap and tr.stats.starttime == first)
         ]
     )
-    with pytest.warns(wf.MissingWaveformWarning) as rec:
+    with pytest.warns(MissingWaveformWarning) as rec:
         out = wf.correlation_differential_times(noisy, partial)
     assert len(rec) == 1
     message = str(rec[0].message)

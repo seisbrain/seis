@@ -16,22 +16,27 @@ import pandas as pd
 import pytest
 import xarray as xr
 from _timing import best_times
-from obsplus.events import schema as sc
 from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import seis
+from seis.core import _pydantic as sc
 from seis.core import _relative as relative
 from seis.core import select, to_obspy, traveltime, velocity
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core.velocity import (
     layer_nodes,
     layered_model,
     velocity_at,
 )
 from seis.test.reference import _events as events
+from seis.warnings import (
+    DuplicateWarning,
+    EventSkippedWarning,
+    MissingCorrelationWarning,
+    TimeOutOfRangeWarning,
+)
 
 
 class TestEvents:
@@ -75,11 +80,11 @@ class TestEvents:
             picks=[pick], origins=[ev.Origin(time=UTCDateTime(1500, 1, 1))]
         )
         # The default: an unreadable reference origin leaves the event out.
-        with pytest.warns(aw.EventSkippedWarning):
+        with pytest.warns(EventSkippedWarning):
             assert len(events.pick_table(event)) == 0
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
-            with pytest.warns(aw.TimeOutOfRangeWarning):
+            warnings.simplefilter("error", EventSkippedWarning)
+            with pytest.warns(TimeOutOfRangeWarning):
                 table = events.pick_table(event, need_origin=False)
         assert table["pick_id"].tolist() == [pick.resource_id.id]
 
@@ -315,7 +320,7 @@ class TestRelative:
         full = relative.catalog_differential_times(cat, max_separation=1e6)
         first = cat.events[0]
         first.preferred_origin().depth = None
-        with pytest.warns(aw.EventSkippedWarning, match="without an origin depth") as w:
+        with pytest.warns(EventSkippedWarning, match="without an origin depth") as w:
             dt = relative.catalog_differential_times(cat, max_separation=1e6)
         assert len(w) == 1 and first.resource_id.id in str(w[0].message)
         gone = first.resource_id.id
@@ -755,7 +760,7 @@ class TestPickTableGuarantees:
         # A reference origin time out of range: the event is left out.
         bad.origins[0].time = UTCDateTime(2500, 1, 1)
         doubled = cat + cat.copy()
-        with pytest.warns(aw.EventSkippedWarning):
+        with pytest.warns(EventSkippedWarning):
             table = events.pick_table(doubled)
         index = table["event_index"].to_numpy()
         assert (index >= 0).all() and (np.diff(index) >= 0).all()
@@ -770,7 +775,7 @@ class TestPickTableGuarantees:
         cat = to_obspy(small_synthetic.catalog)
         bad = cat.events[1]
         bad.picks.append(copy.deepcopy(bad.picks[0]))  # the same id again
-        with pytest.warns(aw.DuplicateWarning, match=re.escape(bad.resource_id.id)):
+        with pytest.warns(DuplicateWarning, match=re.escape(bad.resource_id.id)):
             table = events.pick_table(cat)
         assert set(table["event_index"]) == set(range(len(cat)))
         rows = table[table["event_index"] == 1]
@@ -958,7 +963,7 @@ class TestGrowClustInputs:
         dt = relative.catalog_differential_times(small_synthetic.catalog).drop(
             columns="cc"
         )
-        with pytest.warns(aw.MissingCorrelationWarning, match="no cc column"):
+        with pytest.warns(MissingCorrelationWarning, match="no cc column"):
             write_inputs(
                 tmp_path,
                 small_synthetic.catalog,

@@ -32,14 +32,8 @@ from seis import locate
 from seis.core.grid import make_grid, station_label
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model
-from seis.locate.growclust import (
-    DEFAULTS,
-    GridSourceWarning,
-    MissingStationWarning,
-    relocate,
-    relocate_arrays,
-    relocate_tables,
-)
+from seis.locate.growclust import DEFAULTS, relocate, relocate_arrays, relocate_tables
+from seis.warnings import GridSourceWarning, MissingStationWarning
 
 
 @pytest.fixture(scope="module")
@@ -465,7 +459,7 @@ def test_nonlinloc_grid_files(tmp_path, data):
     ],
 )
 # (one distance grid serves every station, so its source is not theirs)
-@pytest.mark.filterwarnings("ignore::seis.locate.growclust.GridSourceWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.GridSourceWarning")
 def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind, legacy):
     """NonLinLoc's AZIMUTHAL_EQUIDIST, SIMPLE and SDC grids (refused before
     seis shared its projections) relocate in NonLinLoc's own formulas;

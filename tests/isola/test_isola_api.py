@@ -22,11 +22,20 @@ from isola_helpers import (
     dataset,
     records,
 )
+from shared import slow
 
 import seis
 import seis.source.isola as isola
 from seis.core import tables as T
 from seis.core.stations import channel_table
+from seis.warnings import (
+    CoarseStoreWarning,
+    EventSkippedWarning,
+    IllConditionedWarning,
+    MissingStationWarning,
+    MissingWaveformWarning,
+    PoorFitWarning,
+)
 
 
 def tensor_of(fm) -> np.ndarray:
@@ -37,7 +46,8 @@ def tensor_of(fm) -> np.ndarray:
 def run(*args, **kw):
     d = dataset()
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", isola.IsolaWarning)
+        for kind in (IllConditionedWarning, MissingWaveformWarning, PoorFitWarning):
+            warnings.simplefilter("ignore", kind)
         catalog_, stations, stream = args or (d.input, d.inventory, d.stream)
         return isola.moment_tensors(
             catalog_,
@@ -191,7 +201,7 @@ def test_fixed_mechanism_and_its_reverse():
     fm = out[0].preferred_focal_mechanism()
     np.testing.assert_allclose(tensor_of(fm), dc, atol=2e-3 * 1e15)
     assert fm.moment_tensor.inversion_type == "double couple"
-    with pytest.warns(isola.EventSkippedWarning, match="negative moment"):
+    with pytest.warns(EventSkippedWarning, match="negative moment"):
         out = isola.moment_tensors(
             catalog(),
             STATIONS,
@@ -253,8 +263,8 @@ def test_station_settings_and_warnings(monkeypatch):
 
     monkeypatch.setattr(IC, "records", keep)
     with (
-        pytest.warns(isola.MissingStationWarning, match="XX.Q"),
-        pytest.warns(isola.MissingWaveformWarning, match="XX.A"),
+        pytest.warns(MissingStationWarning, match="XX.Q"),
+        pytest.warns(MissingWaveformWarning, match="XX.A"),
     ):
         out = isola.moment_tensors(
             d.input,
@@ -279,14 +289,14 @@ def test_skipped_events_and_poor_fits():
     d = dataset()
     cat = catalog(2)
     cat[1].origins[0].depth = None
-    with pytest.warns(isola.EventSkippedWarning, match="position"):
+    with pytest.warns(EventSkippedWarning, match="position"):
         out = isola.moment_tensors(
             cat, STATIONS, None, d.stream, store=d.store, **QUICK
         )
     assert len(out[1].focal_mechanisms) == 0
     with (
-        pytest.warns(isola.EventSkippedWarning, match="no usable station"),
-        pytest.warns(isola.MissingWaveformWarning, match="5 station"),
+        pytest.warns(EventSkippedWarning, match="no usable station"),
+        pytest.warns(MissingWaveformWarning, match="5 station"),
     ):
         isola.moment_tensors(
             catalog(),
@@ -296,7 +306,7 @@ def test_skipped_events_and_poor_fits():
             store=d.store,
             **QUICK,
         )
-    with pytest.warns(isola.EventSkippedWarning, match="below the model"):
+    with pytest.warns(EventSkippedWarning, match="below the model"):
         isola.moment_tensors(
             catalog(),
             STATIONS,
@@ -312,9 +322,9 @@ def test_skipped_events_and_poor_fits():
             for tr in d.stream
         ]
     )
-    with pytest.warns(isola.PoorFitWarning, match="variance reduction"):
+    with pytest.warns(PoorFitWarning, match="variance reduction"):
         isola.moment_tensors(catalog(), STATIONS, None, noisy, store=d.store, **QUICK)
-    with pytest.warns(isola.IllConditionedWarning, match="condition number"):
+    with pytest.warns(IllConditionedWarning, match="condition number"):
         isola.moment_tensors(
             catalog(),
             STATIONS,
@@ -329,8 +339,6 @@ def test_skipped_events_and_poor_fits():
 def test_trial_grids_and_mapping_streams():
     """A 3 x 3 grid of nodes 1 km apart (between the store's distances,
     hence the warning) finds the epicentre; streams by event id."""
-    from seis.greens import CoarseStoreWarning
-
     d = dataset()
     with pytest.warns(CoarseStoreWarning):
         out = run(
@@ -366,7 +374,7 @@ def test_store_from_the_velocity_model():
     )
     fm = out[0].preferred_focal_mechanism()
     assert fm.moment_tensor.variance_reduction > 95.0
-    with pytest.warns(isola.EventSkippedWarning, match="quarter"):
+    with pytest.warns(EventSkippedWarning, match="quarter"):
         isola.moment_tensors(
             catalog(), STATIONS, MODEL, d.stream, **(QUICK | dict(freqmax=0.9))
         )
@@ -486,10 +494,10 @@ def test_store_of_a_station_near_the_epicentre():
         mode="full",
     )
     with warnings.catch_warnings():
-        warnings.simplefilter("error", greens.CoarseStoreWarning)
-        warnings.simplefilter("error", isola.PoorFitWarning)
+        warnings.simplefilter("error", CoarseStoreWarning)
+        warnings.simplefilter("error", PoorFitWarning)
         # CN 16: the near station's large amplitudes dominate
-        warnings.simplefilter("ignore", isola.IllConditionedWarning)
+        warnings.simplefilter("ignore", IllConditionedWarning)
         out = isola.moment_tensors(catalog(), stations, MODEL, stream, **kw)
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
@@ -508,7 +516,7 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
     distances an eighth of the wavelength apart whatever the depth, with
     a `CoarseStoreWarning` naming the event; if that fails too, the
     error names the event, its stations and both refusals."""
-    from seis.greens import CoarseStoreWarning, hspec96
+    from seis.greens import hspec96
 
     d = dataset()
     kw = QUICK | dict(depths=[4000.0, TRUE_DEPTH], n_samples=0, n_bootstrap=0)
@@ -537,6 +545,7 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
     assert message.count("8e9") == 2 and f"on {asked[-1]} distances" in message
 
 
+@slow  # half a minute; test_store_beyond_hspec96s_limit fakes the refusal
 def test_regional_store_at_1_hz(monkeypatch):
     """20 stations 10 to 300 km away, a 5 x 5 grid at 2 km, 11 depths
     from 4 km, 0.1 Hz, records at 1 Hz and 300 s: the store hspec96
@@ -665,7 +674,7 @@ def test_noise_covariance_and_receiver_depth():
         [tr.trim(T0 - 110) if tr.stats.station == first else tr for tr in noisy]
     )
     with pytest.warns(
-        isola.MissingWaveformWarning,
+        MissingWaveformWarning,
         match=rf"XX\.{first} \(.*: 220 samples, others up to 241; a window is 200\)",
     ):
         isola.moment_tensors(
@@ -677,7 +686,7 @@ def test_noise_covariance_and_receiver_depth():
             covariance="noise",
             **QUICK | dict(n_samples=0, n_bootstrap=0),
         )
-    with pytest.warns(isola.MissingWaveformWarning, match=r"5 station.*noise before"):
+    with pytest.warns(MissingWaveformWarning, match=r"5 station.*noise before"):
         isola.moment_tensors(
             catalog(),
             STATIONS,
@@ -721,7 +730,7 @@ def test_records_need_one_rate_and_aligned_components():
         [a[0].replace_stats(starttime=a[0].stats.starttime + 0.3), *a[1:]]
     )
     for bad in (slow, late):
-        with pytest.warns(isola.MissingWaveformWarning, match="XX.A"):
+        with pytest.warns(MissingWaveformWarning, match="XX.A"):
             out = isola.moment_tensors(
                 catalog(), STATIONS, None, bad + other, store=d.store, **QUICK
             )
@@ -880,7 +889,7 @@ def test_records_take_aligned_traces_at_one_position():
     """Of covering segments, the first three that align (not the first of
     each component); a receiver whose rows disagree on its position, or
     whose epoch ends at the origin time, is left out."""
-    from seis.core.warnings import StationPositionWarning
+    from seis.warnings import StationPositionWarning
 
     a = dataset().stream.select(station="A")
     z, n, e = (a.select(component=c)[0] for c in "ZNE")
@@ -918,7 +927,7 @@ def test_records_take_aligned_traces_at_one_position():
 def test_components_at_different_positions():
     """A station whose three channels are at different positions is not
     used, with one warning."""
-    from seis.core.warnings import StationPositionWarning
+    from seis.warnings import StationPositionWarning
 
     d = dataset()
     a = d.stream.select(station="A")

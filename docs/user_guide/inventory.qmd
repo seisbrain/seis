@@ -99,7 +99,7 @@ print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 | `output="DISP"` or `"ACC"` on a pressure, voltage or counts response integrates it as velocity | `ValueError`; use `output="DEF"` (`"VEL"` returns the response as it is) |
 | analog coefficient stages evaluated as digital filters; response-list phase with 360° spikes | evaluated correctly |
 | responses whose stages do not chain are refused | evaluated |
-| a warning per trace | one `seis.inventory.ResponseWarning` per kind and call |
+| a warning per trace | one `seis.warnings.ResponseWarning` per kind and call |
 | changing a station's `site`, comments or equipment in a `select` result changes the inventory it came from | it does not (channels and responses are shared, as in ObsPy) |
 
 `legacy_obspy=True` runs ObsPy's own code. All differences: [About instrument responses](../about/inventory.qmd#differences-from-obspy).

@@ -18,7 +18,7 @@ from shared import SAMPLE_SEED, as_kind
 
 from seis.core import _schema as schema
 from seis.core import tables as T
-from seis.core import warnings as aw
+from seis.warnings import SeisWarning
 
 
 class Draws(shared.Draws):
@@ -100,7 +100,7 @@ def _round_trip(frame, output) -> bool:
     """Check one frame; True when it reached the converters with a time."""
     try:
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", aw.SeisWarning)
+            warnings.simplefilter("ignore", SeisWarning)
             t = T.to_tables({"picks": frame})
     except (TypeError, ValueError):
         return False
@@ -220,8 +220,9 @@ def test_no_validation_or_deepcopy(monkeypatch):
     import pydantic
     import pydantic.main
     from _rich import rich_catalog
-    from obsplus.events import schema as sc
     from obspy.core import event as ev
+
+    from seis.core import _pydantic as sc
 
     def forbidden(*args, **kwargs):
         raise AssertionError("per-object validation or copy")

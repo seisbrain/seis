@@ -25,7 +25,6 @@ from octo_helpers import (
 )
 
 import seis.associate.octo as po
-import seis.io as sio
 from seis.associate.octo import compat
 from seis.associate.octo import core as core_module
 from seis.associate.octo.models import _adjust_depth_velocity, _node_velocities
@@ -35,6 +34,8 @@ from seis.core.proj import Projection
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.examples import load, make_synthetic
+from seis.exceptions import FormatError
+from seis.warnings import CompatWarning, MissingStationWarning, PickSkippedWarning
 
 
 @pytest.fixture(scope="module")
@@ -492,7 +493,7 @@ class TestResolveModel:
         # a path is a velocity model file, never a table (file or directory,
         # one without a name too)
         for path in (tmp_path / "t", str(tmp_path / "t"), tmp_path, Path(".")):
-            with pytest.raises(sio.FormatError, match=r"TravelTimeTable\.read"):
+            with pytest.raises(FormatError, match=r"TravelTimeTable\.read"):
                 po.resolve_model(path)
         kw = dict(xdist=20000.0, zdist=10000.0)
         assert po.resolve_model(layered, **kw).kind == "table"
@@ -632,8 +633,8 @@ class TestArraysAndFrames:
         picks.loc[0, "station"] = "XX.NOPE."
         picks.loc[1, "phase"] = "X"
         with (
-            pytest.warns(po.MissingStationWarning, match="NOPE"),
-            pytest.warns(po.PickSkippedWarning, match="X"),
+            pytest.warns(MissingStationWarning, match="NOPE"),
+            pytest.warns(PickSkippedWarning, match="X"),
         ):
             _, a = po.associate_tables(
                 picks, stations, (VP_M, VS_M), **limits_m(stations), **SMALL
@@ -660,11 +661,11 @@ class TestArraysAndFrames:
         assert lag <= pd.Timedelta(1, "us")
         pd.testing.assert_frame_equal(c.drop(columns="time"), a.drop(columns="time"))
         core = picks.assign(phase=np.where(picks.index < 10, "PKP", picks["phase"]))
-        with pytest.warns(po.PickSkippedWarning, match="PKP"):
+        with pytest.warns(PickSkippedWarning, match="PKP"):
             _, d = po.associate_tables(core, stations, (VP_M, VS_M), **kw)
         assert not set(range(10)) & set(d["pick_idx"])
         untimed = picks.assign(time=np.where(picks.index < 3, np.nan, picks["time"]))
-        with pytest.warns(po.PickSkippedWarning, match="without a time"):
+        with pytest.warns(PickSkippedWarning, match="without a time"):
             _, e = po.associate_tables(untimed, stations, (VP_M, VS_M), **kw)
         assert not {0, 1, 2} & set(e["pick_idx"])
 
@@ -1149,7 +1150,7 @@ class TestCatalog:
                 picks, dataset.inventory, (6000.0, 3500.0), depth_range=(0, 30000.0)
             )
         kinds = {type(x.message) for x in w}
-        assert {po.PickSkippedWarning, po.MissingStationWarning} <= kinds
+        assert {PickSkippedWarning, MissingStationWarning} <= kinds
         assert len(cat.events) == len(dataset.truth)
 
     def test_nothing_to_associate(self, dataset):
@@ -1327,7 +1328,7 @@ class TestOctoAssociator:
                 "n_threads": 1,
             },
         )
-        with pytest.warns(compat.PyOctoCompatWarning, match="after 2 second pass"):
+        with pytest.warns(CompatWarning, match="after 2 second pass"):
             events, assignments = two_pass.associate(picks, stations)
         assert len(events) == len(truth)
         assert events["time"].is_monotonic_increasing
@@ -1345,7 +1346,7 @@ class TestOctoAssociator:
             _assoc(second_pass_overwrites={"bogus": 1}).associate(picks, stations)
 
     def test_pick_count_warnings(self):
-        with pytest.warns(compat.PyOctoCompatWarning) as w:
+        with pytest.warns(CompatWarning) as w:
             _assoc(n_picks=2, n_p_picks=2, n_s_picks=2, n_p_and_s_picks=3)
         assert len(w) == 4
 
@@ -1387,7 +1388,7 @@ class TestOctoAssociator:
             bare.transform_stations(stations)
         with pytest.raises(ValueError, match="CRS is not set"):
             bare.transform_events(ev)
-        with pytest.warns(compat.PyOctoCompatWarning):
+        with pytest.warns(CompatWarning):
             compat.OctoAssociator.get_crs(
                 pd.DataFrame({"latitude": [0.0, 30.0], "longitude": [170.0, -150.0]})
             )

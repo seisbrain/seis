@@ -16,8 +16,8 @@ import obspy
 from obspy.core.inventory import PolynomialResponseStage, Response
 
 from seis._seis import response as _rs
+from seis.exceptions import _Unrecognised
 from seis.inventory._compile import (
-    Unrecognised,
     compile_any,
     resolve,
     warn,
@@ -37,20 +37,20 @@ def _real(data: np.ndarray) -> bool:
 
 
 def _stage(v: Any, name: str) -> int | None:
-    """A stage number as an int (``None`` passes); ``Unrecognised`` for a
+    """A stage number as an int (``None`` passes); ``_Unrecognised`` for a
     non-integer number, which ObsPy's code compares as it is."""
     if v is None:
         return None
     if isinstance(v, bool) or not _core._number(v):
         raise TypeError(f"{name} must be an int or None, not {type(v).__name__}")
     if not _core._int_like(v):
-        raise Unrecognised
+        raise _Unrecognised
     return int(v)
 
 
 def _check(output, water_level, pre_filt, taper, taper_fraction, kwargs):
     """The validated parameters (``ValueError``/``TypeError`` before any
-    trace is touched; ``Unrecognised`` for values ObsPy's code handles)."""
+    trace is touched; ``_Unrecognised`` for values ObsPy's code handles)."""
     unknown = sorted(set(kwargs) - _EVALRESP_KWARGS)
     if unknown:
         raise TypeError(
@@ -63,7 +63,7 @@ def _check(output, water_level, pre_filt, taper, taper_fraction, kwargs):
         )
     if water_level is not None:
         if isinstance(water_level, bool) or not _core._number(water_level):
-            raise Unrecognised
+            raise _Unrecognised
         water_level = float(water_level)
         if not math.isfinite(water_level):
             raise ValueError(f"water_level must be finite or None, not {water_level}")
@@ -71,7 +71,7 @@ def _check(output, water_level, pre_filt, taper, taper_fraction, kwargs):
         try:
             limits = [float(f) for f in pre_filt]
         except (TypeError, ValueError):
-            raise Unrecognised from None
+            raise _Unrecognised from None
         if len(limits) != 4 or not (
             all(math.isfinite(f) for f in limits)
             and limits[0] < limits[1] <= limits[2] < limits[3]
@@ -85,7 +85,7 @@ def _check(output, water_level, pre_filt, taper, taper_fraction, kwargs):
         pre_filt = None
     if taper:
         if isinstance(taper_fraction, bool) or not _core._number(taper_fraction):
-            raise Unrecognised
+            raise _Unrecognised
         if not 0.0 <= float(taper_fraction) <= 1.0:
             raise ValueError(
                 f"taper_fraction must be between 0 and 1, not {taper_fraction}"
@@ -180,7 +180,7 @@ def guarded(obj, inventory, run):
     traces = list(obj) if isinstance(obj, obspy.Stream) else [obj]
     responses = []
     for tr in traces:  # (one at a time: ObsPy's code may fail on a later one)
-        with contextlib.suppress(Unrecognised, ValueError, TypeError):
+        with contextlib.suppress(_Unrecognised, ValueError, TypeError):
             responses += resolve([tr], inventory)[0]
     saved = [
         (r, s, None if s is None else (s.value, s.frequency))
@@ -244,7 +244,7 @@ def remove_response(
             output, water_level, pre_filt, taper, taper_fraction, kwargs
         )
         responses, which, several = resolve(traces, inventory)
-    except Unrecognised:
+    except _Unrecognised:
         return None
     info = _core._processing_info(
         "remove_response",
@@ -322,7 +322,7 @@ def remove_sensitivity(traces: Sequence[obspy.Trace], inventory) -> list | None:
         return None
     try:
         responses, which, several = resolve(traces, inventory)
-    except Unrecognised:
+    except _Unrecognised:
         return None
     values = [_sensitivity(responses[which[i]], tr.id) for i, tr in enumerate(traces)]
     arrays = []

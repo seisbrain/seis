@@ -1,6 +1,6 @@
 """
 Catalog reading and result rows of `seis.locate.hypodd`, on the shared
-event tables (`seis.core.tables`): ObsPy and obsplus pydantic
+event tables (`seis.core.tables`): ObsPy and pydantic
 catalogs and event tables are all accepted.
 
 HypoDD reads event depths, layer tops and station elevations in one
@@ -21,8 +21,8 @@ import numpy as np
 import pandas as pd
 
 import seis.io as sio
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._checks import require_columns
 from seis.core._relative import (
     check_differential_times,
@@ -50,8 +50,8 @@ from seis.core.stations import (
 from seis.core.times import epoch_seconds
 from seis.core.velocity import check_layered_model, require_1d
 from seis.locate._relocated import carried_arrivals
-from seis.locate.hypodd._warnings import (
-    DataDroppedWarning,
+from seis.warnings import (
+    DifferentialTimeSkippedWarning,
     DuplicatePickWarning,
     EventSkippedWarning,
     MissingStationWarning,
@@ -196,7 +196,7 @@ def _place(inputs: Inputs, station: np.ndarray, receiver: np.ndarray) -> None:
     Put each station of ``inputs`` at the receiver of its first row
     (HypoDD has one position per station code; a station without rows
     keeps its first channel), with one
-    `seis.core.warnings.StationPositionWarning` for the stations whose rows
+    `seis.warnings.StationPositionWarning` for the stations whose rows
     have receivers at different positions.
     """
     used = pd.DataFrame({"station": station, "receiver": receiver})
@@ -257,7 +257,7 @@ def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
         else:
             reasons.append(f"no {', '.join(absent)} in its origin" if absent else "")
     rows = np.flatnonzero(usable)
-    aw.warn_events(
+    _warn.warn_events(
         EventSkippedWarning,
         "without a complete origin skipped (returned unchanged)",
         [f"{ids[i]} ({reasons[i]})" for i in range(len(ids)) if reasons[i]],
@@ -313,7 +313,7 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     event = pd.Index(inputs.event_ids).get_indexer(picks["event_id"])
     picks = picks.assign(event=event)[event >= 0]
     timed = picks["time"].notna().to_numpy()
-    aw.warn_events(
+    _warn.warn_events(
         PickSkippedWarning,
         "without a time left out",
         picks.loc[~timed, "resource_id"],
@@ -324,7 +324,7 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     station, receiver = _receivers(inputs, picks, picks["time"].to_numpy())
     known = station >= 0
     lost = picks[~known]
-    aw.warn_events(
+    _warn.warn_events(
         MissingStationWarning,
         "at stations without coordinates dropped",
         lost["network"] + "." + lost["station"],
@@ -334,7 +334,7 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     picks = picks.assign(row=station, receiver=receiver)[known]
     again = picks.duplicated(["event", "row", "phase"]).to_numpy()
     extra = picks[again]
-    aw.warn_events(
+    _warn.warn_events(
         DuplicatePickWarning,
         "left out (the first P or S pick of an event at a station is used)",
         extra["event_id"] + " " + extra["phase"] + " " + seed_ids(extra),
@@ -371,14 +371,14 @@ class Dropped:
 
     def warn(self) -> None:
         """At most one warning per cause."""
-        aw.warn_events(
-            DataDroppedWarning,
+        _warn.warn_events(
+            DifferentialTimeSkippedWarning,
             "of unknown (or skipped) events dropped",
             self.events,
             noun="differential time(s)",
             count=self.event_rows,
         )
-        aw.warn_events(
+        _warn.warn_events(
             MissingStationWarning,
             "at stations without coordinates dropped",
             self.stations,
@@ -401,7 +401,7 @@ class Dropped:
                 "1e-5 not used, as in HypoDD's user guide"
             )
         if parts:
-            aw.warn(DataDroppedWarning, "; ".join(parts))
+            _warn.warn(DifferentialTimeSkippedWarning, "; ".join(parts))
 
 
 #: Separator of network and station codes in station keys.

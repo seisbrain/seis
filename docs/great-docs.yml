@@ -239,11 +239,6 @@ reference:
         - waveform.DVV_DEFAULTS
         - waveform.DVV_LIMITS
         - waveform.DVV_STATUS
-        - waveform.CycleSkippingWarning
-        - waveform.DvvWarning
-        - waveform.MissingWaveformWarning
-        - waveform.MissingWindowWarning
-        - waveform.WaveformWarning
     - title: Inventory
       desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Trace and Stream.
       contents:
@@ -251,7 +246,6 @@ reference:
         - inventory.Inventory
         - inventory.response_spectrum
         - inventory.evalresp_frequencies
-        - inventory.ResponseWarning
     - title: Files
       desc: One reader and writer per kind of data (seis.io), whatever the file format.
       contents:
@@ -271,7 +265,6 @@ reference:
         - io.number_events
         - io.formats
         - io.detect_format
-        - io.FormatError
         - io.KINDS
     - subtitle: Format modules
       contents:
@@ -304,10 +297,6 @@ reference:
         - taup.LIMITS
         - taup.MODELS
         - taup.PROFILE_DIM
-        - taup.TaupWarning
-        - taup.PhaseSkippedWarning
-        - taup.EventSkippedWarning
-        - taup.DepthClampedWarning
     - subtitle: TauP files
       desc: TauP's model files, read as written into a profile of points.
       contents:
@@ -345,9 +334,6 @@ reference:
         - pick.POLARITY_COMMENT
         - pick.POLARITY_METHODS
         - pick.POLARITY_STATUS
-        - pick.PickSkippedWarning
-        - pick.PickWarning
-        - pick.StationSkippedWarning
     - subtitle: Deep-learning pickers
       desc: PhaseNet and EQTransformer with SeisBench's pretrained weights, run without PyTorch, and the weights.
       contents:
@@ -362,10 +348,6 @@ reference:
         - pick.weights.fetch
         - pick.weights.cache_dir
         - pick.weights.MODELS
-        - pick.ModelInputWarning
-        - pick.ModelDataSkippedWarning
-        - pick.ModelPreprocessingWarning
-        - pick.ModelComponentsWarning
     - subtitle: SeisBench
       desc: Picks, detections and characteristic functions of SeisBench's deep-learning models as seis tables and streams.
       contents:
@@ -389,9 +371,6 @@ reference:
         - associate.octo.station_tables
         - associate.octo.StationTables
         - associate.octo.DEFAULTS
-        - associate.octo.MissingStationWarning
-        - associate.octo.OctoWarning
-        - associate.octo.PickSkippedWarning
         - associate.octo.compat.OctoAssociator
         - associate.octo.compat.VelocityModel0D
         - associate.octo.compat.VelocityModel1D
@@ -406,9 +385,6 @@ reference:
         - associate.real.travel_time_table
         - associate.real.DEFAULTS
         - associate.real.LIMITS
-        - associate.real.MissingStationWarning
-        - associate.real.PickSkippedWarning
-        - associate.real.RealWarning
         - associate.real.io.read_stations
         - associate.real.io.write_stations
         - associate.real.io.read_picks
@@ -438,11 +414,6 @@ reference:
         - locate.hypoinverse.REMARKS
         - locate.hypoinverse.STATUS
         - locate.hypoinverse.HYPOINVERSE_DEFAULTS
-        - locate.hypoinverse.DuplicatePickWarning
-        - locate.hypoinverse.HypoinverseWarning
-        - locate.hypoinverse.LocationFailedWarning
-        - locate.hypoinverse.MissingStationWarning
-        - locate.hypoinverse.PickSkippedWarning
     - subtitle: Hypoinverse files
       desc: read_inputs gives the arguments of locate_arrays; the other readers give one file as written.
       contents:
@@ -471,13 +442,6 @@ reference:
         - locate.nonlinloc.STATUS
         - locate.nonlinloc.DROP_REASONS
         - locate.nonlinloc.IGNORE_REASONS
-        - locate.nonlinloc.DuplicatePickWarning
-        - locate.nonlinloc.EventSkippedWarning
-        - locate.nonlinloc.GridFailedWarning
-        - locate.nonlinloc.LocationFailedWarning
-        - locate.nonlinloc.MissingStationWarning
-        - locate.nonlinloc.NonLinLocWarning
-        - locate.nonlinloc.PickSkippedWarning
     - subtitle: NonLinLoc files
       desc: The *_inputs readers give the arguments of locate_arrays; the other readers give one file as written.
       contents:
@@ -503,15 +467,6 @@ reference:
         - locate.growclust.DEFAULTS
         - locate.growclust.LIMITS
         - locate.growclust.RESULT_COLUMNS
-        - locate.growclust.DifferentialTimeWarning
-        - locate.growclust.GridSourceWarning
-        - locate.growclust.GrowClustWarning
-        - locate.growclust.MissingCorrelationWarning
-        - locate.growclust.MissingStationWarning
-        - locate.growclust.TimeOutOfRangeWarning
-        - locate.growclust.TravelTimeWarning
-        - locate.growclust.UnknownEventWarning
-        - locate.growclust.UnusableEventWarning
     - subtitle: GrowClust files
       desc: The *_inputs readers give the tables of relocate_tables; read_catalog and read_clusters give the output files as written.
       contents:
@@ -536,13 +491,6 @@ reference:
         - locate.hypodd.PH2DT_STATUS
         - locate.hypodd.STATUS
         - locate.hypodd.CLUSTER_STATUS
-        - locate.hypodd.DataDroppedWarning
-        - locate.hypodd.DuplicatePickWarning
-        - locate.hypodd.EventSkippedWarning
-        - locate.hypodd.HypoddWarning
-        - locate.hypodd.MissingStationWarning
-        - locate.hypodd.NotRelocatedWarning
-        - locate.hypodd.PickSkippedWarning
     - subtitle: HypoDD files
       desc: read_inputs gives the keywords of relocate_tables; the other readers give one file as written.
       contents:
@@ -600,14 +548,6 @@ reference:
         - source.ENERGY_STATUS
         - source.LOCAL_STATUS
         - source.SPECTRUM_STATUS
-        - source.EnergyFailedWarning
-        - source.EventSkippedWarning
-        - source.FitFailedWarning
-        - source.MagnitudeFailedWarning
-        - source.MissingStationWarning
-        - source.MissingWaveformWarning
-        - source.SpectrumSkippedWarning
-        - source.SourceWarning
     - subtitle: HASH
       desc: First-motion and S/P amplitude ratio focal mechanisms.
       contents:
@@ -619,13 +559,6 @@ reference:
         - source.hash.DEFAULTS
         - source.hash.LIMITS
         - source.hash.STATUS
-        - source.hash.DepthClampedWarning
-        - source.hash.EventSkippedWarning
-        - source.hash.HashWarning
-        - source.hash.MechanismFailedWarning
-        - source.hash.MissingRayWarning
-        - source.hash.MissingStationWarning
-        - source.hash.RatioSkippedWarning
     - subtitle: HASH files
       desc: The input files of HASH's sample drivers, each read as written; seis.io's readers give the tables focal_mechanisms takes.
       contents:
@@ -648,12 +581,6 @@ reference:
         - source.isola.MAX_CONDITION_NUMBER
         - source.isola.MIN_VARIANCE_REDUCTION
         - source.isola.WINDOW_SAMPLES
-        - source.isola.EventSkippedWarning
-        - source.isola.IllConditionedWarning
-        - source.isola.IsolaWarning
-        - source.isola.MissingStationWarning
-        - source.isola.MissingWaveformWarning
-        - source.isola.PoorFitWarning
     - subtitle: ISOLA files
       desc: ISOLA's input and output files, read and written in seis's units.
       contents:
@@ -698,10 +625,6 @@ reference:
         - greens.LAYERED_DIMS
         - greens.MODEL_COLUMNS
         - greens.MOMENT_COMPONENTS
-        - greens.GreensWarning
-        - greens.CoarseStoreWarning
-        - greens.ShortSourceWarning
-        - greens.WavenumberCapWarning
     - subtitle: qseis
       desc: Basis traces of layered models by the reflectivity method (Wang's QSEIS).
       contents:
@@ -751,21 +674,6 @@ reference:
         - core.times.epoch_seconds
         - core.geo.gps2dist_azimuth
         - core.traveltime.first_arrival
-    - subtitle: Shared warnings
-      desc: The kinds of problem every program warns about; each program's warnings subclass SeisWarning and these.
-      contents:
-        - core.warnings.MAX_LISTED
-        - core.warnings.SeisWarning
-        - core.warnings.DepthClampedWarning
-        - core.warnings.DuplicatePickWarning
-        - core.warnings.DuplicateWarning
-        - core.warnings.EventSkippedWarning
-        - core.warnings.LocationFailedWarning
-        - core.warnings.MissingCorrelationWarning
-        - core.warnings.MissingStationWarning
-        - core.warnings.PickSkippedWarning
-        - core.warnings.StationPositionWarning
-        - core.warnings.TimeOutOfRangeWarning
     - title: Grids, projections and 3D models
       desc: Evenly sampled grids as xarray objects, map projections, and 3D velocity models shared by every program.
       contents:
@@ -806,4 +714,62 @@ reference:
         - citations.format
         - citations.cite
         - citations.Reference
-        - citations.ScanWarning
+    - title: Warnings
+      desc: Every warning seis gives (seis.warnings), in four groups to filter by; what was left out, what failed, what was adjusted and what is of doubtful quality.
+      contents:
+        - warnings.SeisWarning
+        - warnings.SkippedWarning
+        - warnings.EventSkippedWarning
+        - warnings.PickSkippedWarning
+        - warnings.DuplicatePickWarning
+        - warnings.MissingStationWarning
+        - warnings.MissingWaveformWarning
+        - warnings.MissingWindowWarning
+        - warnings.MissingRayWarning
+        - warnings.ModelDataSkippedWarning
+        - warnings.StationSkippedWarning
+        - warnings.PhaseSkippedWarning
+        - warnings.DifferentialTimeSkippedWarning
+        - warnings.RatioSkippedWarning
+        - warnings.SpectrumSkippedWarning
+        - warnings.ClippedWarning
+        - warnings.DuplicateWarning
+        - warnings.FailedWarning
+        - warnings.LocationFailedWarning
+        - warnings.MechanismFailedWarning
+        - warnings.FitFailedWarning
+        - warnings.EnergyFailedWarning
+        - warnings.MagnitudeFailedWarning
+        - warnings.GridFailedWarning
+        - warnings.DvvFailedWarning
+        - warnings.AdjustedWarning
+        - warnings.DepthClampedWarning
+        - warnings.TimeOutOfRangeWarning
+        - warnings.MissingCorrelationWarning
+        - warnings.StationPositionWarning
+        - warnings.ModelPreprocessingWarning
+        - warnings.QualityWarning
+        - warnings.SearchEdgeWarning
+        - warnings.PolarityCoverageWarning
+        - warnings.IllConditionedWarning
+        - warnings.PoorFitWarning
+        - warnings.PickUncertaintyWarning
+        - warnings.ModelComponentsWarning
+        - warnings.CycleSkippingWarning
+        - warnings.CoarseStoreWarning
+        - warnings.ShortSourceWarning
+        - warnings.WavenumberCapWarning
+        - warnings.OutsideModelWarning
+        - warnings.GridSourceWarning
+        - warnings.ResponseWarning
+        - warnings.CompatWarning
+        - warnings.CitationScanWarning
+    - title: Exceptions
+      desc: The exceptions of seis (seis.exceptions); wrong arguments raise ValueError or TypeError.
+      contents:
+        - exceptions.SeisError
+        - exceptions.FormatError
+        - exceptions.MissingOriginTimeError
+        - exceptions.GreensStoreError
+        - exceptions.ProgramNotFoundError
+        - exceptions.ProgramError

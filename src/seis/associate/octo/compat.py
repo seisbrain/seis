@@ -41,7 +41,6 @@ from typing import Any, overload
 import numpy as np
 import pandas as pd
 
-from seis.associate.octo._warnings import MissingStationWarning, PickSkippedWarning
 from seis.associate.octo.core import _associate, _merge_picks, _settings
 from seis.associate.octo.models import (
     StationTables,
@@ -54,11 +53,12 @@ from seis.associate.octo.models import (
 )
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
-from seis.core import warnings as aw
+from seis.core import _warn
 from seis.core._checks import require_columns
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
 from seis.core.select import PHASE_CODES
+from seis.warnings import CompatWarning, MissingStationWarning, PickSkippedWarning
 
 #: Metres per km: PyOcto's arguments are in km and km/s.
 _M_PER_KM = 1000.0
@@ -417,14 +417,14 @@ def _pick_codes(picks: pd.DataFrame, station_ids) -> tuple[np.ndarray, np.ndarra
     phase = np.select(
         [first == "P", first == "S"], [PHASE_CODES["P"], PHASE_CODES["S"]], -1
     )
-    aw.warn_events(
+    _warn.warn_events(
         MissingStationWarning,
         "without station information left out",
         picks["station"][station < 0].astype(str),
         noun="station(s) with picks",
     )
     other = picks["phase"][(phase < 0) & (station >= 0)].astype(str)
-    aw.warn_events(
+    _warn.warn_events(
         PickSkippedWarning,
         "not P or S left out",
         other,
@@ -515,10 +515,6 @@ _ARGUMENTS = {
     "location_split_return": 4,
     "min_pick_fraction": 0.25,
 }
-
-
-class PyOctoCompatWarning(aw.SeisWarning):
-    """A note of the PyOcto interface (PyOcto logs these)."""
 
 
 def _proj_dict(text: str) -> dict[str, Any]:
@@ -712,7 +708,7 @@ def get_crs(stations: pd.DataFrame, warning_limit_deg: float = 15.0) -> LocalCRS
 
     Warns
     -----
-    PyOctoCompatWarning
+    CompatWarning
         If the stations span more than ``warning_limit_deg``, or span the
         longitude discontinuity (the antimeridian).
     """
@@ -720,7 +716,7 @@ def get_crs(stations: pd.DataFrame, warning_limit_deg: float = 15.0) -> LocalCRS
     lon = stations["longitude"].to_numpy(dtype=float)
     min_lon, max_lon = lon.min(), lon.max()
     if max_lon - min_lon > 180:
-        aw.warn(PyOctoCompatWarning, "Projection spanning longitude discontinuity")
+        _warn.warn(CompatWarning, "Projection spanning longitude discontinuity")
         min_lon = lon[lon > 0].min()
         max_lon = lon[lon < 0].max() + 360
     lat0 = (lat.min() + lat.max()) / 2
@@ -728,8 +724,8 @@ def get_crs(stations: pd.DataFrame, warning_limit_deg: float = 15.0) -> LocalCRS
     if lon0 > 180:
         lon0 -= 360
     if max(max_lon - min_lon, lat.max() - lat.min()) > warning_limit_deg:
-        aw.warn(
-            PyOctoCompatWarning,
+        _warn.warn(
+            CompatWarning,
             f"Stations span more than {warning_limit_deg} degrees, "
             "the coordinate projection might be inaccurate.",
         )
@@ -822,7 +818,7 @@ class OctoAssociator:
 
     Warns
     -----
-    PyOctoCompatWarning
+    CompatWarning
         If a required pick count is lower than other counts imply, with the
         effective count (as PyOcto logs it).
     """
@@ -909,8 +905,8 @@ class OctoAssociator:
         ]
         for have, need, what, reason in checks:
             if have < need:
-                aw.warn(
-                    PyOctoCompatWarning,
+                _warn.warn(
+                    CompatWarning,
                     f"The required number of {what} per event ({have}) is lower than "
                     f"{reason}. The effective number of {what} required "
                     f"will be {need}.",
@@ -988,7 +984,7 @@ class OctoAssociator:
 
         Warns
         -----
-        PyOctoCompatWarning
+        CompatWarning
             If a second pass associates no more events.
         """
         if any(c not in stations.columns for c in "xyz"):
@@ -1014,8 +1010,8 @@ class OctoAssociator:
                 rest = picks_org[~picks_org["idx"].isin(assignments["pick_idx"])]
                 events2, assignments2 = _run(rest, stations, assoc, loc, settings)
                 if len(events2) == 0:
-                    aw.warn(
-                        PyOctoCompatWarning,
+                    _warn.warn(
+                        CompatWarning,
                         f"Did not associate more events after {i + 1} second pass "
                         "iterations.",
                     )
@@ -1399,7 +1395,6 @@ def _bounds(crs: LocalCRS, lat, lon, n: int = 21) -> tuple[tuple, tuple]:
 __all__ = [
     "LocalCRS",
     "OctoAssociator",
-    "PyOctoCompatWarning",
     "StationSpecificVelocityModel1D",
     "VelocityModel0D",
     "VelocityModel1D",

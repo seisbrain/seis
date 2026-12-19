@@ -41,14 +41,16 @@ CSV columns are read as text first, so codes such as location `00` and network `
 
 ## Choose the format
 
-The format comes from the extension, else from the content. `detect_format` names the format a reader would use; `format=` overrides it, and `seis.io.FormatError` (a `ValueError`) lists the candidates when no format, or several, match:
+The format comes from the extension, else from the content. `detect_format` names the format a reader would use; `format=` overrides it, and `seis.exceptions.FormatError` (a `ValueError`) lists the candidates when no format, or several, match:
 
 ```{python}
+import seis.exceptions as se
+
 print(sio.detect_format(csv.encode()))
 print(sio.detect_format(folder / "stations.csv", "stations"))
 try:
     sio.read_differential_times(b"\x00 not a table")
-except sio.FormatError as e:
+except se.FormatError as e:
     print(e)
 ```
 

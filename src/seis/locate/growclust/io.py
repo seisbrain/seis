@@ -27,11 +27,11 @@ import pyarrow as pa
 import xarray as xr
 
 from seis._seis import growclust as _growclust
-from seis.core import warnings as aw
+from seis.core import _warn
 from seis.core.select import PHASE_CODES
 from seis.core.velocity import layered_model, layered_model_from_profile
 from seis.io._source import open_source
-from seis.locate.growclust._warnings import DifferentialTimeWarning
+from seis.warnings import DifferentialTimeSkippedWarning
 
 
 def _times(seconds: np.ndarray) -> np.ndarray:
@@ -169,7 +169,7 @@ def read_xcordat_inputs(
 
     Warns
     -----
-    DifferentialTimeWarning
+    DifferentialTimeSkippedWarning
         For observations of an unknown origin time correction (OTC -999,
         as in HypoDD's dt.cc), left out as HypoDD leaves them out.
 
@@ -185,8 +185,8 @@ def read_xcordat_inputs(
     d = _growclust.parse_xcor(src.text(), src.name)
     unknown = d["otc"] == -999.0
     if unknown.any():
-        aw.warn(
-            DifferentialTimeWarning,
+        _warn.warn(
+            DifferentialTimeSkippedWarning,
             f"{int(unknown.sum())} differential time(s) of an unknown origin time "
             "correction (-999) left out",
         )

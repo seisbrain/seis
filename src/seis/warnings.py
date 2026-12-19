@@ -1,0 +1,449 @@
+"""
+The warnings of seis.
+
+Every warning class of seis is defined here, whichever function gives it::
+
+    import warnings
+
+    import seis.warnings as sw
+
+    warnings.simplefilter("error", sw.SeisWarning)  # every warning of seis
+    warnings.simplefilter("ignore", sw.PickSkippedWarning)  # one kind
+
+The classes form four groups, each with a base class to filter it by:
+
+- `SkippedWarning`: input left out; the rest of the run goes on.
+- `FailedWarning`: an item without a result.
+- `AdjustedWarning`: a value seis replaced or chose.
+- `QualityWarning`: a result kept, but suspect, or a risky setting.
+
+Two kinds, `TimeOutOfRangeWarning` and `StationPositionWarning`, are of two
+groups, as their data may be adjusted or left out.
+
+A function gives one warning per call for each reason, which counts the items
+it is about and names the first 20. To filter the warnings of one program only,
+call it inside ``warnings.catch_warnings()``.
+"""
+
+from __future__ import annotations
+
+
+class SeisWarning(UserWarning):
+    """Base class of every warning of seis."""
+
+
+# --------------------------------------------------------------------------
+# Input left out
+# --------------------------------------------------------------------------
+
+
+class SkippedWarning(SeisWarning):
+    """Input left out of a run; the rest of it goes on. Base class of the
+    warnings of what is left out."""
+
+
+class EventSkippedWarning(SkippedWarning):
+    """
+    Events left out of a run: no usable origin (a time, latitude, longitude
+    and depth) or no usable picks or stations, or an event a program cannot
+    use (the message gives the reason).
+    """
+
+
+class PickSkippedWarning(SkippedWarning):
+    """
+    Single picks left out of a run, the rest of their event used: no time,
+    an invalid uncertainty, a phase the program does not use, a time outside
+    its window, or no trace to measure (the message gives the reason).
+    """
+
+
+class DuplicatePickWarning(PickSkippedWarning):
+    """Picks of the same station and phase in one event, all but one left out."""
+
+
+class MissingStationWarning(SkippedWarning):
+    """
+    Data at stations without coordinates, left out: picks, polarities,
+    amplitudes or differential times at a station that is not listed, or
+    whose latitude or longitude is missing.
+    """
+
+
+class MissingWaveformWarning(SkippedWarning):
+    """
+    Data left out for lack of usable waveforms: no trace of a station or
+    channel, a window outside its trace, missing components, traces of
+    different sampling rates, or samples that are not finite.
+    """
+
+
+class MissingWindowWarning(SkippedWarning):
+    """
+    Traces left out of `seis.waveform.trim_to()`: without a pick of the
+    phase in their time span, with picks of more than one event in it, or
+    with a window that reaches beyond their data.
+    """
+
+
+class MissingRayWarning(SkippedWarning):
+    """
+    Polarities and S/P ratios that `seis.source.hash` leaves out (without
+    velocity models) because no arrival of their event's reference origin
+    gives a ray at their station.
+    """
+
+
+class ModelDataSkippedWarning(SkippedWarning):
+    """
+    Parts of a stream that a picking model (`seis.pick.model_pick()`) does
+    not annotate: fragments shorter than its window or misaligned, and
+    overlapping traces of one channel that disagree.
+    """
+
+
+class StationSkippedWarning(SkippedWarning):
+    """
+    Stations `seis.pick.ar_aic()` leaves out: no vertical and two horizontals
+    at the same time, or components of different sampling rates or sample
+    times.
+    """
+
+
+class PhaseSkippedWarning(SkippedWarning):
+    """
+    Phases a `seis.taup` model cannot have (a reflection or conversion at a
+    depth with no discontinuity, such as ``Pv410p`` in a crustal model or
+    ``Pb`` without a Conrad, or a surface wave of no speed, ``0kmps``), or
+    whose arrivals, ray paths or pierce points cannot be computed, left out.
+    """
+
+
+class DifferentialTimeSkippedWarning(SkippedWarning):
+    """
+    Differential times not used in a relocation: of events that are unknown
+    or left out, larger than GrowClust's ``tdifmax``, or with a weight that
+    HypoDD does not use (negative, or above 0 but below 1e-5).
+    """
+
+
+class RatioSkippedWarning(SkippedWarning):
+    """
+    S/P ratios that `seis.source.hash` leaves out: not positive numbers, or
+    of no event in the catalog (one warning for each).
+    """
+
+
+class SpectrumSkippedWarning(SkippedWarning):
+    """
+    Windows without a spectrum (see `seis.source.SPECTRUM_STATUS`): more
+    than a quarter outside the trace, too short, with NaN samples, or
+    components that cannot be combined.
+    """
+
+
+class ClippedWarning(SkippedWarning):
+    """
+    Flat-topped (clipped) records left out: at least ``clip_samples``
+    samples at their largest or smallest value, or on noisy plateaus near
+    it (see `seis.source.clipped_traces()`).
+    """
+
+
+class DuplicateWarning(SkippedWarning):
+    """
+    Objects (picks, origins, magnitudes, focal mechanisms) that repeat a
+    resource id within an event: the first is kept, the others are left out
+    of the tables, and the event is kept. The message names the event, the
+    kind and the id.
+    """
+
+
+# --------------------------------------------------------------------------
+# Items without a result
+# --------------------------------------------------------------------------
+
+
+class FailedWarning(SeisWarning):
+    """Items without a result: base class of the warnings of what failed."""
+
+
+class LocationFailedWarning(FailedWarning):
+    """
+    Events a program did not locate or relocate, which keep their origins
+    (the message gives the reason).
+    """
+
+
+class MechanismFailedWarning(FailedWarning):
+    """Events for which HASH found no mechanism (quality E or F)."""
+
+
+class FitFailedWarning(FailedWarning):
+    """
+    Spectra without a usable fit (see `seis.source.STATUS`); their rows
+    are kept with the status and left out of the event averages.
+    """
+
+
+class EnergyFailedWarning(FailedWarning):
+    """
+    Fits without a radiated energy (see `seis.source.ENERGY_STATUS`),
+    most often because the noise energy is at least the signal energy;
+    their energy, Me and apparent stress are NaN and left out of those
+    averages, their other parameters kept.
+    """
+
+
+class MagnitudeFailedWarning(FailedWarning):
+    """
+    Events without a magnitude: no station value passed (no usable fit or
+    amplitude).
+    """
+
+
+class GridFailedWarning(FailedWarning):
+    """Stations whose travel-time grid NonLinLoc could not compute."""
+
+
+class DvvFailedWarning(FailedWarning):
+    """
+    Current traces without a dv/v measurement (see
+    `seis.waveform.DVV_STATUS`): non-finite samples, a trace constant in
+    the lag window or not matching the reference, too few usable windows,
+    a best stretch at the edge of the search or no positive correlation.
+    Their rows stay in the table, NaN, with their ``status``.
+    """
+
+
+# --------------------------------------------------------------------------
+# Values seis replaced or chose
+# --------------------------------------------------------------------------
+
+
+class AdjustedWarning(SeisWarning):
+    """Values seis replaced or chose, the item kept: base class of the
+    warnings of what was adjusted."""
+
+
+class DepthClampedWarning(AdjustedWarning):
+    """Source depths outside a model or table, moved to its edge."""
+
+
+class TimeOutOfRangeWarning(SkippedWarning, AdjustedWarning):
+    """
+    Times outside the ``datetime64[ns]`` range (1677-09-21 to 2262-04-11).
+    Those of fields a program does not need (creation times and the like)
+    are stored as missing. A pick or origin time out of range leaves that
+    pick or origin out of the tables (and an event whose reference origin it
+    is, with an `EventSkippedWarning`), and an event GrowClust relocates to
+    one is reported as not relocated.
+    """
+
+
+class MissingCorrelationWarning(AdjustedWarning):
+    """
+    Cross-correlation differential times without a coefficient (no ``cc``
+    column, or ``cc`` NaN, as in a dt.cc file), given to a program that reads
+    one (GrowClust's rxcor): it is taken as 1.0, which passes every
+    ``min_cc`` cut.
+    """
+
+
+class StationPositionWarning(SkippedWarning, AdjustedWarning):
+    """
+    Channels or epochs of one station at different positions where one
+    position is needed (`seis.core.stations`): a pick whose candidate
+    channels are at several positions (left without coordinates), rows of
+    one channel epoch listed twice (the first kept), or a program with one
+    position per station or label (the first listed used).
+    """
+
+
+class ModelPreprocessingWarning(AdjustedWarning):
+    """
+    A picking model's preprocessing adjusted to a trace: a band-pass that
+    reaches the trace's Nyquist frequency, applied as a high-pass, or a
+    resampling that leaves a single sample.
+    """
+
+
+# --------------------------------------------------------------------------
+# Results kept, but suspect, and risky settings
+# --------------------------------------------------------------------------
+
+
+class QualityWarning(SeisWarning):
+    """Results kept, but suspect, and risky settings: base class of the
+    warnings of quality."""
+
+
+class SearchEdgeWarning(QualityWarning):
+    """
+    Events whose maximum-likelihood hypocentre is on an edge of NonLinLoc's
+    search grid, the top especially: the grid, not the data, bounds them.
+    """
+
+
+class PolarityCoverageWarning(QualityWarning):
+    """
+    Mechanisms whose polarities constrain little: almost all of one sign
+    (a collapse or an explosion, not a double couple), or rays in a narrow
+    ring of takeoff angles. The mechanisms are kept.
+    """
+
+
+class IllConditionedWarning(QualityWarning):
+    """
+    Moment tensors whose Gram matrix has a condition number above
+    ``max_condition_number``: the stations constrain some elements of the
+    tensor poorly (ISOLA's CN).
+    """
+
+
+class PoorFitWarning(QualityWarning):
+    """Moment tensors whose variance reduction is below
+    ``min_variance_reduction``."""
+
+
+class PickUncertaintyWarning(QualityWarning):
+    """
+    `seis.pick.polarity()`: most picks are undecidable because of their own
+    time uncertainties, which the default would decide (set
+    ``pick_uncertainty=``).
+    """
+
+
+class ModelComponentsWarning(QualityWarning):
+    """
+    Stations with both 1 and N (or 2 and E) components, which a picking
+    model takes as one instrument. Select one, or pass
+    ``flexible_horizontal_components=False``.
+    """
+
+
+class CycleSkippingWarning(QualityWarning):
+    """
+    A WCC search bound wide enough to reach a correlation peak a whole
+    period away (cycle skipping): in some window, ``max_dvv`` times its
+    central lag exceeds half a period of the reference's dominant
+    frequency there (see `seis.waveform.wcc()`). The measurement is made as
+    asked; the default ``max_dvv`` lowers the risk.
+    """
+
+
+class CoarseStoreWarning(QualityWarning):
+    """
+    Linear interpolation between grid nodes of a Green's-function store more
+    than a tenth of the shortest S wavelength apart (at the store's
+    ``max_frequency``, or the inverse of the shortest source duration if
+    lower): the seismograms are approximate. Midway between nodes a tenth of
+    a wavelength apart, a pulse of that frequency loses up to 5% of its
+    amplitude. Use a finer store, or ``interpolation="nearest"``.
+    """
+
+
+class ShortSourceWarning(QualityWarning):
+    """
+    A triangle or boxcar shorter than 2/``max_frequency`` of the
+    Green's-function store, or another source time function shorter than
+    1/``max_frequency``: the seismograms hold frequencies the store does not.
+    """
+
+
+class WavenumberCapWarning(QualityWarning):
+    """
+    hspec96's low-frequency wavenumber cap ends the sum of a source and a
+    receiver at one depth under a free surface, or near it with one of them
+    on it, below the wavenumbers the static displacement needs: their static
+    and late displacement may be off by tens of percent, or several times
+    near the source. The cap rises with the damping ``alp`` over the FFT
+    period: a larger ``alp``, or a shorter period (a shorter duration or a
+    higher ``max_frequency``), raises it; larger distances need less.
+    """
+
+
+class OutsideModelWarning(QualityWarning):
+    """Events outside GrowClust's velocity model or travel-time grids."""
+
+
+class GridSourceWarning(QualityWarning):
+    """
+    A travel-time grid given to GrowClust whose source is more than 1 m from
+    its station (the grid of another station, or computed in another frame).
+    The grid is used anyway.
+    """
+
+
+# --------------------------------------------------------------------------
+# Others
+# --------------------------------------------------------------------------
+
+
+class ResponseWarning(QualityWarning):
+    """
+    A condition of instrument responses worth knowing about: several
+    matching responses, extrapolated response lists, polynomial offsets, or
+    sensitivities that differ from the stages (the message names the
+    channels).
+    """
+
+
+class CompatWarning(QualityWarning):
+    """A note of a ``compat`` interface, where the original logs one."""
+
+
+class CitationScanWarning(SkippedWarning):
+    """Files or notebook cells `seis.citations.scan()` could not parse
+    (a syntax error) and left out."""
+
+
+__all__ = [
+    "AdjustedWarning",
+    "CitationScanWarning",
+    "ClippedWarning",
+    "CoarseStoreWarning",
+    "CompatWarning",
+    "CycleSkippingWarning",
+    "DepthClampedWarning",
+    "DifferentialTimeSkippedWarning",
+    "DuplicatePickWarning",
+    "DuplicateWarning",
+    "DvvFailedWarning",
+    "EnergyFailedWarning",
+    "EventSkippedWarning",
+    "FailedWarning",
+    "FitFailedWarning",
+    "GridFailedWarning",
+    "GridSourceWarning",
+    "IllConditionedWarning",
+    "LocationFailedWarning",
+    "MagnitudeFailedWarning",
+    "MechanismFailedWarning",
+    "MissingCorrelationWarning",
+    "MissingRayWarning",
+    "MissingStationWarning",
+    "MissingWaveformWarning",
+    "MissingWindowWarning",
+    "ModelComponentsWarning",
+    "ModelDataSkippedWarning",
+    "ModelPreprocessingWarning",
+    "OutsideModelWarning",
+    "PhaseSkippedWarning",
+    "PickSkippedWarning",
+    "PickUncertaintyWarning",
+    "PolarityCoverageWarning",
+    "PoorFitWarning",
+    "QualityWarning",
+    "RatioSkippedWarning",
+    "ResponseWarning",
+    "SearchEdgeWarning",
+    "SeisWarning",
+    "ShortSourceWarning",
+    "SkippedWarning",
+    "SpectrumSkippedWarning",
+    "StationPositionWarning",
+    "StationSkippedWarning",
+    "TimeOutOfRangeWarning",
+    "WavenumberCapWarning",
+]

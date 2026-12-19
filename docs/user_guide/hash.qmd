@@ -105,7 +105,7 @@ The gap limits keep only well-constrained events. Network catalogs (SCSN, NCSN) 
 - **Fields:** `azimuthal_gap`, `station_polarity_count`, `misfit` (weighted fraction) and `station_distribution_ratio`, and seis's own fields: the P, T and N axes of the solution (`t_azimuth`, `t_plunge`, `p_*`, `n_*`, degrees, plunge below the horizontal), `quality` (grade A–D), `probability` and `n_acceptable` (the number of acceptable mechanisms). They are columns of `core.to_tables(cat).focal_mechanisms` and `fm.extra` in ObsPy. The axes are not `principal_axes`, which QuakeML allows only with each axis's length (an eigenvalue, which needs a moment HASH does not give), so the catalog writes valid QuakeML.
 - **Comment:** the same grade, probability and count, the plane uncertainties (°), takeoff gap, and with S/P ratios their count and misfit, as text.
 - **No mechanism:** grade E (gap) or F (too few or invalid data, none acceptable), listed by a `MechanismFailedWarning`.
-- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, `PolarityCoverageWarning`, all subclasses of `seis.source.hash.HashWarning` ([Warnings](basics.qmd#warnings)).
+- **Warnings:** `EventSkippedWarning`, `MechanismFailedWarning`, `DepthClampedWarning`, `MissingStationWarning`, `MissingRayWarning`, `RatioSkippedWarning`, `PolarityCoverageWarning` ([Warnings](basics.qmd#warnings)).
 
 ## Check what the polarities constrain {#coverage}
 
@@ -119,6 +119,7 @@ A grade measures how well the acceptable mechanisms agree, not whether a double 
 ```{python}
 import warnings
 
+import seis.warnings as sw
 from seis import core
 
 implosion = located.replace(events=[  # every P pick negative
@@ -127,10 +128,10 @@ implosion = located.replace(events=[  # every P pick negative
     for e in located
 ])
 with warnings.catch_warnings(record=True) as caught:
-    warnings.simplefilter("always", hash.PolarityCoverageWarning)
+    warnings.simplefilter("always", sw.PolarityCoverageWarning)
     graded = hash.focal_mechanisms(implosion, ex.inventory, ex.model)
 print(core.to_tables(graded).focal_mechanisms.query("preferred")["quality"].value_counts().to_dict())
-coverage = [w for w in caught if w.category is hash.PolarityCoverageWarning]
+coverage = [w for w in caught if w.category is sw.PolarityCoverageWarning]
 print(str(coverage[0].message)[:120], "...")
 ```
 

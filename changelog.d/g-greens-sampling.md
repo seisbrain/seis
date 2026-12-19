@@ -1,6 +1,6 @@
 ### Changed
 
-- `seis.greens.CoarseStoreWarning` fires when the nodes interpolated between are more than a tenth of the shortest S wavelength apart (it was a quarter, where a pulse of that frequency midway between nodes loses up to 29 % of its amplitude), and `seis.greens.ShortSourceWarning` for triangles and boxcars shorter than 2/`max_frequency` (it was 1/`max_frequency`).
+- `seis.warnings.CoarseStoreWarning` fires when the nodes interpolated between are more than a tenth of the shortest S wavelength apart (it was a quarter, where a pulse of that frequency midway between nodes loses up to 29 % of its amplitude), and `seis.warnings.ShortSourceWarning` for triangles and boxcars shorter than 2/`max_frequency` (it was 1/`max_frequency`).
 - Whole-space stores computed before this release hold the old sampling (see Fixed): compute them again. Their `manifest["engine_version"]` is empty, that of new ones `"2"`, and their ids differ. `seis.greens.concat` raises `ValueError` for stores of one engine with different versions.
 
 ### Fixed

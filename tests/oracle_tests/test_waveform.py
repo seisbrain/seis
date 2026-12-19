@@ -66,7 +66,7 @@ from seis import examples
 # The comparisons search every WCC lag (max_dvv=inf), as SeisDvv does.
 pytestmark = [
     requires_reference(SEISDVV),
-    pytest.mark.filterwarnings("ignore::seis.waveform.CycleSkippingWarning"),
+    pytest.mark.filterwarnings("ignore::seis.warnings.CycleSkippingWarning"),
 ]
 
 FS = 20.0

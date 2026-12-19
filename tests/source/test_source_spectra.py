@@ -15,6 +15,12 @@ from seis import source
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.source import core
+from seis.warnings import (
+    ClippedWarning,
+    EventSkippedWarning,
+    MissingWaveformWarning,
+    SpectrumSkippedWarning,
+)
 from seis.waveform import Trace
 
 
@@ -111,8 +117,8 @@ def test_missing_and_short_traces_warn():
         ]
     )
     with (
-        pytest.warns(source.MissingWaveformWarning, match="S000"),
-        pytest.warns(source.SpectrumSkippedWarning, match="S001"),
+        pytest.warns(MissingWaveformWarning, match="S000"),
+        pytest.warns(SpectrumSkippedWarning, match="S001"),
     ):
         spec = source.spectra(d.catalog, st)
     assert "S000" not in spec.station.values
@@ -127,14 +133,14 @@ def test_gappy_traces_are_split_and_the_covering_segment_used():
     events = T.to_tables(d.catalog).events.event_id.iloc[:1]
     cat = to_obspy(d.catalog)
     cat.events = [e for e in cat.events if str(e.resource_id) in set(events)]
-    with pytest.warns(source.MissingWaveformWarning):
+    with pytest.warns(MissingWaveformWarning):
         spec = source.spectra(cat, st)
     # One spectrum per channel and the combined one: the early segment is
     # not used.
     assert spec.sizes["spectrum"] == 4
     masked = d.stream.select(station="S002").copy().merge()
     masked += masked.select(channel="HHN")[0].copy()
-    with pytest.warns(source.MissingWaveformWarning):
+    with pytest.warns(MissingWaveformWarning):
         assert source.spectra(cat, masked.merge(method=1)).sizes["spectrum"] == 4
 
 
@@ -142,8 +148,8 @@ def test_single_trace_input():
     d = dataset()
     tr = d.stream.select(station="S003", channel="HHE")[0]
     with (
-        pytest.warns(source.MissingWaveformWarning),
-        pytest.warns(source.SpectrumSkippedWarning, match="status 1"),
+        pytest.warns(MissingWaveformWarning),
+        pytest.warns(SpectrumSkippedWarning, match="status 1"),
     ):
         spec = source.spectra(d.catalog, tr)
     assert set(spec.channel.values) == {"HHE", "HHH"}
@@ -177,7 +183,7 @@ def test_events_without_origin_are_skipped():
     d = dataset()
     tables = T.to_tables(d.catalog)
     tables = tables.replace(origins=tables.origins.iloc[1:])
-    with pytest.warns(source.EventSkippedWarning):
+    with pytest.warns(EventSkippedWarning):
         spec = source.spectra(tables, d.stream)
     assert len(set(spec.event_id.values)) == 1
 
@@ -433,16 +439,16 @@ def test_quiet_window_troughs_are_not_flat_tops():
     every = s_spectra().sizes["spectrum"]
     for data in (masked, np.where(np.arange(len(gap)) == n, np.nan, gap)):
         with warnings.catch_warnings():
-            warnings.simplefilter("error", source.ClippedWarning)
+            warnings.simplefilter("error", ClippedWarning)
             assert spectra_with(data).sizes["spectrum"] == every
     # without the loud part, the troughs are at the record's extreme: the
     # instrument's spectra of that event are left out
-    with pytest.warns(source.ClippedWarning, match="event/0:XX.S001..HHZ"):
+    with pytest.warns(ClippedWarning, match="event/0:XX.S001..HHZ"):
         assert spectra_with(quiet).sizes["spectrum"] < every
     # a channel without a finite sample has no extremes, and no window
     dead = np.full(n, np.nan)
     with warnings.catch_warnings():
-        warnings.simplefilter("error", source.ClippedWarning)
+        warnings.simplefilter("error", ClippedWarning)
         spectra_with(dead)
 
 
@@ -496,7 +502,7 @@ def test_half_cycle_searches_are_bounded(monkeypatch):
 def test_spectra_leave_out_clipped_instruments():
     d = dataset()
     st = _clipped(d.stream, "S001")
-    with pytest.warns(source.ClippedWarning, match="S001") as caught:
+    with pytest.warns(ClippedWarning, match="S001") as caught:
         spec = source.spectra(d.catalog, st)
     assert "S001" not in caught[0].message.args[0].replace("XX.S001", "")
     assert str(caught[0].message).startswith(
@@ -516,7 +522,7 @@ def test_spectra_leave_out_clipped_instruments():
     assert "S001" in kept.station.values
     # one clipped component leaves out the whole instrument
     one = _clipped(d.stream, "S001", channels="N")
-    with pytest.warns(source.ClippedWarning, match="S001"):
+    with pytest.warns(ClippedWarning, match="S001"):
         spec = source.spectra(d.catalog, one)
     assert "S001" not in spec.station.values
 
@@ -524,7 +530,7 @@ def test_spectra_leave_out_clipped_instruments():
 def test_wood_anderson_leaves_out_clipped_traces():
     d = dataset()
     st = _clipped(d.stream, "S001")
-    with pytest.warns(source.ClippedWarning, match="6 record") as caught:
+    with pytest.warns(ClippedWarning, match="6 record") as caught:
         wa = source.wood_anderson(st)
     assert "XX.S001..HHZ" in str(caught[0].message)
     assert str(caught[0].message).startswith(
@@ -571,7 +577,7 @@ def test_clipping_reads_the_window_the_spectrum_uses():
         "location": "",
         "channel": "HHZ",
     }
-    with pytest.warns(source.ClippedWarning, match="e:XX.A..HHZ"):
+    with pytest.warns(ClippedWarning, match="e:XX.A..HHZ"):
         assert core._unclipped([row], [data], [1.0], ["XX.A..HHZ"], 10) == []
     # no window: left to the spectrum's status
     assert core._unclipped(

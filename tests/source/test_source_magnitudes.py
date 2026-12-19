@@ -15,6 +15,7 @@ from source_helpers import MW, dataset
 from seis import source
 from seis.core import tables as T
 from seis.core import to_obspy
+from seis.warnings import MagnitudeFailedWarning, MissingWaveformWarning
 
 
 def test_moment_magnitude_round_trip():
@@ -223,7 +224,7 @@ def test_local_magnitudes_options_and_failures():
     d = dataset()
     wa = source.wood_anderson(d.stream)
     st = Stream([tr for tr in wa if tr.stats.station != "S000"])
-    with pytest.warns(source.MissingWaveformWarning, match="S000"):
+    with pytest.warns(MissingWaveformWarning, match="S000"):
         cat = source.local_magnitudes(
             d.catalog,
             d.inventory,
@@ -235,7 +236,7 @@ def test_local_magnitudes_options_and_failures():
         )
     assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
     # Without horizontal channels no event gets an ML.
-    with pytest.warns(source.MagnitudeFailedWarning):
+    with pytest.warns(MagnitudeFailedWarning):
         out = source.local_magnitudes(d.catalog, d.inventory, wa.select(channel="HHZ"))
     assert not sum(len(ev.magnitudes) for ev in out)
     # The input (a catalog or tables) is not changed.

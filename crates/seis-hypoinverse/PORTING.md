@@ -204,7 +204,7 @@ Each entry gives the original location, the reason and the test that demonstrate
   | 9 km, 0.2-0.5 km below it | 11.1%, unchanged | 4.6%, unchanged | 17.1%, unchanged | 9.4%, unchanged |
 
   From the middle of the thin layer instead of below the next top the shares of the first three lines are 20.5, 15.1 and 10.2% (30 km, P) and 39.3, 33.2 and 23.5% (60 km, P).
-- Limits: the cure is not complete. Starts 0.2 to 0.5 km below a top begin as given, as before, and the last line of the table is the share that still goes wrong from them; a start 0.5 km below the top would give 9.2, 3.7, 12.4 and 5.1%. One cell gets slightly worse: a layer of 0.80 km in the 30 km network with P picks only.
+- Limits: the cure is not complete. Starts 0.2 to 0.5 km below a top begin as given, as before, and the last line of the table is the share that still goes wrong from them; a start 0.5 km below the top would give 9.2, 3.7, 12.4 and 5.1%. One cell gets slightly worse: a layer of 0.80 km in the 30 km network with P picks only. Where two thin layers follow each other, the start is in the middle of the second and still a little worse than the layer top itself: with two layers of 0.3 km and P only, 22.6% of the depths are more than 1 km off instead of 19.5% in the 30 km network, and 41.5% instead of 36.5% in the 60 km one.
 - Effect, real data: the 201 events of case study 14 (Ridgecrest). In a model with a layer top at 5 km only, the default trial of 5 km gave a mean RMS of 0.326 s, now 0.301 s (99 events move). In `vz.socal`, with a top every kilometre, **the mean RMS rises** from 0.3170 to 0.3176 s for starts at 4 km, from 0.3000 to 0.3062 s at 7 km, and falls from 0.3224 to 0.3081 s at 5 km; 83 to 91 events move beyond the tolerances of the differential tests, about as many to a higher RMS as to a lower one. This is how much these poorly resolved depths depend on the start: without the rule the mean RMS is between 0.298 and 0.329 s for the 71 starts from 3 to 10 km, and over the eight on a layer top its average is 0.3110 s, now 0.3091 s. Where the depth is poorly resolved, several trial depths are the cure. From the events' own origins 17 events move (mean RMS 0.3139 and 0.3140 s). `testone`, a single event, moves by at most 7.4 m from its layer tops.
 - Tests: `locate::tests::free_depths_near_a_layer_top_start_below_it`; `tests/differential.rs::a_trial_depth_on_a_layer_top_does_not_trap_the_default_mode`; `tests/hypoinverse/test_hypoinverse_api.py::test_free_trial_depths_near_a_layer_top_do_not_trap` (picks from `seis.core.traveltime`, legacy mode as the original) and `test_free_trial_depths_near_a_thin_layer_start_below_it`.
 
@@ -429,7 +429,7 @@ Behaviour that changed:
 - **Repeated events** (an event and its copy) are located alike. Warnings name the copy `x#2`; before, it was `x`.
   - The same event object listed twice gives two output events with one new origin each. Before, the output's deep copy kept them one object, which got both new origins.
   - Test: `test_repeated_events_are_located_alike`.
-- **Repeated pick resource ids.** `to_tables` keeps the first pick of a repeated resource id (a pick appended as a copy) and leaves the others out, with core's `seis.core.warnings.DuplicateWarning`; the event is located as without the copy.
+- **Repeated pick resource ids.** `to_tables` keeps the first pick of a repeated resource id (a pick appended as a copy) and leaves the others out, with core's `seis.warnings.DuplicateWarning`; the event is located as without the copy.
   - Before, the copy reached the pick table and was left out as a second pick of its channel and phase, with a `DuplicatePickWarning`. The locations are the same; the warning differs.
   - Test: `test_repeated_pick_id_uses_the_first`.
 - **Stations without coordinates.** A channel without a finite latitude and longitude has no coordinates, in every program of seis: its picks are left out with a `MissingStationWarning`, as for a channel missing from the inventory.
@@ -441,10 +441,8 @@ Behaviour that changed:
   - `weight_codes` (exported) is the vectorized form of the thresholds; the first threshold at or above the uncertainty wins, above all of them code 4. It raises `ValueError` for a negative or infinite uncertainty. `weight_thresholds` must be 1 to 4 finite, non-negative values in increasing order (codes 0-3; before, only their dimension was checked, and unsorted thresholds assigned codes out of order).
   - ERH and ERZ, the largest projections of the principal standard errors (`hysol.for`), are recorded at the one-sigma confidence level (68.27) as `confidence_level` and `depth_errors.confidence_level`, so that consumers needing a standard deviation (HASH) read them as such.
   - Tests: `test_nan_and_infinite_uncertainties` (fails with the old rule), `test_bad_weight_thresholds`, `test_errors_are_one_sigma`.
-- **Warnings.** All of them subclass `HypoinverseWarning`, which now subclasses `seis.core.warnings.SeisWarning`.
-  - `LocationFailedWarning`, `MissingStationWarning`, `PickSkippedWarning` and `DuplicatePickWarning` also subclass the shared kinds of the same name, so filters on the shared kinds catch them. As in the core, `DuplicatePickWarning` subclasses `PickSkippedWarning`. The messages are unchanged.
-  - Core's `EventSkippedWarning` and `DuplicateWarning` from `to_tables` are not `HypoinverseWarning`s.
-  - Tests: `test_warning_kinds`, `test_shared_filters_catch_hypoinverse_warnings`.
+- **Warnings.** They are the kinds of `seis.warnings`.
+  - Tests: `test_shared_filters_catch_hypoinverse_warnings`.
 - **Defaults.** `DEFAULTS` and `HYPOINVERSE_DEFAULTS` are core's `seis.core._params.Defaults`, read-only dicts (`DEFAULTS.copy()` gives an editable one).
   - `DEFAULTS` now also holds `vp_vs` (1.73) and `s_offset` (0), and `weight_thresholds` is a tuple.
   - The reference wrapper's `trial_depth`, `fix_depth`, `use_catalog_trial`, `min_stations`, `reading_error` and `weight_thresholds` default to `None`, which takes `DEFAULTS`.

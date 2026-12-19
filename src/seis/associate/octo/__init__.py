@@ -20,11 +20,6 @@ import seis.associate.octo as octo
 """
 
 from seis.associate.octo import compat
-from seis.associate.octo._warnings import (
-    MissingStationWarning,
-    OctoWarning,
-    PickSkippedWarning,
-)
 from seis.associate.octo.core import (
     DEFAULTS,
     associate,
@@ -46,9 +41,6 @@ __cite__ = ("munchmeyer2024pyocto",)
 
 __all__ = [
     "DEFAULTS",
-    "MissingStationWarning",
-    "OctoWarning",
-    "PickSkippedWarning",
     "StationTables",
     "TravelTimeModel",
     "TravelTimeTable",

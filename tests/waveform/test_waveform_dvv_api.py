@@ -12,6 +12,7 @@ import pytest
 
 import seis.waveform as wf
 from seis import examples
+from seis.warnings import CycleSkippingWarning, DvvFailedWarning
 
 TRUTH = [0.004, -0.002, 0.0]
 
@@ -106,13 +107,12 @@ def test_mismatched_and_bad_traces_warn_and_keep_their_rows():
         ]
     )
     with pytest.warns(
-        wf.DvvWarning, match=r"3 of 4 current trace\(s\) without a wcc dv/v"
+        DvvFailedWarning, match=r"3 of 4 current trace\(s\) without a wcc dv/v"
     ):
         table = _run("wcc", reference, current)
     assert table["status"].tolist() == [0, 6, 6, 1]
     assert table["dvv"].isna().tolist() == [False, True, True, True]
     assert table["n_windows"].tolist()[1:] == [0, 0, 0]
-    assert issubclass(wf.DvvWarning, wf.WaveformWarning)
 
 
 def test_a_single_trace_and_an_empty_stream():
@@ -217,7 +217,7 @@ def test_wcc_bound_stops_cycle_skipping():
     )
     kw = dict(start_lag=-20.0, lag_window=(2.0, 10.0), side="both", window_length=4.0)
     data = current[0].data
-    with pytest.warns(wf.CycleSkippingWarning):
+    with pytest.warns(CycleSkippingWarning):
         free = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=np.inf, **kw)
     assert free["status"][0] == 0 and free["dvv"][0] > 0.01
     assert np.abs(free["delay"][0]).max() > 0.5
@@ -254,12 +254,11 @@ def test_wcc_default_bound_from_frequency_content():
     assert out["dvv"][0] == pytest.approx(-0.005, abs=5e-4)
     assert table["dvv"].tolist() == out["dvv"].tolist()
     assert wf.DVV_DEFAULTS["wcc"]["max_dvv"] is None
-    with pytest.warns(wf.CycleSkippingWarning, match="max_dvv=inf allows cycle"):
+    with pytest.warns(CycleSkippingWarning, match="max_dvv=inf allows cycle"):
         free = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=np.inf, **kw)
     assert free["max_dvv"] == np.inf and free["dvv"][0] > 0.01
-    with pytest.warns(wf.CycleSkippingWarning, match=r"default max_dvv \(0\.0\d+ here"):
+    with pytest.warns(CycleSkippingWarning, match=r"default max_dvv \(0\.0\d+ here"):
         wf.wcc(reference, current, zero_lag="center", max_dvv=0.1, **kw_table(kw))
-    assert issubclass(wf.CycleSkippingWarning, wf.WaveformWarning)
     # At or below the safe bound: no warning.
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -282,7 +281,7 @@ def test_wcc_windows_at_the_bound_are_not_fitted():
     low = wf.wcc_arrays(reference.data, data, 20.0, max_dvv=0.002, **kw)
     assert low["at_bound"].all() and not low["used"].any()
     assert low["status"].tolist() == [3]
-    with pytest.warns(wf.DvvWarning, match="too few usable windows"):
+    with pytest.warns(DvvFailedWarning, match="too few usable windows"):
         table = wf.wcc(reference, current, max_dvv=0.002, **kw)
     assert table["n_windows"].tolist() == [0]
 

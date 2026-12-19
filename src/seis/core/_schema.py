@@ -25,7 +25,7 @@ Kinds and missing values ("no value" is NaN):
 ``comments``
     object: a tuple of comment texts (empty tuple for none).
 ``objects``
-    object: a tuple of obsplus pydantic objects (empty tuple for none), for
+    object: a tuple of pydantic objects (empty tuple for none), for
     nested structures that no program reads (moment tensors, station
     magnitudes, ...), kept so that the tables lose nothing the pydantic
     schema holds. The tables, and objects built from them, hold their own
@@ -328,7 +328,7 @@ MAGNITUDE_SCHEMA = MappingProxyType(
     }
 )
 
-#: The obsplus pydantic class held by each ``objects`` column.
+#: The pydantic class held by each ``objects`` column.
 OBJECT_CLASSES = MappingProxyType(
     {
         "other_event_descriptions": "EventDescription",
@@ -340,7 +340,7 @@ OBJECT_CLASSES = MappingProxyType(
     }
 )
 
-#: Fields of the obsplus pydantic schema that the tables do not hold (lost
+#: Fields of the pydantic schema that the tables do not hold (lost
 #: only when objects are built from tables): the catalog's own attributes,
 #: the ids (rebuilt as ``<parent id>/comment/<i>``) and creation info of
 #: comments, and ``WaveformStreamID.seed_string`` (rebuilt from the codes). A test
@@ -370,7 +370,7 @@ AXIS_FIELDS = tuple(f"{a}_{n}" for a in "tpn" for n in ("azimuth", "plunge", "le
 
 #: seis's own fields, which QuakeML lacks or cannot hold, by table (numbers,
 #: or text where the schema says ``"str"``): ObsPy objects hold them in ``extra``
-#: (`NAMESPACE`), obsplus pydantic objects (which have no ``extra``) as a
+#: (`NAMESPACE`), pydantic objects (which have no ``extra``) as a
 #: comment ``"seis:<name>=<value>"`` (`OWN_FIELD_TAG`).
 OWN_FIELDS = MappingProxyType(
     {
@@ -391,7 +391,7 @@ OWN_FIELD_CLASSES = MappingProxyType(
 )
 
 #: The start of the text of a comment that holds one of seis's own fields
-#: in an obsplus pydantic object.
+#: in a pydantic object.
 OWN_FIELD_TAG = "seis:"
 
 #: The schema of each table of `seis.core.tables.EventTables`.

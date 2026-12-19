@@ -13,6 +13,7 @@ from obspy.core.event import Event, Origin
 
 from seis import greens
 from seis.greens import _synth
+from seis.warnings import CoarseStoreWarning, SeisWarning, ShortSourceWarning
 
 M_ISO = [1e15, 1e15, 1e15, 0.0, 0.0, 0.0]
 
@@ -20,7 +21,7 @@ M_ISO = [1e15, 1e15, 1e15, 0.0, 0.0, 0.0]
 @contextlib.contextmanager
 def _quiet():
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.GreensWarning)
+        warnings.simplefilter("ignore", SeisWarning)
         yield
 
 
@@ -329,7 +330,7 @@ def test_coarse_warning_with_a_step_and_a_smooth_source():
         source_time_function="triangle",
         duration=3.0,
     )
-    with pytest.warns(greens.CoarseStoreWarning):
+    with pytest.warns(CoarseStoreWarning):
         greens.seismograms(store, [step, smooth], stations([0.0], [0.01]))
 
 
@@ -343,7 +344,7 @@ def test_finely_sampled_histories_warn():
         force=[[0.0, 0.0, 0.0], [0.0, 0.0, 1e9], [0.0, 0.0, 0.0]],
         sampling_rate=100.0,
     )
-    with pytest.warns(greens.ShortSourceWarning, match="more finely"):
+    with pytest.warns(ShortSourceWarning, match="more finely"):
         greens.seismograms(
             store,
             src,

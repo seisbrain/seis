@@ -22,18 +22,9 @@ print(citations.format(table, style="bibtex"))
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from seis import _lazy
 from seis.citations._bib import STYLES, Reference, lookup, render
 from seis.citations._marks import cite, keys_of, marks, name_of
-
-if TYPE_CHECKING:  # imported on access: it needs seis.core
-    from seis.citations._warnings import ScanWarning as ScanWarning
-
-__getattr__, __dir__ = _lazy.attributes(
-    __name__, globals(), names={"ScanWarning": "seis.citations._warnings"}
-)
+from seis.warnings import CitationScanWarning
 
 
 def of(obj) -> tuple[Reference, ...]:
@@ -121,7 +112,7 @@ def scan(paths=".", *, root: str | None = None):
 
     Warns
     -----
-    ScanWarning
+    CitationScanWarning
         Files or notebook cells that could not be read (a syntax error, a
         file that is not a notebook), listed and left out; the rest are
         scanned.
@@ -142,7 +133,6 @@ def scan(paths=".", *, root: str | None = None):
     import pandas as pd
 
     from seis.citations import _scan
-    from seis.citations._warnings import ScanWarning
 
     _, uses, errors = _scan.scan_paths(paths)
     if errors:
@@ -150,7 +140,7 @@ def scan(paths=".", *, root: str | None = None):
         warnings.warn(
             f"{len(errors)} files or cells could not be read and were left "
             f"out: {listed}",
-            ScanWarning,
+            CitationScanWarning,
             stacklevel=2,
         )
     rows = []
@@ -206,4 +196,4 @@ def format(entries, style: str = "text") -> str:
     return render(lookup(entries), style)
 
 
-__all__ = ["Reference", "ScanWarning", "cite", "format", "of", "scan"]
+__all__ = ["Reference", "cite", "format", "of", "scan"]

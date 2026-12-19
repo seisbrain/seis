@@ -49,10 +49,11 @@ from seis.core.stations import (
     receiver_elevation,
     split_positions,
 )
+from seis.exceptions import ProgramError
 from seis.locate.hypodd import DEFAULTS
 from seis.test.reference import km_model
 from seis.test.reference._events import reference_origin
-from seis.test.reference._programs import ProgramError, run_program
+from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 
 #: MAXEVE0 of the seis HypoDD build: the most events its SVD solver takes.
@@ -487,7 +488,7 @@ def relocate(
     """
     Relocate a catalog with HypoDD.
 
-    The catalog (an ObsPy or obsplus pydantic Catalog, the latter
+    The catalog (an ObsPy or pydantic Catalog, the latter
     converted to ObsPy) is read from its objects as
     `seis.locate.hypodd.relocate()` reads it, but by code of its own: the
     events with a complete reference origin (preferred, else last), each

@@ -13,8 +13,8 @@ import xarray as xr
 
 import seis.io as sio
 from seis._seis import growclust as _growclust
+from seis.core import _warn
 from seis.core import grid as G
-from seis.core import warnings as aw
 from seis.core._checks import require_columns
 from seis.core._keys import id_strings
 from seis.core._params import Defaults, reject_unknown
@@ -41,15 +41,14 @@ from seis.core.velocity import (
     layered_model,
     require_1d,
 )
-from seis.locate.growclust._warnings import (
-    DifferentialTimeWarning,
+from seis.warnings import (
+    DifferentialTimeSkippedWarning,
+    EventSkippedWarning,
     GridSourceWarning,
     MissingCorrelationWarning,
     MissingStationWarning,
+    OutsideModelWarning,
     TimeOutOfRangeWarning,
-    TravelTimeWarning,
-    UnknownEventWarning,
-    UnusableEventWarning,
 )
 
 PROGRAM = "growclust"
@@ -843,7 +842,7 @@ def _rxcor(dts: pd.DataFrame) -> np.ndarray:
     rxcor = growclust_rxcor(dts)
     unknown = (dts["kind"] == "cc").to_numpy() & dts["cc"].isna().to_numpy()
     if unknown.any():
-        aw.warn(
+        _warn.warn(
             MissingCorrelationWarning,
             f"{int(unknown.sum())} cross-correlation differential time(s) (kind "
             "'cc') have no cc (NaN: none measured, as in a dt.cc file) and are "
@@ -883,8 +882,8 @@ def _inputs(
     depth = events["depth"].to_numpy(np.float64)
     # (An unknown depth is not taken as 0: the event is left out.)
     usable = (ns != _NAT) & np.isfinite(lat) & np.isfinite(lon) & np.isfinite(depth)
-    aw.warn_events(
-        UnusableEventWarning,
+    _warn.warn_events(
+        EventSkippedWarning,
         "without a usable origin (time, latitude, longitude and depth) left out",
         ids[~usable],
         noun="event(s)",
@@ -909,7 +908,7 @@ def _inputs(
     st_row = st_keys.get_indexer(keys)
     good = st_row >= 0
     good[good] = np.isfinite(coords[st_row[good]]).all(axis=1)
-    aw.warn_events(
+    _warn.warn_events(
         MissingStationWarning,
         "without coordinates, their differential times left out",
         keys[~good],
@@ -923,8 +922,8 @@ def _inputs(
 
     found = dt_events(dts, index)
     event_1, event_2, known = found.event_1, found.event_2, found.known
-    aw.warn_events(
-        UnknownEventWarning,
+    _warn.warn_events(
+        DifferentialTimeSkippedWarning,
         "not in the catalog or without a usable origin, their differential "
         "times left out",
         found.unknown,
@@ -934,13 +933,13 @@ def _inputs(
     large = np.flatnonzero(np.abs(dt) > tdifmax)
     if len(large):
         # Only the rows the message names are formatted; all are counted.
-        shown = large[: aw.MAX_LISTED]
+        shown = large[: _warn.MAX_LISTED]
         e1 = dts["event_id_1"].to_numpy(dtype=object)[shown]
         e2 = dts["event_id_2"].to_numpy(dtype=object)[shown]
         more = len(large) - len(shown)
-        aw.warn(
-            DifferentialTimeWarning,
-            aw.warning_message(
+        _warn.warn(
+            DifferentialTimeSkippedWarning,
+            _warn.warning_message(
                 f"larger than tdifmax = {tdifmax} s in magnitude left out",
                 (
                     f"{a}-{b} ({x:g} s)"
@@ -1045,7 +1044,7 @@ def _check_sources(used, stas: pd.DataFrame, projection: Projection) -> None:
                 st["network"][far], st["station"][far], off[far], strict=True
             )
         ]
-    aw.warn_events(
+    _warn.warn_events(
         GridSourceWarning,
         "with travel-time grids whose source is more than 1 m from the "
         "station's coordinates (grids of another station or frame?) used anyway",
@@ -1097,7 +1096,7 @@ def _station_grids(
     without = (p_idx < 0) & (s_idx < 0)
     rows = without[arrays["station"]]
     if rows.any():
-        aw.warn_events(
+        _warn.warn_events(
             MissingStationWarning,
             "without travel-time grids, their differential times left out",
             (
@@ -1260,7 +1259,7 @@ def relocate_tables(
         starting locations; `seis.locate.events_table()` gives it for a
         catalog, and `seis.locate.hypodd.relocate_tables()` takes the same
         table. Events without one of them (NaN or NaT) are left out with an
-        `UnusableEventWarning`; give an explicit depth to include an event
+        `EventSkippedWarning`; give an explicit depth to include an event
         whose depth is unknown.
     stations : Inventory or pandas.DataFrame
         An ObsPy Inventory, or a station or channel table with ``network``,
@@ -1395,12 +1394,13 @@ def relocate_tables(
 
     Warns
     -----
-    UnusableEventWarning
+    EventSkippedWarning
         Events without a time, latitude, longitude or depth (or a time outside
         ``datetime64[ns]``) are left out.
-    UnknownEventWarning
-        Differential times naming events that are not relocated are left
-        out.
+    DifferentialTimeSkippedWarning
+        Differential times naming events that are not relocated, and those
+        larger than ``tdifmax`` in magnitude, are left out (one warning for
+        each reason).
     MissingStationWarning
         Differential times at stations without coordinates (or grids) are
         left out.
@@ -1409,10 +1409,7 @@ def relocate_tables(
     MissingCorrelationWarning
         Cross-correlation times (``kind`` "cc") without a ``cc``, read as
         rxcor 1.0.
-    DifferentialTimeWarning
-        Differential times larger than ``tdifmax`` in magnitude are left
-        out.
-    TravelTimeWarning
+    OutsideModelWarning
         Events outside the velocity model or grids.
     TimeOutOfRangeWarning
         A relocated time outside ``datetime64[ns]``: the event is reported
@@ -1433,7 +1430,7 @@ def relocate_tables(
     different travel times and can change merges. As in the original, the
     tables must reach the deepest event and the farthest station of a used
     differential time (``ValueError`` otherwise), while an event above
-    ``tt_dep0`` only warns (`TravelTimeWarning`), and a relocation
+    ``tt_dep0`` only warns (`OutsideModelWarning`), and a relocation
     that moves an event outside the tables stops with ``ValueError``.
     ``vpvs_factor`` with a velocity model scales the S ray-parameter cut
     (``min_ray_parameter`` x factor; None: the model's mean Vp/Vs), and
@@ -1584,11 +1581,11 @@ def relocate_tables(
         )
         top = 0.0 - datum  # the tables' top, m below sea level (no -0)
     if results["warnings"]:
-        aw.warn(TravelTimeWarning, "GrowClust: " + "; ".join(results["warnings"]))
+        _warn.warn(OutsideModelWarning, "GrowClust: " + "; ".join(results["warnings"]))
     table = _result_table(ids, ns, events, rows, results)
     above = table["relocated"].to_numpy() & (table["depth"].to_numpy() < top)
-    aw.warn_events(
-        TravelTimeWarning,
+    _warn.warn_events(
+        OutsideModelWarning,
         f"relocated above the top of the model ({top:g} m below sea level; "
         f"HypoDD leaves such airquakes out): check the model and the depths",
         [
@@ -1653,7 +1650,7 @@ def _result_table(ids, ns, events: pd.DataFrame, rows, results: dict) -> pd.Data
     moved = ev["cluster_size"] > 1
     times = _shifted(ns[rows], ev["time_offset"])
     lost = moved & (times == _NAT)
-    aw.warn_events(
+    _warn.warn_events(
         TimeOutOfRangeWarning,
         "with a relocated time outside datetime64[ns] (1677-09-21 to "
         "2262-04-11) reported as not relocated, with time NaT",

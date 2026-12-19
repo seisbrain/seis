@@ -15,7 +15,6 @@ import warnings
 from fractions import Fraction
 
 import numpy as np
-import obsplus
 import obspy
 import pytest
 from obspy import UTCDateTime
@@ -512,6 +511,7 @@ class TestObsPyAndObsplus:
         assert type(rid) is ev.ResourceIdentifier and rid == pick.resource_id
 
     def test_obsplus_extractors(self, located):
+        obsplus = pytest.importorskip("obsplus")
         assert len(obsplus.events_to_df(located)) == len(located)
         picks = obsplus.picks_to_df(located)
         assert len(picks) == sum(len(e.picks) for e in located)

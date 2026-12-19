@@ -16,14 +16,14 @@ program use:
 The candidates are those of the first level with rows whose epoch
 contains the pick's time. Where none does (UUSS, for one, labels old picks
 with a location code that only later channels have), the next level's
-open at that time are, with one `seis.core.warnings.StationPositionWarning`;
+open at that time are, with one `seis.warnings.StationPositionWarning`;
 where no level has one, or the pick has no time, every candidate of the
 first level is. Candidates within `POSITION_TOLERANCE` of the first one
 are one position, and the first is the receiver; candidates at different
 positions are ambiguous and match nothing, with one
-`seis.core.warnings.StationPositionWarning`. Rows that repeat a channel
+`seis.warnings.StationPositionWarning`. Rows that repeat a channel
 and its epoch start are not separate candidates: `channel_table()` keeps
-the first one listed, with a `seis.core.warnings.StationPositionWarning`
+the first one listed, with a `seis.warnings.StationPositionWarning`
 where their positions differ, so the order of the rows decides the
 receiver.
 
@@ -41,10 +41,11 @@ import numpy as np
 import pandas as pd
 from obspy import Inventory, UTCDateTime
 
-from seis.core import warnings as aw
+from seis.core import _warn
 from seis.core._checks import require_columns
 from seis.core._keys import keys
 from seis.core.times import _checked_ns
+from seis.warnings import StationPositionWarning
 
 #: Columns of a channel table. Elevation and depth are in meters; depth is
 #: the burial depth of the sensor below the surface, as in StationXML.
@@ -100,7 +101,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
         of the sensor, 0 where missing), start_date and end_date
         (``datetime64[ns]``, NaT where open or outside its range), one row
         per channel epoch. Rows repeating a channel and start date are
-        left out, with a `seis.core.warnings.StationPositionWarning` if
+        left out, with a `seis.warnings.StationPositionWarning` if
         they are at another position.
 
     Raises
@@ -179,8 +180,8 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
             [keys(df, *_CODES), df["start_date"].to_numpy().view(np.int64)]
         )
         moved = _off_first(df, pd.factorize(epoch)[0])
-        aw.warn_events(
-            aw.StationPositionWarning,
+        _warn.warn_events(
+            StationPositionWarning,
             "listed twice for one epoch at different positions; the first listed kept",
             _seed_ids(df[moved & repeated]),
             noun="channel(s)",
@@ -327,13 +328,13 @@ def split_positions(key, rows: pd.DataFrame) -> list:
 
 def warn_split_positions(key, rows: pd.DataFrame, what: str) -> None:
     """
-    One `seis.core.warnings.StationPositionWarning` naming the ``key``
+    One `seis.warnings.StationPositionWarning` naming the ``key``
     values (one per row of ``rows``, which have latitude, longitude,
     elevation and depth) whose rows are at more than one position, for a
     program with one position per ``what`` that uses the first.
     """
-    aw.warn_events(
-        aw.StationPositionWarning,
+    _warn.warn_events(
+        StationPositionWarning,
         f"with channels or epochs at different positions; one position per "
         f"{what}, the first listed, used",
         [str(k).replace("\x00", ".") for k in split_positions(key, rows)],
@@ -358,7 +359,7 @@ def station_table(stations: StationsLike) -> pd.DataFrame:
 
     The coordinates are those of the first channel listed for the station;
     a station with channels or epochs at different positions gives a
-    `seis.core.warnings.StationPositionWarning`.
+    `seis.warnings.StationPositionWarning`.
 
     Parameters
     ----------
@@ -536,23 +537,23 @@ class StationLookup:
             Each row's row of ``self.channels`` (int64), -1 where none
             matches, the one that does has no finite latitude and
             longitude, or the candidates are at several positions (those
-            give one `seis.core.warnings.StationPositionWarning`). A row whose
+            give one `seis.warnings.StationPositionWarning`). A row whose
             channel and location have no epoch at its time, but its
             station has, gets the station's receiver at that time, with
-            one `seis.core.warnings.StationPositionWarning`.
+            one `seis.warnings.StationPositionWarning`.
         """
         found = self._find(rows, times)
         missing = found.time == _NAT
-        aw.warn_events(
-            aw.StationPositionWarning,
+        _warn.warn_events(
+            StationPositionWarning,
             "match channels or epochs at different positions (give the "
             "pick times, or an inventory of one epoch); left without "
             "coordinates",
             found.named(found.several & missing),
             noun="channel(s)",
         )
-        aw.warn_events(
-            aw.StationPositionWarning,
+        _warn.warn_events(
+            StationPositionWarning,
             "match channels or epochs at different positions at the pick "
             "time, or, where no epoch holds it, at any time (correct the "
             "inventory's epochs); left without coordinates",
@@ -564,8 +565,8 @@ class StationLookup:
         return np.where(located, found.receiver, -1)
 
     def _warn_fell_back(self, found: _Found, used: np.ndarray) -> None:
-        aw.warn_events(
-            aw.StationPositionWarning,
+        _warn.warn_events(
+            StationPositionWarning,
             "have no epoch at the pick time; the station's channels open "
             "then give the position",
             found.named(found.fell_back & used),
@@ -578,7 +579,7 @@ class StationLookup:
         no channel's position to use a row: a row whose codes or time fit
         several positions, or only a channel without coordinates that is not
         its own, gets the station's first listed channel with coordinates,
-        with one `seis.core.warnings.StationPositionWarning` naming the
+        with one `seis.warnings.StationPositionWarning` naming the
         stations. -1 only where the row's own channel, or every channel of
         the station, has no finite latitude and longitude, and where the
         station is not listed. A time outside the epochs of the row's own
@@ -594,8 +595,8 @@ class StationLookup:
             first[i] = next((c for c in channels if self.located[c]), -1)
         first = first[found.code]
         placed = ~located & ~own & (first >= 0)
-        aw.warn_events(
-            aw.StationPositionWarning,
+        _warn.warn_events(
+            StationPositionWarning,
             "have channels or epochs at different positions, and data whose codes "
             "or time do not say which; these data are used at the station's first "
             "listed channel with coordinates",

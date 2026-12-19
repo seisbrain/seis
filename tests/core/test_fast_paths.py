@@ -23,6 +23,7 @@ from shared import as_kind
 
 from seis.core import _frozen, select, times
 from seis.core import _objects as O
+from seis.core import _obspy as B
 from seis.core import _relative as relative
 from seis.core import tables as T
 from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
@@ -602,23 +603,23 @@ class TestObsPyMakers:
     def test_makers_agree_with_obspy_or_are_not_used(self):
         import obspy
 
-        chosen = O._makers(O._agree())
-        assert O.obspy_rid is chosen[0] and O.obspy_bind is chosen[2]
-        assert O.obspy_error is chosen[3] and O.obspy_attribs is chosen[4]
+        chosen = B._makers(B._agree())
+        assert B.obspy_rid is chosen[0] and B.obspy_bind is chosen[2]
+        assert B.obspy_error is chosen[3] and B.obspy_attribs is chosen[4]
         # (Checked on ObsPy 1.5: there seis's own makers are used.)
-        assert O._agree() or not obspy.__version__.startswith("1.5.")
-        assert O._makers(True)[0] is O._obspy_rid
-        assert not O._agree(bind=lambda rid, obj: None)
-        assert not O._agree(error=lambda *a: ev.QuantityError(1.0))
+        assert B._agree() or not obspy.__version__.startswith("1.5.")
+        assert B._makers(True)[0] is B._obspy_rid
+        assert not B._agree(bind=lambda rid, obj: None)
+        assert not B._agree(error=lambda *a: ev.QuantityError(1.0))
 
         def broken(_):
             raise AttributeError("another ObsPy")
 
-        assert not O._agree(make=broken)
-        slow = O._makers(False)
+        assert not B._agree(make=broken)
+        slow = B._makers(False)
         assert slow[0] is ev.ResourceIdentifier and slow[3] is ev.QuantityError
         # The frozen makers on ObsPy's own: copies of its objects.
-        error = O._frozen_maker(ev.QuantityError, "QuantityError")(uncertainty=1.0)
+        error = B._frozen_maker(ev.QuantityError, "QuantityError")(uncertainty=1.0)
         assert type(error) is _frozen.QuantityError and error.uncertainty == 1.0
         assert error == ev.QuantityError(uncertainty=1.0)
 
@@ -630,9 +631,10 @@ class TestObsPyMakers:
         fast = T.to_obspy(tables)
         names = ("obspy_rid", "obspy_rids", "obspy_bind", "obspy_error")
         for name, maker in zip(
-            (*names, "obspy_attribs"), O._makers(False), strict=True
+            (*names, "obspy_attribs"), B._makers(False), strict=True
         ):
-            monkeypatch.setattr(O, name, maker)
+            monkeypatch.setattr(B, name, maker)
+        monkeypatch.setattr(O, "_KITS", {})  # (made with the fast ones)
         slow = T.to_obspy(tables)
         assert slow == fast == cat
         for out in (slow, fast):
@@ -650,18 +652,18 @@ class TestObsPyMakers:
         scoped = ev.ResourceIdentifier("smi:local/seis/test/scoped", parent=parent)
         prefixed = ev.ResourceIdentifier(prefix="smi:local/seis/test")
         for rid in (scoped, prefixed):
-            O._obspy_bind(rid, obj)
+            B._obspy_bind(rid, obj)
             assert rid.get_referred_object() is obj
         # Anything but an id string is ObsPy's to check or make.
         with pytest.raises(TypeError, match="string"):
-            O._obspy_rids(["smi:local/a", 7])
+            B._obspy_rids(["smi:local/a", 7])
         with pytest.raises(TypeError, match="string"):
-            O._obspy_rid(7)
-        assert O._obspy_rid(None).id.startswith("smi:local/")
-        made = O._obspy_rids([None, ev.ResourceIdentifier("smi:local/b")])
+            B._obspy_rid(7)
+        assert B._obspy_rid(None).id.startswith("smi:local/")
+        made = B._obspy_rids([None, ev.ResourceIdentifier("smi:local/b")])
         assert made[0] is None and made[1] == ev.ResourceIdentifier("smi:local/b")
-        plain = O._obspy_rid("smi:local/seis/test/plain")
-        O._obspy_bind(plain, other)
+        plain = B._obspy_rid("smi:local/seis/test/plain")
+        B._obspy_bind(plain, other)
         assert (
             ev.ResourceIdentifier("smi:local/seis/test/plain").get_referred_object()
             is other

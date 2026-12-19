@@ -12,15 +12,17 @@ inventory, ObsPy for everything else).
 from __future__ import annotations
 
 import io
+from typing import TYPE_CHECKING
 
 import pandas as pd
-from obspy import Inventory, UTCDateTime
-from obspy.core.inventory import Channel, Network, Station
 
+from seis.core._keys import is_inventory
 from seis.core.stations import channel_table
-from seis.inventory import read_inventory
 from seis.io._format import Format
 from seis.io._source import Source, write_bytes
+
+if TYPE_CHECKING:
+    from obspy import Inventory, UTCDateTime
 
 __all__ = ["write_stationxml"]
 
@@ -33,8 +35,11 @@ def _inventory_of(stations) -> Inventory:
     with an empty channel code is a station without channels, one station
     per epoch; a station's coordinates are its first row's).
     """
-    if isinstance(stations, Inventory):
+    if is_inventory(stations):
         return stations
+    from obspy import Inventory
+    from obspy.core.inventory import Channel, Network, Station
+
     table = channel_table(stations)
     networks = []
     for net, rows in table.groupby("network", sort=False):
@@ -84,6 +89,8 @@ def _inventory_of(stations) -> Inventory:
 
 def _date(value) -> UTCDateTime | None:
     """An epoch bound of a channel table as ObsPy takes it (None: open)."""
+    from obspy import UTCDateTime
+
     return None if pd.isna(value) else UTCDateTime(pd.Timestamp(value).isoformat())
 
 
@@ -117,6 +124,7 @@ def _read_stations(src: Source, format: str | None = None, **options) -> pd.Data
     """The channel table of an inventory file read by
     `seis.read_inventory()` (``format`` None: StationXML or detected by
     ObsPy)."""
+    from seis.inventory import read_inventory
     from seis.io._obspy import on_disk
 
     try:

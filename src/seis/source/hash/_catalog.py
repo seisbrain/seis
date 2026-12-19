@@ -2,7 +2,7 @@
 Event collection and focal mechanism rows shared by `seis.source.hash` and
 the reference wrapper `seis.test.reference.hash`, so both read a catalog
 the same way. Both work on the shared event tables
-(`seis.core.tables`), so ObsPy and obsplus pydantic catalogs and
+(`seis.core.tables`), so ObsPy and pydantic catalogs and
 event tables are all accepted.
 """
 

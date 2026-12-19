@@ -488,7 +488,7 @@ def moment_tensor(
     data_used: dict,
     source_time_function: tuple[str, float] | None,
 ):
-    """An obsplus pydantic MomentTensor of the result."""
+    """A pydantic MomentTensor of the result."""
     sc = pydantic_schema()
     names = ("m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp")
 

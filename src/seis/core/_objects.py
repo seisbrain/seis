@@ -1,8 +1,8 @@
 """
-Event objects to columns, columns to obsplus pydantic or ObsPy objects,
+Event objects to columns, columns to pydantic or ObsPy objects,
 and objects of one kind to the other.
 
-The reader walks ObsPy and obsplus pydantic objects the same way (both
+The reader walks ObsPy and pydantic objects the same way (both
 keep their attributes in ``__dict__``, resource ids have ``.id``) and
 gathers one list per column, so no ObsPy property or setter runs per
 value. The builders make objects without validation (pydantic's
@@ -149,7 +149,7 @@ OUT_OF_RANGE = "__out_of_range__"
 
 def _models(values, column: str, parents: list) -> np.ndarray:
     """
-    An ``objects`` column: per row a tuple of obsplus pydantic objects of
+    An ``objects`` column: per row a tuple of pydantic objects of
     the column's class, from lists, single objects or None, converted (or
     copied) by `Converter`, so the tables never share them with the
     input; ``parents`` are the ids of the objects holding them.
@@ -700,7 +700,7 @@ def _own_fields(objs, comments, table: str) -> dict[str, Any]:
     """
     seis's own fields of ``table`` (`OWN_FIELDS`) of ``objs``: from an
     ObsPy ``extra`` in seis's `NAMESPACE`, else from a comment
-    ``"seis:<name>=<value>"`` (an obsplus pydantic object's), which
+    ``"seis:<name>=<value>"`` (a pydantic object's), which
     ``comments`` (the objects' comment texts, changed in place) then
     loses. NaN (a number) or "" (text) where an object has none.
     """
@@ -1363,7 +1363,7 @@ _PLAIN = frozenset({str, float, int, bool})
 
 class Converter:
     """
-    Copies of ObsPy or obsplus pydantic event objects as objects of the
+    Copies of ObsPy or pydantic event objects as objects of the
     kind of kit ``k``, made as the kit makes them (no validation, no ObsPy
     setters) and sharing nothing mutable with the source.
 
@@ -1507,7 +1507,7 @@ def warn_untimed(skipped: list) -> None:
     """One warning about events left out of a pydantic output."""
     _warn.warn_events(
         EventSkippedWarning,
-        "have origins without a time, which obsplus pydantic origins require, "
+        "have origins without a time, which pydantic origins require, "
         "and are left out; convert with to_catalog or to_tables to keep them",
         skipped,
     )

@@ -1032,7 +1032,7 @@ def spectra(
 
     Parameters
     ----------
-    catalog : obspy.core.event.Catalog, obsplus catalog or EventTables
+    catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
         Events with picks.
     stream : obspy.Stream
         Ground motion in SI units (``motion``), the instrument response
@@ -1400,7 +1400,7 @@ def fit_spectra(
 
     Parameters
     ----------
-    catalog : obspy.core.event.Catalog, obsplus catalog or EventTables
+    catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
         The events of ``spectra`` (their reference origins give the
         distances and travel times).
     stations : obspy.Inventory or pandas.DataFrame
@@ -1867,7 +1867,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, parameters: pd.DataFrame):
 
     Parameters
     ----------
-    catalog : obspy.core.event.Catalog, obsplus catalog or EventTables
+    catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
         The events.
     fits : pandas.DataFrame
         The table of `fit_spectra()` that ``parameters`` averages.
@@ -1876,7 +1876,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, parameters: pd.DataFrame):
 
     Returns
     -------
-    obspy.core.event.Catalog, obsplus catalog or EventTables
+    obspy.core.event.Catalog, pydantic catalog or EventTables
         The catalog, of the kind of ``catalog``, with the magnitudes.
         Events without a magnitude raise a `MagnitudeFailedWarning`.
 
@@ -2271,7 +2271,7 @@ def local_magnitudes(
 
     Parameters
     ----------
-    catalog : obspy.core.event.Catalog, obsplus catalog or EventTables
+    catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
         Events with picks.
     stations : obspy.Inventory or pandas.DataFrame
         Station coordinates.
@@ -2291,7 +2291,7 @@ def local_magnitudes(
 
     Returns
     -------
-    obspy.core.event.Catalog, obsplus catalog or EventTables
+    obspy.core.event.Catalog, pydantic catalog or EventTables
         The catalog, of the kind of ``catalog``, with an ``ML`` magnitude
         per event (preferred when the event had no preferred magnitude), an
         ``AML`` amplitude per channel (zero-to-peak, m, its pick and

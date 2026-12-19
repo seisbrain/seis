@@ -19,12 +19,12 @@ from hash_helpers import (
     sp_ratios,
     true_origins,
 )
-from obsplus.events import schema as sc
 from obspy import Catalog
 from obspy.core.event import Event, Origin, ResourceIdentifier
 from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable
 
+from seis.core import _pydantic as sc
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.core.stations import channel_table
@@ -657,7 +657,7 @@ def test_results_do_not_depend_on_other_events(dataset):
 
 def test_input_and_output_kinds(dataset):
     """
-    ObsPy, obsplus pydantic and table inputs give the same mechanisms, as
+    ObsPy, pydantic and table inputs give the same mechanisms, as
     the input's kind.
     """
     args = (dataset.inventory, dataset.model)

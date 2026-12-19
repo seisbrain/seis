@@ -16,12 +16,12 @@ import pandas as pd
 import pytest
 import xarray as xr
 from _timing import best_times
-from obsplus.events import schema as sc
 from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import seis
+from seis.core import _pydantic as sc
 from seis.core import _relative as relative
 from seis.core import select, to_obspy, traveltime, velocity
 from seis.core import tables as T

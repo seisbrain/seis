@@ -515,8 +515,8 @@ def write_quakeml(catalog, path, *, legacy_obspy: bool = False) -> None:
     Parameters
     ----------
     catalog : Catalog, Event or EventTables
-        An ObsPy catalog or event (frozen or not), event tables or an
-        obsplus pydantic catalog.
+        An ObsPy catalog or event (frozen or not), event tables or a
+        pydantic catalog.
     path : str, os.PathLike or file object
         A path, written atomically and compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix, or a binary file object.

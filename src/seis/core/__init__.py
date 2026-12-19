@@ -2,7 +2,7 @@
 The tables, models and helpers shared by every task.
 
 - `seis.core.tables`: event tables (`EventTables`) and the conversions
-  between them and ObsPy and obsplus pydantic catalogs (`to_tables()`,
+  between them and ObsPy and pydantic catalogs (`to_tables()`,
   `to_catalog()`, `to_pydantic()`; `to_obspy()` for an ordinary, mutable
   ObsPy copy); `concat_tables()` joins several and
   `EventTables.select()` keeps some events.

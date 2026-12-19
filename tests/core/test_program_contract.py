@@ -53,7 +53,7 @@ class Program(NamedTuple):
     bad: tuple[dict, str]
     #: The numbers of a result to compare: ``(values, times)``, floats
     #: compared exactly and times (ns) to a microsecond, the resolution of
-    #: obsplus pydantic catalogs.
+    #: pydantic catalogs.
     summary: Callable[[Any], tuple[np.ndarray, np.ndarray]]
     #: Contract items that do not apply, with the reason.
     skip: Mapping[str, str] = MappingProxyType({})

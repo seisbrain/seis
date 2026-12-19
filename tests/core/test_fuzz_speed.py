@@ -220,8 +220,9 @@ def test_no_validation_or_deepcopy(monkeypatch):
     import pydantic
     import pydantic.main
     from _rich import rich_catalog
-    from obsplus.events import schema as sc
     from obspy.core import event as ev
+
+    from seis.core import _pydantic as sc
 
     def forbidden(*args, **kwargs):
         raise AssertionError("per-object validation or copy")

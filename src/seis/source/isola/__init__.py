@@ -4,7 +4,7 @@ three-component waveforms: a grid search over trial sources and time
 shifts with Green's functions of a 1D model (`seis.greens`), ISOLA
 2024's data covariances, the Bayesian posterior of Vackář et al. (2017)
 and the Bayesian bootstrap of ISOLA-BaBoo. See `moment_tensors()` for
-catalogs (ObsPy, obsplus pydantic or event tables) and
+catalogs (ObsPy, pydantic or event tables) and
 `moment_tensors_arrays()` for plain arrays; `io` reads and writes ISOLA's
 own files.
 

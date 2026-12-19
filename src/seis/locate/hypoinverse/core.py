@@ -542,7 +542,7 @@ def locate(
     Parameters
     ----------
     catalog : Catalog, Event or EventTables
-        An ObsPy or obsplus pydantic ``Catalog`` (or ``Event``) or event
+        An ObsPy or pydantic ``Catalog`` (or ``Event``) or event
         tables (`seis.core.tables.EventTables`, or a mapping of
         table names to DataFrames) with P and S picks (by phase hint, else
         by the phase of the reference origin's arrival that uses the
@@ -859,7 +859,7 @@ def origin_table(catalog) -> pd.DataFrame:
     Every origin `locate()` (or the reference wrapper) made, as rows of
     the origins table (`seis.core.tables.to_tables()`), with four more
     columns that QuakeML has no field for. `locate()` keeps them in the
-    origin's comments, which ObsPy, obsplus pydantic, event tables and
+    origin's comments, which ObsPy, pydantic, event tables and
     QuakeML files all carry, and this function reads them back.
 
     Parameters

@@ -220,7 +220,7 @@ def locate(
     Parameters
     ----------
     catalog
-        An ObsPy or obsplus pydantic ``Catalog`` (or ``Event``) or event
+        An ObsPy or pydantic ``Catalog`` (or ``Event``) or event
         tables, with P and S picks. Picks on channels without coordinates
         or without a time, and second P or S picks of a channel, are left
         out with a warning.

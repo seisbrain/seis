@@ -4,7 +4,7 @@ relative relocation from differential times.
 
 `relocate_tables()` works on plain tables (events, stations,
 differential times) and returns a result table; `relocate()` wraps it
-for catalogs (ObsPy, obsplus pydantic, or the shared event tables of
+for catalogs (ObsPy, pydantic, or the shared event tables of
 `seis.core.tables`); `relocate_arrays()` takes numpy arrays.
 GrowClust3D takes travel-time grids of `seis.core.grid` (e.g. from
 `seis.locate.nonlinloc.travel_time_grids()` of a 3D velocity model, in the

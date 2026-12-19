@@ -1,5 +1,5 @@
 """
-Conversions between ObsPy and obsplus pydantic catalogs, the ids the tables
+Conversions between ObsPy and pydantic catalogs, the ids the tables
 give objects without one, and events that cannot be used: the caller's
 objects are never changed, and one bad event never aborts the catalog.
 """
@@ -19,11 +19,11 @@ import numpy as np
 import pandas as pd
 import pytest
 from _rich import rich_catalog
-from obsplus.events import schema as sc
 from obspy import UTCDateTime, read_events
 from obspy.core import event as ev
 from shared import as_kind
 
+from seis.core import _pydantic as sc
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.test.reference import _events as E
@@ -46,7 +46,7 @@ def _picks(n: int, location=None) -> list:
 
 def _awkward_catalog() -> ev.Catalog:
     """
-    Valid QuakeML that obsplus's own conversion trips on: None location
+    Valid QuakeML that obsplus's conversion trips on: None location
     codes, a pick and arrivals without a publicID, an origin without time.
     """
     picks = _picks(3)
@@ -154,7 +154,7 @@ def _models(model) -> list:
     out = [model]
     for value in model.__dict__.values():
         for x in value if isinstance(value, list) else [value]:
-            if hasattr(x, "model_fields"):
+            if hasattr(type(x), "model_fields"):
                 out += _models(x)
     return out
 
@@ -413,7 +413,7 @@ class TestStreams:
 
 #: Ways an id becomes text without ``id_string``: ``str(x.resource_id)``,
 #: an f-string field ``{x.resource_id}``, and ``.astype(str)`` (or
-#: ``.map(str)``) of an id column; ``str`` of an obsplus id is its repr.
+#: ``.map(str)``) of an id column; ``str`` of a pydantic id is its repr.
 _ID_TEXT = {
     "str": re.compile(r"\bstr\([^()]*(resource_id|_id\b|\brid\b)"),
     "f-string": re.compile(
@@ -521,6 +521,72 @@ def test_reading_tables_imports_no_obsplus():
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
     assert out.stdout.strip() == "[]"
+
+
+def _modules(x) -> set:
+    """The modules of the pydantic classes in ``x``."""
+    if hasattr(type(x), "model_fields"):
+        fields = (getattr(x, f) for f in type(x).model_fields)
+        return {type(x).__module__}.union(*map(_modules, fields))
+    return set().union(*map(_modules, x)) if isinstance(x, list | tuple) else set()
+
+
+def test_the_catalog_functions_need_no_obsplus():
+    """Every catalog kind, a program's results and ISOLA's moment tensors
+    with an obsplus that cannot be imported."""
+    code = (
+        "import sys; sys.modules['obsplus'] = None\n"
+        "from seis import core, examples\n"
+        "from seis.source import hash\n"
+        "from seis.source.isola import _catalog\n"
+        "data = examples.load()\n"
+        "cat = core.to_pydantic(data.catalog[:2])\n"
+        "out = hash.focal_mechanisms(cat, data.inventory, data.model, n_trials=2)\n"
+        "ids = _catalog.waveform_ids([('XX', 'A', '', 'HHZ')])\n"
+        "print(type(out).__module__, type(core.to_catalog(out)).__name__,\n"
+        "      len(core.to_tables(out).picks) > 0, ids[0].seed_string)\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert out.stdout.split() == ["seis.core._pydantic", "Catalog", "True", "XX.A..HHZ"]
+
+
+def test_obsplus_catalogs_keep_their_classes():
+    """An obsplus catalog is read as seis's own pydantic one, and results
+    attached to it are obsplus's objects too."""
+    schema = pytest.importorskip("obsplus.events.schema")
+    own = rich_catalog(2)
+    theirs = schema.Catalog(**own.model_dump())
+    assert _modules(theirs) == {"obsplus.events.schema"}
+    tables = T.to_tables(theirs)
+    for name, frame in T.to_tables(own).as_dict().items():
+        pd.testing.assert_frame_equal(getattr(tables, name), frame)
+    new = T.new_rows(
+        "origins", "test", event_id=tables.events["event_id"], time=T0.datetime
+    )
+    for source, module in ((theirs, "obsplus.events.schema"), (own, sc.__name__)):
+        out = T.output_results(source, tables, {"origins": new})
+        assert _modules(out) == {module}
+        assert [len(e.origins) for e in out.events] == [4, 4]
+    assert _modules(T.to_pydantic(tables)) == {sc.__name__}
+    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
+        T.to_tables(theirs.events)
+
+
+def test_validating_an_obspy_catalog_leaves_it_as_it_was():
+    """obsplus's validator wrote the seed string into ObsPy's waveform ids and
+    refused a missing code."""
+    wid = ev.WaveformStreamID("XX", "S1", None, "HHZ")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = sc.WaveformStreamID.model_validate(wid)
+        assert out.seed_string == "XX.S1..HHZ" and out.location_code is None
+    assert "seed_string" not in wid.__dict__
+    given = {"seed_string": "XX.S2.00.HHN"}
+    out = sc.WaveformStreamID(**given)
+    assert (out.network_code, out.station_code) == ("XX", "S2")
+    assert (out.location_code, out.channel_code) == ("00", "HHN")
 
 
 class TestUntimedOrigins:

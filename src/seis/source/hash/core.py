@@ -676,7 +676,7 @@ def focal_mechanisms(
     Parameters
     ----------
     catalog : Catalog or EventTables
-        Located events: an ObsPy or obsplus pydantic ``Catalog`` or
+        Located events: an ObsPy or pydantic ``Catalog`` or
         ``Event``, or event tables (`seis.core.tables.EventTables`
         or a mapping of table names to DataFrames).
     stations : Inventory or DataFrame, optional
@@ -833,7 +833,7 @@ def focal_mechanisms(
     focal-mechanism table (``t_azimuth``, ``t_plunge``, ``p_*``, ``n_*``,
     ``quality``, ``probability``, ``n_acceptable``; see
     `seis.core.tables.EventTables`), ``extra`` in ObsPy, tagged comments
-    in obsplus pydantic. The axes are not ``principal_axes``: QuakeML
+    in pydantic. The axes are not ``principal_axes``: QuakeML
     requires each axis's length (an eigenvalue in N·m), which needs a
     moment HASH does not give, so the catalog's QuakeML stays valid. The
     comment holds the grade, probability and count too, with the rest, as

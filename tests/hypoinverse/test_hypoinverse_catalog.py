@@ -92,7 +92,7 @@ def test_input_kinds_agree(dataset):
     assert len(result.arrivals) - len(tables.arrivals) == sum(
         len(ev.preferred_origin().arrivals) for ev in out
     )
-    # obsplus pydantic catalogs hold times to the microsecond, so their
+    # pydantic catalogs hold times to the microsecond, so their
     # picks move by up to 0.5 us and the locations by far less than that.
     result = run(T.to_pydantic(tables), dataset)
     assert T.object_kind(result) == "pydantic"

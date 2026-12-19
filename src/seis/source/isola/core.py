@@ -477,7 +477,7 @@ def moment_tensors(
     Parameters
     ----------
     catalog : Catalog or EventTables
-        Located events: an ObsPy or obsplus pydantic ``Catalog`` or
+        Located events: an ObsPy or pydantic ``Catalog`` or
         ``Event``, or event tables (`seis.core.tables.EventTables` or a
         mapping of table names to DataFrames).
     stations : Inventory or DataFrame

@@ -488,7 +488,7 @@ def relocate(
     """
     Relocate a catalog with HypoDD.
 
-    The catalog (an ObsPy or obsplus pydantic Catalog, the latter
+    The catalog (an ObsPy or pydantic Catalog, the latter
     converted to ObsPy) is read from its objects as
     `seis.locate.hypodd.relocate()` reads it, but by code of its own: the
     events with a complete reference origin (preferred, else last), each

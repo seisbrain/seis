@@ -2,7 +2,7 @@
 The catalog side of `seis.locate.nonlinloc.locate()`: the picks of event
 tables (`seis.core.tables`) in, origin and arrival rows of the
 results out. Catalogs are read and results returned through the shared
-event tables, so ObsPy and obsplus pydantic catalogs and event tables are
+event tables, so ObsPy and pydantic catalogs and event tables are
 all accepted.
 """
 

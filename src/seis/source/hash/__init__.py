@@ -1,7 +1,7 @@
 """
 HASH (Hardebeck & Shearer) focal mechanisms from P-wave polarities and,
 optionally, S/P amplitude ratios. See
-`focal_mechanisms()` for catalogs (ObsPy, obsplus pydantic or event
+`focal_mechanisms()` for catalogs (ObsPy, pydantic or event
 tables) and `focal_mechanisms_arrays()` for plain arrays;
 `focal_mechanism_inputs()` gives the arrays of a catalog, and `io` reads
 HASH's own input files. The environment

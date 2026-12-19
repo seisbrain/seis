@@ -23,8 +23,8 @@ What every program takes and returns, in which units. The location, relocation a
 
 ## Events and picks
 
-- **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], an [obsplus](https://niosh-mining.github.io/obsplus/) pydantic catalog, or [event tables](#event-tables).
-- **Out:** the same kind (event tables for Octo's pick-table input); `core.to_catalog`, `core.to_pydantic` and `core.to_tables` convert between kinds. ObsPy catalogs come back immutable ([Results](#results)). Convert the input rather than the result to get tables of a pydantic catalog: obsplus pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
+- **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], a pydantic catalog (`core.to_pydantic`'s, or [obsplus](https://niosh-mining.github.io/obsplus/)'s), or [event tables](#event-tables).
+- **Out:** the same kind (event tables for Octo's pick-table input); `core.to_catalog`, `core.to_pydantic` and `core.to_tables` convert between kinds. ObsPy catalogs come back immutable ([Results](#results)). Convert the input rather than the result to get tables of a pydantic catalog: pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
 - **Tables:** the catalog functions take event tables directly. A few programs also have a `_tables` form for a standalone DataFrame interface, where the natural input is a table that is not a catalog:
 
   | Function | Takes | Returns |
@@ -136,7 +136,7 @@ What is guaranteed, and what is not:
 
 - **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). Trace data (`tr.data`) is read-only and cannot be assigned, and trace stats are immutable: `tr.replace_stats(station="X")` returns a new trace with the change, `seis.Trace(data=x, header=tr.stats)` one with new data. ObsPy catalogs seis returns are immutable too (below).
 - **Event tables:** they are immutable. A table is a fresh copy on every access (`tables.picks`), so editing it with pandas (`.loc`, new columns) leaves the tables as they were. To keep an edit, `tables = tables.replace(picks=picks)` gives new tables with the edited table, normalized and checked as the constructor does. The other tables stay as they were, except where the links need a change: an event left out leaves every table, and `preferred` follows the events table. Assigning a table (`tables.picks = picks`) raises `AttributeError`.
-- **Not locked:** pydantic catalogs (obsplus), inventories and a stream's list of traces (`st.traces`). A pydantic result shares its unchanged parts (picks, earlier origins) with the input, so copy before editing those (`copy.deepcopy(catalog)`; a pydantic catalog's `copy()` is shallow). No seis function changes an inventory (ObsPy's or `seis.Inventory`) or `st.traces`, but you can: ObsPy's own stream methods append to `st.traces`.
+- **Not locked:** pydantic catalogs, inventories and a stream's list of traces (`st.traces`). A pydantic result shares its unchanged parts (picks, earlier origins) with the input, so copy before editing those (`copy.deepcopy(catalog)`; a pydantic catalog's `copy()` is shallow). No seis function changes an inventory (ObsPy's or `seis.Inventory`) or `st.traces`, but you can: ObsPy's own stream methods append to `st.traces`.
 
 ::: {.callout-important}
 ## Catalogs are immutable

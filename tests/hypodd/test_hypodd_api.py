@@ -616,18 +616,24 @@ def test_only_failed_clusters_give_their_message(dataset, monkeypatch):
     ]
 
 
-def test_errors_reach_the_catalog(dataset):
-    import obsplus
+def preferred_origins(catalog):
+    """The preferred origins of a catalog's tables, one row per event."""
+    from seis.core.tables import to_tables
 
+    origins = to_tables(catalog).origins
+    return origins[origins["preferred"].to_numpy(dtype=bool)].reset_index(drop=True)
+
+
+def test_errors_reach_the_catalog(dataset):
     out = dd(hypodd.relocate, dataset.catalog, dataset.inventory, dataset.model)
     frame = dd(
         hypodd.relocate_tables, dataset.catalog, dataset.inventory, dataset.model
     )
-    table = obsplus.events_to_df(out)
+    table = preferred_origins(out)
     assert frame["horizontal_uncertainty"].gt(0).all()
     for col, mine in (
         ("horizontal_uncertainty", "horizontal_uncertainty"),
-        ("vertical_uncertainty", "depth_uncertainty"),
+        ("depth_uncertainty", "depth_uncertainty"),
     ):
         np.testing.assert_allclose(table[col], frame[mine])
     origin = out[0].preferred_origin()
@@ -895,12 +901,10 @@ def test_tables_in_and_out(dataset):
     """Event tables and station tables replace the Catalog and the
     Inventory; relocate_tables gives the same origins as relocate, and
     relocate of tables the same rows."""
-    import obsplus
-
     from seis.core.tables import EventTables, to_tables
 
     tables = to_tables(dataset.catalog)
-    stations = obsplus.stations_to_df(dataset.inventory)
+    stations = station_table(dataset.inventory)
     dts = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
     kw = dict(differential_times=dts, iterations=PLAIN, **SMALL)
     frame = hypodd.relocate_tables(tables, stations, dataset.model, **kw)
@@ -909,14 +913,12 @@ def test_tables_in_and_out(dataset):
     assert frame["relocated"].all() and (frame["status"] == 0).all()
     assert (frame["reason"] == "").all()
     out = hypodd.relocate(dataset.catalog, dataset.inventory, dataset.model, **kw)
-    again = obsplus.events_to_df(out)
+    again = preferred_origins(out)
     for col in ("latitude", "longitude", "depth"):
         np.testing.assert_allclose(again[col], frame[col], rtol=0, atol=1e-6)
     dt = (again["time"] - frame["time"]).dt.total_seconds().abs()
     assert dt.max() < 1e-5
-    np.testing.assert_allclose(
-        again["vertical_uncertainty"], frame["depth_uncertainty"]
-    )
+    np.testing.assert_allclose(again["depth_uncertainty"], frame["depth_uncertainty"])
     # The tables output holds the same origins, preferred.
     result = hypodd.relocate(tables, stations, dataset.model, **kw)
     assert isinstance(result, EventTables) and result is not tables
@@ -953,17 +955,15 @@ def test_tables_in_and_out(dataset):
 
 
 def test_table_and_type_errors(dataset):
-    import obsplus
-
     from seis.core.tables import to_tables
 
     tables = to_tables(dataset.catalog)
-    stations = obsplus.stations_to_df(dataset.inventory)
+    stations = station_table(dataset.inventory)
     m = dataset.model
     kw = dict(differential_times=NO_DT)
     with pytest.raises(ValueError, match="missing columns"):
         hypodd.relocate_tables(tables, stations.drop(columns="elevation"), m, **kw)
-    with pytest.raises(TypeError, match="ObsPy or obsplus pydantic Catalog"):
+    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
         hypodd.relocate_tables([1], stations, m, **kw)
     with pytest.raises(TypeError):
         hypodd.relocate_tables(tables, [1], m, **kw)
@@ -1716,7 +1716,7 @@ def test_relocate_tables_takes_an_events_table(dataset):
     with pytest.raises(ValueError, match="missing columns"):
         hypodd.relocate_tables(events.drop(columns="depth"), *args, **kw)
     # ph2dt needs picks: an events table is no catalog for it.
-    with pytest.raises(TypeError, match="ObsPy or obsplus pydantic Catalog"):
+    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
         hypodd.ph2dt_differential_times(events, dataset.inventory)
 
 

@@ -15,11 +15,11 @@ import numpy as np
 import pandas as pd
 import pytest
 from nll_helpers import with_arrays
-from obsplus.events import schema
 from obspy import Catalog
 from obspy.core.event import Event, Pick, QuantityError
 from shared import Unreadable
 
+from seis.core import _pydantic as schema
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.core.stations import channel_table

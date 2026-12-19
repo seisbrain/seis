@@ -1,6 +1,6 @@
 """
 Catalogs for `seis.locate.growclust`, on the shared event tables
-(`seis.core.tables`): ObsPy and obsplus pydantic catalogs and event
+(`seis.core.tables`): ObsPy and pydantic catalogs and event
 tables are read with `seis.core.tables.to_tables()`, relocated with
 `seis.locate.growclust.relocate_tables()`, and the results returned as new
 preferred origins with `seis.core.tables.output_results()`.
@@ -166,7 +166,7 @@ def relocate(
     Parameters
     ----------
     catalog : Catalog, Event, EventTables or Mapping
-        An ObsPy or obsplus pydantic catalog or event, or event tables.
+        An ObsPy or pydantic catalog or event, or event tables.
     stations : Inventory or pandas.DataFrame
         An ObsPy Inventory, or a station or channel table (elevations in m).
     velocity_model : xarray.Dataset, str or PathLike, optional

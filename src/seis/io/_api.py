@@ -541,7 +541,7 @@ def write_events(catalog, path, format=None, **options) -> None:
     Parameters
     ----------
     catalog : EventTables or Catalog
-        Event tables, an ObsPy or an obsplus pydantic catalog.
+        Event tables, an ObsPy or a pydantic catalog.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix for text formats), or a binary file object

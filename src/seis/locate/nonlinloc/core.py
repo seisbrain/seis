@@ -1464,7 +1464,7 @@ def locate(
     ----------
     catalog : Catalog, Event or EventTables
         Events with P and S picks (phase hints P, Pg, Pn, S...): an ObsPy or
-        obsplus pydantic catalog or event, or event tables (anything
+        pydantic catalog or event, or event tables (anything
         `seis.core.tables.to_tables()` reads).
     stations : Inventory or DataFrame
         Coordinates of the picked channels.

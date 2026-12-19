@@ -182,9 +182,8 @@ def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
     when the tables leave an event out (here one whose time
     datetime64[ns] cannot hold, in a datetime64[us] column), and events
     that only another table names are relocated too."""
-    import obsplus
-
-    ev = obsplus.events_to_df(dataset.catalog)
+    columns = ["event_id", "time", "latitude", "longitude", "depth"]
+    ev = to_tables(dataset.catalog).origins[columns]
     ev["time"] = ev["time"].astype("datetime64[us]")
     ev.loc[dropped, "time"] = pd.Timestamp("2300-01-01")
     ev.index = ev.index + 100  # (not the positions)

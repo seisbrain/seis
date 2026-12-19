@@ -714,14 +714,13 @@ def test_table_inputs_are_checked(dataset, dts):
 
 
 def test_input_kinds_and_unchanged_input(dataset, dts):
-    import obsplus.events.schema as pyd
-
+    from seis.core import _pydantic as pyd
     from seis.core.tables import EventTables, to_pydantic, to_tables
 
     args = (dataset.inventory, dataset.model)
     with pytest.raises(TypeError, match="inplace"):
         relocate(dataset.catalog, *args, differential_times=dts, inplace=True)
-    with pytest.raises(TypeError, match="ObsPy or obsplus pydantic Catalog"):
+    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
         relocate(list(dataset.catalog), *args, differential_times=dts)
 
     # Every input kind gives its own kind, with the same origins.

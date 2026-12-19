@@ -1,6 +1,6 @@
 """
 Catalog reading and result rows of `seis.locate.hypodd`, on the shared
-event tables (`seis.core.tables`): ObsPy and obsplus pydantic
+event tables (`seis.core.tables`): ObsPy and pydantic
 catalogs and event tables are all accepted.
 
 HypoDD reads event depths, layer tops and station elevations in one

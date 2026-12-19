@@ -19,7 +19,6 @@ import pytest
 from _rich import lost_fields, rich_catalog
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from obsplus.events import schema as sc
 from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.util import AttribDict
@@ -27,6 +26,7 @@ from shared import as_kind, assert_frozen
 
 import seis
 from seis.core import _objects
+from seis.core import _pydantic as sc
 from seis.core import _schema as schema
 from seis.core import tables as T
 from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
@@ -867,8 +867,7 @@ class TestMappingInput:
         assert t.origins["time"].dtype == "datetime64[ns]"
 
     def test_obsplus_frames(self, full):
-        import obsplus
-
+        obsplus = pytest.importorskip("obsplus")
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             frames = {
@@ -1515,7 +1514,7 @@ EVENT_LOSSES = {f for f in schema.UNREPRESENTED if not f.startswith("Catalog.")}
 
 def _without_own_fields(cat):
     """A pydantic catalog without the comments that hold seis's own fields
-    (which obsplus's conversion of ObsPy's ``extra`` drops), and the number
+    (the conversion of ObsPy's ``extra`` drops them), and the number
     of arrival comments removed."""
     removed = 0
 
@@ -1535,17 +1534,14 @@ def _without_own_fields(cat):
     return cat, removed
 
 
-# obsplus's model_validate of an ObsPy catalog sets seed_string on its
-# waveform ids (the comparison's doing, not the tables').
-@pytest.mark.filterwarnings('ignore:Setting attribute "seed_string":UserWarning')
 class TestFidelity:
-    """Nothing the obsplus pydantic schema holds is lost, except UNREPRESENTED."""
+    """Nothing the pydantic schema holds is lost, except UNREPRESENTED."""
 
     @pytest.mark.parametrize("output", ["pydantic", "obspy"])
     def test_tables_keep_every_pydantic_field(self, output):
         cat = rich_catalog(3)
         back = as_kind(T.to_tables(cat), output)
-        if output == "obspy":  # (of an ordinary copy: obsplus writes into it)
+        if output == "obspy":
             back = sc.Catalog.model_validate(T.to_obspy(back))
         assert _events_lost(cat, back) == EVENT_LOSSES
         if output == "pydantic":
@@ -1554,14 +1550,14 @@ class TestFidelity:
     @pytest.mark.parametrize("output", ["pydantic", "obspy"])
     def test_obspy_objects_survive_tables(self, full, output):
         # Independent of the reader: compare the objects themselves, through
-        # obsplus, field by field (the values of a row are all distinct).
+        # the pydantic model, field by field (the values of a row are all distinct).
         before = sc.Catalog.model_validate(full)
         built = as_kind(T.to_tables(full), output)
-        if output == "obspy":  # (of an ordinary copy: obsplus writes into it)
+        if output == "obspy":
             after = sc.Catalog.model_validate(T.to_obspy(built))
         else:
             after = built
-        if output == "pydantic":  # (ObsPy's extra, which obsplus drops)
+        if output == "pydantic":  # (ObsPy's extra, which validation drops)
             after, removed = _without_own_fields(after)
             assert removed == len(T.to_tables(full).arrivals)
         assert _events_lost(before, after) <= EVENT_LOSSES
@@ -1774,9 +1770,6 @@ class TestOwnFields:
         )
 
 
-# obsplus's model_validate of an ObsPy catalog sets seed_string on its
-# waveform ids (the comparison's doing, not the tables').
-@pytest.mark.filterwarnings('ignore:Setting attribute "seed_string":UserWarning')
 class TestCrossKind:
     """Results converted to the other kind keep everything."""
 
@@ -1788,7 +1781,7 @@ class TestCrossKind:
         assert isinstance(out, ev.Catalog) and len(cat.events[0].origins) == 3
         back = sc.Catalog.model_validate(out)
         # Untouched events (with moment tensors, station magnitudes, ...)
-        # are exactly obsplus's own conversion.
+        # are exactly the model's own conversion.
         own = sc.Catalog.model_validate(cat.to_obspy())
         assert back.events[1:] == own.events[1:]
         assert back.events[1].focal_mechanisms[0].moment_tensor is not None
@@ -1805,7 +1798,7 @@ class TestCrossKind:
     def test_obspy_to_pydantic(self, full, full_tables):
         results = _one_origin(full_tables, full_tables.events["event_id"][:1])
         out = T.to_pydantic(T.output_results(full, full_tables, results))
-        out, removed = _without_own_fields(out)  # (obsplus drops ObsPy's extra)
+        out, removed = _without_own_fields(out)  # (validation drops extra)
         assert removed == len(full_tables.arrivals)
         own = sc.Catalog.model_validate(full)
         assert out.events[1:] == own.events[1:]
@@ -2154,7 +2147,7 @@ class TestRepeatedIdsAndReferences:
         eid = t.events["event_id"].iloc[0]
         origin = t.origins.loc[t.origins["event_id"] == eid, "resource_id"].iloc[0]
         magnitude = t.magnitudes.loc[t.magnitudes["event_id"] == eid, "resource_id"]
-        # (data_used=[]: obsplus defaults it to None, which to_obspy rejects.)
+        # (data_used=[]: its default is None, which to_obspy rejects.)
         mt = sc.MomentTensor(
             derived_origin_id=sc.ResourceIdentifier(id=origin),
             moment_magnitude_id=sc.ResourceIdentifier(id=magnitude.iloc[0]),
@@ -2175,7 +2168,7 @@ class TestRepeatedIdsAndReferences:
 
     @pytest.mark.parametrize("output", ["pydantic", "obspy"])
     def test_event_without_id(self, output):
-        # ObsPy allows an event without an id (obsplus does not); the result
+        # ObsPy allows an event without an id (pydantic does not); the result
         # converts to pydantic.
         source = ev.Event(picks=[ev.Pick(time=T0)])
         source.resource_id = None

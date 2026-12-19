@@ -262,56 +262,25 @@ Removing the response bends flat tops (its high-pass), so check the raw counts b
 
 ## Real data
 
-The 2007 Crandall Canyon, Utah, sequence (obsplus's `crandall_test` dataset, downloaded on first use; not run in this build). Remove the response first and keep the stream it returns: seis's `Stream` methods return a new stream and leave the input as it was.
+Real records come in counts. Find the clipped ones on the counts, because removing the response hides them, then remove the response and keep the stream it returns: seis's `Stream` methods return a new stream and leave the input as it was. With ObsPy's example record:
 
-```python
-import obsplus
-import obspy
-
+```{python}
 import seis
-from seis import source
-import seis.waveform as wf
 
-ds = obsplus.load_dataset("crandall_test")
-inv = ds.station_client.get_stations()
-cat = ds.event_client.get_events()
-event = next(e for e in cat if str(e.resource_id) == "smi:local/248839")
-origin = event.preferred_origin()
-raw = wf.from_obspy(
-    ds.waveform_client.get_waveforms(starttime=origin.time - 10, endtime=origin.time + 60)
-)
+raw = seis.read()
+inv = seis.read_inventory()
 
-# Clipped records, found on the counts: removing the response hides them.
-# The table has one row per trace, in the stream's order.
+# One row per trace, in the stream's order.
 table = source.clipped_traces(raw)
 raw = seis.Stream([tr for tr, bad in zip(raw, table.clipped) if not bad])
 
 # A new stream: `raw` keeps its counts.
-vel = raw.remove_response(
-    inv, output="VEL", pre_filt=(0.15, 0.3, 16, 19), water_level=60
-)
+vel = raw.remove_response(inv, output="VEL", pre_filt=(0.15, 0.3, 16, 19), water_level=60)
 wa = source.wood_anderson(vel)
-out = source.local_magnitudes(obspy.Catalog([event]), inv, wa)[0]
-
-
-def catalog_ml(event, agency):
-    """The agency's ML at the event's preferred origin."""
-    origin_id = event.preferred_origin().resource_id
-    return [
-        m.mag
-        for m in event.magnitudes
-        if (m.magnitude_type or "").lower() == "ml"
-        and m.creation_info is not None
-        and m.creation_info.agency_id == agency
-        and m.origin_id == origin_id
-    ]
-
-
-ours = [m for m in out.magnitudes if m.method_id == "smi:local/seis/method/source/ML"]
-print(catalog_ml(out, "UUSS"), [(m.mag, m.station_count) for m in ours])
+source.peak_ground_motion(wa)
 ```
 
-Compare with a magnitude at the same origin: of this event's four catalog magnitudes, only UUSS's ML (3.92) refers to the preferred origin. The code gives ML 3.85 from 12 stations, and one `MissingWaveformWarning` lists the picked stations with no trace in the 70 s of records (obsplus may also warn about its PyTables index).
+`local_magnitudes(catalog, inv, wa)` then gives ML from the events' picks; one `MissingWaveformWarning` lists the picked stations with no trace. Compare it with an agency's ML of the same origin (`magnitude.origin_id`): an event can hold magnitudes of several origins. The case study [Crandall Canyon: source size](../case_studies/13-crandall-canyon-source.qmd) does all of this for the 2007 sequence in Utah.
 
 ## Peak ground motion
 

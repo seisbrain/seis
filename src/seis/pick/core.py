@@ -1343,7 +1343,7 @@ def polarity(
         traces with gaps are split at them).
     picks : Catalog, EventTables or pandas.DataFrame
         The picks: a catalog (anything `seis.core.tables.to_tables()`
-        reads: ObsPy, obsplus pydantic, `EventTables`) or a pick table (the
+        reads: ObsPy, pydantic, `EventTables`) or a pick table (the
         columns of the pick schema, as `filterpicker()` returns; at least
         ``network``, ``station``, ``time`` and ``phase_hint``). A table's
         polarity column of another dtype (categorical, float) takes the

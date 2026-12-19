@@ -1,7 +1,7 @@
 """
 HypoDD (Waldhauser & Ellsworth, 2000) double-difference relocation and the ph2dt
 selection of catalog differential times. See
-`relocate()` and `ph2dt_differential_times()` for ObsPy or obsplus pydantic
+`relocate()` and `ph2dt_differential_times()` for ObsPy or pydantic
 catalogs (or the shared event tables of `seis.core.tables`),
 `relocate_tables()` for a table of the new origins, `relocate_arrays()`,
 `ph2dt_differential_times_arrays()` and `travel_times()` for arrays, and

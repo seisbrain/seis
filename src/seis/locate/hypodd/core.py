@@ -671,7 +671,7 @@ def ph2dt_differential_times(
     depths), so it needs no velocity model.
 
     ``catalog`` is anything `seis.core.tables.to_tables()` reads (an ObsPy or
-    obsplus pydantic Catalog or Event, or event tables); ``stations`` an Inventory
+    pydantic Catalog or Event, or event tables); ``stations`` an Inventory
     (station or channel level) or a DataFrame with network, station, latitude, longitude
     and elevation (m), or a `seis.core.stations.channel_table()`. A pick's sensor is
     that of its channel and location at its time
@@ -1118,7 +1118,7 @@ def relocate_tables(
     the catalog is read.
 
     ``catalog`` is anything `seis.core.tables.to_tables()` reads: an ObsPy or
-    obsplus pydantic Catalog or Event, or event tables
+    pydantic Catalog or Event, or event tables
     (`seis.core.tables.EventTables`, or a mapping of table names to DataFrames,
     e.g. ``{"events": events, "origins": origins, "picks": picks}``;
     `seis.locate.hypodd.io.read_inputs()` gives one from HypoDD's files). The reference
@@ -1264,7 +1264,7 @@ def relocate(
     -------
     Catalog or EventTables
         The catalog with the results, of the kind of ``catalog`` (an ObsPy or
-        obsplus pydantic Catalog or Event, or
+        pydantic Catalog or Event, or
         `seis.core.tables.EventTables`). Every relocated event gets a
         new preferred origin (method ``smi:local/seis/method/hypodd``) whose
         comment gives its cluster and the data used, with the cluster, its
@@ -1318,7 +1318,7 @@ def relocate(
     the catalog is read.
 
     ``catalog`` is anything `seis.core.tables.to_tables()` reads: an ObsPy or
-    obsplus pydantic Catalog or Event, or event tables
+    pydantic Catalog or Event, or event tables
     (`seis.core.tables.EventTables`, or a mapping of table names to DataFrames,
     e.g. ``{"events": events, "origins": origins, "picks": picks}``;
     `seis.locate.hypodd.io.read_inputs()` gives one from HypoDD's files). The reference

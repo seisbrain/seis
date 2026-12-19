@@ -1,10 +1,11 @@
 //! Ray tracing through one layer of a 1D model whose velocity varies
 //! exponentially with depth: `LAYERTRACE` with `imth = 3`, shared by HASH
 //! (`vel_subs.f`) and GrowClust (`vel_subs.f90`), which trace with the same
-//! arithmetic. Depth matching, model flattening, branch building and table
-//! interpolation stay with each program. [`layered`] holds the first
-//! arrivals through constant-velocity layers.
+//! arithmetic. [`fan`] builds and reads first arrivals from many such rays;
+//! depth matching and model flattening stay with each program. [`layered`]
+//! holds the first arrivals through constant-velocity layers.
 
+pub mod fan;
 pub mod layered;
 
 /// How a ray left a layer (`irtr` of `LAYERTRACE`).

@@ -10,7 +10,7 @@
 use crate::error::{HashError, check_finite, check_len};
 use ndarray::{Array2, ArrayView1, ArrayView2};
 use rayon::prelude::*;
-use seis_core::ray::{RayExit, layer_trace};
+use seis_core::ray::fan::{BranchPoint, branch, crossings, lerp, lerp2, nearest_pair, shoot};
 use seis_core::units::in_m;
 
 /// Depth and distance grids of a takeoff angle table and the number of rays
@@ -80,17 +80,6 @@ fn nodes(name: &'static str, min: f64, max: f64, step: f64) -> Result<Vec<f64>, 
         ));
     }
     Ok((0..count as usize).map(|i| min + step * i as f64).collect())
-}
-
-/// One point of a travel-time branch at a source depth.
-#[derive(Clone, Copy, Debug)]
-struct BranchPoint {
-    x: f64,
-    t: f64,
-    /// Ray parameter, negative for upgoing rays from the source.
-    p: f64,
-    /// Slowness at the source.
-    u: f64,
 }
 
 /// Takeoff angle table of one 1D velocity model (MK_TABLE / GET_TTS).
@@ -201,8 +190,13 @@ impl TakeoffTable {
         let columns: Vec<Vec<f64>> = (0..depths.len())
             .into_par_iter()
             .map(|idep| {
-                let branch = branch_at_depth(&rays, idep, relative[idep] == 0.0);
-                first_arrival_angles(&branch, &distances, plongcut)
+                let points = branch(
+                    rays.len(),
+                    relative[idep] == 0.0,
+                    |i| (rays[i].x[idep], rays[i].t[idep]),
+                    |i| (rays[i].total_x, rays[i].total_t),
+                );
+                first_arrival_angles(&points, &rays, idep, &distances, plongcut)
             })
             .collect();
         for (idep, col) in columns.into_iter().enumerate() {
@@ -270,27 +264,17 @@ impl TakeoffTable {
             && x[ix2] >= distance
         {
             let xfrac = (distance - x[ix1]) / (x[ix2] - x[ix1]);
-            let t1 = t(ix1, id1) + xfrac * (t(ix2, id1) - t(ix1, id1));
-            let t2 = t(ix1, id2) + xfrac * (t(ix2, id2) - t(ix1, id2));
-            return Some((t1 + dfrac * (t2 - t1), Lookup::Interpolated));
+            let cell = [[t(ix1, id1), t(ix1, id2)], [t(ix2, id1), t(ix2, id2)]];
+            return Some((lerp2(cell, xfrac, dfrac), Lookup::Interpolated));
         }
         let extrapolate = |id: usize| -> Option<f64> {
-            let mut best: (f64, Option<usize>) = (HASH_LIMIT, None);
-            for ix in 1..nx {
-                if usable(t(ix - 1, id)) && usable(t(ix, id)) {
-                    let off = ((x[ix - 1] + x[ix]) / 2.0 - distance).abs();
-                    if off < best.0 {
-                        best = (off, Some(ix));
-                    }
-                }
-            }
-            let ix = best.1?;
+            let ix = nearest_pair(x, distance, HASH_LIMIT, |ix| usable(t(ix, id)))?;
             let xfrac = (distance - x[ix - 1]) / (x[ix] - x[ix - 1]);
-            Some(t(ix - 1, id) + xfrac * (t(ix, id) - t(ix - 1, id)))
+            Some(lerp(t(ix - 1, id), t(ix, id), xfrac))
         };
         let tt1 = extrapolate(id1)?;
         let tt2 = extrapolate(id2)?;
-        let angle = tt1 + dfrac * (tt2 - tt1);
+        let angle = lerp(tt1, tt2, dfrac);
         // 999 is HASH's no-angle value; the driver drops larger ones too.
         (angle < HASH_LIMIT).then_some((angle, Lookup::Extrapolated))
     }
@@ -345,71 +329,24 @@ fn trace_ray(p: f64, z: &[f64], slow: &[f64], depths: &[f64]) -> RayAtDepths {
             ray.u[idep] = slow[0];
         }
     }
-    let (mut x, mut t) = (0.0, 0.0);
-    for i in 0..z.len() - 1 {
-        if z[i] >= 9999.0 {
-            // HASH's marker for the bottom of usable models
-            return ray;
-        }
-        let h = z[i + 1] - z[i];
-        if h == 0.0 {
-            continue;
-        }
-        let (dx, dt, kind) = layer_trace(p, h, slow[i], slow[i + 1]);
-        x += dx;
-        t += dt;
-        if kind != RayExit::Through {
-            break;
-        }
+    // HASH's marker for the bottom of usable models: a ray that gets there
+    // does not come back.
+    let bottom = z[..z.len() - 1].iter().position(|&z| z >= 9999.0);
+    let usable = bottom.map_or(z.len(), |i| i + 1);
+    let (x, t, turned) = shoot(p, &z[..usable], &slow[..usable], |i, x, t| {
         for (idep, &dep) in depths.iter().enumerate() {
-            if (z[i + 1] - dep).abs() < 0.1 {
+            if (z[i] - dep).abs() < 0.1 {
                 ray.x[idep] = x;
                 ray.t[idep] = t;
-                ray.u[idep] = slow[i + 1];
+                ray.u[idep] = slow[i];
             }
         }
+    });
+    if turned || bottom.is_none() {
+        ray.total_x = 2.0 * x;
+        ray.total_t = 2.0 * t;
     }
-    ray.total_x = 2.0 * x;
-    ray.total_t = 2.0 * t;
     ray
-}
-
-/// Travel-time branch for a source at table depth ``idep``: the upgoing
-/// rays in order of increasing ray parameter while their range increases,
-/// then the downgoing rays in order of decreasing ray parameter.
-fn branch_at_depth(rays: &[RayAtDepths], idep: usize, surface: bool) -> Vec<BranchPoint> {
-    let mut out = Vec::new();
-    let mut end = rays.len();
-    if !surface {
-        let mut xold = f64::NEG_INFINITY;
-        end = 0;
-        for ray in rays {
-            let x = ray.x[idep];
-            if x.is_nan() || x <= xold {
-                break;
-            }
-            out.push(BranchPoint {
-                x,
-                t: ray.t[idep],
-                p: -ray.p,
-                u: ray.u[idep],
-            });
-            xold = x;
-            end += 1;
-        }
-    }
-    for ray in rays[..end].iter().rev() {
-        if ray.x[idep].is_nan() || ray.total_x.is_nan() {
-            continue;
-        }
-        out.push(BranchPoint {
-            x: ray.total_x - ray.x[idep],
-            t: ray.total_t - ray.t[idep],
-            p: ray.p,
-            u: ray.u[idep],
-        });
-    }
-    out
 }
 
 /// Takeoff angle of the first arrival at each distance (NaN if none, or
@@ -419,41 +356,24 @@ fn branch_at_depth(rays: &[RayAtDepths], idep: usize, surface: bool) -> Vec<Bran
 /// time; segments ending in a downgoing ray that would turn below the model
 /// (ray parameter below the bottom slowness ``plongcut``) are skipped. The
 /// angle is that of the segment's second ray.
-fn first_arrival_angles(branch: &[BranchPoint], distances: &[f64], plongcut: f64) -> Vec<f64> {
+fn first_arrival_angles(
+    points: &[BranchPoint],
+    rays: &[RayAtDepths],
+    idep: usize,
+    distances: &[f64],
+    plongcut: f64,
+) -> Vec<f64> {
     let mut best_t = vec![HASH_LIMIT; distances.len()];
     let mut angle = vec![f64::NAN; distances.len()];
-    let (dmin, n) = (distances[0], distances.len());
-    let step = if n > 1 {
-        distances[1] - distances[0]
-    } else {
-        1.0
-    };
-    for w in branch.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if a.x > b.x || (b.p > 0.0 && b.p < plongcut) {
-            continue;
+    let cut = |b: &BranchPoint| !b.up && rays[b.ray].p > 0.0 && rays[b.ray].p < plongcut;
+    crossings(points, distances, cut, |k, t, b| {
+        if t < best_t[k] {
+            best_t[k] = t;
+            let ray = &rays[b.ray];
+            let deg = (ray.p / ray.u[idep]).asin().to_degrees();
+            angle[k] = if b.up { deg } else { 180.0 - deg };
         }
-        // Candidate nodes, widened by one so rounding never drops a node;
-        // the exact test below decides.
-        let lo = (((a.x - dmin) / step).floor() - 1.0).max(0.0);
-        let hi = ((b.x - dmin) / step).ceil() + 1.0;
-        if hi < 0.0 || lo >= n as f64 {
-            continue;
-        }
-        for idel in lo as usize..(hi.min((n - 1) as f64) as usize + 1) {
-            let del = distances[idel];
-            if a.x > del || b.x < del {
-                continue;
-            }
-            let frac = (del - a.x) / (b.x - a.x);
-            let t = a.t + frac * (b.t - a.t);
-            if t < best_t[idel] {
-                best_t[idel] = t;
-                let deg = (b.p / b.u).asin().to_degrees();
-                angle[idel] = if deg < 0.0 { -deg } else { 180.0 - deg };
-            }
-        }
-    }
+    });
     angle
 }
 
@@ -462,6 +382,7 @@ mod tests {
     use super::*;
     use ndarray::aview1;
     use proptest::prelude::*;
+    use seis_core::ray::{RayExit, layer_trace};
 
     fn socal() -> (Vec<f64>, Vec<f64>) {
         let z = vec![0.0, 5.5, 5.5, 16.0, 16.0, 32.0, 32.0, 60.0];

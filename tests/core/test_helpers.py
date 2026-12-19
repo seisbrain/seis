@@ -399,9 +399,9 @@ class TestTimes:
         for value in (np.array([np.inf]), np.array([-np.inf]), [np.inf]):
             with pytest.raises(ValueError, match="2262-04-11"):
                 times.to_datetime64(value)
-            ns, bad = times.checked_ns(value)
+            ns, bad = times._checked_ns(value)
             assert bad.tolist() == [True] and ns.tolist() == [-(2**63)]
-        ns, bad = times.checked_ns(np.array([np.nan]))
+        ns, bad = times._checked_ns(np.array([np.nan]))
         assert bad.tolist() == [False] and ns.tolist() == [-(2**63)]
 
     def test_arrow_dates(self):
@@ -418,7 +418,7 @@ class TestTimes:
             times.to_datetime64(["2024-01-01", "nope"])
 
     def test_out_of_range_masked(self):
-        ns, bad = times.checked_ns(["2500-01-01", "2020-01-01"])
+        ns, bad = times._checked_ns(["2500-01-01", "2020-01-01"])
         assert bad.tolist() == [True, False] and ns[0] == -(2**63)
 
     def test_bad_values(self):
@@ -714,7 +714,7 @@ def test_far_times_are_never_wrapped(value):
     # (Run against numpy 2.2.6 as well; see the report.)
     with pytest.raises(ValueError, match="2262-04-11"):
         times.to_datetime64(value)
-    ns, bad = times.checked_ns(value)
+    ns, bad = times._checked_ns(value)
     assert bad.all() and (ns == -(2**63)).all()
 
 

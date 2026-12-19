@@ -32,7 +32,7 @@ from seis.core.stations import (
     first_channels,
     receiver_elevation,
 )
-from seis.core.times import checked_ns, epoch_seconds
+from seis.core.times import _checked_ns, epoch_seconds
 from seis.core.velocity import (
     check_layered_model,
     check_velocity_model,
@@ -780,7 +780,7 @@ def _event_times(values) -> tuple[np.ndarray, np.ndarray]:
     any unit, Timestamps, ``UTCDateTime``, ISO strings).
     """
     col = pd.Series(values).reset_index(drop=True)
-    ns, _ = checked_ns(col)
+    ns, _ = _checked_ns(col)
     ok = ns != _NAT
     if pd.api.types.is_numeric_dtype(col) and not pd.api.types.is_bool_dtype(col):
         seconds = np.where(ok, col.to_numpy(np.float64), np.nan)

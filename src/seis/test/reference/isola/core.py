@@ -24,8 +24,8 @@ def invert(
     elementary,
     *,
     dt: float,
-    freq_min,
-    freq_max,
+    freqmin,
+    freqmax,
     weights=None,
     mode: str = "deviatoric",
     shift_first: int = -10,
@@ -48,7 +48,7 @@ def invert(
         unit elements ``Mrr .. Mtp`` (`seis.source.isola.io.read_elemse_inputs()`).
     dt : float
         s.
-    freq_min, freq_max : float or array_like of float
+    freqmin, freqmax : float or array_like of float
         The band per station (Hz): ISOLA's ``f1`` and ``f4``.
     weights : array_like of float, optional
         Shape (station, 3); all 1 if None.
@@ -80,8 +80,8 @@ def invert(
     if mode == "fixed":
         raise ValueError("the fixed mode is not supported")
     w = np.ones((ns, 3)) if weights is None else np.asarray(weights, dtype=np.float64)
-    fmin = np.broadcast_to(np.asarray(freq_min, dtype=np.float64), (ns,))
-    fmax = np.broadcast_to(np.asarray(freq_max, dtype=np.float64), (ns,))
+    fmin = np.broadcast_to(np.asarray(freqmin, dtype=np.float64), (ns,))
+    fmax = np.broadcast_to(np.asarray(freqmax, dtype=np.float64), (ns,))
     names = [f"S{i:02d}" for i in range(ns)]
     with working_directory(workdir) as wd:
         io.write_allstat(

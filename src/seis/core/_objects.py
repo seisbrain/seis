@@ -57,9 +57,9 @@ from seis.core._schema import (
     SCHEMAS,
 )
 from seis.core.times import (
+    _checked_ns,
+    _from_ints,
     _scalar_ns,
-    checked_ns,
-    from_ints,
     pydatetime,
     to_pydatetimes,
     to_utcdatetimes,
@@ -133,9 +133,9 @@ def _times(values, out: dict, name: str) -> None:
         return
     if all(type(v) is UTCDateTime or v is None for v in values):
         # ObsPy times: their integer nanoseconds, range-checked as ints.
-        ns, bad = from_ints([None if v is None else v.ns for v in values])
+        ns, bad = _from_ints([None if v is None else v.ns for v in values])
     else:
-        ns, bad = checked_ns(values)
+        ns, bad = _checked_ns(values)
     out[name] = ns.view("datetime64[ns]")
     if bad.any():
         out.setdefault(OUT_OF_RANGE, {})[name] = bad

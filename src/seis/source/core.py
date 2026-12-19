@@ -97,13 +97,13 @@ DEFAULTS = Defaults(
 Defaults of the parameters left ``None``, from the Rust binding: the
 windows (``window_length``, ``signal_pre_time``, ``noise_pre_time``, s),
 the spectra (``taper_halfwidth``, ``smooth_width`` in decades,
-``freq_min``, ``freq_max`` in Hz, ``motion``), the fits (``density`` in
-kg/m³, ``free_surface``, ``radiation_p``, ``radiation_s``,
+``freqmin``, ``freqmax`` in Hz, ``motion``), the fits (``density`` in
+kg/m³, ``free_surface``, ``p_radiation``, ``s_radiation``,
 ``geometric_spreading``, ``spreading_exponent``, ``spreading_cutoff`` in
 m, ``weighting``, ``radius_constant``, ``t_star_min``, ``t_star_max`` in
 s, ``fc_min``, ``fc_max`` in Hz, the shape ``n`` and ``gamma``,
-``mw_variability``, ``max_misfit``, ``energy_freq_min``,
-``energy_freq_max`` in Hz), the averages (``n_iqr``) and local
+``mw_variability``, ``max_misfit``, ``energy_freqmin``,
+``energy_freqmax`` in Hz), the averages (``n_iqr``) and local
 magnitudes (``distance_correction``, ``ml_window_length`` in s), and
 ``clip_samples``, the samples on a flat top that make a record clipped
 (`clipped_traces()`). ``phase`` is the default phase of
@@ -127,11 +127,11 @@ LOCAL_STATUS = MappingProxyType(dict(_src.LOCAL_STATUS))
 LIMITS = MappingProxyType(dict(_src.LIMITS))
 """Size limits of the inputs."""
 
-_SPECTRA = ("taper_halfwidth", "smooth_width", "freq_min", "freq_max", "motion")
+_SPECTRA = ("taper_halfwidth", "smooth_width", "freqmin", "freqmax", "motion")
 _FIT = (
     "free_surface",
-    "radiation_p",
-    "radiation_s",
+    "p_radiation",
+    "s_radiation",
     "geometric_spreading",
     "spreading_exponent",
     "spreading_cutoff",
@@ -145,8 +145,8 @@ _FIT = (
     "gamma",
     "mw_variability",
     "max_misfit",
-    "energy_freq_min",
-    "energy_freq_max",
+    "energy_freqmin",
+    "energy_freqmax",
 )
 #: Fit results with lower and upper uncertainties.
 _BOUNDED = (
@@ -932,8 +932,8 @@ def spectra_arrays(
     *,
     taper_halfwidth=None,
     smooth_width=None,
-    freq_min=None,
-    freq_max=None,
+    freqmin=None,
+    freqmax=None,
     motion=None,
 ) -> dict[str, np.ndarray]:
     """
@@ -963,7 +963,7 @@ def spectra_arrays(
     smooth_width : float, optional
         Width of the smoothing window (decades of frequency, default 0.2);
         the grid step is a fifth of it.
-    freq_min, freq_max : float, optional
+    freqmin, freqmax : float, optional
         Frequency band of the spectra (Hz, default 0.5 and 30).
     motion : str, optional
         ``"displacement"``, ``"velocity"`` (default) or ``"acceleration"``.
@@ -1002,8 +1002,8 @@ def spectra(
     noise_pre_time=None,
     taper_halfwidth=None,
     smooth_width=None,
-    freq_min=None,
-    freq_max=None,
+    freqmin=None,
+    freqmax=None,
     motion=None,
     clip_samples=None,
     **kwargs,
@@ -1020,7 +1020,7 @@ def spectra(
     P pick plus its length, and at most where a P window would start (at
     the origin time without a P pick). Each window is tapered, its
     amplitude spectrum ``|DFT| Δt`` integrated to displacement, cut to
-    ``[freq_min, freq_max]``, smoothed in log frequency and sampled on a
+    ``[freqmin, freqmax]``, smoothed in log frequency and sampled on a
     common log-spaced grid; the channels of an instrument (location and
     the first two letters of the channel code) are combined into one
     more spectrum (the root of the summed squares, channel ``<band><instrument>H``),
@@ -1049,7 +1049,7 @@ def spectra(
         Fraction of each window tapered at each end (default 0.05).
     smooth_width : float, optional
         Smoothing window (decades, default 0.2); the grid step is a fifth.
-    freq_min, freq_max : float, optional
+    freqmin, freqmax : float, optional
         Frequency band (Hz, default 0.5 and 30).
     motion : str, optional
         The stream's ground motion: ``"displacement"`` (m),
@@ -1275,8 +1275,8 @@ def fit_spectra_arrays(
     *,
     phase=None,
     free_surface=None,
-    radiation_p=None,
-    radiation_s=None,
+    p_radiation=None,
+    s_radiation=None,
     geometric_spreading=None,
     spreading_exponent=None,
     spreading_cutoff=None,
@@ -1290,8 +1290,8 @@ def fit_spectra_arrays(
     gamma=None,
     mw_variability=None,
     max_misfit=None,
-    energy_freq_min=None,
-    energy_freq_max=None,
+    energy_freqmin=None,
+    energy_freqmax=None,
 ) -> dict[str, np.ndarray]:
     """
     Source-model fits of displacement spectra and their source
@@ -1318,13 +1318,13 @@ def fit_spectra_arrays(
         Radiation pattern coefficient of each spectrum.
     phase : str, optional
         ``"S"`` (default) or ``"P"``.
-    free_surface, radiation_p, radiation_s, geometric_spreading : optional
+    free_surface, p_radiation, s_radiation, geometric_spreading : optional
         As for `fit_spectra()`.
     spreading_exponent, spreading_cutoff, weighting, radius_constant : optional
         As for `fit_spectra()`.
     t_star_min, t_star_max, fc_min, fc_max, n, gamma : optional
         As for `fit_spectra()`.
-    mw_variability, max_misfit, energy_freq_min, energy_freq_max : optional
+    mw_variability, max_misfit, energy_freqmin, energy_freqmax : optional
         As for `fit_spectra()`.
 
     Returns
@@ -1364,8 +1364,8 @@ def fit_spectra(
     *,
     density=None,
     free_surface=None,
-    radiation_p=None,
-    radiation_s=None,
+    p_radiation=None,
+    s_radiation=None,
     geometric_spreading=None,
     spreading_exponent=None,
     spreading_cutoff=None,
@@ -1379,8 +1379,8 @@ def fit_spectra(
     gamma=None,
     mw_variability=None,
     max_misfit=None,
-    energy_freq_min=None,
-    energy_freq_max=None,
+    energy_freqmin=None,
+    energy_freqmax=None,
     **kwargs,
 ) -> pd.DataFrame:
     r"""
@@ -1415,7 +1415,7 @@ def fit_spectra(
         Density at the source and the stations (kg/m³, default 2500).
     free_surface : float, optional
         Free-surface amplification (default 2).
-    radiation_p, radiation_s : float, optional
+    p_radiation, s_radiation : float, optional
         Average radiation pattern coefficients (default 0.52 and 0.62,
         Boore & Boatwright, 1984).
     geometric_spreading : str, optional
@@ -1458,10 +1458,10 @@ def fit_spectra(
     max_misfit : float, optional
         Largest root-mean-square misfit (magnitude units) of a fit to keep
         (default none).
-    energy_freq_min, energy_freq_max : float, optional
+    energy_freqmin, energy_freqmax : float, optional
         Band of the energy integral (Hz; default the whole spectrum). As in
         SourceSpec, the finite-bandwidth correction restores the energy
-        above the band only: raising `energy_freq_min` above the lowest
+        above the band only: raising `energy_freqmin` above the lowest
         frequencies lowers the energy.
     **kwargs
         Unknown keywords raise ``TypeError``.
@@ -1557,10 +1557,8 @@ def fit_spectra(
     geo = C.geometry(rows, refs, stations)
     rows = rows[geo.keep].reset_index(drop=True)
     n = len(rows)
-    radiation = (
-        params.get("radiation_" + phase.lower())
-        or DEFAULTS["radiation_" + phase.lower()]
-    )
+    key = f"{phase.lower()}_radiation"
+    radiation = params.get(key) or DEFAULTS[key]
     pick_ns = rows["pick_time"].to_numpy().astype("datetime64[ns]").view(np.int64)
     pos = rows["position"].to_numpy()
 

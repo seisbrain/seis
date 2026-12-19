@@ -18,7 +18,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Seismic moment | N·m | moments and moment tensors | `source.moment_magnitude(1e18)` | `seis.source.seismic_moment` |
 | Energy | J | radiated energy | | `seis.source.energy_magnitude` |
 | Stress | Pa | stress drop | | `seis.source.source_parameters` |
-| Frequency | Hz | keywords and arrays | `freq_min=0.5` | |
+| Frequency | Hz | keywords and arrays | `freqmin=0.5` | |
 | Force | N | point forces | | |
 | Ground motion | m, m/s, m/s² | instrument-corrected traces and peak ground motion | `st = st.remove_response(inv, output="VEL")` (m/s) | `seis.source.peak_ground_motion` |
 | Angle | degrees | latitude, longitude, azimuth, takeoff, strike, dip, rake, plunge | `strike=30.0` | |
@@ -146,6 +146,7 @@ The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points so
 | Phase | as picked (`Pg`, `Sn`); the first arrivals that programs use are `seis.core.select.FIRST_ARRIVALS`, each P or S | `"Pg"` is a P | `seis.core.select.phase_kind` |
 | Resource id | every id seis makes starts with `smi:local/seis/`: `smi:local/seis/<program>/<kind>/<uuid>` for an object a program makes, `smi:local/seis/<program>/event/<digest>` for an event made from its content (the same picks give the same id; a repeat gets `#2`, `#3`), `smi:local/seis/method/<program>` for a program's method (a method of a program, such as a picker's, adds its name); ids the user gave are kept | `smi:local/seis/hypoinverse/origin/...`, `smi:local/seis/octo/event/<digest>` | `seis.core.EventTables` |
 | Columns of the shared tables | obsplus's names (`picks_to_df`, `arrivals_to_df`, `events_to_df`) in event tables; `network`, `station`, `location`, `channel`, `latitude`, `longitude`, `elevation`, `depth` in station tables; `event_id_1`, `event_id_2`, ..., `dt`, `weight` in differential time tables | | `seis.core.EventTables`, `seis.core.channel_table`, `seis.locate.check_differential_times` |
+| Frequency band | `freqmin` and `freqmax` (Hz), as ObsPy names them; a band of one quantity prefixes them | `freqmin=0.5`, `energy_freqmax=20.0` | `seis.source.spectra`, `seis.source.isola.moment_tensors` |
 | Original names | a keyword with no cross-program concept keeps the original program's name, lower-case | Hypoinverse's `dxfix` | |
 
 ## Data model
@@ -208,5 +209,4 @@ Where seis does not follow this page yet. Each is open for a decision; none is a
 | `hypo` `trial_depth`, `hypo.CrustModel.table` | a depth below the model top named `trial_depth`; a table taken as the file's integer codes |
 | `examples.make_synthetic`, `hash.io` phase readers | ids `smi:local/synthetic/...` and `smi:local/hash/...` |
 | `core.EventTables` and `core.to_catalog` filling missing ids | no program segment: a row without an id gets `smi:local/seis/<kind>/<uuid>`, an event without one `smi:local/seis/event/<digest>`, and an origin or magnitude derived from an events summary `smi:local/seis/origin/<event_id>` or `smi:local/seis/magnitude/<event_id>` (the same event id from two sources gives the same origin id) |
-| `pick` `ar_aic` (`lta_s`, ...), `source` `radiation_s` | `_s` names the S phase but reads as seconds |
-| `wf` dv/v `freqmin`, `freqmax` | `source` spells the same concept `freq_min`, `freq_max` |
+| `pick` `ar_aic` (`lta_s`, ...) | `_s` names the S phase but reads as seconds |

@@ -44,7 +44,7 @@ from obspy import Inventory, UTCDateTime
 from seis.core import warnings as aw
 from seis.core._checks import require_columns
 from seis.core._keys import keys
-from seis.core.times import checked_ns
+from seis.core.times import _checked_ns
 
 #: Columns of a channel table. Elevation and depth are in meters; depth is
 #: the burial depth of the sensor below the surface, as in StationXML.
@@ -200,7 +200,7 @@ def _bounds(values: pd.Series) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Nanoseconds of epoch bounds (int64, NaT for missing and out of
     range) and the masks of those before and after ``datetime64[ns]``."""
     objects = values.to_numpy(dtype=object)
-    ns, bad = checked_ns(objects)
+    ns, bad = _checked_ns(objects)
     late = np.zeros(len(ns), dtype=bool)
     late[bad] = [_after_range(v) for v in objects[bad]]
     return ns, bad & ~late, late
@@ -500,7 +500,7 @@ class StationLookup:
         if times is None:
             ns = np.full(n, _NAT, dtype=np.int64)
         else:
-            ns = checked_ns(times)[0].reshape(-1)
+            ns = _checked_ns(times)[0].reshape(-1)
             if len(ns) != n:
                 raise ValueError(f"times: {len(ns)} values for {n} rows")
         codes = rows[_CODES].astype(object).where(rows[_CODES].notna(), "")
@@ -584,3 +584,18 @@ class StationLookup:
         # itertuples gives namedtuples (the stubs say plain tuples)
         rows = cast(Iterable[Any], self.channels.iloc[[pos]].itertuples(index=False))
         return next(iter(rows))
+
+
+__all__ = [
+    "CHANNEL_COLUMNS",
+    "POSITION_TOLERANCE",
+    "StationLookup",
+    "StationsLike",
+    "channel_table",
+    "first_channels",
+    "is_channel_table",
+    "receiver_elevation",
+    "split_positions",
+    "station_table",
+    "warn_split_positions",
+]

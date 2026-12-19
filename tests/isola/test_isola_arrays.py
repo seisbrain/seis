@@ -22,8 +22,8 @@ DEVIATORIC = M - np.r_[np.full(3, M[:3].mean()), np.zeros(3)]
 #: Keywords of a noise-free run without uncertainty.
 PLAIN = dict(
     sampling_rate=1.0,
-    freq_min=0.0,
-    freq_max=np.inf,
+    freqmin=0.0,
+    freqmax=np.inf,
     motion="displacement",
     time_shift_min=-3.0,
     time_shift_max=3.0,
@@ -173,8 +173,8 @@ def test_weights_bands_and_data_variance():
     w[2] = 0.0
     kw = dict(
         weights=w,
-        freq_min=[0.01, 0.02, 0.0, 0.01],
-        freq_max=[0.3, 0.2, 0.4, np.inf],
+        freqmin=[0.01, 0.02, 0.0, 0.01],
+        freqmax=[0.3, 0.2, 0.4, np.inf],
         distance=[1e4, 5e4, 2e4, 3e4],
         mode="full",
         n_samples=10,
@@ -202,8 +202,8 @@ def test_inputs_reach_rust_without_copies():
     data = synthetic_data(g, 0, M)
     arrays = dict(
         weights=np.ones((4, 3)),
-        freq_min=np.full(4, 0.01),
-        freq_max=np.full(4, 0.3),
+        freqmin=np.full(4, 0.01),
+        freqmax=np.full(4, 0.3),
         distance=np.full(4, 1e4),
         noise=np.ones((4, 3, 50)),
     )
@@ -251,7 +251,7 @@ def test_outputs_are_moved_not_copied():
         (dict(data_variance=0.0), "data_variance"),
         (dict(covariance="toeplitz", covariance_iterations=0), "covariance_iterations"),
         (dict(covariance="noise"), "noise"),
-        (dict(freq_min=[0.1, 0.2]), "freq_min"),
+        (dict(freqmin=[0.1, 0.2]), "freqmin"),
         (dict(weights=np.ones((4, 2))), "weights"),
         (dict(sampling_rate=0.0), "sampling"),
     ],
@@ -301,8 +301,8 @@ def build(d: IsolaDraws):
     data = d.array((ns, 3, n))
     kw = dict(
         sampling_rate=d.choice([1.0, 0.0, np.nan, 4.0]),
-        freq_min=d.choice([0.0, 0.01, -1.0, np.nan]),
-        freq_max=d.choice([np.inf, 0.2, 0.0]),
+        freqmin=d.choice([0.0, 0.01, -1.0, np.nan]),
+        freqmax=d.choice([np.inf, 0.2, 0.0]),
         mode=d.choice(["full", "deviatoric", "double_couple", "fixed"]),
         mechanism=d.choice([(10.0, 50.0, 80.0), (np.nan, 0.0, 0.0)]),
         covariance=d.choice(["none", "exponential", "toeplitz", "nonstationary"]),
@@ -340,7 +340,7 @@ m = 1e15 * np.array([0.8, -0.3, -0.5, 0.4, -0.2, 0.6])
 rng = np.random.default_rng(5)
 data = synthetic_data(g, 4, m) + 1e-3 * rng.standard_normal((5, 3, 160)) * 1e15
 out = isola.moment_tensors_arrays(
-    data, g, sampling_rate=1.0, freq_min=0.01, freq_max=0.3, mode="full",
+    data, g, sampling_rate=1.0, freqmin=0.01, freqmax=0.3, mode="full",
     time_shift_min=-4, time_shift_max=4, n_samples=300, n_bootstrap=12,
     n_best=2, jackknife=True, covariance="toeplitz", seed=8,
 )
@@ -361,7 +361,7 @@ def test_runs_on_the_seis_pool():
         "import seis.source.isola as isola\n"
         "g = np.random.default_rng(0).standard_normal((40, 6, 3, 6, 400))\n"
         "isola.moment_tensors_arrays(g[3].sum(axis=2), g, sampling_rate=1.0,"
-        " freq_min=0.0, freq_max=np.inf, mode='full', n_samples=0, n_bootstrap=50)\n",
+        " freqmin=0.0, freqmax=np.inf, mode='full', n_samples=0, n_bootstrap=50)\n",
         threads=3,
     )
 

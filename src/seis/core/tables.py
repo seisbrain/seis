@@ -102,7 +102,7 @@ from seis.core._schema import (
     TABLES,
     empty_table,
 )
-from seis.core.times import checked_ns, to_datetime64
+from seis.core.times import _checked_ns, to_datetime64
 
 #: Preferred-object columns of the events table, by table name.
 PREFERRED = {
@@ -590,7 +590,7 @@ def _column(kind: str, values, n: int, bad: dict | None = None, name: str = ""):
             return np.full(n, np.datetime64("NaT", "ns"))
         if bad is None:
             return to_datetime64(values)
-        ns, out_of_range = checked_ns(values)
+        ns, out_of_range = _checked_ns(values)
         if out_of_range.any():
             bad[name] = out_of_range
         return ns.view("datetime64[ns]")
@@ -2138,7 +2138,7 @@ def _pick_digests(picks: pd.DataFrame, groups, n: int) -> list[bytes]:
     enter it; a group without picks gets the digest of no picks.
     """
     groups = np.asarray(groups, dtype=np.int64)
-    ns = checked_ns(picks["time"])[0]
+    ns = _checked_ns(picks["time"])[0]
     us = ns // 1000 + (ns % 1000 >= 500)
     key = pd.Series(np.where(ns == _MISSING_NS, "", us.astype(str)), dtype=object)
     for col in _PICK_KEY:

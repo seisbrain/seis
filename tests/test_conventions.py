@@ -7,6 +7,8 @@ methods of the extension's documented classes):
 - no parameter, ``DEFAULTS`` entry, public name (converters aside), shared
   table column or column of the locators' and HASH's array results names
   its unit (``_km``, ``_deg``, ``_ms``);
+- no parameter or ``DEFAULTS`` entry spells a band other than ``freqmin``
+  and ``freqmax``, or puts a phase last (``radiation_s``);
 - a documented parameter named for a physical quantity (distance, depth,
   elevation, thickness, velocity, density, time, period, frequency, moment,
   angle, gap)
@@ -219,6 +221,45 @@ def test_names_carry_no_units(name, obj):
         names += defaults_keys(obj)
     bad = [n for n in names if unit_parts(n)]
     assert not bad, f"seis.{name}: names with a unit (conventions.qmd, Units): {bad}"
+
+
+#: Names of one concept spelt another way (conventions.qmd, Names and
+#: identifiers): a band is ``freqmin`` and ``freqmax``; a phase comes first
+#: (``s_radiation``), as a trailing ``_s`` reads as seconds.
+OTHER_SPELLINGS = ("freq_min", "freq_max", "radiation_p", "radiation_s")
+
+
+def spelt_another_way(name: str) -> bool:
+    """Whether ``name`` holds one of `OTHER_SPELLINGS` as whole ``_`` parts."""
+    return any(f"_{o}_" in f"_{name}_" for o in OTHER_SPELLINGS)
+
+
+@pytest.mark.parametrize(
+    "name, other",
+    [
+        ("freq_min", True),
+        ("energy_freq_max", True),
+        ("radiation_s", True),
+        ("radiation_p_value", True),
+        ("freqmin", False),
+        ("energy_freqmax", False),
+        ("s_radiation", False),
+        ("radiation_pattern", False),
+    ],
+)
+def test_spelt_another_way(name, other):
+    assert spelt_another_way(name) is other
+
+
+def test_one_spelling_per_concept():
+    """Parameters and ``DEFAULTS`` entries spell a band and a phase one way."""
+    bad = []
+    for name, obj in OBJECTS + COMPILED:
+        names = parameter_names(obj)
+        if name.rsplit(".", 1)[-1].endswith("DEFAULTS"):
+            names += defaults_keys(obj)
+        bad += [f"seis.{name}: {n}" for n in names if spelt_another_way(n)]
+    assert not bad, f"names spelt another way: {bad}"
 
 
 def public_names() -> list[tuple[str, str]]:

@@ -8,10 +8,12 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }
 ndarray.workspace = true
 rayon.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
 proptest.workspace = true

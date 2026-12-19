@@ -274,7 +274,7 @@ pub fn fast_marching(
 /// [`fast_marching`] on a model whose slowness values passed
 /// [`check_slowness`] (the travel-time grids check each model once for
 /// all stations).
-pub(crate) fn fast_marching_checked(
+pub fn fast_marching_checked(
     hs: ArrayView3<f64>,
     source: [f64; 3],
     second_order: bool,
@@ -320,7 +320,7 @@ pub fn fast_marching_2d(
 
 /// [`fast_marching_2d`] on a sheet whose slowness values passed
 /// [`check_slowness`].
-pub(crate) fn fast_marching_2d_checked(
+pub fn fast_marching_2d_checked(
     hs: ArrayView2<f64>,
     source: [f64; 2],
     second_order: bool,

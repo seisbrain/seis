@@ -61,7 +61,7 @@ impl ShallowMode {
             _ => {
                 return Err(GrowClustError::param(
                     "shallowmode",
-                    format!("unknown mode {name:?} (flat, reflect, linear or throw)"),
+                    format!("must be flat, reflect, linear or throw, got {name:?}"),
                 ));
             }
         })
@@ -552,14 +552,14 @@ mod tests {
         g.spacing[1] = 0.0;
         assert_eq!(
             g.validate().unwrap_err().to_string(),
-            "invalid parameter grid: spacing [1000.0, 0.0, 500.0] m must be within \
+            "grid: spacing [1000.0, 0.0, 500.0] m must be within \
              [0.001, 1000000000] m"
         );
         let mut g = ok;
         g.origin[0] = f64::NAN;
         assert_eq!(
             g.validate().unwrap_err().to_string(),
-            "invalid parameter grid: origin [NaN, 0.0, 0.0] m must be finite and within \
+            "grid: origin [NaN, 0.0, 0.0] m must be finite and within \
              1000000000 m of zero"
         );
         for scale in [f64::INFINITY, f64::NAN, 0.0, -1.0, 2e3] {

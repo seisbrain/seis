@@ -18,45 +18,26 @@ pub enum ErrorKind {
     Unsupported,
 }
 
+impl std::fmt::Display for ErrorKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Malformed => "malformed XML",
+            Self::NotQuakeMl => "not QuakeML",
+            Self::Invalid => "invalid QuakeML",
+            Self::Unsupported => "unsupported QuakeML",
+        })
+    }
+}
+
+impl seis_xml::Format for ErrorKind {
+    const MALFORMED: Self = Self::Malformed;
+    const UNSUPPORTED: Self = Self::Unsupported;
+    const NAMESPACE: &'static str = crate::write::BED_NS;
+}
+
 /// A document that was not read (or a catalog not written), with the byte
 /// offset of the cause in the document (0 for the writer).
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{}: {message} (at byte {position})", kind_name(*kind))]
-pub struct Error {
-    pub kind: ErrorKind,
-    pub position: usize,
-    pub message: String,
-}
-
-fn kind_name(kind: ErrorKind) -> &'static str {
-    match kind {
-        ErrorKind::Malformed => "malformed XML",
-        ErrorKind::NotQuakeMl => "not QuakeML",
-        ErrorKind::Invalid => "invalid QuakeML",
-        ErrorKind::Unsupported => "unsupported QuakeML",
-    }
-}
-
-impl Error {
-    /// An error of `kind` at `position`.
-    pub fn new(kind: ErrorKind, position: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind,
-            position,
-            message: message.into(),
-        }
-    }
-}
-
-impl From<seis_stationxml::Error> for Error {
-    fn from(e: seis_stationxml::Error) -> Self {
-        let kind = match e.kind {
-            seis_stationxml::ErrorKind::Unsupported => ErrorKind::Unsupported,
-            _ => ErrorKind::Malformed,
-        };
-        Self::new(kind, e.position, e.message)
-    }
-}
+pub type Error = seis_xml::XmlError<ErrorKind>;
 
 /// Result of the reader and writer.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -66,7 +47,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn display_and_conversion() {
+    fn display() {
         let e = Error::new(ErrorKind::NotQuakeMl, 3, "no root");
         assert_eq!(e.to_string(), "not QuakeML: no root (at byte 3)");
         for (k, name) in [
@@ -76,9 +57,5 @@ mod tests {
         ] {
             assert!(Error::new(k, 0, "x").to_string().starts_with(name));
         }
-        let s = seis_stationxml::Error::new(seis_stationxml::ErrorKind::Unsupported, 1, "enc");
-        assert_eq!(Error::from(s).kind, ErrorKind::Unsupported);
-        let s = seis_stationxml::Error::new(seis_stationxml::ErrorKind::Invalid, 1, "x");
-        assert_eq!(Error::from(s).kind, ErrorKind::Malformed);
     }
 }

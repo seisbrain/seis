@@ -334,8 +334,7 @@ mod tests {
         let text = g.text("round trip");
         assert!(text.contains("\nf32 t 0.1 NaN inf\n"), "{text}");
         assert!(text.contains("\nf64 x 0.1 -1e-300 -inf\n"), "{text}");
-        let dir = std::env::temp_dir().join(format!("seis-golden-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = seis_testsupport::scratch_dir("nll-golden");
         let path = dir.join("g.txt.gz");
         write_gz(&path, &text);
         let first = std::fs::read(&path).unwrap();

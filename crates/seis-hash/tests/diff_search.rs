@@ -15,7 +15,7 @@
 
 mod common;
 
-use common::{Control, Event, quantile, require_oracle, sorted};
+use common::{Control, Event, quantile, sorted};
 use ndarray::Array2;
 use seis_hash::misfit::{amplitude_misfit, polarity_misfit};
 use seis_hash::prob::mech_prob;
@@ -361,7 +361,7 @@ fn report(name: &str, st: &Stats) {
 
 #[test]
 fn polarity_search_single_trial_synthetic() {
-    let _bin = require_oracle!();
+    let Some(_bin) = common::oracle() else { return };
     // Default gap limits (90 and 60 degrees): some events fail with E.
     let (events, _) = common::synthetic_given(11, 40, (14, 40), 0.05, 0.3, (0.0, 0.0));
     let control = Control {
@@ -380,7 +380,7 @@ fn polarity_search_single_trial_synthetic() {
 
 #[test]
 fn polarity_search_single_trial_north1() {
-    let _bin = require_oracle!();
+    let Some(_bin) = common::oracle() else { return };
     let events = common::north1_events();
     assert_eq!(events.len(), 24);
     let control = Control {
@@ -395,7 +395,7 @@ fn polarity_search_single_trial_north1() {
 
 #[test]
 fn amplitude_search_single_trial_synthetic() {
-    let _bin = require_oracle!();
+    let Some(_bin) = common::oracle() else { return };
     let (events, _) = common::synthetic_amp(23, 30, 12, 10, 0.05, 0.2);
     let control = Control {
         nmc: 1,
@@ -427,7 +427,7 @@ fn amplitude_search_single_trial_synthetic() {
 /// polarity-only events have more polarities, so that fewer reach it.
 #[test]
 fn oracle_events_do_not_depend_on_each_other() {
-    let bin = require_oracle!();
+    let Some(bin) = common::oracle() else { return };
     for (use_amp, n_pol, n_sp) in [(false, 30, 0), (true, 12, 10)] {
         let (events, _) = common::synthetic_amp(23, 30, n_pol, n_sp, 0.05, 0.2);
         let control = Control {

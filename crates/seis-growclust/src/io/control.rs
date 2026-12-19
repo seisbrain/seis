@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use seis_check::{CheckError, require, within};
+
 use super::fortran::{check_format, parse_int, parse_real, tokens};
 use crate::config::{Config, Datum, Norm, SampleType, TdifFormat, VzModelType};
 use crate::error::{GrowClustError, Result};
@@ -131,15 +133,8 @@ pub fn parse_control_file(text: &str, path: &str) -> Result<ControlFile> {
     check_format("xcordat_fmt", x[0], 1)?;
     let tdif_fmt = TdifFormat::from_code(x[1])?;
     let iponly = l15i[1];
-    if !(0..=2).contains(&iponly) {
-        return Err(GrowClustError::param(
-            "iponly",
-            format!("must be 0, 1 or 2, got {iponly}"),
-        ));
-    }
-    if l16[0] < 0 {
-        return Err(GrowClustError::param("nboot", "must not be negative"));
-    }
+    within("iponly", iponly, 0, 2)?;
+    require("nboot", l16[0], l16[0] >= 0, "must not be negative")?;
     let config = Config {
         vpvs_factor: l11[0],
         rayparam_min: l11[1],
@@ -285,10 +280,12 @@ pub fn apply_namelist(text: &str, config: &mut Config, path: &str) -> Result<()>
         let val = toks[k + 2];
         k += 3;
         let real = |n: &'static str| {
-            parse_real(val).ok_or_else(|| GrowClustError::param(n, format!("bad value {val:?}")))
+            parse_real(val)
+                .ok_or_else(|| GrowClustError::param(n, format!("must be a number, got {val:?}")))
         };
         let int = |n: &'static str| {
-            parse_int(val).ok_or_else(|| GrowClustError::param(n, format!("bad integer {val:?}")))
+            parse_int(val)
+                .ok_or_else(|| GrowClustError::param(n, format!("must be an integer, got {val:?}")))
         };
         match name.as_str() {
             "distmax" => config.distmax = real("distmax")?,
@@ -301,7 +298,7 @@ pub fn apply_namelist(text: &str, config: &mut Config, path: &str) -> Result<()>
             "nit" => {
                 let n = int("nit")?;
                 config.nit = usize::try_from(n)
-                    .map_err(|_| GrowClustError::param("nit", "must not be negative"))?;
+                    .map_err(|_| CheckError::value("nit", "must not be negative").got(n))?;
             }
             "irelonorm" => config.norm = Norm::from_code(int("irelonorm")?)?,
             "tdifmax" => config.tdifmax = real("tdifmax")?,

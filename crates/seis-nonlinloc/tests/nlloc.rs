@@ -24,9 +24,12 @@ const TRANS_MERC: &str = "TRANS_MERC WGS-84 35 -118 20";
 /// 2020-01-01T00:00:00 (the picks' day) in seconds since 1970.
 const DAY: f64 = 1_577_836_800.0;
 
+/// A station delay: label, phase and seconds (`LOCDELAY`).
+type Delay = (&'static str, &'static str, f64);
+
 /// Synthetic picks for two events from the reference grids, with small
-/// deterministic errors and one outlier.
-fn obs_text(grids: &[TimeGrid]) -> String {
+/// deterministic errors and one outlier, late by their station's delay.
+fn obs_text(grids: &[TimeGrid], delays: &[Delay]) -> String {
     let events = [([1.0, 2.0, 5.0], 3.0), ([-4.0, -3.0, 8.0], 123.0)];
     let mut s = String::new();
     for (e, (h, ot)) in events.iter().enumerate() {
@@ -38,7 +41,11 @@ fn obs_text(grids: &[TimeGrid]) -> String {
             } else {
                 0.0
             };
-            let abs = ot + t + noise + outlier;
+            let delay = delays
+                .iter()
+                .find(|d| d.0 == g.station.label && d.1 == g.phase)
+                .map_or(0.0, |d| d.2);
+            let abs = ot + t + noise + outlier + delay;
             let (mm, ss) = ((abs / 60.0).floor(), abs - 60.0 * (abs / 60.0).floor());
             let err = if g.phase == "P" { 0.05 } else { 0.1 };
             s += &format!(
@@ -68,16 +75,18 @@ struct Reference {
 /// Run Vel2Grid, Grid2Time and NLLoc on the standard model and stations
 /// with the location statements `loc` and read back their results.
 fn run_reference(name: &str, vggrid: &str, gtmode: &str, loc: &[&str]) -> Option<Reference> {
-    run_reference_in(TRANS, name, vggrid, gtmode, loc)
+    run_reference_in(TRANS, name, vggrid, gtmode, loc, &[])
 }
 
-/// [`run_reference`] in the frame of the `TRANS` arguments `trans`.
+/// [`run_reference`] in the frame of the `TRANS` arguments `trans`, with
+/// station delays.
 fn run_reference_in(
     trans: &'static str,
     name: &str,
     vggrid: &str,
     gtmode: &str,
     loc: &[&str],
+    delays: &[Delay],
 ) -> Option<Reference> {
     let bin = bin_dir()?;
     let dir = workdir(name);
@@ -92,6 +101,11 @@ fn run_reference_in(
         "LOCANGLES ANGLES_YES 5",
     ];
     lines.extend_from_slice(loc);
+    let delay_lines: Vec<String> = delays
+        .iter()
+        .map(|(station, phase, t)| format!("LOCDELAY {station} {phase} 1 {t}"))
+        .collect();
+    lines.extend(delay_lines.iter().map(String::as_str));
     let ctl = Control {
         trans: trans.into(),
         vggrid: vggrid.into(),
@@ -109,7 +123,7 @@ fn run_reference_in(
             grids.push(g);
         }
     }
-    let text = obs_text(&grids);
+    let text = obs_text(&grids, delays);
     std::fs::write(dir.join("obs.nll"), &text).unwrap();
     run(&bin, "NLLoc", &dir, "nll_P.in");
     let mut names: Vec<_> = std::fs::read_dir(dir.join("loc"))
@@ -431,6 +445,68 @@ fn octree_edt_ot_wt_2d_matches_original() {
     std::fs::remove_dir_all(&r.dir).unwrap();
 }
 
+/// Station delays large enough to change the order of the arrivals:
+/// `EDT_OT_WT` weights each arrival's origin time by its pairs with the
+/// later ones, so its solution depends on the order, which is that of the
+/// times less the delays (`SortArrivalsTime` after `ApplyTimeDelays`).
+/// A grid search, so that everything compared is deterministic.
+#[test]
+fn delays_that_reorder_arrivals_match_original() {
+    let delays = [
+        ("STA1", "P", 4.0),
+        ("STA3", "P", -1.5),
+        ("STA4", "S", -4.0),
+        ("STA6", "P", 2.5),
+        ("STA6", "S", 3.0),
+    ];
+    let mut loc = GRID_3D.to_vec();
+    loc[2] = "LOCMETH EDT_OT_WT 9999.0 4 -1 -1 -1 6 -1.0 1";
+    let Some(r) = run_reference_in(
+        TRANS,
+        "delays",
+        "81 81 41 -20.0 -20.0 -2.0 0.5 0.5 0.5 SLOW_LEN",
+        "GRID3D ANGLES_YES",
+        &loc,
+        &delays,
+    ) else {
+        return;
+    };
+    // the delays change the order in both events
+    for e in r.obs.event_offsets.windows(2) {
+        let picks = &r.obs.arrivals[e[0]..e[1]];
+        let delay = |k: usize| {
+            let same = |d: &&Delay| d.0 == picks[k].station && d.1 == picks[k].phase;
+            delays.iter().find(same).map_or(0.0, |d| d.2)
+        };
+        let mut raw: Vec<usize> = (0..picks.len()).collect();
+        let mut corrected = raw.clone();
+        raw.sort_by(|&a, &b| picks[a].second.total_cmp(&picks[b].second));
+        corrected.sort_by(|&a, &b| {
+            (picks[a].second - delay(a)).total_cmp(&(picks[b].second - delay(b)))
+        });
+        assert_ne!(raw, corrected);
+    }
+    // The same node and statistics from the whole grid; the remaining
+    // differences are float32 sums in the original and its printed digits.
+    let tol = Tol {
+        hypo: 0.0,
+        ot: 2e-3,
+        rms: 2e-3,
+        expect_sd: 1e-3,
+        var: 2e-3,
+        var_abs: 0.0,
+        tt: 2e-3,
+        angle: 0.1,
+    };
+    let locs = locate_with(&r, &r.grids, true);
+    for (i, (l, h)) in locs.iter().zip(&r.hyp).enumerate() {
+        let pmax = value(h, "QUALITY", "Pmax").unwrap();
+        close(&format!("ev{i} Pmax"), l.prob_max / pmax, 1.0, 1e-3);
+        compare(&format!("delays ev{i}"), h, &r.obs, l, &tol);
+    }
+    std::fs::remove_dir_all(&r.dir).unwrap();
+}
+
 #[test]
 fn grid_gau_analytic_3d_matches_original() {
     let Some(r) = run_reference(
@@ -487,6 +563,7 @@ fn grid_gau_analytic_3d_trans_merc_matches_original() {
         "81 81 41 -20.0 -20.0 -2.0 0.5 0.5 0.5 SLOW_LEN",
         "GRID3D ANGLES_YES",
         GRID_3D,
+        &[],
     ) else {
         return;
     };

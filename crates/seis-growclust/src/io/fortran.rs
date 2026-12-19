@@ -19,8 +19,18 @@ pub(crate) fn fixed_int(r: &Record, a: usize, b: usize) -> Option<i64> {
     r.integer(a, b).ok().map(Option::unwrap_or_default)
 }
 
-/// Columns `a..=b` of `r` as an `Fw.d` field; a blank field is 0.
+/// Columns `a..=b` of `r` as an `Fw.d` field; a blank field is 0. An
+/// exponent needs its letter, though gfortran also takes a bare sign: in
+/// `39.665-11` two columns have run together.
 pub(crate) fn fixed_real(r: &Record, a: usize, b: usize, d: i32) -> Option<f64> {
+    let mut previous = ' ';
+    let run_together = r.raw(a, b).chars().filter(|c| *c != ' ').any(|c| {
+        let after = std::mem::replace(&mut previous, c);
+        matches!(c, '+' | '-') && (after.is_ascii_digit() || after == '.')
+    });
+    if run_together {
+        return None;
+    }
     r.real(a, b, d).ok().map(Option::unwrap_or_default)
 }
 
@@ -173,6 +183,15 @@ mod tests {
         // gfortran's value of 12D2 in an f4.2 field
         assert_eq!(fixed_real(&r, 17, 20, 2), Some(12.0));
         assert_eq!(fixed_real(&r, 1, 4, 3), None);
+        for (text, want) in [
+            ("39.665-11", None),
+            ("39.665 -1", None),
+            ("3.+1", None),
+            ("-1.5E-1", Some(-0.15)),
+            ("-1.5d+1", Some(-15.0)),
+        ] {
+            assert_eq!(fixed_real(&Record::new(text, 1), 1, 9, 5), want, "{text}");
+        }
     }
 
     #[test]

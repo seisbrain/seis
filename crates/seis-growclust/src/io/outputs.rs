@@ -152,19 +152,8 @@ pub struct CatalogFile {
     pub depth_cat: Vec<f64>,
 }
 
-/// The edit descriptor of a field: its width, and its decimals (0 for an
-/// integer or blanks).
-type Descriptor = (usize, i32);
-
-const LAT: Descriptor = (10, 5);
-const LON: Descriptor = (11, 5);
-const F8: Descriptor = (8, 3);
-const I8: Descriptor = (8, 0);
-
-#[rustfmt::skip]
-const CAT: [Descriptor; 26] = [
-    (4, 0), (3, 0), (3, 0), (3, 0), (3, 0), (7, 3), (10, 0), LAT, LON, F8, (6, 2),
-    I8, I8, I8, (6, 0), (6, 0), (6, 0), (6, 2), (6, 2), F8, F8, F8, (2, 0), LAT, LON, F8,
+const CAT_WIDTHS: [usize; 26] = [
+    4, 3, 3, 3, 3, 7, 10, 10, 11, 8, 6, 8, 8, 8, 6, 6, 6, 6, 6, 8, 8, 8, 2, 10, 11, 8,
 ];
 
 /// Parse a relocated catalog file (fixed columns, see [`format_catalog`]).
@@ -175,7 +164,7 @@ pub fn parse_catalog(text: &str, path: &str) -> Result<CatalogFile> {
             continue;
         }
         let ln = r.number();
-        let v = Fields::complete(r, &CAT, path)?;
+        let v = Fields::complete(r, &CAT_WIDTHS, path)?;
         let int = |k: usize| v.int(k);
         let real = |k: usize| v.real(k);
         let t = file_time(int(0)?, int(1)?, int(2)?, int(3)?, int(4)?, real(5)?);
@@ -328,11 +317,9 @@ pub struct ClusterFile {
     pub members: Vec<ClusterMember>,
 }
 
-const CLUST_HEAD: [Descriptor; 6] = [I8, I8, LAT, LON, F8, F8];
-#[rustfmt::skip]
-const CLUST_EVENT: [Descriptor; 23] = [
-    I8, (9, 0), (10, 0), (6, 2), (5, 0), (3, 0), (3, 0), (3, 0), (3, 0), (7, 3), LAT, LON, F8,
-    (10, 4), (10, 4), (10, 4), F8, F8, F8, (2, 0), LAT, LON, F8,
+const CLUST_HEAD: [usize; 6] = [8, 8, 10, 11, 8, 8];
+const CLUST_EVENT: [usize; 23] = [
+    8, 9, 10, 6, 5, 3, 3, 3, 3, 7, 10, 11, 8, 10, 10, 10, 8, 8, 8, 2, 10, 11, 8,
 ];
 
 /// Parse a cluster file (see [`format_clusters`]). Each header must be
@@ -359,9 +346,9 @@ pub fn parse_clusters(text: &str, path: &str) -> Result<ClusterFile> {
         }
         let ln = r.number();
         last_line = ln;
-        let header = r.end() <= width(&CLUST_HEAD);
-        let fields: &[Descriptor] = if header { &CLUST_HEAD } else { &CLUST_EVENT };
-        let v = Fields::complete(r, fields, path)?;
+        let header = r.end() <= CLUST_HEAD.iter().sum::<usize>();
+        let widths: &[usize] = if header { &CLUST_HEAD } else { &CLUST_EVENT };
+        let v = Fields::complete(r, widths, path)?;
         let int = |k: usize| v.int(k);
         let real = |k: usize| v.real(k);
         if header {
@@ -530,37 +517,26 @@ pub struct BootstrapFile {
     pub sizes: Vec<i64>,
 }
 
-const BOOT_HEAD: [Descriptor; 2] = [I8, (6, 0)];
-#[rustfmt::skip]
-const BOOT_EVENT: [Descriptor; 19] = [
-    I8, (10, 0), LAT, LON, F8, I8, I8, (7, 2), I8, I8, LAT, LON, F8, F8, F8, F8, F8, F8, F8,
-];
-#[rustfmt::skip]
-const BOOT_SAMPLE: [Descriptor; 9] = [
-    LAT, (1, 0), LON, (1, 0), (8, 5), (1, 0), I8, (1, 0), I8,
-];
-
-/// The columns that `fields` take.
-fn width(fields: &[Descriptor]) -> usize {
-    fields.iter().map(|f| f.0).sum()
-}
+const BOOT_HEAD: [usize; 2] = [8, 6];
+const BOOT_EVENT: [usize; 19] = [8, 10, 10, 11, 8, 8, 8, 7, 8, 8, 10, 11, 8, 8, 8, 8, 8, 8, 8];
+const BOOT_SAMPLE: [usize; 9] = [10, 1, 11, 1, 8, 1, 8, 1, 8];
 
 /// Fixed-column fields of one line of a file, with typed accessors.
 struct Fields<'a> {
     record: Record<'a>,
-    /// First and last column of each field, and its decimals.
-    at: Vec<(usize, usize, i32)>,
+    /// First and last column of each field.
+    at: Vec<(usize, usize)>,
     path: &'a str,
 }
 
 impl<'a> Fields<'a> {
-    fn new(record: Record<'a>, fields: &[Descriptor], path: &'a str) -> Self {
+    fn new(record: Record<'a>, widths: &[usize], path: &'a str) -> Self {
         let mut end = 0;
-        let at = fields
+        let at = widths
             .iter()
-            .map(|&(w, d)| {
+            .map(|w| {
                 end += w;
-                (end + 1 - w, end, d)
+                (end + 1 - w, end)
             })
             .collect();
         Self { record, at, path }
@@ -570,9 +546,9 @@ impl<'a> Fields<'a> {
     /// writers right-justify every value in its field, so a shorter line
     /// is cut off (its missing columns would read as blanks, which Fortran
     /// reads as zeros: a cut-off 6.720 would read as 6.7).
-    fn complete(record: Record<'a>, fields: &[Descriptor], path: &'a str) -> Result<Self> {
-        let (len, end) = (record.end(), width(fields));
-        let v = Self::new(record, fields, path);
+    fn complete(record: Record<'a>, widths: &[usize], path: &'a str) -> Result<Self> {
+        let (len, end) = (record.end(), widths.iter().sum::<usize>());
+        let v = Self::new(record, widths, path);
         if len < end {
             return Err(v.error(format!(
                 "line ends at column {len}, before column {end}, the end of its last field"
@@ -591,7 +567,7 @@ impl<'a> Fields<'a> {
     }
 
     fn bad(&self, k: usize, what: &str) -> GrowClustError {
-        let (a, b, _) = self.at[k];
+        let (a, b) = self.at[k];
         self.error(format!("columns {a}-{b}: bad {what} {:?}", self.raw(k)))
     }
 
@@ -600,14 +576,16 @@ impl<'a> Fields<'a> {
     }
 
     /// A real field; asterisks (a value that did not fit) and gfortran's
-    /// NaN read as NaN.
+    /// NaN read as NaN. No decimals are implied in digits without a point:
+    /// GrowClust always writes the point, and reads its catalog back
+    /// list-directed (event list format 2), where `5` is 5.
     fn real(&self, k: usize) -> Result<f64> {
         let t = self.raw(k).trim();
         if (!t.is_empty() && t.bytes().all(|c| c == b'*')) || t.eq_ignore_ascii_case("nan") {
             return Ok(f64::NAN);
         }
-        let (a, b, d) = self.at[k];
-        fixed_real(&self.record, a, b, d).ok_or_else(|| self.bad(k, "number"))
+        let (a, b) = self.at[k];
+        fixed_real(&self.record, a, b, 0).ok_or_else(|| self.bad(k, "number"))
     }
 }
 
@@ -963,57 +941,38 @@ mod tests {
         }
     }
 
-    /// Each descriptor's decimals are implied in digits without a point,
-    /// as gfortran reads the original's formats, and an error names the
+    /// Digits without a point are whole numbers, as where GrowClust reads
+    /// its catalog back (event list format 2), and an error names the
     /// columns.
     #[test]
-    fn implied_decimals() {
-        let record = |fields: &[Descriptor], text: &dyn Fn(Descriptor) -> String| {
-            fields
-                .iter()
-                .map(|&f| format!("{:>w$}", text(f), w = f.0))
-                .collect::<String>()
+    fn digits_without_a_point_are_whole() {
+        let record = |widths: &[usize], real: &str, reals: &[usize]| {
+            let text = |(k, w): (usize, &usize)| match (reals.contains(&k), w) {
+                (true, _) => format!("{real:>w$}"),
+                (false, 1 | 2) => " ".repeat(*w),
+                _ => format!("{:>w$}", 1),
+            };
+            widths.iter().enumerate().map(text).collect::<String>()
         };
-        // 1 in an integer field, 1234 in a real one, or 12D2 (the same).
-        let plain = |f: Descriptor| match f {
-            (w, 0) => if w > 2 { "1" } else { "" }.to_string(),
-            _ => "1234".to_string(),
-        };
-        let exponent = |f: Descriptor| plain(f).replace("1234", "12D2");
-        let real = |d: i32| 1234.0 / 10f64.powi(d);
-        let c = parse_catalog(&record(&CAT, &plain), "c").unwrap();
-        assert_eq!(
-            (c.lat[0], c.depth[0], c.mag[0]),
-            (real(5), real(3), real(2))
-        );
-        assert_eq!(
-            (c.rms_p[0], c.mad_t[0], c.lon_cat[0]),
-            (real(2), real(3), real(5))
-        );
-        let c = parse_catalog(&record(&CAT, &exponent), "c").unwrap();
-        assert_eq!((c.lat[0], c.mag[0]), (1200.0 / 1e5, 12.0));
-        let text = format!(
-            "{}\n{}\n",
-            record(&CLUST_HEAD, &plain),
-            record(&CLUST_EVENT, &plain)
-        );
-        let c = parse_clusters(&text, "c").unwrap();
-        assert_eq!(
-            (c.clusters[0].lon, c.clusters[0].time_offset),
-            (real(5), real(3))
-        );
-        assert_eq!((c.members[0].lat, c.members[0].xyz[0]), (real(5), real(4)));
-        let text = format!(
-            "       1     1\n{}\n{}\n",
-            record(&BOOT_EVENT, &plain),
-            record(&BOOT_SAMPLE, &plain)
-        );
-        let b = parse_bootstrap(&text, "b").unwrap();
-        assert_eq!((b.size_mean[0], b.errors[0][5]), (real(2), real(3)));
-        assert_eq!(b.samples[0], [real(5); 3]);
-        let bad = record(&CAT, &plain).replacen("   1234", "   12x4", 1);
-        let e = parse_catalog(&bad, "c").unwrap_err().to_string();
-        assert!(e.contains("columns 17-23: bad number \"   12x4\""), "{e}");
+        let reals = [5, 7, 8, 9, 10, 17, 18, 19, 20, 21, 23, 24, 25];
+        for (real, want) in [("5", 5.0), ("5.", 5.0), ("12D1", 120.0)] {
+            let second = record(&CAT_WIDTHS, real, &reals[1..]);
+            let c = parse_catalog(&second, "c").unwrap();
+            assert_eq!((c.lat[0], c.depth[0], c.mag[0]), (want, want, want));
+            let text = format!(
+                "{}\n{}\n",
+                record(&CLUST_HEAD, real, &[2, 3, 4, 5]),
+                record(&CLUST_EVENT, real, &[10, 11, 12, 13, 14, 15, 22])
+            );
+            let c = parse_clusters(&text, "c").unwrap();
+            assert_eq!((c.clusters[0].lon, c.members[0].depth_cat), (want, want));
+        }
+        let catalog = record(&CAT_WIDTHS, "5", &reals[1..]);
+        let list = crate::io::parse_event_list(&catalog, 2, "c").unwrap();
+        assert_eq!((list.lat[0], list.depth[0]), (5.0, 5.0));
+        let e = parse_catalog(&record(&CAT_WIDTHS, "5x", &reals), "c").unwrap_err();
+        let want = "columns 17-23: bad number \"     5x\"";
+        assert!(e.to_string().contains(want), "{e}");
     }
 
     fn catalog() -> EventList {

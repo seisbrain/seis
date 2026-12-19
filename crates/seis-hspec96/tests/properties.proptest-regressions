@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc dbb65bee6639d5e62fccb6212c38eb4d4095e436f96da9450ee5a9b723020dce # shrinks to i = 0, f = 0.05
+cc cd55fdda8fdab3e990f8808631a9def766bbb260438f8cfffb27a74de23bdd51 # shrinks to i = 0, f = 0.32047344850104986

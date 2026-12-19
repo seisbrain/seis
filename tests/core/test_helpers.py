@@ -1260,6 +1260,98 @@ def test_standard_deviation_of_uncertainties():
     assert standard_deviation([], []).shape == (0,)
 
 
+def test_standard_deviation_at_the_edge_levels():
+    """Every level inside (0, 100) is converted, those just inside 0 and 100
+    included, and a standard deviation falls as its level rises: at
+    100 - 1 ulp the divisor is 8.262956 (from the upper tail), just above 0
+    sqrt(pi / 2) level / 100 (from erfinv's series, below 1 %). Levels of
+    0, 100 and outside are not given:
+    the uncertainty stays. 0 (not given) stays 0 at any level, and a
+    negative uncertainty (an error) converts as a positive one, keeping its
+    sign. Before, a level just below 100 raised
+    `statistics.StatisticsError` and one just above 0 gave infinities of
+    either sign with a `RuntimeWarning`; after #60's first version, those
+    levels made every uncertainty infinite, 0 and negative ones included."""
+    from seis.core._uncertainty import standard_deviation
+
+    top = float(np.nextafter(100.0, 0.0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        got = standard_deviation([0.1, 0.1, 0.1, 0.1], [top, 1e-17, 1e-300, 5e-324])
+        np.testing.assert_allclose(
+            got[:3],
+            [
+                0.1 / 8.262956071936543,
+                0.1 / 1.2533141373155e-19,
+                0.1 / 1.2533141373155e-302,
+            ],
+            rtol=1e-12,
+        )
+        # the divisor underflows to 0: the limit
+        assert got[3] == np.inf
+        for dimensions in (1, 2):
+            given = standard_deviation(
+                [0.0, -0.0, np.nan, 5e-324, -5e-324, 0.1, 0.1, 0.1, 0.1, 0.1],
+                [top, 1e-17, top, 99.0, 99.0, 0.0, 100.0, 150.0, -5.0, np.nan],
+                dimensions=dimensions,
+            )
+            np.testing.assert_array_equal(
+                given, [0.0, -0.0, np.nan, 5e-324, -5e-324, 0.1, 0.1, 0.1, 0.1, 0.1]
+            )
+            assert np.signbit(given[1]) and not np.signbit(given[0])
+            # a negative value at a level converts as a positive one
+            np.testing.assert_array_equal(
+                standard_deviation([-0.1, -0.1], [top, 1e-17], dimensions=dimensions),
+                -standard_deviation([0.1, 0.1], [top, 1e-17], dimensions=dimensions),
+            )
+    # at a level whose divisor underflows to 0, 0 stays 0 (not NaN) and the
+    # rest is the limit; no numpy error state makes the conversion raise
+    for dimensions in (1, 2):
+        with np.errstate(all="raise"):
+            vanishing = standard_deviation(
+                [0.0, -0.0, np.nan, 0.1, -0.1, np.inf, -np.inf],
+                5e-324,
+                dimensions=dimensions,
+            )
+            standard_deviation([-5e-324, 0.1], [99.0, 1e-17], dimensions=dimensions)
+        np.testing.assert_array_equal(
+            vanishing, [0.0, -0.0, np.nan, np.inf, -np.inf, np.inf, -np.inf]
+        )
+        assert np.signbit(vanishing[1]) and not np.signbit(vanishing[0])
+    # monotonic over adjacent levels at both edges and where the divisor
+    # changes form (at 1 %, and where 0.5 + level / 200 rounds to 1)
+    one = [1.0]
+    for _ in range(8):
+        one = [
+            float(np.nextafter(one[0], 0.0)),
+            *one,
+            float(np.nextafter(one[-1], 2.0)),
+        ]
+    near_top = [top]
+    for _ in range(8):
+        near_top.insert(0, float(np.nextafter(near_top[0], 0.0)))
+    levels = [5e-324, 1e-321, 1e-300, 1e-17, 1e-13, 1e-4, *one, 5.0, 50.0, 95.0]
+    levels += [99.9999, *near_top]
+    for dimensions in (1, 2):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            sigma = standard_deviation(0.1, levels, dimensions=dimensions)
+        # (inf where the divisor or the standard deviation overflows)
+        assert (sigma[:-1] >= sigma[1:]).all(), dimensions
+        assert np.isfinite(sigma[2:]).all()
+        # standard deviations that underflow stay nonzero, of their sign, and
+        # monotonic too
+        for value in (5e-324, 1e-323, 1e-322, -1e-323):
+            tiny = standard_deviation(value, [99.0, 99.999, top], dimensions=dimensions)
+            assert (np.sign(tiny) == np.sign(value)).all()
+            assert (np.diff(np.abs(tiny)) <= 0.0).all(), (value, dimensions)
+    # an ellipse's divisor stays finite up to 100, and is 0 only where the
+    # level's hundredth underflows to 0
+    ellipse = standard_deviation([0.1, 0.1], [top, 5e-324], dimensions=2)
+    np.testing.assert_array_equal(np.isinf(ellipse), [False, True])
+    assert 0.0 < ellipse[0] < 0.1
+
+
 def test_standard_deviation_of_horizontal_ellipses():
     """The semi-axes of a horizontal ellipse at a level are divided by the
     radius that holds that much of a two-dimensional Gaussian."""

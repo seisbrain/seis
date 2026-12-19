@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
-import obspy
+
+if TYPE_CHECKING:
+    import obspy
 
 
 def array_rows(data) -> list:
@@ -27,6 +31,8 @@ def rates(sampling_rate, n: int) -> np.ndarray:
 def split_traces(stream) -> list[obspy.Trace]:
     """The traces of a Stream, Trace or sequence of traces, split at gaps
     (masked samples)."""
+    import obspy
+
     if isinstance(stream, obspy.Trace):
         stream = [stream]
     st = obspy.Stream(list(stream))

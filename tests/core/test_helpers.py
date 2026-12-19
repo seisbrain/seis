@@ -125,7 +125,7 @@ class TestSelect:
         chan = stations.channel_table(small_synthetic.inventory)
         want = select.join_stations(t.picks, small_synthetic.inventory)
         # A channel table is used as is: no Inventory walk, no copy.
-        monkeypatch.setattr(stations, "Inventory", type(None))
+        monkeypatch.setattr(stations, "is_inventory", lambda _: False)
         assert stations.channel_table(chan) is chan
         pd.testing.assert_frame_equal(select.join_stations(t.picks, chan), want)
         assert select.missing_stations(t.picks, chan) == []

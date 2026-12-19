@@ -19,8 +19,6 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import uuid4
 
-import obspy.core.event as _ev
-from obspy import UTCDateTime
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -28,6 +26,8 @@ from pydantic import (
     PlainValidator,
     model_validator,
 )
+
+from seis.core.times import _MAX_NS, _scalar_ns, pydatetime
 
 # ----- Type Literals (enum like)
 
@@ -137,12 +137,18 @@ PickPolarity = Literal["positive", "negative", "undecidable"]
 SourceTimeFunctionType = Literal["box car", "triangle", "trapezoid", "unknown"]
 
 
-def _to_datetime(dt: datetime | UTCDateTime) -> datetime:
-    """A naive UTC datetime of ``dt``."""
-    return UTCDateTime(dt).datetime
+def _to_datetime(value) -> datetime:
+    """The naive UTC datetime of a time `seis.core.times.to_datetime64()` reads
+    (an ObsPy ``UTCDateTime``, a ``datetime``, text, ...; those of any year)."""
+    ns = _scalar_ns(value)
+    if ns is None:
+        raise ValueError("a time is missing")
+    if ns == _MAX_NS + 1:  # (its mark of a number or datetime64 out of range)
+        raise ValueError(f"{value!r} is outside the range of datetime64[ns]")
+    return pydatetime(ns)
 
 
-UTCDateTimeFormat = Annotated[UTCDateTime, PlainValidator(_to_datetime)]
+UTCDateTimeFormat = Annotated[datetime, PlainValidator(_to_datetime)]
 
 # ----- Type Models
 
@@ -164,7 +170,9 @@ class _ObsPyModel(BaseModel):
 
     def to_obspy(self):
         """The ObsPy object of the same class name."""
-        cls = getattr(_ev, type(self).__name__)
+        from obspy.core import event
+
+        cls = getattr(event, type(self).__name__)
         # (Not model_dump, which is recursive.)
         out = {}
         for i in type(self).model_fields:

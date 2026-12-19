@@ -1,6 +1,7 @@
 """
-Event objects to columns, columns to pydantic or ObsPy objects,
-and objects of one kind to the other.
+Event objects to columns, columns to pydantic, plain or ObsPy objects,
+and objects of one kind to another. The maker of ObsPy objects is in
+`seis.core._obspy`, imported only when one is made.
 
 The reader walks ObsPy and pydantic objects the same way (both
 keep their attributes in ``__dict__``, resource ids have ``.id``) and
@@ -34,12 +35,9 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from obspy import UTCDateTime
-from obspy.core import event as _ev
-from obspy.core.event import resourceid as _resourceid
-from obspy.core.util import AttribDict
 
-from seis.core import _frozen, _warn
+from seis._seis import quakeml as _quakeml
+from seis.core import _warn
 from seis.core._keys import isin, pydantic_schema
 from seis.core._schema import (
     _ELLIPSOID,
@@ -56,12 +54,13 @@ from seis.core._schema import (
     SCHEMAS,
 )
 from seis.core.times import (
+    ExactTime,
     _checked_ns,
     _from_ints,
     _scalar_ns,
+    exact_types,
     pydatetime,
     to_pydatetimes,
-    to_utcdatetimes,
 )
 from seis.exceptions import MissingOriginTimeError
 from seis.warnings import EventSkippedWarning
@@ -132,8 +131,9 @@ def _times(values, out: dict, name: str) -> None:
     if _nothing(values):
         out[name] = np.full(len(values), np.datetime64("NaT", "ns"))
         return
-    if all(type(v) is UTCDateTime or v is None for v in values):
-        # ObsPy times: their integer nanoseconds, range-checked as ints.
+    exact = exact_types()
+    if all(type(v) in exact or v is None for v in values):
+        # (ObsPy's times: their integer nanoseconds, range-checked as ints.)
         ns, bad = _from_ints([None if v is None else v.ns for v in values])
     else:
         ns, bad = _checked_ns(values)
@@ -950,10 +950,8 @@ class PydanticKit:
         return to_pydatetimes(values)
 
     def time(self, value):
-        """A time of either kind as this kind's."""
-        if isinstance(value, UTCDateTime):
-            return pydatetime(value.ns)
-        return value
+        """A time of any kind as this kind's."""
+        return pydatetime(value.ns) if isinstance(value, exact_types()) else value
 
     def waveform_id(self, net, sta, loc, cha, uri):
         return self.new(
@@ -993,322 +991,89 @@ class PydanticKit:
         return self.new("Catalog", events=events, **attributes)
 
 
-# ------------------------------------------- ObsPy resource ids and errors
-#
-# ObsPy's ResourceIdentifier runs a property, two descriptors and several
-# lookups in its registry per id, and QuantityError and AttribDict a
-# setter per field: most of the time of building large catalogs. The
-# makers below give the objects the same state (``__dict__`` and registry
-# entries) directly. `_agree()` checks once, on probe objects, that they
-# agree with ObsPy's own code; otherwise (another ObsPy) ObsPy's is used.
+class _Plain:
+    """An event object that only holds its attributes (`PlainKit`)."""
 
-_RID = _ev.ResourceIdentifier
-_QE = _ev.QuantityError
+    def __init__(self, **values):
+        self.__dict__.update(values)
 
 
-def _obspy_rid(rid: str):
-    """``ResourceIdentifier(rid)``, made directly for an id string."""
-    return _obspy_rids([rid])[0] if type(rid) is str else _RID(rid)
-
-
-def _obspy_rids(values: list) -> list:
-    """`_obspy_rid()` of each id string (None stays None; anything else
-    goes to ObsPy's constructor, which checks it)."""
-    key_class = _resourceid._ResourceKey
-    keys = key_class._singleton_cache  # (id string: its key, the singleton)
-    get, make = keys.get, _RID.__new__
-    out = []
-    for v in values:
-        if v is None:
-            out.append(None)
-            continue
-        if type(v) is not str:
-            out.append(_RID(v))
-            continue
-        key = get(v)
-        if key is None:
-            key = keys[v] = key_class()
-        obj = make(_RID)
-        obj.__dict__.update(fixed=True, id=v, _resource_key__=key)
-        out.append(obj)
-    return out
-
-
-def _obspy_bind(rid, obj) -> None:
-    """``rid.set_referred_object(obj, warn=False)``."""
-    d = rid.__dict__
-    if d.get("_parent_key__") is not None or "id" not in d:
-        # (Scoped to a parent, or an id made of a prefix and a uuid.)
-        _slow_bind(rid, obj)
-        return
-    key = (id(obj), d["id"])
-    d["_object_id"] = key[0]
-    _RID._id_object_map[key] = obj
-    order = _RID._id_order
-    resource_key = d["_resource_key__"]
-    keys = order.get(resource_key)
-    if keys is None:
-        keys = order[resource_key] = []
-    keys.append(key)
-
-
-def _obspy_error(
-    uncertainty=None,
-    lower_uncertainty=None,
-    upper_uncertainty=None,
-    confidence_level=None,
-):
-    """``QuantityError(...)`` of floats (or None)."""
-    obj = _QE.__new__(_QE)
-    obj.__dict__.update(
-        uncertainty=uncertainty,
-        lower_uncertainty=lower_uncertainty,
-        upper_uncertainty=upper_uncertainty,
-        confidence_level=confidence_level,
-    )
-    return obj
-
-
-def _obspy_attribs(**values):
-    """``AttribDict(values)`` of plain values (no mappings)."""
-    obj = AttribDict.__new__(AttribDict)
-    obj.__dict__.update(values)
-    return obj
-
-
-def _agree(
-    make=_obspy_rid,
-    bind=_obspy_bind,
-    error=_obspy_error,
-    attribs=_obspy_attribs,
-    each=_obspy_rids,
-) -> bool:
+class PlainKit:
     """
-    Whether the makers give the objects and registry entries of ObsPy's
-    own code, on probe objects.
+    Makes plain event objects: classes of ObsPy's names with the attributes
+    QuakeML has for them (those of ObsPy's), and nothing else. The QuakeML
+    reader and writer (`seis.io.quakeml`) hold them between a file and event
+    tables or pydantic objects, where those would lose a field or the exact
+    time (`seis.core.times.ExactTime`); users never get one. Their
+    ``extra`` is a dict.
     """
 
-    class Probe:
-        pass
-
-    first, second = Probe(), Probe()
-    s = f"smi:local/seis/probe/{os.urandom(16).hex()}"
-    try:
-        ours, theirs = make(s), _RID(s)
-        (again,) = each([s])
-        theirs.set_referred_object(first, warn=False)
-        bind(ours, second)
-        return (
-            ours.__dict__ == {**theirs.__dict__, "_object_id": id(second)}
-            and again.__dict__ == _RID(s).__dict__
-            and ours.get_referred_object() is second
-            and theirs.get_referred_object() is first
-            and _RID(s).get_referred_object() is second  # (the newest)
-            and error(0.5, None, 1.0, None).__dict__
-            == _QE(0.5, None, 1.0, None).__dict__
-            and attribs(value=1.0, namespace="x").__dict__
-            == AttribDict({"value": 1.0, "namespace": "x"}).__dict__
-        )
-    except Exception:
-        return False
-
-
-def _slow_rids(values: list) -> list:
-    return [None if v is None else _RID(v) for v in values]
-
-
-def _slow_bind(rid, obj) -> None:
-    token = _frozen.BINDING.set(True)  # (a frozen id too)
-    try:
-        rid.set_referred_object(obj, warn=False)
-    finally:
-        _frozen.BINDING.reset(token)
-
-
-def _makers(fast: bool) -> tuple:
-    """The makers of resource ids, bindings, errors and attribute dicts:
-    ours if ``fast``, else ObsPy's own."""
-    if fast:
-        return _obspy_rid, _obspy_rids, _obspy_bind, _obspy_error, _obspy_attribs
-    return _RID, _slow_rids, _slow_bind, _QE, AttribDict
-
-
-#: The makers used: ours where they agree with ObsPy's, else ObsPy's.
-obspy_rid, obspy_rids, obspy_bind, obspy_error, obspy_attribs = _makers(_agree())
-
-
-def frozen_rids(rids: list) -> list:
-    """The new resource ids ``rids`` (None stays None) made frozen
-    (`seis.core._frozen.ResourceIdentifier`), for frozen objects."""
-    cls = _frozen.ResourceIdentifier
-    for rid in rids:
-        if rid is not None:
-            rid.__class__ = cls
-    return rids
-
-
-def rid_for(obj, rid: str):
-    """A new resource id ``rid`` for (a copy of) ``obj``: frozen for a
-    frozen object."""
-    out = obspy_rid(rid)
-    if _frozen.is_frozen(obj):
-        out.__class__ = _frozen.ResourceIdentifier
-    return out
-
-
-def _frozen_maker(make, name: str):
-    """A maker of objects of the frozen class ``name`` with the attributes
-    ``make`` (one of the makers above) gives: set directly as ours set
-    them, else copied from ObsPy's object."""
-    cls = getattr(_frozen, name)
-    new = cls.__new__
-    if make is _obspy_error:
-
-        def frozen(
-            uncertainty=None,
-            lower_uncertainty=None,
-            upper_uncertainty=None,
-            confidence_level=None,
-        ):
-            obj = new(cls)
-            obj.__dict__.update(
-                uncertainty=uncertainty,
-                lower_uncertainty=lower_uncertainty,
-                upper_uncertainty=upper_uncertainty,
-                confidence_level=confidence_level,
-            )
-            return obj
-
-    elif make is _obspy_attribs:
-
-        def frozen(**values):
-            obj = new(cls)
-            obj.__dict__.update(values)
-            return obj
-
-    else:
-
-        def frozen(**values):
-            obj = new(cls)
-            obj.__dict__.update(make(**values).__dict__)
-            return obj
-
-    return frozen
-
-
-class ObsPyKit:
-    """
-    Makes frozen ObsPy event objects (`seis.core._frozen`) with the
-    attributes their ``__init__`` would set (every property, empty
-    containers, ``QuantityError`` for errors, the resource id bound to its
-    object), from values of the right types; lists become `FrozenList`.
-    """
-
-    kind = "obspy"
+    kind = "plain"
 
     def __init__(self):
-        self._ev = _frozen
         self._specs = {}
-        self._error = _frozen_maker(obspy_error, "QuantityError")
-        self._attribs = _frozen_maker(obspy_attribs, "AttribDict")
+        for _, name, _, columns in _quakeml.SCHEMA:
+            self._specs[name] = (
+                type(name, (_Plain,), {}),
+                dict.fromkeys(a for a, *_ in columns),
+                tuple(a for a, conv, *_ in columns if conv == "list"),
+                tuple(a for a, *_ in columns if a.endswith("_errors")),
+            )
+        self._rid_cls = type("ResourceIdentifier", (_Plain,), {})
+        self._no_error = self.error()
 
     def fields(self, name: str) -> tuple:
-        """The attributes of class ``name`` (its properties and containers)."""
-        cls = getattr(_ev, name)
-        if not hasattr(cls, "_properties"):  # QuantityError, an AttribDict
-            return _ERROR_FIELDS
-        return tuple(k for k, _ in cls._properties) + tuple(cls._containers)
-
-    def _spec(self, name):
-        spec = self._specs.get(name)
-        if spec is None:
-            cls = getattr(self._ev, name)
-            if not hasattr(cls, "_properties"):  # e.g. QuantityError, an AttribDict
-                spec = self._specs[name] = (cls, None, (), (), None)
-                return spec
-            props = [k for k, _ in cls._properties]
-            errors = [k for k in props if k.endswith("_errors")]
-            spec = self._specs[name] = (
-                cls,
-                dict.fromkeys(props),
-                tuple(cls._containers),
-                tuple(errors),
-                frozenset(props) | frozenset(cls._containers),
-            )
-        return spec
+        """The attributes of class ``name``."""
+        return tuple(self._specs[name][1])
 
     def new(self, name: str, **values):
-        cls, static, containers, errors, known = self._spec(name)
-        if static is None:
-            return self._error(**values) if name == "QuantityError" else cls(**values)
-        assert known.issuperset(values), set(values) - known
-        data = dict(static)
-        for field in containers:
-            data[field] = _frozen.EMPTY
-        data.update(values)
-        for field in containers:
-            v = data[field]
-            if type(v) is not _frozen.FrozenList:
-                data[field] = _frozen.FrozenList(v) if v else _frozen.EMPTY
-        for field in errors:
+        cls, blank, lists, errors = self._specs[name]
+        assert blank.keys() >= values.keys(), values.keys() - blank.keys()
+        data = {**blank, **values}
+        for field in lists:
             if data[field] is None:
-                data[field] = self._error()
-        obj = cls.__new__(cls)
-        obj.__dict__.update(data)
-        rid = data.get("resource_id")
-        if rid is not None:
-            obspy_bind(rid, obj)
-        return obj
+                data[field] = []
+        for field in errors:  # (as ObsPy's objects: an empty error, not None)
+            if data[field] is None:
+                data[field] = self._no_error
+        return cls(**data)
 
     def new_each(self, name: str, columns: dict[str, list]) -> list:
-        """
-        `new()` of each row of ``columns`` (lists of one length): the same
-        objects, without a call per object.
-        """
-        cls, static, containers, errors, known = self._spec(name)
-        assert static is not None and known.issuperset(columns), name
-        base = dict(static)
-        base.update(dict.fromkeys(containers))  # (in `new()`'s key order)
-        names = tuple(columns)
-        given = tuple(f for f in containers if f in columns)
-        for field in containers:
-            if field not in columns:
-                base[field] = _frozen.EMPTY
-        bound = "resource_id" in base
-        make, update, error = cls.__new__, base.copy, self._error
-        frozen, empty = _frozen.FrozenList, _frozen.EMPTY
-        out = []
-        for row in zip(*columns.values(), strict=True):
-            data = update()
-            data.update(zip(names, row, strict=True))
-            for field in given:
-                v = data[field]
-                if type(v) is not frozen:
-                    data[field] = frozen(v) if v else empty
-            for field in errors:
-                if data[field] is None:
-                    data[field] = error()
-            obj = make(cls)
-            obj.__dict__.update(data)
-            if bound and data["resource_id"] is not None:
-                obspy_bind(data["resource_id"], obj)
-            out.append(obj)
-        return out
+        """`new()` of each row of ``columns`` (lists of one length)."""
+        names, new = tuple(columns), self.new
+        return [
+            new(name, **dict(zip(names, row, strict=True)))
+            for row in zip(*columns.values(), strict=True)
+        ]
+
+    def error(self, **values):
+        """A ``QuantityError``."""
+        return self.new("QuantityError", **values)
+
+    #: An ``extra``, and an item of one.
+    attribs = dict
 
     def rid(self, rid: str):
-        return frozen_rids([obspy_rid(rid)])[0]
+        return self._rid_cls(id=rid)
 
     def rids(self, values: list) -> list:
         """`rid()` of each id string (None stays None)."""
-        return frozen_rids(obspy_rids(values))
+        return [None if v is None else self.rid(v) for v in values]
+
+    def exact(self, ns: int) -> ExactTime:
+        """The time of integer nanoseconds since 1970 (of any size)."""
+        return ExactTime(ns)
 
     def times(self, values: np.ndarray) -> list:
-        return to_utcdatetimes(values)
+        ns = values.view(np.int64).tolist()
+        missing = np.isnat(values).tolist()
+        return [None if m else ExactTime(n) for n, m in zip(ns, missing, strict=True)]
 
-    def time(self, value):
-        """A time of either kind as this kind's (a new object; a UTCDateTime
-        copies its nanoseconds)."""
-        return UTCDateTime(value)
+    def time(self, value) -> ExactTime:
+        """A time of any kind as this kind's."""
+        ns = _scalar_ns(value)
+        assert ns is not None
+        return ExactTime(ns)
 
     def waveform_id(self, net, sta, loc, cha, uri):
         return self.new(
@@ -1321,37 +1086,27 @@ class ObsPyKit:
         )
 
     def finish_event(self, event):
-        # (Not ObsPy's ``scope_resource_ids()``, which cannot change a
-        # frozen event's ids: its references are bound to its objects.)
-        from seis.core.tables import _scope_references
-
-        _scope_references(event)
         return event
 
     def set_own(self, obj, name: str, value) -> None:
         """Give ``obj`` one of seis's own fields, in its ``extra`` under
-        seis's `NAMESPACE`."""
-        # (On an object this kit has just made: written directly.)
-        extra = obj.__dict__.get("extra")
-        if extra is None:
-            extra = obj.__dict__["extra"] = self._attribs()
-        if not isinstance(value, str):
-            value = float(value)
-        extra.__dict__[name] = self._attribs(value=value, namespace=NAMESPACE)
+        seis's `NAMESPACE` (as ObsPy's objects hold it)."""
+        value = value if isinstance(value, str) else float(value)
+        extra = obj.__dict__.setdefault("extra", {})
+        extra[name] = {"value": value, "namespace": NAMESPACE}
 
     def models(self, values: tuple) -> list:
-        """ObsPy objects of an ``objects`` cell."""
+        """Plain objects of an ``objects`` cell."""
         to_kind = Converter(self).obj
         return [to_kind(v, "", 0) for v in values]
 
     def catalog(self, events: list, **attributes):
         attributes.setdefault("resource_id", self.rid(new_ids("tables/catalog", 1)[0]))
-        if attributes.get("comments") is None:
-            attributes["comments"] = []  # (QuakeML writing iterates them)
-        return self._ev.Catalog(events=events, **attributes)
+        return self.new("Catalog", events=events, **attributes)
 
 
-_ERROR_FIELDS = (
+#: The fields of a ``QuantityError``.
+ERROR_FIELDS = (
     "uncertainty",
     "lower_uncertainty",
     "upper_uncertainty",
@@ -1460,7 +1215,7 @@ class Converter:
         t = type(v)
         if t in _PLAIN:
             return v
-        if t is list or t is tuple or t is _frozen.FrozenList:
+        if isinstance(v, list | tuple):  # (a frozen object's lists too)
             rids = None
             if v and "resource_id" in getattr(v[0], "__dict__", ()):
                 rids = child_ids(v, parent, _snake(type(v[0]).__name__))
@@ -1473,7 +1228,7 @@ class Converter:
         return self.value_at(v, parent, 0)
 
     def value_at(self, v, parent: str, i: int, rid: str | None = None):
-        if isinstance(v, UTCDateTime | _dt.datetime):
+        if isinstance(v, (_dt.datetime, *exact_types())):
             return self.k.time(v)
         if isinstance(v, np.generic):  # (ObsPy's QuantityError keeps them)
             return v.item()
@@ -1545,21 +1300,9 @@ def updated(obj, updates: dict):
             {**obj.__dict__, **updates},
             obj.__pydantic_fields_set__ | updates.keys(),
         )
-    target = type(obj).__new__(type(obj))
-    target.__dict__.update(obj.__dict__)
-    if _frozen.is_frozen(obj):
-        updates = {
-            k: _frozen.FrozenList(v) if type(v) is list else v
-            for k, v in updates.items()
-        }
-    rid = obj.__dict__.get("resource_id")
-    if rid is not None and "resource_id" not in updates:
-        updates = {"resource_id": rid_for(obj, rid.id), **updates}
-    target.__dict__.update(updates)
-    rid = updates.get("resource_id")
-    if rid is not None:
-        obspy_bind(rid, target)
-    return target
+    from seis.core import _obspy
+
+    return _obspy.updated(obj, updates)
 
 
 def own_lists(obj, updates: dict | None = None) -> dict[str, list]:
@@ -1667,15 +1410,21 @@ _KITS: dict = {}
 
 def kit(output: str, like=None):
     """
-    The object maker of an output type (``"pydantic"`` or ``"obspy"``),
-    made once (its caches are of classes, not of objects). Pydantic objects
-    are of seis's classes, or of obsplus's where ``like`` is an obsplus
-    Catalog or Event that they join.
+    The object maker of an output type (``"pydantic"``, ``"obspy"`` or
+    ``"plain"``), made once (its caches are of classes, not of objects).
+    Pydantic objects are of seis's classes, or of obsplus's where ``like`` is
+    an obsplus Catalog or Event that they join.
     """
-    schema = pydantic_schema(like) if output == "pydantic" else None
-    k = _KITS.get(schema)
+    key = pydantic_schema(like) if output == "pydantic" else output
+    k = _KITS.get(key)
     if k is None:
-        k = _KITS[schema] = ObsPyKit() if schema is None else PydanticKit(schema)
+        if output == "obspy":
+            from seis.core._obspy import ObsPyKit
+
+            k = ObsPyKit()
+        else:
+            k = PlainKit() if output == "plain" else PydanticKit(key)
+        _KITS[key] = k
     return k
 
 
@@ -2262,7 +2011,7 @@ def build_events(tables, k) -> list:
 
 def build_catalog(tables, output: str = "pydantic"):
     """
-    A pydantic or ObsPy catalog of event tables. An event takes its
+    A pydantic, ObsPy or plain catalog of event tables. An event takes its
     ``source_id`` as its resource id (its ``event_id`` without one). Events
     with an origin without a time are left out of a pydantic catalog, with
     one warning.
@@ -2292,7 +2041,7 @@ def drop_events(tables, gone: set):
 
 __all__ = [
     "Converter",
-    "ObsPyKit",
+    "PlainKit",
     "PydanticKit",
     "build_catalog",
     "build_children",

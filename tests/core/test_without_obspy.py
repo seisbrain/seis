@@ -1,0 +1,213 @@
+"""
+seis without ObsPy: which modules may import it at their top, and an
+interpreter where ObsPy cannot be imported that reads QuakeML, runs programs on
+event tables and writes QuakeML.
+"""
+
+from __future__ import annotations
+
+import ast
+import pickle
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import obspy
+import pandas as pd
+import pytest
+from _rich import rich_catalog, without_catalog_id
+
+import seis
+import seis.io as sio
+from seis import core, examples
+from seis.io import quakeml
+
+#: The modules that import ObsPy at their top (AGENTS.md, "ObsPy at the
+#: boundary"). The boundary: ObsPy's event objects and formats.
+BOUNDARY = {"seis.core._frozen", "seis.core._obspy"}
+#: Those that still do until the migration to patches and spools ends. Only
+#: take names off this list.
+UNTIL_MIGRATED = {
+    "seis.examples",
+    "seis.examples._synthetic",
+    "seis.greens._source",
+    "seis.greens._synth",
+    "seis.inventory",
+    "seis.inventory._compile",
+    "seis.inventory._inventory",
+    "seis.pick._model",
+    "seis.pick.core",
+    "seis.pick.seisbench.core",
+    "seis.source._catalog",
+    "seis.source.core",
+    "seis.source.isola._catalog",
+    "seis.test",
+    "seis.waveform._core",
+    "seis.waveform._dvv",
+    "seis.waveform._response",
+    "seis.waveform._window",
+    "seis.waveform._xcorr",
+}
+#: Tools that compare seis with the original programs, ObsPy among them.
+COMPARISONS = ("seis.benchmark", "seis.test.reference")
+
+
+def _imports(body) -> set[str]:
+    """The packages the statements ``body`` import when they run (not those of
+    functions, nor of ``if TYPE_CHECKING:``)."""
+    found = set()
+    for node in body:
+        if isinstance(node, ast.Import):
+            found |= {alias.name.partition(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            found.add((node.module or "").partition(".")[0])
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        elif isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test):
+            found |= _imports(node.orelse)
+        else:
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                found |= _imports(getattr(node, field, []))
+    return found
+
+
+def test_top_level_obspy_imports():
+    root = Path(seis.__file__).parent
+    found = set()
+    for path in root.rglob("*.py"):
+        parts = path.relative_to(root.parent).with_suffix("").parts
+        name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+        if name.startswith(COMPARISONS):
+            continue
+        if "obspy" in _imports(ast.parse(path.read_text(encoding="utf-8")).body):
+            found.add(name)
+    assert found == BOUNDARY | UNTIL_MIGRATED
+
+
+def _blocked(code: str, *args, warn: str = "error::UserWarning") -> str:
+    """What ``code`` prints in an interpreter without ObsPy."""
+    head = "import sys\nsys.modules['obspy'] = None\n"
+    run = subprocess.run(
+        [sys.executable, "-W", warn, "-c", head + code, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr
+    return run.stdout
+
+
+def test_blocked_obspy_fails():
+    """(The block of these tests: importing ObsPy raises.)"""
+    with pytest.raises(AssertionError, match="import of obspy halted"):
+        _blocked("import seis.core._frozen")
+
+
+PROGRAMS = """
+import importlib
+from pathlib import Path
+
+for name in (
+    "core", "core.tables", "core.select", "core.traveltime", "io", "taup",
+    "taup.compat", "citations", "warnings", "exceptions", "associate.octo",
+    "associate.octo.compat", "associate.real", "associate.real.compat",
+    "locate.growclust", "locate.hypodd", "locate.hypoinverse",
+    "locate.nonlinloc", "source", "source.hash",
+):
+    importlib.import_module(f"seis.{name}")
+
+import seis.associate.octo as octo
+import seis.associate.real as real
+import seis.io as sio
+import seis.locate.growclust as grow
+import seis.locate.hypodd as hdd
+import seis.locate.hypoinverse as hypo
+import seis.locate.nonlinloc as nll
+import seis.source.hash as hash
+from seis import citations, core, locate, taup
+
+tmp = Path(sys.argv[1])
+model = tmp / "model.csv"
+stations = sio.read_stations(tmp / "stations.csv")
+tables = sio.read_events(tmp / "events.xml")
+assert citations.of(hypo.locate)
+assert len(taup.travel_times(tables, stations, phases=["p", "P"]))
+
+located = hypo.locate(tables, stations, model)
+mechanisms = hash.focal_mechanisms(located, stations, model)
+sio.write_events(mechanisms, tmp / "mechanisms.xml")
+sio.write_events(core.to_pydantic(mechanisms), tmp / "pydantic.xml")
+assert len(nll.locate(tables, stations, model).origins) > len(tables.origins)
+dt = locate.catalog_differential_times(located)
+hdd.relocate(located, stations, model, differential_times=dt)
+grow.relocate(located, stations, model, differential_times=dt)
+
+picks = tables.picks.drop(columns="event_id")
+speeds = 6000.0, 3500.0
+sio.write_events(real.associate(picks, stations, speeds), tmp / "real.xml")
+sio.write_events(octo.associate(picks, stations, model), tmp / "octo.xml")
+assert not [m for m in sys.modules if m.startswith("obspy.")]
+"""
+
+
+def test_programs_and_quakeml(tmp_path):
+    half_space = core.velocity.layered_model([0.0], [6000.0], [3500.0])
+    ex = examples.make_synthetic(model=half_space, n_events=8)
+    sio.write_events(ex.catalog, tmp_path / "events.xml")
+    sio.write_stations(core.channel_table(ex.inventory), tmp_path / "stations.csv")
+    sio.write_velocity_model(half_space, tmp_path / "model.csv")
+    _blocked(PROGRAMS, str(tmp_path))
+
+    cat = obspy.read_events(tmp_path / "mechanisms.xml")
+    truth = ex.truth.set_index("event_id")
+    assert [e.resource_id.id for e in cat] == ex.truth["event_id"].tolist()
+    for event in cat:
+        origin, true = event.preferred_origin(), truth.loc[event.resource_id.id]
+        assert origin.method_id.id == "smi:local/seis/method/hypoinverse"
+        assert abs(origin.latitude - true["latitude"]) < 0.02
+        assert abs(origin.longitude - true["longitude"]) < 0.02
+        assert event.focal_mechanisms
+    times = core.times.to_datetime64(ex.truth["time"])
+    for name in ("real.xml", "octo.xml"):
+        found = core.to_tables(obspy.read_events(tmp_path / name)).origins["time"]
+        late = found.to_numpy()[:, None] - times[None, :]
+        assert (np.abs(late).min(axis=0) < np.timedelta64(1, "s")).all(), name
+
+
+#: Reads each file into tables and writes it again, from tables and pydantic.
+READS_AND_WRITES = """
+import pickle
+from pathlib import Path
+
+import seis.io as sio
+from seis import core
+
+for path in Path(sys.argv[1]).glob("*.in"):
+    tables = sio.read_events(path, format="quakeml")
+    path.with_suffix(".pickle").write_bytes(pickle.dumps(tables))
+    sio.write_events(tables, path.with_suffix(".tables"), format="quakeml")
+    cat = core.to_pydantic(tables)
+    sio.write_events(cat, path.with_suffix(".pydantic"), format="quakeml")
+"""
+
+
+def test_files_as_with_obspy(tmp_path):
+    """Every kind of element, of events with ids and without (those are read
+    through objects): the tables and files seis makes with ObsPy imported."""
+    rich = quakeml.quakeml_bytes(rich_catalog())
+    (tmp_path / "ids.in").write_bytes(rich)
+    (tmp_path / "none.in").write_bytes(
+        re.sub(rb'<event publicID="[^"]*"', b"<event", rich)
+    )
+    _blocked(READS_AND_WRITES, str(tmp_path), warn="ignore")
+    for path in tmp_path.glob("*.in"):
+        tables = sio.read_events(path, format="quakeml")
+        blocked = pickle.loads(path.with_suffix(".pickle").read_bytes())
+        for name, table in tables.as_dict().items():
+            pd.testing.assert_frame_equal(blocked.as_dict()[name], table)
+        for kind, cat in (("tables", tables), ("pydantic", core.to_pydantic(tables))):
+            written = path.with_suffix(f".{kind}").read_bytes()
+            expected = quakeml.quakeml_bytes(cat, legacy_obspy=True)
+            assert without_catalog_id(written) == without_catalog_id(expected)

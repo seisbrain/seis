@@ -3,7 +3,7 @@ Event tables straight from a QuakeML store (`seis._seis.quakeml`), without
 ObsPy objects: the tables ``seis.core.to_tables(read_quakeml(...),
 need_origin=False)`` gives, column by column from the store's arrays
 (only the ``objects`` columns, which hold pydantic objects, are
-built through ObsPy objects of those classes alone).
+built through plain objects of those classes alone).
 """
 
 from __future__ import annotations
@@ -239,7 +239,7 @@ def _preferred(rids: list, owner: np.ndarray, preferred) -> np.ndarray:
 
 
 class _Objects:
-    """ObsPy objects of the store's rows that the ``objects`` columns need,
+    """The objects of the store's rows that the ``objects`` columns need,
     built (with their children) by a `seis.io.quakeml._Builder`."""
 
     def __init__(self, s: _Store, builder):
@@ -290,7 +290,7 @@ class _Objects:
 def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     """
     The columns ``seis.core._objects.read_events`` reads from the catalog
-    of ``store`` (``builder`` builds the ObsPy objects of ``objects``
+    of ``store`` (``builder`` builds the plain objects of ``objects``
     columns), or None if an event has no resource id (its id in the tables
     is a digest of its objects: read through the catalog instead).
     """

@@ -20,42 +20,43 @@ from seis import source
 ```
 """
 
-from seis import _lazy
-from seis.source.core import (
-    DEFAULTS,
-    ENERGY_STATUS,
-    LIMITS,
-    LOCAL_STATUS,
-    PHASE,
-    SPECTRUM_STATUS,
-    STATUS,
-    averaged_fits,
-    clipped_traces,
-    decompose_moment_tensor,
-    energy_magnitude,
-    fit_spectra,
-    fit_spectra_arrays,
-    horizontal_peaks,
-    horizontal_peaks_arrays,
-    kagan_angle,
-    local_magnitude,
-    local_magnitudes,
-    local_magnitudes_arrays,
-    moment_magnitude,
-    peak_ground_motion,
-    peak_ground_motion_arrays,
-    radiation_pattern,
-    seismic_moment,
-    source_parameters,
-    source_spectrum,
-    spectra,
-    spectra_arrays,
-    spectral_magnitudes,
-    wood_anderson,
-)
+from typing import TYPE_CHECKING
 
-# The program subpackages, imported on first access (``seis.source.hash``).
-__getattr__, __dir__ = _lazy.attributes(__name__, globals(), modules=("hash", "isola"))
+from seis import _lazy
+
+if TYPE_CHECKING:  # the lazy names below, for type checkers
+    from seis.source.core import (
+        DEFAULTS,
+        ENERGY_STATUS,
+        LIMITS,
+        LOCAL_STATUS,
+        PHASE,
+        SPECTRUM_STATUS,
+        STATUS,
+        averaged_fits,
+        clipped_traces,
+        decompose_moment_tensor,
+        energy_magnitude,
+        fit_spectra,
+        fit_spectra_arrays,
+        horizontal_peaks,
+        horizontal_peaks_arrays,
+        kagan_angle,
+        local_magnitude,
+        local_magnitudes,
+        local_magnitudes_arrays,
+        moment_magnitude,
+        peak_ground_motion,
+        peak_ground_motion_arrays,
+        radiation_pattern,
+        seismic_moment,
+        source_parameters,
+        source_spectrum,
+        spectra,
+        spectra_arrays,
+        spectral_magnitudes,
+        wood_anderson,
+    )
 
 __all__ = [
     "DEFAULTS",
@@ -89,3 +90,12 @@ __all__ = [
     "spectral_magnitudes",
     "wood_anderson",
 ]
+
+# The functions, and the program subpackages (``seis.source.hash``), are imported
+# on first access: the functions take ObsPy's traces, the programs do not.
+__getattr__, __dir__ = _lazy.attributes(
+    __name__,
+    globals(),
+    modules=("hash", "isola"),
+    names=dict.fromkeys(__all__, "seis.source.core"),
+)

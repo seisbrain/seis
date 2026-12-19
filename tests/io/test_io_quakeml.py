@@ -18,6 +18,7 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
+from _rich import lost_fields, rich_catalog, without_catalog_id
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
@@ -164,6 +165,106 @@ class TestObsPyFiles:
         tables_equal(direct, via)
 
 
+def assert_writes_as_obspy(obj) -> None:
+    """Event tables, or a pydantic catalog or event, written without ObsPy
+    objects: the file ObsPy writes of `seis.core.to_obspy()` of it."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cat = to_obspy(obj)
+        if isinstance(cat, obspy.core.event.Event):
+            cat = obspy.Catalog([cat])
+        ours, theirs = quakeml.quakeml_bytes(obj), obspy_text(cat)
+    assert without_catalog_id(ours) == without_catalog_id(theirs)
+
+
+class TestTablesAndPydantic:
+    @pytest.mark.parametrize("path", FILES, ids=[p.name for p in FILES])
+    def test_obspy_files(self, path):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tables = sio.read_events(path, format="quakeml")
+        assert_writes_as_obspy(tables)
+        cat = core.to_pydantic(tables)
+        assert_writes_as_obspy(cat)
+        for event in cat.events:
+            assert_writes_as_obspy(event)
+
+    def test_every_field(self):
+        cat = rich_catalog()
+        assert_writes_as_obspy(cat)
+        tables = to_tables(cat)
+        assert_writes_as_obspy(tables)
+        assert_writes_as_obspy(to_obspy(tables))
+        # ObsPy reads back all of it but what QuakeML has no place for: a
+        # seed_string, fractions in the errors of whole numbers.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            back = obspy.read_events(io.BytesIO(quakeml.quakeml_bytes(tables)))
+        pairs = zip(
+            core.to_pydantic(tables).events, core.to_pydantic(back).events, strict=True
+        )
+        assert set().union(*(lost_fields(a, b) for a, b in pairs)) == {
+            "QuantityError.lower_uncertainty",
+            "QuantityError.uncertainty",
+            "QuantityError.upper_uncertainty",
+            "WaveformStreamID.seed_string",
+        }
+
+    def test_ids_and_times_as_obspy(self):
+        # Ids ObsPy prefixes or cannot make valid, blank ones; times of whole
+        # nanoseconds, before 1970 and of the first and last years of
+        # datetime64; seis's own fields, numbers and text.
+        t = rich_catalog(1)
+        t = to_tables(t)
+        origins, picks = t.origins, t.picks
+        origins.loc[0, "method_id"] = "a method"
+        origins.loc[1, "method_id"] = "quakeml:xyz/m"
+        origins.loc[2, "earth_model_id"] = "model 7"
+        picks["time"] = np.array(
+            [
+                "1677-09-21T00:12:44",
+                "2262-04-11T23:47:16.854775807",
+                "2020-01-01T00:00:00.123456789",
+            ],
+            "datetime64[ns]",
+        )
+        assert_writes_as_obspy(t.replace(origins=origins, picks=picks))
+
+    def test_program_results(self, synthetic):
+        import seis.locate.hypoinverse as hypo
+        import seis.source.hash as hash
+
+        tables = to_tables(synthetic.catalog)
+        located = hypo.locate(tables, synthetic.inventory, synthetic.model)
+        out = hash.focal_mechanisms(located, synthetic.inventory, synthetic.model)
+        assert_writes_as_obspy(out)
+        assert_writes_as_obspy(core.to_pydantic(out))
+
+    def test_empty(self):
+        tables = to_tables(obspy.Catalog())
+        assert_writes_as_obspy(tables)
+        assert_writes_as_obspy(core.to_pydantic(tables))
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    st.one_of(
+        st.text(max_size=12),
+        st.from_regex(r"(smi|quakeml):[\w.()*~' -]{0,5}/[\w.()*+?~'=,;#/&: -]{0,6}"),
+    )
+)
+def test_fuzz_ids_as_obspy(text):
+    try:
+        theirs = ResourceIdentifier(text).get_quakeml_uri_str()
+    except ValueError:
+        theirs = None
+    ours = quakeml._uri(text)
+    if text.strip():
+        assert ours == theirs
+    else:  # a new random id
+        assert ours.startswith("smi:local/") and theirs.startswith("smi:local/")
+
+
 def test_round_trips_with_obspy(tmp_path, synthetic):
     cat = to_obspy(synthetic.catalog)
     path = tmp_path / "c.xml"
@@ -171,7 +272,6 @@ def test_round_trips_with_obspy(tmp_path, synthetic):
     assert path.read_bytes() == obspy_text(cat)
     back = obspy.read_events(path)
     assert differences(_frozen.freeze(back), quakeml.read_quakeml(path)) == []
-    # Tables and pydantic catalogs are written through ObsPy objects.
     tables = sio.read_events(path)
     quakeml.write_quakeml(tables, tmp_path / "t.xml.gz")
     tables_equal(sio.read_events(tmp_path / "t.xml.gz"), tables)
@@ -716,5 +816,10 @@ def test_tables_keep_nested_own_fields():
         f'<event publicID="e" xmlns:s="{ns}"><focalMechanism publicID="f">'
         "<s:quality><s:a>1</s:a></s:quality></focalMechanism></event>"
     ).encode()
-    via = to_tables(quakeml.read_quakeml(data), need_origin=False)
-    tables_equal(sio.read_events(data, format="quakeml"), via)
+    via = to_tables(quakeml.read_quakeml(data), need_origin=False).focal_mechanisms
+    direct = sio.read_events(data, format="quakeml").focal_mechanisms
+    # (A text column: the text of a dict, or of ObsPy's AttribDict.)
+    item = {"a": {"value": "1", "namespace": ns}}
+    assert direct.pop("quality").tolist() == [str(item)]
+    assert via.pop("quality").str.contains(str(item["a"]), regex=False).all()
+    pd.testing.assert_frame_equal(direct, via)

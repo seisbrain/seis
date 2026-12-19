@@ -1,0 +1,110 @@
+"""Texts read as times without ObsPy (`seis.core._utc`), against its
+``UTCDateTime``."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import numpy as np
+import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
+from obspy import UTCDateTime
+
+from seis.core import times
+from seis.core._pydantic import CreationInfo
+from seis.core._utc import parse_utc
+
+
+def _obspy(text: str) -> dt.datetime | None:
+    try:
+        return UTCDateTime(text).datetime
+    except Exception:  # (it raises several kinds)
+        return None
+
+
+def _seis(text: str) -> dt.datetime | None:
+    try:
+        return parse_utc(text)
+    except ValueError:
+        return None
+
+
+def _two(low: int, high: int):
+    return st.integers(low, high).map("{:02d}".format)
+
+
+_DATES = st.one_of(
+    st.builds("{}{}{}{}{}".format, st.integers(1900, 2100), st.sampled_from(["-", ""]),
+              _two(0, 13), st.sampled_from(["-", ""]), _two(0, 32)),
+    st.builds("{}{}{:03d}".format, st.integers(1900, 2100), st.sampled_from(["-", ""]),
+              st.integers(0, 367)),
+    st.builds("{}{}W{}{}{}".format, st.integers(1900, 2100),
+              st.sampled_from(["-", ""]), _two(0, 54), st.sampled_from(["-", ""]),
+              st.integers(0, 8)),
+    st.builds("{}{}".format, st.integers(0, 12000), st.sampled_from(["", "-01"])),
+)  # fmt: skip
+_CLOCKS = st.builds(
+    "{}{}{}{}{}{}{}{}".format,
+    st.sampled_from(["T", " ", "t", "_"]),
+    _two(0, 25),
+    st.sampled_from([":", ""]),
+    _two(0, 61),
+    st.sampled_from([":", "", "."]),
+    st.one_of(st.just(""), _two(0, 61)),
+    st.one_of(
+        st.just(""),
+        st.from_regex(r"[.,][0-9]{0,12}", fullmatch=True),
+    ),
+    st.one_of(
+        st.sampled_from(["", "Z", "z", " "]),
+        st.from_regex(r"[+-][0-9]{2}:?([0-9]{2})?", fullmatch=True),
+    ),
+)
+
+
+@settings(max_examples=3000, deadline=None)
+@given(
+    st.one_of(
+        st.builds("{}{}".format, _DATES, st.one_of(st.just(""), _CLOCKS)),
+        st.text(st.sampled_from("0123456789-:/,. TZW+"), max_size=24),
+        st.text(max_size=12),
+    )
+)
+@example("2020-01-01T24:00:00")
+@example("2020-366T12:30:30.123456789+05:30")
+@example("2020-W53-5T01")
+@example("2021,1,2,3,4,5.6")
+@example("2011 12 31 23 59 60")
+@example("99-01-01")
+@example("2020060")
+@example("9999-12-31T23:59:59.9999999")
+@example("0001-01-01T00:00:00+14:00")
+def test_texts_as_obspy(text):
+    assert _seis(text) == _obspy(text)
+
+
+def test_exact_times_are_times():
+    exact = times.ExactTime(1234567890123456789)
+    assert times.to_datetime64([exact])[0] == np.datetime64(exact.ns, "ns")
+    assert times._scalar_ns(UTCDateTime(ns=exact.ns)) == exact.ns
+
+
+def test_times_of_pydantic_objects():
+    when = dt.datetime(2020, 1, 2, 3, 4, 5, 678901)
+    east = dt.timezone(dt.timedelta(hours=2))
+    for value in (
+        when,
+        when.replace(tzinfo=dt.UTC),
+        (when + dt.timedelta(hours=2)).replace(tzinfo=east),
+        UTCDateTime(when),
+        np.datetime64(when),
+        "2020-01-02T03:04:05.678901Z",
+        "2020-002T05:04:05.678901+02:00",
+    ):
+        assert CreationInfo(creation_time=value).creation_time == when
+    year_one = UTCDateTime(1, 1, 1)
+    assert CreationInfo(creation_time=year_one).creation_time == dt.datetime(1, 1, 1)
+    for bad in ("not a time", np.datetime64("NaT"), np.datetime64("3000-01-01"), []):
+        with pytest.raises((ValueError, TypeError)):
+            CreationInfo(creation_time=bad)

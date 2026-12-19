@@ -96,9 +96,31 @@ def is_pydantic(obj, *names: str) -> bool:
     return any(_of_schema(obj, name, names) for name in PYDANTIC_SCHEMAS)
 
 
+def is_obspy(obj, *names: str) -> bool:
+    """
+    Whether ``obj`` is an object of one of ObsPy's event classes ``names``
+    (a frozen one too). Does not import ObsPy.
+    """
+    return _of_schema(obj, "obspy.core.event", names)
+
+
+def is_event(obj) -> bool:
+    """Whether ``obj`` is one event (not a catalog), ObsPy's or pydantic."""
+    return is_obspy(obj, "Event") or is_pydantic(obj, "Event")
+
+
+def is_inventory(obj) -> bool:
+    """Whether ``obj`` is an ObsPy Inventory (seis's is one too). Does not
+    import ObsPy."""
+    return _of_schema(obj, "obspy.core.inventory", ("Inventory",))
+
+
 __all__ = [
     "id_string",
     "id_strings",
+    "is_event",
+    "is_inventory",
+    "is_obspy",
     "is_pydantic",
     "isin",
     "keys",

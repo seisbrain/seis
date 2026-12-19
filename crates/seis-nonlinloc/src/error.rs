@@ -38,6 +38,18 @@ pub enum NllError {
     Io(#[from] std::io::Error),
 }
 
+impl From<seis_eikonal::EikonalError> for NllError {
+    /// The errors of the travel-time solvers keep their kind.
+    fn from(e: seis_eikonal::EikonalError) -> Self {
+        use seis_eikonal::EikonalError as E;
+        match e {
+            E::Eikonal(m) => NllError::Eikonal(m),
+            E::InvalidParameter(m) => NllError::InvalidParameter(m),
+            E::OutsideGrid(m) => NllError::OutsideGrid(m),
+        }
+    }
+}
+
 impl From<seis_core::grid::GridError> for NllError {
     /// Grid errors keep their kind: invalid grids, header parse errors
     /// (with the line), I/O; a projection error is an invalid parameter.

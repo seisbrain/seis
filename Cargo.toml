@@ -4,6 +4,7 @@ members = [
   "crates/seis-check",
   "crates/seis-core",
   "crates/seis-dvv",
+  "crates/seis-eikonal",
   "crates/seis-greens",
   "crates/seis-growclust",
   "crates/seis-hash",

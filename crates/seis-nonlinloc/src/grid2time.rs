@@ -5,10 +5,10 @@ use ndarray::{Array3, ArrayView3, s};
 use rayon::prelude::*;
 
 use crate::GridGeometry;
-use crate::Projection;
 use crate::angles::{AngleGrid, angles_from_times};
 use crate::error::{NllError, Result};
 use crate::grid::{GridValues, TravelTimeGrid, check_alloc};
+use crate::{Projection, Solver};
 use seis_core::units::in_m;
 
 /// A station (Grid2Time source, `GTSRCE`) in rectangular coordinates (km):
@@ -42,40 +42,6 @@ pub enum TimeGridMode {
     Grid2D,
     /// Full 3D grid.
     Grid3D,
-}
-
-/// Travel-time solver of [`grid2time`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Solver {
-    /// Podvin & Lecomte's finite differences ([`crate::plfd`]), the
-    /// method of NonLinLoc's Grid2Time (`GT_PLFD`, with `hs_eps_init`
-    /// [`crate::plfd::HOMOGENEITY`]); the default.
-    #[default]
-    PodvinLecomte,
-    /// Factored second-order fast marching ([`crate::fmm`]).
-    FastMarching,
-}
-
-impl Solver {
-    /// Solver named `name`: `"plfd"` (Podvin-Lecomte) or `"fmm"` (fast
-    /// marching).
-    pub fn parse(name: &str) -> Result<Self> {
-        match name {
-            "plfd" => Ok(Self::PodvinLecomte),
-            "fmm" => Ok(Self::FastMarching),
-            _ => Err(NllError::InvalidParameter(format!(
-                "solver {name:?} is not \"plfd\" or \"fmm\""
-            ))),
-        }
-    }
-
-    /// The name [`Solver::parse`] reads.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::PodvinLecomte => "plfd",
-            Self::FastMarching => "fmm",
-        }
-    }
 }
 
 /// Options of [`grid2time`].
@@ -264,7 +230,7 @@ pub fn grid2time_phases_each<R: Send>(
             }
             // the slowness checks of every station's solve, once: a bad
             // value fails the call, not each station
-            crate::eikonal::check_slowness(model.iter(), solved)?;
+            seis_eikonal::check_slowness(model.iter(), solved)?;
             Ok((*phase, model.as_standard_layout()))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -535,20 +501,6 @@ mod tests {
         assert!(grid2time(flat.view(), &gf, "P", sta, &opts2).is_err());
         let gbig = GridGeometry::new([2, 1 << 14, 1 << 14], [0.0; 3], [0.5; 3]).unwrap();
         assert!(grid2time(m.view(), &gbig, "P", sta, &opts2).is_err());
-    }
-
-    #[test]
-    fn solver_names() {
-        for s in [Solver::PodvinLecomte, Solver::FastMarching] {
-            assert_eq!(Solver::parse(s.name()).unwrap(), s);
-        }
-        assert_eq!(Solver::default(), Solver::PodvinLecomte);
-        for bad in ["", "PLFD", "podvin", "fmm "] {
-            assert!(matches!(
-                Solver::parse(bad),
-                Err(NllError::InvalidParameter(_))
-            ));
-        }
     }
 
     /// A model in Fortran (or any non-standard) layout gives the same

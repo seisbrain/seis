@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }
+seis-eikonal = { path = "../seis-eikonal" }
 ndarray.workspace = true
 rayon.workspace = true
 thiserror.workspace = true

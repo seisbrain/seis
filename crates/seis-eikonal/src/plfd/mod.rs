@@ -99,9 +99,9 @@ pub fn podvin_lecomte(hs: ArrayView3<f64>, source: [f64; 3]) -> Result<Array3<f3
 }
 
 /// [`podvin_lecomte`] on a model whose slowness values passed
-/// [`check_slowness`](crate::eikonal::check_slowness) (the travel-time
+/// [`check_slowness`](crate::check_slowness) (the travel-time
 /// grids check each model once for all stations).
-pub(crate) fn podvin_lecomte_checked(hs: ArrayView3<f64>, source: [f64; 3]) -> Result<Array3<f32>> {
+pub fn podvin_lecomte_checked(hs: ArrayView3<f64>, source: [f64; 3]) -> Result<Array3<f32>> {
     let (nx, ny, nz) = hs.dim();
     check_grid(&[nx, ny, nz], &source)?;
     let hs = hs.as_standard_layout();
@@ -151,9 +151,9 @@ pub fn podvin_lecomte_2d(hs: ArrayView2<f64>, source: [f64; 2]) -> Result<Array2
 /// Grid2Time's 2D grid: the times of the first plane of a model of two
 /// planes, `hs` of shape `(2, ny, nz)` (its second plane's cells are not
 /// used; the first plane's values passed
-/// [`check_slowness`](crate::eikonal::check_slowness)), from source
+/// [`check_slowness`](crate::check_slowness)), from source
 /// `(0, y, z)`, without copying the model if it is in standard layout.
-pub(crate) fn slab_checked(hs: ArrayView3<f64>, source: [f64; 2]) -> Result<Array2<f32>> {
+pub fn slab_checked(hs: ArrayView3<f64>, source: [f64; 2]) -> Result<Array2<f32>> {
     let (nx, ny, nz) = hs.dim();
     assert_eq!(nx, 2, "a slab has two planes");
     check_grid(&[ny, nz], &source)?;

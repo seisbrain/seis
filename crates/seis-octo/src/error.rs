@@ -22,7 +22,7 @@ pub enum PyOctoError {
     Io(#[from] std::io::Error),
     /// The eikonal solver refused the velocity model.
     #[error(transparent)]
-    Eikonal(#[from] seis_nonlinloc::NllError),
+    Eikonal(#[from] seis_eikonal::EikonalError),
 }
 
 /// The crate's result type.

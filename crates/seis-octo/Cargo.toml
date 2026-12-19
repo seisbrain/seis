@@ -11,7 +11,7 @@ publish = false
 seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }
 # The 2D eikonal solvers (plfd, fmm) for the 1D travel-time tables.
-seis-nonlinloc = { path = "../seis-nonlinloc" }
+seis-eikonal = { path = "../seis-eikonal" }
 ndarray.workspace = true
 rayon.workspace = true
 thiserror.workspace = true

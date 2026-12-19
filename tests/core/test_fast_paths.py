@@ -556,8 +556,8 @@ class TestNaiveDatetimes:
         )
     )
     def test_at_once_as_one_by_one(self, values):
-        ns, bad = times.checked_ns(values)
-        one = [times.checked_ns([v]) for v in values]
+        ns, bad = times._checked_ns(values)
+        one = [times._checked_ns([v]) for v in values]
         assert ns.tolist() == [n[0] for n, _ in one]
         assert bad.tolist() == [b[0] for _, b in one]
         ints = [times._scalar_ns(v) for v in values]

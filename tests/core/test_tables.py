@@ -23,7 +23,7 @@ from obsplus.events import schema as sc
 from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.util import AttribDict
-from shared import as_kind
+from shared import as_kind, assert_frozen
 
 import seis
 from seis.core import _objects
@@ -836,7 +836,9 @@ class TestMappingInput:
         t = T.to_tables({"picks": picks})
         assert t.events["event_id"].tolist() == ["e1", "e2"]
         assert "extra" not in t.picks
-        assert t.picks["resource_id"].str.startswith("smi:local/seis/pick/").all()
+        assert (
+            t.picks["resource_id"].str.startswith("smi:local/seis/tables/pick/").all()
+        )
         assert t.picks["polarity"].tolist() == ["positive", "", ""]
         assert pd.isna(t.picks["time"].iloc[2])
 
@@ -2613,6 +2615,68 @@ class TestOutputLists:
         assert out.events[0].resource_id.get_referred_object() is out.events[0]
 
 
+class TestUpdateChildren:
+    """`update_children()`: objects of the events changed by a function."""
+
+    @pytest.mark.parametrize("kind", ["obspy", "frozen", "pydantic"])
+    @pytest.mark.parametrize("single", [False, True])
+    def test_only_the_named_objects_change(self, full, kind, single):
+        source = {"obspy": T.to_obspy, "frozen": T.to_catalog}.get(kind, T.to_pydantic)(
+            T.to_tables(full)
+        )
+        source = source.events[0] if single else source
+        before = T.to_tables(source)
+        row = before.origins.iloc[0]
+        seen = []
+
+        def deeper(origin):
+            seen.append(origin.depth)
+            return {"depth": origin.depth + 1000.0}
+
+        out = T.update_children(
+            source, "origins", {row["event_id"]: {row["resource_id"]: deeper}}
+        )
+        assert seen == [row["depth"]]
+        assert T.object_kind(out) == ("pydantic" if kind == "pydantic" else "obspy")
+        if kind != "pydantic":
+            assert assert_frozen(out)
+        assert isinstance(out, type(source)) or kind == "obspy"
+        after = T.to_tables(out)
+        want = before.origins
+        want.loc[0, "depth"] += 1000.0
+        pd.testing.assert_frame_equal(after.origins, want)
+        for name in ("picks", "arrivals", "magnitudes", "events"):
+            pd.testing.assert_frame_equal(getattr(after, name), getattr(before, name))
+        # A changed object has lists of its own.
+        new, old = (T.events_of(x)[0].origins[0] for x in (out, source))
+        assert new is not old and new.arrivals and new.comments
+        if kind == "pydantic":
+            assert new.arrivals is not old.arrivals
+            assert new.comments is not old.comments
+        # The source is unchanged, and its unchanged objects are shared.
+        pd.testing.assert_frame_equal(T.to_tables(source).origins, before.origins)
+        if kind != "obspy":
+            events, given = T.events_of(out), T.events_of(source)
+            assert events[0] is not given[0]
+            assert all(
+                a is b for a, b in zip(events[0].picks, given[0].picks, strict=True)
+            )
+
+    def test_references_name_the_new_object(self, full):
+        source = T.to_catalog(full)
+        event = source[0]
+        arrival = next(a for o in event.origins for a in o.arrivals)
+        old = arrival.pick_id.get_referred_object()
+        assert any(old is p for p in event.picks) and old.polarity != "negative"
+        change = {arrival.pick_id.id: lambda pick: {"polarity": "negative"}}
+        out = T.update_children(source, "picks", {event.resource_id.id: change})
+        new = next(a for o in out[0].origins for a in o.arrivals)
+        pick = new.pick_id.get_referred_object()
+        assert pick.polarity == "negative"
+        assert any(pick is p for p in out[0].picks)
+        assert arrival.pick_id.get_referred_object() is old
+
+
 class TestRepeatedObjects:
     @pytest.mark.parametrize(
         "table", ["origins", "picks", "focal_mechanisms", "magnitudes"]
@@ -2684,7 +2748,7 @@ class TestEventStreams:
 
     def test_content_digest_golden(self):
         key = T.to_tables(self._anonymous(0)).events["event_id"].iloc[0]
-        assert key == "smi:local/seis/event/" + _objects.content_digest(
+        assert key == "smi:local/seis/tables/event/" + _objects.content_digest(
             self._anonymous(0)
         )
         assert _objects.content_digest(self._anonymous(0)) == "1920a3af841f9cb7"

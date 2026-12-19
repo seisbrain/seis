@@ -57,9 +57,9 @@ from seis.core._schema import (
     SCHEMAS,
 )
 from seis.core.times import (
+    _checked_ns,
+    _from_ints,
     _scalar_ns,
-    checked_ns,
-    from_ints,
     pydatetime,
     to_pydatetimes,
     to_utcdatetimes,
@@ -133,9 +133,9 @@ def _times(values, out: dict, name: str) -> None:
         return
     if all(type(v) is UTCDateTime or v is None for v in values):
         # ObsPy times: their integer nanoseconds, range-checked as ints.
-        ns, bad = from_ints([None if v is None else v.ns for v in values])
+        ns, bad = _from_ints([None if v is None else v.ns for v in values])
     else:
-        ns, bad = checked_ns(values)
+        ns, bad = _checked_ns(values)
     out[name] = ns.view("datetime64[ns]")
     if bad.any():
         out.setdefault(OUT_OF_RANGE, {})[name] = bad
@@ -244,7 +244,7 @@ def _nslc(objs, out: dict, wids=None) -> None:
 
 #: The prefix of the key of an event without a resource id, followed by
 #: 16 hex digits of `content_digest()`.
-CONTENT_KEY_PREFIX = "smi:local/seis/event/"
+CONTENT_KEY_PREFIX = "smi:local/seis/tables/event/"
 
 
 def _us(t) -> int | None:
@@ -306,7 +306,7 @@ def event_keys(events) -> list[str]:
     The event id of each event in the tables: its resource id, made unique
     where events repeat one (``cat + cat.copy()``): the second event with
     id ``x`` becomes ``x#2``, the third ``x#3`` (skipping ids in use). An
-    event without an id gets ``smi:local/seis/event/<content_digest>``
+    event without an id gets ``smi:local/seis/tables/event/<content_digest>``
     (`content_digest()`), which does not depend on its position.
     """
     return unique_keys(
@@ -408,7 +408,7 @@ def read_events(
     ``OUT_OF_RANGE`` entry, when present, maps time columns to the rows
     whose times lie outside the ``datetime64[ns]`` range (stored as NaT);
     the arrivals' ``ORIGIN_ROW`` entry is the origins row of each arrival.
-    With ``brief``, pick columns that `seis.core._events.pick_table()`
+    With ``brief``, pick columns that `seis.test.reference._events.pick_table()`
     does not use are left blank (an internal shortcut: the ids, and so the
     checks of `seis.core.tables.to_tables()`, are complete). Without
     ``read_picks``, the picks, arrivals and amplitudes are left unread
@@ -534,7 +534,7 @@ _PICK_ATTRS = (
     *_PICK_FLOATS,
     *(f"{n}_errors" for n in _PICK_FLOATS),
 )
-#: What `seis.core._events.pick_table()` reads (``brief``).
+#: What `seis.test.reference._events.pick_table()` reads (``brief``).
 _PICK_BRIEF = ("time", "waveform_id", "time_errors", "phase_hint", "polarity", "onset")
 
 
@@ -987,7 +987,7 @@ class PydanticKit:
         return [to_kind(v, "", 0) for v in values]
 
     def catalog(self, events: list, **attributes):
-        attributes.setdefault("resource_id", self.rid(new_ids("catalog", 1)[0]))
+        attributes.setdefault("resource_id", self.rid(new_ids("tables/catalog", 1)[0]))
         return self.new("Catalog", events=events, **attributes)
 
 
@@ -1343,7 +1343,7 @@ class ObsPyKit:
         return [to_kind(v, "", 0) for v in values]
 
     def catalog(self, events: list, **attributes):
-        attributes.setdefault("resource_id", self.rid(new_ids("catalog", 1)[0]))
+        attributes.setdefault("resource_id", self.rid(new_ids("tables/catalog", 1)[0]))
         if attributes.get("comments") is None:
             attributes["comments"] = []  # (QuakeML writing iterates them)
         return self._ev.Catalog(events=events, **attributes)
@@ -1520,7 +1520,7 @@ def catalog_attributes(catalog, k) -> dict:
     info) as kit ``k`` builds them."""
     convert = Converter(k)
     d = catalog.__dict__
-    rid = _rid(d.get("resource_id")) or new_ids("catalog", 1)[0]
+    rid = _rid(d.get("resource_id")) or new_ids("tables/catalog", 1)[0]
     comments = d.get("comments") or []
     return {
         "resource_id": k.rid(rid),

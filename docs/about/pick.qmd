@@ -100,7 +100,7 @@ where $\omega_i$ (s²) is 1 when the sum of $\dot{u}_j^2$ is 0. As in `pk_mbaer.
 
 ### AR-AIC
 
-As ObsPy's `ar_pick` [@leonard1999; @akazawa2004], the P search runs on the cube $w_i = u_i^3$ of the band-passed vertical, from the start to just after the maximum of an STA/LTA of its envelope, and is then repeated on the cubed unfiltered vertical in a shorter window around the result; S runs the same way on the band-passed horizontal with the larger amplitude, in a window after P set by the difference of its STA and LTA. With autoregressive coefficients of order $M$ (`order_p`, `order_s`) fitted by Burg's method to the first $L$ samples of the search window (`window_p`, `window_s`), $a_j$, and to its last $L$ samples in reverse, $b_j$, the forward (noise) and backward (signal) prediction errors and their mean squares over $L$ samples on either side of sample $k$ are
+As ObsPy's `ar_pick` [@leonard1999; @akazawa2004], the P search runs on the cube $w_i = u_i^3$ of the band-passed vertical, from the start to just after the maximum of an STA/LTA of its envelope, and is then repeated on the cubed unfiltered vertical in a shorter window around the result; S runs the same way on the band-passed horizontal with the larger amplitude, in a window after P set by the difference of its STA and LTA. With autoregressive coefficients of order $M$ (`p_order`, `s_order`) fitted by Burg's method to the first $L$ samples of the search window (`p_window`, `s_window`), $a_j$, and to its last $L$ samples in reverse, $b_j$, the forward (noise) and backward (signal) prediction errors and their mean squares over $L$ samples on either side of sample $k$ are
 
 $$
 e^{f}_i = w_i - \sum_{j=1}^{M} a_j\,w_{i-j}, \qquad e^{b}_i = w_i - \sum_{j=1}^{M} b_j\,w_{i+j}, \qquad \sigma_f^2(k) = \frac{1}{L}\sum_{i=k-L}^{k-1} \big(e^{f}_i\big)^2, \qquad \sigma_b^2(k) = \frac{1}{L}\sum_{i=k+1}^{k+L} \big(e^{b}_i\big)^2,
@@ -197,8 +197,9 @@ The full list, with the original locations and tests, is in [PORTING.md](https:/
 | `max_down`, `min_up`, `noise_window`, `amplitude_window` (s) | `pk_baer`'s `tdownmax`, `tupevent`, `preset_len`, `p_dur` (samples) |
 | `trigger_threshold`, `update_threshold` (Baer) | `thr1`, `thr2` |
 | `low`, `high` | `ar_pick`'s `f1`, `f2` |
-| `lta_p`, `sta_p`, `lta_s`, `sta_s`, `s_pick` | the same names |
-| `order_p`, `order_s`, `window_p`, `window_s` | `m_p`, `m_s`, `l_p`, `l_s` |
+| `p_lta`, `p_sta`, `s_lta`, `s_sta` | `lta_p`, `sta_p`, `lta_s`, `sta_s` |
+| `p_order`, `s_order`, `p_window`, `s_window` | `m_p`, `m_s`, `l_p`, `l_s` |
+| `s_pick` | the same name |
 
 ## Licence and attribution
 

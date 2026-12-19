@@ -29,12 +29,13 @@ from seis.core.geo import metres_to_degrees
 from seis.core.select import (
     NSLC,
     PHASE_CODES,
-    _event_picks,
+    LocatedPicks,
+    located_picks,
     offsets,
     reference_origins,
     seed_ids,
 )
-from seis.core.stations import StationLookup, StationsLike, receiver_elevation
+from seis.core.stations import StationsLike, receiver_elevation
 from seis.core.times import epoch_seconds, to_datetime64
 from seis.core.velocity import check_layered_model, require_1d
 from seis.locate import _delays
@@ -361,22 +362,19 @@ class Inputs:
         return self.stations["site"].to_numpy(dtype=np.int64)
 
 
-def _channels(picks: pd.DataFrame, stations: StationsLike):
+def _channels(located: LocatedPicks) -> tuple[np.ndarray, pd.DataFrame]:
     """
-    The receivers of the picks' channels (`seis.core.stations.StationLookup`,
-    at the pick's time): whether each pick has one, its row in the table of
-    channels with coordinates (one row per channel and receiver, in order
-    of first pick), and that table, whose ``elevation`` is the receiver's
-    (`seis.core.stations.receiver_elevation()`).
+    The receivers of the picks' channels: each pick's row (-1 without one)
+    in the table of channels with coordinates (one row per channel and
+    receiver, in order of first pick), and that table, whose ``elevation``
+    is the receiver's (`seis.core.stations.receiver_elevation()`).
     """
-    lookup = StationLookup(stations)
-    receiver = lookup.resolve(picks, picks["time"])
-    # a receiver with a NaN latitude has no coordinates
-    found = np.append(lookup.channels["latitude"].notna(), False)[receiver]
+    picks, channels, receiver = located.picks, located.channels, located.receiver
+    found = receiver >= 0
     channel = pd.factorize(keys(picks, *NSLC)[found])[0]
-    rows = pd.factorize(channel * (len(lookup.channels) + 1) + receiver[found])[0]
+    rows = pd.factorize(channel * (len(channels) + 1) + receiver[found])[0]
     first = np.flatnonzero(found)[np.unique(rows, return_index=True)[1]]
-    coords = lookup.channels.iloc[receiver[first]]
+    coords = channels.iloc[receiver[first]]
     table = picks.iloc[first][list(NSLC)].reset_index(drop=True)
     table["latitude"] = coords["latitude"].to_numpy(dtype=np.float64)
     table["longitude"] = coords["longitude"].to_numpy(dtype=np.float64)
@@ -388,7 +386,7 @@ def _channels(picks: pd.DataFrame, stations: StationsLike):
     )[0]
     station_row = np.full(len(picks), -1, dtype=np.int64)
     station_row[found] = rows
-    return found, station_row, table, lookup.channels[["network", "station"]]
+    return station_row, table
 
 
 _POSITION = ("latitude", "longitude", "elevation")
@@ -433,14 +431,12 @@ def collect(
     """
     The picks and trials of every event of ``catalog`` (anything
     `seis.core.tables.to_tables()` reads). Its P and S picks
-    (`seis.core.select.phase_picks()`) are used, except picks on
-    channels without coordinates, picks without a time or with an
-    infinite or negative time uncertainty (`seis.core.select.derived_uncertainty()`)
-    and second P or S picks of a channel, which are left out with one
-    warning each. Each
-    event's picks are ordered as the phase cards of a Hypoinverse phase
-    file: one card per channel, in the order the channels first appear
-    among the event's picks, with its P before its S. With
+    (`seis.core.select.located_picks()`) are used, except picks without a
+    time, on channels without coordinates or with an infinite or negative
+    time uncertainty, and second P or S picks of a channel, which are named
+    in warnings. Each event's picks are ordered as the phase cards of a
+    Hypoinverse phase file: one card per channel, in the order the channels
+    first appear among the event's picks, with its P before its S. With
     ``use_catalog_trial`` the trial is the reference origin's epicenter,
     depth and time (see `_trials()`); otherwise nothing is given and
     Hypoinverse's own rule applies.
@@ -449,15 +445,11 @@ def collect(
     ev = tables.events
     # Each event's picks in catalog order (table row order); tables may
     # interleave the picks of several events, which does not matter.
-    picks = _event_picks(tables)
-    found, station_row, channels, known = _channels(picks, stations)
-    timed = picks["time"].notna().to_numpy()
-    # The shared rule (seis.core.select.derived_uncertainty): NaN (not
-    # given) is full weight; an infinite or negative value is an error of
-    # the pick.
-    unc = picks["derived_uncertainty"].to_numpy(dtype=np.float64)
-    bad = ~np.isnan(unc) & ~(np.isfinite(unc) & (unc >= 0))
-    usable = picks.assign(station_row=station_row)[found & timed & ~bad]
+    located = located_picks(tables, stations)
+    located.warn(PickSkippedWarning, MissingStationWarning)
+    station_row, channels = _channels(located)
+    # (The weight codes are of the uncertainties as given; NaN is full weight.)
+    usable = located.picks.assign(station_row=station_row)[located.usable]
     dup = usable.duplicated(["event", *NSLC, "phase"]).to_numpy()
     used = usable[~dup]
     # The phase cards of a Hypoinverse phase file, which the reference
@@ -474,28 +466,6 @@ def collect(
             )
         )
     ]
-    aw.warn_events(
-        MissingStationWarning,
-        "without coordinates, their picks are left out",
-        sorted(set(seed_ids(picks[~found]))),
-        noun="channel(s)",
-    )
-    skipped = [f"{r} (no time)" for r in picks.loc[found & ~timed, "resource_id"]]
-    skipped += [
-        f"{r} (time uncertainty {u})"
-        for r, u in zip(
-            picks.loc[found & timed & bad, "resource_id"],
-            unc[found & timed & bad],
-            strict=True,
-        )
-    ]
-    aw.warn_events(
-        PickSkippedWarning,
-        "without a time or with an infinite or negative time uncertainty left out",
-        skipped,
-        noun="pick(s)",
-        count=len(skipped),
-    )
     duplicates = usable[dup]
     aw.warn_events(
         DuplicatePickWarning,
@@ -532,6 +502,7 @@ def collect(
         )
     )
     events = pd.concat([events, trial], axis=1).assign(model_depth=np.nan)
+    known = located.channels[["network", "station"]]
     return Inputs(tables, events, out, event_offsets, channels, known)
 
 

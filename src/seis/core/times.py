@@ -153,15 +153,15 @@ def to_datetime64(values) -> np.ndarray:
     UTC), ``UTCDateTime``, ``pd.Timestamp``, numbers (seconds since 1970),
     strings (ISO 8601), or None/NaN/NaT/``pd.NA``. A scalar gives a 0-d
     array. Times outside the range of ``datetime64[ns]`` (infinities
-    included) raise ``ValueError``; `checked_ns()` masks them instead.
+    included) raise ``ValueError``.
     """
-    ns, bad = checked_ns(values)
+    ns, bad = _checked_ns(values)
     if bad.any():
         raise ValueError(_RANGE)
     return ns.view("datetime64[ns]")
 
 
-def checked_ns(values) -> tuple[np.ndarray, np.ndarray]:
+def _checked_ns(values) -> tuple[np.ndarray, np.ndarray]:
     """
     Nanoseconds since 1970 of times (int64, ``-2**63`` for missing and for
     out-of-range values) and the mask of the out-of-range ones; accepts
@@ -185,7 +185,7 @@ def checked_ns(values) -> tuple[np.ndarray, np.ndarray]:
             ns[ok] = np.round(seconds[ok] * 1e9).astype(np.int64)
             return ns, bad
         if arr.ndim == 0:
-            ns, bad = from_ints([_scalar_ns(arr[()])])
+            ns, bad = _from_ints([_scalar_ns(arr[()])])
             return ns.reshape(()), bad.reshape(())
         shape = arr.shape
         values = arr.ravel().tolist()
@@ -211,11 +211,11 @@ def checked_ns(values) -> tuple[np.ndarray, np.ndarray]:
         else:
             ns, bad = _datetime_ns(parsed.dt.tz_localize(None).to_numpy())
             return ns.reshape(shape), bad.reshape(shape)
-    ns, bad = from_ints([_scalar_ns(v) for v in values])
+    ns, bad = _from_ints([_scalar_ns(v) for v in values])
     return ns.reshape(shape), bad.reshape(shape)
 
 
-def from_ints(values: list) -> tuple[np.ndarray, np.ndarray]:
+def _from_ints(values: list) -> tuple[np.ndarray, np.ndarray]:
     """
     Python ints of nanoseconds (None for missing; any size) as int64 ns
     and the out-of-range mask.

@@ -17,7 +17,7 @@ from seis._seis import hypodd as _hypodd
 from seis.citations import cite
 from seis.core import tables as T
 from seis.core import warnings as aw
-from seis.core._params import Defaults
+from seis.core._params import Defaults, reject_unknown
 from seis.core.select import phase_codes
 from seis.core.stations import StationsLike
 from seis.core.velocity import check_layered_model, require_1d
@@ -164,7 +164,9 @@ def ph2dt_differential_times_arrays(
         ``event`` and ``station`` (rows of those tables, int64), ``time`` (travel time,
         s), ``weight`` and ``phase`` (0 for P, 1 for S).
     min_weight : float, default 0
-        Picks with a smaller (non-negative) weight are not used (MINWGHT).
+        Picks with a smaller (non-negative) weight are not used (MINWGHT). At 0,
+        picks of weight 0 are used, such as those a locator rejected; 1e-5 leaves
+        them out (see Notes).
     max_distance : float, default 500000
         Largest station distance (m) from an event pair; must not be negative
         (MAXDIST).
@@ -211,8 +213,11 @@ def ph2dt_differential_times_arrays(
     observations a pair could take before the ``max_observations`` cap, so with
     ``min_observations`` above ``max_observations`` pairs keep fewer than
     ``min_observations``. Picks with weights below ``min_weight`` (but not negative) are
-    not used; at the default 0, picks of weight 0 are used, as by the original (a pair
-    of them weighs 0, which `relocate()` does not use).
+    not used; at the default 0, picks of weight 0 are used, as by the original. A pair
+    of them weighs 0, which `relocate()` does not use, but one beside a pick of weight 1
+    gives a differential time of weight 0.5, which it uses. Hypoinverse and NonLinLoc
+    give weight 0 to the picks they reject: a positive ``min_weight``, such as 1e-5,
+    leaves those out.
 
     Following the user guide, delay times larger than the inter-event travel time at
     4000 m/s (P) or 2300 m/s (S) plus 0.5 s are removed as outliers:
@@ -390,7 +395,8 @@ def relocate_arrays(
     used", is read as -999, as the original program reads it: a weight of 999
     (negative weights are used with their magnitude). Use 0 to leave a type of data
     out of a set. A set with a residual or distance cutoff removes data of either
-    weight for the rest of the run.
+    weight for the rest of the run, and so does an iteration repeated without its air
+    quakes.
     `relocate()` and `relocate_tables()` warn of a -9 type weight for data that
     are given. Warnings and errors name a set by its row counted from 1 ("iteration set
     2" is the second row); no result holds a set number.
@@ -421,8 +427,9 @@ def relocate_arrays(
     $\max\left(0, 1 - (\lvert dr \rvert / c)^3\right)^3$, where $c$ is WRCC or WRCT
     (s) below 1 and otherwise that factor times the median absolute deviation of the
     class's residuals divided by 0.67449 (with $c = 0$, only an exact fit keeps its
-    weight). In a set with any cutoff, data whose weight falls below 1e-5 are dropped
-    for the rest of the run ([About HypoDD](../about/hypodd.qmd#method)).
+    weight). In a set with any cutoff, and in an iteration repeated without its air
+    quakes, data whose weight falls below 1e-5 are dropped for the rest of the run
+    ([About HypoDD](../about/hypodd.qmd#method)).
 
     ``message`` is a pyarrow string array, as text is in every seis array result:
     ``pd.array(m, dtype="str")`` gives pandas strings, ``m.to_pylist()`` a list and
@@ -514,10 +521,11 @@ def travel_times(
     phase,
     source_x,
     source_y,
-    source_z,
+    source_depth,
     receiver_x,
     receiver_y,
-    receiver_z,
+    receiver_depth,
+    **kwargs,
 ) -> dict[str, np.ndarray]:
     """
     First-arrival rays through a layered model, as HypoDD traces them.
@@ -533,14 +541,16 @@ def travel_times(
         East offsets of the sources (m).
     source_y : array_like
         North offsets of the sources (m).
-    source_z : array_like
+    source_depth : array_like
         Depths of the sources (m below sea level).
     receiver_x : array_like
         East offsets of the receivers (m).
     receiver_y : array_like
         North offsets of the receivers (m).
-    receiver_z : array_like
+    receiver_depth : array_like
         Depths of the receivers (m below sea level; at elevation e m, -e).
+    **kwargs
+        Unknown keywords raise ``TypeError``.
 
     Returns
     -------
@@ -571,12 +581,14 @@ def travel_times(
     never traces such paths, because it raises stations below the top of the model to
     the top.
     """
+    # (Python names source_depth where source_z was given in its place.)
+    reject_unknown("travel_times", kwargs)
     velocity_model = model_path(velocity_model)
     require_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
     model = check_layered_model(velocity_model)
     # As given (no dtype conversion, so no copy of an array): the check
     # comes first.
-    given = (source_x, source_y, source_z, receiver_x, receiver_y, receiver_z)
+    given = (source_x, source_y, source_depth, receiver_x, receiver_y, receiver_depth)
     *coords, ph = (np.asarray(v) for v in (*given, phase))
     shape = _ray_shape([*coords, ph])
     coords = [c.astype(np.float64, copy=False) for c in coords]
@@ -619,7 +631,9 @@ def ph2dt_differential_times(
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
     min_weight : float, default 0
-        Picks with a smaller (non-negative) weight are not used (MINWGHT).
+        Picks with a smaller (non-negative) weight are not used (MINWGHT). At 0,
+        picks of weight 0 are used, such as those a locator rejected; 1e-5 leaves
+        them out (see Notes).
     max_distance : float, default 500000
         Largest station distance (m) from an event pair; must not be negative
         (MAXDIST).
@@ -655,8 +669,13 @@ def ph2dt_differential_times(
     -----
     EventSkippedWarning
         Events without a complete origin, skipped.
+    PickSkippedWarning
+        Picks without a time, dropped; its subclass `DuplicatePickWarning` for
+        second P or S picks of an event at a station.
     MissingStationWarning
-        Picks at stations not in ``stations``, dropped.
+        Picks at stations without coordinates, dropped.
+    seis.core.warnings.StationPositionWarning
+        Stations whose picks are on sensors at different positions.
 
     Notes
     -----
@@ -671,17 +690,24 @@ def ph2dt_differential_times(
     ``catalog`` is anything `seis.core.tables.to_tables()` reads (an ObsPy or
     obsplus pydantic Catalog or Event, or event tables); ``stations`` an Inventory
     (station or channel level) or a DataFrame with network, station, latitude, longitude
-    and elevation (m), or a `seis.core.stations.channel_table()`. Each station
-    takes the position of its first channel's sensor (HypoDD has one position per
-    station code; `seis.core.stations.first_channels()`). The P and S picks
-    (`seis.core.select.phase_picks()`; the first per event, station and phase)
-    of events with a complete reference origin (preferred, else last) at known
-    stations are paired.
+    and elevation (m), or a `seis.core.stations.channel_table()`. A pick's sensor is
+    that of its channel and location at its time
+    (`seis.core.stations.StationLookup`); HypoDD has one position per station
+    code, that of the station's first pick's sensor (a
+    `seis.core.warnings.StationPositionWarning` where other picks' are elsewhere).
+    Picks that fit several positions of their station (without channel codes, or at
+    a time no epoch holds) are used at its first listed channel with coordinates.
+    The P and S picks (`seis.core.select.phase_picks()`; the first per event,
+    station and phase) of events with a complete reference origin (preferred, else
+    last) at known stations are paired.
 
     A pick's a-priori weight w is the ``time_weight`` of its arrival at the reference
     origin where that is finite, else 1 (the rule of `seis.core._relative`). As in
     ph2dt (OFR 01-113), a negative weight flags a pick to use always, with the weight
-    |w|.
+    |w|. Hypoinverse and NonLinLoc give weight 0 to the picks they reject. At the
+    default ``min_weight`` such a pick beside one of weight 1 gives a differential time
+    of weight 0.5, which `relocate()` uses, and GrowClust, which reads no ``weight``,
+    uses it in full: give ``min_weight=1e-5`` to leave those picks out.
 
     Order and orientation (the rule of seis's own implementation): each event, in
     catalog order, scans its neighbours nearest first, equal separations in
@@ -833,7 +859,7 @@ def _warn_type_weights(iterations, kinds: list[str]) -> None:
             "calls 'data not used' but hypoDD reads as -999: those data weigh "
             "999. Give 0 to leave them out of a set. (A set with any cutoff, WRCC, "
             "WDCC, WRCT or WDCT, removes data of either weight for the rest of the "
-            "run.)",
+            "run, and so does an iteration repeated without its air quakes.)",
         )
 
 
@@ -1097,6 +1123,8 @@ def relocate_tables(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
+    seis.core.warnings.StationPositionWarning
+        Stations whose differential times are of sensors at different positions.
     DataDroppedWarning
         Differential times of unknown events, dropped, and those with a negative
         weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
@@ -1121,10 +1149,13 @@ def relocate_tables(
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
-    `seis.core.stations.channel_table()`. Each station takes the position of its
-    first channel's sensor (its elevation less its burial depth,
-    `seis.core.stations.first_channels()`). Events relocated above the top of
-    ``velocity_model`` are air quakes, and stations below it are put on it.
+    `seis.core.stations.channel_table()`. Each station takes the position of the
+    sensor of its first differential time (its elevation less its burial depth): the
+    row's channel and location (`seis.core.stations.StationLookup`) at the origin time
+    of its first event. Rows that fit several positions of their station (files have no
+    channel codes) are used at its first listed channel with coordinates. Events
+    relocated above the top of ``velocity_model`` are air quakes, and stations below it
+    are put on it.
 
     ``differential_times`` is the differential time table of the
     [io guide](../user-guide/io.qmd#differential-times):
@@ -1154,13 +1185,14 @@ def relocate_tables(
     time grows with the cube of the number of events; more than
     ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
-    All warnings subclass `HypoddWarning`; the skipped, missing-station and
-    not-relocated kinds also the shared kinds of `seis.core.warnings`. Objects
+    HypoDD's own warnings subclass `HypoddWarning`; the skipped, missing-station
+    and not-relocated kinds also the shared kinds of `seis.core.warnings`. The
+    warnings of what every program shares are not `HypoddWarning`: stations at
+    several positions (`seis.core.warnings.StationPositionWarning`), and objects
     that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
-    event, times out of range) are reported with its shared warnings, which are not
-    `HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
-    errors within the cluster. With SVD the error of parameter $n$ (m, or s for the
-    origin time) is
+    event, times out of range). The location errors are 1.96 sigma (95%
+    confidence) relative errors within the cluster. With SVD the error of
+    parameter $n$ (m, or s for the origin time) is
 
     $$
     e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad
@@ -1172,7 +1204,8 @@ def relocate_tables(
     $\mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}$ of the last
     iteration ($\mathbf{V}$, $\mathbf{K}$: the SVD of the column-scaled weighted system
     with its four mean-shift rows; $\mathbf{S}$: the column scales), and $r_l$ the
-    weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
+    weighted residuals (s) of its $M$ differential times (rows of ``residuals``, those
+    of weight 0 included) predicted by
     the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
     (Waldhauser & Ellsworth, 2000, eqs. 12-13;
     [About HypoDD](../about/hypodd.qmd#method)). The horizontal ellipse has
@@ -1296,6 +1329,8 @@ def relocate(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
+    seis.core.warnings.StationPositionWarning
+        Stations whose differential times are of sensors at different positions.
     DataDroppedWarning
         Differential times of unknown events, dropped, and those with a negative
         weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
@@ -1320,10 +1355,13 @@ def relocate(
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
-    `seis.core.stations.channel_table()`. Each station takes the position of its
-    first channel's sensor (its elevation less its burial depth,
-    `seis.core.stations.first_channels()`). Events relocated above the top of
-    ``velocity_model`` are air quakes, and stations below it are put on it.
+    `seis.core.stations.channel_table()`. Each station takes the position of the
+    sensor of its first differential time (its elevation less its burial depth): the
+    row's channel and location (`seis.core.stations.StationLookup`) at the origin time
+    of its first event. Rows that fit several positions of their station (files have no
+    channel codes) are used at its first listed channel with coordinates. Events
+    relocated above the top of ``velocity_model`` are air quakes, and stations below it
+    are put on it.
 
     ``differential_times`` is the differential time table of the
     [io guide](../user-guide/io.qmd#differential-times):
@@ -1353,13 +1391,14 @@ def relocate(
     time grows with the cube of the number of events; more than
     ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
-    All warnings subclass `HypoddWarning`; the skipped, missing-station and
-    not-relocated kinds also the shared kinds of `seis.core.warnings`. Objects
+    HypoDD's own warnings subclass `HypoddWarning`; the skipped, missing-station
+    and not-relocated kinds also the shared kinds of `seis.core.warnings`. The
+    warnings of what every program shares are not `HypoddWarning`: stations at
+    several positions (`seis.core.warnings.StationPositionWarning`), and objects
     that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
-    event, times out of range) are reported with its shared warnings, which are not
-    `HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
-    errors within the cluster. With SVD the error of parameter $n$ (m, or s for the
-    origin time) is
+    event, times out of range). The location errors are 1.96 sigma (95%
+    confidence) relative errors within the cluster. With SVD the error of
+    parameter $n$ (m, or s for the origin time) is
 
     $$
     e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad
@@ -1371,7 +1410,8 @@ def relocate(
     $\mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}$ of the last
     iteration ($\mathbf{V}$, $\mathbf{K}$: the SVD of the column-scaled weighted system
     with its four mean-shift rows; $\mathbf{S}$: the column scales), and $r_l$ the
-    weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
+    weighted residuals (s) of its $M$ differential times (rows of ``residuals``, those
+    of weight 0 included) predicted by
     the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
     (Waldhauser & Ellsworth, 2000, eqs. 12-13;
     [About HypoDD](../about/hypodd.qmd#method)). The horizontal ellipse has

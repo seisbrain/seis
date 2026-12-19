@@ -33,7 +33,7 @@ from hypodd_helpers import (
     write_hypodd_files,
 )
 from obspy import UTCDateTime
-from obspy.core.event import Arrival
+from obspy.core.event import Arrival, Pick
 from obspy.geodetics import gps2dist_azimuth
 from seis._seis import hypodd as _hypodd
 from shared import (
@@ -48,8 +48,9 @@ import seis.io as sio
 import seis.locate.hypodd as hypodd
 from seis.core import to_obspy
 from seis.core._relative import DT_COLUMNS, catalog_differential_times
-from seis.core.stations import station_table
+from seis.core.stations import channel_table, station_table
 from seis.core.velocity import layered_model
+from seis.core.warnings import StationPositionWarning
 from seis.examples import make_synthetic
 from seis.locate.hypodd import io
 from seis.test.reference import hypodd as reference
@@ -133,6 +134,11 @@ def test_catalog_relocation_matches(noisy, solver, tmp_path):
     )
     # Measured: SVD 1.70 m horizontally, 2.48 m in depth, errors within
     # 1.01% (0.22% after one iteration); LSQR 1.20 m and 0.95 m (no errors).
+    # The error bound is wide because hypoDD reads the times of dt.ct, rounded
+    # to 1 ms, and the port its own unrounded ones, which over the 12
+    # iterations moves the port's errors by +0.02 to +0.53%, beside up to 0.5%
+    # of print rounding (to 0.1 m; the smallest error is 10.1 m). Given the
+    # oracle's dt.ct, the ratios are within -0.28 to +0.55%.
     caps = {"svd": (2.2, 3.5, 0.0131), "lsqr": (1.6, 1.3, None)}[solver]
     compare(ours, theirs, *caps)
     # ph2dt chose the same differential times.
@@ -373,6 +379,72 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
     mine = mine[mine["station"] == code]
     assert len(mine)
     np.testing.assert_allclose(mine["travel_time_1"], expected, atol=1e-6)
+
+
+def test_moved_stations_match(noisy, tmp_path):
+    """A station whose first epoch is elsewhere: both programs place it
+    where the epoch of its data puts it, select the same pairs and
+    relocate alike, with picks and with a differential time table. A pick
+    of the old epoch that is no first arrival (PKP) does not place it, and
+    the picks of an event whose picks have no ids all count."""
+    table = channel_table(noisy.inventory)
+    first = table["station"] == table["station"][0]
+    start = min(e.preferred_origin().time for e in noisy.catalog) - 60
+    noisy = replace(noisy, catalog=to_obspy(noisy.catalog))
+    picks = noisy.catalog[0].picks
+    for origin in noisy.catalog[0].origins:
+        origin.arrivals = []
+    for pick in picks:
+        pick.resource_id = None
+    picks.insert(
+        0, Pick(time=start - 60, phase_hint="PKP", waveform_id=picks[0].waveform_id)
+    )
+    assert picks[0].waveform_id.station_code == table["station"][0]
+    old = table[first].assign(end_date=start.datetime)
+    old["latitude"] += 0.1
+    new = table.assign(start_date=table["start_date"].mask(first, start.datetime))
+    args = (noisy.catalog, pd.concat([old, new]), noisy.model)
+    kw = dict(BOTH, solver="lsqr")
+    ours = relocated(*args, **kw)
+    theirs = reference.relocate(*args, workdir=tmp_path, **kw)
+    # The caps of test_catalog_relocation_matches, whose run this is.
+    compare(ours, theirs, 2.1, 2.1)
+    here = io.read_stations(tmp_path / "station.dat")
+    assert len(here) == table["station"].nunique()
+    assert here["latitude"][0] == pytest.approx(table["latitude"][0], abs=1e-6)
+    dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
+    _ph2dt_rows(tmp_path, dt, noisy.catalog)
+    theirs = reference.relocate(
+        *args, catalog_dt=dt, workdir=tmp_path / "dt", **SMALL, solver="lsqr"
+    )
+    # Measured: 2.22 m horizontally and 0.95 m in depth, the same as without
+    # the move (dt.ct, written from the table, rounds its times to 1 ms).
+    compare(ours, theirs, 2.9, 2.1)
+    again = io.read_stations(tmp_path / "dt" / "station.dat")
+    pd.testing.assert_frame_equal(again, here)
+
+
+def test_data_without_channel_codes_match(noisy, tmp_path):
+    """Differential times without channel codes, as in dt.ct files, at
+    stations with two sensors 100 m apart in depth: both programs use them
+    all, at the first listed, and relocate as with one sensor."""
+    table = channel_table(noisy.inventory)
+    sensors = [table.assign(location="00"), table.assign(location="10", depth=100.0)]
+    both = pd.concat(sensors)
+    dt = hypodd.ph2dt_differential_times(noisy.catalog, table, **PH)
+    dt = dt.assign(location="", channel="")
+    args = (noisy.catalog, both, noisy.model)
+    kw = dict(SMALL, solver="lsqr")
+    with pytest.warns(StationPositionWarning, match="do not say which"):
+        ours = hypodd.relocate(*args, differential_times=dt, **kw)
+    with pytest.warns(StationPositionWarning, match="do not say which"):
+        theirs = reference.relocate(*args, catalog_dt=dt, workdir=tmp_path, **kw)
+    # The caps of test_moved_stations_match, whose table this is.
+    compare(ours, theirs, 2.9, 2.1)
+    here = io.read_stations(tmp_path / "station.dat")
+    np.testing.assert_allclose(
+        here["elevation"], table.drop_duplicates("station")["elevation"]
+    )
 
 
 def test_reference_reads_travel_time_columns(noisy, tmp_path):
@@ -710,7 +782,9 @@ def test_500_events_match_the_reference(tmp_path):
     4.02 m. (While the wrapper rounded the phase file's travel times to
     0.1 ms, and hypoDD started from ph2dt's event.dat, rounded to 1e-4
     degrees, the sets differed by 133 and 82 observations, and the port's
-    own times by up to 15.1 m in depth.)"""
+    own times by up to 15.1 m in depth. The bound on the oracle's dt.ct was
+    2.66 m in depth then, and is 5.0 m now that hypoDD's inputs are written in
+    full: a change of the inputs, not of the port.)"""
     n = 500
     ds = make_synthetic(
         n_events=n,
@@ -812,7 +886,7 @@ class TestNumbering:
         cat = to_obspy(noisy.catalog)
         cat.events[1].resource_id = None
         numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
-        assert list(numbers)[1].startswith("smi:local/seis/event/")
+        assert list(numbers)[1].startswith("smi:local/seis/tables/event/")
 
 
 @pytest.mark.parametrize(

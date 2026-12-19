@@ -50,8 +50,8 @@ T0 = obspy.UTCDateTime(2024, 1, 1)
 
 #: Keywords of a quick catalog run on `dataset()`.
 QUICK = dict(
-    freq_min=0.02,
-    freq_max=0.1,
+    freqmin=0.02,
+    freqmax=0.1,
     depths=DEPTHS,
     window_length=100.0,
     datum=0.0,

@@ -407,13 +407,10 @@ def test_warnings_and_skipped_data(synthetic):
         nll.LocationFailedWarning,
     }
     assert (
-        "1 pick(s) on channels without coordinates left out: ZZ.NOPE..HHZ"
+        "1 channel(s) without coordinates, their picks are left out: ZZ.NOPE..HHZ"
         in (kinds[nll.MissingStationWarning])
     )
-    assert (
-        "1 pick(s) without a time left out: smi:x/notime"
-        in (kinds[nll.PickSkippedWarning])
-    )
+    assert "left out: smi:x/notime (no time)" in kinds[nll.PickSkippedWarning]
     # the shared kinds catch them too; pick and grid warnings are ours alone
     assert issubclass(nll.MissingStationWarning, aw.MissingStationWarning)
     assert issubclass(nll.EventSkippedWarning, aw.EventSkippedWarning)

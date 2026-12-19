@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import datetime as dt_
 import os
+import re
 import warnings
 from collections.abc import Iterable, Sequence
 from typing import Any, cast
@@ -40,15 +41,17 @@ import xarray as xr
 from scipy.stats import chi2
 
 from seis.core import tables as T
+from seis.core._keys import id_string
 from seis.core._relative import check_differential_times, event_numbers, station_codes
 from seis.core.stations import (
+    StationLookup,
     StationsLike,
-    channel_table,
-    first_channels,
     receiver_elevation,
+    split_positions,
 )
 from seis.locate.hypodd import DEFAULTS
 from seis.test.reference import km_model
+from seis.test.reference._events import reference_origin
 from seis.test.reference._programs import ProgramError, run_program
 from seis.test.reference._workdir import working_directory
 
@@ -81,29 +84,15 @@ def _value(v) -> float:
     return float(v) if np.isfinite(v) else 0.0
 
 
-def _rid(value) -> str:
-    """The id string of an ObsPy resource identifier ("" for None)."""
-    return "" if value is None else str(getattr(value, "id", value))
-
-
 def _finite(value) -> float:
     """A float, NaN for None."""
     return np.nan if value is None else float(value)
 
 
-def _reference_origin(event):
-    """The preferred origin of an ObsPy event, else its last one."""
-    pid = _rid(event.preferred_origin_id)
-    for o in event.origins:
-        if pid and _rid(o.resource_id) == pid:
-            return o
-    return event.origins[-1] if event.origins else None
-
-
 def _magnitude(event) -> float:
-    pid = _rid(event.preferred_magnitude_id)
+    pid = id_string(event.preferred_magnitude_id)
     for m in event.magnitudes:
-        if pid and _rid(m.resource_id) == pid:
+        if pid and id_string(m.resource_id) == pid:
             return _finite(m.mag)
     return _finite(event.magnitudes[-1].mag) if event.magnitudes else np.nan
 
@@ -122,7 +111,7 @@ def _events(catalog, numbers: dict[str, int], datum: float):
     rows, objects = [], {}
     # event_numbers lists the events in catalog order.
     for event_id, event in zip(numbers, T.events_of(catalog), strict=True):
-        o = _reference_origin(event)
+        o = reference_origin(event)
         if o is None or o.time is None:
             continue
         values = [_finite(o.latitude), _finite(o.longitude), _finite(o.depth)]
@@ -169,30 +158,101 @@ def _phase_header(e) -> str:
     )
 
 
-def _phase_file(events, objects, codes) -> tuple[str, int]:
-    """phase.dat of the first P and S pick per event, station and phase at
-    the known stations, read from the ObsPy events: a repeated pick
-    resource id keeps its first pick (before any selection), a pick without
-    a phase hint takes the phase of the last arrival of the reference origin
-    that names it, and every pick that arrival's time_weight (1 without
-    one); and the number of picks written."""
+#: The first-arrival hints: P or S in either case, or a capital with a
+#: crustal path (Pg, Sn, P*, ...).
+_FIRST_ARRIVAL = re.compile(r"[PpSs]|[PS][gnbGNB*]")
+
+
+class _Stations:
+    """
+    The stations of the run files: each network and station under one code,
+    at the receiver of its first datum written (else its first channel
+    listed), found by `seis.core.stations.StationLookup` where its channels
+    or epochs are at several positions.
+    """
+
+    def __init__(self, stations: StationsLike):
+        self._lookup = StationLookup(stations)
+        table = self._lookup.channels
+        keys = list(zip(table["network"], table["station"], strict=True))
+        #: The channel-table row of each station.
+        self.rows: dict[tuple[str, str], int] = {}
+        for i, key in enumerate(keys):
+            self.rows.setdefault(key, i)
+        names = np.array([".".join(k) for k in keys], dtype=object)
+        self._moved = set(split_positions(names, table))
+        self._placed: set[tuple[str, str]] = set()
+        position = table[["latitude", "longitude"]].to_numpy(np.float64)
+        self._located = np.isfinite(position).all(axis=1)
+        #: The station code of each station.
+        self.codes = station_codes(keys, 7)
+
+    def use(self, network, station, location, channel, time) -> bool:
+        """Whether a datum of this channel at ``time`` has coordinates; the
+        first of a station gives its position."""
+        key = (network, station)
+        if key not in self.rows:
+            return False
+        row = self.rows[key]
+        if f"{network}.{station}" in self._moved:
+            codes = pd.DataFrame(
+                [[network, station, location, channel]],
+                columns=["network", "station", "location", "channel"],
+            )
+            row = int(self._lookup._resolve_by_station(codes, [time])[0])
+        if row < 0 or not self._located[row]:
+            return False
+        if key not in self._placed:
+            self._placed.add(key)
+            self.rows[key] = row
+        return True
+
+    def text(self, datum: float) -> str:
+        """station.dat, the receivers' elevations from ``datum`` (km below
+        sea level), as the port gives them."""
+        # In the order the stations are listed.
+        table = self._lookup.channels.iloc[list(self.rows.values())]
+        return "".join(
+            f"{self.codes[k]:<7} {lat:.17g} {lon:.17g} "
+            f"{_value(z + datum * 1000.0):.17g}\n"
+            for k, lat, lon, z in zip(
+                self.rows,
+                table["latitude"],
+                table["longitude"],
+                receiver_elevation(table),
+                strict=True,
+            )
+        )
+
+
+def _phase_file(events, objects, stations: _Stations) -> tuple[str, int]:
+    """phase.dat of the first P and S pick per event, station and phase
+    (first arrivals: no pP or PKP) at the known stations, read from the ObsPy
+    events: a repeated pick resource id keeps its first pick (before any
+    selection), a pick without a phase hint takes the phase of the last
+    arrival of the reference origin that names it, and every pick that
+    arrival's time_weight (1 without one); and the number of picks written."""
     text, written = [], 0
     for e in events.itertuples():
         text.append(_phase_header(e))
         event, origin = objects[e.Index]
-        arrivals = {_rid(a.pick_id): a for a in origin.arrivals}
+        arrivals = {id_string(a.pick_id): a for a in origin.arrivals}
         seen, ids = set(), set()
         for pick in event.picks:
-            rid = _rid(pick.resource_id)
-            if rid in ids:
+            rid = id_string(pick.resource_id)
+            if rid and rid in ids:
                 continue
             ids.add(rid)
-            arrival = arrivals.get(rid)
+            arrival = arrivals.get(rid) if rid else None
             hint = pick.phase_hint or (arrival.phase if arrival else None) or ""
-            phase = hint.strip()[:1].upper()
+            hint = hint.strip()
             wid = pick.waveform_id
-            key = (wid.network_code or "", wid.station_code or "") if wid else ("", "")
-            if phase not in ("P", "S") or pick.time is None or key not in codes:
+            if not _FIRST_ARRIVAL.fullmatch(hint) or pick.time is None or wid is None:
+                continue
+            phase = hint[0].upper()
+            key = (wid.network_code or "", wid.station_code or "")
+            channel = (wid.location_code or "", wid.channel_code or "")
+            if not stations.use(*key, *channel, pick.time):
                 continue
             if (key, phase) in seen:
                 continue
@@ -200,14 +260,16 @@ def _phase_file(events, objects, codes) -> tuple[str, int]:
             w = _finite(arrival.time_weight if arrival else None)
             w = w if np.isfinite(w) else 1.0
             tt = (pick.time.ns - origin.time.ns) / 1e9
-            text.append(f"{codes[key]:<7} {tt:.17g} {w:.17g} {phase}")
+            code = stations.codes[key]
+            text.append(f"{code:<7} {tt:.17g} {w:.17g} {phase}")
             written += 1
     return "".join(f"{line}\n" for line in text), written
 
 
-def _dt_file(table, numbers, events, codes, kind: str) -> tuple[str, int]:
+def _dt_file(table, numbers, events, stations: _Stations, kind: str) -> tuple[str, int]:
     """dt.ct or dt.cc of a differential time table (rows of unknown events
-    or stations dropped with a warning); and the rows written."""
+    or stations dropped with a warning), a station's epoch the one open at
+    the origin time of a row's first event; and the rows written."""
     table = check_differential_times(table)
     # A catalog row's travel times: its own where both are given (they must
     # agree with dt), else dt and 0, row by row (a joined table has both).
@@ -221,17 +283,24 @@ def _dt_file(table, numbers, events, codes, kind: str) -> tuple[str, int]:
         tt1 = np.where(both, given[:, 0], dt)
         tt2 = np.where(both, given[:, 1], 0.0)
     table = table.assign(tt1=tt1, tt2=tt2)
-    keep = (
-        table["event_id_1"].isin(events.index)
-        & table["event_id_2"].isin(events.index)
-        & pd.Series(
-            [
-                (n, s) in codes
-                for n, s in zip(table["network"], table["station"], strict=True)
-            ],
-            index=table.index,
-        )
-    ).to_numpy()
+    origin = events["time"].to_dict()
+    channel = table.reindex(
+        columns=["network", "station", "location", "channel"], fill_value=""
+    )
+    keep = np.array(
+        [
+            e1 in origin
+            and e2 in origin
+            and stations.use(*codes, np.datetime64(origin[e1], "ns"))
+            for e1, e2, codes in zip(
+                table["event_id_1"],
+                table["event_id_2"],
+                channel.itertuples(index=False),
+                strict=True,
+            )
+        ],
+        dtype=bool,
+    )
     if not keep.all():
         warnings.warn(
             f"{int((~keep).sum())} differential time(s) of unknown events or "
@@ -255,7 +324,7 @@ def _dt_file(table, numbers, events, codes, kind: str) -> tuple[str, int]:
         head = f"# {numbers[e1]:9} {numbers[e2]:9}"
         out.append(head if kind == "ct" else f"{head} {otc:.17g}")
         for row in group.itertuples(index=False):
-            code = codes[(row.network, row.station)]
+            code = stations.codes[(row.network, row.station)]
             w = f"{row.weight:.17g}"
             if kind == "cc":
                 out.append(f"{code:<7} {row.dt:.17g} {w} {row.phase}")
@@ -519,26 +588,16 @@ def relocate(
             f"the HypoDD build's SVD takes at most {MAX_SVD_EVENTS} events"
         )
     opt["solver"] = solver
-    stas = first_channels(channel_table(stations))
-    keys = list(zip(stas["network"], stas["station"], strict=True))
-    codes = station_codes(keys, 7)
-    # the receivers' elevations, as the port gives them
-    elevation = receiver_elevation(stas) + datum * 1000.0
+    stas = _Stations(stations)
     with working_directory(workdir) as wd:
         _write(
-            wd,
-            "station.dat",
-            "".join(
-                f"{codes[k]:<7} {lat:.17g} {lon:.17g} {_value(z):.17g}\n"
-                for k, lat, lon, z in zip(
-                    keys, stas["latitude"], stas["longitude"], elevation, strict=True
-                )
-            ),
+            wd, "event.dat", "".join(f"{_event_line(e)}\n" for e in events.itertuples())
         )
         files = {"event": "event.dat", "station": "station.dat"}
         if use_catalog and catalog_dt is None:
-            text, _ = _phase_file(events, objects, codes)
+            text, _ = _phase_file(events, objects, stas)
             _write(wd, "phase.dat", text)
+            _write(wd, "station.dat", stas.text(datum))
             _write(
                 wd,
                 "ph2dt.inp",
@@ -552,12 +611,12 @@ def relocate(
             if os.path.exists(path) and os.path.getsize(path):
                 files["ct"] = "dt.ct"
         elif use_catalog:
-            text, rows = _dt_file(catalog_dt, numbers, events, codes, "ct")
+            text, rows = _dt_file(catalog_dt, numbers, events, stas, "ct")
             _write(wd, "dt.ct", text)
             if rows:
                 files["ct"] = "dt.ct"
         if cross_dt is not None:
-            text, rows = _dt_file(cross_dt, numbers, events, codes, "cc")
+            text, rows = _dt_file(cross_dt, numbers, events, stas, "cc")
             _write(wd, "dt.cc", text)
             if rows:
                 files["cc"] = "dt.cc"
@@ -575,6 +634,7 @@ def relocate(
         )
         if "ct" not in files:
             opt["min_obs_ct"] = 0
+        _write(wd, "station.dat", stas.text(datum))
         _write(wd, "hypoDD.inp", _hypodd_inp(files, velocity_model, data, opt))
         proc = run_program("hypoDD", ["hypoDD.inp"], cwd=wd, timeout=timeout)
         out = os.path.join(wd, "hypoDD.reloc")

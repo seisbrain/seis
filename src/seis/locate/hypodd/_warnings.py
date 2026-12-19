@@ -28,14 +28,25 @@ class MissingStationWarning(HypoddWarning, aw.MissingStationWarning):
     dropped."""
 
 
+class PickSkippedWarning(HypoddWarning, aw.PickSkippedWarning):
+    """Picks not used by `ph2dt_differential_times()`: no time, or
+    duplicates (`DuplicatePickWarning`)."""
+
+
+class DuplicatePickWarning(PickSkippedWarning, aw.DuplicatePickWarning):
+    """Second P or S picks of an event at a station, not used."""
+
+
 class NotRelocatedWarning(HypoddWarning, aw.LocationFailedWarning):
     """Events that kept their origins because HypoDD did not relocate them."""
 
 
 __all__ = [
     "DataDroppedWarning",
+    "DuplicatePickWarning",
     "EventSkippedWarning",
     "HypoddWarning",
     "MissingStationWarning",
     "NotRelocatedWarning",
+    "PickSkippedWarning",
 ]

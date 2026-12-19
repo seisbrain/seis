@@ -492,8 +492,17 @@ fn classify_annotations<'py>(
         .enumerate()
         .map(|(i, x)| a.view(x, &format!("data[{i}]")))
         .collect::<PyResult<_>>()?;
-    let samples = views.iter().fold(0_usize, |s, v| s.saturating_add(v.len()));
-    limit("the samples of data", samples, seis_ml::MAX_SAMPLES)?;
+    // Contiguous arrays are read in place, whatever their size; strided ones
+    // are copied, together at most as many samples as one trace may have.
+    let copied = views
+        .iter()
+        .filter(|v| v.as_slice().is_none())
+        .fold(0_usize, |s, v| s.saturating_add(v.len()));
+    limit(
+        "the samples of strided data, which are copied,",
+        copied,
+        seis_ml::MAX_SAMPLES,
+    )?;
     let labels: Vec<usize> = labels
         .iter()
         .enumerate()

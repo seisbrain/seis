@@ -227,7 +227,7 @@ def test_free_trial_depths_near_a_layer_top_do_not_trap():
     """From a source on a layer top, or close to one, few rays to a wide
     network have a depth derivative, and Hypoinverse's depths then stay near
     the trial depth. A free trial depth within 200 m of a layer top starts
-    below it, in the default mode."""
+    500 m below it, in the default mode."""
     top = 5000.0  # the default trial depth
     vp = np.array([5000.0, 6000.0, 6600.0, 8000.0])
     model = velocity.layered_model([0.0, top, 15000.0, 30000.0], vp, vp / 1.75)
@@ -263,6 +263,34 @@ def test_free_trial_depths_near_a_layer_top_do_not_trap():
     # a fixed depth stays where it is
     fixed = depths(use_catalog_trial=False, trial_depth=top, fix_depth=True)
     np.testing.assert_allclose(fixed, top, atol=1e-6)
+
+
+def test_free_trial_depths_near_a_thin_layer_start_below_it():
+    """The middle of a thin layer is close to two layer tops, and as bad a
+    start as they are. Under a layer thinner than 1 km the next top counts."""
+    vp = np.array([4500.0, 5500.0, 6200.0, 6800.0, 8000.0])
+    model = velocity.layered_model(
+        [0.0, 5000.0, 5500.0, 18000.0, 32000.0], vp, vp / 1.75
+    )
+    data = make_synthetic(
+        model=model,
+        n_events=200,
+        n_stations=20,
+        station_radius=60000.0,
+        depth_range=(1000.0, 20000.0),
+        seed=5,
+    )
+
+    def depths(**kw):
+        out = hp.locate(
+            data.catalog, data.inventory, model, use_catalog_trial=False, **kw
+        )
+        return hp.origin_table(out)["depth"].to_numpy(float)
+
+    got = depths()  # the default trial depth, 5000 m
+    miss = np.abs(got - data.truth["depth"].to_numpy(float))
+    assert np.mean(miss > 1000.0) == 0  # 17% from the middle, 5250 m
+    np.testing.assert_array_equal(got, depths(trial_depth=6000.0))
 
 
 def test_layer_tops_of_s_do_not_start_an_event_without_s():

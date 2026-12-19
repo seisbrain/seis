@@ -256,9 +256,11 @@ def locate_arrays(
     trial_depth : float or sequence of float, default 5000.0
         Trial depth (m, model depth); with several, the best result is kept
         [ZTR]. A depth within 200 m of a layer top of the model, also one
-        from an event's own origin, starts 500 m below that top (half of a
-        layer thinner than 1 km), because a start at a layer top can trap
-        the depth. Fixed depths and ``legacy_hypoinverse141`` start as given.
+        from an event's own origin, starts 500 m below that top, because a
+        start at a layer top can trap the depth. If the layer there is
+        thinner than 1 km, the start is 500 m below the next top, or in the
+        middle of the next layer if that is thin too. Fixed depths and
+        ``legacy_hypoinverse141`` start as given.
     fix_depth : bool, default False
         Hold each depth fixed at its trial depth [ZTR fix flag].
     min_stations : int, default 4
@@ -616,9 +618,11 @@ def locate(
     trial_depth : float or sequence of float, default 5000.0
         Trial depth (m, model depth); with several, the best result is kept
         [ZTR]. A depth within 200 m of a layer top of the model, also one
-        from an event's own origin, starts 500 m below that top (half of a
-        layer thinner than 1 km), because a start at a layer top can trap
-        the depth. Fixed depths and ``legacy_hypoinverse141`` start as given.
+        from an event's own origin, starts 500 m below that top, because a
+        start at a layer top can trap the depth. If the layer there is
+        thinner than 1 km, the start is 500 m below the next top, or in the
+        middle of the next layer if that is thin too. Fixed depths and
+        ``legacy_hypoinverse141`` start as given.
     fix_depth : bool, default False
         Hold each depth fixed at its trial depth [ZTR fix flag].
     min_stations : int, default 4

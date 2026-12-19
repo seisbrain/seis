@@ -1,10 +1,16 @@
-//! Shared support of the golden tests of the program crates, used only as
-//! a dev-dependency: the FNV-1a digest, the rule for when exact digests
-//! are asserted, and gzip text fixtures. Each program keeps its own
-//! serialization order, precision, tolerances and fixture locations.
+//! Shared support of the tests of the program crates, used only as a
+//! dev-dependency. For the golden tests: the FNV-1a digest, the rule for
+//! when exact digests are asserted, gzip text fixtures and tolerance pins
+//! ([`pins`]); each program keeps its own serialization order, precision,
+//! tolerances and fixture locations. For the others: finding the original
+//! programs ([`oracle`]), scratch directories and thread counts.
+
+pub mod oracle;
+pub mod pins;
 
 use std::io::{Read as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use flate2::Compression;
 use flate2::read::GzDecoder;
@@ -116,6 +122,24 @@ pub fn read_gz(path: &Path) -> String {
     text
 }
 
+/// A fresh, empty directory under the system's temporary directory. Its
+/// name has `name`, the process and a count, so that tests running at the
+/// same time never share one. The test removes it.
+pub fn scratch_dir(name: &str) -> PathBuf {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let k = CALLS.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("seis-{name}-{}-{k}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir); // of an earlier process
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// `f` run on a rayon pool of `n` threads.
+pub fn on_threads<R: Send>(n: usize, f: impl FnOnce() -> R + Send) -> R {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(n).build();
+    pool.unwrap().install(f)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,13 +162,29 @@ mod tests {
 
     #[test]
     fn gzip_fixtures_round_trip_to_fixed_bytes() {
-        let dir = std::env::temp_dir().join(format!("seis-testsupport-{}", std::process::id()));
+        let dir = scratch_dir("gzip");
         let (a, b) = (dir.join("x/a.txt.gz"), dir.join("b.txt.gz"));
         write_gz(&a, "one\ntwo\n");
         write_gz(&b, "one\ntwo\n");
         assert_eq!(read_gz(&a), "one\ntwo\n");
         assert_eq!(std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn scratch_directories_are_fresh() {
+        let (a, b) = (scratch_dir("x"), scratch_dir("x"));
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read_dir(&a).unwrap().count(), 0);
+        std::fs::remove_dir_all(&a).unwrap();
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+
+    #[test]
+    fn work_runs_on_the_asked_threads() {
+        for n in [1, 3] {
+            assert_eq!(on_threads(n, rayon::current_num_threads), n);
+        }
     }
 
     #[test]

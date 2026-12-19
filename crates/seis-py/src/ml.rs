@@ -30,8 +30,8 @@ use seis_ml::{Network as _, TractNetwork};
 
 use crate::common::traces::Traces;
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, Strings, array_arg, count, detach, functions, limit, value_error,
-    view,
+    Addresses, Columns, MAX_ROWS, Strings, Text, Unlocked, array_arg, count, detach, detach_with,
+    functions, limit, value_error, view,
 };
 
 /// A sequence of numpy arrays of one dtype and dimension.
@@ -375,7 +375,7 @@ fn annotate<'py>(
         n,
     )?;
     let net = &network.0;
-    let run = || -> Result<AnnotationColumns, String> {
+    let run = |u: &Unlocked| -> Result<AnnotationColumns, String> {
         let (ids, index) = trace_ids(&cols);
         let mut input = Vec::with_capacity(n);
         for (i, d) in data.iter().enumerate() {
@@ -391,13 +391,13 @@ fn annotate<'py>(
             });
         }
         let out = seis_ml::annotate(input, &ids, &spec, &params, net).map_err(|e| e.to_string())?;
-        Ok(AnnotationColumns::from(out, &ids))
+        Ok(AnnotationColumns::from(u, out, &ids))
     };
-    let out = detach(py, run)?.map_err(value_error)?;
+    let out = detach_with(py, run)?.map_err(value_error)?;
     let c = Columns::new(py);
-    c.put_str("network", &out.network)?;
-    c.put_str("station", &out.station)?;
-    c.put_str("location", &out.location)?;
+    c.put_text("network", out.network)?;
+    c.put_text("station", out.station)?;
+    c.put_text("location", out.location)?;
     c.put("label", out.label)?;
     c.put("start", out.start)?;
     c.put("sampling_rate", out.sampling_rate)?;
@@ -418,9 +418,9 @@ fn annotate<'py>(
 
 /// The annotations as columns, built without the GIL.
 struct AnnotationColumns {
-    network: Vec<String>,
-    station: Vec<String>,
-    location: Vec<String>,
+    network: Text,
+    station: Text,
+    location: Text,
     label: Vec<i64>,
     start: Vec<i64>,
     sampling_rate: Vec<f64>,
@@ -429,13 +429,8 @@ struct AnnotationColumns {
 }
 
 impl AnnotationColumns {
-    fn from(out: Annotated, ids: &[TraceId]) -> Self {
-        let inst = |f: fn(&TraceId) -> &str| -> Vec<String> {
-            out.annotations
-                .iter()
-                .map(|x| f(&ids[x.id]).to_string())
-                .collect()
-        };
+    fn from(u: &Unlocked, out: Annotated, ids: &[TraceId]) -> Self {
+        let inst = |f: fn(&TraceId) -> &str| u.text(out.annotations.iter().map(|x| f(&ids[x.id])));
         Self {
             network: inst(|i| &i.network),
             station: inst(|i| &i.station),

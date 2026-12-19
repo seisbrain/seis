@@ -16,6 +16,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import ml as _ml
 from seis._seis.common import _data_address
+from seis._seis.common import _testing as testing
 from shared import run_with_threads
 
 from seis.test import assert_runs_on_seis_pool
@@ -131,6 +132,7 @@ def test_annotate_returns_columns_and_moved_arrays():
     assert out["start"].tolist() == [T0 + 2_500_000_000] * 3
     assert out["sampling_rate"].tolist() == [100.0] * 3
     assert out["network"].to_pylist() == ["XX"] * 3
+    assert out["station"].to_pylist() == ["A"] * 3
     assert out["location"].to_pylist() == [""] * 3
     assert all(len(d) == 6000 - 500 and d.dtype == np.float32 for d in out["data"])
     for key in ("label", "start", "sampling_rate"):
@@ -139,6 +141,10 @@ def test_annotate_returns_columns_and_moved_arrays():
     assert out["short_fragments"] is False and out["both_horizontals"] == []
     # PhaseNet's softmax: the classes sum to one.
     np.testing.assert_allclose(sum(out["data"]), 1.0, atol=1e-5)
+    # The text columns are built in the release that runs the network.
+    before = testing._releases()
+    annotate()
+    assert testing._releases() - before == 1
 
 
 def address(a: np.ndarray) -> int:

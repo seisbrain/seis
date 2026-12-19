@@ -388,7 +388,8 @@ def locate_arrays(
 
     with $\sigma_r$ ``reading_error``, $f$ ``rms_error_factor`` and
     $\epsilon$ ``eigtol`` (a parameter not solved for gets the variance
-    999 km²), computed in s and km (the derivative columns in s/km) and
+    999 km²), computed in s and km (an origin-time
+    column with no unit, spatial columns in s/km) and
     returned in s and m: each spatial row and column scaled by 1000.
     ``error_axis_length`` are $L_i = \min(\sqrt{\lambda_i}, 99\,000\ \mathrm{m})$,
     with $\lambda_i$ the eigenvalues of its spatial $3 \times 3$ block and

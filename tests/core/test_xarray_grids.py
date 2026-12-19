@@ -517,8 +517,11 @@ class TestFiles:
         """A float32 km/s file reads as the float32 nearest each value times
         1000; `seis.io.read_velocity_model` converts the file's values in
         float64, as before."""
-        km_s = linear(np.float32, grid_type="VELOCITY_METERS") + 3.0
+        # (tenths: no float32 holds them, so that rounding the product to
+        # float32 first would show in the model)
+        km_s = linear(np.float32, grid_type="VELOCITY_METERS") * np.float32(0.1) + 3.0
         km_s = km_s.assign_attrs(linear(grid_type="VELOCITY_METERS").attrs)
+        assert km_s.dtype == np.float32
         root = G._write_grid(km_s, tmp_path / "m.P.mod")
         hdr = root.with_name("m.P.mod.hdr")
         hdr.write_text(hdr.read_text().replace("VELOCITY_METERS", "VELOCITY"))
@@ -528,6 +531,47 @@ class TestFiles:
         np.testing.assert_array_equal(back.values, exact.astype(np.float32))
         model = sio.read_velocity_model(root)
         np.testing.assert_array_equal(model["vp"].values, exact)
+        assert (exact != exact.astype(np.float32)).any()
+
+    @pytest.mark.parametrize(
+        ("grid_type", "old"),
+        [
+            ("VELOCITY", "km/s"),
+            ("SLOWNESS", "s/km"),
+            ("VEL2", "km²/s²"),
+            ("SLOW2", "s²/km²"),
+            ("DEPTH", "km"),
+            ("LENGTH", "km"),
+        ],
+    )
+    def test_km_grids_of_another_unit_are_refused(self, tmp_path, grid_type, old):
+        """A grid in the files' units, as earlier versions gave and saved
+        them, is refused: written as SI it would be wrong by 1000."""
+        si = linear(grid_type=grid_type) + 1.0
+        si = si.assign_attrs(linear(grid_type=grid_type).attrs)
+        km = si.assign_attrs(units=old)
+        with pytest.raises(ValueError, match=f"{grid_type} grids are in .*{old}"):
+            G.check_grid(km)
+        with pytest.raises(ValueError, match="convert the values"):
+            sio.write_grid(km, tmp_path / "g.P.mod", format="nonlinloc.grid")
+        assert not list(tmp_path.iterdir())
+        # without the attr, the grid convention's SI holds
+        bare = si.copy()
+        del bare.attrs["units"]
+        assert G.check_grid(bare) is bare
+
+    def test_km_grids_saved_to_netcdf_are_refused(self, tmp_path):
+        """The way an old grid arrives: NetCDF of an earlier version."""
+        km = linear(grid_type="VELOCITY") + 1.0
+        km = km.assign_attrs(linear(grid_type="VELOCITY").attrs)
+        sio.write_grid(km, tmp_path / "old.nc")
+        old = xr.load_dataset(tmp_path / "old.nc")
+        (name,) = old.data_vars
+        old[name].attrs["units"] = "km/s"
+        old.to_netcdf(tmp_path / "km.nc")
+        km = sio.read_grid(tmp_path / "km.nc").load()
+        with pytest.raises(ValueError, match="VELOCITY grids are in m/s"):
+            sio.write_grid(km, tmp_path / "g.P.mod", format="nonlinloc.grid")
 
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
     @pytest.mark.parametrize("mmap", [True, False])

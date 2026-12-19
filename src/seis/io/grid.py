@@ -8,14 +8,15 @@ NonLinLoc grid files: ``<root>.hdr`` (text header) and ``<root>.buf``
 ``time`` and ``angles`` for a paired travel-time grid); `write_grid()`
 replaces each file atomically, one after the other (a reader between them
 can see a new header with an old buffer, or new times with old angles).
-Coordinates are metres (the headers' km converted). The values are the
-one exception to seis's SI units: they stay as the file holds them, in
-the units of the grid type (``attrs["units"]``: ``TIME`` s, ``VELOCITY``
-km/s, ``SLOWNESS`` s/km, ...), so that they can be memory-mapped without
-a copy; read a velocity model with `seis.io.read_velocity_model()`,
-which returns m/s. The usual route is
-`seis.io.read_grid()` and `seis.io.write_grid()`, which detect this
-format.
+Coordinates are metres (the headers' km converted) and values are SI
+(``attrs["units"]``). The grid types whose files are in km (``VELOCITY``,
+``SLOWNESS``, ``VEL2``, ``SLOW2``, ``DEPTH`` and ``LENGTH``) are converted,
+which takes a copy instead of a map; the values of every other type are
+the file's. ``PROB_DENSITY`` is the one type that is then not SI: NLLoc's
+files hold a density per km³. Read a velocity model with
+`seis.io.read_velocity_model()`, which gives ``vp`` and ``vs`` in m/s
+whatever the model's grid type. The usual route is `seis.io.read_grid()`
+and `seis.io.write_grid()`, which detect this format.
 """
 
 from __future__ import annotations
@@ -45,7 +46,9 @@ def read_grid(path, *, mmap: bool = True, phase: str | None = None):
     the values are SI (``attrs["units"]``): the grid types whose files are
     in km (``VELOCITY`` km/s, ``SLOWNESS`` s/km, ``VEL2``, ``SLOW2``,
     ``DEPTH`` and ``LENGTH``) are converted as they are read, a copy in the
-    file's float type; every other type is the file's values.
+    file's float type; every other type is the file's values, which for
+    ``PROB_DENSITY`` are densities per km³. The ``.buf`` file must be
+    little-endian, as NonLinLoc writes it on every platform seis supports.
 
     Parameters
     ----------
@@ -90,8 +93,9 @@ def write_grid(grid: xr.DataArray | xr.Dataset, path) -> None:
     (float32 as ``FLOAT``, float64 as ``DOUBLE``), streamed without a copy;
     the grid types whose files are in km (``VELOCITY`` km/s, ``SLOWNESS``
     s/km, ``VEL2``, ``SLOW2``, ``DEPTH`` and ``LENGTH``) are converted to
-    the file's units first, a copy. Coordinates are metres, the header holds
-    the files' km.
+    the file's units first, a copy, and are refused if ``attrs["units"]``
+    names another unit. Coordinates are metres, the header holds the files'
+    km.
     Each file is written to a temporary file and renamed over the old one,
     so a grid read from ``path`` (memory-mapped) can be written back to it
     (on Windows this needs POSIX rename semantics: NTFS, Windows 10 1607 or

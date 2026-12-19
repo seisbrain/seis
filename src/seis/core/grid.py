@@ -26,9 +26,12 @@ location PDFs) is a DataArray that follows one convention, checked by
   ``LENGTH`` m), whatever the file holds: the grid types whose NonLinLoc
   files are in km (``VELOCITY``, ``SLOWNESS``, ``VEL2``, ``SLOW2``,
   ``DEPTH``, ``LENGTH``) are converted as they are read, a copy in the
-  file's float type, and back as they are written. Every other type is
-  memory-mapped as the file holds it. Angle grids hold NonLinLoc's packed
-  float32 angle words.
+  file's float type, and back as they are written, and must not name
+  another unit. Every other type is memory-mapped as the file holds it:
+  angle grids hold NonLinLoc's packed float32 angle words, and the
+  ``PROB_DENSITY`` files of NLLoc's grid search a density per km³ (not
+  SI), where `seis.locate.nonlinloc.pdf_grid()` gives its logarithm, per
+  m³.
 - **attrs**: ``grid_type`` (one of `GRID_TYPES`), ``spacing``,
   ``projection`` (the lossless text of `~~seis.core.proj.Projection`,
   see `projection_of()`), ``nll_transform`` (NonLinLoc's ``TRANSFORM``
@@ -320,6 +323,15 @@ def check_grid(grid):
         raise ValueError(
             f"attrs['grid_type'] must be one of {GRID_TYPES}, not {grid_type!r}"
         )
+    if grid_type in _FILE_POWERS:
+        # (another unit would be scaled as SI when the grid is written; grids
+        # saved by earlier versions name the files' km/s, s/km, ...)
+        unit = _UNITS[grid_type]
+        if attrs.get("units", unit) != unit:
+            raise ValueError(
+                f"{grid_type} grids are in {unit}, not attrs['units'] = "
+                f"{attrs['units']!r}: convert the values and set the attr"
+            )
     want = DIMS_2D if grid_type in _TWO_D else DIMS_3D
     if grid.dims != want:
         raise ValueError(f"{grid_type} grids have dims {want}, not {grid.dims}")
@@ -735,13 +747,18 @@ def grid_header(grid: xr.DataArray) -> str:
 
 def _scaled(values: np.ndarray, power: int) -> np.ndarray:
     """``values`` times ``1000 ** power``, a copy in their float type,
-    computed in float64: a float32 times 1000 or 10^6 is exact there, so it
-    is rounded once, to the float32 nearest the exact product; a quotient
-    is within one unit in the last place."""
-    factor = 1000.0 ** abs(power)
-    v = np.asarray(values, dtype=np.float64)
-    out = v * factor if power > 0 else v / factor
-    return out.astype(values.dtype)
+    computed in float64 (by numpy in small blocks, with no float64 copy of
+    the grid): a float32 times 1000 or 10^6 is exact there, so it is rounded
+    once, to the float32 nearest the exact product; a quotient is within one
+    unit in the last place."""
+    scale = np.multiply if power > 0 else np.divide
+    return scale(
+        values,
+        1000.0 ** abs(power),
+        out=np.empty_like(values),
+        dtype=np.float64,
+        casting="same_kind",
+    )
 
 
 def _root(path) -> Path:

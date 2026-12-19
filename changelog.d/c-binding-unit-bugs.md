@@ -8,5 +8,6 @@
 
 ### Changed
 
-- NonLinLoc velocity, slowness, depth and length grids read in SI: `sio.read_grid` gives `VELOCITY` grids in m/s, `SLOWNESS` in s/m, `VEL2` in m²/s², `SLOW2` in s²/m², and `DEPTH` and `LENGTH` in m (`attrs["units"]` says so). `sio.write_grid` takes them in SI and writes NonLinLoc's km units. These grids are read into memory in the file's float type, not memory-mapped. Travel-time, angle and every other grid type are mapped as before, and `sio.read_velocity_model` gives the same m/s as before.
+- NonLinLoc velocity, slowness, depth and length grids read in SI: `sio.read_grid` gives `VELOCITY` grids in m/s, `SLOWNESS` in s/m, `VEL2` in m²/s², `SLOW2` in s²/m², and `DEPTH` and `LENGTH` in m (`attrs["units"]` says so). `sio.write_grid` takes them in SI and writes NonLinLoc's km units. A grid of one of these types whose `attrs["units"]` names another unit, such as one that an earlier version saved to NetCDF in km/s, is refused with a `ValueError`. These grids are read into memory in the file's float type, not memory-mapped. Travel-time, angle and every other grid type are mapped as before, and `sio.read_velocity_model` gives the same m/s as before.
+- 3D velocity models (`core.velocity.check_velocity_grid`) also take `VELOCITY` grids for `vp` and `vs`, now that those are in m/s.
 - NonLinLoc's search summary is in SI: in the `search_info` of `nll.locate_arrays` and the origin comments of `nll.locate`, `smallestNodeSide` is in m, and `oct_tree_integral` and `scatter_volume` are in m³ (they were in km and km³).

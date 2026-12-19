@@ -108,6 +108,10 @@ def test_hyp_with_a_global_transform_is_refused():
     # the second of two events
     with pytest.raises(ValueError, match="TRANSFORM GLOBAL"):
         nll.io.read_hyp(text=HYP + text)
+    # after another transform in the same block
+    for both in (f"{line}\nTRANSFORM  GLOBAL", f"TRANSFORM  GLOBAL\n{line}"):
+        with pytest.raises(ValueError, match="TRANSFORM GLOBAL"):
+            nll.io.read_hyp(text=HYP.replace(line, both))
 
 
 def test_hyp_maximum_likelihood_and_sed_lines_in_metres():

@@ -456,23 +456,31 @@ def test_search_info_is_a_text_column(synthetic, two):
     assert info[0].as_py() == text[0] == info.to_pylist()[0]
 
 
-def test_search_info_is_in_metres(synthetic, two):
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("num_scatter", [200, 0])
+def test_search_info_is_in_metres(synthetic, two, num_scatter, legacy):
     """The lengths of ``search_info`` and of the origins' comments are m
-    and m³: the smallest node side is that of the pdf's smallest cell, the
-    integral (of the pdf relative to its maximum) the inverse of the
-    density at the maximum, and the scatter volume that of sampled cells."""
-    kw = dict(keep_pdf=True, num_scatter=200)
+    and m³, rebuilt from the pdf's cells: the smallest node side, the
+    integral of the likelihood relative to its maximum, and the scatter
+    volume, that integral over the cells sampled, the likeliest first."""
+    kw = dict(keep_pdf=True, num_scatter=num_scatter, legacy_nonlinloc=legacy)
     out, res = with_arrays(quiet_locate, two, synthetic, **kw)
     for k, text in enumerate(res["search_info"].to_pylist()):
         fields = text.split()
         info = dict(zip(fields[1::2], fields[2::2], strict=True))
-        sides = res["pdf"][res["pdf_event"] == k, 3:6]
+        pdf = res["pdf"][res["pdf_event"] == k]
+        sides, density = pdf[:, 3:6], np.exp(pdf[:, 6])  # (m, m⁻³)
         smallest = [float(v) for v in info["smallestNodeSide"].split("/")]
         np.testing.assert_allclose(smallest, sides.min(axis=0), rtol=0, atol=5e-7)
         integral = float(info["oct_tree_integral"])
-        assert integral * res["prob_max"][k] == pytest.approx(1.0, rel=1e-6)
-        volume = float(info["scatter_volume"])
-        assert sides.prod(axis=1).min() <= volume <= sides.prod(axis=1).sum()
+        assert integral * density.max() == pytest.approx(1.0, rel=1e-6)
+        if num_scatter:
+            cells = integral * density * sides.prod(axis=1)  # (m³, by likelihood)
+            sampled = np.cumsum(cells[::-1])
+            volume = float(info["scatter_volume"])
+            assert np.abs(sampled / volume - 1.0).min() < 2e-6
+        else:
+            assert "scatter_volume" not in info
         assert text in out[k].preferred_origin().comments[0].text
 
 

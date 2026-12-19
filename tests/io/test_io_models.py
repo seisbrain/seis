@@ -299,9 +299,15 @@ def _write_model_grids(folder: Path, model: xr.Dataset, p_type: str = "SLOW_LEN"
         "SLOW2": 1 / (vp * vp),
         "SLOW2_METERS": 1 / (vp * vp),
     }[p_type]
-    agrid.write_grid(
-        values.assign_attrs(vp.attrs, grid_type=p_type), folder / "m.P.mod"
-    )
+    units = {
+        "SLOW_LEN": "s",
+        "SLOWNESS": "s/m",
+        "VEL2": "m²/s²",
+        "SLOW2": "s²/m²",
+        "SLOW2_METERS": "s²/m²",
+    }.get(p_type, "m/s")
+    attrs = {**vp.attrs, "grid_type": p_type, "units": units}
+    agrid.write_grid(values.assign_attrs(attrs), folder / "m.P.mod")
     agrid.write_grid(
         model["vs"].astype("float32").assign_attrs(grid_type="VELOCITY_METERS"),
         folder / "m.S.mod",
@@ -359,7 +365,8 @@ def test_model_grids_errors(tmp_path):
     got = sio.read_velocity_model(tmp_path / "p")
     assert set(got.data_vars) == {"vp"}
     # not a model grid type
-    agrid.write_grid(model["vp"].assign_attrs(grid_type="LENGTH"), tmp_path / "t.P.mod")
+    length = model["vp"].assign_attrs(grid_type="LENGTH", units="m")
+    agrid.write_grid(length, tmp_path / "t.P.mod")
     assert not _sniff(tmp_path / "t")
     with pytest.raises(ValueError, match="not a velocity model grid"):
         sio.read_velocity_model(tmp_path / "t", format="nonlinloc.model")

@@ -355,6 +355,15 @@ def test_singular_values_are_of_hypoinverse_scaled_derivatives():
     s = out["singular_values"][0]
     assert np.count_nonzero(s) == 4  # depth solved for
     np.testing.assert_allclose(s, np.linalg.svd(a, compute_uv=False), rtol=1e-9)
+    # `eigtol` is on the same scale: only singular values above it count
+    assert out["n_free"].tolist() == [4]
+    for n in (3, 2, 1):
+        cut = float(np.sqrt(s[n - 1] * s[n]))
+        assert s[n] < cut < s[n - 1]
+        few = locate_arrays(**data, p_model=model, **{**TIGHT, "eigtol": cut})
+        kept = few["singular_values"][0] > cut
+        assert few["n_free"].tolist() == [np.count_nonzero(kept)]
+        assert few["n_free"][0] < 4
 
 
 def station_table(dataset, elevation) -> pd.DataFrame:

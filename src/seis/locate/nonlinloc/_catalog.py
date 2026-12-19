@@ -14,13 +14,12 @@ import numpy as np
 import pandas as pd
 
 from seis.core import tables as T
-from seis.core import warnings as aw
-from seis.core._uncertainty import ONE_SIGMA, standard_deviation
+from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import EARTH_RADIUS, metres_to_degrees
 from seis.core.grid import station_label
 from seis.core.proj import Projection
-from seis.core.select import phase_picks, seed_ids
-from seis.core.stations import StationLookup, StationsLike, warn_split_positions
+from seis.core.select import located_picks
+from seis.core.stations import StationsLike, warn_split_positions
 from seis.core.times import to_datetime64
 from seis.locate import _delays
 from seis.locate.nonlinloc._warnings import MissingStationWarning, PickSkippedWarning
@@ -35,80 +34,23 @@ M_PER_DEG = math.pi * EARTH_RADIUS / 180.0
 def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
     """
     The usable P and S picks of the events of ``tables``
-    (`seis.core.select.phase_picks()`), in event order and, within an
-    event, in pick order, with ``event`` (row of ``tables.events``),
-    ``label`` (the grid label of its receiver,
-    `seis.core.stations.StationLookup`, so a pick keeps its own codes)
-    and ``error`` (s): the pick's uncertainty as one standard deviation
-    (`seis.core._uncertainty.standard_deviation()` of its confidence
-    level) when finite and above 0, ``uncertainty`` when missing or 0.
-    Picks without a time, on channels without coordinates or with an
-    infinite or negative uncertainty are left out with a warning each.
+    (`seis.core.select.located_picks()`, which names the others in
+    warnings), in event order and, within an event, in pick order, with
+    ``label`` (the grid label of its receiver, so a pick keeps its own
+    codes) and ``error`` (s): the pick's uncertainty as one standard
+    deviation when above 0, ``uncertainty`` when missing or 0.
     Also returns the stations of the grids: a channel table with one row
     per label, the receiver of the label's first pick listed first
     (`grid_stations()`).
     """
-    ev = tables.events
-    picks = phase_picks(tables, ("P", "S"), arrivals=False)
-    picks["event"] = pd.Index(ev["event_id"]).get_indexer(picks["event_id"])
-    # to_tables gives every pick an event row
-    assert (picks["event"] >= 0).all(), "picks without an event row"
-    # Tables given as such may list picks in any order.
-    order = np.argsort(picks["event"].to_numpy(), kind="stable")
-    picks = picks.iloc[order].reset_index(drop=True)
-    timed = picks["time"].notna().to_numpy()
-    lookup = StationLookup(stations)
-    receiver = lookup.resolve(picks, picks["time"])
-    # a receiver with a NaN latitude has no coordinates
-    found = np.append(lookup.channels["latitude"].notna(), False)[receiver]
-    # the shared rule (seis.core.select.derived_uncertainty) as one sigma:
-    # NaN (not given) and 0 take the default; an infinite or negative value
-    # (which an invalid bound always gives) is an error of the pick
-    unc = standard_deviation(
-        picks["derived_uncertainty"].to_numpy(dtype=np.float64),
-        picks["confidence_level"].to_numpy(dtype=np.float64),
-    )
-    bad = ~np.isnan(unc) & ~(np.isfinite(unc) & (unc >= 0))
-    untimed = picks.loc[~timed, "resource_id"].tolist()
-    aw.warn_events(
-        PickSkippedWarning,
-        "without a time left out",
-        untimed,
-        noun="pick(s)",
-        count=len(untimed),
-    )
-    lost = seed_ids(picks[timed & ~found]).tolist()
-    aw.warn_events(
-        MissingStationWarning,
-        "on channels without coordinates left out",
-        lost,
-        noun="pick(s)",
-        count=len(lost),
-    )
-    # each with its uncertainty as given, and its level
-    rows = timed & found & bad
-    invalid = [
-        f"{r} ({u})" if np.isnan(lv) else f"{r} ({u} at {lv} %)"
-        for r, u, lv in zip(
-            picks.loc[rows, "resource_id"],
-            picks.loc[rows, "derived_uncertainty"],
-            picks.loc[rows, "confidence_level"].to_numpy(dtype=np.float64),
-            strict=True,
-        )
-    ]
-    aw.warn_events(
-        PickSkippedWarning,
-        "with an infinite or negative time uncertainty left out",
-        invalid,
-        noun="pick(s)",
-        count=len(invalid),
-    )
-    use = timed & found & ~bad
-    picks = picks[use].reset_index(drop=True)
-    unc = unc[use]
-    picks["error"] = np.where(unc > 0, unc, uncertainty)
-    picks["receiver"] = receiver[use]
-    return picks, grid_stations(lookup.channels, picks)
+    located = located_picks(tables, stations)
+    located.warn(PickSkippedWarning, MissingStationWarning)
+    use = located.usable
+    picks = located.picks[use].reset_index(drop=True)
+    sigma = located.sigma[use]
+    picks["error"] = np.where(sigma > 0, sigma, uncertainty)
+    picks["receiver"] = located.receiver[use]
+    return picks, grid_stations(located.channels, picks)
 
 
 def grid_stations(channels: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:

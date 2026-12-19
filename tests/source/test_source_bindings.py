@@ -101,7 +101,7 @@ def test_public_array_functions_match_the_bindings():
 @pytest.mark.parametrize(
     ("call", "match"),
     [
-        (lambda: spectra_call(freq_min=-1.0), "freq_min"),
+        (lambda: spectra_call(freqmin=-1.0), "freqmin"),
         (lambda: spectra_call(smooth_width=0.0), "smooth_width"),
         (lambda: spectra_call(motion=3), "motion"),
         (lambda: spectra_call(nope=1), "nope"),

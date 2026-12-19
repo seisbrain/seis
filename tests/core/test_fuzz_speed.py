@@ -263,7 +263,7 @@ def test_pick_table_speed():
     the bound is about 3 times that, so it catches a regression to
     per-value work, not noise.
     """
-    from seis.core._events import pick_table
+    from seis.test.reference._events import pick_table
 
     cat = T.to_obspy(_bench_tables(200, 32))
     assert len(pick_table(cat)) == 6400

@@ -27,18 +27,18 @@ pub struct ArParams {
     /// ``f1``, ``f2``: band-pass corners (Hz).
     pub low: f64,
     pub high: f64,
-    /// ``lta_p``, ``sta_p``: STA/LTA windows of the P search.
-    pub lta_p: f64,
-    pub sta_p: f64,
-    /// ``lta_s``, ``sta_s``: STA/LTA windows of the S search.
-    pub lta_s: f64,
-    pub sta_s: f64,
+    /// ``p_lta``, ``p_sta``: STA/LTA windows of the P search.
+    pub p_lta: f64,
+    pub p_sta: f64,
+    /// ``s_lta``, ``s_sta``: STA/LTA windows of the S search.
+    pub s_lta: f64,
+    pub s_sta: f64,
     /// ``m_p``, ``m_s``: autoregressive orders.
-    pub order_p: usize,
-    pub order_s: usize,
+    pub p_order: usize,
+    pub s_order: usize,
     /// ``l_p``, ``l_s``: prediction-error windows.
-    pub window_p: f64,
-    pub window_s: f64,
+    pub p_window: f64,
+    pub s_window: f64,
     /// ``s_pick``: also pick S.
     pub s_pick: bool,
     /// Reproduce ObsPy 1.5.2.
@@ -51,14 +51,14 @@ impl Default for ArParams {
         Self {
             low: 1.0,
             high: 20.0,
-            lta_p: 1.0,
-            sta_p: 0.1,
-            lta_s: 4.0,
-            sta_s: 1.0,
-            order_p: 2,
-            order_s: 8,
-            window_p: 0.1,
-            window_s: 0.2,
+            p_lta: 1.0,
+            p_sta: 0.1,
+            s_lta: 4.0,
+            s_sta: 1.0,
+            p_order: 2,
+            s_order: 8,
+            p_window: 0.1,
+            s_window: 0.2,
             s_pick: true,
             legacy_obspy: false,
         }
@@ -340,19 +340,19 @@ pub fn ar_aic(
         ));
     }
     let wp = Windows::new(
-        ["sta_p", "lta_p", "window_p", "order_p"],
-        p.sta_p,
-        p.lta_p,
-        p.window_p,
-        p.order_p,
+        ["p_sta", "p_lta", "p_window", "p_order"],
+        p.p_sta,
+        p.p_lta,
+        p.p_window,
+        p.p_order,
         rate,
     )?;
     let ws = Windows::new(
-        ["sta_s", "lta_s", "window_s", "order_s"],
-        p.sta_s,
-        p.lta_s,
-        p.window_s,
-        p.order_s,
+        ["s_sta", "s_lta", "s_window", "s_order"],
+        p.s_sta,
+        p.s_lta,
+        p.s_window,
+        p.s_order,
         rate,
     )?;
     let ndat = z.len();
@@ -612,19 +612,19 @@ mod tests {
                 ..p.clone()
             },
             ArParams {
-                sta_p: 2.0,
+                p_sta: 2.0,
                 ..p.clone()
             },
             ArParams {
-                order_s: 0,
+                s_order: 0,
                 ..p.clone()
             },
             ArParams {
-                window_p: 0.01,
+                p_window: 0.01,
                 ..p.clone()
             },
             ArParams {
-                sta_s: f64::NAN,
+                s_sta: f64::NAN,
                 ..p.clone()
             },
         ] {
@@ -694,12 +694,12 @@ mod tests {
             z in prop::collection::vec(-1e3f64..1e3, 0..400),
             seed in 0u64..100,
             legacy in any::<bool>(),
-            order_s in 1usize..10,
-            window_s in 0.05f64..0.5,
+            s_order in 1usize..10,
+            s_window in 0.05f64..0.5,
         ) {
             let n = noise(z.len(), seed);
             let e = noise(z.len(), seed + 7);
-            let p = ArParams { legacy_obspy: legacy, order_s, window_s, ..Default::default() };
+            let p = ArParams { legacy_obspy: legacy, s_order, s_window, ..Default::default() };
             if let Ok(r) = ar_aic(&z, &n, &e, 100.0, &p) {
                 prop_assert!(r.p.is_none_or(|k| k < z.len()));
                 prop_assert!(r.s.is_none_or(|k| k < z.len()));

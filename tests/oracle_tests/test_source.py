@@ -7,7 +7,7 @@ radiated-energy pieces and the summary statistics. The ObsPy comparisons
 
 The windows have an odd number of samples, where SourceSpec's FFT uses
 every sample (it drops the last one of an even window but keeps the
-frequencies of the full length: see PORTING.md), and ``freq_min`` is a
+frequencies of the full length: see PORTING.md), and ``freqmin`` is a
 frequency of the spectrum, where both log grids start.
 
 SourceSpec 1.8 on a current stack: run with
@@ -124,8 +124,8 @@ def ours(x, signal_first, noise_first, smooth=0.2, n=N):
         [n0],
         [n0 + (n - 1) / RATE],
         [-1],
-        freq_min=3 * RATE / n,
-        freq_max=FMAX,
+        freqmin=3 * RATE / n,
+        freqmax=FMAX,
         smooth_width=smooth,
     )
 
@@ -309,7 +309,7 @@ def test_energy_matches_sourcespec(phase):
         np.ones((1, len(f))),
         *[[x] for x in medium],
         phase=phase,
-        energy_freq_max=20.0,
+        energy_freqmax=20.0,
     )
     assert got["status"][0] == 0
     t_star, fc = got["t_star"][0], got["fc"][0]

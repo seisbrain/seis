@@ -537,10 +537,12 @@ reference:
         - locate.hypodd.STATUS
         - locate.hypodd.CLUSTER_STATUS
         - locate.hypodd.DataDroppedWarning
+        - locate.hypodd.DuplicatePickWarning
         - locate.hypodd.EventSkippedWarning
         - locate.hypodd.HypoddWarning
         - locate.hypodd.MissingStationWarning
         - locate.hypodd.NotRelocatedWarning
+        - locate.hypodd.PickSkippedWarning
     - subtitle: HypoDD files
       desc: read_inputs gives the keywords of relocate_tables; the other readers give one file as written.
       contents:

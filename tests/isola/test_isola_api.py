@@ -26,6 +26,7 @@ from isola_helpers import (
 import seis
 import seis.source.isola as isola
 from seis.core import tables as T
+from seis.core.stations import channel_table
 
 
 def tensor_of(fm) -> np.ndarray:
@@ -224,9 +225,12 @@ def test_posterior_spread_of_the_grid():
     assert np.isnan(stats["depth"]) and np.isnan(stats["time"])
 
 
-def test_station_settings_and_warnings():
+def test_station_settings_and_warnings(monkeypatch):
     """Unknown and incomplete stations are left out with warnings; the
-    settings weigh components and set bands."""
+    settings weigh components and set each station's band (``freqmin``,
+    ``freqmax``; NaN for the function's)."""
+    from seis.source.isola import _catalog as IC
+
     d = dataset()
     stream = d.stream.select(station="A", component="[ZN]") + d.stream.select(
         station="[BCDE]"
@@ -237,9 +241,17 @@ def test_station_settings_and_warnings():
             "station": ["A", "B", "C", "D", "Q"],
             "use_e": [True, False, True, True, True],
             "weight": [1.0, 2.0, 1.0, 1.0, 1.0],
-            "freq_max": [np.nan, 0.08, np.nan, np.nan, np.nan],
+            "freqmin": [0.03, np.nan, np.nan, 0.04, np.nan],
+            "freqmax": [np.nan, 0.08, np.nan, 0.09, np.nan],
         }
     )
+    built, original = [], IC.records
+
+    def keep(*args, **kwargs):
+        built.append(original(*args, **kwargs))
+        return built[-1]
+
+    monkeypatch.setattr(IC, "records", keep)
     with (
         pytest.warns(isola.MissingStationWarning, match="XX.Q"),
         pytest.warns(isola.MissingWaveformWarning, match="XX.A"),
@@ -256,6 +268,11 @@ def test_station_settings_and_warnings():
     fm = out[0].preferred_focal_mechanism()
     assert fm.moment_tensor.data_used[0].station_count == 3
     assert len(fm.waveform_id) == 8  # B without E
+    # B, C and D, in that order, with their own bands where given
+    (rec,) = built
+    assert rec.stations["station"].tolist() == ["B", "C", "D"]
+    np.testing.assert_array_equal(rec.freqmin, [0.02, 0.02, 0.04])
+    np.testing.assert_array_equal(rec.freqmax, [0.08, 0.1, 0.09])
 
 
 def test_skipped_events_and_poor_fits():
@@ -351,7 +368,7 @@ def test_store_from_the_velocity_model():
     assert fm.moment_tensor.variance_reduction > 95.0
     with pytest.warns(isola.EventSkippedWarning, match="quarter"):
         isola.moment_tensors(
-            catalog(), STATIONS, MODEL, d.stream, **(QUICK | dict(freq_max=0.9))
+            catalog(), STATIONS, MODEL, d.stream, **(QUICK | dict(freqmax=0.9))
         )
 
 
@@ -551,7 +568,7 @@ def test_regional_store_at_1_hz(monkeypatch):
         receiver_depths=[0.0],
         sampling_rate=1.0,
         duration=300.0,
-        freq_max=0.1,
+        freqmax=0.1,
         height=4000.0,
         where="event x",
         names=["XX.A"],
@@ -568,8 +585,8 @@ def test_regional_store_at_1_hz(monkeypatch):
 @pytest.mark.parametrize(
     ("kw", "match"),
     [
-        (dict(freq_min=-1.0), "freq_min"),
-        (dict(freq_min=0.2), "below freq_max"),
+        (dict(freqmin=-1.0), "freqmin"),
+        (dict(freqmin=0.2), "below freqmax"),
         (dict(horizontal_spacing=0.0), "horizontal_spacing"),
         (dict(noise_duration=-1.0), "noise_duration"),
         (dict(horizontal_extent=-1.0), "horizontal_extent"),
@@ -676,6 +693,24 @@ def test_noise_covariance_and_receiver_depth():
     np.testing.assert_array_equal(tensor_of(fa), tensor_of(fb))
 
 
+@pytest.mark.parametrize(
+    ("column", "value", "shown"),
+    [
+        ("elevation", np.inf, r"elevation \(inf m\) and burial depth \(0\.0 m\)"),
+        ("elevation", -np.inf, r"elevation \(-inf m\)"),
+        ("depth", np.inf, r"burial depth \(inf m\)"),
+    ],
+)
+def test_infinite_elevations_are_errors(column, value, shown):
+    """(They gave a huge finite depth, about 1.8e308 m.)"""
+    stations = channel_table(STATIONS)
+    stations[column] = stations[column].where(stations["station"] != "B", value)
+    with pytest.raises(
+        ValueError, match=rf"station XX\.B: the .*{shown}.*must be finite"
+    ):
+        run(catalog(), stations, dataset().stream, n_samples=0, n_bootstrap=0)
+
+
 def test_records_need_one_rate_and_aligned_components():
     """A station whose components differ in rate or start is left out."""
     d = dataset()
@@ -723,8 +758,8 @@ def _records(traces, inventory, missing, split=None, **kw):
         T0.ns,
         window_length=100.0,
         window_samples=1024,
-        freq_min=0.02,
-        freq_max=0.1,
+        freqmin=0.02,
+        freqmax=0.1,
         datum=0.0,
         receiver_depth=None,
         missing_waveforms=missing,
@@ -783,8 +818,8 @@ def test_noise_records():
             T0.ns,
             window_length=100.0,
             window_samples=1024,
-            freq_min=0.02,
-            freq_max=0.1,
+            freqmin=0.02,
+            freqmax=0.1,
             noise=True,
             noise_duration=noise_duration,
             datum=0.0,

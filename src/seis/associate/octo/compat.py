@@ -480,7 +480,7 @@ def _run(
             "time": out["time"],
             "x": out["x"],
             "y": out["y"],
-            "z": out["z"],
+            "z": out["depth"],
             "picks": out["n_picks"],
         }
     )
@@ -951,6 +951,7 @@ class OctoAssociator:
         out.pop("n_threads", None)
         out.pop("node_log_interval", None)
         _settings(out, "OctoAssociator")
+        limits["depth_range"] = limits.pop("zlim")  # the core's name
         return limits | out
 
     def associate(

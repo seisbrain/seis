@@ -156,7 +156,7 @@ def test_single_trace_input():
         (dict(window_length=0.0), "window_length"),
         (dict(signal_pre_time=-1.0), "signal_pre_time"),
         (dict(noise_pre_time=np.nan), "noise_pre_time"),
-        (dict(freq_min=10.0, freq_max=5.0), "freq"),
+        (dict(freqmin=10.0, freqmax=5.0), "freq"),
         (dict(motion="jerk"), "motion"),
         (dict(clip_samples=-1), "clip_samples"),
         (dict(clip_samples=2.5), "clip_samples"),

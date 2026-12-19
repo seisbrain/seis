@@ -75,8 +75,8 @@ def test_every_check_passes(result):
     assert (not_ok["status"] == "skipped").all()
     assert (result["error"] == "").all()
     assert (result["detail"].str.len() > 0).all()
-    assert (result["seconds"] >= 0).all()
-    assert result.attrs["seconds"] >= result["seconds"].sum()
+    assert (result["duration"] >= 0).all()
+    assert result.attrs["duration"] >= result["duration"].sum()
     assert set(result.attrs["versions"]) == {
         "seis",
         "Python",

@@ -69,7 +69,7 @@ def _above_sea_level_tables():
             "channel": "HHZ",
             "latitude": lat,
             "longitude": lon,
-            "elevation": -stations["z"],
+            "elevation": -stations["depth"],
             "depth": 0.0,
         }
     )
@@ -334,7 +334,7 @@ class TestModelClasses:
 class TestStationTables:
     """One table per station, in m (`station_tables`, `StationTables`)."""
 
-    def test_tables_serve_zlim_at_every_station(self, tmp_path):
+    def test_tables_serve_the_depth_range_at_every_station(self, tmp_path):
         channels = pd.DataFrame(
             {
                 "network": "XX",
@@ -351,7 +351,7 @@ class TestStationTables:
             depth=[-2500.0, 5000.0], vp=[4000.0, 6000.0], vs=[2300.0, 3500.0]
         )
         tables = po.station_tables(
-            model, channels, xdist=20000.0, zlim=(-2500.0, 8000.0), delta=500.0
+            model, channels, xdist=20000.0, depth_range=(-2500.0, 8000.0), delta=500.0
         )
         assert sorted(tables.tables) == ["XX.A.", "XX.B."]
         # the deepest receiver (400 m above sea level) needs 2100 m above it
@@ -359,7 +359,7 @@ class TestStationTables:
         resolved = po.resolve_model(tables, ["XX.B.", "XX.A."], tolerance=1.0)
         assert resolved.kind == "station_tables"
         np.testing.assert_array_equal(resolved.z_padding_thickness, 2500.0)
-        # every depth of zlim at every station, within xdist
+        # every depth of depth_range at every station, within xdist
         z = np.array([-2500.0, 0.0, 8000.0])
         for i, sz in enumerate((-400.0, -2000.0)):
             for x in (0.0, 20000.0):
@@ -389,13 +389,26 @@ class TestStationTables:
         back = po.StationTables.read(tmp_path / "t")
         assert back.n_padding == 5 and sorted(back.tables) == ["XX.A.", "XX.B."]
         assert "2 stations" in repr(back)
+        # with an id column it is still a channel table: its depth is the
+        # burial depth, not the receiver's
+        same = po.station_tables(
+            model,
+            channels.assign(id="X"),
+            xdist=20000.0,
+            depth_range=(-2500.0, 8000.0),
+            delta=500.0,
+        )
+        assert same.n_padding == 5 and sorted(same.tables) == ["XX.A.", "XX.B."]
 
-    def test_top_of_zlim_at_a_whole_number_of_nodes(self):
-        """A station 800 m down and zlim[0] 1000 m (one node) above it: the
-        top of zlim is served whatever the rounding of the km conversion."""
+    def test_top_of_depth_range_at_a_whole_number_of_nodes(self):
+        """A station 800 m down and depth_range[0] 1000 m (one node) above
+        it: the top of depth_range is served whatever the rounding of the km
+        conversion."""
         frame = pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]})
-        stations = pd.DataFrame({"id": ["A"], "z": [800.0]})
-        tables = po.station_tables(frame, stations, xdist=5000.0, zlim=(-200.0, 5000.0))
+        stations = pd.DataFrame({"id": ["A"], "depth": [800.0]})
+        tables = po.station_tables(
+            frame, stations, xdist=5000.0, depth_range=(-200.0, 5000.0)
+        )
         model = tables.model(["A"], 1.0)
         x = np.array([0.0, 5000.0])
         for depth in (-200.0, 5000.0):
@@ -407,52 +420,52 @@ class TestStationTables:
         """Tables written over others leave none of the old stations, which
         would be read with the new padding."""
         frame = pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]})
-        two = pd.DataFrame({"id": ["A", "B"], "z": [0.0, 0.0]})
-        kw = dict(xdist=5000.0, zlim=(0.0, 5000.0))
+        two = pd.DataFrame({"id": ["A", "B"], "depth": [0.0, 0.0]})
+        kw = dict(xdist=5000.0, depth_range=(0.0, 5000.0))
         po.station_tables(frame, two, **kw).write(tmp_path)
         (tmp_path / "notes.txt").write_text("kept")
-        po.station_tables(frame, two[:1], **kw | {"zlim": (-2000.0, 5000.0)}).write(
-            tmp_path
-        )
+        po.station_tables(
+            frame, two[:1], **kw | {"depth_range": (-2000.0, 5000.0)}
+        ).write(tmp_path)
         back = po.StationTables.read(tmp_path)
         assert sorted(back.tables) == ["A"] and back.n_padding == 3
         assert (tmp_path / "notes.txt").read_text() == "kept"
 
     def test_projected_stations(self):
-        """The stations of associate_tables (id, z) give the same tables."""
+        """The stations of associate_tables (id, depth) give the same tables."""
         model = layered_model(depth=[-1000.0], vp=[6000.0], vs=[3500.0])
         stations = pd.DataFrame(
-            {"id": ["A", "B"], "x": 0.0, "y": 0.0, "z": [-800.0, 200.0]}
+            {"id": ["A", "B"], "x": 0.0, "y": 0.0, "depth": [-800.0, 200.0]}
         )
         tables = po.station_tables(
-            model, stations, xdist=5000.0, zlim=(-1000.0, 3000.0)
+            model, stations, xdist=5000.0, depth_range=(-1000.0, 3000.0)
         )
         assert tables.n_padding == 2  # 1200 m above the deepest, in 1000 m nodes
         assert (tables.tables["A"].nz, tables.tables["B"].nz) == (7, 6)
 
     def test_errors(self):
         model = layered_model(depth=[0.0], vp=[6000.0], vs=[3500.0])
-        stations = pd.DataFrame({"id": ["A", "A"], "z": [0.0, 0.0]})
+        stations = pd.DataFrame({"id": ["A", "A"], "depth": [0.0, 0.0]})
         with pytest.raises(ValueError, match="unique"):
-            po.station_tables(model, stations, xdist=5000.0, zlim=(0.0, 3000.0))
+            po.station_tables(model, stations, xdist=5000.0, depth_range=(0.0, 3000.0))
         one = stations.iloc[:1]
         with pytest.raises(ValueError, match="increasing"):
-            po.station_tables(model, one, xdist=5000.0, zlim=(3000.0, 0.0))
+            po.station_tables(model, one, xdist=5000.0, depth_range=(3000.0, 0.0))
         with pytest.raises(ValueError, match="deepest station"):
             po.station_tables(
-                model, one.assign(z=4000.0), xdist=5000.0, zlim=(0.0, 3000.0)
+                model, one.assign(depth=4000.0), xdist=5000.0, depth_range=(0.0, 3000.0)
             )
-        with pytest.raises(ValueError, match="elevation"):
+        with pytest.raises(ValueError, match="every station needs a depth"):
             po.station_tables(
-                model, one.assign(z=np.nan), xdist=5000.0, zlim=(0.0, 3000.0)
+                model, one.assign(depth=np.nan), xdist=5000.0, depth_range=(0.0, 3000.0)
             )
         with pytest.raises(ValueError, match="xdist"):
-            po.station_tables(model, one, xdist=0.0, zlim=(0.0, 3000.0))
+            po.station_tables(model, one, xdist=0.0, depth_range=(0.0, 3000.0))
         with pytest.raises(TypeError, match="station_tables: model"):
-            po.station_tables(3.0, one, xdist=5000.0, zlim=(0.0, 3000.0))
+            po.station_tables(3.0, one, xdist=5000.0, depth_range=(0.0, 3000.0))
         with pytest.raises(ValueError, match="negative"):
             po.StationTables({}, -1)
-        tables = po.station_tables(model, one, xdist=5000.0, zlim=(0.0, 3000.0))
+        tables = po.station_tables(model, one, xdist=5000.0, depth_range=(0.0, 3000.0))
         with pytest.raises(ValueError, match="station ids"):
             po.resolve_model(tables)
         with pytest.raises(ValueError, match=r"\['B'\]"):
@@ -598,7 +611,7 @@ class TestArraysAndFrames:
         events, assignments = po.associate_tables(
             picks, stations, (VP_M, VS_M), tolerance=1.0, **limits_m(stations), **SMALL
         )
-        assert list(events.columns) == ["idx", "time", "x", "y", "z", "n_picks"]
+        assert list(events.columns) == ["idx", "time", "x", "y", "depth", "n_picks"]
         assert events["time"].dtype == "datetime64[ns]"
         assert len(events) == len(truth)
         rows = match(events, truth)
@@ -668,31 +681,33 @@ class TestArraysAndFrames:
         a model from the stations' height: every event is found there."""
         stations, picks, truth = _above_sea_level()
         model = layered_model(depth=[-2000.0], vp=[VP_M], vs=[VS_M])
-        config = limits_m(stations, zlim=(-2000.0, 10000.0)) | SMALL | ABOVE
+        config = limits_m(stations, depth_range=(-2000.0, 10000.0)) | SMALL | ABOVE
         events, _ = po.associate_tables(picks, stations, model, **config)
         rows = match(events, truth)
         assert np.all(rows >= 0) and len(events) == len(truth)
         found = events.iloc[rows]
-        assert np.all(found["z"] < 0)
-        np.testing.assert_allclose(found["z"], truth["z"], atol=750.0)
+        assert np.all(found["depth"] < 0)
+        np.testing.assert_allclose(found["depth"], truth["depth"], atol=750.0)
         # a model from sea level has no times up there
         low = layered_model(depth=[0.0], vp=[VP_M], vs=[VS_M])
-        with pytest.raises(ValueError, match=r"zlim\[0\] = -2000.0 m is above the top"):
+        with pytest.raises(
+            ValueError, match=r"depth_range\[0\] = -2000.0 m is above the top"
+        ):
             po.associate_tables(picks, stations, low, **config)
         # a station below the table's top with sources above it: refused
         # above sea level, PyOcto's approximation kept below (boreholes)
         valley = stations.assign(
-            z=np.where(stations.index == 0, -1000.0, stations["z"])
+            depth=np.where(stations.index == 0, -1000.0, stations["depth"])
         )
         with pytest.raises(ValueError, match=r"reaches above 1 station\(s\) below"):
             po.associate_tables(picks, valley, model, **config)
-        lower = config | {"zlim": (-1000.0, 10000.0)}
+        lower = config | {"depth_range": (-1000.0, 10000.0)}
         assert len(po.associate_tables(picks, valley, model, **lower)[0]) > 0
         # ... unless that station has no picks
         unpicked = picks[picks["station"] != stations["id"][0]]
         assert len(po.associate_tables(unpicked, valley, model, **config)[0]) > 0
-        borehole = stations.assign(z=np.where(stations.index == 0, 200.0, 0.0))
-        sea = limits_m(stations, zlim=(0.0, 10000.0)) | SMALL
+        borehole = stations.assign(depth=np.where(stations.index == 0, 200.0, 0.0))
+        sea = limits_m(stations, depth_range=(0.0, 10000.0)) | SMALL
         assert len(po.associate_tables(picks, borehole, low, **sea)[0]) > 0
         with pytest.raises(ValueError, match="location model's travel-time table"):
             po.associate_tables(picks, stations, model, location_model=low, **config)
@@ -706,17 +721,17 @@ class TestArraysAndFrames:
         stations, picks, _ = _above_sea_level()
         frame = pd.DataFrame({"depth": [0.0], "vp": [VP_M], "vs": [VS_M]})
         model = po.station_tables(
-            frame, stations, xdist=60000.0, zlim=(-3000.0, 13000.0), delta=500.0
+            frame, stations, xdist=60000.0, depth_range=(-3000.0, 13000.0), delta=500.0
         )
         tables = po.resolve_model(model, stations["id"].tolist())
         np.testing.assert_array_equal(tables.z_padding_thickness, 1500.0)
-        config = limits_m(stations, zlim=(-3000.0, 10000.0)) | SMALL | ABOVE
+        config = limits_m(stations, depth_range=(-3000.0, 10000.0)) | SMALL | ABOVE
         assert len(po.associate_tables(picks, stations, model, **config)[0]) > 0
-        high = config | {"zlim": (-3600.0, 10000.0)}
+        high = config | {"depth_range": (-3600.0, 10000.0)}
         msg = (
-            r"zlim\[0\] = -3600.0 m is above the top of the velocity model's "
+            r"depth_range\[0\] = -3600.0 m is above the top of the velocity model's "
             r"travel-time tables of 36 station\(s\).*deepest top is -3500.0 m.*"
-            r"station_tables\(\.\.\., zlim=\(-3600.0"
+            r"station_tables\(\.\.\., depth_range=\(-3600.0"
         )
         with pytest.raises(ValueError, match=msg):
             po.associate_tables(picks, stations, model, **high)
@@ -725,17 +740,25 @@ class TestArraysAndFrames:
                 picks, stations, (VP_M, VS_M), location_model=model, **high
             )
         # one station lower: only its table falls short
-        low = stations.assign(z=np.where(stations.index == 0, -1000.0, stations["z"]))
+        low = stations.assign(
+            depth=np.where(stations.index == 0, -1000.0, stations["depth"])
+        )
         with pytest.raises(ValueError, match=r"of 1 station\(s\).*top is -2500.0 m"):
             po.associate_tables(picks, low, model, **config)
         # a model without a table per station: the associator's error
         with pytest.raises(ValueError, match="one table per station"):
             po.associate_tables(picks, stations, model.model(["XX.S000."], 1.0), **high)
         # a station without picks needs no travel times: the same events
-        extra = pd.DataFrame({"id": ["XX.SEA."], "x": [0.0], "y": [0.0], "z": [0.0]})
+        extra = pd.DataFrame(
+            {"id": ["XX.SEA."], "x": [0.0], "y": [0.0], "depth": [0.0]}
+        )
         more_stations = pd.concat([stations, extra], ignore_index=True)
         more_model = po.station_tables(
-            frame, more_stations, xdist=60000.0, zlim=(-3000.0, 13000.0), delta=500.0
+            frame,
+            more_stations,
+            xdist=60000.0,
+            depth_range=(-3000.0, 13000.0),
+            delta=500.0,
         )
         events, _ = po.associate_tables(picks, stations, model, **config)
         more, _ = po.associate_tables(picks, more_stations, more_model, **config)
@@ -746,10 +769,49 @@ class TestArraysAndFrames:
         lim, model = limits_m(stations), (VP_M, VS_M)
         with pytest.raises(TypeError, match="unexpected keyword argument"):
             po.associate_tables(picks, stations, model, **lim, bogus=1)
+        with pytest.raises(TypeError, match="'zlim': use depth_range"):
+            po.associate_tables(picks, stations, model, **lim, zlim=(0.0, 1e4))
         with pytest.raises(ValueError, match="unique"):
             po.associate_tables(picks, pd.concat([stations, stations]), model, **lim)
         with pytest.raises(ValueError, match="missing columns"):
             po.associate_tables(picks, stations.drop(columns="x"), model, **lim)
+
+    @pytest.mark.parametrize("function", ["associate_tables", "station_tables"])
+    def test_stations_in_the_columns_of_pyocto_are_refused(self, case_m, function):
+        """A projected station table with PyOcto's z, alone or beside a
+        depth, which is then another one (a channel table's burial depth)."""
+        stations, picks, _ = case_m
+        lim, model = limits_m(stations), (VP_M, VS_M)
+        for table in (
+            stations.rename(columns={"depth": "z"}),
+            stations.assign(z=-1000.0, depth=0.0),
+        ):
+            with pytest.raises(ValueError, match="the column 'depth', not 'z'"):
+                if function == "associate_tables":
+                    po.associate_tables(picks, table, model, **lim)
+                else:
+                    layers = layered_model([0.0], [VP_M], [VS_M])
+                    kw = dict(xdist=1e4, depth_range=(0.0, 1e4))
+                    po.station_tables(layers, table, **kw)
+
+    def test_channel_tables_are_refused(self, case_m):
+        """A channel table's depth is the burial depth, not the receiver's
+        depth below sea level: a table that looks like one is refused, with
+        the column to build."""
+        stations, picks, _ = case_m
+        lim, model = limits_m(stations), (VP_M, VS_M)
+        msg = r"looks like a channel table.*-seis\.core\.stations\.receiver_elevation"
+        geographic = stations.assign(latitude=40.0, longitude=-112.0, elevation=0.0)
+        undepthed = stations.drop(columns="depth").assign(elevation=0.0)
+        for table in (geographic, undepthed, stations.assign(longitude=-112.0)):
+            with pytest.raises(ValueError, match=msg):
+                po.associate_tables(picks, table, model, **lim)
+        # an elevation beside the depth is not a channel table's
+        both = stations.assign(elevation=-stations["depth"])
+        assert len(po.associate_tables(picks, both, model, **lim, **SMALL)[0]) > 0
+        # anything but a DataFrame is a TypeError, as before
+        with pytest.raises(TypeError, match="stations must be a pandas DataFrame"):
+            po.associate_tables(picks, dict(stations), model, **lim)
 
     def test_errors_state_si_units(self):
         """Model errors give values in m and m/s; setting errors about
@@ -777,12 +839,18 @@ class TestArraysAndFrames:
             with pytest.raises(ValueError, match=expected):
                 make()
         args = ([0.0], [0.0], [0.0], [], [], [])
-        limits = dict(xlim=(0, 1000), ylim=(0, 1000), zlim=(0, 1000), time_before=1.0)
+        limits = dict(
+            xlim=(0, 1000), ylim=(0, 1000), depth_range=(0, 1000), time_before=1.0
+        )
         model = po.TravelTimeModel.homogeneous(6000.0, 3500.0, 1.0)
         for kw, expected in (
             (
                 dict(xlim=(1000, -1000)),
                 "xlim must be finite with the lower limit first$",
+            ),
+            (
+                dict(depth_range=(1000, -1000)),
+                "depth_range must be finite with the lower limit first$",
             ),
             (dict(min_node_size=-1000.0), "min_node_size must be finite and positive$"),
             (
@@ -806,7 +874,7 @@ class TestArraysAndFrames:
                 model=po.TravelTimeModel.homogeneous(6000.0, 3500.0, 1.0),
                 xlim=(0, 1000),
                 ylim=(0, 1000),
-                zlim=(0, 1000),
+                depth_range=(0, 1000),
                 time_before=1.0,
                 _km=True,
             )
@@ -823,7 +891,7 @@ class TestArraysAndFrames:
                 model=po.TravelTimeModel.homogeneous(6000.0, 3500.0, 1.0),
                 xlim=(0, 1000),
                 ylim=(0, 1000),
-                zlim=(0, 1000),
+                depth_range=(0, 1000),
                 time_before=1.0,
             )
 
@@ -833,7 +901,7 @@ class TestArraysAndFrames:
         args = [
             stations["x"].to_numpy(),
             stations["y"].to_numpy(),
-            stations["z"].to_numpy(),
+            stations["depth"].to_numpy(),
             picks["time"].to_numpy(),
             picks["station"].map(ids).to_numpy(np.int64),
             (picks["phase"] == "S").to_numpy(np.int64),
@@ -845,7 +913,7 @@ class TestArraysAndFrames:
             **SMALL,
             _debug_input_addresses=True,
         )
-        names = ["station_x", "station_y", "station_z", "pick_time", "pick_station"]
+        names = ["station_x", "station_y", "station_depth", "pick_time", "pick_station"]
         for name, arr in zip(names, args, strict=False):
             assert out["_input_addresses"][name] == arr.ctypes.data
 
@@ -879,7 +947,7 @@ class TestCatalog:
         table = channel_table(dataset.inventory)
         decoy = table.assign(location="10", latitude=table["latitude"] + 1.0)
         stations = pd.concat([decoy, table], ignore_index=True)
-        kw = dict(zlim=(0, 30000.0))
+        kw = dict(depth_range=(0, 30000.0))
         want = po.associate(picks, dataset.inventory, dataset.model, **kw)
         got = po.associate(picks.assign(channel=""), stations, dataset.model, **kw)
         columns = ["time", "latitude", "longitude", "depth"]
@@ -892,7 +960,7 @@ class TestCatalog:
         top is refused."""
         picks, channels, proj, t0, truth = _above_sea_level_tables()
         model = layered_model(depth=[-2000.0], vp=[VP_M], vs=[VS_M])
-        kw = dict(projection=proj, zlim=(-2000.0, 10000.0)) | SMALL | ABOVE
+        kw = dict(projection=proj, depth_range=(-2000.0, 10000.0)) | SMALL | ABOVE
         tables = po.associate(picks, channels, model, **kw)
         origins = tables.origins
         seconds = (origins["time"].to_numpy() - t0) / np.timedelta64(1, "s")
@@ -900,9 +968,13 @@ class TestCatalog:
         assert np.all(rows >= 0) and len(origins) == len(truth)
         depth = origins["depth"].to_numpy()[rows]
         assert np.all(depth < 0)
-        np.testing.assert_allclose(depth, truth["z"], atol=750.0)
-        with pytest.raises(ValueError, match=r"zlim\[0\] = -3000.0 m is above the top"):
-            po.associate(picks, channels, model, **(kw | {"zlim": (-3000.0, 10000.0)}))
+        np.testing.assert_allclose(depth, truth["depth"], atol=750.0)
+        with pytest.raises(
+            ValueError, match=r"depth_range\[0\] = -3000.0 m is above the top"
+        ):
+            po.associate(
+                picks, channels, model, **(kw | {"depth_range": (-3000.0, 10000.0)})
+            )
 
     def test_station_tables_of_picks_whose_location_falls_back(self):
         """Picks without a location code at stations listed with location
@@ -911,10 +983,10 @@ class TestCatalog:
         channels = channels.assign(location="00")
         frame = pd.DataFrame({"depth": [0.0], "vp": [VP_M], "vs": [VS_M]})
         model = po.station_tables(
-            frame, channels, xdist=60000.0, zlim=(-3500.0, 13000.0), delta=500.0
+            frame, channels, xdist=60000.0, depth_range=(-3500.0, 13000.0), delta=500.0
         )
         assert all(k.endswith(".00") for k in model.tables)
-        kw = dict(projection=proj, zlim=(-3500.0, 10000.0)) | SMALL | ABOVE
+        kw = dict(projection=proj, depth_range=(-3500.0, 10000.0)) | SMALL | ABOVE
         got = po.associate(picks, channels, model, **kw)
         want = po.associate(picks.assign(location="00"), channels, model, **kw)
         columns = ["time", "latitude", "longitude", "depth"]
@@ -933,11 +1005,13 @@ class TestCatalog:
         picks, channels, proj, t0, truth = _above_sea_level_tables()
         frame = pd.DataFrame({"depth": [0.0], "vp": [VP_M], "vs": [VS_M]})
         model = po.station_tables(
-            frame, channels, xdist=60000.0, zlim=(top, 13000.0), delta=500.0
+            frame, channels, xdist=60000.0, depth_range=(top, 13000.0), delta=500.0
         )
-        kw = dict(projection=proj, zlim=(-3500.0, 10000.0)) | SMALL | ABOVE
+        kw = dict(projection=proj, depth_range=(-3500.0, 10000.0)) | SMALL | ABOVE
         if top > -3500.0:
-            with pytest.raises(ValueError, match=r"zlim\[0\] = -3500.0 m is above"):
+            with pytest.raises(
+                ValueError, match=r"depth_range\[0\] = -3500.0 m is above"
+            ):
                 po.associate(picks, channels, model, **kw)
             return
         origins = po.associate(picks, channels, model, **kw).origins
@@ -945,7 +1019,7 @@ class TestCatalog:
         rows = match(pd.DataFrame({"time": seconds}), truth)
         assert np.all(rows >= 0) and len(origins) == len(truth)
         above_stations = np.abs(origins["depth"].to_numpy()[rows] + 2000.0)
-        expected = np.abs(truth["z"].to_numpy() + 2000.0)
+        expected = np.abs(truth["depth"].to_numpy() + 2000.0)
         np.testing.assert_allclose(above_stations, expected, atol=750.0)
 
     def test_tables_reach_past_the_search_volume(self, monkeypatch):
@@ -961,7 +1035,7 @@ class TestCatalog:
         resolve = core_module.resolve_model
         monkeypatch.setattr(core_module, "resolve_model", spy)
         model = layered_model(depth=[-2000.0], vp=[VP_M], vs=[VS_M])
-        kw = dict(projection=proj, zlim=(-2000.0, 9600.0), padding=0.0)
+        kw = dict(projection=proj, depth_range=(-2000.0, 9600.0), padding=0.0)
         po.associate(picks, channels, model, **kw, **SMALL, **ABOVE)
         z = np.array([9600.0])
         tt = built[0].travel_time(z * 0, z * 0, z, "P", 0.0, 0.0, -2000.0)
@@ -970,7 +1044,7 @@ class TestCatalog:
     def test_recovers_events(self, dataset):
         picks = _unassociated(dataset)
         tables = po.associate(
-            picks, dataset.inventory, dataset.model, zlim=(0, 30000.0), **STRICT
+            picks, dataset.inventory, dataset.model, depth_range=(0, 30000.0), **STRICT
         )
         assert isinstance(tables, T.EventTables)
         cat = T.to_obspy(tables)
@@ -998,7 +1072,7 @@ class TestCatalog:
 
         picks = _unassociated(dataset)
         tables = po.associate(
-            picks, dataset.inventory, dataset.model, zlim=(0, 30000.0), **STRICT
+            picks, dataset.inventory, dataset.model, depth_range=(0, 30000.0), **STRICT
         )
         for located in (
             T.to_obspy(hi.locate(tables, dataset.inventory, dataset.model)),
@@ -1024,7 +1098,7 @@ class TestCatalog:
             dataset.inventory,
             (6000.0, 3500.0),
             projection=proj,
-            zlim=(0, 30000.0),
+            depth_range=(0, 30000.0),
             time_before=30.0,
             tolerance=1.5,
             **STRICT,
@@ -1034,7 +1108,9 @@ class TestCatalog:
         ids = tables.picks["resource_id"]
         assert (ids != "").all() and ids.str.contains("octo").sum() == 5
         pyd = T.to_pydantic(
-            po.associate(picks, dataset.inventory, (6000.0, 3500.0), zlim=(0, 30000.0))
+            po.associate(
+                picks, dataset.inventory, (6000.0, 3500.0), depth_range=(0, 30000.0)
+            )
         )
         assert len(pyd.events) == len(dataset.truth)
 
@@ -1045,7 +1121,7 @@ class TestCatalog:
             dataset.inventory,
             (6000.0, 3500.0),
             location_model=dataset.model,
-            zlim=(0, 30000.0),
+            depth_range=(0, 30000.0),
             **STRICT,
         )
         assert len(cat.events) == len(dataset.truth)
@@ -1070,7 +1146,7 @@ class TestCatalog:
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
             cat = po.associate(
-                picks, dataset.inventory, (6000.0, 3500.0), zlim=(0, 30000.0)
+                picks, dataset.inventory, (6000.0, 3500.0), depth_range=(0, 30000.0)
             )
         kinds = {type(x.message) for x in w}
         assert {po.PickSkippedWarning, po.MissingStationWarning} <= kinds
@@ -1093,7 +1169,7 @@ class TestCatalog:
             po.TravelTimeTable.homogeneous(6000.0, 3500.0, 1000.0, 3, 3), 1.0
         )
         with pytest.raises(ValueError, match="time_before"):
-            po.associate(picks, dataset.inventory, far, zlim=(10000.0, 30000.0))
+            po.associate(picks, dataset.inventory, far, depth_range=(10000.0, 30000.0))
 
     def test_station_projection_antimeridian(self):
         p = po.station_projection([0.0, 2.0], [179.0, -179.0])
@@ -1208,11 +1284,12 @@ class TestOctoAssociator:
         assoc, picks, stations = self._shared_pick()
         settings = {
             k: getattr(assoc, k)
-            for k in ("xlim", "ylim", "zlim", "time_before", "time_slicing")
+            for k in ("xlim", "ylim", "time_before", "time_slicing")
         }
-        settings |= {"min_interevent_time": -1.0, "n_picks": 1, "n_p_picks": 1}
-        settings |= {"n_s_picks": 0, "n_p_and_s_picks": 0}
+        settings |= {"depth_range": assoc.zlim, "min_interevent_time": -1.0}
+        settings |= {"n_picks": 1, "n_p_picks": 1, "n_s_picks": 0, "n_p_and_s_picks": 0}
         strict = picks.set_flags(allows_duplicate_labels=False)
+        stations = stations.rename(columns={"z": "depth"})
         _, out = po.associate_tables(strict, stations, (VP_M, VS_M), **settings)
         assert out["pick_idx"].tolist() == [0, 0]
         assert out["station"].tolist() == ["A", "A"]
@@ -1223,6 +1300,13 @@ class TestOctoAssociator:
             _assoc().associate(picks, stations.drop(columns="x"))
         with pytest.raises(ValueError, match="unique"):
             _assoc().associate(picks, pd.concat([stations, stations]))
+
+    def test_limit_errors_name_the_callers_limits(self, case):
+        """The same check names PyOcto's zlim in compat (depth_range in the
+        native API: `TestArraysAndFrames::test_errors_state_si_units`)."""
+        stations, picks, _ = case
+        with pytest.raises(ValueError, match=r"^zlim must be finite with the lower"):
+            _assoc(zlim=(40.0, 0.0)).associate(picks, stations)
 
     def test_second_pass(self, case):
         """Even events lack 12 of their 50 picks: the first pass, asking for

@@ -7,6 +7,8 @@ methods of the extension's documented classes):
 - no parameter, ``DEFAULTS`` entry, public name (converters aside), shared
   table column or column of the locators' and HASH's array results names
   its unit (``_km``, ``_deg``, ``_ms``);
+- no parameter or ``DEFAULTS`` entry spells a band other than ``freqmin``
+  and ``freqmax``, or puts a phase last (``radiation_s``);
 - a documented parameter named for a physical quantity (distance, depth,
   elevation, thickness, velocity, density, time, period, frequency, moment,
   angle, gap)
@@ -19,6 +21,9 @@ methods of the extension's documented classes):
   event tables and for a Green's-function source, which is at its moment
   tensor's own origin before that, a centroid's time the middle of its
   triangle;
+- the depths that Octo and HypoDD's ``travel_times`` named ``z`` (m below
+  sea level, positive down) are named ``depth``, in parameters, settings
+  and returned columns (``z`` is up);
 - a moment tensor is in QuakeML's order, r up, t south, p east, in
   `seis.examples` and `seis.greens` alike: `double_couple_tensor` matches
   an ObsPy ``Tensor`` filled by name, and `greens` gives the page's
@@ -216,6 +221,52 @@ def test_names_carry_no_units(name, obj):
         names += defaults_keys(obj)
     bad = [n for n in names if unit_parts(n)]
     assert not bad, f"seis.{name}: names with a unit (conventions.qmd, Units): {bad}"
+
+
+#: Names of one concept spelt another way (conventions.qmd, Names and
+#: identifiers): a band is ``freqmin`` and ``freqmax``; a phase comes first
+#: (``s_radiation``), as a trailing ``_s`` reads as seconds.
+OTHER_SPELLINGS = (
+    "freq_min",
+    "freq_max",
+    *(f"{w}_{p}" for w in ("radiation", "lta", "sta", "window", "order") for p in "ps"),
+)
+
+
+def spelt_another_way(name: str) -> bool:
+    """Whether ``name`` holds one of `OTHER_SPELLINGS` as whole ``_`` parts."""
+    return any(f"_{o}_" in f"_{name}_" for o in OTHER_SPELLINGS)
+
+
+@pytest.mark.parametrize(
+    "name, other",
+    [
+        ("freq_min", True),
+        ("energy_freq_max", True),
+        ("radiation_s", True),
+        ("radiation_p_value", True),
+        ("lta_s", True),
+        ("window_p", True),
+        ("freqmin", False),
+        ("energy_freqmax", False),
+        ("s_radiation", False),
+        ("s_window", False),
+        ("radiation_pattern", False),
+    ],
+)
+def test_spelt_another_way(name, other):
+    assert spelt_another_way(name) is other
+
+
+def test_one_spelling_per_concept():
+    """Parameters and ``DEFAULTS`` entries spell a band and a phase one way."""
+    bad = []
+    for name, obj in OBJECTS + COMPILED:
+        names = parameter_names(obj)
+        if name.rsplit(".", 1)[-1].endswith("DEFAULTS"):
+            names += defaults_keys(obj)
+        bad += [f"seis.{name}: {n}" for n in names if spelt_another_way(n)]
+    assert not bad, f"names spelt another way: {bad}"
 
 
 def public_names() -> list[tuple[str, str]]:
@@ -504,7 +555,109 @@ def test_event_origins():
     assert (s.depth, s.time) == (5000.0, centroid.time - 1.0)
 
 
+# ------------------------------------------------------------------ depths
+
+#: Parameters that are depths (m below sea level, positive down), by
+#: function: once named ``z``, ``zlim``, ``station_z``, ``source_z`` and
+#: ``receiver_z`` (conventions.qmd, Coordinates: ``z`` is up). The
+#: bindings too: a wrapper that calls one positionally does not show its
+#: keywords.
+DEPTH_PARAMETERS = {
+    "_seis.hypodd.travel_times": ["source_depth", "receiver_depth"],
+    "_seis.octo.associate": ["station_depth", "depth_range"],
+    "_seis.octo.check_params": ["depth_range"],
+    "associate.octo.associate": ["depth_range"],
+    "associate.octo.associate_tables": ["depth_range"],
+    "associate.octo.associate_arrays": ["station_depth", "depth_range"],
+    "associate.octo.station_tables": ["depth_range"],
+    "associate.octo.TravelTimeModel.travel_time": ["depth", "station_depth"],
+    "locate.hypodd.travel_times": ["source_depth", "receiver_depth"],
+}
+
+
+@pytest.mark.parametrize("name", sorted(DEPTH_PARAMETERS))
+def test_depths_are_named_depth(name):
+    params = list(inspect.signature(resolve(name)).parameters)
+    assert set(DEPTH_PARAMETERS[name]) <= set(params), name
+    z = [p for p in params if p in ("z", "zlim") or p.endswith("_z")]
+    assert not z, f"{name}: depths named z: {z}"
+
+
+def test_octo_depths_are_named_depth():
+    """Octo's settings and event columns; compat keeps PyOcto's ``z`` and
+    ``zlim``."""
+    from seis.associate import octo
+    from seis.associate.octo import compat
+
+    assert "depth_range" in octo.DEFAULTS and "zlim" not in octo.DEFAULTS
+    model = octo.TravelTimeModel.homogeneous(6000.0, 3500.0, 1.0)
+    limits = dict(xlim=(0, 1), ylim=(0, 1), depth_range=(0, 1), time_before=1.0)
+    out = octo.associate_arrays([0.0], [0.0], [0.0], [], [], [], model=model, **limits)
+    assert "depth" in out and "z" not in out
+    picks = pd.DataFrame({"station": [], "phase": [], "time": []})
+    stations = pd.DataFrame({"id": ["A"], "x": [0.0], "y": [0.0], "depth": [0.0]})
+    events, _ = octo.associate_tables(picks, stations, (6000.0, 3500.0), **limits)
+    assert "depth" in events and "z" not in events
+    assert "zlim" in inspect.signature(compat.OctoAssociator).parameters
+
+
 # ---------------------------------------------------------- moment tensors
+
+
+#: An id seis makes (Conventions, "Resource id"): the program, the kind
+#: and an id, or a method id.
+RESOURCE_ID = re.compile(
+    r"smi:local/seis/(method/[a-z0-9_]+(/[a-z0-9_]+)*|[a-z0-9_]+/[a-z_]+/[^/].*)"
+)
+
+
+def test_resource_ids_follow_the_pattern():
+    """Every id seis makes is ``smi:local/seis/<program>/<kind>/<id>``:
+    the tables' filled ids, content keys and summary origins as the
+    program ``tables``, example data as ``examples``, and the HASH phase
+    readers' picks as ``hash``. Ids the user gave are kept."""
+    from obspy.core import event as ev
+
+    from seis import examples
+    from seis.core import tables as T
+    from seis.core import to_obspy
+    from seis.source.hash import io as hio
+
+    def kinds(ids) -> set[tuple[str, str]]:
+        ids = list(ids)
+        assert all(RESOURCE_ID.fullmatch(i) for i in ids), ids
+        return {tuple(i.split("/")[2:4]) for i in ids}
+
+    assert kinds(T.new_ids("nonlinloc", "origin", 2)) == {("nonlinloc", "origin")}
+    picks = pd.DataFrame({"event_id": ["e1", "e1"], "station": ["A", "B"]})
+    t = T.to_tables({"picks": picks})
+    assert kinds(t.picks["resource_id"]) == {("tables", "pick")}
+    events = pd.DataFrame(
+        {
+            "event_id": ["e1"],
+            "time": pd.to_datetime(["2024-01-01"]),
+            "latitude": [1.0],
+            "longitude": [3.0],
+            "magnitude": [1.5],
+        }
+    )
+    t = T.to_tables({"events": events})
+    assert kinds(t.origins["resource_id"]) == {("tables", "origin")}
+    assert kinds(t.magnitudes["resource_id"]) == {("tables", "magnitude")}
+    assert kinds([str(to_obspy(t).resource_id)]) == {("tables", "catalog")}
+    anonymous = ev.Event(origins=[ev.Origin(latitude=1.0, longitude=2.0)])
+    anonymous.resource_id = None
+    t = T.to_tables(ev.Catalog(events=[anonymous]))
+    assert kinds(t.events["event_id"]) == {("tables", "event")}
+    named = ev.Event(resource_id=ev.ResourceIdentifier("smi:local/event/1"))
+    assert T.to_tables(ev.Catalog(events=[named])).events["event_id"].tolist() == [
+        "smi:local/event/1"
+    ]
+    catalog = examples.make_synthetic(n_events=2, n_stations=3).catalog
+    assert kinds(str(e.resource_id) for e in catalog) == {("examples", "event")}
+    phase = pathlib.Path(__file__).parents[1] / "vendor" / "hash" / "north1.phase"
+    _, hash_picks = hio.read_fpfit_phase(phase)
+    assert kinds(hash_picks["resource_id"]) == {("hash", "pick")}
 
 
 def _double_couple_rtp(strike, dip, rake):

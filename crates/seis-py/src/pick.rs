@@ -91,7 +91,7 @@ settings! { Baer {
     max_down, min_up, trigger_threshold, update_threshold, noise_window, amplitude_window,
 } }
 settings! { ArParams {
-    low, high, lta_p, sta_p, lta_s, sta_s, order_p, order_s, window_p, window_s, s_pick,
+    low, high, p_lta, p_sta, s_lta, s_sta, p_order, s_order, p_window, s_window, s_pick,
     legacy_obspy,
 } }
 settings! { Refine { before, after } }

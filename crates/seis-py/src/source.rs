@@ -80,14 +80,16 @@ named!(SpreadingName, SpreadingModel, SPREADINGS);
 named!(CorrectionName, DistanceCorrection, CORRECTIONS);
 
 settings! { SpectraParams {
-    taper_halfwidth, smooth_width, freq_min, freq_max, motion as MotionName,
+    taper_halfwidth, smooth_width, "freqmin" => freq_min, "freqmax" => freq_max,
+    motion as MotionName,
 } }
 
 settings! { FitParams {
     phase as PhaseName, weighting as WeightingName, geometric_spreading as SpreadingName,
-    spreading_exponent, spreading_cutoff, free_surface, radiation_p, radiation_s,
+    spreading_exponent, spreading_cutoff, free_surface, "p_radiation" => radiation_p,
+    "s_radiation" => radiation_s,
     radius_constant, t_star_min, t_star_max, fc_min, fc_max, n, gamma, mw_variability,
-    max_misfit, energy_freq_min, energy_freq_max,
+    max_misfit, "energy_freqmin" => energy_freq_min, "energy_freqmax" => energy_freq_max,
 } }
 
 /// The parameters of the local magnitude.
@@ -221,11 +223,11 @@ fn spectra<'py>(
 /// frequencies) and per spectrum ``distance`` (m), ``travel_time`` (s),
 /// ``source_density``, ``station_density`` (kg/m³), ``source_velocity``,
 /// ``station_velocity`` (of the phase) and ``source_shear_velocity``
-/// (m/s) and ``radiation_pattern``. Returns a dict of columns.
+/// (m/s) and ``radiation``. Returns a dict of columns.
 #[pyfunction]
 #[pyo3(signature = (
     frequency, signal, noise, weight, distance, travel_time, source_density, source_velocity,
-    source_shear_velocity, station_density, station_velocity, radiation_pattern,
+    source_shear_velocity, station_density, station_velocity, radiation,
     _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -242,7 +244,7 @@ fn fit_spectra<'py>(
     source_shear_velocity: &Bound<'py, PyAny>,
     station_density: &Bound<'py, PyAny>,
     station_velocity: &Bound<'py, PyAny>,
-    radiation_pattern: &Bound<'py, PyAny>,
+    radiation: &Bound<'py, PyAny>,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -264,7 +266,7 @@ fn fit_spectra<'py>(
         one(source_shear_velocity, "source_shear_velocity")?,
         one(station_density, "station_density")?,
         one(station_velocity, "station_velocity")?,
-        one(radiation_pattern, "radiation_pattern")?,
+        one(radiation, "radiation")?,
     ];
     let names = [
         "distance",
@@ -274,7 +276,7 @@ fn fit_spectra<'py>(
         "source_shear_velocity",
         "station_density",
         "station_velocity",
-        "radiation_pattern",
+        "radiation",
     ];
     let mut v = Vec::with_capacity(per.len());
     for (arr, name) in per.iter().zip(names) {

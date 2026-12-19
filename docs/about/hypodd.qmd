@@ -57,13 +57,19 @@ $$
 
 where $e_n$ is the error of parameter $n$ (m, or s for an origin time), $\mathbf{V}$ and $\mathbf{K}$ are the right singular vectors and singular values of the column-scaled system with its four constraint rows (singular values at or below $10^{-10}$ of the largest are dropped), $\mathbf{S}$ its column scales, $M$ the differential times with nonzero weight, $N$ the events still in the cluster, and $r_l$ the weighted residuals of the $M$ data rows predicted by the linearised update (constraint rows excluded), with mean $\bar{r}$ (the paper's second term in eq. 13, $\left(\sum_l (r_l - \bar{r})\right)^2 / M$, is zero). The paper gives one standard deviation; the factor 1.96, a 95% half-width, is the compiled program's. With `lsqr_errors=True`, LSQR's errors are Paige and Saunders' standard errors times 1.96; they do not reproduce the program's LSQR errors, which the user guide calls not meaningful.
 
-The weight of differential time $l$ is its input weight times the weight of its data type in the iteration set (WTCCP, WTCCS, WTCTP, WTCTS, with -9 read as -999 as the program reads it; a negative weight keeps its sign in the reported `weight` and enters the solution by its magnitude, and its data are dropped in a set with a residual cutoff) times, in a set with a residual cutoff, a misfit weight. The misfit weight is a tricube of the residual, where the paper has a biweight [@waldhauser2000, eq. 15]:
+The weight of differential time $l$ is its input weight times the weight of its data type in the iteration set (WTCCP, WTCCS, WTCTP, WTCTS, with -9 read as -999 as the program reads it; a negative weight keeps its sign in the reported `weight` and enters the solution by its magnitude, and its data are dropped in a set with a residual cutoff) times, in a set with a residual cutoff, a misfit weight, times, once an iteration of the run has succeeded, a distance weight. The misfit weight is a tricube of the residual, where the paper has a biweight [@waldhauser2000, eq. 15]:
 
 $$
 w_l^{\mathrm{misfit}} = \max\left(0,\ 1 - \left(\frac{\lvert dr_l \rvert}{c}\right)^{3}\right)^{3}, \qquad c = \begin{cases} \mathrm{WR}, & 0 < \mathrm{WR} < 1, \\ \mathrm{WR}\,\dfrac{\operatorname{med}\left\lvert dr - \operatorname{med}(dr) \right\rvert}{0.67449}, & \mathrm{WR} \ge 1, \end{cases}
 $$
 
-where WR is the iteration set's WRCC or WRCT, a cutoff in s below 1 and otherwise a multiple of the Gaussian standard deviation estimated from the median absolute deviation of the residuals $dr$ of that class (cross-correlation or catalog data, P and S together) that still carry weight; with $c = 0$ (all those residuals equal) an exact fit keeps its weight and any other residual gets 0. The paper's biweight, $\max^2\left(0, 1 - (dr_l/c)^2\right)$, does not reproduce the compiled program's weights; the tricube does. In a set with a residual cutoff, a differential time whose weight falls below $10^{-5}$ is dropped for the rest of the run. The distance weighting of the paper [@waldhauser2000, eq. 16] is, in the program and in seis, a hard cutoff: data of event pairs farther apart than WDCC or WDCT (m) at their current locations are dropped for the rest of the run.
+where WR is the iteration set's WRCC or WRCT, a cutoff in s below 1 and otherwise a multiple of the Gaussian standard deviation estimated from the median absolute deviation of the residuals $dr$ of that class (cross-correlation or catalog data, P and S together) that still carry weight; with $c = 0$ (all those residuals equal) an exact fit keeps its weight and any other residual gets 0. The paper's biweight, $\max^2\left(0, 1 - (dr_l/c)^2\right)$, does not reproduce the compiled program's weights; the tricube does. In a set with a residual cutoff, a differential time whose weight falls below $10^{-5}$ is dropped for the rest of the run. Data of event pairs farther apart than WDCC or WDCT (m), at the locations an iteration starts from, are dropped for the rest of the run. Once an iteration of the run has succeeded, the data of the other pairs also take the distance weight of the paper [@waldhauser2000, eq. 16]:
+
+$$
+w_l^{\mathrm{distance}} = \max\left(0,\ 1 - \left(\frac{s_{ij}}{\mathrm{WD}}\right)^{a}\right)^{a}, \qquad (\mathrm{WD}, a) = \begin{cases} (\mathrm{WDCC}, 5), & \text{cross-correlation data}, \\ (\mathrm{WDCT}, 3), & \text{catalog data}, \end{cases}
+$$
+
+where $s_{ij}$ is the separation (m) of the pair's events at the locations the iteration starts from. The exponents are the compiled program's, found from its weights. In the first iteration, and in a first iteration repeated after air quakes are removed, the cutoff acts alone.
 
 `ph2dt_differential_times` forms catalog differential times from picks as ph2dt does [@waldhauser2001]: the observed differential time is $(t_k^i - t_0^i) - (t_k^j - t_0^j)$, with the catalog origin times $t_0$, and its weight is the mean $(\lvert w^i \rvert + \lvert w^j \rvert)/2$ of the two pick weights. A differential time is an outlier, and dropped, when
 
@@ -85,12 +91,12 @@ HypoDD's source code carries no licence, and its author asks that modified code 
 |---|---|---|---|
 | HypoDD example 1 (16 events) | SVD | 2.1 / 4.0 m | 3.5 / 11 m |
 | HypoDD example 1 | LSQR | 1.7 / 2.6 m | 5.1 / 6.0 m |
-| HypoDD example 2 (308 events) | LSQR | 17.5 / 66.7 m | 206 / 479 m |
-| HypoDD example 3 (517 events) | LSQR | 214 / 110 m | 1788 / 1126 m |
+| HypoDD example 2 (308 events) | LSQR | 0.77 / 6.0 m | 4.9 / 49 m |
+| HypoDD example 3 (517 events) | LSQR | 38 / 9.1 m | 683 / 115 m |
 
 : From [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypodd/PORTING.md), which states the test bounds of each case.
 
-The first iterations agree to under a metre; over long LSQR runs the two programs part through path dependence across iterations (in example 3, starting from an event near a layer top). The files in [Relocate from HypoDD files](../user-guide/hypodd.qmd#from-hypodd-files) give 40.0041 -120.0019, 8705 m with the compiled hypoDD for the first event.
+The first iterations agree to under a metre. Over long LSQR runs the medians stay within about 1 m horizontally and 2 m in depth, but single events part through path dependence across iterations (in example 3, starting from an event near a layer top). The files in [Relocate from HypoDD files](../user-guide/hypodd.qmd#from-hypodd-files) give 40.0041 -120.0019, 8705 m with the compiled hypoDD for the first event.
 
 ## Differences from the original
 

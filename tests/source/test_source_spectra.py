@@ -299,9 +299,9 @@ def test_smooth_peaks_are_not_flat_tops():
     """
     A smooth peak's spread near its top is its curve, not noise: unclipped
     records are not flagged, slow or fast, with noise or none, on a DC
-    offset or not, nor peaks flattened by a third harmonic (Codex's
-    counterexamples), with noise too, a step, microseisms, or a quiet
-    baseline below a one-sided pulse.
+    offset or not, nor peaks flattened by a third harmonic, with noise
+    too and at a few hertz, a step, microseisms, or a quiet baseline
+    below a one-sided pulse.
     """
     rng = np.random.default_rng(1)
     t = np.arange(6000) / 100.0
@@ -320,11 +320,13 @@ def test_smooth_peaks_are_not_flat_tops():
             records.append(4000 * (np.sin(a) + c * np.sin(3 * a)) * envelope)
     # the flattest of them with noise: plateaus a quarter of a half cycle
     # long, whose gentle shoulders tell them from clips
-    a = 2 * np.pi * t + 0.3
-    records += [
-        4000 * (np.sin(a) + np.sin(3 * a) / 9) * envelope + rng.normal(0, 20, t.size)
-        for _ in range(10)
-    ]
+    for f in (1.0, 3.0, 4.0):  # (at 4 Hz, a plateau of 5 samples looks steep)
+        a = 2 * np.pi * f * t + 0.3
+        records += [
+            4000 * (np.sin(a) + np.sin(3 * a) / 9) * envelope
+            + rng.normal(0, 20, t.size)
+            for _ in range(10)
+        ]
     pulse = rng.normal(0, 10, t.size)
     pulse[2900:3000] += 3000 * np.exp(-np.linspace(0, 5, 100))
     records += [

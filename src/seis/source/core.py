@@ -80,9 +80,12 @@ _FLAT_NOISE = 1.5
 #: or beyond the median around it), ...
 _FLAT_SHARE = 0.25
 #: ... and for this share, unless it has steep shoulders: the samples
-#: beside it at least this many ``_FLAT_BAND`` below its median level.
+#: beside it at least this many ``_FLAT_BAND`` below its median level,
+#: for a run of at least ``_FLAT_STEEP_RUN`` samples (beside a shorter
+#: one, any fast wave is steep).
 _FLAT_STRONG = 0.4
 _FLAT_STEEP = 2.5
+_FLAT_STEEP_RUN = 8
 
 DEFAULTS = Defaults(
     {
@@ -267,7 +270,8 @@ def _plateaus(data, valid, median, top, band, sign) -> int:
     `_FLAT_NOISE` times their noise (a constant plus noise; a smooth
     peak's spread is its curve; both robust to the few samples of the
     approach), and that last at least `_FLAT_STRONG` of their half
-    cycle, or `_FLAT_SHARE` of it between steep shoulders. None where the
+    cycle, or `_FLAT_SHARE` of it between steep shoulders; a half cycle
+    the record's ends cut is unknown, and counts none. None where the
     extreme is within four ``band`` of the median: that side has no
     excursion (a quiet baseline below one-sided peaks, or a record
     saturated most of the time, which only its samples at the extreme
@@ -306,7 +310,8 @@ def _plateaus(data, valid, median, top, band, sign) -> int:
             continue  # a half cycle the record's ends cut (a step): unknown
         # (Both neighbours exist, the half cycle being closed; a gap is none.)
         steep = (
-            valid[s - 1]
+            length >= _FLAT_STEEP_RUN
+            and valid[s - 1]
             and valid[e]
             and level - max(sign * data[s - 1], sign * data[e]) >= _FLAT_STEEP * band
         )
@@ -351,9 +356,10 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
 
     A digitizer that saturates holds its full-scale value, so a clipped
     record has a flat top, where an unclipped one has a peak. A record's
-    flat-top samples (``flat_samples``) are the larger of two counts: its
-    samples at its largest or at its smallest value (within 1e-9 of it),
-    and its samples in noisy plateaus near either.
+    flat-top samples (``flat_samples``) are the largest of three counts:
+    its samples at its largest or at its smallest value (within 1e-9 of
+    it, the larger of the two), its samples in noisy plateaus near its
+    largest value, and those near its smallest.
 
     A noisy plateau is a run of at least 5 valid samples that comes
     within 1 % of the record's range of the extreme and stays within 2 %
@@ -361,21 +367,26 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     noise: the median absolute deviation of its samples is at most 1.5
     times that of their second differences over sqrt(6), where a smooth
     peak's spread is its curve. And it lasts at least 40 % of its half
-    cycle (the samples between those at or beyond the median around it),
-    or at least 25 % between steep shoulders: the samples beside it are
-    at least 2.5 % of the range below its median. A side whose extreme
-    lies within 4 % of the range of the median has no plateaus (no
-    excursion).
+    cycle (the samples between those at or beyond the median around it;
+    gaps inside count, the record's ends cut it and leave it unknown), or
+    at least 25 % between steep shoulders if it has at least 8 samples:
+    the samples beside it are at least 2.5 % of the range below its
+    median. A side whose extreme lies within 4 % of the range of the
+    median has no plateaus (no excursion).
 
     The test is a heuristic. It misses plateaus with noise above about
     1 % of their level, or with noise that is not white (filtered noise,
-    whose second differences are small); mild clips (true amplitude
-    within about 10 % of full scale) unless their samples sit exactly at
-    full scale; noisy plateaus of fewer than 5 samples (clipped signals
-    above about a tenth of the sampling rate); and noisy plateaus on the
-    median's side (a record saturated most of the time). It takes a smooth
-    wave whose top stays within 2 % of its peak for 40 % of its half
-    cycle (a flat-topped wave) for a clipped one. Run it on the raw
+    whose second differences are small); plateaus that a spike or an
+    overshoot beyond them sets more than 1 % of the range below the
+    record's extreme; mild clips (true amplitude within about 10 % of
+    full scale, a limit that depends on the sampling rate and the
+    wave's shape) unless their samples sit exactly at full scale; noisy
+    plateaus of fewer than 5 samples (clipped signals above about a tenth
+    of the sampling rate); and noisy plateaus on the median's side (a
+    record saturated most of the time). It takes a smooth wave whose top
+    stays within 2 % of its peak for 40 % of its half cycle (a
+    flat-topped wave, such as a sine with a third harmonic of a ninth of
+    its amplitude) for a clipped one. Run it on the raw
     records (counts): removing the response (a deconvolution with a
     high-pass) bends the flat tops, so response-removed records hide most
     clipping.

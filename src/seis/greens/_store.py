@@ -478,10 +478,11 @@ class Store:
     A block is an `xarray.DataArray` of float32 displacement for a step
     source, in a layered geometry (dims `LAYERED_DIMS`, built with
     `layered_block()`) or a 3D one (dims `DIMS_3D`, one block per
-    station). The index has one row per block: ``{dim}_min``,
-    ``{dim}_max`` and ``{dim}_step`` for every dimensional coordinate
-    (NaN where it does not apply or is uneven), the block attributes, the
-    block's ``shape`` and its ``location`` in storage. Engines build stores
+    station; provisional, and may change in a later version). The index
+    has one row per block: ``{dim}_min``, ``{dim}_max`` and ``{dim}_step``
+    for every dimensional coordinate (NaN where it does not apply or is
+    uneven), the block attributes, the block's ``shape`` and its
+    ``location`` in storage. Engines build stores
     (`seis.greens.wholespace.compute()`); `seis.io.read_greens()` opens a
     stored one lazily.
 

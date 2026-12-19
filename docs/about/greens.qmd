@@ -29,7 +29,7 @@ The index follows DASCore's spool contents (`time_min`, `time_max`, `time_step` 
 
 On disk a store is a zarr v3 group: the manifest in the root attributes, `model/` and `index/` groups of columns, and one group per block (`blocks/0`, …) as xarray writes it, chunked by one source depth and 16 distances. `seis.io.read_greens` opens only the index; a block is read when a selection or a seismogram needs it.
 
-A 3D store has blocks with dims `(receiver_component, source_component, source_z, source_y, source_x, time)` for one station each (attrs `station`, `receiver_x`, `receiver_y`, `receiver_z`), in a projection named in the manifest: the reciprocal layout of 3D strain Green's tensors. seis validates 3D stores (`greens.check`) and stores them, but does not yet make seismograms from them.
+A 3D store has blocks with dims `(receiver_component, source_component, source_z, source_y, source_x, time)` for one station each (attrs `station`, `receiver_x`, `receiver_y`, `receiver_z`), in a projection named in the manifest: the reciprocal layout of 3D strain Green's tensors. seis validates 3D stores (`greens.check`) and stores them, but does not yet make seismograms from them. This 3D layout is provisional: it may change when seis reads the output of 3D programs ([issue 88](https://github.com/seisbrain/seis/issues/88)). Layered stores are not affected.
 
 ## Conventions
 

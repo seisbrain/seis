@@ -17,10 +17,6 @@ from seis.associate._picks import (
     relative_inputs,
     usable_picks,
 )
-from seis.associate.octo._warnings import (
-    MissingStationWarning,
-    PickSkippedWarning,
-)
 from seis.associate.octo.models import (
     _THREE_D_ALTERNATIVE,
     StationTables,
@@ -30,8 +26,8 @@ from seis.associate.octo.models import (
 )
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._checks import as_1d, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import wrap_longitude
@@ -42,6 +38,8 @@ from seis.core.stations import (
 )
 from seis.core.times import from_seconds
 from seis.core.velocity import check_layered_model, require_1d, velocity_at
+from seis.exceptions import FormatError
+from seis.warnings import MissingStationWarning, PickSkippedWarning
 
 DEFAULTS = Defaults(
     dict(_po.DEFAULTS)
@@ -248,8 +246,8 @@ def _model_file(model):
         return sio.as_velocity_model(
             model, program="Octo", only_1d=_THREE_D_ALTERNATIVE
         )
-    except sio.FormatError as e:
-        raise sio.FormatError(f"{e}; {_TABLE_FILES}") from e
+    except FormatError as e:
+        raise FormatError(f"{e}; {_TABLE_FILES}") from e
 
 
 @cite(*EIKONAL)
@@ -510,7 +508,7 @@ def _table_extent(
 
 def _warn_skipped(hints: pd.Series, usable: np.ndarray) -> None:
     """One `PickSkippedWarning` for the picks that are not ``usable``."""
-    aw.warn_events(
+    _warn.warn_events(
         PickSkippedWarning,
         "not P or S, or without a time, left out",
         hints[~usable].astype(str),
@@ -645,7 +643,7 @@ def associate_tables(
     _warn_skipped(picks["phase"], ok)
     pick_ids = picks["station"].astype(str).reset_index(drop=True)
     station = index.get_indexer(pick_ids)
-    aw.warn_events(
+    _warn.warn_events(
         MissingStationWarning,
         "without station information left out",
         pick_ids[ok & (station < 0)],

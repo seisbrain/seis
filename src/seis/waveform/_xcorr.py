@@ -14,11 +14,11 @@ import pandas as pd
 
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import warnings as aw
+from seis.core import _warn
 from seis.core._params import Defaults
 from seis.core._relative import dt_table, pick_pairs
 from seis.core._traces import array_rows, rates, split_traces
-from seis.waveform._warnings import MissingWaveformWarning
+from seis.warnings import MissingWaveformWarning
 
 CHANNELS = MappingProxyType({"P": "Z", "S": "NE12"})
 """
@@ -611,13 +611,13 @@ def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> Non
     reasons = [f"{n} {_MISSING[c]}" for c, n in counts.items() if n]
     if n_absent:
         # Last: the station list ends the message.
-        where = aw.warning_message(
+        where = _warn.warning_message(
             "without a trace of the picked channel in the stream",
             stations,
             noun="station(s)",
         )
         reasons.append(f"{n_absent} with a pick at {where}")
-    aw.warn(
+    _warn.warn(
         MissingWaveformWarning,
         f"{missing} of {len(status)} pick pair(s) not measured: {'; '.join(reasons)}",
     )

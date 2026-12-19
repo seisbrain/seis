@@ -16,18 +16,21 @@ import pandas as pd
 
 from seis._seis import isola as _isola
 from seis.citations import cite
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.stations import StationLookup
+from seis.exceptions import GreensStoreError
 from seis.source.isola import _catalog as C
-from seis.source.isola._warnings import (
+from seis.warnings import (
+    CoarseStoreWarning,
     EventSkippedWarning,
     IllConditionedWarning,
     MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
+    StationPositionWarning,
 )
 
 _CITE = (
@@ -489,7 +492,7 @@ def moment_tensors(
         `GEOMETRY_SPACING` of the distance from the shallowest trial
         source apart, interpolated; if hspec96 refuses that store as too
         large, `DISTANCE_SPACING` apart whatever the depth, with a
-        `seis.greens.CoarseStoreWarning`.
+        `seis.warnings.CoarseStoreWarning`.
     stream : Stream or mapping
         The records, corrected for the instrument response to ground
         ``motion`` (m/s or m) and sampled at one rate, a few times
@@ -597,7 +600,7 @@ def moment_tensors(
         rate covering the window, or (``covariance="noise"``) without the
         noise before it, which are not used; and for the station whose
         shorter noise cuts the others' when ``noise_duration`` is None.
-    seis.greens.CoarseStoreWarning
+    CoarseStoreWarning
         For events whose store computed from ``velocity_model`` had to be
         coarser than the depth of their trial sources asks.
     IllConditionedWarning, PoorFitWarning
@@ -662,7 +665,7 @@ def moment_tensors(
 
     More in the [ISOLA guide](../user-guide/isola.qmd).
     """
-    from seis.greens import CoarseStoreWarning
+    from seis.warnings import CoarseStoreWarning
 
     T.check_input(catalog)
     engine = DEFAULTS.collect(locals(), _ENGINE)
@@ -739,7 +742,7 @@ def moment_tensors(
             out = _invert(
                 rec, points, origin, model, store, opts, motion_name, engine, coarse
             )
-        except _StoreError:
+        except GreensStoreError:
             raise
         except ValueError as e:
             skipped.append(f"{origin.event_id} ({e})")
@@ -753,38 +756,38 @@ def moment_tensors(
             continue
         # rows now: the records and grids of each event are not kept
         events.append(_event_rows(origin, rec, points, out, opts, mode))
-    aw.warn_events(
+    _warn.warn_events(
         MissingStationWarning,
         "without coordinates",
         missing_stations,
         noun="station(s)",
     )
-    aw.warn_events(
-        aw.StationPositionWarning,
+    _warn.warn_events(
+        StationPositionWarning,
         "with components at different positions, not used",
         split_stations,
         noun="station(s)",
     )
-    aw.warn_events(
+    _warn.warn_events(
         MissingWaveformWarning,
         "without three components at one sampling rate covering the window",
         missing_waveforms,
         noun="station(s)",
     )
-    aw.warn_events(
+    _warn.warn_events(
         MissingWaveformWarning,
         "without the noise before the window (noise_duration, else one window)",
         missing_noise,
         noun="station(s)",
     )
-    aw.warn_events(
+    _warn.warn_events(
         MissingWaveformWarning,
         "with the least noise of their event, to which every station's noise "
         "is cut (noise_duration sets it; stations without it are left out)",
         short_noise,
         noun="station(s)",
     )
-    aw.warn_events(
+    _warn.warn_events(
         CoarseStoreWarning,
         "whose store computed from the model hspec96 refused on the finer "
         f"distances and is spaced 1/{1 / DISTANCE_SPACING:g} of the S "
@@ -793,7 +796,7 @@ def moment_tensors(
         "accurately; give them a store=",
         coarse,
     )
-    aw.warn_events(EventSkippedWarning, "without a moment tensor", skipped)
+    _warn.warn_events(EventSkippedWarning, "without a moment tensor", skipped)
     results = _rows(events, opts) if events else {}
     return T.output_results(catalog, tables, results)
 
@@ -847,11 +850,6 @@ def _model(velocity_model):
         program="seis.source.isola",
         only_1d="ISOLA uses a 1D model; give a store for anything else",
     )
-
-
-class _StoreError(ValueError):
-    """The store of a model cannot be computed: an error, not a skipped
-    event."""
 
 
 #: The largest spacing of the distances of a store computed from a model,
@@ -924,7 +922,7 @@ def _computed_store(
     request hspec96 refuses is tried again on the fewer distances
     `DISTANCE_SPACING` of the wavelength apart whatever the depth (only
     the distances differ, so if that works the refusal was their number:
-    the event, ``where``, is added to ``coarse``); a `_StoreError` naming
+    the event, ``where``, is added to ``coarse``); a `GreensStoreError` naming
     ``where``, the stations ``names`` and both refusals if not."""
     from seis.greens import hspec96
     from seis.greens._store import MOMENT_COMPONENTS
@@ -954,7 +952,7 @@ def _computed_store(
         else:
             coarse.append(where)
             return store, how
-    raise _StoreError(
+    raise GreensStoreError(
         f"{where}: the Green's functions of its trial sources at stations "
         f"{', '.join(names)} cannot be computed: {reason}; compute a store "
         "covering them (seis.greens.hspec96.compute) and give it as store="
@@ -1007,7 +1005,7 @@ def _invert(
             if interpolation is not None:
                 # the computed store's nodes are spaced for the band, to
                 # which the elementary seismograms are filtered
-                warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+                warnings.simplefilter("ignore", CoarseStoreWarning)
             out = greens.basis_seismograms_arrays(
                 store,
                 source_depth=(depth[start:stop, None] + top[None, :]).ravel(),
@@ -1147,12 +1145,12 @@ def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
     `_event_rows()`."""
     origin_rows, magnitude_rows, mechanism_rows, ill, poor = zip(*events, strict=True)
-    aw.warn_events(
+    _warn.warn_events(
         IllConditionedWarning,
         f"with a condition number above {opts['max_condition_number']:g}",
         [x for x in ill if x is not None],
     )
-    aw.warn_events(
+    _warn.warn_events(
         PoorFitWarning,
         f"with a variance reduction below {opts['min_variance_reduction']:g}",
         [x for x in poor if x is not None],

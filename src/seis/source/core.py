@@ -22,13 +22,13 @@ from seis._seis import common
 from seis._seis import source as _src
 from seis.citations import cite
 from seis.citations._bib import OBSPY
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
 from seis.core._traces import split_traces
 from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
-from seis.source._warnings import (
+from seis.warnings import (
     ClippedWarning,
     EnergyFailedWarning,
     FitFailedWarning,
@@ -355,7 +355,7 @@ def _next(stop: np.ndarray, start: int, step: int, room: int) -> int:
 
 
 def _warn_clipped(names: list[str], clip_samples: int, what: str) -> None:
-    aw.warn_events(
+    _warn.warn_events(
         ClippedWarning,
         f"flat-topped (at least {clip_samples} samples at or near their "
         f"largest or smallest value: clipped?) left out{what}",
@@ -1174,7 +1174,7 @@ def _spectra_dataset(rows, out, phase) -> xr.Dataset:
             meta.append(dict(r, channel=r["channel"][:-1] + "H", combined=True))
     status = out["status"]
     ok = status == 0
-    aw.warn_events(
+    _warn.warn_events(
         SpectrumSkippedWarning,
         "have no spectrum (see seis.source.SPECTRUM_STATUS)",
         [
@@ -1599,14 +1599,14 @@ def fit_spectra(
             for r, code in zip(rows.itertuples(), rows[column], strict=True)
         ]
 
-    aw.warn_events(
+    _warn.warn_events(
         FitFailedWarning,
         "have no usable fit (see seis.source.STATUS)",
         named(table[table["status"] != 0], "status"),
         noun="spectra",
     )
     lost = table[(table["status"] == 0) & (table["energy_status"] != 0)]
-    aw.warn_events(
+    _warn.warn_events(
         EnergyFailedWarning,
         "have no radiated energy, Me or apparent stress "
         "(see seis.source.ENERGY_STATUS)",
@@ -1910,7 +1910,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, parameters: pd.DataFrame):
     par = again[again["event_id"].isin(refs.index)]
     has = np.isfinite(par["mw"].to_numpy(dtype=np.float64))
     lost = set(refs.index) - set(par.loc[has, "event_id"])
-    aw.warn_events(MagnitudeFailedWarning, "have no moment magnitude", sorted(lost))
+    _warn.warn_events(MagnitudeFailedWarning, "have no moment magnitude", sorted(lost))
     par = par[has]
     ids = par["event_id"].to_numpy(dtype=object)
     origin_ids = refs.loc[ids, "resource_id"].to_numpy(dtype=object)
@@ -2451,7 +2451,7 @@ def _event_local_magnitudes(tables, refs, good: pd.DataFrame, k: float | None):
     keep = np.isfinite(s["value"])
     ids = np.asarray(events, dtype=object)
     lost = sorted(set(refs.index) - set(ids[keep]))
-    aw.warn_events(MagnitudeFailedWarning, "have no local magnitude", lost)
+    _warn.warn_events(MagnitudeFailedWarning, "have no local magnitude", lost)
     # Each channel's weight: its station's share over the station's channels.
     stations["weight"] = s["weight"] / stations["size"].to_numpy()
     stations["event_ml"] = s["value"][codes]

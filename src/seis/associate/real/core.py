@@ -17,10 +17,9 @@ from seis.associate._picks import (
     relative_inputs,
     usable_picks,
 )
-from seis.associate.real._warnings import MissingStationWarning, PickSkippedWarning
 from seis.citations import cite
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._checks import as_1d, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.stations import (
@@ -29,6 +28,7 @@ from seis.core.stations import (
 )
 from seis.core.times import from_seconds
 from seis.core.velocity import check_layered_model
+from seis.warnings import MissingStationWarning, PickSkippedWarning
 
 DEFAULTS = Defaults(dict(_real.DEFAULTS))
 """
@@ -374,7 +374,7 @@ def associate_arrays(
     times = as_1d(_view(pick_time, "pick_time"), np.float64, "pick_time")
     if _legacy(params) and times is not None:
         rows = np.flatnonzero(times > _MAXTIME)
-        aw.warn_events(PickSkippedWarning, _LATE, rows, noun="pick(s)")
+        _warn.warn_events(PickSkippedWarning, _LATE, rows, noun="pick(s)")
     return _arrays(
         station_latitude, station_longitude, station_elevation, times,
         pick_station, pick_phase, pick_weight,
@@ -469,7 +469,7 @@ def _warn_skipped(hints, skipped: np.ndarray, late: np.ndarray) -> None:
     if late.any():
         reasons.append(f"{int(late.sum())} {_LATE}")
     out = skipped | late
-    aw.warn_events(
+    _warn.warn_events(
         PickSkippedWarning,
         "left out: " + "; ".join(reasons),
         pd.Series(hints)[out].astype(str),
@@ -593,7 +593,7 @@ def associate_tables(
     kind, ns, ok = usable_picks(picks["phase"], picks["time"])
     pick_ids = picks["station"].astype(str)
     station = index.get_indexer(pick_ids)
-    aw.warn_events(
+    _warn.warn_events(
         MissingStationWarning,
         "without station information left out",
         pick_ids[ok & (station < 0)],

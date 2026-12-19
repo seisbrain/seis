@@ -22,7 +22,7 @@ from seis.core.select import located_picks
 from seis.core.stations import StationsLike, warn_split_positions
 from seis.core.times import to_datetime64
 from seis.locate import _delays
-from seis.locate.nonlinloc._warnings import MissingStationWarning, PickSkippedWarning
+from seis.warnings import MissingStationWarning, PickSkippedWarning
 
 PROGRAM = "nonlinloc"
 
@@ -61,7 +61,7 @@ def grid_stations(channels: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
     and the search, whichever stations are picked. Sets each pick's
     ``label`` from its ``receiver`` (row of ``channels``); a label whose
     picks have receivers at different positions gives one
-    `seis.core.warnings.StationPositionWarning`.
+    `seis.warnings.StationPositionWarning`.
     """
     used = channels.iloc[picks["receiver"].to_numpy(dtype=np.int64)]
     picks["label"] = [

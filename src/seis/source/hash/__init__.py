@@ -10,16 +10,6 @@ once per process; see `kernel()`.
 """
 
 from seis.source.hash import io
-from seis.source.hash._warnings import (
-    DepthClampedWarning,
-    EventSkippedWarning,
-    HashWarning,
-    MechanismFailedWarning,
-    MissingRayWarning,
-    MissingStationWarning,
-    PolarityCoverageWarning,
-    RatioSkippedWarning,
-)
 from seis.source.hash.core import (
     DEFAULTS,
     LIMITS,
@@ -39,14 +29,6 @@ __all__ = [
     "DEFAULTS",
     "LIMITS",
     "STATUS",
-    "DepthClampedWarning",
-    "EventSkippedWarning",
-    "HashWarning",
-    "MechanismFailedWarning",
-    "MissingRayWarning",
-    "MissingStationWarning",
-    "PolarityCoverageWarning",
-    "RatioSkippedWarning",
     "TakeoffTable",
     "focal_mechanism_inputs",
     "focal_mechanisms",

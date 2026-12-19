@@ -21,8 +21,8 @@ import xarray as xr
 
 import seis.io as sio
 from seis._seis import hypoinverse as _hyp
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._keys import keys
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import metres_to_degrees
@@ -39,7 +39,7 @@ from seis.core.stations import StationsLike, receiver_elevation
 from seis.core.times import epoch_seconds, to_datetime64
 from seis.core.velocity import check_layered_model, require_1d
 from seis.locate import _delays
-from seis.locate.hypoinverse._warnings import (
+from seis.warnings import (
     DuplicatePickWarning,
     LocationFailedWarning,
     MissingStationWarning,
@@ -467,7 +467,7 @@ def collect(
         )
     ]
     duplicates = usable[dup]
-    aw.warn_events(
+    _warn.warn_events(
         DuplicatePickWarning,
         "left out (the first P or S pick of a channel is used)",
         duplicates["event_id"] + " " + duplicates["phase"] + " " + seed_ids(duplicates),
@@ -774,7 +774,7 @@ def results(
 def warn_failed(inputs: Inputs, failed: dict[int, str]) -> None:
     """One warning about the ``failed`` events (row: reason), left unchanged."""
     ids = inputs.events["event_id"].to_numpy(dtype=object)
-    aw.warn_events(
+    _warn.warn_events(
         LocationFailedWarning,
         "not located, left unchanged",
         [f"{ids[e]} ({reason})" for e, reason in sorted(failed.items())],

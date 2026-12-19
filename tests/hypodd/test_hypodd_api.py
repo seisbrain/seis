@@ -18,11 +18,22 @@ from shared import Unreadable
 
 import seis.locate.hypodd as hypodd
 from seis.core import to_obspy
-from seis.core import warnings as aw
 from seis.core._relative import DT_COLUMNS
 from seis.core._relative import catalog_differential_times as core_dt
 from seis.core.stations import channel_table, station_table
 from seis.core.velocity import layered_model, layered_to_grid
+from seis.warnings import (
+    DifferentialTimeSkippedWarning,
+    DuplicatePickWarning,
+    DuplicateWarning,
+    EventSkippedWarning,
+    LocationFailedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+    SeisWarning,
+    StationPositionWarning,
+    TimeOutOfRangeWarning,
+)
 
 
 @pytest.fixture
@@ -268,21 +279,21 @@ def test_skipped_events_dropped_data_and_failures(dataset):
     # A pick at an unknown station.
     catalog[1].picks[0].waveform_id.station_code = "NOPE"
     args = (catalog, dataset.inventory, dataset.model)
-    with pytest.warns(hypodd.HypoddWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
     messages = {w.category: str(w.message) for w in record}
     assert len(record) == len(messages) == 2
-    assert messages[hypodd.MissingStationWarning].startswith("1 pick(s)")
-    assert "XX.NOPE" in messages[hypodd.MissingStationWarning]
-    with pytest.warns(hypodd.HypoddWarning) as record:
+    assert messages[MissingStationWarning].startswith("1 pick(s)")
+    assert "XX.NOPE" in messages[MissingStationWarning]
+    with pytest.warns(SeisWarning) as record:
         out = hypodd.relocate(*args, differential_times=dt, **SMALL)
     messages = {w.category: str(w.message) for w in record}
     assert len(record) == len(messages) == 2
-    skipped = messages[hypodd.EventSkippedWarning]
+    skipped = messages[EventSkippedWarning]
     assert skipped.startswith("2 event(s)")
     assert f"{catalog[12].resource_id} (no origin)" in skipped
     assert f"{no_depth.resource_id} (no depth in its origin)" in skipped
-    assert "smi:local/far" in messages[hypodd.NotRelocatedWarning]
+    assert "smi:local/far" in messages[LocationFailedWarning]
     # Skipped events stay in the catalog, unchanged; the unlinked one gets
     # a comment.
     assert len(out) == len(catalog)
@@ -293,7 +304,7 @@ def test_skipped_events_dropped_data_and_failures(dataset):
     assert all(len(e.origins) == 2 for e in out[:12])
     # The table has a row per input event, in order; the events not
     # relocated keep their input origins.
-    with pytest.warns(hypodd.HypoddWarning):
+    with pytest.warns(SeisWarning):
         frame = dd(hypodd.relocate_tables, catalog, dataset.inventory, dataset.model)
     assert list(frame["event_id"]) == [str(e.resource_id) for e in catalog]
     assert frame["relocated"].iloc[:12].all() and not frame["relocated"].iloc[12:].any()
@@ -318,7 +329,7 @@ def test_skipped_events_dropped_data_and_failures(dataset):
 def test_warnings_point_at_the_caller(dataset):
     catalog = to_obspy(dataset.catalog)
     catalog.append(Event())
-    with pytest.warns(hypodd.EventSkippedWarning) as record:
+    with pytest.warns(EventSkippedWarning) as record:
         dd(hypodd.relocate, catalog, dataset.inventory, dataset.model)
     assert {w.filename for w in record} == {__file__}
 
@@ -431,15 +442,15 @@ def test_picks_left_out_are_named(dataset):
     pd.testing.assert_frame_equal(dt, base)
     assert [(w.category, str(w.message)) for w in record] == [
         (
-            hypodd.PickSkippedWarning,
+            PickSkippedWarning,
             f"2 pick(s) without a time left out: {ids[-4]}, {ids[-3]}",
         ),
         (
-            hypodd.MissingStationWarning,
+            MissingStationWarning,
             "1 pick(s) at stations without coordinates dropped: XX.NOPE",
         ),
         (
-            hypodd.DuplicatePickWarning,
+            DuplicatePickWarning,
             "1 duplicate pick(s) left out (the first P or S pick of an event at a "
             f"station is used): {event.resource_id} P XX.S000..HHZ",
         ),
@@ -479,7 +490,7 @@ def test_stations_are_read_at_the_time_of_the_data(dataset):
         pd.testing.assert_frame_equal(a, b)
     # The first event in the old epoch, the others in the new one.
     table, _ = _moved(dataset, (sorted(times)[1] - 1).datetime)
-    with pytest.warns(aw.StationPositionWarning, match="1 station.*: XX") as record:
+    with pytest.warns(StationPositionWarning, match="1 station.*: XX") as record:
         both = run(table)
     assert len(record) == 2  # (the pairs' stations, and the relocation's)
     old = table[~table.duplicated(["network", "station", "location", "channel"])]
@@ -497,7 +508,7 @@ def test_a_station_without_coordinates_is_missing(dataset):
         table[~first],
         table.assign(latitude=table["latitude"].mask(first)),
     ):
-        with pytest.warns(hypodd.MissingStationWarning, match="24 pick.*XX") as record:
+        with pytest.warns(MissingStationWarning, match="24 pick.*XX") as record:
             dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
         assert len(record) == 1
         assert table["station"][0] not in set(dt["station"]) and len(dt)
@@ -518,7 +529,7 @@ def test_data_of_a_station_without_coordinates(dataset, column, value):
         table[~first],
         table.assign(**{column: table[column].mask(first, value)}),
     ):
-        with pytest.warns(hypodd.HypoddWarning) as record:
+        with pytest.warns(SeisWarning) as record:
             frame = hypodd.relocate_tables(
                 dataset.catalog,
                 stations,
@@ -532,7 +543,7 @@ def test_data_of_a_station_without_coordinates(dataset, column, value):
     assert frame.attrs["selection"] == want.attrs["selection"]
     assert frame.attrs["selection"]["bad_station"] == 0
     assert messages == expected
-    assert [c for c, _ in messages] == [hypodd.MissingStationWarning]
+    assert [c for c, _ in messages] == [MissingStationWarning]
 
 
 def _relocated_with(monkeypatch, dataset, edit=None):
@@ -720,7 +731,7 @@ def test_unknown_differential_time_rows_are_dropped(dataset):
             dt.head(4).assign(weight=-0.5, kind="cc"),
         ]
     )
-    with pytest.warns(hypodd.HypoddWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         hypodd.relocate(
             dataset.catalog,
             dataset.inventory,
@@ -730,7 +741,7 @@ def test_unknown_differential_time_rows_are_dropped(dataset):
         )
     by_kind = {str(w.message).split()[3]: str(w.message) for w in record}
     events, stations, negative = by_kind["of"], by_kind["at"], by_kind["with"]
-    assert [w.category for w in record].count(hypodd.DataDroppedWarning) == 2
+    assert [w.category for w in record].count(DifferentialTimeSkippedWarning) == 2
     # A row of an unknown event at an unknown station counts once, as of an
     # unknown event.
     assert events.startswith("4 differential time(s) of unknown (or skipped)")
@@ -738,7 +749,7 @@ def test_unknown_differential_time_rows_are_dropped(dataset):
     assert stations.startswith("2 differential time(s) at stations without")
     assert "XX.NOPE" in stations
     assert negative.startswith("4 differential time(s) with a negative weight")
-    (missing,) = [w for w in record if w.category is hypodd.MissingStationWarning]
+    (missing,) = [w for w in record if w.category is MissingStationWarning]
     assert str(missing.message) == stations
 
 
@@ -748,7 +759,7 @@ def test_negative_weights_of_the_core_table_are_named(dataset):
     ph2dt does, so its table is used whole and nothing is reported dropped.
     A table that does hold negative weights is not dropped silently either:
     hypoDD does not use them (none below 1e-5, as the original), and a
-    DataDroppedWarning names them."""
+    DifferentialTimeSkippedWarning names them."""
     from obspy.core.event import Arrival
 
     catalog = to_obspy(dataset.catalog)
@@ -762,15 +773,15 @@ def test_negative_weights_of_the_core_table_are_named(dataset):
     table = core_dt(catalog)
     assert (table["weight"] == 0.5).all()
     with warnings.catch_warnings():
-        warnings.simplefilter("error", hypodd.DataDroppedWarning)
+        warnings.simplefilter("error", DifferentialTimeSkippedWarning)
         frame = hypodd.relocate_tables(*args, differential_times=table, **SMALL)
     assert frame["relocated"].all()
-    with pytest.warns(hypodd.HypoddWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         frame = hypodd.relocate_tables(
             *args, differential_times=table.assign(weight=-0.5), **SMALL
         )
     assert not frame["relocated"].any()
-    (dropped,) = [w for w in record if w.category is hypodd.DataDroppedWarning]
+    (dropped,) = [w for w in record if w.category is DifferentialTimeSkippedWarning]
     text = str(dropped.message)
     assert text.startswith(f"{len(table)} differential time(s) with a negative weight")
     assert "(|w1| + |w2|) / 2" in text and "abs(weight)" in text
@@ -780,7 +791,7 @@ def test_light_table_weights_are_dropped_with_a_warning(dataset):
     """A deliberate difference (PORTING.md, *Light table weights are dropped
     at reading*): seis drops differential times with a negative weight, or
     one above 0 but below 1e-5, when it reads them, and names them in one
-    DataDroppedWarning; the original keeps them until its first iteration
+    DifferentialTimeSkippedWarning; the original keeps them until its first iteration
     set with a cutoff. Rows of weight 0 are dropped without a warning."""
     catalog = to_obspy(dataset.catalog)
     args = (catalog, dataset.inventory, dataset.model)
@@ -790,17 +801,17 @@ def test_light_table_weights_are_dropped_with_a_warning(dataset):
     weight[:2] = -0.5
     weight[2:5] = 9e-6
     weight[5] = 0.0
-    with pytest.warns(hypodd.HypoddWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         frame = hypodd.relocate_tables(
             *args, differential_times=table.assign(weight=weight), **SMALL
         )
-    (dropped,) = [w for w in record if w.category is hypodd.DataDroppedWarning]
+    (dropped,) = [w for w in record if w.category is DifferentialTimeSkippedWarning]
     text = str(dropped.message)
     assert text.startswith("2 differential time(s) with a negative weight not used")
     assert "; 3 differential time(s) with a weight above 0 but below 1e-5" in text
     # The same result as without those six rows.
     with warnings.catch_warnings():
-        warnings.simplefilter("error", hypodd.DataDroppedWarning)
+        warnings.simplefilter("error", DifferentialTimeSkippedWarning)
         kept = hypodd.relocate_tables(*args, differential_times=table.iloc[6:], **SMALL)
     pd.testing.assert_frame_equal(frame, kept)
 
@@ -812,7 +823,7 @@ def test_empty_and_unusable_catalogs(dataset):
         warnings.simplefilter("error")
         out = dd(hypodd.relocate, Catalog(), dataset.inventory, dataset.model)
     assert len(out) == 0
-    with pytest.warns(hypodd.NotRelocatedWarning):
+    with pytest.warns(LocationFailedWarning):
         one = dd(hypodd.relocate, dataset.catalog[:1], dataset.inventory, dataset.model)
     assert len(one[0].origins) == 1
 
@@ -1091,21 +1102,6 @@ def test_tables_are_unchanged(dataset):
 # pre-migration code (cf4edaf) on the same catalogs.
 
 
-def test_warnings_subclass_the_shared_kinds():
-    from seis.core import warnings as aw
-
-    assert issubclass(hypodd.HypoddWarning, aw.SeisWarning)
-    assert issubclass(hypodd.EventSkippedWarning, aw.EventSkippedWarning)
-    assert issubclass(hypodd.NotRelocatedWarning, aw.LocationFailedWarning)
-    assert issubclass(hypodd.DataDroppedWarning, hypodd.HypoddWarning)
-    # Data dropped is HypoDD's own kind only (no shared kind matches it).
-    assert not issubclass(hypodd.DataDroppedWarning, aw.PickSkippedWarning)
-    assert not issubclass(hypodd.DataDroppedWarning, aw.MissingStationWarning)
-    # Stations without coordinates are the shared kind.
-    assert issubclass(hypodd.MissingStationWarning, hypodd.HypoddWarning)
-    assert issubclass(hypodd.MissingStationWarning, aw.MissingStationWarning)
-
-
 def test_repeated_events_are_numbered(dataset):
     """An event that repeats another's id is ``<id>#2`` (before the
     migration: a ValueError 'event ids must be unique')."""
@@ -1154,18 +1150,17 @@ def test_times_out_of_range(dataset):
     origin it was is left out with the shared EventSkippedWarning (before
     the migration obsplus clipped such times to 2262 and the event was
     'not relocated')."""
-    from seis.core import warnings as aw
 
     catalog = to_obspy(dataset.catalog)
     catalog[1].picks[0].time = UTCDateTime(2300, 1, 1)
     catalog[2].origins[0].time = UTCDateTime(2300, 1, 1)
-    with pytest.warns(aw.SeisWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         frame = dd(hypodd.relocate_tables, catalog, dataset.inventory, dataset.model)
     kinds = {type(w.message) for w in record}
-    assert aw.TimeOutOfRangeWarning in kinds and aw.EventSkippedWarning in kinds
+    assert TimeOutOfRangeWarning in kinds and EventSkippedWarning in kinds
     assert str(catalog[2].resource_id) not in set(frame["event_id"])
     assert len(frame) == 11 and frame["relocated"].all()
-    with pytest.warns(aw.SeisWarning):
+    with pytest.warns(SeisWarning):
         out = dd(hypodd.relocate, catalog, dataset.inventory, dataset.model)
     assert len(out[2].origins) == 1 and out[2].comments == []
 
@@ -1174,12 +1169,11 @@ def test_repeated_pick_ids_keep_the_first(dataset):
     """A pick repeating a pick id of its event is left out with the shared
     DuplicateWarning (the same selection as before, which kept the first
     per station and phase)."""
-    from seis.core import warnings as aw
 
     catalog = to_obspy(dataset.catalog)
     catalog[0].picks.append(catalog[0].picks[0].copy())
     catalog[0].picks[-1].time += 0.5
-    with pytest.warns(aw.DuplicateWarning):
+    with pytest.warns(DuplicateWarning):
         dt = hypodd.ph2dt_differential_times(catalog, dataset.inventory, **PH)
     base = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
     pd.testing.assert_frame_equal(dt, base)
@@ -1331,24 +1325,24 @@ def test_the_kind_column_tells_the_data_apart(dataset):
 
 def test_type_weights_of_minus_nine_are_announced(dataset):
     """A type weight of -9, "data not used" in the user guide, is read as
-    -999 (a weight of 999), as hypoDD reads it: a HypoddWarning says so, for
+    -999 (a weight of 999), as hypoDD reads it: a SeisWarning says so, for
     the kinds of data given only (-9 for cross-correlation weights in a
     catalog-only run is the guide's idiom and does nothing). Cutoffs of -9
     are none, as documented, and not announced."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
     with warnings.catch_warnings():
-        warnings.simplefilter("error", hypodd.HypoddWarning)
+        warnings.simplefilter("error", SeisWarning)
         quiet = dd(hypodd.relocate_tables, *args, iterations=PLAIN)
     assert quiet["relocated"].all()
     minus_nine = [PLAIN[0], [4, -9, -9, -9, -9, -9, 0.5, -9, -9, 0]]
     match = r"set\(s\) 2 give a type weight"
-    with pytest.warns(hypodd.HypoddWarning, match=match) as w:
+    with pytest.warns(SeisWarning, match=match) as w:
         dd(hypodd.relocate_tables, *args, iterations=minus_nine)
     text = str(w[0].message)
     assert "weigh 999. Give 0" in text
     assert "any cutoff, WRCC, WDCC, WRCT or WDCT, removes data of either" in text
     cc = hypodd.ph2dt_differential_times(*args[:2], min_links=2, max_distance=200000.0)
-    with pytest.warns(hypodd.HypoddWarning, match=r"set\(s\) 1 give a type weight"):
+    with pytest.warns(SeisWarning, match=r"set\(s\) 1 give a type weight"):
         hypodd.relocate_tables(
             *args,
             differential_times=cc.assign(cc=0.9, kind="cc"),
@@ -1369,7 +1363,7 @@ def test_warnings_and_errors_number_iteration_sets_alike(dataset):
         row[column] = value
         return [PLAIN[0], row]
 
-    with pytest.warns(hypodd.HypoddWarning) as w:
+    with pytest.warns(SeisWarning) as w:
         dd(hypodd.relocate_tables, *args, iterations=second(wtctp, -9))
     numbers = [re.search(r"iteration set\(s\) (\d+) give", str(w[0].message))[1]]
     for column, value in ((damp, -1.0), (wtctp, np.nan), (niter, -1)):
@@ -1654,7 +1648,7 @@ def test_max_distance_signs(dataset):
     dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
     kw = dict(differential_times=dt, iterations=PLAIN, min_obs_ct=4)
     assert hypodd.relocate_tables(*args, max_distance=-1.0, **kw)["relocated"].all()
-    with pytest.warns(hypodd.NotRelocatedWarning):
+    with pytest.warns(LocationFailedWarning):
         none = hypodd.relocate_tables(*args, max_distance=0.0, **kw)
     assert not none["relocated"].any()
     # Every observation is dropped by DIST alone, and counted.

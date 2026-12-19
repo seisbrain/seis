@@ -17,13 +17,6 @@ from seis.locate.hypoinverse._catalog import (
     weight_code,
     weight_codes,
 )
-from seis.locate.hypoinverse._warnings import (
-    DuplicatePickWarning,
-    HypoinverseWarning,
-    LocationFailedWarning,
-    MissingStationWarning,
-    PickSkippedWarning,
-)
 from seis.locate.hypoinverse.core import (
     DEFAULTS,
     HYPOINVERSE_DEFAULTS,
@@ -43,11 +36,6 @@ __all__ = [
     "REMARKS",
     "STATUS",
     "CrustModel",
-    "DuplicatePickWarning",
-    "HypoinverseWarning",
-    "LocationFailedWarning",
-    "MissingStationWarning",
-    "PickSkippedWarning",
     "distance_azimuth",
     "io",
     "layered_model",

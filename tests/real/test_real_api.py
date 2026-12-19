@@ -18,6 +18,7 @@ from seis.associate.real import io as rio
 from seis.core.geo import gps2dist_azimuth
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
+from seis.warnings import MissingStationWarning, PickSkippedWarning
 
 MODEL = layered_model([0.0], [VP], [VS])
 
@@ -158,19 +159,18 @@ class TestAssociate:
         lost["station"] = "NOPE"
         both = pd.concat([pk, extra, lost], ignore_index=True)
         with (
-            pytest.warns(real.PickSkippedWarning, match="AMP"),
-            pytest.warns(real.MissingStationWarning, match="NOPE"),
+            pytest.warns(PickSkippedWarning, match="AMP"),
+            pytest.warns(MissingStationWarning, match="NOPE"),
         ):
             ev = real.associate(both, ds.inventory, (VP, VS))
         assert len(ev.events) == 6
-        assert issubclass(real.PickSkippedWarning, real.RealWarning)
 
     def test_no_usable_picks(self, synthetic):
         ds, pk = synthetic
         ev = real.associate(pk.iloc[:0], ds.inventory, (VP, VS))
         assert len(ev.events) == 0
         lost = pk.assign(station="NOPE")
-        with pytest.warns(real.MissingStationWarning):
+        with pytest.warns(MissingStationWarning):
             ev = real.associate(lost, ds.inventory, (VP, VS))
         assert len(ev.events) == 0
 
@@ -252,8 +252,8 @@ class TestTables:
             ignore_index=True,
         )
         with (
-            pytest.warns(real.MissingStationWarning),
-            pytest.warns(real.PickSkippedWarning),
+            pytest.warns(MissingStationWarning),
+            pytest.warns(PickSkippedWarning),
         ):
             events, _ = real.associate_tables(bad, st, (VP, VS), **FAST)
         assert len(events) == 6
@@ -663,7 +663,7 @@ class TestSecondReview:
         moved = pk.assign(time=pk["time"].where(~late, pk["time"] + 32 * 86_400.0))
         events, _ = real.associate_tables(moved, st, (VP, VS), **FAST)
         assert len(events) == 6
-        with pytest.warns(real.PickSkippedWarning, match="2,700,000 s"):
+        with pytest.warns(PickSkippedWarning, match="2,700,000 s"):
             events, _ = real.associate_tables(
                 moved, st, (VP, VS), legacy_real=True, **FAST
             )
@@ -671,7 +671,7 @@ class TestSecondReview:
         ds, picks = synthetic
         shifted = picks.assign(time=picks["time"] + pd.Timedelta(days=32))
         both = pd.concat([picks, shifted], ignore_index=True)
-        with pytest.warns(real.PickSkippedWarning, match="2,700,000 s"):
+        with pytest.warns(PickSkippedWarning, match="2,700,000 s"):
             real.associate(both, ds.inventory, (VP, VS), legacy_real=True)
 
     def test_tables_and_inventory_take_the_same_stations(self, synthetic):
@@ -702,7 +702,7 @@ class TestSecondReview:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             real.associate_tables(bad, st, (VP, VS), legacy_real=True, **FAST)
-        skipped = [w for w in caught if issubclass(w.category, real.PickSkippedWarning)]
+        skipped = [w for w in caught if issubclass(w.category, PickSkippedWarning)]
         assert len(skipped) == 1
         assert "1 not P or S" in str(skipped[0].message)
         assert "1 more than 2,700,000 s" in str(skipped[0].message)
@@ -720,5 +720,5 @@ class TestSecondReview:
                     **{**a, name: np.broadcast_to(0.0, (2, n))}, velocity_model=(VP, VS)
                 )
         late = {**a, "pick_time": a["pick_time"] + 2_700_000.0}
-        with pytest.warns(real.PickSkippedWarning, match="2,700,000 s"):
+        with pytest.warns(PickSkippedWarning, match="2,700,000 s"):
             real.associate_arrays(**late, velocity_model=(VP, VS), legacy_real=True)

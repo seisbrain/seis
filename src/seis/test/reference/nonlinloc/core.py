@@ -19,6 +19,7 @@ from obspy.io.nlloc.core import read_nlloc_hyp
 
 from seis.core import to_catalog, to_obspy
 from seis.core.stations import StationLookup, StationsLike
+from seis.exceptions import ProgramError
 from seis.test.reference import km_model
 from seis.test.reference._events import (
     attach_origin,
@@ -27,7 +28,7 @@ from seis.test.reference._events import (
     pick_table,
     reference_origin,
 )
-from seis.test.reference._programs import ProgramError, run_program
+from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 
 PROGRAM = "nonlinloc"

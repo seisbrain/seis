@@ -12,8 +12,8 @@ import pandas as pd
 import xarray as xr
 
 from seis._seis import hash as _hash
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._checks import as_1d
 from seis.core._params import Defaults
 from seis.core.stations import StationsLike
@@ -26,7 +26,7 @@ from seis.source.hash._catalog import (
     models,
     velocity_model,
 )
-from seis.source.hash._warnings import (
+from seis.warnings import (
     DepthClampedWarning,
     EventSkippedWarning,
     MechanismFailedWarning,
@@ -574,7 +574,7 @@ def _gather(
         takeoff_uncertainty=takeoff_uncertainty,
         bottom=min(float(t.depths[-1]) for t in tables) if tables else None,
     )
-    aw.warn_events(EventSkippedWarning, "skipped", inputs.skipped)
+    _warn.warn_events(EventSkippedWarning, "skipped", inputs.skipped)
     ev, obs = inputs.events, inputs.observations
     arrays: dict[str, Any] = {
         "azimuth": obs["azimuth"].to_numpy(dtype=np.float64),
@@ -814,15 +814,10 @@ def focal_mechanisms(
 
     Each kind of warning is one warning per call listing the event ids
     (station codes for `MissingStationWarning`), except that
-    `RatioSkippedWarning` is one for each reason; all subclass
-    `HashWarning`, and the skipped and clamped kinds also the shared
-    kinds of `seis.core.warnings`. Rows that
+    `RatioSkippedWarning` is one for each reason. Rows that
     `seis.core.tables.to_tables()` leaves out (all but the first of
     objects repeating a resource id within an event, times out of range)
-    are reported with the shared
-    `seis.core.warnings.DuplicateWarning` and
-    `seis.core.warnings.TimeOutOfRangeWarning`, which are not
-    `HashWarning`.
+    are reported with a `DuplicateWarning` and a `TimeOutOfRangeWarning`.
 
     An ObsPy result is immutable (`seis.core.to_catalog()`) and shares
     unchanged objects (picks, origins, ...) with ``catalog``, so a full copy
@@ -893,13 +888,13 @@ def focal_mechanisms(
     if len(inputs.events):
         out = focal_mechanisms_arrays(**arrays, **params)
         results["focal_mechanisms"] = mechanism_rows(inputs, _solutions(out))
-        aw.warn_events(
+        _warn.warn_events(
             MechanismFailedWarning,
             "without a mechanism",
             [_failure(out, i, params) for i in np.flatnonzero(out["status"])],
         )
         _warn_coverage(out, arrays["polarity"])
-        aw.warn_events(
+        _warn.warn_events(
             DepthClampedWarning,
             "with trial depths below the takeoff tables",
             [
@@ -944,14 +939,14 @@ def _warn_coverage(out: dict, polarity: np.ndarray) -> None:
             ring.append(
                 f"{out['event_id'][i]} ({angles.min():.0f}-{angles.max():.0f} deg)"
             )
-    aw.warn_events(
+    _warn.warn_events(
         PolarityCoverageWarning,
         "with polarities almost all of one sign: they bound the region of "
         "the P axis (all down) or the T axis (all up), not the nodal planes, "
         "and a collapse or explosion is not a double couple",
         one_sign,
     )
-    aw.warn_events(
+    _warn.warn_events(
         PolarityCoverageWarning,
         f"with takeoff angles in a ring narrower than {NARROW_RING:g} deg: the "
         "rays sample one cone of the focal sphere, which constrains the "

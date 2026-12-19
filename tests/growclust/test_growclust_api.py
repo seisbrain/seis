@@ -16,23 +16,24 @@ from seis._seis import growclust as _growclust
 from shared import Unreadable
 
 from seis import locate
+from seis.core import _warn, to_obspy
 from seis.core import tables as T
-from seis.core import to_obspy
-from seis.core import warnings as aw
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import (
-    GrowClustWarning,
-    MissingStationWarning,
-    TravelTimeWarning,
-    UnknownEventWarning,
-    UnusableEventWarning,
     relocate,
     relocate_arrays,
     table_grid,
     travel_time_tables,
+)
+from seis.warnings import (
+    DifferentialTimeSkippedWarning,
+    EventSkippedWarning,
+    MissingStationWarning,
+    OutsideModelWarning,
+    SeisWarning,
 )
 
 #: Metres per degree of latitude (a 6371 km sphere).
@@ -181,7 +182,7 @@ def test_unrelocated_and_unusable_events(dataset, dts):
             "kind": "ct",
         }
     )
-    with pytest.warns(GrowClustWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         out, res = with_arrays(
             relocate,
             cat,
@@ -196,15 +197,12 @@ def test_unrelocated_and_unusable_events(dataset, dts):
     assert len(record) == len(kinds) == 3, [str(w.message) for w in record]
     assert kinds[MissingStationWarning].startswith("1 station(s) without coordinates")
     assert kinds[MissingStationWarning].endswith(": ZZ.NONE")
-    assert kinds[UnknownEventWarning].startswith("1 event(s) not in the catalog")
-    assert kinds[UnknownEventWarning].endswith(": smi:local/nowhere")
-    assert kinds[UnusableEventWarning].startswith("1 event(s) without a usable")
-    assert kinds[UnusableEventWarning].endswith(": smi:local/empty")
-    # Each also is the shared seis kind where one exists.
-    assert issubclass(UnusableEventWarning, aw.EventSkippedWarning)
-    assert issubclass(MissingStationWarning, aw.MissingStationWarning)
-    assert issubclass(GrowClustWarning, aw.SeisWarning)
-    assert not issubclass(UnknownEventWarning, aw.EventSkippedWarning)
+    assert kinds[DifferentialTimeSkippedWarning].startswith(
+        "1 event(s) not in the catalog"
+    )
+    assert kinds[DifferentialTimeSkippedWarning].endswith(": smi:local/nowhere")
+    assert kinds[EventSkippedWarning].startswith("1 event(s) without a usable")
+    assert kinds[EventSkippedWarning].endswith(": smi:local/empty")
     assert len(out[12].origins) == 1
     assert out[12].preferred_origin().latitude == 41.0
     assert len(out[13].origins) == 0
@@ -494,7 +492,7 @@ def test_events_above_the_model_warn(dataset, dts):
     cat[0].preferred_origin().depth = -300.0
     # in m, one clause naming both the table and the model
     with pytest.warns(
-        TravelTimeWarning,
+        OutsideModelWarning,
         match=r"^GrowClust: minimum event depth -300 m \(below the datum\) is above "
         r"the travel-time table's minimum depth 0 m and the velocity model's top 0 m$",
     ):
@@ -510,7 +508,7 @@ def test_events_relocated_above_the_model_top_warn(dataset, dts):
     cat = to_obspy(dataset.catalog)
     for event in cat:
         event.preferred_origin().depth -= 9000.0
-    with pytest.warns(TravelTimeWarning) as caught:
+    with pytest.warns(OutsideModelWarning) as caught:
         out = relocate(
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
         )
@@ -536,7 +534,7 @@ def test_events_below_some_grid_tops_are_not_above_the_model(dataset, dts):
         for k, g in grids.items()
     }
     with warnings.catch_warnings():
-        warnings.simplefilter("error", TravelTimeWarning)
+        warnings.simplefilter("error", OutsideModelWarning)
         table = relocate_tables(
             locate.events_table(dataset.catalog),
             dataset.inventory,
@@ -559,7 +557,7 @@ def test_empty_catalog(dataset, dts):
         )
         == 0
     )
-    with pytest.warns(UnknownEventWarning, match="not in the catalog"):
+    with pytest.warns(DifferentialTimeSkippedWarning, match="not in the catalog"):
         assert (
             len(
                 relocate(
@@ -684,8 +682,8 @@ def test_table_inputs_are_checked(dataset, dts):
     gap = events.copy()
     gap.loc[0, "time"] = pd.NaT
     with (
-        pytest.warns(UnusableEventWarning, match=events["event_id"][0]) as record,
-        pytest.warns(UnknownEventWarning),
+        pytest.warns(EventSkippedWarning, match=events["event_id"][0]) as record,
+        pytest.warns(DifferentialTimeSkippedWarning),
     ):
         table = relocate_tables(
             gap, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
@@ -698,8 +696,8 @@ def test_table_inputs_are_checked(dataset, dts):
     # out), and a table without depths is refused.
     nodepth = events.assign(depth=[np.nan, *events["depth"][1:]])
     with (
-        pytest.warns(UnusableEventWarning, match="and depth.*" + events["event_id"][0]),
-        pytest.warns(UnknownEventWarning),
+        pytest.warns(EventSkippedWarning, match="and depth.*" + events["event_id"][0]),
+        pytest.warns(DifferentialTimeSkippedWarning),
     ):
         table = relocate_tables(
             nodepth, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
@@ -1095,10 +1093,8 @@ def _recording(core, built):
 
 def test_stations_without_coordinates_are_dropped(dataset, dts):
     from seis.core.stations import station_table
-    from seis.locate.growclust import (
-        MissingStationWarning,
-        relocate_tables,
-    )
+    from seis.locate.growclust import relocate_tables
+    from seis.warnings import MissingStationWarning
 
     stations = station_table(dataset.inventory)
     first = stations["station"].iloc[0]
@@ -1122,7 +1118,7 @@ def test_stations_without_coordinates_are_dropped(dataset, dts):
 
 
 def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
-    from seis.locate.growclust import DifferentialTimeWarning
+    from seis.warnings import DifferentialTimeSkippedWarning
 
     big = dts.copy()
     big.loc[big.index[:3], "dt"] = [40.0, -45.0, np.inf]
@@ -1130,7 +1126,9 @@ def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
     # names it once).
     other = next(s for s in dts["station"] if s != big["station"].iloc[0])
     big = pd.concat([big, big.iloc[[0]].assign(station=other)], ignore_index=True)
-    with pytest.warns(DifferentialTimeWarning, match=r"^4 differential time\(s\)"):
+    with pytest.warns(
+        DifferentialTimeSkippedWarning, match=r"^4 differential time\(s\)"
+    ):
         out = relocate(
             dataset.catalog,
             dataset.inventory,
@@ -1148,10 +1146,10 @@ def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
         formatted.append(len(items))
         return real(what, items, **kw)
 
-    real = aw.warning_message
+    real = _warn.warning_message
     with monkeypatch.context() as m:
-        m.setattr(aw, "warning_message", spy)
-        with pytest.warns(DifferentialTimeWarning) as record:
+        m.setattr(_warn, "warning_message", spy)
+        with pytest.warns(DifferentialTimeSkippedWarning) as record:
             relocate(
                 dataset.catalog,
                 dataset.inventory,
@@ -1160,8 +1158,8 @@ def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
             )
     message = str(record[0].message)
     assert message.startswith("40 differential time(s)")
-    assert message.endswith(f" and {40 - aw.MAX_LISTED} more")
-    assert formatted == [aw.MAX_LISTED]
+    assert message.endswith(f" and {40 - _warn.MAX_LISTED} more")
+    assert formatted == [_warn.MAX_LISTED]
     # Phases other than P and S are an error, not silently dropped.
     odd = dts.copy()
     odd.loc[odd.index[0], "phase"] = "X"
@@ -1170,7 +1168,7 @@ def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):
             dataset.catalog, dataset.inventory, dataset.model, differential_times=odd
         )
     # The limit is the keyword's.
-    with pytest.warns(DifferentialTimeWarning):
+    with pytest.warns(DifferentialTimeSkippedWarning):
         relocate(
             dataset.catalog,
             dataset.inventory,

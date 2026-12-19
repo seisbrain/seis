@@ -11,8 +11,8 @@ import xarray as xr
 
 import seis.io as sio
 from seis._seis import hypoinverse as _hyp
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._checks import as_1d
 from seis.core._params import Defaults, reject_unknown
 from seis.core.stations import StationsLike
@@ -24,9 +24,7 @@ from seis.locate.hypoinverse._catalog import (
     check_thresholds,
     layered_model,
 )
-from seis.locate.hypoinverse._warnings import (
-    PickSkippedWarning,
-)
+from seis.warnings import PickSkippedWarning
 
 CrustModel = _hyp.CrustModel
 """
@@ -732,12 +730,10 @@ def locate(
     iterations after it, and events that iterate past it get remark
     ``"#"``. The damping is halved after 3/5 of ``max_iterations``.
 
-    All warnings subclass `HypoinverseWarning` and, where one
-    exists, the shared kind of `seis.core.warnings`. Objects that
-    repeat a resource id within an event (e.g. a pick appended twice) are
-    used once, with the shared ``DuplicateWarning``; events that the event
-    tables leave out are unchanged, with the shared
-    ``EventSkippedWarning`` (`seis.core.tables`).
+    Objects that repeat a resource id within an event (e.g. a pick appended
+    twice) are used once, with a `DuplicateWarning`; events that the event
+    tables leave out are unchanged, with an `EventSkippedWarning`
+    (`seis.core.tables`).
 
     Examples
     --------
@@ -804,7 +800,7 @@ def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:
     located = np.flatnonzero((status == 0) & ~out["stopped_far"])
     picks = inputs.picks
     skipped = out["pick_skipped"]
-    aw.warn_events(
+    _warn.warn_events(
         PickSkippedWarning,
         "more than 6 minutes from their event's reference minute left out",
         picks.loc[skipped, "pick_id"],

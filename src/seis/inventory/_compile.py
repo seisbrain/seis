@@ -20,10 +20,10 @@ from obspy.core.inventory import (
     ResponseListResponseStage,
 )
 
-from seis.core import warnings as aw
+from seis.exceptions import _Unrecognised
+from seis.warnings import ResponseWarning
 
 __all__ = [
-    "ResponseWarning",
     "compile_any",
     "compile_responses",
     "resolve",
@@ -48,13 +48,6 @@ _DECIMATION = (
     "decimation_input_sample_rate",
     "decimation_offset",
 )
-
-
-class ResponseWarning(aw.SeisWarning):
-    """A condition of instrument responses worth knowing about (several
-    matching responses, extrapolated response lists, polynomial offsets,
-    sensitivities that differ from the stages), issued once per kind and
-    call with the ids concerned."""
 
 
 def _floats(values: Iterable[Any]) -> list[float]:
@@ -301,23 +294,19 @@ def compile_any(
 # --------------------------------------------------------------------------
 
 
-class Unrecognised(Exception):
-    """An ``inventory`` argument seis does not handle (ObsPy's code runs)."""
-
-
 def _inventories(inventory: Any) -> list:
     if isinstance(inventory, Inventory | Network):
         return [inventory]
     try:
         items = list(inventory)
     except TypeError:
-        raise Unrecognised from None
+        raise _Unrecognised from None
     out = []
     for item in items:
         if isinstance(item, Inventory | Network):
             out.append(item)
         elif hasattr(item, "get_response"):
-            raise Unrecognised
+            raise _Unrecognised
         # ObsPy skips anything else (its get_response fails).
     return out
 
@@ -368,7 +357,7 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
     ids of traces with several matches (the first wins). ``ValueError``
     names every channel without one (at its first trace's start);
     ``TypeError`` for an attached ``stats.response`` of another type;
-    `Unrecognised` for an inventory argument seis does not handle."""
+    `_Unrecognised` for an inventory argument seis does not handle."""
     responses: list = []
     seen: dict[int, int] = {}
     which: list[int] = []

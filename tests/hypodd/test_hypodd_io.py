@@ -23,6 +23,7 @@ import seis.locate.hypodd as hypodd
 from seis.core._relative import travel_time_differences
 from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
+from seis.warnings import DifferentialTimeSkippedWarning, MissingStationWarning
 
 
 @pytest.fixture
@@ -101,7 +102,7 @@ def test_read_files_of_the_published_formats(formats):
     np.testing.assert_allclose(events["depth_error"], [50.0, 0.0, 200.0], rtol=1e-15)
     # The pick at XYZ, which station.dat does not list, is dropped and named.
     with pytest.warns(
-        hypodd.MissingStationWarning,
+        MissingStationWarning,
         match=r"^1 pick\(s\) at 1 station\(s\) without coordinates, dropped: XYZ$",
     ):
         phase_events, picks = io.read_phase(formats / "phase.dat", stations=stations)
@@ -357,7 +358,7 @@ def test_read_inputs_relocates_as_relocate_arrays(tmp_path):
     parameters all carry over. File names are read from the directory of
     hypoDD.inp, not the working directory."""
     write_hypodd_files(tmp_path, **INP)
-    with pytest.warns(hypodd.DataDroppedWarning, match=r"OTC -999\) dropped"):
+    with pytest.warns(DifferentialTimeSkippedWarning, match=r"OTC -999\) dropped"):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     out = hypodd.relocate_tables(**inputs)
     expected = hypodd.relocate_arrays(**file_arrays(tmp_path))["events"]
@@ -416,7 +417,7 @@ def test_read_inputs_by_data_selection(tmp_path):
         catalog_dt["travel_time_1"] - catalog_dt["travel_time_2"],
     )
     write_hypodd_files(tmp_path, data="cc", **INP)
-    with pytest.warns(hypodd.DataDroppedWarning, match="time\\(s\\) of"):
+    with pytest.warns(DifferentialTimeSkippedWarning, match="time\\(s\\) of"):
         cc = io.read_inputs(tmp_path / "hypoDD.inp")
     assert set(cc["differential_times"]["kind"]) == {"cc"}
     assert "travel_time_1" not in cc["differential_times"]
@@ -486,7 +487,7 @@ def test_both_kinds_selected_one_without_rows(tmp_path):
     write_hypodd_files(tmp_path, min_obs_ct=4, min_obs_cc=3, solver="svd")
     cc = tmp_path / "dt.cc"
     cc.write_text(re.sub(r"(?m)^(#\s+\S+\s+\S+)\s+\S+", r"\1 -999", cc.read_text()))
-    with pytest.warns(hypodd.DataDroppedWarning, match="OTC -999"):
+    with pytest.warns(DifferentialTimeSkippedWarning, match="OTC -999"):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     assert set(inputs["differential_times"]["kind"]) == {"ct"}
     assert (inputs["min_obs_ct"], inputs["min_obs_cc"]) == (7, 3)

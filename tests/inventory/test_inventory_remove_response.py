@@ -31,7 +31,7 @@ from inventory_helpers import (
 from obspy import UTCDateTime, read, read_inventory
 
 import seis.waveform as aw
-from seis.inventory import ResponseWarning
+from seis.warnings import ResponseWarning
 from seis.waveform import _core
 
 PAIRS = {

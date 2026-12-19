@@ -22,9 +22,18 @@ from shared import Unreadable
 
 from seis.core import tables as T
 from seis.core import to_obspy
-from seis.core import warnings as aw
 from seis.core.stations import channel_table
 from seis.locate import nonlinloc as nll
+from seis.warnings import (
+    DuplicatePickWarning,
+    DuplicateWarning,
+    EventSkippedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+    SearchEdgeWarning,
+    SeisWarning,
+    TimeOutOfRangeWarning,
+)
 
 #: Fast location parameters; every test compares runs with equal ones.
 KW = dict(search_spacing=2000.0, grid_spacing=1000.0)
@@ -38,7 +47,7 @@ def two(synthetic):
 
 def quiet_locate(cat, ds, **kw):
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", nll.NonLinLocWarning)
+        warnings.simplefilter("ignore", SeisWarning)
         return nll.locate(cat, ds.inventory, ds.model, **KW, **kw)
 
 
@@ -153,9 +162,9 @@ def test_uncertainties_at_the_edge_levels(synthetic, two):
     def located(errors: QuantityError):
         cat = with_errors(two, errors)
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", nll.NonLinLocWarning)
+            warnings.simplefilter("ignore", SeisWarning)
             # (after the ignore filter, so that it comes first)
-            warnings.simplefilter("error", nll.PickSkippedWarning)
+            warnings.simplefilter("error", PickSkippedWarning)
             origin = nll.locate(cat, ds.inventory, ds.model, **KW)[0].preferred_origin()
         # every pick is used
         assert len(origin.arrivals) == len(cat[0].picks)
@@ -204,7 +213,7 @@ def test_infinite_or_negative_uncertainty_skips_the_pick(synthetic, two, errors)
     bad = cat[0].picks[0]
     bad.time_errors = errors
     with pytest.warns(
-        nll.PickSkippedWarning, match="infinite or negative time uncertainty"
+        PickSkippedWarning, match="infinite or negative time uncertainty"
     ) as record:
         out = nll.locate(cat, ds.inventory, ds.model, **KW)
     assert str(bad.resource_id) in str(record[0].message)
@@ -347,10 +356,10 @@ def test_events_and_picks_without_ids(synthetic, two):
     assert errors(on_name) == errors(out[0].preferred_origin())
 
 
-def test_shared_warning_kinds(synthetic, two):
+def test_duplicate_picks_and_missing_stations_are_named(synthetic, two):
     """
     Duplicates dropped by the location and picks without station
-    coordinates raise NonLinLoc warnings that the shared kinds catch.
+    coordinates each have their own warning.
     """
     ds = synthetic
     cat = two.copy()
@@ -366,16 +375,9 @@ def test_shared_warning_kinds(synthetic, two):
         warnings.simplefilter("always")
         nll.locate(cat, ds.inventory, ds.model, **KW)
     kinds = {type(w.message): str(w.message) for w in record}
-    assert "smi:x/dup" in kinds[nll.DuplicatePickWarning]
-    assert issubclass(nll.DuplicatePickWarning, aw.DuplicatePickWarning)
-    assert "ZZ." in kinds[nll.MissingStationWarning]
-    assert issubclass(nll.MissingStationWarning, aw.MissingStationWarning)
-    assert nll.PickSkippedWarning not in kinds
-    # both are skipped picks: filters on PickSkippedWarning (NonLinLoc's or
-    # the shared one) still catch them
-    for kind in (nll.DuplicatePickWarning, nll.MissingStationWarning):
-        assert issubclass(kind, nll.PickSkippedWarning)
-        assert issubclass(kind, aw.PickSkippedWarning)
+    assert "smi:x/dup" in kinds[DuplicatePickWarning]
+    assert "ZZ." in kinds[MissingStationWarning]
+    assert PickSkippedWarning not in kinds
 
 
 def test_defaults_are_read_only():
@@ -435,7 +437,7 @@ def test_repeated_pick_ids_keep_the_event(synthetic, two):
         warnings.simplefilter("always")
         out, res = with_arrays(nll.locate, cat, ds.inventory, ds.model, **KW)
     new_origin_times(out, res, [0, 1])
-    assert any(isinstance(w.message, aw.DuplicateWarning) for w in record)
+    assert any(isinstance(w.message, DuplicateWarning) for w in record)
     clean = two.copy()
     assert hypocentre(out[0].preferred_origin()) == hypocentre(
         quiet_locate(clean, ds)[0].preferred_origin()
@@ -508,7 +510,7 @@ def test_results_reach_their_events(synthetic):
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         out, res = with_arrays(nll.locate, cat, ds.inventory, ds.model, **KW)
-    assert any(isinstance(w.message, aw.TimeOutOfRangeWarning) for w in record)
+    assert any(isinstance(w.message, TimeOutOfRangeWarning) for w in record)
     new_origin_times(out, res, [0, 1, 2])
     # an event without picks in the middle
     gap = Catalog([cat[1], Event(resource_id="smi:x/none"), cat[2]])
@@ -556,7 +558,7 @@ def test_preferred_origin_of_another_event(synthetic, two):
         pick.phase_hint = None
     cat[0].preferred_origin_id = cat[1].origins[-1].resource_id
     with warnings.catch_warnings():
-        warnings.simplefilter("error", nll.EventSkippedWarning)
+        warnings.simplefilter("error", EventSkippedWarning)
         out = quiet_locate(cat, ds)
     new = [o for o in out[0].origins if str(o.method_id).endswith("nonlinloc")]
     assert len(new) == 1
@@ -606,7 +608,7 @@ def test_each_uncertainty_bound_is_checked(synthetic, two, errors):
     cat = two.copy()
     bad = cat[0].picks[0]
     bad.time_errors = errors
-    with pytest.warns(nll.PickSkippedWarning, match="infinite or negative"):
+    with pytest.warns(PickSkippedWarning, match="infinite or negative"):
         out = nll.locate(cat, ds.inventory, ds.model, **KW)
     used = {str(a.pick_id) for a in out[0].preferred_origin().arrivals}
     assert str(bad.resource_id) not in used
@@ -682,7 +684,7 @@ def test_a_station_without_coordinates_is_left_out(synthetic, two, column, value
         with warnings.catch_warnings(record=True) as record:
             warnings.simplefilter("always")
             out = nll.locate(cat, stations, ds.model, **KW, **kw)
-        assert [w.category for w in record] == [nll.MissingStationWarning] * missing
+        assert [w.category for w in record] == [MissingStationWarning] * missing
         origins = [e.preferred_origin() for e in out]
         return [(hypocentre(o), errors(o)) for o in origins]
 
@@ -708,7 +710,7 @@ def test_maximum_likelihood_on_the_search_grid_edge_warns(synthetic, two):
     """A maximum likelihood pinned by the search grid warns, naming the
     edge (Green River case study: without station terms it went to the
     grid top, 0.55 km above the ground, silently)."""
-    with pytest.warns(nll.SearchEdgeWarning, match="edge of the search grid") as got:
+    with pytest.warns(SearchEdgeWarning, match="edge of the search grid") as got:
         out = nll.locate(
             two,
             synthetic.inventory,
@@ -743,7 +745,7 @@ def test_maximum_likelihood_at_the_search_grid_top_warns():
         ),
     }
     ids = np.array(["a", "b", "c", "d"], dtype=object)
-    with pytest.warns(nll.SearchEdgeWarning) as got:
+    with pytest.warns(SearchEdgeWarning) as got:
         _warn_edges(ids, result, grid)
     messages = [str(w.message) for w in got]
     assert len(messages) == 2

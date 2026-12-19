@@ -14,9 +14,15 @@ from source_helpers import FC, MW, T_STAR, dataset, s_fits, s_spectra
 from seis import source
 from seis.core import tables as T
 from seis.core import to_obspy
-from seis.core import warnings as aw
 from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
+from seis.warnings import (
+    EnergyFailedWarning,
+    FitFailedWarning,
+    MagnitudeFailedWarning,
+    MissingStationWarning,
+    SeisWarning,
+)
 
 
 def test_fits_recover_the_truth():
@@ -236,7 +242,7 @@ def test_spectral_shapes():
     (n <= 1.5) keeps its fit and warns about the energy."""
     d = dataset()
     brune = s_fits()
-    with pytest.warns(source.FitFailedWarning, match="status 4"):
+    with pytest.warns(FitFailedWarning, match="status 4"):
         boat = source.fit_spectra(
             d.catalog, d.inventory, d.model, s_spectra(), gamma=2.0
         )
@@ -250,7 +256,7 @@ def test_spectral_shapes():
     assert (boat.fc[ok] < brune.fc[ok]).all()
     assert (boat.t_star[ok] < brune.t_star[ok]).all()
     assert np.isfinite(boat.energy[ok]).all()
-    with pytest.warns(source.EnergyFailedWarning, match="energy status 5"):
+    with pytest.warns(EnergyFailedWarning, match="energy status 5"):
         flat = source.fit_spectra(
             d.catalog, d.inventory, d.model, s_spectra(), n=1.4, weighting="uniform"
         )
@@ -274,7 +280,7 @@ def test_spectral_shapes():
 
 def test_failed_fits_warn_and_keep_their_rows():
     d = dataset()
-    with pytest.warns(source.FitFailedWarning, match="status 5"):
+    with pytest.warns(FitFailedWarning, match="status 5"):
         fits = source.fit_spectra(
             d.catalog, d.inventory, d.model, s_spectra(), max_misfit=1e-9
         )
@@ -291,7 +297,7 @@ def test_energy_below_the_noise_has_its_own_status_and_warning():
     k = int(np.flatnonzero(spec.combined.values & (spec.station == "S002").values)[0])
     spec["noise"][k] = 2 * spec["signal"][k]  # the fit weights are unchanged
     message = r"1 fits.*XX\.S002\.\.HHH \(energy status 3\)"
-    with pytest.warns(source.EnergyFailedWarning, match=message):
+    with pytest.warns(EnergyFailedWarning, match=message):
         fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
     lost = (fits.station == "S002") & (fits.event_id == spec.event_id.values[k])
     assert (fits.status == 0).all()
@@ -314,7 +320,7 @@ def test_energy_warnings_are_one_per_call_and_only_for_good_fits():
         band = source.fit_spectra(
             d.catalog, d.inventory, d.model, s_spectra(), energy_freqmin=1e4
         )
-    assert [type(w.message) for w in caught] == [source.EnergyFailedWarning]
+    assert [type(w.message) for w in caught] == [EnergyFailedWarning]
     assert str(caught[0].message).startswith("16 fits")
     assert (band.status == 0).all() and (band.energy_status == 2).all()
     # Rejected fits without an energy get only their FitFailedWarning.
@@ -328,7 +334,7 @@ def test_energy_warnings_are_one_per_call_and_only_for_good_fits():
             max_misfit=1e-9,
             energy_freqmin=1e4,
         )
-    assert [type(w.message) for w in caught] == [source.FitFailedWarning]
+    assert [type(w.message) for w in caught] == [FitFailedWarning]
     assert (failed.status == 5).all() and (failed.energy_status == 2).all()
 
 
@@ -343,7 +349,7 @@ def test_density_scales_the_moment():
 def test_missing_station_coordinates_warn():
     d = dataset()
     inv = d.inventory.select(station="S00[1-7]")
-    with pytest.warns(source.MissingStationWarning, match="S000"):
+    with pytest.warns(MissingStationWarning, match="S000"):
         fits = source.fit_spectra(d.catalog, inv, d.model, s_spectra())
     assert "S000" not in set(fits.station)
 
@@ -445,7 +451,7 @@ def test_spectral_magnitudes_warn_for_events_without_one():
     fits.loc[~first, "status"] = 3  # no usable fit of the second event
     fits.loc[first, "energy"] = np.nan  # no energy of the first
     par = source.source_parameters(fits)
-    with pytest.warns(source.MagnitudeFailedWarning, match="event/1"):
+    with pytest.warns(MagnitudeFailedWarning, match="event/1"):
         cat = source.spectral_magnitudes(d.catalog, fits, par)
     assert [m.magnitude_type for m in cat[0].magnitudes] == ["Mw"]
     assert not cat[1].magnitudes
@@ -502,7 +508,7 @@ def test_spectral_magnitudes_use_the_checked_parameters():
     with warnings.catch_warnings():
         # seis's own warnings only: third-party ones (obsplus's on import)
         # are not this test's.
-        warnings.filterwarnings("error", category=aw.SeisWarning)
+        warnings.filterwarnings("error", category=SeisWarning)
         out = source.spectral_magnitudes(tables, renamed, numeric)
     mw = out.magnitudes[out.magnitudes["magnitude_type"] == "Mw"]
     assert mw["event_id"].tolist() == ["1", "2"]

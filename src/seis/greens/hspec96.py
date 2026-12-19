@@ -24,11 +24,11 @@ import xarray as xr
 
 from seis._seis import hspec96 as _hspec96
 from seis.citations import cite
-from seis.core import warnings as aw
+from seis.core import _warn
 from seis.core._params import Defaults
 from seis.greens._engine import rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
-from seis.greens._warnings import WavenumberCapWarning
+from seis.warnings import WavenumberCapWarning
 
 __all__ = ["DEFAULTS", "ENGINE", "LEAD_FRACTION", "compute", "compute_arrays"]
 
@@ -268,7 +268,7 @@ def _capped_pairs(out: dict) -> list[str]:
 
 
 def _warn_capped(pairs: list[str]) -> None:
-    aw.warn_events(
+    _warn.warn_events(
         WavenumberCapWarning,
         "end hspec96's wavenumber sum, capped at low frequency, short of what "
         "their static displacement needs: their static and late displacement "

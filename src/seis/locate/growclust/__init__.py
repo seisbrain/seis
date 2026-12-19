@@ -16,17 +16,6 @@ catalogs, arrays and keywords).
 
 from seis.locate.growclust import io
 from seis.locate.growclust._catalog import relocate
-from seis.locate.growclust._warnings import (
-    DifferentialTimeWarning,
-    GridSourceWarning,
-    GrowClustWarning,
-    MissingCorrelationWarning,
-    MissingStationWarning,
-    TimeOutOfRangeWarning,
-    TravelTimeWarning,
-    UnknownEventWarning,
-    UnusableEventWarning,
-)
 from seis.locate.growclust.core import (
     DEFAULTS,
     LIMITS,
@@ -45,16 +34,7 @@ __all__ = [
     "DEFAULTS",
     "LIMITS",
     "RESULT_COLUMNS",
-    "DifferentialTimeWarning",
-    "GridSourceWarning",
-    "GrowClustWarning",
-    "MissingCorrelationWarning",
-    "MissingStationWarning",
-    "TimeOutOfRangeWarning",
     "TravelTimeTables",
-    "TravelTimeWarning",
-    "UnknownEventWarning",
-    "UnusableEventWarning",
     "io",
     "relocate",
     "relocate_arrays",

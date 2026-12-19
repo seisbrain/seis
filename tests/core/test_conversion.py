@@ -26,8 +26,8 @@ from shared import as_kind
 
 from seis.core import tables as T
 from seis.core import to_obspy
-from seis.core import warnings as aw
 from seis.test.reference import _events as E
+from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456")
 CORE = pathlib.Path(T.__file__).parent
@@ -118,7 +118,7 @@ class TestInputUnchanged:
         before, names = copy.deepcopy(cat), _attribute_names(cat)
         t = T.to_tables(cat)
         for results in ({}, _new_origin(t, "smi:local/awkward/2")):
-            with pytest.warns(aw.EventSkippedWarning, match="smi:local/awkward/1"):
+            with pytest.warns(EventSkippedWarning, match="smi:local/awkward/1"):
                 out = T.to_pydantic(T.output_results(cat, t, results))
             assert [e.resource_id.id for e in out.events] == [
                 "smi:local/awkward/0",
@@ -165,7 +165,7 @@ class TestNeverAbort:
         bad = cat.events[2]
         # Its reference origin cannot be read: the event is left out.
         bad.origins[0].time = UTCDateTime(2500, 1, 1)
-        with pytest.warns(aw.EventSkippedWarning, match="smi:local/awkward/2"):
+        with pytest.warns(EventSkippedWarning, match="smi:local/awkward/2"):
             t = T.to_tables(cat)
         assert "smi:local/awkward/2" not in set(t.events["event_id"])
         out = T.output_results(cat, t, _new_origin(t, "smi:local/awkward/1"))
@@ -174,7 +174,7 @@ class TestNeverAbort:
         assert len(out.events[1].origins) == 2
         # ... and a frozen input's event itself.
         frozen = out
-        with pytest.warns(aw.EventSkippedWarning, match="smi:local/awkward/2"):
+        with pytest.warns(EventSkippedWarning, match="smi:local/awkward/2"):
             t = T.to_tables(frozen)
         again = T.output_results(frozen, t, _new_origin(t, "smi:local/awkward/0"))
         assert again.events[2] is frozen.events[2]
@@ -186,7 +186,7 @@ class TestNeverAbort:
         plain.picks.append(copy.deepcopy(plain.picks[0]))  # the same id again
         rid = plain.picks[0].resource_id.id
         with pytest.warns(
-            aw.DuplicateWarning,
+            DuplicateWarning,
             match=rf"picks {re.escape(rid)} \(event smi:local/awkward/2\)",
         ):
             t = T.to_tables(cat)
@@ -205,14 +205,14 @@ class TestNeverAbort:
         bad.magnitudes = [mag, mag]  # no program reads magnitudes
         rid, eid = re.escape(mag.resource_id.id), re.escape(bad.resource_id.id)
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
+            warnings.simplefilter("error", EventSkippedWarning)
             with pytest.warns(
-                aw.DuplicateWarning, match=rf"magnitudes {rid} \(event {eid}\)"
+                DuplicateWarning, match=rf"magnitudes {rid} \(event {eid}\)"
             ):
                 t = T.to_tables(cat)
             assert len(t.events) == len(cat)
             assert t.magnitudes["resource_id"].tolist() == [mag.resource_id.id]
-            with pytest.warns(aw.DuplicateWarning):
+            with pytest.warns(DuplicateWarning):
                 picks = E.pick_table(cat)
         assert set(picks["event_index"]) == set(range(len(cat)))
 
@@ -227,9 +227,9 @@ class TestNeverAbort:
         event.picks.append(far)
         rid = re.escape(far.resource_id.id)
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
+            warnings.simplefilter("error", EventSkippedWarning)
             with pytest.warns(
-                aw.TimeOutOfRangeWarning,
+                TimeOutOfRangeWarning,
                 match=rf"1 pick\(s\) or origin\(s\).*picks {rid}",
             ):
                 t = T.to_tables(cat)
@@ -259,17 +259,17 @@ class TestNeverAbort:
             warnings.simplefilter("always")
             T.to_tables(ev.Catalog(events=events))
         by_kind = {type(w.message): str(w.message) for w in record}
-        assert "smi:e/1" in by_kind[aw.EventSkippedWarning]
-        out_of_range = by_kind[aw.TimeOutOfRangeWarning]
+        assert "smi:e/1" in by_kind[EventSkippedWarning]
+        out_of_range = by_kind[TimeOutOfRangeWarning]
         assert "smi:e/0" in out_of_range and "smi:e/1" not in out_of_range
-        assert "smi:e/1" not in by_kind[aw.DuplicateWarning]
+        assert "smi:e/1" not in by_kind[DuplicateWarning]
         assert all(w.filename == __file__ for w in record)
 
     def test_constructor_warnings_point_at_the_caller(self):
         origins = pd.DataFrame(
             {"event_id": ["a"], "time": [0.0], "creation_time": ["2500-01-01"]}
         )
-        with pytest.warns(aw.TimeOutOfRangeWarning) as record:
+        with pytest.warns(TimeOutOfRangeWarning) as record:
             T.EventTables(origins=origins)
         assert record[0].filename == __file__
 
@@ -529,7 +529,7 @@ class TestUntimedOrigins:
             {"event_id": ["a", "b"], "time": [0.0, np.nan], "latitude": [1.0, 2.0]}
         )
         t = T.to_tables({"origins": origins})
-        with pytest.warns(aw.EventSkippedWarning, match="b"):
+        with pytest.warns(EventSkippedWarning, match="b"):
             cat = T.to_pydantic(t)
         assert [e.resource_id.id for e in cat.events] == ["a"]
         assert len(T.to_obspy(t).events) == 2

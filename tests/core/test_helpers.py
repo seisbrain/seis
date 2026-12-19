@@ -17,11 +17,17 @@ from obspy.core import event as ev
 from obspy.core.inventory import Inventory, Network, Station
 
 from seis.core import _checks as checks
-from seis.core import geo, select, times
+from seis.core import _warn, geo, select, times
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
 from seis.test.reference._events import reference_origin
+from seis.warnings import (
+    EventSkippedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+    SeisWarning,
+    StationPositionWarning,
+)
 
 
 class TestSelect:
@@ -244,13 +250,13 @@ class TestSelect:
             "",
         ]
         assert located.usable.sum() == 1
-        with pytest.warns(aw.SeisWarning) as record:
-            located.warn(aw.PickSkippedWarning, aw.MissingStationWarning)
+        with pytest.warns(SeisWarning) as record:
+            located.warn(PickSkippedWarning, MissingStationWarning)
         messages = {type(w.message): str(w.message) for w in record}
         assert len(record) == len(messages) == 2
         channel = select.seed_ids(picks.iloc[[4]]).iat[0]
-        assert channel in messages[aw.MissingStationWarning]
-        skipped = messages[aw.PickSkippedWarning]
+        assert channel in messages[MissingStationWarning]
+        skipped = messages[PickSkippedWarning]
         ids = picks["resource_id"].tolist()
         assert skipped.startswith("5 pick(s) without a time or with an infinite")
         assert all(f"{i} (no time)" in skipped for i in ids[:4])
@@ -539,53 +545,39 @@ class TestTimes:
 
 class TestWarnings:
     def test_message(self):
-        msg = aw.warning_message(
+        msg = _warn.warning_message(
             "have no origin", [f"e{i}" for i in range(25)] + ["e0"]
         )
         assert msg.startswith("25 event(s) have no origin: e0, e1")
         assert msg.endswith("e19 and 5 more")
-        assert aw.warning_message("x", ["a"], noun="station(s)") == "1 station(s) x: a"
+        assert (
+            _warn.warning_message("x", ["a"], noun="station(s)") == "1 station(s) x: a"
+        )
 
     def test_warn_events(self):
-        class Mine(aw.EventSkippedWarning):
+        class Mine(EventSkippedWarning):
             pass
 
         def api():
-            return aw.warn_events(Mine, "were skipped", ["a", "b"])
+            return _warn.warn_events(Mine, "were skipped", ["a", "b"])
 
         with pytest.warns(Mine, match="2 event") as record:
             assert api()
         assert record[0].filename == __file__
-        assert issubclass(Mine, aw.SeisWarning) and issubclass(Mine, UserWarning)
+        assert issubclass(Mine, SeisWarning) and issubclass(Mine, UserWarning)
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            assert not aw.warn_events(Mine, "x", [])
+            assert not _warn.warn_events(Mine, "x", [])
 
     def test_count(self):
-        msg = aw.warning_message(
+        msg = _warn.warning_message(
             "lack stations", ["A", "A", "B"], noun="pick(s)", count=3
         )
         assert msg == "3 pick(s) lack stations: A, B"
-        with pytest.warns(aw.MissingStationWarning, match="^5 pick"):
-            aw.warn_events(
-                aw.MissingStationWarning, "x", ["A"], noun="pick(s)", count=5
+        with pytest.warns(MissingStationWarning, match="^5 pick"):
+            _warn.warn_events(
+                MissingStationWarning, "x", ["A"], noun="pick(s)", count=5
             )
-
-    def test_kinds(self):
-        for kind in (
-            aw.EventSkippedWarning,
-            aw.LocationFailedWarning,
-            aw.MissingStationWarning,
-            aw.DuplicatePickWarning,
-            aw.DepthClampedWarning,
-            aw.TimeOutOfRangeWarning,
-            aw.PickSkippedWarning,
-            aw.DuplicateWarning,
-        ):
-            assert issubclass(kind, aw.SeisWarning)
-        # A filter on skipped picks catches the duplicate ones too.
-        assert issubclass(aw.DuplicatePickWarning, aw.PickSkippedWarning)
-        assert not issubclass(aw.DuplicateWarning, aw.PickSkippedWarning)
 
 
 class TestChecks:
@@ -963,7 +955,7 @@ class TestReceivers:
         assert (got is None) == np.isnan(depth)
         if got is not None:
             assert got.depth == depth
-        ambiguous = [w for w in caught if w.category is aw.StationPositionWarning]
+        ambiguous = [w for w in caught if w.category is StationPositionWarning]
         assert len(ambiguous) == 2 * np.isnan(depth)
 
     def test_station_level_when_unambiguous(self):
@@ -981,7 +973,7 @@ class TestReceivers:
 
     def test_conflicting_positions_warn_once(self):
         rows = _rows(("", "HHZ"), ("", "HHZ"), ("30", "X"))
-        with pytest.warns(aw.StationPositionWarning, match="2 channel") as caught:
+        with pytest.warns(StationPositionWarning, match="2 channel") as caught:
             joined = select.join_stations(rows, self.inventory, how="left")
         assert len(caught) == 1
         assert str(caught[0].message).endswith(": XX.A..HHZ, XX.A.30.X")
@@ -1078,7 +1070,7 @@ class TestEpochs:
 
         times = pd.to_datetime(["2005-01-01", "2015-01-01", "2010-01-01", None])
         rows = _rows(*[("", "HHZ")] * 4, time=times)
-        with pytest.warns(aw.StationPositionWarning, match="give the pick times"):
+        with pytest.warns(StationPositionWarning, match="give the pick times"):
             joined = select.join_stations(rows, self.inventory(), how="left")
         np.testing.assert_equal(
             joined["latitude"].to_numpy(), [40.0, 41.0, 41.0, np.nan]
@@ -1090,7 +1082,7 @@ class TestEpochs:
             rows = lookup.open_at(pd.Timestamp(time).value)
             assert rows["latitude"].tolist() == latitude
         # a time outside every epoch: both positions are candidates
-        with pytest.warns(aw.StationPositionWarning):
+        with pytest.warns(StationPositionWarning):
             assert lookup.get("XX", "A", "", "HHZ", UTCDateTime(1990, 1, 1)) is None
 
     @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
@@ -1128,14 +1120,14 @@ class TestEpochs:
         rows = _rows(*[("01", "HHZ")] * 3)
         times = pd.to_datetime(["2005-01-01", "2013-01-01", "2011-01-01"])
         with pytest.warns(
-            aw.StationPositionWarning, match="no epoch at the pick time"
+            StationPositionWarning, match="no epoch at the pick time"
         ) as caught:
             got = lookup.resolve(rows, times)
         assert len(caught) == 1 and str(caught[0].message).endswith("XX.A.01.HHZ")
         assert got.tolist() == [0, 2, 1]
         # the location's epochs where no level holds the time: ambiguous,
         # and the message does not ask for the times that were given
-        with pytest.warns(aw.StationPositionWarning) as caught:
+        with pytest.warns(StationPositionWarning) as caught:
             got = lookup.resolve(rows[:1], pd.to_datetime(["1990-01-01"]))
         assert got.tolist() == [-1]
         assert "give the pick times" not in str(caught[0].message)
@@ -1152,9 +1144,7 @@ class TestEpochs:
             end_date=["2010-01-01", "2010-01-01", None],
         )
         lookup = StationLookup(channel_table(df))
-        with pytest.warns(
-            aw.StationPositionWarning, match="at the pick time"
-        ) as caught:
+        with pytest.warns(StationPositionWarning, match="at the pick time") as caught:
             got = lookup.resolve(_rows(("01", "HHZ")), pd.to_datetime(["2005-01-01"]))
         assert got.tolist() == [-1]
         assert len(caught) == 1
@@ -1172,7 +1162,7 @@ class TestEpochs:
             end_date=[None, "2010-01-01", "2010-01-01"],
         )
         lookup = StationLookup(channel_table(df))
-        with pytest.warns(aw.StationPositionWarning, match="at the pick time"):
+        with pytest.warns(StationPositionWarning, match="at the pick time"):
             got = lookup.resolve(_rows(("01", "HHZ")), pd.to_datetime(["2005-01-01"]))
         assert got.tolist() == [-1]
 
@@ -1195,7 +1185,7 @@ class TestEpochs:
             end_date=["2010-01-01", None, None],
         )
         # the third row repeats the second's epoch at another position
-        with pytest.warns(aw.StationPositionWarning, match="listed twice") as caught:
+        with pytest.warns(StationPositionWarning, match="listed twice") as caught:
             table = channel_table(df)
         assert "XX.A..HHZ" in str(caught[0].message)
         assert table["latitude"].tolist() == [40.0, 41.0]
@@ -1249,10 +1239,10 @@ class TestEpochs:
         from seis.core.stations import channel_table, first_channels, station_table
 
         table = channel_table(self.inventory())
-        with pytest.warns(aw.StationPositionWarning, match="one position per station"):
+        with pytest.warns(StationPositionWarning, match="one position per station"):
             first = first_channels(table)
         assert first["latitude"].tolist() == [40.0]
-        with pytest.warns(aw.StationPositionWarning, match="XX.A"):
+        with pytest.warns(StationPositionWarning, match="XX.A"):
             station_table(table)
 
 

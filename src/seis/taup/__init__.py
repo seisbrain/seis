@@ -19,12 +19,6 @@ s/m, angles in degrees.
 """
 
 from seis import _lazy
-from seis.taup._warnings import (
-    DepthClampedWarning,
-    EventSkippedWarning,
-    PhaseSkippedWarning,
-    TaupWarning,
-)
 from seis.taup.core import (
     DEFAULTS,
     LIMITS,
@@ -52,10 +46,6 @@ __all__ = [
     "LIMITS",
     "MODELS",
     "PROFILE_DIM",
-    "DepthClampedWarning",
-    "EventSkippedWarning",
-    "PhaseSkippedWarning",
-    "TaupWarning",
     "is_profile",
     "pierce_points",
     "pierce_points_arrays",

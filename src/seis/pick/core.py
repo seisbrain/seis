@@ -13,15 +13,15 @@ from obspy import Stream, Trace
 from seis._seis import pick as _pick
 from seis.citations import cite
 from seis.citations._bib import OBSPY
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._checks import require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core._traces import array_rows, split_traces
 from seis.core._traces import rates as _rates
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
-from seis.pick._warnings import (
+from seis.warnings import (
     PickSkippedWarning,
     PickUncertaintyWarning,
     StationSkippedWarning,
@@ -999,14 +999,14 @@ def ar_aic(stream, **params) -> pd.DataFrame:
     [About the pickers](../about/pick.qmd) note.
     """
     found, skipped = _stations(split_traces(stream))
-    aw.warn_events(
+    _warn.warn_events(
         StationSkippedWarning,
         "left out: no vertical and two horizontals at the same time",
         skipped,
         noun="station(s)",
     )
     aligned = [(g, _aligned(g)) for g in found]
-    aw.warn_events(
+    _warn.warn_events(
         StationSkippedWarning,
         "left out: components of different sampling rates or sample times",
         [g[0].id for g, a in aligned if a is None],
@@ -1157,7 +1157,7 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
     rows, trace, index, missing = C.find_traces(
         traces, out, range(len(out)), C.components(out)
     )
-    aw.warn_events(
+    _warn.warn_events(
         PickSkippedWarning,
         "kept unchanged: no trace holds them",
         C.pick_labels(out.iloc[missing]),
@@ -1300,7 +1300,7 @@ def _check_own_uncertainties(data, rates, p, r: dict, params: dict) -> None:
     if 2 * n_fixed > n_undecidable:
         default = DEFAULTS["polarity"]["pick_uncertainty"]
         median = float(np.median(p.uncertainty[again]))
-        aw.warn(
+        _warn.warn(
             PickUncertaintyWarning,
             f"{n_undecidable} of {int(measured.sum())} measured picks are "
             f"undecidable, and {n_fixed} of the {len(again)} of them with their "

@@ -23,7 +23,6 @@ The tables, models and helpers shared by every task.
 - `seis.core.geo`: longitude wrapping, spherical distances and WGS84
   geodesic distances and azimuths.
 - `seis.core.times`: ``datetime64[ns]`` conversions.
-- `seis.core.warnings`: the warning kinds every program shares.
 
 Differential times are in `seis.locate`
 (`seis.locate.catalog_differential_times()`).

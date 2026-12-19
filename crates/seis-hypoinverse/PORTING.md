@@ -389,7 +389,7 @@ Behaviour that changed:
 - **Repeated events** (an event and its copy) are located alike. Warnings name the copy `x#2`; before, it was `x`.
   - The same event object listed twice gives two output events with one new origin each. Before, the output's deep copy kept them one object, which got both new origins.
   - Test: `test_repeated_events_are_located_alike`.
-- **Repeated pick resource ids.** `to_tables` keeps the first pick of a repeated resource id (a pick appended as a copy) and leaves the others out, with core's `seis.core.warnings.DuplicateWarning`; the event is located as without the copy.
+- **Repeated pick resource ids.** `to_tables` keeps the first pick of a repeated resource id (a pick appended as a copy) and leaves the others out, with core's `seis.warnings.DuplicateWarning`; the event is located as without the copy.
   - Before, the copy reached the pick table and was left out as a second pick of its channel and phase, with a `DuplicatePickWarning`. The locations are the same; the warning differs.
   - Test: `test_repeated_pick_id_uses_the_first`.
 - **Stations without coordinates.** A channel without a finite latitude and longitude has no coordinates, in every program of seis: its picks are left out with a `MissingStationWarning`, as for a channel missing from the inventory.
@@ -401,10 +401,8 @@ Behaviour that changed:
   - `weight_codes` (exported) is the vectorized form of the thresholds; the first threshold at or above the uncertainty wins, above all of them code 4. It raises `ValueError` for a negative or infinite uncertainty. `weight_thresholds` must be 1 to 4 finite, non-negative values in increasing order (codes 0-3; before, only their dimension was checked, and unsorted thresholds assigned codes out of order).
   - ERH and ERZ, the largest projections of the principal standard errors (`hysol.for`), are recorded at the one-sigma confidence level (68.27) as `confidence_level` and `depth_errors.confidence_level`, so that consumers needing a standard deviation (HASH) read them as such.
   - Tests: `test_nan_and_infinite_uncertainties` (fails with the old rule), `test_bad_weight_thresholds`, `test_errors_are_one_sigma`.
-- **Warnings.** All of them subclass `HypoinverseWarning`, which now subclasses `seis.core.warnings.SeisWarning`.
-  - `LocationFailedWarning`, `MissingStationWarning`, `PickSkippedWarning` and `DuplicatePickWarning` also subclass the shared kinds of the same name, so filters on the shared kinds catch them. As in the core, `DuplicatePickWarning` subclasses `PickSkippedWarning`. The messages are unchanged.
-  - Core's `EventSkippedWarning` and `DuplicateWarning` from `to_tables` are not `HypoinverseWarning`s.
-  - Tests: `test_warning_kinds`, `test_shared_filters_catch_hypoinverse_warnings`.
+- **Warnings.** They are the kinds of `seis.warnings`.
+  - Tests: `test_shared_filters_catch_hypoinverse_warnings`.
 - **Defaults.** `DEFAULTS` and `HYPOINVERSE_DEFAULTS` are core's `seis.core._params.Defaults`, read-only dicts (`DEFAULTS.copy()` gives an editable one).
   - `DEFAULTS` now also holds `vp_vs` (1.73) and `s_offset` (0), and `weight_thresholds` is a tuple.
   - The reference wrapper's `trial_depth`, `fix_depth`, `use_catalog_trial`, `min_stations`, `reading_error` and `weight_thresholds` default to `None`, which takes `DEFAULTS`.

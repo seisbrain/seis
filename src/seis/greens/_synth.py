@@ -14,7 +14,7 @@ import xarray as xr
 from obspy.core.event import Event
 
 from seis.citations import cite
-from seis.core import warnings as aw
+from seis.core import _warn
 from seis.core._params import Defaults
 from seis.greens._source import (
     FORCE_ELEMENTS,
@@ -27,7 +27,7 @@ from seis.greens._source import (
     source,
 )
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store
-from seis.greens._warnings import CoarseStoreWarning, ShortSourceWarning
+from seis.warnings import CoarseStoreWarning, ShortSourceWarning
 
 DEFAULTS = Defaults(
     {
@@ -282,7 +282,7 @@ def _warn_short(sources: list[Source], fmax: float, dt: float) -> None:
         and 1.0 / float(s.sampling_rate or math.inf) < dt * (1 - 1e-9)
     ]
     if fine:
-        aw.warn(
+        _warn.warn(
             ShortSourceWarning,
             f"{len(fine)} sources have time functions or force histories sampled "
             f"more finely than the output ({1.0 / dt:.6g} Hz): what happens within "
@@ -292,7 +292,7 @@ def _warn_short(sources: list[Source], fmax: float, dt: float) -> None:
     short = [s for s in sources if 0 < s.stf_duration() < 1.0 / fmax]
     if short:
         shortest = min(s.stf_duration() for s in short)
-        aw.warn(
+        _warn.warn(
             ShortSourceWarning,
             f"{len(short)} source time functions are shorter than 1/max_frequency "
             f"of the store ({1.0 / fmax:.6g} s; shortest {shortest:.6g} s): the "
@@ -325,7 +325,7 @@ def _warn_coarse(plan: _Plan, used, sources: list[Source], method: str) -> None:
                 b = _coordinate(plan, j, d)
                 worst = max(worst, float(np.nanmax(np.abs(a - b)[ok], initial=0.0)))
     if worst > quarter:
-        aw.warn(
+        _warn.warn(
             CoarseStoreWarning,
             f"linear interpolation between grid nodes {worst:.6g} m apart, more than "
             f"a quarter of the shortest S wavelength ({quarter:.6g} m at "

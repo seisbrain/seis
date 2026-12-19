@@ -49,10 +49,11 @@ from seis.core.stations import (
     receiver_elevation,
     split_positions,
 )
+from seis.exceptions import ProgramError
 from seis.locate.hypodd import DEFAULTS
 from seis.test.reference import km_model
 from seis.test.reference._events import reference_origin
-from seis.test.reference._programs import ProgramError, run_program
+from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 
 #: MAXEVE0 of the seis HypoDD build: the most events its SVD solver takes.

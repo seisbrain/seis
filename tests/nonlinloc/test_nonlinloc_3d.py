@@ -26,6 +26,7 @@ from seis.core.velocity import layered_to_grid, velocity_grid
 from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc import core
 from seis.locate.nonlinloc.core import _velocity_model
+from seis.warnings import GridFailedWarning, PickSkippedWarning
 
 
 @pytest.fixture(scope="module")
@@ -191,14 +192,14 @@ def test_stations_outside_the_model(ex):
     picks are dropped and the events are located from the others."""
     small = ex.model.isel(x=slice(30, 61), y=slice(30, 61))  # -15 to 15 km
     with pytest.warns(
-        nll.GridFailedWarning,
+        GridFailedWarning,
         match=r"at \[-?\d+\.\d+, -?\d+\.\d+, -?\d+\.\d+\] m is not inside the model",
     ):
         grids = nll.travel_time_angle_grids(ex.inventory, small, phases=["P"])
     assert 0 < len(grids) < 16
     with (
-        pytest.warns(nll.GridFailedWarning),
-        pytest.warns(nll.PickSkippedWarning, match="no_grid"),
+        pytest.warns(GridFailedWarning),
+        pytest.warns(PickSkippedWarning, match="no_grid"),
     ):
         out = nll.locate(fresh().catalog, ex.inventory, velocity_model=small)
     epi, depth, _, _ = errors(out, ex.truth, projection_of(small["vp"]))
@@ -207,7 +208,7 @@ def test_stations_outside_the_model(ex):
 
 def test_a_p_only_model(ex):
     """With ``vp`` alone, S picks have no grid and are dropped."""
-    with pytest.warns(nll.PickSkippedWarning, match="no_grid"):
+    with pytest.warns(PickSkippedWarning, match="no_grid"):
         out, arrays = with_arrays(
             nll.locate, fresh().catalog, ex.inventory, velocity_model=ex.model[["vp"]]
         )

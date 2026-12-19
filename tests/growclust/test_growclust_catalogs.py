@@ -19,16 +19,16 @@ from obspy.core.event import Origin, ResourceIdentifier
 
 from seis import locate
 from seis.core import to_obspy
-from seis.core import warnings as aw
 from seis.core.tables import to_tables
 from seis.examples import make_synthetic
 from seis.locate import catalog_differential_times
-from seis.locate.growclust import (
-    GrowClustWarning,
+from seis.locate.growclust import relocate, relocate_tables
+from seis.warnings import (
+    DuplicateWarning,
+    EventSkippedWarning,
     MissingCorrelationWarning,
-    UnusableEventWarning,
-    relocate,
-    relocate_tables,
+    MissingRayWarning,
+    TimeOutOfRangeWarning,
 )
 
 SHIFTS = {"hshiftmax": 10000.0, "vshiftmax": 10000.0}
@@ -128,7 +128,7 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
     output keeps it."""
     cat = to_obspy(dataset.catalog)
     cat[1].origins[-1].time = UTCDateTime(1500, 1, 1)
-    with pytest.warns(aw.EventSkippedWarning, match="1 event"):
+    with pytest.warns(EventSkippedWarning, match="1 event"):
         out = relocate(
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
         )
@@ -137,17 +137,17 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
     cat = to_obspy(dataset.catalog)
     cat[0].picks[0].time = UTCDateTime(1500, 1, 1)
     cat[1].origins.insert(0, Origin(time=UTCDateTime(1500, 1, 1)))
-    with pytest.warns(aw.TimeOutOfRangeWarning, match="^1 pick.*: origins "):
+    with pytest.warns(TimeOutOfRangeWarning, match="^1 pick.*: origins "):
         rows, _ = run(cat, dataset, dts)
     assert rows == run(dataset.catalog, dataset, dts)[0]
-    with pytest.warns(aw.TimeOutOfRangeWarning):
+    with pytest.warns(TimeOutOfRangeWarning):
         out = relocate(
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
         )
     assert out[0].picks[0].time.year == 1500
 
 
-@pytest.mark.filterwarnings("ignore::seis.locate.growclust.UnknownEventWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.DifferentialTimeSkippedWarning")
 @pytest.mark.parametrize("dropped", [0, 5])
 def test_results_reach_their_events(dataset, dts, dropped):
     """Each result row reaches its event of the catalog, also when the
@@ -155,7 +155,7 @@ def test_results_reach_their_events(dataset, dts, dropped):
     unchanged."""
     cat = to_obspy(dataset.catalog)
     cat[dropped].origins[-1].time = UTCDateTime(1500, 1, 1)
-    with pytest.warns(aw.EventSkippedWarning, match="1 event"):
+    with pytest.warns(EventSkippedWarning, match="1 event"):
         out, res = with_arrays(
             relocate,
             cat,
@@ -175,7 +175,7 @@ def test_results_reach_their_events(dataset, dts, dropped):
     assert len(out[dropped].origins) == 1
 
 
-@pytest.mark.filterwarnings("ignore::seis.locate.growclust.UnknownEventWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.DifferentialTimeSkippedWarning")
 @pytest.mark.parametrize("dropped", [0, 5])
 def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
     """For a mapping of tables, each result row reaches its event, also
@@ -188,7 +188,7 @@ def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
     ev["time"] = ev["time"].astype("datetime64[us]")
     ev.loc[dropped, "time"] = pd.Timestamp("2300-01-01")
     ev.index = ev.index + 100  # (not the positions)
-    with pytest.warns(aw.EventSkippedWarning, match="1 event"):
+    with pytest.warns(EventSkippedWarning, match="1 event"):
         out, res = with_arrays(
             relocate,
             {"events": ev},
@@ -264,7 +264,7 @@ def test_repeated_ids_warn_and_change_nothing(dataset, dts, clean):
     and both change nothing."""
     cat = to_obspy(dataset.catalog)
     cat[2].origins.insert(0, cat[2].origins[0].copy())
-    with pytest.warns(aw.DuplicateWarning, match="repeat a resource id"):
+    with pytest.warns(DuplicateWarning, match="repeat a resource id"):
         rows, _ = run(cat, dataset, dts)
     assert rows == clean[0]
     cat = to_obspy(dataset.catalog)
@@ -318,8 +318,6 @@ def test_correlations(dataset, dts, clean):
         got = run(dataset.catalog, dataset, some.assign(kind="cc"))
     assert len(record) == 1
     assert got[0] == filled[0]
-    assert issubclass(MissingCorrelationWarning, GrowClustWarning)
-    assert issubclass(MissingCorrelationWarning, aw.MissingCorrelationWarning)
     for bad in (np.inf, -np.inf, 1.0001, -1.5):
         wrong = dts.copy()
         wrong.loc[wrong.index[5], "cc"] = bad
@@ -495,7 +493,7 @@ TIME_FORMS = {
 }
 
 
-@pytest.mark.filterwarnings("ignore::seis.locate.growclust.UnknownEventWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.DifferentialTimeSkippedWarning")
 @pytest.mark.parametrize("form", TIME_FORMS)
 def test_result_table_of_unusable_events(dataset, dts, form):
     """An event left out for an unusable time (missing, infinite, outside
@@ -521,7 +519,7 @@ def test_result_table_of_unusable_events(dataset, dts, form):
     assert ev.assign(time=bad)["time"].dtype == (
         object if form == "Timestamps" else form.replace("seconds", "float64")
     )
-    with pytest.warns(UnusableEventWarning, match="^4 event"):
+    with pytest.warns(EventSkippedWarning, match="^4 event"):
         got = relocate_tables(
             ev.assign(time=bad),
             dataset.inventory,
@@ -575,8 +573,8 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
     range (before: input times above 9.2e9 s plus a positive offset gave
     NaT on rows reported as relocated); one beyond it is reported as not
     relocated, with time NaT, the input location and a
-    :class:`seis.locate.growclust.TimeOutOfRangeWarning`."""
-    from seis.locate.growclust import TimeOutOfRangeWarning
+    :class:`seis.warnings.TimeOutOfRangeWarning`."""
+    from seis.warnings import TimeOutOfRangeWarning
 
     ev = locate.events_table(dataset.catalog)
     at = ev.assign(time=np.full(len(ev), np.datetime64(int(9.2e18), "ns")))
@@ -606,8 +604,6 @@ def test_relocated_times_near_the_end_of_datetime64(dataset, dts):
     lost = res["events"]["time_offset"] * 1e9 > 50_000
     assert 0 < lost.sum() < len(ev)
     assert str(record[0].message).startswith(f"{lost.sum()} event(s) with a")
-    assert issubclass(TimeOutOfRangeWarning, GrowClustWarning)
-    assert issubclass(TimeOutOfRangeWarning, aw.TimeOutOfRangeWarning)
     assert table["time"][lost].isna().all() and table["time"][~lost].notna().all()
     assert not table["relocated"][lost].any() and table["relocated"][~lost].all()
     np.testing.assert_array_equal(table["latitude"][lost], ev["latitude"][lost])
@@ -679,7 +675,7 @@ def test_reference_inputs_leave_out_unusable_origins(dataset, tmp_path):
     only = dts["station"].iloc[0]
     dts = dts[lost | (dts["station"] != only)]
     assert (dts["station"] == only).any()
-    with pytest.warns(aw.MissingCorrelationWarning):
+    with pytest.warns(MissingCorrelationWarning):
         numbers, max_depth, _ = write_inputs(
             tmp_path,
             cat,
@@ -888,7 +884,7 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     twin.phase, twin.time_weight = first.arrivals[0].phase + "n", 0.4
     first.arrivals.append(twin)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UnusableEventWarning)
+        warnings.simplefilter("ignore", EventSkippedWarning)
         out = relocate(
             located, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
         )
@@ -912,8 +908,8 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     assert origin.time_errors.confidence_level == 50.0
     assert origin.origin_uncertainty.horizontal_uncertainty > 0
     assert origin.origin_uncertainty.confidence_level is None
-    with pytest.warns(hash.MissingRayWarning, match="give stations and velocity"):
+    with pytest.warns(MissingRayWarning, match="give stations and velocity"):
         hash.focal_mechanisms(out, n_trials=1)
     with warnings.catch_warnings():
-        warnings.simplefilter("error", hash.MissingRayWarning)
+        warnings.simplefilter("error", MissingRayWarning)
         hash.focal_mechanisms(out, dataset.inventory, dataset.model, n_trials=1)

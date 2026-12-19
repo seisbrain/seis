@@ -36,7 +36,8 @@ from obspy.core.inventory.response import (
     ResponseListResponseStage,
 )
 
-from seis.inventory import ResponseWarning, evalresp_frequencies, response_spectrum
+from seis.inventory import evalresp_frequencies, response_spectrum
+from seis.warnings import ResponseWarning
 
 # Responses evalresp (or ObsPy's code around it) rejects and seis
 # evaluates: units that do not chain from stage to stage

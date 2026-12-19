@@ -21,17 +21,6 @@ from seis import source
 """
 
 from seis import _lazy
-from seis.source._warnings import (
-    ClippedWarning,
-    EnergyFailedWarning,
-    EventSkippedWarning,
-    FitFailedWarning,
-    MagnitudeFailedWarning,
-    MissingStationWarning,
-    MissingWaveformWarning,
-    SourceWarning,
-    SpectrumSkippedWarning,
-)
 from seis.source.core import (
     DEFAULTS,
     ENERGY_STATUS,
@@ -76,15 +65,6 @@ __all__ = [
     "PHASE",
     "SPECTRUM_STATUS",
     "STATUS",
-    "ClippedWarning",
-    "EnergyFailedWarning",
-    "EventSkippedWarning",
-    "FitFailedWarning",
-    "MagnitudeFailedWarning",
-    "MissingStationWarning",
-    "MissingWaveformWarning",
-    "SourceWarning",
-    "SpectrumSkippedWarning",
     "averaged_fits",
     "clipped_traces",
     "decompose_moment_tensor",

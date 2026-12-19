@@ -92,8 +92,7 @@ import pandas as pd
 from obspy.core import event as _ev
 
 import seis
-from seis.core import _frozen, _objects
-from seis.core import warnings as aw
+from seis.core import _frozen, _objects, _warn
 from seis.core._keys import id_string, id_strings, is_pydantic, isin, keys
 from seis.core._schema import (
     ENUMS,
@@ -103,6 +102,7 @@ from seis.core._schema import (
     empty_table,
 )
 from seis.core.times import _checked_ns, to_datetime64
+from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
 
 #: Preferred-object columns of the events table, by table name.
 PREFERRED = {
@@ -933,16 +933,16 @@ def _finish(
     repeats = [text for e, text in repeats if e not in gone]
     out_of_range = [text for e, text in out_of_range if e not in gone]
     if repeats:
-        aw.warn_events(
-            aw.DuplicateWarning,
+        _warn.warn_events(
+            DuplicateWarning,
             "repeat a resource id within their event; the first of each is kept, "
             "the others are left out of the tables",
             repeats,
             noun="object(s)",
         )
     if gone:
-        aw.warn_events(
-            aw.EventSkippedWarning,
+        _warn.warn_events(
+            EventSkippedWarning,
             f"are left out of the tables ({'; '.join(reasons)})",
             [e for ids in reasons.values() for e in ids],
         )
@@ -955,7 +955,7 @@ def _finish(
     parts = []
     if out_of_range:
         parts.append(
-            aw.warning_message(
+            _warn.warning_message(
                 f"have times outside {_RANGE_TEXT} and are left out of the tables",
                 out_of_range,
                 noun="pick(s) or origin(s)",
@@ -963,14 +963,14 @@ def _finish(
         )
     if blanked:
         parts.append(
-            aw.warning_message(
+            _warn.warning_message(
                 f"have times ({', '.join(blanked)}) outside {_RANGE_TEXT}, stored "
                 "as missing",
                 [e for ids in blanked.values() for e in ids],
             )
         )
     if parts:
-        aw.warn(aw.TimeOutOfRangeWarning, "; ".join(parts))
+        _warn.warn(TimeOutOfRangeWarning, "; ".join(parts))
     return frames
 
 
@@ -1332,7 +1332,7 @@ def to_pydantic(obj):
 
     Warns
     -----
-    seis.core.warnings.EventSkippedWarning
+    EventSkippedWarning
         Events with an origin without a time are left out, with one warning.
     """
     return _converted(obj, "pydantic")

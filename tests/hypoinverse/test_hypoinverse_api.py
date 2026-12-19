@@ -28,16 +28,18 @@ from seis.locate.hypoinverse import (
     HYPOINVERSE_DEFAULTS,
     STATUS,
     CrustModel,
-    DuplicatePickWarning,
-    HypoinverseWarning,
-    LocationFailedWarning,
-    MissingStationWarning,
-    PickSkippedWarning,
     io,
     layered_model,
     locate,
     locate_arrays,
     weight_code,
+)
+from seis.warnings import (
+    DuplicatePickWarning,
+    LocationFailedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+    SeisWarning,
 )
 
 
@@ -166,7 +168,7 @@ def test_events_that_cannot_be_located_warn(dataset):
     with pytest.warns(LocationFailedWarning, match=r"2 event\(s\) not located") as rec:
         out = locate(cat, dataset.inventory, dataset.model)
     assert len(rec) == 1
-    assert issubclass(rec[0].category, HypoinverseWarning)
+    assert issubclass(rec[0].category, SeisWarning)
     message = str(rec[0].message)
     assert f"{cat[1].resource_id} (not enough usable readings)" in message
     assert str(cat[2].resource_id) in message
@@ -192,7 +194,7 @@ def test_missing_stations_and_duplicate_picks_warn(dataset):
                 waveform_id=first.waveform_id,
             )
         )
-    with pytest.warns(HypoinverseWarning) as rec:
+    with pytest.warns(SeisWarning) as rec:
         out = locate(cat, dataset.inventory, dataset.model)
     kinds = {r.category: str(r.message) for r in rec}
     assert len(rec) == len(kinds) == 2

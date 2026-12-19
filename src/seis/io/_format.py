@@ -1,4 +1,4 @@
-"""The format record of the `seis.io` registry, its kinds and errors."""
+"""The format record of the `seis.io` registry, and its kinds."""
 
 from __future__ import annotations
 
@@ -10,12 +10,6 @@ KINDS = ("stations", "events", "differential_times", "velocity_model", "grid")
 """
 The kinds of data, each read as one type by ``seis.io.read_<kind>``.
 """
-
-
-class FormatError(ValueError):
-    """A format that cannot be detected, is unknown, or does not hold the
-    kind of data asked for. The message names the formats to choose from
-    and the ``format=`` to pass."""
 
 
 @dataclass(frozen=True, eq=False)

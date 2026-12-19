@@ -69,7 +69,7 @@ st.plot();
 
 : Seismogram keywords {tbl-colwidths="[25,75]"}
 
-`greens.CoarseStoreWarning` means the grid is too coarse for linear interpolation at the store's `max_frequency` (arrivals at neighbouring nodes more than a quarter period apart): use a finer grid, `interpolation="nearest"`, or a longer source time function. `greens.ShortSourceWarning` means a source time function is shorter than 1/`max_frequency`, so the seismograms hold frequencies the store does not.
+`seis.warnings.CoarseStoreWarning` means the grid is too coarse for linear interpolation at the store's `max_frequency` (arrivals at neighbouring nodes more than a quarter period apart): use a finer grid, `interpolation="nearest"`, or a longer source time function. `seis.warnings.ShortSourceWarning` means a source time function is shorter than 1/`max_frequency`, so the seismograms hold frequencies the store does not.
 
 ## Invert for a moment tensor
 

@@ -49,6 +49,7 @@ from shared import run_with_threads
 from seis import core, taup
 from seis.core import geo, velocity
 from seis.taup.compat import TauPyModel
+from seis.warnings import DepthClampedWarning, PhaseSkippedWarning
 
 R = 6371000.0
 DEG = R * math.pi / 180.0
@@ -208,7 +209,7 @@ def models():
 # ---------------------------------------------------------------- ObsPy
 
 
-@pytest.mark.filterwarnings("ignore::seis.taup.PhaseSkippedWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.PhaseSkippedWarning")
 def _checked(problems: list, check, *args):
     """Run ``check(*args)``, adding the message of its AssertionError to
     ``problems`` (so a comparison reports every case that differs)."""
@@ -234,7 +235,7 @@ def test_obspy_random_paths(obspy_models, models):
     assert compared > 100
 
 
-@pytest.mark.filterwarnings("ignore::seis.taup.PhaseSkippedWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.PhaseSkippedWarning")
 def test_obspy_random_pierce_points(obspy_models, models):
     compared = failed = 0
     problems = []
@@ -428,7 +429,7 @@ def test_compat_paths_as_obspy(models, obspy_models):
     assert len(models["iasp91"].get_ray_paths(10.0, 35.0, [])) == 0
     # a phase name is a list of one
     assert len(models["iasp91"].get_pierce_points(10.0, 35.0, "P")) == 1
-    with pytest.warns(taup.PhaseSkippedWarning, match="Pb"):
+    with pytest.warns(PhaseSkippedWarning, match="Pb"):
         assert len(models["iasp91"].get_ray_paths(10.0, 10.0, ["Pb", "P"])) == 1
     with pytest.raises(NotImplementedError, match="ray_param_tol"):
         models["iasp91"].get_ray_paths(10.0, 35.0, ray_param_tol=0.1)
@@ -614,10 +615,10 @@ def test_arrays_errors_and_warnings():
         taup.pierce_points_arrays(0.0, 1e6, extra_depths=[R])
     with pytest.raises(ValueError, match="1D"):
         taup.pierce_points_arrays(0.0, 1e6, extra_depths=np.zeros((2, 2)))
-    with pytest.warns(taup.PhaseSkippedWarning, match="Pb"):
+    with pytest.warns(PhaseSkippedWarning, match="Pb"):
         r = taup.ray_paths_arrays(10000.0, 10 * DEG, phases=["Pb", "P"])
     assert set(r["phase"].to_pylist()) == {"P"}
-    with pytest.warns(taup.PhaseSkippedWarning, match="Pb"):
+    with pytest.warns(PhaseSkippedWarning, match="Pb"):
         taup.pierce_points_arrays(10000.0, 10 * DEG, phases=["Pb", "P"])
     # no queries: no points
     empty = taup.pierce_points_arrays([], [], phases="P", extra_depths=1000.0)
@@ -798,7 +799,7 @@ def test_catalog_edge_cases(synthetic):
         origins=[ev.origins[0].replace(depth=-5000.0)], preferred_origin_id=None
     )
     chans = _stations(synthetic, elevation=[100.0, 100.0])
-    with pytest.warns(taup.DepthClampedWarning, match="1 event"):
+    with pytest.warns(DepthClampedWarning, match="1 event"):
         df = taup.pierce_points(_obspy.Catalog([up]), chans, CRUST, phases="P")
     assert set(df["station"]) == {"S000", "S001"}
     assert (df.groupby("arrival")["point_depth"].first() == -100.0).all()
@@ -807,9 +808,9 @@ def test_catalog_edge_cases(synthetic):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         taup.pierce_points(synthetic.catalog[:1], chans, CRUST, phases=["p", "Pb"])
-    skipped = [w for w in caught if issubclass(w.category, taup.PhaseSkippedWarning)]
+    skipped = [w for w in caught if issubclass(w.category, PhaseSkippedWarning)]
     assert len(skipped) == 1 and "Pb" in str(skipped[0].message)
-    with pytest.warns(taup.PhaseSkippedWarning, match="Pb"):
+    with pytest.warns(PhaseSkippedWarning, match="Pb"):
         taup.ray_paths(synthetic.catalog[:1], chans, CRUST, phases=["p", "Pb"])
 
 

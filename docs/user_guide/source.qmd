@@ -198,10 +198,12 @@ To choose, fit the candidates and compare their misfits. The example's records a
 ```{python}
 import warnings
 
+import seis.warnings as sw
+
 rows = []
 for label, kw in [("Brune", {}), ("Boatwright", {"gamma": 2.0}), ("n=3", {"n": 3.0})]:
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", source.FitFailedWarning)  # counted below
+        warnings.simplefilter("ignore", sw.FitFailedWarning)  # counted below
         shaped = source.fit_spectra(data.catalog, data.inventory, data.model, spec, **kw)
     good = shaped[shaped.status == 0]
     rows.append({"shape": label, "fits": len(good), "misfit": good.misfit.median(),

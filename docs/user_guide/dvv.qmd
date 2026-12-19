@@ -47,7 +47,7 @@ pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth)
 
 : Lag keywords {tbl-colwidths="[18,82]"}
 
-The reference and the current traces must have the same sampling rate and number of samples. A trace that does not, or that has gaps, keeps its row with NaN and a `status` (`wf.DVV_STATUS`), and one `DvvWarning` counts them.
+The reference and the current traces must have the same sampling rate and number of samples. A trace that does not, or that has gaps, keeps its row with NaN and a `status` (`wf.DVV_STATUS`), and one `DvvFailedWarning` counts them.
 
 ## Choose a method
 

@@ -12,8 +12,9 @@ import xarray as xr
 from seis.core._params import reject_unknown
 from seis.core.tables import EventTables
 from seis.core.velocity import check_velocity_model, require_1d
+from seis.exceptions import FormatError
 from seis.io import _obspy, _registry
-from seis.io._format import Format, FormatError
+from seis.io._format import Format
 from seis.io._models import THREE_D_ONLY, model_roots
 from seis.io._source import Source, is_path, open_source, suffix
 from seis.io.grid import _header_path

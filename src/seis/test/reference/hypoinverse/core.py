@@ -14,8 +14,9 @@ from obspy import UTCDateTime
 from seis.core import tables as T
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import to_datetime64, to_utcdatetimes
+from seis.exceptions import ProgramError
 from seis.locate.hypoinverse import DEFAULTS, _catalog
-from seis.test.reference._programs import ProgramError, run_program
+from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 from seis.test.reference.hypoinverse.formats import (
     PhaseLine,

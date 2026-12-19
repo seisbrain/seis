@@ -116,7 +116,7 @@ Every program uses the same names:
 | Results | the kind of the input, which is never changed; convert with `core.to_catalog`, `core.to_pydantic`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...))` |
 | Status | `STATUS` maps the codes of the `status` column | `seis.source.hash.STATUS` |
 | Limits | `LIMITS` holds the largest inputs a call takes | `seis.locate.hypodd.LIMITS["max_events"]` |
-| Warnings | `<Program>Warning` and one class per kind | `seis.source.hash.EventSkippedWarning` |
+| Warnings | one class per kind, the same for every program | `seis.warnings.EventSkippedWarning` |
 
 Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and names carry no unit suffixes (`max_station_distance=120000.0`). In short:
 
@@ -186,7 +186,18 @@ Pass tables between programs, then `core.to_catalog(tables)` at the end. `core.c
 
 ## Warnings
 
-Problems with single events or picks never stop a run: each kind gives one warning per call. All subclass `seis.core.warnings.SeisWarning`, so `warnings.simplefilter("error", SeisWarning)` makes them errors.
+Problems with single events or picks never stop a run: each kind gives one warning per call. Every warning is a class of `seis.warnings`, in four groups: `SkippedWarning` (input left out), `FailedWarning` (an item without a result), `AdjustedWarning` (a value seis replaced) and `QualityWarning` (a result to doubt). Filter a kind, a group, or `SeisWarning` for all of them:
+
+```python
+import warnings
+
+import seis.warnings as sw
+
+warnings.simplefilter("ignore", sw.DuplicatePickWarning)  # one kind
+warnings.simplefilter("error", sw.FailedWarning)  # stop where something has no result
+```
+
+Wrong arguments raise `ValueError` or `TypeError`. The few exceptions seis defines are in `seis.exceptions`, such as `FormatError` for a file whose format is not recognized.
 
 ## Threads and reproducibility
 
@@ -194,7 +205,7 @@ Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM
 
 ## Import aliases
 
-Docs and examples import each module with one alias, the same everywhere, and call through it (`hypo.locate(...)`). The alias is the module's own name, except the short names of the programs, `wf`, `aw` (`seis.core.warnings`) and `sio`, which keeps `seis.io` from hiding the standard library's `io`. Variables take other names (`for p in event.picks`, `inv` for an inventory), and SeisBench's own modules are imported by name (`import seisbench.models as sbm`) so that `seisbench` is seis's module. `import seis.source.hash as hash` hides the builtin `hash`.
+Docs and examples import each module with one alias, the same everywhere, and call through it (`hypo.locate(...)`). The alias is the module's own name, except the short names of the programs, `wf`, `sw`, `se` and `sio`, which keeps `seis.io` from hiding the standard library's `io`. Variables take other names (`for p in event.picks`, `inv` for an inventory), and SeisBench's own modules are imported by name (`import seisbench.models as sbm`) so that `seisbench` is seis's module. `import seis.source.hash as hash` hides the builtin `hash`.
 
 | Import | Module |
 |---|---|
@@ -217,7 +228,8 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `from seis import greens` | Green's functions and synthetic seismograms |
 | `from seis import citations` | what to cite |
 | `from seis import core, examples, locate, test` | shared tables and models, example data, differential times, the self-test |
-| `from seis.core import grid, proj, select, tables, velocity, ...` | `seis.core` modules by their own names; `import seis.core.warnings as aw` |
+| `from seis.core import grid, proj, select, tables, velocity, ...` | `seis.core` modules by their own names |
+| `import seis.warnings as sw`, `import seis.exceptions as se` | the warnings and exceptions of seis |
 
 : {.table-stack}
 

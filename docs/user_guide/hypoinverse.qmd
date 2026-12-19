@@ -73,12 +73,13 @@ An event that fails, has fewer than `min_stations` readings or stops beyond `d2f
 ```{python}
 import warnings
 
+import seis.warnings as sw
 from seis import core
 
 event = ex.catalog[1]
 cat = ex.catalog.substitute(event, event.replace(picks=event.picks[:3]))  # too few
 with warnings.catch_warnings():
-    warnings.simplefilter("ignore", hypo.LocationFailedWarning)
+    warnings.simplefilter("ignore", sw.LocationFailedWarning)
     out = hypo.locate(cat, ex.inventory, ex.model)
 
 

@@ -39,8 +39,7 @@ from obspy.core import event as _ev
 from obspy.core.event import resourceid as _resourceid
 from obspy.core.util import AttribDict
 
-from seis.core import _frozen
-from seis.core import warnings as aw
+from seis.core import _frozen, _warn
 from seis.core._keys import isin, obsplus_schema
 from seis.core._schema import (
     _ELLIPSOID,
@@ -64,6 +63,8 @@ from seis.core.times import (
     to_pydatetimes,
     to_utcdatetimes,
 )
+from seis.exceptions import MissingOriginTimeError
+from seis.warnings import EventSkippedWarning
 
 # ---------------------------------------------------------------- reading
 
@@ -1359,10 +1360,6 @@ _ERROR_FIELDS = (
 _PLAIN = frozenset({str, float, int, bool})
 
 
-class MissingOriginTime(ValueError):
-    """An origin without a time, which obsplus pydantic origins require."""
-
-
 class Converter:
     """
     Copies of ObsPy or obsplus pydantic event objects as objects of the
@@ -1376,7 +1373,7 @@ class Converter:
     to the nearest microsecond to pydantic. An object without a resource
     id gets `generated_id()` from the id of the object holding it, as
     the reader gives it. A pydantic origin needs a time
-    (`MissingOriginTime`).
+    (`MissingOriginTimeError`).
     """
 
     def __init__(self, k):
@@ -1431,7 +1428,7 @@ class Converter:
                     for c in ("network", "station", "location", "channel")
                 )
             if name == "Origin" and values.get("time") is None:
-                raise MissingOriginTime(own)
+                raise MissingOriginTimeError(own)
         out = self.new(name, **values)
         table = OWN_FIELD_CLASSES.get(name)
         if table is not None:
@@ -1497,7 +1494,7 @@ def convert_events(events: list, keys: list, k) -> tuple[list, list, list]:
     for e, key in zip(events, keys, strict=True):
         try:
             event = convert.obj(e, key, 0, rid=_rid(e.resource_id) or key, key=key)
-        except MissingOriginTime:
+        except MissingOriginTimeError:
             skipped.append(key)
             continue
         out.append(k.finish_event(event))
@@ -1507,8 +1504,8 @@ def convert_events(events: list, keys: list, k) -> tuple[list, list, list]:
 
 def warn_untimed(skipped: list) -> None:
     """One warning about events left out of a pydantic output."""
-    aw.warn_events(
-        aw.EventSkippedWarning,
+    _warn.warn_events(
+        EventSkippedWarning,
         "have origins without a time, which obsplus pydantic origins require, "
         "and are left out; convert with to_catalog or to_tables to keep them",
         skipped,

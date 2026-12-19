@@ -39,8 +39,9 @@ use seis_hypoinverse::{
 use crate::common::settings::{Setting, apply, dump};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, Strings, Table, columns, detach, functions, limit, rows_checked,
-    same_len, settings, value_error, view, view_opt,
+    Addresses, Built, Columns, MAX_ROWS, Strings, Table, Text, Unlocked, columns, detach,
+    detach_serial, detach_with, functions, limit, rows_checked, same_len, settings, value_error,
+    view, view_opt,
 };
 
 /// s/m of a slowness in s/km (``dtdr``, ``dtdz``, the CRT ``redv``).
@@ -498,14 +499,22 @@ fn to_metres(r: &mut Locations) {
     }
 }
 
-fn location_columns<'py>(py: Python<'py>, mut r: Locations) -> PyResult<Bound<'py, PyDict>> {
+/// One-letter codes (ASCII) as text.
+fn letter_text(u: &Unlocked, letters: &[u8]) -> Text {
+    u.text(letters.iter().map(|&c| char::from(c).to_string()))
+}
+
+/// The result columns, with the ``remark`` and ``quality`` letters built
+/// without the GIL ([`letter_text`]).
+fn location_columns<'py>(
+    py: Python<'py>,
+    mut r: Locations,
+    [remark, quality]: [Text; 2],
+) -> PyResult<Bound<'py, PyDict>> {
     to_metres(&mut r);
     let out = Columns::new(py);
-    // The remark and quality letters (ASCII) as text.
-    let letters =
-        |v: &[u8]| -> Vec<String> { v.iter().map(|&c| char::from(c).to_string()).collect() };
-    out.put_str("remark", &letters(&r.remark))?
-        .put_str("quality", &letters(&r.quality))?;
+    out.put_text("remark", remark)?
+        .put_text("quality", quality)?;
     columns!(into out, r;
         status, invalid_pick, origin_time, latitude, longitude, depth, model_depth,
         depth_datum, datum_stations, rms, erh, erz, n_weighted, n_s_weighted, n_valid, gap,
@@ -647,11 +656,14 @@ fn locate<'py>(
             ));
         }
     };
-    let result = detach(py, || {
-        seis_hypoinverse::locate(&cfg, &model, &stations, &picks, trials.as_ref())
+    let (result, letters) = detach_with(py, |u| {
+        seis_hypoinverse::locate(&cfg, &model, &stations, &picks, trials.as_ref()).map(|r| {
+            let letters = [letter_text(u, &r.remark), letter_text(u, &r.quality)];
+            (r, letters)
+        })
     })?
     .map_err(value_error)?;
-    let out = location_columns(py, result)?;
+    let out = location_columns(py, result, letters)?;
     a.attach(&out)?;
     Ok(out)
 }
@@ -732,21 +744,41 @@ fn trial_datums<'py>(
 /// pyarrow ``large_string``.
 #[pyfunction]
 fn read_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let recs = py
-        .detach(|| formats::read_stations(text))
+    // Every column is built, and the records freed, without the GIL.
+    let ([station, network, component, channel, location], [lat, lon, elev, weight]) =
+        detach_serial(py, |u| {
+            formats::read_stations(text).map(|recs| {
+                let text = u.fields(
+                    &recs,
+                    [
+                        |r| &r.station,
+                        |r| &r.network,
+                        |r| &r.component1,
+                        |r| &r.channel,
+                        |r| &r.location,
+                    ],
+                );
+                let numbers: [fn(&StationRecord) -> f64; 4] = [
+                    |r| r.latitude,
+                    |r| r.longitude,
+                    |r| r.elevation,
+                    |r| r.weight,
+                ];
+                let numbers = numbers.map(|f| recs.iter().map(f).collect::<Vec<f64>>());
+                (text, numbers)
+            })
+        })
         .map_err(value_error)?;
-    let text = |f: fn(&StationRecord) -> &str| recs.iter().map(f).collect::<Vec<_>>();
-    let col = |f: fn(&StationRecord) -> f64| recs.iter().map(f).collect::<Vec<_>>();
     let out = Columns::new(py);
-    out.put_str("station", &text(|r| &r.station))?
-        .put_str("network", &text(|r| &r.network))?
-        .put_str("component", &text(|r| &r.component1))?
-        .put_str("channel", &text(|r| &r.channel))?
-        .put_str("location", &text(|r| &r.location))?
-        .put("latitude", col(|r| r.latitude))?
-        .put("longitude", col(|r| r.longitude))?
-        .put("elevation", col(|r| r.elevation))?
-        .put("weight", col(|r| r.weight))?;
+    out.put_text("station", station)?
+        .put_text("network", network)?
+        .put_text("component", component)?
+        .put_text("channel", channel)?
+        .put_text("location", location)?
+        .put("latitude", lat)?
+        .put("longitude", lon)?
+        .put("elevation", elev)?
+        .put("weight", weight)?;
     Ok(out.into_dict())
 }
 
@@ -805,14 +837,18 @@ fn write_stations(
 /// ``large_string``.
 #[pyfunction]
 fn read_delays<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let recs = py
-        .detach(|| formats::read_delays(text))
-        .map_err(value_error)?;
-    let text = |f: fn(&DelayRecord) -> &str| recs.iter().map(f).collect::<Vec<_>>();
+    // Every column is built, and the records freed, without the GIL.
+    let ([station, network], delay) = detach_serial(py, |u| {
+        formats::read_delays(text).map(|recs| {
+            let text = u.fields(&recs, [|r: &DelayRecord| &r.station, |r| &r.network]);
+            (text, recs.iter().map(|r| r.delay).collect::<Vec<f64>>())
+        })
+    })
+    .map_err(value_error)?;
     let out = Columns::new(py);
-    out.put_str("station", &text(|r| &r.station))?
-        .put_str("network", &text(|r| &r.network))?
-        .put("delay", recs.iter().map(|r| r.delay).collect::<Vec<f64>>())?;
+    out.put_text("station", station)?
+        .put_text("network", network)?
+        .put("delay", delay)?;
     Ok(out.into_dict())
 }
 
@@ -870,13 +906,13 @@ fn write_crt(model: &Bound<'_, PyCrustModel>) -> PyResult<String> {
 }
 
 /// Archive events as columns: per event (``header_*`` and
-/// ``terminator_*``) and per station line (``phase_*``, ``p_*``, ``s_*``).
-/// Depths, distances and errors are metres (km in the file).
-/// Missing readings have ``has_p``/``has_s`` False, NaN values, weight code
-/// -1 and an empty remark; a missing terminator has ``has_terminator``
-/// False.
-fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bound<'py, PyDict>> {
-    let out = Columns::new(py);
+/// ``terminator_*``) and per station line (``phase_*``, ``p_*``, ``s_*``),
+/// built without the GIL. Depths, distances and errors are metres (km in
+/// the file). Missing readings have ``has_p``/``has_s`` False, NaN values,
+/// weight code -1 and an empty remark; a missing terminator has
+/// ``has_terminator`` False.
+fn archive_columns(u: &Unlocked, events: &[ArchiveEvent]) -> Built {
+    let mut out = Built::default();
     let n = events.len();
     let hdr =
         |f: fn(&ArchiveHeader) -> f64| events.iter().map(|e| f(&e.header)).collect::<Vec<_>>();
@@ -895,32 +931,33 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
         }
     }
     let [az, dip, size] = axes;
-    let remark: Vec<String> = events.iter().map(|e| e.header.remark.to_string()).collect();
-    let model: Vec<&str> = events
-        .iter()
-        .map(|e| e.header.crust_model.as_str())
-        .collect();
-    out.put("header_minute", hdr(|h| h.minute))?
-        .put("header_seconds", hdr(|h| h.seconds))?
-        .put("header_latitude", hdr(|h| h.latitude))?
-        .put("header_longitude", hdr(|h| h.longitude))?
-        .put("header_depth", hdr(|h| m(h.depth)))?
-        .put("header_n_weighted", hdr_i(|h| h.n_weighted))?
-        .put("header_gap", hdr(|h| h.gap))?
-        .put("header_min_distance", hdr(|h| m(h.min_distance)))?
-        .put("header_rms", hdr(|h| h.rms))?
-        .put_array("header_error_azimuth", az)?
-        .put_array("header_error_dip", dip)?
-        .put_array("header_error_length", size)?
-        .put_str("header_remark", &remark)?
-        .put("header_n_s_weighted", hdr_i(|h| h.n_s_weighted))?
-        .put("header_erh", hdr(|h| m(h.erh)))?
-        .put("header_erz", hdr(|h| m(h.erz)))?
-        .put("header_n_valid", hdr_i(|h| h.n_valid))?
-        .put_str("header_crust_model", &model)?
-        .put("header_event_id", hdr_i(|h| h.event_id))?
-        .put("header_datum", hdr(|h| h.datum))?
-        .put("header_geoid_depth", hdr(|h| m(h.geoid_depth)))?;
+    out.add("header_minute", hdr(|h| h.minute))
+        .add("header_seconds", hdr(|h| h.seconds))
+        .add("header_latitude", hdr(|h| h.latitude))
+        .add("header_longitude", hdr(|h| h.longitude))
+        .add("header_depth", hdr(|h| m(h.depth)))
+        .add("header_n_weighted", hdr_i(|h| h.n_weighted))
+        .add("header_gap", hdr(|h| h.gap))
+        .add("header_min_distance", hdr(|h| m(h.min_distance)))
+        .add("header_rms", hdr(|h| h.rms))
+        .add("header_error_azimuth", az)
+        .add("header_error_dip", dip)
+        .add("header_error_length", size)
+        .add(
+            "header_remark",
+            u.text(events.iter().map(|e| e.header.remark.to_string())),
+        )
+        .add("header_n_s_weighted", hdr_i(|h| h.n_s_weighted))
+        .add("header_erh", hdr(|h| m(h.erh)))
+        .add("header_erz", hdr(|h| m(h.erz)))
+        .add("header_n_valid", hdr_i(|h| h.n_valid))
+        .add(
+            "header_crust_model",
+            u.text(events.iter().map(|e| e.header.crust_model.as_str())),
+        )
+        .add("header_event_id", hdr_i(|h| h.event_id))
+        .add("header_datum", hdr(|h| h.datum))
+        .add("header_geoid_depth", hdr(|h| m(h.geoid_depth)));
 
     let term = |f: fn(&ArchiveTerminator) -> f64| {
         events
@@ -934,29 +971,26 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
             .map(|e| e.terminator.as_ref().map_or(-1, f))
             .collect::<Vec<_>>()
     };
-    let fix: Vec<String> = events
-        .iter()
-        .map(|e| {
-            e.terminator
-                .as_ref()
-                .map_or_else(String::new, |t| t.fix.to_string())
-        })
-        .collect();
-    out.put(
+    let fix = u.text(events.iter().map(|e| {
+        e.terminator
+            .as_ref()
+            .map_or_else(String::new, |t| t.fix.to_string())
+    }));
+    out.add(
         "has_terminator",
         events
             .iter()
             .map(|e| e.terminator.is_some())
             .collect::<Vec<bool>>(),
-    )?
-    .put("terminator_hour", term_i(|t| t.hour))?
-    .put("terminator_minute", term_i(|t| t.minute))?
-    .put("terminator_seconds", term(|t| t.seconds))?
-    .put("terminator_latitude", term(|t| t.latitude))?
-    .put("terminator_longitude", term(|t| t.longitude))?
-    .put("terminator_depth", term(|t| m(t.depth)))?
-    .put_str("terminator_fix", &fix)?
-    .put("terminator_event_id", term_i(|t| t.event_id))?;
+    )
+    .add("terminator_hour", term_i(|t| t.hour))
+    .add("terminator_minute", term_i(|t| t.minute))
+    .add("terminator_seconds", term(|t| t.seconds))
+    .add("terminator_latitude", term(|t| t.latitude))
+    .add("terminator_longitude", term(|t| t.longitude))
+    .add("terminator_depth", term(|t| m(t.depth)))
+    .add("terminator_fix", fix)
+    .add("terminator_event_id", term_i(|t| t.event_id));
 
     let phases: Vec<(i64, &ArchivePhase)> = events
         .iter()
@@ -964,24 +998,24 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
         .flat_map(|(i, e)| e.phases.iter().map(move |p| (i as i64, p)))
         .collect();
     let ph = |f: fn(&ArchivePhase) -> f64| phases.iter().map(|(_, p)| f(p)).collect::<Vec<_>>();
-    let ph_s = |f: fn(&ArchivePhase) -> &str| phases.iter().map(|(_, p)| f(p)).collect::<Vec<_>>();
-    out.put(
+    let ph_s = |f: fn(&ArchivePhase) -> &str| u.text(phases.iter().map(|(_, p)| f(p)));
+    out.add(
         "phase_event",
         phases.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
-    )?
-    .put(
+    )
+    .add(
         "phase_line",
         phases.iter().map(|(_, p)| p.line).collect::<Vec<_>>(),
-    )?
-    .put_str("phase_station", &ph_s(|p| &p.station))?
-    .put_str("phase_network", &ph_s(|p| &p.network))?
-    .put_str("phase_component", &ph_s(|p| &p.component1))?
-    .put_str("phase_channel", &ph_s(|p| &p.channel))?
-    .put_str("phase_location", &ph_s(|p| &p.location))?
-    .put("phase_minute", ph(|p| p.minute))?
-    .put("phase_distance", ph(|p| m(p.distance)))?
-    .put("phase_takeoff", ph(|p| p.takeoff))?
-    .put("phase_azimuth", ph(|p| p.azimuth))?;
+    )
+    .add("phase_station", ph_s(|p| &p.station))
+    .add("phase_network", ph_s(|p| &p.network))
+    .add("phase_component", ph_s(|p| &p.component1))
+    .add("phase_channel", ph_s(|p| &p.channel))
+    .add("phase_location", ph_s(|p| &p.location))
+    .add("phase_minute", ph(|p| p.minute))
+    .add("phase_distance", ph(|p| m(p.distance)))
+    .add("phase_takeoff", ph(|p| p.takeoff))
+    .add("phase_azimuth", ph(|p| p.azimuth));
     for (prefix, get) in [
         (
             "p",
@@ -996,34 +1030,39 @@ fn archive_columns<'py>(py: Python<'py>, events: &[ArchiveEvent]) -> PyResult<Bo
                 .collect::<Vec<_>>()
         };
         let has: Vec<bool> = phases.iter().map(|(_, p)| get(p).is_some()).collect();
-        let remark: Vec<&str> = phases
-            .iter()
-            .map(|(_, p)| get(p).map_or("", |r| r.remark.as_str()))
-            .collect();
+        let remark = u.text(
+            phases
+                .iter()
+                .map(|(_, p)| get(p).map_or("", |r| r.remark.as_str())),
+        );
         let codes: Vec<i64> = phases
             .iter()
             .map(|(_, p)| get(p).map_or(-1, |r| r.weight_code))
             .collect();
-        out.put(&format!("has_{prefix}"), has)?
-            .put_str(&format!("{prefix}_remark"), &remark)?
-            .put(&format!("{prefix}_weight_code"), codes)?
-            .put(&format!("{prefix}_time"), rd(|r| r.time))?
-            .put(&format!("{prefix}_residual"), rd(|r| r.residual))?
-            .put(&format!("{prefix}_weight"), rd(|r| r.weight))?
-            .put(&format!("{prefix}_delay"), rd(|r| r.delay))?
-            .put(&format!("{prefix}_importance"), rd(|r| r.importance))?;
+        out.add(format!("has_{prefix}"), has)
+            .add(format!("{prefix}_remark"), remark)
+            .add(format!("{prefix}_weight_code"), codes)
+            .add(format!("{prefix}_time"), rd(|r| r.time))
+            .add(format!("{prefix}_residual"), rd(|r| r.residual))
+            .add(format!("{prefix}_weight"), rd(|r| r.weight))
+            .add(format!("{prefix}_delay"), rd(|r| r.delay))
+            .add(format!("{prefix}_importance"), rd(|r| r.importance));
     }
-    Ok(out.into_dict())
+    out
 }
 
 /// Read a Y2000 archive (phase) file into columns (see
 /// :func:`write_archive` for the layout), text as pyarrow ``large_string``.
 #[pyfunction]
 fn read_archive<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let events = py
-        .detach(|| formats::read_archive(text))
-        .map_err(value_error)?;
-    archive_columns(py, &events)
+    // Every column is built, and the events freed, without the GIL.
+    let built = detach_serial(py, |u| {
+        formats::read_archive(text).map(|events| archive_columns(u, &events))
+    })
+    .map_err(value_error)?;
+    let out = Columns::new(py);
+    out.put_built(built)?;
+    Ok(out.into_dict())
 }
 
 /// The one-character values of the text column `column` (an empty value

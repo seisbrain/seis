@@ -5,7 +5,7 @@
 //! (any strides, but aligned and with strides of whole items). Results are
 //! dicts of columns moved into numpy without copying; text (station codes,
 //! cluster messages) comes as pyarrow ``large_string`` arrays, as in every
-//! seis binding (``common::Columns::put_str``). Station ``codes`` are
+//! seis binding (``common::Columns::put_text``). Station ``codes`` are
 //! taken as such arrays (e.g. the ``code`` column of ``parse_stations``),
 //! pandas ``str`` Series or sequences of ``str``. Rows refer to each
 //! other by index (a pick's ``event`` is a row of the event table). Phase
@@ -49,8 +49,8 @@ use crate::common::settings::{
 };
 use crate::common::units::{M_PER_KM, Metres, km, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, Strings, Table, columns, detach, functions, rows_checked,
-    settings, value_error, view, view_opt,
+    Addresses, Columns, MAX_ROWS, Strings, Table, Text, columns, detach, detach_serial,
+    detach_with, functions, rows_checked, settings, value_error, view, view_opt,
 };
 
 /// A float64 column (m) of `t` as km, copied (at most `max` rows).
@@ -501,6 +501,7 @@ fn relocation<'py>(
     py: Python<'py>,
     mut r: Relocation,
     detail: seis_hypodd::SelectionDetail,
+    message: Text,
 ) -> PyResult<Bound<'py, PyDict>> {
     // The offsets, errors and adjustments are the crate's m already.
     to_m(&mut r.events.depth);
@@ -514,7 +515,8 @@ fn relocation<'py>(
     );
     out.put_value("events", events.into_dict())?;
     let clusters = columns!(py, r.clusters;
-        number, n_events, status, "latitude" => lat, "longitude" => lon, depth, text message,
+        number, n_events, status, "latitude" => lat, "longitude" => lon, depth,
+        text "message" = message,
     );
     out.put_value("clusters", clusters.into_dict())?;
     let stations = columns!(py, r.stations;
@@ -613,11 +615,13 @@ fn relocate<'py>(
     {
         t.record(&mut a);
     }
-    let (r, detail) = detach(py, || {
-        seis_hypodd::relocate_counted(ev, st, ctv, ccv, &config)
+    let (r, detail, message) = detach_with(py, |u| {
+        let (mut r, detail) = seis_hypodd::relocate_counted(ev, st, ctv, ccv, &config)?;
+        let [message] = u.take([&mut r.clusters.message]);
+        Ok::<_, seis_hypodd::Error>((r, detail, message))
     })?
     .map_err(value_error)?;
-    let out = relocation(py, r, detail)?;
+    let out = relocation(py, r, detail, message)?;
     a.attach(&out)?;
     Ok(out)
 }
@@ -739,11 +743,14 @@ fn codes(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Vec<String>> {
 /// ``longitude`` and ``elevation`` (m).
 #[pyfunction]
 fn parse_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let s = py
-        .detach(|| io::parse_stations(text))
-        .map_err(value_error)?;
+    let (s, [code]) = detach_serial(py, |u| {
+        let mut s = io::parse_stations(text)?;
+        let t = u.take([&mut s.code]);
+        Ok::<_, seis_hypodd::Error>((s, t))
+    })
+    .map_err(value_error)?;
     Ok(columns!(py, s;
-        "latitude" => lat, "longitude" => lon, "elevation" => elev, text code,
+        "latitude" => lat, "longitude" => lon, "elevation" => elev, text "code" = code,
     )
     .into_dict())
 }
@@ -1176,11 +1183,16 @@ fn parse_reloc<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
 /// ``station`` a pyarrow large_string array, ``id_1`` and ``id_2`` event ids).
 #[pyfunction]
 fn parse_res<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let mut t = py.detach(|| output::parse_res(text)).map_err(value_error)?;
+    let (mut t, [station]) = detach_serial(py, |u| {
+        let mut t = output::parse_res(text)?;
+        let s = u.take([&mut t.station]);
+        Ok::<_, seis_hypodd::Error>((t, s))
+    })
+    .map_err(value_error)?;
     to_m(&mut t.separation);
     Ok(columns!(py, t;
         dt, "id_1" => id1, "id_2" => id2, kind, weight_apriori, residual, weight, separation,
-        text station,
+        text "station" = station,
     )
     .into_dict())
 }
@@ -1188,10 +1200,15 @@ fn parse_res<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
 /// Read hypoDD.sta: dict of columns (``station`` a pyarrow large_string array).
 #[pyfunction]
 fn parse_sta<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let t = py.detach(|| output::parse_sta(text)).map_err(value_error)?;
+    let (t, [station]) = detach_serial(py, |u| {
+        let mut t = output::parse_sta(text)?;
+        let s = u.take([&mut t.station]);
+        Ok::<_, seis_hypodd::Error>((t, s))
+    })
+    .map_err(value_error)?;
     Ok(columns!(py, t;
         "latitude" => lat, "longitude" => lon, n_cc_p, n_cc_s, n_ct_p, n_ct_s, rms_cc,
-        rms_ct, cluster, text station,
+        rms_ct, cluster, text "station" = station,
     )
     .into_dict())
 }

@@ -44,7 +44,8 @@ use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump, expected};
 use crate::common::units::{Metres, km, m, to_m};
 use crate::common::{
-    Addresses, columns, detach, functions, limit, same_len, settings, value_error, view,
+    Addresses, Text, columns, detach, detach_serial, functions, limit, same_len, settings,
+    value_error, view,
 };
 
 // ---------------------------------------------------------------- grids
@@ -826,8 +827,12 @@ fn locate<'py>(
     })?
     .map_err(value_error)?;
     // serial: the GIL is released without seis's pool
-    let out = py.detach(|| to_metres(Locations::from_events(&result, legacy), likelihood));
-    let d = columns(py, out)?;
+    let (out, search_info) = detach_serial(py, |u| {
+        let mut o = to_metres(Locations::from_events(&result, legacy), likelihood);
+        let [search_info] = u.take([&mut o.search_info]);
+        (o, search_info)
+    });
+    let d = columns(py, out, search_info)?;
     addresses.attach(&d)?;
     Ok(d)
 }
@@ -885,8 +890,9 @@ fn to_metres(mut o: Locations, likelihood: bool) -> Locations {
     o
 }
 
-/// The result columns, moved into numpy without a copy.
-fn columns(py: Python<'_>, o: Locations) -> PyResult<Bound<'_, PyDict>> {
+/// The result columns, moved into numpy without a copy, with the
+/// ``search_info`` text taken out of `o` without the GIL.
+fn columns(py: Python<'_>, o: Locations, search_info: Text) -> PyResult<Bound<'_, PyDict>> {
     let out = columns!(py, o;
         status, reason, failure_index, array hypocenter, origin_time, latitude, longitude,
         prob_max, misfit, misfit_max, rms, "used_phase_count" => n_phases,
@@ -900,7 +906,7 @@ fn columns(py: Python<'_>, o: Locations) -> PyResult<Bound<'_, PyDict>> {
         arrival_ray_azimuth, "arrival_takeoff_angle" => arrival_ray_dip, arrival_ray_quality,
         "arrival_travel_time_error" => arrival_tt_error, arrival_delay, dropped_event,
         dropped_pick, dropped_reason, scatter_event, array scatter, pdf_event, array pdf,
-        text search_info,
+        text "search_info" = search_info,
     );
     Ok(out.into_dict())
 }

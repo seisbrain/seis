@@ -58,6 +58,16 @@ The programs:
 - `src/seis/benchmark/`: the benchmark harness against the originals, installed with seis (`seis benchmark`, `--help` for the options). `_programs/<name>.py` describes one comparison; a missing original is reported and seis is timed alone. `seis benchmark --out docs/benchmarks/data` regenerates the data the Benchmarks pages draw their graphs from (`docs/benchmarks/_plots.py`).
 - `vendor/`: original sources, built only for testing by `scripts/build_reference.sh` into `build/reference/seis/bin`. Never shipped in wheels.
 
+## Worktrees
+
+Work in a git worktree, never by switching the branch of the main checkout (`/home/derrick/Gits/aseis`), and put every worktree in that checkout's `worktrees/` folder (gitignored), one folder per branch. Do not create worktrees in `.agents/worktrees/`, `.scratch/`, `/tmp` or next to the repository; those already in `.agents/worktrees/` stay there until their branches are merged.
+
+```bash
+cd /home/derrick/Gits/aseis && git fetch origin
+git worktree add --no-track -b <branch> worktrees/<name> origin/main
+git worktree remove worktrees/<name>                    # from the main checkout, once the branch is merged
+```
+
 ## Rules for program work
 
 - Stay inside your program's paths: `crates/seis-<prog>/`, `crates/seis-py/src/<prog>.rs`, `src/seis/<task>/<prog>/`, `tests/<prog>/`, `tests/oracle_tests/test_<prog>.py`, `fuzz/<prog>/`. You may add dependencies to your own crate's `Cargo.toml`. Do not edit shared files (root `Cargo.toml`, `crates/seis-core`, `crates/seis-py/src/lib.rs`, `crates/seis-py/Cargo.toml`, `pyproject.toml`, `src/seis/core/`, `src/seis/<task>/__init__.py`, `src/seis/examples/`, `src/seis/test/`, `AGENTS.md`); describe needed shared changes in your report instead.

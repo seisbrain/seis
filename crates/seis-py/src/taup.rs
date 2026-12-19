@@ -23,7 +23,9 @@ use pyo3::types::{PyDict, PyList};
 use seis_taup::{Model, Paths, Profile, Query, SplitDepths, TaupError, TravelTimes};
 
 use crate::common::units::{km, m};
-use crate::common::{Addresses, Columns, array_arg, detach, functions, value_error};
+use crate::common::{
+    Addresses, Columns, Text, Unlocked, array_arg, detach, detach_with, functions, value_error,
+};
 
 /// Largest number of queries of one call.
 const MAX_QUERIES: usize = 1 << 26;
@@ -163,14 +165,14 @@ impl PyModel {
         let model = Arc::clone(&self.0);
         let radius = m(model.radius());
         let n = check_queries(&sd, &d, &rd, radius)?;
-        let (tt, numbers) = detach(py, || {
+        let (tt, numbers) = detach_with(py, |u| {
             let query = |k: usize| Query {
                 source_depth: km(sd[k]),
                 receiver_depth: km(rd[k]),
                 distance: degrees(d[k], radius),
             };
             seis_taup::travel_times_by(&model, n, query, &phases).map(|tt| {
-                let numbers = numbers(&tt, |p| p / radius, |d| d * radius);
+                let numbers = numbers(u, &tt, |p| p / radius, |d| d * radius);
                 (tt, numbers)
             })
         })?
@@ -192,7 +194,7 @@ impl PyModel {
         phases: Vec<String>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let model = Arc::clone(&self.0);
-        let (tt, numbers) = detach(py, || {
+        let (tt, numbers) = detach_with(py, |u| {
             seis_taup::travel_times(
                 &model,
                 &[source_depth],
@@ -201,7 +203,7 @@ impl PyModel {
                 &phases,
             )
             .map(|tt| {
-                let numbers = numbers(&tt, |p| p, |d| d);
+                let numbers = numbers(u, &tt, |p| p, |d| d);
                 (tt, numbers)
             })
         })?
@@ -289,7 +291,7 @@ impl PyModel {
         extra_depths: Option<Vec<f64>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let model = Arc::clone(&self.0);
-        let paths = detach(py, || {
+        let paths = detach_with(py, |u| {
             let query = |_| Query {
                 source_depth,
                 receiver_depth,
@@ -300,7 +302,7 @@ impl PyModel {
                 Some(d) => seis_taup::pierce_points_by(&model, 1, query, &phases, d, MAX_POINTS),
             }
             .map(|p| {
-                let numbers = numbers(&p.arrivals, |p| p, |d| d);
+                let numbers = numbers(u, &p.arrivals, |p| p, |d| d);
                 (p, numbers)
             })
         })?
@@ -425,7 +427,7 @@ impl PyModel {
                 check_depth(z, radius, "extra_depths", k)?;
             }
         }
-        let (paths, rows) = detach(py, || {
+        let (paths, rows, [phase, purist]) = detach_with(py, |u| {
             let query = |k: usize| Query {
                 source_depth: km(sd[k]),
                 receiver_depth: km(rd[k]),
@@ -463,27 +465,28 @@ impl PyModel {
                 }
             });
             // (the points are in the rows now: free them before the text)
-            Ok::<_, TaupError>((paths.arrivals, rows))
+            let Paths {
+                arrivals: tt,
+                points,
+                starts,
+            } = paths;
+            drop((points, starts));
+            let row = |&r: &i64| &tt.rows[r as usize];
+            let names = [
+                u.text(rows.arrival.iter().map(|r| &tt.names[row(r).phase])),
+                u.text(
+                    rows.arrival
+                        .iter()
+                        .map(|r| &tt.purist_names[row(r).purist_name]),
+                ),
+            ];
+            Ok::<_, TaupError>((tt, rows, names))
         })?
         .map_err(error)?;
         let tt = &paths;
-        let row = |&r: &i64| &tt.rows[r as usize];
         let c = Columns::new(py);
-        // (one text column at a time, to hold one list of names at once)
-        let phase: Vec<&str> = rows
-            .arrival
-            .iter()
-            .map(|r| tt.names[row(r).phase].as_str())
-            .collect();
-        c.put_str("phase", &phase)?;
-        drop(phase);
-        let purist: Vec<&str> = rows
-            .arrival
-            .iter()
-            .map(|r| tt.purist_names[row(r).purist_name].as_str())
-            .collect();
-        c.put_str("purist_name", &purist)?;
-        drop(purist);
+        c.put_text("phase", phase)?
+            .put_text("purist_name", purist)?;
         c.put("index", rows.index)?;
         c.put("arrival", rows.arrival)?;
         c.put("ray_parameter", rows.ray_parameter)?;
@@ -587,19 +590,29 @@ fn check_depth(z: f64, radius: f64, name: &str, k: usize) -> PyResult<()> {
     Ok(())
 }
 
-/// The numeric columns of arrivals, made without the GIL: ``index``,
-/// then ``time``, ``ray_parameter``, ``takeoff_angle``,
-/// ``incidence_angle`` and ``purist_distance`` with ray parameters and
-/// distances converted by `ray_param` and `dist`.
+/// The columns of arrivals, made without the GIL: ``index``, then
+/// ``time``, ``ray_parameter``, ``takeoff_angle``, ``incidence_angle`` and
+/// ``purist_distance`` with ray parameters and distances converted by
+/// `ray_param` and `dist`, and the text of ``phase`` and ``purist_name``.
 struct Numbers {
     index: Vec<i64>,
     floats: [(&'static str, Vec<f64>); 5],
+    names: [Text; 2],
 }
 
-fn numbers(tt: &TravelTimes, ray_param: impl Fn(f64) -> f64, dist: impl Fn(f64) -> f64) -> Numbers {
+fn numbers(
+    u: &Unlocked,
+    tt: &TravelTimes,
+    ray_param: impl Fn(f64) -> f64,
+    dist: impl Fn(f64) -> f64,
+) -> Numbers {
     let rows = &tt.rows;
     let col = |f: &dyn Fn(&seis_taup::Row) -> f64| rows.iter().map(f).collect::<Vec<_>>();
     Numbers {
+        names: [
+            u.text(rows.iter().map(|r| &tt.names[r.phase])),
+            u.text(rows.iter().map(|r| &tt.purist_names[r.purist_name])),
+        ],
         index: rows.iter().map(|r| r.index as i64).collect(),
         floats: [
             ("time", col(&|r| r.time)),
@@ -624,19 +637,14 @@ fn columns<'py>(
     tt: &TravelTimes,
     numbers: Numbers,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let rows = &tt.rows;
+    let [phase, purist] = numbers.names;
     let c = Columns::new(py);
     c.put("index", numbers.index)?;
-    let phase: Vec<&str> = rows.iter().map(|r| tt.names[r.phase].as_str()).collect();
-    c.put_str("phase", &phase)?;
+    c.put_text("phase", phase)?;
     for (name, values) in numbers.floats {
         c.put(name, values)?;
     }
-    let purist: Vec<&str> = rows
-        .iter()
-        .map(|r| tt.purist_names[r.purist_name].as_str())
-        .collect();
-    c.put_str("purist_name", &purist)?;
+    c.put_text("purist_name", purist)?;
     let out = c.into_dict();
     out.set_item("skipped", skipped(py, &tt.skipped)?)?;
     Ok(out)

@@ -254,6 +254,18 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_pa
     data, both, port, commands, qualities, remarks = LETTER_CASES[case]
     if data is not None:
         dataset = make_synthetic(n_events=12, seed=1, **data)
+    # Both programs get the model's velocities to 10 m/s, as the reference's
+    # CRH files had them before it wrote three decimals. On the noisy
+    # dataset's velocities to 1 m/s, the original reaches the fifth
+    # iteration of event 3 of few_iterations after a step of 0.0409 km, just
+    # above the 0.04 km of CON, and goes on to a sixth (remark "#", past the
+    # limit), while the port's step is below 0.04 km (remark " "): a near
+    # tie of the convergence test, not a difference of the letters' rules.
+    m = dataset.model
+    model = velocity.layered_model(
+        *(np.round(m[k].values, -1) for k in ("depth", "vp", "vs")),
+        name=m.attrs["name"],
+    )
     # The wrapper's H71 terminator format: 1 with trials on the terminators.
     on_terminator = both.get("fix_depth", False) or not both.get(
         "use_catalog_trial", True
@@ -264,7 +276,7 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_pa
         theirs = reference(
             dataset.catalog,
             dataset.inventory,
-            dataset.model,
+            model,
             commands=[f"H71 4 {terminator} 3", *commands],
             workdir=tmp_path,
             **both,
@@ -272,7 +284,7 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_pa
         ours = locate(
             dataset.catalog,
             dataset.inventory,
-            dataset.model,
+            model,
             legacy_hypoinverse141=legacy,
             **both,
             **port,
@@ -534,8 +546,8 @@ def test_reference_arrivals_keep_the_catalog_order(one_event):
 def test_crh_files_match_the_original_run_on_them(dataset, tmp_path):
     """The CRH files the original read (its P and S models), given to
     ``locate`` as paths, give the original's locations: the path reads the
-    same layers Hypoinverse does (two decimals; the S file's own tops),
-    within the tolerances of the archive's precision."""
+    same layers Hypoinverse does (three decimals below 10, else two; the S
+    file's own tops), within the tolerances of the archive's precision."""
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         theirs = reference(

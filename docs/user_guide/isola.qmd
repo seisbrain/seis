@@ -85,7 +85,7 @@ A `"noise"` covariance takes the record before the window: `noise_duration` seco
 - **Centroid:** a new origin (`origin_type` `"centroid"`, not preferred) at the best trial source and time, the tensor's `derived_origin_id`; the event's preferred origin is not changed. A triangle or boxcar source time function starts at the time shift, so its centroid time is half the `source_duration` later.
 - **Mw:** a new magnitude (`Mw`, not preferred), the tensor's `moment_magnitude_id`.
 - **Uncertainty:** the standard deviations of the posterior samples, as the tensor's element errors and the centroid's depth and time uncertainties; the median Kagan angle of the bootstrap solutions from the best one is in the comment.
-- **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `MissingWaveformWarning`, `IllConditionedWarning` (condition number above `max_condition_number`), `PoorFitWarning` (variance reduction below `min_variance_reduction`), all subclasses of `seis.source.isola.IsolaWarning` ([Warnings](basics.qmd#warnings)).
+- **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `MissingWaveformWarning`, `IllConditionedWarning` (condition number above `max_condition_number`), `PoorFitWarning` (variance reduction below `min_variance_reduction`) ([Warnings](basics.qmd#warnings)).
 
 ## Work with the arrays
 

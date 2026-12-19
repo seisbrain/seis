@@ -28,6 +28,8 @@ namespaces, by task (with the alias the documentation imports them as):
   seismograms, with the engines `seis.greens.wholespace` and
   `seis.greens.qseis`.
 - `seis.examples`: example datasets with known truth.
+- `seis.warnings` (``sw``) and `seis.exceptions` (``se``): every warning
+  and exception class of seis.
 - `seis.test`: test helpers, and `seis.test.reference` to run the
   original programs as oracles.
 """
@@ -57,6 +59,7 @@ __getattr__, __dir__ = _lazy.attributes(
         "citations",
         "core",
         "examples",
+        "exceptions",
         "greens",
         "inventory",
         "io",
@@ -65,6 +68,7 @@ __getattr__, __dir__ = _lazy.attributes(
         "source",
         "taup",
         "test",
+        "warnings",
         "waveform",
     ),
     names={

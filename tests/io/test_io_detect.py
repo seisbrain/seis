@@ -21,7 +21,8 @@ from io_helpers import (
 
 import seis.io as sio
 from seis.core.stations import channel_table
-from seis.io import FormatError, _obspy, _registry, table
+from seis.exceptions import FormatError
+from seis.io import _obspy, _registry, table
 from seis.io import grid as agrid
 from seis.io import xarray as axr
 

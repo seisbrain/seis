@@ -8,16 +8,6 @@ search) and NonLinLoc file formats (`io`). See `locate()` for catalogs,
 """
 
 from seis.locate.nonlinloc import io
-from seis.locate.nonlinloc._warnings import (
-    DuplicatePickWarning,
-    EventSkippedWarning,
-    GridFailedWarning,
-    LocationFailedWarning,
-    MissingStationWarning,
-    NonLinLocWarning,
-    PickSkippedWarning,
-    SearchEdgeWarning,
-)
 from seis.locate.nonlinloc.core import (
     DEFAULTS,
     DROP_REASONS,
@@ -42,14 +32,6 @@ __all__ = [
     "LIMITS",
     "REASONS",
     "STATUS",
-    "DuplicatePickWarning",
-    "EventSkippedWarning",
-    "GridFailedWarning",
-    "LocationFailedWarning",
-    "MissingStationWarning",
-    "NonLinLocWarning",
-    "PickSkippedWarning",
-    "SearchEdgeWarning",
     "io",
     "locate",
     "locate_arrays",

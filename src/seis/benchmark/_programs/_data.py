@@ -49,7 +49,8 @@ def events(n_events: int, n_stations: int = 16, *, cluster: bool = False):
 
 def missing_programs(*names: str) -> str | None:
     """Why the reference programs ``names`` cannot run, else None."""
-    from seis.test.reference._programs import ProgramNotFoundError, program_path
+    from seis.exceptions import ProgramNotFoundError
+    from seis.test.reference._programs import program_path
 
     absent = []
     for name in names:

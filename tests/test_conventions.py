@@ -27,7 +27,10 @@ methods of the extension's documented classes):
 - a moment tensor is in QuakeML's order, r up, t south, p east, in
   `seis.examples` and `seis.greens` alike: `double_couple_tensor` matches
   an ObsPy ``Tensor`` filled by name, and `greens` gives the page's
-  strike-slip its first motions.
+  strike-slip its first motions;
+- every warning class is defined in `seis.warnings` and every exception
+  class in `seis.exceptions`, each under its module's base, named once and
+  in the API reference, and no other namespace offers one.
 
 The only exemptions are the page's: ``compat`` modules and
 `seis.test.reference` (not in the API reference). The rest of the page
@@ -36,6 +39,8 @@ The only exemptions are the page's: ``compat`` modules and
 
 from __future__ import annotations
 
+import ast
+import builtins
 import importlib
 import inspect
 import pathlib
@@ -51,9 +56,12 @@ import pytest
 from shared import documented_objects, is_compiled, reference_names, resolve, spy_arrays
 
 import seis
+import seis.exceptions as se
+import seis.warnings as sw
 from seis.core import _schema
 from seis.core._relative import DT_ALL_COLUMNS
 from seis.core.stations import CHANNEL_COLUMNS
+from seis.warnings import CoarseStoreWarning
 
 #: Name parts that are units. ``s`` is not one: as a name part it is the S
 #: phase (``s_weight``, ``n_dt_s``), as ``p`` is P (conventions.qmd, Units).
@@ -733,7 +741,7 @@ def test_moment_tensor_order(wholespace_store, mechanism):
 
     def seismograms(sources):
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+            warnings.simplefilter("ignore", CoarseStoreWarning)
             st = greens.seismograms(wholespace_store, sources, stations)
         return np.array([tr.data for tr in st])
 
@@ -773,7 +781,7 @@ def test_moment_tensor_frame(wholespace_store):
         0.0, 0.0, 3500.0, obspy.UTCDateTime(2020, 1, 1), moment_tensor=tensor
     )
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+        warnings.simplefilter("ignore", CoarseStoreWarning)
         st = greens.seismograms(wholespace_store, src, stations)
     first = {}
     for tr in st.select(component="Z"):
@@ -782,3 +790,116 @@ def test_moment_tensor_frame(wholespace_store):
             np.flatnonzero(np.abs(z) > 1e-3 * np.abs(z).max())[0]
         ]
     assert first["NE"] > 0 > first["SE"]
+
+
+# --------------------------------------------------------------------------
+# Warnings and exceptions
+# --------------------------------------------------------------------------
+
+SOURCE = pathlib.Path(seis.__file__).parent
+
+#: ObsPy's uncertainty object, whose name ends like an exception's.
+NOT_EXCEPTIONS = {"QuantityError"}
+
+
+def _classes(module) -> dict[str, type]:
+    """The classes a module defines."""
+    return {
+        name: obj
+        for name, obj in vars(module).items()
+        if inspect.isclass(obj) and obj.__module__ == module.__name__
+    }
+
+
+def _exception_classes(source: str, known: set[str]) -> set[str]:
+    """The classes in ``source`` (functions' own included) that derive from
+    an exception: one of ``known``, or a class found here."""
+    nodes = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ClassDef)]
+    found: set[str] = set()
+    while True:
+        more = {
+            n.name
+            for n in nodes
+            for b in n.bases
+            if ast.unparse(b).rpartition(".")[2] in known | found
+        }
+        if more <= found:
+            return found
+        found |= more
+
+
+def test_exception_classes_rule():
+    """The rule sees indirect and local classes."""
+    source = """
+class A(aw.SeisWarning): ...
+class B(A): ...
+class C(dict): ...
+def f():
+    class D(ValueError): ...
+"""
+    assert _exception_classes(source, {"SeisWarning", "ValueError"}) == {"A", "B", "D"}
+
+
+def test_warnings_and_exceptions_live_in_two_modules():
+    """No other module of seis defines a warning or exception class, or
+    offers one under its own name."""
+    known = {
+        name
+        for name, obj in vars(builtins).items()
+        if inspect.isclass(obj) and issubclass(obj, BaseException)
+    }
+    ours = set(_classes(sw)) | set(_classes(se))
+    wrong, offered = [], []
+    for path in sorted(SOURCE.rglob("*.py")):
+        where = path.relative_to(SOURCE).as_posix()
+        assert path.name not in ("_warnings.py", "_exceptions.py"), where
+        if where in ("warnings.py", "exceptions.py"):
+            continue
+        source = path.read_text(encoding="utf-8")
+        found = _exception_classes(source, known | ours) - NOT_EXCEPTIONS
+        wrong += [f"{where}: {name}" for name in sorted(found)]
+        public = re.search(r"^__all__ = [\[(](.*?)[\])]", source, re.M | re.S)
+        if public:
+            names = set(re.findall(r'"(\w+)"', public[1]))
+            offered += [f"{where}: {name}" for name in sorted(names & ours)]
+    assert not wrong, f"move to seis.warnings or seis.exceptions: {wrong}"
+    assert not offered, f"import it from seis.warnings or seis.exceptions: {offered}"
+
+
+def test_the_trees_of_warnings_and_exceptions():
+    """One root each (and `_Signal` for what seis catches itself), every
+    name used once, every public class listed in ``__all__`` and in the API
+    reference; a seis exception is also a builtin one."""
+    kinds, errors = _classes(sw), _classes(se)
+    assert not set(kinds) & set(errors)
+    assert all(issubclass(c, sw.SeisWarning) for c in kinds.values())
+    assert all(issubclass(c, se.SeisError | se._Signal) for c in errors.values())
+    for module, classes in ((sw, kinds), (se, errors)):
+        public = {name for name in classes if not name.startswith("_")}
+        assert set(module.__all__) == public
+        short = module.__name__.removeprefix("seis.")
+        listed = {
+            name.rpartition(".")[2]
+            for name in reference_names()
+            if name.startswith(f"{short}.")
+        }
+        assert listed == public
+    for error in set(errors.values()) - {se.SeisError}:
+        builtin = (ValueError, RuntimeError, OSError)
+        assert issubclass(error, builtin) != issubclass(error, se._Signal)
+    # Filters by group, and the one kind that is part of another.
+    groups = {sw.SkippedWarning, sw.FailedWarning, sw.AdjustedWarning}
+    groups |= {sw.QualityWarning}
+    for c in set(kinds.values()) - groups - {sw.SeisWarning}:
+        assert issubclass(c, tuple(groups)), c
+        assert set(c.__bases__) <= groups | {sw.PickSkippedWarning}, c
+    assert sw.DuplicatePickWarning.__base__ is sw.PickSkippedWarning
+
+
+def test_the_bindings_define_no_exceptions():
+    """The extension raises builtin exceptions."""
+    crate = SOURCE.parents[1] / "crates" / "seis-py" / "src"
+    if not crate.is_dir():
+        pytest.skip("the crates are not here (the tests run outside the repository)")
+    made = [p.name for p in crate.rglob("*.rs") if "create_exception!" in p.read_text()]
+    assert not made

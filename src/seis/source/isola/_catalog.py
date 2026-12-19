@@ -14,17 +14,15 @@ import numpy as np
 import obspy
 import pandas as pd
 
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
-from seis.core._keys import obsplus_schema
+from seis.core._keys import pydantic_schema
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
 from seis.core.select import usable_origins
 from seis.core.stations import StationLookup, split_positions
-from seis.source.isola._warnings import (
-    EventSkippedWarning,
-)
+from seis.warnings import EventSkippedWarning
 
 #: The program name of new rows and ids.
 PROGRAM = "isola"
@@ -72,7 +70,7 @@ def origins(tables: T.EventTables) -> pd.DataFrame:
     and depth (m); the others are left out with one `EventSkippedWarning`.
     """
     ref, usable, _ = usable_origins(tables)
-    aw.warn_events(
+    _warn.warn_events(
         EventSkippedWarning,
         "have no reference origin with a time, position and depth",
         ref.loc[~usable, "event_id"],
@@ -319,7 +317,7 @@ def records(
     before it (else one to `NOISE_WINDOWS` windows, as much as every
     station has); each at the receiver ``lookup`` resolves for
     its chosen channels at the origin time (a
-    `seis.core.warnings.StationPositionWarning` and none where their
+    `seis.warnings.StationPositionWarning` and none where their
     rows disagree on the position). Stations left out are added to
     ``missing_waveforms``, ``missing_stations`` and, where the three
     components are at different positions, ``split_stations``; those
@@ -490,8 +488,8 @@ def moment_tensor(
     data_used: dict,
     source_time_function: tuple[str, float] | None,
 ):
-    """An obsplus pydantic MomentTensor of the result."""
-    sc = obsplus_schema()
+    """A pydantic MomentTensor of the result."""
+    sc = pydantic_schema()
     names = ("m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp")
 
     def error(e):
@@ -525,7 +523,7 @@ def moment_tensor(
 
 def waveform_ids(channels) -> tuple:
     """The WaveformStreamIDs of the channels used."""
-    sc = obsplus_schema()
+    sc = pydantic_schema()
     return tuple(
         sc.WaveformStreamID(
             network_code=n, station_code=s, location_code=loc, channel_code=c

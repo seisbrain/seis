@@ -15,9 +15,8 @@ import pytest
 from obspy import UTCDateTime
 
 import seis.waveform as wf
-from seis import examples, pick
+from seis import examples
 from seis.pick import (
-    ModelInputWarning,
     _registry,
     model_characteristic,
     model_characteristic_arrays,
@@ -28,6 +27,12 @@ from seis.pick import (
     seisbench,
 )
 from seis.pick import weights as W
+from seis.warnings import (
+    ModelComponentsWarning,
+    ModelDataSkippedWarning,
+    ModelPreprocessingWarning,
+    SeisWarning,
+)
 
 COLUMNS = list(seisbench.picks_table([]).columns)
 T0 = UTCDateTime(2024, 1, 1)
@@ -267,10 +272,10 @@ def warned(f, *args, **kwargs):
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
         f(*args, **kwargs)
-    ours = [w for w in seen if issubclass(w.category, ModelInputWarning)]
+    ours = [w for w in seen if issubclass(w.category, SeisWarning)]
     kinds = [w.category for w in ours]
     assert len(kinds) == len(set(kinds))  # one warning per kind and call
-    assert ModelInputWarning not in kinds  # always a kind of it
+    assert SeisWarning not in kinds  # always a kind of it
     assert all(w.filename == __file__ for w in ours)  # pointing at the caller
     return {w.category: str(w.message) for w in ours}
 
@@ -294,18 +299,18 @@ def stream(*specs):
 def test_warnings_name_what_seisbench_warns_about(synthetic):
     short = stream(("A", "HHZ", 0, 500, 100.0), ("B", "HHZ", 0, 4000, 100.0))
     notes = warned(model_characteristic, short, "phasenet", weights="synthetic")
-    assert "shorter than the model's window" in notes[pick.ModelDataSkippedWarning]
+    assert "shorter than the model's window" in notes[ModelDataSkippedWarning]
     both = stream(*[("A", c, 0, 4000, 100.0) for c in ("HHZ", "HHN", "HHE", "HH1")])
     notes = warned(model_characteristic, both, "phasenet", weights="synthetic")
-    assert set(notes) == {pick.ModelComponentsWarning}
-    assert notes[pick.ModelComponentsWarning].startswith("1 station(s) have both")
-    assert "XX.A." in notes[pick.ModelComponentsWarning]
+    assert set(notes) == {ModelComponentsWarning}
+    assert notes[ModelComponentsWarning].startswith("1 station(s) have both")
+    assert "XX.A." in notes[ModelComponentsWarning]
     clash = stream(("A", "HHZ", 0, 4000, 100.0), ("A", "HHZ", 10, 4000, 100.0))
     notes = warned(model_characteristic, clash, "phasenet", weights="synthetic")
-    assert "disagreed" in notes[pick.ModelDataSkippedWarning]
+    assert "disagreed" in notes[ModelDataSkippedWarning]
     one = stream(("A", "HHZ", 0, 4000, 100.0), ("B", "HHZ", 0, 2, 250.0))
     notes = warned(model_characteristic, one, "phasenet", weights="synthetic")
-    assert "single sample" in notes[pick.ModelPreprocessingWarning]
+    assert "single sample" in notes[ModelPreprocessingWarning]
 
 
 def test_the_stations_a_warning_lists_are_capped(synthetic):
@@ -317,11 +322,11 @@ def test_the_stations_a_warning_lists_are_capped(synthetic):
     notes = warned(
         model_characteristic, stream(*specs), "phasenet", weights="synthetic"
     )
-    text = notes[pick.ModelComponentsWarning]
+    text = notes[ModelComponentsWarning]
     assert text.startswith("25 station(s)") and text.endswith("and 5 more")
     with warnings.catch_warnings():  # each kind filtered on its own
         warnings.simplefilter("error")
-        warnings.simplefilter("ignore", pick.ModelComponentsWarning)
+        warnings.simplefilter("ignore", ModelComponentsWarning)
         model_characteristic(stream(*specs), "phasenet", weights="synthetic")
 
 
@@ -331,7 +336,7 @@ def test_a_band_pass_above_nyquist_becomes_a_high_pass(synthetic, monkeypatch):
     monkeypatch.setitem(_registry.WEIGHTS, ("phasenet", "synthetic"), entry)
     slow = stream(("A", "HHZ", 0, 2000, 50.0))
     notes = warned(model_characteristic, slow, "phasenet", weights="synthetic")
-    assert "high-pass" in notes[pick.ModelPreprocessingWarning]
+    assert "high-pass" in notes[ModelPreprocessingWarning]
 
 
 # ---------------------------------------------------------------- arrays

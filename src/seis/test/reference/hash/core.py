@@ -12,10 +12,11 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core.stations import StationsLike
 from seis.core.velocity import layer_nodes
+from seis.exceptions import ProgramError
 from seis.source.hash import DEFAULTS
 from seis.source.hash._catalog import (
     SOLUTION_COLUMNS,
@@ -25,10 +26,10 @@ from seis.source.hash._catalog import (
     mechanism_rows,
     models,
 )
-from seis.source.hash._warnings import EventSkippedWarning, MechanismFailedWarning
 from seis.test.reference import km_model
-from seis.test.reference._programs import ProgramError, run_program
+from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
+from seis.warnings import EventSkippedWarning, MechanismFailedWarning
 
 #: Limits compiled into hash_seis (see vendor/hash/*.inc).
 MAX_VELOCITY_MODELS = 10
@@ -241,7 +242,7 @@ def focal_mechanisms(
         takeoff_uncertainty=takeoff_uncertainty,
         bottom=top + MAX_TABLE_DEPTH if model_list else None,
     )
-    aw.warn_events(
+    _warn.warn_events(
         EventSkippedWarning,
         "skipped",
         inputs.skipped,
@@ -275,7 +276,7 @@ def focal_mechanisms(
         ).rename(columns={"index": "event"})
         results["focal_mechanisms"] = mechanism_rows(inputs, good)
         ids = inputs.events["event_id"].to_numpy(dtype=object)
-        aw.warn_events(
+        _warn.warn_events(
             MechanismFailedWarning,
             "without a mechanism",
             [

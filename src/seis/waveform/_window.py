@@ -21,13 +21,13 @@ from obspy.core.util import AttribDict
 
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import warnings as aw
+from seis.core import _warn
 from seis.core._checks import require_columns
 from seis.core._params import Defaults
 from seis.core.select import phase_kind, phase_picks
 from seis.core.tables import conform, to_tables
+from seis.warnings import MissingWindowWarning
 from seis.waveform._core import Stream, _derive
-from seis.waveform._warnings import MissingWindowWarning
 from seis.waveform._xcorr import _array_traces
 
 CLUSTER_DEFAULTS = Defaults(_xcorr.CLUSTER_DEFAULTS)
@@ -50,9 +50,11 @@ _NS = 1_000_000_000
 
 
 def _listed(ids: list[str]) -> str:
-    """Trace ids for a message: the first `aw.MAX_LISTED`, then a count."""
-    more = len(ids) - aw.MAX_LISTED
-    return ", ".join(ids[: aw.MAX_LISTED]) + (f" and {more} more" if more > 0 else "")
+    """Trace ids for a message: the first `_warn.MAX_LISTED`, then a count."""
+    more = len(ids) - _warn.MAX_LISTED
+    return ", ".join(ids[: _warn.MAX_LISTED]) + (
+        f" and {more} more" if more > 0 else ""
+    )
 
 
 def _trace_list(stream) -> list[obspy.Trace]:
@@ -698,7 +700,7 @@ def trim_to(
     outside = [k for k, w in enumerate(windows) if w is None and k not in unreferenced]
     reasons.append(f"{len(outside)} with a window beyond their data")
     dropped = [k for k, w in enumerate(windows) if w is None]
-    aw.warn_events(
+    _warn.warn_events(
         MissingWindowWarning,
         f"left out ({'; '.join(r for r in reasons if not r.startswith('0 '))})",
         [traces[k].id for k in dropped],

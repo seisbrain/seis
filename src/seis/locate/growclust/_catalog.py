@@ -1,6 +1,6 @@
 """
 Catalogs for `seis.locate.growclust`, on the shared event tables
-(`seis.core.tables`): ObsPy and obsplus pydantic catalogs and event
+(`seis.core.tables`): ObsPy and pydantic catalogs and event
 tables are read with `seis.core.tables.to_tables()`, relocated with
 `seis.locate.growclust.relocate_tables()`, and the results returned as new
 preferred origins with `seis.core.tables.output_results()`.
@@ -166,7 +166,7 @@ def relocate(
     Parameters
     ----------
     catalog : Catalog, Event, EventTables or Mapping
-        An ObsPy or obsplus pydantic catalog or event, or event tables.
+        An ObsPy or pydantic catalog or event, or event tables.
     stations : Inventory or pandas.DataFrame
         An ObsPy Inventory, or a station or channel table (elevations in m).
     velocity_model : xarray.Dataset, str or PathLike, optional
@@ -284,14 +284,14 @@ def relocate(
 
     Warns
     -----
-    GrowClustWarning
-        As `seis.locate.growclust.relocate_tables()`.
+    SkippedWarning, AdjustedWarning, QualityWarning
+        The kinds that `seis.locate.growclust.relocate_tables()` lists.
     DuplicateWarning
         Objects that repeat a resource id within an event are used once.
     TimeOutOfRangeWarning
         Times outside ``datetime64[ns]`` of objects GrowClust does not use
         are dropped (the shared warning, not
-        `seis.locate.growclust.TimeOutOfRangeWarning`, which is for
+        `seis.warnings.TimeOutOfRangeWarning`, which is for
         relocated times).
     EventSkippedWarning
         Events that the tables leave out are unchanged.
@@ -305,7 +305,7 @@ def relocate(
     The starting locations are the events' reference origins (the
     preferred one, else the last; depths in m below sea level); events
     without a time, latitude, longitude or depth there are left out with an
-    `seis.locate.growclust.UnusableEventWarning`. Events are named by the
+    `seis.warnings.EventSkippedWarning`. Events are named by the
     tables' event ids (``x#2`` for the second event with id ``x``), as
     `seis.locate.catalog_differential_times()` names them.
 

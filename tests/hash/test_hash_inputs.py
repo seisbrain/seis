@@ -17,13 +17,13 @@ from seis.core.geo import gps2dist_azimuth
 from seis.core.tables import to_tables
 from seis.core.velocity import layered_model
 from seis.examples import double_couple_tensor, make_synthetic
+from seis.source.hash import core as hash_core
 from seis.source.hash import (
-    EventSkippedWarning,
     focal_mechanism_inputs,
     focal_mechanisms,
     focal_mechanisms_arrays,
 )
-from seis.source.hash import core as hash_core
+from seis.warnings import EventSkippedWarning
 
 MECHANISM = (30.0, 60.0, 90.0)
 

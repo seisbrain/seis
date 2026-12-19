@@ -19,7 +19,6 @@ import pytest
 from _rich import lost_fields, rich_catalog
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from obsplus.events import schema as sc
 from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.util import AttribDict
@@ -27,9 +26,11 @@ from shared import as_kind, assert_frozen
 
 import seis
 from seis.core import _objects
+from seis.core import _pydantic as sc
 from seis.core import _schema as schema
 from seis.core import tables as T
-from seis.core import warnings as aw
+from seis.core._keys import PYDANTIC_SCHEMAS
+from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456789")
 
@@ -379,8 +380,10 @@ class TestSchema:
         df = schema.empty_table("picks")
         assert len(df) == 0 and list(df.columns) == list(schema.PICK_SCHEMA)
 
-    def test_enums_match_obsplus(self):
-        # ENUMS is copied so that reading tables never imports obsplus.
+    @pytest.mark.parametrize("module", PYDANTIC_SCHEMAS)
+    def test_enums_match_the_schemas(self, module):
+        # ENUMS is copied so that reading tables imports neither.
+        sc = pytest.importorskip(module)
         literals = {
             "polarity": sc.PickPolarity,
             "onset": sc.PickOnset,
@@ -867,8 +870,7 @@ class TestMappingInput:
         assert t.origins["time"].dtype == "datetime64[ns]"
 
     def test_obsplus_frames(self, full):
-        import obsplus
-
+        obsplus = pytest.importorskip("obsplus")
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             frames = {
@@ -934,9 +936,7 @@ class TestMappingInput:
                 "station": ["A", "B", "C"],
             }
         )
-        with pytest.warns(
-            aw.DuplicateWarning, match=r"^1 object.*: picks p \(event e\)$"
-        ):
+        with pytest.warns(DuplicateWarning, match=r"^1 object.*: picks p \(event e\)$"):
             t = T.to_tables({"picks": picks})
         assert t.picks["event_id"].tolist() == ["e", "f"]
         assert t.picks["station"].tolist() == ["A", "C"]  # the first is kept
@@ -952,7 +952,7 @@ class TestMappingInput:
         arrivals = full_tables.arrivals.assign(
             origin_id=full_tables.arrivals["origin_id"].where(~bad, "nope")
         )
-        with pytest.warns(aw.EventSkippedWarning, match="not the event's"):
+        with pytest.warns(EventSkippedWarning, match="not the event's"):
             t = T.to_tables({"origins": full_tables.origins, "arrivals": arrivals})
         assert e0 not in set(t.origins["event_id"]) and len(t.arrivals)
 
@@ -965,8 +965,8 @@ class TestMappingInput:
             {"event_id": ["e"], "origin_id": ["o"], "pick_id": ["p"]}
         )
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
-            with pytest.warns(aw.DuplicateWarning, match=r"origins o \(event e\)"):
+            warnings.simplefilter("error", EventSkippedWarning)
+            with pytest.warns(DuplicateWarning, match=r"origins o \(event e\)"):
                 t = T.to_tables({"origins": origins, "arrivals": arrivals})
         assert t.origins["time"].tolist() == [pd.Timestamp(0)]
         assert len(t.arrivals) == 1
@@ -1148,7 +1148,7 @@ class TestResults:
         # A repeated pick id in an event: EventTables keeps the first (and
         # warns), and the id is the digest of the picks kept.
         twice = picks.assign(resource_id=["a", "b", "b", "d"])
-        with pytest.warns(aw.DuplicateWarning):
+        with pytest.warns(DuplicateWarning):
             out = T.new_events(
                 "assoc",
                 origins,
@@ -1517,7 +1517,7 @@ EVENT_LOSSES = {f for f in schema.UNREPRESENTED if not f.startswith("Catalog.")}
 
 def _without_own_fields(cat):
     """A pydantic catalog without the comments that hold seis's own fields
-    (which obsplus's conversion of ObsPy's ``extra`` drops), and the number
+    (the conversion of ObsPy's ``extra`` drops them), and the number
     of arrival comments removed."""
     removed = 0
 
@@ -1537,17 +1537,14 @@ def _without_own_fields(cat):
     return cat, removed
 
 
-# obsplus's model_validate of an ObsPy catalog sets seed_string on its
-# waveform ids (the comparison's doing, not the tables').
-@pytest.mark.filterwarnings('ignore:Setting attribute "seed_string":UserWarning')
 class TestFidelity:
-    """Nothing the obsplus pydantic schema holds is lost, except UNREPRESENTED."""
+    """Nothing the pydantic schema holds is lost, except UNREPRESENTED."""
 
     @pytest.mark.parametrize("output", ["pydantic", "obspy"])
     def test_tables_keep_every_pydantic_field(self, output):
         cat = rich_catalog(3)
         back = as_kind(T.to_tables(cat), output)
-        if output == "obspy":  # (of an ordinary copy: obsplus writes into it)
+        if output == "obspy":
             back = sc.Catalog.model_validate(T.to_obspy(back))
         assert _events_lost(cat, back) == EVENT_LOSSES
         if output == "pydantic":
@@ -1556,14 +1553,14 @@ class TestFidelity:
     @pytest.mark.parametrize("output", ["pydantic", "obspy"])
     def test_obspy_objects_survive_tables(self, full, output):
         # Independent of the reader: compare the objects themselves, through
-        # obsplus, field by field (the values of a row are all distinct).
+        # the pydantic model, field by field (the values of a row are all distinct).
         before = sc.Catalog.model_validate(full)
         built = as_kind(T.to_tables(full), output)
-        if output == "obspy":  # (of an ordinary copy: obsplus writes into it)
+        if output == "obspy":
             after = sc.Catalog.model_validate(T.to_obspy(built))
         else:
             after = built
-        if output == "pydantic":  # (ObsPy's extra, which obsplus drops)
+        if output == "pydantic":  # (ObsPy's extra, which validation drops)
             after, removed = _without_own_fields(after)
             assert removed == len(T.to_tables(full).arrivals)
         assert _events_lost(before, after) <= EVENT_LOSSES
@@ -1776,9 +1773,6 @@ class TestOwnFields:
         )
 
 
-# obsplus's model_validate of an ObsPy catalog sets seed_string on its
-# waveform ids (the comparison's doing, not the tables').
-@pytest.mark.filterwarnings('ignore:Setting attribute "seed_string":UserWarning')
 class TestCrossKind:
     """Results converted to the other kind keep everything."""
 
@@ -1790,7 +1784,7 @@ class TestCrossKind:
         assert isinstance(out, ev.Catalog) and len(cat.events[0].origins) == 3
         back = sc.Catalog.model_validate(out)
         # Untouched events (with moment tensors, station magnitudes, ...)
-        # are exactly obsplus's own conversion.
+        # are exactly the model's own conversion.
         own = sc.Catalog.model_validate(cat.to_obspy())
         assert back.events[1:] == own.events[1:]
         assert back.events[1].focal_mechanisms[0].moment_tensor is not None
@@ -1807,7 +1801,7 @@ class TestCrossKind:
     def test_obspy_to_pydantic(self, full, full_tables):
         results = _one_origin(full_tables, full_tables.events["event_id"][:1])
         out = T.to_pydantic(T.output_results(full, full_tables, results))
-        out, removed = _without_own_fields(out)  # (obsplus drops ObsPy's extra)
+        out, removed = _without_own_fields(out)  # (validation drops extra)
         assert removed == len(full_tables.arrivals)
         own = sc.Catalog.model_validate(full)
         assert out.events[1:] == own.events[1:]
@@ -1893,7 +1887,7 @@ class TestRepeatedIds:
         cat = copy.deepcopy(full)
         bad = cat.events[0]
         bad.picks.append(bad.picks[0])
-        with pytest.warns(aw.DuplicateWarning, match=re.escape(bad.resource_id.id)):
+        with pytest.warns(DuplicateWarning, match=re.escape(bad.resource_id.id)):
             t = T.to_tables(cat)
         assert t.events["event_id"].tolist() == [e.resource_id.id for e in cat]
         mine = t.picks[t.picks["event_id"] == bad.resource_id.id]
@@ -2017,7 +2011,7 @@ class TestTimeRange:
             creation_info=ev.CreationInfo(creation_time=UTCDateTime(2500, 1, 1)),
             origins=[ev.Origin(time=T0)],
         )
-        with pytest.warns(aw.TimeOutOfRangeWarning, match="events.creation_time") as w:
+        with pytest.warns(TimeOutOfRangeWarning, match="events.creation_time") as w:
             t = T.to_tables(event)
         assert len(w) == 1
         assert pd.isna(t.events["creation_time"].iloc[0])
@@ -2033,7 +2027,7 @@ class TestTimeRange:
             )
             for i in range(3)
         ]
-        with pytest.warns(aw.EventSkippedWarning, match=r"smi:e/1.*smi:e/2") as w:
+        with pytest.warns(EventSkippedWarning, match=r"smi:e/1.*smi:e/2") as w:
             t = T.to_tables(ev.Catalog(events=events))
         assert w[0].filename == __file__
         assert t.events["event_id"].tolist() == ["smi:e/0"]
@@ -2052,9 +2046,9 @@ class TestTimeRange:
         if preferred:
             event.preferred_origin_id = good.resource_id
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
+            warnings.simplefilter("error", EventSkippedWarning)
             with pytest.warns(
-                aw.TimeOutOfRangeWarning, match=re.escape(old.resource_id.id)
+                TimeOutOfRangeWarning, match=re.escape(old.resource_id.id)
             ):
                 t = T.to_tables(event)
         assert t.origins["resource_id"].tolist() == [good.resource_id.id]
@@ -2066,9 +2060,9 @@ class TestTimeRange:
         picks = [ev.Pick(time=far if i == 1 else T0) for i in range(3)]
         event = ev.Event(origins=[ev.Origin(time=T0)], picks=picks)
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
+            warnings.simplefilter("error", EventSkippedWarning)
             with pytest.warns(
-                aw.TimeOutOfRangeWarning, match=re.escape(picks[1].resource_id.id)
+                TimeOutOfRangeWarning, match=re.escape(picks[1].resource_id.id)
             ) as w:
                 t = T.to_tables(event)
         assert len(w) == 1 and w[0].filename == __file__
@@ -2085,14 +2079,14 @@ class TestTimeRange:
                 "time": np.array(["2024-01-01", "2500-01-01"], dtype="datetime64[us]"),
             }
         )
-        with pytest.warns(aw.TimeOutOfRangeWarning, match=r"picks .* \(event b\)") as w:
+        with pytest.warns(TimeOutOfRangeWarning, match=r"picks .* \(event b\)") as w:
             t = T.to_tables({"picks": picks})
         assert w[0].filename == __file__
         assert t.events["event_id"].tolist() == ["a", "b"]
         assert t.picks["event_id"].tolist() == ["a"]
         for value in ["2500-01-01T00:00:00", pd.Timestamp("2500-01-01").as_unit("us")]:
             frame = pd.DataFrame({"event_id": ["a"], "creation_time": [value]})
-            with pytest.warns(aw.TimeOutOfRangeWarning):
+            with pytest.warns(TimeOutOfRangeWarning):
                 t = T.to_tables({"origins": frame.assign(time=0.0)})
             assert pd.isna(t.origins["creation_time"].iloc[0])
 
@@ -2156,7 +2150,7 @@ class TestRepeatedIdsAndReferences:
         eid = t.events["event_id"].iloc[0]
         origin = t.origins.loc[t.origins["event_id"] == eid, "resource_id"].iloc[0]
         magnitude = t.magnitudes.loc[t.magnitudes["event_id"] == eid, "resource_id"]
-        # (data_used=[]: obsplus defaults it to None, which to_obspy rejects.)
+        # (data_used=[]: its default is None, which to_obspy rejects.)
         mt = sc.MomentTensor(
             derived_origin_id=sc.ResourceIdentifier(id=origin),
             moment_magnitude_id=sc.ResourceIdentifier(id=magnitude.iloc[0]),
@@ -2177,7 +2171,7 @@ class TestRepeatedIdsAndReferences:
 
     @pytest.mark.parametrize("output", ["pydantic", "obspy"])
     def test_event_without_id(self, output):
-        # ObsPy allows an event without an id (obsplus does not); the result
+        # ObsPy allows an event without an id (pydantic does not); the result
         # converts to pydantic.
         source = ev.Event(picks=[ev.Pick(time=T0)])
         source.resource_id = None
@@ -2318,7 +2312,7 @@ class TestGeneratedIds:
     def test_generated_ids_avoid_explicit_ones(self, output):
         event = self._event()
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
+            warnings.simplefilter("error", EventSkippedWarning)
             t = T.to_tables(event)
         picks = ["smi:local/e/pick/0#2", "smi:local/e/pick/0"]
         arrivals = ["smi:local/o/arrival/0#2", "smi:local/o/arrival/0"]
@@ -2690,8 +2684,8 @@ class TestRepeatedObjects:
         objs.append(twin)
         rid = re.escape(objs[0].resource_id.id)
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
-            with pytest.warns(aw.DuplicateWarning, match=rf"{table} {rid} \(event"):
+            warnings.simplefilter("error", EventSkippedWarning)
+            with pytest.warns(DuplicateWarning, match=rf"{table} {rid} \(event"):
                 t = T.to_tables(cat)
         assert t.events["event_id"].tolist() == [e.resource_id.id for e in cat]
         assert len(getattr(t, table)) == before
@@ -2777,7 +2771,7 @@ class TestDroppedPickArrivals:
             time=T0, arrivals=[ev.Arrival(pick_id=p.resource_id) for p in picks]
         )
         event = ev.Event(picks=picks, origins=[origin])
-        with pytest.warns(aw.TimeOutOfRangeWarning):
+        with pytest.warns(TimeOutOfRangeWarning):
             t = T.to_tables(event)
         assert t.arrivals["pick_id"].tolist() == [picks[0].resource_id.id]
         for output in ("obspy", "pydantic"):
@@ -2799,7 +2793,7 @@ class TestDroppedPickArrivals:
             {"event_id": "a", "origin_id": "o", "pick_id": ["p1", "p2"]}
         )
         frames = {"picks": picks, "origins": origins, "arrivals": arrivals}
-        with pytest.warns(aw.TimeOutOfRangeWarning):
+        with pytest.warns(TimeOutOfRangeWarning):
             t = T.to_tables(frames)
         assert t.arrivals["pick_id"].tolist() == ["p1"]
 
@@ -2813,7 +2807,7 @@ class TestRepeatedIdBinding:
         twin = copy.copy(pick)  # the same id, another time
         twin.time = T0 + 5
         event = ev.Event(picks=[pick, twin], origins=[ev.Origin(time=T0)])
-        with pytest.warns(aw.DuplicateWarning):
+        with pytest.warns(DuplicateWarning):
             t = T.to_tables(event)
         assert t.picks["time"].tolist() == [pd.Timestamp(T0.ns, unit="ns")]
         out = T.output_results(event, t, _one_origin(t))
@@ -2835,7 +2829,7 @@ class TestRepeatedIdBinding:
             origins=[origin, twin],
             magnitudes=[ev.Magnitude(mag=1.0, origin_id=rid("smi:x/o"))],
         )
-        with pytest.warns(aw.DuplicateWarning):
+        with pytest.warns(DuplicateWarning):
             t = T.to_tables(event)
         out = T.output_results(event, t, _one_origin(t))
         target = out.magnitudes[0].origin_id.get_referred_object()
@@ -2899,16 +2893,16 @@ class TestNeedOrigin:
         )
 
     def test_default_skips_the_event(self):
-        with pytest.warns(aw.EventSkippedWarning):
+        with pytest.warns(EventSkippedWarning):
             t = T.to_tables(self._event())
         assert len(t.events) == 0
 
     def test_objects(self):
         event = self._event()
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
+            warnings.simplefilter("error", EventSkippedWarning)
             with pytest.warns(
-                aw.TimeOutOfRangeWarning,
+                TimeOutOfRangeWarning,
                 match=re.escape(event.origins[0].resource_id.id),
             ):
                 t = T.to_tables(event, need_origin=False)
@@ -2931,11 +2925,11 @@ class TestNeedOrigin:
         )
         picks = pd.DataFrame({"event_id": ["b"], "resource_id": ["p"], "time": 0.0})
         frames = {"origins": origins, "arrivals": arrivals, "picks": picks}
-        with pytest.warns(aw.EventSkippedWarning):
+        with pytest.warns(EventSkippedWarning):
             assert T.to_tables(frames).events["event_id"].tolist() == ["a"]
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
-            with pytest.warns(aw.TimeOutOfRangeWarning, match=r"origins ob"):
+            warnings.simplefilter("error", EventSkippedWarning)
+            with pytest.warns(TimeOutOfRangeWarning, match=r"origins ob"):
                 t = T.to_tables(frames, need_origin=False)
         assert t.events["event_id"].tolist() == ["a", "b"]
         assert t.origins["resource_id"].tolist() == ["oa"]
@@ -2969,7 +2963,7 @@ class TestReferencesToCopies:
             magnitudes=[magnitude],
         )
         assert magnitude.origin_id.get_referred_object() is second
-        with pytest.warns(aw.DuplicateWarning):
+        with pytest.warns(DuplicateWarning):
             t = T.to_tables(event)
         out = T.output_results(event, t, _notes("smi:r1/e"))
         assert out.magnitudes[0].origin_id.get_referred_object() is out.origins[0]
@@ -3032,7 +3026,7 @@ def test_alien_arrival_of_a_dropped_pick_skips_the_event():
             {"event_id": ["e"], "origin_id": ["alien"], "pick_id": ["p"]}
         ),
     }
-    with pytest.warns(aw.EventSkippedWarning, match="not the event's"):
+    with pytest.warns(EventSkippedWarning, match="not the event's"):
         t = T.to_tables(frames)
     assert len(t.events) == 0
 
@@ -3271,7 +3265,7 @@ class TestImmutableAndReplace:
         t = full_tables
         gone = t.origins["resource_id"].iloc[0]  # event 0's, with arrivals
         event = t.origins["event_id"].iloc[0]
-        with pytest.warns(aw.EventSkippedWarning, match="not the event's"):
+        with pytest.warns(EventSkippedWarning, match="not the event's"):
             new = t.replace(origins=t.origins.iloc[1:])
         for name in T.TABLES:
             assert event not in set(getattr(new, name)["event_id"])
@@ -3363,7 +3357,7 @@ class TestConcatAndSelect:
             origins=[ev.Origin(time=UTCDateTime(2500, 1, 1))],
             picks=[ev.Pick(time=T0)],
         )
-        with pytest.warns(aw.TimeOutOfRangeWarning):
+        with pytest.warns(TimeOutOfRangeWarning):
             both = T.concat_tables([ev.Catalog([event])])
         assert len(both.events) == 1 and len(both.picks) == 1
         assert both.origins.empty

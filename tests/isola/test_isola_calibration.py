@@ -63,6 +63,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from shared import slow
 
 import seis.source.isola as isola
 from seis import source
@@ -196,16 +197,16 @@ def test_nonstationary_noise():
 @pytest.mark.parametrize(
     ("rate", "covariance", "noise_windows", "motion", "low", "high"),
     [
-        (1.0, "noise", 1, "displacement", 1.1, 1.7),
         (1.0, "noise", 4, "displacement", 0.95, 1.35),
-        (1.0, "toeplitz", 1, "displacement", 1.1, 1.7),
-        (1.0, "nonstationary", 1, "displacement", 1.1, 1.7),
-        (2.0, "noise", 1, "displacement", 1.4, 2.0),
-        (2.0, "noise", 4, "displacement", 0.9, 1.55),
-        (2.0, "toeplitz", 1, "displacement", 1.5, 2.2),
-        (2.0, "nonstationary", 1, "displacement", 1.5, 2.2),
-        (1.0, "noise", 4, "velocity", 0.95, 1.45),
         (1.0, "toeplitz", 1, "velocity", 1.3, 2.1),
+        pytest.param(1.0, "noise", 1, "displacement", 1.1, 1.7, marks=slow),
+        pytest.param(1.0, "toeplitz", 1, "displacement", 1.1, 1.7, marks=slow),
+        pytest.param(1.0, "nonstationary", 1, "displacement", 1.1, 1.7, marks=slow),
+        pytest.param(2.0, "noise", 1, "displacement", 1.4, 2.0, marks=slow),
+        pytest.param(2.0, "noise", 4, "displacement", 0.9, 1.55, marks=slow),
+        pytest.param(2.0, "toeplitz", 1, "displacement", 1.5, 2.2, marks=slow),
+        pytest.param(2.0, "nonstationary", 1, "displacement", 1.5, 2.2, marks=slow),
+        pytest.param(1.0, "noise", 4, "velocity", 0.95, 1.45, marks=slow),
     ],
 )
 def test_band_passed_errors(rate, covariance, noise_windows, motion, low, high):

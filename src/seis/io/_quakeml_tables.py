@@ -2,7 +2,7 @@
 Event tables straight from a QuakeML store (`seis._seis.quakeml`), without
 ObsPy objects: the tables ``seis.core.to_tables(read_quakeml(...),
 need_origin=False)`` gives, column by column from the store's arrays
-(only the ``objects`` columns, which hold obsplus pydantic objects, are
+(only the ``objects`` columns, which hold pydantic objects, are
 built through ObsPy objects of those classes alone).
 """
 

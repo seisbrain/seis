@@ -14,6 +14,7 @@ import pytest
 
 from seis import _cli, citations
 from seis.citations import _bib, _scan
+from seis.warnings import CitationScanWarning
 
 
 @pytest.fixture(scope="module")
@@ -168,7 +169,7 @@ def test_every_statement_kind(project):
 
 
 def test_scan_table(project):
-    with pytest.warns(citations.ScanWarning, match="2 files or cells") as record:
+    with pytest.warns(CitationScanWarning, match="2 files or cells") as record:
         table = citations.scan(project, root=project)
     message = str(record[0].message)
     assert "broken.py:3" in message and "notebook.ipynb[cell 3]:1" in message
@@ -201,7 +202,7 @@ def test_scan_table(project):
 def test_scan_paths(project, monkeypatch):
     one = citations.scan(project / "sub" / "nested.py")
     assert set(one["line"]) == {1, 3}
-    with pytest.warns(citations.ScanWarning):
+    with pytest.warns(CitationScanWarning):
         globbed = citations.scan([str(project / "*.ipynb"), str(project / "su*")])
     assert set(map(os.path.basename, globbed["path"])) == {
         "notebook.ipynb",
@@ -318,7 +319,7 @@ def test_cli_text(project, capsys):
 
 def test_cli_formats(project, capsys, tmp_path):
     nb = project / "notebook.ipynb"
-    with pytest.warns(citations.ScanWarning):
+    with pytest.warns(CitationScanWarning):
         found = citations.scan(nb)["key"].unique().tolist()
     octo = sorted(found, key=lambda key: key != "seis")  # seis, then by first use
     assert octo[:2] == ["seis", "munchmeyer2024pyocto"]

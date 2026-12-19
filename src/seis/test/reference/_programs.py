@@ -8,6 +8,8 @@ from collections.abc import Callable, Mapping, Sequence
 from importlib.resources import files
 from pathlib import Path
 
+from seis.exceptions import ProgramError, ProgramNotFoundError
+
 #: Environment variable with extra directories (os.pathsep separated) that
 #: are searched for programs before the package's own ``bin`` directory.
 BIN_DIR_ENV = "SEIS_BIN_DIR"
@@ -44,24 +46,6 @@ _HYPODD_HINT = (
     "redistribution; build seis from source with SEIS_HYPODD=ON to "
     "include it (see the README)."
 )
-
-
-class ProgramNotFoundError(FileNotFoundError):
-    """Raised when a compiled program cannot be found."""
-
-
-class ProgramError(RuntimeError):
-    """Raised when a compiled program fails."""
-
-    def __init__(self, program: str, returncode: int, stdout: str, stderr: str):
-        self.program = program
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = stderr
-        tail = "\n".join((stdout + "\n" + stderr).strip().splitlines()[-20:])
-        super().__init__(
-            f"{program} failed with exit code {returncode}. Last output:\n{tail}"
-        )
 
 
 def _executable_name(name: str) -> str:

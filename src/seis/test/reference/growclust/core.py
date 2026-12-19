@@ -15,17 +15,18 @@ from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import OriginUncertainty, QuantityError
 
 from seis.core import to_catalog, to_obspy
-from seis.core import warnings as aw
 from seis.core._relative import (
     check_differential_times,
     event_numbers,
     station_codes,
 )
 from seis.core.velocity import check_layered_model, layer_nodes, layered_model
+from seis.exceptions import ProgramError
 from seis.test.reference import km_model
 from seis.test.reference._events import attach_origin, make_origin, reference_origin
-from seis.test.reference._programs import ProgramError, run_program
+from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
+from seis.warnings import MissingCorrelationWarning
 
 PROGRAM = "growclust"
 
@@ -241,7 +242,7 @@ def write_inputs(
             warnings.warn(
                 f"the {len(dt)} differential time(s) have no cc column, so "
                 "GrowClust's rxcor is set to 1.0 for all of them",
-                aw.MissingCorrelationWarning,
+                MissingCorrelationWarning,
                 stacklevel=2,
             )
         dt = dt.assign(cc=np.nan)

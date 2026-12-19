@@ -2,7 +2,7 @@
 Event collection and focal mechanism rows shared by `seis.source.hash` and
 the reference wrapper `seis.test.reference.hash`, so both read a catalog
 the same way. Both work on the shared event tables
-(`seis.core.tables`), so ObsPy and obsplus pydantic catalogs and
+(`seis.core.tables`), so ObsPy and pydantic catalogs and
 event tables are all accepted.
 """
 
@@ -17,8 +17,8 @@ import xarray as xr
 
 import seis.io as sio
 from seis._seis import common
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._checks import require_columns
 from seis.core._uncertainty import standard_deviation
 from seis.core.geo import degrees_to_metres, gps2dist_azimuth
@@ -32,11 +32,7 @@ from seis.core.select import (
 )
 from seis.core.stations import StationsLike
 from seis.core.velocity import check_layered_model, require_1d
-from seis.source.hash._warnings import (
-    MissingRayWarning,
-    MissingStationWarning,
-    RatioSkippedWarning,
-)
+from seis.warnings import MissingRayWarning, MissingStationWarning, RatioSkippedWarning
 
 PROGRAM = "hash"
 
@@ -267,7 +263,7 @@ def _sp_rows(
     ratio = pd.to_numeric(sp_ratios["sp_ratio"], errors="coerce")
     ok = (ratio > 0).to_numpy()
     bad = sp_ratios[~ok]
-    aw.warn_events(
+    _warn.warn_events(
         RatioSkippedWarning,
         "not positive numbers left out",
         [
@@ -291,7 +287,7 @@ def _sp_rows(
     )
     unknown = ok & ~pd.Index(key).isin(known[known != ""])
     stray = sp_ratios[unknown]
-    aw.warn_events(
+    _warn.warn_events(
         RatioSkippedWarning,
         "of no event in the catalog left out",
         [
@@ -377,7 +373,7 @@ def collect(
         if sp is not None:
             sp, lost_sp = _station_rays(events, sp, stations)
             lost += lost_sp
-        aw.warn_events(
+        _warn.warn_events(
             MissingStationWarning,
             "at stations without coordinates left out",
             lost,
@@ -403,9 +399,9 @@ def collect(
             for e, n, s in zip(r["event"], r["network"], r["station"], strict=True)
         ]
         if lost:
-            aw.warn(
+            _warn.warn(
                 MissingRayWarning,
-                aw.warning_message(
+                _warn.warning_message(
                     "without an arrival ray at their station left out",
                     lost,
                     noun="observation(s)",

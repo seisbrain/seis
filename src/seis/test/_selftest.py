@@ -24,6 +24,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from seis.exceptions import _SelfTestFailed, _SelfTestSkipped
+
 #: The developer docs page on running the full test suite.
 TESTS_URL = "https://seisbrain.github.io/seis/developers/tests.html"
 
@@ -31,19 +33,11 @@ TESTS_URL = "https://seisbrain.github.io/seis/developers/tests.html"
 COLUMNS = ("check", "status", "duration", "detail", "error")
 
 
-class _Skip(Exception):
-    """A check that cannot run here: an optional dependency is missing."""
-
-
-class _Failed(Exception):
-    """A check whose result is not the expected one."""
-
-
 def _expect(condition, message: str) -> None:
     """Fail the check with ``message`` unless ``condition`` holds (works
     under ``python -O``, unlike ``assert``)."""
     if not condition:
-        raise _Failed(message)
+        raise _SelfTestFailed(message)
 
 
 class _Data:
@@ -173,8 +167,8 @@ def _pick_errors(found: pd.DataFrame, truth: pd.DataFrame) -> np.ndarray:
     return np.array(errors)
 
 
-# The checks: each returns its one-line detail, raises _Failed for a wrong
-# result and _Skip when it cannot run here.
+# The checks: each returns its one-line detail, raises _SelfTestFailed for a wrong
+# result and _SelfTestSkipped when it cannot run here.
 
 
 def _check_examples(data: _Data) -> str:
@@ -381,7 +375,7 @@ def _check_polarity(data: _Data) -> str:
 def _check_seisbench(data: _Data) -> str:
     spec = importlib.util.find_spec("seisbench")
     if spec is None or spec.origin is None:  # absent, or a bare seisbench/ folder
-        raise _Skip("skipped (optional): seisbench is not installed")
+        raise _SelfTestSkipped("skipped (optional): seisbench is not installed")
     sbu = importlib.import_module("seisbench.util")  # a broken install fails
     import obspy
 
@@ -735,7 +729,7 @@ def _short(error: BaseException) -> str:
     result, at most 100 characters."""
     text = str(error).strip().splitlines()
     line = f"{type(error).__name__}: {text[0]}" if text else type(error).__name__
-    if isinstance(error, _Failed):
+    if isinstance(error, _SelfTestFailed):
         line = text[0]
     return line if len(line) <= 100 else line[:97] + "..."
 
@@ -854,7 +848,7 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 detail, status = check(data), "ok"
-        except _Skip as skip:
+        except _SelfTestSkipped as skip:
             detail, status = str(skip), "skipped"
         except Exception as exc:
             detail, status = _short(exc), "FAILED"

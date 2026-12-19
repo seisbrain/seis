@@ -66,7 +66,7 @@ def number_events(tables) -> tuple[EventTables, dict[str, int]]:
     ----------
     tables : EventTables, Catalog or pydantic catalog
         Anything `seis.core.to_tables()` reads (event tables, an ObsPy or
-        obsplus pydantic catalog); it is not changed.
+        pydantic catalog); it is not changed.
 
     Returns
     -------

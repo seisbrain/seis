@@ -35,7 +35,6 @@ from shared import Unreadable
 from seis.core import grid as G
 from seis.core import tables as T
 from seis.core import to_obspy
-from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core.proj import Projection, as_projection
 from seis.core.stations import StationLookup, channel_table
@@ -44,6 +43,16 @@ from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc._catalog import grid_stations
 from seis.locate.nonlinloc.core import _search_grid
+from seis.warnings import (
+    DuplicatePickWarning,
+    EventSkippedWarning,
+    GridFailedWarning,
+    LocationFailedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+    SeisWarning,
+    StationPositionWarning,
+)
 
 
 @pytest.fixture(scope="module")
@@ -318,7 +327,7 @@ def test_label_with_receivers_at_two_positions_warns(synthetic):
         origin.time += 7200
     cat.append(later)
     kw = dict(grid_spacing=1000.0, search_spacing=2000.0)
-    with pytest.warns(aw.StationPositionWarning, match="one position per grid label"):
+    with pytest.warns(StationPositionWarning, match="one position per grid label"):
         nll.locate(cat, stations, synthetic.model, **kw)
 
 
@@ -395,38 +404,26 @@ def test_warnings_and_skipped_data(synthetic):
             waveform_id=cat[1].picks[0].waveform_id,
         )
     )
-    with pytest.warns(nll.NonLinLocWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         out, res = with_arrays(nll.locate, cat, ds.inventory, ds.model)
     kinds: dict[type, str] = {}
     for w in record:
         kinds[type(w.message)] = kinds.get(type(w.message), "") + str(w.message)
     assert set(kinds) == {
-        nll.PickSkippedWarning,
-        nll.MissingStationWarning,
-        nll.EventSkippedWarning,
-        nll.LocationFailedWarning,
+        PickSkippedWarning,
+        MissingStationWarning,
+        EventSkippedWarning,
+        LocationFailedWarning,
     }
     assert (
         "1 channel(s) without coordinates, their picks are left out: ZZ.NOPE..HHZ"
-        in (kinds[nll.MissingStationWarning])
+        in (kinds[MissingStationWarning])
     )
-    assert "left out: smi:x/notime (no time)" in kinds[nll.PickSkippedWarning]
-    # the shared kinds catch them too; pick and grid warnings are ours alone
-    assert issubclass(nll.MissingStationWarning, aw.MissingStationWarning)
-    assert issubclass(nll.EventSkippedWarning, aw.EventSkippedWarning)
-    assert issubclass(nll.LocationFailedWarning, aw.LocationFailedWarning)
-    assert issubclass(nll.DuplicatePickWarning, aw.DuplicatePickWarning)
-    assert issubclass(nll.NonLinLocWarning, aw.SeisWarning)
-    assert issubclass(nll.PickSkippedWarning, aw.PickSkippedWarning)
-    # grid failures have no shared kind
-    assert nll.GridFailedWarning.__mro__[1:] == (
-        nll.NonLinLocWarning,
-        *aw.SeisWarning.__mro__,
-    )
+    assert "left out: smi:x/notime (no time)" in kinds[PickSkippedWarning]
     assert out[1].preferred_origin() is not cat[1].preferred_origin()
-    assert "smi:x/empty" in kinds[nll.EventSkippedWarning]
-    assert "smi:x/nostation" in kinds[nll.EventSkippedWarning]
-    assert "smi:x/few (not_located, too_few_phases)" in kinds[nll.LocationFailedWarning]
+    assert "smi:x/empty" in kinds[EventSkippedWarning]
+    assert "smi:x/nostation" in kinds[EventSkippedWarning]
+    assert "smi:x/few (not_located, too_few_phases)" in kinds[LocationFailedWarning]
     assert len(out[-1].origins) == 0 and len(out[-3].origins) == 0
     # (the events of the result rows: 0-5 and 8)
     assert len(res["status"]) == 7
@@ -435,10 +432,10 @@ def test_warnings_and_skipped_data(synthetic):
 
 def test_nothing_to_locate(synthetic):
     cat = Catalog([Event()])
-    with pytest.warns(nll.EventSkippedWarning):
+    with pytest.warns(EventSkippedWarning):
         out = nll.locate(cat, synthetic.inventory, synthetic.model)
     assert len(out) == 1 and out is not cat
-    with pytest.warns(nll.EventSkippedWarning):
+    with pytest.warns(EventSkippedWarning):
         assert (
             with_arrays(nll.locate, cat, synthetic.inventory, synthetic.model)[1]
             is None
@@ -562,12 +559,12 @@ def test_default_grids_cover_the_default_search(synthetic, margin):
         assert q.azimuthal_gap == pytest.approx(gap, abs=1.0)
     # grids too small for the search grid: one aggregated warning
     small = nll.travel_time_angle_grids(ds.inventory, ds.model, max_distance=60000.0)
-    with pytest.warns(nll.NonLinLocWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         nll.locate(ds.catalog, ds.inventory, grids=small)
     msg = {type(w.message): str(w.message) for w in record}
-    assert set(msg) == {nll.PickSkippedWarning, nll.LocationFailedWarning}
-    assert "grid_too_small" in msg[nll.PickSkippedWarning]
-    assert "not_located, grid_too_small" in msg[nll.LocationFailedWarning]
+    assert set(msg) == {PickSkippedWarning, LocationFailedWarning}
+    assert "grid_too_small" in msg[PickSkippedWarning]
+    assert "not_located, grid_too_small" in msg[LocationFailedWarning]
 
 
 @pytest.mark.parametrize("mode", ["2D", "3D"])
@@ -581,7 +578,7 @@ def test_grids_cover_the_search_for_any_search_spacing(synthetic, mode):
     )
     for spacing in (0.7, 2.0, 3.0, 4.5, 11.0):
         with warnings.catch_warnings():
-            warnings.simplefilter("error", nll.PickSkippedWarning)
+            warnings.simplefilter("error", PickSkippedWarning)
             _, res = with_arrays(
                 nll.locate,
                 ds.catalog,
@@ -631,8 +628,8 @@ def test_grids_of_some_stations_are_those_of_all(synthetic, mode):
             in labels
         ]
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", nll.LocationFailedWarning)
-        warnings.simplefilter("error", nll.PickSkippedWarning)
+        warnings.simplefilter("ignore", LocationFailedWarning)
+        warnings.simplefilter("error", PickSkippedWarning)
         _, res = with_arrays(nll.locate, cat, ds.inventory, grids=some)
     assert len(res["dropped_pick"]) == 0
     assert np.sum(res["used_phase_count"]) == sum(len(e.picks) for e in cat) > 0
@@ -856,7 +853,7 @@ def test_travel_time_grids_options():
         nll.travel_time_angle_grids(sta, MODEL, phases=[])
     # a station below the grid fails alone
     deep = sta.assign(depth=[0.0] * 7 + [50000.0])
-    with pytest.warns(nll.GridFailedWarning, match="XX_S07_--"):
+    with pytest.warns(GridFailedWarning, match="XX_S07_--"):
         grids = nll.travel_time_angle_grids(
             deep, MODEL, max_depth=10000.0, phases=["P"]
         )
@@ -939,7 +936,7 @@ def test_travel_time_grids_to_a_directory(tmp_path):
     sta = stations()
     kw = dict(projection=PROJECTION, grid_spacing=1000.0, max_depth=10000.0)
     mem = nll.travel_time_angle_grids(sta, MODEL, **kw)
-    with pytest.warns(nll.GridFailedWarning, match="XX_S07_--"):
+    with pytest.warns(GridFailedWarning, match="XX_S07_--"):
         files = nll.travel_time_angle_grids(
             sta.assign(depth=[0.0] * 7 + [50000.0]),
             MODEL,
@@ -1203,7 +1200,7 @@ def test_parameters_are_checked_before_the_catalog(synthetic):
     for kwargs in bad:
         with pytest.raises(ValueError):
             nll.locate(Unreadable(), ds.inventory, ds.model, **kwargs)
-    with pytest.raises(TypeError, match="ObsPy or obsplus pydantic Catalog"):
+    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
         nll.locate(list(ds.catalog), ds.inventory, ds.model)
 
 
@@ -1251,7 +1248,7 @@ def test_s_times_from_p_grids_with_vp_vs_ratio(synthetic):
     p_only = {k: g for k, g in grids.items() if k[1] == "P"}
     truth = (2000.0, -1500.0, 6000.0)
     picks = pick_arrays(grids, [truth], [500.0])
-    with pytest.warns(nll.PickSkippedWarning, match=r"8 pick\(s\).*no_grid \(S 8\)"):
+    with pytest.warns(PickSkippedWarning, match=r"8 pick\(s\).*no_grid \(S 8\)"):
         off = nll.locate_arrays(**picks, grids=p_only, search_grid=SEARCH)
     assert list(off["status"]) == [0] and len(off["dropped_pick"]) == 8
     with warnings.catch_warnings():
@@ -1331,10 +1328,10 @@ def test_dropped_pick_warnings_of_locate_arrays():
         nll.locate_arrays(**picks, grids=grids, search_grid=SEARCH)
     messages = {type(w.message): str(w.message) for w in caught}
     assert len(caught) == 2
-    assert messages[nll.DuplicatePickWarning] == (
+    assert messages[DuplicatePickWarning] == (
         "1 pick(s) dropped by the location: duplicate (P 1)"
     )
-    assert messages[nll.PickSkippedWarning] == (
+    assert messages[PickSkippedWarning] == (
         "3 pick(s) dropped by the location: no_grid (P 1, '' 1), dollar_phase ($ 1)"
     )
 

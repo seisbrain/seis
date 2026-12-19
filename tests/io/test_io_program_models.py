@@ -24,6 +24,7 @@ import seis.source.hash as hash
 from seis.core import to_tables, velocity
 from seis.core._relative import catalog_differential_times
 from seis.examples import make_synthetic
+from seis.exceptions import FormatError
 from seis.io import grid as agrid
 from seis.locate.hypoinverse import io as hpf
 
@@ -283,7 +284,7 @@ def test_octo(files, tmp_path):
         tmp_path / "table"
     )
     for path in ("junk", "table"):
-        with pytest.raises(sio.FormatError, match=r"TravelTimeTable\.read"):
+        with pytest.raises(FormatError, match=r"TravelTimeTable\.read"):
             octo.associate(
                 picks, ds.inventory, tmp_path / path, depth_range=(0, 30000.0)
             )

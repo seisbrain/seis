@@ -15,8 +15,8 @@ from numpy.lib.array_utils import byte_bounds
 
 from seis._seis import hypodd as _hypodd
 from seis.citations import cite
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
 from seis.core.select import phase_codes
 from seis.core.stations import StationsLike
@@ -37,10 +37,7 @@ from seis.locate.hypodd._catalog import (
     model_path,
     results,
 )
-from seis.locate.hypodd._warnings import (
-    HypoddWarning,
-    NotRelocatedWarning,
-)
+from seis.warnings import LocationFailedWarning, QualityWarning
 
 DEFAULTS = Defaults(
     {
@@ -675,7 +672,7 @@ def ph2dt_differential_times(
         second P or S picks of an event at a station.
     MissingStationWarning
         Picks at stations without coordinates, dropped.
-    seis.core.warnings.StationPositionWarning
+    StationPositionWarning
         Stations whose picks are on sensors at different positions.
 
     Notes
@@ -689,13 +686,13 @@ def ph2dt_differential_times(
     depths), so it needs no velocity model.
 
     ``catalog`` is anything `seis.core.tables.to_tables()` reads (an ObsPy or
-    obsplus pydantic Catalog or Event, or event tables); ``stations`` an Inventory
+    pydantic Catalog or Event, or event tables); ``stations`` an Inventory
     (station or channel level) or a DataFrame with network, station, latitude, longitude
     and elevation (m), or a `seis.core.stations.channel_table()`. A pick's sensor is
     that of its channel and location at its time
     (`seis.core.stations.StationLookup`); HypoDD has one position per station
     code, that of the station's first pick's sensor (a
-    `seis.core.warnings.StationPositionWarning` where other picks' are elsewhere).
+    `seis.warnings.StationPositionWarning` where other picks' are elsewhere).
     Picks that fit several positions of their station (without channel codes, or at
     a time no epoch holds) are used at its first listed channel with coordinates.
     The P and S picks (`seis.core.select.phase_picks()`; the first per event,
@@ -841,7 +838,7 @@ def _check(opt: dict, velocity_model: xr.Dataset) -> pd.DataFrame:
 
 
 def _warn_type_weights(iterations, kinds: list[str]) -> None:
-    """A `HypoddWarning` for type weights of -9 of the data
+    """A `QualityWarning` for type weights of -9 of the data
     ``kinds`` given ("cc", "ct") in valid iteration sets (see
     `relocate_arrays()`); those of data not given do nothing. Sets are
     numbered from 1, as in the errors of the Rust crate."""
@@ -853,8 +850,8 @@ def _warn_type_weights(iterations, kinds: list[str]) -> None:
     weights = table[:, columns]
     sets = np.flatnonzero((weights == -9).any(axis=1))
     if len(sets):
-        aw.warn(
-            HypoddWarning,
+        _warn.warn(
+            QualityWarning,
             f"iteration set(s) {', '.join(str(i + 1) for i in sets)} give a type "
             "weight (WTCCP, WTCCS, WTCTP or WTCTS) of -9, which the user guide "
             "calls 'data not used' but hypoDD reads as -999: those data weigh "
@@ -990,8 +987,8 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
         for k, r in enumerate(rows)
         if ev["status"][k] != 0
     ]
-    aw.warn_events(
-        NotRelocatedWarning,
+    _warn.warn_events(
+        LocationFailedWarning,
         "not relocated",
         failed,
     )
@@ -1124,14 +1121,14 @@ def relocate_tables(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
-    seis.core.warnings.StationPositionWarning
+    StationPositionWarning
         Stations whose differential times are of sensors at different positions.
-    DataDroppedWarning
+    DifferentialTimeSkippedWarning
         Differential times of unknown events, dropped, and those with a negative
         weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
-    NotRelocatedWarning
+    LocationFailedWarning
         Events HypoDD does not relocate (named in one warning).
-    HypoddWarning
+    QualityWarning
         A type weight of -9 in ``iterations`` for data that are given: hypoDD reads it
         as -999, a weight of 999, not "data not used" (see `relocate_arrays()`).
 
@@ -1141,7 +1138,7 @@ def relocate_tables(
     the catalog is read.
 
     ``catalog`` is anything `seis.core.tables.to_tables()` reads: an ObsPy or
-    obsplus pydantic Catalog or Event, or event tables
+    pydantic Catalog or Event, or event tables
     (`seis.core.tables.EventTables`, or a mapping of table names to DataFrames,
     e.g. ``{"events": events, "origins": origins, "picks": picks}``;
     `seis.locate.hypodd.io.read_inputs()` gives one from HypoDD's files). The reference
@@ -1186,12 +1183,9 @@ def relocate_tables(
     time grows with the cube of the number of events; more than
     ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
-    HypoDD's own warnings subclass `HypoddWarning`; the skipped, missing-station
-    and not-relocated kinds also the shared kinds of `seis.core.warnings`. The
-    warnings of what every program shares are not `HypoddWarning`: stations at
-    several positions (`seis.core.warnings.StationPositionWarning`), and objects
-    that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
-    event, times out of range). The location errors are 1.96 sigma (95%
+    Objects that `seis.core.tables.to_tables()` leaves out (repeated resource ids
+    within an event, times out of range) are named by its own warnings. The
+    location errors are 1.96 sigma (95%
     confidence) relative errors within the cluster. With SVD the error of
     parameter $n$ (m, or s for the origin time) is
 
@@ -1293,7 +1287,7 @@ def relocate(
     -------
     Catalog or EventTables
         The catalog with the results, of the kind of ``catalog`` (an ObsPy or
-        obsplus pydantic Catalog or Event, or
+        pydantic Catalog or Event, or
         `seis.core.tables.EventTables`). Every relocated event gets a
         new preferred origin (method ``smi:local/seis/method/hypodd``) whose
         comment gives its cluster and the data used, with the cluster, its
@@ -1330,14 +1324,14 @@ def relocate(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
-    seis.core.warnings.StationPositionWarning
+    StationPositionWarning
         Stations whose differential times are of sensors at different positions.
-    DataDroppedWarning
+    DifferentialTimeSkippedWarning
         Differential times of unknown events, dropped, and those with a negative
         weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
-    NotRelocatedWarning
+    LocationFailedWarning
         Events HypoDD does not relocate (named in one warning).
-    HypoddWarning
+    QualityWarning
         A type weight of -9 in ``iterations`` for data that are given: hypoDD reads it
         as -999, a weight of 999, not "data not used" (see `relocate_arrays()`).
 
@@ -1347,7 +1341,7 @@ def relocate(
     the catalog is read.
 
     ``catalog`` is anything `seis.core.tables.to_tables()` reads: an ObsPy or
-    obsplus pydantic Catalog or Event, or event tables
+    pydantic Catalog or Event, or event tables
     (`seis.core.tables.EventTables`, or a mapping of table names to DataFrames,
     e.g. ``{"events": events, "origins": origins, "picks": picks}``;
     `seis.locate.hypodd.io.read_inputs()` gives one from HypoDD's files). The reference
@@ -1392,12 +1386,9 @@ def relocate(
     time grows with the cube of the number of events; more than
     ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
-    HypoDD's own warnings subclass `HypoddWarning`; the skipped, missing-station
-    and not-relocated kinds also the shared kinds of `seis.core.warnings`. The
-    warnings of what every program shares are not `HypoddWarning`: stations at
-    several positions (`seis.core.warnings.StationPositionWarning`), and objects
-    that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
-    event, times out of range). The location errors are 1.96 sigma (95%
+    Objects that `seis.core.tables.to_tables()` leaves out (repeated resource ids
+    within an event, times out of range) are named by its own warnings. The
+    location errors are 1.96 sigma (95%
     confidence) relative errors within the cluster. With SVD the error of
     parameter $n$ (m, or s for the origin time) is
 

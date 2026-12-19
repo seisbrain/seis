@@ -12,12 +12,11 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from seis.core import _objects
+from seis.core import _objects, _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core.select import phase_kind, phase_picks, pick_errors
 from seis.core.times import to_datetime64
-from seis.pick._warnings import PickSkippedWarning
+from seis.warnings import PickSkippedWarning
 from seis.waveform._xcorr import CHANNELS, _Lookup
 
 #: Start of the pick comment that holds the probabilities.
@@ -172,7 +171,7 @@ def plan(traces: list, given: Rows) -> Plan:
     picks = given.picks
     labels = pick_labels(picks)
     is_p = p_picks(given)
-    aw.warn_events(
+    _warn.warn_events(
         PickSkippedWarning,
         "left unchanged: not P picks (polarity is measured on P picks only)",
         [labels[i] for i in np.flatnonzero(~is_p)],
@@ -182,7 +181,7 @@ def plan(traces: list, given: Rows) -> Plan:
     rows, found, index, missing = find_traces(
         traces, picks, wanted, ["Z"] * len(wanted)
     )
-    aw.warn_events(
+    _warn.warn_events(
         PickSkippedWarning,
         "left unchanged: no vertical (Z) trace of their station holds them",
         [labels[i] for i in missing],
@@ -224,7 +223,7 @@ def results(
     labels = pick_labels(picks)
     status = np.asarray(r["status"], dtype=np.int64)
     for code in np.unique(status[status != 0]):
-        aw.warn_events(
+        _warn.warn_events(
             PickSkippedWarning,
             f"left unchanged: {status_text[int(code)]}",
             [labels[i] for i in p.rows[status == code]],
@@ -294,7 +293,7 @@ def write_tables(tables: T.EventTables, res: Results) -> T.EventTables:
 def write_objects(source, rows: Rows, res: Results):
     """The ObsPy or pydantic input with the picks' new polarities and
     comments (`seis.core.tables.update_children()`)."""
-    kit = _objects.kit(rows.kind)
+    kit = _objects.kit(rows.kind, source)
 
     def change(rid: str, polarity: str | None, text: str | None):
         """The new attributes of a pick (None: unchanged; a ``text`` of "":

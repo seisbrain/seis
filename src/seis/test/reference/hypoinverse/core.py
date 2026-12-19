@@ -14,8 +14,9 @@ from obspy import UTCDateTime
 from seis.core import tables as T
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import to_datetime64, to_utcdatetimes
+from seis.exceptions import ProgramError
 from seis.locate.hypoinverse import DEFAULTS, _catalog
-from seis.test.reference._programs import ProgramError, run_program
+from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 from seis.test.reference.hypoinverse.formats import (
     PhaseLine,
@@ -219,7 +220,7 @@ def locate(
     Parameters
     ----------
     catalog
-        An ObsPy or obsplus pydantic ``Catalog`` (or ``Event``) or event
+        An ObsPy or pydantic ``Catalog`` (or ``Event``) or event
         tables, with P and S picks. Picks on channels without coordinates
         or without a time, and second P or S picks of a channel, are left
         out with a warning.

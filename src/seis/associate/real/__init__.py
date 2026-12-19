@@ -21,11 +21,6 @@ import seis.associate.real as real
 """
 
 from seis.associate.real import compat, io
-from seis.associate.real._warnings import (
-    MissingStationWarning,
-    PickSkippedWarning,
-    RealWarning,
-)
 from seis.associate.real.core import (
     DEFAULTS,
     LIMITS,
@@ -41,9 +36,6 @@ __cite__ = ("zhang2019real",)
 __all__ = [
     "DEFAULTS",
     "LIMITS",
-    "MissingStationWarning",
-    "PickSkippedWarning",
-    "RealWarning",
     "associate",
     "associate_arrays",
     "associate_tables",

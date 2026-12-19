@@ -28,16 +28,10 @@ from shared import Unreadable
 
 from seis.core import tables as T
 from seis.core import to_obspy
-from seis.core import warnings as aw
 from seis.core.select import preferred_origins
 from seis.examples import make_synthetic
 from seis.locate.hypoinverse import (
     DEFAULTS,
-    DuplicatePickWarning,
-    HypoinverseWarning,
-    LocationFailedWarning,
-    MissingStationWarning,
-    PickSkippedWarning,
     _catalog,
     layered_model,
     locate,
@@ -45,6 +39,13 @@ from seis.locate.hypoinverse import (
 )
 from seis.test.reference import hypoinverse as reference
 from seis.test.reference.hypoinverse.formats import PhaseLine
+from seis.warnings import (
+    DuplicateWarning,
+    LocationFailedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+    SeisWarning,
+)
 
 
 @pytest.fixture(scope="module")
@@ -91,7 +92,7 @@ def test_input_kinds_agree(dataset):
     assert len(result.arrivals) - len(tables.arrivals) == sum(
         len(ev.preferred_origin().arrivals) for ev in out
     )
-    # obsplus pydantic catalogs hold times to the microsecond, so their
+    # pydantic catalogs hold times to the microsecond, so their
     # picks move by up to 0.5 us and the locations by far less than that.
     result = run(T.to_pydantic(tables), dataset)
     assert T.object_kind(result) == "pydantic"
@@ -290,26 +291,11 @@ def test_defaults_are_read_only():
     assert DEFAULTS["vp_vs"] == 1.73 and DEFAULTS["s_offset"] == 0.0
 
 
-def test_warning_kinds():
-    for ours, shared in (
-        (LocationFailedWarning, aw.LocationFailedWarning),
-        (MissingStationWarning, aw.MissingStationWarning),
-        (DuplicatePickWarning, aw.DuplicatePickWarning),
-        (PickSkippedWarning, aw.PickSkippedWarning),
-    ):
-        assert issubclass(ours, HypoinverseWarning) and issubclass(ours, shared)
-    assert issubclass(HypoinverseWarning, aw.SeisWarning)
-    # As in the core: a duplicate pick is a skipped pick; neither is an
-    # event's warning.
-    assert issubclass(DuplicatePickWarning, PickSkippedWarning)
-    assert not issubclass(PickSkippedWarning, aw.EventSkippedWarning)
-
-
 def test_shared_filters_catch_hypoinverse_warnings(dataset):
     cat = to_obspy(dataset.catalog[:1])
     cat[0].picks[0].waveform_id.station_code = "NOPE"
     with warnings.catch_warnings():
-        warnings.simplefilter("error", aw.MissingStationWarning)
+        warnings.simplefilter("error", MissingStationWarning)
         with pytest.raises(MissingStationWarning, match=r"XX\.NOPE\.\.HHZ"):
             run(cat, dataset)
 
@@ -320,7 +306,7 @@ def test_preferred_origin_of_another_event_is_not_used(dataset):
     cat = to_obspy(dataset.catalog)
     cat[0].preferred_origin_id = cat[1].origins[0].resource_id
     with warnings.catch_warnings():
-        warnings.simplefilter("error", HypoinverseWarning)
+        warnings.simplefilter("error", SeisWarning)
         out = run(cat, dataset)
     np.testing.assert_array_equal(located(out), located(run(dataset.catalog, dataset)))
 
@@ -369,9 +355,9 @@ def test_repeated_pick_id_uses_the_first(dataset):
     cat = to_obspy(dataset.catalog)
     base = run(cat, dataset)
     cat[1].picks.append(copy.deepcopy(cat[1].picks[0]))
-    with pytest.warns(aw.DuplicateWarning, match="smi:local/pick/1/0") as rec:
+    with pytest.warns(DuplicateWarning, match="smi:local/pick/1/0") as rec:
         out = run(cat, dataset)
-    assert [r.category for r in rec] == [aw.DuplicateWarning]
+    assert [r.category for r in rec] == [DuplicateWarning]
     assert [len(e.origins) for e in out] == [2] * len(cat)
     got, want = out[1].preferred_origin(), base[1].preferred_origin()
     assert (got.time, got.latitude, got.longitude, got.depth) == (

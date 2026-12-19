@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from seis.exceptions import ProgramError, ProgramNotFoundError
 from seis.test.reference import _programs as programs
 from seis.test.reference import _workdir as workdir
 from seis.test.reference.hypoinverse import _fortran as fortran
@@ -44,7 +45,7 @@ class TestPrograms:
         )
         proc = programs.run_program("growclust", ["-c", script], cwd=tmp_path)
         assert proc.stdout.strip() == "out"
-        with pytest.raises(programs.ProgramError, match="exit code 3") as info:
+        with pytest.raises(ProgramError, match="exit code 3") as info:
             programs.run_program("growclust", ["-c", script, "3"], cwd=tmp_path)
         assert info.value.returncode == 3 and "err" in str(info.value)
         assert (
@@ -56,9 +57,9 @@ class TestPrograms:
 
     def test_missing(self, tmp_path, monkeypatch):
         monkeypatch.setenv(programs.BIN_DIR_ENV, str(tmp_path))
-        with pytest.raises(programs.ProgramNotFoundError, match="not bundled"):
+        with pytest.raises(ProgramNotFoundError, match="not bundled"):
             programs.program_path("hypoDD")
-        with pytest.raises(programs.ProgramNotFoundError, match="was not found"):
+        with pytest.raises(ProgramNotFoundError, match="was not found"):
             programs.program_path("hash_seis")
         assert programs.package_bin_dir().name == "bin"
 

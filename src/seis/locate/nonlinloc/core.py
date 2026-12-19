@@ -26,8 +26,8 @@ import seis.io as sio
 from seis._seis import nonlinloc as _nll
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
 from seis.core.grid import (
     _nll_arrays,
@@ -49,7 +49,7 @@ from seis.core.times import epoch_seconds
 from seis.core.velocity import check_velocity_grid, check_velocity_model, is_layered
 from seis.locate import _delays
 from seis.locate.nonlinloc._catalog import collect, label_delays, result_rows
-from seis.locate.nonlinloc._warnings import (
+from seis.warnings import (
     DuplicatePickWarning,
     EventSkippedWarning,
     GridFailedWarning,
@@ -358,7 +358,7 @@ def travel_time_grids(
         receiver (`seis.core.stations.receiver_elevation()`: the
         elevation less the burial depth); a label whose channels or epochs
         are at different positions gives a
-        `seis.core.warnings.StationPositionWarning`.
+        `seis.warnings.StationPositionWarning`.
     velocity_model : xarray.Dataset, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
@@ -517,7 +517,7 @@ def travel_time_angle_grids(
         receiver (`seis.core.stations.receiver_elevation()`: the
         elevation less the burial depth); a label whose channels or epochs
         are at different positions gives a
-        `seis.core.warnings.StationPositionWarning`.
+        `seis.warnings.StationPositionWarning`.
     velocity_model : xarray.Dataset, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
@@ -727,7 +727,7 @@ def _travel_time_grids(
             continue
         attrs = dict(station=label, source=tuple(map(float, sxyz)), phase=phase)
         out[label, phase] = _time_grid(r, mode, origin, spacings, projection, attrs)
-    aw.warn_events(
+    _warn.warn_events(
         GridFailedWarning,
         "failed",
         failed,
@@ -1192,7 +1192,7 @@ def _warn_dropped(out: dict, phase) -> None:
             f"{reason} ({', '.join(f'{p} {n}' for p, n in by_phase.items())})"
             for reason, by_phase in counts.items()
         ]
-        aw.warn_events(
+        _warn.warn_events(
             category,
             "dropped by the location",
             items,
@@ -1462,7 +1462,7 @@ def locate(
     ----------
     catalog : Catalog, Event or EventTables
         Events with P and S picks (phase hints P, Pg, Pn, S...): an ObsPy or
-        obsplus pydantic catalog or event, or event tables (anything
+        pydantic catalog or event, or event tables (anything
         `seis.core.tables.to_tables()` reads).
     stations : Inventory or DataFrame
         Coordinates of the picked channels.
@@ -1623,10 +1623,8 @@ def locate(
     from its picks (times, codes and phase hints), never from resource
     ids, so the same picks and ``seed`` give the same result on every run.
 
-    All warnings subclass `NonLinLocWarning` and, where one exists,
-    the shared kind of `seis.core.warnings`. Events that the event
-    tables leave out are unchanged too, with the shared warnings of
-    `seis.core.tables`.
+    Events that the event tables leave out are unchanged too, with the
+    warnings of `seis.core.tables`.
 
     Examples
     --------
@@ -1699,7 +1697,7 @@ def locate(
         .to_numpy(dtype=object)[np.setdiff1d(np.arange(len(ev)), order)]
         .tolist()
     )
-    aw.warn_events(
+    _warn.warn_events(
         EventSkippedWarning,
         "without usable picks skipped",
         skipped,
@@ -1826,7 +1824,7 @@ def locate(
     ]
     ids = picks["resource_id"].to_numpy(dtype=object)
     repeated = [str(ids[k]) for k, r in dropped if r == "duplicate"]
-    aw.warn_events(
+    _warn.warn_events(
         DuplicatePickWarning,
         "dropped as duplicates",
         repeated,
@@ -1834,7 +1832,7 @@ def locate(
         count=len(repeated),
     )
     unused = [f"{ids[k]} ({r})" for k, r in dropped if r != "duplicate"]
-    aw.warn_events(
+    _warn.warn_events(
         PickSkippedWarning, "not used", unused, noun="pick(s)", count=len(unused)
     )
     located = _warn_failed(ev["event_id"].to_numpy(dtype=object)[order], result)
@@ -1855,7 +1853,7 @@ def _warn_failed(ids: np.ndarray, result: dict) -> np.ndarray:
         reason = REASONS[int(result["reason"][k])]
         why = status[k] if reason == "none" else f"{status[k]}, {reason}"
         failed.append(f"{ids[k]} ({why})")
-    aw.warn_events(LocationFailedWarning, "not located", failed, count=len(failed))
+    _warn.warn_events(LocationFailedWarning, "not located", failed, count=len(failed))
     return located
 
 
@@ -1885,7 +1883,7 @@ def _warn_edges(ids: np.ndarray, result: dict, search_grid) -> None:
             if near[k, a]
         ]
         sides.append(f"{ids[k]} ({', '.join(edges)})")
-    aw.warn_events(
+    _warn.warn_events(
         SearchEdgeWarning,
         f"with the maximum likelihood at the top of the search grid "
         f"({lo[2]:g} m below sea level), where the grid bounds the depth: "
@@ -1893,7 +1891,7 @@ def _warn_edges(ids: np.ndarray, result: dict, search_grid) -> None:
         "model that does not fit the data, not of a shallow source",
         ids[top].tolist(),
     )
-    aw.warn_events(
+    _warn.warn_events(
         SearchEdgeWarning,
         "with the maximum likelihood on an edge of the search grid, which "
         "bounds it: widen the grid (margin, max_depth or search_grid)",

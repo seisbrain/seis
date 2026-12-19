@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from seis.core import warnings as aw
+from seis.core import _warn
 from seis.core._keys import isin, keys
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import StationLookup, StationsLike
@@ -494,7 +494,7 @@ class LocatedPicks:
         channels without coordinates in one of the class ``missing``.
         """
         lost = self.picks[self.problem == "station"]
-        aw.warn_events(
+        _warn.warn_events(
             missing,
             "without coordinates, their picks are left out",
             sorted(set(seed_ids(lost))),
@@ -508,7 +508,7 @@ class LocatedPicks:
             f"{r} (time uncertainty {u}{'' if np.isnan(p) else f' at {p} %'})"
             for r, u, p in zip(ids[bad], self.reported[bad], level[bad], strict=True)
         ]
-        aw.warn_events(
+        _warn.warn_events(
             skipped,
             "without a time or with an infinite or negative time uncertainty left out",
             names,
@@ -621,7 +621,7 @@ def join_stations(
     `seis.core.stations.StationLookup`: by channel, else by location,
     else by station, in the channel epoch containing the row's ``time``;
     candidates at different positions match nothing (with a
-    `seis.core.warnings.StationPositionWarning`). ``how="inner"`` drops
+    `seis.warnings.StationPositionWarning`). ``how="inner"`` drops
     rows without coordinates (see `missing_stations()` to warn about them),
     ``"left"`` keeps them with NaN. ``stations`` may be a channel table
     (`seis.core.stations.channel_table()`), used as is: build it once
@@ -642,7 +642,7 @@ def missing_stations(rows: pd.DataFrame, stations: StationsLike) -> list[str]:
 
     Receivers are found as every program finds them
     (`seis.core.stations.StationLookup`); programs leave the picks of
-    these stations out with a `seis.core.warnings.MissingStationWarning`.
+    these stations out with a `seis.warnings.MissingStationWarning`.
 
     Parameters
     ----------

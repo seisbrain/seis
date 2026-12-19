@@ -1,8 +1,8 @@
 """
-Event objects to columns, columns to obsplus pydantic or ObsPy objects,
+Event objects to columns, columns to pydantic or ObsPy objects,
 and objects of one kind to the other.
 
-The reader walks ObsPy and obsplus pydantic objects the same way (both
+The reader walks ObsPy and pydantic objects the same way (both
 keep their attributes in ``__dict__``, resource ids have ``.id``) and
 gathers one list per column, so no ObsPy property or setter runs per
 value. The builders make objects without validation (pydantic's
@@ -39,9 +39,8 @@ from obspy.core import event as _ev
 from obspy.core.event import resourceid as _resourceid
 from obspy.core.util import AttribDict
 
-from seis.core import _frozen
-from seis.core import warnings as aw
-from seis.core._keys import isin, obsplus_schema
+from seis.core import _frozen, _warn
+from seis.core._keys import isin, pydantic_schema
 from seis.core._schema import (
     _ELLIPSOID,
     _QUALITY_COUNTS,
@@ -64,6 +63,8 @@ from seis.core.times import (
     to_pydatetimes,
     to_utcdatetimes,
 )
+from seis.exceptions import MissingOriginTimeError
+from seis.warnings import EventSkippedWarning
 
 # ---------------------------------------------------------------- reading
 
@@ -148,7 +149,7 @@ OUT_OF_RANGE = "__out_of_range__"
 
 def _models(values, column: str, parents: list) -> np.ndarray:
     """
-    An ``objects`` column: per row a tuple of obsplus pydantic objects of
+    An ``objects`` column: per row a tuple of pydantic objects of
     the column's class, from lists, single objects or None, converted (or
     copied) by `Converter`, so the tables never share them with the
     input; ``parents`` are the ids of the objects holding them.
@@ -699,7 +700,7 @@ def _own_fields(objs, comments, table: str) -> dict[str, Any]:
     """
     seis's own fields of ``table`` (`OWN_FIELDS`) of ``objs``: from an
     ObsPy ``extra`` in seis's `NAMESPACE`, else from a comment
-    ``"seis:<name>=<value>"`` (an obsplus pydantic object's), which
+    ``"seis:<name>=<value>"`` (a pydantic object's), which
     ``comments`` (the objects' comment texts, changed in place) then
     loses. NaN (a number) or "" (text) where an object has none.
     """
@@ -869,14 +870,15 @@ def _model(cls, data: dict, fields_set: set):
 
 class PydanticKit:
     """
-    Makes obsplus pydantic objects as ``model_construct`` does (no
-    validation), with each class's defaults looked up once.
+    Makes the pydantic objects of the module ``schema`` (seis's or
+    obsplus's) as ``model_construct`` does (no validation), with each
+    class's defaults looked up once.
     """
 
     kind = "pydantic"
 
-    def __init__(self):
-        self._sc = sc = obsplus_schema()
+    def __init__(self, schema):
+        self._sc = sc = schema
         self._specs = {}
         self._rid_cls = sc.ResourceIdentifier
         # rid() builds ResourceIdentifiers directly from their one field.
@@ -1359,13 +1361,9 @@ _ERROR_FIELDS = (
 _PLAIN = frozenset({str, float, int, bool})
 
 
-class MissingOriginTime(ValueError):
-    """An origin without a time, which obsplus pydantic origins require."""
-
-
 class Converter:
     """
-    Copies of ObsPy or obsplus pydantic event objects as objects of the
+    Copies of ObsPy or pydantic event objects as objects of the
     kind of kit ``k``, made as the kit makes them (no validation, no ObsPy
     setters) and sharing nothing mutable with the source.
 
@@ -1376,7 +1374,7 @@ class Converter:
     to the nearest microsecond to pydantic. An object without a resource
     id gets `generated_id()` from the id of the object holding it, as
     the reader gives it. A pydantic origin needs a time
-    (`MissingOriginTime`).
+    (`MissingOriginTimeError`).
     """
 
     def __init__(self, k):
@@ -1431,7 +1429,7 @@ class Converter:
                     for c in ("network", "station", "location", "channel")
                 )
             if name == "Origin" and values.get("time") is None:
-                raise MissingOriginTime(own)
+                raise MissingOriginTimeError(own)
         out = self.new(name, **values)
         table = OWN_FIELD_CLASSES.get(name)
         if table is not None:
@@ -1497,7 +1495,7 @@ def convert_events(events: list, keys: list, k) -> tuple[list, list, list]:
     for e, key in zip(events, keys, strict=True):
         try:
             event = convert.obj(e, key, 0, rid=_rid(e.resource_id) or key, key=key)
-        except MissingOriginTime:
+        except MissingOriginTimeError:
             skipped.append(key)
             continue
         out.append(k.finish_event(event))
@@ -1507,9 +1505,9 @@ def convert_events(events: list, keys: list, k) -> tuple[list, list, list]:
 
 def warn_untimed(skipped: list) -> None:
     """One warning about events left out of a pydantic output."""
-    aw.warn_events(
-        aw.EventSkippedWarning,
-        "have origins without a time, which obsplus pydantic origins require, "
+    _warn.warn_events(
+        EventSkippedWarning,
+        "have origins without a time, which pydantic origins require, "
         "and are left out; convert with to_catalog or to_tables to keep them",
         skipped,
     )
@@ -1667,14 +1665,17 @@ def paused_gc():
 _KITS: dict = {}
 
 
-def kit(output: str):
+def kit(output: str, like=None):
     """
     The object maker of an output type (``"pydantic"`` or ``"obspy"``),
-    made once (its caches are of classes, not of objects).
+    made once (its caches are of classes, not of objects). Pydantic objects
+    are of seis's classes, or of obsplus's where ``like`` is an obsplus
+    Catalog or Event that they join.
     """
-    k = _KITS.get(output)
+    schema = pydantic_schema(like) if output == "pydantic" else None
+    k = _KITS.get(schema)
     if k is None:
-        k = _KITS[output] = PydanticKit() if output == "pydantic" else ObsPyKit()
+        k = _KITS[schema] = ObsPyKit() if schema is None else PydanticKit(schema)
     return k
 
 

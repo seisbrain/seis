@@ -50,7 +50,6 @@ from shared import requires_reference
 import seis.waveform as wf
 from seis import examples
 from seis.pick import (
-    ModelInputWarning,
     _registry,
     model_characteristic,
     model_characteristic_arrays,
@@ -59,6 +58,7 @@ from seis.pick import (
 )
 from seis.pick import weights as W
 from seis.pick.seisbench import core as sb
+from seis.warnings import SeisWarning
 
 pytestmark = requires_reference("seisbench")
 
@@ -459,8 +459,6 @@ def test_both_engines_warn_about_the_same(stream):
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
         model_characteristic(st, "phasenet")
-    ours = " ".join(
-        str(w.message) for w in seen if issubclass(w.category, ModelInputWarning)
-    )
+    ours = " ".join(str(w.message) for w in seen if issubclass(w.category, SeisWarning))
     assert theirs == set(KINDS)
     assert {k for k, v in KINDS.items() if v in ours} == theirs

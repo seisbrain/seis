@@ -199,7 +199,7 @@ Where seis does not follow this page. Each is open for a decision unless it says
 | `octo.associate_arrays` (`station_z`, `zlim`, `z`), `nll.locate_arrays` (`hypocenter`), `hdd.travel_times` (`source_z`, `receiver_z`), the `x, y, z` centroid offsets of `grow` and `hdd` | `z` is positive down |
 | `grow.relocate` | the horizontal uncertainty states no confidence level |
 | `hypo.locate` | the horizontal uncertainty (Hypoinverse's ERH, the largest horizontal one-sigma error) is labelled 68.27 %, a level for one quantity: as a circle it holds 39.3–68.3 % in two dimensions, depending on the ellipse's shape |
-| `nll.locate` with pick uncertainties at a stated confidence level; `pick.polarity` | the level is ignored: the uncertainty is taken as one standard deviation |
+| `hypo.locate` with pick uncertainties at a stated confidence level | the level is ignored: the weight codes compare the uncertainty as given with `weight_thresholds` |
 | `hypo.locate_arrays` `singular_values`, `eigtol` | singular values of the derivative matrix as Hypoinverse scales it (an origin-time column with no unit, spatial columns in s/km), so no SI unit applies and `eigtol` keeps Hypoinverse's meaning. Kept: converting them would state a unit they do not have |
 | `nll.locate_arrays` ellipse azimuths | clockwise from the frame's y axis |
 | `hypo` `trial_depth`, `hypo.CrustModel.table` | a depth below the model top named `trial_depth`; a table taken as the file's integer codes |

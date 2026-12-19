@@ -1102,6 +1102,29 @@ def test_uncertainties_become_standard_deviations(with_arrivals):
     )
 
 
+def test_uncertainties_at_the_edge_levels(with_arrivals):
+    """
+    A depth uncertainty of 0 is not given at any level, the edge levels
+    included (the engine's default), and one at a level just below 100 % is
+    converted. After #60's first version, both were infinite, which failed
+    the event.
+    """
+    cat = to_obspy(with_arrivals.catalog)[:3]
+    top = float(np.nextafter(100.0, 0.0))
+    for event, (value, level) in zip(
+        cat, [(0.0, top), (0.0, 1e-15), (1959.964, top)], strict=True
+    ):
+        origin = event.preferred_origin() or event.origins[-1]
+        origin.depth_errors.uncertainty = value
+        origin.depth_errors.confidence_level = level
+    tables = collect(
+        cat, with_arrivals.inventory, True, sp_ratios=None, takeoff_uncertainty=10.0
+    )
+    np.testing.assert_allclose(
+        tables.events["depth_error"], [np.nan, np.nan, 1959.964 / 8.262956071936543]
+    )
+
+
 def test_ray_azimuth_is_preferred(with_arrivals):
     """An arrival's ray azimuth (``takeoff_azimuth``, NonLinLoc's) is used
     in place of the station azimuth (which is used without one)."""

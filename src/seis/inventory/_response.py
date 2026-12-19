@@ -102,17 +102,13 @@ def response_spectrum(
         Conditions ObsPy and evalresp print or warn about come as one
         `ResponseWarning` per kind.
     """
-    from obspy.core.inventory import Response
-
-    from seis.inventory._compile import compile_responses
+    from seis.inventory._compile import Response, compile_responses
 
     single = isinstance(response, Response)
     responses = [response] if single else list(response)
     if not all(isinstance(r, Response) for r in responses):
         raise TypeError("response must be an ObsPy Response or a sequence of them")
-    freqs = np.ascontiguousarray(frequencies, dtype=np.float64)
-    if freqs.ndim != 1:
-        raise ValueError("frequencies must be one-dimensional")
+    freqs = as_frequencies(frequencies)
     if legacy_obspy:
         rows = [
             r.get_evalresp_response_for_frequencies(
@@ -139,6 +135,14 @@ def response_spectrum(
         hide_sensitivity_mismatch_warning,
     )
     return spectra[0] if single else spectra
+
+
+def as_frequencies(values) -> np.ndarray:
+    """Frequencies (Hz) as a contiguous, one-dimensional float64 array."""
+    freqs = np.ascontiguousarray(values, dtype=np.float64)
+    if freqs.ndim != 1:
+        raise ValueError("frequencies must be one-dimensional")
+    return freqs
 
 
 def evaluate(

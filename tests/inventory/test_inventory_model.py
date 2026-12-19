@@ -200,10 +200,35 @@ def test_responses(pair):
         stages, given = response.stages, cha.response.response_stages
         assert stages.index.tolist() == [s.stage_sequence_number for s in given]
         for (_, row), stage in zip(stages.iterrows(), given, strict=True):
+            assert row["kind"] == _kind(stage)
             assert row["zeros"].tolist() == [complex(z) for z in _list(stage, "zeros")]
             assert row["poles"].tolist() == [complex(p) for p in _list(stage, "poles")]
-            if not math.isnan(row["gain"]):
-                assert row["gain"] == stage.stage_gain
+            has_gain = None not in (stage.stage_gain, stage.stage_gain_frequency)
+            gain = stage.stage_gain if has_gain else math.nan
+            np.testing.assert_equal(row["gain"], float(gain))
+
+
+KINDS = {
+    "LAPLACE (RADIANS/SECOND)": "poles and zeros, rad/s",
+    "LAPLACE (HERTZ)": "poles and zeros, Hz",
+    "DIGITAL (Z-TRANSFORM)": "poles and zeros, digital",
+    "ANALOG (RADIANS/SECOND)": "coefficients, rad/s",
+    "ANALOG (HERTZ)": "coefficients, Hz",
+    "DIGITAL": "coefficients, digital",
+    "NONE": "FIR",
+    "ODD": "FIR, odd symmetry",
+    "EVEN": "FIR, even symmetry",
+    "ResponseListResponseStage": "response list",
+    "PolynomialResponseStage": "polynomial",
+    "ResponseStage": "gain",
+}
+
+
+def _kind(stage) -> str:
+    """The kind of an ObsPy stage, as `Response.stages` names it."""
+    names = ("pz_transfer_function_type", "cf_transfer_function_type", "symmetry")
+    types = [t for t in (getattr(stage, n, None) for n in names) if t is not None]
+    return KINDS[types[0] if types else type(stage).__name__]
 
 
 def _list(stage, name: str) -> list:
@@ -222,7 +247,7 @@ def _row(inv: Inventory, i: int):
 def test_stages():
     stages = read_inventory(TWO).response(SEED).stages
     assert stages.loc[1, "kind"] == "poles and zeros, rad/s"
-    assert stages["kind"].isin(_model._STAGE_KINDS).all()
+    assert list(KINDS.values()) == [*_model._STAGE_KINDS[1:], "gain"]
     assert len(stages.loc[1, "coefficients"]) == 0
     for name in ("poles", "coefficients", "list_phase"):
         for values in stages[name]:
@@ -259,7 +284,10 @@ def test_immutable():
     text = inv._text()
     inv.channels.loc[:, "latitude"] = 0.0
     inv.stations["station"] = "B"
+    inv.stations.loc[:, "latitude"] = 0.0
     assert inv.channels["latitude"].ne(0.0).all()
+    assert inv.stations["latitude"].ne(0.0).all()
+    assert inv.stations["station"].tolist() == ["AAA"]
     assert inv._text() == text
     same = pickle.loads(pickle.dumps(response))
     pd.testing.assert_frame_equal(same.stages, response.stages)
@@ -327,6 +355,32 @@ def test_epochs():
     assert read_inventory(_file(first, second)).get_coordinates(SEED) == position
 
 
+def test_epochs_of_networks_and_stations():
+    """Positions are those of the networks and stations open at the time,
+    responses those of the channel's own epoch, as ``remove_response`` takes
+    them (both as ObsPy)."""
+    old = network("XX", station("AAA", channel())).replace(
+        'code="XX"', 'code="XX" endDate="2015-01-01T00:00:00"'
+    )
+    new = network("XX", station("AAA", channel(), start="2016-01-01"))
+    new = new.replace("<Latitude>1<", "<Latitude>8<")
+    data = document(old + new)
+    inv, want, time = read_inventory(data), read(data), "2020-01-01"
+    position = inv.get_coordinates(SEED, time)
+    assert position["latitude"] == 8.0
+    assert (
+        position["latitude"]
+        == want.get_coordinates(SEED, UTCDateTime(time))["latitude"]
+    )
+    assert inv.select(time=time).get_coordinates(SEED) == position
+    closed = read_inventory(document(old))
+    with pytest.raises(ValueError, match="not in the inventory at 2020-01-01"):
+        closed.get_coordinates(SEED, time)
+    assert closed.response(SEED, time).sensitivity == 10000.0
+    with pytest.raises(ValueError, match="no response in the inventory at 2001"):
+        closed.response(SEED, "2001-01-01")
+
+
 def test_dates_outside_int64():
     """Epochs to 2599 or 9999 are open in the tables, those that end before
     1677 match no time."""
@@ -336,9 +390,12 @@ def test_dates_outside_int64():
     inv = read_inventory(_file(old, late, future))
     assert inv.channels["end_date"].isna().all()
     assert inv.channels["start_date"].isna().tolist() == [True, False, True]
-    assert inv.select(time="2020-01-01")._kept[2].tolist() == [1]
     assert inv.select(starttime="2020-01-01")._kept[2].tolist() == [1, 2]
     assert inv.select(endtime="2005-01-01")._kept[2].tolist() == [0]
+    for year, kept in {1400: [], 1550: [0], 2020: [1], 2300: [1], 2700: [2]}.items():
+        texts = f"{year}-01-01", np.datetime64(f"{year}-01-01"), UTCDateTime(year, 1, 1)
+        for time in texts:
+            assert inv.select(time=time)._kept[2].tolist() == kept
 
 
 @pytest.mark.parametrize(
@@ -411,6 +468,8 @@ def test_files_left_to_obspy(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="not readable as SC3ML"):
         read_inventory(TWO, format="SC3ML")
     monkeypatch.setattr("seis.io._obspy.installed", lambda: False)
+    with pytest.raises(ValueError, match="seis reads StationXML, not SC3ML"):
+        read_inventory(TWO, format="SC3ML")
     with pytest.raises(ValueError, match="ObsPy, which is not installed"):
         read_inventory(tmp_path / "stations.txt")
 

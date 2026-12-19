@@ -310,12 +310,19 @@ import pickle
 import sys
 import threading
 
+import seis
 from seis import core, io
 
 with open(sys.argv[1], "rb") as f:
     pickled, quakeml = pickle.load(f)
 tables = io.read_events(quakeml)
-calls = [lambda: pickle.loads(pickled), lambda: core.to_catalog(tables)] * 4
+calls = {
+    "events": [lambda: pickle.loads(pickled), lambda: core.to_catalog(tables)],
+    "inventories": [
+        lambda: seis.Inventory,
+        lambda: seis.inventory.response_spectrum([], [1.0]),
+    ],
+}[sys.argv[2]] * 4
 start, errors = threading.Barrier(len(calls)), []
 
 def run(call):
@@ -335,7 +342,8 @@ assert not errors, errors
 """
 
 
-def test_first_use_from_several_threads(tmp_path):
+@pytest.mark.parametrize("what", ["events", "inventories"])
+def test_first_use_from_several_threads(tmp_path, what):
     """The modules of ObsPy's objects do not import each other in a cycle:
     threads that enter them from either end find them whole."""
     data = quakeml.quakeml_bytes(rich_catalog(1))
@@ -343,4 +351,4 @@ def test_first_use_from_several_threads(tmp_path):
     frozen = pickle.dumps(quakeml.read_quakeml(data))
     path.write_bytes(pickle.dumps((frozen, data)))
     for _ in range(3):
-        subprocess.run([sys.executable, "-c", THREADS, str(path)], check=True)
+        subprocess.run([sys.executable, "-c", THREADS, str(path), what], check=True)

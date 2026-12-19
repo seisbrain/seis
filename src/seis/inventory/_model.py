@@ -22,7 +22,7 @@ import pandas as pd
 from seis.core.stations import CHANNEL_COLUMNS, _bounds
 from seis.core.times import _scalar_ns
 from seis.inventory import _diagnostics
-from seis.inventory._response import evaluate
+from seis.inventory._response import as_frequencies, evaluate
 from seis.io import stationxml
 from seis.io._source import open_source, write_bytes
 
@@ -34,7 +34,9 @@ _STATION_COLUMNS = [
     *("network", "station", "site", "latitude", "longitude", "elevation"),
     *("start_date", "end_date"),
 ]
-_EPOCH_LIMITS = np.iinfo(np.int64).min + 1, np.iinfo(np.int64).max
+#: Dates are compared in whole microseconds since 1970, as ObsPy compares
+#: them, which hold any year; open ones are these.
+_OPEN = {"start_date": np.iinfo(np.int64).min, "end_date": np.iinfo(np.int64).max}
 
 #: The kinds of a response's stages, by the codes of `seis._seis.response`.
 _STAGE_KINDS = (
@@ -106,17 +108,22 @@ class _Contents(_Immutable):
 
     def __init__(self, doc):
         frames = stationxml.document_frames(doc)
-        epochs = {}
-        for kind, frame in frames.items():
-            # (ns; those open, and those int64 does not hold, at its limits)
-            start, _, start_late = _bounds(frame["start_date"])
-            end, end_early, end_late = _bounds(frame["end_date"])
-            first, last = _EPOCH_LIMITS
-            start = np.where(start_late, last, np.maximum(start, first))
-            open_end = pd.isna(frame["end_date"]).to_numpy() | end_late
-            end = np.where(open_end, last, np.where(end_early, first, end))
-            epochs[kind] = (start, end)
+        epochs = {
+            kind: tuple(
+                np.array(
+                    [always if t is None else _microseconds(t.ns) for t in frame[name]],
+                    dtype=np.int64,
+                )
+                for name, always in _OPEN.items()
+            )
+            for kind, frame in frames.items()
+        }
         self._set(doc=doc, frames=frames, epochs=epochs)
+
+    def open_at(self, time: int, kind: str, rows: np.ndarray) -> np.ndarray:
+        """Whether the epochs of ``rows`` of ``kind`` contain ``time`` (us)."""
+        start, end = self.epochs[kind]
+        return (start[rows] <= time) & (time <= end[rows])
 
 
 class Response(_Immutable):
@@ -182,7 +189,9 @@ class Response(_Immutable):
         coefficients, FIR and polynomial stages), ``denominators``, and
         ``list_frequency`` (Hz), ``list_amplitude`` and ``list_phase``
         (degrees) of response lists. A value a stage does not have is NaN, an
-        array empty.
+        array empty. The decimation is the one the response is evaluated with:
+        for poles and zeros, one that the file gives in part is left out, and
+        the correction is then 0.
         """
         columns = self._columns
         kinds = [_STAGE_KINDS[k] for k in columns["kind"]]
@@ -230,11 +239,8 @@ class Response(_Immutable):
             `sensitivity` differs from that of the stages by more than 5
             percent.
         """
-        freqs = np.ascontiguousarray(frequencies, dtype=np.float64)
-        if freqs.ndim != 1:
-            raise ValueError("frequencies must be one-dimensional")
-        names = [self.seed_id]
-        return evaluate(self._columns, freqs, names, output, None, None)[0]
+        freqs = as_frequencies(frequencies)
+        return evaluate(self._columns, freqs, [self.seed_id], output, None, None)[0]
 
 
 class Inventory(_Immutable):
@@ -273,7 +279,8 @@ class Inventory(_Immutable):
         ----------
         stations : pandas.DataFrame
             A table as `seis.core.channel_table()` takes it (elevations and
-            depths in m).
+            depths in m). A station has the position of its first row; its rows
+            without a channel are left out if it has channels.
 
         Returns
         -------
@@ -434,9 +441,13 @@ class Inventory(_Immutable):
             For a time, latitude or longitude that is not one.
         """
         times = {"time": time, "starttime": starttime, "endtime": endtime}
-        ns = {name: _time_ns(v, name) for name, v in times.items() if v is not None}
-        latest = min((ns[k] for k in ("time", "endtime") if k in ns), default=None)
-        earliest = max((ns[k] for k in ("time", "starttime") if k in ns), default=None)
+        us = {
+            name: _microseconds(_time_ns(value, name))
+            for name, value in times.items()
+            if value is not None
+        }
+        latest = min((us[k] for k in ("time", "endtime") if k in us), default=None)
+        earliest = max((us[k] for k in ("time", "starttime") if k in us), default=None)
         area = _area(minlatitude, maxlatitude, minlongitude, maxlongitude)
         patterns = {
             "networks": {"network": network},
@@ -477,21 +488,16 @@ class Inventory(_Immutable):
 
     # -- one channel -----------------------------------------------------------
 
-    def _rows(self, seed_id: str, time) -> np.ndarray:
-        """The channels called ``seed_id``, open at ``time`` if given."""
+    def _rows(self, seed_id: str) -> np.ndarray:
+        """The channels called ``seed_id``."""
         if not isinstance(seed_id, str) or seed_id.count(".") != 3:
             raise ValueError(
                 f"seed_id: must be network.station.location.channel, got {seed_id!r}"
             )
         found = self._contents.doc.lookup([seed_id])["channels"]
         found = found[np.isin(found, self._kept[2])]
-        if time is not None:
-            start, end = self._contents.epochs["channels"]
-            t = _time_ns(time, "time")
-            found = found[(start[found] <= t) & (t <= end[found])]
         if not len(found):
-            at = "" if time is None else f" at {time}"
-            raise ValueError(f"{seed_id}: not in the inventory{at}")
+            raise ValueError(f"{seed_id}: not in the inventory")
         return found
 
     def get_coordinates(self, seed_id: str, time=None) -> dict[str, float]:
@@ -517,8 +523,18 @@ class Inventory(_Immutable):
             If the inventory does not have the channel (at that time), or has
             it at several positions.
         """
-        rows = self._rows(seed_id, time)
-        positions = self._contents.frames["channels"][_POSITION].iloc[rows]
+        rows, contents = self._rows(seed_id), self._contents
+        channels = contents.frames["channels"]
+        if time is not None:
+            us = _microseconds(_time_ns(time, "time"))
+            station = channels["station_row"].to_numpy()[rows]
+            network = contents.frames["stations"]["network_row"].to_numpy()[station]
+            parts = {"channels": rows, "stations": station, "networks": network}
+            is_open = [contents.open_at(us, kind, part) for kind, part in parts.items()]
+            rows = rows[np.all(is_open, axis=0)]
+            if not len(rows):
+                raise ValueError(f"{seed_id}: not in the inventory at {time}")
+        positions = channels[_POSITION].iloc[rows]
         if len(positions.drop_duplicates()) > 1:
             hint = "; give a time" if time is None else f" at {time}"
             raise ValueError(f"{seed_id}: at several positions{hint}")
@@ -553,10 +569,15 @@ class Inventory(_Immutable):
             If several epochs with a response contain the time (the first is
             used).
         """
-        rows = self._rows(seed_id, time)
-        rows = rows[self._contents.frames["channels"]["has_response"].iloc[rows]]
+        rows, contents = self._rows(seed_id), self._contents
+        if time is None:
+            rows = rows[contents.frames["channels"]["has_response"].iloc[rows]]
+        else:  # (by the channels' epochs alone, as `remove_response` finds it)
+            found = contents.doc.lookup([seed_id], [_time_ns(time, "time")])
+            rows = rows[np.isin(rows, found["channels"])]
         if not len(rows):
-            raise ValueError(f"{seed_id}: no response in the inventory")
+            at = "" if time is None else f" at {time}"
+            raise ValueError(f"{seed_id}: no response in the inventory{at}")
         if len(rows) > 1:
             if time is None:
                 raise ValueError(f"{seed_id}: {len(rows)} responses; give a time")
@@ -573,12 +594,12 @@ class Inventory(_Immutable):
 
         if not installed():
             raise ValueError(f"{seed_id}: seis does not read its response{MISSING}")
-        from seis.inventory._compile import compile_responses
-
         station = channel["station_row"].to_numpy()
         stations = self._contents.frames["stations"]
         network = stations["network_row"].to_numpy()[station]
         one = Inventory(self._contents, (network, station, row)).to_obspy()
+        from seis.inventory._compile import compile_responses
+
         return compile_responses([one[0][0][0].response], [seed_id])
 
 
@@ -588,13 +609,17 @@ def _parsed(text: bytes) -> Inventory:
 
 
 def _time_ns(value, name: str) -> int:
-    """A time as ns since 1970, inside `_EPOCH_LIMITS` (a time of 2599 is in
-    the epochs that are open)."""
+    """A time of any year as ns since 1970."""
+    if isinstance(value, np.datetime64):
+        value = pd.Timestamp(value)  # (years that datetime64[ns] does not hold)
     ns = _scalar_ns(value)
     if ns is None:
         raise ValueError(f"{name}: must be a time, got {value!r}")
-    first, last = _EPOCH_LIMITS
-    return min(max(ns, first), last)
+    return ns
+
+
+def _microseconds(ns: int) -> int:
+    return (ns + 500) // 1000
 
 
 def _matching(codes: pd.Series, pattern: str, name: str) -> np.ndarray:
@@ -670,9 +695,13 @@ def read_inventory(path, *, format: str | None = None) -> Inventory:
     ValueError
         If the file cannot be read.
     """
+    from seis.io._obspy import MISSING, installed
+
     src = open_source(path)
     if format is None or format.upper() == "STATIONXML":
         doc = stationxml.read_document(src, stacklevel=2)
         if doc is not None:
             return Inventory(_Contents(doc))
+    elif not installed():
+        raise ValueError(f"{src.name}: seis reads StationXML, not {format}{MISSING}")
     return Inventory.from_obspy(stationxml._read_inventory(src, format))

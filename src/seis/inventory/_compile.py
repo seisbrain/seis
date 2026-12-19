@@ -8,10 +8,10 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 import numpy as np
+from obspy import Inventory  # (first, as every module does: see the threads test)
 from obspy.core.inventory import (
     CoefficientsTypeResponseStage,
     FIRResponseStage,
-    Inventory,
     Network,
     PolesZerosResponseStage,
     PolynomialResponseStage,

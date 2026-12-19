@@ -20,13 +20,23 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 ## Programs
 
 ::: {.gd-cta-grid .seis-programs}
-[[Process · Waveforms]{.gd-cta-title} [Filter, trim, merge, cross-correlate]{.gd-cta-desc}](user-guide/waveform.qmd){.gd-cta-card}
+[[Process · Waveforms]{.gd-cta-title} [Filter, trim, merge, resample]{.gd-cta-desc}](user-guide/waveform.qmd){.gd-cta-card}
 
 [[Process · Responses]{.gd-cta-title} [Read StationXML, remove responses]{.gd-cta-desc}](user-guide/inventory.qmd){.gd-cta-card}
 
-[[Pick · seis.pick]{.gd-cta-title} [STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
+[[Process · Cross-correlation]{.gd-cta-title} [Differential times, clustering]{.gd-cta-desc}](user-guide/xcorr.qmd){.gd-cta-card}
+
+[[Travel times · TauP]{.gd-cta-title} [Any phase, rays, pierce points]{.gd-cta-desc}](user-guide/taup.qmd){.gd-cta-card}
+
+[[Pick · PhaseNet, EQTransformer]{.gd-cta-title} [Deep learning, without PyTorch]{.gd-cta-desc}](user-guide/model_pick.qmd){.gd-cta-card}
+
+[[Pick · Classic pickers]{.gd-cta-title} [STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
+
+[[Pick · SeisBench]{.gd-cta-title} [Any SeisBench model, with PyTorch]{.gd-cta-desc}](user-guide/seisbench.qmd){.gd-cta-card}
 
 [[Associate · Octo]{.gd-cta-title} [Octree search]{.gd-cta-desc}](user-guide/octo.qmd){.gd-cta-card}
+
+[[Associate · REAL]{.gd-cta-title} [Grid search, weighted picks]{.gd-cta-desc}](user-guide/real.qmd){.gd-cta-card}
 
 [[Locate · Hypoinverse]{.gd-cta-title} [Damped least squares]{.gd-cta-desc}](user-guide/hypoinverse.qmd){.gd-cta-card}
 
@@ -41,15 +51,21 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 [[Moment tensors · ISOLA]{.gd-cta-title} [Waveform inversion, uncertainty]{.gd-cta-desc}](user-guide/isola.qmd){.gd-cta-card}
 
 [[Measure · Source]{.gd-cta-title} [Mw, stress drop, ML, peak motion]{.gd-cta-desc}](user-guide/source.qmd){.gd-cta-card}
+
+[[Measure · dv/v]{.gd-cta-title} [Velocity changes from codas and noise]{.gd-cta-desc}](user-guide/dvv.qmd){.gd-cta-card}
+
+[[Synthetics · Green's functions]{.gd-cta-title} [Seismograms for any source]{.gd-cta-desc}](user-guide/greens.qmd){.gd-cta-card}
+
+[[Synthetics · hspec96]{.gd-cta-title} [Layered, attenuating models]{.gd-cta-desc}](user-guide/hspec96.qmd){.gd-cta-card}
 :::
 
 ## Where to start
 
-- **I have continuous waveforms:** process them with [Waveforms](user-guide/waveform.qmd) and [Instrument responses](user-guide/inventory.qmd), then [pick phases](user-guide/pick.qmd).
-- **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with Octo, then locate.
+- **I have continuous waveforms:** pick them with [PhaseNet or EQTransformer](user-guide/model_pick.qmd), which take raw records, or [process them](user-guide/waveform.qmd) and use a [classic picker](user-guide/pick.qmd).
+- **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with Octo or [REAL](user-guide/real.qmd), then locate.
 - **I have a catalog to locate or relocate:** the [Tutorial](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
 - **I want magnitudes or stress drops:** [Source parameters](user-guide/source.qmd).
-- **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd).
+- **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd), in a whole space or a [layered model](user-guide/hspec96.qmd).
 - **I want travel times of any phase (P, PcP, PKiKP, ...):** [TauP](user-guide/taup.qmd).
 - **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
 

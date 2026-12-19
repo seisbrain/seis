@@ -217,7 +217,8 @@ fn check_cluster_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// ``seis_xcorr::align``: ``cluster``, then ``align`` along it). Returns a
 /// dict of ``cluster`` (int64), ``shift`` (s, to add to each start time to
 /// line the traces up) and ``stack_cc``, one value per trace; ``cc``,
-/// ``lag`` (s, added to trace j to align it with trace i) and ``status``
+/// ``lag`` (s, the delay of trace j behind trace i, positive when j
+/// arrives later: the sign of the differential times) and ``status``
 /// (``CLUSTER_STATUS``), one per pair in SciPy's condensed order; and
 /// ``linkage``, the (n - 1, 4) SciPy linkage matrix on ``1 - cc``. With
 /// ``_debug_input_addresses``, also ``_input_addresses``.

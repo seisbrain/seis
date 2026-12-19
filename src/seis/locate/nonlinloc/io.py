@@ -410,6 +410,12 @@ def read_hyp(path=None, *, text: str | None = None) -> list[dict]:
         ``takeoff_angle`` (degrees from the downward vertical),
         ``ray_quality``, ``delay`` and ``travel_time_error`` (s);
         ``prior_weight`` is the pick weight.
+
+    Raises
+    ------
+    ValueError
+        If the text is not a hyp file, or an event's ``TRANSFORM`` is
+        ``GLOBAL`` (x and y in degrees, which cannot be read as lengths).
     """
     events, phases = _nll.parse_hyp(source_text(path, text=text))
     offsets = phases.pop("offsets").tolist()

@@ -11,7 +11,7 @@ How `seis.io` detects, decodes and writes files. To read and write files, see [F
 - **Kind-level functions** (`read_stations`, `read_events`, `read_differential_times`, `read_velocity_model`, `read_grid` and their writers) return one type per kind of data, whatever the file format, so any program takes what any of them reads. A function's return type never depends on a keyword. Velocity models are always Datasets: a table is a 1D model, and a NetCDF or zarr file holds a 1D or a 3D one. Where a kind has two types, the file decides: a grid file of one variable is a DataArray and one of several a Dataset. Writers return None.
 - **Format modules** read and write each format losslessly: `seis.io.table` (CSV, Parquet), `seis.io.xarray` (NetCDF, zarr), `seis.io.stationxml`, `seis.io.quakeml` and `seis.io.grid` (NonLinLoc grid files).
 
-A program's own files are read and written by its `io` module (`seis.locate.hypoinverse.io`, `seis.locate.nonlinloc.io`, `seis.locate.growclust.io`, `seis.locate.hypodd.io`, `seis.source.hash.io`), through the same sources and writers as `seis.io`; their velocity models, HASH's phase and station files are also read by the kind-level functions here. Octo's PyOcto tables are `seis.associate.octo`'s own.
+A program's own files are read and written by its `io` module (`seis.locate.hypoinverse.io`, `seis.locate.nonlinloc.io`, `seis.locate.growclust.io`, `seis.locate.hypodd.io`, `seis.associate.real.io`, `seis.source.hash.io`, `seis.source.isola.io`, `seis.taup.io`), through the same sources and writers as `seis.io`; their velocity models, HASH's phase and station files are also read by the kind-level functions here. Octo's PyOcto tables are `seis.associate.octo`'s own.
 
 ## Detection
 
@@ -37,7 +37,7 @@ Every file is written atomically: a temporary file next to it is written and the
 
 NetCDF and zarr files are opened lazily with `xarray.open_dataset` (no dask): values are read when first used. Grid attrs such as `spacing` come back as the tuples the grid convention needs, and values are written without a fill value, so every bit reads back unchanged. NetCDF 3 files need nothing beyond seis's own dependencies (xarray reads them with scipy); NetCDF 4 (HDF5) and zarr need the `seis[io]` extra.
 
-NonLinLoc grid values are the one exception to SI units: they stay as the file holds them, in the units of the grid type, so that they are memory-mapped without a copy. Travel-time grids are paired with their take-off angles.
+NonLinLoc grid values are SI like every other value, except the densities per km³ of `PROB_DENSITY` files. Travel-time and angle grids are memory-mapped without a copy. The grid types whose files are in km (`VELOCITY`, `SLOWNESS`, `VEL2`, `SLOW2`, `DEPTH` and `LENGTH`) are converted as they are read, a copy in the file's float type, and back as they are written. Travel-time grids are paired with their take-off angles.
 
 ## QuakeML
 

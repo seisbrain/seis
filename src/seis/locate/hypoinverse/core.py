@@ -281,9 +281,9 @@ def locate_arrays(
     damp : float, default 0.9
         Damping factor of the inversion [DAM].
     eigtol : float, default 0.012
-        Smallest singular value used in the inversion, of the derivative
-        matrix as Hypoinverse scales it (spatial columns in s/km, as
-        ``singular_values``) [DAM].
+        Smallest singular value used in the inversion, as
+        ``singular_values``: of the derivative matrix as Hypoinverse scales
+        it, so no SI unit applies [DAM].
     rback : float, default 0.02
         Move back when the RMS increases by more than this (s) [DAM].
     bacfac : float, default 0.6
@@ -325,8 +325,10 @@ def locate_arrays(
         error_axis_azimuth (degrees clockwise from north) and
         error_axis_dip (degrees down), each (n, 3), covariance (n, 4, 4;
         origin time in s, north, east and depth down in m),
-        singular_values (n, 4; of the derivatives per km, as Hypoinverse
-        computes them), n_weighted, n_s_weighted, n_valid, gap
+        singular_values (n, 4; of the weighted derivative matrix as
+        Hypoinverse scales it, an origin-time column with no unit and
+        spatial columns in s/km, so no SI unit applies; 0 past the
+        parameters solved for), n_weighted, n_s_weighted, n_valid, gap
         (degrees), min_distance (m), iterations, n_free, remark (``" "``,
         ``"#"``, ``"-"``, ``"X"`` or ``"O"``, see `REMARKS`) and quality
         (``"A"`` to ``"D"``, blank when not located) as pyarrow string arrays,
@@ -386,7 +388,8 @@ def locate_arrays(
 
     with $\sigma_r$ ``reading_error``, $f$ ``rms_error_factor`` and
     $\epsilon$ ``eigtol`` (a parameter not solved for gets the variance
-    999 km²), computed in s and km (the derivative columns in s/km) and
+    999 km²), computed in s and km (an origin-time
+    column with no unit, spatial columns in s/km) and
     returned in s and m: each spatial row and column scaled by 1000.
     ``error_axis_length`` are $L_i = \min(\sqrt{\lambda_i}, 99\,000\ \mathrm{m})$,
     with $\lambda_i$ the eigenvalues of its spatial $3 \times 3$ block and
@@ -634,9 +637,9 @@ def locate(
     damp : float, default 0.9
         Damping factor of the inversion [DAM].
     eigtol : float, default 0.012
-        Smallest singular value used in the inversion, of the derivative
-        matrix as Hypoinverse scales it (spatial columns in s/km, as
-        ``singular_values``) [DAM].
+        Smallest singular value used in the inversion, as
+        ``singular_values``: of the derivative matrix as Hypoinverse scales
+        it, so no SI unit applies [DAM].
     rback : float, default 0.02
         Move back when the RMS increases by more than this (s) [DAM].
     bacfac : float, default 0.6

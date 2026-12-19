@@ -54,7 +54,9 @@ pub struct Damping {
     pub dzair: f64,
     /// Damping factor applied to every adjustment.
     pub damp: f64,
-    /// Smallest singular value used in the inversion.
+    /// Smallest singular value used in the inversion, of the weighted
+    /// derivative matrix (an origin-time column with no unit, spatial
+    /// columns in s/km).
     pub eigtol: f64,
     /// Move back if the RMS increases by more than this (s)...
     pub rback: f64,

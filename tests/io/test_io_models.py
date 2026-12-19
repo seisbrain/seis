@@ -288,20 +288,26 @@ def test_grid_header_is_not_a_growclust_model():
 def _write_model_grids(folder: Path, model: xr.Dataset, p_type: str = "SLOW_LEN"):
     vp = model["vp"].astype("float32")
     spacing = vp.attrs["spacing"][0]
-    # (the model is m/s and m; NonLinLoc's types are km/s, s/km, ...)
-    km_s = vp / 1000
+    # (grids hold SI values: the writer converts them to the km/s, s/km,
+    # ... of NonLinLoc's types)
     values = {
         "SLOW_LEN": spacing / vp,
-        "VELOCITY": km_s,
+        "VELOCITY": vp,
         "VELOCITY_METERS": vp,
-        "SLOWNESS": 1 / km_s,
-        "VEL2": km_s * km_s,
-        "SLOW2": 1 / (km_s * km_s),
+        "SLOWNESS": 1 / vp,
+        "VEL2": vp * vp,
+        "SLOW2": 1 / (vp * vp),
         "SLOW2_METERS": 1 / (vp * vp),
     }[p_type]
-    agrid.write_grid(
-        values.assign_attrs(vp.attrs, grid_type=p_type), folder / "m.P.mod"
-    )
+    units = {
+        "SLOW_LEN": "s",
+        "SLOWNESS": "s/m",
+        "VEL2": "m²/s²",
+        "SLOW2": "s²/m²",
+        "SLOW2_METERS": "s²/m²",
+    }.get(p_type, "m/s")
+    attrs = {**vp.attrs, "grid_type": p_type, "units": units}
+    agrid.write_grid(values.assign_attrs(attrs), folder / "m.P.mod")
     agrid.write_grid(
         model["vs"].astype("float32").assign_attrs(grid_type="VELOCITY_METERS"),
         folder / "m.S.mod",
@@ -359,7 +365,8 @@ def test_model_grids_errors(tmp_path):
     got = sio.read_velocity_model(tmp_path / "p")
     assert set(got.data_vars) == {"vp"}
     # not a model grid type
-    agrid.write_grid(model["vp"].assign_attrs(grid_type="LENGTH"), tmp_path / "t.P.mod")
+    length = model["vp"].assign_attrs(grid_type="LENGTH", units="m")
+    agrid.write_grid(length, tmp_path / "t.P.mod")
     assert not _sniff(tmp_path / "t")
     with pytest.raises(ValueError, match="not a velocity model grid"):
         sio.read_velocity_model(tmp_path / "t", format="nonlinloc.model")

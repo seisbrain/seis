@@ -19,12 +19,17 @@ Relocation and focal mechanisms are optional and independent: HASH takes located
 
 | Your objective | Start with | What decides it |
 |---|---|---|
+| Pick P and S on raw records | [PhaseNet or EQTransformer](model_pick.qmd) | Trained networks that tell P from S; their weights are downloaded on first use. Other models: [SeisBench](seisbench.qmd) |
+| Pick without a trained model | [Classic pickers](pick.qmd) | STA/LTA, FilterPicker and Baer pick P on vertical components; AR-AIC picks P and S on three. You choose the filter and the thresholds |
+| Associate picks in a layered model | [Octo](octo.qmd) | An octree search of the whole volume |
+| Associate picks with constant velocities or a travel-time table | [REAL](real.qmd) | A grid search around the station of each P pick, with LOC-FLOW's defaults for machine-learning picks |
 | Locate events in a layered model | [Hypoinverse](hypoinverse.qmd) | Damped least squares: fast, with residuals and quality grades |
 | Map location uncertainty, or locate in a 3D model | [NonLinLoc](nonlinloc.qmd) | A probability density over the search volume, which can be asymmetric or have several peaks; travel-time grids cost time |
 | Relocate clusters with cross-correlation times, or in a 3D model | [GrowClust](growclust.qmd) | Hierarchical clustering of differential times you supply (catalog times are one call) |
 | Relocate linked events by double differences in a 1D model | [HypoDD](hypodd.qmd) | Pairs chosen from the catalog picks, optional cross-correlation times, iterative inversion |
 | Focal mechanisms | [HASH](hash.qmd) | P polarities and ray geometry of located events, optionally S/P ratios |
 | Moment tensors | [ISOLA](isola.qmd) | Three-component records at regional distances, a 1D model, the band where it fits |
+| Magnitudes, corner frequencies and stress drops | [Source parameters](source.qmd) | Spectra of located events (Mw, stress drop), or amplitudes (ML, peak ground motion) |
 
 : {.table-stack}
 
@@ -66,13 +71,13 @@ model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 - Stations: a DataFrame with `network`, `station`, `latitude`, `longitude`, `elevation` (m), or an ObsPy inventory.
 - Model: a 1D velocity model, an `xarray.Dataset` ([Velocity models](basics.qmd#velocity-models-and-grids)).
 
-Picks can come from an analyst or from waveforms: process them with [Waveforms](waveform.qmd) and pick with [`seis.pick`](pick.qmd), filtering causally (`zerophase=False`, the default) so the picks are not early.
+Picks can come from an analyst or from waveforms. The [deep-learning pickers](model_pick.qmd) take raw waveforms; for the [classic pickers](pick.qmd), [process the waveforms](waveform.qmd) first, filtering causally (`zerophase=False`, the default) so the picks are not early.
 
 Before using your own picks, drop rejected picks, unused phases, unknown stations and repeated readings: [Check your picks](check_picks.qmd).
 
 ## 1. Associate {#associate}
 
-Picks without events: [Octo](octo.qmd) groups them into events, each with a first origin.
+Picks without events: [Octo](octo.qmd) groups them into events, each with a first origin ([REAL](real.qmd) does too).
 
 ```{python}
 import seis.associate.octo as octo

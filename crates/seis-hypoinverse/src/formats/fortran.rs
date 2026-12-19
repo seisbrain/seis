@@ -157,5 +157,13 @@ mod tests {
         assert_eq!(south, -12.5);
         let numbered: Vec<i64> = lines("a\r\nb").map(|l| l.number).collect();
         assert_eq!(numbered, vec![1, 2]);
+        // A lone CR (the classic Mac OS ending) ends a line too.
+        let split: Vec<(i64, String)> = lines("a\rb\r\nc\n")
+            .map(|l| (l.number, l.text(1, 1)))
+            .collect();
+        assert_eq!(
+            split,
+            [(1, "a"), (2, "b"), (3, "c")].map(|(n, t)| (n, t.to_string()))
+        );
     }
 }

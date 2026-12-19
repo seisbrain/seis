@@ -24,7 +24,7 @@ use seis_nonlinloc::control::{Control, Statement, Value};
 use seis_nonlinloc::grid::GridValues;
 use seis_nonlinloc::hyp::{HypEvent, PHASE_VALUES, parse_hyp as rs_parse_hyp};
 use seis_nonlinloc::locate::{
-    MAX_ARRIVALS, MAX_EVENTS, MAX_OCTREE_NODES, MAX_SCATTER, MAX_SEARCH_NODES,
+    MAX_ARRIVALS, MAX_EVENTS, MAX_OCTREE_NODES, MAX_SCATTER, MAX_SEARCH_NODES, SearchInfo,
 };
 use seis_nonlinloc::{
     Arrival, DuplicatePolicy, Events, Exclude, Gaussian2, GridGeometry, Layer, LocateConfig,
@@ -837,9 +837,9 @@ fn locate<'py>(
     .map_err(value_error)?;
     // serial: the GIL is released without seis's pool
     let (out, search_info) = detach_serial(py, |u| {
-        let mut o = to_metres(Locations::from_events(&result, legacy), likelihood);
-        let [search_info] = u.take([&mut o.search_info]);
-        (o, search_info)
+        let o = to_metres(Locations::from_events(&result, legacy), likelihood);
+        let search: Vec<String> = o.search.iter().map(SearchInfo::text).collect();
+        (o, u.text(&search))
     });
     let d = columns(py, out, search_info)?;
     addresses.attach(&d)?;
@@ -859,9 +859,11 @@ fn columns_to_m(a: &mut Array2<f64>, c: std::ops::Range<usize>) {
 }
 
 /// The crate's results (km) in metres: coordinates, distances and axis
-/// lengths in m, covariances in m², and the pdf normalized to unit integral
-/// over m³ (``prob_max``, the ``ln pdf`` of ``pdf`` and of the scatter
-/// samples, which a grid search normalizes as ``pdf``). With
+/// lengths in m, covariances in m², the search's smallest cell in m and its
+/// volumes (the integral and the scatter volume) in m³, and the pdf
+/// normalized to unit integral over m³ (``prob_max``, the ``ln pdf`` of
+/// ``pdf`` and of the scatter samples, which a grid search normalizes as
+/// ``pdf``). With
 /// ``likelihood`` (a legacy oct-tree search), ``prob_max`` is NLLoc's
 /// unnormalized ``Pmax`` (a likelihood without a volume) and stays as it
 /// is; a legacy grid search's is a density, converted as the others.
@@ -888,6 +890,20 @@ fn to_metres(mut o: Locations, likelihood: bool) -> Locations {
             *p /= m(m(m(1.0)));
         }
     }
+    for s in &mut o.search {
+        if let SearchInfo::OctTree {
+            smallest,
+            integral,
+            scatter_volume,
+            ..
+        } = s
+        {
+            to_m(smallest);
+            for v in scatter_volume.iter_mut().chain([integral]) {
+                *v = m(m(m(*v)));
+            }
+        }
+    }
     for v in [
         &mut o.min_distance,
         &mut o.max_distance,
@@ -900,7 +916,7 @@ fn to_metres(mut o: Locations, likelihood: bool) -> Locations {
 }
 
 /// The result columns, moved into numpy without a copy, with the
-/// ``search_info`` text taken out of `o` without the GIL.
+/// ``search_info`` text of `o`'s searches, built without the GIL.
 fn columns(py: Python<'_>, o: Locations, search_info: Text) -> PyResult<Bound<'_, PyDict>> {
     let out = columns!(py, o;
         status, reason, failure_index, array hypocenter, origin_time, latitude, longitude,
@@ -1352,6 +1368,19 @@ fn parse_hyp<'py>(
     .map_err(value_error)?;
     let out = PyList::empty(py);
     for e in events {
+        // TRANSFORM GLOBAL's x and y are degrees, not km: they cannot be
+        // read as lengths (a repeated TRANSFORM must not hide one).
+        if let Some((_, t)) = e
+            .text
+            .iter()
+            .find(|(k, t)| k == "TRANSFORM" && t.split_whitespace().next() == Some("GLOBAL"))
+        {
+            return Err(value_error(format!(
+                "hyp TRANSFORM {}: x and y are degrees in a GLOBAL transform; \
+                 only projected transforms (x and y in km) are supported",
+                t.trim()
+            )));
+        }
         let d = PyDict::new(py);
         d.set_item("file_root", &e.file_root)?;
         d.set_item("status", &e.status)?;

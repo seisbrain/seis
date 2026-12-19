@@ -13,7 +13,7 @@ import sys
 from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -47,11 +47,12 @@ class Lanes:
     patch: np.ndarray
     row: np.ndarray
 
-    def __init__(self, columns: dict, grids: Sequence = (), source=None):
+    def __init__(self, columns: dict, grids: Sequence = (), source: Any = None):
         vars(self).update(columns)
         self._columns = tuple(columns)
         #: The exact terms of each patch's times (`Coord._raw.grid`).
         self._grids = grids
+        #: What they are of (`_Patches`; none for `headers()`).
         self._source = source
         self._blocks: dict[int, np.ndarray] = {}
 

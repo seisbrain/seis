@@ -8,7 +8,7 @@ use seis_core::units::in_m;
 
 use crate::config::{Config, VzModelType, grid_count};
 use crate::error::{GrowClustError, Result};
-use seis_core::ray::{RayExit, layer_trace};
+use seis_core::ray::fan::{BranchPoint, branch, crossings, lerp, lerp2, nearest_pair, shoot};
 
 /// Earth radius used by the flat-Earth transform (km).
 pub const EARTH_RADIUS_KM: f64 = 6371.0;
@@ -440,25 +440,13 @@ impl TravelTimeTable {
         }
         let mut del2w = vec![0.0; nr];
         let mut tt2w = vec![0.0; nr];
-        for ip in 0..N_RAYS {
-            let p = ptab[ip];
-            let (mut x, mut t) = (0.0, 0.0);
-            for i in 0..npts - 1 {
-                let h = z[i + 1] - z[i];
-                if h == 0.0 {
-                    continue;
-                }
-                let (dx, dt, exit) = layer_trace(p, h, slow[i], slow[i + 1]);
-                x += dx;
-                t += dt;
-                if exit != RayExit::Through {
-                    break;
-                }
-                for &j in &matches[i + 1] {
+        for (ip, &p) in ptab[..N_RAYS].iter().enumerate() {
+            let (x, t, _) = shoot(p, &z, &slow, |i, x, t| {
+                for &j in &matches[i] {
                     xcor[j * nr + ip] = x;
                     tcor[j * nr + ip] = t;
                 }
-            }
+            });
             del2w[ip] = 2.0 * x;
             tt2w[ip] = 2.0 * t;
         }
@@ -467,59 +455,22 @@ impl TravelTimeTable {
         // The times at table depth `j`, written to `out[k * stride]` for
         // distance `k`; depths are independent.
         let column = |j: usize, out: &mut [f64], stride: usize| {
-            let (mut xs, mut ts, mut ps) = (Vec::new(), Vec::new(), Vec::new());
-            let xr = &xcor[j * nr..(j + 1) * nr];
-            let tr = &tcor[j * nr..(j + 1) * nr];
-            // Index one past the last downgoing ray to use.
-            let i2 = if qdeptab[j] == 0.0 {
-                nr
-            } else {
-                let mut xold = f64::NEG_INFINITY;
-                let mut i = 0;
-                while i < nr {
-                    let x2 = xr[i];
-                    if x2.is_nan() || x2 <= xold {
-                        break;
-                    }
-                    xs.push(x2);
-                    ts.push(tr[i]);
-                    ps.push(-ptab[i]);
-                    xold = x2;
-                    i += 1;
-                }
-                i
-            };
-            for i in (0..i2).rev() {
-                if xr[i].is_nan() {
-                    continue;
-                }
-                xs.push(del2w[i] - xr[i]);
-                ts.push(tt2w[i] - tr[i]);
-                ps.push(ptab[i]);
-            }
-            // The earliest arrival at each distance over the segments that
-            // span it, in segment order. Distances are sorted, so the
-            // distances a segment spans are a range (empty if it decreases;
-            // a NaN end gives NaN times, which never win).
+            let points = branch(
+                nr,
+                qdeptab[j] == 0.0,
+                |i| (xcor[j * nr + i], tcor[j * nr + i]),
+                |i| (del2w[i], tt2w[i]),
+            );
             for k in 0..ndel {
                 out[k * stride] = f64::INFINITY;
             }
-            for i in 1..xs.len() {
-                let (x1, x2) = (xs[i - 1], xs[i]);
-                if ps[i] > 0.0 && ps[i] < plongcut {
-                    continue;
+            let cut = |b: &BranchPoint| !b.up && ptab[b.ray] > 0.0 && ptab[b.ray] < plongcut;
+            // The earliest arrival at each distance (NaN times never win).
+            crossings(&points, &distance, cut, |k, t, _| {
+                if t < out[k * stride] {
+                    out[k * stride] = t;
                 }
-                let lo = distance.partition_point(|&d| d < x1);
-                let hi = distance.partition_point(|&d| d <= x2);
-                for k in lo..hi {
-                    let dl = distance[k];
-                    let frac = (dl - x1) / (x2 - x1);
-                    let tb = ts[i - 1] + frac * (ts[i] - ts[i - 1]);
-                    if tb < out[k * stride] {
-                        out[k * stride] = tb;
-                    }
-                }
-            }
+            });
             for k in 0..ndel {
                 if !out[k * stride].is_finite() {
                     out[k * stride] = 0.0;
@@ -640,36 +591,23 @@ impl TravelTimeTable {
         let dfrac = (qdep - self.depth[id1]) / dd;
         if t11 != 0.0 && t12 != 0.0 && t21 != 0.0 && t22 != 0.0 {
             let xfrac = (del - self.distance[ix1]) / dx;
-            let t1 = t11 + xfrac * (t21 - t11);
-            let t2 = t12 + xfrac * (t22 - t12);
-            return Some(t1 + dfrac * (t2 - t1) + tdep);
+            return Some(lerp2([[t11, t12], [t21, t22]], xfrac, dfrac) + tdep);
         }
         // Extrapolate from the nearest cell with arrivals at both corners.
         let nearest = |id: usize| {
-            let mut best = None;
-            let mut xoffmin = f64::INFINITY;
-            for ix in 1..nx {
-                if self.at(ix - 1, id) == 0.0 || self.at(ix, id) == 0.0 {
-                    continue;
-                }
-                let xoff = ((self.distance[ix - 1] + self.distance[ix]) / 2.0 - del).abs();
-                if xoff < xoffmin {
-                    xoffmin = xoff;
-                    best = Some(ix);
-                }
-            }
-            best
+            nearest_pair(&self.distance, del, f64::INFINITY, |ix| {
+                self.at(ix, id) != 0.0
+            })
         };
         let ixb1 = nearest(id1)?;
         let ixb2 = nearest(id2)?;
         let along = |ixb: usize, id: usize| {
             let xfrac = (del - self.distance[ixb - 1]) / dx;
-            let t1 = self.at(ixb - 1, id);
-            t1 + xfrac * (self.at(ixb, id) - t1)
+            lerp(self.at(ixb - 1, id), self.at(ixb, id), xfrac)
         };
         let tt1 = along(ixb1, id1);
         let tt2 = along(ixb2, id2);
-        Some(tt1 + dfrac * (tt2 - tt1) + tdep)
+        Some(lerp(tt1, tt2, dfrac) + tdep)
     }
 }
 
@@ -740,11 +678,9 @@ impl<'a> TableLookup<'a> {
         if t11 != 0.0 && t12 != 0.0 && t21 != 0.0 && t22 != 0.0 {
             let dfrac = (qdep - t.depth[id1]) / self.dd;
             let xfrac = (del - t.distance[ix1]) / self.dx;
-            let t1 = t11 + xfrac * (t21 - t11);
-            let t2 = t12 + xfrac * (t22 - t12);
             // `+ 0.0` is the general path's `+ tdep` (it turns -0.0 into
             // +0.0).
-            return Some(t1 + dfrac * (t2 - t1) + 0.0);
+            return Some(lerp2([[t11, t12], [t21, t22]], xfrac, dfrac) + 0.0);
         }
         t.travel_time(del, depth)
     }

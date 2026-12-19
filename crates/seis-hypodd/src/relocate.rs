@@ -972,6 +972,9 @@ pub fn relocate_counted(
     }
     out.selection.cc_kept = obs.iter().filter(|o| o.cc).count();
     out.selection.ct_kept = obs.len() - out.selection.cc_kept;
+    for o in &obs {
+        stations.elev_at(o.station)?;
+    }
 
     // Clustering.
     let pairs = |is_cc: bool| -> Vec<(usize, usize)> {
@@ -1280,9 +1283,9 @@ fn relocate_cluster(
         .iter()
         .map(|&s| {
             let (x, y) = frame.to_xy(ctx.stations.lat[s], ctx.stations.lon[s]);
-            [x, y, -ctx.stations.elev_at(s).max(0.0) / 1000.0]
+            Ok([x, y, -ctx.stations.elev_at(s)?.max(0.0) / 1000.0])
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let obs: Vec<Obs> = obs
         .into_iter()
         .map(|o| Obs {

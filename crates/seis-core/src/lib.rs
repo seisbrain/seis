@@ -10,7 +10,8 @@
 //! * [`stats`]: median and MAD.
 //! * [`env`]: the on/off rule of the environment switches of the tests.
 //! * [`rng`]: the deterministic random number generator.
-//! * [`ray`]: `LAYERTRACE`, a ray through one layer of a 1D model.
+//! * [`ray`]: rays through 1D models: `LAYERTRACE`, tables of first
+//!   arrivals from a fan of rays, and first arrivals in constant layers.
 //! * [`proj`]: map projections (NonLinLoc's `TRANS` transforms and
 //!   GrowClust3D's PROJ projections) and their text forms.
 //! * [`grid`]: regular grids: geometry, borrowed values, NonLinLoc grid
@@ -38,8 +39,9 @@
 //! * GrowClust, Copyright 2016-2024 Daniel T. Trugman (with Peter M.
 //!   Shearer), distributed under the GNU General Public License v3, and
 //!   HASH v1.2 by Jeanne L. Hardebeck and Peter M. Shearer, a US Government
-//!   public domain work: `LAYERTRACE` ([`ray`]; `vel_subs.f90` and
-//!   `vel_subs.f`); from HASH also the fault-vector conversions and the
+//!   public domain work: `LAYERTRACE` and what their tables of first
+//!   arrivals share (`DEPTABLE`, `GET_TT_FAST`; `MK_TABLE`, `GET_TTS`)
+//!   ([`ray`]; `vel_subs.f90`, `growclust.f90` and `vel_subs.f`); from HASH also the fault-vector conversions and the
 //!   minimum rotation angle (`FPCOOR`, `TO_CAR`, `CROSS` in `util_subs.f`,
 //!   `MECH_ROT` in `uncert_subs.f`; [`geom`]).
 //!

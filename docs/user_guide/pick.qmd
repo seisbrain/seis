@@ -2,13 +2,40 @@
 title: "Phase picking"
 ---
 
-`seis.pick` computes characteristic functions, triggers and phase picks on ObsPy streams: STA/LTA triggers, FilterPicker [@lomax2012], the Baer–Kradolfer [@baer1987] and AR-AIC [@leonard1999; @akazawa2004] pickers, and an AIC onset refinement [@maeda1985]. It also finds the first-motion polarities of picks you already have [@pugh2016]. Background, validation and licences: [About the pickers](../about/pick.qmd).
+`seis.pick` picks P and S arrivals on ObsPy streams. Start with the deep-learning pickers: PhaseNet [@zhu2019phasenet] and EQTransformer [@mousavi2020eqtransformer] tell P from S, and they run in seis, without PyTorch. There are also classic pickers, which need no weights: STA/LTA triggers, FilterPicker [@lomax2012], the Baer–Kradolfer [@baer1987] and AR-AIC [@leonard1999; @akazawa2004] pickers, and an AIC onset refinement [@maeda1985]. For picks you already have, from any picker, `pick.polarity` finds the [first-motion polarities](#polarities) [@pugh2016].
 
-To pick P and S with PhaseNet or EQTransformer, see [Deep-learning pickers](model_pick.qmd): they run in seis, without PyTorch. SeisBench's other models run through [SeisBench](seisbench.qmd).
+Background, validation and licences: [About the deep-learning pickers](../about/model_pick.qmd) and [About the pickers](../about/pick.qmd).
 
-## Pick a stream
+## Pick P and S with PhaseNet or EQTransformer {#model-picks}
 
-Every picker returns a pick table: the columns of the picks table of [`seis.core.EventTables`](../reference/core.EventTables.qmd) without `event_id`, plus `strength`, `end_time` and `period`.
+Give `pick.model_pick` the raw waveforms, at any sampling rate: the model filters and resamples them itself. The weights (1 to 2 MB) are downloaded on first use.
+
+```python
+from seis import examples, pick
+
+# Synthetic 3-component records of 4 events at 10 stations.
+data = examples.make_source(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
+
+picks = pick.model_pick(data.stream, "phasenet", p_threshold=0.1, s_threshold=0.1)
+picks[["time", "station", "phase_hint", "strength"]].head()
+```
+
+```
+                           time station phase_hint  strength
+0 2024-05-01 12:00:35.009474049    S009          P  0.374269
+1 2024-05-01 12:00:35.229474049    S008          P  0.797822
+2 2024-05-01 12:00:36.399474049    S009          S  0.233284
+3 2024-05-01 12:00:36.769474049    S008          S  0.212324
+4 2024-05-01 12:00:37.779474049    S003          P  0.446858
+```
+
+`strength` is the model's probability at the pick, and `p_threshold` and `s_threshold` are the least a pick needs (0.3 by default for these weights; lower here, because the records are synthetic). `"eqtransformer"` instead of `"phasenet"` runs EQTransformer, and `pick.model_detection` gives its event detections.
+
+The picks go straight to an associator and a locator. [Deep-learning pickers](model_pick.qmd) shows that, the other weights and every keyword. SeisBench's other models run through [SeisBench](seisbench.qmd), with PyTorch.
+
+## Use a classic picker {#classic-pickers}
+
+Every classic picker returns a pick table: the columns of the picks table of [`seis.core.EventTables`](../reference/core.EventTables.qmd) without `event_id`, plus `strength`, `end_time` and `period`.
 
 ```{python}
 import numpy as np
@@ -50,7 +77,7 @@ b.set_xlim(25, 35)
 fig.tight_layout()
 ```
 
-The other pickers are called the same way:
+The other classic pickers are called the same way:
 
 ```python
 pick.trigger(st, "recursive", on=3.5, off=1.5)    # STA/LTA triggers
@@ -72,6 +99,7 @@ The triggers, FilterPicker and Baer pick only vertical components and label thei
 
 | Function | Pick | `strength` |
 |---|---|---|
+| `model_pick(st, "phasenet" \| "eqtransformer")` | P and S per station, where the model's probability peaks | the probability at the pick |
 | `trigger(st, "classic" \| "recursive" \| "delayed" \| "carl" \| "z" \| "filterpicker")` | first sample above `on`; `end_time` is the last before it falls below `off` | maximum of the function during the trigger |
 | `filterpicker(st)` | onset before each confirmed trigger, with `uncertainty` and `polarity`; `period` is the trigger band's | function at the trigger |
 | `baer(st)` | first P of each trace, with `polarity`; `onset` impulsive or emergent | amplitude ratio after/before the pick |
@@ -82,7 +110,7 @@ Triggers start late, so `refine` is useful after them. A pick without a channel 
 
 ## Set the main options
 
-Options left `None` take `seis.pick.DEFAULTS[method]`. Windows are in seconds.
+These are the classic pickers' options; `model_pick`'s are in [Deep-learning pickers](model_pick.qmd#keywords). Options left `None` take `seis.pick.DEFAULTS[method]`. Windows are in seconds.
 
 | Method | Main options (default) |
 |---|---|
@@ -99,7 +127,7 @@ Every option is documented in the [API reference](../reference/index.qmd#picking
 
 ## Filter before picking {#filtering-before-picking}
 
-Filter causally (`zerophase=False`, the default). A zero-phase filter spreads an onset's energy to before it, so picks come early. Here the onset is at 30 s:
+The deep-learning pickers take raw waveforms. For the classic pickers, filter causally (`zerophase=False`, the default). A zero-phase filter spreads an onset's energy to before it, so picks come early. Here the onset is at 30 s:
 
 ```{python}
 start = st[0].stats.starttime
@@ -150,7 +178,7 @@ kept = found[found["time"].between(start + edge, end - edge)]
 
 ## Pick S or other phases {#phases}
 
-By default only vertical components (the last letter of the channel code) are picked, as P. `phases` maps components to phase hints: `phases={"Z": "P", "N": "S", "E": "S"}` also picks the horizontals as S. A trigger or FilterPicker cannot tell P from S, so a P arrival on a horizontal becomes an S pick too. `ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `StationSkippedWarning`. Map a component to `None` for picks without a phase hint, such as detections:
+The deep-learning pickers label P and S themselves. The triggers, FilterPicker and Baer by default pick only vertical components (the last letter of the channel code), as P. `phases` maps components to phase hints: `phases={"Z": "P", "N": "S", "E": "S"}` also picks the horizontals as S. A trigger or FilterPicker cannot tell P from S, so a P arrival on a horizontal becomes an S pick too. `ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `StationSkippedWarning`. Map a component to `None` for picks without a phase hint, such as detections:
 
 ```{python}
 generic = pick.trigger(st, "recursive", on=3.5, off=1.5, phases={"Z": None})

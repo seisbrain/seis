@@ -929,27 +929,38 @@ fn delays_equal_picks_corrected_beforehand() {
 }
 
 /// Two arrivals with the same time less their delays keep the order of the
-/// picks at any date: in epoch seconds 0.425 s - 0.3 s is 0.125 s in 1970
-/// but 0.12499995 s in 2025.
+/// times as picked at any date: in epoch seconds 16.425 s - 0.3 s is
+/// 16.125 s in 1970 but 16.12499995 s in 2025. One of the two picks is
+/// 0.18 s early, so that their order changes the variance of the origin
+/// times and the solution.
 #[test]
-fn delays_that_make_times_equal_keep_the_order_of_the_picks() {
+fn delays_that_make_times_equal_keep_the_order_of_the_times_as_picked() {
     let g = grids(TimeGridMode::Grid2D);
+    let (c, d) = (2, 3);
     for day in [0, 20089] {
-        let mut plain = synthetic(g, [1.0, -2.0, 5.0], 12.0, day);
-        plain[0].second = 16.125;
-        plain[4].second = 16.125;
+        let mut plain = synthetic(g, [1.0, -2.0, 5.0], 13.8036, day);
+        plain.truncate(5); // the P picks
+        assert!((plain[c].second - 16.125).abs() < 0.01);
+        assert!((plain[d].second - 16.3036).abs() < 0.01);
+        plain[c].second = 16.125;
+        plain[d].second = 16.125;
         let mut late = plain.clone();
-        late[4].second = 16.425;
+        late[d].second = 16.425;
         let mut cfg = config(Search::Grid { num_scatter: 0 }, Method::EdtOtWt);
         let want = locate_one(&plain, g, &cfg);
+        let mut swapped = plain.clone();
+        swapped.swap(c, d);
+        let other = locate_one(&swapped, g, &cfg);
+        let change = other.prob_max / want.prob_max - 1.0;
+        assert!(change.abs() > 1e-3, "{change:e}");
         cfg.delays = vec![StationDelay {
-            station: plain[4].station.clone(),
-            phase: plain[4].phase.clone(),
+            station: plain[d].station.clone(),
+            phase: plain[d].phase.clone(),
             delay: 0.3,
         }];
         let got = locate_one(&late, g, &cfg);
         assert_eq!(got.hypocenter, want.hypocenter, "day {day}");
-        approx::assert_relative_eq!(got.prob_max, want.prob_max, max_relative = 1e-4);
+        approx::assert_relative_eq!(got.prob_max, want.prob_max, max_relative = 1e-5);
     }
 }
 

@@ -117,8 +117,7 @@ def test_tables_with_events_interleaved(dataset):
         for e in np.unique(event):
             order[labels == e] = np.flatnonzero(event == e)
         assert (order != np.arange(len(event))).any()
-        shuffled = tables.copy()
-        shuffled.picks = tables.picks.iloc[order].reset_index(drop=True)
+        shuffled = tables.replace(picks=tables.picks.iloc[order].reset_index(drop=True))
         np.testing.assert_array_equal(located(run(shuffled, dataset)), want)
 
 

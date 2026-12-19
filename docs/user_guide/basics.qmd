@@ -45,7 +45,7 @@ Every program finds a pick's receiver with the same rule (`seis.core.stations.St
 
 - **Match:** the pick's channel (network, station, location, channel), else its location (a SeisBench pick names no channel), else its station. The pick keeps its own codes.
 - **Epochs:** of a channel with several epochs, the one containing the pick's time.
-- **Conflicts:** candidates at different positions (more than 1 m apart) match nothing, with a `StationPositionWarning`: give channel codes, pick times or an inventory of one epoch.
+- **Conflicts:** candidates at different positions (more than 1 m apart) match nothing, with a `StationPositionWarning`: give channel codes, pick times or an inventory of one epoch. The exception is a channel listed twice with the same epoch start: the first row listed is kept, with a `StationPositionWarning` where the rows' positions differ, so the order of the rows decides.
 - **Elevation:** the receiver is at the station elevation less the channel's burial depth (`seis.core.stations.receiver_elevation`), in every program that uses elevations (HASH's takeoff tables are for receivers at the surface, as in HASH; Octo's PyOcto-compatible classes take your station table as PyOcto does). HypoDD and GrowClust have one position per station, the first listed channel's; NonLinLoc and Octo one per location, its first pick's receiver. Each warns when the channels or epochs of one differ.
 
 ## Velocity models and grids
@@ -134,7 +134,8 @@ Every program returns the kind it was given, whatever its options, and never cha
 What is guaranteed, and what is not:
 
 - **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). Trace data (`tr.data`) is read-only and cannot be assigned, and trace stats are immutable: `tr.replace_stats(station="X")` returns a new trace with the change, `seis.Trace(data=x, header=tr.stats)` one with new data. ObsPy catalogs seis returns are immutable too (below).
-- **Not locked:** pydantic catalogs (obsplus) and event tables. A pydantic result shares its unchanged parts (picks, earlier origins) with the input, so copy before editing those (`copy.deepcopy(catalog)`; a pydantic catalog's `copy()` is shallow); event tables are DataFrames that functions never change but you can.
+- **Event tables:** they are immutable. A table is a fresh copy on every access (`tables.picks`), so editing it with pandas (`.loc`, new columns) leaves the tables as they were. To keep an edit, `tables = tables.replace(picks=picks)` gives new tables with the edited table, normalized and checked as the constructor does. The other tables stay as they were, except where the links need a change: an event left out leaves every table, and `preferred` follows the events table. Assigning a table (`tables.picks = picks`) raises `AttributeError`.
+- **Not locked:** pydantic catalogs (obsplus), inventories and a stream's list of traces (`st.traces`). A pydantic result shares its unchanged parts (picks, earlier origins) with the input, so copy before editing those (`copy.deepcopy(catalog)`; a pydantic catalog's `copy()` is shallow). No seis function changes an inventory (ObsPy's or `seis.Inventory`) or `st.traces`, but you can: ObsPy's own stream methods append to `st.traces`.
 
 ::: {.callout-important}
 ## Catalogs are immutable

@@ -132,7 +132,7 @@ with_cc = hdd.relocate(
 
 - **Relocated:** a new preferred origin (method `smi:local/seis/method/hypodd`) with seis's own `cluster`, `cluster_size`, `n_dt_p` and `n_dt_s` (columns of `core.to_tables(cat).origins`, `origin.extra` in ObsPy), and a comment with its cluster and data counts by kind.
 - **Not relocated:** origins kept, with a comment giving the reason; events without a complete origin are unchanged.
-- **Errors:** with SVD or `lsqr_errors=True`; 95% (1.96 σ), relative to the cluster.
+- **Errors:** with SVD or `lsqr_errors=True`; 95% (1.96 σ per axis; the horizontal ellipse 2.4477 σ, 95% in two dimensions for uncorrelated east and north errors), relative to the cluster.
 - **Arrivals:** the new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and `velocity_models`.
 - **Table:** `relocate_tables` gives cluster and its size, status (`seis.locate.hypodd.STATUS`), P and S counts and RMS residuals; `attrs["selection"]` counts the data kept and dropped.
 - **Warnings:** `EventSkippedWarning`, `MissingStationWarning`, `DataDroppedWarning`, `NotRelocatedWarning`; base `HypoddWarning`.

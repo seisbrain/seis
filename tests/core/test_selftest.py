@@ -21,6 +21,7 @@ import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.test as stest
 import seis.waveform as wf
+from seis import core
 from seis.test import _selftest
 
 _SPEC = importlib.util.find_spec("seisbench")
@@ -185,13 +186,32 @@ def test_a_wrong_result_is_reported():
     assert result["detail"][0] == "dv/v off by 4.0e-03"
 
 
+def test_relocations_start_300_m_off():
+    """The relocation checks' start moves every preferred depth by 300 m,
+    up and down in turn, and nothing else."""
+    from seis import examples
+
+    located = core.to_tables(examples.load().catalog)
+    start = _selftest._perturbed(located)
+    before, after = located.origins, start.origins
+    preferred = before["preferred"].to_numpy()
+    moved = (after["depth"] - before["depth"]).to_numpy()
+    assert preferred.any()
+    np.testing.assert_allclose(np.abs(moved[preferred]), 300.0)
+    assert (moved[preferred][::2] > 0).all() and (moved[preferred][1::2] < 0).all()
+    assert (moved[~preferred] == 0).all()
+    pd.testing.assert_frame_equal(
+        after.drop(columns="depth"), before.drop(columns="depth")
+    )
+
+
 def test_a_relocation_that_does_not_move_fails():
     """The relocation checks start 300 m off: a relocation that keeps its
     input fails."""
 
     def unmoved(tables, *args, **kwargs):
-        tables.origins["method_id"] = "smi:local/seis/method/hypodd"
-        return tables
+        origins = tables.origins.assign(method_id="smi:local/seis/method/hypodd")
+        return tables.replace(origins=origins)
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(hdd, "relocate", unmoved)

@@ -316,6 +316,41 @@ def test_writer_and_reader_errors(tmp_path):
 INP = dict(solver="svd", min_obs_ct=4, min_obs_cc=4)
 
 
+def test_impossible_dates_are_errors():
+    # The hypoDD binary rolls 1985-02-31 over to 1985-03-03 (PORTING.md).
+    line = "19850231 2195871 37.8832 -122.2415 9.8 1.4 0.15 0.51 0.02 38542\n"
+    with pytest.raises(
+        ValueError, match=r"invalid date 1985-02-31: day 31 is outside 1\.\.=28"
+    ):
+        io.read_events(text=line)
+    assert len(io.read_events(text=line.replace("19850231", "20000229"))) == 1
+    phase = "# 1985 2 31 2 19 58.71 37.8832 -122.2415 9.8 1.4 0.15 0.51 0.02 38542\n"
+    stations = io.read_stations(text="AAA 37.0 -122.0\n")
+    with pytest.raises(ValueError, match="invalid date"):
+        io.read_phase(text=phase, stations=stations)
+
+
+def test_impossible_dates_in_hypodd_loc_name_the_file(tmp_path):
+    # The original writes event.dat's impossible dates into hypoDD.loc
+    # unchanged (PORTING.md); reading it fails, naming the file, the line
+    # and the date.
+    loc = (
+        "    38542  37.883202 -122.241501     9.800      215.8      568.4      491.9"
+        "    150.0    150.0    510.0 2024  4 31  2 19 58.71  1.4   1\n"
+    )
+    path = tmp_path / "hypoDD.loc"
+    path.write_text(loc.replace("2024  4 31", "2024  4 30") + loc)
+    message = (
+        f"{path}: hypoDD.loc, line 2: invalid date 2024-04-31: "
+        "day 31 is outside 1..=30 for 2024-04"
+    )
+    with pytest.raises(ValueError, match=re.escape(message)):
+        io.read_reloc(path)
+    # Text has no file name to give.
+    with pytest.raises(ValueError, match=r"^hypoDD\.loc, line 1: invalid date"):
+        io.read_reloc(text=loc)
+
+
 def test_read_inputs_relocates_as_relocate_arrays(tmp_path):
     """relocate_tables on read_inputs gives what relocate_arrays gives on the
     file contents: the names, units, origin time corrections and hypoDD.inp

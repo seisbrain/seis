@@ -265,7 +265,7 @@ def test_local_magnitudes_use_the_p_pick_without_s():
     d = dataset()
     tables = T.to_tables(d.catalog)
     picks = tables.picks[tables.picks.phase_hint == "P"]
-    tables = T.EventTables(**{**tables.as_dict(), "picks": picks})
+    tables = tables.replace(picks=picks)
     wa = source.wood_anderson(d.stream)
     out = source.local_magnitudes(tables, d.inventory, wa)
     amps = out.amplitudes

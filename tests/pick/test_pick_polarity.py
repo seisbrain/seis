@@ -304,7 +304,9 @@ def test_catalogs(kind):
     for tr in flipped:
         tr.data = -tr.data
     noted = T.to_tables(out)
-    noted.picks["comments"] = [("checked", *c) for c in noted.picks["comments"]]
+    picks = noted.picks
+    picks["comments"] = [("checked", *c) for c in picks["comments"]]
+    noted = noted.replace(picks=picks)
     noted = {"obspy": T.to_obspy, "pydantic": T.to_pydantic}.get(kind, lambda t: t)(
         noted
     )

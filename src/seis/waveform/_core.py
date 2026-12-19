@@ -2052,7 +2052,9 @@ class Stream(obspy.Stream):
     ``remove``, ``reverse``, ``sort``, ``clear``, ``cutout``, ``+=``).
     ``pop``, ``st[i] = tr`` and ``del st[i]`` raise ``TypeError``, as for a
     tuple. Traces' data is read-only and their stats immutable
-    (`replace_stats()`).
+    (`replace_stats()`). The ``traces`` list itself is not locked (ObsPy's
+    own code appends to it): ``st.traces.append(tr)`` changes the stream,
+    so use the methods instead.
     ``detrend``, ``taper``, ``filter``, ``differentiate``, ``integrate``,
     ``normalize``, ``trim``, ``merge``, ``remove_response`` and
     ``remove_sensitivity`` run in Rust and take ``legacy_obspy=False``:

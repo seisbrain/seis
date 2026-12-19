@@ -6,7 +6,7 @@ The programs take the picks as given. Before locating your own picks, check four
 
 - **Status:** no program reads `evaluation_status` or `evaluation_mode`, so rejected picks are used. Drop them yourself; whether to keep unreviewed (automatic or preliminary) picks is your call.
 - **Phases:** `P`, `S` and their first-arrival aliases (`Pg`, `Pn`, `Pb`, `P*` ...) are used; other hints (`?`, `pP`, `PKP`) are left out. In a catalog, a pick without a hint takes the phase of its arrival; in a pick table it is left out.
-- **Stations:** a pick takes the coordinates of its channel, else of its location, else of its station, and matches nothing where the candidates are at different positions ([Key concepts](basics.qmd#stations)). Picks without coordinates are left out with a `MissingStationWarning`.
+- **Stations:** a pick takes the coordinates of its channel, else of its location, else of its station, and matches nothing where the candidates are at different positions ([Key concepts](basics.qmd#stations)); a channel listed twice with the same epoch start keeps its first row. Picks without coordinates are left out with a `MissingStationWarning`.
 - **Repeated readings:** two P picks of one event at one station on different channels are treated differently: Hypoinverse uses both, NonLinLoc the first of each station, location and phase, and the differential times the first of each station and phase. Keep one per station and phase yourself. This needs picks grouped by `event_id`; for picks without events, check `tables.picks` after [association](workflow.qmd#associate) the same way.
 
 The example picks with four problem picks added stand in for yours:

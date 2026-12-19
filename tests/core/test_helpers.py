@@ -154,7 +154,7 @@ class TestSelect:
         their table position; offsets of the grouped rows."""
         t = T.to_tables(small_synthetic.catalog)
         reversed_picks = t.picks.iloc[::-1].reset_index(drop=True)
-        t = T.EventTables(**{**t.as_dict(), "picks": reversed_picks})
+        t = t.replace(picks=reversed_picks)
         picks = select._event_picks(t, ("P",))
         assert (np.diff(picks["event"].to_numpy()) >= 0).all()
         assert (picks["phase"] == "P").all() and "time_weight" not in picks
@@ -1279,3 +1279,30 @@ def test_standard_deviation_at_levels_that_state_no_interval():
     # the levels just inside the edges still convert
     near = standard_deviation([0.1, 0.1], [99.9999999999999, 1e-10])
     assert np.isfinite(near).all() and near[0] < 0.1 < near[1]
+    # an ellipse's divisor stays finite up to 100, and is 0 only where the
+    # level's hundredth underflows to 0
+    ellipse = standard_deviation([0.1, 0.1], [99.99999999999999, 5e-324], dimensions=2)
+    np.testing.assert_array_equal(np.isinf(ellipse), [False, True])
+    assert 0.0 < ellipse[0] < 0.1
+
+
+def test_standard_deviation_of_horizontal_ellipses():
+    """The semi-axes of a horizontal ellipse at a level are divided by the
+    radius that holds that much of a two-dimensional Gaussian."""
+    from seis.core._uncertainty import ONE_SIGMA, standard_deviation
+
+    got = standard_deviation(
+        [2447.7468, 1515.1948, 1.0, 2.0, 3.0, np.nan],
+        [95.0, ONE_SIGMA, 100.0 * (1.0 - np.exp(-0.5)), np.nan, 0.0, 95.0],
+        dimensions=2,
+    )
+    np.testing.assert_allclose(got, [1000.0, 1000.0, 1.0, 2.0, 3.0, np.nan], rtol=1e-6)
+    # 95% of a sample lies within the ellipse whose semi-axes convert back
+    # to its standard deviations at 95%.
+    sigma = np.array([3.0, 1.0])
+    axes = sigma * np.sqrt(-2.0 * np.log(0.05))
+    np.testing.assert_allclose(standard_deviation(axes, 95.0, dimensions=2), sigma)
+    xy = np.random.default_rng(0).normal(size=(200_000, 2)) * sigma
+    assert abs((((xy / axes) ** 2).sum(axis=1) <= 1.0).mean() - 0.95) < 0.003
+    with pytest.raises(ValueError, match="dimensions must be 1 or 2"):
+        standard_deviation(1.0, 95.0, dimensions=3)

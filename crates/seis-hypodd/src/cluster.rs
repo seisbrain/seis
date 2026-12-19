@@ -4,10 +4,17 @@
 //! observations (OBSCC for cross-correlation data, OBSCT for catalog data;
 //! with both data types their sum is compared with the total count, as the
 //! user guide documents). Clusters are the connected components of the
-//! link graph, reported by decreasing size. A threshold of zero disables
-//! clustering: every event with data forms one cluster.
+//! link graph, reported by decreasing size. Clusters of one size come in
+//! the original's order (black-box finding, PORTING.md, *Cluster
+//! numbers*): a cluster's key is the smallest, over its links, of the
+//! larger event id of the link, and the largest key comes first. A
+//! threshold of zero disables clustering: every event with data forms one
+//! cluster.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
+
+use crate::data::Col;
 
 /// Which differential time data a run uses (IDAT).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +71,8 @@ impl DataTypes {
 /// Result of [`cluster_events`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Clustering {
-    /// Event rows of each cluster (ascending), largest cluster first.
+    /// Event rows of each cluster (ascending), largest cluster first;
+    /// equal sizes in the original's order (see the module's doc).
     pub(crate) clusters: Vec<Vec<usize>>,
     /// Events with data but no link strong enough to join a cluster.
     pub(crate) isolated: Vec<usize>,
@@ -78,17 +86,18 @@ fn find(parent: &mut [usize], mut i: usize) -> usize {
     i
 }
 
-/// Cluster `n_events` events from the event pairs of the cross-correlation
-/// observations (`cc`) and of the catalog observations (`ct`), one entry
-/// per observation.
+/// Cluster the events with the (unique) identifiers `ids` from the event
+/// pairs (rows) of the cross-correlation observations (`cc`) and of the
+/// catalog observations (`ct`), one entry per observation.
 pub(crate) fn cluster_events(
-    n_events: usize,
+    ids: Col<'_, i64>,
     cc: &[(usize, usize)],
     ct: &[(usize, usize)],
     data: DataTypes,
     obs_cc: usize,
     obs_ct: usize,
 ) -> Clustering {
+    let n_events = ids.len();
     let mut counts: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
     let mut has_data = vec![false; n_events];
     let key = |a: usize, b: usize| (a.min(b), a.max(b));
@@ -119,23 +128,22 @@ pub(crate) fn cluster_events(
         };
     }
     let mut parent: Vec<usize> = (0..n_events).collect();
-    let mut linked = vec![false; n_events];
-    let mut pairs: Vec<_> = counts.into_iter().collect();
-    pairs.sort_unstable();
-    for ((a, b), (ncc, nct)) in pairs {
+    // Per event with links, the smallest over them of the larger event id.
+    let mut first: Vec<Option<i64>> = vec![None; n_events];
+    for ((a, b), (ncc, nct)) in counts {
         if data.combine(ncc, nct) >= threshold && a != b {
-            linked[a] = true;
-            linked[b] = true;
-            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
-            if ra != rb {
-                parent[ra.max(rb)] = ra.min(rb);
+            let larger = ids[a].max(ids[b]);
+            for e in [a, b] {
+                first[e] = Some(first[e].map_or(larger, |v| v.min(larger)));
             }
+            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+            parent[ra.max(rb)] = ra.min(rb);
         }
     }
     let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut isolated = Vec::new();
     for &i in &members {
-        if linked[i] {
+        if first[i].is_some() {
             let r = find(&mut parent, i);
             groups.entry(r).or_default().push(i);
         } else {
@@ -143,7 +151,8 @@ pub(crate) fn cluster_events(
         }
     }
     let mut clusters: Vec<Vec<usize>> = groups.into_values().collect();
-    clusters.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].cmp(&b[0])));
+    // The key is the id of an event of the cluster, so no two are equal.
+    clusters.sort_by_cached_key(|c| Reverse((c.len(), c.iter().filter_map(|&e| first[e]).min())));
     Clustering { clusters, isolated }
 }
 
@@ -174,27 +183,81 @@ mod tests {
             (3, 4),
             (3, 4),
         ];
-        let r = cluster_events(6, &[], &ct, DataTypes::Catalog, 0, 3);
-        assert_eq!(r.clusters, vec![vec![0, 1], vec![3, 4]]);
+        let ids = Col::from(&[10, 11, 12, 13, 14, 15]);
+        let r = cluster_events(ids, &[], &ct, DataTypes::Catalog, 0, 3);
+        assert_eq!(r.clusters, vec![vec![3, 4], vec![0, 1]]);
         assert_eq!(r.isolated, vec![2]);
         // Threshold 1 joins 2.
-        let r = cluster_events(6, &[], &ct, DataTypes::Catalog, 0, 1);
+        let r = cluster_events(ids, &[], &ct, DataTypes::Catalog, 0, 1);
         assert_eq!(r.clusters, vec![vec![0, 1, 2], vec![3, 4]]);
         // No clustering.
-        let r = cluster_events(6, &[], &ct, DataTypes::Catalog, 5, 0);
+        let r = cluster_events(ids, &[], &ct, DataTypes::Catalog, 5, 0);
         assert_eq!(r.clusters, vec![vec![0, 1, 2, 3, 4]]);
         assert!(r.isolated.is_empty());
         // Catalog data ignored for cross-correlation-only runs.
-        let r = cluster_events(6, &[], &ct, DataTypes::Cross, 0, 0);
+        let r = cluster_events(ids, &[], &ct, DataTypes::Cross, 0, 0);
         assert!(r.clusters.is_empty());
         // Both: the counts add up.
         let cc = vec![(1, 2), (2, 1)];
-        let r = cluster_events(6, &cc, &ct, DataTypes::Both, 1, 2);
+        let r = cluster_events(ids, &cc, &ct, DataTypes::Both, 1, 2);
         assert_eq!(r.clusters, vec![vec![0, 1, 2], vec![3, 4]]);
-        let r = cluster_events(6, &cc, &[], DataTypes::Cross, 2, 0);
+        let r = cluster_events(ids, &cc, &[], DataTypes::Cross, 2, 0);
         assert_eq!(r.clusters, vec![vec![1, 2]]);
         // Self pairs never link.
-        let r = cluster_events(2, &[], &[(0, 0), (0, 0)], DataTypes::Catalog, 0, 1);
+        let r = cluster_events(
+            Col::from(&[1, 2]),
+            &[],
+            &[(0, 0), (0, 0)],
+            DataTypes::Catalog,
+            0,
+            1,
+        );
         assert_eq!(r.isolated, vec![0]);
+    }
+
+    /// Clusters of one size come by the smallest larger event id of their
+    /// links, the largest first, as hypoDD lists them (black-box finding,
+    /// PORTING.md, *Cluster numbers*).
+    #[test]
+    fn equal_sizes_are_ordered_by_their_first_link() {
+        // Rows 0-2 and 3-5: chains of three events, 0-1-2 and 3-4-5.
+        let ct = [(0, 1), (2, 1), (4, 3), (4, 5)];
+        let first = |ids: [i64; 6], ct: &[(usize, usize)]| {
+            let r = cluster_events(Col::from(&ids), &[], ct, DataTypes::Catalog, 0, 1);
+            assert_eq!(r.clusters.len(), 2);
+            assert!(r.clusters.contains(&vec![0, 1, 2]) && r.clusters.contains(&vec![3, 4, 5]));
+            r.clusters[0][0]
+        };
+        // Larger ids first, whatever the order of rows and observations.
+        assert_eq!(first([1, 2, 3, 11, 12, 13], &ct), 3);
+        assert_eq!(first([11, 12, 13, 1, 2, 3], &ct), 0);
+        let reversed: Vec<_> = ct.iter().rev().map(|&(a, b)| (b, a)).collect();
+        assert_eq!(first([1, 2, 3, 11, 12, 13], &reversed), 3);
+        // Neither the largest id nor the smallest decides: keys 2 (of 1-2)
+        // and 12 (of 11-12), then 6 (of 5-6) and 12 (of 1-12).
+        assert_eq!(first([1, 2, 99, 11, 12, 13], &ct), 3);
+        assert_eq!(first([5, 6, 99, 1, 12, 13], &ct), 3);
+        // The larger id of a link decides, not its smaller id or their
+        // sum: keys 6 (of 5-6) and 7 (of 1-7), then 7 (of 6-7) and 5 (of
+        // 1-5).
+        assert_eq!(first([5, 6, 99, 1, 7, 13], &ct), 3);
+        assert_eq!(first([6, 7, 99, 1, 5, 13], &ct), 0);
+        // A pair with too few observations is no link: with two needed, the
+        // pair of ids 1 and 2 does not lower the key 20 (of 1-20, 2-20).
+        let ids = Col::from(&[10, 11, 12, 1, 2, 20]);
+        let twice: Vec<_> = [(0, 1), (1, 2), (3, 5), (4, 5)].repeat(2);
+        let weak = [twice, vec![(3, 4)]].concat();
+        let r = cluster_events(ids, &[], &weak, DataTypes::Catalog, 0, 2);
+        assert_eq!(r.clusters, vec![vec![3, 4, 5], vec![0, 1, 2]]);
+        // Size comes first.
+        let r = cluster_events(
+            Col::from(&[1, 2, 3, 98, 99]),
+            &[],
+            &[(0, 1), (1, 2), (3, 4)],
+            DataTypes::Catalog,
+            0,
+            1,
+        );
+        assert_eq!(r.clusters, vec![vec![0, 1, 2], vec![3, 4]]);
     }
 }

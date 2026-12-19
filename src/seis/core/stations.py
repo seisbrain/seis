@@ -567,6 +567,35 @@ class StationLookup:
         )
         return out
 
+    def join_with_positions(
+        self, rows: pd.DataFrame, times=None
+    ) -> tuple[pd.DataFrame, np.ndarray]:
+        """
+        Rows with the coordinates of their receivers.
+
+        Parameters
+        ----------
+        rows : pandas.DataFrame
+            As `resolve()` takes them.
+        times : array_like, optional
+            As `resolve()` takes them.
+
+        Returns
+        -------
+        joined : pandas.DataFrame
+            A copy of ``rows`` with the latitude, longitude, elevation and
+            depth of each row's receiver, NaN for none.
+        receiver : numpy.ndarray
+            `resolve()`'s rows of ``self.channels``.
+        """
+        receiver = self.resolve(rows, times)
+        joined = rows.copy()
+        for col in ("latitude", "longitude", "elevation", "depth"):
+            # Index -1 (not found) picks the NaN appended last.
+            values = self.channels[col].to_numpy(dtype=np.float64)
+            joined[col] = np.append(values, np.nan)[receiver]
+        return joined, receiver
+
     def get(
         self,
         network: str,

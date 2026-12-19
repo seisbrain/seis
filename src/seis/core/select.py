@@ -499,13 +499,8 @@ def join_stations(
     """
     if how not in ("inner", "left"):
         raise ValueError(f"how must be 'inner' or 'left', not {how!r}")
-    lookup = StationLookup(stations)
-    pos = lookup.resolve(rows, rows["time"] if "time" in rows.columns else None)
-    out = rows.copy()
-    for col in ("latitude", "longitude", "elevation", "depth"):
-        # Index -1 (not found) picks the NaN appended last.
-        values = lookup.channels[col].to_numpy(dtype=np.float64)
-        out[col] = np.append(values, np.nan)[pos]
+    times = rows["time"] if "time" in rows.columns else None
+    out, pos = StationLookup(stations).join_with_positions(rows, times)
     if how == "inner":
         out = out[pos >= 0].reset_index(drop=True)
     return out

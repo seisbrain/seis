@@ -8,7 +8,6 @@ publish = false
 
 [dependencies]
 seis-core = { path = "../seis-core" }
-geographiclib-rs = "0.2"
 ndarray.workspace = true
 rayon.workspace = true
 thiserror.workspace = true

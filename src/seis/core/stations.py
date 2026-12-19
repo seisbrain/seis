@@ -21,7 +21,11 @@ where no level has one, or the pick has no time, every candidate of the
 first level is. Candidates within `POSITION_TOLERANCE` of the first one
 are one position, and the first is the receiver; candidates at different
 positions are ambiguous and match nothing, with one
-`seis.core.warnings.StationPositionWarning`.
+`seis.core.warnings.StationPositionWarning`. Rows that repeat a channel
+and its epoch start are not separate candidates: `channel_table()` keeps
+the first one listed, with a `seis.core.warnings.StationPositionWarning`
+where their positions differ, so the order of the rows decides the
+receiver.
 
 The receiver's elevation is the station elevation less the channel's
 burial depth (`receiver_elevation()`): the sensor's position, which every

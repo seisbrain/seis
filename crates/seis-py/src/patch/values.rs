@@ -25,6 +25,8 @@ use pyo3::types::{
     PyTuple,
 };
 
+use seis_xml::date::parse_iso;
+
 use super::engine;
 use crate::common::{Columns, detach_serial, value_error};
 
@@ -50,9 +52,7 @@ pub(super) fn raised(error: Error) -> PyErr {
         }
         Error::Io(e) => PyOSError::new_err(e.to_string()),
         Error::Unsupported { .. } | Error::Declined { .. } | Error::Undecided { .. } => {
-            FormatError::new_err(format!(
-                "{error} DASCore may read it: seis.spool(dascore.spool(path))"
-            ))
+            unknown(error)
         }
         Error::NeedsDascore { .. } | Error::Unmerged { .. } => {
             PyNotImplementedError::new_err(error.to_string())
@@ -61,6 +61,14 @@ pub(super) fn raised(error: Error) -> PyErr {
         Error::Core(e) => refused(e.kind(), &e.message()),
         _ => value_error(error),
     }
+}
+
+/// What dasrust's readers refuse of a file.
+pub(super) fn unknown(error: impl std::fmt::Display) -> PyErr {
+    FormatError::new_err(format!(
+        "{error} ObsPy may read it: seis.spool(seis.read(path)); or DASCore: \
+         seis.spool(dascore.spool(path))"
+    ))
 }
 
 fn refused(kind: Kind, message: &str) -> PyErr {
@@ -155,15 +163,18 @@ pub(super) fn data_out<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'p
 }
 
 /// A numpy array the caller keeps: a reference to it, and the span of
-/// bytes its elements lie in.
+/// bytes its elements lie in when the patch is made.
 struct Borrowed {
     _array: Py<PyAny>,
     start: usize,
     size: usize,
 }
 
-// SAFETY: numpy allocated the span, which neither moves nor is freed while
-// the array is referred to.
+// SAFETY: the reference keeps the array, and so its memory, for as long as
+// nobody changes that behind it. What can is out of our reach, as it is of
+// every numpy view: writing the samples during a read (without the GIL),
+// `resize(refcheck=False)`, or closing the file or the shared memory the
+// array maps. `seis.Patch` asks the caller not to.
 unsafe impl Region for Borrowed {
     fn start(&self) -> *const u8 {
         self.start as *const u8
@@ -185,6 +196,10 @@ pub(super) fn data_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<Data> {
         let array = array.cast::<PyArrayDyn<T>>()?;
         let item = size_of::<T>() as isize;
         let (shape, strides) = (array.shape().to_vec(), array.strides().to_vec());
+        if shape.contains(&0) {
+            // (its address and strides say nothing; an unpickled one's are odd)
+            return Data::from_vec(Vec::<T>::new(), shape).map_err(raised);
+        }
         let data = array.data() as usize;
         if !data.is_multiple_of(align_of::<T>()) || strides.iter().any(|s| s % item != 0) {
             return Err(value_error(
@@ -193,10 +208,9 @@ pub(super) fn data_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<Data> {
         }
         // the span from the first byte of the lowest element to the last
         // of the highest
-        let empty = shape.contains(&0);
         let reach = |keep: fn(isize) -> bool| -> isize {
             (shape.iter().zip(&strides))
-                .filter(|(_, s)| keep(**s) && !empty)
+                .filter(|(_, s)| keep(**s))
                 .map(|(&n, &s)| (n as isize - 1) * s)
                 .sum()
         };
@@ -204,17 +218,12 @@ pub(super) fn data_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<Data> {
         let region = Borrowed {
             _array: array.clone().into_any().unbind(),
             start: data.wrapping_add_signed(below),
-            size: if empty {
-                0
-            } else {
-                (above - below + item) as usize
-            },
+            size: (above - below + item) as usize,
         };
-        // SAFETY: the span was measured from the array itself, and the
-        // region's reference keeps its memory allocated. That nothing
-        // writes it meanwhile is the caller's part, as it is of every
-        // view numpy gives: `seis.Patch` documents it. Elements are read
-        // as plain numbers, for which any bytes are a value.
+        // SAFETY: the span was measured from the array itself. That its
+        // memory stays, unwritten while it is read, is the caller's part
+        // (see `Borrowed`). Elements are read as plain numbers, for which
+        // any bytes are a value, so a broken promise gives wrong samples.
         unsafe { Data::in_place::<T>(Arc::new(region), below.unsigned_abs(), shape, strides) }
             .map_err(raised)
     }
@@ -380,16 +389,30 @@ fn int(value: &Bound<'_, PyAny>) -> PyResult<i64> {
 
 /// The nanoseconds of a numpy time scalar.
 fn ticks(value: &Bound<'_, PyAny>, dtype: &str) -> PyResult<i64> {
-    let ns = value.call_method1("astype", (dtype,))?;
+    let ns = (value.call_method1("astype", (dtype,)))
+        .map_err(|_| value_error(format!("{value} is out of the range of {dtype}")))?;
     // (an int, as datetime has no nanoseconds; None for NaT)
     let ns: Option<i64> = ns.call_method0("item")?.extract()?;
     ns.ok_or_else(|| value_error("a time is missing (NaT)"))
 }
 
 /// Nanoseconds since the epoch of text, a `datetime` or a `UTCDateTime`,
-/// as `seis.core.times` reads them.
-fn epoch_ns(value: &Bound<'_, PyAny>) -> PyResult<i64> {
+/// as `seis.core.times` reads them. (It is asked only where it must be:
+/// importing it imports ObsPy and pandas.)
+pub(super) fn epoch_ns(value: &Bound<'_, PyAny>) -> PyResult<i64> {
     let py = value.py();
+    // (a `UTCDateTime`'s text leaves out its nanoseconds)
+    if let Some(ns) = value.getattr("ns").ok().and_then(|ns| ns.extract().ok()) {
+        return Ok(ns);
+    }
+    let text = match value.getattr("isoformat") {
+        Ok(isoformat) => isoformat.call0()?,
+        Err(_) => value.clone(),
+    };
+    let plain = text.extract::<&str>().ok().and_then(parse_iso);
+    if let Some(ns) = plain.and_then(|ns| i64::try_from(ns).ok()) {
+        return Ok(ns);
+    }
     let ns = (py.import("seis.core.times")?)
         .call_method1("epoch_ns", (PyList::new(py, [value])?,))?
         .get_item(0)?;
@@ -413,7 +436,12 @@ fn end_in(value: &Bound<'_, PyAny>, kind: Option<LabelKind>) -> PyResult<End> {
     let scalar = scalar_in(value)?;
     let seconds = match scalar {
         Some(Scalar::Int(s)) => s.checked_mul(1_000_000_000),
-        Some(Scalar::Float(s)) => engine::simplest(s, 0.0).and_then(engine::nanoseconds),
+        Some(Scalar::Float(s)) if s.is_nan() => {
+            return Err(value_error(
+                "the end of a range is missing (NaN); None leaves it open",
+            ));
+        }
+        Some(Scalar::Float(s)) => engine::nanoseconds(s),
         _ => None,
     };
     let seconds = || seconds.ok_or_else(|| value_error(format!("{value} s is out of range")));
@@ -484,6 +512,18 @@ fn text_query(text: String) -> Query {
     }
 }
 
+/// What `value` asks of a coordinate of text.
+fn labels_query(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Query> {
+    if let Ok(text) = value.cast::<PyString>() {
+        return Ok(text_query(text.to_str()?.to_string()));
+    }
+    texts(value)?.map(Query::In).ok_or_else(|| {
+        value_error(format!(
+            "{name}: text is selected by a label, a pattern or a list of them"
+        ))
+    })
+}
+
 fn whole(value: &Bound<'_, PyAny>) -> bool {
     value.is_none() || value.is(value.py().Ellipsis())
 }
@@ -503,15 +543,7 @@ pub(super) fn patch_queries(
             continue;
         }
         let query = if kind == LabelKind::Text {
-            if let Ok(text) = value.cast::<PyString>() {
-                text_query(text.to_str()?.to_string())
-            } else if let Some(labels) = texts(&value)? {
-                Query::In(labels)
-            } else {
-                return Err(value_error(format!(
-                    "{name}: text is selected by a label, a pattern or a list of them"
-                )));
-            }
+            labels_query(&name, &value)?
         } else if let Some((start, stop)) = ends(&value, true)? {
             Range::new(end_in(&start, Some(kind))?, end_in(&stop, Some(kind))?).into()
         } else if value.hasattr("__array__")? && value.hasattr("__len__")? {
@@ -540,15 +572,16 @@ pub(super) fn spool_queries(
     for (name, value) in queries {
         let name: String = name.extract()?;
         let kind = kind_of(&name);
-        let numbers = !matches!(kind, None | Some(LabelKind::Text));
         let query = if whole(&value) {
             match kind {
                 Some(_) => Range::new(End::Open, End::Open).into(),
                 None => Query::Value(Value::Null),
             }
+        } else if kind == Some(LabelKind::Text) {
+            labels_query(&name, &value)?
         } else if let Ok(text) = value.cast::<PyString>() {
             text_query(text.to_str()?.to_string())
-        } else if let Some((start, stop)) = ends(&value, numbers)? {
+        } else if let Some((start, stop)) = ends(&value, kind.is_some())? {
             Range::new(end_in(&start, kind)?, end_in(&stop, kind)?).into()
         } else if let Some(labels) = texts(&value)? {
             Query::In(labels)

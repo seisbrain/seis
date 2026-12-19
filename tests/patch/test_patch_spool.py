@@ -62,7 +62,30 @@ class TestContainer:
 
     def test_pickle(self):
         spool = seis.Spool(hours(0, 200))
-        assert list(pickle.loads(pickle.dumps(spool))) == list(spool)
+        assert pickle.loads(pickle.dumps(spool)) == spool
+
+    def test_equality(self, stream, tmp_path):
+        """As DASCore's: equal patches in the same order, no file read."""
+        spool = seis.Spool(hours(0, 100))
+        assert spool == seis.Spool(hours(0, 100))
+        assert spool != seis.Spool(hours(100, 0)) and spool != spool[:1]
+        assert spool != list(spool)
+        # joined, so not read yet, and without the id that files give
+        assert spool.chunk(time=None) == seis.Spool(hours(0, 100)).chunk(time=None)
+        first, last = spool
+        silent = seis.Patch(last.data * 0, last.coords, last.dims, last.attrs)
+        assert spool.chunk(time=None) != seis.Spool([first, silent]).chunk(time=None)
+        paths = [tmp_path / "a.mseed", tmp_path / "b.mseed"]
+        stream.write(paths[0], "MSEED")
+        files = seis.spool(paths[0])
+        assert files == seis.spool(paths[0])
+        assert files.select(station="FUR") != files
+        other = stream.copy()
+        other[0].data = other[0].data + 1
+        other.write(paths[1], "MSEED")
+        assert files != seis.spool(paths[1])
+        with pytest.raises(TypeError, match="unhashable"):
+            hash(spool)
 
 
 class TestSelect:
@@ -81,6 +104,8 @@ class TestSelect:
         assert len(spool.select(station="B")) == 1
         assert len(spool.select(station="[AB]")) == 2
         assert len(spool.select(station="C")) == 0
+        with pytest.raises(ValueError, match="text is selected by"):
+            spool.select(station=("A", "B"))
 
     def test_numbers_are_times_wherever_the_times_are(self):
         strain = seis.Patch(np.zeros(3), {"distance": [0.0, 1.0, 2.0]}, "distance")
@@ -126,6 +151,41 @@ class TestChunk:
     def test_gaps_stay(self):
         spool = seis.Spool(hours(0, 100, 250)).chunk(time=...)
         assert [p.shape for p in spool] == [(2, 200), (2, 100)]
+
+    def test_dtypes_stay_apart(self):
+        (first, then) = hours(0, 100)
+        counts = seis.Patch(then.data.astype("i4"), then.coords, then.dims, then.attrs)
+        spool = seis.Spool([first, counts, *hours(200)]).chunk(time=None)
+        assert [p.dtype for p in spool] == ["f4", "f4", "i4"]
+        assert pickle.loads(pickle.dumps(spool)) == spool
+        assert len(spool.to_obspy()) == 6
+
+    def test_what_cannot_join_is_refused_at_once(self):
+        """Not when the patch is taken from the spool."""
+        near, far = (
+            seis.Patch(np.zeros(2), {"distance": coord}, "distance")
+            for coord in (
+                seis.get_coord([0.0, 1.0], units="m"),
+                seis.get_coord([200.0, 300.0], units="cm"),
+            )
+        )
+        with pytest.raises(NotImplementedError, match="in several units"):
+            seis.Spool([near, far]).chunk(distance=None)
+
+    def test_patches_without_samples_are_left_out(self):
+        spool = seis.Spool([make_patch(), make_patch(n=700)])
+        late = spool.select(time=(500, 600), samples=True)
+        assert [p.shape for p in late.chunk(time=None)] == [(2, 100)]
+
+    def test_conflicts(self):
+        first, then = hours(0, 100)
+        spool = seis.Spool([first.update_attrs(gain=1), then.update_attrs(gain=2)])
+        with pytest.raises(ValueError, match=r"gain .*update_attrs\(name=None\)"):
+            spool.chunk(time=None)
+        (joined,) = seis.Spool(p.update_attrs(gain=None) for p in spool).chunk(
+            time=None
+        )
+        assert joined.attrs.get("gain") is None and joined.shape == (2, 200)
 
     def test_wrong_use(self):
         spool = seis.Spool(hours(0))
@@ -177,6 +237,37 @@ class TestFiles:
         (patch,) = seis.spool(paths).chunk(time=None)
         np.testing.assert_array_equal(patch.data[0], trace.data)
 
+    @pytest.mark.parametrize(
+        "changed", [{"encoding": "STEIM1"}, {"encoding": "STEIM2", "reclen": 4096}]
+    )
+    def test_files_of_other_settings_join(self, stream, tmp_path, changed):
+        trace = stream[0].copy()
+        trace.data = trace.data.astype("i4")
+        middle = trace.stats.starttime + 10
+        paths = [tmp_path / "a.mseed", tmp_path / "b.mseed"]
+        before = trace.slice(endtime=middle - trace.stats.delta)
+        before.write(paths[0], "MSEED", encoding="STEIM2", reclen=512)
+        trace.slice(starttime=middle).write(paths[1], "MSEED", **changed)
+        spool = seis.spool(paths)
+        with pytest.raises(ValueError, match=r"mseed_.*update_attrs\(name=None\)"):
+            spool.chunk(time=None)
+        same = {"mseed_encoding": None, "mseed_record_length": None}
+        (patch,) = seis.Spool(p.update_attrs(**same) for p in spool).chunk(time=None)
+        np.testing.assert_array_equal(patch.data[0], trace.data)
+
+    @pytest.mark.parametrize("rate", [1 / 3, 1 / 60, 1000 / 3])
+    def test_rates_the_reader_misses(self, stream, tmp_path, rate):
+        """The file is named, and what reads it."""
+        paths = [tmp_path / "fine.mseed", tmp_path / "odd.mseed"]
+        stream[:1].write(paths[0], "MSEED")
+        trace = stream[1].copy()
+        trace.stats.sampling_rate = rate
+        trace.write(paths[1], "MSEED")
+        with pytest.raises(se.FormatError, match=r"odd\.mseed.*seis\.read\(path\)"):
+            seis.spool(paths)
+        (patch,) = seis.spool(seis.read(paths[1]))
+        assert float(1 / patch.get_coord("time").step_exact) == rate
+
     def test_samples_are_read_when_used(self, stream, tmp_path):
         path = tmp_path / "day.mseed"
         stream.write(path, "MSEED")
@@ -187,8 +278,9 @@ class TestFiles:
         assert patch.load() is patch and patch._raw.is_loaded
 
     def test_wrong_files(self, tmp_path):
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(FileNotFoundError) as error:
             seis.spool(tmp_path / "missing.mseed")
+        assert error.value.filename.endswith("missing.mseed")
         with pytest.raises(ValueError, match="is a directory"):
             seis.spool(tmp_path)
         (tmp_path / "text.txt").write_text("not a waveform")

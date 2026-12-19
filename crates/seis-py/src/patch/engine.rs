@@ -19,6 +19,7 @@ use dasrust_core::manager::build::{Form, Input, get_coord_manager};
 use dasrust_core::manager::reshape;
 use dasrust_core::units;
 use dasrust_core::values::dtype::CoordDType;
+use dasrust_core::values::exact::{shortest_decimal, simplest_between};
 use dasrust_core::values::{Column, DType, Frac, Store};
 
 pub(super) use dasrust_core::coords::build::Step;
@@ -78,28 +79,32 @@ pub(super) fn fraction(num: i128, den: i128) -> Step {
     Step::Frac(Frac::new(num, den))
 }
 
-/// The simplest fraction within `rounding` of `x`, relative to it: at 0,
-/// one that `x` is the nearest float to. So a step or a rate given as a
-/// float is the number it was written as, and labels made with it do not
-/// drift. None where `x` is not finite, or out of reach.
-pub(super) fn simplest(x: f64, rounding: f64) -> Option<Frac> {
+/// The fraction a float is, None where it is not finite, or out of reach.
+fn exact(x: f64) -> Option<Frac> {
     let (mut num, mut den) = (x, 1i128);
     while num.is_finite() && num.fract() != 0.0 {
         (num, den) = (num * 2.0, den.checked_mul(2)?);
     }
-    if !num.is_finite() || num.abs() >= 2f64.powi(100) {
-        return None;
-    }
-    let exact = Frac::new(num as i128, den);
-    (3..=15).find_map(|k| {
-        let near = exact.limit_denominator(10i128.pow(k))?;
-        ((near.to_f64() - x).abs() <= rounding * x.abs()).then_some(near)
-    })
+    (num.abs() < 2f64.powi(100)).then(|| Frac::new(num as i128, den))
 }
 
-/// Seconds as whole nanoseconds, None past an int64 of them.
-pub(super) fn nanoseconds(seconds: Frac) -> Option<i64> {
-    let ns = seconds.checked_mul(Frac::int(1_000_000_000))?;
+/// The simplest fraction within `halves` half-spacings of floats of `x`:
+/// with 1, one that `x` is the nearest float to. So a step or a rate given
+/// as a float is the number it was written as, and labels made with it do
+/// not drift.
+pub(super) fn simplest(x: f64, halves: usize) -> Option<Frac> {
+    let at = exact(x)?;
+    let halfway = |next: fn(f64) -> f64| {
+        let other = (0..halves).fold(x, |y, _| next(y));
+        at.checked_add(exact(other)?)?.checked_mul(Frac::new(1, 2))
+    };
+    simplest_between(halfway(f64::next_down)?, halfway(f64::next_up)?)
+}
+
+/// Seconds as whole nanoseconds, read as the decimal Python writes them
+/// as; None past an int64 of them.
+pub(super) fn nanoseconds(seconds: f64) -> Option<i64> {
+    let ns = shortest_decimal(seconds)?.checked_mul(Frac::int(1_000_000_000))?;
     i64::try_from(ns.round()).ok()
 }
 

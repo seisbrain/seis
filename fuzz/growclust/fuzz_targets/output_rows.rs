@@ -21,7 +21,12 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let text = String::from_utf8_lossy(rest);
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    // (LF, CRLF and a lone CR end a line; blank lines do not count)
+    let lines: Vec<&str> = text
+        .split(['\n', '\r'])
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let end = |l: &str| l.trim_end().chars().count();
     if kind % 2 == 0 {
         if let Ok(c) = parse_catalog(&text, "fuzz") {
             let n = lines.len();
@@ -49,12 +54,12 @@ fuzz_target!(|data: &[u8]| {
             ] {
                 assert_eq!(len, n);
             }
-            assert!(lines.iter().all(|l| l.trim_end().len() >= CATALOG_END));
+            assert!(lines.iter().all(|l| end(l) >= CATALOG_END));
         }
     } else if let Ok(c) = parse_clusters(&text, "fuzz") {
         assert_eq!(c.clusters.len() + c.members.len(), lines.len());
         for l in &lines {
-            let len = l.trim_end().len();
+            let len = end(l);
             assert!(len == HEADER_END || len >= EVENT_END);
         }
         let mut members = c.members.iter();

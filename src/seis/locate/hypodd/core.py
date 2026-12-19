@@ -1182,7 +1182,8 @@ def relocate_tables(
     $\mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}$ of the last
     iteration ($\mathbf{V}$, $\mathbf{K}$: the SVD of the column-scaled weighted system
     with its four mean-shift rows; $\mathbf{S}$: the column scales), and $r_l$ the
-    weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
+    weighted residuals (s) of its $M$ differential times (rows of ``residuals``, those
+    of weight 0 included) predicted by
     the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
     (Waldhauser & Ellsworth, 2000, eqs. 12-13;
     [About HypoDD](../about/hypodd.qmd#method)). The horizontal ellipse has
@@ -1381,7 +1382,8 @@ def relocate(
     $\mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}$ of the last
     iteration ($\mathbf{V}$, $\mathbf{K}$: the SVD of the column-scaled weighted system
     with its four mean-shift rows; $\mathbf{S}$: the column scales), and $r_l$ the
-    weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
+    weighted residuals (s) of its $M$ differential times (rows of ``residuals``, those
+    of weight 0 included) predicted by
     the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
     (Waldhauser & Ellsworth, 2000, eqs. 12-13;
     [About HypoDD](../about/hypodd.qmd#method)). The horizontal ellipse has

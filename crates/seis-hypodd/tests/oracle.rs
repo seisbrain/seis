@@ -466,6 +466,17 @@ fn kind_counts(res: &ResTable) -> [usize; 4] {
     c
 }
 
+/// The text of hypoDD.log, which may hold bytes that are not UTF-8.
+fn oracle_log(dir: &Path) -> String {
+    String::from_utf8_lossy(&std::fs::read(dir.join("hypoDD.log")).unwrap()).into_owned()
+}
+
+/// The first number after the "=" of a line of hypoDD.log.
+fn log_value(line: &str) -> f64 {
+    let value = line.split('=').nth(1).unwrap();
+    value.split_whitespace().next().unwrap().parse().unwrap()
+}
+
 /// Iteration table rows of a hypoDD log: (CT %, CC %) per iteration.
 fn log_percentages(log: &str) -> Vec<(f64, f64)> {
     let mut rows = Vec::new();
@@ -966,7 +977,7 @@ fn example3_hypodd_removal_rules() {
     // the largest).
     first_iterations_agree(&dir, "hypoDD.inp", &[(0.51, 0.8); 3], 517);
     // The kept-data percentages of every iteration (printed as integers).
-    let log = String::from_utf8_lossy(&std::fs::read(dir.join("hypoDD.log")).unwrap()).into_owned();
+    let log = oracle_log(&dir);
     let theirs = log_percentages(&log);
     assert_eq!(theirs.len(), 25);
     assert_eq!(port.log.ct_pct.len(), 25);
@@ -1454,7 +1465,7 @@ fn example1_airquake_repeat_is_not_tapered() {
     let res = ctl.files.res.as_ref().unwrap();
     let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
     // Both try iteration 1, find air quakes and repeat it.
-    let log = String::from_utf8_lossy(&std::fs::read(dir.join("hypoDD.log")).unwrap()).into_owned();
+    let log = oracle_log(&dir);
     let rows = log_iterations(&log);
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[0].1.is_none() && rows[0].2 > 0, "{rows:?}");
@@ -1650,7 +1661,7 @@ fn three_events_svd_match_oracle() {
     // The log prints the centroid before and after the iteration to 1e-6
     // km, and the mean errors of x, y, z (m) and the origin time (ms) in
     // fields of seven characters.
-    let log = String::from_utf8_lossy(&std::fs::read(dir.join("hypoDD.log")).unwrap()).into_owned();
+    let log = oracle_log(&dir);
     let centroid: Vec<f64> = log
         .lines()
         .filter(|l| l.to_lowercase().contains("centroid at:"))
@@ -1694,8 +1705,9 @@ fn three_events_svd_match_oracle() {
 /// A data type of weight 0 in a set without a cutoff counts in M, the
 /// number of data, as any other (black-box finding, PORTING.md, *Weight of
 /// 0*): in LSQR's damping, DAMP / sqrt(M), and in the degrees of freedom of
-/// the SVD errors, M - 4N. Example 1 with its cross-correlation data at
-/// weight 0.
+/// the SVD errors, M - 4N; it is also in hypoDD.res and in every count and
+/// RMS. Example 1 with its cross-correlation data, or all S data, at weight
+/// 0.
 #[test]
 fn example1_zero_type_weight_matches_oracle() {
     require!(binary("hypoDD"), "hypoDD binary");
@@ -1703,16 +1715,23 @@ fn example1_zero_type_weight_matches_oracle() {
     let dir = scratch("ex1-zero");
     example1(&dir, &ex);
     let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
-    let set = IterationSet {
+    let cc = IterationSet {
         wt_ccp: 0.0,
         wt_ccs: 0.0,
         damp: 80.0,
         ..Default::default()
     };
-    for (name, solver, niter) in [
-        ("lsqr1", Solver::Lsqr, 1),
-        ("lsqr5", Solver::Lsqr, 5),
-        ("svd1", Solver::Svd, 1),
+    let s = IterationSet {
+        wt_ccs: 0.0,
+        wt_cts: 0.0,
+        damp: 80.0,
+        ..Default::default()
+    };
+    for (name, solver, niter, set) in [
+        ("lsqr1", Solver::Lsqr, 1, cc),
+        ("lsqr5", Solver::Lsqr, 5, cc),
+        ("svd1", Solver::Svd, 1, cc),
+        ("s1", Solver::Lsqr, 1, s),
     ] {
         ctl.config.solver = solver;
         ctl.config.iterations = vec![IterationSet { niter, ..set }];
@@ -1722,6 +1741,29 @@ fn example1_zero_type_weight_matches_oracle() {
         let s = stats(&location_differences(&oracle, &port.reloc));
         eprintln!("example 1, cc at weight 0, {name}: {s:?}");
         assert_eq!(oracle.id.len(), 16, "{name}");
+        let c = column_differences(&oracle, &port.reloc);
+        let res = ctl.files.res.as_ref().unwrap();
+        let res = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
+        assert_eq!(kind_counts(&res), kind_counts(&port.res), "{name}");
+        // The weighted RMS after the last iteration, catalog and cc (s).
+        let log = oracle_log(&dir);
+        let logged = ["ct", "cc"].map(|class| {
+            let name = format!("weighted {class} rms [s]");
+            log_value(log.lines().rfind(|l| l.contains(&name)).unwrap())
+        });
+        let l = &port.log;
+        let ours = [*l.rms_ct.last().unwrap(), *l.rms_cc.last().unwrap()];
+        eprintln!(
+            "{name}: counts {:?}, RMS {:?}; weighted RMS {logged:?}, {ours:.5?}",
+            c.counts, c.rms
+        );
+        assert!(c.counts == 0.0 && c.rms < 1.05e-3, "{name}: {c:?}");
+        for (a, b) in logged.iter().zip(&ours) {
+            assert!(
+                (a.is_nan() && b.is_nan()) || (a - b).abs() < 1.6e-4,
+                "{name}: {a} {b}"
+            );
+        }
         // Caps by the rule of PORTING.md. Measured: RMS at most 0.34 / 0.25 m,
         // max 0.62 / 1.0 m (the print digit of the depths); SVD errors within
         // 0.12%. With the rows of weight 0 left out of M, "lsqr1" has RMS
@@ -1746,7 +1788,7 @@ fn example1_zero_type_weight_matches_oracle() {
 /// An iteration repeated without its air quakes removes the light data for
 /// good, also in a set without a cutoff (black-box finding, PORTING.md,
 /// *Light data*). Example 1 with the cross-correlation data at weight `w`
-/// in the first of two sets and 1 in the second, with the catalog depths 9.5
+/// in the first of two sets and 1 (P) and 0.5 (S) in the second, with the depths 9.5
 /// km shallower (air quakes) or as they are.
 #[test]
 fn example1_airquake_repeat_removes_light_data() {
@@ -1757,11 +1799,6 @@ fn example1_airquake_repeat_removes_light_data() {
     let catalog = parse_events(&read_file(dir.join("event.sel")).unwrap()).unwrap();
     let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
     let res = ctl.files.res.clone().unwrap();
-    // The first number after the "=" of a line of hypoDD.log.
-    let count = |line: &str| -> i64 {
-        let value = line.split('=').nth(1).unwrap();
-        value.split_whitespace().next().unwrap().parse().unwrap()
-    };
     for (raise, w, removed) in [
         (9.5, 0.0, true),
         (9.5, 1e-6, true),
@@ -1792,10 +1829,10 @@ fn example1_airquake_repeat_removes_light_data() {
         let oracle =
             read_file(dir.join(&res)).map_or([0; 4], |t| kind_counts(&parse_res(&t).unwrap()));
         let (a, b) = (oracle, kind_counts(&port.res));
-        let log = read_file(dir.join("hypoDD.log")).unwrap();
+        let log = oracle_log(&dir);
         let quakes: Vec<i64> = (log.lines())
             .filter(|l| l.contains("Number of air quakes"))
-            .map(count)
+            .map(|l| log_value(l) as i64)
             .filter(|&n| n > 0)
             .collect();
         let ours: Vec<i64> = (port.log.airquakes.iter().copied())
@@ -1809,7 +1846,7 @@ fn example1_airquake_repeat_removes_light_data() {
         assert_eq!(!quakes.is_empty(), raise > 0.0, "{case}");
         // The log counts the cc data left after the first repeat.
         if let Some(line) = log.lines().find(|l| l.starts_with("# obs cc")) {
-            assert_eq!(count(line) == 0, removed, "{case}: {line}");
+            assert_eq!(log_value(line) == 0.0, removed, "{case}: {line}");
         }
         assert_eq!(a[0] + a[1] == 0, removed, "{case}: {a:?}");
         assert_eq!(a, b, "{case}");

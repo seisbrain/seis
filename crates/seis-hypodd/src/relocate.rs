@@ -388,7 +388,8 @@ pub enum EventStatus {
     Unlinked,
     /// Data, but too few to link it into a cluster (OBSCC, OBSCT) (6).
     Isolated,
-    /// Lost all its data to the residual and distance cutoffs (7).
+    /// Lost all its data to the residual and distance cutoffs, or because
+    /// their weights were below 1e-5 ([`MIN_DATA_WEIGHT`]) (7).
     RemovedByCutoff,
     /// Relocated above the surface and removed (IAQ = 1) (8).
     AirQuake,
@@ -1492,8 +1493,11 @@ fn relocate_cluster(
                         post[l] -= pred;
                     }
                 }
-                let (rct, rcc) = class_rms(&obs, &post, &w.weight);
-                let (rct0, rcc0) = class_rms(&obs, &w.residual, &w.weight);
+                let live: Vec<usize> = (0..obs.len())
+                    .filter(|&l| state.usable(l, &obs[l]))
+                    .collect();
+                let (rct, rcc) = class_rms(&obs, &post, &w.weight, &live);
+                let (rct0, rcc0) = class_rms(&obs, &w.residual, &w.weight, &live);
                 log.rms_ct.push(rct);
                 log.rms_cc.push(rcc);
                 log.rms_ct_change
@@ -1502,7 +1506,7 @@ fn relocate_cluster(
                     .push(change(prev_rms_cc.unwrap_or(rcc0), rcc));
                 prev_rms_ct = Some(rct);
                 prev_rms_cc = Some(rcc);
-                let (rs, row) = station_rms_max(&obs, &post, &w.weight, st_rows.len());
+                let (rs, row) = station_rms_max(&obs, &post, &live, st_rows.len());
                 log.rms_station.push(rs);
                 log.rms_station_row
                     .push(row.map_or(NO_ROW, |s| st_rows[s] as i64));
@@ -1562,7 +1566,7 @@ fn relocate_cluster(
     let mut st_counts = vec![[0i64; 4]; st_rows.len()];
     let mut st_sq = vec![[0.0f64; 2]; st_rows.len()];
     for (l, o) in obs.iter().enumerate() {
-        if weights[l] == 0.0 || !state.usable(l, o) {
+        if !state.usable(l, o) {
             continue;
         }
         let (r1, r2) = ray_of[l];
@@ -1714,31 +1718,29 @@ fn compute_rays(
         .collect()
 }
 
-/// Weighted RMS (s) of the catalog and cross-correlation residuals.
-fn class_rms(obs: &[Obs], r: &[f64], w: &[f64]) -> (f64, f64) {
+/// Weighted RMS (s) of the catalog and cross-correlation residuals of the
+/// rows `live`, those of weight 0 included (PORTING.md, *Weight of 0*).
+fn class_rms(obs: &[Obs], r: &[f64], w: &[f64], live: &[usize]) -> (f64, f64) {
     let mut out = [0.0; 2];
     for (c, is_cc) in [(0, false), (1, true)] {
-        let (rr, ww): (Vec<f64>, Vec<f64>) = obs
+        let (rr, ww): (Vec<f64>, Vec<f64>) = live
             .iter()
-            .zip(r.iter().zip(w))
-            .filter(|(o, (_, wt))| o.cc == is_cc && **wt != 0.0)
-            .map(|(_, (a, b))| (*a, *b))
+            .filter(|&&l| obs[l].cc == is_cc)
+            .map(|&l| (r[l], w[l]))
             .unzip();
         out[c] = weighted_rms(&rr, &ww);
     }
     (out[0], out[1])
 }
 
-/// Largest per-station, per-class unweighted RMS residual (s) and its
-/// station (NaN and none without data).
-fn station_rms_max(obs: &[Obs], r: &[f64], w: &[f64], n_st: usize) -> (f64, Option<usize>) {
+/// Largest per-station, per-class unweighted RMS residual (s) of the rows
+/// `live` and its station (NaN and none without data).
+fn station_rms_max(obs: &[Obs], r: &[f64], live: &[usize], n_st: usize) -> (f64, Option<usize>) {
     let mut acc = vec![[(0.0f64, 0usize); 2]; n_st];
-    for (l, o) in obs.iter().enumerate() {
-        if w[l] != 0.0 {
-            let a = &mut acc[o.station][usize::from(o.cc)];
-            a.0 += r[l] * r[l];
-            a.1 += 1;
-        }
+    for &l in live {
+        let a = &mut acc[obs[l].station][usize::from(obs[l].cc)];
+        a.0 += r[l] * r[l];
+        a.1 += 1;
     }
     let mut best = (f64::NAN, None);
     for (s, a) in acc.iter().enumerate() {

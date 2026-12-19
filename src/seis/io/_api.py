@@ -438,10 +438,11 @@ def read_grid(source, format=None, **options) -> xr.DataArray | xr.Dataset:
     xarray.DataArray or xarray.Dataset
         A DataArray, or a Dataset for a file of several grids (a travel-time
         grid with its take-off angles, a NetCDF file of several variables).
-        Coordinates are in m (``depth`` below sea level); values are as the
-        file holds them, in the units of the grid type (``attrs["units"]``:
-        km/s for a NonLinLoc ``VELOCITY`` grid, m/s for
-        ``VELOCITY_METERS``, s for travel times).
+        Coordinates are in m (``depth`` below sea level), and values are SI
+        (``attrs["units"]``: m/s for velocities, s for travel times). The
+        NonLinLoc grid types whose files are in km are converted (see
+        `seis.io.grid.read_grid()`). One type is not SI: NonLinLoc's
+        ``PROB_DENSITY`` files hold a density per km³, read as it is.
 
     Raises
     ------
@@ -649,9 +650,10 @@ def write_grid(grid, path, format=None, **options) -> None:
     Parameters
     ----------
     grid : xarray.DataArray or xarray.Dataset
-        A grid (DataArray) or a Dataset of grids: coordinates in m, values
-        in the units of the grid type, written as they are (see
-        `read_grid()`).
+        A grid (DataArray) or a Dataset of grids: coordinates in m and
+        values in SI (see `read_grid()`). NonLinLoc files get NonLinLoc's
+        units (`seis.io.grid.write_grid()`), NetCDF and zarr the values as
+        they are.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix for text formats), or a binary file object

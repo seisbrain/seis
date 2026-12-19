@@ -3,6 +3,7 @@ and thread-count determinism."""
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from seis._seis import growclust as _gc
 from seis._seis.common import _data_address
 from shared import run_with_threads
 
+from seis.core.proj import Projection
 from seis.core.velocity import layer_nodes
 from seis.examples import DEFAULT_MODEL
 from seis.locate.growclust import TravelTimeTables, relocate_arrays
@@ -119,6 +121,63 @@ def test_unrepresentable_layouts_are_rejected(data, tables):
         run(dict(data, dt=np.ascontiguousarray(field)), tables)["events"]["depth"],
         run(data, tables)["events"]["depth"],
     )
+
+
+#: GrowClust3D's frame, in which ``tables`` select it.
+TMERC = Projection.from_proj("tmerc", "WGS84", 35.0, -117.0, 0.0)
+
+
+def colocated():
+    """Two events at one place, and which of their rows are P."""
+    a = dict(cluster_arrays(n_events=2)[0])
+    for key in ("latitude", "longitude", "depth"):
+        a[key] = np.full(2, a[key][0])
+    return a, a["phase"] == 0
+
+
+def test_mean_residuals_are_observed_less_predicted(tables):
+    """Two events at one place (every predicted dt 0) that do not merge
+    (``max_rms`` too small to accept them): the mean residuals are the mean
+    observed dt, P 0.01 s and S -0.01 s (regression: they had the opposite
+    sign), and 0 without data, not -0. GrowClust3D averages only the pairs
+    within one cluster: none, so NaN."""
+    a, p = colocated()
+    early = np.arange(len(p)) % 4 < 2
+    a["dt"] = np.where(p, np.where(early, 0.03, -0.01), np.where(early, -0.02, 0.0))
+    out = relocate_arrays(**a, tables=tables, max_rms=1e-4)
+    summary = out["summary"]
+    assert summary["n_relocated"] == 0
+    assert summary["mean_res_p"] == pytest.approx(0.01, abs=1e-12)
+    assert summary["mean_res_s"] == pytest.approx(-0.01, abs=1e-12)
+    rows = ("event_1", "event_2", "station", "phase", "dt", "cc")
+    only_p = {k: v[p] if k in rows else v for k, v in a.items()}
+    summary = relocate_arrays(**only_p, tables=tables, max_rms=1e-4)["summary"]
+    assert summary["mean_res_s"] == 0.0
+    assert math.copysign(1.0, summary["mean_res_s"]) == 1.0
+    summary = relocate_arrays(**a, tables=tables, max_rms=1e-4, projection=TMERC)[
+        "summary"
+    ]
+    assert math.isnan(summary["mean_res_p"]) and math.isnan(summary["mean_res_s"])
+
+
+@pytest.mark.parametrize("projection", [None, TMERC], ids=["growclust", "3d"])
+def test_mean_residuals_include_the_predictions(tables, projection):
+    """The two events merge: every dt 0.03 s but the first P (0.04 s) and
+    the first S (0.02 s) sets their origin times 0.03 s apart, so the
+    predicted dt is 0.03 s and the mean residuals are P 0.001 s and S
+    -0.001 s (the observed means less 0.03 s), in both algorithms."""
+    a, p = colocated()
+    dt = np.full(len(p), 0.03)
+    dt[np.flatnonzero(p)[0]] = 0.04
+    dt[np.flatnonzero(~p)[0]] = 0.02
+    out = relocate_arrays(
+        **dict(a, dt=dt), tables=tables, max_rms=0.1, projection=projection
+    )
+    summary = out["summary"]
+    assert summary["n_relocated"] == 2
+    np.testing.assert_allclose(out["events"]["time_offset"], [0.015, -0.015])
+    assert summary["mean_res_p"] == pytest.approx(0.001, abs=1e-12)
+    assert summary["mean_res_s"] == pytest.approx(-0.001, abs=1e-12)
 
 
 def test_outputs_are_moved_not_copied(data, tables):

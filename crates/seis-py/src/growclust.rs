@@ -602,7 +602,13 @@ fn into_dict<'py>(py: Python<'py>, out: Output, nq: usize) -> PyResult<Bound<'py
         "delta_latitude" => dlat,
         "delta_longitude" => dlon, "delta_depth" => ddep, distance, rms, rmed,
     );
-    let s = out.summary;
+    let mut s = out.summary;
+    // The crate keeps the original's mean residuals, observed less predicted
+    // t2 - t1 (its `tdif`, as its log prints them); of seis's t1 - t2 they
+    // are the negatives (`0.0 -` keeps the 0 of no data positive, and a
+    // NaN NaN).
+    s.mean_res_p = 0.0 - s.mean_res_p;
+    s.mean_res_s = 0.0 - s.mean_res_s;
     let summary = columns!(py, s;
         scalar n_events, scalar n_relocated, scalar n_pairs, scalar n_pairs_used,
         scalar n_dt_p, scalar n_dt_s, scalar rms_p, scalar rms_s, scalar mean_res_p,
@@ -729,7 +735,10 @@ impl<'py> Arrays<'py> {
 ///
 /// Returns a dict with column dicts ``events`` (one row per input event;
 /// lengths in m), ``clusters``, ``merges``, a ``summary``
-/// dict, ``bootstrap`` (None, or resampled locations of shape
+/// dict (``mean_res_p`` and ``mean_res_s``: the mean observed less
+/// predicted ``dt`` of the good P and S data, s, of every pair and 0
+/// without any; GrowClust3D's of the pairs within one cluster and NaN
+/// without any), ``bootstrap`` (None, or resampled locations of shape
 /// ``(nboot, n_events)`` and per-event statistics), ``datum``,
 /// ``warnings`` and ``settings`` (every parameter as resolved, named as the
 /// keywords; the grid parameters are those of the tables used). Missing values are NaN. With ``_debug_input_addresses``,

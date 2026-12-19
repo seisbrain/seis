@@ -1156,13 +1156,14 @@ def relocate_tables(
     time grows with the cube of the number of events; more than
     ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
-    All warnings subclass `HypoddWarning`; the skipped, missing-station and
-    not-relocated kinds also the shared kinds of `seis.core.warnings`. Objects
+    HypoDD's own warnings subclass `HypoddWarning`; the skipped, missing-station
+    and not-relocated kinds also the shared kinds of `seis.core.warnings`. The
+    warnings of what every program shares are not `HypoddWarning`: stations at
+    several positions (`seis.core.warnings.StationPositionWarning`), and objects
     that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
-    event, times out of range) are reported with its shared warnings, which are not
-    `HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
-    errors within the cluster. With SVD the error of parameter $n$ (m, or s for the
-    origin time) is
+    event, times out of range). The location errors are 1.96 sigma (95%
+    confidence) relative errors within the cluster. With SVD the error of
+    parameter $n$ (m, or s for the origin time) is
 
     $$
     e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad
@@ -1357,13 +1358,14 @@ def relocate(
     time grows with the cube of the number of events; more than
     ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
-    All warnings subclass `HypoddWarning`; the skipped, missing-station and
-    not-relocated kinds also the shared kinds of `seis.core.warnings`. Objects
+    HypoDD's own warnings subclass `HypoddWarning`; the skipped, missing-station
+    and not-relocated kinds also the shared kinds of `seis.core.warnings`. The
+    warnings of what every program shares are not `HypoddWarning`: stations at
+    several positions (`seis.core.warnings.StationPositionWarning`), and objects
     that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
-    event, times out of range) are reported with its shared warnings, which are not
-    `HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
-    errors within the cluster. With SVD the error of parameter $n$ (m, or s for the
-    origin time) is
+    event, times out of range). The location errors are 1.96 sigma (95%
+    confidence) relative errors within the cluster. With SVD the error of
+    parameter $n$ (m, or s for the origin time) is
 
     $$
     e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad

@@ -2647,6 +2647,12 @@ class TestUpdateChildren:
         pd.testing.assert_frame_equal(after.origins, want)
         for name in ("picks", "arrivals", "magnitudes", "events"):
             pd.testing.assert_frame_equal(getattr(after, name), getattr(before, name))
+        # A changed object has lists of its own.
+        new, old = (T.events_of(x)[0].origins[0] for x in (out, source))
+        assert new is not old and new.arrivals and new.comments
+        if kind == "pydantic":
+            assert new.arrivals is not old.arrivals
+            assert new.comments is not old.comments
         # The source is unchanged, and its unchanged objects are shared.
         pd.testing.assert_frame_equal(T.to_tables(source).origins, before.origins)
         if kind != "obspy":

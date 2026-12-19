@@ -230,7 +230,9 @@ def write_inputs(
     An event whose reference origin lacks a time, latitude, longitude or
     depth is left out of the event list, and its differential times with
     it (the original stops at a pair it has no event for), as
-    `seis.locate.growclust.relocate()` leaves it out.
+    `seis.locate.growclust.relocate()` leaves it out. The stations are those
+    of the other differential times: GrowClust's datum is their mean
+    elevation.
     """
     numbers = event_numbers(catalog)
     dt = check_differential_times(differential_times)
@@ -243,25 +245,6 @@ def write_inputs(
                 stacklevel=2,
             )
         dt = dt.assign(cc=np.nan)
-    stas = _station_rows(stations)
-    used = set(zip(dt["network"], dt["station"], strict=True))
-    stas = stas[
-        [(n, s) in used for n, s in zip(stas["network"], stas["station"], strict=True)]
-    ]
-    missing = used - set(zip(stas["network"], stas["station"], strict=True))
-    if missing:
-        warnings.warn(
-            f"No coordinates for {len(missing)} station(s); their differential "
-            f"times are dropped: {sorted(missing)[:10]}",
-            stacklevel=3,
-        )
-        keep = [
-            (n, s) not in missing
-            for n, s in zip(dt["network"], dt["station"], strict=True)
-        ]
-        dt = dt[keep]
-    codes = station_codes(zip(stas["network"], stas["station"], strict=True), 5)
-
     depths, located, listed = [], [], set()
     with open(os.path.join(workdir, "evlist.txt"), "w") as fh:
         for event, (key, number) in zip(catalog, numbers.items(), strict=True):
@@ -286,6 +269,25 @@ def write_inputs(
                 f"{_magnitude(event):.2f} 0.0 0.0 0.0 "
                 f"{number}\n"
             )
+    dt = dt[dt["event_id_1"].isin(listed) & dt["event_id_2"].isin(listed)]
+    stas = _station_rows(stations)
+    used = set(zip(dt["network"], dt["station"], strict=True))
+    stas = stas[
+        [(n, s) in used for n, s in zip(stas["network"], stas["station"], strict=True)]
+    ]
+    missing = used - set(zip(stas["network"], stas["station"], strict=True))
+    if missing:
+        warnings.warn(
+            f"No coordinates for {len(missing)} station(s); their differential "
+            f"times are dropped: {sorted(missing)[:10]}",
+            stacklevel=3,
+        )
+        keep = [
+            (n, s) not in missing
+            for n, s in zip(dt["network"], dt["station"], strict=True)
+        ]
+        dt = dt[keep]
+    codes = station_codes(zip(stas["network"], stas["station"], strict=True), 5)
     coords, elevations = {}, []
     with open(os.path.join(workdir, "stlist.txt"), "w") as fh:
         for row in stas.itertuples(index=False):
@@ -297,7 +299,6 @@ def write_inputs(
                 f"{row.elevation:.17g}\n"
             )
 
-    dt = dt[dt["event_id_1"].isin(listed) & dt["event_id_2"].isin(listed)]
     # GrowClust's rxcor (which min_cc selects on) is the correlation
     # coefficient as given, or 1.0 where none was measured (NaN), never
     # weight; the time written is dt less any origin time correction (which

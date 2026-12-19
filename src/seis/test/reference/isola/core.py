@@ -150,6 +150,8 @@ def invert(
     if mode == "fixed":
         raise ValueError("the fixed mode is not supported")
     w = np.ones((ns, 3)) if weights is None else np.asarray(weights, dtype=np.float64)
+    if w.shape != (ns, 3):
+        raise ValueError(f"weights: shape {w.shape}, not ({ns}, 3)")
     fmin = np.broadcast_to(np.asarray(freqmin, dtype=np.float64), (ns,))
     fmax = np.broadcast_to(np.asarray(freqmax, dtype=np.float64), (ns,))
     names = [f"S{i:02d}" for i in range(ns)]

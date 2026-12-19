@@ -170,9 +170,7 @@ def _receivers(inputs: Inputs, rows: pd.DataFrame, times: np.ndarray):
     moved = np.append(inputs.moved, False)[station]
     if moved.any():
         receiver[moved] = inputs.lookup.resolve(rows[moved], times[moved])
-    channels = inputs.lookup.channels
-    located = np.isfinite(channels[["latitude", "longitude"]]).all(axis=1)
-    found = np.append(located, False)[receiver]
+    found = np.append(inputs.lookup.located, False)[receiver]
     return np.where(found, station, -1), np.where(found, receiver, -1)
 
 

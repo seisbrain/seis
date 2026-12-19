@@ -33,6 +33,7 @@ from hypodd_helpers import (
     write_hypodd_files,
 )
 from obspy import UTCDateTime
+from obspy.core.event import Pick
 from obspy.geodetics import gps2dist_azimuth
 from seis._seis import hypodd as _hypodd
 from shared import (
@@ -290,10 +291,22 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
 def test_moved_stations_match(noisy, tmp_path):
     """A station whose first epoch is elsewhere: both programs place it
     where the epoch of its data puts it, select the same pairs and
-    relocate alike, with picks and with a differential time table."""
+    relocate alike, with picks and with a differential time table. A pick
+    of the old epoch that is no first arrival (PKP) does not place it, and
+    the picks of an event whose picks have no ids all count."""
     table = channel_table(noisy.inventory)
     first = table["station"] == table["station"][0]
     start = min(e.preferred_origin().time for e in noisy.catalog) - 60
+    noisy = replace(noisy, catalog=to_obspy(noisy.catalog))
+    picks = noisy.catalog[0].picks
+    for origin in noisy.catalog[0].origins:
+        origin.arrivals = []
+    for pick in picks:
+        pick.resource_id = None
+    picks.insert(
+        0, Pick(time=start - 60, phase_hint="PKP", waveform_id=picks[0].waveform_id)
+    )
+    assert picks[0].waveform_id.station_code == table["station"][0]
     old = table[first].assign(end_date=start.datetime)
     old["latitude"] += 0.1
     new = table.assign(start_date=table["start_date"].mask(first, start.datetime))

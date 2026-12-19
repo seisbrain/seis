@@ -321,3 +321,40 @@ def test_the_oracle_wrapper_writes_its_own_files():
     np.testing.assert_allclose(
         io.read_elemse_inputs(got, n_stations=1)[0, ..., 0], g, rtol=1e-6
     )
+
+
+def test_the_oracle_wrapper_runs_on_its_own_files(monkeypatch):
+    """`invert` and `elementary_seismograms` of the reference wrapper never
+    call this module's writers."""
+    from seis.test.reference.isola import core as ref
+
+    class Ran(Exception):
+        """The files in the program's directory."""
+
+    def run(name, *, cwd, **_):
+        raise Ran({p.name: p.read_bytes() for p in cwd.iterdir()})
+
+    monkeypatch.setattr(ref, "run_program", run)
+    for name in [n for n in vars(io) if n.startswith("write_")]:
+        monkeypatch.delattr(io, name)
+    data = np.zeros((2, 3, ref.MAX_SAMPLES))
+    elementary = np.zeros((1, 2, 3, 6, ref.MAX_SAMPLES))
+    kw = dict(dt=0.3, freqmin=[0.02, 0.03], freqmax=[0.08, 0.1])
+    weights = np.array([[1.0, 0.5, 0.0], [1.0] * 3])
+    with pytest.raises(Ran) as ran:
+        ref.invert(data, elementary, weights=weights, **kw)
+    files = ran.value.args[0]
+    assert files["allstat.dat"] == REFERENCE_FILES["allstat"]
+    assert set(files) == {
+        *("allstat.dat", "inpinv.dat", "mechan.dat", "elemse01.dat"),
+        *("S00raw.dat", "S01raw.dat"),
+    }
+    for wrong in (weights[:, :2], np.ones((2, 4)), np.ones(3)):
+        with pytest.raises(ValueError, match="weights: shape"):
+            ref.invert(data, elementary, weights=wrong, **kw)
+    model = pd.DataFrame(
+        {"top": [0.0], "vp": [5000.0], "vs": [2900.0], "density": [2500.0]}
+    ).assign(qp=300.0, qs=150.0)
+    with pytest.raises(Ran) as ran:
+        ref.elementary_seismograms(model, north=1e4, east=0.0, depth=5e3, dt=0.3)
+    assert b"5.000        2.900" in ran.value.args[0]["crustal.dat"]

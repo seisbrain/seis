@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt_
 import os
+import re
 import warnings
 from collections.abc import Iterable, Sequence
 from typing import Any, cast
@@ -151,6 +152,11 @@ def _weight_text(w: float, width: int) -> str:
     return f"{np.format_float_positional(w):>{width}}"
 
 
+#: The first-arrival hints: P or S in either case, or a capital with a
+#: crustal path (Pg, Sn, P*, ...).
+_FIRST_ARRIVAL = re.compile(r"[PpSs]|[PS][gnbGNB*]")
+
+
 class _Stations:
     """
     The stations of the run files: each network and station under one code,
@@ -214,12 +220,12 @@ class _Stations:
 
 
 def _phase_file(events, objects, stations: _Stations) -> tuple[str, int]:
-    """phase.dat of the first P and S pick per event, station and phase at
-    the known stations, read from the ObsPy events: a repeated pick
-    resource id keeps its first pick (before any selection), a pick without
-    a phase hint takes the phase of the last arrival of the reference origin
-    that names it, and every pick that arrival's time_weight (1 without
-    one); and the number of picks written."""
+    """phase.dat of the first P and S pick per event, station and phase
+    (first arrivals: no pP or PKP) at the known stations, read from the ObsPy
+    events: a repeated pick resource id keeps its first pick (before any
+    selection), a pick without a phase hint takes the phase of the last
+    arrival of the reference origin that names it, and every pick that
+    arrival's time_weight (1 without one); and the number of picks written."""
     text, written = [], 0
     for e in events.itertuples():
         text.append(_phase_header(e))
@@ -228,15 +234,16 @@ def _phase_file(events, objects, stations: _Stations) -> tuple[str, int]:
         seen, ids = set(), set()
         for pick in event.picks:
             rid = id_string(pick.resource_id)
-            if rid in ids:
+            if rid and rid in ids:
                 continue
             ids.add(rid)
-            arrival = arrivals.get(rid)
+            arrival = arrivals.get(rid) if rid else None
             hint = pick.phase_hint or (arrival.phase if arrival else None) or ""
-            phase = hint.strip()[:1].upper()
+            hint = hint.strip()
             wid = pick.waveform_id
-            if phase not in ("P", "S") or pick.time is None or wid is None:
+            if not _FIRST_ARRIVAL.fullmatch(hint) or pick.time is None or wid is None:
                 continue
+            phase = hint[0].upper()
             key = (wid.network_code or "", wid.station_code or "")
             channel = (wid.location_code or "", wid.channel_code or "")
             if not stations.use(*key, *channel, pick.time):

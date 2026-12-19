@@ -17,6 +17,7 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import xarray as xr
 from nll_helpers import epicentral_m, is_mapped
@@ -532,11 +533,14 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
     standard deviation, at a level just below 100 % too), the reference
     wrapper writes exactly the picks and errors the rewrite locates with
     (missing and 0 take the default; an infinite or negative value leaves
-    the pick out).
+    the pick out, as no time does). A pick left out does not place its
+    station either: the first event's first two are in an epoch of their
+    station at another position.
     """
-    from obspy.core.event import QuantityError
+    from obspy.core.event import Pick, QuantityError
 
     from seis.core import tables as T
+    from seis.core.stations import channel_table
     from seis.locate.nonlinloc._catalog import collect
 
     ds = make_synthetic(n_events=2, seed=11)
@@ -559,10 +563,39 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
     for event in cat:
         for k, pick in enumerate(event.picks):
             pick.time_errors = rules[k % len(rules)].copy()
+    here = cat[0].picks[0].waveform_id
+    start = min(p.time for e in cat for p in e.picks) - 60
+    for error in (-0.1, math.inf):
+        cat[0].picks.insert(
+            0,
+            Pick(
+                time=start - 60,
+                phase_hint="P",
+                waveform_id=here,
+                time_errors=QuantityError(uncertainty=error),
+            ),
+        )
+    cat[1].picks.append(Pick(phase_hint="P", waveform_id=here))
+    table = channel_table(ds.inventory)
+    first = table["station"] == here.station_code
+    old = table[first].assign(end_date=start.datetime, latitude=table["latitude"] + 1)
+    new = table.assign(start_date=table["start_date"].mask(first, start.datetime))
+    stations = pd.concat([old, new])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        reference_locate(cat, ds.inventory, ds.model, workdir=tmp_path)
-        port, _ = collect(T.to_tables(cat, need_origin=False), ds.inventory, 0.05)
+        reference_locate(cat, stations, ds.model, workdir=tmp_path)
+        port, grids = collect(T.to_tables(cat, need_origin=False), stations, 0.05)
+    words = [s.split() for s in (tmp_path / "nll_P.in").read_text().splitlines()]
+    placed = {w[1]: float(w[3]) for w in words if w[:1] == ["GTSRCE"]}
+    label = port["label"][port["station"] == here.station_code].iloc[0]
+    assert placed[label] == pytest.approx(table["latitude"][first].iloc[0], abs=1e-6)
+    # Both place the other picked stations alike too (the rewrite's grids
+    # also cover the stations without a pick).
+    assert placed.keys() == set(port["label"])
+    for row in grids.drop_duplicates(["network", "station", "location"]).itertuples():
+        key = G.station_label(row.network, row.station, row.location)
+        if key in placed:
+            assert placed[key] == pytest.approx(row.latitude, abs=1e-6)
     obs = nll.io.read_obs(tmp_path / "seis.obs")
     event = np.repeat(np.arange(len(obs["offsets"]) - 1), np.diff(obs["offsets"]))
     reference = {
@@ -580,8 +613,9 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
     assert reference.keys() == rewrite.keys()
     # rules 3-5 (negative, infinite) leave their picks out
     out = (3, 4, 5)
-    skipped = sum(k % len(rules) in out for e in cat for k in range(len(e.picks)))
-    assert len(rewrite) == sum(len(e.picks) for e in cat) - skipped > 0
+    n = [len(cat[0].picks) - 2, len(cat[1].picks) - 1]
+    skipped = sum(k % len(rules) in out for m in n for k in range(m))
+    assert len(rewrite) == sum(n) - skipped > 0
     for key, err in rewrite.items():
         assert reference[key] == pytest.approx(err, rel=1e-3), key
     errors = set(np.round(list(rewrite.values()), 6))

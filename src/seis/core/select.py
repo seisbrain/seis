@@ -112,7 +112,10 @@ def usable_origins(
         else ~np.isfinite(origins[name].to_numpy(dtype=np.float64))
         for name in require
     }
-    return origins, ~np.logical_or.reduce(list(missing.values())), missing
+    usable = np.ones(len(origins), dtype=bool)
+    for lacks in missing.values():
+        usable &= ~lacks
+    return origins, usable, missing
 
 
 FIRST_ARRIVALS = {"P": "P", "p": "P", "S": "S", "s": "S"} | {
@@ -542,17 +545,15 @@ def located_picks(tables, stations: StationsLike, *, phases=("P", "S")) -> Locat
     picks = picks.iloc[np.argsort(picks["event"].to_numpy(), kind="stable")]
     lookup = StationLookup(stations)
     receiver = lookup.resolve(picks, picks["time"])
-    # (A receiver with a NaN latitude has no coordinates.)
-    found = np.append(lookup.channels["latitude"].notna(), False)[receiver]
     reported, sigma, invalid = pick_errors(picks)
     return LocatedPicks(
         picks=picks,
         channels=lookup.channels,
-        receiver=np.where(found, receiver, -1),
+        receiver=receiver,
         reported=reported,
         sigma=sigma,
         problem=np.select(
-            [picks["time"].isna(), ~found, invalid],
+            [picks["time"].isna(), receiver < 0, invalid],
             ["time", "station", "uncertainty"],
             default="",
         ),

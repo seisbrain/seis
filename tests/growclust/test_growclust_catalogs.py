@@ -672,6 +672,13 @@ def test_reference_inputs_leave_out_unusable_origins(dataset, tmp_path):
         setattr(event.preferred_origin(), name, None)
     dts = catalog_differential_times(dataset.catalog)
     dts = dts[dts["event_id_2"].isin([str(e.resource_id) for e in cat])]
+    # One station only has data of events left out: it is not a station of the
+    # run, nor in the mean elevation that is GrowClust's datum.
+    bad = [str(e.resource_id) for e in cat[2:5]]
+    lost = dts["event_id_1"].isin(bad) | dts["event_id_2"].isin(bad)
+    only = dts["station"].iloc[0]
+    dts = dts[lost | (dts["station"] != only)]
+    assert (dts["station"] == only).any()
     with pytest.warns(aw.MissingCorrelationWarning):
         numbers, max_depth, _ = write_inputs(
             tmp_path,
@@ -697,6 +704,9 @@ def test_reference_inputs_leave_out_unusable_origins(dataset, tmp_path):
     ]
     assert max_depth == max(first.depth, last.depth, 2500.0) / 1000.0
     assert list(numbers.values()) == [1, 2, 3, 4, 5, 6]
+    listed = [s.split()[0] for s in (tmp_path / "stlist.txt").read_text().splitlines()]
+    kept = set(dts["station"][~lost])
+    assert sorted(listed) == sorted(kept) and only not in kept
     text = (tmp_path / "xcordata.txt").read_text().splitlines()
     assert [t for t in text if t.startswith("#")] == [
         "# 1 2 0.0",

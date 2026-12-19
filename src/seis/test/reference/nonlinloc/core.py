@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 from obspy import Catalog
 from obspy.core.event import ResourceIdentifier
@@ -69,6 +70,23 @@ def _layer_lines(model: xr.Dataset, z_top: float) -> list[str]:
         depth = min(d, z_top) if i == 0 else d
         lines.append(f"LAYER {depth:.4f} {vp:.4f} 0.0 {vs:.4f} 0.0 2.7 0.0")
     return lines
+
+
+def _usable(picks: pd.DataFrame) -> pd.DataFrame:
+    """
+    The picks `seis.locate.nonlinloc.locate` uses: those with a time and
+    without an infinite or negative uncertainty. The others get one warning,
+    and have no part in the grids and the stations.
+    """
+    uncertainty = picks["uncertainty"].to_numpy(dtype=np.float64)
+    bad = picks["time"].isna() | np.isinf(uncertainty) | (uncertainty < 0)
+    if bad.any():
+        warnings.warn(
+            f"{int(bad.sum())} pick(s) without a time or with an infinite or "
+            f"negative time uncertainty skipped: {picks['pick_id'][bad].tolist()[:10]}",
+            stacklevel=3,
+        )
+    return picks[~bad]
 
 
 def _size_grid(lookup, picks, catalog, margin_km, max_depth_km) -> Grid:
@@ -179,7 +197,6 @@ def write_observations(path, catalog, picks, lookup, default_uncertainty) -> tup
     pick_ids: dict[tuple[int, str, str], str] = {}
     blocks = []
     missing = set()
-    invalid: list[str] = []
     for index, _event in enumerate(catalog):
         lines = [f"PUBLIC_ID {index + 1}"]
         for row in picks[picks["event_index"] == index].itertuples(index=False):
@@ -200,18 +217,6 @@ def write_observations(path, catalog, picks, lookup, default_uncertainty) -> tup
                     (coords.depth or 0.0) / 1000.0,
                 ),
             )
-            # seis.locate.nonlinloc.locate's rule: the shared derived
-            # uncertainty as one standard deviation (pick_table); missing (NaN)
-            # or 0 takes the default, an infinite or negative value leaves the
-            # pick out
-            unc = row.uncertainty
-            if (
-                unc is not None
-                and not np.isnan(unc)
-                and not (np.isfinite(unc) and unc >= 0)
-            ):
-                invalid.append(str(row.pick_id))
-                continue
             key = (index + 1, label, row.phase)
             if key in pick_ids:
                 warnings.warn(
@@ -222,7 +227,11 @@ def write_observations(path, catalog, picks, lookup, default_uncertainty) -> tup
                 continue
             pick_ids[key] = row.pick_id
             t = row.time
-            if unc is None or np.isnan(unc) or unc == 0:
+            # seis.locate.nonlinloc.locate's rule: the shared derived
+            # uncertainty as one standard deviation (pick_table); missing (NaN)
+            # or 0 takes the default
+            unc = row.uncertainty
+            if np.isnan(unc) or unc == 0:
                 unc = default_uncertainty
             sec = t.second + t.microsecond / 1e6
             lines.append(
@@ -237,12 +246,6 @@ def write_observations(path, catalog, picks, lookup, default_uncertainty) -> tup
         warnings.warn(
             f"No coordinates for {len(missing)} channel(s), their picks are "
             f"skipped: {sorted(missing)[:10]}",
-            stacklevel=3,
-        )
-    if invalid:
-        warnings.warn(
-            f"{len(invalid)} pick(s) with an infinite or negative time "
-            f"uncertainty skipped: {invalid[:10]}",
             stacklevel=3,
         )
     with open(path, "w") as fh:
@@ -351,7 +354,7 @@ def locate(
     """
     catalog = to_obspy(catalog)  # (an ordinary copy, to add origins to)
     lookup = StationLookup(stations)
-    picks = pick_table(catalog, need_origin=False)
+    picks = _usable(pick_table(catalog, need_origin=False))
     if picks.empty:
         return to_catalog(catalog)
     # the control file's km, from the keywords' m

@@ -231,9 +231,10 @@ def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
     ``depth`` (m above sea level; a missing depth counts as 0, a missing
     elevation gives NaN).
 
-    Every program places receivers at this elevation; programs with one
-    elevation per station take it from the station's channel (see
-    `first_channels()`).
+    Every program places receivers at this elevation. Programs with one
+    elevation per station take it from the station's first channel
+    (`first_channels()`), except HypoDD, which takes the receiver of the
+    station's first datum.
 
     Parameters
     ----------
@@ -391,6 +392,8 @@ class StationLookup:
     def __init__(self, stations: StationsLike):
         self.channels = channel_table(stations)
         ch = self.channels
+        #: Whether each channel has a finite latitude and longitude.
+        self.located = np.isfinite(ch[["latitude", "longitude"]]).all(axis=1)
         self._xyz = _xyz(ch)
         start = ch["start_date"].to_numpy().view(np.int64)
         end = ch["end_date"].to_numpy().view(np.int64)
@@ -507,8 +510,9 @@ class StationLookup:
         -------
         numpy.ndarray
             Each row's row of ``self.channels`` (int64), -1 where none
-            matches or the candidates are at several positions (those give
-            one `seis.core.warnings.StationPositionWarning`). A row whose
+            matches, the one that does has no finite latitude and
+            longitude, or the candidates are at several positions (those
+            give one `seis.core.warnings.StationPositionWarning`). A row whose
             channel and location have no epoch at its time, but its
             station has, gets the station's receiver at that time, with
             one `seis.core.warnings.StationPositionWarning`.
@@ -565,7 +569,7 @@ class StationLookup:
             moved,
             noun="channel(s)",
         )
-        return out
+        return np.where(np.append(self.located, False)[out], out, -1)
 
     def join_with_positions(
         self, rows: pd.DataFrame, times=None

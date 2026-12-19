@@ -177,6 +177,8 @@ class TestSelect:
         _, usable, missing = select.usable_origins(t, ("latitude",))
         assert usable.tolist() == [True, False, False, True, True]
         assert list(missing) == ["latitude"]
+        _, usable, missing = select.usable_origins(t, ())
+        assert usable.tolist() == [True] * 5 and missing == {}
 
     @pytest.mark.parametrize("wanted", ["other", "unknown"])
     def test_preferred_ids_are_looked_up_in_the_event(self, wanted):
@@ -1090,6 +1092,24 @@ class TestEpochs:
         # a time outside every epoch: both positions are candidates
         with pytest.warns(aw.StationPositionWarning):
             assert lookup.get("XX", "A", "", "HHZ", UTCDateTime(1990, 1, 1)) is None
+
+    @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+    @pytest.mark.parametrize("column", ["latitude", "longitude"])
+    def test_a_channel_without_coordinates_is_no_receiver(self, column, value):
+        """In every program: a missing or infinite latitude or longitude."""
+        from seis.core.stations import StationLookup
+
+        table = _channels(
+            station=["A", "B"], channel="HHZ", latitude=40.0, longitude=10.0
+        )
+        table.loc[0, column] = value
+        rows = _rows(("", "HHZ"), ("", "HHZ")).assign(station=["A", "B"])
+        lookup = StationLookup(table)
+        assert lookup.resolve(rows).tolist() == [-1, 1]
+        assert lookup.located.tolist() == [False, True]
+        assert lookup.get("XX", "A", "", "HHZ") is None
+        assert select.missing_stations(rows, table) == ["XX.A"]
+        assert select.join_stations(rows, table)["station"].tolist() == ["B"]
 
     def test_location_without_epoch_at_the_time_falls_back_to_the_station(self):
         """A pick whose location code has channels only in later epochs (at

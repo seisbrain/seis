@@ -1761,7 +1761,11 @@ def update_children(source, name: str, changes: Mapping[str, Mapping[str, Callab
         for i, rid in enumerate(ids):
             if rid in wanted:
                 old, new = objects[i], wanted.pop(rid)(objects[i])
-                objects[i] = old.replace(**new) if obspy else _objects.updated(old, new)
+                objects[i] = (
+                    old.replace(**new)
+                    if obspy
+                    else _objects.updated(old, _objects.own_lists(old, new))
+                )
         if not obspy:
             lists = _objects.own_lists(event, {name: objects})
             out.append(_objects.updated(event, lists))

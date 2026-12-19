@@ -90,7 +90,7 @@ def prepare(
     kind, ns, usable = usable_picks(picks["phase_hint"], picks["time"])
     lookup = StationLookup(stations)
     joined, receiver = lookup.join_with_positions(picks, picks["time"])
-    located = joined["latitude"].notna().to_numpy()
+    located = receiver >= 0
     aw.warn_events(
         missing,
         "without coordinates left out",

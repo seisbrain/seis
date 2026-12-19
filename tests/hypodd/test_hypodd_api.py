@@ -503,6 +503,38 @@ def test_a_station_without_coordinates_is_missing(dataset):
         assert table["station"][0] not in set(dt["station"]) and len(dt)
 
 
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+@pytest.mark.parametrize("column", ["latitude", "longitude"])
+def test_data_of_a_station_without_coordinates(dataset, column, value):
+    """Differential times at a station without coordinates are left out as
+    those of one that is not listed: the same warnings, locations and counts
+    of the data read and dropped."""
+    table = channel_table(dataset.inventory)
+    first = table["station"] == table["station"][0]
+    dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
+    dt.loc[dt.index[dt["station"] == table["station"][0]][0], "weight"] = -1.0
+    got = []
+    for stations in (
+        table[~first],
+        table.assign(**{column: table[column].mask(first, value)}),
+    ):
+        with pytest.warns(hypodd.HypoddWarning) as record:
+            frame = hypodd.relocate_tables(
+                dataset.catalog,
+                stations,
+                dataset.model,
+                differential_times=dt,
+                **SMALL,
+            )
+        got.append((frame, [(w.category, str(w.message)) for w in record]))
+    (want, expected), (frame, messages) = got
+    pd.testing.assert_frame_equal(frame, want)
+    assert frame.attrs["selection"] == want.attrs["selection"]
+    assert frame.attrs["selection"]["bad_station"] == 0
+    assert messages == expected
+    assert [c for c, _ in messages] == [hypodd.MissingStationWarning]
+
+
 def _relocated_with(monkeypatch, dataset, edit=None):
     """`relocate_tables` of ``dataset``, and the `relocate_arrays` result it
     used, after ``edit`` (in place) when given."""

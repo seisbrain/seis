@@ -28,8 +28,9 @@
 //! (on by the same rule as ``SEIS_GOLDEN_EXACT``), which rewrites the
 //! fixtures and prints [`GOLDEN`] (replace it with the printed table),
 //! stating in the change why the results moved. The digests were generated
-//! from the crate before the kernel optimizations (commit 0893d745) and
-//! have not changed since.
+//! from the crate before the kernel optimizations (commit 0893d745). Only
+//! the default mode of `crh_header_trial` has changed since: free trial
+//! depths near a layer top start below it (`PORTING.md`).
 
 mod common;
 
@@ -316,7 +317,7 @@ const GOLDEN: &[(&str, [u64; 2])] = &[
     ("crl", [0x79087ede9b4d3ef9, 0xc6afba1eef0896c6]),
     ("crv", [0xd6eaf7ef2bfefc4b, 0x4eab36fd5bfd6a14]),
     ("crh_pos_delays", [0x8fba92875d4017cb, 0x0eb9bd490c52dffe]),
-    ("crh_header_trial", [0xacbe292d0db79a63, 0x2eb0546ee7286d9d]),
+    ("crh_header_trial", [0x147677248126f504, 0x2eb0546ee7286d9d]),
     ("crh_fixed_depth", [0x7c2a4e99c7318fd0, 0x446d437570cf5b30]),
 ];
 

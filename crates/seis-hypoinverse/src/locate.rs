@@ -513,7 +513,12 @@ impl Event<'_, '_> {
         } else {
             first.time - 2.0
         };
-        let mut z = z0;
+        let mut z = if depfix || cfg.legacy_hypoinverse141 {
+            z0
+        } else {
+            let s_readings = self.obs.iter().any(|o| o.phase == Phase::S);
+            start_depth(self.model, s_readings, z0)
+        };
 
         let mut n = if cfg.max_iterations == 0 { 4 } else { 3 };
         let mut itr: i64 = 0;
@@ -1016,6 +1021,38 @@ fn largest_gap(mut az: Vec<f64>) -> f64 {
     gap
 }
 
+/// A free trial depth this close to a layer top (km) is moved below it;
+/// 1 mm more, so that the depths 0.2 km from a top count however they round.
+const NEAR_TOP: f64 = 0.2 + 1e-6;
+
+/// How far below the layer top (km), or half of a layer thinner than 1 km.
+const BELOW_TOP: f64 = 0.5;
+
+/// The depth (km) from which the iterations of a free trial depth `z0`
+/// start: below the deepest layer top within [`NEAR_TOP`] of it, else `z0`.
+/// The tops are those of the P model and, for an event with `s_readings`, of
+/// the S model.
+///
+/// Deviation: the original starts at `z0`. From a source on a layer top or
+/// just below it the direct rays to distant stations are nearly horizontal,
+/// with a depth derivative of 0, and the depth may never move; from one just
+/// above, the first step may end there.
+fn start_depth(model: &CrustModel, s_readings: bool, z0: f64) -> f64 {
+    let p = model.p.layer_tops();
+    let s = match &model.s {
+        SModel::Model(s) if s_readings => s.layer_tops(),
+        _ => &[],
+    };
+    // the top of the first layer is the surface
+    let tops = || p.iter().chain(s).copied().filter(|&t| t > 0.0);
+    let near = tops().filter(|t| (z0 - t).abs() <= NEAR_TOP);
+    let Some(top) = near.max_by(f64::total_cmp) else {
+        return z0;
+    };
+    let next = tops().filter(|&t| t > top).fold(f64::INFINITY, f64::min);
+    top + BELOW_TOP.min(0.5 * (next - top))
+}
+
 /// Depth, hypocenter and origin-time fix flags of an event (`hyphs.for`).
 /// `X` and `O` fix the depth. Fixing the hypocenter needs a trial
 /// epicenter; `O` also needs a trial origin time, without which nothing
@@ -1066,6 +1103,7 @@ pub(crate) fn quality(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{LayeredModel, VelocityModel};
     use proptest::prelude::*;
 
     #[test]
@@ -1076,6 +1114,44 @@ mod tests {
         assert_eq!(quality(0.2, 120.0, 2.0, 4.0, 20, 8.0, 9.0), b'B');
         assert_eq!(quality(0.4, 170.0, 4.0, 9.0, 20, 8.0, 30.0), b'C');
         assert_eq!(quality(0.9, 300.0, 9.0, 9.0, 3, 8.0, 80.0), b'D');
+    }
+
+    #[test]
+    fn free_depths_near_a_layer_top_start_below_it() {
+        let layered = |tops: &[f64]| {
+            let v: Vec<f64> = (0..tops.len()).map(|k| 4.0 + 0.5 * k as f64).collect();
+            let m = LayeredModel::new(ndarray::aview1(&v), ndarray::aview1(tops)).unwrap();
+            VelocityModel::Layered(m)
+        };
+        let p = layered(&[0.0, 4.0, 4.6, 15.0]);
+        let one = CrustModel::with_ratio(p.clone(), 1.73);
+        for (z0, z) in [
+            (0.0, 0.0),
+            (3.799, 3.799),
+            (3.8, 4.3), // half of the 0.6 km layer
+            (4.0, 4.3),
+            (4.2, 4.3),
+            (4.21, 4.21),
+            (4.3, 4.3),
+            (4.7, 5.1),
+            (14.9, 15.5),
+            (15.0, 15.5),
+            (15.2, 15.5),
+            (15.201, 15.201),
+        ] {
+            assert!((start_depth(&one, true, z0) - z).abs() < 1e-12, "{z0}");
+        }
+        // so do depths 0.2 km from a top whose difference rounds up
+        let five = CrustModel::with_ratio(layered(&[0.0, 5.0]), 1.73);
+        assert_eq!(start_depth(&five, true, 4.8), 5.5);
+        assert_eq!(start_depth(&five, true, 5.2), 5.5);
+        // the tops of the S model count as well, for events with S readings;
+        // the deepest near one wins
+        let two = CrustModel::with_s_model(p, layered(&[0.0, 8.0, 15.1]));
+        assert_eq!(start_depth(&two, true, 8.0), 8.5);
+        assert_eq!(start_depth(&two, true, 15.0), 15.1 + 0.5);
+        assert_eq!(start_depth(&two, false, 8.0), 8.0);
+        assert_eq!(start_depth(&two, false, 15.0), 15.5);
     }
 
     #[test]

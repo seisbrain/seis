@@ -255,7 +255,10 @@ def locate_arrays(
         origin time (given both); 2 and 3 otherwise fix only the depth.
     trial_depth : float or sequence of float, default 5000.0
         Trial depth (m, model depth); with several, the best result is kept
-        [ZTR].
+        [ZTR]. A depth within 200 m of a layer top of the model, also one
+        from an event's own origin, starts 500 m below that top (half of a
+        layer thinner than 1 km), because a start at a layer top can trap
+        the depth. Fixed depths and ``legacy_hypoinverse141`` start as given.
     fix_depth : bool, default False
         Hold each depth fixed at its trial depth [ZTR fix flag].
     min_stations : int, default 4
@@ -333,7 +336,8 @@ def locate_arrays(
         ``"#"``, ``"-"``, ``"X"`` or ``"O"``, see `REMARKS`) and quality
         (``"A"`` to ``"D"``, blank when not located) as pyarrow string arrays,
         stopped_far (iterations stopped because the second closest station
-        was beyond ``d2far``) and trial_depth (m, model depth). Per pick,
+        was beyond ``d2far``) and trial_depth (m, model depth, as given).
+        Per pick,
         in input order: pick_skipped, pick_residual (s), pick_weight,
         pick_distance (m), pick_azimuth (degrees clockwise from north,
         station seen from the epicenter), pick_takeoff (degrees from the
@@ -611,7 +615,10 @@ def locate(
         Each arrival's ``time_correction`` is its delay (none where 0).
     trial_depth : float or sequence of float, default 5000.0
         Trial depth (m, model depth); with several, the best result is kept
-        [ZTR].
+        [ZTR]. A depth within 200 m of a layer top of the model, also one
+        from an event's own origin, starts 500 m below that top (half of a
+        layer thinner than 1 km), because a start at a layer top can trap
+        the depth. Fixed depths and ``legacy_hypoinverse141`` start as given.
     fix_depth : bool, default False
         Hold each depth fixed at its trial depth [ZTR fix flag].
     min_stations : int, default 4

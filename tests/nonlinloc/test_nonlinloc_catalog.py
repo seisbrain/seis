@@ -457,6 +457,34 @@ def test_search_info_is_a_text_column(synthetic, two):
     assert info[0].as_py() == text[0] == info.to_pylist()[0]
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("num_scatter", [200, 0])
+def test_search_info_is_in_metres(synthetic, two, num_scatter, legacy):
+    """The lengths of ``search_info`` and of the origins' comments are m
+    and m³, rebuilt from the pdf's cells: the smallest node side, the
+    integral of the likelihood relative to its maximum, and the scatter
+    volume, that integral over the cells sampled, the likeliest first."""
+    kw = dict(keep_pdf=True, num_scatter=num_scatter, legacy_nonlinloc=legacy)
+    out, res = with_arrays(quiet_locate, two, synthetic, **kw)
+    for k, text in enumerate(res["search_info"].to_pylist()):
+        fields = text.split()
+        info = dict(zip(fields[1::2], fields[2::2], strict=True))
+        pdf = res["pdf"][res["pdf_event"] == k]
+        sides, density = pdf[:, 3:6], np.exp(pdf[:, 6])  # (m, m⁻³)
+        smallest = [float(v) for v in info["smallestNodeSide"].split("/")]
+        np.testing.assert_allclose(smallest, sides.min(axis=0), rtol=0, atol=5e-7)
+        integral = float(info["oct_tree_integral"])
+        assert integral * density.max() == pytest.approx(1.0, rel=1e-6)
+        if num_scatter:
+            cells = integral * density * sides.prod(axis=1)  # (m³, by likelihood)
+            sampled = np.cumsum(cells[::-1])
+            volume = float(info["scatter_volume"])
+            assert np.abs(sampled / volume - 1.0).min() < 2e-6
+        else:
+            assert "scatter_volume" not in info
+        assert text in out[k].preferred_origin().comments[0].text
+
+
 def new_origin_times(out, res, positions) -> None:
     """Each result row's event (at ``positions`` of the catalog) holds the
     new origin of that row, and only those events are located."""

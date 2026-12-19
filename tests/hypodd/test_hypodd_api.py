@@ -776,6 +776,35 @@ def test_negative_weights_of_the_core_table_are_named(dataset):
     assert "(|w1| + |w2|) / 2" in text and "abs(weight)" in text
 
 
+def test_light_table_weights_are_dropped_with_a_warning(dataset):
+    """A deliberate difference (PORTING.md, *Light table weights are dropped
+    at reading*): seis drops differential times with a negative weight, or
+    one above 0 but below 1e-5, when it reads them, and names them in one
+    DataDroppedWarning; the original keeps them until its first iteration
+    set with a cutoff. Rows of weight 0 are dropped without a warning."""
+    catalog = to_obspy(dataset.catalog)
+    args = (catalog, dataset.inventory, dataset.model)
+    table = core_dt(catalog)
+    assert len(table) > 6
+    weight = table["weight"].to_numpy().copy()
+    weight[:2] = -0.5
+    weight[2:5] = 9e-6
+    weight[5] = 0.0
+    with pytest.warns(hypodd.HypoddWarning) as record:
+        frame = hypodd.relocate_tables(
+            *args, differential_times=table.assign(weight=weight), **SMALL
+        )
+    (dropped,) = [w for w in record if w.category is hypodd.DataDroppedWarning]
+    text = str(dropped.message)
+    assert text.startswith("2 differential time(s) with a negative weight not used")
+    assert "; 3 differential time(s) with a weight above 0 but below 1e-5" in text
+    # The same result as without those six rows.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", hypodd.DataDroppedWarning)
+        kept = hypodd.relocate_tables(*args, differential_times=table.iloc[6:], **SMALL)
+    pd.testing.assert_frame_equal(frame, kept)
+
+
 def test_empty_and_unusable_catalogs(dataset):
     from obspy import Catalog
 
@@ -1315,7 +1344,9 @@ def test_type_weights_of_minus_nine_are_announced(dataset):
     match = r"set\(s\) 2 give a type weight"
     with pytest.warns(hypodd.HypoddWarning, match=match) as w:
         dd(hypodd.relocate_tables, *args, iterations=minus_nine)
-    assert "weigh 999" in str(w[0].message) and "Give 0" in str(w[0].message)
+    text = str(w[0].message)
+    assert "weigh 999. Give 0" in text
+    assert "any cutoff, WRCC, WDCC, WRCT or WDCT, removes data of either" in text
     cc = hypodd.ph2dt_differential_times(*args[:2], min_links=2, max_distance=200000.0)
     with pytest.warns(hypodd.HypoddWarning, match=r"set\(s\) 1 give a type weight"):
         hypodd.relocate_tables(

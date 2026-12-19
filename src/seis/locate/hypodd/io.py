@@ -618,8 +618,9 @@ def read_inputs(path) -> dict:
 
     A cluster selection (CID k) is relocating every cluster and keeping
     those rows of the result whose ``cluster`` is k: clusters are numbered
-    from the same data either way (largest first) and each is relocated on
-    its own, so cluster k comes out the same. An event selection (ID
+    from the same data either way (largest first; those of one size by their
+    events' ids, in whose order the events are returned) and each is
+    relocated on its own, so cluster k comes out the same. An event selection (ID
     lines) is relocating only those events: keep their rows of
     ``catalog["events"]`` and the rows of ``differential_times`` whose two
     events are among them. `seis.locate.hypodd.relocate_arrays()` takes both
@@ -651,7 +652,12 @@ def read_inputs(path) -> dict:
         return path.parent / name
 
     model = _velocity_model_of(inp, str(path))
-    events = read_events(file("events"))
+    # (In the order of their ids: the functions on tables number events by
+    # row, and clusters of one size are numbered by the numbers of their
+    # events.)
+    events = read_events(file("events")).sort_values(
+        "id", kind="stable", ignore_index=True
+    )
     stations = read_stations(file("stations"))
     out: dict = {
         "catalog": {

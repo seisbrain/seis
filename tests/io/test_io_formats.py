@@ -266,7 +266,7 @@ def test_nonlinloc_grid_round_trip(tmp_path):
     root = tmp_path / "layer.P.mod"
     model = model_3d()["vp"].astype(np.float32)
     sio.write_grid(
-        model.assign_attrs(grid_type="VELOCITY"), root, format="nonlinloc.grid"
+        model.assign_attrs(grid_type="VELOCITY_METERS"), root, format="nonlinloc.grid"
     )
     # the root, either file, by name or detected
     for path in (root, root.with_name("layer.P.mod.hdr"), str(root) + ".buf"):
@@ -287,7 +287,8 @@ def test_nonlinloc_buffers_are_never_decompressed(tmp_path):
     float32 is 1f 8b a0 40) reads as samples, and a header with a byte
     order mark is still detected."""
     root = tmp_path / "g.P.mod"
-    model = model_3d()["vp"].astype(np.float32).assign_attrs(grid_type="VELOCITY")
+    model = model_3d()["vp"].astype(np.float32)
+    model = model.assign_attrs(grid_type="VELOCITY_METERS")
     model[0, 0, 0] = np.float32(5.016982555389404)
     sio.write_grid(model, root, format="nonlinloc.grid")
     buf = root.with_name("g.P.mod.buf")

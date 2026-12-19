@@ -9,18 +9,20 @@
 //!    equally long piece of the other ([`correlate::normalized`],
 //!    Pearson's coefficient, FFTs for long windows), in the traces' own
 //!    times (their start times). The peak is refined between samples by
-//!    the cosine fit of the differential times ([`crate::measure`]). A
-//!    peak at `max_lag`, no positive peak, constant data or too little
-//!    overlap leaves the pair unmeasured ([`PairStatus`]).
+//!    the cosine fit of the differential times ([`crate::measure`]), and
+//!    its lag has their sign: positive when the second trace of the pair
+//!    arrives later. A peak at `max_lag`, no positive peak, constant data
+//!    or too little overlap leaves the pair unmeasured ([`PairStatus`]).
 //! 2. **Dendrogram.** The traces are clustered on the distance `1 - cc`
 //!    ([`crate::linkage`], single linkage by default as in Detex; an
 //!    unmeasured pair is at distance 2).
 //! 3. **Walk.** The merges are taken from the leaves up. At each merge of
 //!    clusters `a` and `b` at a distance up to `1 - min_cc`, the most
 //!    correlated pair of traces across them (for single linkage the pair
-//!    that made the merge, as Detex takes) gives the lag, corrected for
-//!    the shifts both traces already have, by which every trace of `b`
-//!    is shifted to align with `a`. Merges above `1 - min_cc` are not
+//!    that made the merge, as Detex takes), `p` of `a` and `q` of `b`,
+//!    gives the lag: every trace of `b` is shifted by the same amount so
+//!    that `shift[q] - shift[p]` is minus the delay of `q` behind `p` (a
+//!    later `q` moves earlier). Merges above `1 - min_cc` are not
 //!    aligned: they separate clusters (Detex's `ccReq`).
 //! 4. **Result.** The shifts of each cluster are made to average zero;
 //!    each trace gets its cluster number and the correlation with the
@@ -126,8 +128,10 @@ pub const PAIR_STATUS: [(PairStatus, &str); 5] = [
 pub struct Pairs {
     /// The peak correlation coefficient, in (0, 1].
     pub cc: Vec<f64>,
-    /// The time (s) to add to the start of trace `j` to align it with
-    /// trace `i`.
+    /// The delay (s) of trace `j` behind trace `i` at the correlation
+    /// peak, positive when `j` arrives later: the lag of
+    /// [`crate::measure`] with `i` as waveform 1 and `j` as waveform 2, and
+    /// the time to subtract from the start of `j` to align it with `i`.
     pub lag: Vec<f64>,
     /// [`PairStatus`] code.
     pub status: Vec<i64>,
@@ -179,8 +183,8 @@ struct Input<'a, T> {
 }
 
 impl<T: AsRef<[f64]> + Sync> Input<'_, T> {
-    /// The status, coefficient and lag (s, to add to `j`) of the pair
-    /// `(i, j)`.
+    /// The status, coefficient and lag (s, the delay of `j` behind `i`) of
+    /// the pair `(i, j)`.
     fn pair(&self, i: usize, j: usize, work: &mut PairWork) -> (PairStatus, f64, f64) {
         let (ti, tj) = (self.traces[i].as_ref(), self.traces[j].as_ref());
         // The template from the shorter trace (the first on ties).
@@ -230,8 +234,8 @@ impl<T: AsRef<[f64]> + Sync> Input<'_, T> {
         };
         work.values = function.values;
         match peak {
-            // `lag` is the time to add to a to align it with b.
-            Ok((lag, cc)) => (PairStatus::Measured, cc, if flip { lag } else { -lag }),
+            // `lag` is the delay of b behind a.
+            Ok((lag, cc)) => (PairStatus::Measured, cc, if flip { -lag } else { lag }),
             Err(Status::Flat) => (PairStatus::Flat, f64::NAN, f64::NAN),
             Err(Status::AtLagLimit) => (PairStatus::AtLagLimit, f64::NAN, f64::NAN),
             Err(_) => (PairStatus::NoPeak, f64::NAN, f64::NAN),
@@ -459,9 +463,10 @@ fn walk(pairs: &Pairs, merges: &[Merge], n: usize, cut: f64) -> (Vec<f64>, Vec<i
             }
             if let Some((_, p, q)) = best {
                 let at = condensed_index(n, p, q);
-                // The lag to add to q to align it with p, as measured.
-                let lag = if p < q { pairs.lag[at] } else { -pairs.lag[at] };
-                let delta = lag - (shift[q] - shift[p]);
+                // The delay of q behind p, as measured, less the shifts
+                // they have: q (and all of b) moves back by the rest.
+                let delay = if p < q { pairs.lag[at] } else { -pairs.lag[at] };
+                let delta = -delay - (shift[q] - shift[p]);
                 b.iter().for_each(|&x| shift[x] += delta);
                 let label = root[a[0]];
                 b.iter().for_each(|&x| root[x] = label);
@@ -729,7 +734,7 @@ mod tests {
         // A start time off by a fraction of a sample is a lag of it.
         let traces = vec![long.clone(), long.clone()];
         let pairs = pairs(&traces, &[100.0; 2], &[0.0, 0.0123], 0.3).unwrap();
-        assert_relative_eq!(pairs.lag[0], -0.0123, epsilon = 1e-4);
+        assert_relative_eq!(pairs.lag[0], 0.0123, epsilon = 1e-4);
     }
 
     #[test]
@@ -816,10 +821,11 @@ mod tests {
 
     #[test]
     fn the_walk_follows_the_most_correlated_cross_pair() {
-        // Pairs (0, 1), (0, 2), (1, 2) with inconsistent lags.
+        // Pairs (0, 1), (0, 2), (1, 2) with inconsistent lags: the second
+        // trace of each is 0.1, 0.3 and -0.05 s early.
         let pairs = |cc02: f64| Pairs {
             cc: vec![0.9, cc02, 0.8],
-            lag: vec![0.1, 0.3, -0.05],
+            lag: vec![-0.1, -0.3, 0.05],
             status: vec![0, 0, 0],
         };
         let p = pairs(0.5);
@@ -918,13 +924,21 @@ mod tests {
                 min_cc,
             };
             let a = align_all(&traces, &[100.0; 24], &starts, &p).unwrap();
+            // The lags with the sign they had when the digests were
+            // recorded, the opposite of xcorr's (NaN stays NaN).
+            let recorded: Vec<f64> = a
+                .pairs
+                .lag
+                .iter()
+                .map(|l| if l.is_nan() { *l } else { -l })
+                .collect();
             let mut acc = 0xcbf2_9ce4_8422_2325_u64;
             for v in a
                 .shift
                 .iter()
                 .chain(&a.stack_cc)
                 .chain(&a.pairs.cc)
-                .chain(&a.pairs.lag)
+                .chain(&recorded)
             {
                 fnv(&mut acc, v.to_bits());
             }
@@ -1154,7 +1168,7 @@ mod tests {
                 for j in i + 1..n {
                     let at = condensed_index(n, i, j);
                     if a.pairs.status[at] == 0 && a.pairs.cc[at] > 0.9 {
-                        let rest = a.pairs.lag[at] - (a.shift[j] - a.shift[i]);
+                        let rest = a.pairs.lag[at] + (a.shift[j] - a.shift[i]);
                         prop_assert!(rest.abs() < 3e-3, "{} {} {}", i, j, rest);
                     }
                 }

@@ -1091,8 +1091,8 @@ fn columns() {
     assert!(c.scatter_event.iter().all(|&e| e == 0));
     assert!(c.confidence_ellipsoid[[0, 0]] > 0.0);
     assert!(c.confidence_ellipsoid[[1, 0]].is_nan());
-    assert!(c.search_info[0].starts_with("OCTREE nInitial 108"));
-    assert_eq!(c.search_info[1], "");
+    assert!(c.search[0].text().starts_with("OCTREE nInitial 108"));
+    assert_eq!(c.search[1], SearchInfo::None);
     assert_eq!(c.ellipsoid.dim(), (3, 9));
     assert_eq!(c.ellipse.dim(), (3, 3));
 }

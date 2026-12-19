@@ -35,7 +35,7 @@ hero:
     light: assets/logo-hero-light.svg
     dark: assets/logo-hero-dark.svg
   logo_height: 96px
-  tagline: "Seismic Environment of Integrated Software"
+  tagline: "Seismology Environment of Integrated Software"
   badges: false
 
 # Repository link as an icon (the widget's star and fork counts add little)

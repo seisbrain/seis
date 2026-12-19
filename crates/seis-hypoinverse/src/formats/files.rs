@@ -503,6 +503,10 @@ mod tests {
         assert_eq!(name, "GEY model");
         assert_eq!(m.velocity(), &[4.43, 5.12, 7.9]);
         assert_eq!(m.top(), &[0.0, 1.5, 21.0]);
+        // Lone CRs (classic Mac OS line ends) end lines too.
+        let (name, m) = read_crh("GEY model\r 4.43 0.00\r 5.12 1.50\r\r 7.90 21.0\r").unwrap();
+        assert_eq!(name, "GEY model");
+        assert_eq!(m.velocity(), &[4.43, 5.12, 7.9]);
         assert!(read_crh("").is_err());
         assert!(read_crh("X\n 5.00 0.00\n 4.00 1.00\n").is_err());
         assert!(read_crh("X\n 5.0x 0.00\n").is_err());

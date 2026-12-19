@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "seis"
-version = "0.1.0"
+version = "0.0.1"
 description = "Seismology Environment of Integrated Software"
 readme = "README.md"
 requires-python = ">=3.14"

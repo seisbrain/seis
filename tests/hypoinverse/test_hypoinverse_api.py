@@ -774,7 +774,7 @@ def test_origin_table_reads_older_and_missing_comments(dataset):
     tables = T.to_tables(cat)
     origins = tables.origins.copy()
     rows = np.flatnonzero(origins["method_id"].str.endswith("/hypoinverse"))
-    # seis 0.1.0 wrote the model depth in km to 0.01 km and the datum to 1 m;
+    # Earlier seis wrote the model depth in km to 0.01 km and the datum to 1 m;
     # without comments the columns are missing.
     origins.at[rows[0], "comments"] = (
         "Hypoinverse model depth 2.45 km, depth datum 710 m",

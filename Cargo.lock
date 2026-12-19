@@ -1356,7 +1356,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "seis-check"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "proptest",
  "thiserror",
@@ -1364,7 +1364,7 @@ dependencies = [
 
 [[package]]
 name = "seis-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "geographiclib-rs",
@@ -1376,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "seis-dvv"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "ndarray",
@@ -1389,7 +1389,7 @@ dependencies = [
 
 [[package]]
 name = "seis-eikonal"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "ndarray",
  "proptest",
@@ -1399,7 +1399,7 @@ dependencies = [
 
 [[package]]
 name = "seis-greens"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "ndarray",
@@ -1412,7 +1412,7 @@ dependencies = [
 
 [[package]]
 name = "seis-growclust"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "flate2",
@@ -1428,7 +1428,7 @@ dependencies = [
 
 [[package]]
 name = "seis-hash"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "ndarray",
@@ -1442,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "seis-hspec96"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "proptest",
@@ -1455,7 +1455,7 @@ dependencies = [
 
 [[package]]
 name = "seis-hypodd"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "nalgebra",
@@ -1470,7 +1470,7 @@ dependencies = [
 
 [[package]]
 name = "seis-hypoinverse"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "ndarray",
@@ -1484,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "seis-isola"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "nalgebra",
@@ -1499,7 +1499,7 @@ dependencies = [
 
 [[package]]
 name = "seis-ml"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "ndarray",
  "proptest",
@@ -1514,7 +1514,7 @@ dependencies = [
 
 [[package]]
 name = "seis-nonlinloc"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "libc",
@@ -1530,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "seis-octo"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "ndarray",
@@ -1545,7 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "seis-pick"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "libm",
  "proptest",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "seis-py"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "seis-qseis"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "libm",
@@ -1613,7 +1613,7 @@ dependencies = [
 
 [[package]]
 name = "seis-quakeml"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "proptest",
  "rayon",
@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "seis-real"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "ndarray",
  "proptest",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "seis-response"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "proptest",
  "rayon",
@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "seis-source"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "libm",
@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "seis-stationxml"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "proptest",
  "rayon",
@@ -1674,7 +1674,7 @@ dependencies = [
 
 [[package]]
 name = "seis-taup"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "proptest",
@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "seis-testsupport"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "flate2",
  "rayon",
@@ -1694,7 +1694,7 @@ dependencies = [
 
 [[package]]
 name = "seis-waveform"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "proptest",
@@ -1704,7 +1704,7 @@ dependencies = [
 
 [[package]]
 name = "seis-xcorr"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "approx",
  "ndarray",
@@ -1717,7 +1717,7 @@ dependencies = [
 
 [[package]]
 name = "seis-xml"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "quick-xml",
  "seis-core",

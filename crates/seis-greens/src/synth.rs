@@ -575,6 +575,8 @@ mod tests {
     use approx::assert_relative_eq;
     use ndarray::{Array1, Array2};
 
+    use crate::stf::Stf;
+
     /// A set of two nodes with all 15 slots: slot s of node i is a ramp
     /// from 0 to `(s + 1) * (i + 1)` over the trace.
     fn arrays(dt_scale: usize) -> (Array3<f32>, Array1<f64>, Array2<f32>) {
@@ -744,12 +746,16 @@ mod tests {
         let fine = arrays(4);
         let coarse = arrays(1);
         let sets = [set(&fine, 0.025), set(&coarse, 0.1)];
-        let src = [Source {
-            terms: vec![Term {
-                radiator: Radiator::Moment([0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
-                weights: vec![0.5, 0.5],
-            }],
-        }];
+        let source = |dt: f64, quantity: Quantity| {
+            [Source {
+                terms: vec![Term {
+                    radiator: Radiator::Moment([0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+                    weights: Stf::Boxcar(0.2)
+                        .weights(dt, quantity.derivative())
+                        .unwrap(),
+                }],
+            }]
+        };
         let p0 = pair(0, vec![corner(0, 1.0)], 90.0);
         let p1 = pair(
             0,
@@ -764,7 +770,7 @@ mod tests {
         g.rotate = Some(270.0);
         let out = synthesize(
             &sets,
-            &src,
+            &source(0.1, Quantity::Velocity),
             &[p0, p1],
             &[g, group(vec![1])],
             0.1,
@@ -778,17 +784,32 @@ mod tests {
         // 5) only in T.
         let r: f64 = out[0].data[1].iter().map(|v| v.abs()).sum();
         assert!(r < 1e-9);
-        let acc = synthesize(
-            &sets,
-            &src,
-            &[pair(0, vec![corner(0, 1.0)], 0.0)],
-            &[group(vec![0])],
-            0.05,
-            Quantity::Acceleration,
-            None,
-        )
-        .unwrap();
-        assert!(acc[0].data[0].iter().all(|v| v.is_finite()));
+        // Inside a trace velocity and acceleration are the central
+        // differences of the displacement, here of a source whose corners
+        // are on samples.
+        let dt = 0.05;
+        let trace = |quantity: Quantity| {
+            synthesize(
+                &sets,
+                &source(dt, quantity),
+                &[pair(0, vec![corner(0, 1.0)], 0.0)],
+                &[group(vec![0])],
+                dt,
+                quantity,
+                Some(20),
+            )
+            .unwrap()[0]
+                .data[0]
+                .clone()
+        };
+        let u = trace(Quantity::Displacement);
+        let acc = trace(Quantity::Acceleration);
+        let peak = acc.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        assert!(peak > 0.0);
+        for k in 1..19 {
+            let want = (u[k + 1] - 2.0 * u[k] + u[k - 1]) / (dt * dt);
+            assert_relative_eq!(acc[k], want, epsilon = 1e-9 * peak);
+        }
     }
 
     #[test]

@@ -28,8 +28,12 @@ __all__ = ["ENGINE", "compute", "compute_arrays"]
 #: The engine name in a store's manifest.
 ENGINE = "wholespace"
 
+#: Part of a store's id: raised when the same inputs give other samples. 2:
+#: triangle-weighted means (stores without a version hold interval means).
+ENGINE_VERSION = "2"
+
 #: The default ``max_frequency`` as a fraction of the sampling rate: the
-#: triangle-weighted mean of a sample attenuates it by 3.3%.
+#: triangle-weighted mean of a sample attenuates it by 3.2%.
 MAX_FREQUENCY_FRACTION = 0.1
 
 #: Samples (of the store's coarsest rate) from each trace's first sample to
@@ -170,7 +174,7 @@ def compute(
         fifteen if None.
     max_frequency : float, optional
         Recorded in each block (Hz); a tenth of its sampling rate if None
-        (where the triangle-weighted mean of a sample attenuates by 3.3%).
+        (where the triangle-weighted mean of a sample attenuates by 3.2%).
     lead : float, optional
         Time from each trace's first sample to its P arrival (s);
         ``LEAD_SAMPLES`` samples of the lowest rate if None. Stores to be
@@ -245,7 +249,13 @@ def compute(
         "lead": lead,
     }
     json.dumps(parameters)
-    return Store(blocks, model=model, engine=ENGINE, parameters=parameters)
+    return Store(
+        blocks,
+        model=model,
+        engine=ENGINE,
+        engine_version=ENGINE_VERSION,
+        parameters=parameters,
+    )
 
 
 def _block(arrays: dict, max_frequency: float, lead: float):

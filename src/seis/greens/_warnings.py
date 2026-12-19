@@ -17,8 +17,9 @@ class CoarseStoreWarning(GreensWarning):
     Linear interpolation between grid nodes more than a tenth of the
     shortest S wavelength apart (at the store's ``max_frequency``, or the
     inverse of the shortest source duration if lower): the seismograms are
-    approximate, off by 5% or more at that frequency between nodes. Use a
-    finer store, or ``interpolation="nearest"``.
+    approximate. Midway between nodes a tenth of a wavelength apart, a pulse
+    of that frequency loses up to 5% of its amplitude. Use a finer store, or
+    ``interpolation="nearest"``.
     """
 
 

@@ -8,15 +8,14 @@
 //! moment sum to 1 exactly and the static displacement is kept.
 //!
 //! Velocity and acceleration are the step response convolved with the
-//! derivatives of dM/dt, so they have weights of their own: the same
-//! difference over the sample's interval, of dM/dt for velocity, where
-//! that is continuous (a triangle, Brune's). Where the function to
-//! difference jumps (a boxcar's corners), the jump falls between two
-//! samples, and a difference over one interval would put it on the
-//! nearest; a second (third) central difference of the continuous
-//! function below it, divided by dt (dt²), shares it between them in
-//! proportion, which keeps its time. For a step this is the central difference of the trace,
-//! `(u[k + 1] - u[k - 1]) / 2 dt`, and for acceleration
+//! derivatives of dM/dt, so they have weights of their own: one and two
+//! more central differences of M, divided by dt and dt². Differences of M
+//! keep the moment exactly, at any duration: the gain at low frequencies
+//! is 1 also for a source shorter than a sample, whose rate, taken at the
+//! samples, could be missed altogether. A corner between two samples is
+//! shared between them, which keeps its time. Each difference attenuates
+//! by sinc(f dt). For a step the velocity is the central difference of
+//! the displacement, `(u[k + 1] - u[k - 1]) / 2 dt`, and the acceleration
 //! `(u[k + 1] - 2 u[k] + u[k - 1]) / dt²`.
 
 use crate::error::{Result, finite, invalid};
@@ -113,18 +112,10 @@ impl Stf {
         }
     }
 
-    /// The order of the highest derivative of M that is continuous: 1
-    /// where that is the rate, else 0.
-    fn smoothness(&self) -> usize {
-        usize::from(matches!(self, Self::Triangle(_) | Self::Brune(_)))
-    }
-
-    /// Derivative `order` (at most [`Stf::smoothness`]) of M at `t` (s
-    /// after the origin time), the mean of both sides where M itself
+    /// M at `t` (s after the origin time), the mean of both sides where it
     /// jumps; `prefix` holds the running sums of a [`Stf::Rate`]
     /// (`prefix[i]` the sum of its first `i` values).
-    fn derivative(&self, order: usize, t: f64, prefix: &[f64]) -> f64 {
-        debug_assert!(order <= self.smoothness());
+    fn moment(&self, t: f64, prefix: &[f64]) -> f64 {
         if t < 0.0 {
             return 0.0;
         }
@@ -134,20 +125,18 @@ impl Stf {
             Self::Boxcar(d) => (t / d).min(1.0),
             Self::Triangle(d) => {
                 let x = (t / d).min(1.0);
-                match (order, x <= 0.5) {
-                    (0, true) => 2.0 * x * x,
-                    (0, false) => 1.0 - 2.0 * (1.0 - x) * (1.0 - x),
-                    (_, true) => 4.0 * x / d,
-                    (_, false) => 4.0 * (1.0 - x) / d,
+                if x <= 0.5 {
+                    2.0 * x * x
+                } else {
+                    1.0 - 2.0 * (1.0 - x) * (1.0 - x)
                 }
             }
             Self::Brune(d) => {
                 let x = t * 2.0 * std::f64::consts::PI / d;
-                match (order, x >= BRUNE_CUT) {
-                    (0, true) => 1.0,
-                    (0, false) => 1.0 - (1.0 + x) * (-x).exp(),
-                    (_, true) => 0.0,
-                    (_, false) => 2.0 * std::f64::consts::PI / d * x * (-x).exp(),
+                if x >= BRUNE_CUT {
+                    1.0
+                } else {
+                    1.0 - (1.0 + x) * (-x).exp()
                 }
             }
             Self::Rate { values, dt } => {
@@ -205,18 +194,16 @@ impl Stf {
                 .collect(),
             _ => Vec::new(),
         };
-        let exact = order.min(self.smoothness());
-        let differences = order + 1 - exact;
-        let mut w: Vec<f64> = (0..n + differences)
+        let mut w: Vec<f64> = (0..n + order + 1)
             .map(|i| {
-                let lag = i as f64 + first as f64 - 0.5 * differences as f64;
-                self.derivative(exact, lag * dt, &prefix)
+                let lag = i as f64 + first as f64 - 0.5 * (order + 1) as f64;
+                self.moment(lag * dt, &prefix)
             })
             .collect();
-        for _ in 0..differences {
+        for _ in 0..=order {
             w = w.windows(2).map(|w| w[1] - w[0]).collect();
         }
-        for _ in exact..order {
+        for _ in 0..order {
             w.iter_mut().for_each(|w| *w /= dt);
         }
         if !w.iter().all(|w| w.is_finite()) {
@@ -314,8 +301,8 @@ mod tests {
     #[test]
     fn brune_reaches_one() {
         let stf = Stf::Brune(2.0);
-        assert_relative_eq!(stf.derivative(0, 1e6, &[]), 1.0);
-        assert!(stf.derivative(0, 0.1, &[]) < 0.05);
+        assert_relative_eq!(stf.moment(1e6, &[]), 1.0);
+        assert!(stf.moment(0.1, &[]) < 0.05);
     }
 
     /// The discrete Fourier transform of the weights at `f` (Hz).
@@ -330,17 +317,18 @@ mod tests {
 
     /// Velocity and acceleration are the derivatives of the displacement
     /// of any function in the band, whatever sample its corners fall
-    /// between: their spectra are iω and -ω² times the displacement's.
+    /// between: their spectra are iω and -ω² times the displacement's, and
+    /// one and two factors sinc(f dt).
     #[test]
     fn derivatives_in_the_band() {
         let dt = 0.02;
         let rate = [1.0, 3.0, 2.0, 0.5].map(|v| v / (6.5 * 0.07)).to_vec();
-        // The corners alias (by at most 0.0063 for the first three, from
-        // their spectra); a step keeps its central difference's gain.
+        // What is left is the aliasing of the corners (the history is 3 at
+        // its end).
         for (stf, worst) in [
-            (Stf::Triangle(0.313), 0.007),
-            (Stf::Brune(0.5), 0.007),
-            (Stf::Boxcar(0.313), 0.007),
+            (Stf::Triangle(0.313), 3e-4),
+            (Stf::Brune(0.5), 3e-4),
+            (Stf::Boxcar(0.313), 4e-3),
             (
                 Stf::Rate {
                     values: rate,
@@ -353,9 +341,9 @@ mod tests {
                     values: vec![0.0, 2.0, -1.0, 3.0],
                     dt: 0.07,
                 },
-                0.02,
+                0.15,
             ),
-            (Stf::Step, 0.07),
+            (Stf::Step, 0.05),
         ] {
             let u = stf.weights(dt, 0).unwrap();
             for order in [1, 2] {
@@ -365,19 +353,39 @@ mod tests {
                 assert!(total(&w).abs() < 1e-11 * peak, "{stf:?}");
                 // To a tenth of the sampling rate.
                 for f in [0.5, 1.0, 2.5, 5.0] {
-                    let omega = 2.0 * std::f64::consts::PI * f;
+                    let x = std::f64::consts::PI * f * dt;
+                    let gain = (2.0 * x.sin() / dt).powi(order as i32);
                     let (re, im) = spectrum(&u, 0, dt, f);
                     let want = match order {
-                        1 => (-omega * im, omega * re),
-                        _ => (-omega * omega * re, -omega * omega * im),
+                        1 => (-gain * im, gain * re),
+                        _ => (-gain * re, -gain * im),
                     };
                     let got = spectrum(&w, order, dt, f);
-                    let misfit = (got.0 - want.0).hypot(got.1 - want.1);
-                    let size = omega.powi(order as i32);
-                    assert!(
-                        misfit < worst * size,
-                        "{stf:?} {order} {f}: {misfit} of {size}"
-                    );
+                    let misfit = (got.0 - want.0).hypot(got.1 - want.1) / gain;
+                    assert!(misfit < worst, "{stf:?} {order} {f}: {misfit}");
+                }
+            }
+        }
+    }
+
+    /// A source of any duration keeps its moment in velocity and
+    /// acceleration: the first (second) discrete moment of the weights is
+    /// that of the derivative of a unit impulse, also for durations below
+    /// a sample and for Brune's, whose rate taken at the samples has a
+    /// wrong area.
+    #[test]
+    fn derivatives_keep_the_moment() {
+        let dt = 0.1;
+        for samples in [0.3, 0.5, 1.0, 1.5, 2.0, 4.0, 10.0] {
+            let d = samples * dt;
+            for stf in [Stf::Triangle(d), Stf::Boxcar(d), Stf::Brune(d)] {
+                for (order, want) in [(1, -1.0), (2, 1.0)] {
+                    let w = stf.weights(dt, order).unwrap();
+                    let lag = |j: usize| (j as i64 + first_lag(order)) as f64 * dt;
+                    let moment: f64 = (0..w.len())
+                        .map(|j| w[j] * lag(j).powi(order as i32) / order as f64)
+                        .sum();
+                    assert_relative_eq!(moment, want, max_relative = 1e-9);
                 }
             }
         }

@@ -288,7 +288,8 @@ def _warn_short(sources: list[Source], fmax: float, dt: float) -> None:
             f"{len(fine)} sources have time functions or force histories sampled "
             f"more finely than the output ({1.0 / dt:.6g} Hz): what happens within "
             "an output sample is averaged (a force pulse that returns to zero "
-            "within one can vanish); ask for a higher sampling_rate",
+            "within one can vanish or come out with a wrong size); ask for a "
+            "higher sampling_rate",
         )
     short = [s for s in sources if 0 < s.stf_duration() < _shortest(s) / fmax]
     if short:

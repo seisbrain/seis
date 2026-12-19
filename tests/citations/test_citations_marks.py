@@ -69,6 +69,7 @@ PROGRAMS = {
     },
     "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},
     "seis.greens": {"aki2002"},
+    "seis.greens.qseis": {"wang1999"},
     "seis.greens.hspec96": {"herrmann2013cps", "bouchon1981", "wang1980"},
 }
 #: For packages of several methods: the functions that carry the papers.

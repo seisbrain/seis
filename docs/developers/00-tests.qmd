@@ -74,7 +74,7 @@ The oracle tests (`tests/oracle_tests`) compare each program with its original. 
 
 | Original | How to get it |
 |---|---|
-| HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD and ph2dt, REAL, ISOLA, hspec96 | `scripts/build_reference.sh` (needs cmake, Ninja, gfortran and a C compiler; downloads HypoDD, ISOLA and REAL's demo picks), then `export SEIS_BIN_DIR=$PWD/build/reference/seis/bin` |
+| HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD and ph2dt, REAL, ISOLA, QSEIS, hspec96 | `scripts/build_reference.sh` (needs cmake, Ninja, gfortran and a C compiler; downloads HypoDD, ISOLA, four of QSEIS's routines and REAL's demo picks), then `export SEIS_BIN_DIR=$PWD/build/reference/seis/bin` |
 | HypoDD's example data | comes with the HypoDD build; or set `SEIS_HYPODD_EXAMPLES` to its `examples` directory |
 | PyOcto, FilterPicker, SourceSpec | `uv pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six` |
 | SeisBench | `uv pip install torch --index-url https://download.pytorch.org/whl/cpu`, then `uv pip install seisbench==0.13.0`; its PhaseNet and EQTransformer weights download on first use |

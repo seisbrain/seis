@@ -47,6 +47,7 @@ seis is licensed under the [GNU General Public License v3.0](https://github.com/
 | ISOLA | ISOLA-BaBoo 2024 (Zahradník & Sokos) | CC BY 4.0 | [About ISOLA](isola.qmd) |
 | Source parameters | SourceSpec 1.8 (method), ObsPy 1.5.2 | CeCILL-2.1; LGPL-3.0 | [About source parameters](source.qmd) |
 | Green's functions, whole space | none (from Aki and Richards, 2002) | — | [About Green's-function stores](greens.qmd) |
+| QSEIS | QSEIS 2006a (Wang), from Pyrocko's `fomosto-qseis`, commit 48f2b6b | GPL-3 | [About QSEIS](qseis.qmd) |
 | hspec96 | Computer Programs in Seismology 3.30 (Herrmann) | MIT | [About hspec96](hspec96.qmd) |
 
 File handling is described in [About file handling](io.qmd).

@@ -15,7 +15,7 @@ The public namespaces, by task:
 | `seis.associate` | phase association: `seis.associate.octo`, `seis.associate.real` |
 | `seis.locate` | location and relocation: `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd`, and the differential times they share |
 | `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms, `seis.source.isola` for moment tensors |
-| `seis.greens` | Green's-function stores and synthetic seismograms: `seis.greens.wholespace`, `seis.greens.hspec96` (layered models) |
+| `seis.greens` | Green's-function stores and synthetic seismograms: `seis.greens.wholespace`, and for layered models `seis.greens.qseis` and `seis.greens.hspec96` |
 | `seis.core` | the tables, models, grids and projections users share between tasks; plumbing is private (`_name`) |
 | `seis.examples` | every example and synthetic dataset |
 | `seis.test` | `seis.test.test()`, the self-test of an installation (`seis test`); test helpers; `seis.test.reference` runs the original programs as oracles |
@@ -46,6 +46,7 @@ The programs:
 | Source parameters and magnitudes (SourceSpec method, Wood-Anderson ML, peak ground motion) | `crates/seis-source` | `seis.source` | not vendored: SourceSpec 1.8 (reference; CeCILL-2.1), PyPI `sourcespec==1.8` installed locally for tests; ObsPy 1.5.2 (LGPL-3.0) for Wood-Anderson and ML |
 | TauP (port of ObsPy's `obspy.taup`) | `crates/seis-taup` | `seis.taup` | not vendored: ObsPy 1.5.2 (LGPL-3.0), run from Python as the oracle; TauP Java 2.x (LGPL-3.0) through `SEIS_TAUP_JAR` for the oracle tests |
 | Green's-function stores and the whole-space engine | `crates/seis-greens` | `seis.greens` | none: closed form (Aki and Richards, 2002) |
+| QSEIS 2006a (Pyrocko's `fomosto-qseis`, 48f2b6b) | `crates/seis-qseis` | `seis.greens.qseis` | `vendor/qseis` (Fortran 77, GPL-3), without its Numerical Recipes routines: `scripts/build_reference.sh` downloads them, and they are never ported or redistributed |
 | hspec96 (Computer Programs in Seismology 3.30) | `crates/seis-hspec96` | `seis.greens.hspec96` | `vendor/cps` (Fortran, MIT) |
 
 ## Layout

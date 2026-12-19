@@ -43,8 +43,6 @@ pub const OUTLIER_SLACK: f64 = 0.5;
 /// Kilometres per degree of the spherical Earth used for inter-event
 /// separations.
 pub const KM_PER_DEGREE: f64 = KM_PER_DEG_HYPODD;
-/// Picks with weights in [0, MIN_PICK_WEIGHT) are never used.
-pub const MIN_PICK_WEIGHT: f64 = 1e-5;
 /// Smallest cell (km) of the neighbour grid; smaller MAXSEP values still
 /// work, with cells larger than MAXSEP.
 const MIN_CELL: f64 = 1e-6;
@@ -309,7 +307,9 @@ fn prepare(
             continue;
         }
         let w = picks.weight[k];
-        if (0.0..MIN_PICK_WEIGHT).contains(&w) || (w > 0.0 && w < config.min_weight) {
+        // As the original (probed, PORTING.md): a pick is used when its
+        // weight is negative (flagged) or at least MINWGHT, weight 0 too.
+        if w >= 0.0 && w < config.min_weight {
             stats.low_weight_picks += 1;
             continue;
         }
@@ -1095,6 +1095,39 @@ mod tests {
         assert_eq!(r.status, vec![1; 8]);
         assert_eq!(r.stats.weakly_linked_events, 8);
         assert!(r.stats.avg_offset.is_nan() && r.stats.max_offset_strong.is_nan());
+    }
+
+    /// Picks of any weight are used from MINWGHT 0 on, those of weight 0
+    /// and below 1e-5 too, as by the original (probed with ph2dt,
+    /// PORTING.md); with a positive MINWGHT those below it are not.
+    #[test]
+    fn light_picks_are_used_from_min_weight_on() {
+        let (ev, st, mut pk) = setup(2, 4);
+        let n = pk.len();
+        let cfg = Ph2dtConfig {
+            max_sep: 5.0,
+            min_lnk: 1,
+            min_obs: 1,
+            ..Default::default()
+        };
+        assert_eq!(cfg.min_weight, 0.0);
+        for (weight, min_weight, used) in [
+            (0.0, 0.0, true),
+            (-0.0, 0.0, true),
+            (9e-6, 0.0, true),
+            (9e-6, 9e-6, true),
+            (1e-5, 0.0, true),
+            (0.0, 1e-9, false),
+            (9e-6, 1e-5, false),
+        ] {
+            pk.weight.fill(weight);
+            let cfg = Ph2dtConfig { min_weight, ..cfg };
+            let r = ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap();
+            let want = if used { (0, n / 2) } else { (n, 0) };
+            let got = (r.stats.low_weight_picks, r.dt.weight.len());
+            assert_eq!(got, want, "{weight} at MINWGHT {min_weight}");
+            assert!(r.dt.weight.iter().all(|&w| w == weight));
+        }
     }
 
     #[test]

@@ -12,7 +12,7 @@ import pytest
 import xarray as xr
 from seis._seis import hspec96 as _hspec96
 from seis._seis.common import _data_address
-from shared import Draws, run_fuzz, run_with_threads
+from shared import Draws, run_fuzz, run_with_threads, slow
 
 from seis import greens
 from seis.greens import hspec96
@@ -395,7 +395,7 @@ m = pd.DataFrame({"top": [0.0, 2000.0], "vp": [4500.0, 6000.0],
                   "vs": [2600.0, 3460.0], "density": [2400.0, 2700.0],
                   "qp": [200.0, 600.0], "qs": [100.0, 300.0]})
 out = hspec96.compute_arrays(m, source_depths=[3000.0, 6000.0],
-                             distances=[2000.0, 8000.0], sampling_rate=8.0,
+                             distances=[2000.0, 8000.0], sampling_rate=4.0,
                              duration=8.0)
 sys.stdout.buffer.write(pickle.dumps({k: out[k] for k in ("data", "t0", "static")}))
 """
@@ -494,8 +494,15 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
 @pytest.mark.parametrize(
     ("distance", "rate", "xleng", "depths", "tolerances", "original"),
     [
-        (10000.0, 10.0, 400000.0, [0.0, 1.0, 10.0], [0.02, 0.2], [1.0, 100.0]),
-        (100000.0, 2.0, 1600000.0, [0.0, 10.0, 100.0], [0.05, 0.3], [100.0]),
+        (10000.0, 4.0, 400000.0, [0.0, 1.0, 10.0], [0.02, 0.2], [100.0]),
+        pytest.param(
+            *(10000.0, 10.0, 400000.0, [0.0, 1.0, 10.0], [0.02, 0.2], [1.0, 100.0]),
+            marks=slow,
+        ),
+        pytest.param(
+            *(100000.0, 2.0, 1600000.0, [0.0, 10.0, 100.0], [0.05, 0.3], [100.0]),
+            marks=slow,
+        ),
     ],
 )
 def test_shallow_sources_under_a_free_surface(

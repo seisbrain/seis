@@ -478,14 +478,15 @@ def results(
     """
     New rows (`seis.core.tables.new_rows()`) of a
     `seis.locate.hypodd.relocate_tables()` table: an origin (depth in m below
-    sea level; the errors, 1.96 sigma, as uncertainties at the 95%
-    confidence level) that becomes the preferred origin of each relocated
-    event, with seis's own ``cluster``, ``cluster_size``, ``n_dt_p`` and
-    ``n_dt_s``, a comment on its cluster and data and the arrivals of the
-    origin it started from (`seis.locate._relocated.carried_arrivals()`:
-    the picks, phases and weights in ``tables``, with distances and
-    azimuths from the new epicentre to ``stations``), and a comment on each
-    event that HypoDD did not relocate. Skipped events get nothing.
+    sea level; the errors as uncertainties at the 95% confidence level: 1.96
+    sigma, and the horizontal ellipse 2.4477 sigma, 95% in two dimensions) that
+    becomes the preferred origin of each relocated event, with seis's own
+    ``cluster``, ``cluster_size``, ``n_dt_p`` and ``n_dt_s``, a comment on its
+    cluster and data and the arrivals of the origin it started from
+    (`seis.locate._relocated.carried_arrivals()`: the picks, phases and weights
+    in ``tables``, with distances and azimuths from the new epicentre to
+    ``stations``), and a comment on each event that HypoDD did not relocate.
+    Skipped events get nothing.
     """
     moved = frame[frame["relocated"].to_numpy()]
     h = moved["horizontal_uncertainty"].to_numpy(dtype=np.float64)

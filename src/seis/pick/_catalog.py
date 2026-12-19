@@ -6,7 +6,6 @@ results written back into the kind of input; the trace of each pick, for
 
 from __future__ import annotations
 
-import copy
 import re
 from dataclasses import dataclass
 
@@ -103,8 +102,12 @@ def p_picks(rows: Rows) -> np.ndarray:
     """
     if rows.tables is None:
         return phase_kind(_text(rows.picks, "phase_hint")) == "P"
-    tables = copy.copy(rows.tables)
-    tables.picks = rows.picks.assign(_row=np.arange(len(rows.picks)))
+    # (Unchecked: the extra ``_row`` column, which `replace()` would drop,
+    # maps the picks phase_picks() keeps back to the rows.)
+    picks = rows.picks.assign(_row=np.arange(len(rows.picks)))
+    tables = T.EventTables._trusted(
+        {**rows.tables._stored(), "picks": picks}, rows.tables.unread
+    )
     out = np.zeros(len(rows.picks), dtype=bool)
     out[phase_picks(tables, ("P",), arrivals=False)["_row"].to_numpy()] = True
     return out
@@ -296,9 +299,7 @@ def write_tables(tables: T.EventTables, res: Results) -> T.EventTables:
         if text is not None:
             comments[i] = tuple(_with_comment(comments[i], text or None))
     picks["comments"] = comments
-    out = tables.copy()
-    out.picks = picks
-    return out
+    return tables.replace(picks=picks)
 
 
 def write_objects(source, rows: Rows, res: Results):

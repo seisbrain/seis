@@ -493,6 +493,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_mechanism_is_zero_degrees_from_itself() {
+        // HASH's MECH_ROT gives exactly 180 degrees for 26 % of this grid
+        // and 179.95 to 179.98 for another 9 %, whichever form of the
+        // mechanism it is given (PORTING.md, deviation 21).
+        let minus = |v: Vec3| v.map(|x| -x);
+        let mut compared = 0;
+        for strike in (0..360).step_by(5) {
+            for dip in (5..=90).step_by(5) {
+                for rake in (-180..180).step_by(5) {
+                    let (n, s) = sdr_to_vectors(strike as f64, dip as f64, rake as f64);
+                    for (n2, s2) in [(n, s), (minus(n), minus(s)), (s, n), (minus(s), minus(n))] {
+                        let (rot, nt, st) = mech_rot(&n, &s, &n2, &s2);
+                        let at = (strike, dip, rake, n2, s2);
+                        assert!(rot < 1e-9, "{rot} at {at:?}");
+                        assert!(
+                            dot(&nt, &n) > 1.0 - 1e-12 && dot(&st, &s) > 1.0 - 1e-12,
+                            "{at:?}"
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(compared, 4 * 93_312);
+    }
+
     proptest! {
         #[test]
         fn rotation_symmetric_and_bounded(

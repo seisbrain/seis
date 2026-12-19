@@ -134,7 +134,8 @@ The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points so
 | In the unit of the quantity | every uncertainty | a depth uncertainty in m | |
 | One standard deviation unless a confidence level says otherwise | uncertainties in catalogs, tables and arrays | | |
 | The confidence level, in %, beside every uncertainty that is not one standard deviation: QuakeML's `confidence_level` in catalogs and tables, the docstring for arrays | HypoDD's 95 % errors, GrowClust's 50 % bootstrap MAD of depth and time | `origin.depth_errors.confidence_level == 95.0` | |
-| A program that needs a standard deviation converts a stated level as a Gaussian's central interval; 68.27 % (as catalogs round it) or no level is one standard deviation | | | [About the shared methods](shared_methods.qmd#uncertainties-as-standard-deviations) |
+| The level of a horizontal ellipse or circle is its coverage in two dimensions, and that of an ellipsoid in three (χ² with 2 or 3 degrees of freedom), not a level per axis | `horizontal_uncertainty`, `min_horizontal_uncertainty`, `max_horizontal_uncertainty`; the confidence ellipsoid's axes | HypoDD's ellipse at 95 % has semi-axes of 2.4477 standard deviations, NonLinLoc's at 68.27 % 1.5152 (its ellipsoid's 1.878) | |
+| A program that needs a standard deviation converts a stated level as a Gaussian's central interval in the uncertainty's dimensions: for one quantity, 68.27 % (as catalogs round it) is one standard deviation; for a horizontal ellipse, 39.35 % is; no level is one standard deviation | | | [About the shared methods](shared_methods.qmd#uncertainties-as-standard-deviations) |
 
 ## Names and identifiers
 
@@ -156,6 +157,8 @@ The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/ma
 | No function changes its input, and there is no `inplace=` | `st = st.filter(...)` | |
 | Trace data is read-only and cannot be replaced (`tr.data = x` raises); new data makes a new trace. Trace stats are immutable | `tr = tr.replace_stats(station="ABC")`; `seis.Trace(data=x, header=tr.stats)` | `seis.Trace.replace_stats`, `seis.Trace` |
 | Every ObsPy catalog seis returns is frozen: `replace(**changes)` gives a changed copy sharing the rest, `substitute(old, new)` swaps one object for another in a `Catalog` or `Event`; `core.to_obspy` gives an ordinary, editable copy | `pick = pick.replace(time=pick.time + 0.1)` | `seis.core.to_catalog`, `seis.core.to_obspy` |
+| Event tables are immutable: a table is a fresh copy on every access, so editing it with pandas (`.loc`, new columns) leaves the tables as they were, and assigning one raises; `replace(**tables)` gives new tables with the tables named replaced and checked as the constructor does, and the others kept as far as the links allow. Objects inside cells are shared, as with any pandas copy | `tables = tables.replace(picks=tables.picks.assign(polarity=""))` | `seis.core.EventTables.replace` |
+| Not frozen: inventories (ObsPy's and `seis.Inventory`) and a stream's list of traces, `st.traces`, which ObsPy's own stream methods append to. No seis function changes them | | `seis.Inventory`, `seis.Stream` |
 | A function's return kind never depends on a keyword: the catalog functions return the input's kind, and a different result is a different function | `nll.locate_arrays(..., keep_scatter=True)`, not `nll.locate(..., output="arrays")` | |
 | Three layers: `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames (where the natural input is a table that is not a catalog), `<verb>_arrays` numpy arrays and returns numpy arrays (a dict of them for a table) | `relocate`, `relocate_tables`, `relocate_arrays` | |
 | Keywords are flat and keyword-only; `None` takes the default in `DEFAULTS` | `hash.DEFAULTS["n_trials"]` | |
@@ -195,7 +198,7 @@ Where seis does not follow this page yet. Each is open for a decision; none is a
 | `wf.cluster`, `wf.cluster_arrays` | `lag` is the shift of trace 2's start time, the opposite sign of the cross-correlation lag |
 | `grow.relocate_arrays` `summary` | `mean_res_p` and `mean_res_s` are predicted − observed |
 | `grow.relocate` | the horizontal uncertainty states no confidence level |
-| `hdd.relocate` | the uncertainty ellipse is labelled 95 % but covers about 85 % |
+| `hypo.locate` | the horizontal uncertainty (Hypoinverse's ERH, the largest horizontal one-sigma error) is labelled 68.27 %, a level for one quantity: as a circle it holds 39.3–68.3 % in two dimensions, depending on the ellipse's shape |
 | `nll.locate` with pick uncertainties at a stated confidence level; `pick.polarity` | the level is ignored: the uncertainty is taken as one standard deviation |
 | `hypo.locate_arrays` `singular_values`, `eigtol` | in Hypoinverse's s/km |
 | `nll.locate_arrays` ellipse azimuths | clockwise from the frame's y axis |

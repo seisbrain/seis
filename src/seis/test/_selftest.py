@@ -147,7 +147,7 @@ def _perturbed(located):
     rows = origins.index[origins["preferred"]]
     shift = np.where(np.arange(len(rows)) % 2 == 0, 300.0, -300.0)
     origins.loc[rows, "depth"] = origins.loc[rows, "depth"] + shift
-    return tables
+    return tables.replace(origins=origins)
 
 
 def _relative_difference(out, ref) -> float:

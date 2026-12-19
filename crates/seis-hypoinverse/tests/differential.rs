@@ -8,7 +8,7 @@
 mod common;
 
 use common::RunView;
-use common::synth::{self, Case, Cause, SynthSpec, Tolerance};
+use common::synth::{self, Case, Cause, SynthEvent, SynthSpec, Tolerance};
 use seis_core::rng::Rng;
 use seis_hypoinverse::formats::{ArchiveEvent, TrialSource, read_crh};
 use seis_hypoinverse::{
@@ -315,58 +315,57 @@ fn catalog_trial_layered_large() {
 #[test]
 fn a_trial_depth_on_a_layer_top_does_not_trap_the_default_mode() {
     let mut case = catalog_trial_case("trial_on_top", 1404);
-    let event = case.synth.events.pop().unwrap();
-    let truth = (event.latitude, event.longitude, event.depth);
-    case.synth.events = vec![event];
+    let truth = case.synth.events.pop().unwrap();
+    case.synth.events = vec![truth.clone()];
     let run = case.run();
     let (loc, old) = (run.rust.event(0), run.legacy.event(0));
     assert_eq!((loc.trial_depth, old.trial_depth), (15.0, 15.0));
     assert_eq!((old.model_depth, old.remark), (15.0, Remark::DepthFixed));
     assert_eq!(loc.remark, Remark::None);
-    assert!((loc.model_depth - truth.2).abs() < 3.0 * loc.erz, "{loc:?}");
+    let miss = (loc.model_depth - truth.depth).abs();
+    assert!(miss < 3.0 * loc.erz, "{loc:?}");
     assert!(loc.rms < 0.2 * old.rms, "{loc:?} {old:?}");
 
     let Some(oracle) = &run.oracle else { return };
-    let arc = oracle[0].as_ref().unwrap();
     let tol = Tolerance::default();
-    let excused = |rust: &Locations, legacy: &Locations, arc: &ArchiveEvent, truth| {
+    // The cause found after a change of the default and legacy solutions,
+    // the original's archive and the truth.
+    type Change = fn(&mut Locations, &mut Locations, &mut ArchiveEvent, &mut SynthEvent);
+    let cause = |change: Change| {
+        let (mut rust, mut legacy) = (run.rust.clone(), run.legacy.clone());
+        let (mut arc, mut truth) = (oracle[0].clone().unwrap(), truth.clone());
+        change(&mut rust, &mut legacy, &mut arc, &mut truth);
         let view = RunView {
-            out: rust,
+            out: &rust,
             ..run.view(&case.model, false)
         };
         let legacy = RunView {
-            out: legacy,
+            out: &legacy,
             ..run.view(&case.model, true)
         };
-        let d = common::compare(&view, 0, arc);
+        let d = common::compare(&view, 0, &arc);
         assert!(!synth::violations(&d, &tol, &arc.header).is_empty());
-        synth::explain(&view, &legacy, 0, arc, &d, &tol, truth)
+        synth::explain(&view, &legacy, 0, &arc, &d, &tol, &truth)
     };
-    let cause = excused(&run.rust, &run.legacy, arc, truth);
-    assert_eq!(cause, Some(Cause::TrialOnTop));
-    // a trial depth 10 m from the layer top
-    let mut out = run.rust.clone();
-    out.trial_depth[0] = 14.99;
-    assert_eq!(excused(&out, &run.legacy, arc, truth), None);
-    // an original that moved by 10 m, or whose depth is free
-    let mut moved = arc.clone();
-    moved.header.depth = 14.99;
-    assert_eq!(excused(&run.rust, &run.legacy, &moved, truth), None);
-    let mut free = arc.clone();
-    free.header.remark = ' ';
-    assert_eq!(excused(&run.rust, &run.legacy, &free, truth), None);
-    // a legacy mode that does not reproduce the original
-    let mut out = run.legacy.clone();
-    out.latitude[0] += 0.001;
-    assert_eq!(excused(&run.rust, &out, arc, truth), None);
-    assert_eq!(excused(&run.rust, &run.rust, arc, truth), None);
-    // a default mode that fits no better, or is farther from the truth
-    let mut out = run.rust.clone();
-    out.rms[0] = arc.header.rms;
-    assert_eq!(excused(&out, &run.legacy, arc, truth), None);
-    let h = &arc.header;
-    let there = (h.latitude, h.longitude, h.depth);
-    assert_eq!(excused(&run.rust, &run.legacy, arc, there), None);
+    assert_eq!(cause(|_, _, _, _| ()), Some(Cause::TrialOnTop));
+    let changes: [(&str, Change); 10] = [
+        ("trial 10 m above the top", |r, _, a, _| {
+            r.trial_depth[0] = 14.99;
+            a.header.depth = 14.99;
+        }),
+        ("the original moved", |_, _, a, _| a.header.depth = 14.99),
+        ("the original is free", |_, _, a, _| a.header.remark = ' '),
+        ("legacy mode differs", |_, l, _, _| l.latitude[0] += 0.001),
+        ("no better fit", |r, _, a, _| r.rms[0] = a.header.rms),
+        ("no convergence", |r, _, _, _| r.remark[0] = b'#'),
+        ("farther away", |_, _, a, t| t.depth = a.header.depth),
+        ("an hour late", |r, _, _, _| r.origin_time[0] += 3600.0),
+        ("another delay", |r, _, _, _| r.pick_delay[0] += 0.1),
+        ("another datum", |r, _, _, _| r.depth_datum[0] += 1.0),
+    ];
+    for (name, change) in changes {
+        assert_eq!(cause(change), None, "{name}");
+    }
 }
 
 /// The Hypoinverse configuration of `testone.hyp` with a single P model

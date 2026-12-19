@@ -11,8 +11,8 @@ use seis_hypoinverse::formats::{
     read_stations, write_archive, write_crt, write_delays, write_stations,
 };
 use seis_hypoinverse::{
-    Config, CrustModel, Locations, SModel, Status, TableGrid, TravelTimeTable, VelocityModel,
-    locate,
+    Config, CrustModel, Locations, Remark, SModel, Status, TableGrid, TravelTimeTable,
+    VelocityModel, locate,
 };
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -58,6 +58,7 @@ fn delay_records(stations: &[SynthStation]) -> Vec<DelayRecord> {
         .collect()
 }
 
+#[derive(Clone)]
 pub struct SynthPick {
     pub station: usize,
     pub p: Option<(f64, i64)>,
@@ -77,6 +78,7 @@ pub enum SynthTrial {
     Header(f64, f64, f64, f64),
 }
 
+#[derive(Clone)]
 pub struct SynthEvent {
     pub origin_time: f64,
     pub latitude: f64,
@@ -913,28 +915,40 @@ const POOR_SINGULAR: f64 = 0.15;
 /// Whether the original is trapped at the trial depth of event `e` where
 /// default-mode Rust is not ([`Cause::TrialOnTop`]): the trial depth is
 /// exactly a layer top of the case's model, the original's depth (to the
-/// archive's 0.01 km) is still the trial depth, with remark `-`, the
-/// `legacy` run agrees with the original within the legacy tolerances, and
-/// the run of `view` has a lower RMS and is no farther from the `truth`.
+/// archive's 0.01 km) is still the trial depth, with remark `-`, and the
+/// `legacy` run agrees with the original within the legacy tolerances. The
+/// run of `view` converged with a lower RMS, is no farther from the `truth`
+/// in space and origin time, and has the original's station delays and depth
+/// datum, which do not depend on the depth.
 pub fn trial_on_top(
     view: &RunView,
     legacy: &RunView,
     e: usize,
     arc: &ArchiveEvent,
     tol: &Tolerance,
-    truth: (f64, f64, f64),
+    truth: &SynthEvent,
 ) -> bool {
     let loc = view.out.event(e);
     let h = &arc.header;
-    !view.legacy
+    let trapped = !view.legacy
         && legacy.legacy
         && layer_tops(view.model).contains(&loc.trial_depth)
         && (h.depth - loc.trial_depth).abs() < 0.005
         && h.remark == '-'
-        && violations(&compare(legacy, e, arc), &Tolerance::legacy(), h).is_empty()
+        && violations(&compare(legacy, e, arc), &Tolerance::legacy(), h).is_empty();
+    if !trapped {
+        return false;
+    }
+    let d = compare(view, e, arc);
+    let place = (truth.latitude, truth.longitude, truth.depth);
+    let late = |t: f64| (t - truth.origin_time).abs();
+    loc.remark == Remark::None
         && loc.rms < h.rms - tol.rms
-        && miss(truth, loc.latitude, loc.longitude, loc.model_depth)
-            <= miss(truth, h.latitude, h.longitude, h.depth)
+        && miss(place, loc.latitude, loc.longitude, loc.model_depth)
+            <= miss(place, h.latitude, h.longitude, h.depth)
+        && late(loc.origin_time) <= late(h.minute + h.seconds)
+        && d.delay <= tol.delay
+        && d.datum <= tol.datum
 }
 
 /// The cause of an event outside both bounds, if one of [`Cause`]
@@ -946,9 +960,9 @@ pub fn explain(
     arc: &ArchiveEvent,
     d: &Diffs,
     tol: &Tolerance,
-    truth: (f64, f64, f64),
+    event: &SynthEvent,
 ) -> Option<Cause> {
-    use seis_hypoinverse::Remark;
+    let truth = (event.latitude, event.longitude, event.depth);
     let pairs = super::readings(view, e, arc);
     if !finite(view, e, &pairs) {
         return None;
@@ -1051,7 +1065,7 @@ pub fn explain(
         if trapped && d.horizontal <= BETTER.0 && d.depth <= BETTER.1 {
             return Some(Cause::LayerTop);
         }
-        return trial_on_top(view, legacy, e, arc, tol, truth).then_some(Cause::TrialOnTop);
+        return trial_on_top(view, legacy, e, arc, tol, event).then_some(Cause::TrialOnTop);
     }
     let smallest = loc
         .singular_values
@@ -1108,9 +1122,9 @@ pub fn compare_run(
         s.n_picks += d.n_picks;
         s.branch_flips += d.branch_flips;
         let h = &arc.header;
-        let t = &truth[e];
-        let t = (t.latitude, t.longitude, t.depth);
-        if trial_on_top(view, &legacy, e, arc, tol, t) {
+        let event = &truth[e];
+        let t = (event.latitude, event.longitude, event.depth);
+        if trial_on_top(view, &legacy, e, arc, tol, event) {
             s.trial_on_top.push(e + 1);
         }
         let v = violations(&d, tol, h);
@@ -1156,7 +1170,7 @@ pub fn compare_run(
         );
         if diverged_within(&d, tol, h, &loc, t) {
             s.diverged.push(text);
-        } else if let Some(cause) = explain(view, &legacy, e, arc, &d, tol, t) {
+        } else if let Some(cause) = explain(view, &legacy, e, arc, &d, tol, event) {
             s.explained.push((cause, text));
         } else {
             s.failures.push(text);

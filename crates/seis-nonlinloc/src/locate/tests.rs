@@ -928,6 +928,31 @@ fn delays_equal_picks_corrected_beforehand() {
     }
 }
 
+/// Two arrivals with the same time less their delays keep the order of the
+/// picks at any date: in epoch seconds 0.425 s - 0.3 s is 0.125 s in 1970
+/// but 0.12499995 s in 2025.
+#[test]
+fn delays_that_make_times_equal_keep_the_order_of_the_picks() {
+    let g = grids(TimeGridMode::Grid2D);
+    for day in [0, 20089] {
+        let mut plain = synthetic(g, [1.0, -2.0, 5.0], 12.0, day);
+        plain[0].second = 16.125;
+        plain[4].second = 16.125;
+        let mut late = plain.clone();
+        late[4].second = 16.425;
+        let mut cfg = config(Search::Grid { num_scatter: 0 }, Method::EdtOtWt);
+        let want = locate_one(&plain, g, &cfg);
+        cfg.delays = vec![StationDelay {
+            station: plain[4].station.clone(),
+            phase: plain[4].phase.clone(),
+            delay: 0.3,
+        }];
+        let got = locate_one(&late, g, &cfg);
+        assert_eq!(got.hypocenter, want.hypocenter, "day {day}");
+        approx::assert_relative_eq!(got.prob_max, want.prob_max, max_relative = 1e-4);
+    }
+}
+
 #[test]
 fn code_names() {
     for (i, (s, _)) in Status::NAMES.iter().enumerate() {

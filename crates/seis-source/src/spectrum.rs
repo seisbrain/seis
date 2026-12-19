@@ -321,7 +321,9 @@ pub(crate) fn smooth_spectrum(
 fn on_grid(freq: &[f64], linear: &[f64], fine: &[f64], smoothed: &[f64], grid: &[f64]) -> Vec<f64> {
     let n = freq.len();
     let df = freq[1] - freq[0];
-    let (lo, hi) = (freq[0] - df, freq[n - 1] + df);
+    // A grid frequency exactly one step outside counts, whichever way the
+    // two were rounded.
+    let (lo, hi) = (freq[0] * (1.0 - 1e-9) - df, freq[n - 1] * (1.0 + 1e-9) + df);
     let floor = linear.iter().copied().fold(f64::INFINITY, f64::min);
     grid.iter()
         .map(|&g| {
@@ -754,6 +756,22 @@ mod tests {
         assert_relative_eq!(y[29], 28.666_666_666_666_667, epsilon = 1e-12);
         // Too short to smooth: unchanged.
         assert_eq!(hann_smooth(&x[..3], 5), x[..3].to_vec());
+    }
+
+    /// The Nyquist frequency is one step above the last frequency of a window
+    /// of an even length, where rounding can put it a little further.
+    #[test]
+    fn the_grid_reaches_one_step_past_the_spectrum() {
+        for (n, rate) in [(74, 20.0), (230, 100.0), (70, 200.0)] {
+            let mut x = vec![0.0; n];
+            x[n / 2] = 1.0;
+            let (freq, amp) = amplitude(x, rate, 0.0, 0);
+            let (linear, fine, smoothed) = smooth_spectrum(&freq, &amp, 0.1);
+            let nyquist = 0.5 * rate;
+            let grid = [nyquist, nyquist * 1.001];
+            let v = on_grid(&freq, &linear, &fine, &smoothed, &grid);
+            assert!(v[0].is_finite() && v[1].is_nan(), "{n} samples: {v:?}");
+        }
     }
 
     /// A band edge halfway between two frequencies of the window: rounding

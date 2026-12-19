@@ -1155,9 +1155,11 @@ fn locate_event(
         return fail(Reason::TooFewS, dropped);
     }
     // SortArrivalsIgnore, then SortArrivalsTime (both stable): the used
-    // arrivals first, by time with the station delays subtracted.
+    // arrivals first, by time with the station delays subtracted. Epoch
+    // seconds resolve 0.24 us, so equal times can come out of the subtraction
+    // in either order, by the date; rounded to 1 us they stay equal.
     work.sort_by_key(|w| !w.used());
-    work[..n_loc].sort_by(|a, b| a.obs_time.total_cmp(&b.obs_time));
+    work[..n_loc].sort_by_key(|w| (w.obs_time * 1e6).round() as i64);
     if cfg.vp_vs_ratio.is_some() {
         // NLLoc resolves the companions again in that order: the first P
         // pick of the station

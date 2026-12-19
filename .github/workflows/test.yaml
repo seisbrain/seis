@@ -1,5 +1,6 @@
-# Tests on every pull request and every push to main; release.yaml calls it
-# before publishing, so a release ships the wheels tested here.
+# Tests on every pull request and every push to main, except those that change
+# only the agent instructions (AGENTS.md); release.yaml calls it before
+# publishing, so a release ships the wheels tested here.
 #
 # - lint: ruff, ty, rustfmt, clippy.
 # - coverage: Python and Rust line coverage with floors.
@@ -21,9 +22,13 @@
 name: test
 
 on:
+  # tests/citations/test_citations_marks.py checks AGENTS.md's program table:
+  # run it locally when that table changes.
   pull_request:
+    paths-ignore: ["AGENTS.md"]
   push:
     branches: [main]
+    paths-ignore: ["AGENTS.md"]
   workflow_dispatch:
   workflow_call:
 

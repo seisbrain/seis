@@ -175,7 +175,8 @@ const NAMES: [&str; 15] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct Params {
     /// Time-domain damping: the imaginary frequency is `alp / T`, T the FFT
-    /// window (hprep96 `-ALP`).
+    /// period (hprep96 `-ALP`), padded as `seis_greens::band::fft_length`
+    /// says unless legacy.
     pub alp: f64,
     /// Bouchon's source spacing L in m: the wavenumber step is 2π/L
     /// (hprep96 `-XL`); `None` to choose it from the distances and the
@@ -292,16 +293,22 @@ pub struct Request<'a> {
     pub components: &'a [Component],
 }
 
-/// The fraction of the band, at its top, over which a half-cosine taper
-/// takes the response to zero: the traces are flat to half the band. A
-/// narrower taper rings longer before each arrival, and that ringing wraps
-/// to the end of the window, amplified by the damping, where it spoils the
-/// static displacement (see `PORTING.md`).
+/// The fraction of the computed band, at its top, over which the
+/// half-cosine taper of `seis_greens::band::band` takes the response to
+/// zero: the traces are flat to half the band, `max_frequency`. A narrower
+/// taper rings longer before each arrival, and that ringing wraps to the
+/// end of the window, amplified by the damping, where it spoils the static
+/// displacement (see `PORTING.md`).
 pub const TAPER: f64 = 0.5;
 
-/// The windows, after the last, before the first periodic image of the
-/// source arrives with the automatic `xleng` (0 in hprep96).
-const IMAGE_WINDOWS: f64 = 3.0;
+/// The periods of `max_frequency` the FFT keeps between the window's end
+/// and the static displacement's sample, and between that sample and the
+/// first arrival wrapped around from the next period, whose band-limited
+/// onset reaches back that far (the windows may start at their first
+/// arrival). At most `seis_greens::band::MAX_PADDED_SAMPLES` samples, as
+/// the band's own padding: a band below 1/16384 of the sampling rate keeps
+/// fewer periods.
+const STATIC_GUARD_PERIODS: f64 = 4.0;
 
 /// The largest `alp` accepted.
 pub const MAX_ALP: f64 = 10.0;
@@ -326,16 +333,26 @@ pub struct Output {
     pub data: Vec<f64>,
     /// The time of sample 0 after the origin time, shape `(ns, nr, nd)`.
     pub t0: Vec<f64>,
-    /// The displacement after the window, shape `(ns, nr, nd, nc)`.
+    /// The displacement after the window (halfway from its end to the end of
+    /// the FFT period; at the end with `legacy_hspec96`), shape
+    /// `(ns, nr, nd, nc)`.
     pub static_: Vec<f64>,
-    /// The top of the flat band of the traces (Hz), on the FFT grid.
+    /// The top of the flat band of the traces (Hz), as requested (with
+    /// `legacy_hspec96`, the highest frequency computed, on the FFT grid).
     pub max_frequency: f64,
     /// The wavenumber spacing parameter used (m).
     pub xleng: f64,
-    /// The FFT length (a power of two, at least `n`).
+    /// The FFT length (a power of two, at least `n`; padded as
+    /// `seis_greens::band::fft_length` says unless legacy).
     pub nfft: usize,
     /// The damping (1/s).
     pub alpha: f64,
+    /// Per depth pair, shape `(ns, nr)`: whether the low-frequency
+    /// wavenumber cap ends the sum below what the static displacement
+    /// needs, so that the static and the late displacement may be far off
+    /// (source and receiver at one depth under a free surface, or near it
+    /// with one of them on it; PORTING.md 16). Never with `legacy_hspec96`.
+    pub cap_limited: Vec<bool>,
 }
 
 fn check_request(req: &Request) -> Result<(), Error> {
@@ -455,39 +472,18 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     let dist: Vec<f64> = req.distances.iter().map(|d| d / 1000.0).collect();
     let (ns, nr, nd, nc, n) = (sd.len(), rd.len(), dist.len(), req.components.len(), req.n);
     let dt = req.dt;
-    let nfft = n.next_power_of_two();
-    let window = nfft as f64 * dt;
-    let alpha = params.alp / window;
-    let df = 1.0 / window;
-    let nyq = nfft / 2 + 1;
     let legacy = params.legacy_hspec96;
-    // the top of the computed band: twice the flat band, for the taper
-    let top_frequency = match params.max_frequency {
-        Some(f) if !legacy => {
-            if 2.0 * f > 0.5 / dt * (1.0 + 1e-9) {
-                return Err(Error::Input(format!(
-                    "max_frequency must be at most half the Nyquist frequency ({} Hz): the \
-                     taper above it reaches twice it",
-                    0.25 / dt
-                )));
-            }
-            Some(2.0 * f)
-        }
-        other => other,
-    };
-    let n2 = match top_frequency {
-        // (bounded before the conversion, which saturates)
-        Some(f) => (f / df + 1e-9).floor().min((nyq - 1) as f64) as usize + 1,
-        None => nyq,
-    };
-    if n2 < 3 {
+    // the top of the flat band (not legacy)
+    let fmax = params
+        .max_frequency
+        .unwrap_or(seis_greens::band::MAX_FREQUENCY_FRACTION / dt);
+    if !legacy && fmax > seis_greens::band::MAX_FREQUENCY_FRACTION / dt * (1.0 + 1e-9) {
         return Err(Error::Input(format!(
-            "max_frequency must be at least two frequency steps (2 / ({nfft} dt) = {:.3e} Hz): \
-             raise it or lengthen the traces",
-            2.0 * df
+            "max_frequency must be at most half the Nyquist frequency ({} Hz): the taper \
+             above it reaches twice it",
+            0.25 / dt
         )));
     }
-    let fu = (n2 - 1) as f64 * df;
     // trace start times
     let shift = -params.lead.unwrap_or(0.05 * (n as f64 - 1.0) * dt);
     let mut t0 = Vec::with_capacity(ns * nr * nd);
@@ -516,6 +512,101 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             }
         }
     }
+    let end = t0.iter().copied().fold(f64::NEG_INFINITY, f64::max) + (n - 1) as f64 * dt;
+    if !(end.is_finite() && (2 * n) as f64 * dt < f64::MAX) {
+        return Err(Error::Input(
+            "the traces must end at a finite time after the origin time: lower lead or \
+             the number of samples, or raise the sampling rate"
+                .into(),
+        ));
+    }
+    // the time from each trace's start to the settling of its step
+    // response, after which its static is read (not legacy)
+    let vs_min = model.vs.iter().copied().fold(f64::INFINITY, f64::min);
+    let mut settle = Vec::with_capacity(t0.len());
+    for &hs in &sd {
+        for &hr in &rd {
+            for &r in &dist {
+                let at = seis_greens::band::settle_time(1000.0 * r.hypot(hs - hr), vs_min);
+                settle.push(at - t0[settle.len()]);
+            }
+        }
+    }
+    // the FFT: hspec96's, the window's next power of two, if legacy;
+    // otherwise padded as `seis_greens::band::fft_length` says, so that the
+    // damping undone after the band limit hardly weights it, the errors of
+    // the spectra are not amplified at the end of late windows and the
+    // waves after the windows do not wrap into them, and by
+    // STATIC_GUARD_PERIODS on either side of the window, before the static
+    // sample. The period reaches the settling; the static sample keeps the
+    // guard before the period's end, so it may come up to the guard before
+    // the settling (four periods of the band, against three travel times).
+    let guard = (STATIC_GUARD_PERIODS / (fmax * dt))
+        .ceil()
+        .min(seis_greens::band::MAX_PADDED_SAMPLES as f64) as usize;
+    let nfft = if legacy {
+        n.next_power_of_two()
+    } else {
+        let cover = settle.iter().copied().fold(f64::NEG_INFINITY, f64::max) + dt;
+        if !cover.is_finite() {
+            return Err(Error::Input(
+                "the step responses do not settle at a finite time: the S velocities are \
+                 too small for the distances"
+                    .into(),
+            ));
+        }
+        seis_greens::band::fft_length(n + 2 * guard, dt, fmax, params.alp, end, cover).ok_or_else(
+            || {
+                Error::Input(format!(
+                    "a trace ending {end:.3} s after the origin time, or settling {cover:.3} \
+                     s after its start, needs an FFT of more than {} samples (to undo its \
+                     damping by at most e^alp, between {} and twice that, and to keep the \
+                     waves after it from wrapping in): start it nearer the origin time, \
+                     lower the sampling rate or lower alp",
+                    seis_greens::band::MAX_FFT_SAMPLES,
+                    seis_greens::band::MAX_UNDAMPING
+                ))
+            },
+        )?
+    };
+    let window = nfft as f64 * dt;
+    let alpha = params.alp / window;
+    let df = 1.0 / window;
+    let nyq = nfft / 2 + 1;
+    // the frequencies computed: up to twice the flat band (not legacy) or
+    // the legacy cut-off (bounded before the conversion, which saturates)
+    let top_frequency = match params.max_frequency {
+        Some(f) if legacy => Some(f),
+        _ if legacy => None,
+        _ => Some(2.0 * fmax),
+    };
+    let n2 = match top_frequency {
+        Some(f) => (f / df + 1e-9).floor().min((nyq - 1) as f64) as usize + 1,
+        None => nyq,
+    };
+    if n2 < 3 {
+        // (the band reaches twice max_frequency unless legacy)
+        let (steps, least) = if legacy {
+            ("two frequency steps", 2.0 * df)
+        } else {
+            ("one frequency step", df)
+        };
+        return Err(Error::Input(format!(
+            "max_frequency must be at least {steps} ({least:.3e} Hz; a step is 1 / ({nfft} \
+             dt)): raise it or lengthen the traces",
+        )));
+    }
+    // the spectra kept until the inverse transforms: a complex value per
+    // trace and frequency, as many as the output for unpadded windows
+    let traces = (ns * nr * nd * nc) as f64;
+    if traces * n2 as f64 * 2.0 > MAX_VALUES {
+        return Err(Error::Input(format!(
+            "the request is too large: its spectra need {:.1e} values (at most \
+             {MAX_VALUES:.0e}), split it into several calls or lower max_frequency",
+            traces * n2 as f64 * 2.0
+        )));
+    }
+    let fu = (n2 - 1) as f64 * df;
     let rmax = dist.iter().copied().fold(0.0, f64::max);
     let xleng = match params.xleng {
         Some(x) => x / 1000.0,
@@ -523,10 +614,11 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             let mut tmax =
                 t0.iter().copied().fold(f64::NEG_INFINITY, f64::max) + (nfft - 1) as f64 * dt;
             if !params.legacy_hspec96 {
-                // the periodic images of the source arrive after IMAGE_WINDOWS
-                // more windows, where the damping has made them negligible
-                // (and at least that long after the origin time)
-                tmax = tmax.max(0.0) + IMAGE_WINDOWS * window;
+                // the periodic images of the source arrive after enough
+                // more periods that the damping has made them negligible
+                // (`seis_greens::band::image_periods`; at least that long
+                // after the origin time)
+                tmax = tmax.max(0.0) + seis_greens::band::image_periods(params.alp) * window;
             }
             estimate_xleng(model, &sd, &rd, rmax, tmax)
         }
@@ -590,15 +682,26 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             insert(&mut layers, hr);
             let ls = layer_index(&layers, hs);
             let lr = layer_index(&layers, hr);
+            let z = (hs - hr).abs();
+            let paths: Vec<f64> = reflectors
+                .iter()
+                .map(|r| (hs - r).abs() + (hr - r).abs())
+                .collect();
+            // (a path is at least z; within rounding, a reflector is on the
+            // way)
+            let longer = |p: &f64| *p > z * (1.0 + 1e-9) + 1e-12;
             pairs.push(PairModel {
                 layers,
                 ls,
                 lr,
-                z: (hs - hr).abs(),
-                reflector: reflectors
+                z,
+                reflector: paths.iter().copied().fold(f64::INFINITY, f64::min),
+                longer_reflector: paths
                     .iter()
-                    .map(|z| (hs - z).abs() + (hr - z).abs())
+                    .copied()
+                    .filter(longer)
                     .fold(f64::INFINITY, f64::min),
+                on_reflector: paths.iter().any(|p| !longer(p)),
             });
         }
     }
@@ -618,7 +721,12 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         },
         bounds: (params.top_boundary, params.bottom_boundary),
         cap_wavenumbers: !params.legacy_hspec96,
+        one_depth_trends: !params.legacy_hspec96,
     };
+    let cap_limited = pairs
+        .iter()
+        .map(|pm| integrate::cap_limited(&plan, pm))
+        .collect();
     // per wavenumber: the layer matrices and a Bessel sum per distance
     let layers = pairs.iter().map(|p| p.layers.len()).sum::<usize>() as f64 / npairs;
     let work = integrate::work(&plan, n2) * (layers + nd as f64);
@@ -630,8 +738,8 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         )));
     }
     let map: Vec<(usize, f64)> = req.components.iter().map(|c| c.cps_index()).collect();
-    // the requested components of every trace, per frequency (as many
-    // values as the output, which check_request bounds)
+    // the requested components of every trace, per frequency (bounded
+    // with n2 above)
     let spectra: Vec<Vec<C>> = (1..=n2)
         .into_par_iter()
         .map(|ii| {
@@ -642,16 +750,15 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         })
         .collect();
     let q = (-alpha * window).exp();
-    // a half-cosine taper over the top TAPER of the band (hpulse96 cuts it
-    // off, which rings around every arrival)
-    let f0 = fu * (1.0 - TAPER);
+    // flat to max_frequency and a half-cosine taper to zero at twice it,
+    // at the requested max_frequency whatever the FFT grid (hpulse96 cuts
+    // the band off, which rings around every arrival)
     let taper: Vec<f64> = (0..n2)
         .map(|i| {
-            let f = i as f64 * df;
-            if legacy || f <= f0 {
+            if legacy {
                 1.0
             } else {
-                0.5 * (1.0 + (PI * (f - f0) / (fu - f0)).cos())
+                seis_greens::band::band(i as f64 * df, fmax)
             }
         })
         .collect();
@@ -700,7 +807,21 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                         *x *= fac;
                         fac *= step;
                     }
-                    let last = out[nfft - 1];
+                    // the static and the correction of the static aliased
+                    // from the following periods (`q` times it): the last
+                    // sample of the FFT if legacy; otherwise the sample
+                    // halfway from the window's end to it, or the first
+                    // after the settling if later, before the period's
+                    // end, where the errors of the spectra at the origin
+                    // time wrap in, amplified by up to exp(alp)
+                    // (PORTING.md)
+                    let at = if legacy {
+                        nfft - 1
+                    } else {
+                        let settled = (settle[it] / dt).ceil().max(0.0) as usize;
+                        ((n + nfft) / 2 - 1).max(settled).min(nfft - 1 - guard)
+                    };
+                    let last = out[at];
                     let correction = if legacy { 0.0 } else { q * last };
                     let trace = &mut traces[ic * n..(ic + 1) * n];
                     for (t, x) in trace.iter_mut().zip(out.iter()) {
@@ -714,10 +835,11 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         data,
         t0,
         static_: statics,
-        max_frequency: if legacy { fu } else { fu * (1.0 - TAPER) },
+        max_frequency: if legacy { fu } else { fmax },
         xleng: xleng * 1000.0,
         nfft,
         alpha,
+        cap_limited,
     })
 }
 

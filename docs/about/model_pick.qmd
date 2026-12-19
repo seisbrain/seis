@@ -1,0 +1,60 @@
+---
+title: "About the deep-learning pickers"
+---
+
+Background on `seis.pick.model_pick`, `model_detection` and `model_characteristic`; to use them, see [Deep-learning pickers](../user-guide/model_pick.qmd).
+
+## Based on
+
+- **PhaseNet** [@zhu2019phasenet], a U-Net that gives the probabilities of P, S and noise at every sample of a window of 3001 samples (30 s at 100 Hz; the `diting` weights take 50 Hz, 60 s).
+- **EQTransformer** [@mousavi2020eqtransformer], an encoder of convolutions, LSTMs and attention with three decoders: the probabilities of an earthquake, of P and of S over a window of 6000 samples (60 s at 100 Hz).
+- **SeisBench** 0.13.0 [@woollam2022seisbench] (GPL-3.0), whose model classes, pretrained weights and annotate pipeline these are; its benchmark of the pickers [@munchmeyer2022picker] helps choose weights for a dataset.
+
+## What seis does
+
+seis ports SeisBench's inference to Rust (the crate `seis-ml`), from its `annotate` and `classify` and the parts of ObsPy and numpy they rely on: the merge of the stream, the model's filter, the resampling, the removal of overlapping traces that disagree, the grouping of each instrument's components and the intervals they cover, the windows, the normalisation, the network, the blinding and stacking of the windows, and the triggers. The networks run in [tract](https://github.com/sonos/tract), a pure-Rust ONNX engine, from graph templates that seis exported from SeisBench's model classes and that carry no weights:
+
+| Template | Weights |
+|---|---|
+| `phasenet` | every PhaseNet weight |
+| `eqtransformer` | EQTransformer's weights trained by SeisBench and others |
+| `eqtransformer_conservative` | `original`: the authors' conservative model, whose LSTM gates are hard sigmoids |
+| `eqtransformer_nonconservative` | `original_nonconservative`: two LSTM blocks |
+
+A weight's file is SeisBench's own, downloaded from its host (or its mirror) on first use and checked against the SHA-256 seis pins; the state dict is read from the same bytes that were checked. What else seis needs of a weight (inputs, outputs, defaults) is in seis, taken from SeisBench's metadata file, which seis does not download; the oracle tests check that the two agree. seis reads the state dict without PyTorch, in bounded steps: an uncompressed, little-endian zip archive of limited size and members, a small pickle whose opcodes are listed and checked before it is run (no extension codes, no object construction), and an unpickler that builds nothing but empty ordered dicts and arrays within a budget of bytes and refuses any other global. Reading a file runs no code from it. Windows run in parallel, one per thread; the result does not depend on the number of threads or on `batch_size`.
+
+## Validation
+
+- **Against SeisBench, every weight** (`pytest --oracle`, `tests/oracle_tests/test_ml.py`, with `seisbench==0.13.0` on CPU PyTorch 2.16): on a messy stream of six stations (records at 100, 200 and 40 Hz; float64, float32 and int32 counts with a DC offset; a gap and a masked gap, an overlap that repeats its samples, a component 0.4 samples late, a NaN, a vertical-only instrument and one with 1 and 2 components), the probabilities of seis and SeisBench agree to within 5e-5 for 25 of the 26 weights, with the same instruments, start times and lengths, and NaN where SeisBench has NaN. The exception is PhaseNet's `phasenet_sn`, which is ill-conditioned: on random windows PyTorch's own float32 result differs from its float64 one by 2e-4 and tract's by 4e-4, so its tolerance is 1e-3. Picks and detections, at the weights' thresholds and at 0.05, are the same rows: time, phase, instrument, start and end to the nanosecond, strength within the tolerance. Of the 1,638 rows over all weights, 3 differ (two of EQTransformer's `scedc`, one of `phasenet_sn`), each where SeisBench's probability lies within the tolerance of a trigger level at the sample that differs; the test checks every such row against SeisBench's probabilities. With every annotation keyword set, for EQTransformer and for the 50 Hz `diting` PhaseNet, seis gives what SeisBench gives for the same keywords in its own names and units. On windows (`model_characteristic_arrays`), the normalisation and network agree with SeisBench's to 5e-5, constant components and DC offsets included. Both engines warn about the same kinds of input.
+- **The pipeline** (`crates/seis-ml/tests/seisbench.rs`): 22 messy streams, annotated and classified by SeisBench itself with a stand-in network whose arithmetic is exact, so that the comparison is of everything but the network: annotations within 2e-6, picks exact.
+- **The networks** (`network::tests::templates_run_as_in_pytorch`): each template, filled with synthetic weights, against SeisBench's PyTorch model, within 5e-5; float32 sums run in another order in tract.
+- **The normalisation** is PyTorch's float32 arithmetic bit for bit, its float32 sum included, so that a constant window or a large DC offset normalises as in PyTorch.
+
+The differences from SeisBench that seis chose (typed errors where SeisBench fails, limits, the order of the picks before seis sorts them) are listed with their tests in the crate's `PORTING.md`.
+
+## Weights and licences
+
+The two original models are MIT-licensed by their authors and were converted to SeisBench by SeisBench's developers. `phasenet_sn` is in its authors' archive under CC BY 4.0 [@suzuki2025snet]. For the other weights, trained by SeisBench's developers and others, SeisBench's metadata states no licence. seis downloads every weight from SeisBench and redistributes none. Each weight's licence, training data and citations are in `seis.pick.weights.info()`:
+
+| Weights | Training data |
+|---|---|
+| `original` (PhaseNet) | Northern California [@ncedc2014] |
+| `original`, `original_nonconservative` (EQTransformer), `stead` | STEAD [@mousavi2019stead] |
+| `instance` | INSTANCE [@michelini2021instance] |
+| `aq2009` | AQ2009 [@bagagli2023aq2009] |
+| `diting` | DiTing [@zhu2023ustcpickers] |
+| `iquique` | Iquique [@woollam2019iquique] |
+| `jma` | Japan Meteorological Agency [@naoi2024jma] |
+| `lendb` | LEN-DB [@magrini2020lendb] |
+| `neic` | NEIC [@yeck2020neic] |
+| `phasenet_sn` | S-net [@suzuki2025snet] |
+| `pisdl` | induced seismicity [@heuel2025pisdl] |
+| `scedc` | SCEDC [@scedc2013] |
+| `volpick` | volcanic earthquakes [@zhong2024volpick] |
+| `ethz`, `geofon` | ETHZ and GEOFON picks [@munchmeyer2022picker] |
+
+Three of SeisBench's weights need another architecture and are not supported: PhaseNet's `jma_wc` (twice the filters) and the `obs` weights of both models (four components). Use them through SeisBench (`model_pick(st, sbm.PhaseNet.from_pretrained("obs"))`).
+
+seis-ml is GPL-3.0-only, as seis is, and a derivative of SeisBench's GPL-3.0 code.
+
+## References

@@ -44,7 +44,15 @@ PROGRAMS = {
     "seis.locate.hypoinverse": {"klein2002"},
     "seis.locate.nonlinloc": {"lomax2000", "lomax2014"},
     "seis.locate.hypodd": {"waldhauser2000", "waldhauser2001"},
-    "seis.pick": {"lomax2012", "allen1978", "withers1998", "baer1987"},
+    "seis.pick": {
+        "lomax2012",
+        "allen1978",
+        "withers1998",
+        "baer1987",
+        "zhu2019phasenet",
+        "mousavi2020eqtransformer",
+        "woollam2022seisbench",
+    },
     "seis.pick.seisbench": {"woollam2022seisbench"},
     "seis.associate.octo": {"munchmeyer2024pyocto"},
     "seis.associate.real": {"zhang2019real"},
@@ -62,7 +70,7 @@ PROGRAMS = {
 }
 #: For packages of several methods: the functions that carry the papers.
 FUNCTIONS = {
-    "seis.pick": ["filterpicker", "trigger", "baer"],
+    "seis.pick": ["filterpicker", "trigger", "baer", "model_pick"],
     "seis.waveform": ["Stream", "Trace", "read"],
     "seis.source": ["spectra", "local_magnitudes"],
 }

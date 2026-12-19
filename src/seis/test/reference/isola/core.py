@@ -156,15 +156,15 @@ def invert(
     fmax = np.broadcast_to(np.asarray(freqmax, dtype=np.float64), (ns,))
     names = [f"S{i:02d}" for i in range(ns)]
     with working_directory(workdir) as wd:
-        (wd / "allstat.dat").write_text(_allstat(names, w, fmin, fmax))
+        (wd / "allstat.dat").write_text(_allstat(names, w, fmin, fmax), newline="\n")
         shifts = (shift_first, shift_step, shift_last)
         band = (fmin[0], fmin[0], fmax[0], fmax[0])
         (wd / "inpinv.dat").write_text(
-            _inpinv(mode, dt, g.shape[0], shifts, band, data_variance)
+            _inpinv(mode, dt, g.shape[0], shifts, band, data_variance), newline="\n"
         )
-        (wd / "mechan.dat").write_text("\n")
+        (wd / "mechan.dat").write_text("\n", newline="\n")
         for name, record in zip(names, d, strict=True):
-            (wd / f"{name}raw.dat").write_text(_raw(record, dt))
+            (wd / f"{name}raw.dat").write_text(_raw(record, dt), newline="\n")
         for i, point in enumerate(g):
             (wd / f"elemse{i + 1:02d}.dat").write_bytes(_elemse(point, dt))
         run_program("isola_nocova", cwd=wd, stdin="\n", timeout=timeout)
@@ -228,26 +228,29 @@ def elementary_seismograms(
             float(velocity_model["vp"].max()) * tl + float(np.hypot(x, y).max())
         )
     with working_directory(workdir) as wd:
-        (wd / "crustal.dat").write_text(_crustal(velocity_model))
+        (wd / "crustal.dat").write_text(_crustal(velocity_model), newline="\n")
         (wd / "grdat.hed").write_text(
             "&input\n"
             f"nc={len(velocity_model)}\nnfreq={nfreq}\ntl={tl}\naw=1.0\n"
             f"nr={ns}\nns=1\nxl={xl:.1f}\nikmax=100000\nuconv=0.1E-03\nfref=1.\n"
-            "/end\n"
+            "/end\n",
+            newline="\n",
         )
         (wd / "station.dat").write_text(
             " Station co-ordinates\n x(N>0,km),y(E>0,km),z(km),azim.,dist.,stat.\n"
             + "".join(
                 f"{a / 1000:12.4f} {b / 1000:12.4f} 0.0 0.0 0.0 S{i:02d}\n"
                 for i, (a, b) in enumerate(zip(x, y, strict=True))
-            )
+            ),
+            newline="\n",
         )
         (wd / "source.dat").write_text(
             " Source parameters\n x(N>0,km),y(E>0,km),z(km),magnitude,date\n"
-            f"0.0 0.0 {depth / 1000:.4f} 5.0 '20000101'\n"
+            f"0.0 0.0 {depth / 1000:.4f} 5.0 '20000101'\n",
+            newline="\n",
         )
         # a step of moment (7), no duration, velocity output (2)
-        (wd / "soutype.dat").write_text("7\n0.0\n0.0\n2\n")
+        (wd / "soutype.dat").write_text("7\n0.0\n0.0\n2\n", newline="\n")
         run_program("isola_gr_xyz", cwd=wd, timeout=timeout)
         run_program("isola_elemse", cwd=wd, timeout=timeout)
         return io.read_elemse_inputs(wd / "elemse.dat", n_stations=ns)

@@ -62,21 +62,37 @@ def isin(values, allowed) -> np.ndarray:
     return np.fromiter((v in allowed for v in values), bool, len(values))
 
 
-def obsplus_schema():
-    """The obsplus pydantic schema module, imported on first use."""
-    import obsplus.events.schema as sc
+#: The modules whose pydantic event classes seis reads: its own and
+#: obsplus's, the same classes by name.
+PYDANTIC_SCHEMAS = ("seis.core._pydantic", "obsplus.events.schema")
+
+
+def pydantic_schema(like=None):
+    """
+    The module of pydantic event classes: that of ``like`` when it is a
+    pydantic Catalog or Event (obsplus's for an obsplus object), else seis's,
+    imported on first use.
+    """
+    for name in PYDANTIC_SCHEMAS:
+        if _of_schema(like, name, ("Catalog", "Event")):
+            return sys.modules[name]
+    import seis.core._pydantic as sc
 
     return sc
 
 
+def _of_schema(obj, module: str, names: tuple) -> bool:
+    # (No object of a module exists before it is imported.)
+    sc = sys.modules.get(module)
+    return sc is not None and isinstance(obj, tuple(getattr(sc, n) for n in names))
+
+
 def is_pydantic(obj, *names: str) -> bool:
     """
-    Whether ``obj`` is an obsplus pydantic object of one of the classes
-    ``names``. No obsplus object exists before obsplus is imported, so this
-    never imports it.
+    Whether ``obj`` is a pydantic object, seis's or obsplus's, of one of the
+    classes ``names``. Imports neither.
     """
-    sc = sys.modules.get("obsplus.events.schema")
-    return sc is not None and isinstance(obj, tuple(getattr(sc, n) for n in names))
+    return any(_of_schema(obj, name, names) for name in PYDANTIC_SCHEMAS)
 
 
 __all__ = [
@@ -85,5 +101,5 @@ __all__ = [
     "is_pydantic",
     "isin",
     "keys",
-    "obsplus_schema",
+    "pydantic_schema",
 ]

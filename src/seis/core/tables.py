@@ -1826,7 +1826,7 @@ def _attach_objects(source, combined: EventTables, results, output: str):
                 "are its own); arrivals of other origins: "
                 f"{new['arrivals'].loc[orphans, 'resource_id'].iloc[:5].tolist()}"
             )
-    k = _objects.kit(output)
+    k = _objects.kit(output, source)
     children = _objects.build_children(
         EventTables._trusted({n: df for n, df in new.items() if n != "events"}), k
     )

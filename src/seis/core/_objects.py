@@ -40,7 +40,7 @@ from obspy.core.event import resourceid as _resourceid
 from obspy.core.util import AttribDict
 
 from seis.core import _frozen, _warn
-from seis.core._keys import isin, obsplus_schema
+from seis.core._keys import isin, pydantic_schema
 from seis.core._schema import (
     _ELLIPSOID,
     _QUALITY_COUNTS,
@@ -870,14 +870,15 @@ def _model(cls, data: dict, fields_set: set):
 
 class PydanticKit:
     """
-    Makes obsplus pydantic objects as ``model_construct`` does (no
-    validation), with each class's defaults looked up once.
+    Makes the pydantic objects of the module ``schema`` (seis's or
+    obsplus's) as ``model_construct`` does (no validation), with each
+    class's defaults looked up once.
     """
 
     kind = "pydantic"
 
-    def __init__(self):
-        self._sc = sc = obsplus_schema()
+    def __init__(self, schema):
+        self._sc = sc = schema
         self._specs = {}
         self._rid_cls = sc.ResourceIdentifier
         # rid() builds ResourceIdentifiers directly from their one field.
@@ -1664,14 +1665,17 @@ def paused_gc():
 _KITS: dict = {}
 
 
-def kit(output: str):
+def kit(output: str, like=None):
     """
     The object maker of an output type (``"pydantic"`` or ``"obspy"``),
-    made once (its caches are of classes, not of objects).
+    made once (its caches are of classes, not of objects). Pydantic objects
+    are of seis's classes, or of obsplus's where ``like`` is an obsplus
+    Catalog or Event that they join.
     """
-    k = _KITS.get(output)
+    schema = pydantic_schema(like) if output == "pydantic" else None
+    k = _KITS.get(schema)
     if k is None:
-        k = _KITS[output] = PydanticKit() if output == "pydantic" else ObsPyKit()
+        k = _KITS[schema] = ObsPyKit() if schema is None else PydanticKit(schema)
     return k
 
 

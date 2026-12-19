@@ -16,7 +16,7 @@ import pandas as pd
 
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._keys import obsplus_schema
+from seis.core._keys import pydantic_schema
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
@@ -489,7 +489,7 @@ def moment_tensor(
     source_time_function: tuple[str, float] | None,
 ):
     """An obsplus pydantic MomentTensor of the result."""
-    sc = obsplus_schema()
+    sc = pydantic_schema()
     names = ("m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp")
 
     def error(e):
@@ -523,7 +523,7 @@ def moment_tensor(
 
 def waveform_ids(channels) -> tuple:
     """The WaveformStreamIDs of the channels used."""
-    sc = obsplus_schema()
+    sc = pydantic_schema()
     return tuple(
         sc.WaveformStreamID(
             network_code=n, station_code=s, location_code=loc, channel_code=c

@@ -18,6 +18,7 @@ from seis._seis.common import _data_address
 from shared import SAMPLE_SEED, run_with_threads, slow
 
 import seis.locate.hypodd as hypodd
+from seis.core.traveltime import first_arrival
 from seis.core.velocity import layered_model
 from seis.locate.hypodd._catalog import model_columns
 from seis.test import assert_runs_on_seis_pool
@@ -794,6 +795,32 @@ def test_fuzz_travel_times(coords, phase, tops):
         return
     assert np.isfinite(r["time"]).all() and (r["time"] >= 0).all()
     assert 0 <= r["takeoff"][0] <= 180
+
+
+def test_travel_times_match_the_python_solver():
+    """The Rust first arrivals (`seis_core::ray::layered`, shared with the
+    Green's functions) against the independent solver of
+    `seis.core.traveltime`, over random models, low-velocity layers included,
+    with receivers at the top."""
+    rng = np.random.default_rng(11)
+    refracted = 0
+    for _ in range(60):
+        n = int(rng.integers(1, 7))
+        top = np.concatenate([[0.0], np.cumsum(rng.uniform(200.0, 9000.0, n - 1))])
+        vp = rng.uniform(2000.0, 8500.0, n)
+        model = layered_model(top, vp, vp / rng.uniform(1.6, 2.2, n))
+        depth = rng.uniform(1.0, top[-1] + 10000.0, 12)
+        distance = rng.uniform(0.0, 250000.0, 12) * rng.random(12)
+        for wave in ("P", "S"):
+            ray = hypodd.travel_times(
+                model, wave, 0.0, 0.0, depth, distance, 0.0, np.zeros(12)
+            )
+            refracted += ray["refracted"].sum()
+            for k in range(12):
+                time, takeoff = first_arrival(model, depth[k], distance[k], wave)
+                assert ray["time"][k] == pytest.approx(time, rel=1e-9)
+                assert ray["takeoff"][k] == pytest.approx(takeoff, abs=1e-4)
+    assert refracted > 100
 
 
 SCRIPT = """

@@ -347,7 +347,7 @@ The dv/v methods are compared with SeisDvv.jl, run through Julia, on synthetic c
 | Method | Agreement with SeisDvv.jl |
 |---|---|
 | DTW | the same warping path; dv/v, error and intercept to 1e-12 |
-| MWCS | per-window delays to 1e-5 s and dv/v to 1e-6, except windows where SeisDvv's phase, unwrapped from 0 Hz, takes up a whole cycle below the band (seis's delay is then the closer to the truth); errors to 1e-3 after GLM.jl's degrees of freedom |
+| MWCS | in windows of 160 samples and more, per-window delays to 1e-5 s, their errors to 1e-3, dv/v to 1e-6 and its error to 1e-3 after GLM.jl's degrees of freedom; in 40-sample windows, where SeisNoise's taper weighs more, delays within 5 % of their error and their errors to 1e-2 in at least 99 % of the windows (the taper can tip a near tie), dv/v not compared; in both, except windows where the two phase unwrappings, SeisDvv's from 0 Hz and seis's across the band, differ by a cycle (the delays then differ by about `1 / freqmax` to `1 / freqmin`, and neither is always the closer to the truth) |
 | WCC | per-window delays within half a sample (SeisDvv's are whole samples) |
 | Stretching | within half a grid step, with a correlation at least as high (SeisDvv refines a spline of the grid); errors to 1e-9 after the coefficient |
 
@@ -384,10 +384,11 @@ The guarantee covers what seis does, not what other code does with the arrays an
 ### Differences from SeisDvv.jl
 
 - dv/v and its error are fractions (SeisDvv: percent).
-- MWCS leaves out a window that fails any selection test (SeisDvv drops one only when it fails all three), unwraps the phase across the band only, and uses `n - 2` degrees of freedom in the weighted fit (GLM.jl counts the weights as frequency weights).
+- MWCS leaves out a window that fails any selection test (SeisDvv drops one only when it fails all three), unwraps the phase across the band only (which avoids cycles from noisy bins below the band, but can take one where the band's lowest bin is noisy), and uses `n - 2` degrees of freedom in the weighted fit (GLM.jl counts the weights as frequency weights).
 - WCC refines delays between samples and searches each window's delay within `max_dvv` times its lag, by default within half a period of each window's dominant frequency (SeisDvv: every lag).
 - Stretching's default grid resolves the coefficient's central peak (SeisDvv: 100 points), and a best stretch at the edge of the search is a failure (status 4).
 - DTW's largest shift comes from `max_dvv`; only its forward-backward direction and L2 norm are ported.
+- MWCS and WCC taper both ends of a window alike (SeisNoise's taper reaches one sample further at the right end, and stops at 20 s per end). In short windows this moves MWCS delays by typically less than 1 % of their error, and it can tip a near tie either way: an unwrapping step at a frequency where the cross spectrum nearly vanishes, or, when WCC searches every lag, two correlation peaks of nearly equal height. In case study 17 (2 s windows at 20 Hz), the taper, SeisDvv's unwrapping from 0 Hz and WCC's sub-sample refinement account for every window delay that differs.
 - Bad current traces get a status instead of NaN or a Julia error.
 
 The full list, with the original routines and tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-dvv/PORTING.md).

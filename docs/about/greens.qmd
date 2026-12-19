@@ -71,7 +71,7 @@ The interpolated basis traces are combined for the moment tensor and force at th
 ## Validation
 
 - **Whole space against the closed form:** seismograms from a whole-space store at its nodes (`interpolation="nearest"`) match an independent implementation of Aki and Richards (2002, eqs. 4.23 and 4.29) to 1e-6 relative, for step sources of arbitrary moment tensors, forces and their sum, at arbitrary azimuths.
-- **Finite sources against the closed form:** at 50 Hz, low-passed at the default `max_frequency` (5 Hz) and with S anywhere between two samples, displacement is within 1.8 % of the peak for a 0.2 s triangle, 1.5 % for a 0.5 s boxcar and 0.3 % for a 1 s triangle, and velocity within 4.6 % and 2.1 % for the two triangles. Most of that is the attenuation described above, 4.8 % in all at `max_frequency`.
+- **Finite sources against the closed form:** at 50 Hz, low-passed at the default `max_frequency` (5 Hz) and with S anywhere between two samples, displacement is within 1.8 % of the peak for a 0.2 s triangle, 1.5 % for a 0.5 s boxcar and 0.3 % for a 1 s triangle, and velocity within 4.6 % and 2.1 % for the two triangles. Most of that is the attenuation described above, at `max_frequency` 4.8 % in all for displacement and 6.4 % for velocity.
 - **Statics:** the static displacement of a force matches Kelvin's solution, and that of a moment tensor the spatial derivative of the force solution.
 - **Polarity:** first motions match ObsPy's far-field radiation pattern (`obspy.imaging.source.farfield`) for moment tensors in QuakeML's r, t, p order.
 - **Rotation:** ZRT output matches ObsPy's `rotate_ne_rt` of the ZNE output.

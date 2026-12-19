@@ -36,6 +36,10 @@ TARGETS = [
     "x86_64-pc-windows-msvc",
 ]
 PREFIXES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT")
+#: Crates published without their licence files, and the crate of the same
+#: repository (and licence) whose files they carry, as reviewed by hand:
+#: their sources are of one release of the repository.
+LICENCE_FROM = {"tract-extra": "tract-core", "nom-language": "nom"}
 
 
 def _metadata(target):
@@ -103,12 +107,25 @@ def render():
     missing = []
     for key in sorted(crates):
         pkg = crates[key]
-        files = _licence_files(pkg)
+        files, source = _licence_files(pkg), pkg
+        if not files and pkg["name"] in LICENCE_FROM:
+            # Published without its licence files: those of the reviewed
+            # sibling, if it is here with the same repository and licence.
+            for other in crates.values():
+                if (
+                    other["name"] == LICENCE_FROM[pkg["name"]]
+                    and other.get("repository") == pkg.get("repository")
+                    and other["license"] == pkg["license"]
+                ):
+                    files, source = _licence_files(other), other
+                    break
         if not files:
             missing.append(f"{pkg['name']} {pkg['version']}")
         for path in files:
-            rel = path.relative_to(Path(pkg["manifest_path"]).parent).as_posix()
+            rel = path.relative_to(Path(source["manifest_path"]).parent).as_posix()
             label = f"{pkg['name']} {pkg['version']} ({pkg['license']}): {rel}"
+            if source is not pkg:
+                label += f" of {source['name']} {source['version']}, same repository"
             texts[path.read_text(encoding="utf-8", errors="replace").strip()].append(
                 label
             )

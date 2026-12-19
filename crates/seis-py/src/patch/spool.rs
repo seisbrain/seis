@@ -12,7 +12,7 @@ use crate::common::detach_serial;
 
 /// Patches in order, read from files as they are taken.
 #[pyclass(frozen, name = "Spool", module = "seis._seis.patch")]
-pub(super) struct PySpool(Spool);
+pub(super) struct PySpool(pub(super) Spool);
 
 impl PySpool {
     fn of(patches: Vec<Patch>) -> PyResult<PySpool> {

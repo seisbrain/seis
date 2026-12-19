@@ -41,9 +41,11 @@ def import_obspy():
 def _kept(data) -> np.ndarray:
     """Samples another library holds: as they are if they are read-only
     (or masked, which a patch refuses), else a copy, since its objects are
-    changed in place."""
+    changed in place. A patch holds them in the machine's byte order."""
     data = np.asanyarray(data)
-    return data.copy() if data.flags.writeable else data
+    native = data.dtype.newbyteorder("=")
+    kept = data.dtype == native and not data.flags.writeable
+    return data if kept else data.astype(native)
 
 
 def to_dascore(patch):

@@ -116,6 +116,16 @@ pub(super) fn grid(coord: &Coord) -> Option<Grid> {
     }
 }
 
+/// Label k of a grid, which may lie outside it.
+pub(super) fn tick((origin, num, den, _, phase): Grid, k: i64) -> i128 {
+    origin + (phase + i128::from(k) * num).div_euclid(den)
+}
+
+/// The labels per second of a grid of times, as the nearest float.
+pub(super) fn rate((_, num, den, _, _): Grid) -> f64 {
+    Frac::new(den * 1_000_000_000, num).to_f64()
+}
+
 /// The coordinate of a grid, its labels of numpy's `descr`.
 pub(super) fn of_grid(grid: Grid, descr: &str, units: Option<String>) -> Result<Coord> {
     let (origin, num, den, count, phase) = grid;

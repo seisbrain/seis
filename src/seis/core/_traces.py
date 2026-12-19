@@ -30,6 +30,6 @@ def split_traces(stream) -> list[obspy.Trace]:
     if isinstance(stream, obspy.Trace):
         stream = [stream]
     st = obspy.Stream(list(stream))
-    if any(np.ma.is_masked(tr.data) for tr in st):
+    if any(np.ma.isMaskedArray(tr.data) for tr in st):
         st = st.split()
     return list(st)

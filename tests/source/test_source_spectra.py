@@ -237,14 +237,16 @@ def test_clipped_traces():
     nan = Trace(np.full(100, np.nan), d.stream[0].stats)
     table = source.clipped_traces(Stream([dead, nan]))
     assert table.flat_samples.tolist() == [0, 0] and not table.clipped.any()
-    # one row per trace, in order, a gappy trace's samples outside its gaps
+    # one row per stretch, in order: a gappy trace is split at its gaps
     gappy = _clipped(d.stream, "S001")[3]
     mask = np.zeros(len(gappy.data), dtype=bool)
-    mask[:5] = True
+    mask[5:9] = True
     gappy = Trace(np.ma.masked_array(gappy.data, mask=mask), gappy.stats)
     table = source.clipped_traces(Stream([gappy, d.stream[0]]))
-    assert table.station.tolist() == ["S001", d.stream[0].stats.station]
-    assert table.clipped.tolist() == [True, False]
+    assert table.station.tolist() == ["S001", "S001", d.stream[0].stats.station]
+    assert table.clipped.tolist() == [False, True, False]
+    later = (table.starttime[1] - table.starttime[0]).total_seconds()
+    assert later == pytest.approx(9 * gappy.stats.delta)
     with pytest.raises(ValueError, match="clip_samples"):
         source.clipped_traces(d.stream, clip_samples=-3)
 
@@ -453,24 +455,24 @@ def test_quiet_window_troughs_are_not_flat_tops():
 
 
 def test_gaps_end_plateaus():
-    """A run never crosses a gap, masked or NaN: a noisy plateau split
-    by one is judged in pieces, where its samples closed up (the gap
-    compressed away) would be one plateau again."""
+    """A run never crosses a gap (NaN): a noisy plateau split by one is
+    judged in pieces, where its samples closed up (the gap compressed
+    away) would be one plateau again."""
     plateau = np.tile([1000.0, 998, 999, 1001, 1000], 2)
     x = np.r_[np.arange(30.0), plateau, np.arange(29.0, -1.0, -1.0)]
     assert core._flat_samples(x) == 10
     gap = np.arange(x.size) == 35
     assert core._flat_samples(np.where(gap, np.nan, x)) == 2  # the two 1001s
-    assert core._flat_samples(x, gap) == 2
     assert core._flat_samples(x[~gap]) == 9
     trace = Trace(np.ma.masked_array(x, mask=gap), header=dict(sampling_rate=100.0))
-    assert source.clipped_traces(trace, clip_samples=3).flat_samples.iloc[0] == 2
+    table = source.clipped_traces(trace, clip_samples=3)
+    assert table.flat_samples.tolist() == [1, 1]  # a 1001 on each side
     # the plateaus of a clipped record with a gap now and then still count
     rng = np.random.default_rng(2)
     hard = np.clip(4000 * np.sin(2 * np.pi * np.arange(600) / 100.0), -1000, 1000)
     noisy = np.round(hard + rng.normal(0, 5, hard.size))
-    gappy = np.ma.masked_array(noisy, mask=np.arange(600) % 50 == 0)
-    assert core._flat_samples(gappy.data, gappy.mask) > 10
+    gappy = np.where(np.arange(600) % 50 == 0, np.nan, noisy)
+    assert core._flat_samples(gappy) > 10
 
 
 def test_half_cycle_searches_are_bounded(monkeypatch):

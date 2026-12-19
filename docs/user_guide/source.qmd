@@ -270,7 +270,7 @@ import seis
 raw = seis.read()
 inv = seis.read_inventory()
 
-# One row per trace, in the stream's order.
+# One row per trace (without gaps), in the stream's order.
 table = source.clipped_traces(raw)
 raw = seis.Stream([tr for tr, bad in zip(raw, table.clipped) if not bad])
 
@@ -291,6 +291,8 @@ pgv = source.peak_ground_motion(data.stream)
 print(pgv.head(3))
 source.horizontal_peaks(data.stream).head(3)
 ```
+
+`peak_ground_motion` and `clipped_traces` also take a `seis.Patch`, a `seis.Spool` or the path of a file ([Work with patches](patch.qmd)), with a row per channel of each patch: `source.peak_ground_motion("velocity.mseed")`.
 
 For PGA, convert first and keep the result: `acc = st.remove_response(inventory, output="ACC")` or `acc = vel.differentiate()`.
 

@@ -72,6 +72,29 @@ def test_inputs_are_not_copied():
     assert "_input_addresses" not in spectra_call()
 
 
+def test_the_rows_of_an_array_are_traces():
+    """A 2-D array holds a trace in each row, read where it lies; other
+    layouts are copied."""
+    rows = np.random.default_rng(1).normal(size=(3, 50))
+    at = {f"traces[{k}]": _data_address(rows[k]) for k in range(3)}
+    expected = _src.peaks(list(rows))
+    out = _src.peaks(rows, _debug_input_addresses=True)
+    assert out.pop("_input_addresses") == at
+    for again in (out, _src.peaks(np.asfortranarray(rows))):
+        np.testing.assert_array_equal(again["peak"], expected["peak"])
+        np.testing.assert_array_equal(again["index"], expected["index"])
+    assert len(_src.peaks(np.zeros((0, 5)))["peak"]) == 0
+    assert np.isnan(_src.peaks(np.zeros((2, 0)))["peak"]).all()
+    _src.wood_anderson(rows, np.full(3, 100.0))
+    with pytest.raises(ValueError, match="sampling_rate has 1 values but there are 3"):
+        _src.wood_anderson(rows, R)
+    with pytest.raises(ValueError, match="traces must have dtype float64"):
+        _src.peaks(rows.astype(np.float32))
+    for bad in (np.zeros((2, 2, 2)), [rows]):  # (only one array holds rows)
+        with pytest.raises(ValueError, match=r"traces\[0\] must have 1 dimension"):
+            _src.peaks(bad)
+
+
 def test_outputs_are_moved():
     for out in (spectra_call(), fit_call(), local_call(), _src.peaks([X])):
         for key, value in out.items():

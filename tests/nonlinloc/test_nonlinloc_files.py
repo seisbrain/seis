@@ -478,6 +478,31 @@ def test_write_obs_refuses_what_the_format_cannot_hold(tmp_path):
     assert not (tmp_path / "x.obs").exists()
 
 
+def test_write_obs_limits_the_picks_of_an_event_not_of_the_file(tmp_path):
+    """Up to 2000 picks (``max_phases``) an event, in a file of any size."""
+    limit = nll.LIMITS["max_phases"]
+
+    def columns(offsets):
+        n = offsets[-1]
+        return dict(
+            station=["STA"] * n,
+            phase=["P"] * n,
+            time=1.7e9 + np.arange(n) / 100,
+            error=np.full(n, 0.1),
+            offsets=offsets,
+        )
+
+    path = tmp_path / "many.obs"
+    picks = columns([0, limit, limit + 3, 2 * limit + 3])
+    nll.io.write_obs(**picks, path=path)
+    back = nll.io.read_obs(path)
+    np.testing.assert_array_equal(back["offsets"], picks["offsets"])
+    np.testing.assert_allclose(back["time"], picks["time"], rtol=0, atol=TIME_TOL)
+    message = f"picks of event 1: must be at most {limit}, got {limit + 1}"
+    with pytest.raises(ValueError, match=message):
+        nll.io.write_obs(**columns([0, 1, limit + 2]), path=tmp_path / "one.obs")
+
+
 def test_obs_inputs_pass_to_locate_arrays(tmp_path):
     """The documented path from NonLinLoc files: ``obs_inputs`` gives the
     pick arguments of ``locate_arrays`` (BOX errors with weight 0, as NLLoc

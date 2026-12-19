@@ -164,7 +164,9 @@ def ph2dt_differential_times_arrays(
         ``event`` and ``station`` (rows of those tables, int64), ``time`` (travel time,
         s), ``weight`` and ``phase`` (0 for P, 1 for S).
     min_weight : float, default 0
-        Picks with a smaller (non-negative) weight are not used (MINWGHT).
+        Picks with a smaller (non-negative) weight are not used (MINWGHT). At 0,
+        picks of weight 0 are used, such as those a locator rejected; 1e-5 leaves
+        them out (see Notes).
     max_distance : float, default 500000
         Largest station distance (m) from an event pair; must not be negative
         (MAXDIST).
@@ -211,8 +213,11 @@ def ph2dt_differential_times_arrays(
     observations a pair could take before the ``max_observations`` cap, so with
     ``min_observations`` above ``max_observations`` pairs keep fewer than
     ``min_observations``. Picks with weights below ``min_weight`` (but not negative) are
-    not used; at the default 0, picks of weight 0 are used, as by the original (a pair
-    of them weighs 0, which `relocate()` does not use).
+    not used; at the default 0, picks of weight 0 are used, as by the original. A pair
+    of them weighs 0, which `relocate()` does not use, but one beside a pick of weight 1
+    gives a differential time of weight 0.5, which it uses. Hypoinverse and NonLinLoc
+    give weight 0 to the picks they reject: a positive ``min_weight``, such as 1e-5,
+    leaves those out.
 
     Following the user guide, delay times larger than the inter-event travel time at
     4000 m/s (P) or 2300 m/s (S) plus 0.5 s are removed as outliers:
@@ -390,7 +395,8 @@ def relocate_arrays(
     used", is read as -999, as the original program reads it: a weight of 999
     (negative weights are used with their magnitude). Use 0 to leave a type of data
     out of a set. A set with a residual or distance cutoff removes data of either
-    weight for the rest of the run.
+    weight for the rest of the run, and so does an iteration repeated without its air
+    quakes.
     `relocate()` and `relocate_tables()` warn of a -9 type weight for data that
     are given. Warnings and errors name a set by its row counted from 1 ("iteration set
     2" is the second row); no result holds a set number.
@@ -421,8 +427,9 @@ def relocate_arrays(
     $\max\left(0, 1 - (\lvert dr \rvert / c)^3\right)^3$, where $c$ is WRCC or WRCT
     (s) below 1 and otherwise that factor times the median absolute deviation of the
     class's residuals divided by 0.67449 (with $c = 0$, only an exact fit keeps its
-    weight). In a set with any cutoff, data whose weight falls below 1e-5 are dropped
-    for the rest of the run ([About HypoDD](../about/hypodd.qmd#method)).
+    weight). In a set with any cutoff, and in an iteration repeated without its air
+    quakes, data whose weight falls below 1e-5 are dropped for the rest of the run
+    ([About HypoDD](../about/hypodd.qmd#method)).
 
     ``message`` is a pyarrow string array, as text is in every seis array result:
     ``pd.array(m, dtype="str")`` gives pandas strings, ``m.to_pylist()`` a list and
@@ -624,7 +631,9 @@ def ph2dt_differential_times(
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
     min_weight : float, default 0
-        Picks with a smaller (non-negative) weight are not used (MINWGHT).
+        Picks with a smaller (non-negative) weight are not used (MINWGHT). At 0,
+        picks of weight 0 are used, such as those a locator rejected; 1e-5 leaves
+        them out (see Notes).
     max_distance : float, default 500000
         Largest station distance (m) from an event pair; must not be negative
         (MAXDIST).
@@ -695,7 +704,10 @@ def ph2dt_differential_times(
     A pick's a-priori weight w is the ``time_weight`` of its arrival at the reference
     origin where that is finite, else 1 (the rule of `seis.core._relative`). As in
     ph2dt (OFR 01-113), a negative weight flags a pick to use always, with the weight
-    |w|.
+    |w|. Hypoinverse and NonLinLoc give weight 0 to the picks they reject. At the
+    default ``min_weight`` such a pick beside one of weight 1 gives a differential time
+    of weight 0.5, which `relocate()` uses, and GrowClust, which reads no ``weight``,
+    uses it in full: give ``min_weight=1e-5`` to leave those picks out.
 
     Order and orientation (the rule of seis's own implementation): each event, in
     catalog order, scans its neighbours nearest first, equal separations in
@@ -847,7 +859,7 @@ def _warn_type_weights(iterations, kinds: list[str]) -> None:
             "calls 'data not used' but hypoDD reads as -999: those data weigh "
             "999. Give 0 to leave them out of a set. (A set with any cutoff, WRCC, "
             "WDCC, WRCT or WDCT, removes data of either weight for the rest of the "
-            "run.)",
+            "run, and so does an iteration repeated without its air quakes.)",
         )
 
 
@@ -1192,7 +1204,8 @@ def relocate_tables(
     $\mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}$ of the last
     iteration ($\mathbf{V}$, $\mathbf{K}$: the SVD of the column-scaled weighted system
     with its four mean-shift rows; $\mathbf{S}$: the column scales), and $r_l$ the
-    weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
+    weighted residuals (s) of its $M$ differential times (rows of ``residuals``, those
+    of weight 0 included) predicted by
     the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
     (Waldhauser & Ellsworth, 2000, eqs. 12-13;
     [About HypoDD](../about/hypodd.qmd#method)). The horizontal ellipse has
@@ -1397,7 +1410,8 @@ def relocate(
     $\mathbf{S}\mathbf{V}\mathbf{K}^{-2}\mathbf{V}^{\mathsf{T}}\mathbf{S}$ of the last
     iteration ($\mathbf{V}$, $\mathbf{K}$: the SVD of the column-scaled weighted system
     with its four mean-shift rows; $\mathbf{S}$: the column scales), and $r_l$ the
-    weighted residuals (s) of its $M$ differential times of nonzero weight predicted by
+    weighted residuals (s) of its $M$ differential times (rows of ``residuals``, those
+    of weight 0 included) predicted by
     the linearised update, with mean $\bar{r}$, for $N$ events still in the cluster
     (Waldhauser & Ellsworth, 2000, eqs. 12-13;
     [About HypoDD](../about/hypodd.qmd#method)). The horizontal ellipse has

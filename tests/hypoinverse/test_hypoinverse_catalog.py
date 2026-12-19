@@ -527,7 +527,9 @@ def test_nan_station_latitude_is_missing_and_inf_is_an_error(dataset):
     ):
         bad = stations.copy()
         bad.loc[row, column] = value
-        with pytest.raises(ValueError, match="station 0 has"):
+        with pytest.raises(
+            ValueError, match=rf"stations\.{column}\[0\]: must be finite"
+        ):
             locate(cat, bad, dataset.model)
 
 

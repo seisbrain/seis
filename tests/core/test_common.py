@@ -459,9 +459,9 @@ class TestOffsets:
         assert testing._check_offsets(np.array([0, 2, 5]), 5, 10) == 2
         assert testing._check_offsets(pa.array([0, 2, 5]), 5, 10) == 2
         for bad, match in (
-            (np.array([1, 5]), "start at 0"),
-            (np.array([0, 3, 2, 5]), "decrease"),
-            (np.array([0, 4]), "end at"),
+            (np.array([1, 5]), r"offsets\[0\]: must be 0, got 1"),
+            (np.array([0, 3, 2, 5]), "must not decrease from 3, got 2"),
+            (np.array([0, 4]), "must be the number of rows 5, got 4"),
         ):
             with pytest.raises(ValueError, match=match):
                 testing._check_offsets(bad, 5, 10)
@@ -1074,7 +1074,9 @@ class TestRowsChecked:
     def test_broadcast_inputs_are_limited(self):
         big = np.broadcast_to(np.float64(1.0), (10,))
         assert big.strides == (0,)
-        with pytest.raises(ValueError, match="rows of broadcast inputs is 10"):
+        with pytest.raises(
+            ValueError, match="rows of broadcast inputs: must be at most 9, got 10"
+        ):
             testing._rows_checked([big, big], 9)
         assert testing._rows_checked([big, big], 10) == 10
         # One real input bounds the outputs: no limit.

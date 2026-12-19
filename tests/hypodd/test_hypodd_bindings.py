@@ -214,7 +214,10 @@ def test_input_validation(arrays):
     rec = np.zeros(len(ev["time"]), dtype=[("a", "i1"), ("t", "f8")])
     raises("ascontiguousarray", events={**ev, "time": rec["t"]})
     raises("time", events={**ev, "time": ev["time"][:-1]})
-    raises(r"picks.event\[0\]: must be at least 0 and below", picks={**picks, "event": picks["event"] + 1000})
+    raises(
+        r"picks.event\[0\]: must be at least 0 and below",
+        picks={**picks, "event": picks["event"] + 1000},
+    )
     with pytest.raises(ValueError, match="must not be negative"):
         _hypodd.ph2dt(ev, st_, picks, max_neighbors=-1)
     with pytest.raises(ValueError, match="finite"):

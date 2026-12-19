@@ -151,7 +151,7 @@ def test_misaligned_and_odd_strides_are_rejected():
         model.ray(unaligned, unaligned, unaligned)
     # Broadcast inputs are views without memory; their counts are bounded.
     huge = np.broadcast_to(np.float64(1.0), (10**8,))
-    with pytest.raises(ValueError, match="broadcast inputs: .*, got 100000000"):
+    with pytest.raises(ValueError, match=r"broadcast inputs: .*, got 100000000"):
         model.ray(huge, huge, huge)
     with pytest.raises(ValueError, match="must be at most"):
         _hyp.distance_azimuth(huge, huge, huge, huge)
@@ -162,9 +162,9 @@ def test_misaligned_and_odd_strides_are_rejected():
         _hyp.write_delays(["A"], ["B"], huge)
     # The km copies of metre inputs are bounded before they are made.
     points = np.broadcast_to(np.float64(1000.0), (100_001,))
-    with pytest.raises(ValueError, match="number of layers: .*, got 100001"):
+    with pytest.raises(ValueError, match=r"number of layers: .*, got 100001"):
         CrustModel.layered(points, points)
-    with pytest.raises(ValueError, match="CRT model points: .*, got 100001"):
+    with pytest.raises(ValueError, match=r"CRT model points: .*, got 100001"):
         CrustModel.table(
             "T",
             0.0,
@@ -174,7 +174,9 @@ def test_misaligned_and_odd_strides_are_rejected():
             np.zeros(1, np.int64),
             np.zeros((1, 1), np.int64),
         )
-    with pytest.raises(ValueError, match=r"length of trial_model_depth: must be at most"):
+    with pytest.raises(
+        ValueError, match=r"length of trial_model_depth: must be at most"
+    ):
         _hyp.locate(**dict(data, trial_model_depth=huge), p_model=model)
 
 
@@ -213,7 +215,7 @@ def test_offset_errors_name_the_argument():
     n = len(data["pick_time"])
     with pytest.raises(
         ValueError,
-        match=rf"picks.event_offsets\[\d+\]: must be the number of rows {n}, got {n + 1}",
+        match=rf"event_offsets\[\d+\]: must be the number of rows {n}, got {n + 1}",
     ):
         _hyp.locate(**dict(data, event_offsets=np.array([0, n + 1])), p_model=model)
 
@@ -403,8 +405,14 @@ def test_model_errors_state_si_units():
             make()
     model = layered()
     for depths, match in (
-        ([2.0e6], r"trial_depths\[0\]: must be finite and at most 1000000 m, got 2000000"),
-        ([-1500.0], r"trial_depths\[0\]: must not be above the model top \(0 m\), got -1500"),
+        (
+            [2.0e6],
+            r"trial_depths\[0\]: must be finite and at most 1000000 m, got 2000000",
+        ),
+        (
+            [-1500.0],
+            r"trial_depths\[0\]: must not be above the model top \(0 m\), got -1500",
+        ),
     ):
         with pytest.raises(ValueError, match=match):
             _hyp.check_params(p_model=model, trial_depths=depths)

@@ -161,15 +161,17 @@ def _receivers(inputs: Inputs, rows: pd.DataFrame, times: np.ndarray):
     """
     The station row (of ``inputs.station_keys``) and the receiver (row of
     ``inputs.lookup.channels``) of each of ``rows`` (network, station,
-    location and channel), -1 where it has no coordinates: the station's
-    first channel where its channels and epochs are at one position, else the
-    one `seis.core.stations.StationLookup` finds at ``times``.
+    location and channel), -1 where it has no coordinates: the one
+    `seis.core.stations.StationLookup` finds at ``times`` where the station's
+    channels or epochs are at several positions, and its first channel
+    otherwise, and for rows whose codes or time do not say which (files
+    without channel codes), as HypoDD has one position per station.
     """
     station = _station_rows_of(rows, inputs.station_keys)
     receiver = np.append(inputs.receivers, -1)[station]
     moved = np.append(inputs.moved, False)[station]
     if moved.any():
-        receiver[moved] = inputs.lookup.resolve(rows[moved], times[moved])
+        receiver[moved] = inputs.lookup._resolve_by_station(rows[moved], times[moved])
     found = np.append(inputs.lookup.located, False)[receiver]
     return np.where(found, station, -1), np.where(found, receiver, -1)
 

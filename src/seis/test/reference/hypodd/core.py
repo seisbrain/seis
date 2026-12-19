@@ -200,7 +200,7 @@ class _Stations:
                 [[network, station, location, channel]],
                 columns=["network", "station", "location", "channel"],
             )
-            row = int(self._lookup.resolve(codes, [time])[0])
+            row = int(self._lookup._resolve_by_station(codes, [time])[0])
         if row < 0 or not self._located[row]:
             return False
         if key not in self._placed:

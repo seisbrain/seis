@@ -21,6 +21,7 @@ from seis.core import to_obspy
 from seis.core._relative import DT_COLUMNS
 from seis.core._relative import catalog_differential_times as core_dt
 from seis.core.stations import channel_table, station_table
+from seis.core.tables import to_tables
 from seis.core.velocity import layered_model, layered_to_grid
 from seis.warnings import (
     DifferentialTimeSkippedWarning,
@@ -499,6 +500,151 @@ def test_stations_are_read_at_the_time_of_the_data(dataset):
         pd.testing.assert_frame_equal(a, b)
 
 
+def two_sensors(table):
+    """Channel table ``table`` with two sensors at every station, more than
+    1 m apart: the broadband (HH?) in a vault 1.2 m down, listed first, and
+    an accelerometer (HN?) at the surface. With it the table of the first
+    sensor only."""
+    broadband = table.assign(depth=1.2)
+    channel = table["channel"].str.replace("HH", "HN")
+    surface = table.assign(channel=channel, depth=0.0)
+    return pd.concat([broadband, surface], ignore_index=True), broadband
+
+
+def _first_sensor_used(run, stations, n=16):
+    """The result of ``run(stations)``, whose one warning names ``n``
+    stations with data that do not say which sensor they are of."""
+    with pytest.warns(StationPositionWarning) as record:
+        out = run(stations)
+    assert len(record) == 1
+    assert re.match(
+        rf"{n} station\(s\) have .* data whose codes or time do not say which; "
+        r"these data are used at the station's first listed channel with "
+        r"coordinates: XX\.S0",
+        str(record[0].message),
+    )
+    return out
+
+
+@pytest.mark.parametrize("function", ["ph2dt", "relocate", "relocate_tables"])
+def test_data_without_channel_codes_are_used(dataset, function):
+    """Picks (a phase.dat) and differential times (dt.ct and dt.cc files)
+    without location and channel codes, at stations with two sensors: all
+    are used, at the first listed, as if there were no other."""
+    both, first = two_sensors(channel_table(dataset.inventory))
+    tables = to_tables(dataset.catalog)
+    bare = tables.replace(picks=tables.picks.assign(location="", channel=""))
+    dt = hypodd.ph2dt_differential_times(bare, first, **PH)
+    assert len(dt) == 1529 and (dt["channel"] == "").all()
+
+    def run(stations):
+        if function == "ph2dt":
+            return hypodd.ph2dt_differential_times(bare, stations, **PH)
+        return getattr(hypodd, function)(
+            tables, stations, dataset.model, differential_times=dt, **SMALL
+        )
+
+    out = _first_sensor_used(run, both)
+    if function == "relocate":
+        one, two = run(first).origins, out.origins
+        new = two["method_id"].str.endswith("hypodd")
+        assert new.sum() == 12
+        columns = ["latitude", "longitude", "depth", "time"]
+        pd.testing.assert_frame_equal(two[columns], one[columns])
+        return
+    pd.testing.assert_frame_equal(out, run(first))
+    if function == "relocate_tables":
+        assert out["relocated"].all()
+        assert out.attrs["selection"]["ct_kept"] == 1529
+
+
+def test_pairs_of_picks_on_two_sensors_are_used(dataset):
+    """seis's own differential times have no location and channel where the
+    two picks of a pair are on different sensors: those of
+    catalog_differential_times and correlation_differential_times are all
+    used."""
+    import seis
+    import seis.waveform as wf
+
+    both, _ = two_sensors(channel_table(dataset.inventory))
+    tables = to_tables(dataset.catalog)
+    picks = tables.picks
+    other = picks["event_id"].isin(tables.events["event_id"][1::2])
+    channel = picks["channel"].mask(other, picks["channel"].str.replace("HH", "HN"))
+    tables = tables.replace(picks=picks.assign(channel=channel))
+    t = np.arange(400) / 100.0 - 2.0
+    wavelet = (1 - 2 * (np.pi * 4 * t) ** 2) * np.exp(-((np.pi * 4 * t) ** 2))
+    stream = seis.Stream(
+        seis.Trace(
+            wavelet,
+            header=dict(
+                network=p.network,
+                station=p.station,
+                channel=p.channel[:2] + c,
+                sampling_rate=100.0,
+                starttime=UTCDateTime(p.time.value / 1e9) - 2.0,
+            ),
+        )
+        for p in tables.picks.itertuples()
+        for c in ("Z" if p.phase_hint == "P" else "NE")
+    )
+    for dt, n in (
+        (core_dt(tables), 1536),
+        (wf.correlation_differential_times(tables, stream), 1536),
+    ):
+        assert len(dt) == n and 0 < (dt["channel"] == "").sum() < n
+        kw = dict(differential_times=dt, min_obs_ct=0, min_obs_cc=0) | {
+            "max_distance": SMALL["max_distance"]
+        }
+        with pytest.warns(StationPositionWarning, match="do not say which"):
+            out = hypodd.relocate_tables(tables, both, dataset.model, **kw)
+        selection = out.attrs["selection"]
+        assert selection["ct_kept"] + selection["cc_kept"] == n
+        assert out["relocated"].all()
+
+
+def test_a_channel_without_coordinates_at_a_station_with_others(dataset):
+    """Picks of a channel listed without coordinates are left out; data
+    without channel codes are used at the station's first channel that has
+    them."""
+    table = channel_table(dataset.inventory)
+    here = table["station"] == "S000"
+    # (HHZ, the P picks' channel, is listed first)
+    lost = here & (table["channel"] == "HHZ")
+    stations = table.assign(latitude=table["latitude"].mask(lost))
+    with pytest.warns(MissingStationWarning, match="12 pick.*XX.S000") as record:
+        dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
+    assert len(record) == 1
+    assert set(dt.loc[dt["station"] == "S000", "phase"]) == {"S"}
+    dt = core_dt(dataset.catalog).assign(location="", channel="")
+    kw = dict(velocity_model=dataset.model, differential_times=dt, **SMALL)
+    got = _first_sensor_used(
+        lambda s: hypodd.relocate_tables(dataset.catalog, s, **kw), stations, n=1
+    )
+    pd.testing.assert_frame_equal(
+        got, hypodd.relocate_tables(dataset.catalog, table, **kw)
+    )
+
+
+def test_data_between_the_epochs_of_a_moved_station_are_used(dataset):
+    """Picks with full codes at a time that no epoch holds, at a station at
+    different places before and after."""
+    table = channel_table(dataset.inventory)
+    here = table["station"] == "S000"
+    times = sorted(e.preferred_origin().time for e in dataset.catalog)
+    before = table.assign(
+        end_date=table["end_date"].mask(here, (times[4] - 60).datetime)
+    )
+    after = table[here].assign(start_date=(times[8] - 60).datetime)
+    after["latitude"] += 0.002
+    stations = pd.concat([before, after], ignore_index=True)
+    want = hypodd.ph2dt_differential_times(dataset.catalog, table, **PH)
+    with pytest.warns(StationPositionWarning, match="1 station.*do not say which"):
+        got = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
+    n = (want["station"] == "S000").sum()
+    assert n and (got["station"] == "S000").sum() == n
+
+
 def test_a_station_without_coordinates_is_missing(dataset):
     """A station in the table without a latitude has no coordinates: its
     data are dropped with the warning of a station not in the table."""
@@ -675,8 +821,6 @@ def test_svd_limits(dataset, monkeypatch):
 def test_dt_is_the_data(dataset):
     """Edits to ``dt`` count (and contradict the travel time columns), and
     tables with repeated index labels are read by position."""
-    from seis.core.tables import to_tables
-
     events = to_tables(dataset.catalog)
     dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
     args = (events, dataset.inventory, dataset.model)
@@ -955,8 +1099,6 @@ def test_tables_in_and_out(dataset):
 
 
 def test_table_and_type_errors(dataset):
-    from seis.core.tables import to_tables
-
     tables = to_tables(dataset.catalog)
     stations = station_table(dataset.inventory)
     m = dataset.model
@@ -1086,8 +1228,6 @@ def test_unchanged_input_and_shared_objects(dataset, kind):
 
 def test_tables_are_unchanged(dataset):
     """Event tables in: new tables out, the input's as they were."""
-    from seis.core.tables import to_tables
-
     tables = to_tables(dataset.catalog)
     frames = copy.deepcopy(tables.as_dict())
     n = len(tables.origins)

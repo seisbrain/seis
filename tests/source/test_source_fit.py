@@ -84,6 +84,20 @@ def test_radiated_energy_matches_the_brune_closed_form():
         assert f.me.median() < MW[e]
 
 
+@pytest.mark.parametrize(
+    "function, old, new",
+    [
+        ("spectra", "freq_min", "freqmin"),
+        ("fit_spectra", "energy_freq_max", "energy_freqmax"),
+        ("fit_spectra", "radiation_s", "s_radiation"),
+    ],
+)
+def test_former_keywords_name_the_new_one(function, old, new):
+    args = (None,) * (2 if function == "spectra" else 4)
+    with pytest.raises(TypeError, match=f"'{old}': use {new}$"):
+        getattr(source, function)(*args, **{old: 1.0})
+
+
 def test_source_parameters_average_the_stations():
     fits = s_fits()
     par = source.source_parameters(fits)

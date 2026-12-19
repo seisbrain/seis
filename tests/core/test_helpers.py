@@ -1103,6 +1103,35 @@ class TestEpochs:
         assert select.missing_stations(rows, table) == ["XX.A"]
         assert select.join_stations(rows, table)["station"].tolist() == ["B"]
 
+    def test_data_of_no_single_position_use_the_stations_first(self):
+        """For a program with one position per station, codes or a time that
+        fit several positions give the station's first listed channel with
+        coordinates; a channel without them is still no receiver."""
+        from seis.core.stations import StationLookup
+
+        lookup = StationLookup(
+            _channels(
+                station=["A", "A", "A", "B", "C", "C"],
+                channel=["HHZ", "HHN", "HNZ", "HHZ", "HHZ", "HHZ"],
+                depth=[0.0, 1.2, 0.0, 0.0, 0.0, 0.0],
+                latitude=[np.nan, 40.0, 40.0, np.nan, 41.0, 41.1],
+                start_date=[None] * 4 + ["2000-01-01", "2010-01-01"],
+                end_date=[None] * 4 + ["2005-01-01", None],
+            )
+        )
+        rows = _rows(*[("", c) for c in ("", "HNZ", "HHZ", "", "HHZ", "HHZ", "")])
+        rows["station"] = ["A", "A", "A", "B", "C", "C", "D"]
+        times = pd.to_datetime(["2007-01-01"] * 5 + ["2012-01-01"] * 2)
+        with pytest.warns(StationPositionWarning) as caught:
+            got = lookup._resolve_by_station(rows, times)
+        assert got.tolist() == [1, 2, -1, -1, 4, 5, -1]
+        assert len(caught) == 1
+        message = str(caught[0].message)
+        assert message.startswith("2 station(s)") and message.endswith("XX.A, XX.C")
+        with pytest.warns(StationPositionWarning, match="2 channel.*XX.A.., XX.C"):
+            got = lookup.resolve(rows, times)
+        assert got.tolist() == [-1, 2, -1, -1, -1, 5, -1]
+
     def test_location_without_epoch_at_the_time_falls_back_to_the_station(self):
         """A pick whose location code has channels only in later epochs (at
         two positions) takes the station's position at its time, as UUSS

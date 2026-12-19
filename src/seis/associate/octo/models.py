@@ -418,6 +418,14 @@ class StationTables:
         )
 
 
+#: The message for a projected station table in PyOcto's columns, whose
+#: ``depth``, if any, is another depth.
+_Z_RENAMED = (
+    "stations: the receiver's depth in m below sea level is the column 'depth', "
+    "not 'z'; rename z (and drop a burial depth first)"
+)
+
+
 def _station_depths(stations) -> tuple[list[str], np.ndarray]:
     """The ids and depths (m below sea level) of the stations of
     `station_tables()`: a projected table's id and depth, else one
@@ -425,6 +433,8 @@ def _station_depths(stations) -> tuple[list[str], np.ndarray]:
     (any table with latitude or longitude columns, whose depth is a burial
     depth)."""
     cols = set(stations.columns) if isinstance(stations, pd.DataFrame) else set()
+    if {"id", "z"} <= cols:
+        raise ValueError(_Z_RENAMED)
     projected = {"id", "depth"} <= cols and not {"latitude", "longitude"} & cols
     if projected:
         ids = stations["id"].astype(str).tolist()

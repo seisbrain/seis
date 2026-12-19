@@ -35,7 +35,7 @@ program uses.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, TypeGuard, cast
+from typing import Any, NamedTuple, TypeGuard, cast
 
 import numpy as np
 import pandas as pd
@@ -377,6 +377,30 @@ def station_table(stations: StationsLike) -> pd.DataFrame:
     ].reset_index(drop=True)
 
 
+class _Found(NamedTuple):
+    """What `StationLookup._find()` gives for each row it is asked for."""
+
+    #: The row of the channel table, -1 where none matches or several do.
+    receiver: np.ndarray
+    #: Whether the candidates are at several positions.
+    several: np.ndarray
+    #: Whether the candidates are of a less specific level than the codes'.
+    fell_back: np.ndarray
+    #: Whether the channel table has the row's own channel.
+    listed: np.ndarray
+    #: The time (int64 ns, NaT for none).
+    time: np.ndarray
+    #: The distinct channels (NUL-joined codes), and that of each row.
+    keys: list[str]
+    code: np.ndarray
+
+    def named(self, rows: np.ndarray, n: int = 4) -> list[str]:
+        """The distinct channels of the rows ``rows`` (a mask), by their
+        first ``n`` codes."""
+        of_rows = (self.keys[i].split("\x00")[:n] for i in np.unique(self.code[rows]))
+        return list(dict.fromkeys(map(".".join, of_rows)))
+
+
 class StationLookup:
     """
     The receiver of each pick: the channel table row of its channel, else
@@ -394,7 +418,7 @@ class StationLookup:
         self.channels = channel_table(stations)
         ch = self.channels
         #: Whether each channel has a finite latitude and longitude.
-        self.located = np.isfinite(ch[["latitude", "longitude"]]).all(axis=1)
+        self.located = np.isfinite(ch[["latitude", "longitude"]]).all(axis=1).to_numpy()
         self._xyz = _xyz(ch)
         start = ch["start_date"].to_numpy().view(np.int64)
         end = ch["end_date"].to_numpy().view(np.int64)
@@ -518,6 +542,70 @@ class StationLookup:
             station has, gets the station's receiver at that time, with
             one `seis.warnings.StationPositionWarning`.
         """
+        found = self._find(rows, times)
+        missing = found.time == _NAT
+        _warn.warn_events(
+            StationPositionWarning,
+            "match channels or epochs at different positions (give the "
+            "pick times, or an inventory of one epoch); left without "
+            "coordinates",
+            found.named(found.several & missing),
+            noun="channel(s)",
+        )
+        _warn.warn_events(
+            StationPositionWarning,
+            "match channels or epochs at different positions at the pick "
+            "time, or, where no epoch holds it, at any time (correct the "
+            "inventory's epochs); left without coordinates",
+            found.named(found.several & ~missing),
+            noun="channel(s)",
+        )
+        self._warn_fell_back(found, ~found.several)
+        located = np.append(self.located, False)[found.receiver]
+        return np.where(located, found.receiver, -1)
+
+    def _warn_fell_back(self, found: _Found, used: np.ndarray) -> None:
+        _warn.warn_events(
+            StationPositionWarning,
+            "have no epoch at the pick time; the station's channels open "
+            "then give the position",
+            found.named(found.fell_back & used),
+            noun="channel(s)",
+        )
+
+    def _resolve_by_station(self, rows: pd.DataFrame, times=None) -> np.ndarray:
+        """
+        `resolve()` for a program with one position per station, which needs
+        no channel's position to use a row: a row whose codes or time fit
+        several positions, or only a channel without coordinates that is not
+        its own, gets the station's first listed channel with coordinates,
+        with one `seis.warnings.StationPositionWarning` naming the
+        stations. -1 only where the row's own channel, or every channel of
+        the station, has no finite latitude and longitude, and where the
+        station is not listed.
+        """
+        found = self._find(rows, times)
+        located = np.append(self.located, False)[found.receiver]
+        self._warn_fell_back(found, located)
+        own = found.listed & ~found.fell_back & ~found.several
+        first = np.full(len(found.keys), -1)
+        for i, key in enumerate(found.keys):
+            channels = self._levels[2].get("\x00".join(key.split("\x00")[:2]), [])
+            first[i] = next((c for c in channels if self.located[c]), -1)
+        first = first[found.code]
+        placed = ~located & ~own & (first >= 0)
+        _warn.warn_events(
+            StationPositionWarning,
+            "have channels or epochs at different positions, and data whose codes "
+            "or time do not say which; these data are used at the station's first "
+            "listed channel with coordinates",
+            found.named(placed, 2),
+            noun="station(s)",
+        )
+        return np.where(located, found.receiver, np.where(placed, first, -1))
+
+    def _find(self, rows: pd.DataFrame, times) -> _Found:
+        """The candidates of `resolve()`, without its warnings."""
         n = len(rows)
         if times is None:
             ns = np.full(n, _NAT, dtype=np.int64)
@@ -530,47 +618,17 @@ class StationLookup:
         out = np.full(n, -1, dtype=np.int64)
         order = np.argsort(code, kind="stable")
         bounds = np.searchsorted(code[order], np.arange(len(distinct) + 1))
-        untimed, timed, moved = [], [], []
+        several, fell_back = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
+        listed = np.zeros(n, dtype=bool)
         for i, key in enumerate(distinct):
             levels = self._candidates(tuple(key.split("\x00")))
             if not levels:
                 continue
             at = order[bounds[i] : bounds[i + 1]]
-            found, fell_back = self._pick(levels, ns[at])
-            out[at] = found
-            name = key.replace("\x00", ".")
-            if (found < 0).any():
-                missing = ns[at][found < 0] == _NAT
-                if missing.any():
-                    untimed.append(name)
-                if not missing.all():
-                    timed.append(name)
-            if (fell_back & (found >= 0)).any():
-                moved.append(name)
-        _warn.warn_events(
-            StationPositionWarning,
-            "match channels or epochs at different positions (give the "
-            "pick times, or an inventory of one epoch); left without "
-            "coordinates",
-            untimed,
-            noun="channel(s)",
-        )
-        _warn.warn_events(
-            StationPositionWarning,
-            "match channels or epochs at different positions at the pick "
-            "time, or, where no epoch holds it, at any time (correct the "
-            "inventory's epochs); left without coordinates",
-            timed,
-            noun="channel(s)",
-        )
-        _warn.warn_events(
-            StationPositionWarning,
-            "have no epoch at the pick time; the station's channels open "
-            "then give the position",
-            moved,
-            noun="channel(s)",
-        )
-        return np.where(np.append(self.located, False)[out], out, -1)
+            out[at], fell_back[at] = self._pick(levels, ns[at])
+            several[at] = out[at] < 0
+            listed[at] = key in self._levels[0]
+        return _Found(out, several, fell_back, listed, ns, list(distinct), code)
 
     def join_with_positions(
         self, rows: pd.DataFrame, times=None

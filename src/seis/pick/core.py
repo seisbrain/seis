@@ -94,9 +94,11 @@ def _method_params(
 def _given(section: str, params: Mapping[str, Any], function: str) -> dict[str, Any]:
     """The parameters of ``DEFAULTS[section]`` that are not None
     (``TypeError`` for others)."""
-    reject_unknown(
-        function, {k: v for k, v in params.items() if k not in DEFAULTS[section]}
-    )
+    unknown = {k: v for k, v in params.items() if k not in DEFAULTS[section]}
+    # ObsPy's order of the words (lta_p), which reads as seconds in lta_s
+    swapped = {k: "_".join(reversed(k.split("_"))) for k in unknown}
+    replaced = {k: f"use {v}" for k, v in swapped.items() if v in DEFAULTS[section]}
+    reject_unknown(function, unknown, replaced)
     return DEFAULTS[section].collect(params, params)
 
 

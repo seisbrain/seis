@@ -163,6 +163,14 @@ def test_ar_aic_p_and_s(stream):
         assert rows.loc["S", "channel"] in {"HHN", "HHE"}
 
 
+@pytest.mark.parametrize("name", ["lta_p", "window_s"])
+def test_ar_aic_names_the_phase_first(stream, name):
+    """ObsPy's order of the words is refused with the keyword to use."""
+    new = "_".join(reversed(name.split("_")))
+    with pytest.raises(TypeError, match=f"'{name}': use {new}$"):
+        ap.ar_aic(stream, **{name: 1.0})
+
+
 def test_ar_aic_groups_and_skips():
     st = station_stream(2)
     for tr in st:

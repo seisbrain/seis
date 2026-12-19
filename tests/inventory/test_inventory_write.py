@@ -24,6 +24,7 @@ from seis._seis import stationxml as _sx
 import seis
 import seis.io as sio
 from seis.inventory._inventory import _view
+from seis.io import _obspy
 
 
 def _files():
@@ -343,6 +344,25 @@ def test_tables_in_obspys_other_formats(tmp_path):
     sio.write_stations(table, tmp_path / "s.txt", format="STATIONTXT", level="channel")
     lines = (tmp_path / "s.txt").read_text().splitlines()[1:]
     assert sorted(line.split("|")[1] for line in lines) == ["A", "A", "A", "C"]
+
+
+def test_dropped_channels_are_warned_of_at_the_call():
+    data = TWO.replace(b"<Depth>0</Depth>", b"", 1)
+    with pytest.warns(UserWarning, match=r"Channel 00\.HHZ of station A") as caught:
+        assert sio.read_stations(data)["channel"].tolist() == ["HHN"]
+    assert [w.filename for w in caught] == [__file__]
+
+
+def test_tables_of_documents_left_to_obspy(monkeypatch):
+    """Documents seis's reader refuses are read, or refused, by ObsPy if it is
+    installed."""
+    utf16 = TWO.decode().encode("utf-16")
+    assert len(sio.read_stations(utf16, format="stationxml")) == 2
+    with pytest.raises(ValueError, match="not readable as STATIONXML"):
+        sio.read_stations(TWO[:-9])
+    monkeypatch.setattr(_obspy, "installed", lambda: False)
+    with pytest.raises(ValueError, match=r"UTF-16 .* not supported.*not installed"):
+        sio.read_stations(utf16, format="stationxml")
 
 
 def test_binding_checks_its_input():

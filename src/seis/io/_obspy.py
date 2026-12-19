@@ -117,7 +117,8 @@ def obspy_bytes(obj, format: str, what: str, options: dict) -> bytes:
         raise ValueError(f"cannot write the {what} as {format}: {e}") from e
 
 
-#: What the error for an unknown format adds where ObsPy is missing.
+#: What the error for a file or format seis does not read adds where ObsPy
+#: is missing.
 MISSING = " (ObsPy, which is not installed, reads and writes more)"
 
 

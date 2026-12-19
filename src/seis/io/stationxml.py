@@ -23,7 +23,7 @@ import pandas as pd
 from seis._seis import stationxml as _sx
 from seis.core._keys import is_inventory
 from seis.core.stations import channel_table
-from seis.core.times import ExactTime
+from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
 from seis.io._source import Source, write_bytes
 
@@ -197,7 +197,17 @@ def document_table(doc, kept: tuple | None = None) -> pd.DataFrame:
 
 
 def _read(src: Source, kind: str) -> pd.DataFrame:
-    return _read_stations(src, "STATIONXML")
+    from seis.io._obspy import MISSING, installed
+
+    try:
+        doc = _sx.parse(src.data())
+    except ValueError as e:
+        if not installed():
+            raise ValueError(f"{src.name}: {e}{MISSING}") from None
+        return _read_stations(src, "STATIONXML")  # (read, or refused, by ObsPy)
+    warn_dropped(doc, 4)  # (at the caller of `seis.io.read_stations`)
+    doc.resolve_times([text_ns(t) for t in doc.time_texts()])
+    return document_table(doc)
 
 
 def _write(data, dest, kind: str) -> None:

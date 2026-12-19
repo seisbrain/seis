@@ -83,6 +83,15 @@ def _utcdatetime() -> type | None:
     return getattr(sys.modules.get("obspy.core.utcdatetime"), "UTCDateTime", None)
 
 
+def text_ns(text: str) -> int | None:
+    """Nanoseconds since 1970 of a file's text of a time, read as
+    ``UTCDateTime`` reads it; None where it is not a time."""
+    try:
+        return _scalar_ns(parse_utc(text))
+    except ValueError:
+        return None
+
+
 def exact_types() -> tuple[type, ...]:
     """The classes of times that hold integer nanoseconds as ``ns``:
     `ExactTime`, and ObsPy's ``UTCDateTime`` once ObsPy is imported."""

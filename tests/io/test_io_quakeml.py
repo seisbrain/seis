@@ -167,14 +167,23 @@ class TestObsPyFiles:
 
 def assert_writes_as_obspy(obj) -> None:
     """Event tables, or a pydantic catalog or event, written without ObsPy
-    objects: the file ObsPy writes of `seis.core.to_obspy()` of it."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        cat = to_obspy(obj)
-        if isinstance(cat, obspy.core.event.Event):
-            cat = obspy.Catalog([cat])
-        ours, theirs = quakeml.quakeml_bytes(obj), obspy_text(cat)
-    assert without_catalog_id(ours) == without_catalog_id(theirs)
+    objects: the file ObsPy writes of `seis.core.to_obspy()` of it, with the
+    warnings of writing that."""
+    cat = to_obspy(obj)
+    if isinstance(cat, obspy.core.event.Event):
+        cat = obspy.Catalog([cat])
+    with warnings.catch_warnings(record=True) as ours_w:
+        warnings.simplefilter("always")
+        ours = quakeml.quakeml_bytes(obj)
+    with warnings.catch_warnings(record=True) as theirs_w:
+        warnings.simplefilter("always")
+        assert quakeml.quakeml_bytes(cat) == obspy_text(cat)
+    assert {str(w.message) for w in ours_w} == {str(w.message) for w in theirs_w}
+    theirs = obspy_text(cat)
+    if getattr(obj, "events", None) is None or isinstance(obj, core.EventTables):
+        # (Tables and an event have no id of their catalog: a new random one.)
+        ours, theirs = without_catalog_id(ours), without_catalog_id(theirs)
+    assert ours == theirs
 
 
 class TestTablesAndPydantic:
@@ -229,6 +238,28 @@ class TestTablesAndPydantic:
             "datetime64[ns]",
         )
         assert_writes_as_obspy(t.replace(origins=origins, picks=picks))
+
+    def test_empty_resource_uris_as_obspy(self):
+        cat = rich_catalog(1)
+        event = cat.events[0]
+        for waveform_id in (
+            event.picks[0].waveform_id,
+            event.focal_mechanisms[0].waveform_id[0],
+        ):
+            waveform_id.resource_uri.id = ""
+        assert_writes_as_obspy(cat)
+        assert_writes_as_obspy(to_tables(cat))
+
+    def test_precision_of_obspys_users(self, monkeypatch):
+        t = to_tables(rich_catalog(1))
+        picks = t.picks
+        picks["time"] = np.datetime64("2020-01-01T00:00:00.123456789", "ns")
+        t = t.replace(picks=picks)
+        for precision in (3, 9):
+            monkeypatch.setattr(UTCDateTime, "DEFAULT_PRECISION", precision)
+            assert_writes_as_obspy(t)
+            digits = f".{'123456789'[:precision]}Z<".encode()
+            assert digits in quakeml.quakeml_bytes(t)
 
     def test_program_results(self, synthetic):
         import seis.locate.hypoinverse as hypo

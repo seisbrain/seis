@@ -634,6 +634,7 @@ class TestObsPyMakers:
             (*names, "obspy_attribs"), B._makers(False), strict=True
         ):
             monkeypatch.setattr(B, name, maker)
+        monkeypatch.setattr(O, "_KITS", {})  # (made with the fast ones)
         slow = T.to_obspy(tables)
         assert slow == fast == cat
         for out in (slow, fast):

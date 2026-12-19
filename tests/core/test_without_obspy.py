@@ -205,8 +205,11 @@ def test_files_as_with_obspy(tmp_path):
     for path in tmp_path.glob("*.in"):
         tables = sio.read_events(path, format="quakeml")
         blocked = pickle.loads(path.with_suffix(".pickle").read_bytes())
+        # (Through ObsPy's objects: another way to the tables.)
+        via = core.to_tables(quakeml.read_quakeml(path), need_origin=False)
         for name, table in tables.as_dict().items():
             pd.testing.assert_frame_equal(blocked.as_dict()[name], table)
+            pd.testing.assert_frame_equal(via.as_dict()[name], table)
         for kind, cat in (("tables", tables), ("pydantic", core.to_pydantic(tables))):
             written = path.with_suffix(f".{kind}").read_bytes()
             expected = quakeml.quakeml_bytes(cat, legacy_obspy=True)

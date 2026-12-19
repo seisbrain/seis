@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 import numpy as np
 import pytest
@@ -17,10 +18,17 @@ from seis.core._utc import parse_utc
 
 
 def _obspy(text: str) -> dt.datetime | None:
+    if _SPACE.match(text):  # (a zone ObsPy reads only after a T)
+        text = "T".join(text.strip().split())
     try:
         return UTCDateTime(text).datetime
     except Exception:  # (it raises several kinds)
         return None
+
+
+_SPACE = re.compile(
+    r"^\s*[\dW-]+\s\d\d(:?\d\d(:?\d\d)?)?([.,]\d+)?[+-]\d\d:?(\d\d)?\s*$"
+)
 
 
 def _seis(text: str) -> dt.datetime | None:
@@ -80,11 +88,15 @@ _CLOCKS = st.builds(
 @example("2020060")
 @example("9999-12-31T23:59:59.9999999")
 @example("0001-01-01T00:00:00+14:00")
+@example("2018-01-01 10:20:31.123-05:00")
 def test_texts_as_obspy(text):
     assert _seis(text) == _obspy(text)
 
 
-def test_exact_times_are_times():
+def test_exact_times_are_times(monkeypatch):
+    assert times.ExactTime(0).precision == 6
+    monkeypatch.setattr(UTCDateTime, "DEFAULT_PRECISION", 9)
+    assert times.ExactTime(0).precision == 9
     exact = times.ExactTime(1234567890123456789)
     assert times.to_datetime64([exact])[0] == np.datetime64(exact.ns, "ns")
     assert times._scalar_ns(UTCDateTime(ns=exact.ns)) == exact.ns
@@ -99,12 +111,28 @@ def test_times_of_pydantic_objects():
         (when + dt.timedelta(hours=2)).replace(tzinfo=east),
         UTCDateTime(when),
         np.datetime64(when),
+        when.replace(tzinfo=dt.UTC).timestamp(),
         "2020-01-02T03:04:05.678901Z",
         "2020-002T05:04:05.678901+02:00",
+        "2020-01-01 22:04:05.678901-05:00",
     ):
         assert CreationInfo(creation_time=value).creation_time == when
-    year_one = UTCDateTime(1, 1, 1)
-    assert CreationInfo(creation_time=year_one).creation_time == dt.datetime(1, 1, 1)
-    for bad in ("not a time", np.datetime64("NaT"), np.datetime64("3000-01-01"), []):
+    for year, value in (
+        (1, UTCDateTime(1, 1, 1)),
+        (2020, dt.date(2020, 1, 1)),
+        (2296, 10287561600),
+        (1970, 0),
+    ):
+        assert CreationInfo(creation_time=value).creation_time == dt.datetime(
+            year, 1, 1
+        )
+    for bad in (
+        "not a time",
+        "now",
+        "12-01-02",
+        np.datetime64("NaT"),
+        np.datetime64("3000-01-01"),
+        [],
+    ):
         with pytest.raises((ValueError, TypeError)):
             CreationInfo(creation_time=bad)

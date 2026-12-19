@@ -65,23 +65,28 @@ class ExactTime:
     """
     A time of any year, as ObsPy's ``UTCDateTime`` holds it: integer
     nanoseconds since 1970 (``ns``) and the decimals of a second its text
-    has (``precision``). seis's own, for times between a file and the tables
-    or pydantic objects.
+    has (``precision``: 6, or the ``UTCDateTime.DEFAULT_PRECISION`` a user of
+    ObsPy has set). seis's own, for times between a file and the tables or
+    pydantic objects.
     """
 
     __slots__ = ("ns", "precision")
 
-    def __init__(self, ns: int, precision: int = 6):
+    def __init__(self, ns: int):
         self.ns = ns
-        self.precision = precision
+        self.precision = getattr(_utcdatetime(), "DEFAULT_PRECISION", 6)
+
+
+def _utcdatetime() -> type | None:
+    """ObsPy's ``UTCDateTime`` once ObsPy is imported (before, no value is one
+    and no user has changed it)."""
+    return getattr(sys.modules.get("obspy.core.utcdatetime"), "UTCDateTime", None)
 
 
 def exact_types() -> tuple[type, ...]:
     """The classes of times that hold integer nanoseconds as ``ns``:
-    `ExactTime`, and ObsPy's ``UTCDateTime`` once ObsPy is imported (before,
-    no value is one)."""
-    obspy = sys.modules.get("obspy.core.utcdatetime")
-    cls = getattr(obspy, "UTCDateTime", None)
+    `ExactTime`, and ObsPy's ``UTCDateTime`` once ObsPy is imported."""
+    cls = _utcdatetime()
     return (ExactTime,) if cls is None else (ExactTime, cls)
 
 

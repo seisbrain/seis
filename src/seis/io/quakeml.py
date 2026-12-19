@@ -449,7 +449,7 @@ class _Store:
                 return lambda v: v.id  # (ObsPy writes the id as it is)
             text = lambda v: uri(v) if hasattr(v, "id") else str(v)  # noqa: E731
             if attr == "resource_uri":
-                return lambda v: None if v == "" else text(v)
+                return lambda v: text(v) if getattr(v, "id", v) else None
             return text
         if conv == "child":
             return lambda v: add(child, v)

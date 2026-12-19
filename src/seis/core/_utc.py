@@ -1,5 +1,7 @@
 """
-Text as a time, read as ObsPy's ``UTCDateTime`` reads it, without ObsPy.
+Text as a time, read as ObsPy's ``UTCDateTime`` reads it, without ObsPy. One
+difference: ``2020-01-01 12:00:00-05:00``, with a space before the clock, is
+the time it says (17:00); ObsPy reads the zone as digits of the second.
 
 Ported from ``UTCDateTime`` of ObsPy 1.5.2 (``obspy.core.utcdatetime``) by the
 ObsPy Development Team (https://obspy.org), GNU Lesser General Public License
@@ -33,20 +35,23 @@ _ISO8601 = re.compile(
     """,
     re.VERBOSE,
 )
+#: A date, a space, and a clock with a time zone.
+_ZONE = re.compile(r"^(\S+)\s(\S+[+-]\S+)$")
 _SHORT_YEAR = re.compile(r"^(\d{1,3}[-/,])(.*)$")
 
 
 def parse_utc(text: str) -> datetime:
     """
     The naive UTC datetime of ``text``, to the microsecond: that of
-    ``obspy.UTCDateTime(text)``. ``ValueError`` where that raises.
+    ``obspy.UTCDateTime(text)`` (but see the module). ``ValueError`` where
+    that raises.
     """
     value = text.strip()
     if _SHORT_YEAR.match(value):
         raise ValueError(f"{value!r} does not start with a 4 digit year")
     if _ISO8601.match(value):
         with contextlib.suppress(ValueError, OverflowError):
-            return _iso8601(value)
+            return _iso8601(_ZONE.sub(r"\1T\2", value))
     for c in "T_-:,/ZW":
         value = value.replace(c, " ")
     parts = value.split(" ")

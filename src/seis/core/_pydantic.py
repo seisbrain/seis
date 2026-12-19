@@ -15,10 +15,11 @@ reading event tables never imports pydantic.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import uuid4
 
+import numpy as np
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -27,6 +28,7 @@ from pydantic import (
     model_validator,
 )
 
+from seis.core._utc import parse_utc
 from seis.core.times import _MAX_NS, _scalar_ns, pydatetime
 
 # ----- Type Literals (enum like)
@@ -138,12 +140,19 @@ SourceTimeFunctionType = Literal["box car", "triangle", "trapezoid", "unknown"]
 
 
 def _to_datetime(value) -> datetime:
-    """The naive UTC datetime of a time `seis.core.times.to_datetime64()` reads
-    (an ObsPy ``UTCDateTime``, a ``datetime``, text, ...; those of any year)."""
+    """The naive UTC datetime of a time of any year: a ``datetime``, a ``date``,
+    an ObsPy ``UTCDateTime``, a ``datetime64``, text as ``UTCDateTime`` reads it
+    or seconds since 1970."""
+    if isinstance(value, str):
+        return parse_utc(value)
+    if isinstance(value, float | int | np.number):
+        return datetime(1970, 1, 1) + timedelta(seconds=float(value))
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return datetime(value.year, value.month, value.day)
     ns = _scalar_ns(value)
     if ns is None:
         raise ValueError("a time is missing")
-    if ns == _MAX_NS + 1:  # (its mark of a number or datetime64 out of range)
+    if ns == _MAX_NS + 1:  # (its mark of a datetime64 out of range)
         raise ValueError(f"{value!r} is outside the range of datetime64[ns]")
     return pydatetime(ns)
 

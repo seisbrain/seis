@@ -1,6 +1,7 @@
 //! Error type of the HASH rewrite.
 
 use ndarray::ArrayView1;
+use seis_check::{CheckError, each};
 use thiserror::Error;
 
 /// Invalid input to a HASH routine. Entry points that take observations,
@@ -9,27 +10,11 @@ use thiserror::Error;
 /// not validate.
 #[derive(Clone, Debug, Error, PartialEq)]
 pub enum HashError {
-    /// A scalar parameter is outside its valid range.
-    #[error("invalid parameter {name}: {reason}")]
-    InvalidParameter { name: &'static str, reason: String },
-    /// Arrays that must have matching lengths or shapes do not.
-    #[error("length mismatch: {name} has length {got}, expected {expected}")]
-    LengthMismatch {
-        name: &'static str,
-        got: usize,
-        expected: usize,
-    },
-    /// An array holds a value that is not allowed (non-finite, out of range).
-    #[error("invalid value in {name} at index {index}: {reason}")]
-    InvalidValue {
-        name: &'static str,
-        index: usize,
-        reason: String,
-    },
-    /// A size beyond its limit, or event offsets that do not split the
-    /// observations into events.
+    /// A parameter or an input array is invalid: a value, a length, a size
+    /// beyond its limit, or event offsets that do not split the observations
+    /// into events.
     #[error(transparent)]
-    Limit(#[from] seis_check::CheckError),
+    Check(#[from] CheckError),
     /// The 1D velocity model cannot be used for ray tracing.
     #[error("invalid velocity model: {0}")]
     VelocityModel(String),
@@ -43,64 +28,17 @@ pub enum HashError {
 }
 
 impl HashError {
-    pub(crate) fn param(name: &'static str, reason: impl Into<String>) -> Self {
-        Self::InvalidParameter {
-            name,
-            reason: reason.into(),
-        }
+    /// The parameter `name` breaks `rule`.
+    pub(crate) fn param(name: &str, rule: impl Into<String>) -> Self {
+        CheckError::value(name, rule).into()
     }
-
-    pub(crate) fn value(name: &'static str, index: usize, reason: impl Into<String>) -> Self {
-        Self::InvalidValue {
-            name,
-            index,
-            reason: reason.into(),
-        }
-    }
-}
-
-/// Error unless ``got == expected``.
-pub(crate) fn check_len(name: &'static str, got: usize, expected: usize) -> Result<(), HashError> {
-    if got == expected {
-        Ok(())
-    } else {
-        Err(HashError::LengthMismatch {
-            name,
-            got,
-            expected,
-        })
-    }
-}
-
-/// Error unless every value is finite.
-pub(crate) fn check_finite<'a>(
-    name: &'static str,
-    values: impl IntoIterator<Item = &'a f64>,
-) -> Result<(), HashError> {
-    for (index, v) in values.into_iter().enumerate() {
-        if !v.is_finite() {
-            return Err(HashError::value(name, index, format!("{v} is not finite")));
-        }
-    }
-    Ok(())
-}
-
-/// Error unless every named scalar is finite.
-pub(crate) fn check_finite_params(params: &[(&'static str, f64)]) -> Result<(), HashError> {
-    for &(name, v) in params {
-        if !v.is_finite() {
-            return Err(HashError::param(name, format!("{v} is not finite")));
-        }
-    }
-    Ok(())
 }
 
 /// Error unless every polarity is +1 or -1.
-pub(crate) fn check_polarities(polarity: &ArrayView1<i64>) -> Result<(), HashError> {
-    match polarity.iter().position(|&p| p != 1 && p != -1) {
-        Some(i) => Err(HashError::value("polarity", i, "must be +1 or -1")),
-        None => Ok(()),
-    }
+pub(crate) fn check_polarities(polarity: &ArrayView1<i64>) -> Result<(), CheckError> {
+    each("polarity", polarity, "must be +1 or -1", |p| {
+        matches!(p, 1 | -1)
+    })
 }
 
 /// Error unless every observation is a polarity (+1, -1) or a finite S/P
@@ -108,20 +46,17 @@ pub(crate) fn check_polarities(polarity: &ArrayView1<i64>) -> Result<(), HashErr
 pub(crate) fn check_sp_observations(
     polarity: &ArrayView1<i64>,
     log_sp_ratio: &ArrayView1<f64>,
-) -> Result<(), HashError> {
-    for (i, (&p, &sp)) in polarity.iter().zip(log_sp_ratio).enumerate() {
-        match p {
-            1 | -1 => {}
-            0 if sp.is_finite() => {}
-            0 => {
-                return Err(HashError::value(
-                    "log_sp_ratio",
-                    i,
-                    "S/P ratio is not finite",
-                ));
-            }
-            _ => return Err(HashError::value("polarity", i, "must be +1, -1 or 0")),
+) -> Result<(), CheckError> {
+    each("polarity", polarity, "must be +1, -1 or 0", |p| {
+        (-1..=1).contains(p)
+    })?;
+    let missing = |(p, sp): (&i64, &f64)| *p == 0 && !sp.is_finite();
+    match polarity.iter().zip(log_sp_ratio).position(missing) {
+        Some(i) => {
+            let rule = "must be finite where the polarity is 0";
+            let e = CheckError::value("log_sp_ratio", rule);
+            Err(e.at(i).got(log_sp_ratio[i]))
         }
+        None => Ok(()),
     }
-    Ok(())
 }

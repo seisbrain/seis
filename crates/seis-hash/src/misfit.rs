@@ -2,11 +2,9 @@
 //! pol_subs.f, GET_MISF_AMP in fmamp_subs.f).
 
 use crate::amp::{log_sp_ratio, polarity, ray_in_frame};
-use crate::error::{
-    HashError, check_finite, check_finite_params, check_len, check_polarities,
-    check_sp_observations,
-};
+use crate::error::{HashError, check_polarities, check_sp_observations};
 use ndarray::ArrayView1;
+use seis_check::{all_finite, finite, require_len};
 use seis_core::geom::{Vec3, cross, ray_vector, sdr_to_vectors};
 
 /// Polarity misfit of a mechanism (GET_MISF).
@@ -89,7 +87,7 @@ pub fn polarity_misfit(
 ) -> Result<PolarityMisfit, HashError> {
     let n = polarity.len();
     check_angles(&azimuth, &takeoff, n)?;
-    check_len("impulsive", impulsive.len(), n)?;
+    require_len("impulsive", impulsive.len(), n)?;
     check_mechanism(mechanism)?;
     check_polarities(&polarity)?;
     Ok(polarity_misfit_unchecked(
@@ -144,7 +142,7 @@ pub fn amplitude_misfit(
 ) -> Result<AmplitudeMisfit, HashError> {
     let n = polarity.len();
     check_angles(&azimuth, &takeoff, n)?;
-    check_len("log_sp_ratio", log_sp_ratio.len(), n)?;
+    require_len("log_sp_ratio", log_sp_ratio.len(), n)?;
     check_mechanism(mechanism)?;
     check_sp_observations(&polarity, &log_sp_ratio)?;
     Ok(amplitude_misfit_unchecked(
@@ -182,14 +180,17 @@ fn check_angles(
     takeoff: &ArrayView1<f64>,
     n: usize,
 ) -> Result<(), HashError> {
-    check_len("azimuth", azimuth.len(), n)?;
-    check_len("takeoff", takeoff.len(), n)?;
-    check_finite("azimuth", azimuth)?;
-    check_finite("takeoff", takeoff)
+    require_len("azimuth", azimuth.len(), n)?;
+    require_len("takeoff", takeoff.len(), n)?;
+    all_finite("azimuth", azimuth)?;
+    Ok(all_finite("takeoff", takeoff)?)
 }
 
 fn check_mechanism([strike, dip, rake]: [f64; 3]) -> Result<(), HashError> {
-    check_finite_params(&[("strike", strike), ("dip", dip), ("rake", rake)])
+    finite("strike", strike)?;
+    finite("dip", dip)?;
+    finite("rake", rake)?;
+    Ok(())
 }
 
 /// GET_MISF and GET_MISF_AMP. Each observation has quality weight

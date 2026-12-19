@@ -14,30 +14,20 @@ from __future__ import annotations
 
 import io
 import time
+import warnings
 from collections.abc import Iterable
 from typing import Any
 
-import numpy as np
 import pandas as pd
-from obspy import Inventory
 
 from seis._seis import stationxml as _sx
+from seis.core._keys import is_inventory
 from seis.core.stations import channel_table
-from seis.inventory import read_inventory
+from seis.core.times import ExactTime
 from seis.io._format import Format
 from seis.io._source import Source, write_bytes
 
 __all__ = ["write_stationxml"]
-
-
-#: The least and the largest value of a channel table's coordinates
-#: (degrees, m) in StationXML.
-_BOUNDS = {
-    "latitude": (-90.0, 90.0),
-    "longitude": (-180.0, 180.0),
-    "elevation": (-np.finfo(float).max, np.finfo(float).max),
-    "depth": (-np.finfo(float).max, np.finfo(float).max),
-}
 
 
 def _document(stations) -> bytes:
@@ -53,33 +43,20 @@ def _document(stations) -> bytes:
     table = channel_table(stations)
     codes = ["network", "station", "location", "channel"]
     table = table.assign(**{c: table[c].str.strip() for c in codes})
-    channels = table["channel"] != ""
-    stations = [table["network"], table["station"]]
-    with_channels = channels.groupby(stations).transform("any")
-    for name, (low, high) in _BOUNDS.items():
-        # (Only the values that are written.)
-        used = channels
-        if name != "depth":
-            used = used | ~with_channels | ~table.duplicated(codes[:2])
-        values = table[name]
-        bad = np.flatnonzero(used & ~values.between(low, high))
-        if len(bad):
-            row = table.iloc[bad[0]]
-            raise ValueError(
-                f"stations: the {name} of {row['network']}.{row['station']} is not "
-                f"between {low:g} and {high:g}: {row[name]}"
-            )
     networks: dict[str, dict[str, list]] = {}
     rows: Iterable[Any] = table.itertuples(index=False)
     for row in rows:
         networks.setdefault(row.network, {}).setdefault(row.station, []).append(row)
-    return _sx.write_new(
-        [(net, _stations(stations)) for net, stations in networks.items()],
-        source="seis",
-        module=f"seis {seis.__version__}",
-        module_uri="https://seisbrain.github.io/seis",
-        created=time.time_ns() // 1000 * 1000,
-    )
+    try:
+        return _sx.write_new(
+            [(net, _stations(rows)) for net, rows in networks.items()],
+            source="seis",
+            module=f"seis {seis.__version__}",
+            module_uri="https://seisbrain.github.io/seis",
+            created=time.time_ns() // 1000 * 1000,
+        )
+    except ValueError as e:
+        raise ValueError(f"stations: {e}") from None
 
 
 def _stations(rows: dict[str, list]) -> list[tuple]:
@@ -117,9 +94,10 @@ def _epoch(row) -> tuple[int | None, int | None]:
 def _write_inventory(stations, path, format: str, **options) -> None:
     """Write ``stations`` (an Inventory or a station table) with ObsPy's
     ``format`` writer to ``path`` (atomically) or a binary file object."""
+    from seis.inventory import read_inventory
     from seis.io._obspy import obspy_bytes
 
-    if not isinstance(stations, Inventory):
+    if not is_inventory(stations):
         stations = read_inventory(_document(stations))
     write_bytes(path, obspy_bytes(stations, format, "stations", options))
 
@@ -148,7 +126,7 @@ def write_stationxml(stations, path) -> None:
         outside -90 to 90 or a longitude outside -180 to 180 degrees, a value
         that is not finite).
     """
-    if isinstance(stations, Inventory):
+    if is_inventory(stations):
         _write_inventory(stations, path, "STATIONXML")
     else:
         write_bytes(path, _document(stations))
@@ -158,6 +136,7 @@ def _read_stations(src: Source, format: str | None = None, **options) -> pd.Data
     """The channel table of an inventory file read by
     `seis.read_inventory()` (``format`` None: StationXML or detected by
     ObsPy)."""
+    from seis.inventory import read_inventory
     from seis.io._obspy import on_disk
 
     try:
@@ -173,6 +152,48 @@ def _read_stations(src: Source, format: str | None = None, **options) -> pd.Data
         what = format or "an inventory"
         raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
     return channel_table(inventory)
+
+
+def warn_dropped(doc, stacklevel: int) -> None:
+    """Warn, as ObsPy does, of the channels of a document that are not read."""
+    for loc, code, sta in doc.dropped():
+        warnings.warn(
+            f"Channel {loc}.{code} of station {sta} does not have a complete set "
+            "of coordinates (latitude, longitude), elevation and depth and thus "
+            "it cannot be read. It will not be part of the final inventory object.",
+            UserWarning,
+            stacklevel=stacklevel + 1,
+        )
+
+
+def document_table(doc, kept: tuple | None = None) -> pd.DataFrame:
+    """The channel table of a document (`seis._seis.stationxml.parse`, its
+    times resolved), or of its networks, stations and channels ``kept``
+    (indices): that of the inventory ObsPy reads from it (dates the table
+    does not hold are not checked)."""
+    columns = doc.columns()
+
+    def frame(kind: str, *names: str) -> pd.DataFrame:
+        cols = columns[kind]
+        out = pd.DataFrame({name: cols[name] for name in names})
+        for name in ("start", "end"):
+            times = [None if t is None else ExactTime(t) for t in cols[name]]
+            out[f"{name}_date"] = pd.Series(times, dtype=object)
+        return out
+
+    position = ("latitude", "longitude", "elevation")
+    stations = frame("stations", "network", "code", *position)
+    channels = frame("channels", "station", "location", "code", *position, "depth")
+    channels = channels.rename(columns={"code": "channel"})
+    written = stations
+    if kept is not None:
+        channels, written = channels.iloc[kept[2]], stations.iloc[kept[1]]
+    alone = written[~written.index.isin(channels["station"])]
+    rows = pd.concat([channels, alone.rename_axis("station").reset_index()])
+    rows = rows.sort_values("station", kind="stable", ignore_index=True)
+    of = stations.iloc[rows["station"]].reset_index(drop=True)
+    codes = columns["networks"]["code"].to_numpy(zero_copy_only=False)
+    return channel_table(rows.assign(network=codes[of["network"]], station=of["code"]))
 
 
 def _read(src: Source, kind: str) -> pd.DataFrame:

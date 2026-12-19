@@ -13,7 +13,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/02-green-river-wyoming/">
 <p class="seis-study-summary">Mine collapses and a recurring cluster at the edge of the trona workings: depth resolution, relocation, what first-motion polarities can say about collapses, and magnitudes from clipped and regional records.</p>
-<p class="seis-study-meta">Green River trona district, Wyoming, USA · Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PhaseNet (SeisBench), polarities, cross-correlation, magnitudes and spectra · seis 0.1.0 (bbe14a0), run 2026-12-17 · <a href="https://seisbrain.github.io/seis_studies/studies/02-green-river-wyoming/">View on its own</a></p>
+<p class="seis-study-meta">Green River trona district, Wyoming, USA · Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, PhaseNet (SeisBench), polarities, cross-correlation, magnitudes and spectra, SourceSpec, ObsPy · seis 0.1.0 (12fec0c), run 2026-12-19 · <a href="https://seisbrain.github.io/seis_studies/studies/02-green-river-wyoming/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/02-green-river-wyoming/" title="Green River: mining-induced seismicity"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

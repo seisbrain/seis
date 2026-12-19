@@ -5,6 +5,7 @@ a field-by-field comparison of two models, for the fidelity tests.
 
 import datetime as dt
 import itertools
+import re
 import types
 import typing
 
@@ -75,6 +76,12 @@ def rich_catalog(n_events: int = 2):
         for amp in ev.amplitudes:
             amp.pick_id = pick.resource_id
     return cat
+
+
+def without_catalog_id(data: bytes) -> bytes:
+    """A QuakeML file without its catalog's id (random where the catalog has
+    none, as event tables)."""
+    return re.sub(rb'<eventParameters publicID="[^"]*"', b"<eventParameters", data)
 
 
 def lost_fields(a, b, out=None):

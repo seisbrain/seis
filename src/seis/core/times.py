@@ -31,10 +31,12 @@ than a nanosecond raise ``ValueError``.
 from __future__ import annotations
 
 import datetime as _dt
+import sys
 
 import numpy as np
 import pandas as pd
-from obspy import UTCDateTime
+
+from seis.core._utc import parse_utc
 
 _NAT = np.iinfo(np.int64).min
 _MAX_NS = np.iinfo(np.int64).max
@@ -59,11 +61,40 @@ _NS_PER = {
 }
 
 
+class ExactTime:
+    """
+    A time of any year, as ObsPy's ``UTCDateTime`` holds it: integer
+    nanoseconds since 1970 (``ns``) and the decimals of a second its text
+    has (``precision``: 6, or the ``UTCDateTime.DEFAULT_PRECISION`` a user of
+    ObsPy has set). seis's own, for times between a file and the tables or
+    pydantic objects.
+    """
+
+    __slots__ = ("ns", "precision")
+
+    def __init__(self, ns: int):
+        self.ns = ns
+        self.precision = getattr(_utcdatetime(), "DEFAULT_PRECISION", 6)
+
+
+def _utcdatetime() -> type | None:
+    """ObsPy's ``UTCDateTime`` once ObsPy is imported (before, no value is one
+    and no user has changed it)."""
+    return getattr(sys.modules.get("obspy.core.utcdatetime"), "UTCDateTime", None)
+
+
+def exact_types() -> tuple[type, ...]:
+    """The classes of times that hold integer nanoseconds as ``ns``:
+    `ExactTime`, and ObsPy's ``UTCDateTime`` once ObsPy is imported."""
+    cls = _utcdatetime()
+    return (ExactTime,) if cls is None else (ExactTime, cls)
+
+
 def _missing(value) -> bool:
     """Whether a scalar is a missing value (None, NaN, NaT, pd.NA)."""
     if value is None:
         return True
-    if type(value) is str or type(value) is UTCDateTime:  # the common cases
+    if type(value) is str or type(value) in exact_types():  # the common cases
         return False
     return np.ndim(value) == 0 and bool(pd.isna(value))
 
@@ -75,7 +106,7 @@ def _scalar_ns(value) -> int | None:
     """
     if _missing(value):
         return None
-    if isinstance(value, UTCDateTime):
+    if isinstance(value, exact_types()):
         return value.ns
     if isinstance(value, pd.Timestamp):
         if value.tzinfo is not None:
@@ -102,13 +133,13 @@ def _scalar_ns(value) -> int | None:
         value = str(value)  # np.str_ is a str that older pandas refuse
         if not value.strip():
             return None
-        try:  # keeps nanoseconds, which UTCDateTime rounds to its precision
+        try:  # keeps nanoseconds, which ObsPy's forms round to microseconds
             return _scalar_ns(pd.Timestamp(value))
         except ValueError:
             pass
         try:
-            return _scalar_ns(UTCDateTime(value))
-        except (TypeError, ValueError) as e:
+            return _scalar_ns(parse_utc(value))
+        except ValueError as e:
             raise ValueError(f"cannot read {value!r} as a time") from e
     raise TypeError(f"cannot read {value!r} ({type(value).__name__}) as a time")
 
@@ -376,6 +407,8 @@ def from_seconds(seconds, reference=None) -> np.ndarray:
 
 def to_utcdatetimes(times) -> list:
     """ObsPy ``UTCDateTime`` objects of times (exact to the ns); None for NaT."""
+    from obspy import UTCDateTime
+
     ns = epoch_ns(times).ravel().tolist()
     return [None if n == _NAT else UTCDateTime(ns=n) for n in ns]
 

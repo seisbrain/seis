@@ -71,7 +71,9 @@ NetCDF 4 (HDF5) and zarr need the optional extra ``pip install
 'seis[io]'`` (h5netcdf, h5py and zarr); NetCDF 3 needs nothing more.
 """
 
-from seis.greens._io import read_greens, write_greens
+from typing import TYPE_CHECKING
+
+from seis import _lazy
 from seis.io._api import (
     as_velocity_model,
     detect_format,
@@ -89,6 +91,17 @@ from seis.io._api import (
 from seis.io._format import KINDS
 from seis.io._ids import number_events
 from seis.io._registry import formats
+
+if TYPE_CHECKING:  # the lazy names below, for type checkers
+    from seis.greens._io import read_greens as read_greens
+    from seis.greens._io import write_greens as write_greens
+
+# (Imported on first access: seis.greens needs ObsPy, the rest of this does not.)
+__getattr__, __dir__ = _lazy.attributes(
+    __name__,
+    globals(),
+    names={"read_greens": "seis.greens._io", "write_greens": "seis.greens._io"},
+)
 
 __all__ = [
     "KINDS",

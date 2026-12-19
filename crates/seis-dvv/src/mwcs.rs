@@ -242,8 +242,9 @@ impl Setup {
         };
         // Phase of the smoothed cross spectrum, unwrapped across the band
         // from its lowest bin, whose phase is its principal value (0 at 0
-        // Hz): the delay is less than half a period there. Bins below the
-        // band, where the traces may hold only noise, do not move it by
+        // Hz): the true delay is less than half a period there, so that is
+        // right unless noise moves the phase by half a cycle. Bins below
+        // the band, where the traces may hold only noise, do not move it by
         // whole cycles (SeisDvv.jl and MSNoise unwrap from 0 Hz).
         w.phase.clear();
         w.weights.clear();

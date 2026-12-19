@@ -290,15 +290,25 @@ def _warn_short(sources: list[Source], fmax: float, dt: float) -> None:
             "an output sample is averaged (a force pulse that returns to zero "
             "within one can vanish); ask for a higher sampling_rate",
         )
-    short = [s for s in sources if 0 < s.stf_duration() < 1.0 / fmax]
+    short = [s for s in sources if 0 < s.stf_duration() < _shortest(s) / fmax]
     if short:
         shortest = min(s.stf_duration() for s in short)
         aw.warn(
             ShortSourceWarning,
-            f"{len(short)} source time functions are shorter than 1/max_frequency "
-            f"of the store ({1.0 / fmax:.6g} s; shortest {shortest:.6g} s): the "
-            "seismograms hold frequencies the store does not",
+            f"{len(short)} source time functions (shortest {shortest:.6g} s) are too "
+            f"short for the store's max_frequency ({fmax:.6g} Hz): below "
+            f"{2.0 / fmax:.6g} s for a triangle or a boxcar, {1.0 / fmax:.6g} s for "
+            "others, the seismograms hold frequencies the store does not",
         )
+
+
+def _shortest(source: Source) -> float:
+    """The shortest duration a source time function should have, in periods
+    of the store's ``max_frequency``. Triangles and boxcars have strong
+    sidelobes: twice the inverse duration is the first zero of a triangle's
+    spectrum (the second of a boxcar's)."""
+    stf = source.source_time_function
+    return 2.0 if isinstance(stf, str) and stf in ("triangle", "boxcar") else 1.0
 
 
 def _warn_coarse(plan: _Plan, used, sources: list[Source], method: str) -> None:
@@ -314,7 +324,9 @@ def _warn_coarse(plan: _Plan, used, sources: list[Source], method: str) -> None:
     shortest = min(s.stf_duration() for s in sources)
     if shortest > 0:
         fmax = min(fmax, 1.0 / shortest)
-    quarter = vs.min() / fmax / 4.0
+    # Linear interpolation midway between pulses a tenth of a period apart
+    # loses 5 % of their amplitude at that frequency.
+    tenth = vs.min() / fmax / 10.0
     worst = 0.0
     for k in range(8):
         for j in range(8):
@@ -325,11 +337,11 @@ def _warn_coarse(plan: _Plan, used, sources: list[Source], method: str) -> None:
                 a = _coordinate(plan, k, d)
                 b = _coordinate(plan, j, d)
                 worst = max(worst, float(np.nanmax(np.abs(a - b)[ok], initial=0.0)))
-    if worst > quarter:
+    if worst > tenth:
         aw.warn(
             CoarseStoreWarning,
             f"linear interpolation between grid nodes {worst:.6g} m apart, more than "
-            f"a quarter of the shortest S wavelength ({quarter:.6g} m at "
+            f"a tenth of the shortest S wavelength ({tenth:.6g} m at "
             f"{fmax:.6g} Hz): the seismograms are approximate; use a finer store "
             "or interpolation='nearest'",
         )
@@ -616,7 +628,8 @@ def seismograms(
     CoarseStoreWarning
         Linear interpolation between nodes far apart for the frequencies.
     ShortSourceWarning
-        A source time function shorter than 1/``max_frequency``.
+        A triangle or boxcar shorter than 2/``max_frequency``, or another
+        source time function shorter than 1/``max_frequency``.
 
     Examples
     --------

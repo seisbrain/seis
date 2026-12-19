@@ -1098,7 +1098,7 @@ def relocate_tables(
         Differential times at stations without coordinates, dropped.
     DataDroppedWarning
         Differential times of unknown events, dropped, and those with a negative
-        weight (hypoDD uses no weight below 1e-5, as the original does).
+        weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
     NotRelocatedWarning
         Events HypoDD does not relocate (named in one warning).
     HypoddWarning
@@ -1139,7 +1139,8 @@ def relocate_tables(
     as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
     correlation coefficient); ``cc`` is not used. Catalog rows with both optional
     travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
-    are not used, negative ones with a warning (the tables of seis have none). A
+    are not used, with a warning unless the weight is 0 (the tables of seis have
+    no negative weights). A
     station and phase may have a catalog and a cross-correlation row for the same pair:
     hypoDD uses both, each with its own weight.
 
@@ -1296,7 +1297,7 @@ def relocate(
         Differential times at stations without coordinates, dropped.
     DataDroppedWarning
         Differential times of unknown events, dropped, and those with a negative
-        weight (hypoDD uses no weight below 1e-5, as the original does).
+        weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
     NotRelocatedWarning
         Events HypoDD does not relocate (named in one warning).
     HypoddWarning
@@ -1337,7 +1338,8 @@ def relocate(
     as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
     correlation coefficient); ``cc`` is not used. Catalog rows with both optional
     travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
-    are not used, negative ones with a warning (the tables of seis have none). A
+    are not used, with a warning unless the weight is 0 (the tables of seis have
+    no negative weights). A
     station and phase may have a catalog and a cross-correlation row for the same pair:
     hypoDD uses both, each with its own weight.
 

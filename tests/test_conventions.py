@@ -226,7 +226,11 @@ def test_names_carry_no_units(name, obj):
 #: Names of one concept spelt another way (conventions.qmd, Names and
 #: identifiers): a band is ``freqmin`` and ``freqmax``; a phase comes first
 #: (``s_radiation``), as a trailing ``_s`` reads as seconds.
-OTHER_SPELLINGS = ("freq_min", "freq_max", "radiation_p", "radiation_s")
+OTHER_SPELLINGS = (
+    "freq_min",
+    "freq_max",
+    *(f"{w}_{p}" for w in ("radiation", "lta", "sta", "window", "order") for p in "ps"),
+)
 
 
 def spelt_another_way(name: str) -> bool:
@@ -241,9 +245,12 @@ def spelt_another_way(name: str) -> bool:
         ("energy_freq_max", True),
         ("radiation_s", True),
         ("radiation_p_value", True),
+        ("lta_s", True),
+        ("window_p", True),
         ("freqmin", False),
         ("energy_freqmax", False),
         ("s_radiation", False),
+        ("s_window", False),
         ("radiation_pattern", False),
     ],
 )

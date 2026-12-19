@@ -197,8 +197,9 @@ The full list, with the original locations and tests, is in [PORTING.md](https:/
 | `max_down`, `min_up`, `noise_window`, `amplitude_window` (s) | `pk_baer`'s `tdownmax`, `tupevent`, `preset_len`, `p_dur` (samples) |
 | `trigger_threshold`, `update_threshold` (Baer) | `thr1`, `thr2` |
 | `low`, `high` | `ar_pick`'s `f1`, `f2` |
-| `lta_p`, `sta_p`, `lta_s`, `sta_s`, `s_pick` | the same names |
-| `order_p`, `order_s`, `window_p`, `window_s` | `m_p`, `m_s`, `l_p`, `l_s` |
+| `p_lta`, `p_sta`, `s_lta`, `s_sta` | `lta_p`, `sta_p`, `lta_s`, `sta_s` |
+| `p_order`, `s_order`, `p_window`, `s_window` | `m_p`, `m_s`, `l_p`, `l_s` |
+| `s_pick` | the same name |
 
 ## Licence and attribution
 

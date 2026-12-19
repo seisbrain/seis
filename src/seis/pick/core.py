@@ -863,9 +863,9 @@ def ar_aic_arrays(z, n, e, sampling_rate, **params) -> dict[str, np.ndarray]:
     sampling_rate : float or array_like
         Samples per second, one, or one per station.
     **params
-        ``low`` and ``high`` (band-pass corners, Hz), ``lta_p``, ``sta_p``,
-        ``lta_s``, ``sta_s``, ``window_p``, ``window_s`` (s), ``order_p``,
-        ``order_s`` (autoregressive orders), ``s_pick`` and ``legacy_obspy``,
+        ``low`` and ``high`` (band-pass corners, Hz), ``p_lta``, ``p_sta``,
+        ``s_lta``, ``s_sta``, ``p_window``, ``s_window`` (s), ``p_order``,
+        ``s_order`` (autoregressive orders), ``s_pick`` and ``legacy_obspy``,
         as for `ar_aic()`; see ``DEFAULTS["ar_aic"]``.
 
     Returns
@@ -961,9 +961,9 @@ def ar_aic(stream, **params) -> pd.DataFrame:
     stream : obspy.Stream or sequence of obspy.Trace
         An ObsPy Stream or sequence of traces.
     **params
-        ``low`` and ``high`` (band-pass corners, Hz), ``lta_p``, ``sta_p``,
-        ``lta_s``, ``sta_s``, ``window_p``, ``window_s`` (s), ``order_p``,
-        ``order_s`` (autoregressive orders), ``s_pick`` and
+        ``low`` and ``high`` (band-pass corners, Hz), ``p_lta``, ``p_sta``,
+        ``s_lta``, ``s_sta``, ``p_window``, ``s_window`` (s), ``p_order``,
+        ``s_order`` (autoregressive orders), ``s_pick`` and
         ``legacy_obspy`` (reproduce ObsPy 1.5.2); see ``DEFAULTS["ar_aic"]``.
 
     Returns
@@ -981,8 +981,8 @@ def ar_aic(stream, **params) -> pd.DataFrame:
     Notes
     -----
     On the cubed trace $w_i$ of a search window, autoregressive models of
-    order $M$ (``order_p``, ``order_s``) are fitted by Burg's method to its
-    first $L$ samples (``window_p``, ``window_s``), forward, and to its last
+    order $M$ (``p_order``, ``s_order``) are fitted by Burg's method to its
+    first $L$ samples (``p_window``, ``s_window``), forward, and to its last
     $L$, backward. With $\sigma_f^2(k)$ the mean squared forward prediction
     error over the $L$ samples before sample $k$ and $\sigma_b^2(k)$ the
     backward one over the $L$ samples after it ($L$ samples later in the

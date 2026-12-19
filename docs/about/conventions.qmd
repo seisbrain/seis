@@ -207,4 +207,3 @@ Where seis does not follow this page yet. Each is open for a decision; none is a
 | `hypo.locate_arrays` `singular_values`, `eigtol` | in Hypoinverse's s/km |
 | `nll.locate_arrays` ellipse azimuths | clockwise from the frame's y axis |
 | `hypo` `trial_depth`, `hypo.CrustModel.table` | a depth below the model top named `trial_depth`; a table taken as the file's integer codes |
-| `pick` `ar_aic` (`lta_s`, ...) | `_s` names the S phase but reads as seconds |

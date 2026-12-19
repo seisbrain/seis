@@ -92,7 +92,7 @@ Options left `None` take `seis.pick.DEFAULTS[method]`. Windows are in seconds.
 | `z` | `sta` (1), `on` (3), `off` (1) |
 | `trigger` | `max_length` (none), `delete_long` (False) |
 | `baer` | `trigger_threshold` (7), `update_threshold` (12), `max_down` (0.2), `min_up` (0.6) |
-| `ar_aic` | `low`, `high` (1, 20 Hz), `sta_p`, `lta_p`, `sta_s`, `lta_s`, `s_pick` (True) |
+| `ar_aic` | `low`, `high` (1, 20 Hz), `p_sta`, `p_lta`, `s_sta`, `s_lta`, `s_pick` (True) |
 | `refine` | `window` ((1.0, 0.5): before, after) |
 
 Every option is documented in the [API reference](../reference/index.qmd#picking).

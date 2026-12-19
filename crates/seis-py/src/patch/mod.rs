@@ -10,6 +10,7 @@
 //! number of threads seis's would have.
 
 mod engine;
+mod process;
 mod spool;
 mod values;
 
@@ -22,6 +23,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyTuple};
 
 use crate::common::{Strings, detach_serial, functions, value_error, wanted_threads};
+use process::PyStep;
 use values::{Scalar, raised, scalar_in};
 
 /// Coordinates of a patch: each name, the dimensions it lies along (None:
@@ -240,7 +242,9 @@ impl From<Patch> for PyPatch {
 /// comes first.
 fn size_engine() {
     static SIZED: Once = Once::new();
-    SIZED.call_once(|| engine::set_threads(wanted_threads()));
+    SIZED.call_once(|| {
+        dasrust::set_threads(Some(wanted_threads()));
+    });
 }
 
 /// The names of a query, or of samples, beside what each asks.
@@ -353,6 +357,12 @@ impl PyPatch {
         Ok(self.patch.transpose(&dims).map_err(raised)?.into())
     }
 
+    /// What a processing step makes of the patch.
+    fn run(&self, py: Python<'_>, step: &PyStep) -> PyResult<PyPatch> {
+        let out = detach_serial(py, |_| step.run(&self.patch));
+        Ok(out.map_err(raised)?.into())
+    }
+
     fn update_attrs(&self, attrs: &Bound<'_, PyDict>) -> PyResult<PyPatch> {
         let mut changes = vec![];
         for (name, value) in attrs {
@@ -372,7 +382,7 @@ impl PyPatch {
     /// them.
     fn same_coords(&self, py: Python<'_>, other: &PyPatch) -> PyResult<bool> {
         let (a, b) = (self.patch.coords(), other.patch.coords());
-        detach_serial(py, |_| engine::same_coords(a, b)).map_err(raised)
+        detach_serial(py, |_| dasrust::same_coords(a, b)).map_err(raised)
     }
 }
 
@@ -400,6 +410,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; same_units, simplest_fraction, metres);
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;
+    m.add_class::<PyStep>()?;
     m.add_class::<spool::PySpool>()?;
     Ok(())
 }

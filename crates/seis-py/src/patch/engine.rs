@@ -1,22 +1,21 @@
 //! What seis needs of patches that dasrust's facade does not offer yet,
-//! taken from its engine, `dasrust-core`: coordinates from arrays and from
-//! any two of start, stop and step, a manager whose coordinates ride
-//! several dimensions, their labels in place and their equality, and the
-//! number of the engine's threads (DASDAE/dasrust#35). The engine's API is
-//! not stable, so nothing outside this file names it, and both crates are
-//! pinned to one release.
+//! taken from its engine, `dasrust-core`: coordinates from labels of any
+//! dtype and from any two of start, stop and step, or from the terms of
+//! their grid, a manager whose coordinates ride several dimensions, their
+//! labels in place, and units compared. The engine's API is not stable, so
+//! nothing outside this file names it, and both crates are pinned to one
+//! revision.
 
 use std::ffi::c_void;
 use std::sync::Arc;
 
-use dasrust::{Coord, CoordManager, MAX_INDEX_RUNS, Num, Ratio, Result};
+use dasrust::{Coord, CoordManager, MAX_INDEX_RUNS, Num, Ratio, Result, same_coords};
 use dasrust_core::coords::build;
 use dasrust_core::coords::exact_grid::ExactGrid;
 use dasrust_core::coords::request::{self, Data, Held, Request};
 use dasrust_core::coords::run::Run;
 use dasrust_core::error::Error;
 use dasrust_core::manager::build::{Form, Input, get_coord_manager};
-use dasrust_core::manager::reshape;
 use dasrust_core::units;
 use dasrust_core::values::dtype::CoordDType;
 use dasrust_core::values::{Column, DType, Frac, Store};
@@ -168,11 +167,6 @@ pub(super) fn manager(
     )?)
 }
 
-/// Whether two managers are equal as dascore compares them.
-pub(super) fn same_coords(a: &CoordManager, b: &CoordManager) -> Result<bool> {
-    Ok(reshape::equals(a, b)?)
-}
-
 /// Whether two coordinates are equal as dascore compares a manager's.
 pub(super) fn same_coord(a: &Coord, b: &Coord) -> Result<bool> {
     // each the one coordinate, on no dimension, of a manager
@@ -235,10 +229,4 @@ pub(super) fn memory(column: &Column) -> (*const c_void, isize, String) {
     let (buffer, start, stride) = column.layout();
     let first = buffer.bytes().as_ptr().wrapping_add(start * item);
     (first.cast(), stride * item as isize, dtype.descr(false))
-}
-
-/// Give the engine's pool this many threads, where it has not started.
-/// `DASRUST_NUM_THREADS` still comes first.
-pub(super) fn set_threads(threads: usize) {
-    dasrust_core::pool::set_threads(Some(threads));
 }

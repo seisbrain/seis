@@ -30,6 +30,13 @@ _EVALRESP_KWARGS = frozenset(
     ("start_stage", "end_stage", "hide_sensitivity_mismatch_warning")
 )
 _OUTPUTS = ("DISP", "VEL", "ACC", "DEF")
+#: The input units of sensors of ground motion, as ``seis-response`` reads
+#: them (its ``Motion`` units but those of strain).
+_GROUND = {
+    length + per
+    for length in ("M", "CM", "MM", "NM")
+    for per in ("", "/S", "/SEC", "/S**2", "/(S**2)", "/SEC**2", "/(SEC**2)")
+} | {"M/S/S"}
 
 
 def _real(data: np.ndarray) -> bool:
@@ -240,10 +247,19 @@ def remove_response(
     if not all(_real(tr.data) for tr in traces):
         return None
     try:
-        (output_, wl, limits, fraction, start, end, hide) = _check(
-            output, water_level, pre_filt, taper, taper_fraction, kwargs
+        outs, _ = deconvolved(
+            traces,
+            inventory,
+            output,
+            water_level=water_level,
+            pre_filt=pre_filt,
+            zero_mean=zero_mean,
+            taper=taper,
+            taper_fraction=taper_fraction,
+            kwargs=kwargs,
+            # (Attributed to the caller of the Trace or Stream method.)
+            stacklevel=5,
         )
-        responses, which, several = resolve(traces, inventory)
     except _Unrecognised:
         return None
     info = _core._processing_info(
@@ -259,6 +275,30 @@ def remove_response(
         fig,
         **kwargs,
     )
+    return [_attach(tr, data, info) for tr, data in zip(traces, outs, strict=True)]
+
+
+def deconvolved(
+    traces: Sequence,
+    inventory,
+    output,
+    *,
+    water_level,
+    pre_filt,
+    zero_mean,
+    taper,
+    taper_fraction,
+    kwargs: dict,
+    stacklevel: int,
+) -> tuple[list[np.ndarray], bool]:
+    """The samples of each trace without its response, and whether every
+    one records ground motion. A trace is anything with the ``id``,
+    ``data``, ``stats.starttime`` and ``stats.delta`` of ObsPy's.
+    Warnings are attributed ``stacklevel`` frames up (1: this one)."""
+    (output_, wl, limits, fraction, start, end, hide) = _check(
+        output, water_level, pre_filt, taper, taper_fraction, kwargs
+    )
+    responses, which, several = resolve(traces, inventory)
     # Everything that can fail is checked before any data changes.
     no_gain: list[str] = []
     special = {}
@@ -267,8 +307,10 @@ def remove_response(
         if f is not None:
             special[i] = f
     rest = [i for i in range(len(traces)) if i not in special]
-    outs: list = list(traces)
-    polynomial_out = {i: f(traces[i].data) for i, f in special.items()}
+    outs: list = [None] * len(traces)
+    motion = not special
+    for i, f in special.items():
+        outs[i] = f(traces[i].data)
     if rest:
         used = sorted({which[i] for i in rest})
         position = {k: j for j, k in enumerate(used)}
@@ -283,11 +325,12 @@ def remove_response(
             if data.dtype not in _core._KERNEL_DTYPES:
                 data = data.astype(np.float64)
             arrays.append(data)
+        compiled = compile_any(
+            [responses[k] for k in used], [first[k] for k in used], start, end
+        )
         res = _rs.remove_response_arrays(
             arrays,
-            compile_any(
-                [responses[k] for k in used], [first[k] for k in used], start, end
-            ),
+            compiled,
             np.array([position[which[i]] for i in rest], dtype=np.int64),
             np.array([float(traces[i].stats.delta) for i in rest], dtype=np.float64),
             output=output_,
@@ -304,14 +347,14 @@ def remove_response(
         if _core._debug_addresses is not None:
             _core._debug_addresses.extend(res["_input_addresses"])
         for k, i in enumerate(rest):
-            outs[i] = _attach(traces[i], res["arrays"][k], info)
-        # (Attributed to the caller of the Trace or Stream method.)
-        warn_diagnostics(res, names, hide, stacklevel=4)
-    for i, data in polynomial_out.items():
-        outs[i] = _attach(traces[i], data, info)
-    warn("several", several, 4)
-    warn("gain", no_gain, 4)
-    return outs
+            outs[i] = res["arrays"][k]
+        firsts = compiled["response_offsets"][:-1]
+        units = [compiled["input_units"][int(k)] for k in firsts]
+        motion = motion and all((u or "").upper() in _GROUND for u in units)
+        warn_diagnostics(res, names, hide, stacklevel)
+    warn("several", several, stacklevel)
+    warn("gain", no_gain, stacklevel)
+    return outs, motion
 
 
 def remove_sensitivity(traces: Sequence[obspy.Trace], inventory) -> list | None:

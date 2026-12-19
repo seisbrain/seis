@@ -13,6 +13,7 @@ import seis._seis.waveform as rs
 import shared
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from obspy.signal.interpolation import lanczos_interpolation
 from shared import SAMPLE_SEED, run_with_threads
 
 from seis.test import assert_runs_on_seis_pool
@@ -485,3 +486,19 @@ def test_runs_on_the_seis_pool():
         "st.merge()\n",
         threads=3,
     )
+
+
+@pytest.mark.parametrize("step", [1.0, 1.25, 2.0, 10 / 3, 7.77])
+def test_lanczos_resample_is_obspys(step):
+    """ObsPy's ``lanczos_interpolation`` with ``a=20``, also at the ends of
+    the trace, where its kernel reaches outside the samples."""
+    x = np.random.default_rng(3).standard_normal(1000)
+    n = int((len(x) - 1) / step) + 1
+    want = lanczos_interpolation(x, 0.0, 1.0, 0.0, step, n, a=20)
+    for data in (x, np.repeat(x, 2)[::2]):  # (contiguous, strided)
+        got = rs.lanczos_resample(data, step, n)
+        assert moved(got)
+        np.testing.assert_allclose(got, want, rtol=0, atol=1e-12)
+    for bad in ((x, 0.5, 2), (x, np.nan, 2), (x, step, len(x) + 1), (x, step, -1)):
+        with pytest.raises(ValueError):
+            rs.lanczos_resample(*bad)

@@ -8,12 +8,11 @@
 //! (a = 20); upsampling and shifts interpolate only.
 
 use seis_waveform::filter::{Band, Butterworth, apply, design};
+pub use seis_waveform::resample::LANCZOS_A;
+use seis_waveform::resample::interpolate;
 
 use crate::error::{Result, invalid};
 use crate::synth::MAX_SAMPLES;
-
-/// The half width of the Lanczos kernel, in samples.
-pub const LANCZOS_A: usize = 20;
 
 /// Corner of the anti-alias filter, as a fraction of the new sampling
 /// rate.
@@ -74,25 +73,8 @@ impl Extended<'_> {
         if 1.0 - frac < WHOLE {
             return self.at(base as i64 + 1);
         }
-        let a = LANCZOS_A as i64;
-        let base = base as i64;
-        (base - a + 1..=base + a)
-            .map(|i| self.at(i) * lanczos(x - i as f64))
-            .sum()
+        interpolate(x, |i| self.at(i))
     }
-}
-
-/// The Lanczos kernel, `sinc(u) sinc(u / a)` for `|u| < a`.
-pub fn lanczos(u: f64) -> f64 {
-    let a = LANCZOS_A as f64;
-    if u == 0.0 {
-        return 1.0;
-    }
-    if u.abs() >= a {
-        return 0.0;
-    }
-    let p = std::f64::consts::PI * u;
-    a * p.sin() * (p / a).sin() / (p * p)
 }
 
 /// The new samples [`resample`] needs before a trace's first sample and
@@ -209,14 +191,6 @@ mod tests {
 
     fn sampled(dt: f64, n: usize) -> Vec<f64> {
         (0..n).map(|k| smooth(k as f64 * dt)).collect()
-    }
-
-    #[test]
-    fn kernel() {
-        assert_eq!(lanczos(0.0), 1.0);
-        assert_eq!(lanczos(20.0), 0.0);
-        assert_relative_eq!(lanczos(1.0), 0.0, epsilon = 1e-15);
-        assert!(lanczos(0.5) > 0.6);
     }
 
     #[test]

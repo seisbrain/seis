@@ -138,14 +138,52 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations(synthetic, 
         assert located(QuantityError(uncertainty=0.1, confidence_level=level)) == tenth
 
 
+def test_uncertainties_at_the_edge_levels(synthetic, two):
+    """
+    A level just below 100 % converts too (0.1 s is 0.0121 s), and an
+    uncertainty of 0 is not given at any level, the edge levels included:
+    it takes ``pick_uncertainty``, as without a level. After #60's first
+    version, both left the pick out as an infinite uncertainty.
+    """
+    from seis.core._uncertainty import standard_deviation
+
+    ds = synthetic
+
+    def located(errors: QuantityError):
+        cat = with_errors(two, errors)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", nll.NonLinLocWarning)
+            # (after the ignore filter, so that it comes first)
+            warnings.simplefilter("error", nll.PickSkippedWarning)
+            origin = nll.locate(cat, ds.inventory, ds.model, **KW)[0].preferred_origin()
+        # every pick is used
+        assert len(origin.arrivals) == len(cat[0].picks)
+        return hypocentre(origin)
+
+    top = float(np.nextafter(100.0, 0.0))
+    edge = float(standard_deviation(0.1, top))
+    assert edge == pytest.approx(0.1 / 8.262956, rel=1e-6)
+    assert located(QuantityError(uncertainty=0.1, confidence_level=top)) == located(
+        QuantityError(uncertainty=edge)
+    )
+    default = located(QuantityError(uncertainty=0.0))
+    for level in (95.0, top, 1e-17, 5e-324):
+        assert (
+            located(QuantityError(uncertainty=0.0, confidence_level=level)) == default
+        )
+    assert default != located(QuantityError(uncertainty=0.1))
+
+
 @pytest.mark.parametrize(
     "errors",
     [
         QuantityError(uncertainty=math.inf),
         QuantityError(uncertainty=-0.1),
-        # at a level: still negative, or a level that states no interval
+        # at a level: still negative, at an edge level too; or a level whose
+        # divisor underflows to 0
         QuantityError(uncertainty=-0.1, confidence_level=95.0),
-        QuantityError(uncertainty=0.1, confidence_level=99.99999999999999),
+        QuantityError(uncertainty=-0.1, confidence_level=99.99999999999999),
+        QuantityError(uncertainty=0.1, confidence_level=5e-324),
         QuantityError(lower_uncertainty=math.inf),
         QuantityError(upper_uncertainty=-math.inf),
         # bounds of opposite infinities (-inf), or an infinite mean
@@ -157,7 +195,8 @@ def test_infinite_or_negative_uncertainty_skips_the_pick(synthetic, two, errors)
     """
     An infinite or negative uncertainty is an error of the pick: it is left
     out with a :class:`PickSkippedWarning`, never given the default (before
-    the migration it silently took ``pick_uncertainty``).
+    the migration it silently took ``pick_uncertainty``). The warning gives
+    the uncertainty as given, not as a standard deviation, and its level.
     """
     ds = synthetic
     cat = two.copy()
@@ -168,6 +207,10 @@ def test_infinite_or_negative_uncertainty_skips_the_pick(synthetic, two, errors)
     ) as record:
         out = nll.locate(cat, ds.inventory, ds.model, **KW)
     assert str(bad.resource_id) in str(record[0].message)
+    if errors.uncertainty is not None:
+        level = errors.confidence_level
+        given = f"{errors.uncertainty}" + ("" if level is None else f" at {level} %")
+        assert f"{bad.resource_id} ({given})" in str(record[0].message)
     used = {str(a.pick_id) for a in out[0].preferred_origin().arrivals}
     assert str(bad.resource_id) not in used
     assert len(used) == len(cat[0].picks) - 1

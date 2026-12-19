@@ -529,7 +529,7 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
     The original and the rewrite get the same observations: on picks with
     one-sided, two-sided, zero, missing, negative and infinite
     uncertainties, and ones at a confidence level (converted to one
-    standard deviation; an unusable level is invalid), the reference
+    standard deviation, at a level just below 100 % too), the reference
     wrapper writes exactly the picks and errors the rewrite locates with
     (missing and 0 take the default; an infinite or negative value leaves
     the pick out).
@@ -554,6 +554,7 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
         QuantityError(uncertainty=0.196, confidence_level=95.0),
         QuantityError(uncertainty=0.196, confidence_level=50.0),
         QuantityError(uncertainty=0.196, confidence_level=99.99999999999999),
+        QuantityError(uncertainty=0.0, confidence_level=99.99999999999999),
     ]
     for event in cat:
         for k, pick in enumerate(event.picks):
@@ -577,16 +578,16 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
         )
     }
     assert reference.keys() == rewrite.keys()
-    # rules 3-5 (negative, infinite) and 11 (an unusable level) leave their
-    # picks out
-    out = (3, 4, 5, 11)
+    # rules 3-5 (negative, infinite) leave their picks out
+    out = (3, 4, 5)
     skipped = sum(k % len(rules) in out for e in cat for k in range(len(e.picks)))
     assert len(rewrite) == sum(len(e.picks) for e in cat) - skipped > 0
     for key, err in rewrite.items():
         assert reference[key] == pytest.approx(err, rel=1e-3), key
     errors = set(np.round(list(rewrite.values()), 6))
-    # 0.196 s at 95 % is 0.100002 s, at 50 % 0.290590 s
-    assert {0.1, 0.2, 0.05, 0.03, 0.100002, 0.29059} <= errors
+    # 0.196 s at 95 % is 0.100002 s, at 50 % 0.290590 s, at 100 - 1 ulp
+    # 0.023720 s
+    assert {0.1, 0.2, 0.05, 0.03, 0.100002, 0.29059, 0.02372} <= errors
 
 
 def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):

@@ -56,7 +56,7 @@ $$
 \sigma = \frac{u}{\Phi^{-1}\!\left(\tfrac{1}{2} + \tfrac{p}{200}\right)},
 $$
 
-where $\Phi^{-1}$ is the standard normal quantile function. The divisor is 1.959964 at 95 % and 0.674490 at 50 %, so $\sigma = 1.4826\,u$ for a MAD. An uncertainty at a one-sigma level as catalogs round it (within 0.05 of 68.2689 %, such as 68.27 or 68.3), without a level, or with a level outside 0 to 100 % is used as it is. A level within about $10^{-14}$ % of 0 or 100, whose quantile is 0 or infinite in double precision, makes the uncertainty infinite, and so invalid.
+where $\Phi^{-1}$ is the standard normal quantile function. The divisor is 1.959964 at 95 % and 0.674490 at 50 %, so $\sigma = 1.4826\,u$ for a MAD. An uncertainty at a one-sigma level as catalogs round it (within 0.05 of 68.2689 %, such as 68.27 or 68.3), without a level, or with a level outside 0 to 100 % is used as it is. Every level strictly between 0 and 100 % is converted, so $\sigma$ falls as the level rises: below 1 %, where $\tfrac{1}{2} + \tfrac{p}{200}$ loses the level's digits in double precision, the quantile is taken from the series of $\sqrt{2}\,\mathrm{erf}^{-1}(p/100)$, and where it rounds to 1 (just below 100 %), from the upper tail. An uncertainty of 0, which HASH and NonLinLoc read as not given, stays 0 at any level.
 
 The level of a horizontal ellipse is the share of a two-dimensional Gaussian it holds (χ² with 2 degrees of freedom), so its semi-axis $u$ at level $p$ gives
 

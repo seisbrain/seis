@@ -63,8 +63,7 @@ def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
     found = np.append(lookup.channels["latitude"].notna(), False)[receiver]
     # the shared rule (seis.core.select.derived_uncertainty) as one sigma:
     # NaN (not given) and 0 take the default; an infinite or negative value
-    # (which an invalid bound or an unusable level always gives) is an error
-    # of the pick
+    # (which an invalid bound always gives) is an error of the pick
     unc = standard_deviation(
         picks["derived_uncertainty"].to_numpy(dtype=np.float64),
         picks["confidence_level"].to_numpy(dtype=np.float64),
@@ -86,11 +85,14 @@ def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
         noun="pick(s)",
         count=len(lost),
     )
+    # each with its uncertainty as given, and its level
+    rows = timed & found & bad
     invalid = [
-        f"{r} ({u})"
-        for r, u in zip(
-            picks.loc[timed & found & bad, "resource_id"],
-            unc[timed & found & bad],
+        f"{r} ({u})" if np.isnan(lv) else f"{r} ({u} at {lv} %)"
+        for r, u, lv in zip(
+            picks.loc[rows, "resource_id"],
+            picks.loc[rows, "derived_uncertainty"],
+            picks.loc[rows, "confidence_level"].to_numpy(dtype=np.float64),
             strict=True,
         )
     ]

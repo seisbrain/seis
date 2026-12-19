@@ -43,7 +43,7 @@ st = st.trim(t0 - 20, t0 + 150, pad=True, fill_value=0.0)
 
 cat = Catalog([Event(origins=[Origin(latitude=0.0, longitude=0.0, depth=8000.0, time=t0)])])
 out = isola.moment_tensors(
-    cat, stations, None, st, store=store, freq_min=0.02, freq_max=0.1,
+    cat, stations, None, st, store=store, freqmin=0.02, freqmax=0.1,
     depths=depths, window_length=100.0, mode="deviatoric",
 )
 fm = out[0].preferred_focal_mechanism()
@@ -57,8 +57,8 @@ print(fm.comments[0].text)
 
 - **Trial sources:** `depths` under the epicentre (by default the origin's depth and 1 to 5 km above and below it), on a square grid of `horizontal_spacing` out to `horizontal_extent` (0, the epicentre only, by default), or any `trial_sources` table (latitude, longitude, depth). Without `store=`, the Green's functions of a grid are computed on distances an eighth of the shortest S wavelength apart (down to a 24th for trial sources shallower than 8 km), closer near the epicentre (a tenth of the distance from the shallowest trial source), and interpolated; for many events on one network, compute a store once and pass it.
 - **Window:** `window_length` seconds from the origin time (ISOLA's 1024 samples by default). The records must cover it; a station without three components at one sampling rate covering it is left out with a `MissingWaveformWarning`.
-- **Stations:** every station of the stream with coordinates, or those of `station_settings` (columns `network`, `station`, and optionally `use_z`, `use_n`, `use_e`, `weight`, `freq_min`, `freq_max`).
-- **Filter:** both records and Green's functions are band-passed between `freq_min` and `freq_max` (ISOLA's causal 4th-order Butterworth) and integrated to displacement.
+- **Stations:** every station of the stream with coordinates, or those of `station_settings` (columns `network`, `station`, and optionally `use_z`, `use_n`, `use_e`, `weight`, `freqmin`, `freqmax`).
+- **Filter:** both records and Green's functions are band-passed between `freqmin` and `freqmax` (ISOLA's causal 4th-order Butterworth) and integrated to displacement.
 
 ## Choose the main options
 
@@ -67,7 +67,7 @@ print(fm.comments[0].text)
 | Option | Default | Meaning |
 |---|---|---|
 | `mode` | `"deviatoric"` | `"full"`, `"deviatoric"`, `"double_couple"`, or `"fixed"` with `mechanism` (strike, dip, rake). |
-| `freq_min`, `freq_max` | required | The band (Hz); without a store, `freq_max` at most a quarter of the sampling rate. |
+| `freqmin`, `freqmax` | required | The band (Hz); without a store, `freqmax` at most a quarter of the sampling rate. |
 | `time_shift_min`, `time_shift_max` | -10, 10 | The centroid time's range (s) around the origin time; the step is one sample unless `time_shift_step`. |
 | `covariance` | `"none"` | The data covariance: `"none"` (ISOLA's constant variance), `"exponential"`, `"toeplitz"`, `"nonstationary"` (ISOLA 2024's types 2 to 4) or `"noise"` (pre-event noise, BayesISOLA). |
 | `n_samples` | 3000 | Posterior samples of the tensor over the space-time grid (none in the double-couple modes). |
@@ -113,7 +113,7 @@ data = np.stack([
 ])
 res = isola.moment_tensors_arrays(
     data, elementary, n_points=len(depths), sampling_rate=rate,
-    freq_min=0.02, freq_max=0.1, mode="full", time_shift_min=-3.0,
+    freqmin=0.02, freqmax=0.1, mode="full", time_shift_min=-3.0,
     time_shift_max=3.0, n_bootstrap=50,
 )
 p, s = res["best_point"], res["best_shift"]
@@ -139,7 +139,7 @@ g = np.stack([io.read_elemse_inputs(f"invert/elemse{i:02d}.dat", n_stations=len(
               for i in range(1, settings["n_sources"] + 1)])
 dt = settings["dt"]
 res = isola.moment_tensors_arrays(
-    data, g, sampling_rate=1 / dt, freq_min=st["f1"], freq_max=st["f4"],
+    data, g, sampling_rate=1 / dt, freqmin=st["f1"], freqmax=st["f4"],
     weights=st[["weight_n", "weight_e", "weight_z"]].to_numpy() * st[["use"]].to_numpy(),
     mode=io.MODES[settings["mode"]], time_shift_min=settings["shift_first"] * dt,
     time_shift_step=settings["shift_step"] * dt, time_shift_max=settings["shift_last"] * dt,

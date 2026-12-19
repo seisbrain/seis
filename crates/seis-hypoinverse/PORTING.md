@@ -400,7 +400,7 @@ Behaviour that changed:
 - **Picks without resource ids** get a content id from `to_tables`, and their arrivals link to them.
   - Before, all such picks shared the key `"None"` when stations were counted, so the used and associated station counts missed one station (15 instead of 16 in the comparison). The locations were the same.
   - Test: `test_picks_without_ids_are_linked`.
-- **Events without resource ids** get a content id (`smi:local/seis/event/<digest>`).
+- **Events without resource ids** get a content id (`smi:local/seis/tables/event/<digest>`).
   - Located events carry it in the output, and warnings name it. Events that are not located are returned as they were, without an id.
   - Test: `test_events_without_ids_get_one`.
 - **Repeated events** (an event and its copy) are located alike. Warnings name the copy `x#2`; before, it was `x`.
@@ -409,9 +409,10 @@ Behaviour that changed:
 - **Repeated pick resource ids.** `to_tables` keeps the first pick of a repeated resource id (a pick appended as a copy) and leaves the others out, with core's `seis.core.warnings.DuplicateWarning`; the event is located as without the copy.
   - Before, the copy reached the pick table and was left out as a second pick of its channel and phase, with a `DuplicatePickWarning`. The locations are the same; the warning differs.
   - Test: `test_repeated_pick_id_uses_the_first`.
-- **NaN station latitudes** mean "no coordinates": the channel's picks are left out with a `MissingStationWarning`, as for a channel missing from the inventory. Before, a NaN latitude was a `ValueError`.
-  - Infinite coordinates, and a NaN longitude or elevation of a station with a latitude, are still `ValueError`s.
-  - Test: `test_nan_station_latitude_is_missing_and_inf_is_an_error`.
+- **Stations without coordinates.** A channel without a finite latitude and longitude has no coordinates, in every program of seis: its picks are left out with a `MissingStationWarning`, as for a channel missing from the inventory.
+  - This replaces the earlier rule (2026-12-14), by which only a NaN latitude meant "no coordinates", and an infinite coordinate or a NaN longitude was a `ValueError`.
+  - A finite coordinate out of range, and a NaN elevation of a station with coordinates, are still `ValueError`s.
+  - Tests: `test_a_channel_without_coordinates_is_missing` here, and `test_a_station_without_coordinates_is_left_out` and `test_a_coordinate_out_of_range_is_an_error` for every program (`tests/core/test_program_contract.py`).
 - **Uncertainties** follow the shared rule (`seis.core.select.derived_uncertainty`) since the API audit (2026-12-16): the uncertainty where given, else the mean of lower and upper, else the one bound given; NaN means full weight (code 0). A pick with an infinite or negative uncertainty is left out with a `PickSkippedWarning`, as NonLinLoc leaves it out. Hypoinverse itself reads weight codes, not uncertainties, so the rule is seis's own and `legacy_hypoinverse141` does not change it. In catalogs ERH and ERZ are one-sigma uncertainties (confidence level 68.27), except the placeholder of a parameter not solved for (`hysol.for`: variance 999 km², printed 31.61 km), which the catalog leaves empty (`seis.locate.hypoinverse._catalog.solved`; test `tests/hypoinverse/test_hypoinverse_catalog.py::test_unsolved_depth_has_no_uncertainty`). The result table keeps the raw values.
   - Before (the rule of the previous seis API, `_catalog.pick_uncertainty`): a negative uncertainty met the first threshold and got full weight, an upper bound alone was ignored (full weight), a lower bound alone was halved (a missing upper counting as 0), and an infinite one got code 4.
   - `weight_codes` (exported) is the vectorized form of the thresholds; the first threshold at or above the uncertainty wins, above all of them code 4. It raises `ValueError` for a negative or infinite uncertainty. `weight_thresholds` must be 1 to 4 finite, non-negative values in increasing order (codes 0-3; before, only their dimension was checked, and unsorted thresholds assigned codes out of order).

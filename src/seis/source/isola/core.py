@@ -128,8 +128,8 @@ def moment_tensors_arrays(
     elementary,
     *,
     sampling_rate: float,
-    freq_min,
-    freq_max,
+    freqmin,
+    freqmax,
     weights=None,
     distance=None,
     noise=None,
@@ -176,11 +176,11 @@ def moment_tensors_arrays(
         so that the search never holds them all.
     sampling_rate : float
         Hz, of ``data``, ``elementary`` and ``noise``.
-    freq_min, freq_max : float or array_like of float
+    freqmin, freqmax : float or array_like of float
         The band (Hz), one for all stations or one each: ISOLA's causal
         4th-order Butterworth band-pass, applied to records and elementary
-        seismograms alike. ``freq_min`` 0 is ``1 / (n dt)``, the record's
-        length; ``freq_max`` at or above the Nyquist frequency leaves a
+        seismograms alike. ``freqmin`` 0 is ``1 / (n dt)``, the record's
+        length; ``freqmax`` at or above the Nyquist frequency leaves a
         high-pass; 0 and ``inf`` together leave the records unfiltered.
     weights : array_like of float, optional
         Shape (station, 3): ISOLA's weights, multiplying records and
@@ -230,7 +230,7 @@ def moment_tensors_arrays(
         (untapered, ISOLA's residual ones understate the errors about
         twice; ``legacy_isola`` keeps them), so they resolve correlations
         up to a tenth of it. Band-passed noise is correlated over about
-        ``sampling_rate / (freq_max - freq_min)`` samples, so in narrow
+        ``sampling_rate / (freqmax - freqmin)`` samples, so in narrow
         bands the tapered ones still understate the errors. In the
         calibration (`tests/isola/test_isola_calibration.py`: full mode,
         a 160-sample window band-passed to 0.02-0.08 Hz), ``"toeplitz"``
@@ -364,7 +364,7 @@ def moment_tensors_arrays(
     m = np.array([1.0, -0.5, -0.5, 0.2, 0.0, 0.3]) * 1e15
     data = np.einsum("scet,e->sct", g[1], m)  # the truth at source 1, shift 0
     out = isola.moment_tensors_arrays(
-        data, g, sampling_rate=1.0, freq_min=0.0, freq_max=np.inf,
+        data, g, sampling_rate=1.0, freqmin=0.0, freqmax=np.inf,
         mode="full", motion="displacement", time_shift_min=-2, time_shift_max=2,
         n_samples=0, n_bootstrap=0,
     )
@@ -404,8 +404,8 @@ def moment_tensors_arrays(
         data,
         source,
         np.asarray(weights, dtype=np.float64),
-        _per_station(freq_min, "freq_min", ns),
-        _per_station(freq_max, "freq_max", ns),
+        _per_station(freqmin, "freqmin", ns),
+        _per_station(freqmax, "freqmax", ns),
         rate,
         _debug_input_addresses=_debug_input_addresses,
         **kwargs,
@@ -420,8 +420,8 @@ def moment_tensors(
     velocity_model,
     stream,
     *,
-    freq_min: float,
-    freq_max: float,
+    freqmin: float,
+    freqmax: float,
     store=None,
     station_settings: pd.DataFrame | None = None,
     trial_sources: pd.DataFrame | None = None,
@@ -493,13 +493,13 @@ def moment_tensors(
     stream : Stream or mapping
         The records, corrected for the instrument response to ground
         ``motion`` (m/s or m) and sampled at one rate, a few times
-        ``freq_max`` (``Stream.resample()``): one stream for all events,
+        ``freqmax`` (``Stream.resample()``): one stream for all events,
         or a mapping of event ids to streams.
-    freq_min, freq_max : float
+    freqmin, freqmax : float
         The band (Hz) of every station, unless ``station_settings`` gives
         its own. Required: the band a 1D model can fit depends on the
         event's size and distances (ISOLA's guide chooses it per event),
-        so no default would suit. Without ``store``, ``freq_max`` must lie
+        so no default would suit. Without ``store``, ``freqmax`` must lie
         in the store's flat band, a quarter of the sampling rate.
     store : seis.greens.Store, optional
         A layered store covering the trial sources and stations, used
@@ -507,7 +507,7 @@ def moment_tensors(
     station_settings : DataFrame, optional
         The stations to use: columns network and station, and optionally
         ``use_z``, ``use_n``, ``use_e`` (bool, default True), ``weight``
-        (default 1) and ``freq_min``, ``freq_max`` (Hz, NaN for the
+        (default 1) and ``freqmin``, ``freqmax`` (Hz, NaN for the
         function's). Every station of the stream if None.
     trial_sources : DataFrame, optional
         Columns latitude, longitude (degrees) and depth (m below sea
@@ -652,8 +652,8 @@ def moment_tensors(
     st = st.trim(t0 - 10, t0 + 120, pad=True, fill_value=0.0)
     event = Event(origins=[Origin(latitude=0, longitude=0, depth=8000, time=t0)])
     out = isola.moment_tensors(
-        Catalog([event]), stations, None, st, store=store, freq_min=0.02,
-        freq_max=0.1, depths=[7000.0, 8000.0, 9000.0], window_length=100.0,
+        Catalog([event]), stations, None, st, store=store, freqmin=0.02,
+        freqmax=0.1, depths=[7000.0, 8000.0, 9000.0], window_length=100.0,
         mode="deviatoric", n_bootstrap=0,
     )
     mt = out[0].preferred_focal_mechanism().moment_tensor
@@ -668,8 +668,8 @@ def moment_tensors(
     engine = DEFAULTS.collect(locals(), _ENGINE)
     _isola.check_params(**engine)
     opts = _catalog_options(
-        freq_min=freq_min,
-        freq_max=freq_max,
+        freqmin=freqmin,
+        freqmax=freqmax,
         depths=depths,
         horizontal_spacing=horizontal_spacing,
         horizontal_extent=horizontal_extent,
@@ -708,8 +708,8 @@ def moment_tensors(
             int(origin.time.value),
             window_length=opts["window_length"],
             window_samples=WINDOW_SAMPLES,
-            freq_min=opts["freq_min"],
-            freq_max=opts["freq_max"],
+            freqmin=opts["freqmin"],
+            freqmax=opts["freqmax"],
             noise=noise,
             noise_duration=opts["noise_duration"],
             datum=datum,
@@ -801,13 +801,13 @@ def moment_tensors(
 def _catalog_options(**values) -> dict[str, Any]:
     """The checked Python-side options of `moment_tensors()`."""
     out = {k: DEFAULTS.value(k, v) if k in DEFAULTS else v for k, v in values.items()}
-    for name in ("freq_min", "freq_max"):
+    for name in ("freqmin", "freqmax"):
         v = float(out[name])
         if math.isnan(v) or v < 0:
             raise ValueError(f"{name} must be non-negative, not {out[name]!r}")
         out[name] = v
-    if out["freq_min"] >= out["freq_max"]:
-        raise ValueError("freq_min must be below freq_max")
+    if out["freqmin"] >= out["freqmax"]:
+        raise ValueError("freqmin must be below freqmax")
     spacing = float(out["horizontal_spacing"])
     extent = float(out["horizontal_extent"])
     if not (math.isfinite(spacing) and spacing > 0):
@@ -858,7 +858,7 @@ class _StoreError(ValueError):
 #: as a fraction of the shortest S wavelength in the band, for trial
 #: sources `SHALLOW_DEPTH` or more below the receivers; shallower ones,
 #: whose Green's functions change faster with distance (their surface
-#: waves are rich in content above ``freq_max`` that the band-pass's
+#: waves are rich in content above ``freqmax`` that the band-pass's
 #: roll-off keeps), take a fraction smaller in proportion to their depth,
 #: down to a third of it. Near the epicentre the spacing is also at most
 #: `GEOMETRY_SPACING` of the distance from the shallowest trial source:
@@ -878,7 +878,7 @@ SHALLOW_DEPTH = 8000.0
 GEOMETRY_SPACING = 0.1
 
 
-def _store_distances(dist, model, freq_max: float, height: float, shallow=True):
+def _store_distances(dist, model, freqmax: float, height: float, shallow=True):
     """The distances of a store computed from ``model`` for the
     source-station distances ``dist`` and the interpolation of the
     elementary seismograms: ``dist`` themselves (``None``, nearest), or
@@ -894,7 +894,7 @@ def _store_distances(dist, model, freq_max: float, height: float, shallow=True):
     if len(exact) < 3 or not len(vs):  # (hspec96 judges a model without vs)
         return exact, None
     scale = min(max(height / SHALLOW_DEPTH, 1 / 3), 1.0) if shallow else 1.0
-    wave = DISTANCE_SPACING * scale * vs.min() / freq_max
+    wave = DISTANCE_SPACING * scale * vs.min() / freqmax
     nodes = [float(exact[0])]
     while nodes[-1] < exact[-1]:
         if len(nodes) >= len(exact) - 1:
@@ -913,7 +913,7 @@ def _computed_store(
     receiver_depths,
     sampling_rate: float,
     duration: float,
-    freq_max: float,
+    freqmax: float,
     height: float,
     where: str,
     names: list[str],
@@ -940,12 +940,12 @@ def _computed_store(
             components=MOMENT_COMPONENTS,
         )
 
-    distances, interpolation = _store_distances(dist, model, freq_max, height)
+    distances, interpolation = _store_distances(dist, model, freqmax, height)
     try:
         return compute(distances), interpolation
     except ValueError as e:
         error, reason = e, str(e)
-    wider, how = _store_distances(dist, model, freq_max, height, shallow=False)
+    wider, how = _store_distances(dist, model, freqmax, height, shallow=False)
     if how is not None and len(wider) < len(distances):
         try:
             store = compute(wider)
@@ -975,9 +975,9 @@ def _invert(
     rate, ns = rec.sampling_rate, len(rec.stations)
     n = rec.data.shape[-1]
     if store is None:
-        if opts["freq_max"] > rate / 4 or np.any(rec.freq_max > rate / 4):
+        if opts["freqmax"] > rate / 4 or np.any(rec.freqmax > rate / 4):
             raise ValueError(
-                f"freq_max must be at most a quarter of the sampling rate ({rate} Hz), "
+                f"freqmax must be at most a quarter of the sampling rate ({rate} Hz), "
                 "the flat band of the computed store"
             )
         height = float(np.abs(depth[:, None] + top[None, :] - rdepth[None, :]).min())
@@ -989,7 +989,7 @@ def _invert(
             receiver_depths=np.unique(rdepth),
             sampling_rate=rate,
             duration=(n - 1) / rate + float(np.max(rec.start)),
-            freq_max=float(rec.freq_max.max()),
+            freqmax=float(rec.freqmax.max()),
             height=height,
             where=f"event {origin.event_id}",
             names=names,
@@ -1035,8 +1035,8 @@ def _invert(
         rec.data,
         elementary,
         sampling_rate=rate,
-        freq_min=rec.freq_min,
-        freq_max=rec.freq_max,
+        freqmin=rec.freqmin,
+        freqmax=rec.freqmax,
         weights=rec.weights,
         distance=epicentral,
         noise=rec.noise,
@@ -1104,8 +1104,8 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         "wave_type": "combined",
         "station_count": int(used.any(axis=1).sum()),
         "component_count": int(used.sum()),
-        "shortest_period": _period(rec.freq_max.max()),
-        "longest_period": _period(rec.freq_min.min()),
+        "shortest_period": _period(rec.freqmax.max()),
+        "longest_period": _period(rec.freqmin.min()),
     }
     # a refused double-couple constraint leaves the deviatoric solution
     if mode == "double_couple" and not out["constrained"][p, s]:

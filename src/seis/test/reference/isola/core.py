@@ -1,4 +1,9 @@
-"""Run ISOLA's ``isola_nocova``, ``isola_gr_xyz`` and ``isola_elemse``."""
+"""Run ISOLA's ``isola_nocova``, ``isola_gr_xyz`` and ``isola_elemse``.
+
+The run files are written here, not with the port's writers
+(`seis.source.isola.io`), so that a mistake in those cannot reach both sides
+of a comparison; ISOLA's results are read with the port's readers.
+"""
 
 from __future__ import annotations
 
@@ -18,14 +23,79 @@ MAX_SAMPLES = 1024
 #: ISOLA's most stations (``NBS``, ``nrp``).
 MAX_STATIONS = 21
 
+#: ISOLA's codes of the modes (``inpinv.dat``).
+_MODES = {"full": 1, "deviatoric": 2, "double_couple": 3}
+
+
+def _allstat(names, weights, freqmin, freqmax) -> str:
+    """allstat.dat: per station the use flag, the weights of NS, EW and Z,
+    and the band f1 to f4 (Hz; no tapers: f1 = f2 and f3 = f4)."""
+    return "".join(
+        f"{name} 1 {' '.join(f'{v:g}' for v in w)} "
+        f"{a:9.4f} {a:9.4f} {b:9.4f} {b:9.4f}\n"
+        for name, w, a, b in zip(names, weights, freqmin, freqmax, strict=True)
+    )
+
+
+def _inpinv(mode: str, dt, n_sources, shifts, band, data_variance) -> str:
+    """inpinv.dat: each value after the comment lines ISOLA skips."""
+    blocks = [
+        (1, f"{_MODES[mode]}"),
+        (1, f"{dt:.10g}"),
+        (1, f"{n_sources}"),
+        (2, " ".join(str(v) for v in shifts)),
+        (1, "1"),  # subevents
+        (2, " ".join(f"{v:g}" for v in band)),
+        (1, f"{data_variance:.6e}"),
+    ]
+    return "".join("comment\n" * n + f"{value}\n" for n, value in blocks)
+
+
+def _raw(record: np.ndarray, dt: float) -> str:
+    """<station>raw.dat: the time (s), NS, EW and Z of each sample."""
+    return "".join(
+        f"{i * dt:14.6e} {' '.join(f'{v:14.6e}' for v in sample)}\n"
+        for i, sample in enumerate(record.T)
+    )
+
+
+def _elemse(elements: np.ndarray, dt: float) -> bytes:
+    """
+    elemse<nn>.dat: single-precision records of the time and NS, EW and Z,
+    by station, basis tensor and sample. ``elements`` are the seismograms
+    (station, 3, 6, time) of the unit elements; the six basis tensors are
+    those of Kikuchi & Kanamori (1991).
+    """
+    rr, tt, pp, rt, rp, tp = np.moveaxis(elements, 2, 0)
+    basis = np.stack([-tp, rt, rp, rr - tt, rr - pp, rr + tt + pp], axis=1)
+    out = np.empty((*basis.shape[:2], basis.shape[3], 4), dtype="<f4")
+    out[..., 0] = np.arange(basis.shape[3]) * dt
+    out[..., 1:] = np.moveaxis(basis, 2, 3)
+    return out.tobytes()
+
+
+def _crustal(model: pd.DataFrame) -> str:
+    """crustal.dat: each layer's top (km), vp, vs (km/s), density (g/cm³),
+    Qp and Qs."""
+    columns = ["top", "vp", "vs", "density", "qp", "qs"]
+    layers = "".join(
+        f"{top / 1000:9.3f} {vp / 1000:20.3f} {vs / 1000:12.3f} "
+        f"{density / 1000:13.3f} {qp:14.1f} {qs:6.1f}\n"
+        for top, vp, vs, density, qp, qs in model[columns].itertuples(index=False)
+    )
+    return (
+        f"title\nnumber of layers\n{len(model):5d}\nparameters\ncolumns\n{layers}"
+        f"{'*' * 73}\n"
+    )
+
 
 def invert(
     data,
     elementary,
     *,
     dt: float,
-    freq_min,
-    freq_max,
+    freqmin,
+    freqmax,
     weights=None,
     mode: str = "deviatoric",
     shift_first: int = -10,
@@ -48,7 +118,7 @@ def invert(
         unit elements ``Mrr .. Mtp`` (`seis.source.isola.io.read_elemse_inputs()`).
     dt : float
         s.
-    freq_min, freq_max : float or array_like of float
+    freqmin, freqmax : float or array_like of float
         The band per station (Hz): ISOLA's ``f1`` and ``f4``.
     weights : array_like of float, optional
         Shape (station, 3); all 1 if None.
@@ -80,43 +150,23 @@ def invert(
     if mode == "fixed":
         raise ValueError("the fixed mode is not supported")
     w = np.ones((ns, 3)) if weights is None else np.asarray(weights, dtype=np.float64)
-    fmin = np.broadcast_to(np.asarray(freq_min, dtype=np.float64), (ns,))
-    fmax = np.broadcast_to(np.asarray(freq_max, dtype=np.float64), (ns,))
+    if w.shape != (ns, 3):
+        raise ValueError(f"weights: shape {w.shape}, not ({ns}, 3)")
+    fmin = np.broadcast_to(np.asarray(freqmin, dtype=np.float64), (ns,))
+    fmax = np.broadcast_to(np.asarray(freqmax, dtype=np.float64), (ns,))
     names = [f"S{i:02d}" for i in range(ns)]
     with working_directory(workdir) as wd:
-        io.write_allstat(
-            pd.DataFrame(
-                {
-                    "station": names,
-                    "use": True,
-                    "weight_n": w[:, 0],
-                    "weight_e": w[:, 1],
-                    "weight_z": w[:, 2],
-                    "f1": fmin,
-                    "f2": fmin,
-                    "f3": fmax,
-                    "f4": fmax,
-                }
-            ),
-            wd / "allstat.dat",
+        (wd / "allstat.dat").write_text(_allstat(names, w, fmin, fmax), newline="\n")
+        shifts = (shift_first, shift_step, shift_last)
+        band = (fmin[0], fmin[0], fmax[0], fmax[0])
+        (wd / "inpinv.dat").write_text(
+            _inpinv(mode, dt, g.shape[0], shifts, band, data_variance), newline="\n"
         )
-        settings = {
-            "mode": {v: k for k, v in io.MODES.items()}[mode],
-            "dt": dt,
-            "n_sources": g.shape[0],
-            "shift_first": shift_first,
-            "shift_step": shift_step,
-            "shift_last": shift_last,
-            "n_subevents": 1,
-            "band": (fmin[0], fmin[0], fmax[0], fmax[0]),
-            "data_variance": data_variance,
-        }
-        io.write_inpinv(settings, wd / "inpinv.dat")
-        (wd / "mechan.dat").write_text("\n")
+        (wd / "mechan.dat").write_text("\n", newline="\n")
         for name, record in zip(names, d, strict=True):
-            io.write_raw(record, wd / f"{name}raw.dat", dt=dt)
+            (wd / f"{name}raw.dat").write_text(_raw(record, dt), newline="\n")
         for i, point in enumerate(g):
-            io.write_elemse(point, wd / f"elemse{i + 1:02d}.dat", dt=dt)
+            (wd / f"elemse{i + 1:02d}.dat").write_bytes(_elemse(point, dt))
         run_program("isola_nocova", cwd=wd, stdin="\n", timeout=timeout)
         return {
             "inv1": io.read_inv1(wd / "inv1.dat"),
@@ -178,26 +228,29 @@ def elementary_seismograms(
             float(velocity_model["vp"].max()) * tl + float(np.hypot(x, y).max())
         )
     with working_directory(workdir) as wd:
-        io.write_crustal(velocity_model, wd / "crustal.dat")
+        (wd / "crustal.dat").write_text(_crustal(velocity_model), newline="\n")
         (wd / "grdat.hed").write_text(
             "&input\n"
             f"nc={len(velocity_model)}\nnfreq={nfreq}\ntl={tl}\naw=1.0\n"
             f"nr={ns}\nns=1\nxl={xl:.1f}\nikmax=100000\nuconv=0.1E-03\nfref=1.\n"
-            "/end\n"
+            "/end\n",
+            newline="\n",
         )
         (wd / "station.dat").write_text(
             " Station co-ordinates\n x(N>0,km),y(E>0,km),z(km),azim.,dist.,stat.\n"
             + "".join(
                 f"{a / 1000:12.4f} {b / 1000:12.4f} 0.0 0.0 0.0 S{i:02d}\n"
                 for i, (a, b) in enumerate(zip(x, y, strict=True))
-            )
+            ),
+            newline="\n",
         )
         (wd / "source.dat").write_text(
             " Source parameters\n x(N>0,km),y(E>0,km),z(km),magnitude,date\n"
-            f"0.0 0.0 {depth / 1000:.4f} 5.0 '20000101'\n"
+            f"0.0 0.0 {depth / 1000:.4f} 5.0 '20000101'\n",
+            newline="\n",
         )
         # a step of moment (7), no duration, velocity output (2)
-        (wd / "soutype.dat").write_text("7\n0.0\n0.0\n2\n")
+        (wd / "soutype.dat").write_text("7\n0.0\n0.0\n2\n", newline="\n")
         run_program("isola_gr_xyz", cwd=wd, timeout=timeout)
         run_program("isola_elemse", cwd=wd, timeout=timeout)
         return io.read_elemse_inputs(wd / "elemse.dat", n_stations=ns)

@@ -1040,7 +1040,7 @@ def locate_arrays(
         Numpy columns, text as pyarrow string arrays (see Notes). Per
         event: ``status`` (`STATUS`), ``reason``
         (`REASONS`), ``failure_index`` (offending pick or -1),
-        ``hypocenter`` (n, 3: x, y, z m, z below sea level),
+        ``hypocenter`` (n, 3: x, y, depth (m below sea level)),
         ``origin_time`` (s, on the time scale of ``time``), ``latitude``,
         ``longitude`` (degrees; NaN without ``projection``), ``prob_max``
         (see Notes), ``misfit``, ``misfit_max``, ``rms`` (s),
@@ -1588,8 +1588,8 @@ def locate(
     LocationFailedWarning
         One warning listing the events not located.
     PickSkippedWarning
-        One per reason, listing the picks left out (no time, an infinite or
-        negative uncertainty, or dropped by the location).
+        Picks without a time or with an infinite or negative time
+        uncertainty, and picks dropped by the location.
     MissingStationWarning
         Picks on channels without coordinates.
     DuplicatePickWarning
@@ -1692,6 +1692,9 @@ def locate(
     picks, receivers = collect(tables, stations, uncertainty)
     if station_delays:
         params["delays"] = label_delays(station_delays, receivers, picks["label"])
+    # A channel without coordinates neither sizes nor centres the grids.
+    located = np.isfinite(receivers[["latitude", "longitude"]]).all(axis=1)
+    receivers = receivers[located]
     order = np.unique(picks["event"].to_numpy(dtype=np.int64))
     skipped = (
         ev["event_id"]

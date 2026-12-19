@@ -26,7 +26,7 @@ from seis.core import grid as G
 from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
 from seis.core.proj import Projection, as_projection
-from seis.core.select import reference_origins
+from seis.core.select import usable_origins
 from seis.core.stations import (
     StationsLike,
     channel_table,
@@ -411,12 +411,8 @@ def travel_times_arrays(
 
 
 def _event_rows(catalog):
-    """The events' reference origins with a usable position."""
-    tables = to_tables(catalog, read_picks=False)
-    ref = reference_origins(tables)
-    position = ref[["latitude", "longitude", "depth"]].to_numpy(dtype=np.float64)
-    usable = ref["found"].to_numpy() & np.isfinite(position).all(axis=1)
-    usable &= ref["time"].notna().to_numpy()
+    """The events' reference origins with a time, position and depth."""
+    ref, usable, _ = usable_origins(to_tables(catalog, read_picks=False))
     aw.warn_events(
         EventSkippedWarning,
         "left out (no reference origin with a time, latitude, longitude and depth)",

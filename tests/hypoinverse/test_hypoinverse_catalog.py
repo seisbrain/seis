@@ -348,7 +348,7 @@ def test_events_without_ids_get_one(dataset):
     cat[1].picks = []
     cat[1].resource_id = None
     ids = T.to_tables(cat).events["event_id"].tolist()
-    assert all(i.startswith("smi:local/seis/event/") for i in ids)
+    assert all(i.startswith("smi:local/seis/tables/event/") for i in ids)
     with pytest.warns(LocationFailedWarning, match=f"{ids[1]} ") as rec:
         out = run(cat, dataset)
     assert len(rec) == 1
@@ -500,7 +500,10 @@ def test_crust_model_catalog(dataset):
     assert out[0].preferred_origin().method_id is not None
 
 
-def test_nan_station_latitude_is_missing_and_inf_is_an_error(dataset):
+def test_a_channel_without_coordinates_is_missing(dataset):
+    """A channel without a finite latitude and longitude has no coordinates:
+    its picks are left out with a warning. A missing elevation of a channel
+    that has them is an error."""
     from test_hypoinverse_api import station_table
 
     cat = dataset.catalog[:1]
@@ -510,25 +513,23 @@ def test_nan_station_latitude_is_missing_and_inf_is_an_error(dataset):
         stations["channel"] == first.channel_code
     )
     assert row.sum() == 1
-    # NaN means missing: the channel's picks are left out with a warning.
-    missing = stations.copy()
-    missing.loc[row, "latitude"] = np.nan
-    with pytest.warns(MissingStationWarning, match=first.get_seed_string()):
-        out = locate(cat, missing, dataset.model)
-    arrivals = out[0].preferred_origin().arrivals
-    assert str(cat[0].picks[0].resource_id) not in {str(a.pick_id) for a in arrivals}
-    # Infinite coordinates and a NaN longitude or elevation of a station
-    # with a latitude stay errors.
     for column, value in (
+        ("latitude", np.nan),
         ("latitude", np.inf),
         ("longitude", -np.inf),
         ("longitude", np.nan),
-        ("elevation", np.nan),
     ):
-        bad = stations.copy()
-        bad.loc[row, column] = value
-        with pytest.raises(ValueError, match=rf"stations\.{column}\[0\]: must be "):
-            locate(cat, bad, dataset.model)
+        missing = stations.copy()
+        missing.loc[row, column] = value
+        with pytest.warns(MissingStationWarning, match=first.get_seed_string()):
+            out = locate(cat, missing, dataset.model)
+        arrivals = out[0].preferred_origin().arrivals
+        used = {str(a.pick_id) for a in arrivals}
+        assert used and str(cat[0].picks[0].resource_id) not in used
+    bad = stations.copy()
+    bad.loc[row, "elevation"] = np.nan
+    with pytest.raises(ValueError, match=r"stations\.elevation\[0\]: must be "):
+        locate(cat, bad, dataset.model)
 
 
 def test_errors_are_one_sigma(dataset):

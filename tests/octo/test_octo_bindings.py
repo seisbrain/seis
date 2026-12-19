@@ -33,7 +33,7 @@ def _arrays(stations, picks):
     return dict(
         station_x=stations["x"].to_numpy(F),
         station_y=stations["y"].to_numpy(F),
-        station_z=stations["z"].to_numpy(F),
+        station_depth=stations["depth"].to_numpy(F),
         pick_time=picks["time"].to_numpy(F),
         pick_station=picks["station"].map(ids).to_numpy(INT),
         pick_phase=(picks["phase"] == "S").to_numpy(INT),
@@ -381,7 +381,7 @@ def fuzz_case(draw):
     return dict(
         station_x=draw(coords),
         station_y=draw(coords),
-        station_z=draw(arrays(F, n_st, elements=st.floats(-2000, 30000))),
+        station_depth=draw(arrays(F, n_st, elements=st.floats(-2000, 30000))),
         pick_time=draw(arrays(F, n_pk, elements=st.one_of(st.floats(0, 3000), floats))),
         pick_station=draw(arrays(INT, n_pk, elements=st.integers(-2, n_st))),
         pick_phase=draw(arrays(INT, n_pk, elements=st.integers(-1, 2))),
@@ -400,7 +400,7 @@ def test_fuzz_never_crashes(kw):
             model=R.TravelTimeModel.homogeneous(VP_M, VS_M, 1.0),
             xlim=(-60000.0, 60000.0),
             ylim=(-60000.0, 60000.0),
-            zlim=(0.0, 30000.0),
+            depth_range=(0.0, 30000.0),
             time_before=30.0,
             n_p_picks=1,
             n_s_picks=1,
@@ -447,7 +447,7 @@ for name, model in [("0d", R.TravelTimeModel.homogeneous(VP_M, VS_M, 1.0)),
                     ("1d", R.TravelTimeModel.table(table, 1.0))]:
     for legacy in (False, True):
         r = R.associate(stations["x"].to_numpy(), stations["y"].to_numpy(),
-            stations["z"].to_numpy(), picks["time"].to_numpy(),
+            stations["depth"].to_numpy(), picks["time"].to_numpy(),
             picks["station"].map(ids).to_numpy(np.int64),
             (picks["phase"] == "S").to_numpy(np.int64), model=model,
             time_slicing=200.0, legacy_pyocto=legacy, **limits_m(stations), **SMALL)
@@ -479,7 +479,7 @@ def test_runs_on_seis_pool():
         "R.TravelTimeTable.from_velocities(np.full(9, 6000.0), np.full(9, 3500.0), "
         "1000.0, "
         "10, 10)\n"
-        "R.associate(s['x'].to_numpy(), s['y'].to_numpy(), s['z'].to_numpy(), "
+        "R.associate(s['x'].to_numpy(), s['y'].to_numpy(), s['depth'].to_numpy(), "
         "p['time'].to_numpy(), p['station'].map(ids).to_numpy(np.int64), "
         "(p['phase'] == 'S').to_numpy(np.int64), "
         "model=R.TravelTimeModel.homogeneous(VP_M, VS_M, 1.0), time_slicing=100.0, "

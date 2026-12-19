@@ -84,7 +84,7 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import warnings
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any, NoReturn, overload
 
 import numpy as np
@@ -102,7 +102,7 @@ from seis.core._schema import (
     TABLES,
     empty_table,
 )
-from seis.core.times import checked_ns, to_datetime64
+from seis.core.times import _checked_ns, to_datetime64
 
 #: Preferred-object columns of the events table, by table name.
 PREFERRED = {
@@ -590,7 +590,7 @@ def _column(kind: str, values, n: int, bad: dict | None = None, name: str = ""):
             return np.full(n, np.datetime64("NaT", "ns"))
         if bad is None:
             return to_datetime64(values)
-        ns, out_of_range = checked_ns(values)
+        ns, out_of_range = _checked_ns(values)
         if out_of_range.any():
             bad[name] = out_of_range
         return ns.view("datetime64[ns]")
@@ -682,7 +682,7 @@ def _fill_ids(df: pd.DataFrame, name: str) -> pd.DataFrame:
     if missing.any():
         df = df.copy()
         ids = df["resource_id"].to_numpy(dtype=object)
-        ids[missing] = _objects.new_ids(name.rstrip("s"), int(missing.sum()))
+        ids[missing] = new_ids("tables", name.rstrip("s"), int(missing.sum()))
         df["resource_id"] = pd.array(ids, dtype="str")
     return df
 
@@ -701,7 +701,7 @@ def _derive_from_summary(frames: dict) -> dict:
     if frames.get("origins") is None and {"time", "latitude", "longitude"} <= set(
         ev.columns
     ):
-        origin_ids = "smi:local/seis/origin/" + ids
+        origin_ids = "smi:local/seis/tables/origin/" + ids
         rename = {"vertical_uncertainty": "depth_uncertainty"}
         cols = [c for c in ev.columns if c in SCHEMAS["origins"] or c in rename]
         origins = ev[cols].rename(columns=rename).reset_index(drop=True)
@@ -720,7 +720,9 @@ def _derive_from_summary(frames: dict) -> dict:
         mags = pd.DataFrame(
             {
                 "event_id": ids[has].to_numpy(),
-                "resource_id": ("smi:local/seis/magnitude/" + ids[has]).to_numpy(),
+                "resource_id": (
+                    "smi:local/seis/tables/magnitude/" + ids[has]
+                ).to_numpy(),
                 "mag": ev["magnitude"].to_numpy()[has],
                 "magnitude_type": (
                     ev["magnitude_type"].to_numpy()[has]
@@ -1722,6 +1724,60 @@ def output_results(
     return _output(source, tables, results, kind)
 
 
+def update_children(source, name: str, changes: Mapping[str, Mapping[str, Callable]]):
+    """
+    A catalog with some objects of its events changed, for results that
+    annotate objects (a pick's polarity) instead of adding new ones
+    (`output_results()`).
+
+    Parameters
+    ----------
+    source : Catalog or Event
+        An ObsPy or obsplus pydantic catalog or event, which is not changed.
+    name : str
+        The list of the events the objects are in (``"picks"``, ...).
+    changes : mapping
+        For each event id and resource id, as `to_tables()` gives them, a
+        function of the object that returns its new attributes (a dict).
+        Of objects that repeat an id, the first is changed: the one the
+        tables hold.
+
+    Returns
+    -------
+    Catalog or Event
+        Of the kind of ``source``, sharing the unchanged objects as the
+        results of `output_results()` do: frozen for ObsPy, shallow copies
+        with lists of their own for pydantic.
+    """
+    obspy = object_kind(source) == "obspy"
+    if obspy:
+        source = _frozen.freeze(source)
+    events = events_of(source)
+    out = []
+    for event, key in zip(events, _objects.event_keys(events), strict=True):
+        objects = list(getattr(event, name))
+        wanted = dict(changes.get(key, {}))
+        ids = _objects.child_ids(objects, key, _objects.KINDS[name])
+        for i, rid in enumerate(ids):
+            if rid in wanted:
+                old, new = objects[i], wanted.pop(rid)(objects[i])
+                objects[i] = (
+                    old.replace(**new)
+                    if obspy
+                    else _objects.updated(old, _objects.own_lists(old, new))
+                )
+        if not obspy:
+            lists = _objects.own_lists(event, {name: objects})
+            out.append(_objects.updated(event, lists))
+        else:
+            out.append(event.replace(**{name: objects}) if key in changes else event)
+    if len(events) == 1 and events[0] is source:
+        return out[0]
+    if obspy:
+        return source.replace(events=out)
+    return _objects.updated(source, _objects.own_lists(source, {"events": out}))
+
+
 def _output(source, tables: EventTables, results, output: str):
     """
     `output_results()` as ``output`` (``"obspy"``, ``"pydantic"`` or
@@ -2138,7 +2194,7 @@ def _pick_digests(picks: pd.DataFrame, groups, n: int) -> list[bytes]:
     enter it; a group without picks gets the digest of no picks.
     """
     groups = np.asarray(groups, dtype=np.int64)
-    ns = checked_ns(picks["time"])[0]
+    ns = _checked_ns(picks["time"])[0]
     us = ns // 1000 + (ns % 1000 >= 500)
     key = pd.Series(np.where(ns == _MISSING_NS, "", us.astype(str)), dtype=object)
     for col in _PICK_KEY:
@@ -2225,4 +2281,5 @@ __all__ = [
     "to_obspy",
     "to_pydantic",
     "to_tables",
+    "update_children",
 ]

@@ -78,6 +78,22 @@ def test_radiated_energy_matches_the_brune_closed_form():
         assert f.me.median() < MW[e]
 
 
+@pytest.mark.parametrize(
+    "function, old, new",
+    [
+        ("spectra", "freq_min", "freqmin"),
+        ("fit_spectra", "energy_freq_max", "energy_freqmax"),
+        ("fit_spectra", "radiation_s", "s_radiation"),
+        ("fit_spectra_arrays", "radiation_p", "p_radiation"),
+    ],
+)
+def test_former_keywords_name_the_new_one(function, old, new):
+    n_inputs = {"spectra": 2, "fit_spectra": 4, "fit_spectra_arrays": 12}
+    args = (None,) * n_inputs[function]
+    with pytest.raises(TypeError, match=f"'{old}': use {new}$"):
+        getattr(source, function)(*args, **{old: 1.0})
+
+
 def test_source_parameters_average_the_stations():
     fits = s_fits()
     par = source.source_parameters(fits)
@@ -164,7 +180,7 @@ def test_p_fits():
     [
         dict(weighting="uniform"),
         dict(geometric_spreading="boatwright", spreading_cutoff=1e5),
-        dict(radius_constant=0.21, energy_freq_min=1.0, energy_freq_max=20.0),
+        dict(radius_constant=0.21, energy_freqmin=1.0, energy_freqmax=20.0),
         dict(fc_min=0.5, fc_max=40.0, t_star_min=0.0, t_star_max=0.1),
     ],
 )
@@ -176,6 +192,22 @@ def test_fit_options(kw):
     if "radius_constant" in kw:
         k = kw["radius_constant"] / 0.3724
         np.testing.assert_allclose(fits.radius, s_fits().radius * k, rtol=0.05)
+
+
+def test_radiation_coefficients_scale_the_moment():
+    """``s_radiation`` divides an S fit's moment: half the coefficient is
+    twice the moment, 2/3 log10(2) more Mw. ``p_radiation`` does not touch
+    it (it is P's)."""
+    d = dataset()
+
+    def mw(**kw):
+        fits = source.fit_spectra(d.catalog, d.inventory, d.model, s_spectra(), **kw)
+        return source.source_parameters(fits).mw.to_numpy()
+
+    default = mw()
+    half = mw(s_radiation=source.DEFAULTS["s_radiation"] / 2.0)
+    np.testing.assert_allclose(half - default, 2.0 / 3.0 * np.log10(2.0), rtol=1e-9)
+    np.testing.assert_array_equal(mw(p_radiation=0.1), default)
 
 
 def test_equal_bounds_fix_t_star_and_fc():
@@ -296,7 +328,7 @@ def test_energy_warnings_are_one_per_call_and_only_for_good_fits():
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         band = source.fit_spectra(
-            d.catalog, d.inventory, d.model, s_spectra(), energy_freq_min=1e4
+            d.catalog, d.inventory, d.model, s_spectra(), energy_freqmin=1e4
         )
     assert [type(w.message) for w in caught] == [source.EnergyFailedWarning]
     assert str(caught[0].message).startswith("16 fits")
@@ -310,7 +342,7 @@ def test_energy_warnings_are_one_per_call_and_only_for_good_fits():
             d.model,
             s_spectra(),
             max_misfit=1e-9,
-            energy_freq_min=1e4,
+            energy_freqmin=1e4,
         )
     assert [type(w.message) for w in caught] == [source.FitFailedWarning]
     assert (failed.status == 5).all() and (failed.energy_status == 2).all()

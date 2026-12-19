@@ -18,7 +18,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Seismic moment | N·m | moments and moment tensors | `source.moment_magnitude(1e18)` | `seis.source.seismic_moment` |
 | Energy | J | radiated energy | | `seis.source.energy_magnitude` |
 | Stress | Pa | stress drop | | `seis.source.source_parameters` |
-| Frequency | Hz | keywords and arrays | `freq_min=0.5` | |
+| Frequency | Hz | keywords and arrays | `freqmin=0.5` | |
 | Force | N | point forces | | |
 | Ground motion | m, m/s, m/s² | instrument-corrected traces and peak ground motion | `st = st.remove_response(inv, output="VEL")` (m/s) | `seis.source.peak_ground_motion` |
 | Angle | degrees | latitude, longitude, azimuth, takeoff, strike, dip, rake, plunge | `strike=30.0` | |
@@ -144,8 +144,9 @@ The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points so
 | Seed id | `NET.STA.LOC.CHA`; columns `network`, `station`, `location`, `channel`, `""` for an empty location | `"UW.SEP..HHZ"` | `seis.core.select.seed_ids`, `seis.core.select.NSLC` |
 | Station key | the station code, or `NET.STA` where several networks of the stations use the code (a bare code is then refused) | `delays=[("SEP", "P", 0.1)]`; `("UW.SEP", "P", 0.1)` where CC also has an SEP | `seis.locate.hypoinverse.locate` |
 | Phase | as picked (`Pg`, `Sn`); the first arrivals that programs use are `seis.core.select.FIRST_ARRIVALS`, each P or S | `"Pg"` is a P | `seis.core.select.phase_kind` |
-| Resource id | every id seis makes starts with `smi:local/seis/`: `smi:local/seis/<program>/<kind>/<uuid>` for an object a program makes, `smi:local/seis/<program>/event/<digest>` for an event made from its content (the same picks give the same id; a repeat gets `#2`, `#3`), `smi:local/seis/method/<program>` for a program's method (a method of a program, such as a picker's, adds its name); ids the user gave are kept | `smi:local/seis/hypoinverse/origin/...`, `smi:local/seis/octo/event/<digest>` | `seis.core.EventTables` |
+| Resource id | every id seis makes starts with `smi:local/seis/`: `smi:local/seis/<program>/<kind>/<uuid>` for an object a program makes, `smi:local/seis/<program>/event/<digest>` for an event made from its content (the same picks give the same id; a repeat gets `#2`, `#3`), `smi:local/seis/method/<program>` for a program's method (a method of a program, such as a picker's, adds its name). `seis.core.EventTables` and `to_catalog` fill a missing id as the program `tables`: `smi:local/seis/tables/<kind>/<uuid>`, `smi:local/seis/tables/event/<digest>` for an event, and `smi:local/seis/tables/origin/<event_id>` (`.../magnitude/<event_id>`) for an origin (magnitude) from an events summary. Example data are the program `examples`, and `hash.io`'s phase readers `hash`. An object without an id inside one that has an id is named after it, `<id>/<kind>/<n>`, as are the probability comments of `seis.pick.polarity`, `<pick id>/comment/polarity`. Ids the user gave are kept, and the picks and origins of the examples have the ids ObsPy gives | `smi:local/seis/hypoinverse/origin/...`, `smi:local/seis/octo/event/<digest>` | `seis.core.EventTables` |
 | Columns of the shared tables | obsplus's names (`picks_to_df`, `arrivals_to_df`, `events_to_df`) in event tables; `network`, `station`, `location`, `channel`, `latitude`, `longitude`, `elevation`, `depth` in station tables; `event_id_1`, `event_id_2`, ..., `dt`, `weight` in differential time tables | | `seis.core.EventTables`, `seis.core.channel_table`, `seis.locate.check_differential_times` |
+| Frequency band | `freqmin` and `freqmax` (Hz), as ObsPy names them; a band of one quantity prefixes them | `freqmin=0.5`, `energy_freqmax=20.0` | `seis.source.spectra`, `seis.source.isola.moment_tensors` |
 | Original names | a keyword with no cross-program concept keeps the original program's name, lower-case | Hypoinverse's `dxfix` | |
 
 ## Data model
@@ -162,7 +163,7 @@ The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/ma
 | A function's return kind never depends on a keyword: the catalog functions return the input's kind, and a different result is a different function | `nll.locate_arrays(..., keep_scatter=True)`, not `nll.locate(..., output="arrays")` | |
 | Three layers: `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames (where the natural input is a table that is not a catalog), `<verb>_arrays` numpy arrays and returns numpy arrays (a dict of them for a table) | `relocate`, `relocate_tables`, `relocate_arrays` | |
 | Keywords are flat and keyword-only; `None` takes the default in `DEFAULTS` | `hash.DEFAULTS["n_trials"]` | |
-| An event's reference origin, where a program reads one origin per event, is its preferred origin, else its last | `ev.preferred_origin() or ev.origins[-1]` | `seis.core.select.reference_origins` |
+| An event's reference origin, where a program reads one origin per event, is its preferred origin, else its last. The preferred id is looked up among the event's own origins: an id that names none of them counts as not given | `select.reference_origins(core.to_tables(cat))` | `seis.core.select.reference_origins` |
 
 ## Green's functions {#greens-functions}
 
@@ -196,7 +197,7 @@ Where seis does not follow this page. Each is open for a decision unless it says
 
 | Interface | Departure |
 |---|---|
-| `octo.associate_arrays` (`station_z`, `zlim`, `z`), `nll.locate_arrays` (`hypocenter`), `hdd.travel_times` (`source_z`, `receiver_z`), the `x, y, z` centroid offsets of `grow` and `hdd` | `z` is positive down |
+| the `x, y, z` centroid offsets of `grow` and `hdd` | `z` is positive down |
 | `grow.relocate` | the horizontal uncertainty states no confidence level |
 | `hypo.locate` | the horizontal uncertainty (Hypoinverse's ERH, the largest horizontal one-sigma error) is labelled 68.27 %, a level for one quantity: as a circle it holds 39.3–68.3 % in two dimensions, depending on the ellipse's shape |
 | `hypo.locate` with pick uncertainties at a stated confidence level | the level is ignored: the weight codes compare the uncertainty as given with `weight_thresholds` |
@@ -204,7 +205,3 @@ Where seis does not follow this page. Each is open for a decision unless it says
 | `sio.read_grid`, `sio.write_grid` with `PROB_DENSITY` grids | the values are the file's: NLLoc's grid search writes a density per km³, while `nll.pdf_grid` gives the natural logarithm of one per m³ under the same grid type |
 | `nll.locate_arrays` ellipse azimuths | clockwise from the frame's y axis |
 | `hypo` `trial_depth`, `hypo.CrustModel.table` | a depth below the model top named `trial_depth`; a table taken as the file's integer codes |
-| `examples.make_synthetic`, `hash.io` phase readers | ids `smi:local/synthetic/...` and `smi:local/hash/...` |
-| `core.EventTables` and `core.to_catalog` filling missing ids | no program segment: a row without an id gets `smi:local/seis/<kind>/<uuid>`, an event without one `smi:local/seis/event/<digest>`, and an origin or magnitude derived from an events summary `smi:local/seis/origin/<event_id>` or `smi:local/seis/magnitude/<event_id>` (the same event id from two sources gives the same origin id) |
-| `pick` `ar_aic` (`lta_s`, ...), `source` `radiation_s` | `_s` names the S phase but reads as seconds |
-| `wf` dv/v `freqmin`, `freqmax` | `source` spells the same concept `freq_min`, `freq_max` |

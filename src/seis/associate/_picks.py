@@ -1,0 +1,173 @@
+"""
+What the association programs share: their picks and stations read from a
+pick table and an inventory, and the event tables of their events.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from seis.core import tables as T
+from seis.core import warnings as aw
+from seis.core._checks import require_columns
+from seis.core.geo import gps2dist_azimuth, metres_to_degrees
+from seis.core.select import NSLC, PHASE_CODES, phase_kind
+from seis.core.stations import StationLookup, StationsLike, warn_split_positions
+from seis.core.times import from_seconds, seconds_since, to_datetime64
+
+
+def usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    The phase kind (`seis.core.select.phase_kind()`), the time
+    (`seis.core.times.to_datetime64()`) and whether each pick can be
+    associated (a P or S first arrival with a time).
+    """
+    kind = phase_kind(hints)
+    ns = to_datetime64(times)
+    return kind, ns, (kind != "") & ~np.isnat(ns)
+
+
+def relative_inputs(
+    kind: np.ndarray, ns: np.ndarray, use: np.ndarray, *, midnight: bool = False
+) -> tuple[np.ndarray, np.ndarray, np.datetime64]:
+    """
+    The times (s, 0 for picks not in ``use``) and phase codes
+    (`seis.core.select.PHASE_CODES`) of picks (`usable_picks()`), and the
+    reference the times are after: the earliest pick of ``use``, or with
+    ``midnight`` the start of its day (UTC).
+    """
+    reference = ns[use].min() if use.any() else np.datetime64(0, "ns")
+    if midnight:
+        reference = reference.astype("datetime64[D]").astype("datetime64[ns]")
+    seconds = np.where(use, seconds_since(ns, reference), 0.0)
+    phase = np.where(kind == "S", PHASE_CODES["S"], PHASE_CODES["P"]).astype(np.int64)
+    return seconds, phase, reference
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """The picks of a pick table and their stations (`prepare()`)."""
+
+    #: The pick table: a new index, its codes as text ("" where missing) and
+    #: its times as ``datetime64[ns]``.
+    picks: pd.DataFrame
+    #: Each pick's phase kind ("" for other phases).
+    kind: np.ndarray
+    #: Whether each pick is a P or S first arrival with a time.
+    usable: np.ndarray
+    #: Whether it has coordinates too: the picks to associate.
+    use: np.ndarray
+    #: The latitude and longitude of each pick's receiver (NaN for none).
+    latitude: np.ndarray
+    longitude: np.ndarray
+    #: The stations: the receiver (latitude, longitude, elevation, depth) of
+    #: the first pick of each ``key`` (``NET.STA.LOC``).
+    stations: pd.DataFrame
+    #: The row in ``stations`` of each pick (-1 for picks not in ``use``).
+    station: np.ndarray
+
+
+def prepare(
+    picks: pd.DataFrame, stations: StationsLike, missing: type[aw.SeisWarning]
+) -> Prepared:
+    """
+    Read a pick table (network, station, location, channel, phase_hint and
+    time columns) and the stations of its usable picks: one station per
+    network, station and location of the picks' receivers
+    (`seis.core.stations.StationLookup`; the location of the receiver, also
+    where the pick's own code fell back to the station's), else of the
+    pick. Usable picks at stations without coordinates give one ``missing``
+    warning, and stations whose picks have receivers at different positions
+    one `seis.core.warnings.StationPositionWarning`.
+    """
+    require_columns(picks, (*NSLC, "phase_hint", "time"), "picks")
+    picks = picks.reset_index(drop=True)
+    for col in NSLC:
+        picks[col] = picks[col].astype(object).where(picks[col].notna(), "").astype(str)
+    kind, ns, usable = usable_picks(picks["phase_hint"], picks["time"])
+    lookup = StationLookup(stations)
+    joined, receiver = lookup.join_with_positions(picks, picks["time"])
+    located = receiver >= 0
+    aw.warn_events(
+        missing,
+        "without coordinates left out",
+        (picks["network"] + "." + picks["station"])[usable & ~located],
+        noun="station(s) with picks",
+    )
+    use = usable & located
+    channels = lookup.channels
+    own = picks["network"] + "." + picks["station"] + "." + picks["location"]
+    found = channels["network"] + "." + channels["station"] + "." + channels["location"]
+    key = np.where(receiver >= 0, np.append(found, "")[receiver], own)
+    warn_split_positions(key[use], joined[use], "network, station and location")
+    first = joined[use].assign(key=key[use]).drop_duplicates("key")
+    station = pd.Index(first["key"]).get_indexer(key).astype(np.int64)
+    return Prepared(
+        picks=picks.assign(time=ns),
+        kind=kind,
+        usable=usable,
+        use=use,
+        latitude=joined["latitude"].to_numpy(dtype=np.float64),
+        longitude=joined["longitude"].to_numpy(dtype=np.float64),
+        stations=first.reset_index(drop=True),
+        station=np.where(use, station, -1),
+    )
+
+
+def new_associations(
+    program: str,
+    prepared: Prepared,
+    reference: np.datetime64,
+    *,
+    time,
+    latitude,
+    longitude,
+    depth,
+    n_picks,
+    event: np.ndarray,
+    pick: np.ndarray,
+    residual,
+) -> tuple[pd.DataFrame, dict[str, np.ndarray]]:
+    """
+    The origins and the arrivals of the events of ``program``, for
+    `seis.core.tables.new_events()`: origin rows
+    (`seis.core.tables.new_rows()`) at ``time`` (s after ``reference``),
+    ``latitude``, ``longitude`` (degrees) and ``depth`` (m below sea level)
+    of ``n_picks`` picks each, with the number of their stations, and the
+    ``event`` and ``pick`` (rows of ``prepared``) of each assignment, its
+    phase, time ``residual`` (s), and epicentral distance (degrees) and
+    azimuth (degrees) on the WGS84 ellipsoid.
+    """
+    n = len(time)
+    pairs = pd.DataFrame({"event": event, "station": prepared.station[pick]})
+    n_stations = np.bincount(pairs.drop_duplicates()["event"], minlength=n)
+    origins = T.new_rows(
+        "origins",
+        program,
+        time=from_seconds(time, reference),
+        latitude=latitude,
+        longitude=longitude,
+        depth=depth,
+        evaluation_mode=["automatic"] * n,
+        associated_phase_count=np.asarray(n_picks, dtype=float),
+        used_phase_count=np.asarray(n_picks, dtype=float),
+        associated_station_count=n_stations.astype(float),
+    )
+    distance, azimuth, _ = gps2dist_azimuth(
+        np.asarray(latitude)[event],
+        np.asarray(longitude)[event],
+        prepared.latitude[pick],
+        prepared.longitude[pick],
+    )
+    arrivals = {
+        "arrival_origin": event,
+        "arrival_pick": pick,
+        "phase": prepared.kind[pick],
+        "time_residual": residual,
+        "distance": metres_to_degrees(distance),
+        "azimuth": np.asarray(azimuth, dtype=float),
+    }
+    return origins, arrivals

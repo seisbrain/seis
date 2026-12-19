@@ -43,10 +43,12 @@ pub fn write_file(path: impl AsRef<std::path::Path>, content: &str) -> Result<()
 
 /// Non-blank lines of a text as (1-based line number, fields).
 pub(crate) fn records(text: &str) -> impl Iterator<Item = (usize, Vec<&str>)> {
-    text.lines().enumerate().filter_map(|(k, line)| {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        (!f.is_empty()).then_some((k + 1, f))
-    })
+    seis_core::text::lines(text)
+        .enumerate()
+        .filter_map(|(k, line)| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            (!f.is_empty()).then_some((k + 1, f))
+        })
 }
 
 pub(crate) fn num<T: std::str::FromStr>(

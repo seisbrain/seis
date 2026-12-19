@@ -769,10 +769,30 @@ class TestArraysAndFrames:
         lim, model = limits_m(stations), (VP_M, VS_M)
         with pytest.raises(TypeError, match="unexpected keyword argument"):
             po.associate_tables(picks, stations, model, **lim, bogus=1)
+        with pytest.raises(TypeError, match="'zlim': use depth_range"):
+            po.associate_tables(picks, stations, model, **lim, zlim=(0.0, 1e4))
         with pytest.raises(ValueError, match="unique"):
             po.associate_tables(picks, pd.concat([stations, stations]), model, **lim)
         with pytest.raises(ValueError, match="missing columns"):
             po.associate_tables(picks, stations.drop(columns="x"), model, **lim)
+
+    @pytest.mark.parametrize("function", ["associate_tables", "station_tables"])
+    def test_stations_in_the_columns_of_pyocto_are_refused(self, case_m, function):
+        """A projected station table with PyOcto's z, alone or beside a
+        depth, which is then another one (a channel table's burial depth)."""
+        stations, picks, _ = case_m
+        lim, model = limits_m(stations), (VP_M, VS_M)
+        for table in (
+            stations.rename(columns={"depth": "z"}),
+            stations.assign(z=-1000.0, depth=0.0),
+        ):
+            with pytest.raises(ValueError, match="the column 'depth', not 'z'"):
+                if function == "associate_tables":
+                    po.associate_tables(picks, table, model, **lim)
+                else:
+                    layers = layered_model([0.0], [VP_M], [VS_M])
+                    kw = dict(xdist=1e4, depth_range=(0.0, 1e4))
+                    po.station_tables(layers, table, **kw)
 
     def test_channel_tables_are_refused(self, case_m):
         """A channel table's depth is the burial depth, not the receiver's

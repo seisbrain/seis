@@ -23,6 +23,7 @@ from seis.associate.octo._warnings import (
 )
 from seis.associate.octo.models import (
     _THREE_D_ALTERNATIVE,
+    _Z_RENAMED,
     StationTables,
     TravelTimeModel,
     TravelTimeTable,
@@ -74,10 +75,18 @@ computed from the model.
 _SETTINGS = frozenset(_po.DEFAULTS)
 
 
+#: PyOcto's names of keywords that have another here.
+_REPLACED = {
+    "zlim": "use depth_range (m below sea level)",
+    "station_z": "use station_depth (m below sea level)",
+}
+
+
 def _settings(params: Mapping, function: str) -> dict:
     """The association settings of ``params`` that are not None;
     ``TypeError`` for unknown names."""
-    reject_unknown(function, {k: v for k, v in params.items() if k not in _SETTINGS})
+    unknown = {k: v for k, v in params.items() if k not in _SETTINGS}
+    reject_unknown(function, unknown, _REPLACED)
     return {k: v for k, v in params.items() if v is not None}
 
 
@@ -534,6 +543,8 @@ def _refuse_channel_table(stations: pd.DataFrame) -> None:
     is a burial depth, not the receiver's depth below sea level (anything
     but a DataFrame is left to `require_columns()`)."""
     cols = set(stations.columns) if isinstance(stations, pd.DataFrame) else set()
+    if "z" in cols:
+        raise ValueError(_Z_RENAMED)
     if {"latitude", "longitude"} & cols or (
         "elevation" in cols and "depth" not in cols
     ):

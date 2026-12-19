@@ -87,6 +87,16 @@ _FLAT_STRONG = 0.4
 _FLAT_STEEP = 2.5
 _FLAT_STEEP_RUN = 8
 
+#: Former names of keywords of `spectra()` and `fit_spectra()`.
+_REPLACED = {
+    "freq_min": "use freqmin",
+    "freq_max": "use freqmax",
+    "energy_freq_min": "use energy_freqmin",
+    "energy_freq_max": "use energy_freqmax",
+    "radiation_p": "use p_radiation",
+    "radiation_s": "use s_radiation",
+}
+
 DEFAULTS = Defaults(
     {
         **{k: v for k, v in _src.DEFAULTS.items() if k != "phase"},
@@ -1085,7 +1095,7 @@ def spectra(
     >>> int(spec.combined.sum())
     4
     """
-    reject_unknown("spectra", kwargs)
+    reject_unknown("spectra", kwargs, _REPLACED)
     params = DEFAULTS.collect(locals(), _SPECTRA)
     _src.check_spectra_params(**params)
     phase = PHASE if phase is None else phase
@@ -1544,7 +1554,7 @@ def fit_spectra(
     >>> bool(abs(fits.mw.median() - 3.0) < 0.05)
     True
     """
-    reject_unknown("fit_spectra", kwargs)
+    reject_unknown("fit_spectra", kwargs, _REPLACED)
     params = DEFAULTS.collect(locals(), _FIT)
     rho = _positive("density", DEFAULTS.value("density", density))
     rows = _fit_rows(spectra)

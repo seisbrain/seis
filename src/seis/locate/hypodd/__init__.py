@@ -11,10 +11,12 @@ catalogs (or the shared event tables of `seis.core.tables`),
 from seis.locate.hypodd import io
 from seis.locate.hypodd._warnings import (
     DataDroppedWarning,
+    DuplicatePickWarning,
     EventSkippedWarning,
     HypoddWarning,
     MissingStationWarning,
     NotRelocatedWarning,
+    PickSkippedWarning,
 )
 from seis.locate.hypodd.core import (
     CLUSTER_STATUS,
@@ -44,10 +46,12 @@ __all__ = [
     "PH2DT_STATUS",
     "STATUS",
     "DataDroppedWarning",
+    "DuplicatePickWarning",
     "EventSkippedWarning",
     "HypoddWarning",
     "MissingStationWarning",
     "NotRelocatedWarning",
+    "PickSkippedWarning",
     "io",
     "ph2dt_differential_times",
     "ph2dt_differential_times_arrays",

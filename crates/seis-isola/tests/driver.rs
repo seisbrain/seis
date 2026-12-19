@@ -390,7 +390,7 @@ fn rejects_bad_inputs() {
             &g,
             &p
         )
-        .contains("freq_min")
+        .contains("freqmin")
     );
     let f = Array1::from_vec(vec![1.0; NS]);
     assert!(
@@ -403,7 +403,7 @@ fn rejects_bad_inputs() {
             &g,
             &p
         )
-        .contains("freq_min")
+        .contains("freqmin")
     );
     let d = Array1::from_vec(vec![-1.0; NS]);
     assert!(

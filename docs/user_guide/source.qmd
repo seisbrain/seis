@@ -158,7 +158,7 @@ params.filter(regex=r"^event_id$|^n_stations$|_count$|_stations$")
 | 4 | the integrals overflow |
 | 5 | the [spectral shape](#spectral-shape) has no finite energy (`n` at or near 1.5 or below) or a corner too gradual to evaluate |
 
-Its Mw, fc and stress drop still count, so `energy_count` can be lower than `mw_count`. Lowering `energy_freq_max` to where the signal clearly exceeds the noise often gives an energy, but the finite-bandwidth correction then restores more of it.
+Its Mw, fc and stress drop still count, so `energy_count` can be lower than `mw_count`. Lowering `energy_freqmax` to where the signal clearly exceeds the noise often gives an energy, but the finite-bandwidth correction then restores more of it.
 
 ## Spectral shape {#spectral-shape}
 
@@ -329,7 +329,7 @@ For PGA, convert first and keep the result: `acc = st.remove_response(inventory,
 |---|---|
 | stress drop and apparent stress in MPa | Pa |
 | fc bounds widened to the starting fc | `fc_min` and `fc_max` hold |
-| each spectrum on its own log frequency grid | one grid from `freq_min` for every spectrum, so fits near the band edges can differ |
+| each spectrum on its own log frequency grid | one grid from `freqmin` for every spectrum, so fits near the band edges can differ |
 | a P window can end before P when S follows closely | a P window ends at the S pick |
 | ML window from an envelope trigger, Bakun & Joyner by default | from the S pick (else P), Hutton & Boore by default |
 

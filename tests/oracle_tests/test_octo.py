@@ -205,7 +205,7 @@ def test_search_above_station_tables(tmp_path):
     port = _port(picks, stations, model, True, **config)
     assert len(orig[0]) > 0
     _compare(orig, port, exact=True)
-    native = limits_m(in_metres(stations), zlim=(-3500.0, 10000.0)) | SMALL
+    native = limits_m(in_metres(stations), depth_range=(-3500.0, 10000.0)) | SMALL
     native["min_node_size_location"] = 500.0
     tables = po.StationTables.read(tmp_path)  # the same tables, natively
     with pytest.raises(ValueError, match="above the top of the velocity model's"):

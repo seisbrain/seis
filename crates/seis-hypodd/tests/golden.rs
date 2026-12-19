@@ -31,7 +31,7 @@
 //! - exact digests [`GOLDEN`] of the `Debug` text of each result (which
 //!   prints every f64 so that it reads back to the same bits) and of the
 //!   dt.ct text that ph2dt's output is written as, only when
-//!   ``SEIS_GOLDEN_EXACT`` is on (set, not empty, not ``0``) on linux
+//!   ``SEIS_GOLDEN_EXACT`` is on ([`seis_core::env::flag`]) on linux
 //!   x86-64; otherwise a mismatch prints a note. Other math libraries (or
 //!   glibc's non-FMA code path) change the last bits of some results.
 //!
@@ -52,14 +52,21 @@
 //! stating in the change why the results moved. The digests were generated
 //! at commit ac3e9ab; the relocation digests differ from commit 719f555
 //! only through the chunked LSQR norm (PORTING.md, *Vector norms in
-//! LSQR*), and the ph2dt digests are the same as there. The fixtures were
-//! written by this file at commit cf4edaf (copied into its `tests/`) and
-//! are the same bytes after the migration onto the shared core. The
-//! committed digests are 64-bit hashes, not data.
+//! LSQR*), and the ph2dt digests are the same as there. The digests of
+//! example1 svd, example1 lsqr and synthetic 50 both changed with the
+//! distance taper of WDCC and WDCT after the first successful iteration
+//! (PORTING.md, *Distance cutoff*), the only change to them; with them the
+//! `synthetic_50_both` fixture and the example1 svd and lsqr pins of
+//! `SEIS_HYPODD_GOLDEN_DIR` were rewritten. Those of example1 svd and
+//! synthetic 40 svd, the SVD cases, changed again with the weight of the
+//! mean-shift rows (PORTING.md, *Mean-shift constraint*), with the
+//! `synthetic_40_svd` fixture and the example1 svd pins. The other
+//! fixtures were written by this file at commit cf4edaf (copied into its
+//! `tests/`) and are the same bytes after the migration onto the shared
+//! core. The committed digests are 64-bit hashes, not data.
 
 mod common;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use common::examples;
@@ -75,24 +82,25 @@ use seis_hypodd::{
     Col, CrossDt, DataTypes, HypoddConfig, IterationSet, Ph2dtConfig, Ph2dtResult, Phase,
     Relocation, Solver, ph2dt, relocate,
 };
+use seis_testsupport::pins::{Columns, Pinned, assert_catches_changes, compare};
 use seis_testsupport::{exact_golden, fnv, note, read_gz, write_gz};
 
 /// (case, digest).
 const GOLDEN: &[(&str, u64)] = &[
     ("example1 dt.ct", 0x6451e76aa4b14b8c),
     ("example2 dt.ct", 0x6c459aede3da6bbd),
-    ("example1 svd", 0x515664f579e8e048),
-    ("example1 lsqr", 0x8cf7d229e479b550),
+    ("example1 svd", 0x259769d21d434666),
+    ("example1 lsqr", 0x9cfb885a571a2363),
     ("synthetic 40 ph2dt", 0x21d5c9a5f307f220),
     ("synthetic 40 dt.ct", 0xfb06ae4bc94185ee),
-    ("synthetic 40 svd", 0xf7369c875c03935f),
+    ("synthetic 40 svd", 0x55ce06401beae217),
     ("synthetic 150 ph2dt", 0x0dfc93af78b6abbc),
     ("synthetic 150 dt.ct", 0x1bff853568b31198),
     ("synthetic 150 lsqr", 0xfee3e897315a1bcd),
     ("synthetic 50 ph2dt", 0x343b7eab6f6c4d8b),
     ("synthetic 50 dt.ct", 0x99acab2cca2be4c0),
     ("synthetic 50 dt.cc", 0x36c769a8c13ef0a6),
-    ("synthetic 50 both", 0x6399816b74b348f2),
+    ("synthetic 50 both", 0xca4c09675bdb3e32),
 ];
 
 /// The digest `d` of `case` against [`GOLDEN`]: asserted with
@@ -118,10 +126,8 @@ fn check_digest(case: &str, d: u64) {
 /// the last place of its size (4.5e-16 of it), which covers an origin time
 /// near 1.6e9 s (one ulp is 2.4e-7 s) that a last-bit difference of its
 /// offset rounds the other way. The largest change measured with other
-/// math libraries is far below it (PORTING.md, "Golden results"). A change
-/// of 1e-6 exceeds it: [`outputs_match_golden_results`] checks that every
-/// tolerance is below 1e-6.
-fn tolerance(want: f64) -> f64 {
+/// math libraries is far below it (PORTING.md, "Golden results").
+fn tolerance(_: &str, want: f64) -> f64 {
     1e-7 + 4.5e-16 * want.abs()
 }
 
@@ -147,8 +153,15 @@ enum Value {
     Exact(String),
 }
 
-impl Value {
-    fn of(token: &str) -> Self {
+impl Pinned for Value {
+    fn text(&self) -> String {
+        match self {
+            Value::Float(x) => x.text(),
+            Value::Exact(s) => s.clone(),
+        }
+    }
+
+    fn parse(token: &str) -> Self {
         let float_like = token.contains(['.', 'e', 'E']) || matches!(token, "NaN" | "inf" | "-inf");
         match token.parse::<f64>() {
             Ok(x) if float_like && !token.starts_with('"') => Value::Float(x),
@@ -156,164 +169,117 @@ impl Value {
         }
     }
 
-    fn text(&self) -> String {
+    fn float(&self) -> Option<f64> {
         match self {
-            Value::Float(x) => format!("{x:?}"),
-            Value::Exact(s) => s.clone(),
+            Value::Float(x) => Some(*x),
+            Value::Exact(_) => None,
         }
     }
 
-    /// Whether `self` (computed) matches `want` (pinned).
-    fn matches(&self, want: &Value) -> bool {
-        match (self, want) {
-            (Value::Float(g), Value::Float(w)) => {
-                (g.is_nan() && w.is_nan()) || g == w || (g - w).abs() <= tolerance(*w)
-            }
-            (a, b) => a == b,
+    fn changed(&self, by: f64) -> Self {
+        match self {
+            Value::Float(x) => Value::Float(x + by),
+            Value::Exact(s) => Value::Exact(format!("{s}0")),
         }
     }
 }
 
-/// The pins of a result: every value of its `Debug` text, in columns named
+/// The pins of `result`: every value of its `Debug` text, in columns named
 /// by their field path (`events.lat`), in the order printed.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Pins {
-    columns: Vec<(String, Vec<Value>)>,
+fn pins<T: std::fmt::Debug>(result: &T) -> Columns<Value> {
+    parse_debug(&format!("{result:?}"))
 }
 
-impl Pins {
-    /// The pins of `result`, from its `Debug` text: fields are named
-    /// `name:`, nested values are in `{}`, `[]` or `()`, and values are
-    /// numbers, identifiers or quoted strings.
-    fn of<T: std::fmt::Debug>(result: &T) -> Self {
-        Self::parse(&format!("{result:?}"))
-    }
-
-    fn parse(text: &str) -> Self {
-        let b = text.as_bytes();
-        let mut out = Pins::default();
-        let mut stack: Vec<Option<String>> = Vec::new();
-        let mut field: Option<String> = None;
-        let push = |out: &mut Pins, stack: &[Option<String>], field: &Option<String>, v: &str| {
+/// The columns of a `Debug` text: fields are named `name:`, nested values
+/// are in `{}`, `[]` or `()`, and values are numbers, identifiers or quoted
+/// strings.
+fn parse_debug(text: &str) -> Columns<Value> {
+    let b = text.as_bytes();
+    let mut out = Columns::new();
+    let mut stack: Vec<Option<String>> = Vec::new();
+    let mut field: Option<String> = None;
+    let push =
+        |out: &mut Columns<Value>, stack: &[Option<String>], field: &Option<String>, v: &str| {
             let path = column_path(stack, field);
-            match out.columns.last_mut() {
-                Some((p, vals)) if *p == path => vals.push(Value::of(v)),
-                _ => out.columns.push((path, vec![Value::of(v)])),
+            match out.last_mut() {
+                Some((p, vals)) if *p == path => vals.push(Value::parse(v)),
+                _ => out.push((path, vec![Value::parse(v)])),
             }
         };
-        let mut i = 0;
-        while i < b.len() {
-            let c = b[i];
-            match c {
-                b' ' | b',' => i += 1,
-                b'{' | b'[' | b'(' => {
-                    if c == b'[' && field.is_some() {
-                        // A column even when empty.
-                        let path = column_path(&stack, &field);
-                        out.columns.push((path, Vec::new()));
-                    }
-                    stack.push(field.take());
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b' ' | b',' => i += 1,
+            b'{' | b'[' | b'(' => {
+                if c == b'[' && field.is_some() {
+                    // A column even when empty.
+                    let path = column_path(&stack, &field);
+                    out.push((path, Vec::new()));
+                }
+                stack.push(field.take());
+                i += 1;
+            }
+            b'}' | b']' | b')' => {
+                stack.pop();
+                field = None;
+                i += 1;
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                while b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+                push(&mut out, &stack, &field, &text[start..i]);
+            }
+            _ => {
+                let start = i;
+                while i < b.len() && !b" ,{}[]():".contains(&b[i]) {
                     i += 1;
                 }
-                b'}' | b']' | b')' => {
-                    stack.pop();
-                    field = None;
+                let token = &text[start..i];
+                assert!(!token.is_empty(), "unexpected {:?} at {i}", c as char);
+                let named = b.get(i) == Some(&b':') && b.get(i + 1) != Some(&b':');
+                let is_type =
+                    matches!(b.get(i..i + 2), Some(b" {") | Some(b" (")) || b.get(i) == Some(&b'(');
+                if named {
+                    field = Some(token.to_string());
                     i += 1;
-                }
-                b'"' => {
-                    let start = i;
-                    i += 1;
-                    while b[i] != b'"' {
-                        i += if b[i] == b'\\' { 2 } else { 1 };
-                    }
-                    i += 1;
-                    push(&mut out, &stack, &field, &text[start..i]);
-                }
-                _ => {
-                    let start = i;
-                    while i < b.len() && !b" ,{}[]():".contains(&b[i]) {
-                        i += 1;
-                    }
-                    let token = &text[start..i];
-                    assert!(!token.is_empty(), "unexpected {:?} at {i}", c as char);
-                    let named = b.get(i) == Some(&b':') && b.get(i + 1) != Some(&b':');
-                    let is_type = matches!(b.get(i..i + 2), Some(b" {") | Some(b" ("))
-                        || b.get(i) == Some(&b'(');
-                    if named {
-                        field = Some(token.to_string());
-                        i += 1;
-                    } else if !is_type {
-                        push(&mut out, &stack, &field, token);
-                    }
+                } else if !is_type {
+                    push(&mut out, &stack, &field, token);
                 }
             }
         }
-        out
     }
+    out
+}
 
-    /// The mismatches of `self` (computed) against `want` (the fixture), as
-    /// messages (none: they match): the first mismatch of each column.
-    fn mismatches(&self, want: &Pins) -> Vec<String> {
-        let mut bad = Vec::new();
-        if self.columns.len() != want.columns.len() {
-            bad.push(format!(
-                "{} columns != {}",
-                self.columns.len(),
-                want.columns.len()
-            ));
+/// The fixture text of `pins` (tab-separated: `Debug` text has no raw tabs).
+fn write_rows(pins: &Columns<Value>) -> String {
+    let mut text = String::new();
+    for (name, v) in pins {
+        text.push_str(name);
+        for x in v {
+            text.push('\t');
+            text.push_str(&x.text());
         }
-        for ((name, got), (wname, w)) in self.columns.iter().zip(&want.columns) {
-            if name != wname {
-                bad.push(format!("column {name} != {wname}"));
-            } else if got.len() != w.len() {
-                bad.push(format!("{name}: {} values != {}", got.len(), w.len()));
-            } else if let Some(k) = (0..got.len()).find(|&k| !got[k].matches(&w[k])) {
-                bad.push(format!("{name}[{k}]: {} != {}", got[k].text(), w[k].text()));
-            }
-        }
-        bad
+        text.push('\n');
     }
+    text
+}
 
-    /// The fixture text (tab-separated: `Debug` text has no raw tabs).
-    fn write(&self) -> String {
-        let mut text = String::new();
-        for (name, v) in &self.columns {
-            text.push_str(name);
-            for x in v {
-                text.push('\t');
-                text.push_str(&x.text());
-            }
-            text.push('\n');
-        }
-        text
-    }
-
-    fn read(text: &str) -> Self {
-        let columns = text
-            .lines()
-            .filter(|l| !l.starts_with('#') && !l.is_empty())
-            .map(|line| {
-                let mut w = line.split('\t');
-                let name = w.next().unwrap().to_string();
-                (name, w.map(Value::of).collect())
-            })
-            .collect();
-        Self { columns }
-    }
-
-    /// The indices of the float columns.
-    fn float_columns(&self) -> Vec<usize> {
-        (0..self.columns.len())
-            .filter(|&c| matches!(self.columns[c].1.first(), Some(Value::Float(_))))
-            .collect()
-    }
-
-    fn float_mut(&mut self, c: usize, k: usize) -> &mut f64 {
-        match &mut self.columns[c].1[k] {
-            Value::Float(x) => x,
-            v => panic!("{v:?} is not a float"),
-        }
-    }
+/// The pins that [`write_rows`] wrote.
+fn read_rows(text: &str) -> Columns<Value> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|line| {
+            let mut w = line.split('\t');
+            let name = w.next().unwrap().to_string();
+            (name, w.map(Value::parse).collect())
+        })
+        .collect()
 }
 
 /// Whether case `name` is computed from the HypoDD example data.
@@ -382,19 +348,19 @@ fn missing_example_pins_fail_when_the_reference_is_required() {
 /// missing, which is skipped with a note).
 struct Run {
     name: String,
-    pins: Pins,
-    want: Option<Pins>,
+    pins: Columns<Value>,
+    want: Option<Columns<Value>>,
 }
 
 impl Run {
     fn new<T: std::fmt::Debug>(name: &str, result: &T) -> Self {
-        let pins = Pins::of(result);
+        let pins = pins(result);
         let path = fixture_path(name);
         if flag("SEIS_GOLDEN_PRINT") {
             let text = format!(
                 "# Golden pins of case {name} (tests/golden.rs), written by \
                  SEIS_GOLDEN_PRINT=1.\n{}",
-                pins.write()
+                write_rows(&pins)
             );
             write_gz(&path, &text);
         }
@@ -405,7 +371,7 @@ impl Run {
             }
             None
         } else {
-            Some(Pins::read(&read_gz(&path)))
+            Some(read_rows(&read_gz(&path)))
         };
         Self {
             name: name.to_string(),
@@ -414,19 +380,10 @@ impl Run {
         }
     }
 
-    /// The mismatches of `pins` (a changed copy of `self.pins`) against the
-    /// fixture.
-    fn check(&self, pins: &Pins) -> Vec<String> {
-        pins.mismatches(self.want.as_ref().expect("a case with pins"))
-    }
-
-    /// Asserts that `pins` fails the fixture.
-    fn caught(&self, pins: &Pins, what: &str) {
-        assert!(
-            !self.check(pins).is_empty(),
-            "{}: {what} was not caught",
-            self.name
-        );
+    /// Asserts that `pins` (a changed copy of `self.pins`) fails the fixture.
+    fn caught(&self, pins: &Columns<Value>, what: &str) {
+        let bad = compare(pins, self.want.as_ref().unwrap(), tolerance);
+        assert!(!bad.is_empty(), "{}: {what} was not caught", self.name);
     }
 }
 
@@ -688,22 +645,11 @@ fn outputs_match_golden_results() {
     for r in &runs {
         assert!(r.want.is_some() || from_examples(&r.name), "{}", r.name);
         let Some(want) = &r.want else { continue };
-        let bad = r.check(&r.pins);
+        let bad = compare(&r.pins, want, tolerance);
         assert!(bad.is_empty(), "{}: {bad:#?}", r.name);
-        let n: usize = r.pins.columns.iter().map(|c| c.1.len()).sum();
         // (Three float columns in the dt.cc case: dt, weight, otc.)
-        assert!(n > 0 && r.pins.float_columns().len() >= 3, "{}", r.name);
-        for (_, v) in &want.columns {
-            for x in v {
-                if let Value::Float(w) = x {
-                    assert!(
-                        w.is_nan() || tolerance(*w) < 1e-6,
-                        "{}: the pin of {w} is too loose",
-                        r.name
-                    );
-                }
-            }
-        }
+        let is_float = |c: &&(String, Vec<Value>)| c.1.first().is_some_and(|v| v.float().is_some());
+        assert!(r.pins.iter().filter(is_float).count() >= 3, "{}", r.name);
     }
 }
 
@@ -713,13 +659,8 @@ fn pins_read_every_field() {
     // those of the structs' definitions (a field the parser missed, or a
     // struct printed differently, changes them).
     let runs = run_cases();
-    let count = |r: &Run, prefix: &str| {
-        r.pins
-            .columns
-            .iter()
-            .filter(|(n, _)| n.starts_with(prefix))
-            .count()
-    };
+    let count =
+        |r: &Run, prefix: &str| r.pins.iter().filter(|(n, _)| n.starts_with(prefix)).count();
     let ph = runs
         .iter()
         .find(|r| r.name == "synthetic 40 ph2dt")
@@ -740,10 +681,10 @@ fn pins_read_every_field() {
     ] {
         assert_eq!(count(rel, prefix), n, "{prefix}");
     }
-    let names: Vec<&str> = rel.pins.columns.iter().map(|c| c.0.as_str()).collect();
+    let names: Vec<&str> = rel.pins.iter().map(|c| c.0.as_str()).collect();
     assert!(names.contains(&"events.lat") && names.contains(&"residuals.residual"));
     // Values of every kind: integers, floats, NaN and text.
-    let values: Vec<&Value> = rel.pins.columns.iter().flat_map(|c| &c.1).collect();
+    let values: Vec<&Value> = rel.pins.iter().flat_map(|c| &c.1).collect();
     assert!(
         values
             .iter()
@@ -754,11 +695,10 @@ fn pins_read_every_field() {
             .iter()
             .any(|v| matches!(v, Value::Exact(s) if s.starts_with('"')))
     );
-    let parsed = Pins::parse(
+    let parsed = parse_debug(
         r#"A { a: [1, 2.5, NaN, -inf], b: B { c: "x, y", d: Some(3e-5) }, e: true, f: [] }"#,
     );
     let text: Vec<(&str, Vec<String>)> = parsed
-        .columns
         .iter()
         .map(|(n, v)| (n.as_str(), v.iter().map(Value::text).collect()))
         .collect();
@@ -776,131 +716,24 @@ fn pins_read_every_field() {
             (wn, wv)
         );
     }
-    assert_eq!(parsed.columns[0].1[0], Value::Exact("1".into()));
-    assert_eq!(parsed.columns[0].1[1], Value::Float(2.5));
-    assert_eq!(parsed.columns[3].1[0], Value::Exact("true".into()));
+    assert_eq!(parsed[0].1[0], Value::Exact("1".into()));
+    assert_eq!(parsed[0].1[1], Value::Float(2.5));
+    assert_eq!(parsed[3].1[0], Value::Exact("true".into()));
 }
 
 #[test]
-fn pins_catch_a_change_of_one_millionth() {
-    // A change of 1e-6 in the first and in the last finite value of each
-    // float column, and of one in the first value of each integer column,
-    // fails the pins in every case.
-    for r in run_cases().into_iter().filter(|r| r.want.is_some()) {
-        assert!(r.check(&r.pins).is_empty());
-        for c in r.pins.float_columns() {
-            let col = &r.pins.columns[c].1;
-            let finite = |k: &usize| matches!(col[*k], Value::Float(x) if x.is_finite());
-            let first = (0..col.len()).find(finite);
-            let last = (0..col.len()).rev().find(finite);
-            for k in first.into_iter().chain(last) {
-                let mut p = r.pins.clone();
-                *p.float_mut(c, k) += 1e-6;
-                r.caught(&p, &format!("1e-6 in {}[{k}]", r.pins.columns[c].0));
-            }
-        }
-        for (c, (name, col)) in r.pins.columns.iter().enumerate() {
-            if let Some(Value::Exact(s)) = col.first()
-                && let Ok(i) = s.parse::<i64>()
-            {
-                let mut p = r.pins.clone();
-                p.columns[c].1[0] = Value::Exact((i + 1).to_string());
-                r.caught(&p, &format!("{name}[0] + 1"));
-            }
-        }
+fn pins_catch_changes() {
+    // Every change of `assert_catches_changes` (1e-6 in a value, rows
+    // reversed or swapped, changes that keep a column's sums) of every
+    // column of every case with pins.
+    let mut cancelling = 0;
+    for r in run_cases() {
+        let Some(want) = &r.want else { continue };
+        let n = assert_catches_changes(&r.name, &r.pins, want, tolerance);
+        // (Counted in the synthetic cases, whose pins are always present.)
+        cancelling += if from_examples(&r.name) { 0 } else { n };
     }
-}
-
-/// Sum of `column` with weights `1 + k / n` (NaN values left out): a
-/// position-weighted sum, which a double swap can fool.
-fn linear_sum(column: &[f64]) -> f64 {
-    let n = column.len() as f64;
-    column
-        .iter()
-        .enumerate()
-        .filter(|(_, x)| !x.is_nan())
-        .map(|(k, x)| (1.0 + k as f64 / n) * x)
-        .sum()
-}
-
-/// Rows `(i, j, k, l)` of `column` whose two swaps (i with j, k with l)
-/// leave its sum and [`linear_sum`] unchanged: `j - i == l - k`, values
-/// `a` at `i` and `l` and `b` at `j` and `k`, at least 1e-4 apart (a real
-/// change). None if the column has no such rows.
-fn cancelling_double_swap(column: &[f64]) -> Option<(usize, usize, usize, usize)> {
-    let n = column.len();
-    for d in 1..n.min(64) {
-        let mut pairs: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
-        for k in 0..n - d {
-            let (a, b) = (column[k], column[k + d]);
-            if a.is_finite() && b.is_finite() && (a - b).abs() >= 1e-4 {
-                pairs.entry((a.to_bits(), b.to_bits())).or_default().push(k);
-            }
-        }
-        for (&(a, b), starts) in &pairs {
-            let Some(back) = pairs.get(&(b, a)) else {
-                continue;
-            };
-            for &i in starts {
-                if let Some(&k) = back.iter().find(|&&k| k.abs_diff(i) > d) {
-                    return Some((i, i + d, k, k + d));
-                }
-            }
-        }
-    }
-    None
-}
-
-#[test]
-fn pins_catch_reorders_and_swaps() {
-    // In every case and float column with two different values: the
-    // column reversed, and two different values swapped. Swaps keep the
-    // column's sum; a double swap found by `cancelling_double_swap` keeps
-    // its position-weighted sum too, and fails all the same.
-    let mut double_swaps = 0;
-    for r in run_cases().into_iter().filter(|r| r.want.is_some()) {
-        for c in r.pins.float_columns() {
-            let col: Vec<f64> = r.pins.columns[c]
-                .1
-                .iter()
-                .map(|v| match v {
-                    Value::Float(x) => *x,
-                    _ => f64::NAN,
-                })
-                .collect();
-            let name = &r.pins.columns[c].0;
-            let finite: Vec<usize> = (0..col.len()).filter(|&k| col[k].is_finite()).collect();
-            let Some(&i) = finite.first() else { continue };
-            let Some(&j) = finite.iter().find(|&&j| (col[j] - col[i]).abs() >= 1e-4) else {
-                continue;
-            };
-            let mut p = r.pins.clone();
-            p.columns[c].1.reverse();
-            r.caught(&p, &format!("{name} reversed"));
-            let mut p = r.pins.clone();
-            p.columns[c].1.swap(i, j);
-            r.caught(&p, &format!("{name}[{i}] and [{j}] swapped"));
-            if let Some((i, j, k, l)) = cancelling_double_swap(&col) {
-                let mut p = r.pins.clone();
-                p.columns[c].1.swap(i, j);
-                p.columns[c].1.swap(k, l);
-                let moved: Vec<f64> = p.columns[c]
-                    .1
-                    .iter()
-                    .map(|v| match v {
-                        Value::Float(x) => *x,
-                        _ => f64::NAN,
-                    })
-                    .collect();
-                let (s0, s1) = (linear_sum(&col), linear_sum(&moved));
-                assert!((s0 - s1).abs() <= 1e-9 * s0.abs().max(1.0), "{name}");
-                r.caught(&p, &format!("{name}: swaps {i}-{j} and {k}-{l}"));
-                double_swaps += usize::from(!from_examples(&r.name));
-            }
-        }
-    }
-    // (Counted in the synthetic cases, whose pins are always present.)
-    assert!(double_swaps >= 8, "{double_swaps} double swaps");
+    assert!(cancelling >= 8, "only {cancelling} cancelling swaps");
 }
 
 #[test]
@@ -920,23 +753,23 @@ fn pins_catch_changes_the_old_pins_skipped() {
         .iter()
         .find(|r| r.name == "synthetic 40 ph2dt")
         .unwrap();
-    assert_eq!(Pins::of(&p), ph.pins);
+    assert_eq!(pins(&p), ph.pins);
     let mut q = p.clone();
     q.dt.tt1[1] += 1e-6;
     q.dt.tt1[2] -= 1e-6;
-    ph.caught(&Pins::of(&q), "tt1[1] + 1e-6, tt1[2] - 1e-6");
+    ph.caught(&pins(&q), "tt1[1] + 1e-6, tt1[2] - 1e-6");
     let mut q = p.clone();
     q.dt.tt1[0] += 1e-6;
     q.dt.tt2[0] += 1e-6;
-    ph.caught(&Pins::of(&q), "tt1[0] and tt2[0] + 1e-6");
+    ph.caught(&pins(&q), "tt1[0] and tt2[0] + 1e-6");
     let r = relocate(ev, st, Some(p.dt.view()), None, &hypodd_config(Solver::Svd)).unwrap();
     let rel = runs.iter().find(|r| r.name == "synthetic 40 svd").unwrap();
-    assert_eq!(Pins::of(&r).write(), rel.pins.write());
+    assert_eq!(write_rows(&pins(&r)), write_rows(&rel.pins));
     let mut q = r.clone();
     q.residuals.residual[1] += 1e-6;
     q.residuals.residual[2] -= 1e-6;
-    rel.caught(&Pins::of(&q), "residual[1] + 1e-6, residual[2] - 1e-6");
+    rel.caught(&pins(&q), "residual[1] + 1e-6, residual[2] - 1e-6");
     let mut q = r.clone();
     q.clusters.lat[0] += 1e-6;
-    rel.caught(&Pins::of(&q), "clusters.lat[0] + 1e-6");
+    rel.caught(&pins(&q), "clusters.lat[0] + 1e-6");
 }

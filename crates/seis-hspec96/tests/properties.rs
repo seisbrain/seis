@@ -4,6 +4,7 @@
 
 use proptest::prelude::*;
 use seis_hspec96::{Boundary, Component, Error, Model, Params, Request, compute};
+use seis_testsupport::on_threads;
 
 fn crust() -> Model {
     Model {
@@ -115,16 +116,8 @@ fn thread_count_does_not_change_results() {
         xleng: XLENG,
         ..Params::default()
     };
-    let one = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(|| run(&crust(), &params));
-    let four = rayon::ThreadPoolBuilder::new()
-        .num_threads(4)
-        .build()
-        .unwrap()
-        .install(|| run(&crust(), &params));
+    let one = on_threads(1, || run(&crust(), &params));
+    let four = on_threads(4, || run(&crust(), &params));
     assert_eq!(one.data, four.data);
     assert_eq!(one.static_, four.static_);
     assert_eq!(one.t0, four.t0);

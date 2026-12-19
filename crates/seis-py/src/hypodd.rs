@@ -50,7 +50,7 @@ use crate::common::settings::{
 use crate::common::units::{M_PER_KM, Metres, km, km_bounded, m, to_m};
 use crate::common::{
     Addresses, Columns, MAX_ROWS, Strings, Table, Text, columns, detach, detach_serial,
-    detach_with, functions, rows_checked, settings, value_error, view, view_opt,
+    detach_with, functions, limit, rows_checked, settings, value_error, view, view_opt,
 };
 
 /// A float64 column (m) of `t` as km, copied (at most `max` rows).
@@ -440,14 +440,10 @@ fn hypodd_config(
         None => default_iterations(data),
     };
     c.event_ids = match event_ids {
-        Some(a) if a.len() > seis_hypodd::MAX_EVENTS => {
-            return Err(value_error(format!(
-                "event_ids has {} entries, more than the limit of {}",
-                a.len(),
-                seis_hypodd::MAX_EVENTS
-            )));
+        Some(a) => {
+            limit("the length of event_ids", a.len(), seis_hypodd::MAX_EVENTS)?;
+            a.to_vec()
         }
-        Some(a) => a.to_vec(),
         None => Vec::new(),
     };
     c.validate().map_err(value_error)?;

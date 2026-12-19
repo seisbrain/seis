@@ -24,6 +24,7 @@ use ndarray::Array1;
 use seis_core::rng::Rng;
 use seis_real::io::{self, CatalogLine, HypoLine, PhaseLine, StationLine};
 use seis_real::{Association, Config, Model, Picks, Station, Table, associate};
+use seis_testsupport::oracle::program;
 
 /// Half the last printed digit of REAL's times (s).
 const TIME: f64 = 0.0005 + 1e-9;
@@ -35,23 +36,6 @@ const DEGREES: f64 = 0.00005 + 1e-9;
 const KM: f64 = 0.005 + 1e-9;
 /// Of its gaps (degrees).
 const GAP: f64 = 0.005 + 1e-9;
-
-fn real() -> Option<PathBuf> {
-    let required = seis_core::env::flag("SEIS_ORACLE");
-    let skip = |why: String| {
-        assert!(!required, "SEIS_ORACLE is on but {why}");
-        eprintln!("skipping: {why}");
-        None
-    };
-    let Some(dir) = std::env::var_os("SEIS_BIN_DIR") else {
-        return skip("SEIS_BIN_DIR is not set".into());
-    };
-    let p = PathBuf::from(dir).join("REAL");
-    if !p.is_file() {
-        return skip(format!("{} not found", p.display()));
-    }
-    Some(p)
-}
 
 fn vendor() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/real")
@@ -431,8 +415,8 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 #[test]
-fn homogeneous_synthetic_matches_real() {
-    let Some(bin) = real() else { return };
+fn homogeneous_synthetic_matches_program() {
+    let Some(bin) = program("REAL") else { return };
     for seed in 0..3 {
         let mut case = synthetic(6, 12, seed, None, 40.0);
         if seed == 1 {
@@ -449,8 +433,8 @@ fn homogeneous_synthetic_matches_real() {
 }
 
 #[test]
-fn table_synthetic_matches_real() {
-    let Some(bin) = real() else { return };
+fn table_synthetic_matches_program() {
+    let Some(bin) = program("REAL") else { return };
     let text = std::fs::read_to_string(vendor().join("demo_real/REAL/tt_db/ttdb.txt")).unwrap();
     let rows = io::parse_table(&text)
         .unwrap()
@@ -475,8 +459,8 @@ fn table_synthetic_matches_real() {
 /// Dense events, a few seconds apart, with many false picks: picks claimed
 /// by two events, close candidates and REAL's tie rules.
 #[test]
-fn dense_synthetic_matches_real() {
-    let Some(bin) = real() else { return };
+fn dense_synthetic_matches_program() {
+    let Some(bin) = program("REAL") else { return };
     for seed in 0..4 {
         let mut case = synthetic(7, 40, 20 + seed, None, 6.0);
         case.s = "3/2/6/2/0.6/0.1/1.6/0.5/0.6/4".into();
@@ -492,8 +476,8 @@ fn dense_synthetic_matches_real() {
 /// Picks after REAL's MAXTIME listed third in every pick file (first and
 /// third in one): REAL reads each file only up to them (`DetermineNg`).
 #[test]
-fn late_picks_match_real() {
-    let Some(bin) = real() else { return };
+fn late_picks_match_program() {
+    let Some(bin) = program("REAL") else { return };
     let mut case = synthetic(6, 12, 9, None, 40.0);
     let late = [3.0e6, 0.5, 0.0];
     let mut first = true;
@@ -518,12 +502,12 @@ fn late_picks_match_real() {
 
 /// REAL's demo: `SEIS_REAL_DEMO` names a directory of its pick files.
 #[test]
-fn demo_matches_real() {
+fn demo_matches_program() {
     let Some(dir) = std::env::var_os("SEIS_REAL_DEMO") else {
         eprintln!("skipping: SEIS_REAL_DEMO is not set");
         return;
     };
-    let Some(bin) = real() else { return };
+    let Some(bin) = program("REAL") else { return };
     let dir = PathBuf::from(dir);
     let v = vendor().join("demo_real");
     let stations =

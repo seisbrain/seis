@@ -29,8 +29,9 @@ use crate::data::{
     CatalogDt, CatalogObs, EventsRef, MAX_DIFF_TIMES, Phase, PicksRef, StationsRef, index32,
     phase_at,
 };
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::geo::LocalFrame;
+use seis_check::{CheckError, Kind, finite};
 use seis_core::geo::{KM_PER_DEG_HYPODD, flat_xy_km, wrap_dlon};
 use seis_core::units::in_m;
 
@@ -43,8 +44,6 @@ pub const OUTLIER_SLACK: f64 = 0.5;
 /// Kilometres per degree of the spherical Earth used for inter-event
 /// separations.
 pub const KM_PER_DEGREE: f64 = KM_PER_DEG_HYPODD;
-/// Picks with weights in [0, MIN_PICK_WEIGHT) are never used.
-pub const MIN_PICK_WEIGHT: f64 = 1e-5;
 /// Smallest cell (km) of the neighbour grid; smaller MAXSEP values still
 /// work, with cells larger than MAXSEP.
 const MIN_CELL: f64 = 1e-6;
@@ -90,19 +89,17 @@ impl Default for Ph2dtConfig {
 impl Ph2dtConfig {
     /// Check the parameters.
     pub fn validate(&self) -> Result<()> {
-        let finite = [self.min_weight, self.max_dist, self.max_sep];
-        if finite.iter().any(|v| !v.is_finite()) {
-            return Err(Error::Config(
-                "ph2dt: MINWGHT, MAXDIST and MAXSEP must be finite".into(),
-            ));
-        }
+        finite("MINWGHT", self.min_weight)?;
+        finite("MAXDIST", self.max_dist)?;
+        finite("MAXSEP", self.max_sep)?;
         if self.max_dist < 0.0 {
-            return Err(Error::Config(format!(
-                "ph2dt: MAXDIST must not be negative (it would keep no station), got {} m \
-                 ({} km in a control file)",
+            let rule = "must not be negative (it would keep no station)";
+            let got = format!(
+                "{} m ({} km in a control file)",
                 in_m(self.max_dist),
                 self.max_dist
-            )));
+            );
+            return Err(CheckError::value("MAXDIST", rule).got(got).into());
         }
         Ok(())
     }
@@ -309,7 +306,9 @@ fn prepare(
             continue;
         }
         let w = picks.weight[k];
-        if (0.0..MIN_PICK_WEIGHT).contains(&w) || (w > 0.0 && w < config.min_weight) {
+        // As the original (probed, PORTING.md): a pick is used when its
+        // weight is negative (flagged) or at least MINWGHT, weight 0 too.
+        if w >= 0.0 && w < config.min_weight {
             stats.low_weight_picks += 1;
             continue;
         }
@@ -870,10 +869,11 @@ fn ph2dt_limited(
         .collect();
     let total = rows.into_inner();
     if total > max_rows {
-        return Err(Error::Limit(format!(
-            "ph2dt would keep more than {max_rows} differential times and outliers; \
-             lower max_neighbors, max_observations or max_separation"
-        )));
+        let rule = format!(
+            "ph2dt must keep at most {max_rows}, outliers included; lower max_neighbors, \
+             max_observations or max_separation"
+        );
+        return Err(CheckError::new(Kind::TooLarge, "differential times", rule).into());
     }
 
     let kept: usize = owned
@@ -963,6 +963,7 @@ fn ph2dt_limited(
 mod tests {
     use super::*;
     use crate::data::{Events, Picks, Stations};
+    use crate::error::Error;
     use approx::assert_abs_diff_eq;
 
     /// Events on a line at 1 km spacing, stations on a ring, exact picks in
@@ -1097,6 +1098,39 @@ mod tests {
         assert!(r.stats.avg_offset.is_nan() && r.stats.max_offset_strong.is_nan());
     }
 
+    /// Picks of any weight are used from MINWGHT 0 on, those of weight 0
+    /// and below 1e-5 too, as by the original (probed with ph2dt,
+    /// PORTING.md); with a positive MINWGHT those below it are not.
+    #[test]
+    fn light_picks_are_used_from_min_weight_on() {
+        let (ev, st, mut pk) = setup(2, 4);
+        let n = pk.len();
+        let cfg = Ph2dtConfig {
+            max_sep: 5.0,
+            min_lnk: 1,
+            min_obs: 1,
+            ..Default::default()
+        };
+        assert_eq!(cfg.min_weight, 0.0);
+        for (weight, min_weight, used) in [
+            (0.0, 0.0, true),
+            (-0.0, 0.0, true),
+            (9e-6, 0.0, true),
+            (9e-6, 9e-6, true),
+            (1e-5, 0.0, true),
+            (0.0, 1e-9, false),
+            (9e-6, 1e-5, false),
+        ] {
+            pk.weight.fill(weight);
+            let cfg = Ph2dtConfig { min_weight, ..cfg };
+            let r = ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap();
+            let want = if used { (0, n / 2) } else { (n, 0) };
+            let got = (r.stats.low_weight_picks, r.dt.weight.len());
+            assert_eq!(got, want, "{weight} at MINWGHT {min_weight}");
+            assert!(r.dt.weight.iter().all(|&w| w == weight));
+        }
+    }
+
     #[test]
     fn flagged_weights_outliers_and_filters() {
         let (ev, st, mut pk) = setup(2, 4);
@@ -1172,8 +1206,8 @@ mod tests {
         let err = ph2dt(ev.view(), st.view(), pk.view(), &negative).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "invalid configuration: ph2dt: MAXDIST must not be negative (it would keep no \
-             station), got -1000 m (-1 km in a control file)"
+            "MAXDIST: must not be negative (it would keep no station), got -1000 m \
+             (-1 km in a control file)"
         );
         // MAXDIST excludes every station.
         let cfg2 = Ph2dtConfig {
@@ -1264,7 +1298,7 @@ mod tests {
         assert_eq!(exact, full);
         assert!(matches!(
             ph2dt_limited(ev.view(), st.view(), pk.view(), &c, rows - 1),
-            Err(Error::Limit(_))
+            Err(Error::Check(e)) if e.kind == Kind::TooLarge
         ));
     }
 

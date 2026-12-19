@@ -10,10 +10,11 @@
 
 use std::fmt::Write as _;
 
-use crate::data::{Col, EventsRef, StationsRef, check_len};
+use crate::data::{Col, EventsRef, MAX_EVENTS, StationsRef};
 use crate::error::{Error, Result};
 use crate::io::{epoch, float, num, optional, records, required};
 use crate::relocate::{DataResiduals, EventResults, EventStatus, StationResiduals};
+use seis_check::{Rows, check_indices, require_len};
 use seis_core::time::CivilTime;
 
 /// Borrowed per-event result columns ([`EventResults`]) for the
@@ -96,9 +97,9 @@ impl EventResults {
 impl EventColumns<'_> {
     /// Check that every column has one row per event of `events`.
     fn validate(&self, events: &EventsRef<'_>) -> Result<()> {
-        const T: &str = "event results";
+        const T: &str = "results";
         events.validate()?;
-        let n = events.len();
+        let rows = Rows::checked(T, events.len(), MAX_EVENTS)?;
         for (c, len) in [
             ("status", self.status.len()),
             ("cluster", self.cluster.len()),
@@ -106,8 +107,8 @@ impl EventColumns<'_> {
             ("n_cc_s", self.n_cc_s.len()),
             ("n_ct_p", self.n_ct_p.len()),
             ("n_ct_s", self.n_ct_s.len()),
-            ("lat", self.lat.len()),
-            ("lon", self.lon.len()),
+            ("latitude", self.lat.len()),
+            ("longitude", self.lon.len()),
             ("depth", self.depth.len()),
             ("time", self.time.len()),
             ("x", self.x.len()),
@@ -122,7 +123,7 @@ impl EventColumns<'_> {
             ("rms_cc", self.rms_cc.len()),
             ("rms_ct", self.rms_ct.len()),
         ] {
-            check_len(T, c, n, len)?;
+            rows.column(c, len)?;
         }
         Ok(())
     }
@@ -141,7 +142,7 @@ impl EventColumns<'_> {
 /// Write hypoDD.reloc: the relocated events, by cluster and row. Origin
 /// times are written to the millisecond (the original prints hundredths).
 pub fn format_reloc(r: &EventColumns<'_>, events: EventsRef<'_>) -> Result<String> {
-    const T: &str = "event results";
+    const T: &str = "results";
     r.validate(&events)?;
     let mut out = String::new();
     for i in r.relocated_rows() {
@@ -151,8 +152,8 @@ pub fn format_reloc(r: &EventColumns<'_>, events: EventsRef<'_>) -> Result<Strin
             out,
             "{:9} {:10.6} {:11.6} {:9.3} {:10.1} {:10.1} {:10.1} {:8.1} {:8.1} {:8.1} {y:4} {mo:2} {d:2} {h:2} {mi:2} {s:6.3} {:5.2} {:5} {:5} {:5} {:5} {:6.3} {:6.3} {:3}",
             events.id[i],
-            required(T, "lat", i, r.lat[i])?,
-            required(T, "lon", i, r.lon[i])?,
+            required(T, "latitude", i, r.lat[i])?,
+            required(T, "longitude", i, r.lon[i])?,
             required(T, "depth", i, r.depth[i])?,
             optional(r.x[i]),
             optional(r.y[i]),
@@ -199,8 +200,8 @@ pub fn format_loc(r: &EventColumns<'_>, events: EventsRef<'_>) -> Result<String>
             out,
             "{:9} {:10.6} {:11.6} {:9.3} {:10.1} {:10.1} {:10.1} {:8.1} {:8.1} {:8.1} {y:4} {mo:2} {d:2} {h:2} {mi:2} {s:5.2} {:5.2} {:3}",
             events.id[i],
-            required(T, "lat", i, events.lat[i])?,
-            required(T, "lon", i, events.lon[i])?,
+            required(T, "latitude", i, events.lat[i])?,
+            required(T, "longitude", i, events.lon[i])?,
             required(T, "depth", i, events.depth[i])?,
             r.initial_x[i],
             optional(r.initial_y[i]),
@@ -213,26 +214,6 @@ pub fn format_loc(r: &EventColumns<'_>, events: EventsRef<'_>) -> Result<String>
         );
     }
     Ok(out)
-}
-
-fn index(
-    table: &'static str,
-    column: &'static str,
-    row: usize,
-    v: i64,
-    len: usize,
-) -> Result<usize> {
-    if v >= 0 && (v as u64) < len as u64 {
-        Ok(v as usize)
-    } else {
-        Err(Error::IndexOutOfRange {
-            table,
-            column,
-            row,
-            index: v,
-            len,
-        })
-    }
 }
 
 /// Borrowed data residual columns ([`DataResiduals`]) for the hypoDD.res
@@ -279,11 +260,12 @@ impl DataResiduals {
 /// Write hypoDD.res (residuals in ms, distances in m); `ids` are the event
 /// ids and `codes` the station codes the rows refer to.
 pub fn format_res(r: &ResidualColumns<'_>, ids: Col<'_, i64>, codes: &[String]) -> Result<String> {
-    const T: &str = "data residuals";
-    let n = r.station.len();
+    const T: &str = "residuals";
+    let rows = Rows::unlimited(T, r.station.len());
+    let n = rows.count();
     for (c, len) in [
-        ("ev1", r.ev1.len()),
-        ("ev2", r.ev2.len()),
+        ("event_1", r.ev1.len()),
+        ("event_2", r.ev2.len()),
         ("kind", r.kind.len()),
         ("dt", r.dt.len()),
         ("weight_apriori", r.weight_apriori.len()),
@@ -291,17 +273,20 @@ pub fn format_res(r: &ResidualColumns<'_>, ids: Col<'_, i64>, codes: &[String]) 
         ("weight", r.weight.len()),
         ("separation", r.separation.len()),
     ] {
-        check_len(T, c, n, len)?;
+        rows.column(c, len)?;
     }
+    check_indices("residuals.station", r.station, codes.len())?;
+    check_indices("residuals.event_1", r.ev1, ids.len())?;
+    check_indices("residuals.event_2", r.ev2, ids.len())?;
     let mut out = String::new();
     for k in 0..n {
         let _ = writeln!(
             out,
             "{:<7} {:12.7} {:9} {:9} {:1} {:9.4} {:12.6} {:11.6} {:8.1}",
-            codes[index(T, "station", k, r.station[k], codes.len())?],
+            codes[r.station[k] as usize],
             optional(r.dt[k]),
-            ids[index(T, "ev1", k, r.ev1[k], ids.len())?],
-            ids[index(T, "ev2", k, r.ev2[k], ids.len())?],
+            ids[r.ev1[k] as usize],
+            ids[r.ev2[k] as usize],
             r.kind[k],
             optional(r.weight_apriori[k]),
             optional(r.residual[k]) * 1000.0,
@@ -357,10 +342,11 @@ pub fn format_sta(
     codes: &[String],
     stations: StationsRef<'_>,
 ) -> Result<String> {
-    const T: &str = "station residuals";
+    const T: &str = "station_residuals";
     stations.validate()?;
-    check_len("stations", "code", stations.len(), codes.len())?;
-    let n = r.station.len();
+    require_len("stations.code", codes.len(), stations.len())?;
+    let rows = Rows::unlimited(T, r.station.len());
+    let n = rows.count();
     for (c, len) in [
         ("n_cc_p", r.n_cc_p.len()),
         ("n_cc_s", r.n_cc_s.len()),
@@ -370,11 +356,12 @@ pub fn format_sta(
         ("rms_ct", r.rms_ct.len()),
         ("cluster", r.cluster.len()),
     ] {
-        check_len(T, c, n, len)?;
+        rows.column(c, len)?;
     }
+    check_indices("station_residuals.station", r.station, stations.len())?;
     let mut out = String::new();
     for k in 0..n {
-        let s = index(T, "station", k, r.station[k], stations.len())?;
+        let s = r.station[k] as usize;
         let _ = writeln!(
             out,
             "{:<7} {:9.4} {:9.4} {:9.4} {:9.4} {:7} {:7} {:7} {:7} {:9.4} {:9.4} {:3}",

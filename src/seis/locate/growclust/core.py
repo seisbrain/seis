@@ -558,7 +558,11 @@ def relocate_arrays(
     -------
     dict
         The binding's results: ``events``, ``clusters`` and ``merges``
-        column dicts (lengths in m), ``summary``, ``bootstrap`` (None or
+        column dicts (lengths in m), ``summary`` (the run's counts and
+        residuals; ``mean_res_p`` and ``mean_res_s`` are the means of the
+        residuals $r_k$ of `relocate_tables()` over the good P and S data,
+        s: of every pair, 0 without any, or with ``projection`` of the pairs
+        within one cluster, NaN without any), ``bootstrap`` (None or
         resampled locations of shape ``(n_bootstrap, n_events)``),
         ``datum``, ``warnings`` and ``settings`` (every parameter as the
         relocation resolved it, by the keywords' names; ``tt_dep0`` ...
@@ -1497,11 +1501,11 @@ def relocate_tables(
     ``standard_error``, ``rms_p`` and ``rms_s`` are root mean squares (s) of an
     event's final residuals over its good observations (correlation at least
     ``min_cc``, station within ``max_station_distance``) with events of its own
-    cluster, all, P and S:
+    cluster, all, P and S, observed less predicted:
 
     $$
-    r_k = \left[T_k(\mathbf{x}^i) + \delta t^i - T_k(\mathbf{x}^j)
-    - \delta t^j\right] - \mathrm{dt}_k^{ij},
+    r_k = \mathrm{dt}_k^{ij} - \left[T_k(\mathbf{x}^i) + \delta t^i
+    - T_k(\mathbf{x}^j) - \delta t^j\right],
     $$
 
     where $\mathrm{dt}_k^{ij}$ is the observed differential time of event $i$ (event

@@ -98,6 +98,22 @@ def test_hyp():
     assert nll.io.read_hyp(text="") == []
 
 
+def test_hyp_with_a_global_transform_is_refused():
+    """A GLOBAL transform's x and y are degrees: read as km they would be
+    scaled by 1000, so the file is refused, naming the transform."""
+    line = next(t for t in HYP.splitlines() if t.startswith("TRANSFORM"))
+    text = HYP.replace(line, "TRANSFORM  GLOBAL")
+    with pytest.raises(ValueError, match="TRANSFORM GLOBAL"):
+        nll.io.read_hyp(text=text)
+    # the second of two events
+    with pytest.raises(ValueError, match="TRANSFORM GLOBAL"):
+        nll.io.read_hyp(text=HYP + text)
+    # after another transform in the same block
+    for both in (f"{line}\nTRANSFORM  GLOBAL", f"TRANSFORM  GLOBAL\n{line}"):
+        with pytest.raises(ValueError, match="TRANSFORM GLOBAL"):
+            nll.io.read_hyp(text=HYP.replace(line, both))
+
+
 def test_hyp_maximum_likelihood_and_sed_lines_in_metres():
     """The MAXIMUM_LIKELIHOOD depth and the SED_Origin errors, which
     NonLinLoc writes in km, are read in m like every other length
@@ -421,7 +437,7 @@ def test_write_obs_limits_the_picks_of_an_event_not_of_the_file(tmp_path):
     back = nll.io.read_obs(path)
     np.testing.assert_array_equal(back["offsets"], picks["offsets"])
     np.testing.assert_allclose(back["time"], picks["time"], rtol=0, atol=TIME_TOL)
-    message = f"picks of event 1 is {limit + 1}, more than the limit {limit}"
+    message = f"picks of event 1: must be at most {limit}, got {limit + 1}"
     with pytest.raises(ValueError, match=message):
         nll.io.write_obs(**columns([0, 1, limit + 2]), path=tmp_path / "one.obs")
 
@@ -496,7 +512,7 @@ def test_scatter(tmp_path):
     with pytest.raises(ValueError, match="4 columns"):
         _nll.format_scatter(1.0, wide)
     many = np.broadcast_to(np.zeros(1), (2**31, 4))
-    with pytest.raises(ValueError, match=r"number of scatter samples.*more than"):
+    with pytest.raises(ValueError, match=r"number of scatter samples: must be at most"):
         _nll.format_scatter(1.0, many)
 
 

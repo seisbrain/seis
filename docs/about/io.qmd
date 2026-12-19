@@ -37,7 +37,7 @@ Every file is written atomically: a temporary file next to it is written and the
 
 NetCDF and zarr files are opened lazily with `xarray.open_dataset` (no dask): values are read when first used. Grid attrs such as `spacing` come back as the tuples the grid convention needs, and values are written without a fill value, so every bit reads back unchanged. NetCDF 3 files need nothing beyond seis's own dependencies (xarray reads them with scipy); NetCDF 4 (HDF5) and zarr need the `seis[io]` extra.
 
-NonLinLoc grid values are the one exception to SI units: they stay as the file holds them, in the units of the grid type, so that they are memory-mapped without a copy. Travel-time grids are paired with their take-off angles.
+NonLinLoc grid values are SI like every other value, except the densities per km³ of `PROB_DENSITY` files. Travel-time and angle grids are memory-mapped without a copy. The grid types whose files are in km (`VELOCITY`, `SLOWNESS`, `VEL2`, `SLOW2`, `DEPTH` and `LENGTH`) are converted as they are read, a copy in the file's float type, and back as they are written. Travel-time grids are paired with their take-off angles.
 
 ## QuakeML
 

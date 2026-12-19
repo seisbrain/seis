@@ -14,10 +14,11 @@ use std::fmt::Write as _;
 
 use crate::data::{
     CatalogDt, CatalogDtRef, CatalogObs, Col, CrossDt, CrossDtRef, Events, EventsRef, NO_ROW,
-    Phase, Picks, PicksRef, Stations, StationsRef, check_len, phase_at,
+    Phase, Picks, PicksRef, Stations, StationsRef, phase_at,
 };
 use crate::error::{Error, Result};
 use rayon::prelude::*;
+use seis_check::{CheckError, require_len};
 use seis_core::time::{CivilTime, checked_days_from_civil, epoch_seconds};
 
 /// The value of an unknown origin time correction in dt.cc.
@@ -130,7 +131,8 @@ pub(crate) fn required(
     if v.is_finite() {
         Ok(v)
     } else {
-        Err(Error::invalid(table, column, row, "value is not finite"))
+        let e = CheckError::value(format!("{table}.{column}"), "must be finite");
+        Err(e.at(row).got(v).into())
     }
 }
 
@@ -186,23 +188,19 @@ pub fn parse_stations(text: &str) -> Result<Stations> {
 pub fn format_stations(codes: &[String], stations: StationsRef<'_>) -> Result<String> {
     const T: &str = "stations";
     stations.validate()?;
-    check_len(T, "code", stations.len(), codes.len())?;
+    require_len("stations.code", codes.len(), stations.len())?;
     let mut out = String::new();
     for (i, code) in codes.iter().enumerate() {
         if code.is_empty() || code.chars().any(char::is_whitespace) {
-            return Err(Error::invalid(
-                T,
-                "code",
-                i,
-                "station codes must be non-empty without spaces",
-            ));
+            let e = CheckError::value("stations.code", "must not be empty or hold spaces");
+            return Err(e.at(i).got(format!("{code:?}")).into());
         }
         let _ = writeln!(
             out,
             "{:<7} {:12.6} {:12.6} {:9.1}",
             code,
-            required(T, "lat", i, stations.lat[i])?,
-            required(T, "lon", i, stations.lon[i])?,
+            required(T, "latitude", i, stations.lat[i])?,
+            required(T, "longitude", i, stations.lon[i])?,
             optional(stations.elev[i])
         );
     }
@@ -292,8 +290,8 @@ fn event_line(events: &EventsRef<'_>, i: usize, decimals: u32) -> Result<EventLi
     Ok(EventLine {
         civil: CivilTime::from_epoch_round_seconds(time, decimals),
         values: [
-            required(T, "lat", i, events.lat[i])?,
-            required(T, "lon", i, events.lon[i])?,
+            required(T, "latitude", i, events.lat[i])?,
+            required(T, "longitude", i, events.lon[i])?,
             required(T, "depth", i, events.depth[i])?,
             optional(events.mag_at(i)),
             optional(events.eh_at(i)),
@@ -640,7 +638,7 @@ where
 
 /// Write dt.ct (`ids` are the event identifiers, `codes` the station codes).
 pub fn format_dt_ct(dt: CatalogDtRef<'_>, ids: Col<'_, i64>, codes: &[String]) -> Result<String> {
-    const T: &str = "catalog differential times";
+    const T: &str = "catalog_dt";
     dt.validate(ids.len(), codes.len())?;
     write_runs(&dt.ev1, &dt.ev2, |out, a, b| {
         let _ = writeln!(
@@ -656,9 +654,9 @@ pub fn format_dt_ct(dt: CatalogDtRef<'_>, ids: Col<'_, i64>, codes: &[String]) -
                 out.push(' ');
             }
             out.push(' ');
-            push_fixed(out, required(T, "tt1", k, dt.tt1[k])?, 7, 3);
+            push_fixed(out, required(T, "travel_time_1", k, dt.tt1[k])?, 7, 3);
             out.push(' ');
-            push_fixed(out, required(T, "tt2", k, dt.tt2[k])?, 7, 3);
+            push_fixed(out, required(T, "travel_time_2", k, dt.tt2[k])?, 7, 3);
             out.push(' ');
             push_fixed(out, required(T, "weight", k, dt.weight[k])?, 6, 4);
             out.push(' ');
@@ -673,7 +671,7 @@ pub fn format_dt_ct(dt: CatalogDtRef<'_>, ids: Col<'_, i64>, codes: &[String]) -
 /// share a pair line, so an OTC that changes within a pair starts a new
 /// one; unknown (NaN) is written as -999.
 pub fn format_dt_cc(dt: CrossDtRef<'_>, ids: Col<'_, i64>, codes: &[String]) -> Result<String> {
-    const T: &str = "cross-correlation differential times";
+    const T: &str = "cross_dt";
     dt.validate(ids.len(), codes.len())?;
     let mut out = String::new();
     let runs = pair_runs(&dt.ev1, &dt.ev2).into_iter().flat_map(|(a, b)| {
@@ -693,7 +691,7 @@ pub fn format_dt_cc(dt: CrossDtRef<'_>, ids: Col<'_, i64>, codes: &[String]) -> 
         if otc.is_nan() {
             let _ = writeln!(out, "# {id1:9} {id2:9} -999");
         } else {
-            let otc = required(T, "otc", a, otc)?;
+            let otc = required(T, "origin_time_correction", a, otc)?;
             let _ = writeln!(out, "# {id1:9} {id2:9} {otc:12.6}");
         }
         for k in a..b {

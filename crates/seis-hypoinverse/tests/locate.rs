@@ -11,6 +11,7 @@ use seis_hypoinverse::{
     Picks, Remark, SModel, Stations, Status, Trials, VelocityModel, distance_azimuth, fits_card,
     locate, trial_datums,
 };
+use seis_testsupport::on_threads;
 
 const T0: f64 = 1_600_000_000.0;
 
@@ -288,20 +289,16 @@ fn thread_count_does_not_change_results() {
         *t += 0.05 * rng.normal();
     }
     let run = |threads: usize| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
+        on_threads(threads, || {
+            locate(
+                &Config::default(),
+                &model,
+                &net.stations(),
+                &p.picks(),
+                None,
+            )
             .unwrap()
-            .install(|| {
-                locate(
-                    &Config::default(),
-                    &model,
-                    &net.stations(),
-                    &p.picks(),
-                    None,
-                )
-                .unwrap()
-            })
+        })
     };
     let one = run(1);
     // NaN fields compare unequal; compare the debug text.
@@ -1101,7 +1098,7 @@ fn invalid_inputs_are_errors() {
     };
     assert!(matches!(
         locate(&bad_config, &model, &st, &pk, None),
-        Err(HypoError::InvalidInput(_))
+        Err(HypoError::Check(_))
     ));
     let bad_model = CrustModel::with_ratio(layered(), -1.0);
     let e = locate(&config(), &bad_model, &st, &pk, None).unwrap_err();

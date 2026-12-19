@@ -3,6 +3,8 @@
 
 use std::fmt::Write as _;
 
+use seis_check::require_len;
+
 use super::fortran::{
     date_fields, f, f_sep, field, fixed_int, fixed_real, i, id_field, parse_int, parse_real, tokens,
 };
@@ -44,13 +46,7 @@ fn check_len(catalog: &EventList, out: &Output) -> Result<()> {
         ("se_t", e.se_t.len()),
     ];
     for (name, got) in cols {
-        if got != n {
-            return Err(GrowClustError::LengthMismatch {
-                name,
-                got,
-                expected: n,
-            });
-        }
+        require_len(name, got, n)?;
     }
     Ok(())
 }
@@ -1108,7 +1104,7 @@ mod tests {
         short.events.se_t.pop();
         assert!(matches!(
             format_catalog(&c, &short, &cfg(1)),
-            Err(GrowClustError::LengthMismatch { name: "se_t", .. })
+            Err(GrowClustError::Check(e)) if e.name == "se_t"
         ));
         assert!(format_catalog(&EventList::default(), &o, &cfg(1)).is_err());
     }
@@ -1141,7 +1137,7 @@ mod tests {
             format_bootstrap(&c, &o, &k).err(),
         ] {
             assert!(
-                matches!(r, Some(GrowClustError::InvalidInput { index: 1, .. })),
+                matches!(&r, Some(GrowClustError::Check(e)) if e.row == Some(1)),
                 "{r:?}"
             );
         }

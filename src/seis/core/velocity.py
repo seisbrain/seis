@@ -619,10 +619,10 @@ def check_velocity_grid(model, *, cubic: bool = False) -> xr.Dataset:
     Check a 3D velocity model and return it.
 
     A 3D model is a Dataset with a ``vp`` and an optional ``vs`` grid
-    (`seis.core.grid.check_grid()`, grid type ``VELOCITY_METERS``, m/s) and
-    no other
-    variables, of one geometry, with finite positive velocities, ``vs`` below
-    ``vp``, and a ``projection`` attr.
+    (`seis.core.grid.check_grid()`, grid type ``VELOCITY_METERS`` or
+    ``VELOCITY``, both m/s) and no other variables, of one geometry, with
+    finite positive velocities, ``vs`` below ``vp``, and a ``projection``
+    attr.
 
     Parameters
     ----------
@@ -661,8 +661,8 @@ def check_velocity_grid(model, *, cubic: bool = False) -> xr.Dataset:
     geos = []
     for name in model.data_vars:
         da = model[name]
-        if da.attrs.get("grid_type") not in ("VELOCITY_METERS", None):
-            raise ValueError(f"{name} must be a VELOCITY_METERS grid (m/s)")
+        if da.attrs.get("grid_type") not in ("VELOCITY_METERS", "VELOCITY", None):
+            raise ValueError(f"{name} must be a VELOCITY_METERS or VELOCITY grid (m/s)")
         if "grid_type" not in da.attrs:
             da = da.assign_attrs(grid_type="VELOCITY_METERS")
         geos.append(geometry(da))

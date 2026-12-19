@@ -18,7 +18,7 @@ What every program takes and returns, in which units. The location, relocation a
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
 | Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection) |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
-| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, stream, freq_min=..., freq_max=...)`: a 1D model (or None and `store=`) and records |
+| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, stream, freqmin=..., freqmax=...)`: a 1D model (or None and `store=`) and records |
 | Pick | `pick.filterpicker(st)` and the other pickers: a stream only |
 
 ## Events and picks
@@ -46,7 +46,7 @@ Every program finds a pick's receiver with the same rule (`seis.core.stations.St
 - **Match:** the pick's channel (network, station, location, channel), else its location (a SeisBench pick names no channel), else its station. The pick keeps its own codes.
 - **Epochs:** of a channel with several epochs, the one containing the pick's time.
 - **Conflicts:** candidates at different positions (more than 1 m apart) match nothing, with a `StationPositionWarning`: give channel codes, pick times or an inventory of one epoch. The exception is a channel listed twice with the same epoch start: the first row listed is kept, with a `StationPositionWarning` where the rows' positions differ, so the order of the rows decides.
-- **Elevation:** the receiver is at the station elevation less the channel's burial depth (`seis.core.stations.receiver_elevation`), in every program that uses elevations (HASH's takeoff tables are for receivers at the surface, as in HASH; Octo's PyOcto-compatible classes take your station table as PyOcto does). HypoDD and GrowClust have one position per station, the first listed channel's; NonLinLoc and Octo one per location, its first pick's receiver. Each warns when the channels or epochs of one differ.
+- **Elevation:** the receiver is at the station elevation less the channel's burial depth (`seis.core.stations.receiver_elevation`), in every program that uses elevations (HASH's takeoff tables are for receivers at the surface, as in HASH; Octo's PyOcto-compatible classes take your station table as PyOcto does). GrowClust has one position per station, the first listed channel's; HypoDD one per station, its first pick's receiver (with a differential time table, its first row's), so it also uses data whose candidates are at different positions, at the station's first listed channel with coordinates, with a `StationPositionWarning`; NonLinLoc and Octo one per location, its first pick's receiver. Each warns when the channels or epochs of one differ.
 
 ## Velocity models and grids
 

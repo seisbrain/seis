@@ -514,10 +514,10 @@ def travel_times(
     phase,
     source_x,
     source_y,
-    source_z,
+    source_depth,
     receiver_x,
     receiver_y,
-    receiver_z,
+    receiver_depth,
 ) -> dict[str, np.ndarray]:
     """
     First-arrival rays through a layered model, as HypoDD traces them.
@@ -533,13 +533,13 @@ def travel_times(
         East offsets of the sources (m).
     source_y : array_like
         North offsets of the sources (m).
-    source_z : array_like
+    source_depth : array_like
         Depths of the sources (m below sea level).
     receiver_x : array_like
         East offsets of the receivers (m).
     receiver_y : array_like
         North offsets of the receivers (m).
-    receiver_z : array_like
+    receiver_depth : array_like
         Depths of the receivers (m below sea level; at elevation e m, -e).
 
     Returns
@@ -576,7 +576,7 @@ def travel_times(
     model = check_layered_model(velocity_model)
     # As given (no dtype conversion, so no copy of an array): the check
     # comes first.
-    given = (source_x, source_y, source_z, receiver_x, receiver_y, receiver_z)
+    given = (source_x, source_y, source_depth, receiver_x, receiver_y, receiver_depth)
     *coords, ph = (np.asarray(v) for v in (*given, phase))
     shape = _ray_shape([*coords, ph])
     coords = [c.astype(np.float64, copy=False) for c in coords]
@@ -655,8 +655,13 @@ def ph2dt_differential_times(
     -----
     EventSkippedWarning
         Events without a complete origin, skipped.
+    PickSkippedWarning
+        Picks without a time, dropped; its subclass `DuplicatePickWarning` for
+        second P or S picks of an event at a station.
     MissingStationWarning
-        Picks at stations not in ``stations``, dropped.
+        Picks at stations without coordinates, dropped.
+    seis.core.warnings.StationPositionWarning
+        Stations whose picks are on sensors at different positions.
 
     Notes
     -----
@@ -671,12 +676,16 @@ def ph2dt_differential_times(
     ``catalog`` is anything `seis.core.tables.to_tables()` reads (an ObsPy or
     obsplus pydantic Catalog or Event, or event tables); ``stations`` an Inventory
     (station or channel level) or a DataFrame with network, station, latitude, longitude
-    and elevation (m), or a `seis.core.stations.channel_table()`. Each station
-    takes the position of its first channel's sensor (HypoDD has one position per
-    station code; `seis.core.stations.first_channels()`). The P and S picks
-    (`seis.core.select.phase_picks()`; the first per event, station and phase)
-    of events with a complete reference origin (preferred, else last) at known
-    stations are paired.
+    and elevation (m), or a `seis.core.stations.channel_table()`. A pick's sensor is
+    that of its channel and location at its time
+    (`seis.core.stations.StationLookup`); HypoDD has one position per station
+    code, that of the station's first pick's sensor (a
+    `seis.core.warnings.StationPositionWarning` where other picks' are elsewhere).
+    Picks that fit several positions of their station (without channel codes, or at
+    a time no epoch holds) are used at its first listed channel with coordinates.
+    The P and S picks (`seis.core.select.phase_picks()`; the first per event,
+    station and phase) of events with a complete reference origin (preferred, else
+    last) at known stations are paired.
 
     A pick's a-priori weight w is the ``time_weight`` of its arrival at the reference
     origin where that is finite, else 1 (the rule of `seis.core._relative`). As in
@@ -1097,6 +1106,8 @@ def relocate_tables(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
+    seis.core.warnings.StationPositionWarning
+        Stations whose differential times are of sensors at different positions.
     DataDroppedWarning
         Differential times of unknown events, dropped, and those with a negative
         weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
@@ -1121,10 +1132,13 @@ def relocate_tables(
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
-    `seis.core.stations.channel_table()`. Each station takes the position of its
-    first channel's sensor (its elevation less its burial depth,
-    `seis.core.stations.first_channels()`). Events relocated above the top of
-    ``velocity_model`` are air quakes, and stations below it are put on it.
+    `seis.core.stations.channel_table()`. Each station takes the position of the
+    sensor of its first differential time (its elevation less its burial depth): the
+    row's channel and location (`seis.core.stations.StationLookup`) at the origin time
+    of its first event. Rows that fit several positions of their station (files have no
+    channel codes) are used at its first listed channel with coordinates. Events
+    relocated above the top of ``velocity_model`` are air quakes, and stations below it
+    are put on it.
 
     ``differential_times`` is the differential time table of the
     [io guide](../user-guide/io.qmd#differential-times):
@@ -1154,13 +1168,14 @@ def relocate_tables(
     time grows with the cube of the number of events; more than
     ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
-    All warnings subclass `HypoddWarning`; the skipped, missing-station and
-    not-relocated kinds also the shared kinds of `seis.core.warnings`. Objects
+    HypoDD's own warnings subclass `HypoddWarning`; the skipped, missing-station
+    and not-relocated kinds also the shared kinds of `seis.core.warnings`. The
+    warnings of what every program shares are not `HypoddWarning`: stations at
+    several positions (`seis.core.warnings.StationPositionWarning`), and objects
     that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
-    event, times out of range) are reported with its shared warnings, which are not
-    `HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
-    errors within the cluster. With SVD the error of parameter $n$ (m, or s for the
-    origin time) is
+    event, times out of range). The location errors are 1.96 sigma (95%
+    confidence) relative errors within the cluster. With SVD the error of
+    parameter $n$ (m, or s for the origin time) is
 
     $$
     e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad
@@ -1296,6 +1311,8 @@ def relocate(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
+    seis.core.warnings.StationPositionWarning
+        Stations whose differential times are of sensors at different positions.
     DataDroppedWarning
         Differential times of unknown events, dropped, and those with a negative
         weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
@@ -1320,10 +1337,13 @@ def relocate(
 
     ``stations`` is an Inventory (station or channel level), a DataFrame with network,
     station, latitude, longitude and elevation (m), or a
-    `seis.core.stations.channel_table()`. Each station takes the position of its
-    first channel's sensor (its elevation less its burial depth,
-    `seis.core.stations.first_channels()`). Events relocated above the top of
-    ``velocity_model`` are air quakes, and stations below it are put on it.
+    `seis.core.stations.channel_table()`. Each station takes the position of the
+    sensor of its first differential time (its elevation less its burial depth): the
+    row's channel and location (`seis.core.stations.StationLookup`) at the origin time
+    of its first event. Rows that fit several positions of their station (files have no
+    channel codes) are used at its first listed channel with coordinates. Events
+    relocated above the top of ``velocity_model`` are air quakes, and stations below it
+    are put on it.
 
     ``differential_times`` is the differential time table of the
     [io guide](../user-guide/io.qmd#differential-times):
@@ -1353,13 +1373,14 @@ def relocate(
     time grows with the cube of the number of events; more than
     ``LIMITS["max_svd_events"]`` events with ``solver="svd"`` are a ValueError.
 
-    All warnings subclass `HypoddWarning`; the skipped, missing-station and
-    not-relocated kinds also the shared kinds of `seis.core.warnings`. Objects
+    HypoDD's own warnings subclass `HypoddWarning`; the skipped, missing-station
+    and not-relocated kinds also the shared kinds of `seis.core.warnings`. The
+    warnings of what every program shares are not `HypoddWarning`: stations at
+    several positions (`seis.core.warnings.StationPositionWarning`), and objects
     that `seis.core.tables.to_tables()` leaves out (repeated resource ids within an
-    event, times out of range) are reported with its shared warnings, which are not
-    `HypoddWarning`. The location errors are 1.96 sigma (95% confidence) relative
-    errors within the cluster. With SVD the error of parameter $n$ (m, or s for the
-    origin time) is
+    event, times out of range). The location errors are 1.96 sigma (95%
+    confidence) relative errors within the cluster. With SVD the error of
+    parameter $n$ (m, or s for the origin time) is
 
     $$
     e_n = 1.96\,\sqrt{C_{nn}\,\mathrm{var}}, \qquad

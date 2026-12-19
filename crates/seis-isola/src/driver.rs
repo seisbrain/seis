@@ -503,7 +503,7 @@ fn check_inputs(inp: &Inputs<'_>, p: &Params) -> Result<(usize, usize)> {
             "weights must be finite and non-negative",
         ));
     }
-    for (name, a) in [("freq_min", &inp.freq_min), ("freq_max", &inp.freq_max)] {
+    for (name, a) in [("freqmin", &inp.freq_min), ("freqmax", &inp.freq_max)] {
         if a.len() != ns {
             return Err(IsolaError::invalid(format!(
                 "{name} must have one value per station ({ns}), not {}",

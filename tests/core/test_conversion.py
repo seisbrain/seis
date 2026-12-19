@@ -24,10 +24,10 @@ from obspy import UTCDateTime, read_events
 from obspy.core import event as ev
 from shared import as_kind
 
-from seis.core import _events as E
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.core import warnings as aw
+from seis.test.reference import _events as E
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456")
 CORE = pathlib.Path(T.__file__).parent

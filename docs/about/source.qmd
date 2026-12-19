@@ -20,7 +20,7 @@ $$
 U(f) = \frac{\Delta t}{(2\pi f)^{m}} \left| \sum_{j=0}^{N-1} u_j \, e^{-2\pi i f j \Delta t} \right|, \qquad f = \frac{l}{N \Delta t}, \quad 1 \le l < \frac{N}{2},
 $$
 
-where $u_j$ are the $N$ samples of the window, $\Delta t$ is the sample interval (s), $m$ is 0, 1 or 2 for records of displacement, velocity or acceleration, and $U$ is in m·s. The spectrum is cut to `[freq_min, freq_max]`, smoothed over `smooth_width` decades in log frequency (default 0.2) and sampled on a log grid with steps of `smooth_width / 5` decades; the components of one instrument then combine as $\sqrt{\sum_c U_c^2}$. The weight $w(f)$ is the smoothed $\log_{10}$ signal-to-noise ratio, normalized and cosine-tapered over its low-frequency half. As in SourceSpec, it is then set to $10^{-9}$ at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between $10^{-9}$ and 0.2.
+where $u_j$ are the $N$ samples of the window, $\Delta t$ is the sample interval (s), $m$ is 0, 1 or 2 for records of displacement, velocity or acceleration, and $U$ is in m·s. The spectrum is cut to `[freqmin, freqmax]`, smoothed over `smooth_width` decades in log frequency (default 0.2) and sampled on a log grid with steps of `smooth_width / 5` decades; the components of one instrument then combine as $\sqrt{\sum_c U_c^2}$. The weight $w(f)$ is the smoothed $\log_{10}$ signal-to-noise ratio, normalized and cosine-tapered over its low-frequency half. As in SourceSpec, it is then set to $10^{-9}$ at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between $10^{-9}$ and 0.2.
 
 **Source spectrum.** The moment spectrum of the source with whole-path attenuation is [source term: @prieto2004, eq. 5]
 
@@ -36,7 +36,7 @@ $$
 C = \frac{4\pi \sqrt{\rho_s \rho_r} \; v_s^{5/2} \, v_r^{1/2}}{F \, \mathcal{R}},
 $$
 
-where $\rho_s$, $\rho_r$ are the densities at the source and the receiver (kg/m³; one value, `density`), $v_s$, $v_r$ the velocities of the phase at the source and below the receiver (m/s, from the velocity model), $F$ the free-surface factor (default 2) and $\mathcal{R}$ the radiation coefficient of the spectrum. `fit_spectra` uses the phase's average $\bar{\mathcal{R}}$ (`radiation_p=`, `radiation_s=`): 0.52 for P and 0.62 for S, SourceSpec's values (@boore1984 give 0.52 and 0.63 as the rms over the focal sphere). The geometric spreading $G$ (m) at hypocentral distance $R$ (m) is either $G = R^{p}$ with $R$ in m (`"r_power_n"`, default $p = 1$; $G$ is in m only for $p = 1$) or (`"boatwright"`, after @boatwright2002)
+where $\rho_s$, $\rho_r$ are the densities at the source and the receiver (kg/m³; one value, `density`), $v_s$, $v_r$ the velocities of the phase at the source and below the receiver (m/s, from the velocity model), $F$ the free-surface factor (default 2) and $\mathcal{R}$ the radiation coefficient of the spectrum. `fit_spectra` uses the phase's average $\bar{\mathcal{R}}$ (`p_radiation=`, `s_radiation=`): 0.52 for P and 0.62 for S, SourceSpec's values (@boore1984 give 0.52 and 0.63 as the rms over the focal sphere). The geometric spreading $G$ (m) at hypocentral distance $R$ (m) is either $G = R^{p}$ with $R$ in m (`"r_power_n"`, default $p = 1$; $G$ is in m only for $p = 1$) or (`"boatwright"`, after @boatwright2002)
 
 $$
 G(R, f) = \begin{cases} R, & R \le r_0, \\ r_0 \, (R / r_0)^{\eta(f)}, & R > r_0, \end{cases} \qquad \eta(f) = \begin{cases} 0.5, & f \le 0.2\ \mathrm{Hz}, \\ 0.5 + 2 \log_{10}(5 f), & 0.2 < f < 0.25\ \mathrm{Hz}, \\ 0.7, & f \ge 0.25\ \mathrm{Hz}, \end{cases}
@@ -74,7 +74,7 @@ $$
 E_R = \frac{8\pi \, C_E^2 \, \rho_r v_r \, (1 + q_\phi)}{\Phi} \int_{f_1}^{f_2} (2\pi f)^2 \, G(R, f)^2 \left[ U(f)^2 - U_N(f)^2 \right] e^{2\pi f t^*} \, \mathrm{d}f,
 $$
 
-where $E_R$ is in J, $U_N$ is the noise spectrum, $C_E = \bar{\mathcal{R}} / (\mathcal{R} F)$ ($1/F$ in `fit_spectra`, where $\mathcal{R} = \bar{\mathcal{R}}$), $f_1$ and $f_2$ are the lowest and highest fitted frequencies in `[energy_freq_min, energy_freq_max]` (integrated by the trapezoid rule on the log grid), and $1 + q_\phi$ is $1 + q$ for P and $1 + 1/q$ for S, with $q = 15.6$ the ratio of S to P energy [@boatwright1984; @boatwright1986], as in the total from P waves alone, $E_R = (1 + q) E_R^P$ [@choy2012, eq. 7]. $\Phi$ is the share of the spectrum's energy below $f_2$ [@dibona1988; @ide2001]; for the Brune shape [@lancieri2012, eq. 4]
+where $E_R$ is in J, $U_N$ is the noise spectrum, $C_E = \bar{\mathcal{R}} / (\mathcal{R} F)$ ($1/F$ in `fit_spectra`, where $\mathcal{R} = \bar{\mathcal{R}}$), $f_1$ and $f_2$ are the lowest and highest fitted frequencies in `[energy_freqmin, energy_freqmax]` (integrated by the trapezoid rule on the log grid), and $1 + q_\phi$ is $1 + q$ for P and $1 + 1/q$ for S, with $q = 15.6$ the ratio of S to P energy [@boatwright1984; @boatwright1986], as in the total from P waves alone, $E_R = (1 + q) E_R^P$ [@choy2012, eq. 7]. $\Phi$ is the share of the spectrum's energy below $f_2$ [@dibona1988; @ide2001]; for the Brune shape [@lancieri2012, eq. 4]
 
 $$
 \Phi = \frac{2}{\pi} \left( \arctan x - \frac{x}{1 + x^2} \right), \qquad x = \frac{f_2}{f_c},
@@ -154,7 +154,7 @@ Otherwise, ML differs between agencies because of:
 
 ### Comparing with SourceSpec
 
-- **Different grids.** When each program builds its own spectra from the same records, the frequency grids differ. seis starts one grid at `freq_min` for every spectrum; SourceSpec starts each spectrum's grid at that spectrum's first frequency, which depends on the window length. The weights then differ near the band edges, and so do the fits. On the Crandall Canyon main shock (four stations, same records and settings), the median differences were 0.007 in Mw, 0.004 s in t* and 5% in fc. Stress drop (fc cubed) and energy (attenuation undone exponentially) amplify the differences in fc and t*.
+- **Different grids.** When each program builds its own spectra from the same records, the frequency grids differ. seis starts one grid at `freqmin` for every spectrum; SourceSpec starts each spectrum's grid at that spectrum's first frequency, which depends on the window length. The weights then differ near the band edges, and so do the fits. On the Crandall Canyon main shock (four stations, same records and settings), the median differences were 0.007 in Mw, 0.004 s in t* and 5% in fc. Stress drop (fc cubed) and energy (attenuation undone exponentially) amplify the differences in fc and t*.
 - **Running the oracle tests.** `pytest tests/oracle_tests/test_source.py --oracle`, after `pip install sourcespec==1.8 six` (SourceSpec 1.8 imports `six` without requiring it). (`pytest tests --oracle` also needs the other programs' oracles.)
 - **Current SciPy.** SourceSpec 1.8's `ssp_build_spectra` imports `scipy.integrate.cumtrapz`, which SciPy 1.14 removed. The tests supply `cumulative_trapezoid` under that name for the import only; a full SourceSpec run needs the same around its first import of `ssp_build_spectra` (for example `unittest.mock.patch.object(scipy.integrate, "cumtrapz", scipy.integrate.cumulative_trapezoid, create=True)`).
 - **Current Matplotlib.** Its `ssp_setup.configure` exits on Matplotlib 3.9 or newer. The tests build SourceSpec's configurations directly and never call it. For a full SourceSpec run with plotting off, wrap `configure` in `unittest.mock.patch.object(ssp_setup, "_check_library_versions")`.
@@ -167,7 +167,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 
 ## Differences from SourceSpec
 
-- One frequency grid for every spectrum (from `freq_min`), so spectra form one xarray Dataset.
+- One frequency grid for every spectrum (from `freqmin`), so spectra form one xarray Dataset.
 - Every sample of an even window enters the FFT (SourceSpec drops one and mislabels the frequencies).
 - Windows are not clipped to the trace: zero-padded, and refused when more than a quarter of the signal or noise window is outside.
 - A P window ends at the S pick, also when S follows P closely (SourceSpec's would then end before P).
@@ -192,6 +192,6 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 
 ## Limits
 
-Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitude, moment-tensor inversion, station-specific radiation patterns from focal mechanisms, attenuation models other than a constant t* per spectrum, a finite-bandwidth correction of the radiated energy below `energy_freq_min` (SourceSpec, too, corrects above the band only), station corrections and the Richter (1935) `−log A0` table.
+Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitude, moment-tensor inversion, station-specific radiation patterns from focal mechanisms, attenuation models other than a constant t* per spectrum, a finite-bandwidth correction of the radiated energy below `energy_freqmin` (SourceSpec, too, corrects above the band only), station corrections and the Richter (1935) `−log A0` table.
 
 ## References

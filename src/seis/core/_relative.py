@@ -347,13 +347,6 @@ def _text_codes(column: pd.Series) -> tuple[np.ndarray, pd.Series]:
     return codes, id_strings(pd.Series(uniques, dtype=object))
 
 
-def _located(t) -> pd.DataFrame:
-    """Reference origins with a time and an epicentre, in event order."""
-    origins = select.preferred_origins(t)
-    ok = origins["time"].notna() & origins["latitude"].notna()
-    return origins[ok & origins["longitude"].notna()]
-
-
 def _pair_code(values: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> np.ndarray:
     """The code of each pair of picks where both have it, else ``""``."""
     a, b = values[p1], values[p2]
@@ -491,14 +484,16 @@ def pick_pairs(
     """
     max_separation, min_links = check_pair_options(max_separation, min_links)
     t = tables.to_tables(catalog)
-    origins = _located(t)
-    no_depth = origins["depth"].isna().to_numpy()
+    origins, usable, missing = select.usable_origins(t)
+    # Only the depth is missing: worth a warning. An event without a time
+    # or an epicentre was never located.
+    located = ~(missing["time"] | missing["latitude"] | missing["longitude"])
     aw.warn_events(
         aw.EventSkippedWarning,
         "without an origin depth left out of the pairs",
-        origins.index[no_depth].astype(str).tolist(),
+        origins["event_id"][located & ~usable],
     )
-    origins = origins[~no_depth]
+    origins = origins[usable].set_index("event_id", drop=False)
     picks = select.phase_picks(t)
     none = np.zeros(0, np.int64)
     empty = PickPairs(picks.iloc[:0].reset_index(drop=True), np.zeros(0), none, none)
@@ -552,8 +547,8 @@ def catalog_differential_times(
     Differential travel times between event pairs from catalog picks.
 
     The pairs: every two events whose reference origins
-    (`seis.core.select.preferred_origins()`, which need a time, latitude,
-    longitude and depth; events without a depth are left out with an
+    (`seis.core.select.usable_origins()`: they need a time, latitude,
+    longitude and depth; events that lack only the depth are left out with an
     `seis.core.warnings.EventSkippedWarning`) lie within
     ``max_separation`` of each other, with the P and S phases picked at
     the same network and station by both events (the first pick of a
@@ -701,7 +696,7 @@ def event_numbers(catalog) -> dict[str, int]:
     1-based event numbers (catalog order) by event id of the tables: the
     resource id, ``x#2`` for the second event with id ``x`` (as the
     differential time tables name events), and
-    ``smi:local/seis/event/<digest>`` (from its content) for an event
+    ``smi:local/seis/tables/event/<digest>`` (from its content) for an event
     without one. ``catalog`` is an ObsPy or pydantic catalog or event.
     """
     keys = _objects.event_keys(tables.events_of(catalog))
@@ -714,7 +709,10 @@ def max_station_distance(catalog, coords: dict) -> float:
     reference origin of ``catalog`` and a station; ``coords`` maps station
     keys to (latitude, longitude).
     """
-    origins = _located(tables.to_tables(catalog))
+    origins, usable, _ = select.usable_origins(
+        tables.to_tables(catalog), ("time", "latitude", "longitude")
+    )
+    origins = origins[usable]
     if not len(origins) or not coords:
         return 0.0
     lat, lon = np.array(list(coords.values()), dtype=np.float64).reshape(-1, 2).T

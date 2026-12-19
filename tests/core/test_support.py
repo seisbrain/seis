@@ -22,7 +22,6 @@ from obspy.core import event as ev
 from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import seis
-from seis.core import _events as events
 from seis.core import _relative as relative
 from seis.core import select, to_obspy, traveltime, velocity
 from seis.core import tables as T
@@ -32,6 +31,7 @@ from seis.core.velocity import (
     layered_model,
     velocity_at,
 )
+from seis.test.reference import _events as events
 
 
 class TestEvents:
@@ -322,6 +322,26 @@ class TestRelative:
         involved = (full["event_id_1"] == gone) | (full["event_id_2"] == gone)
         assert len(dt) == (~involved).sum() > 0
         assert gone not in set(dt["event_id_1"]) | set(dt["event_id_2"])
+
+    @pytest.mark.parametrize("column", ["latitude", "longitude", "depth"])
+    def test_infinite_coordinates_are_skipped(self, small_synthetic, column):
+        """An infinite coordinate is none: its event is left out, as the
+        relocation programs leave it out (before, SciPy's "data must be
+        finite" stopped the call)."""
+        t = T.to_tables(small_synthetic.catalog)
+        full = relative.catalog_differential_times(t, max_separation=1e6)
+        origins = t.origins
+        origins.loc[0, column] = np.inf
+        gone = origins["event_id"][0]
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            dt = relative.catalog_differential_times(
+                t.replace(origins=origins), max_separation=1e6
+            )
+        assert len(w) == (column == "depth")
+        keep = (full["event_id_1"] != gone) & (full["event_id_2"] != gone)
+        pd.testing.assert_frame_equal(dt, full[keep].reset_index(drop=True))
+        assert 0 < len(dt) < len(full)
 
     def test_catalog_differential_times_brute_force(self):
         from seis.examples import make_synthetic

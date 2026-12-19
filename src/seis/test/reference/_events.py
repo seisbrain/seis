@@ -26,7 +26,6 @@ from obspy.core.event import (
 import seis
 from seis.core import _objects, select, tables
 from seis.core._keys import id_string
-from seis.core._uncertainty import standard_deviation
 from seis.core.times import to_utcdatetimes
 
 PICK_COLUMNS = [
@@ -48,11 +47,17 @@ PICK_COLUMNS = [
 
 
 def reference_origin(event: Event) -> Origin | None:
-    """Return the preferred origin of an event, else its last origin."""
-    origin = event.preferred_origin()
-    if origin is None and event.origins:
-        origin = event.origins[-1]
-    return origin
+    """
+    The event's preferred origin if it is one of the event's own origins
+    (by id), else its last origin, None without any: ObsPy's
+    ``preferred_origin`` follows the id to any origin in memory, even
+    another event's.
+    """
+    want = id_string(event.preferred_origin_id)
+    for origin in event.origins:
+        if want and id_string(origin.resource_id) == want:
+            return origin
+    return event.origins[-1] if event.origins else None
 
 
 def _none(values) -> list:
@@ -84,9 +89,9 @@ def pick_table(catalog, phases=("P", "S"), *, need_origin: bool = True) -> pd.Da
         ``event_index`` the event's position in ``catalog.events``. ``phase``
         is P or S; ``phase_hint`` is the pick's hint, or the phase of the
         reference origin's arrival that uses the pick. Missing text is None.
-        ``uncertainty`` is the shared derived uncertainty as one standard
-        deviation (`seis.core._uncertainty.standard_deviation()` of its
-        confidence level), as `seis.locate.nonlinloc.locate` takes it.
+        ``uncertainty`` is the pick's as one standard deviation
+        (`seis.core.select.pick_errors()`), as
+        `seis.locate.nonlinloc.locate` takes it.
 
         Rows come in catalog order: ``event_index`` never decreases, and every
         row has an event (no -1). Within an event, picks keep their order.
@@ -113,10 +118,7 @@ def pick_table(catalog, phases=("P", "S"), *, need_origin: bool = True) -> pd.Da
             "time": to_utcdatetimes(picks["time"].to_numpy()),
             "polarity": _none(picks["polarity"].tolist()),
             "onset": _none(picks["onset"].tolist()),
-            "uncertainty": standard_deviation(
-                picks["derived_uncertainty"].to_numpy(dtype=np.float64),
-                picks["confidence_level"].to_numpy(dtype=np.float64),
-            ),
+            "uncertainty": select.pick_errors(picks)[1],
             "time_weight": picks["time_weight"].to_numpy(dtype=np.float64),
         },
         columns=PICK_COLUMNS,

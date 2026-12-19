@@ -33,7 +33,7 @@ from hypodd_helpers import (
     write_hypodd_files,
 )
 from obspy import UTCDateTime
-from obspy.core.event import Arrival
+from obspy.core.event import Arrival, Pick
 from obspy.geodetics import gps2dist_azimuth
 from seis._seis import hypodd as _hypodd
 from shared import (
@@ -48,8 +48,9 @@ import seis.io as sio
 import seis.locate.hypodd as hypodd
 from seis.core import to_obspy
 from seis.core._relative import DT_COLUMNS, catalog_differential_times
-from seis.core.stations import station_table
+from seis.core.stations import channel_table, station_table
 from seis.core.velocity import layered_model
+from seis.core.warnings import StationPositionWarning
 from seis.examples import make_synthetic
 from seis.locate.hypodd import io
 from seis.test.reference import hypodd as reference
@@ -373,6 +374,72 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
     mine = mine[mine["station"] == code]
     assert len(mine)
     np.testing.assert_allclose(mine["travel_time_1"], expected, atol=1e-6)
+
+
+def test_moved_stations_match(noisy, tmp_path):
+    """A station whose first epoch is elsewhere: both programs place it
+    where the epoch of its data puts it, select the same pairs and
+    relocate alike, with picks and with a differential time table. A pick
+    of the old epoch that is no first arrival (PKP) does not place it, and
+    the picks of an event whose picks have no ids all count."""
+    table = channel_table(noisy.inventory)
+    first = table["station"] == table["station"][0]
+    start = min(e.preferred_origin().time for e in noisy.catalog) - 60
+    noisy = replace(noisy, catalog=to_obspy(noisy.catalog))
+    picks = noisy.catalog[0].picks
+    for origin in noisy.catalog[0].origins:
+        origin.arrivals = []
+    for pick in picks:
+        pick.resource_id = None
+    picks.insert(
+        0, Pick(time=start - 60, phase_hint="PKP", waveform_id=picks[0].waveform_id)
+    )
+    assert picks[0].waveform_id.station_code == table["station"][0]
+    old = table[first].assign(end_date=start.datetime)
+    old["latitude"] += 0.1
+    new = table.assign(start_date=table["start_date"].mask(first, start.datetime))
+    args = (noisy.catalog, pd.concat([old, new]), noisy.model)
+    kw = dict(BOTH, solver="lsqr")
+    ours = relocated(*args, **kw)
+    theirs = reference.relocate(*args, workdir=tmp_path, **kw)
+    # The caps of test_catalog_relocation_matches, whose run this is.
+    compare(ours, theirs, 2.1, 2.1)
+    here = io.read_stations(tmp_path / "station.dat")
+    assert len(here) == table["station"].nunique()
+    assert here["latitude"][0] == pytest.approx(table["latitude"][0], abs=1e-6)
+    dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
+    _ph2dt_rows(tmp_path, dt, noisy.catalog)
+    theirs = reference.relocate(
+        *args, catalog_dt=dt, workdir=tmp_path / "dt", **SMALL, solver="lsqr"
+    )
+    # Measured: 2.22 m horizontally and 0.95 m in depth, the same as without
+    # the move (dt.ct, written from the table, rounds its times to 1 ms).
+    compare(ours, theirs, 2.9, 2.1)
+    again = io.read_stations(tmp_path / "dt" / "station.dat")
+    pd.testing.assert_frame_equal(again, here)
+
+
+def test_data_without_channel_codes_match(noisy, tmp_path):
+    """Differential times without channel codes, as in dt.ct files, at
+    stations with two sensors 100 m apart in depth: both programs use them
+    all, at the first listed, and relocate as with one sensor."""
+    table = channel_table(noisy.inventory)
+    sensors = [table.assign(location="00"), table.assign(location="10", depth=100.0)]
+    both = pd.concat(sensors)
+    dt = hypodd.ph2dt_differential_times(noisy.catalog, table, **PH)
+    dt = dt.assign(location="", channel="")
+    args = (noisy.catalog, both, noisy.model)
+    kw = dict(SMALL, solver="lsqr")
+    with pytest.warns(StationPositionWarning, match="do not say which"):
+        ours = hypodd.relocate(*args, differential_times=dt, **kw)
+    with pytest.warns(StationPositionWarning, match="do not say which"):
+        theirs = reference.relocate(*args, catalog_dt=dt, workdir=tmp_path, **kw)
+    # The caps of test_moved_stations_match, whose table this is.
+    compare(ours, theirs, 2.9, 2.1)
+    here = io.read_stations(tmp_path / "station.dat")
+    np.testing.assert_allclose(
+        here["elevation"], table.drop_duplicates("station")["elevation"]
+    )
 
 
 def test_reference_reads_travel_time_columns(noisy, tmp_path):
@@ -812,7 +879,7 @@ class TestNumbering:
         cat = to_obspy(noisy.catalog)
         cat.events[1].resource_id = None
         numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
-        assert list(numbers)[1].startswith("smi:local/seis/event/")
+        assert list(numbers)[1].startswith("smi:local/seis/tables/event/")
 
 
 @pytest.mark.parametrize(

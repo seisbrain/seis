@@ -2,7 +2,7 @@
 //! crate ``seis-isola``).
 //!
 //! ``moment_tensors`` inverts one event. The records (``data``, station x
-//! 3 x time), weights (station x 3), bands (``freq_min``, ``freq_max``
+//! 3 x time), weights (station x 3), bands (``freqmin``, ``freqmax``
 //! per station), ``distance`` and ``noise`` are float64 arrays read as
 //! views without a copy. ``elementary`` is either a float64 array (trial
 //! source, station, 3, 6, time), also a view, or a callable
@@ -198,7 +198,7 @@ fn output<'py>(py: Python<'py>, o: Output) -> PyResult<Bound<'py, PyDict>> {
 /// ``bootstrap`` and ``jackknife`` solutions.
 #[pyfunction]
 #[pyo3(signature = (
-    data, elementary, weights, freq_min, freq_max, sampling_rate, *, distance=None,
+    data, elementary, weights, freqmin, freqmax, sampling_rate, *, distance=None,
     noise=None, n_points=None, chunk_points=None, _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -207,8 +207,8 @@ fn moment_tensors<'py>(
     data: &Bound<'py, PyAny>,
     elementary: &Bound<'py, PyAny>,
     weights: &Bound<'py, PyAny>,
-    freq_min: &Bound<'py, PyAny>,
-    freq_max: &Bound<'py, PyAny>,
+    freqmin: &Bound<'py, PyAny>,
+    freqmax: &Bound<'py, PyAny>,
     sampling_rate: f64,
     distance: Option<&Bound<'py, PyAny>>,
     noise: Option<&Bound<'py, PyAny>>,
@@ -221,8 +221,8 @@ fn moment_tensors<'py>(
     let mut a = Addresses::new(_debug_input_addresses);
     let data: PyReadonlyArray<'_, f64, Ix3> = array_arg(data, "data")?;
     let weights: PyReadonlyArray<'_, f64, Ix2> = array_arg(weights, "weights")?;
-    let fmin: PyReadonlyArray<'_, f64, Ix1> = array_arg(freq_min, "freq_min")?;
-    let fmax: PyReadonlyArray<'_, f64, Ix1> = array_arg(freq_max, "freq_max")?;
+    let fmin: PyReadonlyArray<'_, f64, Ix1> = array_arg(freqmin, "freqmin")?;
+    let fmax: PyReadonlyArray<'_, f64, Ix1> = array_arg(freqmax, "freqmax")?;
     let distance: Option<PyReadonlyArray<'_, f64, Ix1>> =
         distance.map(|d| array_arg(d, "distance")).transpose()?;
     let noise: Option<PyReadonlyArray<'_, f64, Ix3>> =
@@ -230,8 +230,8 @@ fn moment_tensors<'py>(
     let inputs = Inputs {
         data: a.view(&data, "data")?,
         weights: a.view(&weights, "weights")?,
-        freq_min: a.view(&fmin, "freq_min")?,
-        freq_max: a.view(&fmax, "freq_max")?,
+        freq_min: a.view(&fmin, "freqmin")?,
+        freq_max: a.view(&fmax, "freqmax")?,
         distance: a.view_opt(&distance, "distance")?,
         noise: a.view_opt(&noise, "noise")?,
         sampling_rate,

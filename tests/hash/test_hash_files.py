@@ -80,7 +80,7 @@ def test_fpfit_phase_is_read_as_hash_driver1_reads_it():
         "negative",
     )
     assert (first["network"], first["channel"], first["location"]) == ("", "", "")
-    assert first["resource_id"] == "smi:local/hash/pick/3143312/0"
+    assert first["resource_id"] == "smi:local/seis/hash/pick/3143312/0"
     assert picks["resource_id"].is_unique
     assert set(picks["onset"]) == {"impulsive", "emergent"}
     assert (picks["onset"] == "impulsive").sum() == (picks["weight"] == 0).sum()

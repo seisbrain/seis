@@ -11,21 +11,23 @@ import xarray as xr
 
 import seis.io as sio
 from seis._seis import real as _real
+from seis.associate._picks import (
+    new_associations,
+    prepare,
+    relative_inputs,
+    usable_picks,
+)
 from seis.associate.real._warnings import MissingStationWarning, PickSkippedWarning
 from seis.citations import cite
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._checks import as_1d, require_columns
 from seis.core._params import Defaults, reject_unknown
-from seis.core.geo import gps2dist_azimuth
-from seis.core.select import PHASE_CODES, phase_kind
 from seis.core.stations import (
-    StationLookup,
     StationsLike,
     receiver_elevation,
-    warn_split_positions,
 )
-from seis.core.times import from_seconds, seconds_since, to_datetime64
+from seis.core.times import from_seconds
 from seis.core.velocity import check_layered_model
 
 DEFAULTS = Defaults(dict(_real.DEFAULTS))
@@ -499,31 +501,6 @@ def _as_index(x, name: str) -> np.ndarray:
     return out
 
 
-def _usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    The phase kind (`seis.core.select.phase_kind()`), the time
-    (`seis.core.times.to_datetime64()`) and whether each pick can be
-    associated (a P or S first arrival with a time); `_warn_skipped()`
-    warns of the others.
-    """
-    kind = phase_kind(hints)
-    ns = to_datetime64(times)
-    ok = (kind != "") & ~np.isnat(ns)
-    return kind, ns, ok
-
-
-def _pick_inputs(kind, ns, use) -> tuple[np.ndarray, np.ndarray, np.datetime64]:
-    """The pick times (s after midnight UTC of the earliest used pick's
-    day), the phase codes, and that reference time."""
-    if use.any():
-        reference = ns[use].min().astype("datetime64[D]").astype("datetime64[ns]")
-    else:
-        reference = np.datetime64(0, "ns")
-    seconds = np.where(use, seconds_since(ns, reference), 0.0)
-    phase = np.where(kind == "S", PHASE_CODES["S"], PHASE_CODES["P"]).astype(np.int64)
-    return seconds, phase, reference
-
-
 def _weights(picks: pd.DataFrame) -> np.ndarray:
     """The weight of each pick: its ``probability``, else 1."""
     if "probability" not in picks.columns:
@@ -613,7 +590,7 @@ def associate_tables(
         dup = sorted(set(index[index.duplicated()]))
         raise ValueError(f"station ids must be unique; repeated: {dup}")
     picks = picks.reset_index(drop=True)
-    kind, ns, ok = _usable_picks(picks["phase"], picks["time"])
+    kind, ns, ok = usable_picks(picks["phase"], picks["time"])
     pick_ids = picks["station"].astype(str)
     station = index.get_indexer(pick_ids)
     aw.warn_events(
@@ -623,7 +600,7 @@ def associate_tables(
         noun="station(s) with picks",
     )
     use = ok & (station >= 0)
-    seconds, phase, reference = _pick_inputs(kind, ns, use)
+    seconds, phase, reference = relative_inputs(kind, ns, use, midnight=True)
     _warn_skipped(picks["phase"], ~ok, use & _legacy(settings) & (seconds > _MAXTIME))
     # the stations with picks, as `associate()` takes them (the defaults
     # of the search grid and cutoff come from them)
@@ -678,24 +655,6 @@ def associate_tables(
     )
     picked = picks.set_flags(allows_duplicate_labels=True).iloc[rows]
     return events, pd.concat([assignments, picked.reset_index(drop=True)], axis=1)
-
-
-def _receivers(picks: pd.DataFrame, stations) -> tuple[pd.DataFrame, pd.Series]:
-    """
-    ``picks`` joined to their receivers' coordinates (NaN without one), as
-    `seis.core.select.join_stations()` joins them, and the station key of
-    each pick: ``NET.STA.LOC`` of its receiver's channel, else of the pick.
-    """
-    lookup = StationLookup(stations)
-    pos = lookup.resolve(picks, picks["time"])
-    ch = lookup.channels
-    joined = picks.copy()
-    for col in ("latitude", "longitude", "elevation", "depth"):
-        joined[col] = np.append(ch[col].to_numpy(dtype=np.float64), np.nan)[pos]
-    own = picks["network"] + "." + picks["station"] + "." + picks["location"]
-    codes = ch["network"] + "." + ch["station"] + "." + ch["location"]
-    found = np.append(codes.to_numpy(dtype=object), "")[pos]
-    return joined, pd.Series(np.where(pos >= 0, found, own), index=picks.index)
 
 
 def _station_codes(keys: list[str]) -> tuple[list[str], list[str]]:
@@ -906,41 +865,24 @@ def associate(
     keywords = DEFAULTS.collect(locals(), _KEYWORDS)
     settings = _check_model_params({**params, **keywords}, "associate")
     model, attrs = _model(velocity_model, _legacy(settings))
-    require_columns(
-        picks,
-        ("network", "station", "location", "channel", "phase_hint", "time"),
-        "picks",
+    prepared = prepare(picks, stations, MissingStationWarning)
+    picks, use = prepared.picks, prepared.use
+    seconds, phase, reference = relative_inputs(
+        prepared.kind, picks["time"].to_numpy(), use, midnight=True
     )
-    picks = picks.reset_index(drop=True)
-    for col in ("network", "station", "location", "channel"):
-        picks[col] = picks[col].astype(object).where(picks[col].notna(), "").astype(str)
-    kind, ns, ok = _usable_picks(picks["phase_hint"], picks["time"])
-    joined, keys = _receivers(picks, stations)
-    has_coords = joined["latitude"].notna().to_numpy()
-    aw.warn_events(
-        MissingStationWarning,
-        "without coordinates left out",
-        (picks["network"] + "." + picks["station"])[ok & ~has_coords],
-        noun="station(s) with picks",
-    )
-    use = ok & has_coords
-    seconds, phase, reference = _pick_inputs(kind, ns, use)
-    _warn_skipped(
-        picks["phase_hint"], ~ok, use & _legacy(settings) & (seconds > _MAXTIME)
-    )
-    warn_split_positions(keys[use], joined[use], "network, station and location")
-    first = joined[use].assign(key=keys[use]).drop_duplicates("key")
+    late = use & _legacy(settings) & (seconds > _MAXTIME)
+    _warn_skipped(picks["phase_hint"], ~prepared.usable, late)
+    first = prepared.stations
     ids = first["key"].tolist()
     if len(ids) == 0:
         return T.EventTables()
-    station = pd.Index(ids).get_indexer(keys).astype(np.int64)
     network, code = _station_codes(ids)
     out = _real.associate(
         first["latitude"].to_numpy(dtype=np.float64),
         first["longitude"].to_numpy(dtype=np.float64),
         np.ascontiguousarray(receiver_elevation(first), dtype=np.float64),
         seconds[use],
-        station[use],
+        prepared.station[use],
         phase[use],
         _weights(picks)[use],
         model=model,
@@ -948,55 +890,29 @@ def associate(
         station_code=code,
         **{**attrs, **settings},
     )
-    rows = np.flatnonzero(use)[out["pick_row"]]
-    return _tables(out, picks, ns, reference, kind, joined, rows)
-
-
-def _tables(out, picks, ns, reference, kind, joined, rows) -> T.EventTables:
-    """The event tables of the associated events (``rows``: the pick row
-    of each assignment)."""
-    n = len(out["time"])
-    ev = out["pick_event"]
-    lat, lon = out["latitude"], out["longitude"]
-    pairs = pd.DataFrame(
-        {"event": ev, "station": out["pick_station"]}
-    ).drop_duplicates()
-    n_stations = np.bincount(pairs["event"].to_numpy(), minlength=n)
-    _, az, _ = gps2dist_azimuth(
-        np.asarray(lat)[ev],
-        np.asarray(lon)[ev],
-        joined["latitude"].to_numpy(dtype=float)[rows],
-        joined["longitude"].to_numpy(dtype=float)[rows],
-    )
-    az = np.asarray(az, dtype=float)
-    origins = T.new_rows(
-        "origins",
+    event = out["pick_event"]
+    origins, arrivals = new_associations(
         "real",
-        time=from_seconds(out["time"], reference),
-        latitude=lat,
-        longitude=lon,
+        prepared,
+        reference,
+        time=out["time"],
+        latitude=out["latitude"],
+        longitude=out["longitude"],
         depth=out["depth"],
-        evaluation_mode=["automatic"] * n,
-        associated_phase_count=out["n_picks"].astype(float),
-        used_phase_count=out["n_picks"].astype(float),
-        associated_station_count=np.asarray(n_stations, dtype=float),
-        used_station_count=np.asarray(n_stations, dtype=float),
+        n_picks=out["n_picks"],
+        event=event,
+        pick=np.flatnonzero(use)[out["pick_row"]],
+        residual=out["pick_residual"],
+    )
+    origins = origins.assign(
+        used_station_count=origins["associated_station_count"],
         standard_error=out["rms"],
         # the gap of the origin's own arrivals (REAL's is of the grid node's)
-        azimuthal_gap=_gaps(ev, az, n),
+        azimuthal_gap=_gaps(event, arrivals["azimuth"], len(origins)),
     )
-    return T.new_events(
-        "real",
-        origins,
-        picks.assign(time=ns),
-        arrival_origin=ev,
-        arrival_pick=rows,
-        phase=kind[rows],
-        time_residual=out["pick_residual"],
-        # QuakeML's degrees, REAL's arc
-        distance=out["pick_distance"] / _M_PER_DEGREE,
-        azimuth=az,
-    )
+    # QuakeML's degrees, REAL's arc
+    arrivals["distance"] = out["pick_distance"] / _M_PER_DEGREE
+    return T.new_events("real", origins, picks, **arrivals)
 
 
 def _gaps(event: np.ndarray, azimuth: np.ndarray, n: int) -> np.ndarray:

@@ -70,8 +70,8 @@ def run_seis(case, inputs, threads):
         np.full(n, n0),
         np.full(n, n0 + (N - 1) / RATE),
         np.full(n, -1),
-        freq_min=FMIN,
-        freq_max=FMAX,
+        freqmin=FMIN,
+        freqmax=FMAX,
         smooth_width=SMOOTH,
     )
     one = np.ones(n)

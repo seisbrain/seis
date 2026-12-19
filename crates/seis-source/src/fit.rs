@@ -192,8 +192,8 @@ impl FitParams {
         non_negative("spreading_exponent", self.spreading_exponent)?;
         positive("spreading_cutoff", self.spreading_cutoff)?;
         positive("free_surface", self.free_surface)?;
-        positive("radiation_p", self.radiation_p)?;
-        positive("radiation_s", self.radiation_s)?;
+        positive("p_radiation", self.radiation_p)?;
+        positive("s_radiation", self.radiation_s)?;
         if let Some(k) = self.radius_constant {
             positive("radius_constant", k)?;
         }
@@ -220,8 +220,8 @@ impl FitParams {
             positive("max_misfit", m)?;
         }
         for (name, v) in [
-            ("energy_freq_min", self.energy_freq_min),
-            ("energy_freq_max", self.energy_freq_max),
+            ("energy_freqmin", self.energy_freq_min),
+            ("energy_freqmax", self.energy_freq_max),
         ] {
             if let Some(v) = v {
                 non_negative(name, v)?;
@@ -231,7 +231,7 @@ impl FitParams {
             && b <= a
         {
             return Err(SourceError::invalid(
-                "energy_freq_max must be above energy_freq_min",
+                "energy_freqmax must be above energy_freqmin",
             ));
         }
         Ok(())
@@ -860,7 +860,7 @@ pub fn fit_spectra(x: &FitInputs<'_>, p: &FitParams) -> Result<Vec<Fit>> {
             ("source_shear_velocity", x.source_shear_velocity.len()),
             ("station_density", x.station_density.len()),
             ("station_velocity", x.station_velocity.len()),
-            ("radiation_pattern", x.radiation.len()),
+            ("radiation", x.radiation.len()),
         ],
     )?;
     if x.frequency.iter().any(|f| !(f.is_finite() && *f > 0.0))

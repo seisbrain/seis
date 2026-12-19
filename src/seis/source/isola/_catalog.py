@@ -20,7 +20,7 @@ from seis.core._keys import obsplus_schema
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
-from seis.core.select import reference_origins
+from seis.core.select import usable_origins
 from seis.core.stations import StationLookup, split_positions
 from seis.source.isola._warnings import (
     EventSkippedWarning,
@@ -40,14 +40,14 @@ COMPONENTS = "ZNE"
 ELEMENTS = ("Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp")
 
 #: The columns of ``station_settings`` beyond network and station, and
-#: their defaults (None: the function's ``freq_min`` or ``freq_max``).
+#: their defaults (None: the function's ``freqmin`` or ``freqmax``).
 STATION_SETTINGS = {
     "use_z": True,
     "use_n": True,
     "use_e": True,
     "weight": 1.0,
-    "freq_min": None,
-    "freq_max": None,
+    "freqmin": None,
+    "freqmax": None,
 }
 
 #: Sub-sample misalignment (fraction of a sample) allowed between the
@@ -62,7 +62,7 @@ ALIGNMENT = 0.01
 #: 1.9 at 2 Hz; four windows, 1.26 and 1.44, and 1.33 on velocity records
 #: at 1 Hz (`tests/isola/test_isola_calibration.py`).
 #: What matters is a tenth of the record against the noise's correlation,
-#: about ``sampling_rate / (freq_max - freq_min)`` samples.
+#: about ``sampling_rate / (freqmax - freqmin)`` samples.
 NOISE_WINDOWS = 4
 
 
@@ -71,16 +71,13 @@ def origins(tables: T.EventTables) -> pd.DataFrame:
     The reference origin of each event with a time, latitude, longitude
     and depth (m); the others are left out with one `EventSkippedWarning`.
     """
-    ref = reference_origins(tables)
-    ok = ref["found"].to_numpy() & ref["time"].notna().to_numpy()
-    for col in ("latitude", "longitude", "depth"):
-        ok &= np.isfinite(ref[col].to_numpy(dtype=np.float64))
+    ref, usable, _ = usable_origins(tables)
     aw.warn_events(
         EventSkippedWarning,
         "have no reference origin with a time, position and depth",
-        ref.loc[~ok, "event_id"],
+        ref.loc[~usable, "event_id"],
     )
-    return ref[ok].reset_index(drop=True)
+    return ref[usable].reset_index(drop=True)
 
 
 def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None:
@@ -111,7 +108,7 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
             out[name] = np.nan if default is None else default
     for name in ("use_z", "use_n", "use_e"):
         out[name] = out[name].astype(bool)
-    for name in ("weight", "freq_min", "freq_max"):
+    for name in ("weight", "freqmin", "freqmax"):
         out[name] = pd.to_numeric(out[name]).astype(np.float64)
     w = out["weight"].to_numpy()
     if not np.all(np.isfinite(w) & (w >= 0)):
@@ -202,8 +199,8 @@ class Records:
     data: np.ndarray
     noise: np.ndarray | None
     weights: np.ndarray
-    freq_min: np.ndarray
-    freq_max: np.ndarray
+    freqmin: np.ndarray
+    freqmax: np.ndarray
     start: np.ndarray
     channels: list[tuple[str, str, str, str]]
     sampling_rate: float
@@ -302,8 +299,8 @@ def records(
     *,
     window_length: float | None,
     window_samples: int,
-    freq_min: float,
-    freq_max: float,
+    freqmin: float,
+    freqmax: float,
     noise: bool,
     noise_duration: float | None,
     datum: float | None,
@@ -338,7 +335,7 @@ def records(
         wanted = list(zip(settings["network"], settings["station"], strict=True))
     else:
         wanted = list(by_station)
-    live = epoch_channels(lookup.channels, origin_ns)
+    live = lookup.open_at(origin_ns)
     live_stations = set(zip(live["network"], live["station"], strict=True))
     rate = None
     chosen = []
@@ -419,8 +416,17 @@ def records(
                     f"a window is {data[0].shape[-1]})"
                 )
     table = lookup.channels.iloc[rows].reset_index(drop=True)
-    ground = np.nan_to_num(table["elevation"].to_numpy(dtype=np.float64))
-    burial = np.nan_to_num(table["depth"].to_numpy(dtype=np.float64))
+    # (a missing elevation or burial depth is 0)
+    ground, burial = (
+        table[c].fillna(0.0).to_numpy(dtype=np.float64) for c in ("elevation", "depth")
+    )
+    infinite = np.flatnonzero(~np.isfinite(ground - burial))
+    if len(infinite):
+        i = infinite[0]
+        raise ValueError(
+            f"station {table['network'][i]}.{table['station'][i]}: the elevation "
+            f"({ground[i]} m) and burial depth ({burial[i]} m) must be finite"
+        )
     top = ground if datum is None else np.full(len(table), float(datum))
     if receiver_depth is None:
         depth = top - (ground - burial)
@@ -437,8 +443,8 @@ def records(
     table["top"] = top
     table["receiver_depth"] = depth
     weights = np.ones((len(table), 3))
-    fmin = np.full(len(table), float(freq_min))
-    fmax = np.full(len(table), float(freq_max))
+    fmin = np.full(len(table), float(freqmin))
+    fmax = np.full(len(table), float(freqmax))
     if settings is not None:
         s = settings.set_index(["network", "station"]).loc[
             list(zip(table["network"], table["station"], strict=True))
@@ -447,15 +453,15 @@ def records(
             s[["use_z", "use_n", "use_e"]].to_numpy(dtype=np.float64)
             * s["weight"].to_numpy()[:, None]
         )
-        fmin = np.where(s["freq_min"].isna(), fmin, s["freq_min"].to_numpy())
-        fmax = np.where(s["freq_max"].isna(), fmax, s["freq_max"].to_numpy())
+        fmin = np.where(s["freqmin"].isna(), fmin, s["freqmin"].to_numpy())
+        fmax = np.where(s["freqmax"].isna(), fmax, s["freqmax"].to_numpy())
     return Records(
         stations=table,
         data=np.ascontiguousarray(np.stack(data)),
         noise=_last_common(noise_rows) if noise else None,
         weights=np.ascontiguousarray(weights),
-        freq_min=np.ascontiguousarray(fmin, dtype=np.float64),
-        freq_max=np.ascontiguousarray(fmax, dtype=np.float64),
+        freqmin=np.ascontiguousarray(fmin, dtype=np.float64),
+        freqmax=np.ascontiguousarray(fmax, dtype=np.float64),
         start=np.asarray(start, dtype=np.float64),
         channels=used,
         sampling_rate=float(rate),
@@ -533,15 +539,6 @@ def rows_of(table: pd.DataFrame) -> Iterable[Any]:
     return table.itertuples(index=False)
 
 
-def epoch_channels(channels: pd.DataFrame, time_ns: int) -> pd.DataFrame:
-    """The channels of a channel table whose epoch contains ``time_ns``
-    (ns since 1970; the end excluded, as `StationLookup`)."""
-    t = pd.Timestamp(time_ns, unit="ns")
-    start, end = channels["start_date"], channels["end_date"]
-    live = (start.isna() | (start <= t)) & (end.isna() | (end > t))
-    return channels[live.to_numpy()]
-
-
 __all__ = [
     "COMPONENTS",
     "DEPTH_OFFSETS",
@@ -551,7 +548,6 @@ __all__ = [
     "Records",
     "check_station_settings",
     "check_trial_sources",
-    "epoch_channels",
     "geometry",
     "moment_tensor",
     "origins",

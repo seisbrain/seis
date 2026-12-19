@@ -139,11 +139,11 @@ impl SpectraParams {
             )));
         }
         positive("smooth_width", self.smooth_width)?;
-        positive("freq_min", self.freq_min)?;
-        positive("freq_max", self.freq_max)?;
+        positive("freqmin", self.freq_min)?;
+        positive("freqmax", self.freq_max)?;
         if self.freq_max <= self.freq_min {
             return Err(SourceError::invalid(format!(
-                "freq_max ({}) must be above freq_min ({})",
+                "freqmax ({}) must be above freqmin ({})",
                 self.freq_max, self.freq_min
             )));
         }

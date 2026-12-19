@@ -23,6 +23,7 @@ up to 10.5 m).
 
 from __future__ import annotations
 
+import dataclasses
 import gzip
 import shutil
 import warnings
@@ -210,6 +211,19 @@ def test_cuts_leave_events_out(dataset):
     ref, new = run_both(dataset, noisy_dts(dataset, 0.01, seed=4), kw)
     n = assert_same(ref, new)
     assert 2 <= n < len(dataset.catalog), n
+
+
+def test_events_without_a_depth_are_left_out_by_both(dataset):
+    """An event without a depth takes part in neither program: the others
+    relocate alike, and it is returned unchanged. Before, the reference
+    wrapper gave the original a depth of 0."""
+    cat = to_obspy(dataset.catalog)
+    cat[3].preferred_origin().depth = None
+    ds = dataclasses.replace(dataset, catalog=cat)
+    kw, noise, tol = CASES["defaults"]
+    ref, new = run_both(ds, noisy_dts(dataset, noise), kw)
+    assert assert_same(ref, new, tol) >= 8
+    assert len(ref[3].origins) == len(new[3].origins) == 1
 
 
 def test_bootstrap_matches_reference_statistically(dataset):

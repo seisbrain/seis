@@ -1890,20 +1890,17 @@ fn solve_iteration(
                 g.push_row(row)?;
             }
             let norms = g.column_norms();
-            let scale = inv(&norms);
-            g.scale_columns(&scale);
-            // Mean-shift constraint: sum over events of each adjustment is
-            // zero, each row weighted by the mean column norm of its
-            // component so that it carries the weight of a typical column.
+            // Mean-shift constraint (equation 8): the sum over the events
+            // of each adjustment, in km and s, is zero with weight 1, as
+            // the original's (black-box finding, PORTING.md, *Mean-shift
+            // constraint*).
             for c in 0..4 {
-                let mean_norm = mean_of(&act, |k| norms[col_of[k] + c]);
-                let row: Vec<(usize, f64)> = act
-                    .iter()
-                    .map(|&k| (col_of[k] + c, mean_norm * scale[col_of[k] + c]))
-                    .collect();
+                let row: Vec<(usize, f64)> = act.iter().map(|&k| (col_of[k] + c, 1.0)).collect();
                 g.push_row(&row)?;
                 d.push(0.0);
             }
+            let scale = inv(&g.column_norms());
+            g.scale_columns(&scale);
             let s = svd_solve(&g, &d, SVD_RCOND)?;
             // Variance of the weighted data residuals (eq. 13).
             let pred = g.matvec(&s.x);
@@ -3042,7 +3039,8 @@ mod tests {
         ] {
             cc.push(rows, dt, w, ph, otc);
         }
-        let mut cfg = config(Solver::Svd, DataTypes::Cross, vec![set(1, 0.0)]);
+        // (With SVD the constraint's weight, 1, now bounds the steps.)
+        let mut cfg = config(Solver::Lsqr, DataTypes::Cross, vec![set(1, 0.0)]);
         cfg.obs_cc = 1;
         cfg.max_dist = 43.1;
         cfg.min_ds = 10.0;

@@ -57,10 +57,13 @@
 //! distance taper of WDCC and WDCT after the first successful iteration
 //! (PORTING.md, *Distance cutoff*), the only change to them; with them the
 //! `synthetic_50_both` fixture and the example1 svd and lsqr pins of
-//! `SEIS_HYPODD_GOLDEN_DIR` were rewritten. The other fixtures were
-//! written by this file at commit cf4edaf (copied into its `tests/`) and
-//! are the same bytes after the migration onto the shared core. The
-//! committed digests are 64-bit hashes, not data.
+//! `SEIS_HYPODD_GOLDEN_DIR` were rewritten. Those of example1 svd and
+//! synthetic 40 svd, the SVD cases, changed again with the weight of the
+//! mean-shift rows (PORTING.md, *Mean-shift constraint*), with the
+//! `synthetic_40_svd` fixture and the example1 svd pins. The other
+//! fixtures were written by this file at commit cf4edaf (copied into its
+//! `tests/`) and are the same bytes after the migration onto the shared
+//! core. The committed digests are 64-bit hashes, not data.
 
 mod common;
 
@@ -86,11 +89,11 @@ use seis_testsupport::{exact_golden, fnv, note, read_gz, write_gz};
 const GOLDEN: &[(&str, u64)] = &[
     ("example1 dt.ct", 0x6451e76aa4b14b8c),
     ("example2 dt.ct", 0x6c459aede3da6bbd),
-    ("example1 svd", 0x8d421f2222d06dd5),
+    ("example1 svd", 0x259769d21d434666),
     ("example1 lsqr", 0x9cfb885a571a2363),
     ("synthetic 40 ph2dt", 0x21d5c9a5f307f220),
     ("synthetic 40 dt.ct", 0xfb06ae4bc94185ee),
-    ("synthetic 40 svd", 0xf7369c875c03935f),
+    ("synthetic 40 svd", 0x55ce06401beae217),
     ("synthetic 150 ph2dt", 0x0dfc93af78b6abbc),
     ("synthetic 150 dt.ct", 0x1bff853568b31198),
     ("synthetic 150 lsqr", 0xfee3e897315a1bcd),

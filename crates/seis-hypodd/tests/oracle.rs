@@ -760,12 +760,12 @@ fn example1_hypodd_svd_matches_oracle() {
     eprintln!("example1 SVD: {s:?} {c:?}");
     // Caps by the rule of PORTING.md (1.3 x measured; for printed
     // quantities at least measured + one print unit + 5%). Measured: RMS
-    // 0.30 / 0.75 m, max 0.53 / 1 m (horizontal positions print to 0.1 m,
+    // 0.30 / 0.35 m, max 0.53 / 1 m (horizontal positions print to 0.1 m,
     // depths to 1 m; before the distance taper 2.12 / 3.98 m and 3.48 /
     // 11 m); origin times 5.0 ms beyond half the print resolution (1 ms);
     // counts 2.5%; RMS columns 1 ms (printed to 1 ms).
     assert!(
-        s.rms_h < 0.41 && s.rms_z < 1.8 && s.max_h < 0.69 && s.max_z < 2.05,
+        s.rms_h < 0.41 && s.rms_z < 1.4 && s.max_h < 0.69 && s.max_z < 2.05,
         "{s:?}"
     );
     assert!(
@@ -773,7 +773,7 @@ fn example1_hypodd_svd_matches_oracle() {
         "{c:?}"
     );
     // Errors after five sets: single ratios spread with the locations
-    // (measured 0.9847 to 1.0112, 0.984 to 1.157 before the distance
+    // (measured 0.9845 to 1.0110, 0.984 to 1.157 before the distance
     // taper; caps 1.3 x the deviations from 1); example1_svd_error_scale
     // pins the scale.
     let ratios = error_ratios(&oracle, &port, 0.0);
@@ -784,12 +784,12 @@ fn example1_hypodd_svd_matches_oracle() {
     );
     assert_eq!(ratios.len(), 48);
     assert!(
-        ratios.iter().all(|r| (0.980..1.0146).contains(r)),
+        ratios.iter().all(|r| (0.9798..1.0143).contains(r)),
         "{ratios:?}"
     );
     // The first four iterations agree to the print precision (measured RMS
-    // up to 0.40 m horizontally and 0.71 m in depth; bounds 35% above).
-    first_iterations_agree(&dir, "hypoDD.inp", &[(0.55, 0.96); 4], 16);
+    // up to 0.40 m horizontally and 0.50 m in depth; bounds 35% above).
+    first_iterations_agree(&dir, "hypoDD.inp", &[(0.54, 0.68); 4], 16);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -820,7 +820,7 @@ fn error_ratios(oracle: &RelocTable, port: &Port, min: f64) -> Vec<f64> {
 /// programs have the same system, so the error ratios are uniform. Their
 /// median distinguishes 1.96 from 2 sigma and M - 4N from M degrees of
 /// freedom (2% and 1%). All 48 errors exceed 5 m, so that their rounding
-/// to 0.1 m stays under 1%; the ratios lie within 0.2% of 1.
+/// to 0.1 m stays under 1%; the ratios lie within 0.15% of 1.
 #[test]
 fn example1_svd_error_scale() {
     require!(binary("hypoDD"), "hypoDD binary");
@@ -835,10 +835,10 @@ fn example1_svd_error_scale() {
     eprintln!("example1 SVD, one iteration: error ratios {ratios:?}");
     assert_eq!(ratios.len(), 48);
     let median = ratios[ratios.len() / 2];
-    // Measured: median 1.00027, all within 0.00198 of 1; caps 1.3 x.
-    assert!((median - 1.0).abs() < 0.00036, "{median}");
+    // Measured: median 1.00028, all within 0.00142 of 1; caps 1.3 x.
+    assert!((median - 1.0).abs() < 0.00037, "{median}");
     assert!(
-        ratios.iter().all(|r| (r - 1.0).abs() < 0.0026),
+        ratios.iter().all(|r| (r - 1.0).abs() < 0.00185),
         "{ratios:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -1096,13 +1096,13 @@ fn synthetic_catalog_matches_oracle() {
         // and its depth is the least constrained quantity. Caps by the rule
         // of PORTING.md, with print units of 0.1 m horizontally (1e-6
         // degrees), 1 m in depth and 1 ms in time; counts (measured equal)
-        // within 1%. Measured, SVD: centroid 0.021 / 0.022 / 0 m, relative
-        // RMS 0.377 / 0 m, max 0.618 / 0 m, times 3 ms beyond half the
+        // within 1%. Measured, SVD: centroid 0.007 / 0.022 / 0 m, relative
+        // RMS 0.384 / 0 m, max 0.630 / 0 m, times 3 ms beyond half the
         // print resolution, RMS columns equal. LSQR: centroid 0.088 / 0.053
         // / 0.8 m, relative RMS 0.400 / 0.4 m, max 0.653 / 0.8 m, 3 ms,
         // RMS columns equal.
         let (centroid, rms, max) = if solver == Solver::Svd {
-            ([0.13, 0.13, 1.05], [0.5, 1.05], [0.81, 1.05])
+            ([0.13, 0.13, 1.05], [0.5, 1.05], [0.82, 1.05])
         } else {
             ([0.2, 0.2, 1.85], [0.52, 1.45], [0.85, 1.85])
         };
@@ -1572,5 +1572,113 @@ fn equal_clusters_match_oracle() {
             assert!(tapers > 100, "{name}, {who}: {tapers}");
         }
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The four mean-shift rows of the SVD system (black-box finding,
+/// PORTING.md, *Mean-shift constraint*): three events recorded by twelve
+/// stations 80 to 160 km away, with pick errors of 0.2 s, so that the data
+/// hold the cluster's centroid weakly and the rows' weight sets how far it
+/// moves. After one iteration the locations, the centroid's shift in depth
+/// and the errors, that of the origin time included, must match.
+#[test]
+fn three_events_svd_match_oracle() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let dir = scratch("three-events");
+    let cfg = SyntheticConfig {
+        n_events: 3,
+        n_stations: 12,
+        station_distance: (80.0, 160.0),
+        cluster_radius: 3.0,
+        location_error: 1.0,
+        pick_noise: 0.2,
+        ..Default::default()
+    };
+    let s = generate(&cfg).unwrap();
+    let files: [(&str, String); 3] = [
+        (
+            "station.dat",
+            format_stations(&s.stations.code, s.stations.view()).unwrap(),
+        ),
+        ("event.dat", format_events(s.catalog.view()).unwrap()),
+        (
+            "dt.ct",
+            format_dt_ct(
+                s.catalog_dt().view(),
+                Col::from(&s.catalog.id[..]),
+                &s.stations.code,
+            )
+            .unwrap(),
+        ),
+    ];
+    for (name, text) in &files {
+        write_file(dir.join(name), text).unwrap();
+    }
+    let control = HypoddControl {
+        files: HypoddFiles {
+            dt_ct: Some("dt.ct".into()),
+            events: Some("event.dat".into()),
+            stations: Some("station.dat".into()),
+            loc: Some("hypoDD.loc".into()),
+            reloc: Some("hypoDD.reloc".into()),
+            ..Default::default()
+        },
+        config: HypoddConfig {
+            data: DataTypes::Catalog,
+            solver: Solver::Svd,
+            iterations: vec![IterationSet {
+                niter: 1,
+                ..Default::default()
+            }],
+            cluster: 1,
+            ..HypoddConfig::new(cfg.model.clone())
+        },
+    };
+    write_file(dir.join("three.inp"), &format_hypodd_inp(&control)).unwrap();
+    let (oracle, port) = run_both(&dir, "three.inp");
+    assert_eq!(oracle.id.len(), 3);
+    let d = stats(&location_differences(&oracle, &port.reloc));
+    let ratios = error_ratios(&oracle, &port, 0.0);
+    // The log prints the centroid before and after the iteration to 1e-6
+    // km, and the mean errors of x, y, z (m) and the origin time (ms) in
+    // fields of seven characters.
+    let log = String::from_utf8_lossy(&std::fs::read(dir.join("hypoDD.log")).unwrap()).into_owned();
+    let centroid: Vec<f64> = log
+        .lines()
+        .filter(|l| l.to_lowercase().contains("centroid at:"))
+        .map(|l| l.split_whitespace().last().unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(centroid.len(), 2, "{log}");
+    let shift = (centroid[1] - centroid[0]) * 1000.0;
+    let errors = log
+        .lines()
+        .skip_while(|l| !l.contains("mean 2sig-error"))
+        .nth(1)
+        .unwrap();
+    let time_error: f64 = errors[21..28].trim().parse().unwrap();
+    // (The port's offsets are from the centroid the iteration starts at.)
+    let ours = port.events.z.iter().sum::<f64>() / 3.0;
+    let our_time_error = 1000.0 * port.log.mean_et[0];
+    eprintln!(
+        "three events: {d:?}; centroid depth shift {shift:.3} m, port {ours:.4}; errors {ratios:.5?}; \
+         mean time error {time_error} ms, port {our_time_error:.4}"
+    );
+    // Caps by the rule of PORTING.md. Measured: RMS 0.24 / 0 m, max 0.33 /
+    // 0 m; the centroid's shift within 1.7 mm, errors within 0.011%, the
+    // time error within 0.003 ms.
+    assert!(
+        d.rms_h < 0.35 && d.rms_z < 1.05 && d.max_h < 0.44 && d.max_z < 1.05,
+        "{d:?}"
+    );
+    assert!((shift - ours).abs() < 2.8e-3, "{shift} {ours}");
+    assert_eq!(ratios.len(), 9);
+    assert!(
+        ratios.iter().all(|r| (r - 1.0).abs() < 1.5e-4),
+        "{ratios:?}"
+    );
+    assert!(
+        (time_error - our_time_error).abs() < 0.11,
+        "{time_error} {our_time_error}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -35,13 +35,13 @@ $$
 \mathbf{W}\mathbf{G}\,\Delta\mathbf{m} = \mathbf{W}\mathbf{d},
 $$
 
-where $\mathbf{G}$ ($M \times 4N$, for $M$ differential times and $N$ events) holds the partial derivatives, $\mathbf{d}$ the double differences (s), $\Delta\mathbf{m}$ the changes $(\Delta x, \Delta y, \Delta z, \Delta t_0)$ of every event, and $\mathbf{W}$ the diagonal matrix of the weights $w_l$ (below). Each column of $\mathbf{W}\mathbf{G}$ is scaled to unit L2 norm before the solution. With `solver="svd"`, four rows hold the mean shift of the cluster near zero [@waldhauser2000, eq. 8]:
+where $\mathbf{G}$ ($M \times 4N$, for $M$ differential times and $N$ events) holds the partial derivatives, $\mathbf{d}$ the double differences (s), $\Delta\mathbf{m}$ the changes $(\Delta x, \Delta y, \Delta z, \Delta t_0)$ of every event, and $\mathbf{W}$ the diagonal matrix of the weights $w_l$ (below). Each column is scaled to unit L2 norm before the solution. With `solver="svd"`, four rows hold the mean shift of the cluster near zero [@waldhauser2000, eq. 8]:
 
 $$
-\bar{g}_c \sum_{i=1}^{N} \Delta m_c^i = 0, \qquad c \in \{x, y, z, t_0\},
+\sum_{i=1}^{N} \Delta m_c^i = 0, \qquad c \in \{x, y, z, t_0\},
 $$
 
-where $\bar{g}_c$ is the mean norm of the columns of component $c$; the paper only says the constraint is usually down-weighted, and this weight is seis's choice. With `solver="lsqr"` there are no constraint rows, and LSQR [@paige1982] solves the damped system [@waldhauser2000, eq. 9]:
+with the shifts in km and s and weight 1 beside the weighted rows of the data. The paper only says the constraint is usually down-weighted; this weight is the compiled program's, found from its centroid shifts and errors. With `solver="lsqr"` there are no constraint rows, and LSQR [@paige1982] solves the damped system [@waldhauser2000, eq. 9]:
 
 $$
 \begin{bmatrix} \mathbf{W}\mathbf{G}\mathbf{S} \\ \lambda\,\mathbf{I} \end{bmatrix} \mathbf{m}' = \begin{bmatrix} \mathbf{W}\mathbf{d} \\ \mathbf{0} \end{bmatrix}, \qquad \Delta\mathbf{m} = \mathbf{S}\,\mathbf{m}', \qquad \lambda = \frac{\mathrm{DAMP}}{\sqrt{M}},
@@ -89,7 +89,7 @@ HypoDD's source code carries no licence, and its author asks that modified code 
 
 | Case | Solver | RMS difference, horizontal / vertical | Largest |
 |---|---|---|---|
-| HypoDD example 1 (16 events) | SVD | 0.30 / 0.75 m | 0.53 / 1 m |
+| HypoDD example 1 (16 events) | SVD | 0.30 / 0.35 m | 0.53 / 1 m |
 | HypoDD example 1 | LSQR | 0.34 / 0.43 m | 0.57 / 1 m |
 | HypoDD example 2 (308 events) | LSQR | 0.77 / 6.0 m | 4.9 / 49 m |
 | HypoDD example 3 (517 events) | LSQR | 36 / 8.3 m | 683 / 114 m |

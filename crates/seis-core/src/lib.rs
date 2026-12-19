@@ -17,7 +17,8 @@
 //! * [`grid`]: regular grids: geometry, borrowed values, NonLinLoc grid
 //!   headers and `.buf` files, trilinear interpolation and packed take-off
 //!   angles.
-//! * [`text`]: decoding and line endings of text files, and atomic writes.
+//! * [`text`]: decoding and line endings of text files, fixed-column
+//!   records and the numbers in them, and atomic writes.
 //! * [`units`]: lengths in messages, in seis's metres.
 //!
 //! Original software and copyright of the code moved here from the ports:

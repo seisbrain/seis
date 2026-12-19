@@ -29,15 +29,14 @@ use crate::error::{GrowClustError, Result};
 use crate::run::{Output, relocate_with_tables};
 use crate::velocity::TravelTimeTables;
 
-/// Read a whole text file.
+/// Read a whole text file ([`seis_core::text::read_text`]).
 pub fn read_text(path: &Path) -> Result<String> {
-    let bytes = std::fs::read(path).map_err(|e| GrowClustError::io(path, e))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    seis_core::text::read_text(path).map_err(|e| GrowClustError::io(path, e))
 }
 
-/// Write a whole text file.
+/// Write a whole text file, atomically ([`seis_core::text::replace_file`]).
 pub fn write_text(path: &Path, text: &str) -> Result<()> {
-    std::fs::write(path, text).map_err(|e| GrowClustError::io(path, e))
+    seis_core::text::replace_file(path, text.as_bytes()).map_err(|e| GrowClustError::io(path, e))
 }
 
 /// The inputs named by a control file, read as the original reads them.

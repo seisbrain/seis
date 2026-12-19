@@ -4,9 +4,14 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use seis_core::text::{
+    BOM,
+    fixed::{constant, items, records},
+    lines,
+};
+
 use super::fortran::{
-    check_format, date_fields, f_fit, f_sep, field, fixed_int, fixed_real, id_field, parse_int,
-    parse_real, tokens,
+    check_format, date_fields, f_fit, f_sep, fixed_int, fixed_real, id_field, parse_int,
 };
 use crate::data::{DiffTimes, Events, Stations};
 use crate::error::{GrowClustError, Result};
@@ -95,41 +100,35 @@ fn time_of(t: Option<f64>, path: &str, line: usize) -> Result<f64> {
 pub fn parse_event_list(text: &str, fmt: i64, path: &str) -> Result<EventList> {
     check_format("evlist_fmt", fmt, 3)?;
     let mut ev = EventList::default();
-    for (n, line) in text.lines().enumerate() {
-        let ln = n + 1;
-        if line.trim().is_empty() {
+    for r in records(text) {
+        let ln = r.number();
+        if r.is_blank() {
             continue;
         }
         if fmt == 0 {
-            let b = line.as_bytes();
-            let int = |s, w, what| need(fixed_int(&field(b, s, w)), path, ln, what);
-            // Non-finite values (overflowing exponents, inf, nan) are
-            // rejected: the writers could not print them back.
-            let real = |s, w, d, what| {
-                let v = fixed_real(&field(b, s, w), d).filter(|v: &f64| v.is_finite());
-                need(v, path, ln, what)
-            };
-            let id = int(10, 9, "event id")?;
+            let int = |a, b, what| need(fixed_int(&r, a, b), path, ln, what);
+            let real = |a, b, d, what| need(fixed_real(&r, a, b, d), path, ln, what);
+            let id = int(11, 19, "event id")?;
             let t = file_time(
-                int(20, 4, "year")?,
-                int(25, 2, "month")?,
-                int(28, 2, "day")?,
-                int(31, 2, "hour")?,
-                int(34, 2, "minute")?,
-                real(37, 6, 3, "second")?,
+                int(21, 24, "year")?,
+                int(26, 27, "month")?,
+                int(29, 30, "day")?,
+                int(32, 33, "hour")?,
+                int(35, 36, "minute")?,
+                real(38, 43, 3, "second")?,
             );
             let t = time_of(t, path, ln)?;
             ev.push(
                 id,
                 t,
-                real(55, 9, 5, "latitude")?,
-                real(65, 10, 5, "longitude")?,
-                real(76, 7, 3, "depth")?,
-                real(47, 5, 2, "magnitude")?,
+                real(56, 64, 5, "latitude")?,
+                real(66, 75, 5, "longitude")?,
+                real(77, 83, 3, "depth")?,
+                real(48, 52, 2, "magnitude")?,
             );
             continue;
         }
-        let t = tokens(line);
+        let t = items(r.line());
         let want = match fmt {
             1 | 3 => 14,
             _ => 11,
@@ -142,8 +141,7 @@ pub fn parse_event_list(text: &str, fmt: i64, path: &str) -> Result<EventList> {
             ));
         }
         let int = |k: usize, what| need(parse_int(t[k]), path, ln, what);
-        let real =
-            |k: usize, what| need(parse_real(t[k]).filter(|v| v.is_finite()), path, ln, what);
+        let real = |k: usize, what| need(constant(t[k]).filter(|v| v.is_finite()), path, ln, what);
         // Positions of (year..second), id, lat, lon, depth, mag.
         let (o, id, lat, mag) = match fmt {
             1 => (0, 13, 6, 9),
@@ -309,21 +307,20 @@ pub fn parse_station_list(text: &str, fmt: i64, path: &str) -> Result<StationLis
     check_format("stlist_fmt", fmt, 2)?;
     let mut st = StationList::default();
     let mut seen = std::collections::HashSet::new();
-    for (n, line) in text.lines().enumerate() {
-        let ln = n + 1;
-        if line.trim().is_empty() {
+    for r in records(text) {
+        let ln = r.number();
+        if r.is_blank() {
             continue;
         }
         let (name, lat, lon, elev) = if fmt == 0 {
-            let b = line.as_bytes();
-            let name = field(b, 3, 5).trim().to_string();
-            let lat = need(fixed_real(&field(b, 18, 10), 5), path, ln, "latitude")?;
-            let lon = need(fixed_real(&field(b, 28, 12), 5), path, ln, "longitude")?;
+            let name = r.text(4, 8).to_string();
+            let lat = need(fixed_real(&r, 19, 28, 5), path, ln, "latitude")?;
+            let lon = need(fixed_real(&r, 29, 40, 5), path, ln, "longitude")?;
             (name, lat, lon, 0.0)
         } else {
-            let (name, rest) = split_station_line(line)
+            let (name, rest) = split_station_line(r.line())
                 .ok_or_else(|| GrowClustError::parse(path, ln, "no station name"))?;
-            let t = tokens(rest);
+            let t = items(rest);
             let nval = if fmt == 2 { 3 } else { 2 };
             if t.len() < nval {
                 let reason = if fmt == 2 {
@@ -342,7 +339,7 @@ pub fn parse_station_list(text: &str, fmt: i64, path: &str) -> Result<StationLis
                     format!("{reason}; got {} fields{hint}", t.len() + 1),
                 ));
             }
-            let real = |k: usize, what| need(parse_real(t[k]), path, ln, what);
+            let real = |k: usize, what| need(constant(t[k]), path, ln, what);
             let elev = if fmt == 2 { real(2, "elevation")? } else { 0.0 };
             (
                 name.to_string(),
@@ -381,7 +378,7 @@ pub fn format_station_list(st: &StationList, fmt: i64) -> Result<String> {
     let mut s = String::new();
     for k in 0..st.len() {
         let name = &st.name[k];
-        // Format 0 is read by byte columns: names must be ASCII.
+        // The original reads format 0 by byte columns: names must be ASCII.
         let fixed_ok = name.len() <= 5 && name.is_ascii();
         if name.is_empty() || name.contains(char::is_whitespace) || (fmt == 0 && !fixed_ok) {
             return Err(GrowClustError::input(
@@ -572,7 +569,7 @@ impl XcorScanner {
             return Ok(None);
         }
         if let Some(rest) = line.strip_prefix('#') {
-            let t = tokens(rest);
+            let t = items(rest);
             if t.len() < 2 {
                 return Err(GrowClustError::parse(
                     path,
@@ -581,7 +578,7 @@ impl XcorScanner {
                 ));
             }
             let otc = match t.get(2) {
-                Some(v) => need(parse_real(v), path, ln, "origin-time correction")?,
+                Some(v) => need(constant(v), path, ln, "origin-time correction")?,
                 None => 0.0,
             };
             self.pair = Some((
@@ -594,7 +591,7 @@ impl XcorScanner {
         let (id1, id2, otc) = self.pair.ok_or_else(|| {
             GrowClustError::parse(path, ln, "observation before the first pair line")
         })?;
-        let t = tokens(line);
+        let t = items(line);
         if t.len() < 4 {
             return Err(GrowClustError::parse(
                 path,
@@ -602,8 +599,8 @@ impl XcorScanner {
                 "expected station, dt, rxcor and phase",
             ));
         }
-        let dt = need(parse_real(t[1]), path, ln, "differential time")?;
-        let rxcor = need(parse_real(t[2]), path, ln, "correlation")?;
+        let dt = need(constant(t[1]), path, ln, "differential time")?;
+        let rxcor = need(constant(t[2]), path, ln, "correlation")?;
         let phase = if t[3].starts_with(['S', 's']) {
             Phase::S
         } else {
@@ -629,8 +626,8 @@ impl XcorScanner {
 pub fn parse_xcor(text: &str, path: &str) -> Result<XcorData> {
     let mut x = XcorData::default();
     let mut scan = XcorScanner::default();
-    for (n, line) in text.lines().enumerate() {
-        if let Some(o) = scan.line(line, n + 1, path)? {
+    for r in records(text) {
+        if let Some(o) = scan.line(r.line(), r.number(), path)? {
             x.id1.push(o.id1);
             x.id2.push(o.id2);
             x.station.push(o.station.to_string());
@@ -644,8 +641,9 @@ pub fn parse_xcor(text: &str, path: &str) -> Result<XcorData> {
 }
 
 /// [`parse_xcor`] then [`XcorData::resolve`] in one pass over `reader`,
-/// without holding the file or the station names in memory. Invalid UTF-8
-/// is replaced as by [`super::read_text`]. Errors are those of reading the
+/// without holding the file or the station names in memory (a file with
+/// lone CR line endings is held whole). The bytes are decoded as by
+/// [`super::read_text`]. Errors are those of reading the
 /// whole text and then the two steps: a read error, else the first parse
 /// error, else the first resolution error. `path` names the file in all
 /// errors.
@@ -678,34 +676,36 @@ pub(super) fn scan_xcor(
     let mut ln = 0;
     loop {
         buf.clear();
+        // (a piece ends at a \n, so it never splits a \r\n)
         let n = reader
             .read_until(b'\n', &mut buf)
             .map_err(|e| GrowClustError::io(file, e))?;
         if n == 0 {
             break;
         }
-        ln += 1;
         if unparsed.is_some() {
             continue;
         }
-        // As `str::lines`: drop "\n" or "\r\n".
-        if buf.last() == Some(&b'\n') {
-            buf.pop();
-            if buf.last() == Some(&b'\r') {
-                buf.pop();
-            }
-        }
-        let line = String::from_utf8_lossy(&buf);
-        match scan.line(&line, ln, name) {
-            Err(e) => unparsed = Some(e),
-            Ok(Some(o)) => {
-                if let (Ok(r), None) = (&resolver, &unresolved)
-                    && let Err(e) = r.push(&o, &mut out)
-                {
-                    unresolved = Some(e);
+        let bytes = match buf.strip_prefix(BOM) {
+            Some(rest) if ln == 0 => rest,
+            _ => &buf,
+        };
+        for line in lines(&String::from_utf8_lossy(bytes)) {
+            ln += 1;
+            match scan.line(line, ln, name) {
+                Err(e) => {
+                    unparsed = Some(e);
+                    break;
                 }
+                Ok(Some(o)) => {
+                    if let (Ok(r), None) = (&resolver, &unresolved)
+                        && let Err(e) = r.push(&o, &mut out)
+                    {
+                        unresolved = Some(e);
+                    }
+                }
+                Ok(None) => {}
             }
-            Ok(None) => {}
         }
     }
     if let Some(e) = unparsed {
@@ -759,21 +759,18 @@ impl VelocityModelData {
 /// Parse a velocity model: one `depth vp vs` line per point.
 pub fn parse_velocity_model(text: &str, path: &str) -> Result<VelocityModelData> {
     let mut m = VelocityModelData::default();
-    for (n, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
+    for r in records(text) {
+        let ln = r.number();
+        if r.is_blank() {
             continue;
         }
-        let t = tokens(line);
+        let t = items(r.line());
         if t.len() < 3 {
-            return Err(GrowClustError::parse(
-                path,
-                n + 1,
-                "expected depth, vp and vs",
-            ));
+            return Err(GrowClustError::parse(path, ln, "expected depth, vp and vs"));
         }
         let v: Vec<f64> = t[..3]
             .iter()
-            .map(|s| need(parse_real(s), path, n + 1, "velocity model value"))
+            .map(|s| need(constant(s), path, ln, "velocity model value"))
             .collect::<Result<_>>()?;
         m.depth.push(v[0]);
         m.vp.push(v[1]);
@@ -974,9 +971,21 @@ mod tests {
             lon: vec![2.0; n.len()],
             elev: vec![3.0; n.len()],
         };
-        // Format 0 columns are bytes (found by fuzz/growclust inputs).
+        // The original's format 0 columns are bytes (found by
+        // fuzz/growclust inputs)...
         assert!(format_station_list(&names(&["\u{FFFD}I"]), 0).is_err());
         assert!(format_station_list(&names(&["\u{FFFD}I"]), 1).is_ok());
+        // ...and read here as characters: one byte that is not UTF-8
+        // (decoded as U+FFFD) is one column, as in the original.
+        let card = |name: &str, lat: &str, lon: &str| format!("{name:18}{lat:>10}{lon:>12}\n");
+        let latin = card("XX \u{FFFD}AB", "39.71060", "-119.38540");
+        let st = parse_station_list(&latin, 0, "x").unwrap();
+        assert_eq!(st.name, ["\u{FFFD}AB"]);
+        assert_eq!((st.lat[0], st.lon[0]), (39.7106, -119.3854));
+        // Implied decimals count before an exponent too, as in gfortran:
+        // 3971D3 in an f10.5 field is 39.71.
+        let st = parse_station_list(&card("XX PAH", "3971D3", "-119.4"), 0, "x").unwrap();
+        assert_eq!((st.lat[0], st.lon[0]), (39.71, -119.4));
         let long = names(&["TOOLONG"]);
         assert!(format_station_list(&long, 0).is_err());
         assert!(format_station_list(&long, 1).is_ok());
@@ -991,13 +1000,17 @@ mod tests {
         assert!(format_station_list(&parsed, 0).is_err());
         // Non-finite coordinates, from overflow or inf/nan tokens (found by
         // fuzz/growclust inputs).
-        for (fmt, bad) in [
-            (0, format!("{:18}{:10}{:12}\n", "XX ABCDE", "1D999", "1.0")),
-            (1, "PAH nan -119.4\n".to_string()),
-            (2, "PAH 39.7 -119.4 inf\n".to_string()),
+        for (fmt, bad, why) in [
+            (
+                0,
+                format!("{:18}{:10}{:12}\n", "XX ABCDE", "1D999", "1.0"),
+                "latitude",
+            ),
+            (1, "PAH nan -119.4\n".to_string(), "finite"),
+            (2, "PAH 39.7 -119.4 inf\n".to_string(), "finite"),
         ] {
             let err = parse_station_list(&bad, fmt, "x").unwrap_err().to_string();
-            assert!(err.contains("finite"), "{bad:?}: {err}");
+            assert!(err.contains(why), "{bad:?}: {err}");
         }
         // Columns of (3x, a5, 10x, f10.5, f12.5): a longitude that fills its
         // field reads back (found by fuzz/growclust inputs).
@@ -1076,7 +1089,7 @@ mod tests {
     fn streamed_xcor_matches_parse_and_resolve() {
         let st = parse_station_list("PAH 39.7 -119.4\nSRV2 39.6 -120.3\n", 1, "x").unwrap();
         let both = |text: &[u8], ev: &EventList| {
-            let lossy = String::from_utf8_lossy(text);
+            let lossy = String::from_utf8_lossy(text.strip_prefix(BOM).unwrap_or(text));
             let two = parse_xcor(&lossy, "x").and_then(|x| x.resolve(ev, &st));
             let one = read_xcor(text, "x", ev, &st);
             assert_eq!(format!("{one:?}"), format!("{two:?}"), "{lossy:?}");
@@ -1088,6 +1101,10 @@ mod tests {
             good,
             b"",
             b"# 17 956586\nPAH 0.2 0.8 S\r",
+            // lone CR line endings, a byte order mark and an error in line 3
+            b"# 17 956586\rPAH 0.2 0.8 S\r\r\nSRV2 0.1 0.5 s\r",
+            b"\xEF\xBB\xBF# 17 956586\nPAH 0.2 0.8 S\n",
+            b"# 17 956586\rPAH 0.2 0.8 S\rPAH x 0.8 S\rPAH",
             // invalid UTF-8 in a station name: an unknown station
             b"# 17 956586\nPA\xffH 0.2 0.8 S\n",
             // an unknown event, then a parse error: the parse error wins
@@ -1099,6 +1116,15 @@ mod tests {
             // duplicate event ids come after parse errors, before unknown ones
             both(text, &dup);
         }
+        // what the file holds, whatever its line endings
+        let n = |text: &[u8]| read_xcor(text, "x", &events(), &st).map(|d| d.dt.len());
+        assert_eq!(n(good).unwrap(), 3);
+        let cr = String::from_utf8_lossy(good)
+            .replace("\r\n", "\n")
+            .replace('\n', "\r");
+        assert_eq!(n(cr.as_bytes()).unwrap(), 3);
+        let err = n(b"# 17 956586\rPAH 0.2 0.8 S\rPAH x 0.8 S\r").unwrap_err();
+        assert!(err.to_string().contains("x:3"), "{err}");
     }
 
     /// A read error after a bad line is reported, as when the file is read

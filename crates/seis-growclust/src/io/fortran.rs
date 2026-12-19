@@ -1,60 +1,25 @@
-//! Emulation of the Fortran edit descriptors and list-directed input used
-//! by the original's files.
+//! The numbers of the original's files: fixed-column and list-directed
+//! input ([`seis_core::text::fixed`]), with a blank field read as 0, and
+//! the Fortran edit descriptors that write them.
+
+use seis_core::text::fixed::Record;
 
 use crate::error::{GrowClustError, Result};
 use crate::time::calendar_ms;
 
-/// Fields of a list-directed record: separated by blanks or commas.
-pub(crate) fn tokens(line: &str) -> Vec<&str> {
-    line.split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|t| !t.is_empty())
-        .collect()
+/// The integer of a list-directed item.
+pub(crate) fn parse_int(item: &str) -> Option<i64> {
+    item.parse().ok()
 }
 
-/// A Fortran real constant (`1.5`, `1.`, `.5`, `1e3`, `1.0d0`, `-2`).
-pub(crate) fn parse_real(tok: &str) -> Option<f64> {
-    let t = tok.trim();
-    if t.is_empty() {
-        return None;
-    }
-    let t = t.replace(['d', 'D'], "e");
-    t.parse::<f64>().ok()
+/// Columns `a..=b` of `r` as an `Iw` field; a blank field is 0.
+pub(crate) fn fixed_int(r: &Record, a: usize, b: usize) -> Option<i64> {
+    r.integer(a, b).ok().map(Option::unwrap_or_default)
 }
 
-/// A Fortran integer constant (optional sign).
-pub(crate) fn parse_int(tok: &str) -> Option<i64> {
-    let t = tok.trim();
-    let t = t.strip_prefix('+').unwrap_or(t);
-    t.parse::<i64>().ok()
-}
-
-/// Columns `start..start + width` (0-based) of a record, blank padded.
-pub(crate) fn field(line: &[u8], start: usize, width: usize) -> String {
-    let end = (start + width).min(line.len());
-    if start >= end {
-        return String::new();
-    }
-    String::from_utf8_lossy(&line[start..end]).into_owned()
-}
-
-/// Value of an `Iw` field: blanks are ignored, an empty field is 0.
-pub(crate) fn fixed_int(f: &str) -> Option<i64> {
-    let s: String = f.chars().filter(|c| *c != ' ').collect();
-    if s.is_empty() { Some(0) } else { parse_int(&s) }
-}
-
-/// Value of an `Fw.d` field: blanks are ignored, an empty field is 0, and
-/// digits without a decimal point have `d` implied decimals.
-pub(crate) fn fixed_real(f: &str, d: i32) -> Option<f64> {
-    let s: String = f.chars().filter(|c| *c != ' ').collect();
-    if s.is_empty() {
-        return Some(0.0);
-    }
-    if s.contains(['.', 'e', 'E', 'd', 'D']) {
-        parse_real(&s)
-    } else {
-        parse_int(&s).map(|v| v as f64 / 10f64.powi(d))
-    }
+/// Columns `a..=b` of `r` as an `Fw.d` field; a blank field is 0.
+pub(crate) fn fixed_real(r: &Record, a: usize, b: usize, d: i32) -> Option<f64> {
+    r.real(a, b, d).ok().map(Option::unwrap_or_default)
 }
 
 /// Output of an `Fw.d` edit descriptor: right-justified, the leading zero
@@ -199,32 +164,19 @@ mod tests {
     }
 
     #[test]
-    fn list_directed() {
-        assert_eq!(tokens("  1, 2.5  x\t3 "), vec!["1", "2.5", "x", "3"]);
-        assert_eq!(parse_real("1.0d0"), Some(1.0));
-        assert_eq!(parse_real("2.5E-1"), Some(0.25));
-        assert_eq!(parse_real(" 8. "), Some(8.0));
-        assert_eq!(parse_real(".5"), Some(0.5));
-        assert_eq!(parse_real(""), None);
-        assert_eq!(parse_real("abc"), None);
-        assert_eq!(parse_int("+12"), Some(12));
-        assert_eq!(parse_int("1.0"), None);
-    }
-
-    #[test]
-    fn fixed_fields() {
-        let line = b"abc 12 3.5";
-        assert_eq!(field(line, 4, 2), "12");
-        assert_eq!(field(line, 7, 10), "3.5");
-        assert_eq!(field(line, 20, 3), "");
-        assert_eq!(fixed_int(" 1 2"), Some(12));
-        assert_eq!(fixed_int("   "), Some(0));
-        assert_eq!(fixed_int("x"), None);
-        assert_eq!(fixed_real("  3.5", 3), Some(3.5));
-        assert_eq!(fixed_real("  3500", 3), Some(3.5));
-        assert_eq!(fixed_real("     ", 3), Some(0.0));
-        assert_eq!(fixed_real("1e2", 3), Some(100.0));
-        assert_eq!(fixed_real("a.b", 3), None);
+    fn input_fields() {
+        assert_eq!((parse_int("+12"), parse_int("1.0")), (Some(12), None));
+        let r = Record::new("abc 12 3.5  350012D2x", 1);
+        assert_eq!(fixed_int(&r, 5, 6), Some(12));
+        assert_eq!(fixed_int(&r, 4, 4), Some(0));
+        assert_eq!(fixed_int(&r, 30, 35), Some(0));
+        assert_eq!(fixed_int(&r, 1, 3), None);
+        assert_eq!(fixed_real(&r, 8, 11, 3), Some(3.5));
+        assert_eq!(fixed_real(&r, 12, 16, 3), Some(3.5));
+        assert_eq!(fixed_real(&r, 11, 12, 3), Some(0.0));
+        // gfortran's value of 12D2 in an f4.2 field
+        assert_eq!(fixed_real(&r, 17, 20, 2), Some(12.0));
+        assert_eq!(fixed_real(&r, 1, 4, 3), None);
     }
 
     #[test]

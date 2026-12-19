@@ -7,12 +7,13 @@
 
 mod common;
 
-use common::synth::{self, Case, SynthSpec, Tolerance};
+use common::RunView;
+use common::synth::{self, Case, Cause, SynthSpec, Tolerance};
 use seis_core::rng::Rng;
-use seis_hypoinverse::formats::{TrialSource, read_crh};
+use seis_hypoinverse::formats::{ArchiveEvent, TrialSource, read_crh};
 use seis_hypoinverse::{
-    Config, CrustModel, GradientOverHalfspace, LinearGradient, Status, VelocityModel,
-    distance_azimuth,
+    Config, CrustModel, GradientOverHalfspace, LinearGradient, Locations, Remark, Status,
+    VelocityModel, distance_azimuth,
 };
 
 fn spec(seed: u64) -> SynthSpec {
@@ -131,6 +132,12 @@ fn check(case: &Case, limits: &Limits) {
             }
             for (cause, text) in &summary.explained {
                 eprintln!("  {cause:?}: {text}");
+            }
+            if !summary.trial_on_top.is_empty() {
+                eprintln!(
+                    "  events that meet trial_on_top: {:?}",
+                    summary.trial_on_top
+                );
             }
             assert!(
                 summary.failures.is_empty(),
@@ -297,6 +304,69 @@ fn catalog_trial_layered_large() {
             ..Limits::default()
         },
     );
+}
+
+/// Event 1404 of [`catalog_trial_layered_large`] alone. Its trial depth is
+/// the 15 km layer top, where the original takes rays to stations within the
+/// critical distance for horizontal: their depth derivative is 0, and the
+/// depth never moves, in legacy mode too. The default mode leaves the layer
+/// top for a better minimum. [`synth::Cause::TrialOnTop`] excuses that, and
+/// no event that misses one of its conditions.
+#[test]
+fn a_trial_depth_on_a_layer_top_does_not_trap_the_default_mode() {
+    let mut case = catalog_trial_case("trial_on_top", 1404);
+    let event = case.synth.events.pop().unwrap();
+    let truth = (event.latitude, event.longitude, event.depth);
+    case.synth.events = vec![event];
+    let run = case.run();
+    let (loc, old) = (run.rust.event(0), run.legacy.event(0));
+    assert_eq!((loc.trial_depth, old.trial_depth), (15.0, 15.0));
+    assert_eq!((old.model_depth, old.remark), (15.0, Remark::DepthFixed));
+    assert_eq!(loc.remark, Remark::None);
+    assert!((loc.model_depth - truth.2).abs() < 3.0 * loc.erz, "{loc:?}");
+    assert!(loc.rms < 0.2 * old.rms, "{loc:?} {old:?}");
+
+    let Some(oracle) = &run.oracle else { return };
+    let arc = oracle[0].as_ref().unwrap();
+    let tol = Tolerance::default();
+    let excused = |rust: &Locations, legacy: &Locations, arc: &ArchiveEvent, truth| {
+        let view = RunView {
+            out: rust,
+            ..run.view(&case.model, false)
+        };
+        let legacy = RunView {
+            out: legacy,
+            ..run.view(&case.model, true)
+        };
+        let d = common::compare(&view, 0, arc);
+        assert!(!synth::violations(&d, &tol, &arc.header).is_empty());
+        synth::explain(&view, &legacy, 0, arc, &d, &tol, truth)
+    };
+    let cause = excused(&run.rust, &run.legacy, arc, truth);
+    assert_eq!(cause, Some(Cause::TrialOnTop));
+    // a trial depth 10 m from the layer top
+    let mut out = run.rust.clone();
+    out.trial_depth[0] = 14.99;
+    assert_eq!(excused(&out, &run.legacy, arc, truth), None);
+    // an original that moved by 10 m, or whose depth is free
+    let mut moved = arc.clone();
+    moved.header.depth = 14.99;
+    assert_eq!(excused(&run.rust, &run.legacy, &moved, truth), None);
+    let mut free = arc.clone();
+    free.header.remark = ' ';
+    assert_eq!(excused(&run.rust, &run.legacy, &free, truth), None);
+    // a legacy mode that does not reproduce the original
+    let mut out = run.legacy.clone();
+    out.latitude[0] += 0.001;
+    assert_eq!(excused(&run.rust, &out, arc, truth), None);
+    assert_eq!(excused(&run.rust, &run.rust, arc, truth), None);
+    // a default mode that fits no better, or is farther from the truth
+    let mut out = run.rust.clone();
+    out.rms[0] = arc.header.rms;
+    assert_eq!(excused(&out, &run.legacy, arc, truth), None);
+    let h = &arc.header;
+    let there = (h.latitude, h.longitude, h.depth);
+    assert_eq!(excused(&run.rust, &run.legacy, arc, there), None);
 }
 
 /// The Hypoinverse configuration of `testone.hyp` with a single P model

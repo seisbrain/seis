@@ -1,5 +1,5 @@
-//! Tests of the reader, the compilation of responses, the index and the
-//! fragments. Expected values are ObsPy 1.5.2's (probed with its reader).
+//! Tests of the reader, the compilation of responses, the index, the
+//! fragments and the writer. Expected values are ObsPy 1.5.2's (probed with its reader).
 
 use seis_response::model::codes;
 
@@ -7,7 +7,8 @@ use crate::compile::{compilable, compile};
 use crate::index::Index;
 use crate::model::{Document, Filter};
 use crate::time::Time;
-use crate::{ErrorKind, Part, fragment, read};
+use crate::write::{Header, Kept, NewChannel, NewNetwork, NewStation};
+use crate::{ErrorKind, Part, fragment, read, write, write_new};
 
 const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2"><Source>x</Source><Created>2020-01-01T00:00:00</Created>"#;
@@ -1029,4 +1030,294 @@ fn parallel_errors_are_the_first_in_order() {
     let par = read(xml.as_bytes(), true).unwrap_err();
     assert_eq!(seq, par);
     assert!(seq.position < xml.find("code=\"B\"").unwrap());
+}
+
+#[test]
+fn writes_parts_as_the_file_has_them() {
+    let text = r#"<?xml version="1.0"?>
+<!-- before the root -->
+<s:FDSNStationXML xmlns:s="http://www.fdsn.org/xml/station/1" xmlns:x="urn:x" schemaVersion="1.1">
+  <s:Source>a &amp; b</s:Source>
+  <s:Created>2020-01-01T00:00:00</s:Created>
+  <s:Network code="N" x:flag="1">
+    <s:Description>two   spaces</s:Description>
+    <x:note>kept <x:b/></x:note>
+    <s:Station code="S">
+      <s:Latitude plusError="0.10">1.50</s:Latitude>
+      <s:Longitude>2</s:Longitude>
+      <s:Elevation>3</s:Elevation>
+      <s:Site><s:Name><![CDATA[a < b]]></s:Name></s:Site>
+      <!-- of the first channel -->
+      <s:Channel code="HHZ" locationCode="00">
+        <s:Latitude>1</s:Latitude><s:Longitude>2</s:Longitude><s:Elevation>3</s:Elevation><s:Depth>0</s:Depth>
+      </s:Channel>
+      <s:Channel code="HHN" locationCode="00">
+        <s:Latitude>1</s:Latitude>
+      </s:Channel>
+      <s:Channel code="HHE" locationCode="00">
+        <s:Latitude>1</s:Latitude><s:Longitude>2</s:Longitude><s:Elevation>3</s:Elevation><s:Depth>0</s:Depth>
+      </s:Channel>
+    </s:Station>
+  </s:Network>
+  <s:Network code="M"/>
+</s:FDSNStationXML>
+<?after the root?>
+"#;
+    let (_, d) = read(text.as_bytes(), false).expect("valid");
+    // HHN has no complete coordinates: it is not read, nor written.
+    let lines: Vec<&str> = text.lines().collect();
+    // (Lines counted from 0, the last one not dropped.)
+    let without = |drop: &[(usize, usize)]| {
+        let mut out = String::from("<?xml version='1.0' encoding='UTF-8'?>\n");
+        for (i, line) in lines.iter().enumerate().skip(1) {
+            if !drop.iter().any(|&(a, b)| (a..b).contains(&i)) {
+                out += line;
+                out += "\n";
+            }
+        }
+        out
+    };
+    assert_eq!(d.channels.len(), 2);
+    assert_eq!(write(text, &d, None), without(&[(17, 20)]));
+    let part = |networks: &[usize], stations: &[usize], channels: &[usize]| {
+        let kept = Kept {
+            networks,
+            stations,
+            channels,
+        };
+        write(text, &d, Some(kept))
+    };
+    assert_eq!(part(&[0], &[0], &[0]), without(&[(17, 23), (25, 26)]));
+    assert_eq!(part(&[0], &[], &[0, 1]), without(&[(8, 24), (25, 26)]));
+    assert_eq!(part(&[1], &[0], &[0]), without(&[(5, 25)]));
+    assert_eq!(part(&[], &[], &[]), without(&[(5, 26)]));
+    // Text around an element that is left out is joined.
+    let text = text
+        .replace("<s:Channel code=\"HHZ\"", "]]<s:Channel code=\"HHZ\"")
+        .replacen("</s:Channel>", "</s:Channel>>", 1);
+    let (text, d) = read(text.as_bytes(), false).expect("valid");
+    let kept = Kept {
+        networks: &[0],
+        stations: &[0],
+        channels: &[1],
+    };
+    let written = write(&text, &d, Some(kept));
+    assert_eq!(
+        read(written.as_bytes(), false)
+            .expect("valid")
+            .1
+            .channels
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn puts_elements_in_the_order_of_the_schema() {
+    let text = r#"<?xml-stylesheet href="a.xsl"?>
+<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
+ <Created>2020-01-01T00:00:00</Created>
+ <!-- whose -->
+ <Source>s</Source>
+ <Network code="N">
+  <Station code="S">
+   <Longitude>2</Longitude><Latitude>1</Latitude>
+   <New>of a later schema</New>
+   <Elevation>3</Elevation>
+   <Site><Country>c</Country><Name>n</Name></Site>
+   <e xmlns="urn:x"><b/><a/></e>
+   <Comment><Value>one</Value></Comment>
+   <Comment><Author><Email>a@b.c</Email><Name>w</Name></Author><Value>two</Value></Comment>
+  </Station>
+  <Description/>
+ </Network>
+</FDSNStationXML>"#;
+    let want = r#"<?xml version='1.0' encoding='UTF-8'?>
+<?xml-stylesheet href="a.xsl"?>
+<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
+ <!-- whose -->
+ <Source>s</Source>
+ <Created>2020-01-01T00:00:00</Created>
+ <Network code="N">
+  <Description/>
+  <Station code="S">
+   <Comment><Value>one</Value></Comment>
+   <Comment><Value>two</Value><Author><Name>w</Name><Email>a@b.c</Email></Author></Comment>
+   <e xmlns="urn:x"><b/><a/></e><Latitude>1</Latitude>
+   <New>of a later schema</New>
+   <Longitude>2</Longitude>
+   <Elevation>3</Elevation>
+   <Site><Name>n</Name><Country>c</Country></Site>
+  </Station>
+ </Network>
+</FDSNStationXML>
+"#;
+    let (text, d) = read(text.as_bytes(), false).expect("valid");
+    assert_eq!(write(&text, &d, None), want);
+}
+
+#[test]
+fn writes_new_documents_as_obspy() {
+    let channel = |code: &str, location: &str, depth, start| NewChannel {
+        code: code.into(),
+        location: location.into(),
+        position: [1.5, 2.0, 10.0, depth],
+        epoch: (start, None),
+    };
+    let station = |code: &str, channels| NewStation {
+        code: code.into(),
+        position: [-3.0, 170.123_456_789, 1e-7],
+        epoch: (
+            Some(1_609_462_923_000_004_567),
+            Some(1_640_995_200_000_000_000),
+        ),
+        channels,
+    };
+    let networks = [
+        NewNetwork {
+            code: "X\"X".into(),
+            stations: vec![station(
+                "A",
+                vec![
+                    channel("HHZ", "00", 0.0, Some(0)),
+                    channel("HHN", "", 5.5, None),
+                ],
+            )],
+        },
+        NewNetwork {
+            code: "Y&".into(),
+            stations: vec![],
+        },
+    ];
+    let header = Header {
+        source: "seis <1>",
+        module: "seis 1",
+        module_uri: "https://x",
+        created: 1_000,
+    };
+    let want = r#"<?xml version='1.0' encoding='UTF-8'?>
+<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
+  <Source>seis &lt;1&gt;</Source>
+  <Module>seis 1</Module>
+  <ModuleURI>https://x</ModuleURI>
+  <Created>1970-01-01T00:00:00.000001Z</Created>
+  <Network code="X&quot;X">
+    <Station code="A" startDate="2021-01-01T01:02:03.000005Z" endDate="2022-01-01T00:00:00.000000Z">
+      <Latitude unit="DEGREES">-3.0</Latitude>
+      <Longitude unit="DEGREES">170.123456789</Longitude>
+      <Elevation unit="METERS">1e-07</Elevation>
+      <Site>
+        <Name></Name>
+      </Site>
+      <Channel code="HHZ" startDate="1970-01-01T00:00:00.000000Z" locationCode="00">
+        <Latitude unit="DEGREES">1.5</Latitude>
+        <Longitude unit="DEGREES">2.0</Longitude>
+        <Elevation unit="METERS">10.0</Elevation>
+        <Depth unit="METERS">0.0</Depth>
+      </Channel>
+      <Channel code="HHN" locationCode="">
+        <Latitude unit="DEGREES">1.5</Latitude>
+        <Longitude unit="DEGREES">2.0</Longitude>
+        <Elevation unit="METERS">10.0</Elevation>
+        <Depth unit="METERS">5.5</Depth>
+      </Channel>
+    </Station>
+  </Network>
+  <Network code="Y&amp;"/>
+</FDSNStationXML>
+"#;
+    assert_eq!(
+        write_new(&networks, header).expect("XML's characters"),
+        want
+    );
+    let bad = [NewNetwork {
+        code: "A\u{1}".into(),
+        stations: vec![],
+    }];
+    assert_eq!(
+        write_new(&bad, header)
+            .expect_err("a control character")
+            .to_string(),
+        "code: character '\\u{1}' cannot be written in XML"
+    );
+    let header = Header {
+        source: "\u{0}",
+        ..header
+    };
+    assert!(
+        write_new(&networks, header)
+            .expect_err("NUL")
+            .to_string()
+            .starts_with("Source: ")
+    );
+}
+
+#[test]
+fn coordinates_out_of_range_are_not_written() {
+    let header = Header {
+        source: "s",
+        module: "m",
+        module_uri: "u",
+        created: 0,
+    };
+    let message = |position| {
+        let station = NewStation {
+            code: "B".into(),
+            position,
+            epoch: (None, None),
+            channels: vec![],
+        };
+        let network = NewNetwork {
+            code: "A".into(),
+            stations: vec![station],
+        };
+        write_new(&[network], header).map_err(|e| e.to_string())
+    };
+    assert!(message([-90.0, 180.0, f64::MAX]).is_ok());
+    for (position, want) in [
+        (
+            [90.5, 0.0, 0.0],
+            "the latitude of A.B: must be from -90 to 90, got 90.5",
+        ),
+        (
+            [0.0, -181.0, 0.0],
+            "the longitude of A.B: must be from -180 to 180, got -181",
+        ),
+        (
+            [0.0, 0.0, f64::INFINITY],
+            "the elevation of A.B: must be finite, got inf",
+        ),
+        (
+            [f64::NAN, 0.0, 0.0],
+            "the latitude of A.B: must be finite, got NaN",
+        ),
+    ] {
+        assert_eq!(message(position).expect_err("out of range"), want);
+    }
+}
+
+#[test]
+fn nesting_is_limited_as_lxml_limits_it() {
+    // Elements inside each other that the writer follows to put them in
+    // order: without a limit, deep ones would use up the stack.
+    let doc = |n: usize| {
+        let comments = "<Comment>".repeat(n) + &"</Comment>".repeat(n);
+        format!(
+            "<FDSNStationXML xmlns=\"http://www.fdsn.org/xml/station/1\" schemaVersion=\"1.1\">\
+             <Source>s</Source><Created>2020-01-01T00:00:00</Created><Network code=\"A\">\
+             <Station code=\"B\">{comments}<Latitude>1</Latitude><Longitude>2</Longitude>\
+             <Elevation>3</Elevation><Site><Name>n</Name></Site></Station></Network>\
+             </FDSNStationXML>\n"
+        )
+    };
+    // (The root, network and station are the first three of 256.)
+    for parallel in [false, true] {
+        let text = doc(253);
+        let (_, read_back) = read(text.as_bytes(), parallel).expect("not too deep");
+        assert!(write(&text, &read_back, None).ends_with(&text[..]));
+        for n in [254, 25_000] {
+            let e = read(doc(n).as_bytes(), parallel).expect_err("too deep");
+            assert_eq!(e.kind, ErrorKind::Malformed);
+        }
+    }
 }

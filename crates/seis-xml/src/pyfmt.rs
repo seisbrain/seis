@@ -1,5 +1,5 @@
-//! Python's text of values as ObsPy's QuakeML writer writes them
-//! (``"%s" % value``): ``repr()`` of a float, and ``str()`` of a
+//! Python's text of values as ObsPy's QuakeML and StationXML writers write
+//! them (``"%s" % value``): ``repr()`` of a float, and ``str()`` of a
 //! ``UTCDateTime``.
 
 use seis_core::time::civil_from_days;

@@ -5,10 +5,10 @@
 
 use std::collections::HashSet;
 
-use seis_xml::xml_char;
+use seis_xml::pyfmt::{repr_f64, utc_str};
+use seis_xml::{BadCharacter, MAX_DEPTH};
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::pyfmt::{repr_f64, utc_str};
 use crate::schema::{Cls, Kind, Write};
 use crate::store::{Cell, ColKind, Column, ExtraItem, ExtraValue, Store, columns};
 
@@ -21,6 +21,10 @@ const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Invalid, 0, message)
+}
+
+fn bad(e: BadCharacter) -> Error {
+    invalid(e.to_string())
 }
 
 /// Whether `name` is an XML name without a colon (an ``NCName``), as lxml
@@ -38,38 +42,28 @@ pub fn write(store: &Store) -> Result<String> {
     if store.table(Cls::Catalog).rows != 1 {
         return Err(invalid("a store to write holds one catalog"));
     }
-    let mut w = Writer {
-        store,
-        out: String::with_capacity(1 << 16),
-        prefixes: prefixes(store)?,
-        specs: Cls::ALL.iter().map(|&c| columns(c)).collect(),
-    };
+    let prefixes = prefixes(store)?;
     // (lxml names the root by the first prefix of QuakeML's namespace.)
-    let (root, _) = w
-        .prefixes
+    let (root, _) = prefixes
         .iter()
         .find(|(p, u)| u == QUAKEML_NS && !p.is_empty())
-        .expect("q is QuakeML's namespace")
-        .clone();
-    w.out.push_str("<?xml version='1.0' encoding='utf-8'?>\n<");
-    w.out.push_str(&root);
-    w.out.push_str(":quakeml");
-    for (prefix, uri) in &w.prefixes {
-        w.out.push_str(" xmlns");
-        if !prefix.is_empty() {
-            w.out.push(':');
-            w.out.push_str(prefix);
-        }
-        w.out.push_str("=\"");
-        attr_escape(&mut w.out, uri)?;
-        w.out.push('"');
-    }
-    w.out.push_str(">\n");
-    w.object(Cls::Catalog, 0, "eventParameters", 1)?;
-    w.out.push_str("</");
-    w.out.push_str(&root);
-    w.out.push_str(":quakeml>\n");
-    Ok(w.out)
+        .expect("q is QuakeML's namespace");
+    let root = format!("{root}:quakeml");
+    let declared = prefixes.iter().map(|(prefix, uri)| {
+        let colon = if prefix.is_empty() { "" } else { ":" };
+        (format!("xmlns{colon}{prefix}"), uri.clone())
+    });
+    let declared: Vec<_> = declared.collect();
+    let mut w = Writer {
+        store,
+        out: seis_xml::Writer::new("<?xml version='1.0' encoding='utf-8'?>\n"),
+        prefixes,
+        specs: Cls::ALL.iter().map(|&c| columns(c)).collect(),
+    };
+    w.out.start(&root, &declared).map_err(bad)?;
+    w.object(Cls::Catalog, 0, "eventParameters")?;
+    w.out.end();
+    Ok(w.out.finish())
 }
 
 /// The namespace declarations of the root, as ObsPy's writer makes them:
@@ -135,117 +129,14 @@ fn clark(key: &str) -> Option<(&str, &str)> {
     key.strip_prefix('{')?.split_once('}')
 }
 
-fn text_escape(out: &mut String, s: &str) -> Result<()> {
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\r' => out.push_str("&#13;"),
-            c if xml_char(c) => out.push(c),
-            c => return Err(invalid(format!("character {c:?} cannot be written in XML"))),
-        }
-    }
-    Ok(())
-}
-
-fn attr_escape(out: &mut String, s: &str) -> Result<()> {
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            '\t' => out.push_str("&#9;"),
-            c if xml_char(c) => out.push(c),
-            c => return Err(invalid(format!("character {c:?} cannot be written in XML"))),
-        }
-    }
-    Ok(())
-}
-
 struct Writer<'a> {
     store: &'a Store,
-    out: String,
+    out: seis_xml::Writer,
     prefixes: Vec<(String, String)>,
     specs: Vec<Vec<crate::store::ColSpec>>,
 }
 
-/// An element being written: its start tag is left open until its first
-/// child (or its end).
-struct Open {
-    /// Where the element starts in the output (to drop it).
-    mark: usize,
-    name: String,
-    depth: usize,
-    children: usize,
-}
-
 impl Writer<'_> {
-    fn indent(&mut self, depth: usize) {
-        self.out.extend(std::iter::repeat_n(' ', 2 * depth));
-    }
-
-    fn start(&mut self, name: &str, depth: usize, attrs: &[(String, String)]) -> Result<Open> {
-        let mark = self.out.len();
-        self.indent(depth);
-        self.out.push('<');
-        self.out.push_str(name);
-        for (k, v) in attrs {
-            self.out.push(' ');
-            self.out.push_str(k);
-            self.out.push_str("=\"");
-            attr_escape(&mut self.out, v)?;
-            self.out.push('"');
-        }
-        Ok(Open {
-            mark,
-            name: name.to_owned(),
-            depth,
-            children: 0,
-        })
-    }
-
-    /// Before a child element of `open`.
-    fn child(&mut self, open: &mut Open) {
-        if open.children == 0 {
-            self.out.push_str(">\n");
-        }
-        open.children += 1;
-    }
-
-    fn end(&mut self, open: Open) {
-        if open.children == 0 {
-            self.out.push_str("/>\n");
-        } else {
-            self.indent(open.depth);
-            self.out.push_str("</");
-            self.out.push_str(&open.name);
-            self.out.push_str(">\n");
-        }
-    }
-
-    /// A child element of `open` holding text (`None`: empty).
-    fn leaf(&mut self, open: &mut Open, name: &str, text: Option<&str>) -> Result<()> {
-        self.child(open);
-        self.indent(open.depth + 1);
-        self.out.push('<');
-        self.out.push_str(name);
-        match text {
-            None => self.out.push_str("/>\n"),
-            Some(t) => {
-                self.out.push('>');
-                text_escape(&mut self.out, t)?;
-                self.out.push_str("</");
-                self.out.push_str(name);
-                self.out.push_str(">\n");
-            }
-        }
-        Ok(())
-    }
-
     /// The qualified name of `local` in namespace `uri`.
     fn qname(&self, uri: &str, local: &str) -> Result<String> {
         if !ncname(local) {
@@ -297,11 +188,8 @@ impl Writer<'_> {
         }
     }
 
-    /// The elements an ``extra`` adds to `open`.
-    fn extra_elements(&mut self, range: Option<(u32, u32)>, open: &mut Open) -> Result<()> {
-        if open.depth > crate::dom::MAX_DEPTH {
-            return Err(invalid("extra nested too deep"));
-        }
+    /// The elements an ``extra`` adds to the open element.
+    fn extra_elements(&mut self, range: Option<(u32, u32)>) -> Result<()> {
         let items: Vec<ExtraItem> = self
             .items(range)
             .iter()
@@ -319,27 +207,19 @@ impl Writer<'_> {
                 };
                 attrs.push((key, v.clone()));
             }
+            if self.out.depth() >= MAX_DEPTH {
+                return Err(invalid("extra nested too deep"));
+            }
             match item.value {
-                ExtraValue::Text(t) => {
-                    self.child(open);
-                    let e = self.start(&name, open.depth + 1, &attrs)?;
-                    match t {
-                        None => self.end(e),
-                        Some(t) => {
-                            self.out.push('>');
-                            text_escape(&mut self.out, &t)?;
-                            self.out.push_str("</");
-                            self.out.push_str(&name);
-                            self.out.push_str(">\n");
-                        }
-                    }
-                }
+                ExtraValue::Text(t) => self
+                    .out
+                    .leaf_with(&name, &attrs, t.as_deref())
+                    .map_err(bad)?,
                 ExtraValue::Nested(s, l) => {
                     self.extra_attrs(Some((s, l)), &mut attrs)?;
-                    self.child(open);
-                    let mut e = self.start(&name, open.depth + 1, &attrs)?;
-                    self.extra_elements(Some((s, l)), &mut e)?;
-                    self.end(e);
+                    self.out.start(&name, &attrs).map_err(bad)?;
+                    self.extra_elements(Some((s, l)))?;
+                    self.out.end();
                 }
             }
         }
@@ -405,9 +285,9 @@ impl Writer<'_> {
         })
     }
 
-    /// Write object `row` of `cls` as the element `name` at `depth`;
-    /// whether it was written (a class that is left out when empty).
-    fn object(&mut self, cls: Cls, row: u32, name: &str, depth: usize) -> Result<bool> {
+    /// Write object `row` of `cls` as the element `name` (none for an empty
+    /// one of a class that is then left out).
+    fn object(&mut self, cls: Cls, row: u32, name: &str) -> Result<()> {
         let store = self.store;
         let table = store.table(cls);
         let def = cls.def();
@@ -433,7 +313,7 @@ impl Writer<'_> {
             }
         }
         self.extra_attrs(table.extra[r], &mut attrs)?;
-        let mut open = self.start(name, depth, &attrs)?;
+        self.out.start(name, &attrs).map_err(bad)?;
         let mut i = 0;
         while i < specs.len() {
             let spec = &specs[i];
@@ -466,22 +346,21 @@ impl Writer<'_> {
                     if let Some(err) = errs[r] {
                         self.extra_attrs(et.extra[err as usize], &mut eattrs)?;
                     }
-                    self.child(&mut open);
-                    let mut e = self.start(field.tag, depth + 1, &eattrs)?;
+                    self.out.start(field.tag, &eattrs).map_err(bad)?;
                     if let Some(v) = value {
-                        self.leaf(&mut e, "value", Some(&v))?;
+                        self.out.leaf("value", Some(&v)).map_err(bad)?;
                     }
                     if let Some(err) = errs[r] {
                         let especs = self.specs[ecls.index()].clone();
                         for (k, ec) in especs.iter().zip(&et.columns) {
                             if let Some(t) = self.number_text(ec, err as usize)? {
                                 let tag = ecls.def().fields[k.field].tag;
-                                self.leaf(&mut e, tag, Some(&t))?;
+                                self.out.leaf(tag, Some(&t)).map_err(bad)?;
                             }
                         }
-                        self.extra_elements(et.extra[err as usize], &mut e)?;
+                        self.extra_elements(et.extra[err as usize])?;
                     }
-                    self.end(e);
+                    self.out.end();
                 }
                 Kind::Child(child, _) => {
                     let Column::Child(v) = col else {
@@ -491,7 +370,7 @@ impl Writer<'_> {
                         if field.write == Write::Truthy && !self.truthy(child, c) {
                             continue;
                         }
-                        self.nested(&mut open, child, c, field.tag)?;
+                        self.object(child, c, field.tag)?;
                     }
                 }
                 Kind::List(child) => {
@@ -500,7 +379,7 @@ impl Writer<'_> {
                     };
                     let (s, l) = v[r];
                     for c in s..s + l {
-                        self.nested(&mut open, child, c, field.tag)?;
+                        self.object(child, c, field.tag)?;
                     }
                 }
                 Kind::WaveformId => {
@@ -508,7 +387,7 @@ impl Writer<'_> {
                         unreachable!("a child column")
                     };
                     if let Some(c) = v[r] {
-                        self.waveform_id(&mut open, c, field.tag, field.write == Write::Always)?;
+                        self.waveform_id(c, field.tag, field.write == Write::Always)?;
                     }
                 }
                 Kind::WaveformIds => {
@@ -517,7 +396,7 @@ impl Writer<'_> {
                     };
                     let (s, l) = v[r];
                     for c in s..s + l {
-                        self.waveform_id(&mut open, c, field.tag, false)?;
+                        self.waveform_id(c, field.tag, false)?;
                     }
                 }
                 Kind::Text
@@ -531,38 +410,26 @@ impl Writer<'_> {
                 | Kind::Bool => {
                     let value = self.number_text(col, r)?;
                     match (value, field.write) {
-                        (None, Write::Always) => self.leaf(&mut open, field.tag, None)?,
+                        (None, Write::Always) => self.out.leaf(field.tag, None).map_err(bad)?,
                         (None, _) => {}
                         (Some(v), Write::Truthy) if v.is_empty() => {}
-                        (Some(v), _) => self.leaf(&mut open, field.tag, Some(&v))?,
+                        (Some(v), _) => self.out.leaf(field.tag, Some(&v)).map_err(bad)?,
                     }
                 }
             }
         }
-        self.extra_elements(table.extra[r], &mut open)?;
-        if def.skip_empty && open.children == 0 {
-            self.out.truncate(open.mark);
-            return Ok(false);
-        }
-        self.end(open);
-        Ok(true)
-    }
-
-    /// Write object `row` of `cls` as the child `name` of `open`.
-    fn nested(&mut self, open: &mut Open, cls: Cls, row: u32, name: &str) -> Result<()> {
-        let mark = self.out.len();
-        let before = open.children;
-        self.child(open);
-        if !self.object(cls, row, name, open.depth + 1)? {
-            self.out.truncate(mark);
-            open.children = before;
+        self.extra_elements(table.extra[r])?;
+        if def.skip_empty {
+            self.out.end_unless_empty();
+        } else {
+            self.out.end();
         }
         Ok(())
     }
 
     /// ObsPy's ``_waveform_id``: the codes that are set as attributes, the
     /// resource URI as text; left out without codes unless `required`.
-    fn waveform_id(&mut self, open: &mut Open, row: u32, name: &str, required: bool) -> Result<()> {
+    fn waveform_id(&mut self, row: u32, name: &str, required: bool) -> Result<()> {
         let t = self.store.table(Cls::WaveformStreamId);
         let r = row as usize;
         let mut attrs = Vec::new();
@@ -587,14 +454,8 @@ impl Writer<'_> {
         if attrs.is_empty() && !required {
             return Ok(());
         }
-        self.child(open);
         // (ObsPy's text is "" without a URI: an end tag, not an empty element.)
-        self.start(name, open.depth + 1, &attrs)?;
-        self.out.push('>');
-        text_escape(&mut self.out, uri.as_deref().unwrap_or(""))?;
-        self.out.push_str("</");
-        self.out.push_str(name);
-        self.out.push_str(">\n");
-        Ok(())
+        let uri = uri.as_deref().unwrap_or("");
+        self.out.leaf_with(name, &attrs, Some(uri)).map_err(bad)
     }
 }

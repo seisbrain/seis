@@ -183,7 +183,7 @@ These conventions hold for `seis.greens` and every engine that writes its stores
 
 | Interface | Its conventions | Example |
 |---|---|---|
-| A module named `compat` (`seis.associate.octo.compat` today) | the original's interface and conventions (PyOcto's km and km/s), which its module docstring says | `import seis.associate.octo.compat as pyocto` |
+| A module named `compat` (`seis.associate.octo.compat`, `seis.associate.real.compat`, `seis.taup.compat`) | the original's interface and conventions (such as PyOcto's km and km/s), which its module docstring says | `import seis.associate.octo.compat as pyocto` |
 | `seis.test.reference` | the original programs' files and units, which it runs as oracles | |
 | A program's file readers and writers (`<program>.io`) | the file's own text format; the values they hand seis callers and take from them follow this page ([Units](#units)) | `hdd.io.read_dt_cc` |
 | A `legacy_*` switch | changes behaviour (reproduces the original's bugs), never conventions | `legacy_hash_v12=True` |

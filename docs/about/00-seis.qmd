@@ -16,9 +16,9 @@ Where a rewrite deliberately differs from its original (a bug fix, a removed arr
 
 Validate seis's results before serious use.
 
-- **How it is tested:** each program is compared with its original on the original's example data and on synthetic data with known truth, with stated tolerances. Comparisons with ObsPy (waveform processing, responses, triggers) run in CI on Linux, macOS and Windows with the rest of the tests. Comparisons with the compiled programs, TauP Java, SeisDvv.jl and the PyPI packages of PyOcto, FilterPicker, SeisBench and SourceSpec run on the developers' machines, since they need those originals.
+- **How it is tested:** each program is compared with its original on the original's example data and on synthetic data with known truth, with stated tolerances. Comparisons with ObsPy (waveform processing, responses, triggers, travel times, local magnitudes) run in CI on Linux, macOS and Windows with the rest of the tests. Comparisons with the compiled programs, TauP Java, SeisDvv.jl and the PyPI packages of PyOcto, FilterPicker, SeisBench and SourceSpec run on the developers' machines, since they need those originals.
 - **Deliberate differences:** bug fixes, removed array limits and input checks are listed on each program's about page under "Differences from the original", with a `legacy_*` switch where the original's behaviour can be restored.
-- **Limits:** the examples use synthetic data with exact picks, so they show that a program runs, not how well it does on your network. `seis.test.test()` runs short cases of this kind to check an installation; it leaves out the deep-learning pickers, whose weights are downloaded. Each about page lists what is not included.
+- **Limits:** the examples use synthetic data with exact picks, so they show that a program runs, not how well it does on your network. `seis.test.test()` runs a short check of most programs to show that an installation works; it does not run the deep-learning pickers, whose weights are downloaded. Each about page lists what is not included.
 - **What to check:** run your own data through seis and through a trusted solution (the original program, `seis.test.reference` with the compiled originals, or an existing catalog) and compare locations, residuals and mechanisms before relying on the results.
 
 `seis.test.reference` runs the compiled original programs for such comparisons (it needs the originals built from a source checkout: [Running the tests](../developers/tests.qmd)). seis does not ship them; most users do not need it.
@@ -31,10 +31,11 @@ seis is licensed under the [GNU General Public License v3.0](https://github.com/
 |---|---|---|---|
 | Waveform processing | ObsPy 1.5.2 and the SciPy filters it calls | LGPL-3.0; BSD-3-Clause | [About waveform processing](waveform.qmd) |
 | Instrument responses | ObsPy 1.5.2 | LGPL-3.0 | [About instrument responses](inventory.qmd) |
+| Cross-correlation and clustering | none (clustering follows the method of Detex) | BSD-3-Clause (Detex) | [About waveform processing](waveform.qmd) |
 | Velocity changes (dv/v) | none (from the papers; SeisDvv.jl, MIT, is the tests' reference) | — | [About waveform processing](waveform.qmd) |
 | TauP | ObsPy 1.5.2 `obspy.taup` (a port of TauP Java), model files iasp91, ak135 and PREM from ObsPy | LGPL-3.0 | [About TauP](taup.qmd) |
 | Pickers | FilterPicker (PyPI `filterpicker` 1.1.0), `obspy.signal.trigger` | MIT; LGPL-3.0 | [About the pickers](pick.qmd) |
-| PhaseNet and EQTransformer | SeisBench 0.13.0; the weights are downloaded from SeisBench, not shipped | GPL-3.0; [each weight its own](model_pick.qmd#weights-and-licences) | [About the deep-learning pickers](model_pick.qmd) |
+| PhaseNet and EQTransformer | SeisBench 0.13.0; the weights are downloaded from SeisBench, not shipped | GPL-3.0; [weights](model_pick.qmd#weights-and-licences): MIT (the authors' originals), CC BY 4.0 (`phasenet_sn`), none stated for the others | [About the deep-learning pickers](model_pick.qmd) |
 | SeisBench's pickers | SeisBench, called and not ported | GPL-3.0 | [About SeisBench](seisbench.qmd) |
 | Octo | PyOcto 0.2.2 | MIT | [About Octo](octo.qmd) |
 | REAL | REAL (Zhang, Ellsworth and Beroza), commit 6435ace | MIT | [About REAL](real.qmd) |

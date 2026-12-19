@@ -32,11 +32,11 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Pick · Classic pickers]{.gd-cta-title} [STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
 
-[[Pick · SeisBench]{.gd-cta-title} [Any SeisBench model, with PyTorch]{.gd-cta-desc}](user-guide/seisbench.qmd){.gd-cta-card}
+[[Pick · SeisBench]{.gd-cta-title} [SeisBench's pickers, with PyTorch]{.gd-cta-desc}](user-guide/seisbench.qmd){.gd-cta-card}
 
 [[Associate · Octo]{.gd-cta-title} [Octree search]{.gd-cta-desc}](user-guide/octo.qmd){.gd-cta-card}
 
-[[Associate · REAL]{.gd-cta-title} [Grid search, weighted picks]{.gd-cta-desc}](user-guide/real.qmd){.gd-cta-card}
+[[Associate · REAL]{.gd-cta-title} [Grid search around each P pick]{.gd-cta-desc}](user-guide/real.qmd){.gd-cta-card}
 
 [[Locate · Hypoinverse]{.gd-cta-title} [Damped least squares]{.gd-cta-desc}](user-guide/hypoinverse.qmd){.gd-cta-card}
 
@@ -54,7 +54,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Measure · dv/v]{.gd-cta-title} [Velocity changes from codas and noise]{.gd-cta-desc}](user-guide/dvv.qmd){.gd-cta-card}
 
-[[Synthetics · Green's functions]{.gd-cta-title} [Seismograms for any source]{.gd-cta-desc}](user-guide/greens.qmd){.gd-cta-card}
+[[Synthetics · Green's functions]{.gd-cta-title} [Seismograms for moment tensors, forces]{.gd-cta-desc}](user-guide/greens.qmd){.gd-cta-card}
 
 [[Synthetics · hspec96]{.gd-cta-title} [Layered, attenuating models]{.gd-cta-desc}](user-guide/hspec96.qmd){.gd-cta-card}
 :::

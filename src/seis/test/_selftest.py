@@ -790,7 +790,7 @@ def _print(text: str) -> None:
 
 def test(*, verbose: bool = True) -> pd.DataFrame:
     """
-    Run a small case through every program and report what works.
+    Run short checks of seis's programs and report what works.
 
     A quick check of an installation, in a few seconds, without the test
     suite: each check runs one program on the example data
@@ -799,9 +799,11 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     waveform processing and response removal, cross-correlation
     differential times, `seis.waveform.trim_to` and
     `seis.waveform.cluster`, dv/v, `seis.io` round trips, the pickers and
-    polarities, SeisBench's conversions (skipped without SeisBench), Octo,
-    Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, and source spectra
-    and magnitudes. Nothing is downloaded and no original program runs.
+    polarities, SeisBench's conversions (skipped without SeisBench), TauP,
+    Octo, REAL, Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, ISOLA (on
+    hspec96's Green's functions), and source spectra and magnitudes. The
+    deep-learning pickers are not run, as their weights are downloaded:
+    nothing is downloaded here, and no original program runs.
 
     A failed check does not stop the others and raises nothing: it is
     reported with its error. The full test suite is not installed with

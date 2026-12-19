@@ -1,16 +1,17 @@
 """
-The pages that list seis's programs list all of them: a program's guide has
-a card on the home page, and its about-note a row in the licence table.
+The pages that list seis's programs list all of them: each program's guide
+has a card on the home page and a row in the licence table.
 """
 
 import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
-#: The guides and about-notes that are not about one program or task.
-GENERAL_GUIDES = {
+#: The guides that are not about one program or task.
+GENERAL = {
     "basics",
     "check_picks",
     "citations",
@@ -19,7 +20,8 @@ GENERAL_GUIDES = {
     "io",
     "workflow",
 }
-GENERAL_NOTES = {"00-seis", "conventions", "io", "shared_methods"}
+#: The about-note of a guide, where it is not the page of the same name.
+NOTES = {"xcorr": "waveform", "dvv": "waveform"}
 
 pytestmark = pytest.mark.skipif(
     not DOCS.is_dir(),
@@ -27,19 +29,26 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def pages(folder: str) -> set[str]:
-    """The names of the pages of ``docs/<folder>``."""
-    return {p.stem for p in (DOCS / folder).glob("*.qmd")}
+def guides() -> list[str]:
+    """The names of the programs' guides."""
+    return [
+        p.stem for p in (DOCS / "user_guide").glob("*.qmd") if p.stem not in GENERAL
+    ]
 
 
-def test_every_program_guide_has_a_card_on_the_home_page():
-    home = (DOCS / "index.qmd").read_text(encoding="utf-8")
-    cards = re.findall(r"\]\(user-guide/(\w+)\.qmd\)\{\.gd-cta-card\}", home)
-    assert len(cards) == len(set(cards))
-    assert set(cards) == pages("user_guide") - GENERAL_GUIDES
+def linked(page: str, pattern: str) -> Counter:
+    """How often ``pattern`` finds each name on ``page``, comments aside."""
+    text = (DOCS / page).read_text(encoding="utf-8")
+    return Counter(
+        re.findall(pattern, re.sub(r"<!--.*?-->", "", text, flags=re.S), re.M)
+    )
 
 
-def test_every_program_note_has_a_row_in_the_licence_table():
-    about = (DOCS / "about" / "00-seis.qmd").read_text(encoding="utf-8")
-    rows = re.findall(r"^\|.*\]\((\w+)\.qmd\) \|$", about, re.M)
-    assert set(rows) == pages("about") - GENERAL_NOTES
+def test_every_program_has_a_card_on_the_home_page():
+    cards = linked("index.qmd", r"\]\(user-guide/(\w+)\.qmd\)\{[^}]*\.gd-cta-card\b")
+    assert cards == Counter(guides())
+
+
+def test_every_program_has_a_row_in_the_licence_table():
+    rows = linked("about/00-seis.qmd", r"^\|.*\]\((\w+)\.qmd(?:#[\w-]+)?\) \|$")
+    assert rows == Counter(NOTES.get(guide, guide) for guide in guides())

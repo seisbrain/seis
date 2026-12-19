@@ -57,6 +57,7 @@ PROGRAMS = {
     "seis.associate.octo": {"munchmeyer2024pyocto"},
     "seis.associate.real": {"zhang2019real"},
     "seis.waveform": {*_bib.OBSPY, "virtanen2020"},
+    "seis.inventory": {*_bib.OBSPY},
     "seis.source": {"satriano2024sourcespec", "hutton1987"},
     "seis.source.isola": {
         "sokos2008",

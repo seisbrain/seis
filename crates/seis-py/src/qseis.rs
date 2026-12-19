@@ -10,6 +10,9 @@
 //! seis's pool; results do not depend on the number of threads. The
 //! output arrays are moved into numpy without a copy.
 
+use std::borrow::Cow;
+
+use numpy::ndarray::ArrayView1;
 use numpy::{Ix1, Ix3, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -48,6 +51,26 @@ fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 
 const MODEL: [&str; 6] = ["depth", "vp", "vs", "density", "qp", "qs"];
 const POINTS: [&str; 3] = ["source_depths", "receiver_depths", "distances"];
+
+/// The views `v` as slices; run it without the GIL, as it copies strided
+/// arrays ([`slice`]).
+fn slices<'a, const N: usize>(
+    v: &[ArrayView1<'a, f64>],
+    names: [&str; N],
+) -> PyResult<Vec<Cow<'a, [f64]>>> {
+    v.iter().zip(names).map(|(v, n)| slice(*v, n)).collect()
+}
+
+/// The model of the columns `v` ([`MODEL`]).
+fn model(v: &[ArrayView1<'_, f64>], layers: bool) -> PyResult<Model> {
+    let m = slices(v, MODEL)?;
+    let new = if layers {
+        Model::from_layers
+    } else {
+        Model::new
+    };
+    new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5]).map_err(value_error)
+}
 
 /// Step-response Green's functions (``seis_qseis::compute``).
 ///
@@ -105,7 +128,7 @@ fn compute_py<'py>(
     let m = model_arrays
         .iter()
         .zip(MODEL)
-        .map(|(m, name)| slice(a.view(m, name)?, name))
+        .map(|(m, name)| a.view(m, name))
         .collect::<PyResult<Vec<_>>>()?;
     let t0_array: Option<PyReadonlyArray<'py, f64, Ix3>> =
         t0.as_ref().map(|t| array_arg(t, "t0")).transpose()?;
@@ -116,14 +139,10 @@ fn compute_py<'py>(
     let pts = point_arrays
         .iter()
         .zip(POINTS)
-        .map(|(m, name)| slice(a.view(m, name)?, name))
+        .map(|(m, name)| a.view(m, name))
         .collect::<PyResult<Vec<_>>>()?;
     let out = detach(py, || {
-        let model = if layers {
-            Model::from_layers(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
-        } else {
-            Model::new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
-        }?;
+        let (model, pts) = (self::model(&m, layers)?, slices(&pts, POINTS)?);
         seis_qseis::compute_with_starts(
             &model,
             &pts[0],
@@ -134,8 +153,8 @@ fn compute_py<'py>(
             t0_view,
             &p,
         )
-    })?
-    .map_err(value_error)?;
+        .map_err(value_error)
+    })??;
     let c = columns!(py, out; array data, array t0, array "static" => static_, scalar dt,
         scalar max_frequency);
     let out = c.into_dict();
@@ -186,22 +205,17 @@ fn first_p_times<'py>(
     let m = model_arrays
         .iter()
         .zip(MODEL)
-        .map(|(m, name)| slice(view(m, name)?, name))
+        .map(|(m, name)| view(m, name))
         .collect::<PyResult<Vec<_>>>()?;
     let pts = point_arrays
         .iter()
         .zip(POINTS)
-        .map(|(m, name)| slice(view(m, name)?, name))
+        .map(|(m, name)| view(m, name))
         .collect::<PyResult<Vec<_>>>()?;
     let out = detach(py, || {
-        let model = if layers {
-            Model::from_layers(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
-        } else {
-            Model::new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
-        }?;
-        seis_qseis::first_p_times(&model, &pts[0], &pts[1], &pts[2], &p, dt)
-    })?
-    .map_err(value_error)?;
+        let (model, pts) = (self::model(&m, layers)?, slices(&pts, POINTS)?);
+        seis_qseis::first_p_times(&model, &pts[0], &pts[1], &pts[2], &p, dt).map_err(value_error)
+    })??;
     Ok(numpy::IntoPyArray::into_pyarray(out, py))
 }
 

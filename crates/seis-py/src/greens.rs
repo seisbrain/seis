@@ -250,9 +250,19 @@ fn node_sets<'a>(arrays: &'a [SetArrays<'_>], a: &mut Addresses) -> PyResult<Vec
                         .ok_or_else(|| value_error(format!("sets[{i}].slots: unknown slot {v}")))
                 })
                 .collect::<PyResult<Vec<_>>>()?;
+            let data = a.view(&s.data, &format!("sets[{i}].data"))?;
+            let t0 = a.view(&s.t0, &format!("sets[{i}].t0"))?;
+            // Whole traces are copied, and all of them at another interval:
+            // a broadcast array must not claim more than memory holds.
+            let name = |what: &str| format!("the number of {what} of sets[{i}].data");
+            limit(&name("nodes"), t0.len(), MAX_ROWS)?;
+            limit(&name("samples per trace"), data.dim().2, MAX_ROWS)?;
+            if !data.is_standard_layout() {
+                limit(&name("samples"), data.len(), synth::MAX_SAMPLES)?;
+            }
             Ok(NodeSet {
-                data: a.view(&s.data, &format!("sets[{i}].data"))?,
-                t0: a.view(&s.t0, &format!("sets[{i}].t0"))?,
+                data,
+                t0,
                 statics: a.view(&s.statics, &format!("sets[{i}].static"))?,
                 slots,
                 dt: s.dt,
@@ -290,6 +300,7 @@ fn corner_rows(
             "corner_set, corner_node and corner_weight must have one shape",
         ));
     }
+    limit("the number of corners", set.len(), synth::MAX_SAMPLES)?;
     Ok((0..set.nrows())
         .map(|i| {
             (0..set.ncols())

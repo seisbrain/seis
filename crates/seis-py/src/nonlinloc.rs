@@ -1323,8 +1323,16 @@ fn hyp_phases(u: &Unlocked, events: &[HypEvent]) -> Result<Built, String> {
             }
             "ray_quality" => {
                 let class = |q: &f64| q.fract() == 0.0 && (0.0..=10.0).contains(q);
-                if !col.iter().all(class) {
-                    return Err("hyp phase ray quality must be an integer from 0 to 10".into());
+                if let Some(mut k) = col.iter().position(|q| !class(q)) {
+                    let mut event = 0; // (the position, then, in its event)
+                    while k >= events[event].phases.len() {
+                        k -= events[event].phases.len();
+                        event += 1;
+                    }
+                    return Err(format!(
+                        "hyp event {event}, phase {k}: the ray quality must be an integer \
+                         from 0 to 10"
+                    ));
                 }
                 b.add(name, col.iter().map(|&q| q as i64).collect::<Vec<_>>());
             }

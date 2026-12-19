@@ -864,7 +864,8 @@ impl ArrowStrings {
 /// Arrow back): an Arrow array or stream of ``string``, ``large_string``
 /// or ``string_view`` (a pyarrow array, a pandas ``str`` Series; read in
 /// place, see [`ArrowStrings`]), or any other sequence of ``str`` (a list,
-/// a numpy ``U`` array, a tuple; copied into owned strings). ``None`` in
+/// a numpy ``U`` array, a tuple, a pandas categorical of ``str``; copied
+/// into owned strings). ``None`` in
 /// a sequence is a null, as in Arrow.
 pub(crate) enum Strings {
     /// Read in place from Arrow buffers.
@@ -875,11 +876,16 @@ pub(crate) enum Strings {
 
 impl Strings {
     /// The text column `obj`, nulls kept; ``ValueError`` naming `name` for
-    /// anything else (numbers, dictionary-encoded strings, a single
-    /// ``str``).
+    /// anything else (numbers, pyarrow's dictionary-encoded strings, a
+    /// single ``str``).
     pub(crate) fn extract(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
         if obj.hasattr("__arrow_c_array__")? || obj.hasattr("__arrow_c_stream__")? {
-            return ArrowStrings::extract(obj, name).map(Self::Arrow);
+            return match ArrowStrings::extract(obj, name) {
+                Ok(column) => Ok(Self::Arrow(column)),
+                // (a pandas categorical of str: a sequence of str whose Arrow
+                // form is dictionary-encoded)
+                Err(e) => obj.extract().map(Self::Owned).map_err(|_| e),
+            };
         }
         obj.extract::<Vec<Option<String>>>()
             .map(Self::Owned)

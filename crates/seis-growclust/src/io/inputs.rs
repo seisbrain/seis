@@ -252,9 +252,12 @@ pub struct StationList {
 /// in columns 1-2 and the name starts in column 4; otherwise the first
 /// field is the name.
 fn split_station_line(line: &str) -> Option<(&str, &str)> {
-    let b = line.as_bytes();
-    let rest = if b.len() >= 3 && b[0] != b' ' && b[0] != b'\t' && b[2] == b' ' {
-        let rest = line.get(3..)?;
+    // (columns are characters, as in the fixed formats)
+    let mut columns = line.char_indices();
+    let first = columns.next().map_or(' ', |(_, c)| c);
+    let third = columns.nth(1).map(|(_, c)| c);
+    let rest = if first != ' ' && first != '\t' && third == Some(' ') {
+        let rest = columns.as_str();
         if rest.starts_with(char::is_whitespace) || rest.is_empty() {
             return None;
         }
@@ -387,7 +390,7 @@ pub fn format_station_list(st: &StationList, fmt: i64) -> Result<String> {
                 "names need 1-5 ASCII (format 0) or more characters without blanks",
             ));
         }
-        let name = if name.len() <= 2 {
+        let name = if name.chars().count() <= 2 {
             format!("-- {name}")
         } else {
             name.clone()
@@ -914,6 +917,30 @@ mod tests {
         let mut e = events();
         e.id[1] = e.id[0];
         assert!(e.index().is_err());
+    }
+
+    /// The network code's columns are characters.
+    #[test]
+    fn network_columns() {
+        for line in [
+            "ÉX 123 40.0 -120.0",
+            "XX 123 40.0 -120.0",
+            "123 40.0 -120.0",
+        ] {
+            let st = parse_station_list(line, 1, "x").unwrap();
+            assert_eq!(
+                (&st.name[0][..], st.lat[0], st.lon[0]),
+                ("123", 40.0, -120.0)
+            );
+        }
+        let st = StationList {
+            name: vec!["ÉX".into(), "ÉXZ".into()],
+            lat: vec![40.0; 2],
+            lon: vec![-120.0; 2],
+            elev: vec![0.0; 2],
+        };
+        let text = format_station_list(&st, 1).unwrap();
+        assert_eq!(parse_station_list(&text, 1, "x").unwrap(), st);
     }
 
     #[test]

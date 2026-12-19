@@ -7,8 +7,6 @@
 //! all its inputs before it computes anything, so a failing call changes
 //! no array, even in place. Results do not depend on the number of threads.
 
-use std::borrow::Cow;
-
 use numpy::ndarray::{Array2, ArrayView1, Ix1, s};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
@@ -26,7 +24,7 @@ use seis_response::spectrum::{Diagnostics, check_size, spectra};
 use seis_response::units::Unit;
 use seis_waveform::par::pieces_mut;
 
-use crate::common::{MAX_ROWS, Strings, array_arg, value_error, view};
+use crate::common::{MAX_ROWS, Strings, array_arg, limit, slice, value_error, view};
 use crate::waveform::{Opts, Work, detach_if, parallel, result, run, untyped};
 
 fn column<'py, T: numpy::Element>(
@@ -118,7 +116,13 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
                 view(&$values, stringify!($values))?,
                 view(&$offs, stringify!($offs))?,
             );
-            offsets(stringify!($offs), $offs, $values.len())?;
+            // (each stage's values are copied)
+            let len = limit(
+                concat!("the length of ", stringify!($values)),
+                $values.len(),
+                MAX_ROWS,
+            )?;
+            offsets(stringify!($offs), $offs, len)?;
             check_len(stringify!($offs), $offs.len(), n_stages + 1)?;
         };
     }
@@ -259,11 +263,7 @@ fn response_spectra<'py>(
     let address = fv.as_ptr() as usize;
     let (n, m) = (parsed.len(), fv.len());
     check_size(n, m).map_err(value_error)?;
-    let f = match fv.to_slice() {
-        Some(s) => Cow::Borrowed(s),
-        None => Cow::Owned(fv.to_vec()),
-    };
-    let grid = Grid::from_frequencies(f);
+    let grid = Grid::from_frequencies(slice(fv, "frequencies")?);
     let par = parallel(py, n * m)?;
     let (values, diagnostics) = detach_if(py, par, || spectra(&parsed, &grid, &opts, par))?
         .map_err(|e| named(e, names.as_ref()))?;

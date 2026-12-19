@@ -302,7 +302,10 @@ def test_text_inputs_of_every_kind(grids, picks):
     def series(v):
         return pd.Series(v, index=range(len(v), 0, -1))
 
-    for make in (np.array, series, pa.array):
+    def categorical(v):
+        return pd.Series(v, dtype="category")
+
+    for make in (np.array, series, pa.array, categorical, tuple):
         columns = {k: make(v) for k, v in text.items()}
         with pytest.warns(nll.PickSkippedWarning, match=r"\(\$X 1\)"):
             out = nll.locate_arrays(**{**picks, **columns}, **kw)

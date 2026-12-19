@@ -94,6 +94,26 @@ def test_hyp():
         assert event["phases"].keys() == ph.keys()
         for key, column in event["phases"].items():
             assert list(column) == list(ph[key]), key
+    # events of 0, 2, 0, 0, 1 and 0 phases, each with its own
+    head, rest = HYP.split("PHASE ID", 1)
+    title, *rows = rest.split("END_PHASE", 1)[0].splitlines()
+    tail = rest.split("END_PHASE", 1)[1]
+
+    def block(rows):
+        return "\n".join([f"{head}PHASE ID{title}", *rows, f"END_PHASE{tail}"])
+
+    parts = ([], rows[:2], [], [], rows[2:3], [])
+    several = nll.io.read_hyp(text="".join(block(r) for r in parts))
+    at = 0
+    for event, part in zip(several, parts, strict=True):
+        assert event["phases"].keys() == ph.keys()
+        for key, column in event["phases"].items():
+            assert list(column) == list(ph[key][at : at + len(part)]), key
+        at += len(part)
+    bad = [rows[0], rows[1].replace(" 9 ", " 11 ")]
+    assert bad[1] != rows[1]
+    with pytest.raises(ValueError, match="event 1, phase 1: the ray quality"):
+        nll.io.read_hyp(text=block([]) + block(bad))
     for bad in (
         HYP.replace("END_NLLOC", ""),
         HYP + HYP.split("\n", 1)[0],

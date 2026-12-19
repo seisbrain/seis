@@ -54,6 +54,8 @@ Options of the overridden methods that run ObsPy's code (on a copy with writable
 
 7. **Numerics.** `detrend("polynomial")` projects onto orthonormal discrete polynomials (three-term recurrence) instead of solving numpy's scaled Vandermonde least-squares problem, which loses accuracy as `n**order` grows; the results agree within the tolerances below and seis's are closer to exact. `detrend("linear")` uses the closed-form least-squares line per segment instead of LAPACK's `gelsd`. float32 data is processed in float64 and rounded once (ObsPy computes some steps in float32). Int64 values beyond 2^53 are rounded to float64, as numpy does.
 
+8. **Interpolation to a slower rate** (`wf.correlation_differential_times` of traces of different sampling rates; `resample::lanczos_resample`). The kernel and the sums of ObsPy's `lanczos_interpolation` with `a=20`, which refuses a last sample that rounding puts beyond the end of the trace (31 samples at 100 Hz taken at 80 Hz); seis returns it. Test: `test_waveform_bindings.py::test_lanczos_resample_is_obspys`.
+
 ## Tolerances
 
 From `tests/waveform/test_waveform_reference.py`, relative to the largest absolute reference sample (and, for detrending, also to the largest input sample):

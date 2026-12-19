@@ -79,7 +79,8 @@ pub struct Config {
     /// and the best is kept: located first, then too few readings, then
     /// failures, ties by smallest RMS. Events with a fixed depth use only
     /// the first. A free depth within 0.2 km of a layer top, an event's own
-    /// trial depth included, starts 0.5 km below it (not in legacy mode).
+    /// trial depth included, starts 0.5 km below it, or half-way through a
+    /// layer thinner than 1 km (not in legacy mode).
     pub trial_depths: Vec<f64>,
     /// Hold the depth fixed at the trial depth for all events (ZTR flag).
     /// Needs a single trial depth.

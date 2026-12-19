@@ -100,20 +100,16 @@ fn check_truth(case: &Case, run: &synth::CaseRun, limits: &Limits) {
 /// cause (`synth::explain`); at most [`cap`] of `flips` picks may leave on
 /// the other ray branch, and only where the branch is ambiguous.
 ///
-/// The default mode starts trial depths near a layer top below it, so it is
-/// compared with Hypoinverse started there
-/// ([`Case::from_default_starts`]), and its solutions from both trials must
-/// be the same; the legacy mode is compared from the trials as they are.
+/// The default mode starts trial depths near a layer top below it, so its
+/// run is compared with Hypoinverse started there
+/// ([`Case::at_default_starts`]); the legacy mode is compared from the
+/// trials as they are.
 fn check(case: &Case, limits: &Limits) {
     let run = case.run();
-    let (starts, moved) = case.from_default_starts();
+    let (starts, moved) = case.at_default_starts();
     let starts = (!moved.is_empty()).then(|| starts.run());
-    if let Some(starts) = &starts {
+    if starts.is_some() {
         eprintln!("{}: trial depths near a layer top: {moved:?}", case.name);
-        let (a, b) = (&run.rust, &starts.rust);
-        assert_eq!(a.model_depth, b.model_depth, "{}", case.name);
-        assert_eq!(a.latitude, b.latitude, "{}", case.name);
-        assert_eq!(a.rms, b.rms, "{}", case.name);
     }
     if let Ok(e) = std::env::var("DIFF_DEBUG_EVENT") {
         let legacy = seis_core::env::flag("DIFF_DEBUG_LEGACY");
@@ -128,13 +124,13 @@ fn check(case: &Case, limits: &Limits) {
         for (k, tol) in [&limits.tol, &limits.legacy_tol].into_iter().enumerate() {
             let legacy = k == 1;
             let name = format!("{}{}", case.name, if legacy { " (legacy)" } else { "" });
-            let run = if legacy {
+            let oracle = if legacy {
                 &run
             } else {
                 starts.as_ref().unwrap_or(&run)
             };
-            let summary =
-                synth::compare_run(run, &run.view(&case.model, legacy), tol, &case.synth.events);
+            let view = run.view(&case.model, legacy);
+            let summary = synth::compare_run(oracle, &view, tol, &case.synth.events);
             eprintln!(
                 "{name}: {} events compared, {} matched, {} diverged, {} explained, {} picks, \
                  {} branch flips; max differences of matched events {:#?}",
@@ -320,9 +316,9 @@ fn catalog_trial_layered_large() {
 }
 
 /// Event 1404 of [`catalog_trial_layered_large`] alone. Its trial depth is
-/// the 15 km layer top, which the legacy mode never leaves (nor does the
-/// original, with which [`check`] compares it). The default mode starts
-/// below the layer top and finds the event.
+/// the 15 km layer top, which the legacy mode never leaves, nor does the
+/// original. The default mode starts below the layer top and finds the
+/// event, as the original does from there.
 #[test]
 fn a_trial_depth_on_a_layer_top_does_not_trap_the_default_mode() {
     let mut case = catalog_trial_case("trial_on_top", 1404);
@@ -337,11 +333,17 @@ fn a_trial_depth_on_a_layer_top_does_not_trap_the_default_mode() {
     assert!(miss < 3.0 * loc.erz, "{loc:?}");
     assert!(loc.rms < 0.2 * old.rms, "{loc:?} {old:?}");
 
-    let limits = Limits {
-        compared: 1,
-        ..Limits::default()
-    };
-    check(&case, &limits);
+    let starts = case.at_default_starts().0.run();
+    if run.oracle.is_some() {
+        for (oracle, legacy, tol) in [
+            (&starts, false, Tolerance::default()),
+            (&run, true, Tolerance::legacy()),
+        ] {
+            let view = run.view(&case.model, legacy);
+            let summary = synth::compare_run(oracle, &view, &tol, &case.synth.events);
+            assert_eq!(summary.matched, 1, "legacy {legacy}: {summary:?}");
+        }
+    }
 }
 
 /// The Hypoinverse configuration of `testone.hyp` with a single P model

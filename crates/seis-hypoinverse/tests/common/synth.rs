@@ -498,11 +498,11 @@ pub fn run_oracle(bin: &Path, dir: &Path, cmd: &str) {
 }
 
 impl Case {
-    /// The case with every free header trial within 0.2 km of a layer top
-    /// 0.5 km below it, where the default mode starts it (PORTING.md, "A
-    /// free trial depth near a layer top"; the layers of the cases are
-    /// thicker than 1 km), and the moved events (from 1).
-    pub fn from_default_starts(&self) -> (Case, Vec<usize>) {
+    /// The case with every free header trial (in whole 0.01 km) within
+    /// 0.2 km of a layer top 0.5 km below it, where the default mode starts
+    /// it (PORTING.md, "A free trial depth near a layer top"; the layers of
+    /// the cases are thicker than 1 km), and the moved events (from 1).
+    pub fn at_default_starts(&self) -> (Case, Vec<usize>) {
         let tops = layer_tops(&self.model);
         let mut case = self.clone();
         case.name += "_starts";
@@ -511,7 +511,7 @@ impl Case {
             let SynthTrial::Header(_, _, _, z) = &mut ev.trial else {
                 continue;
             };
-            let near = tops.iter().copied().filter(|t| (*z - t).abs() <= 0.2);
+            let near = tops.iter().copied().filter(|t| (*z - t).abs() < 0.205);
             if let Some(top) = near.max_by(f64::total_cmp) {
                 *z = top + 0.5;
                 moved.push(e + 1);

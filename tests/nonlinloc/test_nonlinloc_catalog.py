@@ -322,7 +322,7 @@ def test_events_and_picks_without_ids(synthetic, two):
     for pick in cat[1].picks:
         pick.resource_id = None
     out = quiet_locate(cat, ds)
-    assert str(out[0].resource_id).startswith("smi:local/seis/event/")
+    assert str(out[0].resource_id).startswith("smi:local/seis/tables/event/")
     for event in out:
         ids = {str(p.resource_id) for p in event.picks}
         arrivals = event.preferred_origin().arrivals

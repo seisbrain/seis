@@ -383,7 +383,7 @@ Behaviour that changed:
 - **Picks without resource ids** get a content id from `to_tables`, and their arrivals link to them.
   - Before, all such picks shared the key `"None"` when stations were counted, so the used and associated station counts missed one station (15 instead of 16 in the comparison). The locations were the same.
   - Test: `test_picks_without_ids_are_linked`.
-- **Events without resource ids** get a content id (`smi:local/seis/event/<digest>`).
+- **Events without resource ids** get a content id (`smi:local/seis/tables/event/<digest>`).
   - Located events carry it in the output, and warnings name it. Events that are not located are returned as they were, without an id.
   - Test: `test_events_without_ids_get_one`.
 - **Repeated events** (an event and its copy) are located alike. Warnings name the copy `x#2`; before, it was `x`.

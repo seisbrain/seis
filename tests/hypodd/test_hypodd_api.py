@@ -963,7 +963,7 @@ def test_events_and_picks_without_ids(dataset):
         pick.resource_id = None
     base = dd(hypodd.relocate_tables, dataset.catalog, dataset.inventory, dataset.model)
     frame = dd(hypodd.relocate_tables, catalog, dataset.inventory, dataset.model)
-    assert frame["event_id"][5].startswith("smi:local/seis/event/")
+    assert frame["event_id"][5].startswith("smi:local/seis/tables/event/")
     assert frame["relocated"].all()
     # The same relocation (the content id changes no input).
     for col in ("latitude", "longitude", "depth"):

@@ -836,7 +836,9 @@ class TestMappingInput:
         t = T.to_tables({"picks": picks})
         assert t.events["event_id"].tolist() == ["e1", "e2"]
         assert "extra" not in t.picks
-        assert t.picks["resource_id"].str.startswith("smi:local/seis/pick/").all()
+        assert (
+            t.picks["resource_id"].str.startswith("smi:local/seis/tables/pick/").all()
+        )
         assert t.picks["polarity"].tolist() == ["positive", "", ""]
         assert pd.isna(t.picks["time"].iloc[2])
 
@@ -2684,7 +2686,7 @@ class TestEventStreams:
 
     def test_content_digest_golden(self):
         key = T.to_tables(self._anonymous(0)).events["event_id"].iloc[0]
-        assert key == "smi:local/seis/event/" + _objects.content_digest(
+        assert key == "smi:local/seis/tables/event/" + _objects.content_digest(
             self._anonymous(0)
         )
         assert _objects.content_digest(self._anonymous(0)) == "1920a3af841f9cb7"

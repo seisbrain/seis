@@ -68,7 +68,7 @@ def _errors(prefix: str) -> dict:
 
 #: One row per event. ``event_id`` is unique: an event that repeats the
 #: resource id of an earlier one (``cat + cat.copy()``) gets ``<id>#2``,
-#: and an event without one ``smi:local/seis/event/<digest>``, from the
+#: and an event without one ``smi:local/seis/tables/event/<digest>``, from the
 #: event's content (`seis.core._objects.content_digest()`), never from
 #: its position.
 #: ``source_id`` is the event's own resource id (``""`` without one), which

@@ -597,6 +597,62 @@ def test_octo_depths_are_named_depth():
 # ---------------------------------------------------------- moment tensors
 
 
+#: An id seis makes (Conventions, "Resource id"): the program, the kind
+#: and an id, or a method id.
+RESOURCE_ID = re.compile(
+    r"smi:local/seis/(method/[a-z0-9_]+(/[a-z0-9_]+)*|[a-z0-9_]+/[a-z_]+/[^/].*)"
+)
+
+
+def test_resource_ids_follow_the_pattern():
+    """Every id seis makes is ``smi:local/seis/<program>/<kind>/<id>``:
+    the tables' filled ids, content keys and summary origins as the
+    program ``tables``, example data as ``examples``, and the HASH phase
+    readers' picks as ``hash``. Ids the user gave are kept."""
+    from obspy.core import event as ev
+
+    from seis import examples
+    from seis.core import tables as T
+    from seis.core import to_obspy
+    from seis.source.hash import io as hio
+
+    def kinds(ids) -> set[tuple[str, str]]:
+        ids = list(ids)
+        assert all(RESOURCE_ID.fullmatch(i) for i in ids), ids
+        return {tuple(i.split("/")[2:4]) for i in ids}
+
+    assert kinds(T.new_ids("nonlinloc", "origin", 2)) == {("nonlinloc", "origin")}
+    picks = pd.DataFrame({"event_id": ["e1", "e1"], "station": ["A", "B"]})
+    t = T.to_tables({"picks": picks})
+    assert kinds(t.picks["resource_id"]) == {("tables", "pick")}
+    events = pd.DataFrame(
+        {
+            "event_id": ["e1"],
+            "time": pd.to_datetime(["2024-01-01"]),
+            "latitude": [1.0],
+            "longitude": [3.0],
+            "magnitude": [1.5],
+        }
+    )
+    t = T.to_tables({"events": events})
+    assert kinds(t.origins["resource_id"]) == {("tables", "origin")}
+    assert kinds(t.magnitudes["resource_id"]) == {("tables", "magnitude")}
+    assert kinds([str(to_obspy(t).resource_id)]) == {("tables", "catalog")}
+    anonymous = ev.Event(origins=[ev.Origin(latitude=1.0, longitude=2.0)])
+    anonymous.resource_id = None
+    t = T.to_tables(ev.Catalog(events=[anonymous]))
+    assert kinds(t.events["event_id"]) == {("tables", "event")}
+    named = ev.Event(resource_id=ev.ResourceIdentifier("smi:local/event/1"))
+    assert T.to_tables(ev.Catalog(events=[named])).events["event_id"].tolist() == [
+        "smi:local/event/1"
+    ]
+    catalog = examples.make_synthetic(n_events=2, n_stations=3).catalog
+    assert kinds(str(e.resource_id) for e in catalog) == {("examples", "event")}
+    phase = pathlib.Path(__file__).parents[1] / "vendor" / "hash" / "north1.phase"
+    _, hash_picks = hio.read_fpfit_phase(phase)
+    assert kinds(hash_picks["resource_id"]) == {("hash", "pick")}
+
+
 def _double_couple_rtp(strike, dip, rake):
     """A unit double couple, M = n s + s n with the fault normal n and the
     slip s (Aki & Richards, 2002, ch. 4), as a 3 x 3 matrix in r (up), t

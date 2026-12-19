@@ -682,7 +682,7 @@ def _fill_ids(df: pd.DataFrame, name: str) -> pd.DataFrame:
     if missing.any():
         df = df.copy()
         ids = df["resource_id"].to_numpy(dtype=object)
-        ids[missing] = _objects.new_ids(name.rstrip("s"), int(missing.sum()))
+        ids[missing] = new_ids("tables", name.rstrip("s"), int(missing.sum()))
         df["resource_id"] = pd.array(ids, dtype="str")
     return df
 
@@ -701,7 +701,7 @@ def _derive_from_summary(frames: dict) -> dict:
     if frames.get("origins") is None and {"time", "latitude", "longitude"} <= set(
         ev.columns
     ):
-        origin_ids = "smi:local/seis/origin/" + ids
+        origin_ids = "smi:local/seis/tables/origin/" + ids
         rename = {"vertical_uncertainty": "depth_uncertainty"}
         cols = [c for c in ev.columns if c in SCHEMAS["origins"] or c in rename]
         origins = ev[cols].rename(columns=rename).reset_index(drop=True)
@@ -720,7 +720,9 @@ def _derive_from_summary(frames: dict) -> dict:
         mags = pd.DataFrame(
             {
                 "event_id": ids[has].to_numpy(),
-                "resource_id": ("smi:local/seis/magnitude/" + ids[has]).to_numpy(),
+                "resource_id": (
+                    "smi:local/seis/tables/magnitude/" + ids[has]
+                ).to_numpy(),
                 "mag": ev["magnitude"].to_numpy()[has],
                 "magnitude_type": (
                     ev["magnitude_type"].to_numpy()[has]

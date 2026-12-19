@@ -722,7 +722,7 @@ class TestNumbering:
         cat = to_obspy(noisy.catalog)
         cat.events[1].resource_id = None
         numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
-        assert list(numbers)[1].startswith("smi:local/seis/event/")
+        assert list(numbers)[1].startswith("smi:local/seis/tables/event/")
 
 
 @pytest.mark.parametrize(

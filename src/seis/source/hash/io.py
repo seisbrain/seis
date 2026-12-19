@@ -119,7 +119,7 @@ def _phase(src: Source, parser) -> tuple[pd.DataFrame, pd.DataFrame]:
         {
             "event_id": _text(card_ids),
             "resource_id": _text(
-                [f"smi:local/hash/pick/{e}/{k}" for k, e in enumerate(card_ids)]
+                [f"smi:local/seis/hash/pick/{e}/{k}" for k, e in enumerate(card_ids)]
             ),
             "network": _text(blank if fpfit else c["network"]),
             "station": _text(c["station"]),
@@ -179,7 +179,7 @@ def read_fpfit_phase(path=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFram
     picks : pandas.DataFrame
         One row per card, in file order, in the columns of the seis picks
         table (`seis.core.tables.SCHEMAS`): ``event_id``, ``resource_id``
-        (``smi:local/hash/pick/<event_id>/<row>``), ``network``, ``station``,
+        (``smi:local/seis/hash/pick/<event_id>/<row>``), ``network``, ``station``,
         ``location`` and ``channel`` (empty but the station: the cards do
         not say), ``phase_hint`` (``P``), ``polarity`` (``positive`` for
         ``U``, ``u``, ``+``, ``negative`` for ``D``, ``d``, ``-``, else

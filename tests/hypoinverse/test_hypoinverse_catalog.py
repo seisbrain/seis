@@ -348,7 +348,7 @@ def test_events_without_ids_get_one(dataset):
     cat[1].picks = []
     cat[1].resource_id = None
     ids = T.to_tables(cat).events["event_id"].tolist()
-    assert all(i.startswith("smi:local/seis/event/") for i in ids)
+    assert all(i.startswith("smi:local/seis/tables/event/") for i in ids)
     with pytest.warns(LocationFailedWarning, match=f"{ids[1]} ") as rec:
         out = run(cat, dataset)
     assert len(rec) == 1

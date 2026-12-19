@@ -701,7 +701,7 @@ def event_numbers(catalog) -> dict[str, int]:
     1-based event numbers (catalog order) by event id of the tables: the
     resource id, ``x#2`` for the second event with id ``x`` (as the
     differential time tables name events), and
-    ``smi:local/seis/event/<digest>`` (from its content) for an event
+    ``smi:local/seis/tables/event/<digest>`` (from its content) for an event
     without one. ``catalog`` is an ObsPy or pydantic catalog or event.
     """
     keys = _objects.event_keys(tables.events_of(catalog))

@@ -77,7 +77,7 @@ len(dt)
 | `min_links`, `min_observations` | 8, 8 | Observations of a strong link, and of a kept pair. |
 | `max_observations` | 50 | Kept per pair, nearest stations first. |
 
-- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1); ph2dt always keeps a pick of negative weight.
+- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1); ph2dt always keeps a pick of negative weight. Picks a locator rejected (`time_weight` 0) are used at half weight beside a good pick: give `min_weight=1e-5` to leave them out, also before GrowClust, which does not read the weights.
 - **Cross-correlation times:** `pd.concat` rows of `kind` "cc" ([measured on waveforms](xcorr.qmd#cross-correlation-differential-times)); the kinds present are the data used, each with its own weights. The same table goes to [GrowClust](growclust.qmd).
 
 ## Choose the main options
@@ -97,7 +97,7 @@ All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate
 
 ### Set the iterations {#iteration-sets}
 
-One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. A cutoff that is not positive is off; a weight of 0 leaves that data out of the set, -9 does not (it weighs 999, with a warning). A set with any cutoff on drops both for the rest of the run.
+One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. A cutoff that is not positive is off; a weight of 0 leaves that data out of the set, -9 does not (it weighs 999, with a warning). A set with any cutoff on drops both for the rest of the run, and so does an iteration repeated without its air quakes.
 
 | Column | Meaning | Default, catalog data only |
 |---|---|---|

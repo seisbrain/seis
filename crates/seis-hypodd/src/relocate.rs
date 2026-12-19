@@ -27,8 +27,9 @@ use crate::solver::{DdSystem, LsqrOptions, SparseMatrix, lsqr_op, svd_solve};
 use crate::velocity::{LayeredModel, Ray};
 
 /// Input data weights below this value are not used, and in an iteration
-/// set with any cutoff, observations whose weight falls below it are
-/// removed for the rest of the run (black-box calibration, see PORTING.md).
+/// set with any cutoff, and in an iteration repeated without its air
+/// quakes, observations whose weight falls below it are removed for the
+/// rest of the run (black-box calibration, see PORTING.md).
 pub const MIN_DATA_WEIGHT: f64 = 1e-5;
 /// MAD of unit Gaussian noise (Waldhauser & Ellsworth, 2000, eq. 15).
 pub use seis_core::stats::MAD_GAUSSIAN;
@@ -154,13 +155,14 @@ impl Solver {
 ///
 /// Cutoffs and distances that are not positive switch the item off.
 /// Type weights behave as in the original (black-box findings): a weight
-/// of 0 leaves the data unused for the set (they come back in later sets
-/// unless a set with a cutoff removes them), and a negative weight weights
+/// of 0 leaves the data unused for the set, but counted in M, the number
+/// of data (they come back in later sets unless a set with a cutoff or an
+/// air quake removes them), and a negative weight weights
 /// the data by its magnitude, the sign cancelling in the least-squares
 /// system, with -9 read as -999. In a set with any cutoff (WRCC, WDCC,
-/// WRCT or WDCT), data of either type whose weight is below
-/// [`MIN_DATA_WEIGHT`], 0 and negative weights included, are removed for
-/// the rest of the run.
+/// WRCT or WDCT), and in an iteration repeated without its air quakes,
+/// data of either type whose weight is below [`MIN_DATA_WEIGHT`], 0 and
+/// negative weights included, are removed for the rest of the run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IterationSet {
     /// NITER: number of iterations with these parameters.
@@ -1339,6 +1341,7 @@ fn relocate_cluster(
 
     'sets: for set in &cfg.iterations {
         for _ in 0..set.niter {
+            let mut repeated = false;
             loop {
                 iteration += 1;
                 for k in 0..n {
@@ -1373,7 +1376,16 @@ fn relocate_cluster(
                         orphaned[o.ev2] |= b;
                     }
                 }
-                let mut w = weigh(&obs, &ray_of, &rays, &mut state, set, successful == 0);
+                let light = repeated || set.has_cutoff();
+                let mut w = weigh(
+                    &obs,
+                    &ray_of,
+                    &rays,
+                    &mut state,
+                    set,
+                    successful == 0,
+                    light,
+                );
                 // Events that lost all their data leave the cluster: with the
                 // events they were linked to, when they had no usable data
                 // left before the cutoffs, else to the cutoffs.
@@ -1457,6 +1469,7 @@ fn relocate_cluster(
                         col.push(f64::NAN);
                     }
                     log.rms_station_row.push(NO_ROW);
+                    repeated = true;
                     continue;
                 }
                 for &k in &aq {
@@ -1755,9 +1768,11 @@ fn distance_weight(ratio: f64, cc: bool) -> f64 {
 /// The distance cutoff WDCC or WDCT removes the pairs beyond it. Until an
 /// iteration of the cluster has succeeded (`first`; an iteration repeated
 /// without its air quakes is still the first) it leaves the weights of the
-/// others alone, then it tapers them ([`distance_weight`]). In a set with
-/// any cutoff, the data of either type whose weight then falls below
-/// [`MIN_DATA_WEIGHT`] (negative weights included) are removed for good.
+/// others alone, then it tapers them ([`distance_weight`]). With
+/// `remove_light` (in a set with any cutoff, and in an iteration repeated
+/// without its air quakes), the data of either type whose weight then falls
+/// below [`MIN_DATA_WEIGHT`] (negative weights included) are removed for
+/// good.
 fn weigh(
     obs: &[Obs],
     ray_of: &[(usize, usize)],
@@ -1765,6 +1780,7 @@ fn weigh(
     state: &mut ClusterState,
     set: &IterationSet,
     first: bool,
+    remove_light: bool,
 ) -> Weighting {
     let m = obs.len();
     let mut residual = vec![0.0; m];
@@ -1804,7 +1820,7 @@ fn weigh(
             .collect();
         reweight(&residual, &mut weight, &class, wr);
     }
-    if set.has_cutoff() {
+    if remove_light {
         for (l, o) in obs.iter().enumerate() {
             if state.usable(l, o) && weight[l] < MIN_DATA_WEIGHT {
                 weight[l] = 0.0;
@@ -1853,8 +1869,11 @@ fn solve_iteration(
         }
     }
     let ncols = 4 * act.len();
+    // Data of weight 0 stay in as rows of zeros: the original counts them
+    // in M, in the damping and in the degrees of freedom (black-box
+    // finding, PORTING.md, *Weight of 0*).
     let used: Vec<usize> = (0..obs.len())
-        .filter(|&l| w.weight[l] != 0.0 && state.usable(l, &obs[l]))
+        .filter(|&l| state.usable(l, &obs[l]))
         .collect();
     let mut d: Vec<f64> = used.iter().map(|&l| w.weight[l] * w.residual[l]).collect();
     let m_data = used.len();
@@ -2672,6 +2691,32 @@ mod tests {
         assert!(!ratios.is_empty());
         assert!(ratios.iter().all(|(ratio, _)| (ratio - 1.0).abs() < 1e-12));
         assert!(ratios.iter().any(|(_, taper)| *taper < 0.999));
+    }
+
+    /// An iteration repeated without its air quakes removes the light data
+    /// for good, also in a set without a cutoff (black-box finding,
+    /// PORTING.md, *Light data*).
+    #[test]
+    fn repeated_iteration_removes_light_data() {
+        let quake = shallow_airquake();
+        let quiet = scenario(8);
+        for (s, weight, kept) in [
+            (&quake, 0.0, false),
+            (&quake, 1e-6, false),
+            (&quake, -1.0, false),
+            (&quake, 1e-4, true),
+            (&quiet, 0.0, true),
+        ] {
+            let mut light = set(1, 0.0);
+            (light.wt_ccp, light.wt_ccs) = (weight, weight);
+            let cfg = config(Solver::Svd, DataTypes::Both, vec![light, set(1, 0.0)]);
+            let ct = s.catalog_dt();
+            let cc = cross_of(&ct);
+            let r = run(s, Some(&ct), Some(&cc), &cfg);
+            assert_eq!(r.iterations.airquakes[0] > 0, std::ptr::eq(s, &quake));
+            let cc_rows = r.residuals.kind.iter().filter(|&&k| k <= 2).count();
+            assert_eq!(cc_rows > 0, kept, "weight {weight}");
+        }
     }
 
     /// Two events at 0.5 km whose only data are five P pairs: the second

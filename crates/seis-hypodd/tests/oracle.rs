@@ -402,9 +402,14 @@ fn run_both(dir: &Path, inp: &str) -> (RelocTable, Port) {
 /// only then; in double precision they differ by 0.2 m RMS).
 fn run_both_with(dir: &Path, inp: &str, single: bool) -> (RelocTable, Port) {
     let bin = binary("hypoDD").unwrap();
-    run(&bin, dir, inp);
     let ctl = parse_hypodd_inp(&read_file(dir.join(inp)).unwrap()).unwrap();
     let f = &ctl.files;
+    // hypoDD leaves the files of a run whose clusters are all skipped as
+    // they are: those of an earlier run must not pass for its results.
+    for old in [&f.reloc, &f.res].into_iter().flatten() {
+        let _ = std::fs::remove_file(dir.join(old));
+    }
+    run(&bin, dir, inp);
     let stations =
         parse_stations(&read_file(dir.join(f.stations.as_ref().unwrap())).unwrap()).unwrap();
     let mut events =
@@ -1683,5 +1688,131 @@ fn three_events_svd_match_oracle() {
         (time_error - our_time_error).abs() < 0.11,
         "{time_error} {our_time_error}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A data type of weight 0 in a set without a cutoff counts in M, the
+/// number of data, as any other (black-box finding, PORTING.md, *Weight of
+/// 0*): in LSQR's damping, DAMP / sqrt(M), and in the degrees of freedom of
+/// the SVD errors, M - 4N. Example 1 with its cross-correlation data at
+/// weight 0.
+#[test]
+fn example1_zero_type_weight_matches_oracle() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex1-zero");
+    example1(&dir, &ex);
+    let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+    let set = IterationSet {
+        wt_ccp: 0.0,
+        wt_ccs: 0.0,
+        damp: 80.0,
+        ..Default::default()
+    };
+    for (name, solver, niter) in [
+        ("lsqr1", Solver::Lsqr, 1),
+        ("lsqr5", Solver::Lsqr, 5),
+        ("svd1", Solver::Svd, 1),
+    ] {
+        ctl.config.solver = solver;
+        ctl.config.iterations = vec![IterationSet { niter, ..set }];
+        let inp = format!("{name}.inp");
+        write_file(dir.join(&inp), &format_hypodd_inp(&ctl)).unwrap();
+        let (oracle, port) = run_both(&dir, &inp);
+        let s = stats(&location_differences(&oracle, &port.reloc));
+        eprintln!("example 1, cc at weight 0, {name}: {s:?}");
+        assert_eq!(oracle.id.len(), 16, "{name}");
+        // Caps by the rule of PORTING.md. Measured: RMS at most 0.34 / 0.25 m,
+        // max 0.62 / 1.0 m (the print digit of the depths); SVD errors within
+        // 0.12%. With the rows of weight 0 left out of M, "lsqr1" has RMS
+        // 39 / 35 m, max 84 / 104 m.
+        assert!(
+            s.rms_h < 0.48 && s.rms_z < 1.05 && s.max_h < 0.82 && s.max_z < 1.05,
+            "{name}: {s:?}"
+        );
+        if solver == Solver::Svd {
+            let ratios = error_ratios(&oracle, &port, 5.0);
+            eprintln!("{name}: error ratios {ratios:?}");
+            assert!(ratios.len() > 40, "{ratios:?}");
+            assert!(
+                ratios.iter().all(|r| (r - 1.0).abs() < 0.00185),
+                "{ratios:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An iteration repeated without its air quakes removes the light data for
+/// good, also in a set without a cutoff (black-box finding, PORTING.md,
+/// *Light data*). Example 1 with the cross-correlation data at weight `w`
+/// in the first of two sets and 1 in the second, with the catalog depths 9.5
+/// km shallower (air quakes) or as they are.
+#[test]
+fn example1_airquake_repeat_removes_light_data() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex1-aq-light");
+    example1(&dir, &ex);
+    let catalog = parse_events(&read_file(dir.join("event.sel")).unwrap()).unwrap();
+    let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+    let res = ctl.files.res.clone().unwrap();
+    // The first number after the "=" of a line of hypoDD.log.
+    let count = |line: &str| -> i64 {
+        let value = line.split('=').nth(1).unwrap();
+        value.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    for (raise, w, removed) in [
+        (9.5, 0.0, true),
+        (9.5, 1e-6, true),
+        (9.5, -1.0, true),
+        (9.5, 1e-4, false),
+        (0.0, 0.0, false),
+    ] {
+        let mut events = catalog.clone();
+        events.depth.iter_mut().for_each(|z| *z -= raise);
+        write_file(
+            dir.join("event.sel"),
+            &format_events(events.view()).unwrap(),
+        )
+        .unwrap();
+        let set = IterationSet {
+            niter: 1,
+            ..Default::default()
+        };
+        let light = IterationSet {
+            wt_ccp: w,
+            wt_ccs: w,
+            ..set
+        };
+        ctl.config.iterations = vec![light, set];
+        write_file(dir.join("light.inp"), &format_hypodd_inp(&ctl)).unwrap();
+        let (_, port) = run_both(&dir, "light.inp");
+        // No hypoDD.res: the air quakes left no cluster.
+        let oracle =
+            read_file(dir.join(&res)).map_or([0; 4], |t| kind_counts(&parse_res(&t).unwrap()));
+        let (a, b) = (oracle, kind_counts(&port.res));
+        let log = read_file(dir.join("hypoDD.log")).unwrap();
+        let quakes: Vec<i64> = (log.lines())
+            .filter(|l| l.contains("Number of air quakes"))
+            .map(count)
+            .filter(|&n| n > 0)
+            .collect();
+        let ours: Vec<i64> = (port.log.airquakes.iter().copied())
+            .filter(|&n| n > 0)
+            .collect();
+        let case = format!("{raise} km shallower, weight {w}");
+        eprintln!(
+            "example 1, {case}: rows {a:?} of the oracle, {b:?} of the port; air quakes {quakes:?}, {ours:?}"
+        );
+        assert_eq!(quakes, ours, "{case}");
+        assert_eq!(!quakes.is_empty(), raise > 0.0, "{case}");
+        // The log counts the cc data left after the first repeat.
+        if let Some(line) = log.lines().find(|l| l.starts_with("# obs cc")) {
+            assert_eq!(count(line) == 0, removed, "{case}: {line}");
+        }
+        assert_eq!(a[0] + a[1] == 0, removed, "{case}: {a:?}");
+        assert_eq!(a, b, "{case}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

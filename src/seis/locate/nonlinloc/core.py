@@ -1690,6 +1690,9 @@ def locate(
     picks, receivers = collect(tables, stations, uncertainty)
     if station_delays:
         params["delays"] = label_delays(station_delays, receivers, picks["label"])
+    # A channel without coordinates neither sizes nor centres the grids.
+    located = np.isfinite(receivers[["latitude", "longitude"]]).all(axis=1)
+    receivers = receivers[located]
     order = np.unique(picks["event"].to_numpy(dtype=np.int64))
     skipped = (
         ev["event_id"]

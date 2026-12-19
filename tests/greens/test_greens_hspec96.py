@@ -67,9 +67,7 @@ def _smooth(x: np.ndarray, half: int) -> np.ndarray:
 
 # The largest difference after two 1 s triangles, relative to the largest
 # value among the components of the same source kind (moment or force):
-# measured 0.3, 0.8, 0.08 and 0.02 % at 50 Hz (at lower rates, the whole space's
-# mean over a sample moves an impulse by up to half a sample, which the
-# smoothing turns into several percent).
+# measured 0.3, 0.8, 0.08 and 0.02 % at 50 Hz.
 WHOLE_SPACE_TOLERANCE = 0.02
 
 

@@ -47,8 +47,7 @@ fn station_bytes_bounds_the_peak() {
         Layer::constant(-1.0, 5.0, 3.0),
         Layer::constant(4.0, 6.0, 3.5),
     ];
-    let dir = std::env::temp_dir().join(format!("seis-nll-memory-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = seis_testsupport::scratch_dir("nll-memory");
     for (mode, shape, src) in [
         (TimeGridMode::Grid3D, [61, 57, 41], [14.6, 13.2, 3.1]),
         (TimeGridMode::Grid3D, [9, 7, 8], [1.6, 1.2, 0.4]),

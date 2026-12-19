@@ -286,10 +286,7 @@ mod tests {
         let ctl = small_example(d.path(), |c| c.xcordat_fmt = 0);
         assert!(matches!(
             run_control_file(&ctl, None, d.path()),
-            Err(GrowClustError::InvalidParameter {
-                name: "xcordat_fmt",
-                ..
-            })
+            Err(GrowClustError::Check(e)) if e.name == "xcordat_fmt"
         ));
         let ctl = small_example(d.path(), |_| {});
         assert!(matches!(
@@ -299,7 +296,7 @@ mod tests {
         let ctl = small_example(d.path(), |c| c.config.rmsmax = -1.0);
         assert!(matches!(
             run_control_file(&ctl, None, d.path()),
-            Err(GrowClustError::InvalidParameter { .. })
+            Err(GrowClustError::Check(e)) if e.name == "rmsmax"
         ));
         let ctl = small_example(d.path(), |c| c.out_cat = "NO_SUCH_DIR/cat".into());
         assert!(matches!(

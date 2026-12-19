@@ -8,6 +8,7 @@ use common::*;
 use proptest::prelude::*;
 use seis_growclust::io::{DiffTimeArrays, EventList, XcorData};
 use seis_growclust::{Config, DEGKM, Output, SampleType, relocate_with_tables};
+use seis_testsupport::on_threads;
 
 fn run(ev: &EventList, syn: &Synthetic, d: &DiffTimeArrays, cfg: &Config) -> Output {
     relocate_with_tables(
@@ -213,12 +214,6 @@ proptest! {
 /// resamples.
 #[test]
 fn results_are_independent_of_thread_count() {
-    let pool = |n| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(n)
-            .build()
-            .unwrap()
-    };
     let specs = [
         (
             SynthSpec {
@@ -248,8 +243,8 @@ fn results_are_independent_of_thread_count() {
                 seed: 42,
                 ..Config::default()
             };
-            let one = pool(1).install(|| run(&syn.events, &syn, &d, &cfg));
-            let many = pool(4).install(|| run(&syn.events, &syn, &d, &cfg));
+            let one = on_threads(1, || run(&syn.events, &syn, &d, &cfg));
+            let many = on_threads(4, || run(&syn.events, &syn, &d, &cfg));
             let default = run(&syn.events, &syn, &d, &cfg);
             assert!(same(&one, &many) && same(&one, &default), "{samp:?}");
             assert!(one.merges.len() > 20);

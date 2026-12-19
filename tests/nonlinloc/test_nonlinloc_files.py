@@ -487,7 +487,7 @@ def test_scatter(tmp_path):
     with pytest.raises(ValueError, match="4 columns"):
         _nll.format_scatter(1.0, wide)
     many = np.broadcast_to(np.zeros(1), (2**31, 4))
-    with pytest.raises(ValueError, match=r"number of scatter samples.*more than"):
+    with pytest.raises(ValueError, match=r"number of scatter samples: must be at most"):
         _nll.format_scatter(1.0, many)
 
 

@@ -52,8 +52,12 @@ The programs:
 ## Layout
 
 - `crates/seis-core`: shared Rust code (geometry, deterministic RNG).
+- `crates/seis-check`: the checks on user input, with one error (`CheckError`) and one message form, `<name>[<row>]: <rule>, got <value>`. It depends on thiserror only.
+- `crates/seis-eikonal`: the first-arrival travel-time solvers on grids (Podvin-Lecomte and fast marching) that `seis-nonlinloc` and `seis-octo` use.
+- `crates/seis-xml`: the XML reader, its errors and the conversions of text as Python makes them that `seis-stationxml` and `seis-quakeml` use.
+- `crates/seis-testsupport`: helpers of the crates' tests: golden pins, finding the original programs, scratch directories and thread counts.
 - `crates/seis-<prog>`: the pure-Rust rewrite of one program. No Python types here.
-- `crates/seis-py/src/<prog>.rs`: pyo3 bindings for one program, registered as `seis._seis.<prog>`. `common.rs` is the reference example of the binding pattern.
+- `crates/seis-py/src/<prog>.rs`: pyo3 bindings for one program, registered as `seis._seis.<prog>`. `common/mod.rs` is the reference example of the binding pattern.
 - `src/seis/<task>/<prog>/` (`<task>` is `pick`, `associate`, `locate` or `source`): the ObsPy-level Python API of one program (ObsPy or pydantic catalogs, event tables or arrays in; the same kind out) calling `seis._seis.<prog>`. `src/seis/<task>/__init__.py` holds the code its programs share.
 - `src/seis/core/`: shared Python: public modules users import (`tables`, `stations`, `select`, `velocity`, `traveltime`, `grid`, `proj`, `geo`, `times`, `warnings`) and private plumbing (`_params`, `_checks`, `_schema`, `_events`, `_relative`, ...).
 - `src/seis/examples/`: every example dataset: `load(name)` for the named ones, `make_synthetic`, `make_source` and `make_dvv_pair` for new ones.

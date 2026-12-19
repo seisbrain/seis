@@ -2,6 +2,7 @@
 
 use ndarray::ArrayView1;
 use rayon::prelude::*;
+use seis_check::checked_product;
 use seis_core::rng::Rng;
 use seis_core::units::in_m;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -387,16 +388,11 @@ pub(crate) fn check_run_inputs(
     events.validate()?;
     stations.validate()?;
     dts.validate(events.len(), stations.len())?;
-    if cfg
-        .nboot
-        .checked_mul(events.len())
-        .is_none_or(|v| v > MAX_BOOT_VALUES)
-    {
-        return Err(GrowClustError::param(
-            "nboot",
-            format!("nboot x n_events must be at most {MAX_BOOT_VALUES}"),
-        ));
-    }
+    checked_product(
+        "nboot x number of events",
+        &[cfg.nboot, events.len()],
+        MAX_BOOT_VALUES,
+    )?;
     Ok(())
 }
 
@@ -827,6 +823,7 @@ fn bootstrap_stats(mut b: Bootstrap, cfg: &Config, ev: &mut RelocatedEvents) -> 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use seis_check::Kind;
 
     /// Four events in two pairs plus one isolated event, eight stations,
     /// exact differential times from `tables`.
@@ -1302,7 +1299,7 @@ pub(crate) mod tests {
         x.time.pop();
         assert!(matches!(
             x.run(&tables, &cfg),
-            Err(GrowClustError::LengthMismatch { .. })
+            Err(GrowClustError::Check(e)) if e.kind == Kind::Length
         ));
         let mut x = Data::new(&tables, 6.0);
         x.ev2[0] = 9;
@@ -1332,7 +1329,7 @@ pub(crate) mod tests {
         }
         let err = x.run(&tables, &many).unwrap_err();
         assert!(
-            matches!(err, GrowClustError::InvalidParameter { name: "nboot", .. }),
+            matches!(&err, GrowClustError::Check(e) if e.kind == Kind::TooLarge),
             "{err}"
         );
     }

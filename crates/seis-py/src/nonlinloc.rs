@@ -1146,7 +1146,7 @@ fn format_obs(
             .filter_map(|(n, v)| v.as_ref().map(|v| (*n, v.len()))),
     );
     let n = same_len(&lens, MAX_ARRIVALS)?;
-    let n_events = crate::common::offsets(offsets, n, MAX_EVENTS)?;
+    let n_events = crate::common::offsets("offsets", offsets, n, MAX_EVENTS)?;
     let public_ids = public_id.unwrap_or_else(|| vec![None; n_events]);
     if public_ids.len() != n_events {
         return Err(value_error(format!(

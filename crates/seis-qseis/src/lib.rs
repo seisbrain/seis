@@ -41,6 +41,7 @@ mod model;
 mod wvint;
 
 use ndarray::{Array3, Array4, Array5, ArrayView3};
+use seis_check::{CheckError, check_size, checked_product};
 use thiserror::Error;
 
 pub use model::Model;
@@ -118,12 +119,8 @@ pub enum QseisError {
     #[error("{0}")]
     Invalid(String),
     /// A size limit was exceeded.
-    #[error("{what} would be {value}, more than the limit {limit}")]
-    TooLarge {
-        what: &'static str,
-        value: usize,
-        limit: usize,
-    },
+    #[error(transparent)]
+    Limit(#[from] CheckError),
     /// The computation cannot proceed (QSEIS would stop).
     #[error("{0}")]
     Failed(String),
@@ -578,18 +575,8 @@ pub fn first_p_times(
         return Err(invalid("dt must be finite and > 0"));
     }
     let shape = (source_depths.len(), receiver_depths.len(), distances.len());
-    let values = shape
-        .0
-        .checked_mul(shape.1)
-        .and_then(|v| v.checked_mul(shape.2))
-        .unwrap_or(usize::MAX);
-    if values > MAX_OUTPUT_VALUES {
-        return Err(QseisError::TooLarge {
-            what: "the first P times (depths x depths x distances)",
-            value: values,
-            limit: MAX_OUTPUT_VALUES,
-        });
-    }
+    let name = "the first P times (depths x depths x distances)";
+    checked_product(name, &[shape.0, shape.1, shape.2], MAX_OUTPUT_VALUES)?;
     let first = model::PLayers::new(model, params, dt.map(|dt| 0.5 / dt))?;
     first.check_depths(source_depths.iter().chain(receiver_depths))?;
     let mut out = Array3::zeros(shape);
@@ -676,13 +663,7 @@ fn check_request(
     if sampling.n < 2 {
         return Err(invalid("a trace needs at least 2 samples"));
     }
-    if sampling.n > MAX_SAMPLES {
-        return Err(QseisError::TooLarge {
-            what: "the number of samples",
-            value: sampling.n,
-            limit: MAX_SAMPLES,
-        });
-    }
+    check_size("the number of samples", sampling.n, MAX_SAMPLES)?;
     let window = sampling.dt * (sampling.n - 1) as f64;
     let fmax = band_top(params, sampling.dt);
     if params.legacy_qseis {
@@ -719,22 +700,15 @@ fn check_request(
             "dt is out of range: the windows do not end at a finite time",
         ));
     }
-    let values = [
+    let dims = [
         source_depths.len(),
         receiver_depths.len(),
         distances.len(),
         components.len(),
-    ]
-    .iter()
-    .try_fold(sampling.n, |acc, &k| acc.checked_mul(k))
-    .unwrap_or(usize::MAX);
-    if values > MAX_OUTPUT_VALUES {
-        return Err(QseisError::TooLarge {
-            what: "the output (depths x depths x distances x components x samples)",
-            value: values,
-            limit: MAX_OUTPUT_VALUES,
-        });
-    }
+        sampling.n,
+    ];
+    let name = "the output (depths x depths x distances x components x samples)";
+    checked_product(name, &dims, MAX_OUTPUT_VALUES)?;
     // The longest time from a window's start to the settling of its step
     // response, which the FFT period covers (of the pair with the longest:
     // each run takes its own, `pair_settle`). Without starts, the largest
@@ -779,14 +753,8 @@ fn check_request(
             grid.df
         )));
     }
-    let values = grid.nf.saturating_mul(distances.len());
-    if values > MAX_SPECTRUM_VALUES {
-        return Err(QseisError::TooLarge {
-            what: "frequencies times distances",
-            value: values,
-            limit: MAX_SPECTRUM_VALUES,
-        });
-    }
+    let dims = [grid.nf, distances.len()];
+    checked_product("frequencies times distances", &dims, MAX_SPECTRUM_VALUES)?;
     Ok(grid)
 }
 

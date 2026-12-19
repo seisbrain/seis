@@ -2,14 +2,12 @@
 //! rays (HASH FOCALMC in fmech_subs.f and FOCALAMP_MC in fmamp_subs.f).
 
 use crate::driver::MAX_TRIAL_RAYS;
-use crate::error::{
-    HashError, check_finite, check_finite_params, check_len, check_polarities,
-    check_sp_observations,
-};
+use crate::error::{HashError, check_polarities, check_sp_observations};
 use crate::grid::RotationGrid;
 pub(crate) use crate::kernel::{amplitude_fits, polarity_fits};
 use ndarray::{ArrayView1, ArrayView2};
 use rayon::prelude::*;
+use seis_check::{CheckError, Kind, all_finite, check_size, finite, require_len};
 use seis_core::geom::{Vec3, ray_vector};
 use seis_core::rng::Rng;
 
@@ -38,12 +36,7 @@ pub struct AmplitudeCriteria {
 /// Error unless ``n_obs`` is at most [`MAX_TRIAL_RAYS`], the limit the
 /// fit kernels' counters are sized for.
 fn check_obs_count(n_obs: usize) -> Result<(), HashError> {
-    if n_obs > MAX_TRIAL_RAYS {
-        return Err(HashError::param(
-            "polarity",
-            format!("{n_obs} observations exceed the limit of {MAX_TRIAL_RAYS}"),
-        ));
-    }
+    check_size("the number of observations", n_obs, MAX_TRIAL_RAYS)?;
     Ok(())
 }
 
@@ -53,19 +46,17 @@ fn trial_rays(
     takeoff: &ArrayView2<f64>,
     n_obs: usize,
 ) -> Result<Vec<Vec<Vec3>>, HashError> {
-    check_len("azimuth columns", azimuth.ncols(), n_obs)?;
+    require_len("azimuth columns", azimuth.ncols(), n_obs)?;
     if takeoff.dim() != azimuth.dim() {
-        return Err(HashError::LengthMismatch {
-            name: "takeoff",
-            got: takeoff.len(),
-            expected: azimuth.len(),
-        });
+        let rule = format!("must have the shape of azimuth {:?}", azimuth.dim());
+        let e = CheckError::new(Kind::Length, "takeoff", rule);
+        return Err(e.got(format!("{:?}", takeoff.dim())).into());
     }
     if azimuth.nrows() == 0 {
-        return Err(HashError::param("azimuth", "at least one trial is needed"));
+        return Err(HashError::param("azimuth", "must have at least one trial"));
     }
-    check_finite("azimuth", azimuth.iter())?;
-    check_finite("takeoff", takeoff.iter())?;
+    all_finite("azimuth", azimuth)?;
+    all_finite("takeoff", takeoff)?;
     Ok(azimuth
         .outer_iter()
         .zip(takeoff.outer_iter())
@@ -124,7 +115,7 @@ pub fn polarity_search(
 ) -> Result<Vec<usize>, HashError> {
     let n_obs = polarity.len();
     check_obs_count(n_obs)?;
-    check_len("impulsive", impulsive.len(), n_obs)?;
+    require_len("impulsive", impulsive.len(), n_obs)?;
     check_polarities(&polarity)?;
     let trials = trial_rays(&azimuth, &takeoff, n_obs)?;
     let mut good = vec![false; grid.len()];
@@ -187,11 +178,9 @@ pub fn amplitude_search(
 ) -> Result<Vec<usize>, HashError> {
     let n_obs = polarity.len();
     check_obs_count(n_obs)?;
-    check_len("log_sp_ratio", log_sp_ratio.len(), n_obs)?;
-    check_finite_params(&[
-        ("max_sp_misfit", criteria.max_sp_misfit),
-        ("extra_sp_misfit", criteria.extra_sp_misfit),
-    ])?;
+    require_len("log_sp_ratio", log_sp_ratio.len(), n_obs)?;
+    finite("max_sp_misfit", criteria.max_sp_misfit)?;
+    finite("extra_sp_misfit", criteria.extra_sp_misfit)?;
     check_sp_observations(&polarity, &log_sp_ratio)?;
     let trials = trial_rays(&azimuth, &takeoff, n_obs)?;
     let mut good = vec![false; grid.len()];
@@ -491,8 +480,7 @@ mod tests {
             max_sp_misfit: 0.0,
             extra_sp_misfit: 0.0,
         };
-        let message =
-            "invalid parameter polarity: 16777217 observations exceed the limit of 16777216";
+        let message = "the number of observations: must be at most 16777216, got 16777217";
         let err = polarity_search(&grid, rays, rays, pol, imp, &STRICT).unwrap_err();
         assert_eq!(err.to_string(), message);
         let err = amplitude_search(&grid, rays, rays, pol, sp, &crit).unwrap_err();

@@ -160,9 +160,11 @@ fn corners<'py>(
 /// interval ``dt``: ``kind`` is ``"step"``, ``"triangle"``, ``"boxcar"``
 /// or ``"brune"`` (with ``duration``), ``"rate"`` (a moment rate of unit
 /// area) or ``"history"`` (a force history), the last two with ``values``
-/// sampled at ``sampling_rate``.
+/// sampled at ``sampling_rate``. ``quantity`` is what they give:
+/// ``"displacement"``, or ``"velocity"`` or ``"acceleration"``, whose
+/// weights start one lag earlier and end one later.
 #[pyfunction]
-#[pyo3(signature = (kind, dt, duration=None, values=None, sampling_rate=None))]
+#[pyo3(signature = (kind, dt, duration=None, values=None, sampling_rate=None, quantity="displacement"))]
 fn stf_weights<'py>(
     py: Python<'py>,
     kind: &str,
@@ -170,7 +172,11 @@ fn stf_weights<'py>(
     duration: Option<f64>,
     values: Option<F64x1<'py>>,
     sampling_rate: Option<f64>,
+    quantity: &str,
 ) -> PyResult<Bound<'py, numpy::PyArray1<f64>>> {
+    let order = Quantity::from_name(quantity)
+        .map_err(value_error)?
+        .derivative();
     let need_duration = || duration.ok_or_else(|| value_error(format!("{kind}: needs a duration")));
     let series = || -> PyResult<(Vec<f64>, f64)> {
         let v = values
@@ -199,7 +205,7 @@ fn stf_weights<'py>(
             )));
         }
     };
-    let w = py.detach(|| stf.weights(dt)).map_err(value_error)?;
+    let w = py.detach(|| stf.weights(dt, order)).map_err(value_error)?;
     Ok(numpy::IntoPyArray::into_pyarray(w, py))
 }
 

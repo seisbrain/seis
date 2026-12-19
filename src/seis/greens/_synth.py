@@ -6,6 +6,7 @@ Synthetic seismograms from a layered store: `seismograms()`,
 from __future__ import annotations
 
 import math
+from functools import partial
 
 import numpy as np
 import obspy
@@ -287,17 +288,28 @@ def _warn_short(sources: list[Source], fmax: float, dt: float) -> None:
             f"{len(fine)} sources have time functions or force histories sampled "
             f"more finely than the output ({1.0 / dt:.6g} Hz): what happens within "
             "an output sample is averaged (a force pulse that returns to zero "
-            "within one can vanish); ask for a higher sampling_rate",
+            "within one can vanish or come out with a wrong size); ask for a "
+            "higher sampling_rate",
         )
-    short = [s for s in sources if 0 < s.stf_duration() < 1.0 / fmax]
+    short = [s for s in sources if 0 < s.stf_duration() < _shortest(s) / fmax]
     if short:
         shortest = min(s.stf_duration() for s in short)
         aw.warn(
             ShortSourceWarning,
-            f"{len(short)} source time functions are shorter than 1/max_frequency "
-            f"of the store ({1.0 / fmax:.6g} s; shortest {shortest:.6g} s): the "
-            "seismograms hold frequencies the store does not",
+            f"{len(short)} source time functions (shortest {shortest:.6g} s) are too "
+            f"short for the store's max_frequency ({fmax:.6g} Hz): below "
+            f"{2.0 / fmax:.6g} s for a triangle or a boxcar, {1.0 / fmax:.6g} s for "
+            "others, the seismograms hold frequencies the store does not",
         )
+
+
+def _shortest(source: Source) -> float:
+    """The shortest duration a source time function should have, in periods
+    of the store's ``max_frequency``. Triangles and boxcars have strong
+    sidelobes: twice the inverse duration is the first zero of a triangle's
+    spectrum (the second of a boxcar's)."""
+    stf = source.source_time_function
+    return 2.0 if isinstance(stf, str) and stf in ("triangle", "boxcar") else 1.0
 
 
 def _warn_coarse(plan: _Plan, used, sources: list[Source], method: str) -> None:
@@ -313,7 +325,9 @@ def _warn_coarse(plan: _Plan, used, sources: list[Source], method: str) -> None:
     shortest = min(s.stf_duration() for s in sources)
     if shortest > 0:
         fmax = min(fmax, 1.0 / shortest)
-    quarter = vs.min() / fmax / 4.0
+    # Linear interpolation midway between pulses a tenth of a period apart
+    # loses 5 % of their amplitude at that frequency.
+    tenth = vs.min() / fmax / 10.0
     worst = 0.0
     for k in range(8):
         for j in range(8):
@@ -324,11 +338,11 @@ def _warn_coarse(plan: _Plan, used, sources: list[Source], method: str) -> None:
                 a = _coordinate(plan, k, d)
                 b = _coordinate(plan, j, d)
                 worst = max(worst, float(np.nanmax(np.abs(a - b)[ok], initial=0.0)))
-    if worst > quarter:
+    if worst > tenth:
         aw.warn(
             CoarseStoreWarning,
             f"linear interpolation between grid nodes {worst:.6g} m apart, more than "
-            f"a quarter of the shortest S wavelength ({quarter:.6g} m at "
+            f"a tenth of the shortest S wavelength ({tenth:.6g} m at "
             f"{fmax:.6g} Hz): the seismograms are approximate; use a finer store "
             "or interpolation='nearest'",
         )
@@ -345,9 +359,9 @@ def _coordinate(plan: _Plan, k: int, d: int) -> np.ndarray:
 # ------------------------------------------------------------- the core
 
 
-def _terms(sources: list[Source], dt: float):
-    """The terms of each source for the binding."""
-    g = _greens()
+def _terms(sources: list[Source], dt: float, quantity: str):
+    """The terms of each source for the binding, weighted for ``quantity``."""
+    weigh = partial(_greens().stf_weights, quantity=quantity)
     offsets, kinds, vectors, weight_offsets, weights = [0], [], [], [0], []
 
     def add(kind: int, vector, w: np.ndarray) -> None:
@@ -361,9 +375,9 @@ def _terms(sources: list[Source], dt: float):
     for s in sources:
         stf = s.source_time_function
         if isinstance(stf, np.ndarray):
-            w = g.stf_weights("rate", dt, values=stf, sampling_rate=s.sampling_rate)
+            w = weigh("rate", dt, values=stf, sampling_rate=s.sampling_rate)
         else:
-            w = g.stf_weights(stf, dt, duration=s.duration)
+            w = weigh(stf, dt, duration=s.duration)
         if s.moment_tensor is not None:
             add(0, s.moment_tensor, w)
         if s.force is not None and s.force.ndim == 1:
@@ -376,9 +390,7 @@ def _terms(sources: list[Source], dt: float):
                 add(
                     1,
                     unit,
-                    g.stf_weights(
-                        "history", dt, values=history, sampling_rate=s.sampling_rate
-                    ),
+                    weigh("history", dt, values=history, sampling_rate=s.sampling_rate),
                 )
         offsets.append(len(kinds))
     return (
@@ -437,7 +449,7 @@ def _run(
         _check_components(plan, used, sources)
     _warn_short(sources, _max_frequency(plan, used), dt)
     _warn_coarse(plan, used, sources, interpolation)
-    terms = _terms(sources, dt)
+    terms = _terms(sources, dt, quantity)
     n_groups = len(groups) - 1
     # Times relative to the earliest origin: an epoch clock would cost
     # the sample offsets their precision.
@@ -571,8 +583,9 @@ def seismograms(
         network and station, at its first channel's position.
     quantity : str, optional
         ``"displacement"`` (m, the default), ``"velocity"`` (m/s) or
-        ``"acceleration"`` (m/s²), differentiated by central differences
-        (``numpy.gradient``).
+        ``"acceleration"`` (m/s²), the store's traces convolved with the
+        derivatives of the source time function; for a step source,
+        central differences of the displacement.
     components : str, optional
         ``"ZNE"`` (the default) or ``"ZRT"`` (R away from the first
         source, T 90° clockwise from R seen from above, as ObsPy's
@@ -616,7 +629,8 @@ def seismograms(
     CoarseStoreWarning
         Linear interpolation between nodes far apart for the frequencies.
     ShortSourceWarning
-        A source time function shorter than 1/``max_frequency``.
+        A triangle or boxcar shorter than 2/``max_frequency``, or another
+        source time function shorter than 1/``max_frequency``.
 
     Examples
     --------

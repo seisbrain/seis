@@ -86,6 +86,21 @@ Every difference from the original is listed, with its original routine and test
 
 ISOLA's covariance version (`isola_cova`) needs Intel MKL and is not built; the covariances are tested against their definitions and on synthetic records.
 
+### Sampling rate
+
+Sampling attenuates the elementary seismograms, and the inversion makes up for it with moment. A whole-space store's samples are means, and at the records' rate the source time function is averaged over each sample's interval and the seismograms are interpolated linearly to the records' sample times (see [About Green's functions](greens.qmd)). Records computed from the closed form, not by seis, for a tensor at 8 km depth and five stations at 10 to 31 km, inverted between 0.05 and 0.4 Hz with a whole-space store, give a moment too high by:
+
+| Store | Records | Step source | 2 s triangle |
+|---|---|---|---|
+| 5 Hz | 5 Hz | 2.7 % | 1.5 % |
+| 10 Hz | 5 Hz | 2.2 % | 1.1 % |
+| 20 Hz | 5 Hz | 1.5 % | 0.6 % |
+| 5 Hz | 20 Hz | 0.6 % | 0.4 % |
+| 10 Hz | 10 Hz | 0.5 % | 0.2 % |
+| 20 Hz | 20 Hz | 0.04 % | -0.07 % |
+
+Most of the bias comes from the records' rate, so a finer store alone does not remove it. Depth and centroid time are right in every case.
+
 ## Planned
 
 - **v2:** several point sources, by ISOLA's iterative deconvolution (subevents).

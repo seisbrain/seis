@@ -8,8 +8,18 @@ import warnings
 import numpy as np
 import obspy
 import pytest
-from greens_helpers import MEDIUM, closed_form, small_store, stations, tensor_ned
+from greens_helpers import (
+    MEDIUM,
+    boxcar,
+    closed_form,
+    small_store,
+    stations,
+    step_samples,
+    tensor_ned,
+    triangle,
+)
 from obspy.signal.rotate import rotate_ne_rt
+from scipy.signal import butter, sosfiltfilt
 from shared import run_with_threads
 
 from seis import greens
@@ -62,7 +72,7 @@ def test_store_matches_the_closed_form(kind):
         ned = closed_form(
             offset,
             times,
-            dt,
+            step_samples(dt),
             moment=None if m is None else tensor_ned(m[i]),
             force=None if f is None else [f[i, 1], f[i, 0], -f[i, 2]],
         )
@@ -94,18 +104,93 @@ def test_geographic_stations_and_rotation():
         ned = closed_form(
             [node * np.cos(a), node * np.sin(a), -3000.0],
             times,
-            dt,
+            step_samples(dt),
             moment=tensor_ned(mt),
         )
-        # R points along the back azimuth + 180, within 1e-3° of the azimuth.
-        _assert_close(np.array([z, n, e]), _zne(ned), rtol=1e-4)
+        # R points along the back azimuth + 180, within 0.0053° (9.2e-5) of
+        # the azimuth, and a trace's start is rounded to the microsecond
+        # (2e-5 of a sample).
+        _assert_close(np.array([z, n, e]), _zne(ned), rtol=1.2e-4)
         r, tt = rotate_ne_rt(n, e, baz[i])
         _assert_close(rt[3 * i + 1].data, r, rtol=1e-9)
         _assert_close(rt[3 * i + 2].data, tt, rtol=1e-9)
         assert rt[3 * i + 2].stats.channel == "XXT"
 
 
-def test_velocity_and_acceleration_are_gradients():
+def _low_pass(x, dt, corner):
+    sos = butter(4, corner, fs=1 / dt, output="sos")
+    pad = round(2.0 / dt)
+    x = np.pad(x, ((0, 0), (pad, pad)), mode="edge")
+    return sosfiltfilt(sos, x, axis=1)[:, pad:-pad]
+
+
+@pytest.mark.parametrize(
+    ("name", "duration", "quantity", "worst"),
+    [
+        ("triangle", 0.2, "displacement", 0.02),
+        ("triangle", 1.0, "displacement", 0.005),
+        ("boxcar", 0.5, "displacement", 0.02),
+        ("triangle", 0.2, "velocity", 0.05),
+        ("triangle", 1.0, "velocity", 0.025),
+    ],
+)
+def test_finite_sources_match_the_closed_form(name, duration, quantity, worst):
+    """Seismograms of finite sources, low-passed at the store's default
+    ``max_frequency``, against the exact solution, wherever S falls between
+    two samples: level with the source, S is 50 to 51 samples after P. (The
+    samples of the store and the source's weights attenuate by sinc³(0.1),
+    4.8 %, at ``max_frequency``; with S on the nearest sample the errors were
+    up to 10 % for displacement and 20 % for velocity.)"""
+    rate = 50.0
+    dt = 1 / rate
+    per_metre = 1 / MEDIUM["vs"] - 1 / MEDIUM["vp"]
+    history = {"triangle": triangle, "boxcar": boxcar}[name](duration)
+    mt = [0.2e15, -0.3e15, 0.1e15, 0.5e15, -0.4e15, 1e15]
+    distances = (50 + np.arange(10) / 10) * dt / per_metre
+    store = greens.wholespace.compute(
+        **MEDIUM,
+        source_depths=[0.0],
+        distances=distances,
+        sampling_rate=rate,
+        components=greens.MOMENT_COMPONENTS,
+    )
+    out = greens.seismograms_arrays(
+        store,
+        source_depth=0.0,
+        receiver_depth=0.0,
+        distance=distances,
+        azimuth=35.0,
+        moment_tensor=mt,
+        source_time_function=name,
+        duration=duration,
+        quantity=quantity,
+        interpolation="nearest",
+    )
+    fine = 20
+    azimuth = np.radians(35.0)
+    errors = []
+    for i, distance in enumerate(distances):
+        n = out["n"][i]
+        # From 1 s before the trace to 1 s after it.
+        more = round(rate)
+        times = out["start"][i] + dt / fine * (
+            np.arange((n + 2 * more) * fine) - more * fine
+        )
+        ned = closed_form(
+            [distance * np.cos(azimuth), distance * np.sin(azimuth), 0.0],
+            times,
+            history,
+            moment=tensor_ned(mt),
+            derivative=int(quantity == "velocity"),
+        )
+        want = _low_pass(_zne(ned), dt / fine, rate / 10)
+        want = want[:, more * fine : (more + n) * fine : fine]
+        got = _low_pass(out["data"][i, :, :n], dt, rate / 10)
+        errors.append(np.abs(got - want).max() / np.abs(want).max())
+    assert max(errors) < worst, errors
+
+
+def test_velocity_and_acceleration_of_a_step():
     store = small_store()
     args = {
         "source_depth": 3500.0,
@@ -121,12 +206,17 @@ def test_velocity_and_acceleration_are_gradients():
         a = greens.seismograms_arrays(store, **args, quantity="acceleration")
     dt = 1 / d["sampling_rate"]
     n = d["n"][0]
-    np.testing.assert_allclose(
-        v["data"][0, :, :n], np.gradient(d["data"][0, :, :n], dt, axis=1)
-    )
-    np.testing.assert_allclose(
-        a["data"][0, :, :n], np.gradient(v["data"][0, :, :n], dt, axis=1), atol=1e-30
-    )
+    # The trace is 0 before its first sample and static after its last.
+    u = np.pad(d["data"][0, :, :n], ((0, 0), (1, 0)))
+    u = np.pad(u, ((0, 0), (0, 1)), mode="edge")
+    tiny = 1e-12 * np.abs(a["data"]).max()
+    for out, want in (
+        (v, (u[:, 2:] - u[:, :-2]) / (2 * dt)),
+        (a, (u[:, 2:] - 2 * u[:, 1:-1] + u[:, :-2]) / dt**2),
+    ):
+        np.testing.assert_array_equal(out["start"], d["start"])
+        assert out["n"][0] == n
+        np.testing.assert_allclose(out["data"][0, :, :n], want, atol=tiny)
 
 
 def _triangle_weights(duration, dt, n):
@@ -216,7 +306,7 @@ def test_mixed_rate_store_matches_a_single_rate_store():
     }
     a = greens.seismograms_arrays(single, **args)
     b = greens.seismograms_arrays(mixed, **args)
-    # Box means at 100 Hz resampled to 50 Hz, against box means at 50 Hz
+    # Means at 100 Hz resampled to 50 Hz, against means at 50 Hz
     # (every trace of the mixed store starts two 50 Hz samples before its
     # P time, one sample earlier than the single store's): after a 1 s
     # triangle (the discretizations differ by O((dt / duration)²)) both are

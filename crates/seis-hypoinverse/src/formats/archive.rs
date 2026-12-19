@@ -370,8 +370,9 @@ pub fn write_archive(events: &[ArchiveEvent]) -> Result<String, HypoError> {
                     }
                 })
             };
-            // (blank columns 1-4 end the event, and a `$` line is skipped)
-            if ph.station.starts_with('$') || ph.station.chars().take(4).all(char::is_whitespace) {
+            let station = code(&ph.station, 5, "station")?;
+            // ([`read_archive`] ends the event at the one and skips the other)
+            if station.starts_with("    ") || station.starts_with('$') {
                 return Err(format_error(
                     0,
                     format!(
@@ -384,7 +385,7 @@ pub fn write_archive(events: &[ArchiveEvent]) -> Result<String, HypoError> {
             let (s_rmk, s_code, s_sec) = reading(&ph.s, 2)?;
             out.push_str(&format!(
                 "{}{} {}{} {}{}{}{}{:7}{}{} {}{:61}{}\n",
-                code(&ph.station, 5, "station")?,
+                station,
                 code(&ph.network, 2, "network")?,
                 code(&ph.component1, 1, "component")?,
                 code(&ph.channel, 3, "channel")?,
@@ -593,6 +594,13 @@ mod tests {
         bad(&|e| e.phases[0].station = String::new());
         bad(&|e| e.phases[0].station = "    A".into());
         bad(&|e| e.phases[0].station = "$ABC".into());
+        for name in ["   A", " $ABC", "A$", "\u{a0}   A"] {
+            let mut e = events.clone();
+            e[0].phases[0].station = name.into();
+            let back = read_archive(&write_archive(&e).unwrap()).unwrap();
+            assert_eq!(back[0].phases.len(), e[0].phases.len());
+            assert_eq!(back[0].phases[0].station, name);
+        }
         bad(&|e| e.header.minute += 1.0);
         bad(&|e| e.header.depth = f64::NAN);
         bad(&|e| e.header.latitude = 100.0);

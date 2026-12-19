@@ -441,33 +441,33 @@ pub struct RelocTable {
 
 /// Read hypoDD.reloc (24 columns) or hypoDD.loc (18 columns).
 pub fn parse_reloc(text: &str) -> Result<RelocTable> {
-    const F: &str = "hypoDD.reloc";
     let mut t = RelocTable::default();
     for (ln, f) in records(text) {
         if f.len() != 24 && f.len() != 18 {
             return Err(Error::parse(
-                F,
+                "hypoDD.reloc",
                 ln,
                 format!("expected 24 or 18 columns, found {}", f.len()),
             ));
         }
-        let v = |i: usize| float(F, ln, f[i], "value");
         let full = f.len() == 24;
+        let file = if full { "hypoDD.reloc" } else { "hypoDD.loc" };
+        let v = |i: usize| float(file, ln, f[i], "value");
         let time = epoch(
-            F,
+            file,
             ln,
             (
-                num(F, ln, f[10], "year")?,
-                num(F, ln, f[11], "month")?,
-                num(F, ln, f[12], "day")?,
+                num(file, ln, f[10], "year")?,
+                num(file, ln, f[11], "month")?,
+                num(file, ln, f[12], "day")?,
             ),
             (
-                num(F, ln, f[13], "hour")?,
-                num(F, ln, f[14], "minute")?,
+                num(file, ln, f[13], "hour")?,
+                num(file, ln, f[14], "minute")?,
                 v(15)?,
             ),
         )?;
-        t.id.push(num(F, ln, f[0], "id")?);
+        t.id.push(num(file, ln, f[0], "id")?);
         for (col, i) in [
             (&mut t.lat, 1),
             (&mut t.lon, 2),
@@ -489,12 +489,16 @@ pub fn parse_reloc(text: &str) -> Result<RelocTable> {
             (&mut t.n_ct_p, 19),
             (&mut t.n_ct_s, 20),
         ] {
-            col.push(if full { num(F, ln, f[i], "count")? } else { 0 });
+            col.push(if full {
+                num(file, ln, f[i], "count")?
+            } else {
+                0
+            });
         }
         t.rms_cc.push(if full { v(21)? } else { f64::NAN });
         t.rms_ct.push(if full { v(22)? } else { f64::NAN });
         t.cluster
-            .push(num(F, ln, f[if full { 23 } else { 17 }], "cluster")?);
+            .push(num(file, ln, f[if full { 23 } else { 17 }], "cluster")?);
     }
     Ok(t)
 }
@@ -622,6 +626,18 @@ mod tests {
         assert!(l.rms_ct[0].is_nan());
         assert!(parse_reloc("1 2 3\n").is_err());
         assert!(parse_reloc(&loc.replace("1985  1 24", "1985 13 24")).is_err());
+        // The original writes an impossible date of event.dat into
+        // hypoDD.loc unchanged (hypoDD.reloc rolls it over).
+        let e = parse_reloc(&loc.replace("1985  1 24", "2024  4 31")).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "hypoDD.loc, line 1: invalid date 2024-04-31: day 31 is outside 1..=30 for 2024-04"
+        );
+        let e = parse_reloc(&reloc.replace("1985  1 24", "1985  2 29")).unwrap_err();
+        assert!(
+            e.to_string()
+                .starts_with("hypoDD.reloc, line 1: invalid date 1985-02-29")
+        );
         let res = "NCCAI      0.0151391     38542     38520 1    0.9600     1.394783    0.958846     58.5\n";
         let s = parse_res(res).unwrap();
         assert_eq!(s.kind, vec![1]);

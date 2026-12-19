@@ -383,9 +383,9 @@ pub enum EventStatus {
     AirQuake,
     /// Its cluster could not be relocated (9; see the cluster message).
     ClusterFailed,
-    /// Lost all its data because every event it was linked to left the
-    /// cluster (as an air quake or by losing its own data), while the
-    /// cutoffs kept some of its data (10).
+    /// Lost all its data because every event it was still linked to left
+    /// the cluster (as an air quake or by losing its own data), not to the
+    /// cutoffs (10).
     PartnersRemoved,
 }
 
@@ -1344,27 +1344,39 @@ fn relocate_cluster(
                     }
                     compute_rays(&cfg.model, &keys, &state, &st_pos, Some(&needed))
                 };
+                // Before the cutoffs: the events with usable data, and those
+                // whose data link them only to events that left the cluster.
+                let mut had = vec![false; n];
+                let mut orphaned = vec![false; n];
+                for (l, o) in obs.iter().enumerate() {
+                    if !state.alive[l] {
+                        continue;
+                    }
+                    let (a, b) = (state.active[o.ev1], state.active[o.ev2]);
+                    if a && b {
+                        had[o.ev1] = true;
+                        had[o.ev2] = true;
+                    } else {
+                        orphaned[o.ev1] |= a;
+                        orphaned[o.ev2] |= b;
+                    }
+                }
                 let mut w = weigh(&obs, &ray_of, &rays, &mut state, set);
-                // Events that lost all their data leave the cluster: to the
-                // cutoffs, or, when the cutoffs kept some, with the events
-                // they were linked to.
+                // Events that lost all their data leave the cluster: with the
+                // events they were linked to, when they had no usable data
+                // left before the cutoffs, else to the cutoffs.
                 let mut linked = vec![false; n];
-                let mut kept = vec![false; n];
                 for (l, o) in obs.iter().enumerate() {
                     if state.usable(l, o) {
                         linked[o.ev1] = true;
                         linked[o.ev2] = true;
-                    }
-                    if state.alive[l] {
-                        kept[o.ev1] = true;
-                        kept[o.ev2] = true;
                     }
                 }
                 for k in 0..n {
                     if state.active[k] && !linked[k] {
                         state.deactivate(
                             k,
-                            if kept[k] {
+                            if !had[k] && orphaned[k] {
                                 EventStatus::PartnersRemoved
                             } else {
                                 EventStatus::RemovedByCutoff

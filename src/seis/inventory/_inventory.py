@@ -53,7 +53,7 @@ from obspy.io.stationxml import core as _sxml
 
 from seis._seis import stationxml as _sx
 from seis.io._source import compression_of, decompress, write_bytes
-from seis.io.stationxml import document_table, warn_dropped
+from seis.io.stationxml import document_frames, document_table, warn_dropped
 
 __all__ = ["Inventory", "read_inventory"]
 
@@ -798,7 +798,7 @@ class Inventory(obspy.Inventory):
         view = _view(self)
         if view is None or not view.unchanged():
             return None
-        return document_table(view.source.doc, view.kept())
+        return document_table(document_frames(view.source.doc), view.kept())
 
 
 def wrap(inv: obspy.Inventory) -> Inventory:

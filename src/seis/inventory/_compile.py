@@ -1,10 +1,9 @@
 """ObsPy responses as the columns of `seis._seis.response`, the
-lookup of each trace's response, and the aggregated warnings."""
+lookup of each trace's response."""
 
 from __future__ import annotations
 
 import math
-import warnings
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -21,7 +20,7 @@ from obspy.core.inventory import (
 )
 
 from seis.exceptions import _Unrecognised
-from seis.warnings import ResponseWarning
+from seis.inventory._diagnostics import every, warn, warn_diagnostics
 
 __all__ = [
     "compile_any",
@@ -374,7 +373,7 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
         missing = [tr.id for tr in traces if "response" not in tr.stats]
         if missing:
             raise ValueError(
-                f"{_every(missing)}: No response information found. Use "
+                f"{every(missing)}: No response information found. Use "
                 "`inventory` parameter to specify an inventory with response "
                 "information."
             )
@@ -404,7 +403,7 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
     if missing:
         raise ValueError(
             "No matching response information found for "
-            + _every([f"{k} at {t}" for k, t in missing.items()])
+            + every([f"{k} at {t}" for k, t in missing.items()])
             + "."
             + (
                 ""
@@ -415,61 +414,3 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
             )
         )
     return responses, which, several
-
-
-def _every(ids: Sequence[str]) -> str:
-    """``ids`` (in order, each once), as one name or a count and every name:
-    an error names every trace that lacks a response."""
-    ids = list(dict.fromkeys(ids))
-    if len(ids) == 1:
-        return ids[0]
-    return f"{len(ids)} channels ({', '.join(ids)})"
-
-
-def _listing(ids: Sequence[str]) -> str:
-    ids = list(dict.fromkeys(ids))
-    if len(ids) > 10:
-        return ", ".join(ids[:10]) + f" and {len(ids) - 10} more"
-    return ", ".join(ids)
-
-
-def warn(kind: str, ids: Sequence[str], stacklevel: int) -> None:
-    """One `ResponseWarning` of ``kind`` for ``ids`` (none for no
-    ids), attributed ``stacklevel`` frames above the caller (1: the
-    caller itself)."""
-    if not len(ids):
-        return
-    text = {
-        "several": "Found more than one matching response; using the first",
-        "list": (
-            "A response list stage is extrapolated beyond its frequencies; "
-            "consider adjusting 'pre_filt' and/or 'water_level'"
-        ),
-        "polynomial": (
-            "A polynomial stage has a DC offset, which is ignored in frequency "
-            "domain calculations"
-        ),
-        "mismatch": (
-            "The computed and reported sensitivities differ by more than 5 percent"
-        ),
-        "gain": "A polynomial stage has no gain; using 1.0",
-    }[kind]
-    warnings.warn(
-        f"{text}: {_listing(ids)}.", ResponseWarning, stacklevel=stacklevel + 1
-    )
-
-
-def warn_diagnostics(
-    res: dict, ids: Sequence[str], hide_mismatch: bool, stacklevel: int
-) -> None:
-    """The warnings of the diagnostics of the bindings' result ``res``
-    (one entry per id), as `warn()`."""
-    keys = {
-        "list": "list_extrapolated",
-        "polynomial": "polynomial_offset",
-        "mismatch": "sensitivity_mismatch",
-    }
-    for kind, key in keys.items():
-        if kind != "mismatch" or not hide_mismatch:
-            flagged = [ids[int(i)] for i in np.flatnonzero(res[key])]
-            warn(kind, flagged, stacklevel + 1)

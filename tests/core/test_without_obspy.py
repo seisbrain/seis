@@ -35,7 +35,6 @@ UNTIL_MIGRATED = {
     "seis.examples._synthetic",
     "seis.greens._source",
     "seis.greens._synth",
-    "seis.inventory",
     "seis.inventory._compile",
     "seis.inventory._inventory",
     "seis.pick._model",
@@ -280,6 +279,30 @@ def test_station_tables(tmp_path):
     pd.testing.assert_frame_equal(read, table)
     written = obspy.read_inventory(str(tmp_path / "out.xml"))
     pd.testing.assert_frame_equal(core.channel_table(written), table)
+
+
+INVENTORY = """
+from seis import core
+from seis.inventory._model import Inventory, read_inventory
+
+inv = read_inventory(sys.argv[1]).select(network="BW", channel="EH?")
+inv.write(sys.argv[2])
+print(Inventory.from_table(core.channel_table(inv)))
+response = inv.response("BW.RJOB..EHZ", "2008-01-01")
+print(abs(response.spectrum([1.0]))[0] / response.sensitivity)
+"""
+
+
+def test_inventory(tmp_path):
+    """The inventory that is to replace `seis.Inventory`."""
+    example = obspy.read_inventory()
+    example.write(tmp_path / "in.xml", format="STATIONXML")
+    out = _blocked(INVENTORY, str(tmp_path / "in.xml"), str(tmp_path / "out.xml"))
+    counts, ratio = out.splitlines()
+    assert counts == "<Inventory: 1 network, 1 station, 9 channels>"
+    assert 0.9 < float(ratio) < 1.1
+    part = example.select(network="BW", channel="EH?")
+    assert obspy.read_inventory(tmp_path / "out.xml").networks == part.networks
 
 
 THREADS = """

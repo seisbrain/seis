@@ -25,7 +25,7 @@ from seis.core._keys import is_inventory
 from seis.core.stations import channel_table
 from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
-from seis.io._source import Source, write_bytes
+from seis.io._source import Source, text_arrays, write_bytes
 
 __all__ = ["write_stationxml"]
 
@@ -132,26 +132,52 @@ def write_stationxml(stations, path) -> None:
         write_bytes(path, _document(stations))
 
 
-def _read_stations(src: Source, format: str | None = None, **options) -> pd.DataFrame:
-    """The channel table of an inventory file read by
-    `seis.read_inventory()` (``format`` None: StationXML or detected by
-    ObsPy)."""
+def _read_inventory(src: Source, format: str | None = None, **options):
+    """The inventory of a file read by `seis.read_inventory()` (``format``
+    None: StationXML or detected by ObsPy)."""
     from seis.inventory import read_inventory
     from seis.io._obspy import on_disk
 
     try:
         if format is None or format.upper() == "STATIONXML":
             # (seis's Rust reader, from memory)
-            inventory = read_inventory(io.BytesIO(src.data()), format, **options)
-        else:
-            with on_disk(src) as path:
-                inventory = read_inventory(path, format, **options)
+            return read_inventory(io.BytesIO(src.data()), format, **options)
+        with on_disk(src) as path:
+            return read_inventory(path, format, **options)
     except TypeError:
         raise
     except Exception as e:  # (ObsPy's readers raise many kinds)
         what = format or "an inventory"
         raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
-    return channel_table(inventory)
+
+
+def _read_stations(src: Source, format: str | None = None, **options) -> pd.DataFrame:
+    """The channel table of `_read_inventory()`."""
+    return channel_table(_read_inventory(src, format, **options))
+
+
+def parse_document(data: bytes):
+    """The document `seis._seis.stationxml.parse` reads, with its times."""
+    doc = _sx.parse(data)
+    doc.resolve_times([text_ns(t) for t in doc.time_texts()])
+    return doc
+
+
+def read_document(src: Source, stacklevel: int):
+    """`parse_document()` of a file, or None if ObsPy must read it (an error if
+    it is not installed). Warns ``stacklevel`` frames above the caller of the
+    channels that are not read."""
+    from seis.io._obspy import MISSING, installed
+
+    data = src.data()
+    try:
+        doc = parse_document(data)
+    except ValueError as e:
+        if not installed():
+            raise ValueError(f"{src.name}: {e}{MISSING}") from None
+        return None
+    warn_dropped(doc, stacklevel + 1)
+    return doc
 
 
 def warn_dropped(doc, stacklevel: int) -> None:
@@ -166,49 +192,67 @@ def warn_dropped(doc, stacklevel: int) -> None:
         )
 
 
-def document_table(doc, kept: tuple | None = None) -> pd.DataFrame:
-    """The channel table of a document (`seis._seis.stationxml.parse`, its
-    times resolved), or of its networks, stations and channels ``kept``
-    (indices): that of the inventory ObsPy reads from it (dates the table
-    does not hold are not checked)."""
+def document_frames(doc) -> dict[str, pd.DataFrame]:
+    """The ``networks``, ``stations`` and ``channels`` of a document
+    (`seis._seis.stationxml.parse`, its times resolved), a row for each by its
+    index in the document: the codes, ``network_row`` and ``station_row`` (the
+    rows of the network and station it is in), the coordinates and dates
+    (objects; None: open)."""
     columns = doc.columns()
 
-    def frame(kind: str, *names: str) -> pd.DataFrame:
-        cols = columns[kind]
-        out = pd.DataFrame({name: cols[name] for name in names})
+    def frame(kind: str, **names: str) -> pd.DataFrame:
+        cols = text_arrays(columns[kind])
+        out = pd.DataFrame({name: cols[key] for name, key in names.items()})
         for name in ("start", "end"):
             times = [None if t is None else ExactTime(t) for t in cols[name]]
             out[f"{name}_date"] = pd.Series(times, dtype=object)
         return out
 
-    position = ("latitude", "longitude", "elevation")
-    stations = frame("stations", "network", "code", *position)
-    channels = frame("channels", "station", "location", "code", *position, "depth")
-    channels = channels.rename(columns={"code": "channel"})
-    written = stations
+    position = {k: k for k in ("latitude", "longitude", "elevation")}
+    networks = frame("networks", network="code")
+    stations = frame("stations", network_row="network", station="code", **position)
+    stations["site"] = pd.Series(columns["stations"]["site_name"], dtype="str")
+    channels = frame(
+        "channels",
+        station_row="station",
+        location="location",
+        channel="code",
+        **position,
+        depth="depth",
+        azimuth="azimuth",
+        dip="dip",
+        sampling_rate="sample_rate",
+        has_response="has_response",
+        compilable="compilable",
+    )
+
+    def inside(rows: pd.DataFrame, outer: pd.DataFrame, which: str, *names: str):
+        for name in names:
+            rows[name] = outer[name].iloc[rows[which]].array
+        return rows
+
+    stations = inside(stations, networks, "network_row", "network")
+    channels = inside(channels, stations, "station_row", "network", "station")
+    return {"networks": networks, "stations": stations, "channels": channels}
+
+
+def document_table(frames: dict[str, pd.DataFrame], kept: tuple | None = None):
+    """The channel table of a document's `document_frames()`, or of its
+    networks, stations and channels ``kept`` (indices): that of the inventory
+    ObsPy reads from it (dates the table does not hold are not checked)."""
+    stations, channels = frames["stations"], frames["channels"]
     if kept is not None:
-        channels, written = channels.iloc[kept[2]], stations.iloc[kept[1]]
-    alone = written[~written.index.isin(channels["station"])]
-    rows = pd.concat([channels, alone.rename_axis("station").reset_index()])
-    rows = rows.sort_values("station", kind="stable", ignore_index=True)
-    of = stations.iloc[rows["station"]].reset_index(drop=True)
-    codes = columns["networks"]["code"].to_numpy(zero_copy_only=False)
-    return channel_table(rows.assign(network=codes[of["network"]], station=of["code"]))
+        stations, channels = stations.iloc[kept[1]], channels.iloc[kept[2]]
+    alone = stations[~stations.index.isin(channels["station_row"])]
+    rows = pd.concat([channels, alone.rename_axis("station_row").reset_index()])
+    return channel_table(rows.sort_values("station_row", kind="stable"))
 
 
 def _read(src: Source, kind: str) -> pd.DataFrame:
-    from seis.io._obspy import MISSING, installed
-
-    data = src.data()
-    try:
-        doc = _sx.parse(data)
-    except ValueError as e:
-        if not installed():
-            raise ValueError(f"{src.name}: {e}{MISSING}") from None
+    doc = read_document(src, 4)  # (warns at the caller of `seis.io.read_stations`)
+    if doc is None:
         return _read_stations(src, "STATIONXML")  # (read, or refused, by ObsPy)
-    warn_dropped(doc, 4)  # (at the caller of `seis.io.read_stations`)
-    doc.resolve_times([text_ns(t) for t in doc.time_texts()])
-    return document_table(doc)
+    return document_table(document_frames(doc))
 
 
 def _write(data, dest, kind: str) -> None:

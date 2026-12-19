@@ -89,6 +89,7 @@ _CLOCKS = st.builds(
 @example("9999-12-31T23:59:59.9999999")
 @example("0001-01-01T00:00:00+14:00")
 @example("2018-01-01 10:20:31.123-05:00")
+@example("2020-01T10:00")
 def test_texts_as_obspy(text):
     assert _seis(text) == _obspy(text)
 

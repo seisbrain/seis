@@ -1238,6 +1238,11 @@ class TestEpochs:
         # a start in 2500 never begins and an end in 1600 is over: left out
         assert table["channel"].tolist() == ["A", "D"]
         assert table[["start_date", "end_date"]].isna().all().all()
+        # the same of datetime64 objects
+        for name in ("start_date", "end_date"):
+            df[name] = [np.datetime64(t) if type(t) is str else t for t in df[name]]
+            df[name] = df[name].astype(object)
+        pd.testing.assert_frame_equal(channel_table(df), table)
 
     def test_open_starts_of_two_channels_are_two_epochs(self):
         from seis.core.stations import channel_table

@@ -85,8 +85,6 @@ def _iso8601(value: str) -> datetime:
     reduced date or one that does not exist."""
     value = value.replace("Z", "")
     date, _, time = value.partition("T")
-    if "T" in time:
-        date, time = value, ""
     date, time = date.replace("-", ""), time.replace(":", "")
     if date.count("W") == 1 and len(date) == 8:  # YYYYWwwD, Monday to Sunday
         date = date.replace("W", "")

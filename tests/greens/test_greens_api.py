@@ -466,7 +466,7 @@ def test_grouping():
 
 def test_warnings():
     store = small_store()
-    with pytest.warns(CoarseStoreWarning, match="quarter"):
+    with pytest.warns(CoarseStoreWarning, match="a tenth of the shortest S"):
         _rows(store, distance=1000.0, interpolation="linear")
     with pytest.warns(CoarseStoreWarning):
         _rows(
@@ -476,10 +476,21 @@ def test_warnings():
             source_time_function="triangle",
             duration=1.0,
         )
-    with pytest.warns(ShortSourceWarning, match="shorter"):
-        _rows(store, source_time_function="triangle", duration=0.05)
+    # The shortest S wavelength at 5 Hz is 692.8 m.
+    args = {"distance": 10.0, "interpolation": "linear"}
+    with pytest.warns(CoarseStoreWarning):
+        _rows(small_store(distances=[0.0, 70.0]), **args)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        _rows(small_store(distances=[0.0, 69.0]), **args)
+    # The store's max_frequency is 5 Hz.
+    for name, duration in (("triangle", 0.39), ("boxcar", 0.39), ("brune", 0.19)):
+        with pytest.warns(ShortSourceWarning, match="too short"):
+            _rows(store, source_time_function=name, duration=duration)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _rows(store, source_time_function="triangle", duration=0.4)
+        _rows(store, source_time_function="brune", duration=0.2)
         _rows(store)  # nearest: no warning
         # A model without S velocities gives no coarse warning.
         b = store.blocks()[0]

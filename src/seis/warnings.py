@@ -335,18 +335,19 @@ class CycleSkippingWarning(QualityWarning):
 class CoarseStoreWarning(QualityWarning):
     """
     Linear interpolation between grid nodes of a Green's-function store more
-    than a quarter of the shortest S wavelength apart (at the store's
+    than a tenth of the shortest S wavelength apart (at the store's
     ``max_frequency``, or the inverse of the shortest source duration if
-    lower): the seismograms are approximate. Use a finer store, or
-    ``interpolation="nearest"``.
+    lower): the seismograms are approximate. Midway between nodes a tenth of
+    a wavelength apart, a pulse of that frequency loses up to 5% of its
+    amplitude. Use a finer store, or ``interpolation="nearest"``.
     """
 
 
 class ShortSourceWarning(QualityWarning):
     """
-    A source time function shorter than 1/``max_frequency`` of the
-    Green's-function store: the seismograms hold frequencies the store does
-    not.
+    A triangle or boxcar shorter than 2/``max_frequency`` of the
+    Green's-function store, or another source time function shorter than
+    1/``max_frequency``: the seismograms hold frequencies the store does not.
     """
 
 

@@ -9,22 +9,22 @@
 //! sample's time `t0` is interpolated with the same weights), combined
 //! for each source term (a moment tensor or a force, [`Term`]) at the
 //! pair's azimuth, convolved with the term's source time function
-//! weights, and turned from Z, R, T into Z, N, E. The pairs of a
-//! [`Group`] (one station's sources) are summed on one time grid,
-//! differentiated to velocity or acceleration if asked, and given as Z,
-//! N, E or as Z, R, T for the group's back azimuth.
+//! weights (which give the displacement, velocity or acceleration), and
+//! turned from Z, R, T into Z, N, E. The pairs of a [`Group`] (one
+//! station's sources) are summed on one time grid and given as Z, N, E or
+//! as Z, R, T for the group's back azimuth.
 //!
 //! Groups run in parallel; each sums its pairs in order, so the results
 //! do not depend on the number of threads.
 
 use ndarray::{Array3, ArrayView1, ArrayView2, ArrayView3};
 use rayon::prelude::*;
-use seis_waveform::calculus::differentiate;
 
 use crate::basis::{COMPONENTS, Force, N_SLOTS, Tensor, Weights, force_weights, moment_weights};
 use crate::basis::{ne_to_rt, rt_to_ne};
 use crate::error::{Result, finite, invalid};
 use crate::resample::{Extended, WHOLE, add_shifted, lead_needed, resample};
+use crate::stf::first_lag;
 
 /// The most samples of one output trace (bounds memory).
 pub const MAX_SAMPLES: usize = 1 << 28;
@@ -65,7 +65,8 @@ pub enum Radiator {
 }
 
 /// One term of a source: a radiator and the convolution weights of its
-/// time function on the output grid ([`crate::stf::Stf::weights`]).
+/// time function on the output grid, those of the quantity asked for
+/// ([`crate::stf::Stf::weights`] with [`Quantity::derivative`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Term {
     /// The radiator.
@@ -134,7 +135,8 @@ impl Quantity {
         }
     }
 
-    fn derivatives(self) -> usize {
+    /// The order of the derivative of the displacement it is.
+    pub fn derivative(self) -> usize {
         match self {
             Self::Displacement => 0,
             Self::Velocity => 1,
@@ -408,12 +410,13 @@ fn combine(basis: &Interpolated, weights: &Weights) -> Result<([Vec<f64>; 3], [f
     Ok((out, last))
 }
 
-/// One pair: Z, N, E on the pair's grid (its first sample at
-/// `origin + t0`).
+/// One pair: Z, N, E on the pair's grid, whose sample at the weights' lag
+/// 0 is at `origin + t0`, the time returned.
 fn pair_output(
     sets: &[Resampled<'_, '_>],
     sources: &[Source],
     pair: &Pair,
+    quantity: Quantity,
 ) -> Result<(f64, [Vec<f64>; 3], [f64; 3])> {
     let source = sources
         .get(pair.source)
@@ -436,6 +439,12 @@ fn pair_output(
         let (step, step_last) = combine(&basis, &w)?;
         for c in 0..3 {
             let (y, y_last) = convolve(&step[c], step_last[c], &term.weights);
+            // (The derivatives' weights sum to 0 but for rounding.)
+            let y_last = if quantity == Quantity::Displacement {
+                y_last
+            } else {
+                0.0
+            };
             if zrt[c].len() < y.len() {
                 let fill = if zrt[c].is_empty() { 0.0 } else { last[c] };
                 zrt[c].resize(y.len(), fill);
@@ -462,15 +471,6 @@ fn pair_output(
     Ok((pair.origin + basis.t0, out, [last[0], north, east]))
 }
 
-/// The derivative of `x` (``numpy.gradient``: central differences
-/// inside, one-sided at the ends), 0 for one sample.
-fn gradient(mut x: Vec<f64>, dt: f64) -> Vec<f64> {
-    if differentiate(&mut x, dt).is_err() {
-        x.fill(0.0);
-    }
-    x
-}
-
 fn group_output(
     sets: &[Resampled<'_, '_>],
     sources: &[Source],
@@ -490,7 +490,7 @@ fn group_output(
             let pair = pairs
                 .get(p)
                 .ok_or_else(|| invalid("a group names a missing pair"))?;
-            pair_output(sets, sources, pair)
+            pair_output(sets, sources, pair, quantity)
         })
         .collect::<Result<Vec<_>>>()?;
     let earliest = parts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
@@ -499,13 +499,16 @@ fn group_output(
         Some(_) => return Err(invalid("a group's start must be finite")),
         None => earliest,
     };
-    let offsets: Vec<f64> = parts.iter().map(|p| (p.0 - start) / dt).collect();
+    // A derivative's weights have `margin` more lags at each end than the
+    // displacement's; every quantity is given for the same samples.
+    let margin = first_lag(quantity.derivative()).unsigned_abs() as f64;
+    let offsets: Vec<f64> = parts.iter().map(|p| (p.0 - start) / dt - margin).collect();
     let n = match n_out {
         Some(n) => n,
         None => parts
             .iter()
             .zip(&offsets)
-            .map(|(p, o)| (o + p.1[0].len() as f64 - WHOLE).ceil().max(0.0))
+            .map(|(p, o)| (o + p.1[0].len() as f64 - margin - WHOLE).ceil().max(0.0))
             .fold(0.0, f64::max) as usize,
     };
     if n > MAX_SAMPLES {
@@ -513,15 +516,7 @@ fn group_output(
             "an output trace would have more than {MAX_SAMPLES} samples"
         )));
     }
-    // a chosen window is differentiated with its neighbours, as a slice
-    // of a longer trace: `pad` samples each side, trimmed afterwards
-    let pad = if group.start.is_some() || n_out.is_some() {
-        quantity.derivatives()
-    } else {
-        0
-    };
-    let total = n + 2 * pad;
-    let mut data = [vec![0.0; total], vec![0.0; total], vec![0.0; total]];
+    let mut data = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
     let mut last = [0.0; 3];
     for (part, offset) in parts.iter().zip(&offsets) {
         for c in 0..3 {
@@ -529,7 +524,7 @@ fn group_output(
                 data: &part.1[c],
                 last: part.2[c],
             };
-            add_shifted(&mut data[c], src, offset + pad as f64);
+            add_shifted(&mut data[c], src, *offset);
             last[c] += part.2[c];
         }
     }
@@ -538,20 +533,13 @@ fn group_output(
             return Err(invalid("back azimuths must be finite"));
         }
         let direction = back + 180.0;
-        for k in 0..total {
+        for k in 0..n {
             let (r, t) = ne_to_rt(data[1][k], data[2][k], direction);
             data[1][k] = r;
             data[2][k] = t;
         }
         let (r, t) = ne_to_rt(last[1], last[2], direction);
         last = [last[0], r, t];
-    }
-    for _ in 0..quantity.derivatives() {
-        data = data.map(|x| gradient(x, dt));
-        last = [0.0; 3];
-    }
-    if pad > 0 {
-        data = data.map(|x| x[pad..pad + n].to_vec());
     }
     Ok(Output { start, data, last })
 }
@@ -586,6 +574,8 @@ mod tests {
     use super::*;
     use approx::assert_relative_eq;
     use ndarray::{Array1, Array2};
+
+    use crate::stf::Stf;
 
     /// A set of two nodes with all 15 slots: slot s of node i is a ramp
     /// from 0 to `(s + 1) * (i + 1)` over the trace.
@@ -756,12 +746,14 @@ mod tests {
         let fine = arrays(4);
         let coarse = arrays(1);
         let sets = [set(&fine, 0.025), set(&coarse, 0.1)];
-        let src = [Source {
-            terms: vec![Term {
-                radiator: Radiator::Moment([0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
-                weights: vec![0.5, 0.5],
-            }],
-        }];
+        let source = |dt: f64, quantity: Quantity| {
+            [Source {
+                terms: vec![Term {
+                    radiator: Radiator::Moment([0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+                    weights: Stf::Boxcar(0.2).weights(dt, quantity.derivative()).unwrap(),
+                }],
+            }]
+        };
         let p0 = pair(0, vec![corner(0, 1.0)], 90.0);
         let p1 = pair(
             0,
@@ -776,7 +768,7 @@ mod tests {
         g.rotate = Some(270.0);
         let out = synthesize(
             &sets,
-            &src,
+            &source(0.1, Quantity::Velocity),
             &[p0, p1],
             &[g, group(vec![1])],
             0.1,
@@ -790,17 +782,32 @@ mod tests {
         // 5) only in T.
         let r: f64 = out[0].data[1].iter().map(|v| v.abs()).sum();
         assert!(r < 1e-9);
-        let acc = synthesize(
-            &sets,
-            &src,
-            &[pair(0, vec![corner(0, 1.0)], 0.0)],
-            &[group(vec![0])],
-            0.05,
-            Quantity::Acceleration,
-            None,
-        )
-        .unwrap();
-        assert!(acc[0].data[0].iter().all(|v| v.is_finite()));
+        // Inside a trace velocity and acceleration are the central
+        // differences of the displacement, here of a source whose corners
+        // are on samples.
+        let dt = 0.05;
+        let trace = |quantity: Quantity| {
+            synthesize(
+                &sets,
+                &source(dt, quantity),
+                &[pair(0, vec![corner(0, 1.0)], 0.0)],
+                &[group(vec![0])],
+                dt,
+                quantity,
+                Some(20),
+            )
+            .unwrap()[0]
+                .data[0]
+                .clone()
+        };
+        let u = trace(Quantity::Displacement);
+        let acc = trace(Quantity::Acceleration);
+        let peak = acc.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        assert!(peak > 0.0);
+        for k in 1..19 {
+            let want = (u[k + 1] - 2.0 * u[k] + u[k - 1]) / (dt * dt);
+            assert_relative_eq!(acc[k], want, epsilon = 1e-9 * peak);
+        }
     }
 
     #[test]
@@ -899,8 +906,6 @@ mod tests {
             Quantity::Acceleration
         );
         assert!(Quantity::from_name("strain").is_err());
-        assert_eq!(gradient(vec![], 1.0), Vec::<f64>::new());
-        assert_eq!(gradient(vec![3.0], 1.0), vec![0.0]);
     }
 
     #[test]

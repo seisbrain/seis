@@ -26,10 +26,13 @@
 //!
 //! where I(t) = ∫ τ H(t - τ) dτ over [tp, ts] is 0 before tp,
 //! (t² - tp²)/2 between tp and ts and (ts² - tp²)/2 after. The far-field
-//! terms of a step moment are impulses, so each sample is the mean of the
-//! response over its sampling interval, [t - dt/2, t + dt/2]: exact, with
-//! the impulses of area 1 spread over the interval they fall in. After
-//! ts + dt/2 every sample is the static displacement.
+//! terms of a step moment are impulses, so each sample is a mean of the
+//! response over [t - dt, t + dt], weighted by the triangle (hat) of unit
+//! area that is 0 at both ends: exact, with an impulse between two
+//! samples divided between them in proportion, which keeps its area and
+//! its time. (A plain mean over [t - dt/2, t + dt/2] puts it on the
+//! nearest sample, up to dt/2 from its time.) After ts + dt every sample
+//! is the static displacement.
 
 use ndarray::{Array3, Array4, Array5};
 use rayon::prelude::*;
@@ -152,39 +155,46 @@ pub fn force_terms(medium: &Medium, f: &[f64; 3], ray: &Ray) -> Terms {
     t
 }
 
-/// The Heaviside step with H(0) = 1/2.
-fn step(x: f64) -> f64 {
-    if x > 0.0 {
-        1.0
-    } else if x == 0.0 {
-        0.5
-    } else {
-        0.0
-    }
+/// The hat-weighted mean of the impulse δ(s) around `x` = s / dt, times
+/// dt.
+fn hat_impulse(x: f64) -> f64 {
+    (1.0 - x.abs()).max(0.0)
 }
 
-/// The integral of I(t) from -∞ to `t`.
-fn near_integral(t: f64, tp: f64, ts: f64) -> f64 {
-    let at = |s: f64| s * s * s / 6.0 + tp * s * s / 2.0;
-    if t <= tp {
-        0.0
-    } else if t < ts {
-        at(t - tp)
-    } else {
-        at(ts - tp) + 0.5 * (ts * ts - tp * tp) * (t - ts)
-    }
+/// The hat-weighted mean of the step H(s) around `x` = s / dt.
+fn hat_step(x: f64) -> f64 {
+    let outside = hat_impulse(x).powi(2) / 2.0;
+    if x > 0.0 { 1.0 - outside } else { outside }
 }
 
-/// The integrals from -∞ to `t` of the five time functions: the near
+/// The hat-weighted mean of ((t + s)² - t²)/2 H(s) = (t s + s²/2) H(s)
+/// around `s`, with `t` the time of the arrival.
+fn hat_growth(s: f64, t: f64, dt: f64) -> f64 {
+    if s >= dt {
+        // (The hat's variance is dt²/6.)
+        return t * s + s * s / 2.0 + dt * dt / 12.0;
+    }
+    // The second difference of the second integral.
+    let twice = |s: f64| s.max(0.0).powi(3) * (t / 6.0 + s / 24.0);
+    (twice(s + dt) - 2.0 * twice(s)) / (dt * dt)
+}
+
+/// The hat-weighted means around `t` of the five time functions: the near
 /// field, the P and S steps and the P and S impulses.
-fn cumulative(t: f64, ray: &Ray) -> [f64; 5] {
+fn sampled(t: f64, ray: &Ray, dt: f64) -> [f64; 5] {
     let (tp, ts) = (ray.tp, ray.ts);
+    let (p, s) = (t - tp, t - ts);
+    let near = if s >= dt {
+        0.5 * (ts - tp) * (ts + tp)
+    } else {
+        hat_growth(p, tp, dt) - hat_growth(s, ts, dt)
+    };
     [
-        near_integral(t, tp, ts),
-        (t - tp).max(0.0),
-        (t - ts).max(0.0),
-        step(t - tp),
-        step(t - ts),
+        near,
+        hat_step(p / dt),
+        hat_step(s / dt),
+        hat_impulse(p / dt) / dt,
+        hat_impulse(s / dt) / dt,
     ]
 }
 
@@ -195,19 +205,12 @@ pub fn static_displacement(terms: &Terms, ray: &Ray) -> [f64; 3] {
 }
 
 /// The displacement (north, east, down) of `terms` at `n` samples from
-/// `t0` (s after the origin time) every `dt`, each the mean over its
-/// sampling interval.
+/// `t0` (s after the origin time) every `dt`, each a hat-weighted mean
+/// (see the module docs).
 pub fn displacement(terms: &Terms, ray: &Ray, t0: f64, dt: f64, n: usize) -> [Vec<f64>; 3] {
     let mut out = [vec![0.0; n], vec![0.0; n], vec![0.0; n]];
-    // Each interval's mean is the difference of the integrals at its two
-    // edges, each edge computed once: the means of a jump add up to it
-    // exactly, wherever it falls.
-    let edge = |k: usize| cumulative(t0 + (k as f64 - 0.5) * dt, ray);
-    let mut before = edge(0);
     for k in 0..n {
-        let after = edge(k + 1);
-        let f: [f64; 5] = std::array::from_fn(|i| (after[i] - before[i]) / dt);
-        before = after;
+        let f = sampled(t0 + k as f64 * dt, ray, dt);
         for (c, trace) in out.iter_mut().enumerate() {
             trace[k] = terms.near[c] * f[0]
                 + terms.ip[c] * f[1]
@@ -554,30 +557,56 @@ mod tests {
         let s = static_displacement(&terms, &ray);
         assert_eq!(u[2][0], 0.0);
         assert_relative_eq!(*u[2].last().unwrap(), s[2], max_relative = 1e-12);
-        // The impulses of a moment tensor carry area 1 into one interval.
-        let mt = moment_terms(&MEDIUM, &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], &ray);
-        let only_fp = Terms {
-            fp: mt.fp,
-            ..Terms::default()
-        };
-        let u = displacement(&only_fp, &ray, t0, dt, n);
-        let area: f64 = u[0].iter().sum::<f64>() * dt;
-        assert_relative_eq!(area, mt.fp[0], max_relative = 1e-12);
-        // An impulse on an interval's edge is split between two samples.
-        let edge = Ray {
-            tp: t0 + 0.5 * dt,
-            ..ray
-        };
-        let u = displacement(&only_fp, &edge, t0, dt, 3);
-        assert_relative_eq!(u[0][0], u[0][1]);
-        assert_relative_eq!(near_integral(ray.tp - 1.0, ray.tp, ray.ts), 0.0);
+    }
+
+    /// The hat-weighted means against numerical integration of the time
+    /// functions, around each arrival and between them, with the S wave
+    /// far behind P and within the same sample.
+    #[test]
+    fn the_hat_means_are_exact() {
+        for (tp, ts, dt) in [(1.0, 1.7, 0.01), (0.002, 0.0035, 0.01), (5.0, 8.6, 0.5)] {
+            let ray = Ray {
+                tp,
+                ts,
+                ..ray([1.0, 0.0, 0.0])
+            };
+            let near = |t: f64| {
+                let grow = |from: f64| {
+                    if t > from {
+                        0.5 * (t * t - from * from)
+                    } else {
+                        0.0
+                    }
+                };
+                grow(tp) - grow(ts)
+            };
+            for x in [-1.2, -1.0, -0.7, 0.0, 0.3, 1.0, 1.4] {
+                for t in [tp + x * dt, ts + x * dt, 0.5 * (tp + ts) + x * dt] {
+                    let n = 20_000;
+                    let (mut i, mut p, mut s) = (0.0, 0.0, 0.0);
+                    for k in 0..n {
+                        let y = (k as f64 + 0.5) / n as f64 * 2.0 - 1.0;
+                        let w = (1.0 - y.abs()) * 2.0 / n as f64;
+                        let at = t + y * dt;
+                        i += w * near(at);
+                        p += w * f64::from(at > tp);
+                        s += w * f64::from(at > ts);
+                    }
+                    let got = sampled(t, &ray, dt);
+                    let scale = 0.5 * (ts * ts - tp * tp);
+                    assert!((got[0] - i).abs() < 1e-7 * scale, "{t}: {} {i}", got[0]);
+                    assert!((got[1] - p).abs() < 1e-4, "{t}: {} {p}", got[1]);
+                    assert!((got[2] - s).abs() < 1e-4, "{t}: {} {s}", got[2]);
+                }
+            }
+        }
     }
 
     proptest::proptest! {
-        /// The impulses keep their area at any offset and sampling, an
-        /// arrival on an interval's edge included.
+        /// The impulses keep their area and their time at any offset and
+        /// sampling, and fall on two samples at most.
         #[test]
-        fn impulses_keep_their_area(
+        fn impulses_keep_their_area_and_time(
             r in 1.0f64..20_000.0,
             rate in prop::sample::select(vec![10.0, 20.0, 40.0, 50.0, 100.0, 200.0]),
             lead in 0usize..4,
@@ -587,31 +616,17 @@ mod tests {
             let dt = 1.0 / rate;
             let terms = Terms { fp: [1.0, 0.0, 0.0], fs: [0.0, 1.0, 0.0], ..Terms::default() };
             let n = samples_needed(&ray, dt, lead as f64 * dt);
-            let u = displacement(&terms, &ray, ray.tp - lead as f64 * dt, dt, n);
-            for u in &u[..2] {
+            let t0 = ray.tp - lead as f64 * dt;
+            let u = displacement(&terms, &ray, t0, dt, n);
+            for (u, arrival) in u.iter().zip([ray.tp, ray.ts]) {
                 let area = u.iter().sum::<f64>() * dt;
                 proptest::prop_assert!((area - 1.0).abs() < 1e-9, "{area}");
+                let time = |(k, v): (usize, &f64)| (t0 + k as f64 * dt) * v * dt;
+                let time: f64 = u.iter().enumerate().map(time).sum();
+                proptest::prop_assert!((time - arrival).abs() < 1e-9 * (1.0 + arrival), "{time}");
+                proptest::prop_assert!(u.iter().filter(|v| **v > 1e-6).count() <= 2);
             }
         }
-    }
-
-    #[test]
-    fn an_s_impulse_between_samples_is_split() {
-        // ts = 2.1 s falls on an interval edge at 50 Hz (tp = 1.05 s).
-        let medium = Medium {
-            vp: 6000.0,
-            vs: 3000.0,
-            density: 2700.0,
-        };
-        let ray = Ray::new(&medium, [6300.0, 0.0, 0.0]).unwrap();
-        let dt = 0.02;
-        let terms = Terms {
-            fs: [1.0, 0.0, 0.0],
-            ..Terms::default()
-        };
-        let u = displacement(&terms, &ray, ray.tp - 2.0 * dt, dt, 60);
-        assert_relative_eq!(u[0].iter().sum::<f64>() * dt, 1.0, max_relative = 1e-12);
-        assert!(u[0].iter().filter(|v| **v != 0.0).count() <= 2);
     }
 
     #[test]

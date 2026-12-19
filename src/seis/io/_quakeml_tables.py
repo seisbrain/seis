@@ -19,18 +19,13 @@ from seis.core._schema import (
     _QUALITY_OTHER,
     _UNCERTAINTY,
     AXIS_FIELDS,
+    ERROR_FIELDS,
     ORIGIN_SCHEMA,
     OWN_FIELDS,
 )
 from seis.core.times import _MAX_NS, _NAT
 
 _NAT64 = np.datetime64("NaT", "ns")
-_ERROR_PARTS = (
-    "uncertainty",
-    "lower_uncertainty",
-    "upper_uncertainty",
-    "confidence_level",
-)
 
 
 class _Store:
@@ -163,7 +158,7 @@ class _View:
 
     def errors(self, attr: str, prefix: str = "") -> dict:
         err = self.child(attr)
-        return {f"{prefix}{p}": err.floats(p) for p in _ERROR_PARTS}
+        return {f"{prefix}{p}": err.floats(p) for p in ERROR_FIELDS}
 
     def comments(self) -> np.ndarray:
         """The comment texts of each object (a tuple; "" for none)."""

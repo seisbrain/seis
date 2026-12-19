@@ -5,5 +5,6 @@
 
 ### Fixed
 
-- A time given to a pydantic event object as text with a space and a time zone (`2020-01-01 12:00:00-05:00`) is the time it says. It was read without its zone.
+- A time with a space and a time zone (`2020-01-01 12:00:00-05:00`), read from QuakeML or given as text to a pydantic event object, is the time it says. It was dropped or read wrongly.
+- `sio.read_events` and `sio.write_events` name the formats they know when ObsPy is not installed and the format is unknown.
 - `sio.write_events` writes a single pydantic `Event` to QuakeML; it raised `TypeError`.

@@ -214,3 +214,69 @@ def test_files_as_with_obspy(tmp_path):
             written = path.with_suffix(f".{kind}").read_bytes()
             expected = quakeml.quakeml_bytes(cat, legacy_obspy=True)
             assert without_catalog_id(written) == without_catalog_id(expected)
+
+
+FORMATS = """
+import seis.exceptions as se
+import seis.io as sio
+
+for call in (
+    lambda: sio.write_events(None, "x", format="typo"),
+    lambda: sio.read_events(b"not an event file"),
+    lambda: sio.read_stations(b"not a station file"),
+):
+    try:
+        call()
+    except se.FormatError as e:
+        print(e)
+"""
+
+
+def test_unknown_formats():
+    lines = _blocked(FORMATS).splitlines()
+    assert len(lines) == 3
+    assert all(
+        "ObsPy, which is not installed, reads and writes more" in t for t in lines
+    )
+    assert "unknown format 'typo'" in lines[0]
+
+
+THREADS = """
+import pickle
+import sys
+import threading
+
+from seis import core, io
+
+with open(sys.argv[1], "rb") as f:
+    pickled, quakeml = pickle.load(f)
+tables = io.read_events(quakeml)
+calls = [lambda: pickle.loads(pickled), lambda: core.to_catalog(tables)] * 4
+start, errors = threading.Barrier(len(calls)), []
+
+def run(call):
+    start.wait()
+    try:
+        call()
+    except Exception as e:
+        errors.append(repr(e))
+
+assert "obspy" not in sys.modules
+threads = [threading.Thread(target=run, args=(call,)) for call in calls]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
+assert not errors, errors
+"""
+
+
+def test_first_use_from_several_threads(tmp_path):
+    """The modules of ObsPy's objects do not import each other in a cycle:
+    threads that enter them from either end find them whole."""
+    data = quakeml.quakeml_bytes(rich_catalog(1))
+    path = tmp_path / "events.pickle"
+    frozen = pickle.dumps(quakeml.read_quakeml(data))
+    path.write_bytes(pickle.dumps((frozen, data)))
+    for _ in range(3):
+        subprocess.run([sys.executable, "-c", THREADS, str(path)], check=True)

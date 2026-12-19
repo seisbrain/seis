@@ -19,7 +19,7 @@ from obspy.core.event import resourceid as _resourceid
 from obspy.core.util import AttribDict
 
 from seis.core import _frozen, _objects
-from seis.core._schema import NAMESPACE
+from seis.core._schema import ERROR_FIELDS, NAMESPACE
 from seis.core.tables import PREFERRED
 from seis.core.times import to_utcdatetimes
 
@@ -226,7 +226,7 @@ def _frozen_maker(make, name: str):
     return frozen
 
 
-class ObsPyKit:
+class ObsPyKit(_objects.Kit):
     """
     Makes frozen ObsPy event objects (`seis.core._frozen`) with the
     attributes their ``__init__`` would set (every property, empty
@@ -246,7 +246,7 @@ class ObsPyKit:
         """The attributes of class ``name`` (its properties and containers)."""
         cls = getattr(_ev, name)
         if not hasattr(cls, "_properties"):  # QuantityError, an AttribDict
-            return _objects.ERROR_FIELDS
+            return ERROR_FIELDS
         return tuple(k for k, _ in cls._properties) + tuple(cls._containers)
 
     def _spec(self, name):
@@ -344,16 +344,6 @@ class ObsPyKit:
         copies its nanoseconds)."""
         return UTCDateTime(value)
 
-    def waveform_id(self, net, sta, loc, cha, uri):
-        return self.new(
-            "WaveformStreamID",
-            network_code=net,
-            station_code=sta,
-            location_code=loc,
-            channel_code=cha,
-            resource_uri=uri,
-        )
-
     def finish_event(self, event):
         # (Not ObsPy's ``scope_resource_ids()``, which cannot change a
         # frozen event's ids: its references are bound to its objects.)
@@ -370,11 +360,6 @@ class ObsPyKit:
         if not isinstance(value, str):
             value = float(value)
         extra.__dict__[name] = self.attribs(value=value, namespace=NAMESPACE)
-
-    def models(self, values: tuple) -> list:
-        """ObsPy objects of an ``objects`` cell."""
-        to_kind = _objects.Converter(self).obj
-        return [to_kind(v, "", 0) for v in values]
 
     def catalog(self, events: list, **attributes):
         attributes.setdefault(

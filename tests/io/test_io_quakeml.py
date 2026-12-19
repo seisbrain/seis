@@ -250,6 +250,18 @@ class TestTablesAndPydantic:
         assert_writes_as_obspy(cat)
         assert_writes_as_obspy(to_tables(cat))
 
+    def test_empty_elements(self):
+        data = doc(
+            '<event publicID="e"><focalMechanism publicID="f"><momentTensor/>'
+            "<nodalPlanes/></focalMechanism></event>"
+        ).encode()
+        tables = sio.read_events(data, format="quakeml")
+        assert tables.focal_mechanisms["moment_tensor"].tolist() == [()]
+        assert b"momentTensor" not in quakeml.quakeml_bytes(tables)
+        via = to_tables(quakeml.read_quakeml(data), need_origin=False)
+        for name, table in tables.as_dict().items():
+            pd.testing.assert_frame_equal(via.as_dict()[name], table)
+
     def test_precision_of_obspys_users(self, monkeypatch):
         t = to_tables(rich_catalog(1))
         picks = t.picks
@@ -563,6 +575,21 @@ def test_differences_from_obspy():
     with pytest.raises(AttributeError):
         obspy.read_events(io.BytesIO(data.encode()))
     assert dict(quakeml.read_quakeml(data.encode())[0].origins[0].extra.n.value) == {}
+    # A time with a space and a time zone: ObsPy drops it, or reads the zone
+    # as seconds.
+    for text, utc, theirs in (
+        ("2020-01-01 12:00:00-05:00", UTCDateTime(2020, 1, 1, 17), None),
+        (
+            "2020-01-01 12:00-08",
+            UTCDateTime(2020, 1, 1, 20),
+            UTCDateTime(2020, 1, 1, 12, 0, 8),
+        ),
+    ):
+        data = doc(origin.format(f"<time><value>{text}</value></time>")).encode()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            assert obspy.read_events(io.BytesIO(data))[0].origins[0].time == theirs
+        assert quakeml.read_quakeml(data)[0].origins[0].time == utc
     # Principal axes with an axis of None: ObsPy raises AttributeError; the
     # axis is left out (and read back empty, as ObsPy reads a missing one).
     cat = obspy.read_events(DATA / "quakeml_1.2_focalmechanism.xml")

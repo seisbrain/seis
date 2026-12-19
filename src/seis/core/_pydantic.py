@@ -22,9 +22,9 @@ from uuid import uuid4
 import numpy as np
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
-    PlainValidator,
     model_validator,
 )
 
@@ -157,7 +157,7 @@ def _to_datetime(value) -> datetime:
     return pydatetime(ns)
 
 
-UTCDateTimeFormat = Annotated[datetime, PlainValidator(_to_datetime)]
+UTCDateTimeFormat = Annotated[datetime, BeforeValidator(_to_datetime)]
 
 # ----- Type Models
 

@@ -56,14 +56,18 @@ _CREATION = {
 }
 
 
+#: The fields of a ``QuantityError``.
+ERROR_FIELDS = (
+    "uncertainty",
+    "lower_uncertainty",
+    "upper_uncertainty",
+    "confidence_level",
+)
+
+
 def _errors(prefix: str) -> dict:
     """The four columns of a QuantityError, named ``<prefix>uncertainty`` ..."""
-    return {
-        f"{prefix}uncertainty": "float",
-        f"{prefix}lower_uncertainty": "float",
-        f"{prefix}upper_uncertainty": "float",
-        f"{prefix}confidence_level": "float",
-    }
+    return {f"{prefix}{name}": "float" for name in ERROR_FIELDS}
 
 
 #: One row per event. ``event_id`` is unique: an event that repeats the

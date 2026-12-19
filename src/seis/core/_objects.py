@@ -27,7 +27,7 @@ import gc
 import hashlib
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from itertools import repeat
 from operator import index, is_, is_not, itemgetter
@@ -45,6 +45,7 @@ from seis.core._schema import (
     _QUALITY_OTHER,
     _UNCERTAINTY,
     AXIS_FIELDS,
+    ERROR_FIELDS,
     NAMESPACE,
     OBJECT_CLASSES,
     ORIGIN_SCHEMA,
@@ -208,20 +209,12 @@ def _creation(objs, out: dict, infos=None) -> None:
     out["comments"] = _comments(objs)
 
 
-_ERROR_PARTS = (
-    "uncertainty",
-    "lower_uncertainty",
-    "upper_uncertainty",
-    "confidence_level",
-)
-
-
 def _errors(objs, attr: str, prefix: str = "", errs=None) -> dict:
     if errs is None:
         errs = _get(objs, attr)
     return {
         f"{prefix}{name}": _floats(v)
-        for name, v in zip(_ERROR_PARTS, _fields(errs, *_ERROR_PARTS), strict=True)
+        for name, v in zip(ERROR_FIELDS, _fields(errs, *ERROR_FIELDS), strict=True)
     }
 
 
@@ -868,7 +861,55 @@ def _model(cls, data: dict, fields_set: set):
     return obj
 
 
-class PydanticKit:
+class Kit:
+    """
+    Makes the event objects of one kind (`kit()`): `new()` one of the class
+    named, `rid()` a resource id, `times()` and `time()` times; ``kind`` is
+    its name and `fields()` the attributes of a class.
+    """
+
+    kind: str
+    new: Callable
+    rid: Callable
+
+    def new_each(self, name: str, columns: dict[str, list]) -> list:
+        """`new()` of each row of ``columns`` (lists of one length)."""
+        names, new = tuple(columns), self.new
+        return [
+            new(name, **dict(zip(names, row, strict=True)))
+            for row in zip(*columns.values(), strict=True)
+        ]
+
+    def rids(self, values: list) -> list:
+        """`rid()` of each id string (None stays None)."""
+        rid = self.rid
+        return [None if v is None else rid(v) for v in values]
+
+    def waveform_id(self, net, sta, loc, cha, uri, **more):
+        return self.new(
+            "WaveformStreamID",
+            network_code=net,
+            station_code=sta,
+            location_code=loc,
+            channel_code=cha,
+            resource_uri=uri,
+            **more,
+        )
+
+    def finish_event(self, event):
+        return event
+
+    def models(self, values: tuple) -> list:
+        """Copies of the objects of an ``objects`` cell, of this kind."""
+        to_kind = Converter(self).obj
+        return [to_kind(v, "", 0) for v in values]
+
+    def catalog(self, events: list, **attributes):
+        attributes.setdefault("resource_id", self.rid(new_ids("tables/catalog", 1)[0]))
+        return self.new("Catalog", events=events, **attributes)
+
+
+class PydanticKit(Kit):
     """
     Makes the pydantic objects of the module ``schema`` (seis's or
     obsplus's) as ``model_construct`` does (no validation), with each
@@ -930,21 +971,8 @@ class PydanticKit:
         data.update(values)
         return _model(cls, data, set(values))
 
-    def new_each(self, name: str, columns: dict[str, list]) -> list:
-        """`new()` of each row of ``columns`` (lists of one length)."""
-        names, new = tuple(columns), self.new
-        return [
-            new(name, **dict(zip(names, row, strict=True)))
-            for row in zip(*columns.values(), strict=True)
-        ]
-
     def rid(self, rid: str):
         return _model(self._rid_cls, {"id": rid}, {"id"})
-
-    def rids(self, values: list) -> list:
-        """`rid()` of each id string (None stays None)."""
-        rid = self.rid
-        return [None if v is None else rid(v) for v in values]
 
     def times(self, values: np.ndarray) -> list:
         return to_pydatetimes(values)
@@ -953,19 +981,9 @@ class PydanticKit:
         """A time of any kind as this kind's."""
         return pydatetime(value.ns) if isinstance(value, exact_types()) else value
 
-    def waveform_id(self, net, sta, loc, cha, uri):
-        return self.new(
-            "WaveformStreamID",
-            network_code=net,
-            station_code=sta,
-            location_code=loc,
-            channel_code=cha,
-            resource_uri=uri,
-            seed_string=f"{net}.{sta}.{loc}.{cha}",
-        )
-
-    def finish_event(self, event):
-        return event
+    def waveform_id(self, net, sta, loc, cha, uri, **more):
+        seed = f"{net}.{sta}.{loc}.{cha}"
+        return super().waveform_id(net, sta, loc, cha, uri, seed_string=seed, **more)
 
     def set_own(self, obj, name: str, value) -> None:
         """Give ``obj`` one of seis's own fields: a pydantic object has no
@@ -981,15 +999,6 @@ class PydanticKit:
             self.new("Comment", resource_id=rid, text=own_text(name, value))
         )
 
-    def models(self, values: tuple) -> list:
-        """Copies of the objects of an ``objects`` cell."""
-        to_kind = Converter(self).obj
-        return [to_kind(v, "", 0) for v in values]
-
-    def catalog(self, events: list, **attributes):
-        attributes.setdefault("resource_id", self.rid(new_ids("tables/catalog", 1)[0]))
-        return self.new("Catalog", events=events, **attributes)
-
 
 class _Plain:
     """An event object that only holds its attributes (`PlainKit`)."""
@@ -997,8 +1006,17 @@ class _Plain:
     def __init__(self, **values):
         self.__dict__.update(values)
 
+    def __bool__(self):
+        """Whether it holds a value (0 and ``""`` are), as ObsPy's objects
+        test it; ``extra`` does not count."""
+        return any(
+            bool(v) or isinstance(v, str | int | float)
+            for k, v in self.__dict__.items()
+            if k != "extra"
+        )
 
-class PlainKit:
+
+class PlainKit(Kit):
     """
     Makes plain event objects: classes of ObsPy's names with the attributes
     QuakeML has for them (those of ObsPy's), and nothing else. The QuakeML
@@ -1038,14 +1056,6 @@ class PlainKit:
                 data[field] = self._no_error
         return cls(**data)
 
-    def new_each(self, name: str, columns: dict[str, list]) -> list:
-        """`new()` of each row of ``columns`` (lists of one length)."""
-        names, new = tuple(columns), self.new
-        return [
-            new(name, **dict(zip(names, row, strict=True)))
-            for row in zip(*columns.values(), strict=True)
-        ]
-
     def error(self, **values):
         """A ``QuantityError``."""
         return self.new("QuantityError", **values)
@@ -1055,10 +1065,6 @@ class PlainKit:
 
     def rid(self, rid: str):
         return self._rid_cls(id=rid)
-
-    def rids(self, values: list) -> list:
-        """`rid()` of each id string (None stays None)."""
-        return [None if v is None else self.rid(v) for v in values]
 
     def exact(self, ns: int) -> ExactTime:
         """The time of integer nanoseconds since 1970 (of any size)."""
@@ -1075,19 +1081,6 @@ class PlainKit:
         assert ns is not None
         return ExactTime(ns)
 
-    def waveform_id(self, net, sta, loc, cha, uri):
-        return self.new(
-            "WaveformStreamID",
-            network_code=net,
-            station_code=sta,
-            location_code=loc,
-            channel_code=cha,
-            resource_uri=uri,
-        )
-
-    def finish_event(self, event):
-        return event
-
     def set_own(self, obj, name: str, value) -> None:
         """Give ``obj`` one of seis's own fields, in its ``extra`` under
         seis's `NAMESPACE` (as ObsPy's objects hold it)."""
@@ -1095,23 +1088,6 @@ class PlainKit:
         extra = obj.__dict__.setdefault("extra", {})
         extra[name] = {"value": value, "namespace": NAMESPACE}
 
-    def models(self, values: tuple) -> list:
-        """Plain objects of an ``objects`` cell."""
-        to_kind = Converter(self).obj
-        return [to_kind(v, "", 0) for v in values]
-
-    def catalog(self, events: list, **attributes):
-        attributes.setdefault("resource_id", self.rid(new_ids("tables/catalog", 1)[0]))
-        return self.new("Catalog", events=events, **attributes)
-
-
-#: The fields of a ``QuantityError``.
-ERROR_FIELDS = (
-    "uncertainty",
-    "lower_uncertainty",
-    "upper_uncertainty",
-    "confidence_level",
-)
 
 _PLAIN = frozenset({str, float, int, bool})
 

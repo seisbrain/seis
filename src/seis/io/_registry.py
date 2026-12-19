@@ -77,8 +77,11 @@ def resolve(name, kind: str, mode: str) -> Format:
     choices = f"the formats that {mode} {kind}: {_names(kind, mode)}"
     if fmt is not None:
         raise FormatError(f"format {fmt.name!r} does not {mode} {kind}; {choices}")
-    obspy_hint = " or a format name of ObsPy" if kind in ("events", "stations") else ""
-    raise FormatError(f"unknown format {name!r}; {choices}{obspy_hint}")
+    hint = ""
+    if kind in ("events", "stations"):
+        more = " or a format name of ObsPy"
+        hint = more if _obspy.installed() else _obspy.MISSING
+    raise FormatError(f"unknown format {name!r}; {choices}{hint}")
 
 
 def by_extension(extension: str, kind: str, mode: str) -> list[Format]:

@@ -4,22 +4,27 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
+import warnings
 
 import numpy as np
 import pytest
+from _rich import rich_catalog
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
 
 from seis.core import times
-from seis.core._pydantic import CreationInfo
+from seis.core._pydantic import Catalog, CreationInfo
 from seis.core._utc import parse_utc
 
 
 def _obspy(text: str) -> dt.datetime | None:
     if _SPACE.match(text):  # (a zone ObsPy reads only after a T)
         text = "T".join(text.strip().split())
+    if text.strip().startswith("+"):  # (read by neither, or as another date)
+        return None
     try:
         return UTCDateTime(text).datetime
     except Exception:  # (it raises several kinds)
@@ -90,8 +95,19 @@ _CLOCKS = st.builds(
 @example("0001-01-01T00:00:00+14:00")
 @example("2018-01-01 10:20:31.123-05:00")
 @example("2020-01T10:00")
+@example("+2020-W19")
+@example("+2020-W53")
 def test_texts_as_obspy(text):
     assert _seis(text) == _obspy(text)
+
+
+def test_pydantic_catalogs_as_json():
+    catalog = rich_catalog(2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        text = catalog.model_dump_json()
+        assert catalog.model_dump(mode="json") == json.loads(text)
+    assert Catalog.model_validate_json(text) == catalog
 
 
 def test_exact_times_are_times(monkeypatch):

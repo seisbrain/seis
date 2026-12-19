@@ -47,7 +47,7 @@ from obspy.core import event as _ev
 from obspy.core.event.base import QuantityError as _QuantityError
 from obspy.core.util import AttribDict as _AttribDict
 
-from seis.core import _objects, _obspy
+from seis.core import _objects
 
 _RID = _ev.ResourceIdentifier
 
@@ -302,6 +302,8 @@ def _set(new, name: str, value) -> None:
             raise TypeError(f"{name} must be a list, not {type(value).__name__}")
         d[name] = freeze(list(value))
         return
+    from seis.core import _obspy  # (which imports this module)
+
     types = getattr(base, "_property_dict", {})
     if base is _ev.Catalog:
         if name == "resource_id" and isinstance(value, Mapping):
@@ -587,7 +589,7 @@ def _relinked_event(event):
     ids, ...) are bound to the event's own objects where they resolve to
     others (the objects it replaced), on copies of the objects holding
     them."""
-    from seis.core import tables
+    from seis.core import _obspy, tables  # (which import this module)
 
     updates: dict = {}
     _obspy.relink(event, updates, force=True)
@@ -629,6 +631,9 @@ class _Walk:
         self.refs: list = []  # (new resource id, the source's)
         self.shared = False  # (a frozen object met in the event walked)
         self.relink: list = []  # (new events holding frozen objects met)
+        from seis.core import _obspy  # (which imports this module)
+
+        self.makers = _obspy
 
     def root(self, obj, into=None):
         out = self.value(obj, into)
@@ -637,7 +642,7 @@ class _Walk:
 
     def rid(self, rid: str):
         """A new resource id (frozen, for a frozen copy)."""
-        out = _obspy.obspy_rid(rid)
+        out = self.makers.obspy_rid(rid)
         if self.frozen:
             out.__class__ = ResourceIdentifier
         return out
@@ -712,7 +717,7 @@ class _Walk:
             warnings.simplefilter("ignore")  # (ObsPy's "object no longer exists")
             targets = [old.get_referred_object() for _, old in self.refs]
         for rid, obj in self.own:
-            _obspy.obspy_bind(rid, obj)
+            self.makers.obspy_bind(rid, obj)
         for (rid, _), target in zip(self.refs, targets, strict=True):
             if target is None:
                 continue
@@ -720,7 +725,7 @@ class _Walk:
             if new is None and self.frozen and type(target) in _FROZEN:
                 new = target
             if new is not None:
-                _obspy.obspy_bind(rid, new)
+                self.makers.obspy_bind(rid, new)
         for event in self.relink:
             # A new event holding frozen objects of another event: their
             # references are bound to its own objects (on copies of the
@@ -730,7 +735,7 @@ class _Walk:
                 d = event.__dict__
                 d.update(out.__dict__)
                 if d["resource_id"] is not None:
-                    _obspy.obspy_bind(d["resource_id"], event)
+                    self.makers.obspy_bind(d["resource_id"], event)
 
 
 _IN_DICT: dict[type, bool] = {}

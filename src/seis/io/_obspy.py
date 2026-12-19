@@ -7,6 +7,7 @@ read and written through ObsPy: events become `seis.core.EventTables`
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import os
 import re
@@ -116,6 +117,15 @@ def obspy_bytes(obj, format: str, what: str, options: dict) -> bytes:
         raise ValueError(f"cannot write the {what} as {format}: {e}") from e
 
 
+#: What the error for an unknown format adds where ObsPy is missing.
+MISSING = " (ObsPy, which is not installed, reads and writes more)"
+
+
+def installed() -> bool:
+    """Whether ObsPy can be imported."""
+    return importlib.util.find_spec("obspy") is not None
+
+
 def _plugins(group: str) -> set[str]:
     from obspy.core.util.base import ENTRY_POINTS
 
@@ -134,11 +144,12 @@ _GROUPS = {
 def fallback(name: str, kind: str | None, mode: str) -> Format | None:
     """
     A format record for ObsPy's format ``name`` (case-insensitive) of
-    ``kind`` (``mode`` "read" or "write"), or None if ObsPy has none.
+    ``kind`` (``mode`` "read" or "write"), or None if ObsPy has none or is
+    not installed.
     Options are passed to ObsPy unchecked.
     """
     group = _GROUPS.get((kind, mode)) if kind is not None else None
-    if group is None or name.upper() not in _plugins(group):
+    if group is None or not installed() or name.upper() not in _plugins(group):
         return None
     upper = name.upper()
     if kind == "stations":

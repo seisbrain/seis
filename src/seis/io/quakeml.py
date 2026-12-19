@@ -350,7 +350,9 @@ def read_quakeml(source=None, *, text=None, legacy_obspy: bool = False):
 
     The catalog equals ``obspy.read_events(source)``'s, frozen (see
     `seis.core`): the same objects, ``extra``, resource ids, references
-    and warnings. Events are read in parallel for large files.
+    and warnings. One difference: a time with a space and a time zone
+    (``2020-01-01 12:00:00-05:00``), which ObsPy drops or reads wrongly, is
+    the time it says. Events are read in parallel for large files.
 
     Parameters
     ----------

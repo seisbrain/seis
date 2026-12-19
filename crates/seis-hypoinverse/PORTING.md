@@ -319,20 +319,13 @@ Exact digests depend on the math library: `sin`, `cos`, `tan`, `asin`, `atan`, `
 
 No iteration count, remark, quality letter or weighted count changed. The iterations amplify last-bit differences (up to 3.4e-11 relative in the covariance of a poorly constrained event) but did not flip a discrete decision in these cases. Another platform could flip one (a convergence test, a singular value at `EIGTOL`). The integer pins then fail, and the case must be investigated, not the tolerance widened. The tolerance is at least 60 times the largest measured change.
 
-Each of these changes fails the pins, in every case and mode:
+Each of these changes of any one column fails the pins, in every case and mode (`pins_catch_changes`, whose changes are those of `seis_testsupport::pins::assert_catches_changes`):
 
-- `pins_catch_a_change_of_one_millionth`:
-  - adds 1e-6 to the first and the last finite value of each float column;
-  - changes one iteration count, one quality letter and one skipped-pick flag;
-  - turns one residual NaN.
-- `pins_catch_changes_that_fool_sums`: changes that passed the earlier pins (256 sampled pick rows and 4 random-weight sums of the rest, replaced 2026-12-14 by pins of every value):
-  - `pick_delay` of `crh_sal` rows 5 and 1231 moved by +1e-6 and -1e-6 (both outside the sample);
-  - `pick_distance` of `crh_sal` rows 3, 610, 1198, 1797 and 2397 moved by -0.127, -0.178, +0.139, +0.500 and -0.201, a null vector of the 4 sums;
-  - in every case-mode and float column, +1e-6 and -1e-6 at two rows.
-- `pins_catch_reordered_rows`:
-  - reverses the event rows, and the pick rows;
-  - swaps two unequal values of each column;
-  - makes double swaps that leave a position-weighted sum unchanged (the test checks that they do): rows `i, i + d` and `k, k + d` with values `a, b` and `b, a` at least 1e-4 apart, 82 in the 14 case-modes.
+- 1e-6 added to its first or its last finite value, or an integer, letter or flag changed;
+- +1e-6 and -1e-6 on two values, which leaves its sum unchanged;
+- a value turned NaN;
+- its rows reversed, or two unequal values swapped;
+- double swaps that leave a position-weighted sum unchanged: rows `i, i + d` and `k, k + d` with values `a, b` and `b, a` at least 1e-4 apart, 82 in the 14 case-modes.
 
 Changes to the engine were caught as well. These were tried by hand on `locate.rs` with the sampled pins and reverted, and run without `SEIS_GOLDEN_EXACT`; each changed a value by at least 1e-6, which the pins of every value also catch:
 

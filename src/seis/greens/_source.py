@@ -15,6 +15,7 @@ from obspy.core.event import Event
 
 from seis.citations import cite
 from seis.core._mechanism import tensor_from_planes
+from seis.source.core import seismic_moment
 
 #: The named source time functions (``"step"`` and those with a duration).
 SHAPES = ("step", "triangle", "boxcar", "brune")
@@ -272,29 +273,107 @@ def _moment_magnitude(event: Event) -> float | None:
     return None
 
 
+def _own(event: Event, items, rid, what: str, kind: str):
+    """The item of ``items`` (the event's origins or focal mechanisms)
+    whose id is ``rid``, looked up in the event rather than in ObsPy's
+    registry, which can resolve a stale copy or another event's object; an
+    id naming none of them raises."""
+    for item in items:
+        if str(item.resource_id) == str(rid):
+            return item
+    raise ValueError(
+        f"event {event.resource_id}: {what} {rid} names none of its {kind}"
+    )
+
+
+def _mechanism(event: Event):
+    """An event's preferred, else first, focal mechanism, or None."""
+    if event.preferred_focal_mechanism_id is not None:
+        return _own(
+            event,
+            event.focal_mechanisms,
+            event.preferred_focal_mechanism_id,
+            "preferred_focal_mechanism_id",
+            "focal mechanisms",
+        )
+    return event.focal_mechanisms[0] if event.focal_mechanisms else None
+
+
 def event_origin(event: Event):
-    """An ObsPy event's preferred (else first) origin, which must have a
-    position and a depth."""
-    origin = event.preferred_origin() or (event.origins[0] if event.origins else None)
-    if origin is None or None in (origin.latitude, origin.longitude, origin.depth):
+    """
+    The origin of an ObsPy event as a source (conventions.qmd, Green's
+    functions): the origin its moment tensor was computed at (the
+    ``derived_origin_id`` of its preferred, else first, focal mechanism's
+    moment tensor), else its preferred origin, else its last. Ids are looked
+    up in the event: one naming none of its origins or mechanisms raises,
+    as does an origin without a time, a position or a depth.
+    """
+    mt = getattr(_mechanism(event), "moment_tensor", None)
+    if mt is not None and mt.derived_origin_id is not None:
+        origin = _own(
+            event,
+            event.origins,
+            mt.derived_origin_id,
+            "the moment tensor's derived_origin_id",
+            "origins",
+        )
+    elif event.preferred_origin_id is not None:
+        origin = _own(
+            event,
+            event.origins,
+            event.preferred_origin_id,
+            "preferred_origin_id",
+            "origins",
+        )
+    else:
+        origin = event.origins[-1] if event.origins else None
+    if origin is None or None in (
+        origin.time,
+        origin.latitude,
+        origin.longitude,
+        origin.depth,
+    ):
         raise ValueError(
-            f"event {event.resource_id} has no origin with a position and depth"
+            f"event {event.resource_id} has no origin with a time, position and depth"
         )
     return origin
 
 
+def centroid_delay(src: Source) -> float:
+    """
+    The time (s) from the start of a source's source time function to its
+    centroid, the first moment of its moment rate: 0 for a step, half the
+    duration for a triangle or boxcar, the duration / π for Brune's
+    (``t/τ² exp(-t/τ)`` with ``τ = duration / 2π`` has it at ``2τ``), and
+    for an array the mean time of its samples, each held for one sample.
+    """
+    stf = src.source_time_function
+    if isinstance(stf, np.ndarray):
+        assert src.sampling_rate is not None  # source() requires it
+        held = np.arange(len(stf)) + 0.5
+        return float((held * stf).sum() / stf.sum()) / src.sampling_rate
+    share = {"step": 0.0, "triangle": 0.5, "boxcar": 0.5, "brune": 1.0 / math.pi}
+    return share[stf] * float(src.duration or 0.0)
+
+
+def is_centroid(origin) -> bool:
+    """Whether an origin is a centroid (``origin_type="centroid"``), whose
+    time is the centroid of the source time function (`centroid_delay()`)."""
+    return str(origin.origin_type or "") == "centroid"
+
+
 def event_source(event: Event) -> Source:
     """
-    The source of an ObsPy event: its preferred (else first) origin, and
-    its preferred (else first) focal mechanism's moment tensor, or its
-    first nodal plane with the scalar moment or Mw. A triangle or box car
-    source time function of the moment tensor is kept; otherwise a step.
+    The source of an ObsPy event: at `event_origin()`, with its preferred
+    (else first) focal mechanism's moment tensor, or its first nodal plane
+    with the scalar moment or Mw. A triangle or box car source time
+    function of the moment tensor is kept; otherwise a step. The function
+    starts at the origin time, or, for a centroid (`is_centroid()`), half
+    its duration before it.
     """
     name = str(event.resource_id)
     origin = event_origin(event)
-    fm = event.preferred_focal_mechanism() or (
-        event.focal_mechanisms[0] if event.focal_mechanisms else None
-    )
+    fm = _mechanism(event)
     if fm is None:
         raise ValueError(f"event {name} has no focal mechanism")
     mt = fm.moment_tensor
@@ -313,14 +392,14 @@ def event_source(event: Event) -> Source:
         m0 = mt.scalar_moment if mt is not None else None
         if m0 is None:
             mw = _moment_magnitude(event)
-            m0 = None if mw is None else 10 ** (1.5 * mw + 9.1)
+            m0 = None if mw is None else float(seismic_moment(mw))
         if plane is None or m0 is None:
             raise ValueError(
                 f"event {name} has no moment tensor, nor a nodal plane with a "
                 "scalar moment or Mw"
             )
         tensor = tensor_from_planes(plane.strike, plane.dip, plane.rake, m0)
-    return source(
+    src = source(
         origin.latitude,
         origin.longitude,
         origin.depth,
@@ -329,6 +408,9 @@ def event_source(event: Event) -> Source:
         source_time_function=kind,
         duration=duration,
     )
+    if is_centroid(origin):
+        src = src.replace(time=src.time - centroid_delay(src))
+    return src
 
 
 def as_sources(sources) -> list[Source]:

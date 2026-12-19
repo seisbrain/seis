@@ -26,16 +26,21 @@
 //!   They wrap ``seis_core::limits``.
 //! * Outputs: [`Columns`] moves owned ``Vec``/``Array`` values into numpy
 //!   (``into_pyarray``, no copy) and text into pyarrow ``large_string``
-//!   arrays (built once in Rust, exported without a copy;
-//!   ``pd.array(a, dtype="str")`` wraps them without a copy too).
+//!   arrays: a [`Text`] built once in Rust without the GIL, in the
+//!   reader's one release of it ([`detach_serial`] or [`detach_with`] hand
+//!   the work the [`Unlocked`] token that builds it), then put with
+//!   [`Columns::put_text`] ([`Columns::put_str`] for a slice of strings),
+//!   exported without a copy (``pd.array(a, dtype="str")`` wraps it
+//!   without a copy too).
 //! * Tables passed as dicts of columns: [`Table`], typed getters by
 //!   column name (``t.f64("latitude")``), errors and zero-copy addresses
 //!   naming ``table['column']``, one length check ([`Table::same_len`]).
 //! * Settings: one [`settings!`] list per configuration struct gives the
 //!   keyword parser ([`settings::apply`], for ``**params``) and the dump
 //!   for ``DEFAULTS`` ([`settings::Settings::dump`]); see [`settings`].
-//! * Outputs of struct fields: [`columns!`] (``vec``, ``array``, ``text``
-//!   and ``scalar`` fields of a result struct into one dict).
+//! * Outputs of struct fields: [`columns!`] (``vec``, ``array`` and
+//!   ``scalar`` fields of a result struct, and ``text`` columns already
+//!   built, into one dict).
 //! * Errors: [`value_error`] turns any ``Display`` error into
 //!   ``ValueError``; use it rather than ``PyValueError::new_err``.
 //! * Registration: [`functions!`] adds a list of ``#[pyfunction]``s.
@@ -45,7 +50,10 @@
 //!   tests with ``seis.test.assert_runs_on_seis_pool`` (Linux).
 //!   Serial work that scales with the input (parsing and formatting text,
 //!   file I/O, element-wise loops) also runs without the GIL, with
-//!   ``py.detach``, which is right only when nothing inside reaches rayon.
+//!   ``py.detach`` (or [`detach_serial`], to build text columns), which is
+//!   right only when nothing inside reaches rayon. Release the GIL once per
+//!   call: taking it back can wait a whole switch interval (5 ms) while
+//!   another Python thread runs.
 //! * Files: ``decode_text``/``read_text`` decode text with one rule
 //!   (``seis_core::text``: UTF-8 with replacement, no locale encoding,
 //!   every line ending made ``\n``), ``write_file`` writes bytes as they
@@ -66,6 +74,7 @@ pub(crate) use table::Table;
 
 use std::collections::HashMap;
 use std::fmt::Display;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use arrow_array::cast::AsArray;
 use arrow_array::ffi::from_ffi_and_data_type;
@@ -108,8 +117,50 @@ where
     T: Send,
     F: FnOnce() -> T + Send,
 {
+    detach_with(py, |_| f())
+}
+
+/// The number of releases of the GIL by [`detach_with`] and
+/// [`detach_serial`] (so by every helper here that releases it), which
+/// the tests count per call (``_releases``): only these release it to
+/// build a [`Text`], so a call cannot build its text in extra releases
+/// unseen.
+static RELEASES: AtomicU64 = AtomicU64::new(0);
+
+/// [`detach`], whose work also gets the [`Unlocked`] token that builds
+/// [`Text`] columns.
+pub(crate) fn detach_with<T, F>(py: Python<'_>, f: F) -> PyResult<T>
+where
+    T: Send,
+    F: FnOnce(&Unlocked) -> T + Send,
+{
     let pool = pool()?;
-    Ok(py.detach(|| pool.install(f)))
+    RELEASES.fetch_add(1, Ordering::Relaxed);
+    Ok(py.detach(|| pool.install(|| f(&Unlocked(())))))
+}
+
+/// ``py.detach`` for serial work (nothing inside reaches rayon), with the
+/// [`Unlocked`] token that builds [`Text`] columns.
+pub(crate) fn detach_serial<T, F>(py: Python<'_>, f: F) -> T
+where
+    T: Send,
+    F: FnOnce(&Unlocked) -> T + Send,
+{
+    RELEASES.fetch_add(1, Ordering::Relaxed);
+    py.detach(|| f(&Unlocked(())))
+}
+
+/// [`detach_with`] when `parallel`, else [`detach_serial`].
+pub(crate) fn detach_if_with<T, F>(py: Python<'_>, parallel: bool, f: F) -> PyResult<T>
+where
+    T: Send,
+    F: FnOnce(&Unlocked) -> T + Send,
+{
+    if parallel {
+        detach_with(py, f)
+    } else {
+        Ok(detach_serial(py, f))
+    }
 }
 
 /// seis's rayon pool (see [`detach`]).
@@ -1032,9 +1083,90 @@ impl Addresses {
     }
 }
 
+/// A text result column, built in Rust without the GIL: the values written
+/// once into the buffers of an Arrow ``large_string`` array, which
+/// [`Columns::put_text`] hands to pyarrow without a copy (a clone shares
+/// them). Every value is kept exactly (trailing NULs too). Only
+/// [`Unlocked`] builds one.
+#[derive(Clone)]
+pub(crate) struct Text(LargeStringArray);
+
+impl Text {
+    /// The values in order.
+    fn new<S: AsRef<str>>(values: impl IntoIterator<Item = S>) -> Self {
+        Self(LargeStringArray::from_iter_values(values))
+    }
+}
+
+/// Proof that the GIL is released: [`detach_serial`] and [`detach_with`]
+/// lend one to their work, and nothing else makes one. It is the only way
+/// to build a [`Text`], and its borrow cannot leave that work, so no text
+/// column is built with the GIL held (unless the work takes the GIL back
+/// with ``Python::attach``, which work in a release never does). Build a
+/// call's text columns in the one release of the GIL that does its work
+/// (the parse, the search), and put them once the GIL is back.
+pub(crate) struct Unlocked(());
+
+impl Unlocked {
+    /// The values in order. Owned values (a ``Vec<String>``) are freed
+    /// here too, without the GIL.
+    pub(crate) fn text<S: AsRef<str>>(&self, values: impl IntoIterator<Item = S>) -> Text {
+        Text::new(values)
+    }
+
+    /// One column per field of `rows`, each read by its ``fn(&R) -> &str``.
+    pub(crate) fn fields<R, const N: usize>(
+        &self,
+        rows: &[R],
+        fields: [fn(&R) -> &str; N],
+    ) -> [Text; N] {
+        fields.map(|f| Text::new(rows.iter().map(f)))
+    }
+
+    /// One column per vector of strings, each moved out (an empty one is
+    /// left) and freed here, without the GIL.
+    pub(crate) fn take<const N: usize>(&self, columns: [&mut Vec<String>; N]) -> [Text; N] {
+        columns.map(|v| Text::new(std::mem::take(v)))
+    }
+}
+
+/// A result column built without the GIL, for [`Built`].
+pub(crate) enum Column {
+    F64(Vec<f64>),
+    I64(Vec<i64>),
+    Bool(Vec<bool>),
+    F64x2(Array2<f64>),
+    Text(Text),
+}
+
+macro_rules! column_from {
+    ($($t:ty => $v:ident),* $(,)?) => {$(
+        impl From<$t> for Column {
+            fn from(v: $t) -> Self {
+                Self::$v(v)
+            }
+        }
+    )*};
+}
+column_from!(Vec<f64> => F64, Vec<i64> => I64, Vec<bool> => Bool, Array2<f64> => F64x2, Text => Text);
+
+/// Result columns in order, built in a call's one release of the GIL from
+/// records that are freed there too, and put by [`Columns::put_built`] once
+/// the GIL is back: nothing is built or freed with the GIL held.
+#[derive(Default)]
+pub(crate) struct Built(Vec<(String, Column)>);
+
+impl Built {
+    /// Add the column `name`.
+    pub(crate) fn add(&mut self, name: impl Into<String>, column: impl Into<Column>) -> &mut Self {
+        self.0.push((name.into(), column.into()));
+        self
+    }
+}
+
 /// A dict of result columns. Owned vectors and arrays are moved into numpy
 /// without a copy; text becomes pyarrow ``large_string`` arrays (never
-/// ``bytes``).
+/// ``bytes``), built without the GIL ([`Text`]).
 pub(crate) struct Columns<'py>(Bound<'py, PyDict>);
 
 impl<'py> Columns<'py> {
@@ -1059,19 +1191,17 @@ impl<'py> Columns<'py> {
         Ok(self)
     }
 
-    /// Text values as a pyarrow ``large_string`` array named `name`: the
-    /// strings are written once into Arrow buffers, which pyarrow imports
-    /// without a copy (the Arrow C data interface), and pandas 3 wraps as
-    /// dtype ``str`` without a copy (``pd.array(a, dtype="str")``, which
-    /// stores ``large_string``). Every value is kept exactly (trailing NULs
-    /// too), with any numpy version.
-    pub(crate) fn put_str<S: AsRef<str>>(&self, name: &str, v: &[S]) -> PyResult<&Self> {
-        let array = LargeStringArray::from_iter_values(v.iter().map(|s| s.as_ref()));
+    /// The text column `text` as a pyarrow ``large_string`` array named
+    /// `name`. Only the import holds the GIL: pyarrow takes the Arrow
+    /// buffers through the C data interface without a copy, and pandas 3
+    /// wraps them as dtype ``str`` without a copy too
+    /// (``pd.array(a, dtype="str")``, which stores ``large_string``).
+    pub(crate) fn put_text(&self, name: &str, text: Text) -> PyResult<&Self> {
         let py = self.0.py();
         // The C data interface by hand (pyo3-arrow's array class would link
         // its whole compute surface, several MB, for this one export).
         let schema = FFI_ArrowSchema::try_from(&DataType::LargeUtf8).map_err(value_error)?;
-        let data = FFI_ArrowArray::new(&array.to_data());
+        let data = FFI_ArrowArray::new(&text.0.to_data());
         let schema = PyCapsule::new_with_value(py, schema, c"arrow_schema")?;
         let data = PyCapsule::new_with_value(py, data, c"arrow_array")?;
         let out = py
@@ -1080,6 +1210,34 @@ impl<'py> Columns<'py> {
             .call_method1("_import_from_c_capsule", (schema, data))?;
         self.0.set_item(name, out)?;
         Ok(self)
+    }
+
+    /// Put the columns of `built`, in order, each moved without a copy.
+    pub(crate) fn put_built(&self, built: Built) -> PyResult<&Self> {
+        for (name, column) in built.0 {
+            match column {
+                Column::F64(v) => self.put(&name, v)?,
+                Column::I64(v) => self.put(&name, v)?,
+                Column::Bool(v) => self.put(&name, v)?,
+                Column::F64x2(a) => self.put_array(&name, a)?,
+                Column::Text(t) => self.put_text(&name, t)?,
+            };
+        }
+        Ok(self)
+    }
+
+    /// The strings `v` as a pyarrow ``large_string`` array named `name`,
+    /// built in a release of the GIL of its own ([`detach_serial`]), then
+    /// [`Columns::put_text`]. For values that already sit in a slice where
+    /// the call has no other work to release the GIL for; otherwise build
+    /// the [`Text`] in that release.
+    pub(crate) fn put_str<S: AsRef<str> + Sync>(&self, name: &str, v: &[S]) -> PyResult<&Self> {
+        self.put_text(name, detach_serial(self.py(), |u| u.text(v)))
+    }
+
+    /// The Python token the dict belongs to.
+    pub(crate) fn py(&self) -> Python<'py> {
+        self.0.py()
     }
 
     /// Put any other value (a number, a nested dict) named `name`.
@@ -1098,15 +1256,17 @@ impl<'py> Columns<'py> {
 /// ``into``), each moved without a copy:
 ///
 /// ```ignore
-/// let c = columns!(py, result; status, "x_error" => ex, array covariance, text remark);
+/// let c = columns!(py, result; status, "x_error" => ex, array covariance, text "remark" = remark);
 /// columns!(into c, result.summary; scalar n_events, scalar "rms" => rms_all);
 /// ```
 ///
 /// Kinds: none (a ``Vec``, [`Columns::put`]), ``array`` (an n-dimensional
-/// ``Array``, [`Columns::put_array`]), ``text`` (strings,
-/// [`Columns::put_str`]), ``scalar`` (a plain value,
-/// [`Columns::put_value`]). A bare field is named as itself; ``"name" =>
-/// field`` renames it. Errors propagate with ``?``.
+/// ``Array``, [`Columns::put_array`]), ``scalar`` (a plain value,
+/// [`Columns::put_value`]), and ``text "name" = column``, a [`Text`]
+/// already built (in the call's release of the GIL, [`Unlocked`]), put in
+/// its place among the fields ([`Columns::put_text`]). A bare field is
+/// named as itself; ``"name" => field`` renames it. Errors propagate with
+/// ``?``.
 macro_rules! columns {
     (@put $c:ident, $s:expr; $(,)?) => {};
     (@put $c:ident, $s:expr; array $name:literal => $f:ident $(, $($rest:tt)*)?) => {
@@ -1117,12 +1277,8 @@ macro_rules! columns {
         $c.put_array(stringify!($f), $s.$f)?;
         $crate::common::columns!(@put $c, $s; $($($rest)*)?);
     };
-    (@put $c:ident, $s:expr; text $name:literal => $f:ident $(, $($rest:tt)*)?) => {
-        $c.put_str($name, &$s.$f)?;
-        $crate::common::columns!(@put $c, $s; $($($rest)*)?);
-    };
-    (@put $c:ident, $s:expr; text $f:ident $(, $($rest:tt)*)?) => {
-        $c.put_str(stringify!($f), &$s.$f)?;
+    (@put $c:ident, $s:expr; text $name:literal = $t:expr $(, $($rest:tt)*)?) => {
+        $c.put_text($name, $t)?;
         $crate::common::columns!(@put $c, $s; $($($rest)*)?);
     };
     (@put $c:ident, $s:expr; scalar $name:literal => $f:ident $(, $($rest:tt)*)?) => {
@@ -1492,8 +1648,7 @@ mod testing {
     /// order of first appearance, and ``uniques`` (pyarrow
     /// ``large_string``). Arrow strings are read in place, without a
     /// per-string copy. ``valid`` refuses nulls
-    /// ([`Strings::extract_valid`]). A test window onto [`Strings`] and
-    /// [`Columns::put_str`].
+    /// ([`Strings::extract_valid`]). A test window onto [`Strings`].
     #[pyfunction]
     #[pyo3(signature = (values, *, valid=false, _debug_input_addresses=false))]
     fn _factorize_strings<'py>(
@@ -1509,7 +1664,7 @@ mod testing {
             addresses.strings(values, "values")?
         };
         limit("the number of values", column.len(), MAX_ROWS)?;
-        let (codes, uniques) = py.detach(|| {
+        let (codes, uniques) = detach_serial(py, |u| {
             let mut seen: HashMap<&str, i64> = HashMap::new();
             let mut uniques: Vec<&str> = Vec::new();
             let codes: Vec<i64> = column
@@ -1522,10 +1677,10 @@ mod testing {
                     }),
                 })
                 .collect();
-            (codes, uniques)
+            (codes, u.text(uniques))
         });
         let out = Columns::new(py);
-        out.put("codes", codes)?.put_str("uniques", &uniques)?;
+        out.put("codes", codes)?.put_text("uniques", uniques)?;
         let out = out.into_dict();
         out.set_item("n_chunks", column.n_chunks())?;
         out.set_item("null_count", column.null_count())?;
@@ -1533,8 +1688,54 @@ mod testing {
         Ok(out)
     }
 
+    /// The number of releases of the GIL so far by the helpers that lend
+    /// [`Unlocked`] (see [`RELEASES`]): a test window onto the releases of
+    /// a call.
+    #[pyfunction]
+    fn _releases() -> u64 {
+        RELEASES.load(Ordering::Relaxed)
+    }
+
+    /// The strings ``values`` (a list of str, copied with the GIL held) as
+    /// ``{"text": large_string array}``, built by `how`: ``"text"``,
+    /// ``"fields"`` or ``"take"`` ([`Unlocked`]'s builders, in
+    /// [`detach_serial`]), ``"pool"`` ([`Unlocked::text`] in
+    /// [`detach_with`]), ``"put_str"`` ([`Columns::put_str`]), or
+    /// ``"held"``, with the GIL held (as nothing else can: the control of
+    /// the tests). Put by [`columns!`] (``"put_str"`` puts itself): a test
+    /// window onto building text columns without the GIL.
+    #[pyfunction]
+    #[pyo3(signature = (values, *, how="text"))]
+    fn _text_column<'py>(
+        py: Python<'py>,
+        mut values: Vec<String>,
+        how: &str,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let text = match how {
+            "text" => detach_serial(py, |u| u.text(values)),
+            "fields" => detach_serial(py, |u| {
+                let [t] = u.fields(&values, [String::as_str]);
+                t
+            }),
+            "take" => detach_serial(py, |u| {
+                let [t] = u.take([&mut values]);
+                t
+            }),
+            "pool" => detach_with(py, |u| u.text(values))?,
+            "put_str" => {
+                let out = Columns::new(py);
+                out.put_str("text", &values)?;
+                return Ok(out.into_dict());
+            }
+            "held" => Text::new(values),
+            _ => return Err(value_error(format!("unknown how {how:?}"))),
+        };
+        Ok(columns!(py, (); text "text" = text).into_dict())
+    }
+
     /// Test hook for the shared helpers: reads a float64 array of any
-    /// dimension through [`view`] and returns its data address, and builds result columns with [`Columns`] (a float
+    /// dimension through [`view`] and returns its data address, and builds
+    /// result columns with [`Columns`] (a float
     /// vector, a 2D array and a text column).
     #[pyfunction]
     fn _helpers_selftest<'py>(
@@ -1554,12 +1755,13 @@ mod testing {
         assert!(view_opt(&none, "none")?.is_none());
         let mut a = Addresses::new(true);
         assert!(a.view_opt(&none, "none")?.is_none());
+        let [text, empty] = detach_serial(py, |u| [u.text(["A", "BC"]), u.text([""; 0])]);
         let out = Columns::new(py);
         out.put("address", vec![address as u64])?
             .put("values", vec![1.0f64, 2.0])?
             .put_array("matrix", Array2::<f64>::eye(2))?
-            .put_str("text", &["A", "BC"])?
-            .put_str("empty", &[] as &[&str])?;
+            .put_text("text", text)?
+            .put_text("empty", empty)?;
         let out = out.into_dict();
         a.attach(&out)?;
         Ok(out)
@@ -1627,6 +1829,8 @@ mod testing {
         m.add_function(wrap_pyfunction!(_pool_threads, m)?)?;
         m.add_function(wrap_pyfunction!(_rows_checked, m)?)?;
         m.add_function(wrap_pyfunction!(_sum_on_global_pool, m)?)?;
+        m.add_function(wrap_pyfunction!(_text_column, m)?)?;
+        m.add_function(wrap_pyfunction!(_releases, m)?)?;
         Ok(())
     }
 }

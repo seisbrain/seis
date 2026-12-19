@@ -19,15 +19,15 @@ use pyo3::types::PyDict;
 use rayon::prelude::*;
 use seis_hash::files::{self, PhaseFile, Stations};
 use seis_hash::{
-    Events, FocalMechanisms, HashParams, Lookup, MAX_EVENTS, Observations, RaySource, TableGrid,
-    TakeoffTable,
+    Events, FocalMechanisms, HashError, HashParams, Lookup, MAX_EVENTS, Observations, RaySource,
+    TableGrid, TakeoffTable,
 };
 
 use crate::common::settings::{Settings, apply, dump};
 use crate::common::units::{Metres, km, km_array, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, columns, count, detach, functions, rows_checked, settings,
-    value_error, view,
+    Addresses, Columns, MAX_ROWS, columns, count, detach, detach_serial, functions, rows_checked,
+    settings, value_error, view,
 };
 
 /// A per-event column (m) in km, its length checked first.
@@ -370,26 +370,48 @@ fn focal_mechanisms<'py>(
 // dict of columns out (text columns as pyarrow strings, times as int64
 // nanoseconds since 1970). ``ValueError`` names the line of bad input.
 
-/// A phase file as a dict of ``events`` and ``cards`` columns; the cards
+/// A phase file as a dict of ``events`` and ``cards`` columns, parsed by
+/// `parse` without the GIL (and its text columns built there); the cards
 /// have the ray columns of FPFIT files, or the network and channel of
 /// SCEDC ones. Depths, uncertainties and distances in m.
-fn phase_dict<'py>(py: Python<'py>, p: PhaseFile, fpfit: bool) -> PyResult<Bound<'py, PyDict>> {
+fn phase_dict<'py>(
+    py: Python<'py>,
+    parse: fn(&str) -> Result<PhaseFile, HashError>,
+    text: &str,
+    fpfit: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (p, [event_id, station], codes) = detach_serial(py, |u| {
+        let mut p = parse(text)?;
+        let (e, c) = (&mut p.events, &mut p.cards);
+        let t = u.take([&mut e.event_id, &mut c.station]);
+        // (FPFIT cards have no network or channel: their empty values go)
+        let mut codes = [&mut c.network, &mut c.channel];
+        let codes = if fpfit {
+            codes.iter_mut().for_each(|v| drop(std::mem::take(*v)));
+            None
+        } else {
+            Some(u.take(codes))
+        };
+        Ok::<_, HashError>((p, t, codes))
+    })
+    .map_err(value_error)?;
     let (mut e, mut c) = (p.events, p.cards);
     to_m(&mut e.depth);
     to_m(&mut e.horizontal_uncertainty);
     to_m(&mut e.vertical_uncertainty);
     to_m(&mut c.distance);
     let events = columns!(py, e;
-        text event_id, time, latitude, longitude, depth, magnitude, horizontal_uncertainty,
-        vertical_uncertainty,
+        text "event_id" = event_id, time, latitude, longitude, depth, magnitude,
+        horizontal_uncertainty, vertical_uncertainty,
     );
-    let cards = columns!(py, c; event, text station, onset, polarity);
-    if fpfit {
-        columns!(into cards, c;
+    let cards = columns!(py, c; event, text "station" = station, onset, polarity);
+    match codes {
+        None => columns!(into cards, c;
             weight, distance, takeoff, azimuth, takeoff_uncertainty, azimuth_uncertainty,
-        );
-    } else {
-        columns!(into cards, c; text network, text channel);
+        ),
+        Some([network, channel]) => {
+            columns!(into cards, c; text "network" = network, text "channel" = channel)
+        }
     }
     let out = Columns::new(py);
     out.put_value("events", events.into_dict())?
@@ -400,30 +422,32 @@ fn phase_dict<'py>(py: Python<'py>, p: PhaseFile, fpfit: bool) -> PyResult<Bound
 /// hash_driver1's FPFIT-like phase file (``north1.phase``).
 #[pyfunction]
 fn parse_fpfit_phase<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let p = py
-        .detach(|| files::parse_fpfit_phase(text))
-        .map_err(value_error)?;
-    phase_dict(py, p, true)
+    phase_dict(py, files::parse_fpfit_phase, text, true)
 }
 
 /// hash_driver2's SCEDC phase file (``north2.phase``).
 #[pyfunction]
 fn parse_scedc_phase<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let p = py
-        .detach(|| files::parse_scedc_phase(text))
-        .map_err(value_error)?;
-    phase_dict(py, p, false)
+    phase_dict(py, files::parse_scedc_phase, text, false)
 }
 
 /// hash_driver3's amplitude file (``north3.amp``).
 #[pyfunction]
 fn parse_amplitudes<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let a = py
-        .detach(|| files::parse_amplitudes(text))
-        .map_err(value_error)?;
+    let (a, [event_id, station, channel, network]) = detach_serial(py, |u| {
+        let mut a = files::parse_amplitudes(text)?;
+        let t = u.take([
+            &mut a.event_id,
+            &mut a.station,
+            &mut a.channel,
+            &mut a.network,
+        ]);
+        Ok::<_, HashError>((a, t))
+    })
+    .map_err(value_error)?;
     let out = columns!(py, a;
-        text event_id, text station, text channel, text network, p_noise, s_noise,
-        p_amplitude, s_amplitude,
+        text "event_id" = event_id, text "station" = station, text "channel" = channel,
+        text "network" = network, p_noise, s_noise, p_amplitude, s_amplitude,
     );
     Ok(out.into_dict())
 }
@@ -431,24 +455,46 @@ fn parse_amplitudes<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyD
 /// GET_COR's S/P ratio correction file (``north3.statcor``).
 #[pyfunction]
 fn parse_corrections<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let c = py
-        .detach(|| files::parse_corrections(text))
-        .map_err(value_error)?;
-    Ok(columns!(py, c; text station, text channel, text network, correction).into_dict())
+    let (c, [station, channel, network]) = detach_serial(py, |u| {
+        let mut c = files::parse_corrections(text)?;
+        let t = u.take([&mut c.station, &mut c.channel, &mut c.network]);
+        Ok::<_, HashError>((c, t))
+    })
+    .map_err(value_error)?;
+    let out = columns!(py, c;
+        text "station" = station, text "channel" = channel, text "network" = network, correction,
+    );
+    Ok(out.into_dict())
 }
 
 /// CHECK_POL's polarity reversal file (``scsn.reverse``).
 #[pyfunction]
 fn parse_reversals<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let r = py
-        .detach(|| files::parse_reversals(text))
-        .map_err(value_error)?;
-    Ok(columns!(py, r; text station, start, end).into_dict())
+    let (r, [station]) = detach_serial(py, |u| {
+        let mut r = files::parse_reversals(text)?;
+        let t = u.take([&mut r.station]);
+        Ok::<_, HashError>((r, t))
+    })
+    .map_err(value_error)?;
+    Ok(columns!(py, r; text "station" = station, start, end).into_dict())
 }
 
-fn stations_dict(py: Python<'_>, s: Stations) -> PyResult<Bound<'_, PyDict>> {
+/// A station list as columns, parsed by `parse` without the GIL (and its
+/// text columns built there).
+fn stations_dict<'py>(
+    py: Python<'py>,
+    parse: fn(&str) -> Result<Stations, HashError>,
+    text: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (s, [network, station, channel]) = detach_serial(py, |u| {
+        let mut s = parse(text)?;
+        let t = u.take([&mut s.network, &mut s.station, &mut s.channel]);
+        Ok::<_, HashError>((s, t))
+    })
+    .map_err(value_error)?;
     let out = columns!(py, s;
-        text network, text station, text channel, latitude, longitude, elevation,
+        text "network" = network, text "station" = station, text "channel" = channel, latitude,
+        longitude, elevation,
     );
     Ok(out.into_dict())
 }
@@ -456,19 +502,13 @@ fn stations_dict(py: Python<'_>, s: Stations) -> PyResult<Bound<'_, PyDict>> {
 /// GETSTAT_TRI's station list (``scsn.stations``).
 #[pyfunction]
 fn parse_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let s = py
-        .detach(|| files::parse_stations(text))
-        .map_err(value_error)?;
-    stations_dict(py, s)
+    stations_dict(py, files::parse_stations, text)
 }
 
 /// GETSTAT_SCSN's station list (``scsn.stations_5char``).
 #[pyfunction]
 fn parse_stations_5char<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let s = py
-        .detach(|| files::parse_stations_5char(text))
-        .map_err(value_error)?;
-    stations_dict(py, s)
+    stations_dict(py, files::parse_stations_5char, text)
 }
 
 /// MK_TABLE's velocity file (``vz.socal``): ``depth`` (m), ``vp`` (m/s).

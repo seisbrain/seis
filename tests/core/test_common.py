@@ -2,11 +2,16 @@
 
 import ctypes
 import datetime as dt
+import functools
 import gc
+import importlib
 import math
 import os
 import subprocess
 import sys
+import threading
+import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -509,6 +514,71 @@ class TestArrowNumericBounds:
             testing._civil_times(a)
 
 
+VENDOR = Path(__file__).parents[2] / "vendor"
+REAL_PHASE_SEL = (
+    "    1   2016 10 14 00:00:09.048        9.048  0.2871 42.8176  13.2261"
+    "   8.00  0.899 0.288  34  32  66  22  29.67\n"
+    "   IV    T1202     P      11.6100    2.5620 2.00e-01  0.0539  20.7071"
+    "   0.4674\n"
+)
+STATIONXML = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">'
+    b"<Source>test</Source><Created>2020-01-01T00:00:00</Created>"
+    b'<Network code="XX" startDate="2000-01-01T00:00:00">'
+    b'<Station code="STA" startDate="2000-01-01T00:00:00">'
+    b"<Latitude>1</Latitude><Longitude>2</Longitude><Elevation>3</Elevation>"
+    b"<Site><Name>site</Name></Site>"
+    b'<Channel code="HHZ" locationCode="00" startDate="2010-01-01T00:00:00">'
+    b"<Latitude>1</Latitude><Longitude>2</Longitude><Elevation>3</Elevation>"
+    b"<Depth>0</Depth><Azimuth>0</Azimuth><Dip>-90</Dip></Channel>"
+    b"</Station></Network></FDSNStationXML>"
+)
+
+
+def _module(name):
+    return importlib.import_module(f"seis._seis.{name}")
+
+
+def _reader(module, function, path):
+    return lambda: getattr(_module(module), function)((VENDOR / path).read_text())
+
+
+@functools.cache
+def _document():
+    return _module("stationxml").parse(STATIONXML)
+
+
+@functools.cache
+def _model():
+    return _module("taup").Model.builtin("iasp91")
+
+
+def _travel_times():
+    return _model().travel_times(np.zeros(2), np.ones(2), np.zeros(2), ["P", "S"])
+
+
+#: Calls with text columns, and the releases of the GIL each makes.
+RELEASES = {
+    "put_str": (lambda: testing._text_column(["a"], how="put_str"), 1),
+    "factorize": (lambda: testing._factorize_strings(["a", "b"]), 1),
+    "selftest": (lambda: testing._helpers_selftest(np.zeros(2)), 1),
+    "hash-fpfit": (_reader("hash", "parse_fpfit_phase", "hash/north1.phase"), 1),
+    "hash-scedc": (_reader("hash", "parse_scedc_phase", "hash/north2.phase"), 1),
+    "hash-stations": (_reader("hash", "parse_stations", "hash/scsn.stations"), 1),
+    "hypoinverse-archive": (
+        _reader("hypoinverse", "read_archive", "hypoinverse/testone/testone.arc"),
+        1,
+    ),
+    "real": (lambda: _module("real").parse_phase_sel(REAL_PHASE_SEL), 1),
+    "growclust": (lambda: _module("growclust").parse_station_list("A 1 2\n", 1), 1),
+    "taup": (_travel_times, 1),
+    "stationxml": (lambda: _module("stationxml").parse(STATIONXML), 1),
+    # the document's text columns were built as it was read
+    "stationxml-columns": (lambda: _document().columns(), 0),
+}
+
+
 class TestArrowStrings:
     def test_outputs_are_moved(self):
         out = assert_strings_moved(
@@ -517,6 +587,83 @@ class TestArrowStrings:
         assert out["uniques"].to_pylist() == ["a", "b\x00"]  # trailing NUL kept
         wrapped = pd.array(out["uniques"], dtype="str")
         assert str(wrapped.dtype) == "str"
+
+    #: The ways `_text_column` builds a column without the GIL: the
+    #: builders of ``common::Unlocked``, in a serial release (``text``,
+    #: ``fields``, ``take``) and on seis's pool (``pool``), and ``put_str``.
+    RELEASED = ("text", "fields", "take", "pool", "put_str")
+
+    @pytest.mark.parametrize("how", [*RELEASED, "held"])
+    def test_moved_as_put(self, how):
+        out = assert_strings_moved(testing._text_column, ["a", "", "b\x00"], how=how)
+        assert out["text"].to_pylist() == ["a", "", "b\x00"]
+
+    @pytest.mark.parametrize("how", RELEASED)
+    def test_built_without_the_gil(self, monkeypatch, how):
+        # pyarrow's import of a column releases the GIL too: a stub takes
+        # the capsules instead, so building the column is the only release.
+        imports = []
+
+        class Array:
+            @staticmethod
+            def _import_from_c_capsule(schema, array):
+                imports.append(1)
+
+        monkeypatch.setattr(pa, "Array", Array)
+        values = [f"station-{i:07d}" for i in range(1_000_000)]
+        ticks, stop = [0], threading.Event()
+
+        def spin():
+            while not stop.is_set():
+                ticks[0] += 1
+                time.sleep(1e-5)
+
+        def turns(how):
+            before = ticks[0]
+            testing._text_column(values, how=how)
+            return ticks[0] - before
+
+        # The spinning thread hands the GIL back at every sleep, and the
+        # switch interval, set before it starts (a wait already under way
+        # keeps the interval it began with), is too long for it to take the
+        # GIL by force: it runs only while this thread releases the GIL.
+        interval = sys.getswitchinterval()
+        sys.setswitchinterval(1000.0)
+        thread = threading.Thread(target=spin)
+        attempts = []
+        try:
+            thread.start()
+            while ticks[0] == 0:
+                time.sleep(1e-3)
+            for _ in range(10):  # (a few tries for a busy machine)
+                # The control: the same call, the column built with the GIL
+                # held (tens of ms, as long as the build it controls).
+                attempts.append((turns("held"), turns(how)))
+                if attempts[-1][1]:
+                    break
+        finally:
+            sys.setswitchinterval(interval)
+            stop.set()
+            thread.join()
+        assert len(imports) == 2 * len(attempts)
+        assert all(held == 0 for held, _ in attempts), attempts
+        assert attempts[-1][1] > 0, "the text column was built with the GIL held"
+
+    def test_text_column_refuses_an_unknown_way(self):
+        with pytest.raises(ValueError, match="unknown how"):
+            testing._text_column(["a"], how="nowhere")
+
+    @pytest.mark.parametrize(
+        ("call", "releases"), list(RELEASES.values()), ids=list(RELEASES)
+    )
+    def test_one_release_per_call(self, call, releases):
+        # Only the helpers counted here lend the token that builds text, so
+        # a call building its text columns in releases of their own (each
+        # a wait to take the GIL back) has more than its one.
+        call()  # (lazy set-up: the pool, a built-in model, the document)
+        before = testing._releases()
+        call()
+        assert testing._releases() - before == releases
 
     def test_move_check_detects_copies(self):
         def copied():

@@ -44,8 +44,8 @@ use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump, expected};
 use crate::common::units::{Metres, km, m, to_m};
 use crate::common::{
-    Addresses, Text, columns, detach, detach_serial, functions, limit, same_len, settings,
-    value_error, view,
+    Addresses, MAX_ROWS, Text, columns, detach, detach_serial, functions, limit, same_len,
+    settings, value_error, view,
 };
 
 // ---------------------------------------------------------------- grids
@@ -1129,8 +1129,12 @@ fn format_obs(
         num.iter()
             .filter_map(|(n, v)| v.as_ref().map(|v| (*n, v.len()))),
     );
-    let n = same_len(&lens, MAX_ARRIVALS)?;
+    let n = same_len(&lens, MAX_ROWS)?;
     let n_events = crate::common::offsets(offsets, n, MAX_EVENTS)?;
+    for (e, w) in offsets.windows(2).into_iter().enumerate() {
+        let name = format!("the number of picks of event {e}");
+        limit(&name, (w[1] - w[0]) as usize, MAX_ARRIVALS)?;
+    }
     let public_ids = public_id.unwrap_or_else(|| vec![None; n_events]);
     if public_ids.len() != n_events {
         return Err(value_error(format!(

@@ -174,7 +174,7 @@ def test_unknown_keyword():
 def test_events_without_origin_are_skipped():
     d = dataset()
     tables = T.to_tables(d.catalog)
-    tables = T.EventTables(**{**tables.as_dict(), "origins": tables.origins.iloc[1:]})
+    tables = tables.replace(origins=tables.origins.iloc[1:])
     with pytest.warns(source.EventSkippedWarning):
         spec = source.spectra(tables, d.stream)
     assert len(set(spec.event_id.values)) == 1
@@ -184,7 +184,7 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
     d = dataset()
     tables = T.to_tables(d.catalog)
     picks = tables.picks[tables.picks.phase_hint == "P"]
-    tables = T.EventTables(**{**tables.as_dict(), "picks": picks})
+    tables = tables.replace(picks=picks)
     spec = source.spectra(tables, d.stream)
     assert spec.sizes["spectrum"] == 0 and spec.sizes["frequency"] > 0
 

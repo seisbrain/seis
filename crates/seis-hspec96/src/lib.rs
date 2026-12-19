@@ -498,7 +498,8 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                 // a trace that starts after an arrival gets the earlier
                 // signal wrapped into it by the inverse FFT, amplified by
                 // the damping (the original allows it)
-                if !params.legacy_hspec96 && start > tp {
+                // (beyond rounding)
+                if !params.legacy_hspec96 && start > tp + 1e-9 * tp.max(1.0) {
                     return Err(Error::Input(format!(
                         "a trace would start {:.3} s after its first P arrival (source depth \
                          {} m, receiver depth {} m, distance {} m): raise lead or reduction_velocity",

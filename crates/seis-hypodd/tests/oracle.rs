@@ -704,29 +704,36 @@ fn example1_hypodd_svd_matches_oracle() {
     eprintln!("example1 SVD: {s:?} {c:?}");
     // Caps by the rule of PORTING.md (1.3 x measured; for printed
     // quantities at least measured + one print unit + 5%). Measured: RMS
-    // 2.12 / 3.98 m, max 3.48 / 11 m (depths print to 1 m); origin times
-    // 5.0 ms beyond half the print resolution (1 ms); counts 3.8%; RMS
-    // columns 1 ms (printed to 1 ms).
+    // 0.30 / 0.75 m, max 0.53 / 1 m (horizontal positions print to 0.1 m,
+    // depths to 1 m; before the distance taper 2.12 / 3.98 m and 3.48 /
+    // 11 m); origin times 5.0 ms beyond half the print resolution (1 ms);
+    // counts 2.5%; RMS columns 1 ms (printed to 1 ms).
     assert!(
-        s.rms_h < 2.8 && s.rms_z < 5.2 && s.max_h < 4.6 && s.max_z < 14.3,
+        s.rms_h < 0.41 && s.rms_z < 1.8 && s.max_h < 0.69 && s.max_z < 2.05,
         "{s:?}"
     );
     assert!(
-        c.time < 6.5e-3 && c.counts < 0.05 && c.rms < 2.05e-3,
+        c.time < 6.5e-3 && c.counts < 0.033 && c.rms < 2.05e-3,
         "{c:?}"
     );
     // Errors after five sets: single ratios spread with the locations
-    // (measured 0.984 to 1.157; caps 1.3 x the deviations from 1);
-    // example1_svd_error_scale pins the scale.
+    // (measured 0.9847 to 1.0112, 0.984 to 1.157 before the distance
+    // taper; caps 1.3 x the deviations from 1); example1_svd_error_scale
+    // pins the scale.
     let ratios = error_ratios(&oracle, &port, 0.0);
+    eprintln!(
+        "example1 SVD error ratios {:.4} to {:.4}",
+        ratios[0],
+        ratios[ratios.len() - 1]
+    );
     assert_eq!(ratios.len(), 48);
     assert!(
-        ratios.iter().all(|r| (0.979..1.205).contains(r)),
+        ratios.iter().all(|r| (0.980..1.0146).contains(r)),
         "{ratios:?}"
     );
     // The first four iterations agree to the print precision (measured RMS
-    // up to 0.53 m horizontally and 0.90 m in depth; bounds 35% above).
-    first_iterations_agree(&dir, "hypoDD.inp", &[(0.72, 1.22); 4], 16);
+    // up to 0.40 m horizontally and 0.71 m in depth; bounds 35% above).
+    first_iterations_agree(&dir, "hypoDD.inp", &[(0.55, 0.96); 4], 16);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -795,15 +802,16 @@ fn example1_hypodd_lsqr_matches_oracle() {
     let s = stats(&location_differences(&oracle, ours));
     let c = column_differences(&oracle, ours);
     eprintln!("example1 LSQR: {s:?} {c:?}");
-    // Caps by the rule of PORTING.md. Measured: RMS 1.74 / 2.59 m, max
-    // 5.12 / 6 m; origin times within half the print resolution (0 ms
-    // beyond it), counts 3.8%, RMS columns 1 ms.
+    // Caps by the rule of PORTING.md. Measured: RMS 0.34 / 0.43 m, max
+    // 0.57 / 1 m (before the distance taper 1.74 / 2.59 m and 5.12 /
+    // 6 m); origin times within half the print resolution (0 ms beyond
+    // it), counts 1.2%, RMS columns 0 ms.
     assert!(
-        s.rms_h < 2.3 && s.rms_z < 3.64 && s.max_h < 6.7 && s.max_z < 7.8,
+        s.rms_h < 0.45 && s.rms_z < 1.49 && s.max_h < 0.75 && s.max_z < 2.05,
         "{s:?}"
     );
     assert!(
-        c.time < 1.05e-3 && c.counts < 0.05 && c.rms < 2.05e-3,
+        c.time < 1.05e-3 && c.counts < 0.016 && c.rms < 1.05e-3,
         "{c:?}"
     );
     // LSQR errors are not reported by default (written as 0).
@@ -834,10 +842,16 @@ fn example2_hypodd_lsqr_statistics() {
         "example2: median h {mh:.3} m, median z {mz:.3} m, {:?}",
         stats(&d)
     );
-    // Measured 0.346 / 2.0 m (11.29 / 47.0 m before the distance taper,
-    // issue #37); caps 1.3 x, and for the depths, printed to 1 m, the
-    // measurement plus 1.05 print units.
+    // Measured: median 0.346 / 2.0 m (11.29 / 47.0 m before the distance
+    // taper, issue #37), RMS 0.77 / 5.99 m, max 4.87 / 49 m; caps 1.3 x,
+    // and for the median depth, printed to 1 m, the measurement plus 1.05
+    // print units.
+    let s = stats(&d);
     assert!(mh < 0.46 && mz < 3.05, "{mh} {mz}");
+    assert!(
+        s.rms_h < 1.0 && s.rms_z < 7.8 && s.max_h < 6.4 && s.max_z < 64.0,
+        "{s:?}"
+    );
     // The first iteration agrees to the print precision (measured RMS
     // 0.26 m horizontally, 0.46 m in depth; bounds 35% above). Without the
     // boundary rule of the ray tracer it differs by 2.6 m (PORTING.md).
@@ -874,14 +888,18 @@ fn example3_hypodd_removal_rules() {
     h.sort_by(f64::total_cmp);
     z.sort_by(f64::total_cmp);
     let (mh, mz) = (h[h.len() / 2], z[z.len() / 2]);
-    eprintln!(
-        "example3 after 25 iterations: median h {mh:.1} m, z {mz:.1} m, {:?}",
-        stats(&d)
+    let s = stats(&d);
+    eprintln!("example3 after 25 iterations: median h {mh:.3} m, z {mz:.3} m, {s:?}");
+    // Measured: median 0.8 / 1.0 m (36 / 57 m before the distance taper),
+    // RMS 35.6 / 8.3 m, max 683 / 114 m (one event each: path dependence,
+    // PORTING.md); caps 1.3 x (for the median, of 0.85, the end of its
+    // printed 0.8), and for the median depth, printed to 1 m, the
+    // measurement plus 1.05 print units.
+    assert!(mh < 1.11 && mz < 2.05, "{mh} {mz}");
+    assert!(
+        s.rms_h < 46.4 && s.rms_z < 10.8 && s.max_h < 888.0 && s.max_z < 148.0,
+        "{s:?}"
     );
-    // Measured 0.9 / 1.0 m (36 / 57 m before the distance taper); caps
-    // 1.3 x, and for the depths, printed to 1 m, the measurement plus 1.05
-    // print units.
-    assert!(mh < 1.17 && mz < 2.05, "{mh} {mz}");
     // Iterations 1 to 3 agree to the print precision (measured RMS 0.32 to
     // 0.38 m horizontally and 0.40 to 0.59 m in depth; bounds 35% above
     // the largest).
@@ -908,9 +926,9 @@ fn example3_hypodd_removal_rules() {
     eprintln!("res counts: oracle {a:?}, port {b:?}");
     for k in 0..4 {
         let rel = (a[k] as f64 - b[k] as f64).abs() / a[k] as f64;
-        // Measured at most 0.44% (catalog S; 0.89% before the distance
-        // taper); cap 0.58%.
-        assert!(rel < 0.0058, "type {}: {} vs {}", k + 1, a[k], b[k]);
+        // Measured at most 0.455% (cc S; 0.89%, cc P, before the distance
+        // taper); cap 0.6%.
+        assert!(rel < 0.006, "type {}: {} vs {}", k + 1, a[k], b[k]);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1066,18 +1084,47 @@ fn res_ratios(t: &ResTable, set: &IterationSet, wd: (f64, f64)) -> Vec<(i64, f64
 }
 
 /// Final weights of the data both programs use in the last iteration,
-/// matched by event pair, station and type: (kind, oracle, port).
-fn matched_weights(oracle: &ResTable, port: &ResTable) -> Vec<(i64, f64, f64)> {
+/// matched by event pair, station and type: (kind, oracle, port) of each
+/// row in both, and the rows only the oracle and only the port use.
+fn matched_weights(oracle: &ResTable, port: &ResTable) -> (Vec<(i64, f64, f64)>, usize, usize) {
     let key = |t: &ResTable, i: usize| (t.id1[i], t.id2[i], t.station[i].clone(), t.kind[i]);
     let ours: HashMap<_, f64> = (0..port.kind.len())
         .map(|i| (key(port, i), port.weight[i]))
         .collect();
-    (0..oracle.kind.len())
+    assert_eq!(ours.len(), port.kind.len(), "repeated port rows");
+    let pairs: Vec<_> = (0..oracle.kind.len())
         .filter_map(|i| {
             ours.get(&key(oracle, i))
                 .map(|&w| (oracle.kind[i], oracle.weight[i], w))
         })
-        .collect()
+        .collect();
+    let (only_oracle, only_port) = (oracle.kind.len() - pairs.len(), ours.len() - pairs.len());
+    (pairs, only_oracle, only_port)
+}
+
+/// Iteration table rows of a hypoDD log: (iteration, successful
+/// iterations, AQ), the successful count None in a try that found air
+/// quakes and is repeated without them.
+fn log_iterations(log: &str) -> Vec<(usize, Option<usize>, usize)> {
+    let mut rows = Vec::new();
+    let mut header = false;
+    for line in log.lines() {
+        if line.trim_start().starts_with("IT   EV") {
+            header = true;
+            continue;
+        }
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if header && (f.len() == 15 || f.len() == 16) && f[0].parse::<usize>().is_ok() {
+            let successful = (f.len() == 16).then(|| f[1].parse().unwrap());
+            rows.push((
+                f[0].parse().unwrap(),
+                successful,
+                f[f.len() - 1].parse().unwrap(),
+            ));
+            header = false;
+        }
+    }
+    rows
 }
 
 /// Largest differences, cross-correlation and catalog, between the final
@@ -1120,16 +1167,16 @@ fn example2_distance_weights_match_oracle() {
     );
     let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
     let wd = (2.0, 4.0);
+    let mut untapered_rows = 0;
     for niter in [1, 2] {
         let set = distance_set(niter, wd, 80.0);
-        ctl.config.iterations = vec![set.clone()];
+        ctl.config.iterations = vec![set];
         let inp = format!("distance{niter}.inp");
         write_file(dir.join(&inp), &format_hypodd_inp(&ctl)).unwrap();
         let (_, port) = run_both(&dir, &inp);
         let res = ctl.files.res.as_ref().unwrap();
         let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
-        let pairs = matched_weights(&oracle, &port.res);
-        let n = oracle.kind.len().max(port.res.kind.len());
+        let (pairs, only_oracle, only_port) = matched_weights(&oracle, &port.res);
         let worst = |cc: bool| {
             pairs
                 .iter()
@@ -1143,20 +1190,21 @@ fn example2_distance_weights_match_oracle() {
             .filter(|r| r.1 < 0.9)
             .count();
         eprintln!(
-            "example 2, {niter} iteration(s): {} of {n} rows matched, {tapered} oracle \
-             weights tapered below 0.9, cc weights within {cc:.2e}, ct within {ct:.2e}",
-            pairs.len()
-        );
-        assert!(
-            pairs.len() as f64 > 0.995 * n as f64,
-            "{} of {n}",
+            "example 2, {niter} iteration(s): {} rows matched, {only_oracle} only the \
+             oracle's, {only_port} only the port's, {tapered} oracle weights tapered below \
+             0.9, cc weights within {cc:.2e}, ct within {ct:.2e}",
             pairs.len()
         );
         if niter == 1 {
-            // No taper: the same weights to the printed digits.
+            // No taper: the same rows, with the same weights to the
+            // printed digits.
+            untapered_rows = oracle.kind.len();
+            assert_eq!((only_oracle, only_port), (0, 0));
             assert_eq!(tapered, 0);
             assert!(cc <= 1.5e-6 && ct <= 1.5e-6, "{cc} {ct}");
         } else {
+            // The same rows (measured), the light ones removed in both.
+            assert_eq!((only_oracle, only_port), (0, 0));
             assert!(tapered > 1000, "{tapered}");
             assert!(cc < CC_SLACK && ct < CT_SLACK, "{cc} {ct}");
         }
@@ -1170,7 +1218,7 @@ fn example2_distance_weights_match_oracle() {
     let (_, port) = run_both_with(&dir, "frozen.inp", true);
     let res = ctl.files.res.as_ref().unwrap();
     let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
-    let pairs = matched_weights(&oracle, &port.res);
+    let (pairs, only_oracle, only_port) = matched_weights(&oracle, &port.res);
     let set = distance_set(1, wd, 80.0);
     let tapered = res_ratios(&oracle, &set, wd)
         .iter()
@@ -1179,18 +1227,80 @@ fn example2_distance_weights_match_oracle() {
     let worst = pairs.iter().map(|p| (p.1 - p.2).abs()).fold(0.0, f64::max);
     let over = pairs.iter().filter(|p| (p.1 - p.2).abs() > 1.5e-6).count();
     eprintln!(
-        "example 2, a frozen first iteration: {} of {} rows matched, {tapered} oracle \
-         weights tapered below 0.9, weights within {worst:.2e} ({over} beyond 1.5e-6)",
-        pairs.len(),
-        oracle.kind.len()
+        "example 2, a frozen first iteration: {} rows matched, {only_oracle} only the \
+         oracle's, {only_port} only the port's, {tapered} oracle weights tapered below 0.9, \
+         weights within {worst:.2e} ({over} beyond 1.5e-6)",
+        pairs.len()
     );
     // 99.65% of the weights agree to the print digit (1.5e-6 with the
     // rounding of both), and all within 9.0e-6: the oracle's
     // single-precision arithmetic of the separations (mm) remains.
-    assert_eq!(pairs.len(), oracle.kind.len());
+    // The same rows: those the taper takes below 1e-5 (measured 116) are
+    // removed in both.
+    assert_eq!((only_oracle, only_port), (0, 0));
+    assert!(
+        untapered_rows - pairs.len() > 100,
+        "{untapered_rows} {}",
+        pairs.len()
+    );
     assert!(tapered > 1000, "{tapered}");
     assert!(over * 200 < pairs.len(), "{over} of {}", pairs.len());
     assert!(worst <= 1.2e-5, "{worst}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// In a set with any cutoff on, hypoDD removes the data of either type
+/// whose weight is below 1e-5 for the rest of the run, from the set's
+/// first iteration on (black-box finding, PORTING.md, *Light data*).
+/// Example 2 with WTCCS 1e-6: the cc S rows in use at the end, by the
+/// cutoff that is on.
+#[test]
+#[ignore = "slow in debug builds; run with --release --include-ignored"]
+fn example2_light_data_removal_matches_oracle() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex2-light");
+    copy(
+        &ex.join("example2"),
+        &dir,
+        &["dt.cc", "dt.ct", "event.sel", "station.sel", "hypoDD.inp"],
+    );
+    let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
+    let light = |niter: usize, edit: fn(&mut IterationSet)| {
+        let mut s = IterationSet {
+            niter,
+            wt_ccp: 0.01,
+            wt_ccs: 1e-6,
+            damp: 80.0,
+            ..Default::default()
+        };
+        edit(&mut s);
+        s
+    };
+    let cases: [(&str, Vec<IterationSet>, bool); 6] = [
+        ("no cutoff, two iterations", vec![light(2, |_| {})], true),
+        ("WDCT 4 km", vec![light(1, |s| s.wd_ct = 4.0)], false),
+        ("WDCC 2 km", vec![light(1, |s| s.wd_cc = 2.0)], false),
+        ("WRCT 6", vec![light(1, |s| s.wr_ct = 6.0)], false),
+        ("WRCC 6", vec![light(1, |s| s.wr_cc = 6.0)], false),
+        (
+            "WDCT 4 km, then a set without cutoffs and WTCCS 1",
+            vec![light(1, |s| s.wd_ct = 4.0), light(1, |s| s.wt_ccs = 1.0)],
+            false,
+        ),
+    ];
+    for (k, (name, sets, kept)) in cases.into_iter().enumerate() {
+        ctl.config.iterations = sets;
+        let inp = format!("light{k}.inp");
+        write_file(dir.join(&inp), &format_hypodd_inp(&ctl)).unwrap();
+        let (_, port) = run_both(&dir, &inp);
+        let res = ctl.files.res.as_ref().unwrap();
+        let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
+        let (o, p) = (kind_counts(&oracle)[1], kind_counts(&port.res)[1]);
+        eprintln!("example 2 light data, {name}: cc S rows, oracle {o}, port {p}");
+        assert_eq!(o, p, "{name}");
+        assert_eq!(o > 0, kept, "{name}: {o}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1214,13 +1324,24 @@ fn example1_airquake_repeat_is_not_tapered() {
     let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
     let wd = (1.0, 1.5);
     let set = distance_set(1, wd, 20.0);
-    ctl.config.iterations = vec![set.clone()];
+    ctl.config.iterations = vec![set];
     write_file(dir.join("aq.inp"), &format_hypodd_inp(&ctl)).unwrap();
     let (_, port) = run_both(&dir, "aq.inp");
     let res = ctl.files.res.as_ref().unwrap();
     let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
+    // Both try iteration 1, find air quakes and repeat it.
+    let log = String::from_utf8_lossy(&std::fs::read(dir.join("hypoDD.log")).unwrap()).into_owned();
+    let rows = log_iterations(&log);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[0].1.is_none() && rows[0].2 > 0, "{rows:?}");
+    assert_eq!(
+        (rows[1].0, rows[1].1, rows[1].2),
+        (2, Some(1), 0),
+        "{rows:?}"
+    );
     assert!(port.log.airquakes[0] > 0, "{:?}", port.log.airquakes);
-    assert!(port.log.iteration.len() > 1);
+    assert_eq!(port.log.iteration, [1, 2]);
+    assert_eq!(port.log.successful, [0, 1]);
     for (name, t) in [("oracle", &oracle), ("port", &port.res)] {
         let r = res_ratios(t, &set, wd);
         let worst = r.iter().map(|r| r.3).fold(0.0, f64::max);

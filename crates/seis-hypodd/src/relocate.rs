@@ -26,9 +26,9 @@ use crate::geo::LocalFrame;
 use crate::solver::{DdSystem, LsqrOptions, SparseMatrix, lsqr_op, svd_solve};
 use crate::velocity::{LayeredModel, Ray};
 
-/// Input data weights below this value are not used, and observations
-/// whose weight after misfit reweighting falls below it are removed for the
-/// rest of the run (black-box calibration, see PORTING.md).
+/// Input data weights below this value are not used, and in an iteration
+/// set with any cutoff, observations whose weight falls below it are
+/// removed for the rest of the run (black-box calibration, see PORTING.md).
 pub const MIN_DATA_WEIGHT: f64 = 1e-5;
 /// MAD of unit Gaussian noise (Waldhauser & Ellsworth, 2000, eq. 15).
 pub use seis_core::stats::MAD_GAUSSIAN;
@@ -209,6 +209,13 @@ impl IterationSet {
     fn type_weight(&self, kind: i64) -> f64 {
         let w = [self.wt_ccp, self.wt_ccs, self.wt_ctp, self.wt_cts][kind as usize - 1];
         if w == -9.0 { -999.0 } else { w }
+    }
+
+    /// Whether any residual or distance cutoff is on.
+    fn has_cutoff(&self) -> bool {
+        [self.wr_cc, self.wd_cc, self.wr_ct, self.wd_ct]
+            .iter()
+            .any(|&c| c > 0.0)
     }
 }
 
@@ -1741,9 +1748,11 @@ fn distance_weight(ratio: f64, cc: bool) -> f64 {
 /// Residuals, separations and weights of all observations for one
 /// iteration; applies the distance and residual cutoffs (permanently).
 /// The distance cutoff WDCC or WDCT removes the pairs beyond it. Until an
-/// iteration of the run has succeeded (`first`; an iteration repeated
+/// iteration of the cluster has succeeded (`first`; an iteration repeated
 /// without its air quakes is still the first) it leaves the weights of the
-/// others alone, then it tapers them ([`distance_weight`]).
+/// others alone, then it tapers them ([`distance_weight`]). In a set with
+/// any cutoff, the data of either type whose weight then falls below
+/// [`MIN_DATA_WEIGHT`] (negative weights included) are removed for good.
 fn weigh(
     obs: &[Obs],
     ray_of: &[(usize, usize)],
@@ -1788,8 +1797,14 @@ fn weigh(
         let class: Vec<usize> = (0..m)
             .filter(|&l| obs[l].cc == is_cc && state.usable(l, &obs[l]))
             .collect();
-        for l in reweight(&residual, &mut weight, &class, wr) {
-            state.alive[l] = false;
+        reweight(&residual, &mut weight, &class, wr);
+    }
+    if set.has_cutoff() {
+        for (l, o) in obs.iter().enumerate() {
+            if state.usable(l, o) && weight[l] < MIN_DATA_WEIGHT {
+                weight[l] = 0.0;
+                state.alive[l] = false;
+            }
         }
     }
     Weighting { residual, weight }
@@ -1799,25 +1814,17 @@ fn weigh(
 /// cutoff parameter `wr` (WRCC or WRCT): the cutoff comes from the
 /// residuals of the rows that still carry weight (black-box finding), and
 /// each weight is multiplied by the tricube of its uncentred residual
-/// (as the residual enters eq. 15 of Waldhauser & Ellsworth, 2000). Rows
-/// whose weight falls below [`MIN_DATA_WEIGHT`] get 0 and are returned:
-/// they are removed for good.
-fn reweight(residual: &[f64], weight: &mut [f64], class: &[usize], wr: f64) -> Vec<usize> {
+/// (as the residual enters eq. 15 of Waldhauser & Ellsworth, 2000).
+fn reweight(residual: &[f64], weight: &mut [f64], class: &[usize], wr: f64) {
     let res: Vec<f64> = class
         .iter()
         .filter(|&&l| weight[l] > 0.0)
         .map(|&l| residual[l])
         .collect();
     let cutoff = residual_cutoff(wr, &res);
-    let mut removed = Vec::new();
     for &l in class {
         weight[l] *= misfit_weight(residual[l], cutoff);
-        if weight[l] < MIN_DATA_WEIGHT {
-            weight[l] = 0.0;
-            removed.push(l);
-        }
     }
-    removed
 }
 
 /// Build the scaled system, solve it and update the state; returns the
@@ -2019,19 +2026,18 @@ mod tests {
 
     /// The misfit weight takes the residual itself, not its distance from
     /// the class median (eq. 15 of the paper; PORTING.md): a class whose
-    /// residuals are all near 0.3 s with a spread of 0.01 s is removed.
+    /// residuals are all near 0.3 s with a spread of 0.01 s gets weight 0.
     #[test]
     fn reweighting_uses_uncentred_residuals() {
         let residual = [0.30, 0.31, 0.29, 0.30, 0.32, 0.5];
         let mut weight = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
         // Row 5 is not in the class: untouched.
-        let removed = reweight(&residual, &mut weight, &[0, 1, 2, 3, 4], 3.0);
-        assert_eq!(removed, vec![0, 1, 2, 3, 4]);
+        reweight(&residual, &mut weight, &[0, 1, 2, 3, 4], 3.0);
         assert_eq!(weight, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
         // Residuals around 0 with the same spread are kept.
         let residual = [0.0, 0.01, -0.01, 0.0, 0.02];
         let mut weight = [1.0; 5];
-        assert!(reweight(&residual, &mut weight, &[0, 1, 2, 3, 4], 3.0).is_empty());
+        reweight(&residual, &mut weight, &[0, 1, 2, 3, 4], 3.0);
         assert!(weight.iter().all(|&w| w > 0.7));
     }
 
@@ -2393,6 +2399,20 @@ mod tests {
         let r = run(&s, Some(&ct), Some(&cc), &cfg);
         assert_eq!(r.events.status[7], EventStatus::RemovedByCutoff.code());
         assert_eq!(r.iterations.cc_pct[0], 0.0);
+        // So they are with any other cutoff on, of either data type: a
+        // catalog residual cutoff, or a distance cutoff that removes no pair
+        // (black-box finding, PORTING.md).
+        let others: [fn(&mut IterationSet); 3] =
+            [|s| s.wr_ct = 6.0, |s| s.wd_ct = 1e6, |s| s.wd_cc = 1e6];
+        for edit in others {
+            let mut other = off;
+            other.wr_cc = -9.0;
+            edit(&mut other);
+            cfg.iterations = vec![other, set(3, 0.0)];
+            let r = run(&s, Some(&ct), Some(&cc), &cfg);
+            assert_eq!(r.events.status[7], EventStatus::RemovedByCutoff.code());
+            assert_eq!(r.iterations.cc_pct[0], 0.0);
+        }
         // Negative weights use the data with the magnitude of the weight.
         let mut neg = set(3, 0.0);
         neg.wt_ccp = -1.0;
@@ -2545,8 +2565,8 @@ mod tests {
         assert_eq!(distance_weight(1.5, false), 0.0);
     }
 
-    /// Final weights of catalog data over WGHT x WTCTP, and the taper of
-    /// their final separations at a distance cutoff `wd`.
+    /// Final weights of catalog data over WGHT x WTCTP, and the taper their
+    /// final separations would give at a distance cutoff `wd`.
     fn weight_ratios(r: &Relocation, wd: f64, set: &IterationSet) -> Vec<(f64, f64)> {
         let d = &r.residuals;
         (0..d.weight.len())
@@ -2558,43 +2578,59 @@ mod tests {
             .collect()
     }
 
-    /// WDCT removes the pairs beyond it, and from the second successful
-    /// iteration on tapers the others by the tricube of their separation
-    /// (issue #37; PORTING.md).
+    /// WDCT removes the pairs beyond it, and once an iteration has
+    /// succeeded tapers the others by the tricube of their separation at
+    /// the locations the iteration starts from (issue #37; PORTING.md).
     #[test]
     fn distance_cutoff_tapers_after_a_successful_iteration() {
         let s = scenario(8);
         let ct = s.catalog_dt();
-        let probe = run(
-            &s,
-            Some(&ct),
-            None,
-            &config(Solver::Svd, DataTypes::Catalog, vec![set(1, 0.0)]),
-        );
-        let wd = 1.2
+        let catalog = |it: IterationSet| {
+            run(
+                &s,
+                Some(&ct),
+                None,
+                &config(Solver::Svd, DataTypes::Catalog, vec![it]),
+            )
+        };
+        let probe = catalog(set(1, 0.0));
+        let mut it = set(1, 0.0);
+        it.wd_ct = 1.2
             * probe
                 .residuals
                 .separation
                 .iter()
-                .cloned()
+                .copied()
                 .fold(0.0, f64::max);
-        for (niter, tapered) in [(1, false), (3, true)] {
-            let mut it = set(niter, 0.0);
-            it.wd_ct = wd;
-            let cfg = config(Solver::Svd, DataTypes::Catalog, vec![it.clone()]);
-            let r = run(&s, Some(&ct), None, &cfg);
-            // (The cutoff removes some pairs at the catalog locations.)
-            assert!(2 * r.residuals.weight.len() > probe.residuals.weight.len());
-            let ratios = weight_ratios(&r, wd, &it);
-            if tapered {
-                for (ratio, taper) in &ratios {
-                    assert_abs_diff_eq!(ratio, taper, epsilon = 1e-6);
-                }
-                assert!(ratios.iter().any(|(ratio, _)| *ratio < 0.5));
-            } else {
-                assert!(ratios.iter().all(|(ratio, _)| (ratio - 1.0).abs() < 1e-12));
-            }
+        let first = catalog(it);
+        // The cutoff removes some pairs at the catalog locations, not most.
+        let (n0, n1) = (probe.residuals.weight.len(), first.residuals.weight.len());
+        assert!(n1 < n0 && 2 * n1 > n0, "{n1} of {n0}");
+        assert!(
+            weight_ratios(&first, it.wd_ct, &it)
+                .iter()
+                .all(|(ratio, _)| (ratio - 1.0).abs() < 1e-12)
+        );
+        // Iteration 2 starts where iteration 1 ended.
+        let start: std::collections::HashMap<i64, f64> = first
+            .residuals
+            .input_row
+            .iter()
+            .copied()
+            .zip(first.residuals.separation.iter().copied())
+            .collect();
+        it.niter = 2;
+        let second = catalog(it);
+        let d = &second.residuals;
+        assert!(!d.weight.is_empty());
+        let mut light = 0;
+        for i in 0..d.weight.len() {
+            let ratio = d.weight[i] / (d.weight_apriori[i] * it.type_weight(d.kind[i]));
+            let taper = distance_weight(start[&d.input_row[i]] / it.wd_ct, false);
+            assert_abs_diff_eq!(ratio, taper, epsilon = 1e-12);
+            light += usize::from(ratio < 0.5);
         }
+        assert!(light > 0);
     }
 
     /// An iteration repeated without its air quakes is still the first: no
@@ -2604,7 +2640,7 @@ mod tests {
         let s = shallow_airquake();
         let ct = s.catalog_dt();
         let mut it = set(1, 0.0);
-        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![it.clone()]);
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![it]);
         let probe = run(&s, Some(&ct), None, &cfg);
         it.wd_ct = 1.5
             * probe
@@ -2613,11 +2649,12 @@ mod tests {
                 .iter()
                 .cloned()
                 .fold(0.0, f64::max);
-        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![it.clone()]);
+        let cfg = config(Solver::Svd, DataTypes::Catalog, vec![it]);
         let r = run(&s, Some(&ct), None, &cfg);
         assert_eq!(r.residuals.weight.len(), probe.residuals.weight.len());
         assert!(r.iterations.airquakes[0] > 0);
         assert_eq!(r.iterations.iteration, vec![1, 2]);
+        assert_eq!(r.iterations.successful, vec![0, 1]);
         let ratios = weight_ratios(&r, it.wd_ct, &it);
         assert!(!ratios.is_empty());
         assert!(ratios.iter().all(|(ratio, _)| (ratio - 1.0).abs() < 1e-12));

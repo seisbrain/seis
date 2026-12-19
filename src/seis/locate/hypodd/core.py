@@ -388,7 +388,8 @@ def relocate_arrays(
     weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9, which the user guide calls "data not
     used", is read as -999, as the original program reads it: a weight of 999
     (negative weights are used with their magnitude), with the data removed only in a
-    set with a residual cutoff. Use 0 to leave a type of data out of a set.
+    set with a residual or distance cutoff. Use 0 to leave a type of data out of a
+    set.
     `relocate()` and `relocate_tables()` warn of a -9 type weight for data that
     are given. Warnings and errors name a set by its row counted from 1 ("iteration set
     2" is the second row); no result holds a set number.
@@ -410,13 +411,17 @@ def relocate_arrays(
     $T_k(\mathbf{x})$ the travel time (s) from the relocated hypocentre $\mathbf{x}$
     and $\delta t_0$ the change of origin time (s). Its ``weight`` is that of the last
     iteration: the input weight times the iteration set's type weight (with its sign;
-    -9 is read as -999, and the solution uses the magnitude) times, in a set with a
-    residual cutoff, the misfit weight
+    -9 is read as -999, and the solution uses the magnitude) times, once an iteration
+    of the cluster has succeeded and with a distance cutoff WD (WDCC or WDCT), the
+    distance weight $\max\left(0, 1 - (s / \mathrm{WD})^a\right)^a$ ($a$ 5 for
+    cross-correlation data, 3 for catalog data; $s$ the separation where the
+    iteration started, not the final ``separation``) times, in a set with a residual
+    cutoff, the misfit weight
     $\max\left(0, 1 - (\lvert dr \rvert / c)^3\right)^3$, where $c$ is WRCC or WRCT
     (s) below 1 and otherwise that factor times the median absolute deviation of the
     class's residuals divided by 0.67449 (with $c = 0$, only an exact fit keeps its
-    weight). In such a set, data whose weight falls below 1e-5 are dropped for the
-    rest of the run ([About HypoDD](../about/hypodd.qmd#method)).
+    weight). In a set with any cutoff, data whose weight falls below 1e-5 are dropped
+    for the rest of the run ([About HypoDD](../about/hypodd.qmd#method)).
 
     ``message`` is a pyarrow string array, as text is in every seis array result:
     ``pd.array(m, dtype="str")`` gives pandas strings, ``m.to_pylist()`` a list and

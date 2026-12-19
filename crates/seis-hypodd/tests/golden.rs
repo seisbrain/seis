@@ -55,7 +55,9 @@
 //! LSQR*), and the ph2dt digests are the same as there. The digests of
 //! example1 svd, example1 lsqr and synthetic 50 both changed with the
 //! distance taper of WDCC and WDCT after the first successful iteration
-//! (PORTING.md, *Distance cutoff*), the only change to them. The fixtures were
+//! (PORTING.md, *Distance cutoff*), the only change to them; with them the
+//! `synthetic_50_both` fixture and the example1 svd and lsqr pins of
+//! `SEIS_HYPODD_GOLDEN_DIR` were rewritten. The other fixtures were
 //! written by this file at commit cf4edaf (copied into its `tests/`) and
 //! are the same bytes after the migration onto the shared core. The
 //! committed digests are 64-bit hashes, not data.

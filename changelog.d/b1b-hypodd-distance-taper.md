@@ -1,3 +1,7 @@
 ### Changed
 
-- `seis.locate.hypodd` weights differential times by inter-event distance as the original does: once an iteration of the run has succeeded, WDCC and WDCT taper the weights of the pairs they keep, by (1 − (s/WDCC)⁵)⁵ for cross-correlation data and (1 − (s/WDCT)³)³ for catalog data. Before, they only removed the pairs beyond them. Relocations with distance cutoffs change: on HypoDD's example 2 the median depth difference from the original drops from 47 m to 2 m (issue #37).
+- `seis.locate.hypodd` weights differential times by inter-event distance as the original does. Once an iteration of a cluster has succeeded, WDCC and WDCT taper the weights of the pairs they keep: by (1 − (s/WDCC)⁵)⁵ for cross-correlation data and by (1 − (s/WDCT)³)³ for catalog data. Before, they only removed the pairs beyond them. Relocations with distance cutoffs change. On HypoDD's example 2 the median depth difference from the original drops from 47 m to 2 m, and on example 1 the RMS difference drops from 2.1 / 4.0 m to 0.3 / 0.75 m (issue #37).
+
+### Fixed
+
+- In an iteration set with any cutoff on (WRCC, WDCC, WRCT or WDCT), `seis.locate.hypodd` now removes the data of either type whose weight is below 1e-5 for the rest of the run, as the original does. Before, it removed them only within the data type of a residual cutoff.

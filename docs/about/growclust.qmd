@@ -165,6 +165,7 @@ GrowClust is Copyright 2016-2024 Daniel T. Trugman (with Peter M. Shearer), and 
 
 ## Limits
 
+- **Equal similarities:** GrowClust has no rule for pairs of equal similarity, and their order in the input decides which merges first, in the original as in seis. With catalog times of one `cc` most pairs tie. In a case study of 2,658 events 91 % of the pairs did, and two clusters of 496 and 397 events merged or stayed apart depending on two of 7.9 million times, or on the order of the pairs.
 - **Not included:** reading the control file (its settings are keywords), writing GrowClust's output files, and binary `xcordata`.
 - **GrowClust3D:** per-station 1D tables (`ttabsrc = "trace"`) and cubic grid interpolation are not ported; give per-station 1D times as distance grids.
 

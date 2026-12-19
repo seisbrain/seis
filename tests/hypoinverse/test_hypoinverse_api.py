@@ -223,6 +223,45 @@ def test_trial_from_catalog_or_earliest_pick(dataset):
     assert horizontal(out[0].preferred_origin(), truth) < 10.0
 
 
+def test_free_trial_depths_near_a_layer_top_do_not_trap():
+    """From a source on a layer top, or close to one, few rays to a wide
+    network have a depth derivative, and Hypoinverse's depths then stay near
+    the trial depth. A free trial depth within 200 m of a layer top starts
+    below it, in the default mode."""
+    top = 5000.0  # the default trial depth
+    vp = np.array([5000.0, 6000.0, 6600.0, 8000.0])
+    model = velocity.layered_model([0.0, top, 15000.0, 30000.0], vp, vp / 1.75)
+    data = make_synthetic(
+        model=model,
+        n_events=40,
+        n_stations=20,
+        station_radius=60000.0,
+        depth_range=(1000.0, 20000.0),
+        seed=5,
+    )
+    truth = data.truth["depth"].to_numpy(float)
+
+    def depths(catalog=data.catalog, **kw):
+        out = hp.locate(catalog, data.inventory, model, **kw)
+        return hp.origin_table(out)["depth"].to_numpy(float)
+
+    def far(*args, **kw):
+        return np.mean(np.abs(depths(*args, **kw) - truth) > 1000.0)
+
+    for trial in (top - 190.0, top - 10.0, top, top + 10.0, top + 190.0):
+        assert far(use_catalog_trial=False, trial_depth=trial) == 0, trial
+    legacy = far(use_catalog_trial=False, legacy_hypoinverse141=True)
+    assert legacy > 0.3  # trapped, as in the original
+    # a depth of the event's own origin is such a trial too
+    own = to_obspy(data.catalog)
+    for event in own:
+        event.preferred_origin().depth = top
+    assert far(own) == 0
+    # a fixed depth stays where it is
+    fixed = depths(use_catalog_trial=False, trial_depth=top, fix_depth=True)
+    np.testing.assert_allclose(fixed, top, atol=1e-6)
+
+
 def test_locate_arrays_with_trials_and_fixes():
     model = layered()
     data = exact_picks(model, EVENTS)

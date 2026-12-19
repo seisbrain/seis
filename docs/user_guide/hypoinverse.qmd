@@ -29,7 +29,7 @@ print(f"RMS residual {o.quality.standard_error:.4f} s")
 
 | Option | Default | Meaning |
 |---|---|---|
-| `trial_depth` | 5000.0 | Trial depth (m below the model top; below sea level for gradient models); a list tries each and keeps the best. Avoid a depth on a layer top or up to 100 m below one, where the depth can get stuck; several trial depths avoid that. An event with a catalog depth starts there instead, unless `use_catalog_trial=False`. |
+| `trial_depth` | 5000.0 | Trial depth (m below the model top; below sea level for gradient models); a list tries each and keeps the best. An event with a catalog depth starts there instead, unless `use_catalog_trial=False`. A start within 200 m of a layer top is moved 500 m below it, because depths can get stuck there. Where depth is poorly resolved, the result can depend on the start: give several trial depths. |
 | `fix_depth` | False | Hold the depth at the trial depth. |
 | `use_catalog_trial` | True | Start at each event's origin, else below the station with the earliest weighted P. |
 | `min_stations` | 4 | Fewest weighted readings to locate. |

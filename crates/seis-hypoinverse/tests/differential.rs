@@ -7,13 +7,12 @@
 
 mod common;
 
-use common::RunView;
-use common::synth::{self, Case, Cause, SynthEvent, SynthSpec, Tolerance};
+use common::synth::{self, Case, SynthSpec, Tolerance};
 use seis_core::rng::Rng;
-use seis_hypoinverse::formats::{ArchiveEvent, TrialSource, read_crh};
+use seis_hypoinverse::formats::{TrialSource, read_crh};
 use seis_hypoinverse::{
-    Config, CrustModel, GradientOverHalfspace, LinearGradient, Locations, Remark, Status,
-    VelocityModel, distance_azimuth,
+    Config, CrustModel, GradientOverHalfspace, LinearGradient, Remark, Status, VelocityModel,
+    distance_azimuth,
 };
 
 fn spec(seed: u64) -> SynthSpec {
@@ -100,22 +99,42 @@ fn check_truth(case: &Case, run: &synth::CaseRun, limits: &Limits) {
 /// within the tolerances, and every event outside both bounds must have a
 /// cause (`synth::explain`); at most [`cap`] of `flips` picks may leave on
 /// the other ray branch, and only where the branch is ambiguous.
+///
+/// The default mode starts trial depths near a layer top below it, so it is
+/// compared with Hypoinverse started there
+/// ([`Case::from_default_starts`]), and its solutions from both trials must
+/// be the same; the legacy mode is compared from the trials as they are.
 fn check(case: &Case, limits: &Limits) {
     let run = case.run();
+    let (starts, moved) = case.from_default_starts();
+    let starts = (!moved.is_empty()).then(|| starts.run());
+    if let Some(starts) = &starts {
+        eprintln!("{}: trial depths near a layer top: {moved:?}", case.name);
+        let (a, b) = (&run.rust, &starts.rust);
+        assert_eq!(a.model_depth, b.model_depth, "{}", case.name);
+        assert_eq!(a.latitude, b.latitude, "{}", case.name);
+        assert_eq!(a.rms, b.rms, "{}", case.name);
+    }
     if let Ok(e) = std::env::var("DIFF_DEBUG_EVENT") {
         let legacy = seis_core::env::flag("DIFF_DEBUG_LEGACY");
-        synth::debug_event(&run, legacy, e.parse::<usize>().unwrap() - 1);
+        let run = if legacy {
+            &run
+        } else {
+            starts.as_ref().unwrap_or(&run)
+        };
+        synth::debug_event(run, legacy, e.parse::<usize>().unwrap() - 1);
     }
     if run.oracle.is_some() {
         for (k, tol) in [&limits.tol, &limits.legacy_tol].into_iter().enumerate() {
             let legacy = k == 1;
             let name = format!("{}{}", case.name, if legacy { " (legacy)" } else { "" });
-            let summary = synth::compare_run(
-                &run,
-                &run.view(&case.model, legacy),
-                tol,
-                &case.synth.events,
-            );
+            let run = if legacy {
+                &run
+            } else {
+                starts.as_ref().unwrap_or(&run)
+            };
+            let summary =
+                synth::compare_run(run, &run.view(&case.model, legacy), tol, &case.synth.events);
             eprintln!(
                 "{name}: {} events compared, {} matched, {} diverged, {} explained, {} picks, \
                  {} branch flips; max differences of matched events {:#?}",
@@ -132,12 +151,6 @@ fn check(case: &Case, limits: &Limits) {
             }
             for (cause, text) in &summary.explained {
                 eprintln!("  {cause:?}: {text}");
-            }
-            if !summary.trial_on_top.is_empty() {
-                eprintln!(
-                    "  events that meet trial_on_top: {:?}",
-                    summary.trial_on_top
-                );
             }
             assert!(
                 summary.failures.is_empty(),
@@ -307,11 +320,9 @@ fn catalog_trial_layered_large() {
 }
 
 /// Event 1404 of [`catalog_trial_layered_large`] alone. Its trial depth is
-/// the 15 km layer top, where the original takes rays to stations within the
-/// critical distance for horizontal: their depth derivative is 0, and the
-/// depth never moves, in legacy mode too. The default mode leaves the layer
-/// top for a better minimum. [`synth::Cause::TrialOnTop`] excuses that, and
-/// no event that misses one of its conditions.
+/// the 15 km layer top, which the legacy mode never leaves (nor does the
+/// original, with which [`check`] compares it). The default mode starts
+/// below the layer top and finds the event.
 #[test]
 fn a_trial_depth_on_a_layer_top_does_not_trap_the_default_mode() {
     let mut case = catalog_trial_case("trial_on_top", 1404);
@@ -326,46 +337,11 @@ fn a_trial_depth_on_a_layer_top_does_not_trap_the_default_mode() {
     assert!(miss < 3.0 * loc.erz, "{loc:?}");
     assert!(loc.rms < 0.2 * old.rms, "{loc:?} {old:?}");
 
-    let Some(oracle) = &run.oracle else { return };
-    let tol = Tolerance::default();
-    // The cause found after a change of the default and legacy solutions,
-    // the original's archive and the truth.
-    type Change = fn(&mut Locations, &mut Locations, &mut ArchiveEvent, &mut SynthEvent);
-    let cause = |change: Change| {
-        let (mut rust, mut legacy) = (run.rust.clone(), run.legacy.clone());
-        let (mut arc, mut truth) = (oracle[0].clone().unwrap(), truth.clone());
-        change(&mut rust, &mut legacy, &mut arc, &mut truth);
-        let view = RunView {
-            out: &rust,
-            ..run.view(&case.model, false)
-        };
-        let legacy = RunView {
-            out: &legacy,
-            ..run.view(&case.model, true)
-        };
-        let d = common::compare(&view, 0, &arc);
-        assert!(!synth::violations(&d, &tol, &arc.header).is_empty());
-        synth::explain(&view, &legacy, 0, &arc, &d, &tol, &truth)
+    let limits = Limits {
+        compared: 1,
+        ..Limits::default()
     };
-    assert_eq!(cause(|_, _, _, _| ()), Some(Cause::TrialOnTop));
-    let changes: [(&str, Change); 10] = [
-        ("trial 10 m above the top", |r, _, a, _| {
-            r.trial_depth[0] = 14.99;
-            a.header.depth = 14.99;
-        }),
-        ("the original moved", |_, _, a, _| a.header.depth = 14.99),
-        ("the original is free", |_, _, a, _| a.header.remark = ' '),
-        ("legacy mode differs", |_, l, _, _| l.latitude[0] += 0.001),
-        ("no better fit", |r, _, a, _| r.rms[0] = a.header.rms),
-        ("no convergence", |r, _, _, _| r.remark[0] = b'#'),
-        ("farther away", |_, _, a, t| t.depth = a.header.depth),
-        ("an hour late", |r, _, _, _| r.origin_time[0] += 3600.0),
-        ("another delay", |r, _, _, _| r.pick_delay[0] += 0.1),
-        ("another datum", |r, _, _, _| r.depth_datum[0] += 1.0),
-    ];
-    for (name, change) in changes {
-        assert_eq!(cause(change), None, "{name}");
-    }
+    check(&case, &limits);
 }
 
 /// The Hypoinverse configuration of `testone.hyp` with a single P model

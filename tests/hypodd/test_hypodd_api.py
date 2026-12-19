@@ -1735,7 +1735,7 @@ def test_cutoffs_not_partners_when_partners_remain():
     )
     status = [hypodd.STATUS[int(s)] for s in r["events"]["status"]]
     assert status == [
-        "all data removed by the cutoffs",
+        "all data removed by the cutoffs or as too light",
         "relocated above the surface",
         "relocated",
         "relocated",

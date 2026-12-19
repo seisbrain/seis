@@ -120,9 +120,10 @@ pub fn crossings(
             continue;
         }
         let first = distances.partition_point(|&d| d < a.x);
-        let end = distances.partition_point(|&d| d <= b.x);
-        for k in first..end {
-            let frac = (distances[k] - a.x) / (b.x - a.x);
+        // (`take_while` gives none where the range decreases.)
+        let spanned = distances[first..].iter().take_while(|&&d| d <= b.x);
+        for (k, d) in (first..).zip(spanned) {
+            let frac = (d - a.x) / (b.x - a.x);
             arrival(k, a.t + frac * (b.t - a.t), b);
         }
     }

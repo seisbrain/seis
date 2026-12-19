@@ -211,7 +211,8 @@ def ph2dt_differential_times_arrays(
     observations a pair could take before the ``max_observations`` cap, so with
     ``min_observations`` above ``max_observations`` pairs keep fewer than
     ``min_observations``. Picks with weights below ``min_weight`` (but not negative) are
-    not used.
+    not used; at the default 0, picks of weight 0 are used, as by the original (a pair
+    of them weighs 0, which `relocate()` does not use).
 
     Following the user guide, delay times larger than the inter-event travel time at
     4000 m/s (P) or 2300 m/s (S) plus 0.5 s are removed as outliers:
@@ -387,8 +388,9 @@ def relocate_arrays(
     as -9 is in the user guide (the distance cutoffs are in m: -9 km is -9000). A type
     weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9, which the user guide calls "data not
     used", is read as -999, as the original program reads it: a weight of 999
-    (negative weights are used with their magnitude), with the data removed only in a
-    set with a residual cutoff. Use 0 to leave a type of data out of a set.
+    (negative weights are used with their magnitude). Use 0 to leave a type of data
+    out of a set. A set with a residual or distance cutoff removes data of either
+    weight for the rest of the run.
     `relocate()` and `relocate_tables()` warn of a -9 type weight for data that
     are given. Warnings and errors name a set by its row counted from 1 ("iteration set
     2" is the second row); no result holds a set number.
@@ -410,13 +412,17 @@ def relocate_arrays(
     $T_k(\mathbf{x})$ the travel time (s) from the relocated hypocentre $\mathbf{x}$
     and $\delta t_0$ the change of origin time (s). Its ``weight`` is that of the last
     iteration: the input weight times the iteration set's type weight (with its sign;
-    -9 is read as -999, and the solution uses the magnitude) times, in a set with a
-    residual cutoff, the misfit weight
+    -9 is read as -999, and the solution uses the magnitude) times, once an iteration
+    of the cluster has succeeded and with a distance cutoff WD (WDCC or WDCT), the
+    distance weight $\max\left(0, 1 - (s / \mathrm{WD})^a\right)^a$ ($a$ 5 for
+    cross-correlation data, 3 for catalog data; $s$ the separation where the
+    iteration started, not the final ``separation``) times, in a set with a residual
+    cutoff, the misfit weight
     $\max\left(0, 1 - (\lvert dr \rvert / c)^3\right)^3$, where $c$ is WRCC or WRCT
     (s) below 1 and otherwise that factor times the median absolute deviation of the
     class's residuals divided by 0.67449 (with $c = 0$, only an exact fit keeps its
-    weight). In such a set, data whose weight falls below 1e-5 are dropped for the
-    rest of the run ([About HypoDD](../about/hypodd.qmd#method)).
+    weight). In a set with any cutoff, data whose weight falls below 1e-5 are dropped
+    for the rest of the run ([About HypoDD](../about/hypodd.qmd#method)).
 
     ``message`` is a pyarrow string array, as text is in every seis array result:
     ``pd.array(m, dtype="str")`` gives pandas strings, ``m.to_pylist()`` a list and
@@ -825,8 +831,9 @@ def _warn_type_weights(iterations, kinds: list[str]) -> None:
             f"iteration set(s) {', '.join(str(i + 1) for i in sets)} give a type "
             "weight (WTCCP, WTCCS, WTCTP or WTCTS) of -9, which the user guide "
             "calls 'data not used' but hypoDD reads as -999: those data weigh "
-            "999 (and are removed only in a set with a residual cutoff). Give "
-            "0 to leave them out of a set",
+            "999. Give 0 to leave them out of a set. (A set with any cutoff, WRCC, "
+            "WDCC, WRCT or WDCT, removes data of either weight for the rest of the "
+            "run.)",
         )
 
 
@@ -1092,7 +1099,7 @@ def relocate_tables(
         Differential times at stations without coordinates, dropped.
     DataDroppedWarning
         Differential times of unknown events, dropped, and those with a negative
-        weight (hypoDD uses no weight below 1e-5, as the original does).
+        weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
     NotRelocatedWarning
         Events HypoDD does not relocate (named in one warning).
     HypoddWarning
@@ -1133,7 +1140,8 @@ def relocate_tables(
     as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
     correlation coefficient); ``cc`` is not used. Catalog rows with both optional
     travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
-    are not used, negative ones with a warning (the tables of seis have none). A
+    are not used, with a warning unless the weight is 0 (the tables of seis have
+    no negative weights). A
     station and phase may have a catalog and a cross-correlation row for the same pair:
     hypoDD uses both, each with its own weight.
 
@@ -1290,7 +1298,7 @@ def relocate(
         Differential times at stations without coordinates, dropped.
     DataDroppedWarning
         Differential times of unknown events, dropped, and those with a negative
-        weight (hypoDD uses no weight below 1e-5, as the original does).
+        weight or one above 0 but below 1e-5 (hypoDD uses no weight below 1e-5).
     NotRelocatedWarning
         Events HypoDD does not relocate (named in one warning).
     HypoddWarning
@@ -1331,7 +1339,8 @@ def relocate(
     as hypoDD applies dt.cc's OTC), and ``weight`` the data weight (it may be the
     correlation coefficient); ``cc`` is not used. Catalog rows with both optional
     travel_time_1 and travel_time_2 must agree with dt. Rows with a weight below 1e-5
-    are not used, negative ones with a warning (the tables of seis have none). A
+    are not used, with a warning unless the weight is 0 (the tables of seis have
+    no negative weights). A
     station and phase may have a catalog and a cross-correlation row for the same pair:
     hypoDD uses both, each with its own weight.
 

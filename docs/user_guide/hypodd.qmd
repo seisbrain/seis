@@ -97,17 +97,17 @@ All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate
 
 ### Set the iterations {#iteration-sets}
 
-One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. A cutoff that is not positive is off; a weight of 0 drops that data, -9 does not (it weighs 999, with a warning).
+One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. A cutoff that is not positive is off; a weight of 0 leaves that data out of the set, -9 does not (it weighs 999, with a warning). A set with any cutoff on drops both for the rest of the run.
 
 | Column | Meaning | Default, catalog data only |
 |---|---|---|
 | NITER | Iterations. | 4, 4, 4 |
 | WTCCP, WTCCS | Cross-correlation P, S weights. | -9 |
 | WRCC | Cross-correlation residual cutoff: < 1 in s, else × the residuals' spread. | -9 |
-| WDCC | Cross-correlation pair separation limit (m). | -9000 |
+| WDCC | Cross-correlation pair separation limit (m); once an iteration of the cluster has succeeded, it also weights the pairs it keeps down with their separation. | -9000 |
 | WTCTP, WTCTS | Catalog P, S weights. | 1, 0.5 |
 | WRCT | Catalog residual cutoff. | -9, 6, 4 |
-| WDCT | Catalog pair separation limit (m). | -9000 |
+| WDCT | Catalog pair separation limit (m); once an iteration of the cluster has succeeded, it also weights the pairs it keeps down with their separation. | -9000 |
 | DAMP | LSQR damping. | 70 |
 
 : The columns of an iteration set {tbl-colwidths="[22,53,25]"}

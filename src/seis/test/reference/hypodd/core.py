@@ -9,6 +9,21 @@ defaults (`seis.locate.hypodd.DEFAULTS`), so that both programs get the
 same parameters, the event and station numbering of
 `seis.core._relative`, the checks of differential time tables, and
 `seis.core.tables` for the output.
+
+The numbers the original relocates with are written in full (`.17g` gives
+back every double), so that it reads the values seis uses, to its own
+precision: event and station coordinates, depths and elevations, travel
+times, differential times, origin time corrections and weights. Only origin
+times (to 10 ms in the event file, 1 ms in the phase file), magnitudes and
+the catalog errors and RMS, which pass through to the output alone, are
+rounded. ph2dt writes an event.dat of its own, rounded to 1e-4 degrees
+(about 10 m) and 1 m in depth; the wrapper writes its event file after ph2dt
+has run. Probed on the binaries (example 1 rewritten in full, in exponent
+form and with padded lines, giving the same output files): hypoDD and ph2dt
+read these files list-directed, exponents and negative numbers included;
+hypoDD reads lines of dt.cc, dt.ct and the event file of up to 220
+characters, ph2dt lines of the phase file up to 180 and of the station file
+up to 90, which the lines written here keep within.
 """
 
 from __future__ import annotations
@@ -139,8 +154,8 @@ def _event_line(e) -> str:
     y, mo, d, h, mi, s = _civil(e.time, 2)
     hs = round(s * 100)
     return (
-        f"{y:04}{mo:02}{d:02}  {h:2}{mi:02}{hs:04} {e.latitude:9.4f} "
-        f"{e.longitude:10.4f} {e.depth:10.3f} {_value(e.magnitude):6.2f} "
+        f"{y:04}{mo:02}{d:02}  {h:2}{mi:02}{hs:04} {e.latitude:.17g} "
+        f"{e.longitude:.17g} {e.depth:.17g} {_value(e.magnitude):6.2f} "
         f"{_value(e.eh):7.2f} {_value(e.ez):7.2f} {_value(e.rms):6.2f} {e.number:10}"
     )
 
@@ -148,19 +163,10 @@ def _event_line(e) -> str:
 def _phase_header(e) -> str:
     y, mo, d, h, mi, s = _civil(e.time, 3)
     return (
-        f"# {y:4} {mo:2} {d:2} {h:2} {mi:2} {s:6.3f} {e.latitude:10.6f} "
-        f"{e.longitude:11.6f} {e.depth:9.3f} {_value(e.magnitude):5.2f} "
+        f"# {y:4} {mo:2} {d:2} {h:2} {mi:2} {s:6.3f} {e.latitude:.17g} "
+        f"{e.longitude:.17g} {e.depth:.17g} {_value(e.magnitude):5.2f} "
         f"{_value(e.eh):6.2f} {_value(e.ez):6.2f} {_value(e.rms):6.2f} {e.number:10}"
     )
-
-
-def _weight_text(w: float, width: int) -> str:
-    """A weight with four decimals, or in full where four decimals would
-    print a weight that is not 0 as 0 (losing ph2dt's flag of a negative
-    weight, or the weight); HypoDD reads the files in free format."""
-    if w == 0 or abs(w) >= 5e-5:
-        return f"{w:{width}.4f}"
-    return f"{np.format_float_positional(w):>{width}}"
 
 
 def _phase_file(events, objects, codes) -> tuple[str, int]:
@@ -194,7 +200,7 @@ def _phase_file(events, objects, codes) -> tuple[str, int]:
             w = _finite(arrival.time_weight if arrival else None)
             w = w if np.isfinite(w) else 1.0
             tt = (pick.time.ns - origin.time.ns) / 1e9
-            text.append(f"{codes[key]:<7} {tt:10.4f} {_weight_text(w, 8)}   {phase}")
+            text.append(f"{codes[key]:<7} {tt:.17g} {w:.17g} {phase}")
             written += 1
     return "".join(f"{line}\n" for line in text), written
 
@@ -247,16 +253,15 @@ def _dt_file(table, numbers, events, codes, kind: str) -> tuple[str, int]:
     keys = ["event_id_1", "event_id_2", "otc"]
     for (e1, e2, otc), group in table.groupby(keys, sort=False):
         head = f"# {numbers[e1]:9} {numbers[e2]:9}"
-        out.append(head if kind == "ct" else f"{head} {otc:12.6f}")
+        out.append(head if kind == "ct" else f"{head} {otc:.17g}")
         for row in group.itertuples(index=False):
             code = codes[(row.network, row.station)]
+            w = f"{row.weight:.17g}"
             if kind == "cc":
-                w = _weight_text(row.weight, 7)
-                out.append(f"{code:<7} {row.dt:12.6f} {w} {row.phase}")
+                out.append(f"{code:<7} {row.dt:.17g} {w} {row.phase}")
                 continue
-            w = _weight_text(row.weight, 6)
             out.append(
-                f"{code:<7} {row.tt1 - row.otc:7.3f} {row.tt2:7.3f} {w} {row.phase}"
+                f"{code:<7} {row.tt1 - row.otc:.17g} {row.tt2:.17g} {w} {row.phase}"
             )
     return "".join(f"{line}\n" for line in out), len(table)
 
@@ -524,14 +529,11 @@ def relocate(
             wd,
             "station.dat",
             "".join(
-                f"{codes[k]:<7} {lat:12.6f} {lon:12.6f} {_value(z):9.1f}\n"
+                f"{codes[k]:<7} {lat:.17g} {lon:.17g} {_value(z):.17g}\n"
                 for k, lat, lon, z in zip(
                     keys, stas["latitude"], stas["longitude"], elevation, strict=True
                 )
             ),
-        )
-        _write(
-            wd, "event.dat", "".join(f"{_event_line(e)}\n" for e in events.itertuples())
         )
         files = {"event": "event.dat", "station": "station.dat"}
         if use_catalog and catalog_dt is None:
@@ -561,6 +563,11 @@ def relocate(
                 files["cc"] = "dt.cc"
         if "ct" not in files and "cc" not in files:
             raise ValueError("no differential time data to relocate with")
+        # After ph2dt, which writes an event.dat of its own, with coordinates
+        # rounded to 1e-4 degrees and depths to 1 m.
+        _write(
+            wd, "event.dat", "".join(f"{_event_line(e)}\n" for e in events.itertuples())
+        )
         data = (
             "both"
             if "ct" in files and "cc" in files

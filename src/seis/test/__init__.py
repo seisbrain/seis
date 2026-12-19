@@ -1,7 +1,7 @@
 """
 The self-test, and test helpers for the bindings.
 
-`test()` runs a small case through every program in a few seconds, to
+`test()` runs short checks of most programs in a few seconds, to
 check an installation without the test suite:
 
 ```python

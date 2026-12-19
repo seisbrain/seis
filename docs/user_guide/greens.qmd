@@ -2,7 +2,7 @@
 title: "Synthetic seismograms from Green's functions"
 ---
 
-`seis.greens` turns a store of Green's functions into synthetic seismograms for moment tensors and forces at stations. A store holds basis traces on a grid of source depth, receiver depth and distance; an engine computes it once, and `greens.seismograms` reads from it for any source and station. `greens.wholespace` is the exact solution in a homogeneous whole space, useful for tests and for short distances at depth. How a store is laid out is in [About Green's-function stores](../about/greens.qmd).
+`seis.greens` turns a store of Green's functions into synthetic seismograms for moment tensors and forces at stations. A store holds basis traces on a grid of source depth, receiver depth and distance; an engine computes it once, and `greens.seismograms` reads from it for any source and station. `greens.wholespace` is the exact solution in a homogeneous whole space, useful for tests and for short distances at depth; for a layered model, compute the store with [QSEIS](qseis.qmd) or [hspec96](hspec96.qmd). How a store is laid out is in [About Green's-function stores](../about/greens.qmd).
 
 ## Compute a store
 

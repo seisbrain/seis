@@ -8,6 +8,8 @@ import sys
 from collections import Counter
 
 import numpy as np
+import pandas as pd
+import pyarrow as pa
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -280,6 +282,35 @@ def test_validation(grids, picks):
     del no_phase.attrs["phase"]
     with pytest.raises(ValueError, match="phase None"):
         run(g=[no_phase])
+
+
+def test_text_inputs_of_every_kind(grids, picks):
+    """Station, phase and instrument codes go in as lists, numpy arrays,
+    pandas ``str`` Series or pyarrow arrays, with the same result (delays
+    and the warnings read them too); a missing value is refused by name."""
+    kw = dict(grids=grids, search_grid=SEARCH)
+    text = {
+        "station": [str(s) for s in picks["station"]],
+        "phase": [str(p) for p in picks["phase"]],
+    }
+    text["instrument"] = ["?"] * len(text["station"])
+    kw["delays"] = [(text["station"][0], text["phase"][0], 0.01)]
+    text["phase"][1] = "$X"  # (dropped, and named by the warning)
+    with pytest.warns(nll.PickSkippedWarning):
+        expected = nll.locate_arrays(**{**picks, **text}, **kw)
+
+    def series(v):
+        return pd.Series(v, index=range(len(v), 0, -1))
+
+    for make in (np.array, series, pa.array):
+        columns = {k: make(v) for k, v in text.items()}
+        with pytest.warns(nll.PickSkippedWarning, match=r"\(\$X 1\)"):
+            out = nll.locate_arrays(**{**picks, **columns}, **kw)
+        np.testing.assert_array_equal(out["hypocenter"], expected["hypocenter"])
+        np.testing.assert_array_equal(out["arrival_pick"], expected["arrival_pick"])
+    for name, values in text.items():
+        with pytest.raises(ValueError, match=f"^{name} must not hold missing"):
+            nll.locate_arrays(**{**picks, **text, name: [None, *values[1:]]}, **kw)
 
 
 def test_delays_must_name_a_label(grids, picks):

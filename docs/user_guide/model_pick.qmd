@@ -1,0 +1,181 @@
+---
+title: "Deep-learning pickers"
+---
+
+`pick.model_pick`, `pick.model_detection` and `pick.model_characteristic` run PhaseNet [@zhu2019phasenet] and EQTransformer [@mousavi2020eqtransformer] with SeisBench's pretrained weights [@woollam2022seisbench] and give their picks, detections and probabilities as seis tables and streams. seis runs the networks itself, so neither SeisBench nor PyTorch is needed, and the picks are SeisBench's. Background, validation and licences: [About the deep-learning pickers](../about/model_pick.qmd).
+
+The weights are downloaded on first use (1 to 2 MB each, see [Weights](#weights)), so the docs show the output of a run rather than run the examples.
+
+## Pick, associate and locate
+
+`pick.model_pick(st, "phasenet")` returns a pick table that goes straight to Octo and a locator. The stream is raw waveforms at any sampling rate: the model filters it where its weights define a filter, resamples it to the model's rate, and cuts it into overlapping windows.
+
+```python
+import seis.associate.octo as octo
+import seis.locate.hypoinverse as hypo
+from seis import examples, pick
+
+# Synthetic 3-component records of 4 events at 10 stations, with known arrivals.
+data = examples.make_source(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
+st = data.stream
+
+picks = pick.model_pick(st, "phasenet", p_threshold=0.1, s_threshold=0.1)
+picks[["time", "station", "phase_hint", "strength"]].head()
+```
+
+```
+                           time station phase_hint  strength
+0 2024-05-01 12:00:35.009474049    S009          P  0.374269
+1 2024-05-01 12:00:35.229474049    S008          P  0.797822
+2 2024-05-01 12:00:36.399474049    S009          S  0.233284
+3 2024-05-01 12:00:36.769474049    S008          S  0.212324
+4 2024-05-01 12:00:37.779474049    S003          P  0.446858
+```
+
+```python
+events = octo.associate(picks, data.inventory, data.model)
+located = hypo.locate(events, data.inventory, data.model)
+print(len(located.events), "events,", len(located.picks), "picks")
+```
+
+```
+4 events, 78 picks
+```
+
+The table has the columns of `seis.pick.seisbench.picks_table()`: the shared pick schema, plus `strength` (the model's probability at the pick) and `start_time` and `end_time` (where the probability rose above the threshold and fell below half of it). The model picks an instrument's components together, so `channel` is empty; the associator and locators take the station's coordinates.
+
+## Keywords
+
+Every keyword has the default of the weights, as SeisBench sets it:
+
+| Keyword | Meaning |
+|---|---|
+| `p_threshold`, `s_threshold` | The probability a pick needs. |
+| `detection_threshold` | The probability a detection needs (EQTransformer, `model_detection`). |
+| `overlap` | The overlap of consecutive windows (s). |
+| `blinding` | The prediction left out at the start and the end of each window (s, s). |
+| `stacking` | `"avg"` or `"max"`: how overlapping windows are combined. |
+| `strict` | Annotate only where every component has data; else a missing component is zeros. |
+| `flexible_horizontal_components` | Take components 1 and 2 for N and E. |
+| `zerophase_resample` | A zero-phase anti-alias filter before decimating. |
+| `batch_size` | Windows in memory at once; no effect on the result. |
+
+SeisBench's own names (`P_threshold`) raise `TypeError` naming seis's. `pick.weights.info(model, weights)["defaults"]` lists a weight's defaults.
+
+## Weights {#weights}
+
+`weights=` picks the pretrained weights (default `"original"`, the model's authors' own). `pick.weights.available()` lists them:
+
+```python
+pick.weights.available()[["model", "weights", "sampling_rate", "training_data", "cached"]]
+```
+
+```
+            model                   weights  sampling_rate                                        training_data  cached
+0        phasenet                    aq2009          100.0            AQ2009, the 2009 L'Aquila sequence (INGV)   False
+1        phasenet                    diting           50.0                  DiTing, a Chinese benchmark dataset   False
+2        phasenet                      ethz          100.0              ETHZ, Swiss Seismological Service picks   False
+...
+9        phasenet                  original          100.0                    Northern California picks (NCEDC)    True
+...
+21  eqtransformer                  original          100.0               STEAD, the Stanford Earthquake Dataset    True
+22  eqtransformer  original_nonconservative          100.0               STEAD, the Stanford Earthquake Dataset   False
+...
+```
+
+`pick.weights.info()` tells what a weight is, what it needs and what to cite:
+
+```python
+info = pick.weights.info("phasenet", "instance")
+info["training_data"], info["citations"], info["defaults"]["p_threshold"]
+```
+
+```
+('INSTANCE, the Italian dataset',
+ ('zhu2019phasenet', 'woollam2022seisbench', 'munchmeyer2022picker', 'michelini2021instance'),
+ 0.08639824281948567)
+```
+
+Cite the model, SeisBench and the weight's training data: `seis citations` finds the functions you used, and the keys of `info["citations"]` are in `seis.citations`. `info["licence"]` gives the weight's licence; [About the deep-learning pickers](../about/model_pick.qmd#weights-and-licences) has them all.
+
+A weight is one file, which goes to `~/.cache/seis/models` (or `$XDG_CACHE_HOME/seis/models`; `$SEIS_CACHE/models` when `SEIS_CACHE` is set), checked against the SHA-256 seis pins. Cached files are readable as your umask allows, so one `SEIS_CACHE` on shared storage can serve a group. For a machine without internet access, fetch the weights beforehand, or copy the file the error names into the directory it names:
+
+```python
+pick.weights.fetch("eqtransformer", "original")  # the directory of its file
+```
+
+## Detections
+
+EQTransformer also detects events: `pick.model_detection` gives a table of event windows in the pick table's columns, without phase hints. `time` and `start_time` are a detection's start, `end_time` its end and `strength` its peak probability. PhaseNet has no detection output and raises `ValueError`.
+
+```python
+detections = pick.model_detection(st, "eqtransformer")
+detections[["time", "end_time", "station", "strength"]].head(3)
+```
+
+```
+                           time                      end_time station  strength
+0 2024-05-01 12:00:39.739474049 2024-05-01 12:00:46.349474049    S005   0.77603
+```
+
+## Probabilities
+
+`pick.model_characteristic` returns the model's probabilities as a Stream, one trace per instrument and output, named as SeisBench names them: `PhaseNet_P`, `PhaseNet_S`, `PhaseNet_N` (noise); `EQTransformer_P`, `EQTransformer_S`, `EQTransformer_Detection`.
+
+```python
+cf = pick.model_characteristic(st, "phasenet")
+print(cf.select(station="S000")[:3])
+```
+
+```
+3 Trace(s) in Stream:
+XX.S000..PhaseNet_N | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z | 100.0 Hz, 7499 samples
+XX.S000..PhaseNet_P | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z | 100.0 Hz, 7499 samples
+XX.S000..PhaseNet_S | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z | 100.0 Hz, 7499 samples
+```
+
+## Messy streams
+
+Gaps split a trace; overlapping traces of one channel merge where their samples agree. An instrument is the traces of one network, station and location code, so two location codes at one station are two instruments, each with its own picks. What SeisBench warns about comes as a `pick.ModelInputWarning`, one per kind, so each can be filtered on its own:
+
+- `pick.ModelDataSkippedWarning`: parts shorter than the model's window (not annotated), and overlapping traces that disagree (left out).
+- `pick.ModelPreprocessingWarning`: a band-pass that reaches a trace's Nyquist frequency (applied as a high-pass).
+- `pick.ModelComponentsWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
+
+By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. Pass `strict=True` to annotate only where every component is recorded.
+
+## Windows as arrays
+
+The `_arrays` forms take windows of data that are already at the model's rate and in its component order, `(n, components, samples)`: 3001 samples for PhaseNet, 6000 for EQTransformer (`pick.weights.info()`'s `component_order`, `sampling_rate` and `window`). Each window is normalised and run through the network once; nothing is filtered, resampled or stacked.
+
+```python
+import numpy as np
+
+order = pick.weights.info("phasenet")["component_order"]  # "ENZ" for the original
+x = np.stack([st.select(station="S000", component=c)[0].data[:3001] for c in order])
+out = pick.model_characteristic_arrays(x, "phasenet")
+out["probability"].shape, out["label"].to_pylist()
+```
+
+```
+((1, 3, 3001), ['N', 'P', 'S'])
+```
+
+`pick.model_pick_arrays` and `pick.model_detection_arrays` trigger on them and return a dict of arrays: the window's index, the phase (picks), and the times in seconds from the window's first sample.
+
+## SeisBench models
+
+A SeisBench model object runs through SeisBench and PyTorch (`pip install 'seis[seisbench]'`) with the same keywords and gives the same table, useful for models seis does not run and for weights of your own:
+
+```python
+import seisbench.models as sbm
+
+model = sbm.PhaseNet.from_pretrained("original")
+same = pick.model_pick(st, model, p_threshold=0.1, s_threshold=0.1)
+```
+
+[SeisBench's pickers](seisbench.qmd) has more on SeisBench's own objects.
+
+Every function: [API reference](../reference/index.qmd#deep-learning-pickers).
+
+## References

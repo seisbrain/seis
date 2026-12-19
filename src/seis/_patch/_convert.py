@@ -138,8 +138,14 @@ def to_obspy(patch):
             "at most one other"
         )
     time = patch.get_coord("time")
+    if time.step_exact is None and len(time) < 2:
+        raise ValueError(
+            f"to_obspy: {len(time)} samples along time give no sampling rate"
+        )
     if time.step_exact is None or (len(time) and time.dtype.kind != "M"):
         raise ValueError("to_obspy: the time of the patch is not evenly sampled")
+    if time.step_exact <= 0:
+        raise ValueError("to_obspy: the times of the patch decrease")
     header = {"sampling_rate": float(1 / time.step_exact)}
     if len(time):
         header["starttime"] = obspy.UTCDateTime(ns=int(time.values[0].astype("i8")))
@@ -194,9 +200,11 @@ def from_obspy(cls, obj):
     if not 0 < first.sampling_rate < np.inf:
         raise ValueError(f"from_obspy: a sampling rate of {first.sampling_rate} Hz")
     step = 10**9 / Fraction(*_bindings.simplest_fraction(first.sampling_rate))
-    # (the engine keeps count * denominator in 64 bits; what this leaves out
-    # of a long trace of an odd rate is below a nanosecond at its end)
-    step = step.limit_denominator(2**61 // max(first.npts, 1))
+    # (the engine keeps count * denominator in 64 bits, and a spool the
+    # numerator; what this leaves out of a long trace of an odd rate is about
+    # a nanosecond at its end)
+    most = min(2**61 // max(first.npts, 1), int(2**61 / step))
+    step = step.limit_denominator(max(most, 1))
     # Half a nanosecond past the start: rounded, as ObsPy's times are, where
     # a grid's labels are rounded down. (An exact half goes up; ObsPy rounds
     # it to even.)

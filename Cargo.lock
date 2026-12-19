@@ -1592,6 +1592,7 @@ dependencies = [
  "seis-taup",
  "seis-waveform",
  "seis-xcorr",
+ "seis-xml",
 ]
 
 [[package]]

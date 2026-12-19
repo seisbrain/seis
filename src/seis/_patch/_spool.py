@@ -122,7 +122,24 @@ class Spool:
         -------
         Spool
             One patch for each stretch without gaps. Overlapping samples
-            are kept once. Patches of different dtypes do not join.
+            are kept once. Patches of different dtypes stay apart, and
+            patches without samples are left out.
+
+        Raises
+        ------
+        ValueError
+            If patches that follow one another differ in an attr. The parts
+            of one recording can differ in ``mseed_encoding`` or
+            ``mseed_record_length``, where the digitizer's settings were
+            changed; clear it first, as in the example.
+
+        Examples
+        --------
+        ```python
+        joined = spool.chunk(time=None)
+        patches = [patch.update_attrs(mseed_encoding=None) for patch in spool]
+        joined = seis.Spool(patches).chunk(time=None)
+        ```
         """
         if len(dims) != 1:
             raise TypeError("chunk takes one dimension, as chunk(time=None)")
@@ -193,6 +210,18 @@ class Spool:
         """
         return cls(Patch.from_obspy(trace) for trace in stream)
 
+    def __eq__(self, other) -> bool:
+        """Whether the two hold equal patches in the same order, as DASCore
+        compares spools: no file is read, patches of files are compared by
+        what they are read from."""
+        if not isinstance(other, Spool):
+            return NotImplemented
+        return len(self) == len(other) and all(
+            a._equals(b, read=False) for a, b in zip(self, other, strict=True)
+        )
+
+    __hash__ = None  # holds patches
+
     def __reduce__(self):
         return Spool, (list(self),)
 
@@ -222,8 +251,11 @@ def spool(obj) -> Spool:
     Raises
     ------
     seis.exceptions.FormatError
-        If no reader knows the format of a file. DASCore may know it:
+        If no reader knows the format of a file, or reads its sampling
+        rate. ObsPy or DASCore may read it: ``seis.spool(seis.read(path))``,
         ``seis.spool(dascore.spool(path))``.
+    FileNotFoundError
+        If there is no such file.
 
     Examples
     --------
@@ -270,4 +302,5 @@ def _read(paths: list) -> Spool:
                 f"{path} is a directory; give its files, as "
                 "seis.spool(sorted(pathlib.Path(folder).glob('*.mseed')))"
             )
+        open(path, "rb").close()  # a missing file is refused by its name
     return Spool._of(_bindings.Spool.read(paths))

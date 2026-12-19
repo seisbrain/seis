@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numbers
+import operator
 from collections.abc import Iterator, Mapping
 from fractions import Fraction
 
@@ -275,29 +277,22 @@ def get_coord(
         return data
     if shape is not None:
         shape = (shape,) if np.ndim(shape) == 0 else tuple(shape)
-        shape = [int(n) for n in shape]
+        shape = [operator.index(n) for n in shape]
+        if any(n < 0 for n in shape):
+            raise ValueError(f"shape: {shape} has a negative number of labels")
     if data is not None:
         data = _labels(data)
         if not isinstance(data, np.ndarray):
             return Coord._of(_bindings.Coord.text(data))
     raw = _bindings.Coord.make(
         data,
-        start=_time(start),
-        stop=_time(stop),
+        start=start,
+        stop=stop,
         step=step,
         shape=shape,
         units=None if units is None else str(units),
     )
     return Coord._of(raw)
-
-
-def _time(value):
-    """A time given as text as ``datetime64[ns]``; anything else as it is."""
-    if not isinstance(value, str):
-        return value
-    from seis.core.times import to_datetime64
-
-    return to_datetime64([value])[0]
 
 
 def _labels(data):
@@ -315,11 +310,19 @@ def _labels(data):
         if array.ndim != 1:
             raise ValueError(f"text labels lie along one dimension, not {array.ndim}")
         return array.tolist()
-    if kind in "OM" and array.dtype != "M8[ns]":
+    if kind == "O":  # numbers are what they are; seconds are never guessed
+        array = np.array(array.tolist())
+        if any(isinstance(v, str) for v in array.flat):
+            raise ValueError("text labels must not be missing or beside others")
+        if array.dtype.kind == "O" and any(
+            isinstance(v, numbers.Number) for v in array.flat
+        ):
+            raise ValueError("labels: numbers beside None or others; use NaN for None")
+    if array.dtype.kind in "OM" and array.dtype != "M8[ns]":
         from seis.core.times import to_datetime64
 
         return to_datetime64(array)
-    return array.astype("m8[ns]") if kind == "m" else array
+    return array.astype("m8[ns]") if array.dtype.kind == "m" else array
 
 
 def _named(coords, dims: tuple[str, ...], shape: tuple[int, ...]) -> list:

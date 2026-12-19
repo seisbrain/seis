@@ -35,6 +35,7 @@ seis-stationxml = { path = "../seis-stationxml" }
 seis-taup = { path = "../seis-taup" }
 seis-waveform = { path = "../seis-waveform" }
 seis-xcorr = { path = "../seis-xcorr" }
+seis-xml = { path = "../seis-xml" }
 arrow-array = { version = "60.1", features = ["ffi"] }
 arrow-buffer = "60.1"
 arrow-data = { version = "60.1", features = ["ffi"] }

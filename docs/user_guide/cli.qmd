@@ -6,7 +6,7 @@ seis installs one command, `seis`, with a subcommand per tool. `seis --help` lis
 
 | Command | What it does |
 |---|---|
-| `seis test` | Checks the installation: a small case through every program in a few seconds, with a table of the results. Exits with status 1 if a check failed. The same as `seis.test.test()` in Python. |
+| `seis test` | Checks the installation: short checks of most programs in a few seconds, with a table of the results. Exits with status 1 if a check failed. The same as `seis.test.test()` in Python. |
 | `seis citations` | Lists what to cite for the seis functions a project uses: the original programs, their papers and the methods, with the files and lines that need each. See [Cite what you use](citations.qmd). |
 | `seis benchmark` | Times seis against the programs it rewrites on the same inputs, prints a summary and writes the timings (one CSV per program and `machine.json`). See [Benchmarks](../benchmarks/index.qmd). |
 
@@ -28,7 +28,7 @@ seis benchmark --quick --seis-only              # seis alone, skip the originals
 
 | Option | Meaning |
 |---|---|
-| `--program NAME ...` | The programs to run (default all): `waveform`, `inventory`, `xcorr`, `cluster`, `dvv`, `pick`, `polarity`, `octo`, `hypoinverse`, `nonlinloc`, `growclust`, `hypodd`, `hash`, `source`. |
+| `--program NAME ...` | The programs to run (default all): `waveform`, `inventory`, `xcorr`, `cluster`, `dvv`, `pick`, `polarity`, `octo`, `real`, `hypoinverse`, `nonlinloc`, `growclust`, `hypodd`, `hash`, `isola`, `source`, `taup`. |
 | `--quick` | The small sizes of each case, 2 repetitions. |
 | `--sizes N,N` | These input sizes for every case, in each case's unit. |
 | `--threads N,N` | seis's thread counts (default 1 and all CPUs, and 1, 2, 4, 8 and 16 at the realistic size). |

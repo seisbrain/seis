@@ -57,6 +57,7 @@ PROGRAMS = {
     "seis.associate.octo": {"munchmeyer2024pyocto"},
     "seis.associate.real": {"zhang2019real"},
     "seis.waveform": {*_bib.OBSPY, "virtanen2020"},
+    "seis.inventory": {*_bib.OBSPY},
     "seis.source": {"satriano2024sourcespec", "hutton1987"},
     "seis.source.isola": {
         "sokos2008",
@@ -67,12 +68,16 @@ PROGRAMS = {
         "vackar2017",
     },
     "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},
+    "seis.greens": {"aki2002"},
+    "seis.greens.qseis": {"wang1999"},
+    "seis.greens.hspec96": {"herrmann2013cps", "bouchon1981", "wang1980"},
 }
 #: For packages of several methods: the functions that carry the papers.
 FUNCTIONS = {
     "seis.pick": ["filterpicker", "trigger", "baer", "model_pick"],
     "seis.waveform": ["Stream", "Trace", "read"],
     "seis.source": ["spectra", "local_magnitudes"],
+    "seis.greens.hspec96": ["compute"],
 }
 
 

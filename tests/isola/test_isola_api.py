@@ -22,6 +22,7 @@ from isola_helpers import (
     dataset,
     records,
 )
+from shared import slow
 
 import seis
 import seis.source.isola as isola
@@ -544,6 +545,7 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
     assert message.count("8e9") == 2 and f"on {asked[-1]} distances" in message
 
 
+@slow  # half a minute; test_store_beyond_hspec96s_limit fakes the refusal
 def test_regional_store_at_1_hz(monkeypatch):
     """20 stations 10 to 300 km away, a 5 x 5 grid at 2 km, 11 depths
     from 4 km, 0.1 Hz, records at 1 Hz and 300 s: the store hspec96

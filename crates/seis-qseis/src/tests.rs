@@ -3,6 +3,7 @@
 //! thread-count determinism.
 
 use super::*;
+use seis_testsupport::on_threads;
 
 /// The whole space of the tests: vp, vs (m/s), density (kg/m³).
 const VP: f64 = 6000.0;
@@ -394,13 +395,7 @@ fn thread_count_does_not_change_results() {
         ..Params::default()
     };
     for params in [Params::default(), transforms] {
-        let run = |threads| {
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap()
-                .install(|| crust_run(&[8000.0, 20000.0], &params).unwrap())
-        };
+        let run = |threads| on_threads(threads, || crust_run(&[8000.0, 20000.0], &params).unwrap());
         let one = run(1);
         assert_eq!(one, run(4));
         assert_eq!(one, run(7));
@@ -782,7 +777,7 @@ fn invalid_requests() {
         },
         &p,
     );
-    assert!(matches!(too_many, Err(QseisError::TooLarge { .. })));
+    assert!(matches!(too_many, Err(QseisError::Limit(_))));
     let distances: Vec<f64> = (1..=2000).map(|i| i as f64 * 1e3).collect();
     let spectrum = compute(
         &m,
@@ -796,9 +791,7 @@ fn invalid_requests() {
         },
         &p,
     );
-    assert!(
-        matches!(spectrum, Err(QseisError::TooLarge { what, .. }) if what.contains("frequencies"))
-    );
+    assert!(matches!(spectrum, Err(QseisError::Limit(e)) if e.name.contains("frequencies")));
     // a wavenumber step of π / 1.4e9 m (a far distance's step, without its
     // long settling time)
     let fine = |params: Params| {
@@ -827,7 +820,7 @@ fn invalid_requests() {
         ..p
     });
     assert!(
-        matches!(&wavenumbers, Err(QseisError::TooLarge { what, .. }) if what.contains("per frequency")),
+        matches!(&wavenumbers, Err(QseisError::Limit(e)) if e.name.contains("per frequency")),
         "{wavenumbers:?}"
     );
     // 700 000 wavenumbers (up to 4.4e-3 / m, π / 5e8 m apart) at 60
@@ -848,7 +841,7 @@ fn invalid_requests() {
         },
     );
     assert!(
-        matches!(&bessel, Err(QseisError::TooLarge { what, .. }) if what.contains("Bessel")),
+        matches!(&bessel, Err(QseisError::Limit(e)) if e.name.contains("Bessel")),
         "{bessel:?}"
     );
 }
@@ -954,7 +947,7 @@ fn too_many_sublayers() {
         ..Params::default()
     };
     let err = compute(&model, &[1e3], &[0.0], &[1e4], &[0], SAMPLING, &params).unwrap_err();
-    assert!(matches!(err, QseisError::TooLarge { what, .. } if what.contains("sublayers")));
+    assert!(matches!(err, QseisError::Limit(e) if e.name.contains("sublayers")));
 }
 
 mod properties {
@@ -993,8 +986,7 @@ mod properties {
                 Ok(out) => {
                     prop_assert!(out.data.iter().all(|v| v.is_finite()));
                     prop_assert_eq!(&out.static_, &out.data.index_axis(ndarray::Axis(4), 63));
-                    let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-                    prop_assert_eq!(out, one.install(run).unwrap());
+                    prop_assert_eq!(out, on_threads(1, run).unwrap());
                 }
                 Err(e) => {
                     // Only a receiver inside the fluid, a window too short or
@@ -1353,7 +1345,7 @@ fn first_p_times_are_the_runs() {
     assert!(message(err.unwrap_err()).contains("dt must be"));
     let many: Vec<f64> = (0..1000).map(f64::from).collect();
     let err = first_p_times(&crust(), &many, &many, &many, &Params::default(), None);
-    assert!(matches!(err, Err(QseisError::TooLarge { .. })));
+    assert!(matches!(err, Err(QseisError::Limit(_))));
 }
 
 #[test]
@@ -1369,7 +1361,7 @@ fn far_and_large_requests() {
     let depths: Vec<f64> = (0..2000).map(|i| i as f64).collect();
     let all: Vec<usize> = (0..COMPONENTS.len()).collect();
     let big = compute(&m, &depths, &depths, &[1e4], &all, SAMPLING, &p).unwrap_err();
-    assert!(matches!(big, QseisError::TooLarge { what, .. } if what.contains("output")));
+    assert!(matches!(big, QseisError::Limit(e) if e.name.contains("output")));
     let wavelet = Params {
         wavelet_duration_samples: Some(200.0),
         legacy_qseis: true,
@@ -1864,13 +1856,13 @@ fn long_late_windows_are_bounded() {
     // 10000 s: 6.2 million wavenumbers at 50 Hz
     let long = run(1_000_001);
     assert!(
-        matches!(&long, Err(QseisError::TooLarge { what, .. }) if what.contains("per frequency")),
+        matches!(&long, Err(QseisError::Limit(e)) if e.name.contains("per frequency")),
         "{long:?}"
     );
     // 1000 s: 740 000 wavenumbers at 65 536 frequencies
     let work = run(100_001);
     assert!(
-        matches!(&work, Err(QseisError::TooLarge { what, .. }) if what.contains("work of a run")),
+        matches!(&work, Err(QseisError::Limit(e)) if e.name.contains("work of a run")),
         "{work:?}"
     );
 }

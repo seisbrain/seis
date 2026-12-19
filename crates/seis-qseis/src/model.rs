@@ -2,6 +2,8 @@
 //! division of gradient layers into homogeneous sublayers and the layers
 //! of one run (QSEIS's `qsgetinp`, `qssublay` and `qslayer`).
 
+use seis_check::check_size;
+
 use crate::{MAX_SUBLAYERS, Params, QseisError, Result, invalid};
 
 /// Earth radius in m (QSEIS's `rr0`).
@@ -505,13 +507,12 @@ fn sublayers(
             1
         };
         let i0 = ivp.max(ivs).max(iro);
-        if out.h.len() + i0 >= MAX_SUBLAYERS {
-            return Err(QseisError::TooLarge {
-                what: "the number of sublayers",
-                value: out.h.len() + i0,
-                limit: MAX_SUBLAYERS,
-            });
-        }
+        // (And the half-space below.)
+        check_size(
+            "the number of sublayers",
+            out.h.len() + i0 + 1,
+            MAX_SUBLAYERS,
+        )?;
         let dh = dz / i0 as f64;
         let grad = |v: &[f64]| (v[b] - v[a]) / dz;
         for j in 1..=i0 {

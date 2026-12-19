@@ -181,7 +181,7 @@ origins = tables.origins.query("preferred").sort_values("time")
 origins[["event_id", "latitude", "longitude", "depth"]].head(3)
 ```
 
-Pass tables between programs, then `core.to_catalog(tables)` at the end. `core.concat_tables([...])` joins the tables of several catalogs (monthly files, say) and `tables.select(event_ids)` keeps some events, every table at once. Uncertainties carry their confidence level: 68.27 for one sigma, 95 for HypoDD, 50 for GrowClust's bootstrap MAD; HASH converts them to standard deviations and takes one without a level as one sigma. The tables, their columns, units and ids are described in [`seis.core.EventTables`](../reference/core.EventTables.qmd). The [Tutorial](workflow.qmd) builds them from your own DataFrames.
+Pass tables between programs, then `core.to_catalog(tables)` at the end. `core.concat_tables([...])` joins the tables of several catalogs (monthly files, say) and `tables.select(event_ids)` keeps some events, every table at once. Uncertainties carry their confidence level: 68.27 for one sigma, 95 for HypoDD, 50 for GrowClust's bootstrap MAD; HASH, NonLinLoc and polarity analysis convert them to standard deviations and take one without a level as one sigma. The tables, their columns, units and ids are described in [`seis.core.EventTables`](../reference/core.EventTables.qmd). The [Tutorial](workflow.qmd) builds them from your own DataFrames.
 
 ## Warnings
 

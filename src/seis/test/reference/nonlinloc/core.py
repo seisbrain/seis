@@ -200,9 +200,10 @@ def write_observations(path, catalog, picks, lookup, default_uncertainty) -> tup
                     (coords.depth or 0.0) / 1000.0,
                 ),
             )
-            # seis.locate.nonlinloc.locate's rule: the shared derived uncertainty;
-            # missing (NaN) or 0 takes the default, an infinite or negative
-            # value leaves the pick out
+            # seis.locate.nonlinloc.locate's rule: the shared derived
+            # uncertainty as one standard deviation (pick_table); missing (NaN)
+            # or 0 takes the default, an infinite or negative value leaves the
+            # pick out
             unc = row.uncertainty
             if (
                 unc is not None

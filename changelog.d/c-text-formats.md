@@ -2,7 +2,7 @@
 
 - GrowClust's fixed-column files read a number with an exponent and no decimal point as Fortran does: the field's implied decimals apply before the exponent, so `12D2` in an `f4.2` field is 12 (it read as 1200).
 - GrowClust's fixed-column files count columns in characters, as HASH's and Hypoinverse's do, so a line with a character outside ASCII keeps its columns (each byte of the character took one).
-- The text readers of `seis-growclust` also end a line at a lone CR, the classic Mac OS line end (`seis_core::text::lines`). Only the Rust crate and the private binding were affected: seis's Python readers decode every line end to `\n` first.
+- The text readers of `seis-growclust`, `seis-nonlinloc`, `seis-real` and `seis-core`'s grid headers also end a line at a lone CR, the classic Mac OS line end (`seis_core::text::lines`). Only the Rust crates and the private bindings were affected: seis's Python readers decode every line end to `\n` first.
 
 ### Changed
 

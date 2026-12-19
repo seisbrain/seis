@@ -676,7 +676,7 @@ impl Control {
 /// The statement lines of control text: `(line number, trimmed line)`,
 /// without blank lines and comment lines.
 fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.lines()
+    seis_core::text::lines(text)
         .enumerate()
         .map(|(i, l)| (i + 1, l.trim()))
         .filter(|(_, t)| !t.is_empty() && !t.starts_with('#'))
@@ -733,6 +733,8 @@ LOCTOPO_SURFACE topo.grd 1
     fn parse_and_format() {
         let c = Control::parse(TEXT).unwrap();
         assert_eq!(c.statements.len(), 28);
+        // a lone CR ends a line too
+        assert_eq!(Control::parse(&TEXT.replace('\n', "\r")).unwrap(), c);
         let l = c.all("LAYER").nth(1).unwrap();
         assert_eq!(l.get("vp_grad"), Some(&Value::Float(0.04)));
         let other = c.last("LOCTOPO_SURFACE").unwrap();

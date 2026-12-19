@@ -6,6 +6,7 @@ use crate::cfmt::{e, lg};
 use crate::locate::{EventLocation, Status, stats::qml_confidence_ellipsoid};
 use crate::obs::Arrival;
 use seis_core::geo::fold180;
+use seis_core::text::lines;
 use seis_core::time::{CivilTime, days_from_civil};
 
 /// Run metadata written to a hyp file.
@@ -201,9 +202,7 @@ pub fn format_hyp(loc: &EventLocation, picks: &[Arrival], meta: &HypMeta, legacy
 
 /// Numeric value of `key` on the hyp line starting with `tag`.
 pub fn value(text: &str, tag: &str, key: &str) -> Option<f64> {
-    let line = text
-        .lines()
-        .find(|l| l.split_whitespace().next() == Some(tag))?;
+    let line = lines(text).find(|l| l.split_whitespace().next() == Some(tag))?;
     let t: Vec<&str> = line.split_whitespace().collect();
     let i = t.iter().position(|w| *w == key)?;
     t.get(i + 1)?.parse().ok()
@@ -269,7 +268,7 @@ pub fn parse_hyp(text: &str) -> crate::Result<Vec<HypEvent>> {
     let mut out = Vec::new();
     let mut cur: Option<HypEvent> = None;
     let mut in_phase = false;
-    for (n, line) in text.lines().enumerate() {
+    for (n, line) in lines(text).enumerate() {
         let n = n + 1;
         let t = line.trim();
         let tag = t.split_whitespace().next().unwrap_or("");
@@ -359,7 +358,7 @@ pub fn parse_hyp(text: &str) -> crate::Result<Vec<HypEvent>> {
         }
     }
     if cur.is_some() {
-        return Err(err(text.lines().count(), "missing END_NLLOC".into()));
+        return Err(err(lines(text).count(), "missing END_NLLOC".into()));
     }
     Ok(out)
 }
@@ -407,6 +406,10 @@ END_NLLOC
     fn parse() {
         let ev = parse_hyp(HYP).unwrap();
         assert_eq!(ev.len(), 2);
+        // a lone CR ends a line too
+        let cr = HYP.replace('\n', "\r");
+        assert_eq!(format!("{:?}", parse_hyp(&cr).unwrap()), format!("{ev:?}"));
+        assert_eq!(value(&cr, "QUALITY", "Nphs"), Some(12.0));
         let e = &ev[0];
         assert_eq!(
             (e.status.as_str(), e.file_root.as_str()),

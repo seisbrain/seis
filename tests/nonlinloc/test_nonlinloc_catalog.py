@@ -23,6 +23,7 @@ from shared import Unreadable
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.core import warnings as aw
+from seis.core.stations import channel_table
 from seis.locate import nonlinloc as nll
 
 #: Fast location parameters; every test compares runs with equal ones.
@@ -632,6 +633,35 @@ def test_delays_by_station_code_as_hypoinverse(synthetic, two):
     for key in (f"{net}_{code}_--", "NOPE", f"ZZ.{code}"):
         with pytest.raises(ValueError, match=f"not among the stations: {key}"):
             nll.locate(two, ds.inventory, ds.model, delays=[(key, "P", 0.3)], **KW)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+@pytest.mark.parametrize("column", ["latitude", "longitude"])
+def test_a_station_without_coordinates_is_left_out(synthetic, two, column, value):
+    """It takes no part in centring or sizing the grids, with picks or
+    without: the locations are those without the station. A delay may still
+    name it."""
+    ds = synthetic
+    table = channel_table(ds.inventory)
+    code = two[0].picks[0].waveform_id.station_code
+    at = table["station"] == code
+    masked = table.assign(**{column: table[column].mask(at, value)})
+    unpicked = two.copy()
+    for event in unpicked:
+        event.picks = [p for p in event.picks if p.waveform_id.station_code != code]
+
+    def locate(cat, stations, missing, **kw):
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            out = nll.locate(cat, stations, ds.model, **KW, **kw)
+        assert [w.category for w in record] == [nll.MissingStationWarning] * missing
+        origins = [e.preferred_origin() for e in out]
+        return [(hypocentre(o), errors(o)) for o in origins]
+
+    want = locate(two, table[~at], 1)
+    assert locate(two, masked, 1, delays=[(code, "P", 0.3)]) == want
+    # The sampled errors follow the event's random stream, which its picks set.
+    assert [h for h, _ in locate(unpicked, masked, 0)] == [h for h, _ in want]
 
 
 def test_delays_are_checked_before_the_catalog_is_read(synthetic):

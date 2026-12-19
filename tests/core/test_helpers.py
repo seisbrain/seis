@@ -1117,15 +1117,14 @@ class TestEpochs:
         "column, value",
         [("latitude", np.nan), ("latitude", np.inf), ("longitude", np.nan)],
     )
-    @pytest.mark.parametrize("program", ["nonlinloc", "hypoinverse", "hash", "octo"])
+    @pytest.mark.parametrize("program", ["hypoinverse", "hash", "octo"])
     def test_the_programs_leave_out_a_station_without_coordinates(
         self, program, column, value
     ):
         """Results, and the missing-station warning, are those without the
-        station: it neither stops the call nor enters the frame of the grids
-        or the stations' mean."""
+        station. (NonLinLoc's test is in `tests/nonlinloc`.)"""
         from seis.associate import octo
-        from seis.locate import hypoinverse, nonlinloc
+        from seis.locate import hypoinverse
         from seis.source import hash
 
         ds = make_synthetic(n_events=3, seed=1)
@@ -1140,15 +1139,8 @@ class TestEpochs:
                     out = octo.associate(picks, stations, ds.model)
                 elif program == "hash":
                     out = hash.focal_mechanisms(ds.catalog, stations, ds.model)
-                elif program == "hypoinverse":
-                    out = hypoinverse.locate(ds.catalog, stations, ds.model)
                 else:
-                    # (a delay's station must be listed, with coordinates or not)
-                    listed = table["station"][0] in set(stations["station"])
-                    delays = [(table["station"][0], "P", 0.1)] if listed else None
-                    out = nonlinloc.locate(
-                        ds.catalog, stations, ds.model, delays=delays
-                    )
+                    out = hypoinverse.locate(ds.catalog, stations, ds.model)
             kinds = [(w.category, str(w.message)) for w in record]
             assert sum(issubclass(c, aw.MissingStationWarning) for c, _ in kinds) == 1
             return T.to_tables(out), kinds

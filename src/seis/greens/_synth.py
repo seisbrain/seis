@@ -6,6 +6,7 @@ Synthetic seismograms from a layered store: `seismograms()`,
 from __future__ import annotations
 
 import math
+from functools import partial
 
 import numpy as np
 import obspy
@@ -345,9 +346,9 @@ def _coordinate(plan: _Plan, k: int, d: int) -> np.ndarray:
 # ------------------------------------------------------------- the core
 
 
-def _terms(sources: list[Source], dt: float):
-    """The terms of each source for the binding."""
-    g = _greens()
+def _terms(sources: list[Source], dt: float, quantity: str):
+    """The terms of each source for the binding, weighted for ``quantity``."""
+    weigh = partial(_greens().stf_weights, quantity=quantity)
     offsets, kinds, vectors, weight_offsets, weights = [0], [], [], [0], []
 
     def add(kind: int, vector, w: np.ndarray) -> None:
@@ -361,9 +362,9 @@ def _terms(sources: list[Source], dt: float):
     for s in sources:
         stf = s.source_time_function
         if isinstance(stf, np.ndarray):
-            w = g.stf_weights("rate", dt, values=stf, sampling_rate=s.sampling_rate)
+            w = weigh("rate", dt, values=stf, sampling_rate=s.sampling_rate)
         else:
-            w = g.stf_weights(stf, dt, duration=s.duration)
+            w = weigh(stf, dt, duration=s.duration)
         if s.moment_tensor is not None:
             add(0, s.moment_tensor, w)
         if s.force is not None and s.force.ndim == 1:
@@ -376,9 +377,7 @@ def _terms(sources: list[Source], dt: float):
                 add(
                     1,
                     unit,
-                    g.stf_weights(
-                        "history", dt, values=history, sampling_rate=s.sampling_rate
-                    ),
+                    weigh("history", dt, values=history, sampling_rate=s.sampling_rate),
                 )
         offsets.append(len(kinds))
     return (
@@ -437,7 +436,7 @@ def _run(
         _check_components(plan, used, sources)
     _warn_short(sources, _max_frequency(plan, used), dt)
     _warn_coarse(plan, used, sources, interpolation)
-    terms = _terms(sources, dt)
+    terms = _terms(sources, dt, quantity)
     n_groups = len(groups) - 1
     # Times relative to the earliest origin: an epoch clock would cost
     # the sample offsets their precision.
@@ -571,8 +570,9 @@ def seismograms(
         network and station, at its first channel's position.
     quantity : str, optional
         ``"displacement"`` (m, the default), ``"velocity"`` (m/s) or
-        ``"acceleration"`` (m/s²), differentiated by central differences
-        (``numpy.gradient``).
+        ``"acceleration"`` (m/s²), the store's traces convolved with the
+        derivatives of the source time function; for a step source,
+        central differences of the displacement.
     components : str, optional
         ``"ZNE"`` (the default) or ``"ZRT"`` (R away from the first
         source, T 90° clockwise from R seen from above, as ObsPy's

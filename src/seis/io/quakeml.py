@@ -87,10 +87,12 @@ def _plane(text: str):
 
 def _time(text: str) -> ExactTime | None:
     try:
-        return ExactTime(_scalar_ns(parse_utc(text)))
+        ns = _scalar_ns(parse_utc(text))
     except ValueError:
         _not_converted(text, "<class 'obspy.core.utcdatetime.UTCDateTime'>")
         return None
+    assert ns is not None
+    return ExactTime(ns)
 
 
 def _enum_text(enum: str) -> str:

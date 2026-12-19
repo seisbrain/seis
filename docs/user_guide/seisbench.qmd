@@ -1,8 +1,8 @@
 ---
-title: "Deep-learning pickers (SeisBench)"
+title: "SeisBench's pickers"
 ---
 
-`seis.pick.seisbench` turns the picks, detections and probability traces of SeisBench's pretrained models [@woollam2022seisbench], such as PhaseNet [@zhu2019phasenet] and EQTransformer, into seis tables and streams: picks ready for association. SeisBench runs the models; seis only converts. Background and licences: [About SeisBench](../about/seisbench.qmd).
+`seis.pick.seisbench` turns the picks, detections and probability traces of SeisBench's pretrained models [@woollam2022seisbench], such as PhaseNet [@zhu2019phasenet] and EQTransformer, into seis tables and streams: picks ready for association. SeisBench runs the models; seis only converts. PhaseNet and EQTransformer also run without SeisBench and PyTorch, with the same results: [Deep-learning pickers](model_pick.qmd). Background and licences: [About SeisBench](../about/seisbench.qmd).
 
 ## Install
 

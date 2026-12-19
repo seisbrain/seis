@@ -64,10 +64,12 @@ The Python packages are grouped by task; a task namespace holds its programs and
 |---|---|
 | `seis.waveform`, `seis.inventory` | processing, cross-correlation, dv/v; StationXML and responses |
 | `seis.io` | one reader and writer per kind of data |
-| `seis.pick` | pickers, triggers, polarities; `seis.pick.seisbench` |
-| `seis.associate` | `seis.associate.octo` |
+| `seis.taup` | travel times, rays and pierce points (TauP) |
+| `seis.pick` | pickers, triggers, polarities; PhaseNet and EQTransformer (`seis.pick.model_pick`); `seis.pick.seisbench` |
+| `seis.associate` | `seis.associate.octo`, `.real` |
 | `seis.locate` | `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd` |
 | `seis.source` | source parameters and magnitudes; `seis.source.hash`, `seis.source.isola` |
+| `seis.greens` | Green's-function stores and synthetic seismograms; `seis.greens.wholespace`, `.qseis`, `.hspec96` |
 
 : Task namespaces {tbl-colwidths="[30,70]"}
 

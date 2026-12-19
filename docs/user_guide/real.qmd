@@ -21,7 +21,7 @@ located = hypo.locate(events, ds.inventory, model)
 cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 ```
 
-- **Picks:** a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`), and optionally `probability`, the pick weight (a picker's probability; default 1). P and S first arrivals count (`Pg`, `Sn`, ...); other picks are left out with a warning.
+- **Picks:** a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`), and optionally `probability`, the pick weight (default 1). The weight only decides which of two close picks of a station and phase is kept; it does not weight the search or the location. The pickers of `seis.pick` give their probability as `strength`: rename it with `picks.rename(columns={"strength": "probability"})`. P and S first arrivals count (`Pg`, `Sn`, ...); other picks are left out with a warning.
 - **Result:** always event tables (`seis.core.EventTables`), one event per association, with a preferred origin (REAL's refined location, method `real`), its picks and arrivals, ready for any locator or relocator. Each pick keeps its `resource_id`, to join back to the input rows.
 - **Other layers:** `associate_tables` takes a station table (id, latitude, longitude, elevation) and returns REAL's events and assignments; `associate_arrays` takes arrays and returns everything REAL computes, the grid node of each event too.
 - **Units:** m, m/s and s throughout, degrees for positions and angles; REAL's own units and options are in `seis.associate.real.compat` ([below](#run-real-command-lines)).

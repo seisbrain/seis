@@ -130,9 +130,9 @@ def test_catalog_relocation_matches(noisy, solver, tmp_path):
     theirs = reference.relocate(
         noisy.catalog, noisy.inventory, noisy.model, workdir=tmp_path, **kw
     )
-    # Measured: SVD 2.35 m horizontally, 3.20 m in depth, errors within
-    # 0.61%; LSQR 1.60 m and 1.04 m (no errors).
-    caps = {"svd": (3.1, 4.25, 0.0079), "lsqr": (2.1, 2.1, None)}[solver]
+    # Measured: SVD 2.80 m horizontally, 3.20 m in depth, errors within
+    # 0.69%; LSQR 1.20 m and 0.95 m (no errors).
+    caps = {"svd": (3.7, 4.2, 0.009), "lsqr": (1.6, 1.3, None)}[solver]
     compare(ours, theirs, *caps)
     # ph2dt chose the same differential times.
     inputs_events = io.read_events(tmp_path / "event.dat")
@@ -203,8 +203,8 @@ def test_arrival_weights_match_the_reference(noisy, tmp_path):
     theirs = reference.relocate(*args, workdir=tmp_path, **kw)
     # (Its tables are read without picks; the output keeps the catalog's.)
     assert [len(e.picks) for e in theirs] == [len(e.picks) for e in data.catalog]
-    # Measured 2.01 m horizontally and 1.35 m in depth.
-    compare(ours, theirs, h_max=2.7, z_max=2.1)
+    # Measured 1.44 m horizontally and 1.19 m in depth.
+    compare(ours, theirs, h_max=1.9, z_max=1.6)
     dt = hypodd.ph2dt_differential_times(
         *args[:2], min_links=2, min_observations=4, max_distance=200000.0
     )
@@ -216,9 +216,9 @@ def test_arrival_weights_match_the_reference(noisy, tmp_path):
 
 def test_tiny_negative_weights_keep_their_flag(tmp_path):
     """All picks of one event weigh -0.00001: ph2dt's flag of picks to use
-    always, beyond max_observations. The oracle's phase.dat keeps the sign
-    (four decimals would print -0.0000, an unflagged 0), so both programs
-    keep every flagged pair."""
+    always, beyond max_observations. The oracle's phase.dat keeps the
+    weight in full (four decimals would print -0.0000, an unflagged 0), so
+    both programs keep every flagged pair."""
     from obspy.core.event import Arrival
 
     data = make_synthetic(n_events=12, seed=3)
@@ -234,12 +234,94 @@ def test_tiny_negative_weights_keep_their_flag(tmp_path):
         min_links=2, min_observations=2, max_observations=2, max_distance=200000.0
     )
     reference.relocate(*args, workdir=tmp_path, min_obs_ct=2, solver="lsqr", **ph)
-    assert " -0.00001   P" in (tmp_path / "phase.dat").read_text()
+    lines = (tmp_path / "phase.dat").read_text().splitlines()
+    first = lines[1 : next(i for i, x in enumerate(lines) if i and x[0] == "#")]
+    assert len(first) == len(origin.arrivals)
+    assert {float(line.split()[2]) for line in first} == {-1e-5}
     dt = hypodd.ph2dt_differential_times(*args[:2], **ph)
     merged = _ph2dt_rows(tmp_path, dt, data.catalog)
     flagged = merged[merged["id_1"] == 1]
     assert flagged.groupby("id_2").size().min() > 20
     assert (merged[merged["id_1"] > 1].groupby(["id_1", "id_2"]).size() == 2).all()
+
+
+def _rows(path):
+    """The lines of a file the wrapper wrote, split, as (headers, rows)."""
+    lines = path.read_text().splitlines()
+    split = [line.split() for line in lines]
+    return lines, [r for r in split if r[0] == "#"], [r for r in split if r[0] != "#"]
+
+
+def test_reference_inputs_keep_exact_values(noisy, tmp_path):
+    """The wrapper writes every number hypoDD and ph2dt relocate with in
+    full, so the originals read the values the port uses. Before, it wrote
+    event coordinates to 1e-4 degrees (about 10 m) and depths to 1 m, dt.cc
+    times and corrections to 1 µs, catalog travel times to 1 ms, phase file
+    travel times to 0.1 ms, weights to 1e-4, and station coordinates to
+    1e-6 degrees and elevations to 0.1 m. All come back exactly, with a dt
+    that prints with an exponent and a weight below 1e-4; both programs
+    run on the files, and every line fits their readers (probed on the
+    binaries: 220 characters in hypoDD's dt.cc, dt.ct and event file, 180
+    in ph2dt's phase file, 90 in its station file)."""
+    from seis.core.stations import channel_table, first_channels, receiver_elevation
+    from seis.test.reference import km_model
+
+    catalog, inventory, model = noisy.catalog, noisy.inventory, noisy.model
+    dt = catalog_differential_times(catalog, max_separation=100000.0)
+    rng = np.random.default_rng(5)
+    values = dt["dt"].to_numpy() + rng.normal(0, 0.004, len(dt))
+    values[0] = -1.2345678901234567e-7
+    weight = rng.uniform(0.3, 1.0, len(dt))
+    weight[1] = 3.3e-5
+    pair, _ = pd.factorize(dt["event_id_1"] + " " + dt["event_id_2"])
+    otc = (pair - 2) * 1.234567e-6
+    dt = dt.assign(dt=values, weight=weight, origin_time_correction=otc)
+    kw = dict(BOTH, workdir=tmp_path, min_obs_cc=4, solver="lsqr")
+    datum = float(km_model(model)["depth"].values[0])
+    stas = first_channels(channel_table(inventory))
+    elevation = receiver_elevation(stas) + datum * 1000.0
+    origins = [e.preferred_origin() for e in to_obspy(catalog)]
+    coordinates = sorted(
+        (o.latitude, o.longitude, o.depth / 1000.0 - datum) for o in origins
+    )
+    times = sorted(
+        (p.time.ns - o.time.ns) / 1e9
+        for o, e in zip(origins, to_obspy(catalog), strict=True)
+        for p in e.picks
+    )
+    limits = {"event.dat": 220, "dt.cc": 220, "dt.ct": 220, "phase.dat": 180}
+    limits["station.dat"] = 90
+    for catalog_dt in (None, dt):
+        reference.relocate(
+            catalog, inventory, model, cross_dt=dt, catalog_dt=catalog_dt, **kw
+        )
+        for name, limit in limits.items():
+            if (tmp_path / name).exists():
+                assert max(map(len, _rows(tmp_path / name)[0])) <= limit, name
+        _, _, rows = _rows(tmp_path / "event.dat")
+        assert sorted(tuple(map(float, r[2:5])) for r in rows) == coordinates
+        _, _, rows = _rows(tmp_path / "station.dat")
+        written = sorted(tuple(map(float, r[1:])) for r in rows)
+        given = zip(stas["latitude"], stas["longitude"], elevation, strict=True)
+        assert written == sorted(given)
+        _, heads, rows = _rows(tmp_path / "dt.cc")
+        assert sorted(float(h[3]) for h in heads) == sorted(
+            dt.groupby(["event_id_1", "event_id_2"])["origin_time_correction"].first()
+        )
+        written = sorted((float(r[1]), float(r[2])) for r in rows)
+        assert written == sorted(zip(values.tolist(), weight.tolist(), strict=True))
+        if catalog_dt is None:
+            # ph2dt's input: coordinates and travel times.
+            _, heads, rows = _rows(tmp_path / "phase.dat")
+            assert sorted(tuple(map(float, h[7:10])) for h in heads) == coordinates
+            assert sorted(float(r[1]) for r in rows) == times
+            continue
+        _, _, rows = _rows(tmp_path / "dt.ct")
+        written = sorted((float(r[1]), float(r[2]), float(r[3])) for r in rows)
+        tt1 = (values - otc).tolist()
+        assert written == sorted(
+            zip(tt1, [0.0] * len(dt), weight.tolist(), strict=True)
+        )
 
 
 def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
@@ -343,14 +425,17 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
         **BOTH,
         **kw,
     )
-    # Measured 1.43 m horizontally, 1.73 m in depth, errors within 0.49%.
-    compare(ours, theirs, h_max=1.9, z_max=2.8, err_max=0.0064)
+    # Measured 3.13 m horizontally, 2.26 m in depth, errors within 0.49%:
+    # the SVD solve's difference (with LSQR, 0.70 and 0.64 m). It was 1.43 m
+    # while the wrapper rounded dt.ct to 1 ms and dt.cc to 1 µs for the
+    # original alone; given that rounded table, both programs differ by
+    # 2.83 m.
+    compare(ours, theirs, h_max=4.1, z_max=3.0, err_max=0.0064)
     # The model top is the datum: depths and elevations in the files are
     # relative to it.
     events = io.read_events(tmp_path / "event.dat")
     first = noisy.catalog[0].preferred_origin()
-    # (event.dat holds km to 1e-3: 1 m)
-    assert events["depth"][0] == pytest.approx(first.depth + 1500.0, abs=1.0)
+    assert events["depth"][0] == pytest.approx(first.depth + 1500.0, abs=1e-6)
     stations = io.read_stations(tmp_path / "station.dat")
     assert (stations["elevation"] == -1500.0).all()
 
@@ -403,8 +488,8 @@ def test_origin_time_corrections_match(noisy, tmp_path):
         **BOTH,
         **kw,
     )
-    # (Errors within 0.65% measured; cap 1.3 x.)
-    compare(ours, theirs, h_max=1.9, z_max=2.8, err_max=0.0084)
+    # Measured 1.71 m horizontally, 1.19 m in depth, errors within 0.69%.
+    compare(ours, theirs, h_max=2.3, z_max=1.6, err_max=0.009)
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
     written = io.read_dt_cc(tmp_path / "dt.cc", events=events, stations=stations)
@@ -415,7 +500,7 @@ def test_origin_time_corrections_match(noisy, tmp_path):
 def test_defaults_match_the_reference(tmp_path):
     """The default call (SVD, ph2dt's MAXDIST 500000 m and hypoDD's DIST
     150000 m, which drops two of the stations out to 160000 m). The distant
-    stations widen the differences: measured 5.69 m horizontally, 3.07 m
+    stations widen the differences: measured 5.16 m horizontally, 2.08 m
     in depth, 4.32 ms in origin time beyond the print resolution and
     errors within 0.74%."""
     dataset = rounded(
@@ -426,7 +511,7 @@ def test_defaults_match_the_reference(tmp_path):
     args = (dataset.catalog, dataset.inventory, dataset.model)
     ours = relocated(*args)
     theirs = reference.relocate(*args, workdir=tmp_path)
-    compare(ours, theirs, h_max=7.4, z_max=4.12, err_max=0.0096, t_slack=5.6e-3)
+    compare(ours, theirs, h_max=6.8, z_max=2.7, err_max=0.0096, t_slack=5.6e-3)
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
     oracle_dt = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)
@@ -611,16 +696,19 @@ def test_500_events_match_the_reference(tmp_path):
     at least measured + one print unit + 5% for printed quantities).
 
     The port's ph2dt against the original's dt.ct: the observation sets
-    differ at near-tie neighbours (measured 133 observations only in the
-    port's and 82 only in the oracle's, beside 151,774 in common), and the
+    differ at near-tie neighbours (measured 31 observations only in the
+    port's and 30 only in the oracle's, beside 151,876 in common), and the
     common time differences by the oracle's 1 ms printing (measured RMS
-    0.41 ms, max 1.10 ms).
+    0.41 ms, max 1.00 ms).
 
     Relocations: with its own differential times the port agrees with
-    the oracle to 2.97 m horizontally and 15.1 m in depth (two poorly
+    the oracle to 1.95 m horizontally and 5.52 m in depth (poorly
     constrained depths). Given the oracle's dt.ct instead, it agrees to
-    0.82 m and 1.61 m, and the change of input alone moves some depths by
-    more than 5 m: the differences come from the differential times."""
+    0.69 m and 3.80 m, and the change of input alone moves some depths by
+    4.02 m. (While the wrapper rounded the phase file's travel times to
+    0.1 ms, and hypoDD started from ph2dt's event.dat, rounded to 1e-4
+    degrees, the sets differed by 133 and 82 observations, and the port's
+    own times by up to 15.1 m in depth.)"""
     n = 500
     ds = make_synthetic(
         n_events=n,
@@ -642,8 +730,8 @@ def test_500_events_match_the_reference(tmp_path):
     diff = (mine[common] - theirs[common]).to_numpy()
     rms, worst = np.sqrt(np.mean(diff**2)), np.abs(diff).max()
     assert len(common) > 150_000
-    assert only_mine < 173 and only_theirs < 107, (only_mine, only_theirs)
-    assert rms < 0.54e-3 and worst < 2.15e-3, (rms, worst)
+    assert only_mine < 41 and only_theirs < 39, (only_mine, only_theirs)
+    assert rms < 0.54e-3 and worst < 2.1e-3, (rms, worst)
 
     events = io.read_events(tmp_path / "event.dat")
     oracle = io.read_reloc(tmp_path / "hypoDD.reloc").set_index("id")
@@ -660,12 +748,12 @@ def test_500_events_match_the_reference(tmp_path):
         )
         return dh, a["depth"].to_numpy() - b["depth"].to_numpy()
 
-    for name, run, caps in [("own", own, (3.9, 19.7)), ("same", same, (1.07, 2.66))]:
+    for name, run, caps in [("own", own, (2.6, 7.2)), ("same", same, (0.9, 5.0))]:
         h, z = apart(run, oracle)
         assert np.isfinite(h).all() and np.isfinite(z).all()
         assert h.max() < caps[0] and np.abs(z).max() < caps[1], (name, h.max(), z)
     _, moved_z = apart(own, same)
-    assert np.abs(moved_z).max() > 5.0
+    assert np.abs(moved_z).max() > 3.0
 
 
 class TestNumbering:

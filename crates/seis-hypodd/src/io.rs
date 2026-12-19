@@ -106,8 +106,10 @@ pub(crate) fn epoch(
     hms: (u32, u32, f64),
 ) -> Result<f64> {
     let (year, month, day) = ymd;
-    checked_days_from_civil(year, month.into(), day.into())
-        .map_err(|e| Error::parse(file, line, format!("invalid date: {e}")))?;
+    checked_days_from_civil(year, month.into(), day.into()).map_err(|e| {
+        let date = format!("{year}-{month:02}-{day:02}");
+        Error::parse(file, line, format!("invalid date {date}: {e}"))
+    })?;
     Ok(epoch_seconds(
         year,
         month.into(),
@@ -788,7 +790,7 @@ AAA       2.920   0.500   P
         // Dates that do not exist are errors, not rolled over.
         let err = parse_phase(&line("1985 2 31"), &c).unwrap_err().to_string();
         assert!(
-            err.contains("invalid date: day 31 is outside 1..=28 for 1985-02"),
+            err.contains("invalid date 1985-02-31: day 31 is outside 1..=28 for 1985-02"),
             "{err}"
         );
         assert!(parse_phase(&line("1900 2 29"), &c).is_err());
@@ -873,7 +875,7 @@ AAA       2.920   0.500   P
             .unwrap_err()
             .to_string();
         assert!(
-            err.contains("invalid date: day 31 is outside 1..=28"),
+            err.contains("invalid date 1985-02-31: day 31 is outside 1..=28"),
             "{err}"
         );
         assert!(parse_events("20000229 2195871 37.8 -122 9.8 1.4 0.1 0.5 0.0 1\n").is_ok());

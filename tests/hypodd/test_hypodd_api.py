@@ -1369,6 +1369,72 @@ def test_a_cluster_without_relocated_events_failed():
     assert np.isnan(r["clusters"]["latitude"]).all()
 
 
+def test_cutoffs_not_partners_when_partners_remain():
+    # Event A loses partner B above the surface in set 1; in set 2 the
+    # residual cutoff removes all its data with C, which stays in the
+    # cluster. The cutoffs removed A, not its partners (PR #51 review).
+    model = layered_model([0.0], [6000.0], [3500.0])
+    lat0, lon0, m_per_deg = 39.0, -111.0, 111195.0
+    xyz = np.array(
+        [[0, 0, 3000.0], [0, 0, 300.0], [300, 200, 3000.0], [-200, 300, 3200.0]]
+    )
+    corners = [[6000, 6000], [-6000, -6000], [6000, -6000], [-6000, 6000]]
+    st_xy = np.array(
+        [[0, 1110], [0, 11100], [0, -11100], [-8630, 0], [8630, 0], *corners], float
+    )
+    to_lon = m_per_deg * np.cos(np.radians(lat0))
+    events = dict(
+        id=np.arange(1, 5),
+        time=1e9 + 100.0 * np.arange(4),
+        latitude=lat0 + xyz[:, 1] / m_per_deg,
+        longitude=lon0 + xyz[:, 0] / to_lon,
+        depth=xyz[:, 2],
+    )
+    stations = dict(
+        latitude=lat0 + st_xy[:, 1] / m_per_deg,
+        longitude=lon0 + st_xy[:, 0] / to_lon,
+        elevation=np.zeros(len(st_xy)),
+    )
+
+    def tt(e, s):
+        args = (*xyz[e], st_xy[s, 0], st_xy[s, 1], 0.0)
+        return float(hypodd.travel_times(model, "P", *args)["time"][0])
+
+    rows = []
+    for s in range(len(st_xy)):
+        rows.append((0, 1, s, tt(0, s), tt(1, s) - (0.2 if s == 0 else 0.0)))
+        rows.append((0, 2, s, tt(0, s) + (0.25 if s % 2 else -0.25), tt(2, s)))
+        rows.append((2, 3, s, tt(2, s), tt(3, s)))
+    rows = np.array(rows)
+    obs = dict(
+        event_1=rows[:, 0].astype(int),
+        event_2=rows[:, 1].astype(int),
+        station=rows[:, 2].astype(int),
+        phase=np.zeros(len(rows), dtype=int),
+        weight=np.ones(len(rows)),
+        travel_time_1=rows[:, 3],
+        travel_time_2=rows[:, 4],
+    )
+    no_cut = (1, 1, 0.5, -9, -9000, 1, 0.5, -9, -9000, 70)
+    cut = (1, 1, 0.5, -9, -9000, 1, 0.5, 0.05, -9000, 70)
+    r = hypodd.relocate_arrays(
+        events,
+        stations,
+        model,
+        catalog_dt=obs,
+        solver="svd",
+        min_obs_ct=4,
+        iterations=[no_cut, cut],
+    )
+    status = [hypodd.STATUS[int(s)] for s in r["events"]["status"]]
+    assert status == [
+        "all data removed by the cutoffs",
+        "relocated above the surface",
+        "relocated",
+        "relocated",
+    ]
+
+
 def test_cluster_status_of_a_relocation(dataset):
     from seis.locate.hypodd._catalog import catalog_picks, collect
 

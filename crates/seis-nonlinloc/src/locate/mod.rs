@@ -1146,22 +1146,22 @@ fn locate_event(
     if n_s < cfg.min_num_s_arrivals {
         return fail(Reason::TooFewS, dropped);
     }
-    // SortArrivalsIgnore (stable): used arrivals first, in time order.
+    // SortArrivalsIgnore, then SortArrivalsTime (both stable): the used
+    // arrivals first, by time with the station delays subtracted. Epoch
+    // seconds resolve 0.24 us, so equal times can come out of the subtraction
+    // in either order, by the date; rounded to 1 us they stay equal.
     work.sort_by_key(|w| !w.used());
+    work[..n_loc].sort_by_key(|w| (w.obs_time * 1e6).round() as i64);
     if cfg.vp_vs_ratio.is_some() {
-        // NLLoc resolves the companions again once the arrivals are sorted
-        // (used first, by time with the station delays subtracted): the
-        // first P pick of the station in that order
-        let mut order: Vec<usize> = (0..work.len()).collect();
-        order[..n_loc].sort_by(|&a, &b| work[a].obs_time.total_cmp(&work[b].obs_time));
+        // NLLoc resolves the companions again in that order: the first P
+        // pick of the station
         for k in 0..work.len() {
             if work[k].companion {
                 let station = &p.station[work[k].pick];
-                let first = order
-                    .iter()
-                    .find(|&&j| j != k && work[j].is_p && p.station[work[j].pick] == *station);
+                let first = (0..work.len())
+                    .find(|&j| j != k && work[j].is_p && p.station[work[j].pick] == *station);
                 // the companion found when the pick was read is among them
-                work[k].grid = work[*first.expect("companion arrival")].grid;
+                work[k].grid = work[first.expect("companion arrival")].grid;
             }
         }
     }

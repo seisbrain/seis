@@ -21,8 +21,6 @@ from seis.core import geo, select, times
 from seis.core import tables as T
 from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
-from seis.core.stations import channel_table
-from seis.examples import make_synthetic
 from seis.test.reference._events import reference_origin
 
 
@@ -1112,47 +1110,6 @@ class TestEpochs:
         assert lookup.get("XX", "A", "", "HHZ") is None
         assert select.missing_stations(rows, table) == ["XX.A"]
         assert select.join_stations(rows, table)["station"].tolist() == ["B"]
-
-    @pytest.mark.parametrize(
-        "column, value",
-        [("latitude", np.nan), ("latitude", np.inf), ("longitude", np.nan)],
-    )
-    @pytest.mark.parametrize("program", ["hypoinverse", "hash", "octo"])
-    def test_the_programs_leave_out_a_station_without_coordinates(
-        self, program, column, value
-    ):
-        """Results, and the missing-station warning, are those without the
-        station. (NonLinLoc's test is in `tests/nonlinloc`.)"""
-        from seis.associate import octo
-        from seis.locate import hypoinverse
-        from seis.source import hash
-
-        ds = make_synthetic(n_events=3, seed=1)
-        table = channel_table(ds.inventory)
-        first = table["station"] == table["station"][0]
-
-        def run(stations):
-            with warnings.catch_warnings(record=True) as record:
-                warnings.simplefilter("always")
-                if program == "octo":
-                    picks = T.to_tables(ds.catalog).picks.drop(columns="event_id")
-                    out = octo.associate(picks, stations, ds.model)
-                elif program == "hash":
-                    out = hash.focal_mechanisms(ds.catalog, stations, ds.model)
-                else:
-                    out = hypoinverse.locate(ds.catalog, stations, ds.model)
-            kinds = [(w.category, str(w.message)) for w in record]
-            assert sum(issubclass(c, aw.MissingStationWarning) for c, _ in kinds) == 1
-            return T.to_tables(out), kinds
-
-        want = run(table[~first])
-        got = run(table.assign(**{column: table[column].mask(first, value)}))
-        assert got[1] == want[1]
-        for name in ("origins", "focal_mechanisms"):
-            a, b = (getattr(t, name) for t, _ in (got, want))
-            numbers = a.select_dtypes("number").columns
-            assert len(a) or name == "focal_mechanisms"
-            pd.testing.assert_frame_equal(a[numbers], b[numbers])
 
     def test_location_without_epoch_at_the_time_falls_back_to_the_station(self):
         """A pick whose location code has channels only in later epochs (at

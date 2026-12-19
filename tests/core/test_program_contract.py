@@ -29,6 +29,7 @@ import pytest
 from shared import Unreadable, as_kind, doc_sections, parameter_entries
 
 from seis.core import tables as T
+from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core.select import preferred_origins
 from seis.core.stations import channel_table
@@ -396,13 +397,71 @@ def test_bad_parameter_raises_before_the_catalog_is_read(prog):
         prog.run(Unreadable(), **kw)
 
 
-def _run_with_stations(prog: Program, stations):
-    """``prog`` on its data with ``stations`` for the data's inventory."""
+def _run_and_warnings(prog: Program, stations):
+    """``prog`` on its data with ``stations`` for the data's inventory, and
+    seis's warnings as ``{class: message}``."""
     data = prog.data()
     given = SimpleNamespace(**(vars(data) | {"inventory": stations}))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        return prog.call(prog.function(), fresh(data.input), given)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        result = prog.call(prog.function(), fresh(data.input), given)
+    seen = [w for w in record if issubclass(w.category, aw.SeisWarning)]
+    messages = {w.category: str(w.message) for w in seen}
+    assert len(messages) == len(seen)
+    return result, messages
+
+
+def _run_with_stations(prog: Program, stations):
+    """`_run_and_warnings()` without the warnings."""
+    return _run_and_warnings(prog, stations)[0]
+
+
+def _missing_station(messages) -> str:
+    """The one missing-station warning of ``messages``."""
+    kinds = [c for c in messages if issubclass(c, aw.MissingStationWarning)]
+    assert len(kinds) == 1
+    return messages[kinds[0]]
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+@pytest.mark.parametrize("column", ["latitude", "longitude"])
+def test_a_station_without_coordinates_is_left_out(prog, column, value):
+    """
+    A station without a finite latitude and longitude has no coordinates:
+    the result and the warnings are those of a run without the station. So
+    are those of a run in which no station has any.
+    """
+    table = channel_table(prog.data().inventory)
+    code = table["station"][0]
+    for broken, without in (
+        (table["station"] == code, table[table["station"] != code]),
+        (table["station"].notna(), table[:0]),
+    ):
+        stations = table.assign(**{column: table[column].mask(broken, value)})
+        result, messages = _run_and_warnings(prog, stations)
+        want, expected = _run_and_warnings(prog, without)
+        assert_same_summary(prog.summary(result), prog.summary(want))
+        assert messages == expected
+        assert code in _missing_station(messages)
+
+
+@pytest.mark.parametrize(
+    "name, column, value",
+    [
+        ("hypoinverse", "latitude", 95.0),
+        ("hypoinverse", "longitude", 400.0),
+        ("growclust", "latitude", 95.0),
+        ("real", "latitude", 95.0),
+    ],
+)
+def test_a_coordinate_out_of_range_is_an_error(name, column, value):
+    """A finite coordinate out of range is not a missing one."""
+    table = channel_table(PROGRAMS[name].data().inventory)
+    first = table["station"] == table["station"][0]
+    with pytest.raises(ValueError, match=r"\blat|coordinates"):
+        _run_with_stations(
+            PROGRAMS[name], table.assign(**{column: table[column].mask(first, value)})
+        )
 
 
 def test_receivers_are_at_the_sensor(prog):

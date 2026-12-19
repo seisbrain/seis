@@ -404,6 +404,15 @@ impl VelocityModel {
         matches!(self, Self::Layered(_) | Self::Table(_))
     }
 
+    /// Depths (km) of the layer tops, the surface first; empty for models
+    /// without layers.
+    pub(crate) fn layer_tops(&self) -> &[f64] {
+        match self {
+            Self::Layered(m) => m.top(),
+            _ => &[],
+        }
+    }
+
     /// Check the parameters of gradient models (layered models and tables
     /// are checked when built).
     pub fn validate(&self) -> Result<(), HypoError> {

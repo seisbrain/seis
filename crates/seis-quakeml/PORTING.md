@@ -18,7 +18,7 @@ Resource ids: each object's id is bound to it, and the references within an even
 
 ## Values
 
-- Numbers follow Python's `float()` and `int()` on `str`, exactly for ASCII text (`seis_stationxml::text`). Times of the forms `UTCDateTime` reads most often are converted in Rust to nanoseconds; every other text (and numbers Rust does not decide, such as non-ASCII digits or integers beyond 64 bits) is kept as text and converted in Python as ObsPy converts it, with its warnings (`_float`, `_int`, `_time` in `seis/io/quakeml.py`).
+- Numbers follow Python's `float()` and `int()` on `str`, exactly for ASCII text (`seis_xml::text`). Times of the forms `UTCDateTime` reads most often are converted in Rust to nanoseconds; every other text (and numbers Rust does not decide, such as non-ASCII digits or integers beyond 64 bits) is kept as text and converted in Python as ObsPy converts it, with its warnings (`_float`, `_int`, `_time` in `seis/io/quakeml.py`).
 - Text that Rust leaves to Python is converted in document order, among ObsPy's other warnings (`store::Warning::Deferred`), so the warnings come in ObsPy's order and an error comes where ObsPy raises (`test_warnings_in_obspy_order`).
 - Written floats are Python's `repr`: the shortest digits that read back, correctly rounded with halves to even (`pyfmt::repr_f64`, `test_fuzz_floats_as_python`); written times `str(UTCDateTime)` at the time's precision. Values the store's columns do not hold (an integer in a float column, an integer beyond 64 bits, a time precision outside 0 to 9) are written as Python's `str()` of them, as ObsPy writes them (`test_writes_unusual_values_as_obspy`).
 

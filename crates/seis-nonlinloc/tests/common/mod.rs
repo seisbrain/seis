@@ -1,7 +1,6 @@
 //! Shared helpers of the differential tests against the original NonLinLoc
-//! programs in `$SEIS_BIN_DIR`. Tests skip (pass trivially, printing the
-//! reason) when the binaries are missing, unless `SEIS_ORACLE`
-//! on ([`seis_core::env::flag`]) makes that a failure.
+//! programs in `$SEIS_BIN_DIR`. Tests skip when the binaries are missing, or
+//! fail: see [`seis_testsupport::oracle`].
 
 #![allow(dead_code)]
 
@@ -11,6 +10,8 @@ use std::process::Command;
 use seis_nonlinloc::Layer;
 
 pub use seis_core::env::flag;
+use seis_testsupport::oracle::program;
+use seis_testsupport::scratch_dir;
 
 /// True when re-recording measured tolerances (`ACC_MEASURE` on): tests
 /// print their values instead of asserting them.
@@ -18,39 +19,16 @@ pub fn measuring() -> bool {
     flag("ACC_MEASURE")
 }
 
-/// Skip with `reason`, or fail if the reference is required
-/// (`SEIS_ORACLE` on).
-pub fn skip<T>(reason: &str) -> Option<T> {
-    if flag("SEIS_ORACLE") {
-        panic!("reference required but missing: {reason}");
-    }
-    eprintln!("skipping: {reason}");
-    None
-}
-
 /// Directory holding `Vel2Grid`, `Grid2Time` and `NLLoc`, if configured.
 pub fn bin_dir() -> Option<PathBuf> {
-    let Some(dir) = std::env::var_os("SEIS_BIN_DIR") else {
-        return skip("SEIS_BIN_DIR is unset");
-    };
-    let dir = PathBuf::from(dir);
-    if dir.join("NLLoc").exists() {
-        Some(dir)
-    } else {
-        skip("SEIS_BIN_DIR has no NLLoc")
-    }
+    program("NLLoc").map(|p| p.parent().unwrap().to_path_buf())
 }
 
 /// Fresh scratch directory with `model`, `time` and `loc` subdirectories.
 pub fn workdir(name: &str) -> PathBuf {
-    // unique per call: tests run in parallel threads of one process, and
-    // two of them may use the same case name
-    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let k = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("seis-nll-{name}-{}-{k}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = scratch_dir(&format!("nll-{name}"));
     for sub in ["model", "time", "loc"] {
-        std::fs::create_dir_all(dir.join(sub)).unwrap();
+        std::fs::create_dir(dir.join(sub)).unwrap();
     }
     dir
 }

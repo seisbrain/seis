@@ -9,6 +9,7 @@
 //! differences are listed in the GrowClust3D section of `PORTING.md`.
 
 use rayon::prelude::*;
+use seis_check::{CheckError, Kind, require, require_len};
 
 use crate::cluster::Merge;
 use crate::config::Config;
@@ -65,15 +66,24 @@ impl GrowClust3DOptions {
     /// Check the options: `maxlink` and `nbeststa` at least 1,
     /// `torgdifmax` positive (or infinite).
     pub fn validate(&self) -> Result<()> {
-        if self.maxlink == 0 {
-            return Err(GrowClustError::param("maxlink", "must be at least 1"));
-        }
-        if self.nbeststa == 0 {
-            return Err(GrowClustError::param("nbeststa", "must be at least 1"));
-        }
-        if self.torgdifmax.is_nan() || self.torgdifmax <= 0.0 {
-            return Err(GrowClustError::param("torgdifmax", "must be positive"));
-        }
+        require(
+            "maxlink",
+            self.maxlink,
+            self.maxlink > 0,
+            "must be at least 1",
+        )?;
+        require(
+            "nbeststa",
+            self.nbeststa,
+            self.nbeststa > 0,
+            "must be at least 1",
+        )?;
+        require(
+            "torgdifmax",
+            self.torgdifmax,
+            self.torgdifmax > 0.0,
+            "must be positive",
+        )?;
         Ok(())
     }
 }
@@ -672,19 +682,15 @@ pub(crate) fn relocate_3d_cancellable(
         TravelTimeModel::Tables(t) => t.validate()?,
         TravelTimeModel::Grids(g) => {
             let ns = stations.len();
-            if g.p.len() != ns || g.s.len() != ns {
-                return Err(GrowClustError::LengthMismatch {
-                    name: "station grids",
-                    got: g.p.len().max(g.s.len()),
-                    expected: ns,
-                });
-            }
-            for (name, idx) in [("p grid", &g.p), ("s grid", &g.s)] {
-                if let Some(s) = idx
+            for (name, idx) in [("p_grid", &g.p), ("s_grid", &g.s)] {
+                require_len(name, idx.len(), ns)?;
+                if let Some((s, i)) = idx
                     .iter()
-                    .position(|i| i.is_some_and(|i| i >= g.grids.len()))
+                    .enumerate()
+                    .find_map(|(s, i)| i.filter(|&i| i >= g.grids.len()).map(|i| (s, i)))
                 {
-                    return Err(GrowClustError::input(name, s, "grid index out of range"));
+                    let rule = format!("must be below the number of grids {}", g.grids.len());
+                    return Err(CheckError::new(Kind::Index, name, rule).at(s).got(i).into());
                 }
             }
             for grid in &g.grids {
@@ -702,13 +708,13 @@ pub(crate) fn relocate_3d_cancellable(
             Err(GrowClustError::input(
                 name,
                 i,
-                "is outside the domain of the projection",
+                "must be inside the domain of the projection",
             ))
         }
     };
     let (mut qx, mut qy) = (Vec::with_capacity(nq), Vec::with_capacity(nq));
     for i in 0..nq {
-        let (x, y) = project(events.lat[i], events.lon[i], "lat", i)?;
+        let (x, y) = project(events.lat[i], events.lon[i], "events.latitude", i)?;
         qx.push(x);
         qy.push(y);
     }
@@ -718,7 +724,7 @@ pub(crate) fn relocate_3d_cancellable(
     }
     let (mut sx, mut sy) = (vec![f64::NAN; used.len()], vec![f64::NAN; used.len()]);
     for s in (0..used.len()).filter(|&s| used[s]) {
-        (sx[s], sy[s]) = project(stations.lat[s], stations.lon[s], "station lat", s)?;
+        (sx[s], sy[s]) = project(stations.lat[s], stations.lon[s], "stations.latitude", s)?;
     }
     let qz: Vec<f64> = events.depth.to_vec();
 
@@ -749,7 +755,7 @@ pub(crate) fn relocate_3d_cancellable(
                 let s = pairs.station(k);
                 let Some((i, _)) = times.grid(g, s, pairs.obs.phase[k]) else {
                     return Err(GrowClustError::input(
-                        "station",
+                        "stations",
                         s,
                         "has differential times but no travel-time grid",
                     ));

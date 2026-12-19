@@ -23,7 +23,7 @@
 //!   [`same_len`] before allocating per row, [`rows_checked`] for the rows
 //!   of element-wise functions (limited to [`MAX_ROWS`] only when every
 //!   input is broadcast, 0-d or one row), [`offsets`] for event offsets.
-//!   They wrap ``seis_core::limits``.
+//!   They wrap ``seis_check``.
 //! * Outputs: [`Columns`] moves owned ``Vec``/``Array`` values into numpy
 //!   (``into_pyarray``, no copy) and text into pyarrow ``large_string``
 //!   arrays: a [`Text`] built once in Rust without the GIL, in the
@@ -96,7 +96,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyCapsule, PyCapsuleMethods, PyDict};
 use rayon::prelude::*;
-use seis_core::{geo, geom, limits, time};
+use seis_core::{geo, geom, time};
 
 /// Rows of the element-wise functions of this module (outputs are
 /// allocated per row, and a broadcast input takes no memory).
@@ -959,9 +959,9 @@ pub(crate) fn count(name: &str, v: i64) -> PyResult<usize> {
         .map_err(|_| PyValueError::new_err(format!("{name} must not be negative, got {v}")))
 }
 
-/// `size` if it is at most `max` (``seis_core::limits::check_size``).
+/// `size` if it is at most `max` ([`seis_check::check_size`]).
 pub(crate) fn limit(name: &str, size: usize, max: usize) -> PyResult<usize> {
-    limits::check_size(name, size, max).map_err(value_error)
+    seis_check::check_size(name, size, max).map_err(value_error)
 }
 
 /// The common length of arrays given as ``(name, length)``, at most
@@ -1019,14 +1019,16 @@ pub fn rows_checked(arrays: &[(&str, &dyn Rows)], max: usize) -> PyResult<usize>
     limit("the number of rows of broadcast inputs", n, max)
 }
 
-/// Number of events of `offsets` over `n_rows` rows, at most
-/// `max_events` (``seis_core::limits::check_offsets``).
+/// Number of events of `offsets` (the argument `name`) over `n_rows` rows,
+/// at most `max_events` ([`seis_check::check_offsets`]).
 pub(crate) fn offsets(
+    name: &str,
     offsets: ArrayView1<'_, i64>,
     n_rows: usize,
     max_events: usize,
 ) -> PyResult<usize> {
-    limits::check_offsets(offsets.iter().copied(), n_rows, max_events).map_err(value_error)
+    seis_check::check_offsets(name, offsets.iter().copied(), n_rows, max_events)
+        .map_err(value_error)
 }
 
 /// Data addresses of the input arrays as Rust read them, for tests that
@@ -1666,7 +1668,7 @@ mod testing {
     fn _check_offsets(offsets: &Bound<'_, PyAny>, n_rows: i64, max_events: i64) -> PyResult<usize> {
         let o = numeric_column::<i64>(offsets, "offsets", Nulls::Reject)?;
         let (n_rows, max_events) = (count("n_rows", n_rows)?, count("max_events", max_events)?);
-        self::offsets(o.view("offsets")?, n_rows, max_events)
+        self::offsets("offsets", o.view("offsets")?, n_rows, max_events)
     }
 
     /// Integer codes of a text column ([`Strings`]: an Arrow string array or

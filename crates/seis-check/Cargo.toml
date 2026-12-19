@@ -1,0 +1,13 @@
+[package]
+name = "seis-check"
+description = "Checks on user input shared by the seis crates: one error, one message format"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

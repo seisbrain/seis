@@ -4,6 +4,8 @@
 
 use seis_core::text::fixed::Record;
 
+use seis_check::within;
+
 use crate::error::{GrowClustError, Result};
 use crate::time::calendar_ms;
 
@@ -94,7 +96,7 @@ pub(crate) fn f_fit(
         Err(GrowClustError::input(
             name,
             index,
-            format!("{x} does not fit an f{w}.{d} field"),
+            format!("must fit an f{w}.{d} field, got {x}"),
         ))
     } else {
         Ok(s)
@@ -107,9 +109,9 @@ pub(crate) fn id_field(id: i64, w: usize, index: usize) -> Result<String> {
     let s = i(id, w);
     if s.starts_with('*') {
         Err(GrowClustError::input(
-            "event id",
+            "events.id",
             index,
-            format!("id {id} does not fit the {w}-character field of the file"),
+            format!("must fit the {w}-character field of the file, got {id}"),
         ))
     } else {
         Ok(s)
@@ -118,14 +120,8 @@ pub(crate) fn id_field(id: i64, w: usize, index: usize) -> Result<String> {
 
 /// Check a file-format code: an error unless it is in `0..=max`.
 pub(crate) fn check_format(name: &'static str, code: i64, max: i64) -> Result<()> {
-    if (0..=max).contains(&code) {
-        Ok(())
-    } else {
-        Err(GrowClustError::param(
-            name,
-            format!("must be 0-{max}, got {code}"),
-        ))
-    }
+    within(name, code, 0, max)?;
+    Ok(())
 }
 
 /// Output of an `Iw` edit descriptor.

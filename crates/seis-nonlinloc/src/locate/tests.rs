@@ -1,6 +1,7 @@
 use std::sync::OnceLock;
 
 use ndarray::{Array1, Array3};
+use seis_testsupport::on_threads;
 
 use super::*;
 use crate::grid::GridValues;
@@ -317,13 +318,7 @@ fn deterministic_across_thread_counts_and_batches() {
         .collect();
     let mut cfg = config(oct(), Method::EdtOtWt);
     cfg.keep_scatter = true;
-    let run = |threads: usize| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| run_events(&events, g, &cfg, None).unwrap())
-    };
+    let run = |threads: usize| on_threads(threads, || run_events(&events, g, &cfg, None).unwrap());
     let one = run(1);
     let many = run(4);
     assert_eq!(one.len(), 6);
@@ -497,11 +492,14 @@ fn parameter_errors() {
     let obs = Observations::single(arr.clone());
     let cols = obs.picks();
     let views: Vec<TravelTimeGrid> = g.iter().map(TimeGrid::view).collect();
-    // offsets are checked by seis_core::limits::check_offsets
+    // offsets are checked by seis_check::check_offsets
     for (bad, want) in [
-        (vec![0i64, 3], "must end at"),
-        (vec![1i64, cols.view().len() as i64], "must start at 0"),
-        (vec![], "at least one element"),
+        (vec![0i64, 3], "must be the number of rows"),
+        (
+            vec![1i64, cols.view().len() as i64],
+            "offsets[0]: must be 0, got 1",
+        ),
+        (vec![], "at least one value"),
     ] {
         let bad_off = Array1::from(bad);
         let ev = Events {
@@ -1351,4 +1349,15 @@ fn location_pins_catch_changes() {
     assert!(changed("scatter0", &|v| {
         crate::testutil::nudge_two_unsampled(v)
     }));
+}
+
+#[test]
+fn any_finite_correlation_length_is_valid() {
+    // (1e306 km is infinite in metres.)
+    let mut c = config(oct(), Method::GauAnalytic);
+    c.gaussian.corr_len = 1e306;
+    c.validate().unwrap();
+    c.gaussian.corr_len = f64::INFINITY;
+    let err = c.validate().unwrap_err().to_string();
+    assert_eq!(err, "LOCGAU corr_len: must be finite, got inf");
 }

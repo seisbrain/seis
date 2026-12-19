@@ -187,17 +187,11 @@ mod tests {
     use crate::GridGeometry;
     use crate::grid2time::Station;
     use ndarray::Array3;
-    use std::path::PathBuf;
-
-    fn tmp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("seis-nll-io-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use seis_testsupport::scratch_dir;
 
     #[test]
     fn time_grid_round_trip() {
-        let dir = tmp("tg");
+        let dir = scratch_dir("nll-io");
         let geo = GridGeometry::new([1, 3, 3], [0.0, 0.0, 0.0], [1.0; 3]).unwrap();
         let times = Array3::from_shape_fn((1, 3, 3), |(_, j, k)| (j + k) as f32 * 0.25);
         let angles = crate::angles::angles_from_times(times.view(), [1.0; 3], true);
@@ -276,7 +270,7 @@ mod tests {
 
     #[test]
     fn scatter_round_trip() {
-        let dir = tmp("scat");
+        let dir = scratch_dir("nll-io");
         let s = Array2::from_shape_fn((5, 4), |(i, j)| (i * 4 + j) as f64 * 0.5);
         let p = dir.join("x.scat");
         write_scatter(&p, 0.25, s.view()).unwrap();

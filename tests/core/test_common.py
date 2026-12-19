@@ -459,9 +459,9 @@ class TestOffsets:
         assert testing._check_offsets(np.array([0, 2, 5]), 5, 10) == 2
         assert testing._check_offsets(pa.array([0, 2, 5]), 5, 10) == 2
         for bad, match in (
-            (np.array([1, 5]), "start at 0"),
-            (np.array([0, 3, 2, 5]), "decrease"),
-            (np.array([0, 4]), "end at"),
+            (np.array([1, 5]), r"offsets\[0\]: must be 0, got 1"),
+            (np.array([0, 3, 2, 5]), "must not decrease from 3, got 2"),
+            (np.array([0, 4]), "must be the number of rows 5, got 4"),
         ):
             with pytest.raises(ValueError, match=match):
                 testing._check_offsets(bad, 5, 10)
@@ -1082,7 +1082,9 @@ class TestRowsChecked:
     def test_broadcast_inputs_are_limited(self):
         big = np.broadcast_to(np.float64(1.0), (10,))
         assert big.strides == (0,)
-        with pytest.raises(ValueError, match="rows of broadcast inputs is 10"):
+        with pytest.raises(
+            ValueError, match="rows of broadcast inputs: must be at most 9, got 10"
+        ):
             testing._rows_checked([big, big], 9)
         assert testing._rows_checked([big, big], 10) == 10
         # One real input bounds the outputs: no limit.
@@ -1093,12 +1095,12 @@ class TestRowsChecked:
         one = np.zeros(1)
         # 0-d: a scalar, outside the length check, and no memory per row.
         assert testing._rows_checked([scalar, np.zeros(5)], 0) == 5
-        with pytest.raises(ValueError, match="limit 4"):
+        with pytest.raises(ValueError, match="at most 4,"):
             testing._rows_checked([scalar, np.broadcast_to(1.0, (5,))], 4)
         assert testing._rows_checked([scalar], 1) == 0  # (no input has rows)
         # One row (any stride) holds no rows: the limit applies.
         assert one.strides == (8,)
-        with pytest.raises(ValueError, match="limit 0"):
+        with pytest.raises(ValueError, match="at most 0,"):
             testing._rows_checked([one, one], 0)
         assert testing._rows_checked([one, np.broadcast_to(1.0, (1,))], 1) == 1
         # One row is not broadcast to the others' length.
@@ -1108,7 +1110,7 @@ class TestRowsChecked:
     def test_two_d_rows(self):
         rows = np.broadcast_to(np.arange(3.0), (6, 3))  # one real row, repeated
         assert testing._rows_checked([rows], 6) == 6
-        with pytest.raises(ValueError, match="limit 5"):
+        with pytest.raises(ValueError, match="at most 5,"):
             testing._rows_checked([rows], 5)
         assert testing._rows_checked([np.zeros((6, 3))], 0) == 6
 

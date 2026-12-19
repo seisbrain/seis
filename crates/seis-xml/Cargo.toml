@@ -1,0 +1,13 @@
+[package]
+name = "seis-xml"
+description = "An XML reader with lxml's checks and text, shared by seis's StationXML and QuakeML readers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-core = { path = "../seis-core" }
+quick-xml.workspace = true
+thiserror.workspace = true

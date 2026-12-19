@@ -49,8 +49,7 @@ fn check_len(name: &str, len: usize, want: usize) -> PyResult<()> {
 
 /// The number of groups `offsets` (column `name`) makes of `rows` rows.
 fn offsets(name: &str, offsets: ArrayView1<'_, i64>, rows: usize) -> PyResult<usize> {
-    seis_core::limits::check_offsets(offsets.iter().copied(), rows, MAX_ROWS)
-        .map_err(|e| PyValueError::new_err(format!("{name}: {e}")))
+    crate::common::offsets(name, offsets, rows, MAX_ROWS)
 }
 
 /// Values of stage `s` from a column split by (checked) offsets.

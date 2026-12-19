@@ -325,20 +325,13 @@ Exact digests depend on the math library: `sin`, `cos`, `tan`, `asin`, `atan`, `
 
 No iteration count, remark, quality letter or weighted count changed. The iterations amplify last-bit differences (up to 3.4e-11 relative in the covariance of a poorly constrained event) but did not flip a discrete decision in these cases. Another platform could flip one (a convergence test, a singular value at `EIGTOL`). The integer pins then fail, and the case must be investigated, not the tolerance widened. The tolerance is at least 60 times the largest measured change.
 
-Each of these changes fails the pins, in every case and mode:
+Each of these changes of any one column fails the pins, in every case and mode (`pins_catch_changes`, whose changes are those of `seis_testsupport::pins::assert_catches_changes`):
 
-- `pins_catch_a_change_of_one_millionth`:
-  - adds 1e-6 to the first and the last finite value of each float column;
-  - changes one iteration count, one quality letter and one skipped-pick flag;
-  - turns one residual NaN.
-- `pins_catch_changes_that_fool_sums`: changes that passed the earlier pins (256 sampled pick rows and 4 random-weight sums of the rest, replaced 2026-12-14 by pins of every value):
-  - `pick_delay` of `crh_sal` rows 5 and 1231 moved by +1e-6 and -1e-6 (both outside the sample);
-  - `pick_distance` of `crh_sal` rows 3, 610, 1198, 1797 and 2397 moved by -0.127, -0.178, +0.139, +0.500 and -0.201, a null vector of the 4 sums;
-  - in every case-mode and float column, +1e-6 and -1e-6 at two rows.
-- `pins_catch_reordered_rows`:
-  - reverses the event rows, and the pick rows;
-  - swaps two unequal values of each column;
-  - makes double swaps that leave a position-weighted sum unchanged (the test checks that they do): rows `i, i + d` and `k, k + d` with values `a, b` and `b, a` at least 1e-4 apart, 82 in the 14 case-modes.
+- 1e-6 added to its first or its last finite value, or an integer, letter or flag changed;
+- +1e-6 and -1e-6 on two values, which leaves its sum unchanged;
+- a value turned NaN;
+- its rows reversed, or two unequal values swapped;
+- double swaps that leave a position-weighted sum unchanged: rows `i, i + d` and `k, k + d` with values `a, b` and `b, a` at least 1e-4 apart, 82 in the 14 case-modes.
 
 Changes to the engine were caught as well. These were tried by hand on `locate.rs` with the sampled pins and reverted, and run without `SEIS_GOLDEN_EXACT`; each changed a value by at least 1e-6, which the pins of every value also catch:
 
@@ -357,7 +350,7 @@ A CI job may set `SEIS_GOLDEN_EXACT=1` on a linux x86-64 runner once its digests
 
 Hypoinverse now uses the shared layer:
 
-- **Rust crate.** `seis_core::time` (`days_from_civil`, `civil_from_days`, `epoch_seconds`) for archive minutes in `formats/fortran.rs`; `seis_core::geo` (`wrap_dlon` in `utm.rs`, `normalize_longitude` in `locate.rs`); `seis_core::limits` (`check_size`, `check_offsets`) for the station, pick and event counts and the event offsets in `input.rs` (`HypoError::Limit`). The golden digests did not change: the crate's results are bit for bit those of before.
+- **Rust crate.** `seis_core::time` (`days_from_civil`, `civil_from_days`, `epoch_seconds`) for archive minutes in `formats/fortran.rs`; `seis_core::geo` (`wrap_dlon` in `utm.rs`, `normalize_longitude` in `locate.rs`); `seis_check` for the station, pick and event counts, the event offsets and the values in `config.rs` and `input.rs` (`HypoError::Check`). The golden digests did not change: the crate's results are bit for bit those of before.
 - **Bindings.** `common.rs`: `view`, `view_opt`, `value_error`, `same_len`, `limit`, `Addresses`, `Columns`, `MAX_ROWS` and `detach` (every rayon call). `DEFAULTS` is now a module attribute of the binding, with every default of the Python API.
 - **Python.** `seis.core.tables` (`to_tables`, `new_rows`, `output_results`, `check_input`), `select` (`preferred_origins`, `phase_picks`, `join_stations`), `params.Defaults`, `checks.as_1d`, `times` and `warnings`. The catalog is read once into event tables, and the picks, stations and trials are columns; the origins and arrivals go back through `output_results`. The reference wrapper reads the catalog and writes its results through the same code.
 
@@ -417,7 +410,7 @@ Behaviour that changed:
 - **Bindings.**
   - The rayon work (`locate`, `CrustModel.ray`, `distance_azimuth`, `trial_datums`) runs on seis's pool via `common::detach`. That pool shrinks instead of panicking when threads cannot start.
   - The element-wise functions (`CrustModel.ray`, `distance_azimuth`) count their rows with `common::rows_checked`: more than `common.MAX_ROWS` (2^25) rows are refused only when no input holds its rows in memory (every input broadcast, with a zero stride). An array in memory allows any number, since the output is no larger than it. Before, `MAX_PICKS` (10^7) applied to every input.
-  - Some error messages changed: length mismatches (`depth has 3 elements but distance has 2`), size limits, and inputs that are not one-dimensional. Offset errors still name the argument and the rows: `picks.event_offsets must end at the number of picks 2, not 1`.
+  - Some error messages changed: length mismatches (`depth has 3 elements but distance has 2`), size limits, and inputs that are not one-dimensional. Offset errors still name the argument and the rows: `picks.event_offsets[2]: must be the number of rows 2, got 1`.
   - Tests: `tests/hypoinverse/test_hypoinverse_bindings.py::test_misaligned_and_odd_strides_are_rejected`, `test_real_arrays_are_not_limited`, `test_real_arrays_beyond_max_rows_are_accepted` (2^25 + 1 rows, with `SEIS_SLOW_TESTS`), `test_offset_errors_name_the_argument`, `input::tests::pick_validation`, `test_rays`, `test_writer_validation`, `test_thread_count_does_not_change_results`, `test_parallel_work_runs_on_the_seis_pool` (`seis.test.assert_runs_on_seis_pool` over every rayon entry point and the catalog API, 1 and 3 threads; it fails when `distance_azimuth` uses `py.detach`).
 - **Reference station file.** The reference wrapper writes the station file from the `stations` it is given (`seis.core.stations.StationLookup`, for each picked channel), not from the port's station table, so the differential tests check the port's station handling. Halving the elevations of `_catalog._channels` fails 4 of the 12 cases of `tests/oracle_tests/test_hypoinverse.py::test_matches_reference`.
 - **Pick order.** The Python API orders each event's picks as the phase cards of a Hypoinverse phase file: one card per channel, in the order the channels first appear among the event's picks in the catalog (for event tables, table row order), with its P before its S. The reference wrapper writes the same cards in the same order (`Inputs.card_starts` mirrors the engine's rule, and an S that does not fit its P's card is a card of its own on both sides; before, the wrapper wrote such an S before its P). Two rules depend on the order of the cards, in the original and in the port alike: the reference minute of the six-minute window is the first card's (its P's minute, if it has one); and of equally early weighted P picks the trial starts below the last (`hytrl.for`). At equal distances the depth datum takes the first channel, where the original's choice is its heapsort's (see "Depth datum" above). Reordering an event's picks can therefore change its location, and so can the engine's sums, in the last bits. Tables may interleave the picks of several events: that order does not matter.

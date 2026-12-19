@@ -193,7 +193,7 @@ CONSISTENT = {
 
 @pytest.mark.parametrize("what", CONSISTENT)
 def test_consistent_huge_views_are_refused(what):
-    with pytest.raises(ValueError, match=rf"{what} is \d+, more than"):
+    with pytest.raises(ValueError, match=rf"{what} must be at most \d+, got"):
         CONSISTENT[what]()
 
 

@@ -9,6 +9,7 @@ use seis_core::rng::Rng;
 use seis_real::geo::distaz;
 use seis_real::model::{Phase, Row, Table};
 use seis_real::{Association, Config, Model, Picks, RealError, Station, associate};
+use seis_testsupport::on_threads;
 
 const VP: f64 = 6.2;
 const VS: f64 = 3.3;
@@ -177,11 +178,7 @@ fn default_mode_matches_legacy_on_most_events() {
 fn same_results_for_any_thread_count_and_repeated_runs() {
     let case = synthetic(5, 10, 3, 0.05, true, 60, 10.0);
     let run = |threads: usize, legacy: bool| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| case.run(&HOMOGENEOUS, &config(legacy)).unwrap())
+        on_threads(threads, || case.run(&HOMOGENEOUS, &config(legacy)).unwrap())
     };
     for legacy in [false, true] {
         let one = format!("{:?}", run(1, legacy).events);

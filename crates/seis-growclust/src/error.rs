@@ -2,43 +2,17 @@
 
 use std::path::PathBuf;
 
+use seis_check::CheckError;
 use seis_core::units::in_m;
 
 /// Everything that can go wrong in GrowClust. The original program printed a
 /// message and stopped; the rewrite returns one of these instead.
 #[derive(Debug, thiserror::Error)]
 pub enum GrowClustError {
-    /// A parameter is outside its valid range.
-    #[error("invalid parameter {name}: {reason}")]
-    InvalidParameter {
-        /// Parameter name (as in the control file or namelist).
-        name: &'static str,
-        /// What is wrong with it.
-        reason: String,
-    },
-    /// An input size beyond its limit.
+    /// A parameter (named as in the control file or namelist) or an input
+    /// array is invalid.
     #[error(transparent)]
-    Limit(#[from] seis_core::limits::LimitError),
-    /// Input arrays have inconsistent lengths.
-    #[error("length mismatch: {name} has {got} entries, expected {expected}")]
-    LengthMismatch {
-        /// Name of the offending array.
-        name: &'static str,
-        /// Its length.
-        got: usize,
-        /// The length it should have.
-        expected: usize,
-    },
-    /// An input value is invalid (non-finite, out of range, ...).
-    #[error("invalid input {name}[{index}]: {reason}")]
-    InvalidInput {
-        /// Name of the offending array.
-        name: &'static str,
-        /// Index of the offending entry.
-        index: usize,
-        /// What is wrong with it.
-        reason: String,
-    },
+    Check(#[from] CheckError),
     /// The velocity model is unusable.
     #[error("invalid velocity model: {0}")]
     InvalidVelocityModel(String),
@@ -124,19 +98,14 @@ pub enum GrowClustError {
 pub type Result<T> = std::result::Result<T, GrowClustError>;
 
 impl GrowClustError {
-    pub(crate) fn param(name: &'static str, reason: impl Into<String>) -> Self {
-        Self::InvalidParameter {
-            name,
-            reason: reason.into(),
-        }
+    /// The parameter `name` breaks `rule`.
+    pub(crate) fn param(name: &str, rule: impl Into<String>) -> Self {
+        CheckError::value(name, rule).into()
     }
 
-    pub(crate) fn input(name: &'static str, index: usize, reason: impl Into<String>) -> Self {
-        Self::InvalidInput {
-            name,
-            index,
-            reason: reason.into(),
-        }
+    /// The entry `index` of the array `name` breaks `rule`.
+    pub(crate) fn input(name: &str, index: usize, rule: impl Into<String>) -> Self {
+        CheckError::value(name, rule).at(index).into()
     }
 
     pub(crate) fn parse(path: &str, line: usize, reason: impl Into<String>) -> Self {

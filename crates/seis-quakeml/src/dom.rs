@@ -6,9 +6,12 @@
 
 use std::collections::HashMap;
 
-use seis_stationxml::xml::{Elem, Tok, Xml};
-
 use crate::error::{Error, ErrorKind, Result};
+
+/// The XML reader and its tokens, with QuakeML's errors.
+pub type Xml<'a> = seis_xml::Xml<'a, ErrorKind>;
+pub type Tok<'a> = seis_xml::Tok<'a, ErrorKind>;
+pub type Elem<'a> = seis_xml::Elem<'a, ErrorKind>;
 
 /// libxml2's limit on the depth of elements (``XML_PARSE_HUGE`` unset),
 /// which lxml and so ObsPy apply.

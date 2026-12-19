@@ -933,7 +933,7 @@ LOCTOPO_SURFACE topo.grd 1
         assert!(err("INCLUDE gone.txt\n").contains("no gone.txt"));
         assert!(err("LAYER 1 x\n").contains("line 1"));
         // from disk: relative to the root, or absolute
-        let dir = std::env::temp_dir().join(format!("seis-nll-include-{}", std::process::id()));
+        let dir = seis_testsupport::scratch_dir("nll-include");
         std::fs::create_dir_all(dir.join("obs")).unwrap();
         std::fs::write(dir.join("obs/sta.txt"), files("sta.txt").unwrap()).unwrap();
         let text = "INCLUDE obs/sta.txt\n";

@@ -5,6 +5,7 @@ weights: no trained weight is used here."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import sys
 
@@ -313,7 +314,7 @@ def test_annotate_checks_its_input(changes, match):
                 [np.broadcast_to(np.float32(0), (2**31 + 1,))],
                 [(0, 0.3, "pick")],
             ),
-            "samples",
+            "samples of strided data",
         ),
         (
             lambda: _ml.predict(
@@ -343,25 +344,47 @@ values = st.one_of(
 )
 
 
+#: Values put into otherwise normal data: NaN, infinities, the huge.
+SPECIAL = st.sampled_from([np.nan, np.inf, -np.inf, 1e300, -1e30, 0.0])
+
+
+def probabilities(arrays) -> bool:
+    """Every value NaN or a probability."""
+    return all(np.all(np.isnan(a) | ((a >= 0) & (a <= 1))) for a in arrays)
+
+
 @FUZZ
 @given(
     st.lists(
         st.tuples(
             st.sampled_from(["HHZ", "HHN", "HHE", "HH1", "BHZ", ""]),
-            st.integers(-400, 400),
-            st.sampled_from([100.0, 50.0, 40.0, 33.3, 1e-300, 1e300, 0.0, np.nan]),
-            st.lists(values, max_size=200),
+            st.integers(-3000, 3000),  # start, in 10 ms: gaps and overlaps
+            st.sampled_from(
+                [100.0, 100.0, 50.0, 40.0, 200.0, 33.3, 1e-300, 0.0, np.nan]
+            ),
+            st.integers(0, 9000),  # samples: up to three PhaseNet windows
+            st.lists(st.tuples(st.integers(0, 8999), SPECIAL), max_size=3),
         ),
-        max_size=4,
+        max_size=5,
     ),
     st.sampled_from(["std", "peak"]),
     st.booleans(),
+    st.integers(0, 2**32 - 1),
 )
-def test_fuzz_annotate(traces, norm, strict):
-    """Succeed or raise ValueError; nothing else."""
+def test_fuzz_annotate(traces, norm, strict, seed):
+    """Streams of windows, gaps, overlaps and odd values: probabilities (or
+    NaN) or a ValueError; nothing else."""
+    rng = np.random.default_rng(seed)
+    data = []
+    for *_, samples, specials in traces:
+        x = rng.standard_normal(samples)
+        for i, v in specials:
+            if i < samples:
+                x[i] = v
+        data.append(x)
     n = len(traces)
     args = dict(
-        traces=[np.array(t[3], dtype=np.float64) for t in traces],
+        traces=data,
         sampling_rate=np.array([t[2] for t in traces], dtype=np.float64),
         start=np.array([T0 + t[1] * 10**7 for t in traces], dtype=np.int64),
         trace_network=["XX"] * n,
@@ -371,12 +394,74 @@ def test_fuzz_annotate(traces, norm, strict):
         dtype=np.full(n, 12, dtype=np.int64),
         calib=np.ones(n),
     )
-    spec = {**SPEC, "in_samples": 3001, "norm": norm, "strict": strict}
+    spec = {**SPEC, "norm": norm, "strict": strict}
     try:
         out = _ml.annotate(NET, **args, **spec)
     except ValueError:
         return
     assert len(out["data"]) == len(out["label"])
+    assert probabilities(out["data"])
+
+
+@functools.cache
+def eqt():
+    return _ml.Network("eqtransformer", *weights("eqtransformer"))
+
+
+@FUZZ
+@given(
+    st.sampled_from(["phasenet", "eqtransformer"]),
+    st.integers(1, 3),
+    st.sampled_from(["std", "peak"]),
+    st.lists(
+        st.tuples(st.integers(0, 2), st.integers(0, 2), st.integers(0, 5999), SPECIAL),
+        max_size=4,
+    ),
+    st.integers(0, 2**32 - 1),
+)
+def test_fuzz_predict(model, n, norm, specials, seed):
+    """Windows with NaN, infinities and huge values: a window with a value
+    that is not finite (or a normalisation that makes one) is NaN
+    throughout, as in PyTorch; every other is probabilities."""
+    net = NET if model == "phasenet" else eqt()
+    x = (
+        np.random.default_rng(seed)
+        .standard_normal((n, 3, net.samples))
+        .astype(np.float32)
+    )
+    for w, c, i, v in specials:
+        with np.errstate(over="ignore"):
+            x[w % n, c, i % net.samples] = v
+    eq = model == "eqtransformer"
+    y = _ml.predict(
+        net,
+        x,
+        component_order="ZNE",
+        norm=norm,
+        norm_axes="window" if eq else "channel",
+        taper=eq,
+    )["prediction"]
+    assert y.shape == (n, net.classes, net.samples)
+    for w in range(n):
+        if np.isfinite(x[w]).all():
+            assert probabilities([y[w]]) and not np.isnan(y[w]).any()
+        else:
+            assert np.isnan(y[w]).all()
+
+
+def test_classify_reads_contiguous_data_of_any_size():
+    # 1025 traces of 2**21 samples (one array, read in place): more samples
+    # than MAX_SAMPLES in all, as a day of EQTransformer for 83 stations
+    one = np.zeros(2**21, dtype=np.float32)
+    n = 1025
+    found = _ml.classify_annotations(
+        np.zeros(n, dtype=np.int64),
+        np.full(n, T0, dtype=np.int64),
+        np.full(n, 100.0),
+        [one] * n,
+        [(0, 0.5, "pick")],
+    )
+    assert len(found["trace"]) == 0
 
 
 @FUZZ

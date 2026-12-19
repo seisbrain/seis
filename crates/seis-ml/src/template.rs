@@ -195,9 +195,13 @@ pub fn operators(model: &[u8]) -> Result<Vec<String>> {
 /// (it always applies sigmoid and tanh). Gates other than those must be
 /// written out, as the ``Scan`` templates do.
 pub fn check_supported(model: &[u8]) -> Result<()> {
-    let m = decode(model)?;
+    check_supported_proto(&decode(model)?)
+}
+
+/// [`check_supported`] of a decoded model.
+pub(crate) fn check_supported_proto(m: &pb::ModelProto) -> Result<()> {
     let mut all = Vec::new();
-    nodes(graph(&m)?, &mut all);
+    nodes(graph(m)?, &mut all);
     if all
         .iter()
         .any(|(op, attrs)| op == "LSTM" && attrs.iter().any(|a| a == "activations"))
@@ -332,6 +336,9 @@ pub(crate) mod tests {
         });
         let e = check_supported(&m.encode_to_vec()).unwrap_err();
         assert!(e.to_string().contains("tract ignores"));
+        // and so is the network loaded from it
+        let e = crate::TractNetwork::from_proto(&m).unwrap_err();
+        assert!(e.to_string().contains("tract ignores"), "{e}");
     }
 
     #[test]

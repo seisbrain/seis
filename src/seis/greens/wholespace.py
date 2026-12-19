@@ -4,10 +4,11 @@ unbounded elastic medium to point forces and moment tensors (Aki and
 Richards, 2002, eqs. 4.23 and 4.29), as a `seis.greens.Store`.
 
 The near-, intermediate- and far-field terms are all kept, for a step
-source; each sample is the mean of the response over its sampling
-interval, so the impulses of the far field keep their area, and every
-trace reaches its exact static displacement within its window. It is the
-exact oracle of the other engines.
+source; each sample is a mean of the response over the sampling interval
+on either side of it, weighted by a triangle, so the impulses of the far
+field keep their area and their time, and every trace reaches its exact
+static displacement within its window. It is the exact oracle of the
+other engines.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ __all__ = ["ENGINE", "compute", "compute_arrays"]
 ENGINE = "wholespace"
 
 #: The default ``max_frequency`` as a fraction of the sampling rate: the
-#: mean over a sampling interval attenuates it by less than 2%.
+#: triangle-weighted mean of a sample attenuates it by 3.3%.
 MAX_FREQUENCY_FRACTION = 0.1
 
 #: Samples (of the store's coarsest rate) from each trace's first sample to
@@ -169,7 +170,7 @@ def compute(
         fifteen if None.
     max_frequency : float, optional
         Recorded in each block (Hz); a tenth of its sampling rate if None
-        (the mean over a sample attenuates it by under 2%).
+        (where the triangle-weighted mean of a sample attenuates by 3.3%).
     lead : float, optional
         Time from each trace's first sample to its P arrival (s);
         ``LEAD_SAMPLES`` samples of the lowest rate if None. Stores to be

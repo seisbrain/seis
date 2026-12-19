@@ -10,6 +10,7 @@ members = [
   "crates/seis-hspec96",
   "crates/seis-hypoinverse",
   "crates/seis-isola",
+  "crates/seis-ml",
   "crates/seis-nonlinloc",
   "crates/seis-pick",
   "crates/seis-qseis",
@@ -31,7 +32,7 @@ exclude = ["fuzz"]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-rust-version = "1.89"
+rust-version = "1.91"
 
 [workspace.dependencies]
 ndarray = "0.17"

@@ -157,13 +157,16 @@ The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/ma
 | No function changes its input, and there is no `inplace=` | `st = st.filter(...)` | |
 | Trace data is read-only and cannot be replaced (`tr.data = x` raises); new data makes a new trace. Trace stats are immutable | `tr = tr.replace_stats(station="ABC")`; `seis.Trace(data=x, header=tr.stats)` | `seis.Trace.replace_stats`, `seis.Trace` |
 | Every ObsPy catalog seis returns is frozen: `replace(**changes)` gives a changed copy sharing the rest, `substitute(old, new)` swaps one object for another in a `Catalog` or `Event`; `core.to_obspy` gives an ordinary, editable copy | `pick = pick.replace(time=pick.time + 0.1)` | `seis.core.to_catalog`, `seis.core.to_obspy` |
+| Event tables are immutable: a table is a fresh copy on every access, so editing it with pandas (`.loc`, new columns) leaves the tables as they were, and assigning one raises; `replace(**tables)` gives new tables with the tables named replaced and checked as the constructor does, and the others kept as far as the links allow. Objects inside cells are shared, as with any pandas copy | `tables = tables.replace(picks=tables.picks.assign(polarity=""))` | `seis.core.EventTables.replace` |
+| Not frozen: inventories (ObsPy's and `seis.Inventory`) and a stream's list of traces, `st.traces`, which ObsPy's own stream methods append to. No seis function changes them | | `seis.Inventory`, `seis.Stream` |
 | A function's return kind never depends on a keyword: the catalog functions return the input's kind, and a different result is a different function | `nll.locate_arrays(..., keep_scatter=True)`, not `nll.locate(..., output="arrays")` | |
 | Three layers: `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames (where the natural input is a table that is not a catalog), `<verb>_arrays` numpy arrays and returns numpy arrays (a dict of them for a table) | `relocate`, `relocate_tables`, `relocate_arrays` | |
 | Keywords are flat and keyword-only; `None` takes the default in `DEFAULTS` | `hash.DEFAULTS["n_trials"]` | |
+| An event's reference origin, where a program reads one origin per event, is its preferred origin, else its last | `ev.preferred_origin() or ev.origins[-1]` | `seis.core.select.reference_origins` |
 
-## Green's functions
+## Green's functions {#greens-functions}
 
-These conventions hold for `seis.greens` and every engine that writes its stores, so that stores written by any engine agree.
+These conventions hold for `seis.greens` and every engine that writes its stores, so that stores written by any engine agree. The last two rows say how `seis.greens` makes a source of an ObsPy event.
 
 | Rule | Example |
 |---|---|
@@ -173,6 +176,8 @@ These conventions hold for `seis.greens` and every engine that writes its stores
 | 3D coordinates x east, y north, z up, m, as `seis.core.proj.Projection`; depth stays positive down | |
 | 3D stores: receiver components `E N Z`; source components `Mxx Myy Mzz Mxy Mxz Myz` and `Fx Fy Fz` in that x east, y north, z up frame. This is the store's layout: a source's moment tensor is still given in r, t, p ([above](#moment-tensors-and-forces)) | |
 | Forces in N, components east, north, up | `force=(0.0, 0.0, -1e9)`: 1e9 N downward |
+| An event as a source is at the origin its moment tensor was computed at (the `derived_origin_id` of the preferred, else first, focal mechanism's moment tensor), else at its [reference origin](#data-model). Ids are looked up in the event: one that names none of its origins or focal mechanisms raises | a result of `seis.source.isola` or a GCMT event is modelled at its centroid, whatever its preferred origin |
+| A centroid's time (`origin_type="centroid"`) is the centroid, the first moment, of the source time function, which starts that much earlier: half the duration for a triangle or boxcar, the duration / π for `"brune"` | GCMT's 3.6 s triangle starts 1.8 s before its centroid time |
 
 ## Where other conventions apply {#compat}
 

@@ -16,12 +16,19 @@ Tolerances, by method (the deviations are in ``crates/seis-dvv/PORTING.md``):
 
 * DTW: the same integer warping path, so the shifts are equal and dv/v,
   its error and the intercept agree to rounding (1e-12).
-* MWCS: per-window delays to 1e-5 s (SeisNoise's taper multiplies one more
-  sample at the right end than the left; seis's is symmetric), dv/v to
-  1e-6. Except in windows where SeisDvv's phase, unwrapped from 0 Hz, took
-  up whole cycles below the band: there the delays differ by more than
-  0.25 s (about a period) and seis's is the closer to the true delay;
-  dv/v and its error are compared for the traces without such windows.
+* MWCS, in windows of 160 samples and more: per-window delays to 1e-5 s
+  (SeisNoise's taper multiplies one more sample at the right end than the
+  left; seis's is symmetric), delay errors to 1e-3 relative, dv/v to
+  1e-6. Except in windows where the two phase unwrappings differ by a
+  cycle (SeisDvv unwraps from 0 Hz, seis across the band; neither is
+  always right): there the delays differ by between ``0.9 / freqmax`` and
+  ``1 / freqmin``; dv/v and its error are compared for the traces without
+  such windows. In windows of 40 samples (the "short" cases, six draws
+  taken together) the extra tapered sample weighs more: some delays
+  differ by more than 1e-5 s, and in at least 99 % of the windows that do
+  not differ by a cycle the delays differ by at most 5 % of their error
+  and the delay errors agree to 1e-2 relative (the taper can tip a near
+  tie); dv/v and its error are not compared there.
   The window lags differ by exactly half a sample (seis puts a window of
   ``n`` samples at its centre, ``(n - 1) / 2``, SeisDvv at ``n / 2``),
   which moves only the intercept, by ``dvv * 0.5 / fs``. The
@@ -82,6 +89,21 @@ DATA = {
         correlation=True,
         seed=7,
     ),
+    # Noisy 1-7 Hz correlation functions for MWCS's 2 s (40-sample)
+    # windows, in six draws (seeds 1 to 6), so that the test rests on no
+    # one draw.
+    **{
+        f"short-{seed}": dict(
+            dvv=[0.004, -0.002, 0.0, 0.008],
+            freqmin=1.0,
+            freqmax=7.0,
+            duration=20.0,
+            noise=1.0,
+            correlation=True,
+            seed=seed,
+        )
+        for seed in range(1, 7)
+    },
 }
 
 #: The measurements: (method, dataset, keywords).
@@ -98,6 +120,22 @@ CASES = [
         dict(window_length=8.0, window_step=2.0, smoothing_half_window=3),
     ),
     ("mwcs", "correlation", dict(side="both", window_length=10.0, window_step=5.0)),
+    *(
+        (
+            "mwcs",
+            label,
+            dict(
+                lag_window=(2.0, 10.0),
+                side="both",
+                freqmin=1.0,
+                freqmax=7.0,
+                window_length=2.0,
+                window_step=0.5,
+            ),
+        )
+        for label in DATA
+        if label.startswith("short")
+    ),
     ("wcc", "coda", dict(window_length=10.0, window_step=5.0)),
     ("wcc", "noisy-coda", dict(window_length=6.0)),
     ("wcc", "correlation", dict(side="both", window_length=10.0, window_step=5.0)),
@@ -184,9 +222,14 @@ def test_dtw_matches_seisdvv(oracle, k):
         np.testing.assert_allclose(ours[key], theirs[key][:, 0], rtol=0, atol=1e-12)
 
 
-@pytest.mark.parametrize("k", _cases("mwcs"))
+def _short(k):
+    return CASES[k][1].startswith("short")
+
+
+@pytest.mark.parametrize("k", [k for k in _cases("mwcs") if not _short(k)])
 def test_mwcs_matches_seisdvv(oracle, k):
     theirs, ours = oracle[k], _ours(k)
+    params = _case(k)[-1]
     assert (ours["status"] == 0).all() and ours["used"].all()
     half = 0.5 / FS
     np.testing.assert_allclose(
@@ -195,16 +238,16 @@ def test_mwcs_matches_seisdvv(oracle, k):
     np.testing.assert_allclose(
         ours["window_coherence"], theirs["window_coherence"], rtol=0, atol=1e-4
     )
-    # SeisDvv unwraps the phase from 0 Hz, and below the band, where the
-    # traces are nearly silent, it can take up whole cycles; seis unwraps
-    # across the band only (PORTING.md). Those windows' delays differ by
-    # about a period, and seis's is the closer to the true delay.
-    same = np.abs(ours["delay"] - theirs["delay"]) <= 1e-5
+    # SeisDvv unwraps the phase from 0 Hz, through the bins below the band,
+    # where the traces are nearly silent; seis unwraps across the band only
+    # (PORTING.md, difference 13). Where the two differ by a cycle, the
+    # delays differ by between 1 / freqmax and 1 / freqmin.
+    difference = np.abs(ours["delay"] - theirs["delay"])
+    same = difference <= 1e-5
     off = ~same
-    truth = -np.asarray(DATA[CASES[k][1]]["dvv"])[:, None] * ours["window_lag"]
     assert same.mean() > 0.8
-    assert (np.abs(ours["delay"] - theirs["delay"])[off] > 0.25).all()
-    assert (np.abs(ours["delay"] - truth) < np.abs(theirs["delay"] - truth))[off].all()
+    assert (difference[off] >= 0.9 / params["freqmax"]).all()
+    assert (difference[off] <= 1 / params["freqmin"]).all()
     np.testing.assert_allclose(
         ours["delay_error"][same], theirs["delay_error"][same], rtol=1e-3, atol=1e-7
     )
@@ -224,6 +267,43 @@ def test_mwcs_matches_seisdvv(oracle, k):
     n = w.shape[1]
     glm = theirs["dvv_error"][:, 0] * np.sqrt((w.sum(axis=1) - 2) / (n - 2))
     np.testing.assert_allclose(ours["dvv_error"][rows], glm[rows], rtol=1e-3)
+
+
+def test_mwcs_matches_seisdvv_in_short_windows(oracle):
+    # SeisNoise's taper multiplies one more sample at the right end than at
+    # the left (PORTING.md, difference 5). That sample weighs more in 40
+    # samples than in the 160 to 200 of the other cases: some delays differ
+    # by more than 1e-5 s, but by a small fraction of their error. It can
+    # also tip a near tie, an unwrapping step where the cross spectrum
+    # nearly vanishes, so a few windows may fall outside those bounds (4
+    # of 5,792 in 60 draws). Where the two phase unwrappings differ by a
+    # cycle (difference 13), the delays differ by between 1 / freqmax and
+    # 1 / freqmin, and either can be the closer to the truth. The windows
+    # of the six draws are taken together.
+    difference, ours_error, theirs_error = [], [], []
+    for k in filter(_short, _cases("mwcs")):
+        theirs, ours = oracle[k], _ours(k)
+        params = _case(k)[-1]
+        assert (ours["status"] == 0).all() and ours["used"].all()
+        assert ours["window_lag"].size == 26
+        np.testing.assert_allclose(
+            ours["window_lag"] + 0.5 / FS, theirs["window_lag"][0], atol=1e-9
+        )
+        difference.append(np.abs(ours["delay"] - theirs["delay"]).ravel())
+        ours_error.append(ours["delay_error"].ravel())
+        theirs_error.append(theirs["delay_error"].ravel())
+    difference, ours_error, theirs_error = map(
+        np.concatenate, (difference, ours_error, theirs_error)
+    )
+    cycle = difference >= 0.9 / params["freqmax"]
+    taper = ~cycle
+    assert cycle.any() and taper.mean() > 0.8
+    assert (difference[cycle] <= 1 / params["freqmin"]).all()
+    assert difference[taper].max() > 1e-5
+    ratio = difference[taper] / ours_error[taper]
+    error = np.abs(ours_error[taper] / theirs_error[taper] - 1)
+    # The errors bound the comparison of the delays, so they are checked too.
+    assert np.mean((ratio > 0.05) | (error > 1e-2)) <= 0.01
 
 
 @pytest.mark.parametrize("k", _cases("wcc"))

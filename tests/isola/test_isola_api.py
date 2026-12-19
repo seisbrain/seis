@@ -12,6 +12,7 @@ from isola_helpers import (
     DEPTHS,
     MODEL,
     QUICK,
+    RATE,
     STATIONS,
     T0,
     TRUE_DEPTH,
@@ -115,10 +116,14 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
     assert np.isnan(fm.moment_tensor.tensor.m_rr_errors.uncertainty or np.nan)
     assert "bootstrap" not in fm.comments[0].text
     # records of a triangle or boxcar starting at T0 + 1 s: the centroid
-    # is half the duration later, off the 0.5 s samples for 1.5 s
+    # is half the duration later, off the 0.5 s samples for 1.5 s. The
+    # input origin is preferred for the triangle, as seis's locators set it
     for shape, duration in [("triangle", 1.5), ("boxcar", 2.0)]:
+        cat = catalog()
+        if shape == "triangle":
+            cat[0].preferred_origin_id = cat[0].origins[0].resource_id
         out = run(
-            catalog(),
+            cat,
             STATIONS,
             records(dc, source_time_function=shape, duration=duration),
             mode="deviatoric",
@@ -134,6 +139,26 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
         centroid = mt.derived_origin_id.get_referred_object()
         assert centroid.time == T0 + TRUE_SHIFT + duration / 2
         assert mt.variance_reduction > 99.9
+        # modelled from the result (at its tensor's origin, the centroid,
+        # whether or not the input origin is preferred), the records come
+        # back on time
+        assert out[0].origins[-1] is centroid
+        assert (out[0].preferred_origin() is None) is (shape == "boxcar")
+        data = records(dc, source_time_function=shape, duration=duration)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            model = seis.greens.seismograms(
+                dataset().store,
+                out[0],
+                STATIONS,
+                quantity="velocity",
+                sampling_rate=RATE,
+                datum=0.0,
+            ).trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
+        for a, b in zip(model, data, strict=True):
+            assert a.stats.starttime == b.stats.starttime
+            scale = np.abs(b.data).max()
+            np.testing.assert_allclose(a.data, b.data, atol=1e-2 * scale)
     arrays = isola.core.moment_tensors_arrays
 
     def refused(*args, **kw):

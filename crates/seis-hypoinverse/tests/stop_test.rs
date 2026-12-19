@@ -1,20 +1,30 @@
 //! Two real events whose depths are poorly resolved, so that the
 //! convergence test of `hyloc.for` decides where the iterations end, and
-//! so the solution: once the depth is free and both weightings have
-//! started, the original stops when the RMS changes by less than `DRQT`
-//! (0.001 s) or the last step was shorter than `DQUIT` (0.04 km), or after
-//! `ITRLIM` (20) iterations. For each event, `tests/data/stop_test` holds
-//! the files `hyp2000` read in a seis case study
-//! (`seis.test.reference.hypoinverse` wrote them: station file, CRH
-//! models, a phase file with the trial in the header) and the archive it
-//! wrote. Legacy mode follows the original to the same iteration; the
-//! default mode, or a trial that the header's precision did not round,
-//! can stop at another (see `PORTING.md`, "Reference inputs and the stop
-//! test").
+//! so the solution: from iteration 5 (after both weightings have started)
+//! the original stops when the RMS changes by less than `DRQT` (0.001 s)
+//! or the last step was shorter than `DQUIT` (0.04 km), provided the depth
+//! has been freed or is fixed for the event; or after `ITRLIM` (20)
+//! iterations, provided the RMS is less than `RBACK` (0.02 s) above its
+//! smallest so far. A synthetic case checks the depth condition.
+//!
+//! For each event, `tests/data/stop_test` holds the files that the seis
+//! reference wrapper (`seis.test.reference.hypoinverse`) wrote for a seis
+//! case study (station file, CRH models, a phase file with the trial in
+//! the header) and the archive `hyp2000` wrote from them. The picks are
+//! seis's, on open network data: the UUSS network (UU, doi:10.7914/SN/UU)
+//! for Bingham Canyon; the Berkeley Digital Seismic Network (BK,
+//! doi:10.7932/BDSN) through the NCEDC (doi:10.7932/NCEDC) for Delta.
+//! Bingham Canyon's model is its study's (the UUSS Wasatch Front model);
+//! Delta's CRH files hold the model of `seis.examples.make_synthetic`
+//! instead of its study's, which comes from HypoDD's example 2 and which
+//! seis does not redistribute. Legacy mode follows the original to the
+//! same iteration; the default mode, or a trial that the header's
+//! precision did not round, can stop at another (see `PORTING.md`,
+//! "Reference inputs and the stop test").
 
 mod common;
 
-use common::synth::{self, Tolerance};
+use common::synth::{self, Case, SynthTrial, Tolerance};
 use common::{Diffs, RunView};
 use seis_hypoinverse::formats::{
     ArchiveEvent, Dataset, Letters, TrialSource, build_dataset, read_archive, read_crh,
@@ -102,14 +112,12 @@ fn originals(name: &str, recorded_iterations: i64) -> Vec<(ArchiveEvent, i64)> {
             let _ = std::fs::remove_file(dir.join(out));
         }
         synth::run_oracle(&bin, &dir, "run.hyp");
-        let prt = common::read(&dir.join("out.prt"));
-        let summary = prt
-            .lines()
-            .skip_while(|l| !l.starts_with(" NSTA NPHS  DMIN MODEL GAP ITR"))
-            .nth(1)
-            .unwrap();
-        let itr = summary[26..30].trim().parse().unwrap();
-        runs.push((parse(&common::read(&dir.join("out.arc"))), itr));
+        let [itr] = printed_iterations(&common::read(&dir.join("out.prt")))[..] else {
+            panic!("one event expected in the print file");
+        };
+        let fresh = common::read(&dir.join("out.arc"));
+        assert_eq!(fresh.lines().next(), stored.lines().next());
+        runs.push((parse(&fresh), itr));
     }
     runs
 }
@@ -124,7 +132,7 @@ fn originals(name: &str, recorded_iterations: i64) -> Vec<(ArchiveEvent, i64)> {
 /// (RMS 0.25 s). From the catalog's trial before the header rounded it
 /// (by 0.005 s, 0.004 minutes and 2 m) the RMS rises by 0.0007 s at
 /// iteration 5 and legacy mode stops there, 0.13 s later and 0.15 km away
-/// (RMS 0.29 s).
+/// horizontally, 0.03 km in depth (RMS 0.29 s).
 #[test]
 fn bingham_canyon_trial_precision_decides_the_stop() {
     let mut ev = event("bingham_canyon");
@@ -160,47 +168,150 @@ fn bingham_canyon_trial_precision_decides_the_stop() {
     );
 }
 
-/// Case study 08 (Delta, 2023-10-18 16:29 UTC, M4.2), the originals' 11 P
-/// picks, the closest station 53 km away and ERZ 3.2 km. Once the damping
-/// is halved (iteration 13) the depth steps shrink, to 0.1 km at
-/// iteration 19, where the original's RMS falls by 0.0005 s and it stops;
-/// so does legacy mode. The default mode, with exact calculated times and
-/// azimuths, falls by 0.002 s there, goes on and stops at the iteration
-/// limit (iteration 21, remark `#`), 0.16 km deeper than the original on
-/// the same files. From the catalog's trial before the header rounded it,
-/// legacy mode stops at iteration 20, 0.12 km deeper.
+/// Case study 08 (Delta, 2023-10-18 16:29 UTC, M4.2): the originals' 11 P
+/// picks, the closest station 54 km away, in the model of
+/// `seis.examples.make_synthetic` (5.0, 6.0, 6.6 and 8.0 km/s from 0, 4,
+/// 15 and 30 km; S at P/1.75, not read: there are no S picks). The steps
+/// shrink to 0.031 km before iteration 8, below `DQUIT`, and the original
+/// stops there (9.27 km, RMS 0.06 s); so do both modes, the default mode
+/// 0.02 km shallower. From the catalog's trial before the header rounded it
+/// (by 0.0007 s, 0.003 minutes and 3 m), legacy mode goes on and stops at
+/// iteration 10, 0.03 km deeper.
 #[test]
-fn delta_stops_where_the_rms_settles() {
+fn delta_trial_precision_moves_the_stop() {
     let mut ev = event("delta");
     let legacy = located(&ev, true);
     let default = located(&ev, false);
-    assert_eq!(default.event(0).iterations, 21);
-    assert_eq!(default.event(0).remark, Remark::Convergence);
-    for (arc, itr) in originals("delta", 19) {
+    for (arc, itr) in originals("delta", 8) {
         assert_eq!(legacy.event(0).iterations, itr);
+        assert_eq!(default.event(0).iterations, itr);
         let d = diffs(&ev, &legacy, true, &arc);
         let v = synth::violations(&d, &Tolerance::legacy(), &arc.header);
         assert!(v.is_empty(), "legacy: {v:?}");
-        // Default: deeper and later, the iteration limit's remark, and
-        // everything else within the default tolerances.
+        // The default mode's exact times move the residual weights of the
+        // down-weighted readings by up to 0.055.
         let d = diffs(&ev, &default, false, &arc);
-        assert!(d.depth > 0.12 && d.depth < 0.2, "{}", d.depth);
-        assert!(d.origin_time > 0.015 && d.origin_time < 0.03, "{d:?}");
         let tol = Tolerance {
-            depth: 0.2,
-            origin_time: 0.03,
+            weight: 0.06,
             ..Tolerance::default()
         };
         let v = synth::violations(&d, &tol, &arc.header);
-        assert_eq!(v, ["remark differs"], "default: {d:?}");
+        assert!(v.is_empty(), "default: {v:?}");
     }
     let d = &mut ev.data;
+    // The header's trial: 16:29:12.66, 38 10.98N, 121 38.57W, 3.68 km.
+    assert!((d.trial_origin_time[0] - 1697646552.66).abs() < 1e-6);
+    assert!((d.trial_latitude[0] - (38.0 + 10.98 / 60.0)).abs() < 1e-9);
+    assert!((d.trial_longitude[0] + 121.0 + 38.57 / 60.0).abs() < 1e-9);
+    assert!((d.trial_depth[0] - 3.68).abs() < 1e-9);
     d.trial_origin_time[0] = 1697646552.659315;
     d.trial_latitude[0] = 38.18295599754952;
     d.trial_longitude[0] = -121.64282368200867;
     d.trial_depth[0] = 3.67711;
     let moved = located(&ev, true);
-    assert_eq!(moved.event(0).iterations, 20);
+    assert_eq!(moved.event(0).iterations, 10);
     let deeper = moved.model_depth[0] - legacy.model_depth[0];
-    assert!(deeper > 0.08 && deeper < 0.2, "{deeper}");
+    assert!(deeper > 0.02 && deeper < 0.04, "{deeper}");
+}
+
+/// `ITR` of every event of a print file (columns 27-30 of the line after
+/// each summary heading, `hylst.for`).
+fn printed_iterations(prt: &str) -> Vec<i64> {
+    let lines: Vec<&str> = prt.lines().collect();
+    (1..lines.len())
+        .filter(|&i| lines[i - 1].starts_with(" NSTA NPHS  DMIN MODEL GAP ITR"))
+        .map(|i| lines[i][26..30].trim().parse().unwrap())
+        .collect()
+}
+
+/// The free-depth case: 12 synthetic events, their trials 4 km below the
+/// truth, with `DXFIX` 0 and the depth free (`fix_depth` false) or fixed.
+fn free_depth_case(fix_depth: bool) -> (Case, CrustModel) {
+    let (p, _) = synth::layered_texts();
+    let model = CrustModel::with_ratio(VelocityModel::Layered(read_crh(&p).unwrap().1), 1.73);
+    let mut sp = synth::spec(41, 12);
+    sp.depth = (4.0, 16.0);
+    sp.outliers = 0.0;
+    sp.s_fraction = 0.5;
+    let mut synth = synth::generate(&sp, &model);
+    for ev in &mut synth.events {
+        ev.trial = SynthTrial::Full(
+            ' ',
+            (ev.origin_time * 100.0).round() / 100.0,
+            synth::quantize(ev.latitude),
+            synth::quantize(ev.longitude),
+            ((ev.depth + 4.0) * 100.0).round() / 100.0,
+        );
+    }
+    let mut config = Config::default();
+    config.damping.dxfix = 0.0;
+    config.fix_depth = fix_depth;
+    let case = Case {
+        name: format!("stop_test_free_depth_{fix_depth}"),
+        commands: vec![
+            "CRH 1 'p.crh'".into(),
+            "POS 1.73".into(),
+            "DAM 0 30 0.5 0.9 0.012 0.02 0.6 50 250".into(),
+        ],
+        files: vec![("p.crh".into(), p)],
+        trial_source: TrialSource::Terminator,
+        config,
+        model: model.clone(),
+        synth,
+        with_delays: false,
+    };
+    (case, model)
+}
+
+/// The depth condition of the convergence test: the RMS change and step
+/// tests end the location only once the depth is free, or if it is fixed
+/// for the event. With `DXFIX` 0 (`DAM`; the default is 7 km) the depth is
+/// never freed, so neither test can end the location: each event, its
+/// depth held at the trial 4 km below the truth, runs to the iteration
+/// limit (iteration 21; remark `-`, the depth held) in both modes and in
+/// the original, although its RMS settles within a few iterations. With
+/// the depth fixed for the event (`ZTR ... T`) the same events stop
+/// before the limit.
+#[test]
+fn the_stop_waits_for_the_free_depth() {
+    for fix_depth in [false, true] {
+        let (case, model) = free_depth_case(fix_depth);
+        let run = case.run();
+        let printed = run.oracle.as_ref().map(|_| {
+            printed_iterations(&common::read(&synth::case_dir(&case.name).join("syn.prt")))
+        });
+        for out in [&run.rust, &run.legacy] {
+            assert_eq!(out.len(), 12);
+            for e in 0..out.len() {
+                let l = out.event(e);
+                assert_eq!(l.status, Status::Located);
+                assert_eq!(l.n_free, 3, "event {}", e + 1);
+                assert_eq!(l.remark, Remark::DepthFixed, "event {}", e + 1);
+                assert_eq!(l.model_depth, l.trial_depth, "event {}", e + 1);
+                if fix_depth {
+                    assert!(l.iterations < 21, "event {}: {l:?}", e + 1);
+                } else {
+                    assert_eq!(l.iterations, 21, "event {}: {l:?}", e + 1);
+                }
+            }
+        }
+        if let (Some(oracle), Some(printed)) = (&run.oracle, printed) {
+            assert_eq!(printed.len(), 12);
+            for (e, arc) in oracle.iter().enumerate() {
+                if fix_depth {
+                    assert!(printed[e] < 21, "event {}: {}", e + 1, printed[e]);
+                } else {
+                    assert_eq!(printed[e], 21, "event {}", e + 1);
+                }
+                let arc = arc.as_ref().unwrap();
+                let d = common::compare(&run.view(&model, true), e, arc);
+                let v = synth::violations(&d, &Tolerance::legacy(), &arc.header);
+                assert!(
+                    v.is_empty(),
+                    "fix_depth {fix_depth}, event {}: {v:?}",
+                    e + 1
+                );
+            }
+        }
+    }
 }

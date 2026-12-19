@@ -19,6 +19,7 @@
 
 use ndarray::{Array3, ArrayView1, ArrayView2, ArrayView3};
 use rayon::prelude::*;
+use seis_waveform::calculus::differentiate;
 
 use crate::basis::{COMPONENTS, Force, N_SLOTS, Tensor, Weights, force_weights, moment_weights};
 use crate::basis::{ne_to_rt, rt_to_ne};
@@ -462,24 +463,12 @@ fn pair_output(
 }
 
 /// The derivative of `x` (``numpy.gradient``: central differences
-/// inside, one-sided at the ends).
-fn gradient(x: &[f64], dt: f64) -> Vec<f64> {
-    let n = x.len();
-    match n {
-        0 => Vec::new(),
-        1 => vec![0.0],
-        _ => (0..n)
-            .map(|k| {
-                if k == 0 {
-                    (x[1] - x[0]) / dt
-                } else if k == n - 1 {
-                    (x[n - 1] - x[n - 2]) / dt
-                } else {
-                    (x[k + 1] - x[k - 1]) / (2.0 * dt)
-                }
-            })
-            .collect(),
+/// inside, one-sided at the ends), 0 for one sample.
+fn gradient(mut x: Vec<f64>, dt: f64) -> Vec<f64> {
+    if differentiate(&mut x, dt).is_err() {
+        x.fill(0.0);
     }
+    x
 }
 
 fn group_output(
@@ -558,7 +547,7 @@ fn group_output(
         last = [last[0], r, t];
     }
     for _ in 0..quantity.derivatives() {
-        data = data.map(|x| gradient(&x, dt));
+        data = data.map(|x| gradient(x, dt));
         last = [0.0; 3];
     }
     if pad > 0 {
@@ -910,8 +899,8 @@ mod tests {
             Quantity::Acceleration
         );
         assert!(Quantity::from_name("strain").is_err());
-        assert_eq!(gradient(&[], 1.0), Vec::<f64>::new());
-        assert_eq!(gradient(&[3.0], 1.0), vec![0.0]);
+        assert_eq!(gradient(vec![], 1.0), Vec::<f64>::new());
+        assert_eq!(gradient(vec![3.0], 1.0), vec![0.0]);
     }
 
     #[test]

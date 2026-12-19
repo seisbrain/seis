@@ -372,6 +372,17 @@ def test_read_inputs_relocates_as_relocate_arrays(tmp_path):
     assert out["n_cc_p"].sum() > 0 and out["n_ct_p"].sum() > 0
 
 
+def test_read_inputs_without_elevations(tmp_path):
+    """A station.dat without elevations puts its stations at sea level."""
+    write_hypodd_files(tmp_path, data="ct", **INP)
+    path = tmp_path / "station.dat"
+    lines = [" ".join(line.split()[:3]) for line in path.read_text().splitlines()]
+    path.write_text("\n".join(lines) + "\n")
+    inputs = io.read_inputs(tmp_path / "hypoDD.inp")
+    assert (inputs["stations"]["elevation"] == 0.0).all()
+    assert hypodd.relocate_tables(**inputs)["relocated"].all()
+
+
 def test_read_inputs_numbers_equal_clusters_as_the_files(tmp_path):
     """Two clusters of one size in an event.dat that is not in the order of
     its ids: relocate_tables numbers them as relocate_arrays does with the

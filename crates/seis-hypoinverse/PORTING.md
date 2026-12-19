@@ -200,6 +200,12 @@ Each entry gives the original location, the reason and the test that demonstrate
 - Reason: robustness. The reader also ends an event at a blank line or a line whose first 4 columns are blank, and skips blank lines between events. Remarks keep leading blanks (only trailing blanks are trimmed).
 - Test: `formats::archive::tests::blank_terminators`.
 
+### Numbers in fixed columns (`formats/fortran.rs`)
+
+- Original: gfortran's `F` editing also takes an exponent (`1.5E2`, `12-1`).
+- Reason: robustness. Hypoinverse's records hold plain decimals, and an exponent there means misaligned columns: a hemisphere letter or two values run together (`0E3000`, `30-12`) would read as a number. It is a format error naming the line and columns. Integer fields also take a number with a decimal point and no fraction (`1.00`), which gfortran's `I` editing refuses. Everything else reads as in Fortran, through `seis_core::text::fixed`, shared with HASH and GrowClust.
+- Tests: `formats::fortran::tests::line_fields`, `seis-core`'s `text::fixed::tests`.
+
 ### Station and model files
 
 - Original: `hysta.for` accepts any degrees and minutes; station coordinates off the globe surface later as nonsense distances.

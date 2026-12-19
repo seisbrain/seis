@@ -52,6 +52,7 @@ The table's other required columns (`location`, `channel`, `weight`) are carried
   catalog = locate.catalog_differential_times(located).assign(cc=0.0)
   dt = pd.concat([catalog, cc_times], ignore_index=True)  # cc_times: wf.correlation_differential_times
   ```
+- **Equal similarities:** where many times share one `cc`, as catalog times do, many pairs are equally similar, and their order in the table can decide which clusters merge, large ones too. Relocate again with the rows shuffled (`dt.sample(frac=1)`) to see how firm the clusters are ([an example](../about/growclust.qmd#limits)).
 
 ## Relocate in a 3D velocity model {#3d-velocity-models}
 

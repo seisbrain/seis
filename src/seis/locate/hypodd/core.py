@@ -292,7 +292,8 @@ def relocate_arrays(
         ``magnitude``, ``horizontal_error``, ``depth_error`` (m) and ``rms``
         (s).
     stations : dict
-        ``latitude``, ``longitude`` and ``elevation`` (m above sea level; stations
+        ``latitude``, ``longitude`` and ``elevation`` (m above sea level, which a
+        station with data needs; stations
         below the top of ``velocity_model`` are put on it).
     velocity_model : xarray.Dataset, str or PathLike
         1D model (`seis.core.velocity.layered_model()`, layer tops in m below sea

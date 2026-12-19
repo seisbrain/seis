@@ -291,7 +291,8 @@ pub struct StationsRef<'a> {
     pub lat: Col<'a, f64>,
     /// Longitude (degrees east).
     pub lon: Col<'a, f64>,
-    /// Elevation (m above the model datum; NaN is read as 0).
+    /// Elevation (m above the model datum; NaN if unknown, which is an
+    /// error for a station that the relocation uses).
     pub elev: Col<'a, f64>,
 }
 
@@ -319,10 +320,17 @@ impl StationsRef<'_> {
         valid_latlon(self.lat[k], self.lon[k])
     }
 
-    /// Elevation of station `k` (m), 0 when unknown or not finite.
-    pub fn elev_at(&self, k: usize) -> f64 {
+    /// Elevation of station `k` (m), an error when it is not finite.
+    pub fn elev_at(&self, k: usize) -> Result<f64> {
         let e = self.elev[k];
-        if e.is_finite() { e } else { 0.0 }
+        if e.is_finite() {
+            return Ok(e);
+        }
+        let rule = "must be finite for a station that the data use (0 for sea level)";
+        Err(CheckError::value("stations.elevation", rule)
+            .at(k)
+            .got(e)
+            .into())
     }
 }
 
@@ -879,7 +887,8 @@ mod tests {
         s.push("AAA", 37.5, -122.0, f64::NAN);
         assert!(s.view().validate().is_ok());
         assert!(!s.is_empty() && !s.view().is_empty());
-        assert_eq!(s.view().elev_at(1), 0.0);
+        assert_eq!(s.view().elev_at(0).unwrap(), 100.0);
+        assert!(s.view().elev_at(1).is_err());
         assert!(s.view().is_valid(1));
         s.lat[1] = 91.0;
         assert!(!s.view().is_valid(1));

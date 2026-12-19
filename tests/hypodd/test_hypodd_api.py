@@ -693,6 +693,26 @@ def test_data_of_a_station_without_coordinates(dataset, column, value):
     assert [c for c, _ in messages] == [MissingStationWarning]
 
 
+def test_an_elevation_is_needed_where_there_are_data(dataset):
+    """A station with differential times and no elevation is an error that
+    names it (it was put at the top of the model); one without data is not."""
+    table = channel_table(dataset.inventory)
+    first = table["station"] == table["station"][0]
+    dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
+    name = f"{table['network'][0]}.{table['station'][0]}"
+    lost = table.assign(elevation=table["elevation"].mask(first))
+
+    def relocate(stations, rows):
+        return hypodd.relocate_tables(
+            dataset.catalog, stations, dataset.model, differential_times=rows, **SMALL
+        )
+
+    with pytest.raises(ValueError, match=rf"no elevation for {name};.*0 for sea level"):
+        relocate(lost, dt)
+    others = dt[dt["station"] != table["station"][0]]
+    pd.testing.assert_frame_equal(relocate(lost, others), relocate(table, others))
+
+
 def _relocated_with(monkeypatch, dataset, edit=None):
     """`relocate_tables` of ``dataset``, and the `relocate_arrays` result it
     used, after ``edit`` (in place) when given."""

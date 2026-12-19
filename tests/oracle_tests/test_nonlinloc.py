@@ -780,15 +780,9 @@ def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
     obs = nll.io.read_obs(wd / "seis.obs")
     event = np.repeat(np.arange(len(obs["public_id"])), np.diff(obs["offsets"]))
     keep = ~(
-        (np.array(obs["station"]) == "XX_S000_--") & (np.array(obs["phase"]) == "P")
+        np.asarray(obs["station"] == "XX_S000_--") & np.asarray(obs["phase"] == "P")
     )
-    columns = {
-        k: [v for v, kept in zip(obs[k], keep, strict=True) if kept]
-        if isinstance(obs[k], list)
-        else obs[k][keep]
-        for k in obs
-        if k not in ("offsets", "public_id")
-    }
+    columns = {k: obs[k][keep] for k in obs if k not in ("offsets", "public_id")}
     offsets = np.searchsorted(event[keep], np.arange(len(obs["public_id"]) + 1))
     nll.io.write_obs(
         **columns,

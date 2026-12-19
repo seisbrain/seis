@@ -4,6 +4,7 @@
 use super::{GridError, GridGeometry, Result};
 use crate::geo::wrap360;
 use crate::proj::Projection;
+use crate::text::lines;
 
 /// Grid types of NonLinLoc (`convert_grid_type`).
 pub const GRID_TYPES: [&str; 20] = [
@@ -170,7 +171,7 @@ impl GridHeader {
     /// projection. Headers of cascading grids (`CASCADING_GRID`), whose
     /// buffer layout differs, are refused.
     pub fn parse(text: &str) -> Result<Self> {
-        let first = text.lines().next().unwrap_or("");
+        let first = lines(text).next().unwrap_or("");
         let tok: Vec<&str> = first.split_whitespace().collect();
         if tok.len() < 10 {
             return parse_err(1, format!("grid header needs 10 fields: {first:?}"));
@@ -204,7 +205,7 @@ impl GridHeader {
         }
         let mut source = None;
         let mut transform = None;
-        for (i, line) in text.lines().enumerate().skip(1) {
+        for (i, line) in lines(text).enumerate().skip(1) {
             let t: Vec<&str> = line.split_whitespace().collect();
             match t.first() {
                 Some(&("TRANSFORM" | "TRANS")) => transform = Some(line.trim().to_string()),
@@ -307,6 +308,8 @@ mod tests {
         assert_eq!(h.geometry.shape, [1, 101, 61]);
         assert_eq!(h.source.as_ref().unwrap().label, "STA1");
         assert_eq!(h.format(), text);
+        // a lone CR ends a line too
+        assert_eq!(GridHeader::parse(&text.replace('\n', "\r")).unwrap(), h);
         let p = h.projection().unwrap().unwrap();
         assert_eq!(p.nll_transform_line().as_deref(), h.transform.as_deref());
         let m = "2 3 4  0.0 0.0 0.0  1.0 1.0 1.0 SLOW_LEN DOUBLE\nTRANSFORM  NONE\n\n";

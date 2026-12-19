@@ -30,7 +30,7 @@
 //! blank lines where an event line is expected are skipped. Free-format
 //! (list-directed) lines are split at blanks and commas.
 
-use seis_core::text::lines;
+use seis_core::text::fixed::{self, Record};
 use seis_core::time::checked_days_from_civil;
 
 use crate::error::HashError;
@@ -40,53 +40,27 @@ const NS_PER_S: i128 = 1_000_000_000;
 /// Missing time (``NaT`` in numpy's ``datetime64[ns]``).
 pub const NAT: i64 = i64::MIN;
 
-/// A line of a file, with its 1-based number.
-struct Line<'a> {
-    text: &'a str,
-    ascii: bool,
-    number: usize,
-}
+/// A line of a file.
+struct Line<'a>(Record<'a>);
 
 impl<'a> Line<'a> {
-    fn new(text: &'a str, number: usize) -> Self {
-        Self {
-            text,
-            ascii: text.is_ascii(),
-            number,
-        }
-    }
-
-    /// Characters in columns `a..=b`; a short line has fewer.
-    fn raw(&self, a: usize, b: usize) -> &'a str {
-        let (lo, hi) = if self.ascii {
-            (a - 1, b)
-        } else {
-            let mut at = self.text.char_indices().map(|(i, _)| i).skip(a - 1);
-            let lo = at.next().unwrap_or(self.text.len());
-            let hi = at.nth(b - a).unwrap_or(self.text.len());
-            (lo, hi)
-        };
-        let n = self.text.len();
-        &self.text[lo.min(n)..hi.min(n)]
-    }
-
     /// Text in columns `a..=b`, trimmed.
     fn text(&self, a: usize, b: usize) -> String {
-        self.raw(a, b).trim().to_string()
+        self.0.text(a, b).to_string()
     }
 
     /// The character in column `a` (a blank past the end).
     fn char(&self, a: usize) -> char {
-        self.raw(a, a).chars().next().unwrap_or(' ')
+        self.0.char(a)
     }
 
     fn is_blank(&self) -> bool {
-        self.text.trim().is_empty()
+        self.0.is_blank()
     }
 
     fn error(&self, reason: impl Into<String>) -> HashError {
         HashError::Format {
-            line: self.number,
+            line: self.0.number(),
             reason: reason.into(),
         }
     }
@@ -94,18 +68,18 @@ impl<'a> Line<'a> {
     fn bad(&self, a: usize, b: usize, what: &str) -> HashError {
         self.error(format!(
             "columns {a}-{b} ({what}): {:?} is not a number",
-            self.raw(a, b)
+            self.0.raw(a, b)
         ))
     }
 
     /// Integer (``Iw``) in columns `a..=b`; None if blank.
     fn int(&self, a: usize, b: usize, what: &str) -> Result<Option<i64>, HashError> {
-        integer(self.raw(a, b)).map_err(|()| self.bad(a, b, what))
+        self.0.integer(a, b).map_err(|_| self.bad(a, b, what))
     }
 
     /// Real (``Fw.d``) in columns `a..=b`; None if blank.
     fn real(&self, a: usize, b: usize, d: i32, what: &str) -> Result<Option<f64>, HashError> {
-        real(self.raw(a, b), d).map_err(|()| self.bad(a, b, what))
+        self.0.real(a, b, d).map_err(|_| self.bad(a, b, what))
     }
 
     /// A real in columns `a..=b`, NaN if blank.
@@ -120,85 +94,18 @@ impl<'a> Line<'a> {
 
     /// The free-format (list-directed) items of the line.
     fn items(&self) -> Vec<&'a str> {
-        self.text
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|t| !t.is_empty())
-            .collect()
+        fixed::items(self.0.line())
     }
 }
 
 /// The lines of `text` with their numbers.
 fn numbered(text: &str) -> impl Iterator<Item = Line<'_>> {
-    lines(text).enumerate().map(|(i, l)| Line::new(l, i + 1))
-}
-
-/// The field without blanks (Fortran ignores them in numbers).
-fn squeeze(field: &str) -> String {
-    field.chars().filter(|c| !c.is_whitespace()).collect()
-}
-
-/// Fortran ``Iw``: an optional sign and digits; blank is None.
-fn integer(field: &str) -> Result<Option<i64>, ()> {
-    let s = squeeze(field);
-    if s.is_empty() {
-        return Ok(None);
-    }
-    let digits = s.strip_prefix(['+', '-']).unwrap_or(&s);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(());
-    }
-    s.parse().map(Some).map_err(drop)
-}
-
-/// Fortran ``Fw.d``: an optional sign, digits with at most one decimal
-/// point, and an optional exponent (``E``, ``D`` or a bare sign, then
-/// digits); without a decimal point the last `d` digits are decimals.
-/// Blank is None; a value that is not finite is an error.
-fn real(field: &str, d: i32) -> Result<Option<f64>, ()> {
-    let s = squeeze(field);
-    if s.is_empty() {
-        return Ok(None);
-    }
-    let b = s.as_bytes();
-    let mut i = usize::from(matches!(b[0], b'+' | b'-'));
-    let negative = b[0] == b'-';
-    let mut digits = String::new();
-    let mut point = None;
-    while i < b.len() {
-        match b[i] {
-            c @ b'0'..=b'9' => digits.push(char::from(c)),
-            b'.' if point.is_none() => point = Some(digits.len()),
-            _ => break,
-        }
-        i += 1;
-    }
-    if digits.is_empty() {
-        return Err(());
-    }
-    let mut exponent = 0i64;
-    if i < b.len() {
-        if matches!(b[i], b'E' | b'e' | b'D' | b'd') {
-            i += 1;
-        }
-        let rest = &s[i..];
-        let body = rest.strip_prefix(['+', '-']).unwrap_or(rest);
-        if body.is_empty() || body.len() > 9 || !body.bytes().all(|c| c.is_ascii_digit()) {
-            return Err(());
-        }
-        exponent = rest.parse().map_err(drop)?;
-    }
-    let scale = match point {
-        Some(p) => exponent - (digits.len() - p) as i64,
-        None => exponent - i64::from(d),
-    };
-    let sign = if negative { "-" } else { "" };
-    let v: f64 = format!("{sign}{digits}e{scale}").parse().map_err(drop)?;
-    if v.is_finite() { Ok(Some(v)) } else { Err(()) }
+    fixed::records(text).map(Line)
 }
 
 /// A free-format real (one item of a list-directed read).
 fn item(line: &Line, item: &str, what: &str) -> Result<f64, HashError> {
-    real(item, 0)
+    fixed::real(item, 0)
         .ok()
         .flatten()
         .ok_or_else(|| line.error(format!("{what}: {item:?} is not a number")))
@@ -558,7 +465,7 @@ pub fn parse_amplitudes(text: &str) -> Result<Amplitudes, HashError> {
             [id, count, ..] => (id, count),
             _ => return Err(head.error("expected an event id and a number of amplitude lines")),
         };
-        let count = integer(count)
+        let count = fixed::integer(count)
             .ok()
             .flatten()
             .filter(|&n| n >= 0)
@@ -723,54 +630,6 @@ mod tests {
 
     /// 1994-01-21 11:04 UTC in ns.
     const T0: i64 = 759_150_240 * 1_000_000_000;
-
-    #[test]
-    fn fortran_numbers() {
-        assert_eq!(real("1550", 2), Ok(Some(15.5)));
-        assert_eq!(real(" 15.5", 2), Ok(Some(15.5)));
-        assert_eq!(real("1 5 5", 1), Ok(Some(15.5)));
-        assert_eq!(real("  ", 2), Ok(None));
-        assert_eq!(real("-12", 1), Ok(Some(-1.2)));
-        assert_eq!(real("+.5", 3), Ok(Some(0.5)));
-        assert_eq!(real("15E1", 2), Ok(Some(1.5)));
-        assert_eq!(real("1.5D2", 2), Ok(Some(150.0)));
-        assert_eq!(real("1.5-1", 2), Ok(Some(0.15)));
-        assert_eq!(real("1.5e+1", 0), Ok(Some(15.0)));
-        for bad in [
-            "x",
-            ".",
-            "-",
-            "1.2.3",
-            "1e",
-            "1e+",
-            "nan",
-            "inf",
-            "1e999",
-            "1x",
-            "1e1234567890",
-        ] {
-            assert_eq!(real(bad, 2), Err(()), "{bad}");
-        }
-        assert_eq!(integer(" 1 2"), Ok(Some(12)));
-        assert_eq!(integer("-7"), Ok(Some(-7)));
-        assert_eq!(integer(""), Ok(None));
-        for bad in ["1.0", "+", "a", "99999999999999999999"] {
-            assert_eq!(integer(bad), Err(()), "{bad}");
-        }
-    }
-
-    #[test]
-    fn columns_count_characters() {
-        let l = Line::new("é12 4", 1);
-        assert_eq!(l.raw(2, 3), "12");
-        assert_eq!(l.char(1), 'é');
-        assert_eq!(l.raw(4, 9), " 4");
-        assert_eq!(l.raw(7, 9), "");
-        assert_eq!(l.char(9), ' ');
-        let a = Line::new("ab", 1);
-        assert_eq!(a.raw(2, 5), "b");
-        assert_eq!(a.raw(5, 6), "");
-    }
 
     #[test]
     fn north1() {
@@ -1007,16 +866,12 @@ mod tests {
             }
         }
 
-        /// Fixed fields read back what was written.
+        /// A date field reads back what was written.
         #[test]
-        fn fields_round_trip(v in -9_999_999i64..9_999_999, d in 0i32..4) {
-            let text = format!("{v:>10}");
-            let want = v as f64 / 10f64.powi(d);
-            prop_assert_eq!(real(&text, d), Ok(Some(want)));
-            prop_assert_eq!(integer(&text), Ok(Some(v)));
-            let line = format!("AB   {:>8} 0", 19700101 + (v.rem_euclid(28)));
+        fn dates_round_trip(day in 0i64..28) {
+            let line = format!("AB   {:>8} 0", 19700101 + day);
             let r = parse_reversals(&line).unwrap();
-            prop_assert_eq!(r.start[0], v.rem_euclid(28) * 86_400 * 1_000_000_000);
+            prop_assert_eq!(r.start[0], day * 86_400 * 1_000_000_000);
         }
     }
 }

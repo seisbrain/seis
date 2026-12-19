@@ -831,8 +831,8 @@ def _warn_type_weights(iterations, kinds: list[str]) -> None:
             f"iteration set(s) {', '.join(str(i + 1) for i in sets)} give a type "
             "weight (WTCCP, WTCCS, WTCTP or WTCTS) of -9, which the user guide "
             "calls 'data not used' but hypoDD reads as -999: those data weigh "
-            "999 (and are removed only in a set with a residual cutoff). Give "
-            "0 to leave them out of a set",
+            "999 (and are removed in a set with any cutoff: WRCC, WDCC, WRCT or "
+            "WDCT). Give 0 to leave them out of a set",
         )
 
 

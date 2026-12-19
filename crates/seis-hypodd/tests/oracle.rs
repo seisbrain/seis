@@ -650,7 +650,11 @@ fn ph2dt_zero_weight_picks_match_oracle() {
         let rows = read_file(dir.join("dt.ct")).unwrap();
         let nccbr: Vec<&str> = rows.lines().filter(|l| l.starts_with("NCCBR")).collect();
         assert_eq!(nccbr.len(), at_zero);
-        assert!(nccbr.iter().all(|l| l.split_whitespace().nth(3) == Some("0.0000")));
+        assert!(
+            nccbr
+                .iter()
+                .all(|l| l.split_whitespace().nth(3) == Some("0.0000"))
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1183,8 +1187,8 @@ fn log_iterations(log: &str) -> Vec<(usize, Option<usize>, usize)> {
 /// weights of hypoDD.res and the port's after two iterations of example 2
 /// (`example2_distance_weights_match_oracle`): 1.3 times the measured
 /// 5.93e-4 and 3.61e-4. They come from the locations, which differ by
-/// below a metre after the first iteration: the taper changes by up to
-/// 1.3e-3 per metre of separation near WDCC = 2 km.
+/// below a metre after the first iteration: the cc taper's slope is at
+/// most 1.44e-3 per metre of separation for WDCC = 2 km (at 0.70 WDCC).
 const CC_SLACK: f64 = 7.7e-4;
 const CT_SLACK: f64 = 4.7e-4;
 
@@ -1303,9 +1307,11 @@ fn example2_distance_weights_match_oracle() {
 
 /// In a set with any cutoff on, hypoDD removes the data of either type
 /// whose weight is below 1e-5 for the rest of the run, from the set's
-/// first iteration on (black-box finding, PORTING.md, *Light data*).
-/// Example 2 with WTCCS 1e-6: the cc S rows in use at the end, by the
-/// cutoff that is on.
+/// first iteration on, negative weights included (black-box finding,
+/// PORTING.md, *Light data*). Example 2: the rows in use at the end of the
+/// data named, by the cutoff that is on; with WTCCS 1e-6 the cc S rows,
+/// with WTCCP and WTCCS -9 (read as -999) all cc rows, and with WTCTS 1e-6
+/// the ct S rows, each also with no cutoff, where they are kept.
 #[test]
 #[ignore = "slow in debug builds; run with --release --include-ignored"]
 fn example2_light_data_removal_matches_oracle() {
@@ -1329,27 +1335,85 @@ fn example2_light_data_removal_matches_oracle() {
         edit(&mut s);
         s
     };
-    let cases: [(&str, Vec<IterationSet>, bool); 6] = [
-        ("no cutoff, two iterations", vec![light(2, |_| {})], true),
-        ("WDCT 4 km", vec![light(1, |s| s.wd_ct = 4.0)], false),
-        ("WDCC 2 km", vec![light(1, |s| s.wd_cc = 2.0)], false),
-        ("WRCT 6", vec![light(1, |s| s.wr_ct = 6.0)], false),
-        ("WRCC 6", vec![light(1, |s| s.wr_cc = 6.0)], false),
+    fn negative(s: &mut IterationSet) {
+        s.wt_ccp = -9.0;
+        s.wt_ccs = -9.0;
+    }
+    // (case, sets, the IDX kinds counted (1 ccP .. 4 ctS, less 1), kept)
+    const CC_S: &[usize] = &[1];
+    const CC: &[usize] = &[0, 1];
+    const CT_S: &[usize] = &[3];
+    let cases: [(&str, Vec<IterationSet>, &[usize], bool); 12] = [
+        (
+            "no cutoff, two iterations",
+            vec![light(2, |_| {})],
+            CC_S,
+            true,
+        ),
+        ("WDCT 4 km", vec![light(1, |s| s.wd_ct = 4.0)], CC_S, false),
+        ("WDCC 2 km", vec![light(1, |s| s.wd_cc = 2.0)], CC_S, false),
+        ("WRCT 6", vec![light(1, |s| s.wr_ct = 6.0)], CC_S, false),
+        ("WRCC 6", vec![light(1, |s| s.wr_cc = 6.0)], CC_S, false),
         (
             "WDCT 4 km, then a set without cutoffs and WTCCS 1",
             vec![light(1, |s| s.wd_ct = 4.0), light(1, |s| s.wt_ccs = 1.0)],
+            CC_S,
+            false,
+        ),
+        ("cc -9, no cutoff", vec![light(1, negative)], CC, true),
+        (
+            "cc -9, WRCT 6",
+            vec![light(1, |s| {
+                negative(s);
+                s.wr_ct = 6.0
+            })],
+            CC,
+            false,
+        ),
+        (
+            "cc -9, WDCT 4 km",
+            vec![light(1, |s| {
+                negative(s);
+                s.wd_ct = 4.0
+            })],
+            CC,
+            false,
+        ),
+        (
+            "WTCTS 1e-6, no cutoff",
+            vec![light(1, |s| s.wt_cts = 1e-6)],
+            CT_S,
+            true,
+        ),
+        (
+            "WTCTS 1e-6, WDCC 2 km",
+            vec![light(1, |s| {
+                s.wt_cts = 1e-6;
+                s.wd_cc = 2.0
+            })],
+            CT_S,
+            false,
+        ),
+        (
+            "WTCTS 1e-6, WRCC 6",
+            vec![light(1, |s| {
+                s.wt_cts = 1e-6;
+                s.wr_cc = 6.0
+            })],
+            CT_S,
             false,
         ),
     ];
-    for (k, (name, sets, kept)) in cases.into_iter().enumerate() {
+    for (k, (name, sets, kinds, kept)) in cases.into_iter().enumerate() {
         ctl.config.iterations = sets;
         let inp = format!("light{k}.inp");
         write_file(dir.join(&inp), &format_hypodd_inp(&ctl)).unwrap();
         let (_, port) = run_both(&dir, &inp);
         let res = ctl.files.res.as_ref().unwrap();
         let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
-        let (o, p) = (kind_counts(&oracle)[1], kind_counts(&port.res)[1]);
-        eprintln!("example 2 light data, {name}: cc S rows, oracle {o}, port {p}");
+        let count = |res: &ResTable| -> usize { kinds.iter().map(|&i| kind_counts(res)[i]).sum() };
+        let (o, p) = (count(&oracle), count(&port.res));
+        eprintln!("example 2 light data, {name}: rows {kinds:?}, oracle {o}, port {p}");
         assert_eq!(o, p, "{name}");
         assert_eq!(o > 0, kept, "{name}: {o}");
     }

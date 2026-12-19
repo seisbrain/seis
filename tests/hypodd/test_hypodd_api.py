@@ -665,9 +665,7 @@ def test_light_table_weights_are_dropped_with_a_warning(dataset):
     # The same result as without those six rows.
     with warnings.catch_warnings():
         warnings.simplefilter("error", hypodd.DataDroppedWarning)
-        kept = hypodd.relocate_tables(
-            *args, differential_times=table.iloc[6:], **SMALL
-        )
+        kept = hypodd.relocate_tables(*args, differential_times=table.iloc[6:], **SMALL)
     pd.testing.assert_frame_equal(frame, kept)
 
 
@@ -1210,7 +1208,9 @@ def test_type_weights_of_minus_nine_are_announced(dataset):
     match = r"set\(s\) 2 give a type weight"
     with pytest.warns(hypodd.HypoddWarning, match=match) as w:
         dd(hypodd.relocate_tables, *args, iterations=minus_nine)
-    assert "weigh 999" in str(w[0].message) and "Give 0" in str(w[0].message)
+    text = str(w[0].message)
+    assert "weigh 999 (and are removed in a set with any cutoff: WRCC, WDCC" in text
+    assert "Give 0" in text
     cc = hypodd.ph2dt_differential_times(*args[:2], min_links=2, max_distance=200000.0)
     with pytest.warns(hypodd.HypoddWarning, match=r"set\(s\) 1 give a type weight"):
         hypodd.relocate_tables(

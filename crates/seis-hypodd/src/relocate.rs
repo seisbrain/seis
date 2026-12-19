@@ -155,10 +155,12 @@ impl Solver {
 /// Cutoffs and distances that are not positive switch the item off.
 /// Type weights behave as in the original (black-box findings): a weight
 /// of 0 leaves the data unused for the set (they come back in later sets
-/// unless a residual cutoff of their class removes them), and a negative
-/// weight weights the data by its magnitude, the sign cancelling in the
-/// least-squares system, with -9 read as -999. With a residual cutoff of
-/// the class active, data whose weight is not positive are removed.
+/// unless a set with a cutoff removes them), and a negative weight weights
+/// the data by its magnitude, the sign cancelling in the least-squares
+/// system, with -9 read as -999. In a set with any cutoff (WRCC, WDCC,
+/// WRCT or WDCT), data of either type whose weight is below
+/// [`MIN_DATA_WEIGHT`], 0 and negative weights included, are removed for
+/// the rest of the run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IterationSet {
     /// NITER: number of iterations with these parameters.
@@ -2425,6 +2427,17 @@ mod tests {
         for k in 0..8 {
             assert_abs_diff_eq!(a.events.depth[k], b.events.depth[k], epsilon = 1e-9);
             assert_abs_diff_eq!(a.events.ez[k], b.events.ez[k], epsilon = 1e-9);
+        }
+        // In a set with any cutoff, negative weights are removed for good as
+        // 0 is, not kept by their magnitude (black-box finding, PORTING.md),
+        // and event 7 with them.
+        for edit in others {
+            let mut other = neg;
+            edit(&mut other);
+            cfg.iterations = vec![other, set(3, 0.0)];
+            let r = run(&s, Some(&ct), Some(&cc), &cfg);
+            assert_eq!(r.events.status[7], EventStatus::RemovedByCutoff.code());
+            assert_eq!(r.iterations.cc_pct[0], 0.0);
         }
     }
 

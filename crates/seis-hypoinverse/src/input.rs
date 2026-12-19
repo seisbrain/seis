@@ -487,10 +487,7 @@ mod tests {
         );
         let mut q = p;
         q.event_offsets = aview1(&[]);
-        assert_eq!(
-            msg(q),
-            "invalid input: picks.event_offsets must have at least one element"
-        );
+        assert_eq!(msg(q), "picks.event_offsets: must have at least one value");
         let mut q = p;
         q.time = aview1(&[1.0]);
         assert!(q.validate().is_err());

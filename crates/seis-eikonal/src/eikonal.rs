@@ -95,14 +95,10 @@ mod tests {
     #[test]
     fn slowness_of_any_shape_is_checked() {
         check_slowness([0.0, 0.2].iter(), &[2, 3]).unwrap();
-        for (hs, shape) in [
-            (f64::NAN, 2),
-            (-0.1, 2),
-            (1e-310, 2),
-            (1e300, 2),
-            (0.2, usize::MAX),
-        ] {
-            let err = check_slowness([hs].iter(), &[shape, usize::MAX / 2]).unwrap_err();
+        // (Sides whose sum overflows.)
+        check_slowness([0.2].iter(), &[usize::MAX; 2]).unwrap();
+        for (hs, shape) in [(f64::NAN, 2), (-0.1, 2), (1e-310, 2), (1e300, 2)] {
+            let err = check_slowness([hs].iter(), &[shape, shape]).unwrap_err();
             assert!(matches!(err, EikonalError::Eikonal(_)), "{err}");
         }
     }

@@ -571,8 +571,7 @@ fn transverse_mercator_domain() {
     .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "invalid parameter projection: NONE (x and y are longitude and latitude in degrees) is \
-         not a map projection"
+        "projection: NONE (x and y are longitude and latitude in degrees) is not a map projection"
     );
 }
 

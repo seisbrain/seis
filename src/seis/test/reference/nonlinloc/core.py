@@ -17,15 +17,15 @@ from obspy.core.event import ResourceIdentifier
 from obspy.io.nlloc.core import read_nlloc_hyp
 
 from seis.core import to_catalog, to_obspy
-from seis.core._events import (
+from seis.core.stations import StationLookup, StationsLike
+from seis.test.reference import km_model
+from seis.test.reference._events import (
     attach_origin,
     creation_info,
     new_id,
     pick_table,
     reference_origin,
 )
-from seis.core.stations import StationLookup, StationsLike
-from seis.test.reference import km_model
 from seis.test.reference._programs import ProgramError, run_program
 from seis.test.reference._workdir import working_directory
 

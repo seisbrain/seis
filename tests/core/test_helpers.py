@@ -20,8 +20,8 @@ from seis.core import _checks as checks
 from seis.core import geo, select, times
 from seis.core import tables as T
 from seis.core import warnings as aw
-from seis.core._events import reference_origin
 from seis.core._params import Defaults, reject_unknown
+from seis.test.reference._events import reference_origin
 
 
 class TestSelect:

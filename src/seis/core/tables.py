@@ -84,7 +84,7 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import warnings
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any, NoReturn, overload
 
 import numpy as np
@@ -1724,6 +1724,56 @@ def output_results(
     return _output(source, tables, results, kind)
 
 
+def update_children(source, name: str, changes: Mapping[str, Mapping[str, Callable]]):
+    """
+    A catalog with some objects of its events changed, for results that
+    annotate objects (a pick's polarity) instead of adding new ones
+    (`output_results()`).
+
+    Parameters
+    ----------
+    source : Catalog or Event
+        An ObsPy or obsplus pydantic catalog or event, which is not changed.
+    name : str
+        The list of the events the objects are in (``"picks"``, ...).
+    changes : mapping
+        For each event id and resource id, as `to_tables()` gives them, a
+        function of the object that returns its new attributes (a dict).
+        Of objects that repeat an id, the first is changed: the one the
+        tables hold.
+
+    Returns
+    -------
+    Catalog or Event
+        Of the kind of ``source``, sharing the unchanged objects as the
+        results of `output_results()` do: frozen for ObsPy, shallow copies
+        with lists of their own for pydantic.
+    """
+    obspy = object_kind(source) == "obspy"
+    if obspy:
+        source = _frozen.freeze(source)
+    events = events_of(source)
+    out = []
+    for event, key in zip(events, _objects.event_keys(events), strict=True):
+        objects = list(getattr(event, name))
+        wanted = dict(changes.get(key, {}))
+        ids = _objects.child_ids(objects, key, _objects.KINDS[name])
+        for i, rid in enumerate(ids):
+            if rid in wanted:
+                old, new = objects[i], wanted.pop(rid)(objects[i])
+                objects[i] = old.replace(**new) if obspy else _objects.updated(old, new)
+        if not obspy:
+            lists = _objects.own_lists(event, {name: objects})
+            out.append(_objects.updated(event, lists))
+        else:
+            out.append(event.replace(**{name: objects}) if key in changes else event)
+    if len(events) == 1 and events[0] is source:
+        return out[0]
+    if obspy:
+        return source.replace(events=out)
+    return _objects.updated(source, _objects.own_lists(source, {"events": out}))
+
+
 def _output(source, tables: EventTables, results, output: str):
     """
     `output_results()` as ``output`` (``"obspy"``, ``"pydantic"`` or
@@ -2227,4 +2277,5 @@ __all__ = [
     "to_obspy",
     "to_pydantic",
     "to_tables",
+    "update_children",
 ]

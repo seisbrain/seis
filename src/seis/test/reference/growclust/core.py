@@ -16,7 +16,6 @@ from obspy.core.event import OriginUncertainty, QuantityError
 
 from seis.core import to_catalog, to_obspy
 from seis.core import warnings as aw
-from seis.core._events import attach_origin, make_origin, reference_origin
 from seis.core._relative import (
     check_differential_times,
     event_numbers,
@@ -24,6 +23,7 @@ from seis.core._relative import (
 )
 from seis.core.velocity import check_layered_model, layer_nodes, layered_model
 from seis.test.reference import km_model
+from seis.test.reference._events import attach_origin, make_origin, reference_origin
 from seis.test.reference._programs import ProgramError, run_program
 from seis.test.reference._workdir import working_directory
 

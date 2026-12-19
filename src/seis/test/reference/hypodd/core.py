@@ -25,7 +25,6 @@ import xarray as xr
 from scipy.stats import chi2
 
 from seis.core import tables as T
-from seis.core._events import reference_origin
 from seis.core._keys import id_string
 from seis.core._relative import check_differential_times, event_numbers, station_codes
 from seis.core.stations import (
@@ -36,6 +35,7 @@ from seis.core.stations import (
 )
 from seis.locate.hypodd import DEFAULTS
 from seis.test.reference import km_model
+from seis.test.reference._events import reference_origin
 from seis.test.reference._programs import ProgramError, run_program
 from seis.test.reference._workdir import working_directory
 

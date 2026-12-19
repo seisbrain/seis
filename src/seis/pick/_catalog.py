@@ -15,7 +15,6 @@ import pandas as pd
 from seis.core import _objects
 from seis.core import tables as T
 from seis.core import warnings as aw
-from seis.core._keys import id_string
 from seis.core._uncertainty import standard_deviation
 from seis.core.select import derived_uncertainty, phase_kind, phase_picks
 from seis.core.times import to_datetime64
@@ -308,68 +307,34 @@ def write_tables(tables: T.EventTables, res: Results) -> T.EventTables:
 
 
 def write_objects(source, rows: Rows, res: Results):
-    """
-    The ObsPy or pydantic input with the picks' new polarities and
-    comments: changed picks are shallow copies, every event and the
-    catalog shallow copies with lists of their own, as for the other
-    programs' results. The input is not changed.
-    """
-    picks = rows.picks
-    changes: dict[str, dict[str, tuple]] = {}
-    for i in range(len(picks)):
-        pol, text = res.polarity[i], res.comment[i]
-        if pol is not None or text is not None:
-            key, rid = picks["event_id"].iat[i], picks["resource_id"].iat[i]
-            changes.setdefault(key, {})[rid] = (pol, text)
-    k = _objects.kit(rows.kind)
-    events = T.events_of(source)
-    relink = rows.kind == "obspy"
-    if relink:
-        # The caller's references keep naming the caller's picks; the
-        # output's name the copies (as `seis.core.tables.output_results`).
-        for event in events:
-            T._pin_references(event)
-    out = []
-    for event, key in zip(events, _objects.event_keys(events), strict=True):
-        found = changes.get(key)
-        if not found:
-            out.append(_objects.updated(event, _objects.own_lists(event)))
-            continue
-        new_picks = []
-        ids = _objects.child_ids(event.picks, key, "pick")
-        for pick, rid in zip(event.picks, ids, strict=True):
-            if rid not in found:
-                new_picks.append(pick)
-                continue
-            # The tables hold the first pick of an id: consumed once.
-            pol, text = found.pop(rid)
-            updates = {} if pol is None else {"polarity": pol}
+    """The ObsPy or pydantic input with the picks' new polarities and
+    comments (`seis.core.tables.update_children()`)."""
+    kit = _objects.kit(rows.kind)
+
+    def change(rid: str, polarity: str | None, text: str | None):
+        """The new attributes of a pick (None: unchanged; a ``text`` of "":
+        without its probability comment)."""
+
+        def attributes(pick) -> dict:
+            new: dict = {} if polarity is None else {"polarity": polarity}
             if text is not None:
-                comment = (
-                    k.new(
+                comment = None
+                if text:
+                    comment = kit.new(
                         "Comment",
-                        resource_id=k.rid(f"{rid}/comment/polarity"),
+                        resource_id=kit.rid(f"{rid}/comment/polarity"),
                         text=text,
                     )
-                    if text
-                    else None
-                )
-                updates["comments"] = _with_comment(pick.comments, comment)
-            new_picks.append(_objects.updated(pick, updates))
-        updates = {"picks": new_picks}
-        if relink:
-            # Copies of the objects referring to the picks (origins with
-            # their arrivals), and preferred ids bound to the copies.
-            T._relink(event, updates)
-            for name, column in T.PREFERRED.items():
-                current = id_string(getattr(event, column))
-                if name in updates and current:
-                    updates[column] = k.rid(current)
-        updates = _objects.own_lists(event, updates)
-        target = _objects.updated(event, updates)
-        if relink:
-            T._bind_references(target, updates, {})
-        out.append(target)
-    if len(events) == 1 and events[0] is source:  # one Event
-        return out[0]
-    return _objects.updated(source, _objects.own_lists(source, {"events": out}))
+                new["comments"] = _with_comment(pick.comments, comment)
+            return new
+
+        return attributes
+
+    changes: dict[str, dict] = {}
+    ids = rows.picks[["event_id", "resource_id"]].itertuples(index=False, name=None)
+    for (event, rid), polarity, text in zip(
+        ids, res.polarity, res.comment, strict=True
+    ):
+        if polarity is not None or text is not None:
+            changes.setdefault(event, {})[rid] = change(rid, polarity, text)
+    return T.update_children(source, "picks", changes)

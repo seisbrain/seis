@@ -22,7 +22,6 @@ from obspy.core import event as ev
 from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import seis
-from seis.core import _events as events
 from seis.core import _relative as relative
 from seis.core import select, to_obspy, traveltime, velocity
 from seis.core import tables as T
@@ -32,6 +31,7 @@ from seis.core.velocity import (
     layered_model,
     velocity_at,
 )
+from seis.test.reference import _events as events
 
 
 class TestEvents:

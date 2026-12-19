@@ -408,7 +408,7 @@ def read_events(
     ``OUT_OF_RANGE`` entry, when present, maps time columns to the rows
     whose times lie outside the ``datetime64[ns]`` range (stored as NaT);
     the arrivals' ``ORIGIN_ROW`` entry is the origins row of each arrival.
-    With ``brief``, pick columns that `seis.core._events.pick_table()`
+    With ``brief``, pick columns that `seis.test.reference._events.pick_table()`
     does not use are left blank (an internal shortcut: the ids, and so the
     checks of `seis.core.tables.to_tables()`, are complete). Without
     ``read_picks``, the picks, arrivals and amplitudes are left unread
@@ -534,7 +534,7 @@ _PICK_ATTRS = (
     *_PICK_FLOATS,
     *(f"{n}_errors" for n in _PICK_FLOATS),
 )
-#: What `seis.core._events.pick_table()` reads (``brief``).
+#: What `seis.test.reference._events.pick_table()` reads (``brief``).
 _PICK_BRIEF = ("time", "waveform_id", "time_errors", "phase_hint", "polarity", "onset")
 
 

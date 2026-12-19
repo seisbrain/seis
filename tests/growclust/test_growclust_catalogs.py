@@ -630,8 +630,8 @@ def test_reference_inputs_are_built_independently(dataset):
     shared tables the rewrite uses), with the same rules."""
     from obspy.core.inventory import Station
 
-    from seis.core._events import reference_origin
     from seis.core.stations import station_table
+    from seis.test.reference._events import reference_origin
     from seis.test.reference.growclust.core import _station_rows
 
     cat = to_obspy(dataset.catalog)

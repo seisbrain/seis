@@ -639,9 +639,9 @@ def test_nlloc_on_3d_grids(tmp_path):
     ``locate_arrays`` on its control and observation files, and against
     ``locate`` with the 3D model and the same search: the grid search is
     deterministic, so the maximum-likelihood nodes coincide."""
-    from seis.core._events import pick_table
     from seis.core.stations import StationLookup
     from seis.examples import load
+    from seis.test.reference._events import pick_table
     from seis.test.reference._programs import run_program
     from seis.test.reference.nonlinloc.core import write_observations
 

@@ -557,7 +557,12 @@ class TestFuzz:
                 continue
             x = np.arange(expected.shape[axis])
             low, high = ends
-            kept = x[low:high] if samples else x[(x >= min(ends)) & (x <= max(ends))]
+            if samples:
+                kept = x[low:high]
+            else:  # (the ends in either order, and NaN an open one)
+                if low > high:
+                    low, high = high, low
+                kept = x[~(x < low) & ~(x > high)]
             np.testing.assert_array_equal(
                 out.data, np.take(expected, kept, axis=axis), err_msg=f"{low}, {high}"
             )

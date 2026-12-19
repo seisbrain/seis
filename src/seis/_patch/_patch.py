@@ -199,8 +199,8 @@ class Patch:
             as a Python slice counts them) rather than labels.
         **queries
             What to keep of each coordinate by name. Numbers and times: a
-            ``(start, stop)`` range with both ends kept, None for an open
-            end; times as ``datetime64``, ``datetime``, ``UTCDateTime``,
+            ``(start, stop)`` range with both ends kept, None (or NaN) for
+            an open end; times as ``datetime64``, ``datetime``, ``UTCDateTime``,
             text or seconds since 1970. Text: a label, a pattern with
             ``*``, ``?`` or ``[...]``, or a list of them.
 

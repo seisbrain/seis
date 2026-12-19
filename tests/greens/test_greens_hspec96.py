@@ -4,6 +4,7 @@ Python API and its binding (zero copy, fuzzing, thread counts)."""
 from __future__ import annotations
 
 import sys
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -453,6 +454,28 @@ def _band(x, rate, lo, hi):
     f = np.fft.rfftfreq(x.shape[-1], 1.0 / rate)
     spec[..., (f < lo) | (f > hi)] = 0.0
     return np.fft.irfft(spec, x.shape[-1], axis=-1)
+
+
+def test_warns_where_the_wavenumber_cap_limits_the_statics():
+    """Forces on a free surface 500 m from a receiver on it: the cap ends
+    the sum short of the static (RVF 18 % off Boussinesq's;
+    crates/seis-hspec96/tests/free_surface.rs), and a warning names the
+    pair. From 2 km it reaches what the static needs."""
+    model = whole_space_model()  # (a free surface on top by default)
+    kw = dict(
+        source_depths=[0.0, 8000.0],
+        receiver_depths=[0.0],
+        sampling_rate=10.0,
+        duration=10.0,
+        components=["ZVF", "RVF"],
+    )
+    with pytest.warns(greens.WavenumberCapWarning, match=r"depths \(m\) 0/0,"):
+        out = hspec96.compute_arrays(model, distances=[500.0, 2000.0], **kw)
+    assert out["cap_limited"].tolist() == [[True], [False]]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", greens.WavenumberCapWarning)
+        out = hspec96.compute_arrays(model, distances=[2000.0], **kw)
+    assert not out["cap_limited"].any()
 
 
 @pytest.mark.parametrize(

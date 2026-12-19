@@ -47,6 +47,13 @@ pub(crate) struct PairModel {
     /// boundary that is not a half-space): the wavenumber scale of the
     /// slowest-decaying part of the kernel that the trend does not remove.
     pub reflector: f64,
+    /// The shortest such path longer than `z` (infinite if none): of the
+    /// reflections that decay faster than the direct wave.
+    pub longer_reflector: f64,
+    /// Whether a reflector lies on the way from source to receiver, at
+    /// either end or between them (a path as long as `z`), as a free
+    /// surface does for a receiver on it.
+    pub on_reflector: bool,
 }
 
 /// Everything the frequency loop needs.
@@ -288,8 +295,9 @@ fn complex_frequency(plan: &Plan, ii: usize) -> (f64, C) {
 }
 
 /// hspec96's `wvlimit` for one pair at one frequency: the wavenumbers of
-/// the trend fit and the number of wavenumbers summed.
-fn limits(plan: &Plan, pm: &PairModel, omega: f64, om: C) -> (f64, f64, usize) {
+/// the trend fit, the number of wavenumbers summed, and whether the cap
+/// ended the sum.
+fn limits(plan: &Plan, pm: &PairModel, omega: f64, om: C) -> (f64, f64, usize, bool) {
     let wvfu = 2.0 * PI * plan.fu / plan.vmin;
     let wvbm = omega / plan.vmin;
     let depth = pm.z;
@@ -311,22 +319,55 @@ fn limits(plan: &Plan, pm: &PairModel, omega: f64, om: C) -> (f64, f64, usize) {
     let kp = KCAP * om.norm() / plan.vmin;
     let kp = kp * (0.25 * (kp * depth).min(8.0)).exp();
     let capped = plan.cap_wavenumbers && wvmm > kp;
-    let (wave1, wave2, m) = if wvmm * depth > 5.0 && !capped {
-        (6.0 / depth, 2.5 / depth, wvmm / plan.dk)
+    let (wave1, wave2, m, at_cap) = if wvmm * depth > 5.0 && !capped {
+        (6.0 / depth, 2.5 / depth, wvmm / plan.dk, false)
     } else {
         let (mut w1, mut w2) = (20.0 * wvfu, 5.0 * wvfu);
+        let mut at_cap = false;
         if plan.cap_wavenumbers && w1 > kp {
             w1 = kp;
             w2 = kp / 4.0;
+            at_cap = true;
         }
         if w1 * depth > 5.0 {
             w1 = 6.0 / depth;
             w2 = 5.0 / dpth + 4.0 * wvbm;
+            at_cap = false;
         }
-        (w1, w2, w2 / plan.dk)
+        (w1, w2, w2 / plan.dk, at_cap)
     };
     // (a float beyond usize saturates; the caller refuses such work)
-    (wave1, wave2, (m as usize).max(1))
+    (wave1, wave2, (m as usize).max(1), at_cap)
+}
+
+/// Whether the cap ends the sum of a pair at the lowest frequency below the
+/// wavenumbers its static displacement needs: 10 over the path of its
+/// nearest reflection that is longer than the direct path, and, with a
+/// reflector on the way (as for a pair on a free surface), 5 over the
+/// nearest distance (and at most 5 / z). The trend, fitted below the
+/// reflection's decay, then takes part of it in, and what of the trend is
+/// integrated beyond the sum's end is not corrected; at the surface, the
+/// kernels beyond it do not follow the trend. Against closed forms of a
+/// Poisson half-space (`tests/free_surface.rs`) the statics of flagged
+/// stores were 14 % to several times off, of the others within 1.3 %
+/// (PORTING.md 16).
+pub(crate) fn cap_limited(plan: &Plan, pm: &PairModel) -> bool {
+    let (omega, om) = complex_frequency(plan, 1);
+    let (_, _, m, at_cap) = limits(plan, pm, omega, om);
+    if !at_cap {
+        return false;
+    }
+    let mut need = 10.0 / pm.longer_reflector;
+    let nearest = plan
+        .distances
+        .iter()
+        .copied()
+        .filter(|&r| r > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    if pm.on_reflector {
+        need = need.max((5.0 / nearest).min(5.0 / pm.z));
+    }
+    (m as f64) * plan.dk < need
 }
 
 /// The kernel evaluations of all frequencies up to `n2`, an estimate of
@@ -361,7 +402,7 @@ pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
     let mut trends: Vec<Option<Trend>> = Vec::with_capacity(pairs.len());
     for (pm, pair) in plan.pairs.iter().zip(&pairs) {
         let depth = pm.z;
-        let (wave1, wave2, m) = limits(plan, pm, omega, om);
+        let (wave1, wave2, m, _) = limits(plan, pm, omega, om);
         let wv = (m as f64 - 1.0) * dk + OFFSET * dk;
         let trend = (wv <= wave1).then(|| {
             let g1 = kernel(pair, wave1, om, &plan.att, plan.bounds, &mut scratch);

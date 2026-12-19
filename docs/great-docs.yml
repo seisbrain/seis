@@ -679,6 +679,7 @@ reference:
         - greens.GreensWarning
         - greens.CoarseStoreWarning
         - greens.ShortSourceWarning
+        - greens.WavenumberCapWarning
     - subtitle: qseis
       desc: Basis traces of layered models by the reflectivity method (Wang's QSEIS).
       contents:

@@ -41,7 +41,12 @@ from seis.greens._synth import (
     seismograms,
     seismograms_arrays,
 )
-from seis.greens._warnings import CoarseStoreWarning, GreensWarning, ShortSourceWarning
+from seis.greens._warnings import (
+    CoarseStoreWarning,
+    GreensWarning,
+    ShortSourceWarning,
+    WavenumberCapWarning,
+)
 
 __getattr__, __dir__ = _lazy.attributes(
     __name__, globals(), modules=("hspec96", "qseis", "wholespace")
@@ -64,6 +69,7 @@ __all__ = [
     "ShortSourceWarning",
     "Source",
     "Store",
+    "WavenumberCapWarning",
     "basis_seismograms",
     "basis_seismograms_arrays",
     "check",

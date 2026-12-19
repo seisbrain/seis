@@ -17,6 +17,7 @@ before the first P arrival.
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -27,6 +28,7 @@ from seis.citations import cite
 from seis.core._params import Defaults
 from seis.greens._engine import rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
+from seis.greens._warnings import WavenumberCapWarning
 
 __all__ = ["DEFAULTS", "ENGINE", "LEAD_FRACTION", "compute", "compute_arrays"]
 
@@ -169,7 +171,9 @@ def compute_arrays(
         ``data`` (source depth, receiver depth, distance, component, time;
         m per N·m or m per N, float64), ``t0`` (s after the origin, per
         source depth, receiver depth and distance), ``static`` (the
-        displacement after the window, as ``data`` without time), ``dt``
+        displacement after the window, as ``data`` without time),
+        ``cap_limited`` (bool per source and receiver depth: a
+        `WavenumberCapWarning` names those that are true), ``dt``
         (s), ``lead`` (s), ``max_frequency`` (Hz, the top of the flat
         band),
         ``xleng`` (m, the one used), ``nfft`` and ``alpha`` (the damping,
@@ -181,6 +185,13 @@ def compute_arrays(
     ValueError
         For a model without density or Q, fluid layers, bad values or a
         request too large for memory.
+
+    Warns
+    -----
+    WavenumberCapWarning
+        For source and receiver depths whose static displacement the
+        low-frequency wavenumber cap leaves inaccurate (one depth under a
+        free surface, or on it).
     """
     params = DEFAULTS.collect(locals(), _NAMES)
     model = _model(velocity_model)
@@ -211,6 +222,17 @@ def compute_arrays(
         _debug_input_addresses=_debug_input_addresses,
         **params,
     )
+    limited = np.argwhere(out["cap_limited"])
+    if len(limited):
+        pairs = ", ".join(f"{sd[i]:g}/{rd[j]:g}" for i, j in limited)
+        warnings.warn(
+            f"for the source/receiver depths (m) {pairs}, hspec96's low-frequency "
+            "wavenumber cap ends the sum below what the static displacement needs: "
+            "their static and late displacement may be far off (a larger alp, a "
+            "higher max_frequency or a shorter duration raises the cap)",
+            WavenumberCapWarning,
+            stacklevel=2,
+        )
     return {
         **out,
         "lead": float(params["lead"]),
@@ -330,6 +352,13 @@ def compute(
     ValueError
         For a model without density or Q, fluid layers, bad values or a
         request too large for memory.
+
+    Warns
+    -----
+    WavenumberCapWarning
+        For source and receiver depths whose static displacement the
+        low-frequency wavenumber cap leaves inaccurate (one depth under a
+        free surface, or on it).
 
     Examples
     --------

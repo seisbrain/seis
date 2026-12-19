@@ -347,6 +347,12 @@ pub struct Output {
     pub nfft: usize,
     /// The damping (1/s).
     pub alpha: f64,
+    /// Per depth pair, shape `(ns, nr)`: whether the low-frequency
+    /// wavenumber cap ends the sum below what the static displacement
+    /// needs, so that the static and the late displacement may be far off
+    /// (source and receiver at one depth under a free surface; PORTING.md
+    /// 16). Never with `legacy_hspec96`.
+    pub cap_limited: Vec<bool>,
 }
 
 fn check_request(req: &Request) -> Result<(), Error> {
@@ -676,15 +682,26 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             insert(&mut layers, hr);
             let ls = layer_index(&layers, hs);
             let lr = layer_index(&layers, hr);
+            let z = (hs - hr).abs();
+            let paths: Vec<f64> = reflectors
+                .iter()
+                .map(|r| (hs - r).abs() + (hr - r).abs())
+                .collect();
+            // (a path is at least z; within rounding, a reflector is on the
+            // way)
+            let longer = |p: &f64| *p > z * (1.0 + 1e-9) + 1e-12;
             pairs.push(PairModel {
                 layers,
                 ls,
                 lr,
-                z: (hs - hr).abs(),
-                reflector: reflectors
+                z,
+                reflector: paths.iter().copied().fold(f64::INFINITY, f64::min),
+                longer_reflector: paths
                     .iter()
-                    .map(|z| (hs - z).abs() + (hr - z).abs())
+                    .copied()
+                    .filter(longer)
                     .fold(f64::INFINITY, f64::min),
+                on_reflector: paths.iter().any(|p| !longer(p)),
             });
         }
     }
@@ -706,6 +723,10 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         cap_wavenumbers: !params.legacy_hspec96,
         one_depth_trends: !params.legacy_hspec96,
     };
+    let cap_limited = pairs
+        .iter()
+        .map(|pm| integrate::cap_limited(&plan, pm))
+        .collect();
     // per wavenumber: the layer matrices and a Bessel sum per distance
     let layers = pairs.iter().map(|p| p.layers.len()).sum::<usize>() as f64 / npairs;
     let work = integrate::work(&plan, n2) * (layers + nd as f64);
@@ -818,6 +839,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         xleng: xleng * 1000.0,
         nfft,
         alpha,
+        cap_limited,
     })
 }
 

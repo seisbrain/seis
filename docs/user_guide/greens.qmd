@@ -27,7 +27,7 @@ Each block of a store is a read-only `xarray.DataArray` with dims `(source_depth
 | `sampling_rate` | Hz; a scalar, a function of distance, or `(from_distance, rate)` rows for coarser rates far away |
 | `duration` | trace length (s) after the first sample; by default each trace reaches its static displacement |
 | `components` | the basis traces to keep (default: all 15, `greens.MOMENT_COMPONENTS` and `greens.FORCE_COMPONENTS`) |
-| `max_frequency` | the highest frequency the store is valid to (Hz; default a tenth of the sampling rate) |
+| `max_frequency` | the top of the band the store is computed for (Hz; default a tenth of the sampling rate; what a sample means in it depends on the engine, see [About](../about/greens.qmd#conventions)) |
 
 : Engine keywords {tbl-colwidths="[25,75]"}
 

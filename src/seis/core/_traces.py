@@ -29,7 +29,11 @@ def split_traces(stream) -> list[obspy.Trace]:
     (masked samples)."""
     if isinstance(stream, obspy.Trace):
         stream = [stream]
-    st = obspy.Stream(list(stream))
-    if any(np.ma.isMaskedArray(tr.data) for tr in st):
-        st = st.split()
-    return list(st)
+    out = []
+    for tr in stream:
+        if np.ma.isMaskedArray(tr.data):
+            # (a copy: ObsPy's split adds a processing entry to its input)
+            out.extend(tr.copy().split())
+        else:
+            out.append(tr)
+    return out

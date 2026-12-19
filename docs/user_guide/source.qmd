@@ -270,7 +270,8 @@ import seis
 raw = seis.read()
 inv = seis.read_inventory()
 
-# One row per trace (without gaps), in the stream's order.
+# One row per trace without gaps, in the stream's order.
+raw = raw.split()
 table = source.clipped_traces(raw)
 raw = seis.Stream([tr for tr, bad in zip(raw, table.clipped) if not bad])
 

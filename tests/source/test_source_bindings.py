@@ -73,17 +73,27 @@ def test_inputs_are_not_copied():
 
 
 def test_the_rows_of_an_array_are_traces():
-    """A 2-D array holds a trace in each row, read where it lies; other
-    layouts are copied."""
+    """A 2-D array holds a trace in each row, read where it lies, not one
+    by one from Python; rows that are not contiguous are copied."""
+
+    class Whole(np.ndarray):
+        def __iter__(self):
+            raise AssertionError("taken apart")
+
     rows = np.random.default_rng(1).normal(size=(3, 50))
-    at = {f"traces[{k}]": _data_address(rows[k]) for k in range(3)}
     expected = _src.peaks(list(rows))
-    out = _src.peaks(rows, _debug_input_addresses=True)
-    assert out.pop("_input_addresses") == at
-    for again in (out, _src.peaks(np.asfortranarray(rows))):
+    out = _src.peaks(rows.view(Whole), _debug_input_addresses=True)
+    at = [_data_address(row) for row in rows]
+    assert list(out.pop("_input_addresses").values()) == at
+    turned = np.asfortranarray(rows)
+    copied = _src.peaks(turned, _debug_input_addresses=True)
+    at = [_data_address(row) for row in turned]
+    assert not set(copied.pop("_input_addresses").values()) & set(at)
+    for again in (out, copied):
         np.testing.assert_array_equal(again["peak"], expected["peak"])
         np.testing.assert_array_equal(again["index"], expected["index"])
-    assert len(_src.peaks(np.zeros((0, 5)))["peak"]) == 0
+    for empty in (np.zeros((0, 5)), rows[::-2][:0], rows[:0, ::-1]):
+        assert len(_src.peaks(empty)["peak"]) == 0
     assert np.isnan(_src.peaks(np.zeros((2, 0)))["peak"]).all()
     _src.wood_anderson(rows, np.full(3, 100.0))
     with pytest.raises(ValueError, match="sampling_rate has 1 values but there are 3"):

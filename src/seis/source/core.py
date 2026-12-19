@@ -452,8 +452,9 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     from seis import examples, source
 
     data = examples.make_source(n_events=1, n_stations=2)
-    table = source.clipped_traces(data.stream)
-    keep = [tr for tr, bad in zip(data.stream, table.clipped) if not bad]
+    stream = data.stream.split()  # a trace for each row of the table
+    table = source.clipped_traces(stream)
+    keep = [tr for tr, bad in zip(stream, table.clipped) if not bad]
     ```
     """
     n = _clip_samples(clip_samples)

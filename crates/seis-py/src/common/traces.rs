@@ -89,25 +89,28 @@ pub(crate) fn arrays<'py>(obj: &Bound<'py, PyAny>, name: &str) -> PyResult<Array
     Ok(Arrays::Each(out))
 }
 
-/// Each trace's data as a [`slice`].
+/// Each trace's data as a [`slice`], whose address is recorded.
 pub(crate) fn slices<'a>(
     arrays: &'a Arrays<'_>,
     a: &mut Addresses,
     name: &str,
 ) -> PyResult<Vec<Cow<'a, [f64]>>> {
     let label = |i: usize| format!("{name}[{i}]");
-    match arrays {
+    let views: Vec<_> = match arrays {
         Arrays::Rows(rows) => {
             let rows = view(rows, name)?;
-            let row = |i: usize| {
-                let row = rows.index_axis_move(Axis(0), i);
-                a.record(&label(i), row.as_ptr());
-                slice(row, &label(i))
-            };
+            let row = |i| rows.index_axis_move(Axis(0), i);
             (0..rows.nrows()).map(row).collect()
         }
         Arrays::Each(arrays) => (arrays.iter().enumerate())
-            .map(|(i, array)| slice(a.view(array, &label(i))?, &label(i)))
-            .collect(),
-    }
+            .map(|(i, array)| view(array, &label(i)))
+            .collect::<PyResult<_>>()?,
+    };
+    (views.into_iter().enumerate())
+        .map(|(i, view)| {
+            let samples = slice(view, &label(i))?;
+            a.record(&label(i), samples.as_ptr());
+            Ok(samples)
+        })
+        .collect()
 }

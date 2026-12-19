@@ -10,15 +10,14 @@ across patches and never read patches themselves.
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from functools import cached_property
-from itertools import groupby
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from seis._patch import Patch, Spool, spool
+from seis._patch import Patch, Spool, get_coord, spool
 from seis._seis import patch as _bindings
 from seis.core._traces import split_traces
 from seis.core.select import NSLC
@@ -89,26 +88,12 @@ class Lanes:
         else an array per lane. Views where the patch holds them so, else
         one copy.
         """
-        out: list[np.ndarray] = []
-        for p, rows in self._by_patch():
-            block = self._block(p)
-            if np.array_equal(self.row[rows], np.arange(len(block))):
-                block = np.ascontiguousarray(block, dtype=np.float64)
-                if len(block) == len(self):
-                    return block
-                out.extend(block)
-            else:  # (the others need no conversion)
-                taken = (block[row] for row in self.row[rows])
-                out.extend(np.ascontiguousarray(x, dtype=np.float64) for x in taken)
-        return out
-
-    def _by_patch(self):
-        """Each run of lanes of one patch: the patch, and their slice."""
-        first = 0
-        for p, run in groupby(self.patch.tolist()):
-            last = first + sum(1 for _ in run)
-            yield p, slice(first, last)
-            first = last
+        if len(self) and (self.patch == self.patch[0]).all():
+            block = self._block(int(self.patch[0]))
+            if np.array_equal(self.row, np.arange(len(block))):
+                return np.ascontiguousarray(block, dtype=np.float64)
+        rows = map(self.samples, range(len(self)))
+        return [np.ascontiguousarray(row, dtype=np.float64) for row in rows]
 
     def like(self, arrays, **attrs):
         """
@@ -119,12 +104,14 @@ class Lanes:
         ----------
         arrays : numpy.ndarray or sequence of numpy.ndarray
             The samples of each lane, as many as it has. The lanes are in
-            the order of the spool; what `take()` left out is not in the
-            result.
+            the order of the spool, each once; what `take()` left out is not
+            in the result, nor is a patch without a lane.
         **attrs
             What to change in the attrs of each patch, such as
             ``data_units``.
         """
+        places = list(zip(self.patch.tolist(), self.row.tolist(), strict=True))
+        assert places == sorted(set(places)), "lanes in the order of the spool"
         return self._source.like(self, arrays, attrs)
 
     # -------------------------------------------------------------- times
@@ -255,13 +242,11 @@ class _Patches:
         self.spool = spool(given)
 
     def like(self, lanes: Lanes, arrays, attrs: dict):
-        assert (np.diff(lanes.patch) >= 0).all()
-        runs = dict(lanes._by_patch())
-        if self.lone:
-            runs = {0: runs.get(0, slice(0))}
+        kept = [0] if self.lone else np.unique(lanes.patch).tolist()
+        first, last = (np.searchsorted(lanes.patch, kept, s) for s in ("left", "right"))
         patches = [
-            _like(self.spool[p], lanes.row[run], arrays[run], attrs)
-            for p, run in runs.items()
+            _like(self.spool[p], lanes.row[a:b], arrays[a:b], attrs)
+            for p, a, b in zip(kept, first, last, strict=True)
         ]
         return patches[0] if self.lone else Spool(patches)
 
@@ -269,17 +254,21 @@ class _Patches:
 def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
     """``patch`` with other samples in these of its rows, the rest left out."""
     (dim,) = [d for d in patch.dims if d != "time"] or [None]
-    every = np.arange(1 if dim is None else patch.shape[patch.get_axis(dim)])
-    whole = np.array_equal(rows, every)
+    if dim is None and not len(rows):  # (its one lane left out: no samples)
+        return patch.select(time=(0, 0), samples=True).update_attrs(**attrs)
+    whole = dim is None or len(rows) == patch.shape[patch.get_axis(dim)]
     coords = {}
     for name, coord in patch.coords.items():
         on = patch.coords.dim_map[name]
         if whole or dim not in on:
             coords[name] = (on, coord)
+        elif coord._raw.is_text:
+            coords[name] = (on, coord.values.take(rows))
         elif not coord._raw.is_blank:
-            labels = coord.values
-            axis = () if coord._raw.is_text else (on.index(dim),)
-            coords[name] = (on, labels.take(rows, *axis))
+            labels = coord.values.take(rows, on.index(dim))
+            # (the units of times are their dtype's)
+            units = None if labels.dtype.kind in "mM" else coord.units
+            coords[name] = (on, get_coord(labels, units=units))
     # (one lane, and the rows of one array, are not copied)
     data = arrays[0][np.newaxis] if len(rows) == 1 else np.asarray(arrays)
     data = data.reshape(len(rows), patch.shape[patch.get_axis("time")])
@@ -332,6 +321,8 @@ def lanes(waveforms) -> Lanes:
         The samples of files are read when `Lanes.data` or
         `Lanes.samples()` is.
     """
+    if isinstance(waveforms, Iterator):
+        waveforms = list(waveforms)
     source = _Traces(waveforms) if _are_traces(waveforms) else _Patches(waveforms)
     columns = _bindings.read_lanes(source.spool._raw)
     grids = columns.pop("grids")

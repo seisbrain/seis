@@ -75,7 +75,10 @@ impl Lanes {
         for (held, (column, name)) in self.codes.iter_mut().zip(CODES) {
             let coord = patch.coordinates().find(|c| c.name() == name && along(c));
             match coord.map(|c| c.coord()) {
-                Some(Coord::Text(text)) => held.extend((0..rows).map(|k| text.text(k))),
+                // (one along no dimension can be of any length)
+                Some(Coord::Text(text)) if text.values().len() == rows => {
+                    held.extend((0..rows).map(|k| text.text(k)));
+                }
                 // (a patch of one channel may name it in its attrs, either way)
                 _ => {
                     let code = attr(patch, name).or_else(|| attr(patch, column));
@@ -87,11 +90,11 @@ impl Lanes {
     }
 }
 
-/// The code an attr of this name holds.
+/// The code an attr of this name holds, as `to_obspy` reads it.
 fn attr(patch: &Patch, name: &str) -> Option<String> {
     match patch.attrs().get(name)? {
         Value::Str(code) if !code.is_empty() => Some(code.to_string()),
-        Value::Int(code) => Some(code.to_string()),
+        Value::Int(code) if *code != 0 => Some(code.to_string()),
         _ => None,
     }
 }

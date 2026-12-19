@@ -136,10 +136,25 @@ def test_columns(stream):
         np.testing.assert_array_equal(getattr(headers, name), getattr(lanes, name))
 
 
+def test_the_stream_stays_as_it_was():
+    """ObsPy's `split()` writes to the history of what it splits."""
+    stream = obspy.Stream([*gappy(), trace(noise(9))])
+    _lanes.lanes(stream)
+    assert not any("processing" in tr.stats for tr in stream)
+    assert all(np.ma.isMaskedArray(tr.data) for tr in stream[:3])
+
+
+def test_iterators():
+    """Traces that come one by one are split too."""
+    assert _lanes.lanes(iter(gappy())).npts.tolist() == [200, 350, 299, 50]
+    patches = iter(seis.spool(network(2)))
+    assert _lanes.lanes(patches).station.tolist() == ["S000", "S001"]
+
+
 def test_random_rates_come_back():
     rng = np.random.default_rng(5)
     rates = np.concatenate(
-        [10 ** rng.uniform(-1, 5, 300), 1 / rng.integers(1, 999, 99)]
+        [10 ** rng.uniform(-3, 5, 300), 1 / rng.integers(1, 999, 99)]
     )
     traces = [trace(np.zeros(3), rate) for rate in rates.tolist()]
     lanes = _lanes.lanes(traces)
@@ -205,13 +220,21 @@ class TestCodes:
         """Codes are coordinates along the other dimension, else attrs, as
         `Patch.to_obspy()` reads them."""
         coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=9)}
-        attrs = {"station": "A", "channel": "HHZ", "network": 7}
+        attrs = {"station": "A", "channel": "HHZ", "network": 7, "location": 0}
         one = seis.Patch(np.zeros(9), coords, ("time",), attrs)
         cable = seis.Patch(np.zeros((9, 2)), coords, ("time", "distance"))
         lanes = _lanes.lanes([one, cable])
         assert lanes.ids == ["7.A..HHZ", "...", "..."]
         assert lanes.ids == [tr.id for tr in seis.Spool([one, cable]).to_obspy()]
         assert lanes.patch.tolist() == [0, 1, 1] and lanes.row.tolist() == [0, 0, 1]
+
+    @pytest.mark.parametrize("labels", [[], ["A"], ["A", "B"]])
+    def test_codes_along_no_dimension(self, labels):
+        """One is the code of a patch without another dimension."""
+        coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=9)}
+        coords["station"] = ((), np.array(labels, dtype="U1"))
+        lanes = _lanes.lanes(seis.Patch(np.zeros(9), coords, ("time",)))
+        assert lanes.station.tolist() == (["A"] if len(labels) == 1 else [""])
 
     def test_groups(self):
         codes = [
@@ -401,6 +424,29 @@ class TestLike:
         np.testing.assert_array_equal(out[1].data, stream[2].data)
         lanes = _lanes.lanes(stream[0])
         assert isinstance(lanes.like(lanes.data), seis.Trace)
+
+    def test_a_patch_without_its_lane(self):
+        """What is left of a one-dimensional patch has no samples."""
+        coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=9)}
+        patch = seis.Patch(noise(9), coords, ("time",), {"station": "A"})
+        lanes = _lanes.lanes(patch).take([])
+        out = lanes.like(lanes.data, data_units="m")
+        assert out.shape == (0,) and out.attrs["data_units"] == "m"
+        assert out.attrs["station"] == "A"
+        again = _lanes.lanes(out)
+        assert len(again) == 0 and again.like([]).shape == (0,)
+
+    def test_units_of_the_channels(self):
+        """Lanes left out change no position."""
+        coords = {
+            "time": seis.get_coord(start="2024-01-01", step=0.01, shape=9),
+            "distance": seis.get_coord([1.0, 2.0, 4.0], units="km"),
+        }
+        patch = seis.Patch(np.zeros((3, 9)), coords, ("distance", "time"))
+        lanes = _lanes.lanes(patch).take([0, 2])
+        distance = lanes.like(lanes.data).get_coord("distance")
+        assert distance.units == patch.get_coord("distance").units
+        assert distance.values.tolist() == [1.0, 4.0]
 
 
 class TestRefused:

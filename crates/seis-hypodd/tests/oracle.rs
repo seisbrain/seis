@@ -1411,7 +1411,10 @@ fn example2_light_data_removal_matches_oracle() {
         let (_, port) = run_both(&dir, &inp);
         let res = ctl.files.res.as_ref().unwrap();
         let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
-        let count = |res: &ResTable| -> usize { kinds.iter().map(|&i| kind_counts(res)[i]).sum() };
+        let count = |res: &ResTable| -> usize {
+            let n = kind_counts(res);
+            kinds.iter().map(|&i| n[i]).sum()
+        };
         let (o, p) = (count(&oracle), count(&port.res));
         eprintln!("example 2 light data, {name}: rows {kinds:?}, oracle {o}, port {p}");
         assert_eq!(o, p, "{name}");

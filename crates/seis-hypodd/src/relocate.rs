@@ -815,11 +815,13 @@ pub fn relocate_counted(
         }
     }
     let pending = |res: &EventResults, e: usize| res.status[e] == EventStatus::Unlinked.code();
-    // Bad data rows fail both of their events.
+    // Bad data rows fail both of their events, unless they are too light to
+    // be used.
     if let Some(ct) = &ct {
         for k in 0..ct.len() {
             let (a, b) = (ct.ev1[k] as usize, ct.ev2[k] as usize);
-            if !ct.is_valid(k) && pending(res, a) && pending(res, b) {
+            let light = ct.weight[k] < MIN_DATA_WEIGHT;
+            if !light && !ct.is_valid(k) && pending(res, a) && pending(res, b) {
                 fail(res, a, EventStatus::InvalidCatalogDt, k);
                 fail(res, b, EventStatus::InvalidCatalogDt, k);
             }
@@ -828,7 +830,8 @@ pub fn relocate_counted(
     if let Some(cc) = &cc {
         for k in 0..cc.len() {
             let (a, b) = (cc.ev1[k] as usize, cc.ev2[k] as usize);
-            if !cc.is_valid(k) && pending(res, a) && pending(res, b) {
+            let light = cc.weight[k] < MIN_DATA_WEIGHT;
+            if !light && !cc.is_valid(k) && pending(res, a) && pending(res, b) {
                 fail(res, a, EventStatus::InvalidCrossDt, k);
                 fail(res, b, EventStatus::InvalidCrossDt, k);
             }
@@ -2918,6 +2921,11 @@ mod tests {
         assert_eq!(relocated(&r), vec![1, 6, 7]);
         assert!(r.selection.bad_station > 0);
         assert!(r.residuals.station.iter().all(|&k| k != 3));
+        // Rows too light to be used fail nothing.
+        ct.weight[row] = 9e-6;
+        cc.weight[crow] = 0.0;
+        let r = run(&s, Some(&ct), Some(&cc), &cfg);
+        assert_eq!(relocated(&r), (1..8).collect::<Vec<_>>());
     }
 
     #[test]

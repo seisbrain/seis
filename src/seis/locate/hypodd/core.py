@@ -388,9 +388,9 @@ def relocate_arrays(
     as -9 is in the user guide (the distance cutoffs are in m: -9 km is -9000). A type
     weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9, which the user guide calls "data not
     used", is read as -999, as the original program reads it: a weight of 999
-    (negative weights are used with their magnitude), with the data removed only in a
-    set with a residual or distance cutoff. Use 0 to leave a type of data out of a
-    set.
+    (negative weights are used with their magnitude). Use 0 to leave a type of data
+    out of a set. A set with a residual or distance cutoff removes data of either
+    weight for the rest of the run.
     `relocate()` and `relocate_tables()` warn of a -9 type weight for data that
     are given. Warnings and errors name a set by its row counted from 1 ("iteration set
     2" is the second row); no result holds a set number.
@@ -831,8 +831,9 @@ def _warn_type_weights(iterations, kinds: list[str]) -> None:
             f"iteration set(s) {', '.join(str(i + 1) for i in sets)} give a type "
             "weight (WTCCP, WTCCS, WTCTP or WTCTS) of -9, which the user guide "
             "calls 'data not used' but hypoDD reads as -999: those data weigh "
-            "999 (and are removed in a set with any cutoff: WRCC, WDCC, WRCT or "
-            "WDCT). Give 0 to leave them out of a set",
+            "999. Give 0 to leave them out of a set. (A set with any cutoff, WRCC, "
+            "WDCC, WRCT or WDCT, removes data of either weight for the rest of the "
+            "run.)",
         )
 
 

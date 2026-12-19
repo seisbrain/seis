@@ -1209,8 +1209,8 @@ def test_type_weights_of_minus_nine_are_announced(dataset):
     with pytest.warns(hypodd.HypoddWarning, match=match) as w:
         dd(hypodd.relocate_tables, *args, iterations=minus_nine)
     text = str(w[0].message)
-    assert "weigh 999 (and are removed in a set with any cutoff: WRCC, WDCC" in text
-    assert "Give 0" in text
+    assert "weigh 999. Give 0" in text
+    assert "any cutoff, WRCC, WDCC, WRCT or WDCT, removes data of either" in text
     cc = hypodd.ph2dt_differential_times(*args[:2], min_links=2, max_distance=200000.0)
     with pytest.warns(hypodd.HypoddWarning, match=r"set\(s\) 1 give a type weight"):
         hypodd.relocate_tables(

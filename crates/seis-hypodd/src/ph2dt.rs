@@ -1097,13 +1097,13 @@ mod tests {
         assert!(r.stats.avg_offset.is_nan() && r.stats.max_offset_strong.is_nan());
     }
 
-    /// A pick of weight 0 is used from MINWGHT 0 on, as by the original
-    /// (probed with ph2dt, PORTING.md); a pair of them weighs 0.
+    /// Picks of any weight are used from MINWGHT 0 on, those of weight 0
+    /// and below 1e-5 too, as by the original (probed with ph2dt,
+    /// PORTING.md); with a positive MINWGHT those below it are not.
     #[test]
-    fn zero_weight_picks_are_used_at_min_weight_zero() {
+    fn light_picks_are_used_from_min_weight_on() {
         let (ev, st, mut pk) = setup(2, 4);
         let n = pk.len();
-        pk.weight.iter_mut().for_each(|w| *w = 0.0);
         let cfg = Ph2dtConfig {
             max_sep: 5.0,
             min_lnk: 1,
@@ -1111,21 +1111,23 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(cfg.min_weight, 0.0);
-        let r = ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap();
-        assert_eq!(r.stats.low_weight_picks, 0);
-        assert_eq!(r.dt.weight, vec![0.0; n / 2]);
-        let r = ph2dt(
-            ev.view(),
-            st.view(),
-            pk.view(),
-            &Ph2dtConfig {
-                min_weight: 1e-9,
-                ..cfg
-            },
-        )
-        .unwrap();
-        assert_eq!(r.stats.low_weight_picks, n);
-        assert!(r.dt.weight.is_empty());
+        for (weight, min_weight, used) in [
+            (0.0, 0.0, true),
+            (-0.0, 0.0, true),
+            (9e-6, 0.0, true),
+            (9e-6, 9e-6, true),
+            (1e-5, 0.0, true),
+            (0.0, 1e-9, false),
+            (9e-6, 1e-5, false),
+        ] {
+            pk.weight.fill(weight);
+            let cfg = Ph2dtConfig { min_weight, ..cfg };
+            let r = ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap();
+            let want = if used { (0, n / 2) } else { (n, 0) };
+            let got = (r.stats.low_weight_picks, r.dt.weight.len());
+            assert_eq!(got, want, "{weight} at MINWGHT {min_weight}");
+            assert!(r.dt.weight.iter().all(|&w| w == weight));
+        }
     }
 
     #[test]

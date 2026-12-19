@@ -20,7 +20,7 @@ class EventSkippedWarning(HypoddWarning, aw.EventSkippedWarning):
 
 class DataDroppedWarning(HypoddWarning):
     """Differential times not used: of unknown (or skipped) events, or
-    with a negative weight."""
+    with a weight that is negative or above 0 but below 1e-5."""
 
 
 class MissingStationWarning(HypoddWarning, aw.MissingStationWarning):

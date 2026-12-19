@@ -96,7 +96,7 @@ HypoDD's source code carries no licence, and its author asks that modified code 
 
 : From [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypodd/PORTING.md), which states the test bounds of each case.
 
-The first iterations agree to under a metre RMS. After the long LSQR runs of examples 2 and 3 the median differences are about 1 m horizontally and 2 m in depth, but single events part through path dependence across iterations (in example 3, from iteration 4 on, starting near a layer top). The files in [Relocate from HypoDD files](../user-guide/hypodd.qmd#from-hypodd-files) give 40.0041 -120.0019, 8705 m with the compiled hypoDD for the first event.
+The first iterations agree to under a metre RMS. After the long LSQR runs of examples 2 and 3 the median differences are about 1 m horizontally and 2 m in depth, but single events part through path dependence across iterations (in example 3, from iteration 4 on, starting near a layer top). The files in [Relocate from HypoDD files](../user-guide/hypodd.qmd#from-hypodd-files) give 40.0041 -120.0019, 8705 m with the compiled hypoDD for the first event, and 8704 m with seis; over the 12 events the two differ by 0.7 m RMS horizontally and 0.5 m in depth.
 
 ## Differences from the original
 

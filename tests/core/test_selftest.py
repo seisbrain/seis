@@ -32,6 +32,7 @@ HAS_SEISBENCH = _SPEC is not None and _SPEC.origin is not None
 REQUIRED = {
     "example data",
     "waveform processing",
+    "patches",
     "response removal",
     "cross-correlation dt",
     "trim_to and cluster",

@@ -1,0 +1,268 @@
+"""The spool."""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Iterable, Iterator
+
+from seis._patch import _convert
+from seis._patch._patch import Patch
+from seis._seis import patch as _bindings
+
+
+class Spool:
+    """
+    Patches in order, to select from, join and iterate over.
+
+    It has the names and the semantics of DASCore's spool. A spool never
+    changes: each method returns a new one. The samples of patches from
+    files are read when a patch's `seis.Patch.data` is first used. Use
+    `seis.spool()` to open files.
+
+    Parameters
+    ----------
+    patches : iterable of Patch
+        The patches.
+
+    Examples
+    --------
+    ```python
+    import seis
+
+    spool = seis.spool(["day1.mseed", "day2.mseed"])
+    for patch in spool.select(station="ANMO").chunk(time=None):
+        print(patch)
+    ```
+    """
+
+    __slots__ = ("_raw",)
+    _raw: _bindings.Spool
+
+    def __init__(self, patches: Iterable[Patch] = ()):
+        patches = [patches] if isinstance(patches, Patch) else list(patches)
+        for patch in patches:
+            if not isinstance(patch, Patch):
+                raise TypeError(
+                    f"patches: {type(patch).__name__} is not a seis.Patch; "
+                    "seis.spool() converts files, ObsPy and DASCore objects"
+                )
+        self._raw = _bindings.Spool.make([patch._raw for patch in patches])
+
+    @classmethod
+    def _of(cls, raw: _bindings.Spool) -> Spool:
+        spool = object.__new__(cls)
+        spool._raw = raw
+        return spool
+
+    def __len__(self) -> int:
+        return len(self._raw)
+
+    def __iter__(self) -> Iterator[Patch]:
+        return (self[k] for k in range(len(self)))
+
+    def __getitem__(self, index):
+        """The patch at an index, or the spool of a slice."""
+        if isinstance(index, slice):
+            return Spool._of(self._raw.take(list(range(*index.indices(len(self))))))
+        index = index.__index__()
+        at = index + len(self) if index < 0 else index
+        if not 0 <= at < len(self):
+            raise IndexError(f"index {index} of a spool of {len(self)} patches")
+        return Patch._of(self._raw.get(at))
+
+    def select(self, *, samples: bool = False, **queries) -> Spool:
+        """
+        Select patches by attrs and coordinates.
+
+        Patches outside the queries are left out, and the others are cut
+        to them.
+
+        Parameters
+        ----------
+        samples : bool, default False
+            Whether `queries` count samples of each patch rather than
+            labels.
+        **queries
+            What to keep of each attr or coordinate by name: for a
+            coordinate as in `seis.Patch.select()`; for an attr its value,
+            a pattern or a list of values.
+
+        Returns
+        -------
+        Spool
+            The selection.
+
+        Examples
+        --------
+        ```python
+        spool.select(network="IU", station=["ANMO", "COLA"])
+        spool.select(time=("2024-01-01T10:00", "2024-01-01T11:00"))
+        ```
+        """
+        return Spool._of(self._raw.select(queries, samples))
+
+    def chunk(self, **dims) -> Spool:
+        """
+        Join the patches that follow one another along a dimension.
+
+        Parameters
+        ----------
+        **dims
+            The dimension and None: ``time=None`` joins all patches without
+            a gap between them. Chunks of a given length are not supported
+            yet.
+
+        Returns
+        -------
+        Spool
+            One patch for each stretch without gaps. Overlapping samples
+            are kept once.
+        """
+        if len(dims) != 1:
+            raise TypeError("chunk takes one dimension, as chunk(time=None)")
+        ((dim, length),) = dims.items()
+        if length is not None and length is not ...:
+            raise NotImplementedError(
+                f"chunks of a given length ({dim}={length!r}) are not supported "
+                f"yet; use spool.to_dascore().chunk({dim}={length!r})"
+            )
+        return Spool._of(self._raw.merge(dim))
+
+    def to_dascore(self):
+        """
+        Convert to a DASCore spool, which needs DASCore installed.
+
+        Returns
+        -------
+        dascore.BaseSpool
+            The spool of the patches, all read into memory.
+        """
+        return _convert.import_dascore().spool([p.to_dascore() for p in self])
+
+    @classmethod
+    def from_dascore(cls, spool) -> Spool:
+        """
+        Make a spool of a DASCore spool.
+
+        Parameters
+        ----------
+        spool : dascore.BaseSpool
+            The spool, whose patches are all read into memory.
+
+        Returns
+        -------
+        Spool
+            The patches in the same order.
+        """
+        return cls(Patch.from_dascore(patch) for patch in spool)
+
+    def to_obspy(self):
+        """
+        Convert to an ObsPy stream.
+
+        Returns
+        -------
+        obspy.Stream
+            The traces of every patch (`seis.Patch.to_obspy()`).
+        """
+        stream = _convert.import_obspy().Stream()
+        for patch in self:
+            stream += patch.to_obspy()
+        return stream
+
+    @classmethod
+    def from_obspy(cls, stream) -> Spool:
+        """
+        Make a spool of an ObsPy stream.
+
+        Parameters
+        ----------
+        stream : obspy.Stream
+            The stream.
+
+        Returns
+        -------
+        Spool
+            One patch for each trace (`seis.Patch.from_obspy()`).
+        """
+        return cls(Patch.from_obspy(trace) for trace in stream)
+
+    def __reduce__(self):
+        return Spool, (list(self),)
+
+    def __repr__(self) -> str:
+        n = len(self)
+        return f"<seis.Spool of {n} patch{'' if n == 1 else 'es'}>"
+
+
+def spool(obj) -> Spool:
+    """
+    Make a spool of files, patches or the objects of ObsPy and DASCore.
+
+    Files of the formats that seis's Rust readers know are read without
+    ObsPy or DASCore: miniSEED, SAC and the common DAS formats. Their
+    samples are read when first used.
+
+    Parameters
+    ----------
+    obj : path, Patch, obspy.Stream, obspy.Trace, dascore.Patch or dascore.BaseSpool
+        What to make the spool of, or a list of these.
+
+    Returns
+    -------
+    Spool
+        The patches.
+
+    Raises
+    ------
+    seis.exceptions.FormatError
+        If no reader knows the format of a file. DASCore may know it:
+        ``seis.spool(dascore.spool(path))``.
+
+    Examples
+    --------
+    ```python
+    import seis
+
+    spool = seis.spool("2024.001.mseed")
+    patch = spool[0]
+    ```
+    """
+    if isinstance(obj, Spool):
+        return obj
+    if isinstance(obj, Patch):
+        return Spool([obj])
+    if isinstance(obj, str | os.PathLike):
+        return _read([obj])
+    for module, names, make in (
+        ("obspy", ("Stream",), Spool.from_obspy),
+        ("obspy", ("Trace",), lambda trace: Spool([Patch.from_obspy(trace)])),
+        ("dascore", ("BaseSpool",), Spool.from_dascore),
+        ("dascore", ("Patch",), lambda patch: Spool([Patch.from_dascore(patch)])),
+    ):
+        # an object of a package that is not imported cannot exist
+        package = sys.modules.get(module)
+        if package and isinstance(obj, tuple(getattr(package, n) for n in names)):
+            return make(obj)
+    if not isinstance(obj, Iterable) or isinstance(obj, bytes):
+        raise TypeError(
+            f"cannot make a spool of {type(obj).__name__}; give a path, patches, "
+            "an ObsPy stream or a DASCore spool"
+        )
+    items = list(obj)
+    if items and all(isinstance(item, str | os.PathLike) for item in items):
+        return _read(items)
+    return Spool(patch for item in items for patch in spool(item))
+
+
+def _read(paths: list) -> Spool:
+    """The spool of these files."""
+    paths = [os.path.expanduser(os.fspath(path)) for path in paths]
+    for path in paths:
+        if os.path.isdir(path):
+            raise ValueError(
+                f"{path} is a directory; give its files, as "
+                "seis.spool(sorted(pathlib.Path(folder).glob('*.mseed')))"
+            )
+    return Spool._of(_bindings.Spool.read(paths))

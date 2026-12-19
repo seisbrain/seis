@@ -1056,7 +1056,9 @@ def locate_arrays(
         the short axis (degrees, from the y axis), short and long semi-axes
         (m)), ``confidence_ellipsoid`` (n, 6: QuakeML
         semi-major, semi-minor, semi-intermediate (m), plunge, azimuth,
-        rotation (deg)) and ``search_info`` (text). Per arrival:
+        rotation (deg)) and ``search_info`` (text: NLLoc's ``SEARCH`` line
+        with the smallest node side in m and the integral and the scatter
+        volume in m³). Per arrival:
         ``arrival_event``, ``arrival_pick`` (input row),
         ``arrival_ignored`` (`IGNORE_REASONS`),
         ``arrival_travel_time`` (s), ``arrival_residual`` (s, observed minus

@@ -456,6 +456,26 @@ def test_search_info_is_a_text_column(synthetic, two):
     assert info[0].as_py() == text[0] == info.to_pylist()[0]
 
 
+def test_search_info_is_in_metres(synthetic, two):
+    """The lengths of ``search_info`` and of the origins' comments are m
+    and m³: the smallest node side is that of the pdf's smallest cell, the
+    integral (of the pdf relative to its maximum) the inverse of the
+    density at the maximum, and the scatter volume that of sampled cells."""
+    kw = dict(keep_pdf=True, num_scatter=200)
+    out, res = with_arrays(quiet_locate, two, synthetic, **kw)
+    for k, text in enumerate(res["search_info"].to_pylist()):
+        fields = text.split()
+        info = dict(zip(fields[1::2], fields[2::2], strict=True))
+        sides = res["pdf"][res["pdf_event"] == k, 3:6]
+        smallest = [float(v) for v in info["smallestNodeSide"].split("/")]
+        np.testing.assert_allclose(smallest, sides.min(axis=0), rtol=0, atol=5e-7)
+        integral = float(info["oct_tree_integral"])
+        assert integral * res["prob_max"][k] == pytest.approx(1.0, rel=1e-6)
+        volume = float(info["scatter_volume"])
+        assert sides.prod(axis=1).min() <= volume <= sides.prod(axis=1).sum()
+        assert text in out[k].preferred_origin().comments[0].text
+
+
 def new_origin_times(out, res, positions) -> None:
     """Each result row's event (at ``positions`` of the catalog) holds the
     new origin of that row, and only those events are located."""

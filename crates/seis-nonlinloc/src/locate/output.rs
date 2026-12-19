@@ -2,8 +2,8 @@
 
 use ndarray::{Array2, Array3};
 
-use super::EventLocation;
 use super::stats::qml_confidence_ellipsoid;
+use super::{EventLocation, SearchInfo};
 
 /// Results of [`super::locate`] as columns. Per-event columns have one row
 /// per event; arrival, dropped-pick, scatter and pdf rows carry the index
@@ -68,8 +68,8 @@ pub struct Locations {
     /// QuakeML confidence ellipsoid `(n, 6)`: semi-major, semi-minor,
     /// semi-intermediate axis length, major axis plunge, azimuth, rotation.
     pub confidence_ellipsoid: Array2<f64>,
-    /// Hyp `SEARCH` line.
-    pub search_info: Vec<String>,
+    /// Search summary (the hyp `SEARCH` line).
+    pub search: Vec<SearchInfo>,
     /// Event of each arrival.
     pub arrival_event: Vec<i64>,
     /// Input pick of each arrival.
@@ -161,7 +161,7 @@ impl Locations {
             let h = &l.ellipse;
             hor.push([h.az1, h.len1, h.len2]);
             qml.push(qml_confidence_ellipsoid(&l.ellipsoid, legacy).unwrap_or([f64::NAN; 6]));
-            o.search_info.push(l.search.text());
+            o.search.push(l.search.clone());
             for a in &l.arrivals {
                 o.arrival_event.push(e);
                 o.arrival_pick.push(a.pick as i64);

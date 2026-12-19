@@ -56,7 +56,7 @@ $$
 \sigma = \frac{u}{\Phi^{-1}\!\left(\tfrac{1}{2} + \tfrac{p}{200}\right)},
 $$
 
-where $\Phi^{-1}$ is the standard normal quantile function. The divisor is 1.959964 at 95 % and 0.674490 at 50 %, so $\sigma = 1.4826\,u$ for a MAD. An uncertainty at a one-sigma level as catalogs round it (within 0.05 of 68.2689 %, such as 68.27 or 68.3), without a level, or with a level outside 0 to 100 % is used as it is.
+where $\Phi^{-1}$ is the standard normal quantile function. The divisor is 1.959964 at 95 % and 0.674490 at 50 %, so $\sigma = 1.4826\,u$ for a MAD. An uncertainty at a one-sigma level as catalogs round it (within 0.05 of 68.2689 %, such as 68.27 or 68.3), without a level, or with a level outside 0 to 100 % is used as it is. Every level strictly between 0 and 100 % is converted, so $\sigma$ falls as the level rises: below 1 %, where $\tfrac{1}{2} + \tfrac{p}{200}$ loses the level's digits in double precision, the quantile is taken from the series of $\sqrt{2}\,\mathrm{erf}^{-1}(p/100)$, and where it rounds to 1 (just below 100 %), from the upper tail. An uncertainty of 0, which HASH and NonLinLoc read as not given, stays 0 at any level.
 
 The level of a horizontal ellipse is the share of a two-dimensional Gaussian it holds (χ² with 2 degrees of freedom), so its semi-axis $u$ at level $p$ gives
 
@@ -64,7 +64,7 @@ $$
 \sigma = \frac{u}{\sqrt{-2 \ln\left(1 - p/100\right)}},
 $$
 
-with divisor 2.447747 at 95 % (HypoDD's ellipse) and 1.515195 at 68.27 % (NonLinLoc's, whose Δχ² of 2.30 holds 68.34 %). Hypoinverse's horizontal uncertainty is the exception: it is a largest one-sigma error, labelled 68.27 % as one quantity ([Known departures](conventions.qmd#known-departures)). `seis.source.hash.focal_mechanisms` applies it to an origin's depth uncertainty (the depth perturbation of the Monte-Carlo trials) and an arrival's takeoff angle uncertainty.
+with divisor 2.447747 at 95 % (HypoDD's ellipse) and 1.515195 at 68.27 % (NonLinLoc's, whose Δχ² of 2.30 holds 68.34 %). Hypoinverse's horizontal uncertainty is the exception: it is a largest one-sigma error, labelled 68.27 % as one quantity ([Known departures](conventions.qmd#known-departures)). `seis.source.hash.focal_mechanisms` applies it to an origin's depth uncertainty (the depth perturbation of the Monte-Carlo trials) and an arrival's takeoff angle uncertainty; `seis.locate.nonlinloc.locate` and `seis.pick.polarity` (``"pugh"``) to a pick's time uncertainty.
 
 ## First-arrival travel time in a 1D model
 

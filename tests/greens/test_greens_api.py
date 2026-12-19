@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import warnings
 
 import numpy as np
@@ -16,6 +17,7 @@ from obspy.core.event import (
     NodalPlane,
     NodalPlanes,
     Origin,
+    ResourceIdentifier,
     SourceTimeFunction,
     Tensor,
 )
@@ -102,22 +104,41 @@ def _event(**kw):
     return ev
 
 
-def test_an_event_without_a_preferred_origin_takes_its_last():
-    """As everywhere in seis (`seis.core.select`): the preferred origin,
-    else the last one, not the first."""
+def test_the_origin_of_an_event_as_a_source():
+    """conventions.qmd, Green's functions: the origin the moment tensor was
+    computed at, else the preferred, else the last (not the first). An id
+    naming none of the event's own origins raises."""
     first = Origin(latitude=0.0, longitude=0.0, depth=3000.0, time=T)
     last = Origin(latitude=0.1, longitude=0.2, depth=5000.0, time=T + 1)
+    centroid = Origin(latitude=0.3, longitude=0.4, depth=7000.0, time=T + 2)
     planes = NodalPlanes(nodal_plane_1=NodalPlane(strike=30.0, dip=60.0, rake=90.0))
-    fm = FocalMechanism(
-        nodal_planes=planes, moment_tensor=MomentTensor(scalar_moment=1e16)
+    mt = MomentTensor(scalar_moment=1e16)
+    ev = Event(
+        origins=[first, last],
+        focal_mechanisms=[FocalMechanism(nodal_planes=planes, moment_tensor=mt)],
     )
-    ev = Event(origins=[first, last], focal_mechanisms=[fm])
     s = event_source(ev)
     assert (s.latitude, s.longitude, s.depth) == (0.1, 0.2, 5000.0)
     assert event_origin(ev) is last
     ev.preferred_origin_id = first.resource_id
     assert event_origin(ev) is first
-    # the reference origin needs a time: the first origin's does not stand in
+    ev.origins.append(centroid)
+    mt.derived_origin_id = centroid.resource_id
+    assert event_origin(ev) is centroid
+    s = event_source(ev)
+    assert (s.latitude, s.longitude, s.depth, s.time) == (0.3, 0.4, 7000.0, T + 2)
+    # ids are looked up in the event: an origin of another event is not its
+    elsewhere = Event(origins=[Origin(latitude=1.0, longitude=1.0, depth=0.0, time=T)])
+    ev.preferred_origin_id = elsewhere.origins[0].resource_id
+    assert ev.preferred_origin() is elsewhere.origins[0]
+    assert event_origin(ev) is centroid
+    mt.derived_origin_id = ResourceIdentifier("smi:local/nowhere")
+    with pytest.raises(ValueError, match="derived_origin_id smi:local/nowhere names"):
+        event_origin(ev)
+    mt.derived_origin_id = None
+    with pytest.raises(ValueError, match=r"preferred_origin_id .* names none of its"):
+        event_source(ev)
+    # the origin needs a time: the first origin's does not stand in
     ev = Event(origins=[first, Origin(latitude=0.1, longitude=0.2, depth=5000.0)])
     with pytest.raises(ValueError, match="no origin with a time"):
         event_source(ev)
@@ -146,6 +167,79 @@ def test_a_centroid_time_is_the_middle_of_the_source_time_function():
     assert start("centroid", None) == 0.0
     assert start("hypocenter", triangle) == 0.0
     assert start(None, box) == 0.0
+
+
+#: ObsPy's GCMT test event, ``obspy/io/ndk/tests/data/C200604092050A.ndk``.
+NDK = """\
+PDEW 2006/04/09 20:50:46.0 -20.45  -70.24  34.6 5.5 5.8 NEAR COAST OF NORTHERN C
+C200604092050A   B: 88  166  40 S: 96  189  50 M: 41   52 125 CMT: 1 TRIHD:  1.8
+CENTROID:      5.3 0.1 -20.46 0.01  -70.73 0.01  39.0  0.4 FREE S-20060726112355
+24  4.180 0.069 -1.700 0.046 -2.480 0.060 -1.050 0.052 -2.410 0.075 -2.280 0.038
+V10   4.975 73 100   0.120  8 216  -5.095 15 308   5.035  49 30  106 211 61   81"""
+
+
+def test_a_gcmt_event_starts_half_its_duration_before_its_centroid():
+    """GCMT's centroid is the tensor's origin and the middle of its 3.6 s
+    triangle, wherever the preferred origin is."""
+    (ev,) = obspy.read_events(io.BytesIO(NDK.encode()), format="NDK")
+    hypocentre, centroid = ev.origins
+    assert centroid.origin_type == "centroid" and ev.preferred_origin() is centroid
+    for preferred in (centroid, hypocentre):
+        ev.preferred_origin_id = preferred.resource_id
+        s = event_source(ev)
+        assert (s.latitude, s.longitude, s.depth) == (-20.46, -70.73, 39000.0)
+        assert (s.source_time_function, s.duration) == ("triangle", 3.6)
+        assert s.time == centroid.time - 1.8
+
+
+def test_a_centroid_events_basis_has_the_same_timing():
+    """`basis_seismograms` with a centroid event starts its keyword source
+    time function so that the function's centroid is at the centroid time,
+    as `seismograms` does: the basis times the tensor gives the event's
+    seismograms. A step, or a hypocentre, starts at the origin time."""
+    store, sta = small_store(), stations([0.01], [0.0])
+    m = [1e15, -1e15, 0.0, 3e14, 0.0, 0.0]
+    tensor = Tensor(m_rr=m[0], m_tt=m[1], m_pp=m[2], m_rt=m[3], m_rp=m[4], m_tp=m[5])
+    centroid = Origin(
+        latitude=0.0, longitude=0.0, depth=3000.0, time=T, origin_type="centroid"
+    )
+    stf = SourceTimeFunction(type="triangle", duration=1.0)
+    mt = MomentTensor(
+        tensor=tensor, source_time_function=stf, derived_origin_id=centroid.resource_id
+    )
+    ev = Event(origins=[centroid], focal_mechanisms=[FocalMechanism(moment_tensor=mt)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", greens.GreensWarning)
+        g = greens.basis_seismograms(
+            store,
+            ev,
+            sta,
+            elements=["Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp"],
+            source_time_function="triangle",
+            duration=1.0,
+            components="ZRT",
+        )
+        st = greens.seismograms(store, ev, sta, components="ZRT")
+
+        def start(**kw):
+            g = greens.basis_seismograms(store, ev, sta, elements=["Mrr"], **kw)
+            return obspy.UTCDateTime(g.attrs["origin_time"]) - T
+
+        assert start() == 0.0
+        assert start(source_time_function="boxcar", duration=2.0) == -1.0
+        brune = start(source_time_function="brune", duration=1.0)
+        assert brune == pytest.approx(-1.0 / np.pi, abs=1e-6)
+        # an array's samples, each held for 0.25 s: its mean time 0.3125 s
+        assert start(source_time_function=[1.0, 3.0], stf_sampling_rate=4.0) == -0.3125
+        centroid.origin_type = "hypocenter"
+        assert start(source_time_function="triangle", duration=1.0) == 0.0
+    assert obspy.UTCDateTime(g.attrs["origin_time"]) == T - 0.5
+    syn = (g * g["element"].copy(data=m)).sum("element")
+    for c, tr in enumerate(st):
+        assert abs(tr.stats.starttime - (T - 0.5 + float(g["t0"][0]))) < 1e-6
+        np.testing.assert_allclose(
+            syn[0, c, : tr.stats.npts], tr.data, atol=1e-9 * np.abs(tr.data).max()
+        )
 
 
 def test_event_sources():

@@ -15,6 +15,10 @@ methods of the extension's documented classes):
 - a ``compat`` module says that it follows the original's conventions;
 - every documented function with a ``datum`` keyword (a model top other
   than sea level) has its program's row in the page's Datum table;
+- an event's reference origin is its preferred, else its last, in the
+  event tables and for a Green's-function source, which is at its moment
+  tensor's own origin before that, a centroid's time the middle of its
+  triangle;
 - a moment tensor is in QuakeML's order, r up, t south, p east, in
   `seis.examples` and `seis.greens` alike: `double_couple_tensor` matches
   an ObsPy ``Tensor`` filled by name, and `greens` gives the page's
@@ -448,6 +452,54 @@ def test_datum_keywords_have_a_datum_row():
     assert {"greens", "growclust", "taup"} <= programs
     missing = [p for p in sorted(programs) if not any(p in row for row in rows)]
     assert not missing, f"no row in the Datum table of conventions.qmd: {missing}"
+
+
+# ---------------------------------------------------------- event origins
+
+
+def test_event_origins():
+    """The page's Data model and Green's functions: an event's reference
+    origin is its preferred, else its last, in the event tables and for a
+    Green's-function source; the source is at its moment tensor's own
+    origin before either, and a centroid's time is the middle of its
+    triangle."""
+    import obspy
+    from obspy.core.event import (
+        Catalog,
+        Event,
+        FocalMechanism,
+        MomentTensor,
+        Origin,
+        SourceTimeFunction,
+        Tensor,
+    )
+
+    from seis.core import select
+    from seis.greens._source import event_source
+
+    t = obspy.UTCDateTime(2020, 1, 1)
+    origins = [
+        Origin(latitude=0.0, longitude=0.0, depth=3000.0 + 1000.0 * i, time=t + i)
+        for i in range(3)
+    ]
+    tensor = Tensor(m_rr=1e15, m_tt=-1e15, m_pp=0.0, m_rt=0.0, m_rp=0.0, m_tp=0.0)
+    mt = MomentTensor(tensor=tensor)
+    ev = Event(origins=origins[:2], focal_mechanisms=[FocalMechanism(moment_tensor=mt)])
+
+    def depths():
+        tables = seis.core.to_tables(Catalog([ev]), read_picks=False)
+        return select.reference_origins(tables)["depth"].item(), event_source(ev).depth
+
+    assert depths() == (4000.0, 4000.0)  # the last
+    ev.preferred_origin_id = origins[0].resource_id
+    assert depths() == (3000.0, 3000.0)  # the preferred
+    centroid = origins[2]
+    centroid.origin_type = "centroid"
+    ev.origins.append(centroid)
+    mt.derived_origin_id = centroid.resource_id
+    mt.source_time_function = SourceTimeFunction(type="triangle", duration=2.0)
+    s = event_source(ev)
+    assert (s.depth, s.time) == (5000.0, centroid.time - 1.0)
 
 
 # ---------------------------------------------------------- moment tensors

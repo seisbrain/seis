@@ -132,6 +132,7 @@ def test_annotate_returns_columns_and_moved_arrays():
     assert out["start"].tolist() == [T0 + 2_500_000_000] * 3
     assert out["sampling_rate"].tolist() == [100.0] * 3
     assert out["network"].to_pylist() == ["XX"] * 3
+    assert out["station"].to_pylist() == ["A"] * 3
     assert out["location"].to_pylist() == [""] * 3
     assert all(len(d) == 6000 - 500 and d.dtype == np.float32 for d in out["data"])
     for key in ("label", "start", "sampling_rate"):

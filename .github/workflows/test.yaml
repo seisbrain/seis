@@ -373,3 +373,7 @@ jobs:
       # and the two wavenumber-integration engines over a grid of models,
       # distances, windows and dampings; it prints the grid.
       - run: cargo test --release --locked -p seis-qseis --test matrix -- --ignored --nocapture
+      # hspec96's statics near a free surface against Boussinesq, Cerruti
+      # and Mindlin, with today's errors as known limits: ignored by default,
+      # too slow for the instrumented coverage job.
+      - run: cargo test --release --locked -p seis-hspec96 --test free_surface -- --ignored

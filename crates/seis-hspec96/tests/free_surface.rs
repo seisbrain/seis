@@ -5,6 +5,11 @@
 //! low-frequency wavenumber cap ends the sum too early (PORTING.md 16), the
 //! bounds record today's errors as known limits, not as an accuracy, and
 //! `cap_limited` says so.
+//!
+//! The tests take about 90 s in release on four threads and forty minutes
+//! instrumented on a slow runner, so they are ignored by default: run them
+//! with `cargo test --release -p seis-hspec96 --test free_surface --
+//! --ignored`, as CI's greens equivalence matrix job does.
 
 use std::f64::consts::{LN_2, PI};
 
@@ -127,6 +132,7 @@ fn surface_bounds(exact: f64, coupled: &[f64]) -> Vec<Vec<f64>> {
 /// sum early: today 18 % at 0.5 km with 10 s windows, 433 % with 120 s and
 /// 169 % at `alp = ln 2` (known limits).
 #[test]
+#[ignore = "slow: run with --ignored (CI's greens equivalence matrix job does)"]
 fn surface_forces_match_boussinesq_and_cerruti() {
     let d = [500.0, 2000.0, 5000.0, 10000.0];
     let exact: Vec<Vec<f64>> = d.iter().map(|&r| surface_exact(r)).collect();
@@ -171,6 +177,7 @@ fn surface_forces_match_boussinesq_and_cerruti() {
 /// limits where it does not: today 14 % (ZVF) and 31 % (RVF) at 1 km with
 /// 450 s windows (512 s), and 26 % and 44 % with 10 s at `alp = ln 2`.
 #[test]
+#[ignore = "slow: run with --ignored (CI's greens equivalence matrix job does)"]
 fn a_level_vertical_force_matches_mindlin() {
     let (c, d) = (8000.0, [1000.0, 3000.0, 10000.0]);
     // ZVF and RVF of an upward force: Mindlin's of a downward one, the
@@ -233,6 +240,7 @@ fn a_level_vertical_force_matches_mindlin() {
 /// 22 % 300 m deep in 120 s (known limits; 30 m deep, 5.3 % and 128 %, at
 /// three times the cost). At 0 km RVF vanishes and ZVF is within 0.2 %.
 #[test]
+#[ignore = "slow: run with --ignored (CI's greens equivalence matrix job does)"]
 fn shallow_vertical_forces_match_mindlin() {
     let d = [0.0, 500.0, 2000.0];
     let comps = [Component::Zvf, Component::Rvf];

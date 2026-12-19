@@ -133,6 +133,11 @@ def test_catalog_relocation_matches(noisy, solver, tmp_path):
     )
     # Measured: SVD 1.70 m horizontally, 2.48 m in depth, errors within
     # 1.01% (0.22% after one iteration); LSQR 1.20 m and 0.95 m (no errors).
+    # The error bound is wide because hypoDD reads the times of dt.ct, rounded
+    # to 1 ms, and the port its own unrounded ones, which over the 12
+    # iterations moves the port's errors by +0.02 to +0.53%, beside up to 0.5%
+    # of print rounding (to 0.1 m; the smallest error is 10.1 m). Given the
+    # oracle's dt.ct, the ratios are within -0.28 to +0.55%.
     caps = {"svd": (2.2, 3.5, 0.0131), "lsqr": (1.6, 1.3, None)}[solver]
     compare(ours, theirs, *caps)
     # ph2dt chose the same differential times.
@@ -710,7 +715,9 @@ def test_500_events_match_the_reference(tmp_path):
     4.02 m. (While the wrapper rounded the phase file's travel times to
     0.1 ms, and hypoDD started from ph2dt's event.dat, rounded to 1e-4
     degrees, the sets differed by 133 and 82 observations, and the port's
-    own times by up to 15.1 m in depth.)"""
+    own times by up to 15.1 m in depth. The bound on the oracle's dt.ct was
+    2.66 m in depth then, and is 5.0 m now that hypoDD's inputs are written in
+    full: a change of the inputs, not of the port.)"""
     n = 500
     ds = make_synthetic(
         n_events=n,

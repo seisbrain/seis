@@ -1247,7 +1247,7 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         (EventStatus::Isolated, "too few links to other events"),
         (
             EventStatus::RemovedByCutoff,
-            "all data removed by the cutoffs",
+            "all data removed by the cutoffs or as too light",
         ),
         (EventStatus::AirQuake, "relocated above the surface"),
         (EventStatus::ClusterFailed, "its cluster failed"),

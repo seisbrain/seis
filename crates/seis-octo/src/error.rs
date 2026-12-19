@@ -16,7 +16,7 @@ pub enum PyOctoError {
     Table(String),
     /// A size beyond a documented limit.
     #[error(transparent)]
-    Limit(#[from] seis_core::limits::LimitError),
+    Limit(#[from] seis_check::CheckError),
     /// Reading or writing a table file failed.
     #[error("{0}")]
     Io(#[from] std::io::Error),

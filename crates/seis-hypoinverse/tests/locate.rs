@@ -1101,7 +1101,7 @@ fn invalid_inputs_are_errors() {
     };
     assert!(matches!(
         locate(&bad_config, &model, &st, &pk, None),
-        Err(HypoError::InvalidInput(_))
+        Err(HypoError::Check(_))
     ));
     let bad_model = CrustModel::with_ratio(layered(), -1.0);
     let e = locate(&config(), &bad_model, &st, &pk, None).unwrap_err();

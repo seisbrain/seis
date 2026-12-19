@@ -14,6 +14,7 @@
 //! fails only its cluster: every event gets an [`EventStatus`].
 
 use rayon::prelude::*;
+use seis_check::{CheckError, Kind, finite};
 use seis_core::geom;
 use seis_core::units::in_m;
 
@@ -46,7 +47,7 @@ pub const MIN_SOURCE_DEPTH: f64 = 0.01;
 /// Largest cluster (events) the SVD solver takes. Its dense factorization
 /// needs O((4 N)^2) memory and O((4 N)^3) time: on one core a synthetic
 /// catalog of 200 events took 88 s with 12 iterations (PORTING.md). A
-/// larger cluster with SVD is an [`Error::Limit`] (the original's compiled
+/// larger cluster with SVD is an [`Error::Check`] (the original's compiled
 /// limit, MAXEVE0, is 215 in the seis build).
 pub const MAX_SVD_EVENTS: usize = 200;
 /// Clusters up to this size are relocated concurrently; larger ones one
@@ -322,15 +323,10 @@ impl HypoddConfig {
 
     /// Check the parameters.
     pub fn validate(&self) -> Result<()> {
-        if !self.max_dist.is_finite()
-            || !self.min_ds.is_finite()
-            || !self.max_ds.is_finite()
-            || !self.max_gap.is_finite()
-        {
-            return Err(Error::Config(
-                "DIST, MINDS, MAXDS and MAXGAP must be finite".into(),
-            ));
-        }
+        finite("DIST", self.max_dist)?;
+        finite("MINDS", self.min_ds)?;
+        finite("MAXDS", self.max_ds)?;
+        finite("MAXGAP", self.max_gap)?;
         if self.iterations.iter().all(|s| s.niter == 0) {
             return Err(Error::Config(
                 "at least one iteration is needed (NITER of every set is 0)".into(),
@@ -1028,12 +1024,12 @@ pub fn relocate_counted(
             .iter()
             .find(|(c, _)| clustering.clusters[*c].len() > MAX_SVD_EVENTS)
     {
-        return Err(Error::Limit(format!(
-            "cluster {} has {} events; the SVD solver takes at most {MAX_SVD_EVENTS} \
-             (its time grows with the cube of the cluster size): use LSQR",
-            c + 1,
-            clustering.clusters[*c].len()
-        )));
+        let rule = format!(
+            "must have at most {MAX_SVD_EVENTS} events for the SVD solver (its time grows \
+             with the cube of the cluster size; use LSQR)"
+        );
+        let e = CheckError::new(Kind::TooLarge, format!("cluster {}", c + 1), rule);
+        return Err(e.got(clustering.clusters[*c].len()).into());
     }
     let ctx = Context {
         events: &events,
@@ -2839,7 +2835,7 @@ mod tests {
             None,
             &cfg,
         );
-        assert!(matches!(e, Err(Error::Limit(m)) if m.contains("SVD")));
+        assert!(matches!(e, Err(Error::Check(e)) if e.rule.contains("SVD")));
         // LSQR takes it.
         cfg.solver = Solver::Lsqr;
         let r = run(&s, Some(&ct), None, &cfg);

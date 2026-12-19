@@ -497,11 +497,11 @@ fn parameter_errors() {
     let obs = Observations::single(arr.clone());
     let cols = obs.picks();
     let views: Vec<TravelTimeGrid> = g.iter().map(TimeGrid::view).collect();
-    // offsets are checked by seis_core::limits::check_offsets
+    // offsets are checked by seis_check::check_offsets
     for (bad, want) in [
-        (vec![0i64, 3], "must end at"),
-        (vec![1i64, cols.view().len() as i64], "must start at 0"),
-        (vec![], "at least one element"),
+        (vec![0i64, 3], "must be the number of rows"),
+        (vec![1i64, cols.view().len() as i64], "offsets[0]: must be 0, got 1"),
+        (vec![], "at least one value"),
     ] {
         let bad_off = Array1::from(bad);
         let ev = Events {

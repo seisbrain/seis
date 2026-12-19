@@ -6,7 +6,7 @@ use seis_core::geo;
 use seis_core::units::in_m;
 
 use crate::config::{Config, DistanceWeighting};
-use crate::error::{HypoError, invalid};
+use crate::error::HypoError;
 use crate::input::{
     FixMode, PHASE_WINDOW_MINUTES, Phase, Picks, Stations, Trial, Trials, fits_card,
 };
@@ -16,6 +16,7 @@ use crate::solve::{Errors, SolveParams, hysol};
 use crate::travel::{Prepared, Ray};
 use crate::utm::{StationTerms, origin_meridian};
 use rayon::prelude::*;
+use seis_check::CheckError;
 use std::f64::consts::PI;
 
 /// Kilometres per degree of latitude used to move the epicenter.
@@ -59,11 +60,10 @@ pub fn check(config: &Config, model: &CrustModel) -> Result<(), HypoError> {
     config.validate()?;
     model.validate()?;
     let top = model.p.min_depth();
-    if config.trial_depths.iter().any(|&z| z < top) {
-        return Err(invalid(format!(
-            "trial depths must not be above the model top ({} m)",
-            in_m(top)
-        )));
+    if let Some(i) = config.trial_depths.iter().position(|&z| z < top) {
+        let rule = format!("must not be above the model top ({} m)", in_m(top));
+        let e = CheckError::value("trial_depths", rule).at(i);
+        return Err(e.got(in_m(config.trial_depths[i])).into());
     }
     Ok(())
 }

@@ -29,8 +29,9 @@ use crate::data::{
     CatalogDt, CatalogObs, EventsRef, MAX_DIFF_TIMES, Phase, PicksRef, StationsRef, index32,
     phase_at,
 };
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::geo::LocalFrame;
+use seis_check::{CheckError, Kind, finite};
 use seis_core::geo::{KM_PER_DEG_HYPODD, flat_xy_km, wrap_dlon};
 use seis_core::units::in_m;
 
@@ -90,19 +91,17 @@ impl Default for Ph2dtConfig {
 impl Ph2dtConfig {
     /// Check the parameters.
     pub fn validate(&self) -> Result<()> {
-        let finite = [self.min_weight, self.max_dist, self.max_sep];
-        if finite.iter().any(|v| !v.is_finite()) {
-            return Err(Error::Config(
-                "ph2dt: MINWGHT, MAXDIST and MAXSEP must be finite".into(),
-            ));
-        }
+        finite("MINWGHT", self.min_weight)?;
+        finite("MAXDIST", self.max_dist)?;
+        finite("MAXSEP", self.max_sep)?;
         if self.max_dist < 0.0 {
-            return Err(Error::Config(format!(
-                "ph2dt: MAXDIST must not be negative (it would keep no station), got {} m \
-                 ({} km in a control file)",
+            let rule = "must not be negative (it would keep no station)";
+            let got = format!(
+                "{} m ({} km in a control file)",
                 in_m(self.max_dist),
                 self.max_dist
-            )));
+            );
+            return Err(CheckError::value("MAXDIST", rule).got(got).into());
         }
         Ok(())
     }
@@ -870,10 +869,11 @@ fn ph2dt_limited(
         .collect();
     let total = rows.into_inner();
     if total > max_rows {
-        return Err(Error::Limit(format!(
-            "ph2dt would keep more than {max_rows} differential times and outliers; \
-             lower max_neighbors, max_observations or max_separation"
-        )));
+        let rule = format!(
+            "ph2dt must keep at most {max_rows}, outliers included; lower max_neighbors, \
+             max_observations or max_separation"
+        );
+        return Err(CheckError::new(Kind::TooLarge, "differential times", rule).into());
     }
 
     let kept: usize = owned
@@ -963,6 +963,7 @@ fn ph2dt_limited(
 mod tests {
     use super::*;
     use crate::data::{Events, Picks, Stations};
+    use crate::error::Error;
     use approx::assert_abs_diff_eq;
 
     /// Events on a line at 1 km spacing, stations on a ring, exact picks in
@@ -1172,8 +1173,8 @@ mod tests {
         let err = ph2dt(ev.view(), st.view(), pk.view(), &negative).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "invalid configuration: ph2dt: MAXDIST must not be negative (it would keep no \
-             station), got -1000 m (-1 km in a control file)"
+            "MAXDIST: must not be negative (it would keep no station), got -1000 m \
+             (-1 km in a control file)"
         );
         // MAXDIST excludes every station.
         let cfg2 = Ph2dtConfig {
@@ -1264,7 +1265,7 @@ mod tests {
         assert_eq!(exact, full);
         assert!(matches!(
             ph2dt_limited(ev.view(), st.view(), pk.view(), &c, rows - 1),
-            Err(Error::Limit(_))
+            Err(Error::Check(e)) if e.kind == Kind::TooLarge
         ));
     }
 

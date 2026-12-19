@@ -1,6 +1,9 @@
 //! Algorithm parameters: the numeric lines of the control file plus the
 //! auxiliary parameters of `grow_params.f90` (the namelist).
 
+use seis_check::{check_size, finite, nonnegative, positive, require};
+use seis_core::units::in_m;
+
 use crate::error::{GrowClustError, Result};
 
 /// Misfit norm of the shrinking-box grid search (`irelonorm`).
@@ -333,7 +336,7 @@ impl Config {
     /// original, without its array-size limits, plus checks for values that
     /// would make the original divide by zero or loop forever).
     pub fn validate(&self) -> Result<()> {
-        let finite: [(&'static str, f64); 22] = [
+        for (name, v) in [
             ("vpvs_factor", self.vpvs_factor),
             ("rayparam_min", self.rayparam_min),
             ("tt_dep0", self.tt_dep0),
@@ -356,29 +359,14 @@ impl Config {
             ("tdifmax", self.tdifmax),
             ("rms_nan", self.rms_nan),
             ("mad_nan", self.mad_nan),
-        ];
-        for (name, v) in finite {
-            if !v.is_finite() {
-                return Err(GrowClustError::param(
-                    name,
-                    format!("must be finite, got {v}"),
-                ));
-            }
+            ("SE_nan", self.se_nan),
+        ] {
+            finite(name, v)?;
         }
-        if !self.se_nan.is_finite() {
-            return Err(GrowClustError::param("SE_nan", "must be finite"));
+        if let Datum::Km(d) = self.datum {
+            finite("datum", d)?;
         }
-        if let Datum::Km(d) = self.datum
-            && !d.is_finite()
-        {
-            return Err(GrowClustError::param("datum", "must be finite"));
-        }
-        if self.nboot > MAX_BOOT {
-            return Err(GrowClustError::param(
-                "nboot",
-                format!("must be at most {MAX_BOOT}, got {}", self.nboot),
-            ));
-        }
+        check_size("nboot", self.nboot, MAX_BOOT)?;
         if self.tt_dep0 < 0.0 || self.tt_dep1 < self.tt_dep0 || self.tt_ddep > self.tt_dep1 {
             return Err(GrowClustError::param(
                 "tt_dep0, tt_dep1, tt_ddep",
@@ -391,12 +379,10 @@ impl Config {
                 "need 0 <= tt_del0 <= tt_del1 and tt_ddel <= tt_del1",
             ));
         }
-        if self.tt_ddep <= 0.0 {
-            return Err(GrowClustError::param("tt_ddep", "must be positive"));
-        }
-        if self.tt_ddel <= 0.0 {
-            return Err(GrowClustError::param("tt_ddel", "must be positive"));
-        }
+        // (the message in m, the check on the km as given)
+        let length = |name, km| require(name, in_m(km), km > 0.0, "must be positive");
+        length("tt_ddep", self.tt_ddep)?;
+        length("tt_ddel", self.tt_ddel)?;
         // GET_TT_FAST takes the spacing from the first two nodes.
         let nodes = |n: Option<usize>| n.is_some_and(|n| n >= 2);
         if !nodes(grid_count(self.tt_dep0, self.tt_dep1, self.tt_ddep)) {
@@ -411,27 +397,13 @@ impl Config {
                 format!("table needs 2 to {MAX_GRID_NODES} distances"),
             ));
         }
-        if self.rmsmax <= 0.0 {
-            return Err(GrowClustError::param("rmsmax", "must be positive"));
-        }
-        if self.delmax <= 0.0 {
-            return Err(GrowClustError::param("delmax", "must be positive"));
-        }
-        if self.hshiftmax <= 0.0 {
-            return Err(GrowClustError::param("hshiftmax", "must be positive"));
-        }
-        if self.vshiftmax <= 0.0 {
-            return Err(GrowClustError::param("vshiftmax", "must be positive"));
-        }
-        if self.rmedmax < 0.0 {
-            return Err(GrowClustError::param("rmedmax", "must not be negative"));
-        }
-        if self.boxwid <= 0.0 {
-            return Err(GrowClustError::param("boxwid", "must be positive"));
-        }
-        if self.nit == 0 {
-            return Err(GrowClustError::param("nit", "must be at least 1"));
-        }
+        positive("rmsmax", self.rmsmax)?;
+        length("delmax", self.delmax)?;
+        length("hshiftmax", self.hshiftmax)?;
+        length("vshiftmax", self.vshiftmax)?;
+        nonnegative("rmedmax", self.rmedmax)?;
+        length("boxwid", self.boxwid)?;
+        require("nit", self.nit, self.nit > 0, "must be at least 1")?;
         Ok(())
     }
 }

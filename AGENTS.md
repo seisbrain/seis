@@ -45,6 +45,7 @@ The programs:
 ## Layout
 
 - `crates/seis-core`: shared Rust code (geometry, deterministic RNG).
+- `crates/seis-check`: the checks on user input, with one error (`CheckError`) and one message form, `<name>[<row>]: <rule>, got <value>`. It depends on thiserror only.
 - `crates/seis-<prog>`: the pure-Rust rewrite of one program. No Python types here.
 - `crates/seis-py/src/<prog>.rs`: pyo3 bindings for one program, registered as `seis._seis.<prog>`. `common.rs` is the reference example of the binding pattern.
 - `src/seis/<task>/<prog>/` (`<task>` is `pick`, `associate`, `locate` or `source`): the ObsPy-level Python API of one program (ObsPy or pydantic catalogs, event tables or arrays in; the same kind out) calling `seis._seis.<prog>`. `src/seis/<task>/__init__.py` holds the code its programs share.

@@ -3,7 +3,11 @@
 /// Errors returned by NonLinLoc routines. Invalid user input never panics.
 #[derive(Debug, thiserror::Error)]
 pub enum NllError {
-    /// A parameter is out of range or inconsistent.
+    /// A parameter or an input column is invalid.
+    #[error(transparent)]
+    Check(#[from] seis_check::CheckError),
+    /// A parameter, control statement or observation is out of range or
+    /// inconsistent.
     #[error("invalid parameter: {0}")]
     InvalidParameter(String),
     /// A grid is malformed (shape, spacing, values).

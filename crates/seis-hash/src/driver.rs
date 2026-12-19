@@ -13,7 +13,7 @@ use crate::search::{
 use crate::table::TakeoffTable;
 use ndarray::{Array1, Array2, ArrayView1};
 use rayon::prelude::*;
-use seis_core::limits;
+use seis_check::check_offsets;
 use seis_core::rng::Rng;
 
 /// Largest accepted number of trial rays of one event (``n_trials`` times
@@ -539,7 +539,7 @@ fn check_input(
         None => {}
     }
     let off = &events.offsets;
-    let n_events = limits::check_offsets(off.iter().copied(), n, MAX_EVENTS)?;
+    let n_events = check_offsets("offsets", off.iter().copied(), n, MAX_EVENTS)?;
     let ranges: Vec<(usize, usize)> = off
         .windows(2)
         .into_iter()
@@ -1018,7 +1018,7 @@ mod tests {
     use crate::misfit::predicted_sp_ratio;
     use crate::table::TableGrid;
     use crate::testutil::polarities;
-    use seis_core::limits::LimitError;
+    use seis_check::Kind;
 
     use ndarray::{Array1, aview1};
 
@@ -1557,7 +1557,7 @@ mod tests {
         let err = focal_mechanisms(&obs, &ev, &rays, &params()).unwrap_err();
         assert!(matches!(
             err,
-            HashError::Limit(LimitError::TooLarge { size, .. }) if size == MAX_EVENTS + 1
+            HashError::Limit(e) if e.kind == Kind::TooLarge
         ));
         // Acceptable-mechanism rows: events times max_output (at most the
         // grid size) is checked before the search.

@@ -16,7 +16,9 @@
 
 use ndarray::ArrayView1;
 
-use crate::error::{Error, Result};
+use seis_check::{CheckError, Rows, check_indices, each};
+
+use crate::error::Result;
 
 /// A borrowed column.
 pub type Col<'a, T> = ArrayView1<'a, T>;
@@ -96,74 +98,29 @@ pub(crate) fn phase_at(col: &Col<'_, i64>, k: usize) -> Phase {
     if col[k] == 0 { Phase::P } else { Phase::S }
 }
 
-/// An error unless a table of `n` rows is within `limit`.
-pub(crate) fn check_count(table: &'static str, n: usize, limit: usize) -> Result<()> {
-    if n > limit {
-        return Err(Error::Limit(format!(
-            "{table}: {n} rows exceed the limit of {limit}"
-        )));
-    }
-    Ok(())
-}
-
-pub(crate) fn check_len(
-    table: &'static str,
-    column: &'static str,
-    expected: usize,
-    got: usize,
+/// Error unless the event, station and phase columns of `table` hold rows
+/// of their tables and phase codes; `events` are its event columns.
+fn check_rows(
+    table: &str,
+    events: &[(&str, &Col<'_, i64>)],
+    station: &Col<'_, i64>,
+    phase: &Col<'_, i64>,
+    n_events: usize,
+    n_stations: usize,
 ) -> Result<()> {
-    if expected == got {
-        Ok(())
-    } else {
-        Err(Error::LengthMismatch {
-            table,
-            column,
-            expected,
-            got,
-        })
+    for (column, values) in events {
+        check_indices(&format!("{table}.{column}"), *values, n_events)?;
     }
+    check_indices(&format!("{table}.station"), station, n_stations)?;
+    let name = format!("{table}.phase");
+    Ok(each(&name, phase, "must be 0 (P) or 1 (S)", |&v| {
+        Phase::from_code(v).is_some()
+    })?)
 }
 
-fn check_opt_len(
-    table: &'static str,
-    column: &'static str,
-    expected: usize,
-    col: &Option<Col<'_, f64>>,
-) -> Result<()> {
-    match col {
-        Some(c) => check_len(table, column, expected, c.len()),
-        None => Ok(()),
-    }
-}
-
-fn check_index(
-    table: &'static str,
-    column: &'static str,
-    values: &Col<'_, i64>,
-    len: usize,
-) -> Result<()> {
-    match values.iter().position(|&v| v < 0 || v as u64 >= len as u64) {
-        Some(row) => Err(Error::IndexOutOfRange {
-            table,
-            column,
-            row,
-            index: values[row],
-            len,
-        }),
-        None => Ok(()),
-    }
-}
-
-fn check_phase(table: &'static str, values: &Col<'_, i64>) -> Result<()> {
-    match values.iter().position(|&v| Phase::from_code(v).is_none()) {
-        Some(row) => Err(Error::invalid(
-            table,
-            "phase",
-            row,
-            "phase code must be 0 (P) or 1 (S)",
-        )),
-        None => Ok(()),
-    }
+/// Length of an optional column, `n` without it.
+fn opt_len(col: &Option<Col<'_, f64>>, n: usize) -> usize {
+    col.as_ref().map_or(n, |c| c.len())
 }
 
 /// Whether a latitude and longitude are finite and in range.
@@ -211,26 +168,25 @@ impl EventsRef<'_> {
 
     /// Check column lengths and the uniqueness of the identifiers.
     pub fn validate(&self) -> Result<()> {
-        const T: &str = "events";
         let n = self.id.len();
-        check_count(T, n, MAX_EVENTS)?;
-        check_len(T, "time", n, self.time.len())?;
-        check_len(T, "lat", n, self.lat.len())?;
-        check_len(T, "lon", n, self.lon.len())?;
-        check_len(T, "depth", n, self.depth.len())?;
-        check_opt_len(T, "mag", n, &self.mag)?;
-        check_opt_len(T, "eh", n, &self.eh)?;
-        check_opt_len(T, "ez", n, &self.ez)?;
-        check_opt_len(T, "rms", n, &self.rms)?;
+        let rows = Rows::checked("events", n, MAX_EVENTS)?;
+        for (column, len) in [
+            ("time", self.time.len()),
+            ("latitude", self.lat.len()),
+            ("longitude", self.lon.len()),
+            ("depth", self.depth.len()),
+            ("magnitude", opt_len(&self.mag, n)),
+            ("eh", opt_len(&self.eh, n)),
+            ("ez", opt_len(&self.ez, n)),
+            ("rms", opt_len(&self.rms, n)),
+        ] {
+            rows.column(column, len)?;
+        }
         let mut ids: Vec<(i64, usize)> = self.id.iter().copied().zip(0..).collect();
         ids.sort_unstable();
         if let Some(w) = ids.windows(2).find(|w| w[0].0 == w[1].0) {
-            return Err(Error::invalid(
-                T,
-                "id",
-                w[1].1,
-                format!("duplicate event id {}", w[0].0),
-            ));
+            let e = CheckError::value("events.id", "must be unique");
+            return Err(e.at(w[1].1).got(w[0].0).into());
         }
         Ok(())
     }
@@ -352,11 +308,9 @@ impl StationsRef<'_> {
 
     /// Check column lengths.
     pub fn validate(&self) -> Result<()> {
-        const T: &str = "stations";
-        let n = self.lat.len();
-        check_count(T, n, MAX_STATIONS)?;
-        check_len(T, "lon", n, self.lon.len())?;
-        check_len(T, "elev", n, self.elev.len())
+        let rows = Rows::checked("stations", self.lat.len(), MAX_STATIONS)?;
+        rows.column("longitude", self.lon.len())?;
+        Ok(rows.column("elevation", self.elev.len())?)
     }
 
     /// Whether station `k` has finite coordinates in range. Data at other
@@ -443,15 +397,13 @@ impl PicksRef<'_> {
     /// Check lengths, indices and phase codes.
     pub fn validate(&self, n_events: usize, n_stations: usize) -> Result<()> {
         const T: &str = "picks";
-        let n = self.event.len();
-        check_count(T, n, MAX_PICKS)?;
-        check_len(T, "station", n, self.station.len())?;
-        check_len(T, "time", n, self.time.len())?;
-        check_len(T, "weight", n, self.weight.len())?;
-        check_len(T, "phase", n, self.phase.len())?;
-        check_index(T, "event", &self.event, n_events)?;
-        check_index(T, "station", &self.station, n_stations)?;
-        check_phase(T, &self.phase)
+        let rows = Rows::checked(T, self.event.len(), MAX_PICKS)?;
+        rows.column("station", self.station.len())?;
+        rows.column("time", self.time.len())?;
+        rows.column("weight", self.weight.len())?;
+        rows.column("phase", self.phase.len())?;
+        let events = [("event", &self.event)];
+        check_rows(T, &events, &self.station, &self.phase, n_events, n_stations)
     }
 
     /// Whether pick `k` has a finite time and weight.
@@ -540,19 +492,16 @@ impl CatalogDtRef<'_> {
 
     /// Check lengths, indices and phase codes.
     pub fn validate(&self, n_events: usize, n_stations: usize) -> Result<()> {
-        const T: &str = "catalog differential times";
-        let n = self.ev1.len();
-        check_count(T, n, MAX_DIFF_TIMES)?;
-        check_len(T, "ev2", n, self.ev2.len())?;
-        check_len(T, "station", n, self.station.len())?;
-        check_len(T, "tt1", n, self.tt1.len())?;
-        check_len(T, "tt2", n, self.tt2.len())?;
-        check_len(T, "weight", n, self.weight.len())?;
-        check_len(T, "phase", n, self.phase.len())?;
-        check_index(T, "ev1", &self.ev1, n_events)?;
-        check_index(T, "ev2", &self.ev2, n_events)?;
-        check_index(T, "station", &self.station, n_stations)?;
-        check_phase(T, &self.phase)
+        const T: &str = "catalog_dt";
+        let rows = Rows::checked(T, self.ev1.len(), MAX_DIFF_TIMES)?;
+        rows.column("event_2", self.ev2.len())?;
+        rows.column("station", self.station.len())?;
+        rows.column("travel_time_1", self.tt1.len())?;
+        rows.column("travel_time_2", self.tt2.len())?;
+        rows.column("weight", self.weight.len())?;
+        rows.column("phase", self.phase.len())?;
+        let events = [("event_1", &self.ev1), ("event_2", &self.ev2)];
+        check_rows(T, &events, &self.station, &self.phase, n_events, n_stations)
     }
 
     /// Whether observation `k` has finite values.
@@ -691,19 +640,17 @@ impl CrossDtRef<'_> {
 
     /// Check lengths, indices and phase codes.
     pub fn validate(&self, n_events: usize, n_stations: usize) -> Result<()> {
-        const T: &str = "cross-correlation differential times";
+        const T: &str = "cross_dt";
         let n = self.ev1.len();
-        check_count(T, n, MAX_DIFF_TIMES)?;
-        check_len(T, "ev2", n, self.ev2.len())?;
-        check_len(T, "station", n, self.station.len())?;
-        check_len(T, "dt", n, self.dt.len())?;
-        check_len(T, "weight", n, self.weight.len())?;
-        check_len(T, "phase", n, self.phase.len())?;
-        check_opt_len(T, "otc", n, &self.otc)?;
-        check_index(T, "ev1", &self.ev1, n_events)?;
-        check_index(T, "ev2", &self.ev2, n_events)?;
-        check_index(T, "station", &self.station, n_stations)?;
-        check_phase(T, &self.phase)
+        let rows = Rows::checked(T, n, MAX_DIFF_TIMES)?;
+        rows.column("event_2", self.ev2.len())?;
+        rows.column("station", self.station.len())?;
+        rows.column("dt", self.dt.len())?;
+        rows.column("weight", self.weight.len())?;
+        rows.column("phase", self.phase.len())?;
+        rows.column("origin_time_correction", opt_len(&self.otc, n))?;
+        let events = [("event_1", &self.ev1), ("event_2", &self.ev2)];
+        check_rows(T, &events, &self.station, &self.phase, n_events, n_stations)
     }
 
     /// Whether observation `k` has a finite time, weight and correction
@@ -784,6 +731,8 @@ impl CrossDt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::Error;
+    use seis_check::Kind;
 
     fn events() -> Events {
         let mut e = Events::default();
@@ -816,7 +765,7 @@ mod tests {
         let (f, i) = (ArrayView1::from(&f[..]), ArrayView1::from(&i[..]));
         let fb = |n: usize| f.broadcast(n).unwrap();
         let ib = |n: usize| i.broadcast(n).unwrap();
-        let limit = |r: Result<()>| matches!(r, Err(Error::Limit(_)));
+        let limit = |r: Result<()>| matches!(r, Err(Error::Check(e)) if e.kind == Kind::TooLarge);
         let n = MAX_EVENTS + 1;
         let ev = EventsRef {
             id: ib(n),
@@ -874,7 +823,7 @@ mod tests {
         };
         assert!(matches!(
             ok.validate(1, 1),
-            Err(Error::LengthMismatch { .. })
+            Err(Error::Check(e)) if e.kind == Kind::Length
         ));
     }
 
@@ -900,7 +849,7 @@ mod tests {
         e.id[1] = 1;
         assert!(matches!(
             e.view().validate(),
-            Err(Error::InvalidValue { column: "id", .. })
+            Err(Error::Check(e)) if e.name == "events.id" && e.row == Some(1)
         ));
         // Bad values fail only that event.
         let mut e = events();
@@ -916,7 +865,7 @@ mod tests {
         e.rms.pop();
         assert!(matches!(
             e.view().validate(),
-            Err(Error::LengthMismatch { column: "rms", .. })
+            Err(Error::Check(e)) if e.name == "events.rms"
         ));
         let mut e = events();
         e.depth.pop();
@@ -942,7 +891,7 @@ mod tests {
         assert!(!p.is_empty() && !p.view().is_empty());
         assert!(matches!(
             p.view().validate(2, 1),
-            Err(Error::IndexOutOfRange { .. })
+            Err(Error::Check(e)) if e.kind == Kind::Index
         ));
         p.event[0] = -1;
         assert!(p.view().validate(2, 2).is_err());

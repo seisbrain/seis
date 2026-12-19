@@ -214,7 +214,7 @@ def test_input_validation(arrays):
     rec = np.zeros(len(ev["time"]), dtype=[("a", "i1"), ("t", "f8")])
     raises("ascontiguousarray", events={**ev, "time": rec["t"]})
     raises("time", events={**ev, "time": ev["time"][:-1]})
-    raises("out of range", picks={**picks, "event": picks["event"] + 1000})
+    raises(r"picks.event\[0\]: must be at least 0 and below", picks={**picks, "event": picks["event"] + 1000})
     with pytest.raises(ValueError, match="must not be negative"):
         _hypodd.ph2dt(ev, st_, picks, max_neighbors=-1)
     with pytest.raises(ValueError, match="finite"):
@@ -575,7 +575,7 @@ def test_broadcast_tables_are_bounded():
     big_picks = {k: (i if v.dtype == np.int64 else f) for k, v in no_picks.items()}
     # (the crate's check, or the binding's before the event lengths are
     # copied to km)
-    limit = "size limit exceeded|more than the limit"
+    limit = "must be at most"
     for args in (
         (big_events, stations, no_picks),
         (events, big_stations, no_picks),
@@ -596,7 +596,7 @@ def test_broadcast_tables_are_bounded():
     ):
         with pytest.raises(ValueError, match=limit):
             _hypodd.relocate(evs, stations, top, vp, vs, **data)
-    with pytest.raises(ValueError, match="event_ids has"):
+    with pytest.raises(ValueError, match="length of event_ids: must be at most"):
         _hypodd.relocate(events, stations, top, vp, vs, cross_dt=cc, event_ids=i)
     # Also through relocate_arrays with a model top off sea level, whose
     # depths and elevations it shifts (not before the limits are checked).
@@ -607,7 +607,7 @@ def test_broadcast_tables_are_bounded():
             hypodd.relocate_arrays(evs, sts, up, cross_dt=no_cc)
     # The binding limits travel_times only when every input is broadcast
     # (stored inputs bound its outputs).
-    broadcast = "rows of broadcast inputs is 4294967296, more than the limit"
+    broadcast = "rows of broadcast inputs: must be at most .*, got 4294967296"
     with pytest.raises(ValueError, match=broadcast):
         _hypodd.travel_times(top, vp, vs, i, f, f, f, f, f, f)
     stored = np.linspace(0.0, 10.0, 7)

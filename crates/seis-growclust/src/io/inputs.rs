@@ -66,9 +66,9 @@ impl EventList {
         for (k, &id) in self.id.iter().enumerate() {
             if m.insert(id, k).is_some() {
                 return Err(GrowClustError::input(
-                    "event id",
+                    "events.id",
                     k,
-                    format!("duplicate event id {id}"),
+                    format!("must be unique, got {id} again"),
                 ));
             }
         }
@@ -385,9 +385,11 @@ pub fn format_station_list(st: &StationList, fmt: i64) -> Result<String> {
         let fixed_ok = name.len() <= 5 && name.is_ascii();
         if name.is_empty() || name.contains(char::is_whitespace) || (fmt == 0 && !fixed_ok) {
             return Err(GrowClustError::input(
-                "station name",
+                "stations.name",
                 k,
-                "names need 1-5 ASCII (format 0) or more characters without blanks",
+                format!(
+                    "must be 1-5 ASCII (format 0) or more characters without blanks, got {name:?}"
+                ),
             ));
         }
         let name = if name.len() <= 2 {
@@ -891,7 +893,7 @@ mod tests {
         let mut e = events();
         e.mag[0] = 1e7;
         let err = format_event_list(&e, 0).unwrap_err().to_string();
-        assert!(err.contains("does not fit"), "{err}");
+        assert!(err.contains("must fit an f5.2 field"), "{err}");
         e.depth[1] = -1e9;
         e.id[0] = 1_234_567_890;
         for fmt in 1..=3 {

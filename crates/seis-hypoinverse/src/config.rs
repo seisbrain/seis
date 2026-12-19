@@ -5,7 +5,8 @@
 //! file of the seis reference wrapper); [`Config::hypoinverse`] gives the
 //! built-in defaults of Hypoinverse 1.41 (`hybda.for`).
 
-use crate::error::{HypoError, invalid};
+use crate::error::HypoError;
+use seis_check::{CheckError, each, finite, nonnegative, positive, require, within};
 use seis_core::units::in_m;
 
 /// Cosine-taper distance weighting (DIS, DI1).
@@ -180,41 +181,51 @@ impl Config {
 
     /// Check that every parameter is usable.
     pub fn validate(&self) -> Result<(), HypoError> {
-        if self.trial_depths.is_empty() || self.trial_depths.len() > MAX_TRIAL_DEPTHS {
-            return Err(invalid(format!(
-                "give 1 to {MAX_TRIAL_DEPTHS} trial depths"
-            )));
-        }
-        if self
-            .trial_depths
+        let depths = &self.trial_depths;
+        within(
+            "the number of trial depths",
+            depths.len(),
+            1,
+            MAX_TRIAL_DEPTHS,
+        )?;
+        if let Some((i, &z)) = depths
             .iter()
-            .any(|z| !(z.is_finite() && *z <= MAX_DEPTH))
+            .enumerate()
+            .find(|(_, z)| !(z.is_finite() && **z <= MAX_DEPTH))
         {
-            return Err(invalid(format!(
-                "trial depths must be finite and at most {} m",
-                in_m(MAX_DEPTH)
-            )));
+            let rule = format!("must be finite and at most {} m", in_m(MAX_DEPTH));
+            let e = CheckError::value("trial_depths", rule);
+            return Err(e.at(i).got(in_m(z)).into());
         }
-        if self.fix_depth && self.trial_depths.len() > 1 {
-            return Err(invalid("a fixed depth needs a single trial depth"));
+        if self.fix_depth && depths.len() > 1 {
+            let e = CheckError::value("trial_depths", "must be a single depth to fix it");
+            return Err(e.got(format!("{} depths", depths.len())).into());
         }
-        if self.min_stations < 4 {
-            return Err(invalid("min_stations must be 4 or more"));
+        require(
+            "min_stations",
+            self.min_stations,
+            self.min_stations >= 4,
+            "must be 4 or more",
+        )?;
+        within("max_iterations", self.max_iterations, 0, MAX_ITERATIONS)?;
+        for (name, start) in [
+            (
+                "distance_weighting",
+                self.distance_weighting.start_iteration,
+            ),
+            (
+                "initial_distance_weighting",
+                self.initial_distance_weighting.start_iteration,
+            ),
+            (
+                "residual_weighting",
+                self.residual_weighting.start_iteration,
+            ),
+        ] {
+            let name = format!("{name}.start_iteration");
+            require(&name, start, start >= 0, "must not be negative")?;
         }
-        if !(0..=MAX_ITERATIONS).contains(&self.max_iterations) {
-            return Err(invalid(format!(
-                "max_iterations must be in 0..={MAX_ITERATIONS}"
-            )));
-        }
-        let starts = [
-            self.distance_weighting.start_iteration,
-            self.initial_distance_weighting.start_iteration,
-            self.residual_weighting.start_iteration,
-        ];
-        if starts.iter().any(|&s| s < 0) {
-            return Err(invalid("weighting start iterations must not be negative"));
-        }
-        let positive = [
+        for (name, v) in [
             ("reading_error", self.reading_error),
             ("min_adjustment", self.min_adjustment),
             ("min_rms_change", self.min_rms_change),
@@ -222,42 +233,29 @@ impl Config {
             ("damping.damp", self.damping.damp),
             ("damping.dxmax", self.damping.dxmax),
             ("damping.d2far", self.damping.d2far),
-        ];
-        for (name, v) in positive {
-            if !(v.is_finite() && v > 0.0) {
-                return Err(invalid(format!("{name} must be positive and finite")));
-            }
+        ] {
+            positive(name, v)?;
         }
-        let non_negative = [
+        for (name, v) in [
             ("rms_error_factor", self.rms_error_factor),
             ("damping.dxfix", self.damping.dxfix),
             ("damping.eigtol", self.damping.eigtol),
             ("damping.rback", self.damping.rback),
             ("s_weight", self.s_weight),
-        ];
-        for (name, v) in non_negative {
-            if !(v.is_finite() && v >= 0.0) {
-                return Err(invalid(format!("{name} must be non-negative and finite")));
-            }
+        ] {
+            nonnegative(name, v)?;
         }
         for (name, v) in [
             ("damping.dzair", self.damping.dzair),
             ("damping.bacfac", self.damping.bacfac),
         ] {
-            if !(v.is_finite() && (0.0..=1.0).contains(&v)) {
-                return Err(invalid(format!("{name} must be in [0, 1]")));
-            }
+            within(name, v, 0.0, 1.0)?;
         }
-        if self
-            .code_weights
-            .iter()
-            .any(|w| !(w.is_finite() && *w >= 0.0))
-        {
-            return Err(invalid("code_weights must be non-negative and finite"));
-        }
-        if !self.min_datum_elevation.is_finite() {
-            return Err(invalid("min_datum_elevation must be finite"));
-        }
+        let rule = "must be finite and not negative";
+        each("code_weights", &self.code_weights, rule, |w| {
+            w.is_finite() && *w >= 0.0
+        })?;
+        finite("min_datum_elevation", self.min_datum_elevation)?;
         for (name, w) in [
             ("distance_weighting", &self.distance_weighting),
             (
@@ -265,22 +263,23 @@ impl Config {
                 &self.initial_distance_weighting,
             ),
         ] {
-            if !(w.cutoff.is_finite() && w.cutoff >= 0.0) {
-                return Err(invalid(format!("{name}.cutoff must be non-negative")));
-            }
-            if !(w.factor1.is_finite() && w.factor2.is_finite() && w.factor2 > w.factor1) {
-                return Err(invalid(format!("{name} needs finite factor2 > factor1")));
-            }
+            let ok = w.cutoff.is_finite() && w.cutoff >= 0.0;
+            require(&format!("{name}.cutoff"), in_m(w.cutoff), ok, rule)?;
+            factors(name, w.factor1, w.factor2)?;
         }
         let r = &self.residual_weighting;
-        if !(r.cutoff.is_finite() && r.cutoff > 0.0) {
-            return Err(invalid("residual_weighting.cutoff must be positive"));
-        }
-        if !(r.factor1.is_finite() && r.factor2.is_finite() && r.factor2 > r.factor1) {
-            return Err(invalid("residual_weighting needs finite factor2 > factor1"));
-        }
-        Ok(())
+        positive("residual_weighting.cutoff", r.cutoff)?;
+        factors("residual_weighting", r.factor1, r.factor2)
     }
+}
+
+/// Error unless a weighting's factors are finite and increase.
+fn factors(name: &str, factor1: f64, factor2: f64) -> Result<(), HypoError> {
+    if factor1.is_finite() && factor2.is_finite() && factor2 > factor1 {
+        return Ok(());
+    }
+    let e = CheckError::value(name, "must have finite factors with factor2 > factor1");
+    Err(e.got(format!("{factor1} and {factor2}")).into())
 }
 
 impl Default for Config {

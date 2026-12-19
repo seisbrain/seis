@@ -1085,12 +1085,12 @@ class TestRowsChecked:
         one = np.zeros(1)
         # 0-d: a scalar, outside the length check, and no memory per row.
         assert testing._rows_checked([scalar, np.zeros(5)], 0) == 5
-        with pytest.raises(ValueError, match="limit 4"):
+        with pytest.raises(ValueError, match="at most 4,"):
             testing._rows_checked([scalar, np.broadcast_to(1.0, (5,))], 4)
         assert testing._rows_checked([scalar], 1) == 0  # (no input has rows)
         # One row (any stride) holds no rows: the limit applies.
         assert one.strides == (8,)
-        with pytest.raises(ValueError, match="limit 0"):
+        with pytest.raises(ValueError, match="at most 0,"):
             testing._rows_checked([one, one], 0)
         assert testing._rows_checked([one, np.broadcast_to(1.0, (1,))], 1) == 1
         # One row is not broadcast to the others' length.
@@ -1100,7 +1100,7 @@ class TestRowsChecked:
     def test_two_d_rows(self):
         rows = np.broadcast_to(np.arange(3.0), (6, 3))  # one real row, repeated
         assert testing._rows_checked([rows], 6) == 6
-        with pytest.raises(ValueError, match="limit 5"):
+        with pytest.raises(ValueError, match="at most 5,"):
             testing._rows_checked([rows], 5)
         assert testing._rows_checked([np.zeros((6, 3))], 0) == 6
 

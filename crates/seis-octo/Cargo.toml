@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }
 # The 2D eikonal solvers (plfd, fmm) for the 1D travel-time tables.
 seis-nonlinloc = { path = "../seis-nonlinloc" }

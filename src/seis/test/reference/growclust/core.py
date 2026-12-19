@@ -234,6 +234,12 @@ def write_inputs(
     (station list format 2), so the model is written shifted to that datum:
     its top layer extended up to the datum, or the part above the datum
     cut off (see `datum_model()`).
+
+    The numbers the original relocates with are written in full (`.17g`
+    gives back every double), so that it reads the values seis uses, to
+    its own precision; it reads them list-directed. Only origin seconds
+    (to 0.1 ms) and magnitudes (to 0.01) are rounded, which pass through to
+    the output alone.
     """
     numbers = event_numbers(catalog)
     dt = check_differential_times(differential_times)
@@ -283,7 +289,7 @@ def write_inputs(
             sec = t.second + t.microsecond / 1e6
             fh.write(
                 f"{t.year} {t.month} {t.day} {t.hour} {t.minute} {sec:.4f} "
-                f"{origin.latitude:.6f} {origin.longitude:.6f} {depth:.4f} "
+                f"{origin.latitude:.17g} {origin.longitude:.17g} {depth:.17g} "
                 f"{_magnitude(event):.2f} 0.0 0.0 0.0 "
                 f"{number}\n"
             )
@@ -292,9 +298,10 @@ def write_inputs(
         for row in stas.itertuples(index=False):
             code = codes[(row.network, row.station)]
             coords[code] = (row.latitude, row.longitude)
-            elevations.append(round(row.elevation, 1))  # as written
+            elevations.append(row.elevation)
             fh.write(
-                f"{code} {row.latitude:.6f} {row.longitude:.6f} {row.elevation:.1f}\n"
+                f"{code} {row.latitude:.17g} {row.longitude:.17g} "
+                f"{row.elevation:.17g}\n"
             )
 
     dt = dt[dt["event_id_1"].isin(numbers) & dt["event_id_2"].isin(numbers)]
@@ -310,11 +317,9 @@ def write_inputs(
         else 0.0
     )
     dt = dt.assign(rxcor=np.where(np.isnan(cc), 1.0, cc), dt=dt["dt"] - otc)
-    # dt and rxcor in full (.17g gives back every double), so that the
-    # original reads the values seis uses, to its own precision.
-    # READ_XCORDATA reads them list-directed from lines of up to 100
-    # characters. Rounding rxcor to four decimals reorders near-tied pairs,
-    # and with them which mergers the original accepts.
+    # READ_XCORDATA reads dt and rxcor list-directed from lines of up to
+    # 100 characters. Rounding rxcor to four decimals reorders near-tied
+    # pairs, and with them which mergers the original accepts.
     with open(os.path.join(workdir, "xcordata.txt"), "w") as fh:
         for (e1, e2), group in dt.groupby(["event_id_1", "event_id_2"], sort=False):
             fh.write(f"# {numbers[e1]} {numbers[e2]} 0.0\n")
@@ -338,7 +343,7 @@ def write_inputs(
     _, vs = layer_nodes(model, bottom, "S")
     with open(os.path.join(workdir, "vzmodel.txt"), "w") as fh:
         for d, p, s in zip(depth + datum_km, vp, vs, strict=True):
-            fh.write(f"{d:.4f} {p:.4f} {s:.4f}\n")
+            fh.write(f"{d:.17g} {p:.17g} {s:.17g}\n")
     return (
         numbers,
         max(depths, default=10.0),

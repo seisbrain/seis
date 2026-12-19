@@ -695,13 +695,19 @@ def test_reference_station_reader_reads_missing_values(dataset, tmp_path, monkey
     assert ref._max_distance_km(events, coords) == whole
 
 
-def test_reference_xcordata_keeps_exact_values(dataset, tmp_path):
-    """The reference wrapper writes dt and rxcor in full, so the original
-    reads the values the port uses (before: dt to five decimals and rxcor
-    to four, which reordered near-tied pairs and changed the original's
-    merges in case study 16). A time that prints with an exponent and a cc
-    without a value (rxcor 1.0) come back exactly too, and every line fits
-    the 100 characters READ_XCORDATA reads."""
+def test_reference_inputs_keep_exact_values(dataset, tmp_path):
+    """The reference wrapper writes every number the original relocates with
+    in full, so the original reads the values the port uses. Before, it
+    wrote rxcor to four decimals, which reordered near-tied pairs and
+    changed the original's merges in case study 16, and the model's depths
+    to 0.1 m, which the original's own rounding of its fine model to whole
+    metres then moved to the other metre for some interfaces (661.54 m
+    written 0.6615, traced at 661 m and not 662 m). Event and station
+    coordinates, depths and elevations come back exactly too, as do a time
+    that prints with an exponent and a cc without a value (rxcor 1.0), and
+    every xcordata line fits the 100 characters READ_XCORDATA reads."""
+    from seis.core.stations import station_table
+    from seis.core.velocity import layered_model
     from seis.test.reference.growclust import core as ref
 
     d = catalog_differential_times(dataset.catalog)
@@ -710,18 +716,37 @@ def test_reference_xcordata_keeps_exact_values(dataset, tmp_path):
     dt[0] = -1.2345678901234567e-7
     cc = rng.uniform(0.5, 1.0, len(d))
     cc[1] = np.nan
-    given = d.assign(dt=dt, cc=cc)
+    stations = station_table(dataset.inventory)
+    stations["elevation"] = 1234.5678 + 0.0101 * np.arange(len(stations))
+    model = layered_model(
+        [0.0, 661.54, 4000.0], [5000.0, 5500.0, 6000.0], [2900.0, 3200.0, 3500.0]
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ref.write_inputs(
-            tmp_path, dataset.catalog, dataset.inventory, given, dataset.model
+            tmp_path, dataset.catalog, stations, d.assign(dt=dt, cc=cc), model
         )
-    lines = (tmp_path / "xcordata.txt").read_text().splitlines()
+
+    def numbers(name):
+        text = (tmp_path / name).read_text().splitlines()
+        return text, [line.split() for line in text if not line.startswith("#")]
+
+    lines, rows = numbers("xcordata.txt")
     assert max(map(len, lines)) <= 100
-    rows = [line.split() for line in lines if not line.startswith("#")]
     written = sorted((float(r[1]), float(r[2])) for r in rows)
     rxcor = np.where(np.isnan(cc), 1.0, cc)
     assert written == sorted(zip(dt.tolist(), rxcor.tolist(), strict=True))
+    _, rows = numbers("evlist.txt")
+    origins = [e.preferred_origin() for e in dataset.catalog]
+    assert sorted(tuple(map(float, r[6:9])) for r in rows) == sorted(
+        (o.latitude, o.longitude, o.depth / 1000.0) for o in origins
+    )
+    _, rows = numbers("stlist.txt")
+    given = stations[["latitude", "longitude", "elevation"]].itertuples(index=False)
+    assert sorted(tuple(map(float, r[1:])) for r in rows) == sorted(map(tuple, given))
+    datum = stations["elevation"].sum() / len(stations) / 1000.0
+    _, rows = numbers("vzmodel.txt")
+    assert any(abs(float(r[0]) - (0.66154 + datum)) < 1e-12 for r in rows)
 
 
 def test_table_inputs_are_counted_before_reading(dataset, dts, monkeypatch):

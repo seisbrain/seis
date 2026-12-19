@@ -1,12 +1,13 @@
 """The rewrite against the original GrowClust (``seis.test.reference.growclust``).
 
 Both run on the same catalog, stations, differential times and model. The
-reference writes its inputs as text (latitudes to 1e-6 degrees, depths to
-0.1 m, origin times to 0.1 ms; dt and cc in full), so the test data are
-rounded to these digits first; their dt (to 0.01 ms) and cc (to 1e-4) are
-rounded as the reference wrote them before. The original computes in single
-precision and prints locations to 1e-5 degrees, depths to 1 m and times
-to 1 ms, and RMS to 0.01 s (0.00 for none, NaN in the rewrite).
+reference writes its inputs as text, in full but for origin times (to
+0.1 ms), so the test data are rounded to that digit first. Their
+latitudes (to 1e-6 degrees), depths (to 0.1 m), dt (to 0.01 ms) and cc
+(to 1e-4) are rounded too, as the reference wrote them before. The
+original computes in single precision and prints locations to 1e-5
+degrees, depths to 1 m and times to 1 ms, and RMS to 0.01 s (0.00 for
+none, NaN in the rewrite).
 
 Cluster numbers, sizes, pair and differential-time counts must be
 identical, and RMS within half a printed digit. Locations: the grid search
@@ -84,8 +85,9 @@ CASES = {
 @pytest.fixture(scope="module")
 def dataset():
     """
-    A synthetic dataset whose coordinates and times are rounded as the
-    reference writes them, so that both programs see the same numbers.
+    A synthetic dataset whose times are rounded as the reference writes
+    them, so that both programs see the same numbers, and whose coordinates
+    and depths are rounded as it wrote them before.
     """
     ds = make_synthetic(
         n_events=16,

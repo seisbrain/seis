@@ -1,5 +1,5 @@
 ---
-description: "The Seismic Environment of Integrated Software."
+description: "The Seismology Environment of Integrated Software."
 ---
 
 A bundled set of compiled, interoperable seismology software with a convenient python interface.

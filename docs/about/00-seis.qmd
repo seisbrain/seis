@@ -2,7 +2,7 @@
 title: "About seis"
 ---
 
-seis, the Seismic Environment of Integrated Software, is a complete earthquake seismology environment. This page says how it is made, how it is validated, and the licences of the programs it is based on; the pages that follow give the same background for each program.
+seis, the Seismology Environment of Integrated Software, is a complete earthquake seismology environment. This page says how it is made, how it is validated, and the licences of the programs it is based on; the pages that follow give the same background for each program.
 
 ## How it is made
 

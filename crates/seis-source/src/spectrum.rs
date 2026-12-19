@@ -356,6 +356,9 @@ fn window(data: &[f64], start: i64, n: usize) -> (Vec<f64>, usize) {
 
 /// Amplitude spectrum of a tapered window (`|DFT| Δt`), integrated
 /// `nint` times, at frequencies `k / (n Δt)` for `k = 1 ..= (n - 1) / 2`.
+/// They are computed as `k (1 / (n Δt))`, bit for bit numpy's `fftfreq` and
+/// so SourceSpec's: [`band`] compares them with the band's ends, and where an
+/// end lies halfway between two of them the rounding decides which is nearest.
 fn amplitude(mut x: Vec<f64>, rate: f64, taper: f64, nint: i32) -> (Vec<f64>, Vec<f64>) {
     let n = x.len();
     seis_waveform::window::cosine_taper_apply(&mut x, 2.0 * taper, true, false);
@@ -366,7 +369,8 @@ fn amplitude(mut x: Vec<f64>, rate: f64, taper: f64, nint: i32) -> (Vec<f64>, Ve
         .expect("buffers have the plan's lengths");
     let dt = 1.0 / rate;
     let m = (n - 1) / 2;
-    let freq: Vec<f64> = (1..=m).map(|k| k as f64 / (n as f64 * dt)).collect();
+    let step = 1.0 / (n as f64 * dt);
+    let freq: Vec<f64> = (1..=m).map(|k| k as f64 * step).collect();
     let amp: Vec<f64> = (1..=m)
         .map(|k| out[k].norm() * dt / (2.0 * PI * freq[k - 1]).powi(nint))
         .collect();
@@ -750,6 +754,28 @@ mod tests {
         assert_relative_eq!(y[29], 28.666_666_666_666_667, epsilon = 1e-12);
         // Too short to smooth: unchanged.
         assert_eq!(hann_smooth(&x[..3], 5), x[..3].to_vec());
+    }
+
+    /// A band edge halfway between two frequencies of the window: rounding
+    /// puts one of them closer, and SourceSpec keeps that of numpy's
+    /// frequencies. The values are ``k = int(abs(f - 30.0).argmin()) + 1``
+    /// with ``f = numpy.fft.fftfreq(n, 0.01)[1 : (n + 1) // 2]``.
+    #[test]
+    fn band_edges_between_two_frequencies_round_as_numpy_does() {
+        for (n, last) in [
+            (285, 86),
+            (315, 95),
+            (325, 97),
+            (345, 103),
+            (365, 110),
+            (375, 112),
+        ] {
+            let mut x = vec![0.0; n];
+            x[n / 2] = 1.0;
+            let (freq, _) = amplitude(x, 100.0, 0.0, 0);
+            let kept = band(&freq, 0.5, 30.0);
+            assert_eq!(kept.last(), Some(&(last - 1)), "{n} samples");
+        }
     }
 
     fn params() -> SpectraParams {

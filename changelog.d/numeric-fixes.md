@@ -1,3 +1,5 @@
 ### Fixed
 
 - NonLinLoc (`seis.locate.nonlinloc`) with station `delays` that change the order of an event's arrivals: the arrivals are now sorted by their times less the delays, as NLLoc does. They were sorted by the times as picked. The default `method`, `EDT_OT_WT`, weights each arrival by its pairs with the later ones, so hypocenters, origin times and uncertainties can change for such events ([#63](https://github.com/seisbrain/seis/issues/63)).
+- `seis.source.spectra`: where `freq_min` or `freq_max` lies exactly halfway between two frequencies of a window (30 Hz with windows of 315, 345 or 365 samples at 100 Hz), the spectrum now starts or ends at the frequency SourceSpec keeps. It could keep one frequency more or fewer, which changed the smoothed values near the band's end by up to 8% ([#64](https://github.com/seisbrain/seis/issues/64)).
+- `seis.source` fits: an `energy_freq_min` or `energy_freq_max` that is a frequency of the spectra's grid now always includes that frequency in the radiated energy. `energy_freq_min=5.0` left out the grid's 5 Hz, which is stored as 4.999999999999999 Hz.

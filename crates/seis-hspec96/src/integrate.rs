@@ -341,33 +341,30 @@ fn limits(plan: &Plan, pm: &PairModel, omega: f64, om: C) -> (f64, f64, usize, b
 }
 
 /// Whether the cap ends the sum of a pair at the lowest frequency below the
-/// wavenumbers its static displacement needs: 10 over the path of its
-/// nearest reflection that is longer than the direct path, and, with a
-/// reflector on the way (as for a pair on a free surface), 5 over the
-/// nearest distance (and at most 5 / z). The trend, fitted below the
-/// reflection's decay, then takes part of it in, and what of the trend is
-/// integrated beyond the sum's end is not corrected; at the surface, the
-/// kernels beyond it do not follow the trend. Against closed forms of a
-/// Poisson half-space (`tests/free_surface.rs`) the statics of flagged
-/// stores were 14 % to several times off, of the others within 1.3 %
-/// (PORTING.md 16).
+/// wavenumbers its static displacement needs: 5 over the nearest distance
+/// (and over z), and, unless a reflector lies on the way (as for a pair on
+/// a free surface), 10 over the path of its nearest reflection longer than
+/// the direct one. The trend, fitted below the reflection's decay, takes
+/// part of it in, and at a reflector the kernels do not follow the trend
+/// beyond the sum's end; what is lost there is integrated against Bessel
+/// functions that oscillate the faster the larger the distance. Against
+/// closed forms of a Poisson half-space (`tests/free_surface.rs`) the
+/// statics of flagged stores were 14 % to several times off, of the others
+/// within 1.3 % (PORTING.md 16).
 pub(crate) fn cap_limited(plan: &Plan, pm: &PairModel) -> bool {
     let (omega, om) = complex_frequency(plan, 1);
     let (_, _, m, at_cap) = limits(plan, pm, omega, om);
-    if !at_cap {
-        return false;
-    }
-    let mut need = 10.0 / pm.longer_reflector;
+    let end = m as f64 * plan.dk;
     let nearest = plan
         .distances
         .iter()
         .copied()
         .filter(|&r| r > 0.0)
         .fold(f64::INFINITY, f64::min);
-    if pm.on_reflector {
-        need = need.max((5.0 / nearest).min(5.0 / pm.z));
-    }
-    (m as f64) * plan.dk < need
+    at_cap
+        && end < 5.0 / nearest
+        && end < 5.0 / pm.z
+        && (pm.on_reflector || end < 10.0 / pm.longer_reflector)
 }
 
 /// The kernel evaluations of all frequencies up to `n2`, an estimate of

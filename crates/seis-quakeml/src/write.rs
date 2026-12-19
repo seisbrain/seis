@@ -5,6 +5,8 @@
 
 use std::collections::HashSet;
 
+use seis_xml::xml_char;
+
 use crate::error::{Error, ErrorKind, Result};
 use crate::pyfmt::{repr_f64, utc_str};
 use crate::schema::{Cls, Kind, Write};
@@ -19,11 +21,6 @@ const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Invalid, 0, message)
-}
-
-/// Whether `c` may appear in an XML 1.0 document.
-fn xml_char(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
 }
 
 /// Whether `name` is an XML name without a colon (an ``NCName``), as lxml

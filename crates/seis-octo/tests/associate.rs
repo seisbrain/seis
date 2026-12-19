@@ -9,7 +9,7 @@ use seis_octo::{
     Association, Config, Homogeneous, Picks, PyOctoError, Solver, Station, StationTables,
     TableModel, TravelTimeTable, VelocityModel, associate,
 };
-use seis_testsupport::Fnv;
+use seis_testsupport::{Fnv, on_threads};
 
 const VP: f64 = 6.0;
 const VS: f64 = 3.5;
@@ -272,13 +272,7 @@ fn the_same_for_any_thread_count() {
         c.legacy_pyocto = legacy;
         let runs: Vec<Association> = [1, 2, 5]
             .iter()
-            .map(|&n| {
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(n)
-                    .build()
-                    .unwrap()
-                    .install(|| run(&st, &s, &c, &homogeneous()))
-            })
+            .map(|&n| on_threads(n, || run(&st, &s, &c, &homogeneous())))
             .collect();
         assert!(runs[0].time.len() > 30);
         assert_eq!(runs[0], runs[1]);

@@ -171,17 +171,6 @@ fn stations_declare_their_own_namespaces() {
     let crlf = doc(&format!(r#"<Network code="N">{}</Network>"#, sta("", ""))
         .replace("<Name>n", "<Name>n\r\nm"));
     assert_eq!(ok(&crlf).stations[0].site_name.as_deref(), Some("n\nm"));
-    // (An encoding name other than those read is refused before.)
-    assert_eq!(
-        crate::xml::xml_decl(r#"xml version="1.0" encoding="UTF-8""#),
-        Some(("1.0", Some("UTF-8")))
-    );
-    for decl in [
-        r#"xml version="1.0" encoding="1x""#,
-        r#"xml version="1.0" encoding="a b""#,
-    ] {
-        assert_eq!(crate::xml::xml_decl(decl), None, "{decl}");
-    }
 }
 
 #[test]

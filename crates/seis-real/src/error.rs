@@ -19,7 +19,7 @@ pub enum RealError {
     Parse(String),
     /// A size beyond a documented limit.
     #[error(transparent)]
-    Limit(#[from] seis_core::limits::LimitError),
+    Limit(#[from] seis_check::CheckError),
 }
 
 /// The crate's result type.

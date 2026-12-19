@@ -107,8 +107,9 @@ pub(crate) fn prepare(m: &LayeredModel, z1: f64) -> Prepared {
 }
 
 /// Travel time from a source at depth `z1` to a station at distance `dx`.
-/// With `legacy` an unfinished search for the direct ray takes the middle
-/// of its bracket, as `hytrh.for` does.
+/// With `legacy` the search for the direct ray ends at any nearly horizontal
+/// ray after the tenth, and an unfinished one takes the middle of its
+/// bracket, as `hytrh.for` does.
 pub(super) fn ray(m: &LayeredModel, z1: f64, dx: f64, legacy: bool) -> Ray {
     ray_prepared(m, &prepare(m, z1), dx, legacy)
 }
@@ -170,6 +171,11 @@ pub(crate) fn ray_prepared(m: &LayeredModel, p: &Prepared, dx: f64, legacy: bool
     let ul = xlit / (xlit * xlit + tkjsq).sqrt();
     let mut delbig = reach(m, jl, tkj, ub);
     let mut dellit = reach(m, jl, tkj, ul);
+    // A trial ray nearly horizontal in the source layer stands for the
+    // station's ray, which is then taken along the top of the layer.
+    // Deviation: the original (`legacy`) takes any after the tenth. One that
+    // passes beyond the station says nothing of the station's steeper ray.
+    let flat = |ut: f64, miss: f64| ut > 0.9999 && (legacy || miss > 0.0);
     let mut u = None;
     for ll in 1..=25 {
         let span = delbig - dellit;
@@ -191,7 +197,7 @@ pub(crate) fn ray_prepared(m: &LayeredModel, p: &Prepared, dx: f64, legacy: bool
             xlit = xtr;
             dellit = delxtr;
         }
-        if ll > 10 && ut > 0.9999 {
+        if ll > 10 && flat(ut, miss) {
             u = Some(ut);
             break;
         }
@@ -206,11 +212,12 @@ pub(crate) fn ray_prepared(m: &LayeredModel, p: &Prepared, dx: f64, legacy: bool
             let xtr = 0.5 * (xbig + xlit);
             let ut = xtr / (xtr * xtr + tkjsq).sqrt();
             let delxtr = reach(m, jl, tkj, ut);
-            if (dx - delxtr).abs() <= 0.02 || ut > 0.9999 {
+            let miss = dx - delxtr;
+            if miss.abs() <= 0.02 || flat(ut, miss) {
                 u = Some(ut);
                 break;
             }
-            if delxtr > dx {
+            if miss < 0.0 {
                 xbig = xtr;
             } else {
                 xlit = xtr;
@@ -277,6 +284,83 @@ mod tests {
         assert!(r.time - old.time > 0.07, "{old:?}");
     }
 
+    /// Sources on a layer top or a few metres below it, closer to the
+    /// station than the critical distance of the wave along that top. Almost
+    /// every trial ray leaves them nearly horizontally (sine above 0.9999)
+    /// but reaches beyond the station, whose own ray is steeper (sines 0.94
+    /// and 0.84). The original takes the wave along the layer top, which does
+    /// not reach the station, after 11 such rays. The rewrite searches on
+    /// (see PORTING.md). The first case is the one
+    /// `random_models_match_brute_force` drew.
+    #[test]
+    fn a_trial_ray_beyond_the_station_is_not_taken_as_horizontal() {
+        let drawn = (
+            vec![
+                4.490439832342621,
+                4.690439832342621,
+                4.890439832342621,
+                5.408773059678088,
+            ],
+            vec![
+                0.0,
+                6.238240235677342,
+                10.605487350764164,
+                12.874153081628304,
+            ],
+            (12.875133623035703, 17.74090632607002),
+            (4.73573453239555, 0.019),
+        );
+        let on_top = (
+            vec![3.147593, 3.414698, 3.793816, 4.066185, 4.387082],
+            vec![0.0, 6.329466, 12.825614, 22.084582, 31.022234],
+            (31.022234, 31.070613),
+            (12.05005, 0.32),
+        );
+        for (v, top, (z, x), (time, early)) in [drawn, on_top] {
+            let m = LayeredModel::new(aview1(&v), aview1(&top)).unwrap();
+            assert!((brute_force(&v, &top, z, x) - time).abs() < 1e-5);
+            let r = ray(&m, z, x, false);
+            assert!((r.time - time).abs() < 0.005, "{r:?}");
+            // The depth derivative is the ray's, not the 0 of a horizontal one.
+            let cos = (1.0 - direct_sine(&v, &top, z, x).powi(2)).sqrt();
+            assert!((r.dtdz - cos / v.last().unwrap()).abs() < 0.002, "{r:?}");
+            let old = ray(&m, z, x, true);
+            assert!(time - old.time > early && old.dtdz == 0.0, "{old:?}");
+        }
+    }
+
+    /// Check [`ray`] in layers of velocities `v` with tops `top` against
+    /// [`brute_force`], at depth `z` and distance `x`.
+    fn check_brute_force(v: &[f64], top: &[f64], z: f64, x: f64) -> Result<(), TestCaseError> {
+        let m = LayeredModel::new(aview1(v), aview1(top)).unwrap();
+        let r = ray(&m, z, x, false);
+        let t = brute_force(v, top, z, x);
+        // Hypoinverse aims the ray to within 0.02 km of the station, which
+        // changes the time by at most 0.02 km times the largest slowness
+        // (1/3 s/km). Rays with a sine above 0.995 are skipped: the reach of
+        // a ray uses 1.000001 - sin^2 for 1 - sin^2, kept as in the
+        // original, which makes nearly horizontal rays late (by up to 0.08 s
+        // within 120 km in random models; see PORTING.md), and those above
+        // 0.9999 become a ray along the top of the source layer.
+        if direct_sine(v, top, z, x) < 0.995 {
+            prop_assert!((r.time - t).abs() < 0.007, "{} vs {}", r.time, t);
+        }
+        prop_assert!((0.0..=180.0).contains(&r.takeoff));
+        prop_assert!(r.dtdr >= 0.0 && r.dtdr <= 1.0 / v[0] + 1e-12);
+        Ok(())
+    }
+
+    /// Layer velocities and tops from the first velocity, the velocity steps
+    /// and the thicknesses.
+    fn layers(v0: f64, dv: &[f64], dh: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        let (mut v, mut top) = (vec![v0], vec![0.0]);
+        for (k, d) in dv.iter().enumerate() {
+            v.push(v[k] + d);
+            top.push(top[k] + dh[k]);
+        }
+        (v, top)
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(1000))]
         /// First-arrival times agree with an independent calculation for
@@ -289,29 +373,28 @@ mod tests {
             z in 0.0f64..40.0,
             x in 0.0f64..120.0,
         ) {
-            let mut v = vec![v0];
-            let mut top = vec![0.0];
-            for (k, d) in dv.iter().enumerate() {
-                v.push(v[k] + d);
-                top.push(top[k] + dh[k]);
-            }
-            let m = LayeredModel::new(aview1(&v), aview1(&top)).unwrap();
-            let r = ray(&m, z, x, false);
-            let t = brute_force(&v, &top, z, x);
-            // Hypoinverse replaces nearly horizontal direct rays (sine above
-            // 0.9999 in the source layer) by a ray along the top of the
-            // source layer, which can be 0.1 s late at 100 km below a weak
-            // velocity step, and computes the reach of nearly horizontal
-            // rays with 1.000001 - sin^2 for 1 - sin^2. Both are kept as in
-            // the original; rays with a sine above 0.995 are excluded here.
-            // Otherwise it aims the ray to within 0.02 km of the station,
-            // which changes the time by at most 0.02 km times the largest
-            // slowness (1/3 s/km).
-            if direct_sine(&v, &top, z, x) < 0.995 {
-                prop_assert!((r.time - t).abs() < 0.007, "{} vs {}", r.time, t);
-            }
-            prop_assert!((0.0..=180.0).contains(&r.takeoff));
-            prop_assert!(r.dtdr >= 0.0 && r.dtdr <= 1.0 / v0 + 1e-12);
+            let (v, top) = layers(v0, &dv, &dh);
+            check_brute_force(&v, &top, z, x)?;
+        }
+
+        /// The same for sources on a layer top or up to 50 m below it, up to
+        /// 1.2 times the critical distance of the wave along that top: the
+        /// trial rays leave such sources nearly horizontally.
+        #[test]
+        fn sources_below_a_layer_top_match_brute_force(
+            v0 in 3.0f64..5.0,
+            dv in prop::collection::vec(0.2f64..1.5, 1..5),
+            dh in prop::collection::vec(0.5f64..10.0, 4),
+            layer in any::<prop::sample::Index>(),
+            below in prop_oneof![Just(0.0), 0.0f64..0.005, 0.0f64..0.05],
+            fraction in 0.0f64..1.2,
+        ) {
+            let (v, top) = layers(v0, &dv, &dh);
+            let j = 1 + layer.index(dv.len());
+            let critical: f64 = (0..j)
+                .map(|l| dh[l] * v[l] / (v[j] * v[j] - v[l] * v[l]).sqrt())
+                .sum();
+            check_brute_force(&v, &top, top[j] + below, fraction * critical)?;
         }
     }
 

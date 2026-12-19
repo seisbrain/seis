@@ -38,13 +38,13 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::skip;
 use common::three_d::*;
 use ndarray::Array3;
 use seis_growclust::{
     Config, GridKind, GridValues, GrowClust3DOptions, Output, ShallowMode, StationGrids,
     TravelTimeGrid, TravelTimeModel,
 };
+use seis_testsupport::oracle::skip;
 
 /// The Julia binary and project, or a skip.
 fn julia() -> Option<(PathBuf, PathBuf)> {

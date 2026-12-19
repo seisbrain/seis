@@ -1117,7 +1117,7 @@ def test_table_and_type_errors(dataset):
         (dict(phases="X"), ValueError, "phases"),
         (dict(iterations=[1, 2, 3]), ValueError, "iterations"),
         (dict(max_distance=np.inf), ValueError, "must be finite"),
-        (dict(max_gap=np.nan), ValueError, "MAXGAP must be finite"),
+        (dict(max_gap=np.nan), ValueError, "MAXGAP: must be finite"),
         (dict(solver="lsqr", iterations=[[1] + [0] * 8 + [-1]]), ValueError, "DAMP"),
         (dict(differential_times=pd.DataFrame()), ValueError, "missing columns"),
         (dict(differential_times=None), TypeError, "must be a DataFrame"),
@@ -1140,8 +1140,8 @@ def test_parameters_are_checked_before_the_catalog_is_read(dataset, kw, error, m
 @pytest.mark.parametrize(
     ("kw", "match"),
     [
-        (dict(max_separation=np.nan), "MAXSEP must be finite"),
-        (dict(max_distance=-1.0), "MAXDIST must not be negative"),
+        (dict(max_separation=np.nan), "MAXSEP: must be finite"),
+        (dict(max_distance=-1.0), "MAXDIST: must not be negative"),
         (dict(max_distance=np.inf), "must be finite"),
     ],
 )
@@ -1788,7 +1788,7 @@ def test_max_distance_signs(dataset):
     limit and 0 as no station, as the original does (probed)."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
     with pytest.raises(
-        ValueError, match=r"MAXDIST must not be negative .*, got -1 m \(-0.001 km in a"
+        ValueError, match=r"MAXDIST: must not be negative .*, got -1 m \(-0.001 km in a"
     ):
         hypodd.ph2dt_differential_times(*args[:2], max_distance=-1.0)
     dt = hypodd.ph2dt_differential_times(*args[:2], **PH)

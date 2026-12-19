@@ -72,6 +72,7 @@ pub(crate) mod units;
 pub(crate) use settings::settings;
 pub(crate) use table::Table;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -384,6 +385,17 @@ pub(crate) fn view<'a, T: Element, D: Dimension>(
         )));
     }
     Ok(array.as_array())
+}
+
+/// A view as a slice: borrowed when contiguous, else copied, at most
+/// [`MAX_ROWS`] values (a strided or broadcast array of a few bytes cannot
+/// claim terabytes).
+pub(crate) fn slice<'a, T: Clone>(v: ArrayView1<'a, T>, name: &str) -> PyResult<Cow<'a, [T]>> {
+    if let Some(s) = v.to_slice() {
+        return Ok(Cow::Borrowed(s));
+    }
+    limit(&format!("the length of strided {name}"), v.len(), MAX_ROWS)?;
+    Ok(Cow::Owned(v.to_vec()))
 }
 
 /// [`view`] of an optional array.

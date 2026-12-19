@@ -10,8 +10,6 @@
 //! seis's pool; results do not depend on the number of threads. The
 //! output arrays are moved into numpy without a copy.
 
-use std::borrow::Cow;
-
 use numpy::{Ix1, Ix3, PyReadonlyArray};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -24,7 +22,7 @@ use seis_qseis::{
 
 use crate::common::settings::{apply, dump};
 use crate::common::{
-    Addresses, array_arg, columns, detach, functions, settings, value_error, view,
+    Addresses, array_arg, columns, detach, functions, settings, slice, value_error, view,
 };
 
 settings! { Params {
@@ -46,12 +44,6 @@ fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params
 #[pyo3(signature = (**params))]
 fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
     self::params(params, "compute").map(drop)
-}
-
-/// A 1-D view as a slice (borrowed when contiguous).
-fn slice_of<'a>(v: &'a numpy::ndarray::ArrayView1<'_, f64>) -> Cow<'a, [f64]> {
-    v.as_slice()
-        .map_or_else(|| Cow::Owned(v.to_vec()), Cow::Borrowed)
 }
 
 const MODEL: [&str; 6] = ["depth", "vp", "vs", "density", "qp", "qs"];
@@ -110,10 +102,10 @@ fn compute_py<'py>(
             .zip(POINTS)
             .map(|(m, name)| array_arg(m, name))
             .collect::<PyResult<_>>()?;
-    let model_views = model_arrays
+    let m = model_arrays
         .iter()
         .zip(MODEL)
-        .map(|(m, name)| a.view(m, name))
+        .map(|(m, name)| slice(a.view(m, name)?, name))
         .collect::<PyResult<Vec<_>>>()?;
     let t0_array: Option<PyReadonlyArray<'py, f64, Ix3>> =
         t0.as_ref().map(|t| array_arg(t, "t0")).transpose()?;
@@ -121,19 +113,17 @@ fn compute_py<'py>(
         Some(t) => Some(a.view(t, "t0")?),
         None => None,
     };
-    let point_views = point_arrays
+    let pts = point_arrays
         .iter()
         .zip(POINTS)
-        .map(|(m, name)| a.view(m, name))
+        .map(|(m, name)| slice(a.view(m, name)?, name))
         .collect::<PyResult<Vec<_>>>()?;
     let out = detach(py, || {
-        let m: Vec<Cow<'_, [f64]>> = model_views.iter().map(slice_of).collect();
         let model = if layers {
             Model::from_layers(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
         } else {
             Model::new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
         }?;
-        let pts: Vec<Cow<'_, [f64]>> = point_views.iter().map(slice_of).collect();
         seis_qseis::compute_with_starts(
             &model,
             &pts[0],
@@ -193,24 +183,22 @@ fn first_p_times<'py>(
             .zip(POINTS)
             .map(|(m, name)| array_arg(m, name))
             .collect::<PyResult<_>>()?;
-    let model_views = model_arrays
+    let m = model_arrays
         .iter()
         .zip(MODEL)
-        .map(|(m, name)| view(m, name))
+        .map(|(m, name)| slice(view(m, name)?, name))
         .collect::<PyResult<Vec<_>>>()?;
-    let point_views = point_arrays
+    let pts = point_arrays
         .iter()
         .zip(POINTS)
-        .map(|(m, name)| view(m, name))
+        .map(|(m, name)| slice(view(m, name)?, name))
         .collect::<PyResult<Vec<_>>>()?;
     let out = detach(py, || {
-        let m: Vec<Cow<'_, [f64]>> = model_views.iter().map(slice_of).collect();
         let model = if layers {
             Model::from_layers(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
         } else {
             Model::new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5])
         }?;
-        let pts: Vec<Cow<'_, [f64]>> = point_views.iter().map(slice_of).collect();
         seis_qseis::first_p_times(&model, &pts[0], &pts[1], &pts[2], &p, dt)
     })?
     .map_err(value_error)?;

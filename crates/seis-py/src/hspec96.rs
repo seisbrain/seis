@@ -11,16 +11,16 @@
 //! parallel on seis's pool; results do not depend on the number of
 //! threads. The outputs are Rust arrays moved into numpy.
 
-use std::borrow::Cow;
-
 use numpy::Ix1;
-use numpy::ndarray::{Array, ArrayView1};
+use numpy::ndarray::Array;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_hspec96::{Boundary, Component, MAX_SAMPLES, Model, Params, Request, compute};
 
 use crate::common::settings::{Setting, apply, dump, expected};
-use crate::common::{Addresses, Columns, array_arg, detach, functions, settings, value_error};
+use crate::common::{
+    Addresses, Columns, array_arg, detach, functions, settings, slice, value_error, view,
+};
 
 /// [`Boundary`] by name.
 struct BoundaryName(Boundary);
@@ -115,7 +115,7 @@ fn compute_py<'py>(
     let p = self::params(params, "compute")?;
     let model_column = |obj: &Bound<'py, PyAny>, name: &str| -> PyResult<Vec<f64>> {
         let a = column(obj, name)?;
-        Ok(crate::common::view(&a, name)?.to_vec())
+        Ok(slice(view(&a, name)?, name)?.into_owned())
     };
     let model = Model {
         top: model_column(top, "top")?,
@@ -149,15 +149,9 @@ fn compute_py<'py>(
         column(distances, "distances")?,
     );
     // contiguous grids are borrowed, strided ones copied
-    fn grid<'a>(v: ArrayView1<'a, f64>) -> Cow<'a, [f64]> {
-        match v.to_slice() {
-            Some(s) => Cow::Borrowed(s),
-            None => Cow::Owned(v.to_vec()),
-        }
-    }
-    let sd = grid(a.view(&sd, "source_depths")?);
-    let rd = grid(a.view(&rd, "receiver_depths")?);
-    let dist = grid(a.view(&dist, "distances")?);
+    let sd = slice(a.view(&sd, "source_depths")?, "source_depths")?;
+    let rd = slice(a.view(&rd, "receiver_depths")?, "receiver_depths")?;
+    let dist = slice(a.view(&dist, "distances")?, "distances")?;
     let req = Request {
         source_depths: &sd,
         receiver_depths: &rd,

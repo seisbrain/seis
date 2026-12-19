@@ -37,22 +37,26 @@ pub struct Kept<'a> {
 
 /// The StationXML file of `doc`, read from `text` (the text
 /// [`read`](crate::read) returned), with the networks, stations and channels
-/// `kept` (`None`: all that were read). The header, and everything the
-/// networks, stations and channels hold, are the document's own text; the
+/// `kept` (`None`: all that were read). The rest, and everything the
+/// networks, stations and channels hold, is the document's own text; the
 /// version stays the document's.
 #[must_use]
 pub fn write(text: &str, doc: &Document, kept: Option<Kept<'_>>) -> String {
-    let root = &doc.root.element;
-    let mut out = String::with_capacity(DECLARATION.len() + root.len());
+    const SPACE: [char; 4] = [' ', '\t', '\r', '\n'];
+    let mut out = String::with_capacity(DECLARATION.len() + text.len());
     out.push_str(DECLARATION);
-    let mut at = root.start;
+    let body = without_declaration(text).trim_start_matches(SPACE);
+    let mut at = text.len() - body.len();
     for hole in holes(doc, kept) {
         // (With the white space before it: no blank lines are left.)
-        let before = text[at..hole.start].trim_end_matches([' ', '\t', '\r', '\n']);
-        out.push_str(before);
+        out.push_str(text[at..hole.start].trim_end_matches(SPACE));
+        if out.ends_with(']') {
+            // (Two texts are joined here, and XML does not allow "]]>".)
+            out.push('\n');
+        }
         at = hole.end;
     }
-    out.push_str(&text[at..root.end]);
+    out.push_str(text[at..].trim_end_matches(SPACE));
     out.push('\n');
     let mut x = Xml::new(&out, 0, Vec::new());
     let e = root_of(&mut x);
@@ -64,8 +68,19 @@ pub fn write(text: &str, doc: &Document, kept: Option<Kept<'_>>) -> String {
     let e = root_of(&mut x);
     sorted.push_str(&out[..e.start]);
     sort(&mut x, &e, &out, &mut sorted);
-    sorted.push('\n');
+    sorted.push_str(&out[x.position()..]);
     sorted
+}
+
+/// A document's text after its XML declaration.
+fn without_declaration(text: &str) -> &str {
+    match text.strip_prefix("<?xml") {
+        // (Not an instruction such as <?xml-stylesheet ...?>.)
+        Some(rest) if rest.starts_with(char::is_whitespace) => {
+            rest.split_once("?>").map_or(rest, |(_, body)| body)
+        }
+        _ => text,
+    }
 }
 
 /// The byte ranges of the networks, stations and channels that are not

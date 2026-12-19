@@ -3,6 +3,7 @@
 use seis_stationxml::compile::{compilable, compile};
 use seis_stationxml::index::Index;
 use seis_stationxml::model::{Document, Place};
+use seis_stationxml::write::Kept;
 use seis_stationxml::{Part, fragment, read, write};
 
 /// What a document holds, without the places of its parts and what is not
@@ -39,6 +40,20 @@ pub fn exercise(bytes: &[u8]) {
     let (again, copy) = read(written.as_bytes(), false).expect("a written document");
     assert_eq!(bare(&copy), bare(&doc));
     assert_eq!(write(&again, &copy, None), written);
+    // Without every other channel, and every third station and network.
+    let some = |len: usize, n: usize| (0..len).filter(|i| i % n != 1).collect::<Vec<_>>();
+    let (networks, stations, channels) = (
+        some(doc.networks.len(), 3),
+        some(doc.stations.len(), 3),
+        some(doc.channels.len(), 2),
+    );
+    let kept = Kept {
+        networks: &networks,
+        stations: &stations,
+        channels: &channels,
+    };
+    let part = write(&text, &doc, Some(kept));
+    read(part.as_bytes(), false).expect("a written part");
     let texts = doc.time_texts();
     let values: Vec<Option<i128>> = (0..texts.len())
         .map(|i| (i % 2 == 0).then_some(i as i128 * 1_000_000_007))

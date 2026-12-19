@@ -6,3 +6,4 @@
 ### Changed
 
 - `sio.write_stations` refuses an elevation or depth that is not finite when it writes a table to StationXML.
+- `Inventory.write` writes StationXML to a path atomically, and compressed if the path ends in `.gz`, `.bz2`, `.xz` or `.zst`.

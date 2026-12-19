@@ -74,6 +74,12 @@ def _utc(ns: int | None) -> UTCDateTime | None:
     return None if ns is None else UTCDateTime(ns=ns)
 
 
+def _exact(time) -> tuple:
+    """What ``str`` of a date is made of (``UTCDateTime`` compares rounded);
+    of anything else, nothing."""
+    return getattr(time, "_ns", None), getattr(time, "precision", None)
+
+
 class _Epoch:
     """A network, station or channel as ObsPy's ``select`` reads it
     (``is_active``, ``inside_geobounds``, codes and sampling rate)."""
@@ -683,17 +689,22 @@ class Inventory(obspy.Inventory):
         Parameters
         ----------
         path_or_file_object : str, os.PathLike or file object
-            A path or a binary file object.
+            A path or a binary file object. StationXML is written to a path
+            atomically, and compressed by a ``.gz``, ``.bz2``, ``.xz`` or
+            ``.zst`` suffix.
         format : str
             As in `obspy.core.inventory.inventory.Inventory.write()`
             (``"STATIONXML"``, ...).
         **kwargs
             Passed on to ObsPy's writer of the format.
         """
-        stationxml = str(format).upper() == "STATIONXML" and not kwargs
-        data = self._document() if stationxml else None
-        if data is None:
+        if str(format).upper() != "STATIONXML":
             return super().write(path_or_file_object, format, **kwargs)
+        data = None if kwargs else self._document()
+        if data is None:
+            buf = io.BytesIO()
+            super().write(buf, format, **kwargs)
+            data = buf.getvalue()
         # (Not at the top: seis.io imports this module.)
         from seis.io._source import write_bytes
 
@@ -711,7 +722,8 @@ class Inventory(obspy.Inventory):
         if src.channels and (members is None or not members.isdisjoint(src.channels)):
             return None
         own = {k: v for k, v in self.__dict__.items() if k != "_lazy"}
-        if own != src.header():
+        read = src.header()
+        if own != read or _exact(own["created"]) != _exact(read["created"]):
             return None
         if members is None:
             return src.doc.write()

@@ -1061,6 +1061,7 @@ fn writes_parts_as_the_file_has_them() {
   </s:Network>
   <s:Network code="M"/>
 </s:FDSNStationXML>
+<?after the root?>
 "#;
     let (_, d) = read(text.as_bytes(), false).expect("valid");
     // HHN has no complete coordinates: it is not read, nor written.
@@ -1068,7 +1069,7 @@ fn writes_parts_as_the_file_has_them() {
     // (Lines counted from 0, the last one not dropped.)
     let without = |drop: &[(usize, usize)]| {
         let mut out = String::from("<?xml version='1.0' encoding='UTF-8'?>\n");
-        for (i, line) in lines.iter().enumerate().skip(2) {
+        for (i, line) in lines.iter().enumerate().skip(1) {
             if !drop.iter().any(|&(a, b)| (a..b).contains(&i)) {
                 out += line;
                 out += "\n";
@@ -1090,11 +1091,31 @@ fn writes_parts_as_the_file_has_them() {
     assert_eq!(part(&[0], &[], &[0, 1]), without(&[(8, 24), (25, 26)]));
     assert_eq!(part(&[1], &[0], &[0]), without(&[(5, 25)]));
     assert_eq!(part(&[], &[], &[]), without(&[(5, 26)]));
+    // Text around an element that is left out is joined.
+    let text = text
+        .replace("<s:Channel code=\"HHZ\"", "]]<s:Channel code=\"HHZ\"")
+        .replacen("</s:Channel>", "</s:Channel>>", 1);
+    let (text, d) = read(text.as_bytes(), false).expect("valid");
+    let kept = Kept {
+        networks: &[0],
+        stations: &[0],
+        channels: &[1],
+    };
+    let written = write(&text, &d, Some(kept));
+    assert_eq!(
+        read(written.as_bytes(), false)
+            .expect("valid")
+            .1
+            .channels
+            .len(),
+        1
+    );
 }
 
 #[test]
 fn puts_elements_in_the_order_of_the_schema() {
-    let text = r#"<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
+    let text = r#"<?xml-stylesheet href="a.xsl"?>
+<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
  <Created>2020-01-01T00:00:00</Created>
  <!-- whose -->
  <Source>s</Source>
@@ -1112,6 +1133,7 @@ fn puts_elements_in_the_order_of_the_schema() {
  </Network>
 </FDSNStationXML>"#;
     let want = r#"<?xml version='1.0' encoding='UTF-8'?>
+<?xml-stylesheet href="a.xsl"?>
 <FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
  <!-- whose -->
  <Source>s</Source>

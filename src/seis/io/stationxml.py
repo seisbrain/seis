@@ -51,9 +51,18 @@ def _document(stations) -> bytes:
     import seis
 
     table = channel_table(stations)
+    codes = ["network", "station", "location", "channel"]
+    table = table.assign(**{c: table[c].str.strip() for c in codes})
+    channels = table["channel"] != ""
+    stations = [table["network"], table["station"]]
+    with_channels = channels.groupby(stations).transform("any")
     for name, (low, high) in _BOUNDS.items():
+        # (Only the values that are written.)
+        used = channels
+        if name != "depth":
+            used = used | ~with_channels | ~table.duplicated(codes[:2])
         values = table[name]
-        bad = np.flatnonzero(~values.between(low, high))
+        bad = np.flatnonzero(used & ~values.between(low, high))
         if len(bad):
             row = table.iloc[bad[0]]
             raise ValueError(

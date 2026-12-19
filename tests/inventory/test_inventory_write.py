@@ -61,15 +61,24 @@ def _valid(data: bytes) -> bool:
     return validate_stationxml(io.BytesIO(data))[0]
 
 
-def _infoset(element) -> tuple:
-    """An element without the white space between elements."""
-    text = element.text if len(element) == 0 else (element.text or "").strip()
+def _infoset(node) -> tuple:
+    """An element, comment or instruction without the white space between
+    elements."""
+    text = node.text if len(node) == 0 else (node.text or "").strip()
     return (
-        element.tag,
-        dict(element.attrib),
+        node.tag,
+        dict(node.attrib),
         text,
-        [_infoset(e) for e in element if isinstance(e.tag, str)],
+        (node.tail or "").strip(),
+        [_infoset(e) for e in node],
     )
+
+
+def _assert_same(got, want) -> None:
+    """The inventories are equal, with what ``==`` does not compare."""
+    assert got == want
+    attributes = [{**vars(inv), "_networks": None} for inv in (got, want)]
+    assert attributes[0] == attributes[1]
 
 
 @pytest.mark.parametrize("path", FILES)
@@ -82,7 +91,7 @@ class TestObsPyFiles:
         ours = _written(inv)
         assert _lazy(inv)
         # ObsPy reads the same inventory as from the file.
-        assert _read(ours) == _read(data)
+        _assert_same(_read(ours), _read(data))
         # A valid file stays valid.
         if _valid(data):
             assert _valid(ours)
@@ -105,12 +114,14 @@ class TestObsPyFiles:
                 warnings.simplefilter("ignore")
                 part = inv.select(**choice)
                 want = original.select(**choice)
-            assert _read(_written(part)) == want
+            _assert_same(_read(_written(part)), want)
             assert _lazy(part)
 
 
 def test_keeps_what_obspy_has_no_place_for():
     data = b"""<?xml version="1.0" encoding="ISO-8859-1"?>
+<?xml-stylesheet href="station.xsl"?>
+<!-- exported -->
 <FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" xmlns:x="urn:x"
  schemaVersion="1.1">
   <Source>J\xf6rg</Source>
@@ -126,7 +137,7 @@ def test_keeps_what_obspy_has_no_place_for():
 </FDSNStationXML>"""
     ours = _written(seis.read_inventory(data))
     assert "<Source>J\xf6rg</Source>".encode() in ours
-    for text in (b"surveyed twice", b"1.50", b'x:flag="1"', b"kept <x:b/>"):
+    for text in (b"stylesheet", b"exported", b"1.50", b'x:flag="1"', b"kept <x:b/>"):
         assert text in ours
     assert _infoset(etree.fromstring(ours)) == _infoset(etree.fromstring(data))
 
@@ -156,24 +167,23 @@ def test_orders_elements_as_the_schema(version):
             continue
         ours = _written(inv)
         assert _valid(ours)
-        assert _read(ours) == _read(data)
+        _assert_same(_read(ours), _read(data))
         checked += 1
     assert checked >= 2
 
 
-def test_changed_inventories_are_written_by_obspy(tmp_path):
-    path = FILES[0].values[0]
-    data = path.read_bytes()
-
-    def read():
-        return _read(data, seis.read_inventory)
-
-    inv = read()
+def test_changed_inventories_are_written_by_obspy():
+    inv = seis.read_inventory(TWO)
     inv.source = "me"
     assert _read(_written(inv)).source == "me"
-    inv = read()
+    inv = seis.read_inventory(TWO)
     inv[0].code = "QQ"
     assert _read(_written(inv))[0].code == "QQ"
+    # (Equal to the date in the file, at its precision.)
+    for created in (obspy.UTCDateTime(2020, 1, 1, precision=0), "2020-01-01"):
+        inv = seis.read_inventory(TWO.replace(b"00:00:00", b"00:00:00.1234"))
+        inv.created = created
+        assert f"<Created>{created}</Created>".encode() in _written(inv)
     # A channel handed out, in the inventory and in selections with it only.
     inv = seis.read_inventory(TWO)
     response = inv.get_response("N.A.00.HHZ", obspy.UTCDateTime(2020, 1, 1))
@@ -211,9 +221,13 @@ TWO = (
 
 def test_files(tmp_path):
     inv = seis.read_inventory(TWO)
-    for name in ("a.xml", "a.xml.gz"):
-        inv.write(tmp_path / name, format="stationxml")
-        assert seis.read_inventory(tmp_path / name) == seis.read_inventory(TWO)
+    by_obspy = seis.read_inventory(TWO)
+    assert len(by_obspy.networks) == 1  # (its ObsPy objects are built)
+    for which in (inv, by_obspy):
+        for name in ("a.xml", "a.xml.gz"):
+            which.write(tmp_path / name, format="stationxml")
+            assert seis.read_inventory(tmp_path / name) == seis.read_inventory(TWO)
+        assert (tmp_path / name).read_bytes()[:2] == b"\x1f\x8b"
     sio.write_stations(inv.select(channel="HHN"), tmp_path / "b.xml")
     assert (tmp_path / "b.xml").read_bytes().count(b"kept") == 1
     copy = pickle.loads(pickle.dumps(inv))
@@ -253,6 +267,8 @@ def test_tables_as_obspy_writes_them():
     assert _written(inv) == ours
     assert [n.code for n in inv] == ["XX", "YY", "Y&"]
     assert [len(s) for n in inv for s in n] == [3, 0, 1]
+    at = [(s.latitude, s.longitude, s.elevation) for n in inv for s in n]
+    assert at == [(1.5, 2.0, 10.0), (-90.0, 180.0, 1e-7), (12.123456789, -170.0, -5e3)]
     got = sio.read_stations(ours)
     want = seis.core.channel_table(_table().sort_values("network", kind="stable"))
     pd.testing.assert_frame_equal(
@@ -261,6 +277,27 @@ def test_tables_as_obspy_writes_them():
                     end_date=want["end_date"].dt.round("us"))
         .sort_values([*got.columns[:4], "latitude"], ignore_index=True),
     )  # fmt: skip
+
+
+def test_tables_of_padded_codes_and_unused_rows():
+    one = _table().iloc[[0, 0]]
+    table = one.assign(
+        network=" XX ",
+        station=["A ", "A"],
+        location="  ",
+        channel=["HHZ ", " "],
+        latitude=[1.5, np.nan],  # (a station's coordinates are its first row's)
+    )
+    buf = io.BytesIO()
+    sio.write_stations(table, buf, format="stationxml")
+    assert b'<Network code="XX">' in buf.getvalue()
+    assert b'<Station code="A">' in buf.getvalue()
+    assert (
+        b'<Channel code="HHZ" startDate="2020-01-01T00:00:00.000000Z"' in buf.getvalue()
+    )
+    assert b'locationCode=""' in buf.getvalue()
+    with pytest.raises(ValueError, match=r"the latitude of XX\.A is not between"):
+        sio.write_stations(table[::-1], buf, format="stationxml")
 
 
 def test_tables_in_obspys_other_formats(tmp_path):

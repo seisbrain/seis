@@ -164,7 +164,9 @@ def ph2dt_differential_times_arrays(
         ``event`` and ``station`` (rows of those tables, int64), ``time`` (travel time,
         s), ``weight`` and ``phase`` (0 for P, 1 for S).
     min_weight : float, default 0
-        Picks with a smaller (non-negative) weight are not used (MINWGHT).
+        Picks with a smaller (non-negative) weight are not used (MINWGHT). At 0,
+        picks of weight 0 are used, such as those a locator rejected; 1e-5 leaves
+        them out (see Notes).
     max_distance : float, default 500000
         Largest station distance (m) from an event pair; must not be negative
         (MAXDIST).

@@ -1364,7 +1364,9 @@ def polarity(
         ``"pugh"``: the standard deviation (s) of every pick's time, which
         replaces the picks' own. By default each pick takes its own: its
         ``time_errors`` uncertainty, else the mean of its lower and upper
-        uncertainties, else ``DEFAULTS["polarity"]["pick_uncertainty"]``
+        uncertainties, as a standard deviation (divided by the normal
+        quantile of its confidence level: 1.96 at 95 %; one without a
+        level is one), else ``DEFAULTS["polarity"]["pick_uncertainty"]``
         (0.01 s). Set it for picks whose uncertainties are not onset-time
         errors, such as a network catalog's weight classes (0.03 to 0.5 s),
         which make most polarities undecidable.

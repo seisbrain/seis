@@ -23,6 +23,7 @@ from seis.source.hash import (
     focal_mechanisms,
     focal_mechanisms_arrays,
 )
+from seis.source.hash import core as hash_core
 
 MECHANISM = (30.0, 60.0, 90.0)
 
@@ -141,12 +142,12 @@ def _drivers_flat_earth(qlat, qlon, flat, flon):
     return distance.astype(np.float64) * 1000.0, azimuth.astype(np.float64)
 
 
-def test_station_distances_and_azimuths_are_geodesic():
+def test_station_distances_and_azimuths_are_geodesic(monkeypatch):
     """
     With takeoff tables, the distance and azimuth of each station are the
     WGS84 geodesic's (Karney's, `seis.core.geo.gps2dist_azimuth`), not
-    those of the flat earth of HASH's sample drivers, and
-    `legacy_hash_v12` keeps them (PORTING.md deviation 22).
+    those of the flat earth of HASH's sample drivers, also with
+    `legacy_hash_v12` (PORTING.md deviation 22).
     """
     lat0, lon0 = 34.213, -118.537  # the 1994 Northridge epicentre
     n = 40
@@ -179,13 +180,26 @@ def test_station_distances_and_azimuths_are_geodesic():
     model = layered_model([0.0, 10000.0], [5500.0, 6300.0], [3200.0, 3600.0])
     # The rows shuffled, so each pick must find its own station's coordinates.
     shuffled = stations.iloc[np.random.default_rng(0).permutation(n)]
-    inputs = focal_mechanism_inputs(obspy.Catalog([event]), shuffled, model)
+    catalog = obspy.Catalog([event])
+    inputs = focal_mechanism_inputs(catalog, shuffled, model)
+    # What focal_mechanisms gives the engine with legacy_hash_v12.
+    engine = {}
+
+    def spy(**kw):
+        engine.update(kw)
+        return focal_mechanisms_arrays(**kw)
+
+    monkeypatch.setattr(hash_core, "focal_mechanisms_arrays", spy)
+    legacy = dict(legacy_hash_v12=True, n_trials=1, max_distance=250e3)
+    _quiet(focal_mechanisms, catalog, shuffled, model, **legacy)
+    assert engine["legacy_hash_v12"] is True
 
     # The observations are in pick order, which is station order here.
     lat, lon = stations["latitude"], stations["longitude"]
     distance, azimuth, _ = gps2dist_azimuth(lat0, lon0, lat, lon)
-    np.testing.assert_allclose(inputs["distance"], distance, rtol=0, atol=1e-3)
-    np.testing.assert_allclose(inputs["azimuth"], azimuth, rtol=0, atol=1e-9)
+    for got in (inputs, engine):
+        np.testing.assert_allclose(got["distance"], distance, rtol=0, atol=1e-3)
+        np.testing.assert_allclose(got["azimuth"], azimuth, rtol=0, atol=1e-9)
 
     # The drivers' flat earth is off by a known amount at 200 km.
     flat_distance, flat_azimuth = _drivers_flat_earth(lat0, lon0, lat, lon)
@@ -194,18 +208,3 @@ def test_station_distances_and_azimuths_are_geodesic():
     turn = np.abs((flat_azimuth - azimuth + 180.0) % 360.0 - 180.0)[far]
     assert 1e-3 < relative.max() < 5e-3
     assert 0.1 < turn.max() < 1.0
-
-    # legacy_hash_v12 reverts deviations 1 to 3 in the engine, which takes
-    # the azimuths as given.
-    out = focal_mechanisms_arrays(
-        **inputs,
-        n_trials=1,
-        max_distance=250e3,
-        max_azimuthal_gap=360.0,
-        max_takeoff_gap=180.0,
-        legacy_hash_v12=True,
-    )
-    assert len(out["used_observation"]) == n
-    np.testing.assert_array_equal(
-        out["used_azimuth"], inputs["azimuth"][out["used_observation"]]
-    )

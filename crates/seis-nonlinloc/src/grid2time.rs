@@ -366,6 +366,7 @@ fn station_grid(
 mod tests {
     use super::*;
     use crate::velocity::{Layer, ModelGridType, WaveType, vel2grid};
+    use seis_testsupport::on_threads;
 
     fn model2d() -> (Array3<f64>, GridGeometry) {
         let g = GridGeometry::new([2, 41, 31], [0.0, 0.0, -1.0], [0.5; 3]).unwrap();
@@ -731,11 +732,7 @@ mod tests {
                     ..Default::default()
                 };
                 let run = |threads: usize| -> Vec<TimeGrid> {
-                    rayon::ThreadPoolBuilder::new()
-                        .num_threads(threads)
-                        .build()
-                        .unwrap()
-                        .install(|| grid2time(m.view(), &g, "P", &stas, &opts))
+                    on_threads(threads, || grid2time(m.view(), &g, "P", &stas, &opts))
                         .unwrap()
                         .into_iter()
                         .map(Result::unwrap)

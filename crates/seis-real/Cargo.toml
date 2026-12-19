@@ -15,4 +15,5 @@ rayon.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
 proptest.workspace = true

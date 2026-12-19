@@ -11,6 +11,7 @@ use seis_growclust::{
     ShallowMode, StationGrids, Stations, TravelTimeGrid, TravelTimeModel, TravelTimeTables,
     VelocityModel, relocate_3d,
 };
+use seis_testsupport::on_threads;
 
 #[test]
 fn three_d_grids_beat_a_one_d_approximation() {
@@ -97,11 +98,9 @@ fn bootstrap_is_thread_independent_and_bounded() {
         s: vec![None; n_sta],
     };
     let run = |threads: usize| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| sc.run(TravelTimeModel::Grids(&grids), &cfg, &opts).unwrap())
+        on_threads(threads, || {
+            sc.run(TravelTimeModel::Grids(&grids), &cfg, &opts).unwrap()
+        })
     };
     let (a, b) = (run(1), run(4));
     assert_eq!(format!("{a:?}"), format!("{b:?}"));
@@ -310,10 +309,10 @@ fn input_checks() {
     assert!(fails(&ok, &cfg, &bad_opts).contains("maxlink"));
     let mut short = ok.clone();
     short.p.pop();
-    assert!(fails(&short, &cfg, &opts).contains("station grids"));
+    assert!(fails(&short, &cfg, &opts).contains("p_grid: must have length"));
     let mut out_of_range = ok.clone();
     out_of_range.s[2] = Some(5);
-    assert!(fails(&out_of_range, &cfg, &opts).contains("out of range"));
+    assert!(fails(&out_of_range, &cfg, &opts).contains("must be below the number of grids"));
     let mut missing = ok.clone();
     missing.p[3] = None;
     assert!(fails(&missing, &cfg, &opts).contains("no travel-time grid"));
@@ -541,7 +540,7 @@ fn transverse_mercator_domain() {
         &GrowClust3DOptions::default(),
     )
     .unwrap_err();
-    assert!(err.to_string().contains("outside the domain"), "{err}");
+    assert!(err.to_string().contains("inside the domain"), "{err}");
     // NonLinLoc's NONE (degrees) is not a frame: a typed error.
     let none = seis_growclust::Projection::from_nll_trans("NONE").unwrap();
     let err = relocate_3d(

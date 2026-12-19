@@ -12,27 +12,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use seis_hspec96::{Boundary, Component, Model, Params, Request, compute};
+use seis_testsupport::oracle::program;
+use seis_testsupport::scratch_dir;
 
 /// The largest difference allowed, relative to the trace's peak.
 const TOLERANCE: f64 = 5e-4;
 
 fn bin_dir() -> Option<PathBuf> {
-    let required = seis_core::env::flag("SEIS_ORACLE");
-    let skip = |why: String| {
-        assert!(!required, "SEIS_ORACLE is on but {why}");
-        eprintln!("skipping: {why}");
-        None
-    };
-    let Some(dir) = std::env::var_os("SEIS_BIN_DIR") else {
-        return skip("SEIS_BIN_DIR is not set".into());
-    };
-    let dir = PathBuf::from(dir);
     for p in ["hprep96", "hspec96", "hpulse96"] {
-        if !dir.join(p).is_file() {
-            return skip(format!("{} not found", dir.join(p).display()));
-        }
+        program(p)?;
     }
-    Some(dir)
+    program("hspec96").map(|p| p.parent().unwrap().to_path_buf())
 }
 
 /// The model96 file of `model` (km, km/s, g/cm³; Q, 0 for none).
@@ -118,9 +108,7 @@ struct Case {
 
 /// Run the original in a fresh directory; the traces in hpulse96's order.
 fn run_original(bin: &Path, case: &Case, name: &str) -> (Vec<(String, f64, Vec<f64>)>, f64) {
-    let dir = std::env::temp_dir().join(format!("seis-hspec96-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_dir(&format!("hspec96-{name}"));
     std::fs::write(dir.join("model.mod"), model96(&case.model)).unwrap();
     let dfile: String = case
         .distances

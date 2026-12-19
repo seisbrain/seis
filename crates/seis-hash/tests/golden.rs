@@ -40,7 +40,7 @@ mod common;
 
 use common::{Event, Flat, Obs, model_paths, synthetic_amp, synthetic_given, tables};
 use seis_hash::{FocalMechanisms, HashParams, TakeoffTable};
-use seis_testsupport::{Fnv, exact_golden, note};
+use seis_testsupport::{Fnv, exact_golden, note, on_threads};
 
 /// The integer and text columns of `out` (the discrete results).
 fn discrete_columns(out: &FocalMechanisms) -> [&[i64]; 11] {
@@ -410,10 +410,6 @@ const GOLDEN: &[(&str, [u64; 2])] = &[
 /// The output of every case, default and legacy mode, after checking that
 /// one thread gives the same as all threads (bit for bit).
 fn run_cases() -> Vec<(&'static str, [FocalMechanisms; 2])> {
-    let one = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap();
     let models: Vec<TakeoffTable> = tables(&model_paths()[..2]);
     let models: Vec<&TakeoffTable> = models.iter().collect();
     cases()
@@ -436,7 +432,7 @@ fn run_cases() -> Vec<(&'static str, [FocalMechanisms; 2])> {
                 let out = run();
                 assert!(!out.strike.is_empty(), "{}: no mechanisms", case.name);
                 assert_eq!(
-                    digest(&one.install(run)),
+                    digest(&on_threads(1, run)),
                     digest(&out),
                     "{} legacy={legacy}: one thread differs from all threads",
                     case.name

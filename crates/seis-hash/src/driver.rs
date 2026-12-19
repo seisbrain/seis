@@ -993,6 +993,7 @@ mod tests {
     use crate::misfit::predicted_sp_ratio;
     use crate::table::TableGrid;
     use crate::testutil::polarities;
+    use seis_testsupport::on_threads;
 
     use ndarray::{Array1, aview1};
 
@@ -1317,14 +1318,7 @@ mod tests {
                 max_mechanisms: 40,
                 ..params()
             };
-            let run = |threads: usize| {
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(threads)
-                    .build()
-                    .unwrap()
-                    .install(|| d.run(&p))
-                    .unwrap()
-            };
+            let run = |threads: usize| on_threads(threads, || d.run(&p)).unwrap();
             let one = run(1);
             assert_eq!(one, run(4));
             assert_eq!(one, run(3));
@@ -1641,7 +1635,7 @@ mod tests {
             if edit == 2 {
                 assert_eq!(
                     err.to_string(),
-                    "offsets must not decrease (offsets[2] = 10 < 12)"
+                    "offsets[2]: must not decrease from 12, got 10"
                 );
             }
         }

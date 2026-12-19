@@ -2,9 +2,8 @@
 //! programs, synthetic datasets and output comparisons.
 //!
 //! Tests that need an oracle (the reference binary, the EXAMPLE data or a
-//! Fortran compiler for the double-precision build) skip with a printed
-//! reason when it is missing, and fail instead when
-//! `SEIS_ORACLE` is on ([`seis_core::env::flag`]).
+//! Fortran compiler for the double-precision build) skip when it is
+//! missing, or fail: see [`seis_testsupport::oracle`].
 #![allow(dead_code)]
 
 pub mod three_d;
@@ -20,6 +19,7 @@ use seis_growclust::{
     Config, DEGKM, Output, Phase, TdifFormat, TravelTimeTable, TravelTimeTables,
     relocate_with_tables,
 };
+use seis_testsupport::oracle::{program, skip};
 
 /// Root of the vendored GrowClust sources.
 pub fn vendor() -> PathBuf {
@@ -29,11 +29,6 @@ pub fn vendor() -> PathBuf {
 /// The small committed fixture (see its control file for how it was made).
 pub fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/small")
-}
-
-/// True when missing oracles must fail the tests.
-pub fn reference_required() -> bool {
-    seis_core::env::flag("SEIS_ORACLE")
 }
 
 /// True when slow tests (Julia oracle runs) are enabled by
@@ -54,24 +49,9 @@ pub fn skip_unless_slow() -> Option<()> {
     }
 }
 
-/// Skip (printing `why`), or fail if `SEIS_ORACLE` is on.
-pub fn skip<T>(why: &str) -> Option<T> {
-    assert!(!reference_required(), "SEIS_ORACLE is on but {why}");
-    eprintln!("skipping: {why}");
-    None
-}
-
 /// The single-precision reference binary (`$SEIS_BIN_DIR/growclust`).
 pub fn oracle() -> Option<PathBuf> {
-    let Some(dir) = std::env::var_os("SEIS_BIN_DIR") else {
-        return skip("SEIS_BIN_DIR is not set");
-    };
-    let p = Path::new(&dir).join("growclust");
-    if p.is_file() {
-        Some(p)
-    } else {
-        skip(&format!("{} not found", p.display()))
-    }
+    program("growclust")
 }
 
 /// The Fortran compiler: `$FC`, else `gfortran` on `PATH`.

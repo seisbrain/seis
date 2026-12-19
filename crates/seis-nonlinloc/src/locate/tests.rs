@@ -1,6 +1,7 @@
 use std::sync::OnceLock;
 
 use ndarray::{Array1, Array3};
+use seis_testsupport::on_threads;
 
 use super::*;
 use crate::grid::GridValues;
@@ -317,13 +318,7 @@ fn deterministic_across_thread_counts_and_batches() {
         .collect();
     let mut cfg = config(oct(), Method::EdtOtWt);
     cfg.keep_scatter = true;
-    let run = |threads: usize| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(|| run_events(&events, g, &cfg, None).unwrap())
-    };
+    let run = |threads: usize| on_threads(threads, || run_events(&events, g, &cfg, None).unwrap());
     let one = run(1);
     let many = run(4);
     assert_eq!(one.len(), 6);
@@ -500,7 +495,10 @@ fn parameter_errors() {
     // offsets are checked by seis_check::check_offsets
     for (bad, want) in [
         (vec![0i64, 3], "must be the number of rows"),
-        (vec![1i64, cols.view().len() as i64], "offsets[0]: must be 0, got 1"),
+        (
+            vec![1i64, cols.view().len() as i64],
+            "offsets[0]: must be 0, got 1",
+        ),
         (vec![], "at least one value"),
     ] {
         let bad_off = Array1::from(bad);

@@ -1325,7 +1325,7 @@ def test_the_kind_column_tells_the_data_apart(dataset):
 
 def test_type_weights_of_minus_nine_are_announced(dataset):
     """A type weight of -9, "data not used" in the user guide, is read as
-    -999 (a weight of 999), as hypoDD reads it: a SeisWarning says so, for
+    -999 (a weight of 999), as hypoDD reads it: a warning says so, for
     the kinds of data given only (-9 for cross-correlation weights in a
     catalog-only run is the guide's idiom and does nothing). Cutoffs of -9
     are none, as documented, and not announced."""

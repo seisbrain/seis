@@ -1,7 +1,7 @@
 ### Changed
 
 - `seis.locate.hypodd` weights differential times by inter-event distance as the original does. Once an iteration of a cluster has succeeded, WDCC and WDCT taper the weights of the pairs they keep: by (1 − (s/WDCC)⁵)⁵ for cross-correlation data and by (1 − (s/WDCT)³)³ for catalog data. Before, they only removed the pairs beyond them. Relocations with distance cutoffs change. On HypoDD's example 2 the median depth difference from the original drops from 47 m to 2 m, and on example 1 the RMS difference drops from 2.1 / 4.0 m to 0.3 / 0.4 m (issue #37).
-- The `DataDroppedWarning` of `seis.locate.hypodd.relocate` and `relocate_tables` also names differential times with a weight above 0 but below 1e-5, which were dropped without one.
+- The warning about dropped differential times (`seis.warnings.DifferentialTimeSkippedWarning`) of `seis.locate.hypodd.relocate` and `relocate_tables` also names differential times with a weight above 0 but below 1e-5, which were dropped without one.
 - The HypoDD reference wrapper (`seis.test.reference.hypodd`) writes its inputs in full (`.17g`), within the line lengths hypoDD and ph2dt read, and gives hypoDD its own event file rather than ph2dt's, which rounds coordinates to 1e-4 degrees. Only origin times, magnitudes and catalog errors, which pass through to the output alone, are still rounded.
 
 ### Fixed

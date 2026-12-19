@@ -4,7 +4,7 @@ that the Rust bindings take.
 
 Precision. The event tables store times as ``datetime64[ns]`` (UTC). ObsPy
 ``UTCDateTime`` values convert exactly (they hold integer nanoseconds);
-Python ``datetime`` values, which the obsplus pydantic models hold, have
+Python ``datetime`` values, which the pydantic models hold, have
 microseconds. Rust takes times as float64 seconds, either since 1970
 (`epoch_seconds()`) or relative to a reference such as the origin
 time (`seconds_since()`). Integer nanoseconds become the float64
@@ -194,7 +194,7 @@ def _checked_ns(values) -> tuple[np.ndarray, np.ndarray]:
     if values and all(
         (type(v) is _dt.datetime and v.tzinfo is None) or v is None for v in values
     ):
-        # Naive datetimes (obsplus pydantic times) at once: pandas reads
+        # Naive datetimes (pydantic times) at once: pandas reads
         # them to the microsecond, over their whole range.
         return _datetime_ns(
             pd.array(values, dtype="datetime64[us]").to_numpy().reshape(shape)
@@ -390,7 +390,7 @@ def pydatetime(ns: int) -> _dt.datetime:
 
 def to_pydatetimes(times) -> list:
     """
-    Naive UTC ``datetime`` objects (as the obsplus pydantic models hold
+    Naive UTC ``datetime`` objects (as the pydantic models hold
     them) of times, rounded to the nearest microsecond; None for NaT.
     """
     ns = epoch_ns(times).ravel()

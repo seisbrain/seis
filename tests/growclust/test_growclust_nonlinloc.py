@@ -15,16 +15,9 @@ from seis.core.grid import station_label, travel_time
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model, layered_to_grid, velocity_grid
 from seis.locate import events_table
-from seis.locate.growclust import (
-    MissingStationWarning,
-    relocate,
-    relocate_tables,
-)
-from seis.locate.nonlinloc import (
-    GridFailedWarning,
-    travel_time_angle_grids,
-    travel_time_grids,
-)
+from seis.locate.growclust import relocate, relocate_tables
+from seis.locate.nonlinloc import travel_time_angle_grids, travel_time_grids
+from seis.warnings import GridFailedWarning, MissingStationWarning
 
 #: The frame of the medium below: the dataset's (36°N 117°W, rotated 20°)
 #: in NonLinLoc's TRANS_MERC.

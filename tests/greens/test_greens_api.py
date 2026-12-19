@@ -26,6 +26,7 @@ from obspy.core.event import (
 from seis import greens, source
 from seis.core._mechanism import tensor_from_planes
 from seis.greens._source import event_origin, event_source
+from seis.warnings import CoarseStoreWarning, SeisWarning, ShortSourceWarning
 
 T = obspy.UTCDateTime(2020, 1, 1)
 
@@ -137,7 +138,7 @@ def test_the_origin_of_an_event_as_a_source():
     assert event_origin(ev) is last  # the first mechanism's tensor's origin
     ev.preferred_focal_mechanism_id = of_middle.resource_id
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.GreensWarning)
+        warnings.simplefilter("ignore", SeisWarning)
         s = event_source(ev)
         sta = stations([0.1], [0.21])  # 1.1 km from the middle origin
         g = greens.basis_seismograms(small_store(), ev, sta, elements=["Mrr"])
@@ -236,7 +237,7 @@ def test_a_centroid_events_basis_has_the_same_timing():
     )
     ev = Event(origins=[centroid], focal_mechanisms=[FocalMechanism(moment_tensor=mt)])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.GreensWarning)
+        warnings.simplefilter("ignore", SeisWarning)
         g = greens.basis_seismograms(
             store,
             ev,
@@ -357,7 +358,7 @@ def test_event_seismograms_equal_source_seismograms():
     src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=[1e15, -1e15, 0, 0, 0, 0])
     sta = stations([0.01], [0.0])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+        warnings.simplefilter("ignore", CoarseStoreWarning)
         a = greens.seismograms(small_store(), obspy.Catalog([ev]), sta)
         b = greens.seismograms(small_store(), src, sta)
     for x, y in zip(a, b, strict=True):
@@ -367,7 +368,7 @@ def test_event_seismograms_equal_source_seismograms():
 # ------------------------------------------------------------- functions
 
 
-@pytest.mark.filterwarnings("ignore::seis.greens.ShortSourceWarning")
+@pytest.mark.filterwarnings("ignore::seis.warnings.ShortSourceWarning")
 def test_source_time_functions_and_forces():
     store = small_store()
     out = _rows(store, source_time_function=[25.0, 25.0], stf_sampling_rate=50.0)
@@ -390,7 +391,7 @@ def test_source_time_functions_and_forces():
     )
     sta = stations([0.018], [0.0])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.GreensWarning)
+        warnings.simplefilter("ignore", SeisWarning)
         a = greens.seismograms(store, src, sta, interpolation="nearest")
         b = greens.seismograms(store, ramp, sta, interpolation="nearest")
     for x, y in zip(a, b, strict=True):
@@ -451,7 +452,7 @@ def test_grouping():
     store = small_store()
     rows = {"distance": 1000.0, "azimuth": [0.0, 90.0, 45.0], "interpolation": "linear"}
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+        warnings.simplefilter("ignore", CoarseStoreWarning)
         out = _rows(store, **rows, group=[5, 2, 5])
         one = _rows(store, **rows)
         rt = _rows(store, **rows, group=[5, 2, 5], components="ZRT")
@@ -465,9 +466,9 @@ def test_grouping():
 
 def test_warnings():
     store = small_store()
-    with pytest.warns(greens.CoarseStoreWarning, match="quarter"):
+    with pytest.warns(CoarseStoreWarning, match="a tenth of the shortest S"):
         _rows(store, distance=1000.0, interpolation="linear")
-    with pytest.warns(greens.CoarseStoreWarning):
+    with pytest.warns(CoarseStoreWarning):
         _rows(
             store,
             distance=1000.0,
@@ -475,10 +476,21 @@ def test_warnings():
             source_time_function="triangle",
             duration=1.0,
         )
-    with pytest.warns(greens.ShortSourceWarning, match="shorter"):
-        _rows(store, source_time_function="triangle", duration=0.05)
+    # The shortest S wavelength at 5 Hz is 692.8 m.
+    args = {"distance": 10.0, "interpolation": "linear"}
+    with pytest.warns(CoarseStoreWarning):
+        _rows(small_store(distances=[0.0, 70.0]), **args)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        _rows(small_store(distances=[0.0, 69.0]), **args)
+    # The store's max_frequency is 5 Hz.
+    for name, duration in (("triangle", 0.39), ("boxcar", 0.39), ("brune", 0.19)):
+        with pytest.warns(ShortSourceWarning, match="too short"):
+            _rows(store, source_time_function=name, duration=duration)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _rows(store, source_time_function="triangle", duration=0.4)
+        _rows(store, source_time_function="brune", duration=0.2)
         _rows(store)  # nearest: no warning
         # A model without S velocities gives no coarse warning.
         b = store.blocks()[0]
@@ -528,7 +540,7 @@ def test_gaps_between_blocks():
     whole = small_store(distances=[0.0, 1000.0, 2000.0, 3000.0])
     joined = greens.concat([a, b])
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+        warnings.simplefilter("ignore", CoarseStoreWarning)
         # Between the blocks: corners from both.
         out = _rows(joined, distance=1500.0, interpolation="linear")
         both = _rows(
@@ -561,7 +573,7 @@ def test_basis_options():
     with pytest.raises(ValueError, match="location"):
         greens.basis_seismograms(store, (0.0, 0.0), sta)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+        warnings.simplefilter("ignore", CoarseStoreWarning)
         g = greens.basis_seismograms(
             store, (0.0, 0.0, 3500.0), sta, elements=["Fz"], quantity="velocity"
         )

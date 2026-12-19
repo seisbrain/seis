@@ -21,9 +21,8 @@ import xarray as xr
 
 from seis._seis import taup as _taup
 from seis.citations import cite
-from seis.core import geo
+from seis.core import _warn, geo
 from seis.core import grid as G
-from seis.core import warnings as aw
 from seis.core._params import Defaults, reject_unknown
 from seis.core.proj import Projection, as_projection
 from seis.core.select import usable_origins
@@ -36,11 +35,7 @@ from seis.core.stations import (
 from seis.core.tables import to_tables
 from seis.core.times import from_seconds
 from seis.core.velocity import check_layered_model, is_layered, layer_nodes, require_1d
-from seis.taup._warnings import (
-    DepthClampedWarning,
-    EventSkippedWarning,
-    PhaseSkippedWarning,
-)
+from seis.warnings import DepthClampedWarning, EventSkippedWarning, PhaseSkippedWarning
 
 DEFAULTS = Defaults(_taup.DEFAULTS)
 """
@@ -281,7 +276,7 @@ def _grid_phases(grid_phases) -> dict[str, list[str]]:
 
 
 def _warn_skipped(skipped) -> None:
-    aw.warn_events(
+    _warn.warn_events(
         PhaseSkippedWarning,
         "left out, as the model cannot have them or their arrivals cannot be computed",
         [f"{name} ({reason})" for name, reason in skipped],
@@ -413,7 +408,7 @@ def travel_times_arrays(
 def _event_rows(catalog):
     """The events' reference origins with a time, position and depth."""
     ref, usable, _ = usable_origins(to_tables(catalog, read_picks=False))
-    aw.warn_events(
+    _warn.warn_events(
         EventSkippedWarning,
         "left out (no reference origin with a time, latitude, longitude and depth)",
         ref.loc[~usable, "event_id"],
@@ -462,7 +457,7 @@ class _Pairs:
         depth = ref["depth"].to_numpy(dtype=np.float64)[e]
         source_depth = depth + top[s]
         above = source_depth < 0
-        aw.warn_events(
+        _warn.warn_events(
             DepthClampedWarning,
             "above the model's top, moved down to it",
             ref["event_id"].iloc[np.unique(e[above])],
@@ -1358,7 +1353,7 @@ def travel_time_grids(
         (`seis.core.grid.station_label()`), at the first channel's receiver
         (elevation less burial depth; missing ones count as 0); a label
         whose channels or epochs are at different positions gives a
-        `seis.core.warnings.StationPositionWarning`.
+        `seis.warnings.StationPositionWarning`.
     velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
         The model, as for `travel_times_arrays()`.
     projection : Projection or str, optional

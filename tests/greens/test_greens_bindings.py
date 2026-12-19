@@ -14,6 +14,7 @@ from seis._seis import greens as _g
 from seis._seis.common import _data_address
 
 from seis import greens
+from seis.warnings import SeisWarning
 
 D = np.array([0.0, 1000.0, 2000.0])
 SD = np.array([3000.0])
@@ -241,7 +242,7 @@ def test_fuzz_synthesize(data):
 def test_fuzz_public_api(data):
     store = small_store()
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.GreensWarning)
+        warnings.simplefilter("ignore", SeisWarning)
         _quiet(
             greens.seismograms_arrays,
             store,

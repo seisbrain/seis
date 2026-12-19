@@ -35,7 +35,7 @@ fuzz_target!(|data: &[u8]| {
         }
     };
     let dt = b.f64(1e-4, 1.0);
-    if let Ok(w) = stf.weights(dt) {
+    if let Ok(w) = stf.weights(dt, b.below(4)) {
         assert!(!w.is_empty());
         assert!(w.iter().all(|v| v.is_finite()));
     }

@@ -22,6 +22,7 @@ import seis.locate.nonlinloc as nll
 import seis.test as stest
 import seis.waveform as wf
 from seis import core
+from seis.exceptions import _SelfTestFailed, _SelfTestSkipped
 from seis.test import _selftest
 
 _SPEC = importlib.util.find_spec("seisbench")
@@ -95,7 +96,7 @@ def test_verbose_prints_each_check_and_the_link(capsys):
         raise RuntimeError("boom")
 
     def skipped(data):
-        raise _selftest._Skip("skipped (optional): not here")
+        raise _SelfTestSkipped("skipped (optional): not here")
 
     checks = (("first", ok), ("second", failing), ("third", skipped))
     with pytest.MonkeyPatch.context() as mp:
@@ -350,7 +351,7 @@ def test_a_console_that_cannot_show_the_text(monkeypatch):
 def test_short_errors():
     assert _selftest._short(ValueError()) == "ValueError"
     assert _selftest._short(ValueError("one\ntwo")) == "ValueError: one"
-    assert _selftest._short(_selftest._Failed("wrong")) == "wrong"
+    assert _selftest._short(_SelfTestFailed("wrong")) == "wrong"
     long = _selftest._short(ValueError("x" * 200))
     assert len(long) == 100 and long.endswith("...")
 

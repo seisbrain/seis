@@ -18,7 +18,7 @@ which returns the kind of catalog it was given in every program::
             catalog, tables, {"origins": origins, "arrivals": arrivals}
         )
 
-Kinds: ObsPy (a ``Catalog`` or ``Event``), obsplus pydantic (a
+Kinds: ObsPy (a ``Catalog`` or ``Event``), pydantic (a
 ``schema.Catalog``, or a ``schema.Event`` for one Event) or tables
 (`EventTables`). A catalog API returns the kind it was given:
 ObsPy in, ObsPy out; pydantic in, pydantic out; tables in, tables out.
@@ -44,7 +44,7 @@ shares nothing with it, and an ObsPy input loses in pydantic the fields
 obsplus cannot hold (see below); a tables input they build from the
 tables. A single input Event gives an Event, of either object kind.
 
-The tables hold every field of the obsplus pydantic schema except those in
+The tables hold every field of the pydantic schema except those in
 `seis.core._schema.UNREPRESENTED` (the catalog's own attributes, the
 ids and creation info of comments, and the derived ``seed_string``); those
 are lost only when objects are built from tables. ObsPy fields that
@@ -92,8 +92,7 @@ import pandas as pd
 from obspy.core import event as _ev
 
 import seis
-from seis.core import _frozen, _objects
-from seis.core import warnings as aw
+from seis.core import _frozen, _objects, _warn
 from seis.core._keys import id_string, id_strings, is_pydantic, isin, keys
 from seis.core._schema import (
     ENUMS,
@@ -103,6 +102,7 @@ from seis.core._schema import (
     empty_table,
 )
 from seis.core.times import _checked_ns, to_datetime64
+from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
 
 #: Preferred-object columns of the events table, by table name.
 PREFERRED = {
@@ -228,7 +228,7 @@ class EventTables:
     seis's own fields (named above) are not in QuakeML:
     ObsPy objects hold them in ``extra`` (namespace
     ``https://seisbrain.github.io/seis``, written to QuakeML as elements of
-    it), obsplus pydantic objects as a comment ``"seis:<name>=<value>"``.
+    it), pydantic objects as a comment ``"seis:<name>=<value>"``.
     Names follow obsplus (``picks_to_df``, ``arrivals_to_df``,
     ``events_to_df``), and ``seis.core.tables.SCHEMAS`` lists every column
     of every table.
@@ -509,7 +509,7 @@ def concat_tables(tables) -> EventTables:
     Parameters
     ----------
     tables : iterable
-        Anything `to_tables()` reads, each (`EventTables`, ObsPy or obsplus
+        Anything `to_tables()` reads, each (`EventTables`, ObsPy or
         pydantic catalogs), such as the catalogs of monthly files. Catalogs
         are read with ``need_origin=False``: an event keeps its usable rows
         when its preferred origin is left out.
@@ -933,16 +933,16 @@ def _finish(
     repeats = [text for e, text in repeats if e not in gone]
     out_of_range = [text for e, text in out_of_range if e not in gone]
     if repeats:
-        aw.warn_events(
-            aw.DuplicateWarning,
+        _warn.warn_events(
+            DuplicateWarning,
             "repeat a resource id within their event; the first of each is kept, "
             "the others are left out of the tables",
             repeats,
             noun="object(s)",
         )
     if gone:
-        aw.warn_events(
-            aw.EventSkippedWarning,
+        _warn.warn_events(
+            EventSkippedWarning,
             f"are left out of the tables ({'; '.join(reasons)})",
             [e for ids in reasons.values() for e in ids],
         )
@@ -955,7 +955,7 @@ def _finish(
     parts = []
     if out_of_range:
         parts.append(
-            aw.warning_message(
+            _warn.warning_message(
                 f"have times outside {_RANGE_TEXT} and are left out of the tables",
                 out_of_range,
                 noun="pick(s) or origin(s)",
@@ -963,14 +963,14 @@ def _finish(
         )
     if blanked:
         parts.append(
-            aw.warning_message(
+            _warn.warning_message(
                 f"have times ({', '.join(blanked)}) outside {_RANGE_TEXT}, stored "
                 "as missing",
                 [e for ids in blanked.values() for e in ids],
             )
         )
     if parts:
-        aw.warn(aw.TimeOutOfRangeWarning, "; ".join(parts))
+        _warn.warn(TimeOutOfRangeWarning, "; ".join(parts))
     return frames
 
 
@@ -1113,7 +1113,7 @@ def object_kind(obj) -> str:
     if isinstance(obj, EventTables | Mapping):
         return "tables"
     raise TypeError(
-        "expected an ObsPy or obsplus pydantic Catalog or Event, EventTables, or a "
+        "expected an ObsPy or pydantic Catalog or Event, EventTables, or a "
         f"mapping of DataFrames, not {type(obj).__name__}"
     )
 
@@ -1140,12 +1140,12 @@ def to_tables(obj, *, need_origin: bool = True, read_picks: bool = True) -> Even
 
     Parameters
     ----------
-    obj : EventTables, Mapping, or an ObsPy or obsplus pydantic Catalog or Event
+    obj : EventTables, Mapping, or an ObsPy or pydantic Catalog or Event
         `EventTables` (returned as is, whatever the options), a mapping of
         table names to DataFrames (normalized; e.g. ``{"events":
         obsplus.events_to_df(cat), "picks": obsplus.picks_to_df(cat)}``, where
         an ``events_to_df``-style events table also gives the origins and
-        magnitudes), an obsplus pydantic Catalog or Event, or an ObsPy Catalog
+        magnitudes), a pydantic Catalog or Event, or an ObsPy Catalog
         or Event (read directly, without obsplus extractors; the input is
         never modified).
     need_origin : bool, default True
@@ -1253,7 +1253,7 @@ def to_catalog(obj):
 
     Parameters
     ----------
-    obj : EventTables, Mapping, or an ObsPy or obsplus pydantic Catalog or Event
+    obj : EventTables, Mapping, or an ObsPy or pydantic Catalog or Event
         Anything `to_tables()` accepts.
 
     Returns
@@ -1287,7 +1287,7 @@ def to_obspy(obj):
 
     Parameters
     ----------
-    obj : EventTables, Mapping, or an ObsPy or obsplus pydantic Catalog or Event
+    obj : EventTables, Mapping, or an ObsPy or pydantic Catalog or Event
         Anything `to_tables()` accepts.
 
     Returns
@@ -1302,11 +1302,12 @@ def to_obspy(obj):
 
 def to_pydantic(obj):
     """
-    An obsplus pydantic catalog of any catalog input.
+    A pydantic catalog of any catalog input.
 
-    The result holds every field obsplus holds and is made without validation.
-    Use it, not ``obsplus.events.schema.Catalog.model_validate(obspy_catalog)``,
-    to make a pydantic catalog of an ObsPy one: obsplus's validators write into
+    Its classes are seis's, with the names and fields of obsplus's (of an
+    obsplus catalog they stay obsplus's). It is made without validation.
+    Use it, not obsplus's ``Catalog.model_validate(obspy_catalog)``, to
+    make a pydantic catalog of an ObsPy one: obsplus's validators write into
     the ObsPy input (``seed_string`` onto every ``WaveformStreamID``, with
     ObsPy's ``Setting attribute "seed_string"`` warning) and reject valid
     QuakeML (None location codes, objects without ids). The result shares
@@ -1317,13 +1318,13 @@ def to_pydantic(obj):
 
     Parameters
     ----------
-    obj : EventTables, Mapping, or an ObsPy or obsplus pydantic Catalog or Event
+    obj : EventTables, Mapping, or an ObsPy or pydantic Catalog or Event
         Anything `to_tables()` accepts.
 
     Returns
     -------
-    obsplus pydantic Catalog or Event
-        An obsplus pydantic ``Catalog`` (an ``Event`` for one Event).
+    pydantic Catalog or Event
+        A pydantic ``Catalog`` (an ``Event`` for one Event).
 
     Raises
     ------
@@ -1332,7 +1333,7 @@ def to_pydantic(obj):
 
     Warns
     -----
-    seis.core.warnings.EventSkippedWarning
+    EventSkippedWarning
         Events with an origin without a time are left out, with one warning.
     """
     return _converted(obj, "pydantic")
@@ -1421,7 +1422,7 @@ def new_station_magnitudes(program: str, **columns) -> pd.DataFrame:
     """
     New station magnitudes made by ``program``, as rows of the ``"events"``
     results of `output_results()`: one row per event, its ``event_id`` and
-    a ``station_magnitudes`` cell (a tuple of obsplus pydantic
+    a ``station_magnitudes`` cell (a tuple of pydantic
     ``StationMagnitude``), which are appended to the event's station
     magnitudes.
 
@@ -1462,7 +1463,7 @@ def _text(values, n: int) -> list:
 def magnitude_contributions(station_magnitude_id, weight=None, residual=None) -> tuple:
     """
     One magnitude's ``station_magnitude_contributions`` cell (a
-    magnitudes column of `new_rows()`): a tuple of obsplus pydantic
+    magnitudes column of `new_rows()`): a tuple of pydantic
     ``StationMagnitudeContribution``, one per id of
     ``station_magnitude_id``, with its ``weight`` and ``residual`` (arrays
     as long, NaN or None for none).
@@ -1733,7 +1734,7 @@ def update_children(source, name: str, changes: Mapping[str, Mapping[str, Callab
     Parameters
     ----------
     source : Catalog or Event
-        An ObsPy or obsplus pydantic catalog or event, which is not changed.
+        An ObsPy or pydantic catalog or event, which is not changed.
     name : str
         The list of the events the objects are in (``"picks"``, ...).
     changes : mapping
@@ -1798,7 +1799,7 @@ def _output(source, tables: EventTables, results, output: str):
             and origins["time"].isna().any()
         ):
             raise ValueError(
-                "new origins without a time cannot be obsplus pydantic origins, "
+                "new origins without a time cannot be pydantic origins, "
                 "which require one; pass an ObsPy catalog or EventTables"
             )
         combined = _attach(tables, results)
@@ -1826,7 +1827,7 @@ def _attach_objects(source, combined: EventTables, results, output: str):
                 "are its own); arrivals of other origins: "
                 f"{new['arrivals'].loc[orphans, 'resource_id'].iloc[:5].tolist()}"
             )
-    k = _objects.kit(output)
+    k = _objects.kit(output, source)
     children = _objects.build_children(
         EventTables._trusted({n: df for n, df in new.items() if n != "events"}), k
     )
@@ -1842,7 +1843,7 @@ def _attach_objects(source, combined: EventTables, results, output: str):
         events, event_keys, skipped = _objects.convert_events(events, event_keys, k)
         if single and not events:
             raise ValueError(
-                "the event has an origin without a time, which obsplus pydantic "
+                "the event has an origin without a time, which pydantic "
                 "origins require; use to_catalog or to_tables"
             )
         _objects.warn_untimed(skipped)

@@ -25,13 +25,13 @@ import pandas as pd
 import xarray as xr
 
 from seis._seis import hypodd as _hypodd
-from seis.core import warnings as aw
+from seis.core import _warn
 from seis.core._relative import check_differential_times
 from seis.core.select import PHASE_CODES, phase_codes
 from seis.core.velocity import layered_model
 from seis.io._ids import integer_ids
 from seis.io._source import open_source, write_text
-from seis.locate.hypodd._warnings import DataDroppedWarning, MissingStationWarning
+from seis.warnings import DifferentialTimeSkippedWarning, MissingStationWarning
 
 
 def _parsed(parse, path, text, *args):
@@ -216,7 +216,7 @@ def read_phase(
     """
     codes = [str(c) for c in stations["code"]]
     d = _parsed(_hypodd.parse_phase, path, text, codes)
-    aw.warn_events(
+    _warn.warn_events(
         MissingStationWarning,
         "without coordinates, dropped",
         d["unknown_stations"],
@@ -591,7 +591,7 @@ def read_inputs(path) -> dict:
 
     Warns
     -----
-    DataDroppedWarning
+    DifferentialTimeSkippedWarning
         Cross-correlation times of unknown origin time correction (OTC
         -999), dropped as hypoDD drops them.
 
@@ -700,8 +700,8 @@ def read_inputs(path) -> dict:
         if otc.isna().any():
             unknown = otc.isna().to_numpy()
             pairs = cc.loc[unknown, ["id_1", "id_2"]].drop_duplicates()
-            aw.warn(
-                DataDroppedWarning,
+            _warn.warn(
+                DifferentialTimeSkippedWarning,
                 f"{int(unknown.sum())} cross-correlation time(s) of "
                 f"{len(pairs)} event pair(s) with an unknown origin time "
                 "correction (OTC -999) dropped, as hypoDD drops them",

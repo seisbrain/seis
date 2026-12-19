@@ -25,7 +25,7 @@ from seis.core import _frozen, select, times
 from seis.core import _objects as O
 from seis.core import _relative as relative
 from seis.core import tables as T
-from seis.core import warnings as aw
+from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
 
 
 def _phase_rule(hints) -> np.ndarray:
@@ -260,14 +260,14 @@ class TestReadPicks:
         cat = _catalog(read_far=True)
         cat.events[0].magnitudes.append(cat.events[0].magnitudes[0].copy())
         with (
-            pytest.warns(aw.EventSkippedWarning, match="smi:fp/1"),
-            pytest.warns(aw.DuplicateWarning, match="magnitudes"),
+            pytest.warns(EventSkippedWarning, match="smi:fp/1"),
+            pytest.warns(DuplicateWarning, match="magnitudes"),
         ):
             t = T.to_tables(cat, read_picks=False)
         assert t.events["event_id"].tolist() == ["smi:fp/0"]
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
-            with pytest.warns(aw.TimeOutOfRangeWarning):
+            warnings.simplefilter("error", EventSkippedWarning)
+            with pytest.warns(TimeOutOfRangeWarning):
                 t = T.to_tables(cat, read_picks=False, need_origin=False)
         assert len(t.events) == 2
 

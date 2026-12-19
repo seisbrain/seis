@@ -13,7 +13,7 @@ from seis import greens
 store = greens.wholespace.compute(
     vp=6000.0, vs=3464.0, density=2700.0,   # m/s, m/s, kg/m³
     source_depths=[9000.0, 9500.0, 10000.0, 10500.0, 11000.0],   # m
-    distances=list(range(0, 20001, 500)),                        # m
+    distances=list(range(0, 20001, 250)),                        # m
     sampling_rate=50.0,
 )
 store
@@ -38,10 +38,13 @@ Two engines compute stores of layered, attenuating models with the same model ta
 ## Compute seismograms
 
 ```{python}
+from seis import examples
+
 event = greens.source(
     latitude=0.0, longitude=0.0, depth=10000.0, time="2024-01-01T00:00:00",
-    moment_tensor=[0.0, 1e15, -1e15, 0.0, 0.0, 0.0],   # Mrr Mtt Mpp Mrt Mrp Mtp, N·m
-    source_time_function="triangle", duration=1.0,
+    # Mrr Mtt Mpp Mrt Mrp Mtp (N·m), of strike 30°, dip 60°, rake 90°
+    moment_tensor=1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0),
+    source_time_function="brune", duration=1.0,
 )
 stations = pd.DataFrame({
     "network": "XX", "station": ["NEAR", "FAR"],
@@ -52,8 +55,21 @@ st
 ```
 
 ```{python}
-#| fig-cap: "Velocity at two stations (vertical, north, east)"
-st.plot();
+#| code-fold: true
+#| code-summary: "Plot the seismograms"
+#| fig-cap: "Velocity at two stations, each trace at its own scale. P and S are the two pulses."
+import matplotlib.pyplot as plt
+import obspy
+
+origin = obspy.UTCDateTime("2024-01-01T00:00:00")
+fig, axes = plt.subplots(3, 2, sharex=True, figsize=(8, 5), layout="constrained")
+for tr, ax in zip(st, axes.T.flat, strict=True):
+    ax.plot(tr.times(reftime=origin), tr.data)
+    ax.set_ylabel(f"{tr.stats.channel[-1]} (m/s)")
+for ax, station in zip(axes[0], stations["station"], strict=True):
+    ax.set_title(station)
+for ax in axes[-1]:
+    ax.set_xlabel("Time after the origin (s)")
 ```
 
 `sources` is a `greens.source(...)`, an ObsPy `Event` (its moment tensor, or a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid), or a list or `Catalog` of them, whose seismograms are summed. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
@@ -69,7 +85,7 @@ st.plot();
 
 : Seismogram keywords {tbl-colwidths="[25,75]"}
 
-`greens.CoarseStoreWarning` means the grid is too coarse for linear interpolation at the store's `max_frequency` (arrivals at neighbouring nodes more than a quarter period apart): use a finer grid, `interpolation="nearest"`, or a longer source time function. `greens.ShortSourceWarning` means a source time function is shorter than 1/`max_frequency`, so the seismograms hold frequencies the store does not.
+`seis.warnings.CoarseStoreWarning` means the grid is too coarse for linear interpolation: its nodes are more than a tenth of an S wavelength apart at the store's `max_frequency`, or at the inverse of the shortest source duration if that is lower. Use a finer grid, `interpolation="nearest"`, or a longer source time function. `seis.warnings.ShortSourceWarning` means a source time function is too short for the store (a triangle or boxcar below 2/`max_frequency`, others below 1/`max_frequency`), so the seismograms hold frequencies the store does not.
 
 ## Invert for a moment tensor
 
@@ -84,6 +100,8 @@ basis.sizes
 ```
 
 ## Keep a store
+
+Stores are written as zarr, which needs [`seis[io]`](io.qmd#install-the-optional-formats).
 
 ```{python}
 #| code-fold: true

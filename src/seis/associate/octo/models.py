@@ -514,7 +514,7 @@ def station_tables(
 
     Warns
     -----
-    seis.core.warnings.StationPositionWarning
+    StationPositionWarning
         For stations whose channels are at different positions.
 
     Examples

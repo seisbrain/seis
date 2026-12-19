@@ -89,10 +89,12 @@ The table holds only the pairs measured. One `MissingWaveformWarning` counts the
 ```{python}
 import warnings
 
+import seis.warnings as sw
+
 partial = seis.Stream([tr for tr in filtered
                         if tr.stats.station != "S003" or tr.stats.channel == "HHZ"])
 with warnings.catch_warnings(record=True) as caught:
-    warnings.simplefilter("always", wf.MissingWaveformWarning)
+    warnings.simplefilter("always", sw.MissingWaveformWarning)
     narrow = wf.correlation_differential_times(catalog, partial, max_lag=0.05)
 print(f"{len(ct)} tried, {len(narrow)} measured")
 print(*(str(w.message) for w in caught))
@@ -103,7 +105,7 @@ Most of the rest come back with the default ±0.3 s. A lag found only by a wider
 ```{python}
 key = ["event_id_1", "event_id_2", "network", "station", "phase"]
 with warnings.catch_warnings():
-    warnings.simplefilter("ignore", wf.MissingWaveformWarning)  # counted above
+    warnings.simplefilter("ignore", sw.MissingWaveformWarning)  # counted above
     wide = wf.correlation_differential_times(catalog, partial)
 recovered = wide.merge(narrow[key], on=key, how="left", indicator=True).query(
     "_merge == 'left_only'")

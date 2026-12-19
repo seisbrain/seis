@@ -14,6 +14,7 @@ import seis
 import seis.pick as ap
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
+from seis.warnings import PickSkippedWarning, StationSkippedWarning
 
 PICK_COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(ap.EXTRA_COLUMNS)
 
@@ -176,7 +177,7 @@ def test_ar_aic_groups_and_skips():
         tr.stats.channel = tr.stats.channel.replace("N", "1").replace("E", "2")
     st[1].stats.starttime += 0.5  # trimmed to the common span
     st += Stream([trace("HHZ", onset_signal(3), station="C")])  # no horizontals
-    with pytest.warns(ap.StationSkippedWarning, match=r"1 station\(s\).*XX\.C\.\.HH\?"):
+    with pytest.warns(StationSkippedWarning, match=r"1 station\(s\).*XX\.C\.\.HH\?"):
         df = ap.ar_aic(st, s_pick=False)
     assert df["phase_hint"].tolist() == ["P"] and df["station"].tolist() == ["A"]
     rates = st[:3].copy()
@@ -184,7 +185,7 @@ def test_ar_aic_groups_and_skips():
     grid = st[:3].copy()
     grid[1].stats.starttime += 0.005  # half a sample
     for bad in (rates, grid):
-        with pytest.warns(ap.StationSkippedWarning, match="sampling rates or sample"):
+        with pytest.warns(StationSkippedWarning, match="sampling rates or sample"):
             assert ap.ar_aic(bad).empty
 
 
@@ -212,7 +213,7 @@ def test_ar_aic_keeps_every_recording():
     for tr in second:
         tr.stats.starttime += 3600
     lonely = Stream([trace("HHZ", onset_signal(6), station="A", start=T0 + 7200)])
-    with pytest.warns(ap.StationSkippedWarning, match="at the same time"):
+    with pytest.warns(StationSkippedWarning, match="at the same time"):
         df = ap.ar_aic(first + second + lonely)
     p = np.sort(seconds(df[df["phase_hint"] == "P"]))
     np.testing.assert_allclose(p, [25.0, 3625.0], atol=0.1)
@@ -236,7 +237,7 @@ def test_refine_without_trace_or_minimum(stream):
     lost = picks.copy()
     lost.loc[0, "station"] = "NOPE"
     lost.loc[1, "time"] = pd.Timestamp("2030-01-01")
-    with pytest.warns(ap.PickSkippedWarning, match=r"2 pick\(s\)"):
+    with pytest.warns(PickSkippedWarning, match=r"2 pick\(s\)"):
         out = ap.refine(stream, lost)
     assert out.loc[0, "time"] == lost.loc[0, "time"]
     flat = Stream([trace("HHZ", np.ones(6000), station=s) for s in ("A", "B")])
@@ -261,7 +262,7 @@ def test_refine_finds_traces_as_polarity_does():
         }
     ).astype({"time": "datetime64[ns]"})
     named = ap.refine(st, base.iloc[:2].assign(channel=["HHZ", "HHN"]))
-    with pytest.warns(ap.PickSkippedWarning, match=r"1 pick\(s\).*XX\.A\.\."):
+    with pytest.warns(PickSkippedWarning, match=r"1 pick\(s\).*XX\.A\.\."):
         blank = ap.refine(st, base.assign(channel=""))
     np.testing.assert_allclose(seconds(blank.iloc[:2]), [25.0, 40.0], atol=0.02)
     pd.testing.assert_series_equal(blank["time"].iloc[:2], named["time"])

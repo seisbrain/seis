@@ -19,15 +19,14 @@ from hash_helpers import (
     sp_ratios,
     true_origins,
 )
-from obsplus.events import schema as sc
 from obspy import Catalog
 from obspy.core.event import Event, Origin, ResourceIdentifier
 from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable
 
+from seis.core import _pydantic as sc
 from seis.core import tables as T
 from seis.core import to_obspy
-from seis.core import warnings as aw
 from seis.core.stations import channel_table
 from seis.core.tables import EventTables, stream_ids, to_tables
 from seis.core.traveltime import first_arrival
@@ -36,19 +35,22 @@ from seis.examples import double_couple_tensor, make_synthetic, radiation
 from seis.source.hash import (
     DEFAULTS,
     STATUS,
-    DepthClampedWarning,
-    EventSkippedWarning,
-    HashWarning,
-    MechanismFailedWarning,
-    MissingRayWarning,
-    MissingStationWarning,
-    RatioSkippedWarning,
     focal_mechanism_inputs,
     focal_mechanisms,
     focal_mechanisms_arrays,
     takeoff_table,
 )
 from seis.source.hash._catalog import MISSING_RAY_HINT, collect
+from seis.warnings import (
+    DepthClampedWarning,
+    DuplicateWarning,
+    EventSkippedWarning,
+    MechanismFailedWarning,
+    MissingRayWarning,
+    MissingStationWarning,
+    RatioSkippedWarning,
+    SeisWarning,
+)
 
 MECHANISM = (30.0, 60.0, 90.0)
 #: Largest rotation (degrees) of a recovered mechanism from the truth: the
@@ -348,7 +350,7 @@ def test_sp_ratios(dataset):
             "sp_ratio": [-1.0, 0.0, np.nan, 2.0, 3.0],
         }
     )
-    with pytest.warns(HashWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         cat = focal_mechanisms(
             dataset.catalog,
             dataset.inventory,
@@ -387,7 +389,7 @@ def test_polarities_at_unknown_stations_warn(dataset):
         out = focal_mechanisms(
             dataset.catalog[:2], stations[~gone], dataset.model, n_trials=2
         )
-    assert len(record) == 1 and issubclass(record[0].category, aw.MissingStationWarning)
+    assert len(record) == 1 and issubclass(record[0].category, MissingStationWarning)
     assert str(record[0].message) == (
         f"{n_picks} observation(s) at stations without coordinates left out: "
         "XX.S000, XX.S001"
@@ -629,9 +631,9 @@ def test_repeated_pick_ids_keep_the_first(dataset):
     want = mechanisms(focal_mechanisms(dataset.catalog[:2], *args, n_trials=6))
     cat = to_obspy(dataset.catalog)[:2]
     cat[0].picks.append(cat[0].picks[0].copy())
-    with pytest.warns(aw.DuplicateWarning, match="repeat a resource id") as rec:
+    with pytest.warns(DuplicateWarning, match="repeat a resource id") as rec:
         out = focal_mechanisms(cat, *args, n_trials=6)
-    assert not any(issubclass(w.category, HashWarning) for w in rec)
+    assert {w.category for w in rec} == {DuplicateWarning}  # nothing else
     assert all(want) and mechanisms(out) == want
 
 
@@ -655,7 +657,7 @@ def test_results_do_not_depend_on_other_events(dataset):
 
 def test_input_and_output_kinds(dataset):
     """
-    ObsPy, obsplus pydantic and table inputs give the same mechanisms, as
+    ObsPy, pydantic and table inputs give the same mechanisms, as
     the input's kind.
     """
     args = (dataset.inventory, dataset.model)
@@ -704,23 +706,10 @@ def test_repeated_events_get_the_same_result(dataset):
     assert "S/P ratios" in first[0][3]
 
 
-def test_warnings_are_shared_kinds():
-    assert issubclass(HashWarning, aw.SeisWarning)
-    assert issubclass(EventSkippedWarning, aw.EventSkippedWarning)
-    assert issubclass(MechanismFailedWarning, HashWarning)
-    # A quality failure is not a location failure.
-    assert not issubclass(MechanismFailedWarning, aw.LocationFailedWarning)
-    assert issubclass(DepthClampedWarning, aw.DepthClampedWarning)
-    assert issubclass(MissingStationWarning, aw.MissingStationWarning)
-    assert issubclass(MissingStationWarning, HashWarning)
-    assert issubclass(RatioSkippedWarning, HashWarning)
-    assert issubclass(MissingRayWarning, HashWarning)
-
-
 def one_warning(record, category):
     found = [w for w in record if issubclass(w.category, category)]
     assert len(found) == 1, [str(w.message) for w in record]
-    assert issubclass(category, HashWarning)
+    assert issubclass(category, SeisWarning)
     return str(found[0].message)
 
 
@@ -739,7 +728,7 @@ def test_warnings(dataset):
     extra = Event(origins=[Origin(latitude=1.0, longitude=2.0)])
     cat.append(extra)
     cat.append(Event())
-    with pytest.warns(HashWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         out = focal_mechanisms(
             cat, dataset.inventory, dataset.model, n_trials=10, max_depth=20000.0
         )
@@ -1020,7 +1009,7 @@ def test_sp_ratios_without_a_ray_or_an_event_warn(with_arrivals):
             "sp_ratio": [2.0, 2.0, 2.0, 3.0, 2.0],
         }
     )
-    with pytest.warns(HashWarning) as record:
+    with pytest.warns(SeisWarning) as record:
         out = focal_mechanisms(cat, sp_ratios=ratios, n_trials=2)
     assert {w.category for w in record} == {
         EventSkippedWarning,
@@ -1144,7 +1133,7 @@ def test_one_sided_polarities_warn():
     """All-dilatational polarities (a mine collapse) still give graded
     mechanisms; one warning says what they constrain (Green River case
     study). A double couple gives none."""
-    from seis.source.hash import PolarityCoverageWarning
+    from seis.warnings import PolarityCoverageWarning
 
     ds = make_synthetic(n_events=3, seed=1)
     with warnings.catch_warnings():
@@ -1162,8 +1151,8 @@ def test_one_sided_polarities_warn():
 
 
 def test_narrow_takeoff_rings_warn():
-    from seis.source.hash import PolarityCoverageWarning
     from seis.source.hash.core import _warn_coverage
+    from seis.warnings import PolarityCoverageWarning
 
     out = {
         "status": np.array([0, 0, 1]),

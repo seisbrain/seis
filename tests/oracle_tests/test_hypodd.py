@@ -50,11 +50,11 @@ from seis.core import to_obspy
 from seis.core._relative import DT_COLUMNS, catalog_differential_times
 from seis.core.stations import channel_table, station_table
 from seis.core.velocity import layered_model
-from seis.core.warnings import StationPositionWarning
 from seis.examples import make_synthetic
 from seis.locate.hypodd import io
 from seis.test.reference import hypodd as reference
 from seis.test.reference._programs import run_program
+from seis.warnings import DifferentialTimeSkippedWarning, StationPositionWarning
 
 pytestmark = requires_reference("ph2dt", "hypoDD")
 
@@ -690,7 +690,7 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
 def test_reference_argument_errors(noisy, monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    from seis.test.reference._programs import ProgramError
+    from seis.exceptions import ProgramError
     from seis.test.reference.hypodd import core as reference_core
 
     args = (noisy.catalog, noisy.inventory, noisy.model)
@@ -924,7 +924,7 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
-    dropped = [] if data == "ct" else [hypodd.DataDroppedWarning]
+    dropped = [] if data == "ct" else [DifferentialTimeSkippedWarning]
     assert [w.category for w in caught] == dropped
     out = hypodd.relocate_tables(**inputs)
     # The table keeps dt as read and the OTC beside it, so it relocates the

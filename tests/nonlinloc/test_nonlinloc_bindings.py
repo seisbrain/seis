@@ -23,6 +23,7 @@ from seis.core.proj import Projection
 from seis.examples import make_synthetic
 from seis.locate import nonlinloc as nll
 from seis.test import assert_runs_on_seis_pool
+from seis.warnings import PickSkippedWarning
 
 SPECIAL = [np.nan, np.inf, -np.inf, 1e300, -1e300, 0.0, -1.0]
 #: Vel2Grid layers: top (m), vp, its gradient, vs, its gradient (m/s, 1/s),
@@ -296,7 +297,7 @@ def test_text_inputs_of_every_kind(grids, picks):
     text["instrument"] = ["?"] * len(text["station"])
     kw["delays"] = [(text["station"][0], text["phase"][0], 0.01)]
     text["phase"][1] = "$X"  # (dropped, and named by the warning)
-    with pytest.warns(nll.PickSkippedWarning):
+    with pytest.warns(PickSkippedWarning):
         expected = nll.locate_arrays(**{**picks, **text}, **kw)
 
     def series(v):
@@ -307,7 +308,7 @@ def test_text_inputs_of_every_kind(grids, picks):
 
     for make in (np.array, series, pa.array, categorical, tuple):
         columns = {k: make(v) for k, v in text.items()}
-        with pytest.warns(nll.PickSkippedWarning, match=r"\(\$X 1\)"):
+        with pytest.warns(PickSkippedWarning, match=r"\(\$X 1\)"):
             out = nll.locate_arrays(**{**picks, **columns}, **kw)
         np.testing.assert_array_equal(out["hypocenter"], expected["hypocenter"])
         np.testing.assert_array_equal(out["arrival_pick"], expected["arrival_pick"])

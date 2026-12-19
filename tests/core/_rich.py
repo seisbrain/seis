@@ -1,5 +1,5 @@
 """
-Fully populated obsplus pydantic catalogs (every field a distinct value) and
+Fully populated pydantic catalogs (every field a distinct value) and
 a field-by-field comparison of two models, for the fidelity tests.
 """
 
@@ -9,7 +9,8 @@ import types
 import typing
 
 import pydantic
-from obsplus.events import schema as sc
+
+from seis.core import _pydantic as sc
 
 
 def populate(cls, counter=None, path=""):
@@ -68,8 +69,8 @@ def rich_catalog(n_events: int = 2):
             mag.origin_id = origin.resource_id
         for fm in ev.focal_mechanisms:
             fm.triggering_origin_id = origin.resource_id
-            # obsplus 0.3.5 types this as float (QuakeML: a resource id), so
-            # its own to_obspy fails on any value.
+            # The model, as obsplus, types this as float (QuakeML: a resource
+            # id), so its own to_obspy fails on any value.
             fm.moment_tensor.greens_function_id = None
         for amp in ev.amplitudes:
             amp.pick_id = pick.resource_id

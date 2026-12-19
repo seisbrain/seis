@@ -66,11 +66,12 @@ def _package(name: str) -> str | None:
 def _bin(name: str) -> str | None:
     """The path of a reference program, found as `seis.test.reference`
     finds it, else None."""
-    from seis.test.reference import _programs
+    from seis.exceptions import ProgramNotFoundError
+    from seis.test.reference._programs import program_path
 
     try:
-        return str(_programs.program_path(name))
-    except _programs.ProgramNotFoundError:
+        return str(program_path(name))
+    except ProgramNotFoundError:
         return None
 
 

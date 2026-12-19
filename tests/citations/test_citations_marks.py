@@ -446,6 +446,5 @@ def test_lookup_keeps_order_and_takes_references():
 def test_seis_citations_is_a_lazy_namespace():
     assert "citations" in dir(seis)
     assert seis.citations is citations
-    assert citations.ScanWarning.__module__ == "seis.citations._warnings"
     with pytest.raises(AttributeError):
         citations.nope  # noqa: B018

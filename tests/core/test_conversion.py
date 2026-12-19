@@ -1,5 +1,5 @@
 """
-Conversions between ObsPy and obsplus pydantic catalogs, the ids the tables
+Conversions between ObsPy and pydantic catalogs, the ids the tables
 give objects without one, and events that cannot be used: the caller's
 objects are never changed, and one bad event never aborts the catalog.
 """
@@ -13,21 +13,22 @@ import re
 import subprocess
 import sys
 import tokenize
+import types
 import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
 from _rich import rich_catalog
-from obsplus.events import schema as sc
 from obspy import UTCDateTime, read_events
 from obspy.core import event as ev
 from shared import as_kind
 
+from seis.core import _keys, to_obspy
+from seis.core import _pydantic as sc
 from seis.core import tables as T
-from seis.core import to_obspy
-from seis.core import warnings as aw
 from seis.test.reference import _events as E
+from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456")
 CORE = pathlib.Path(T.__file__).parent
@@ -46,7 +47,7 @@ def _picks(n: int, location=None) -> list:
 
 def _awkward_catalog() -> ev.Catalog:
     """
-    Valid QuakeML that obsplus's own conversion trips on: None location
+    Valid QuakeML that obsplus's conversion trips on: None location
     codes, a pick and arrivals without a publicID, an origin without time.
     """
     picks = _picks(3)
@@ -118,7 +119,7 @@ class TestInputUnchanged:
         before, names = copy.deepcopy(cat), _attribute_names(cat)
         t = T.to_tables(cat)
         for results in ({}, _new_origin(t, "smi:local/awkward/2")):
-            with pytest.warns(aw.EventSkippedWarning, match="smi:local/awkward/1"):
+            with pytest.warns(EventSkippedWarning, match="smi:local/awkward/1"):
                 out = T.to_pydantic(T.output_results(cat, t, results))
             assert [e.resource_id.id for e in out.events] == [
                 "smi:local/awkward/0",
@@ -154,7 +155,7 @@ def _models(model) -> list:
     out = [model]
     for value in model.__dict__.values():
         for x in value if isinstance(value, list) else [value]:
-            if hasattr(x, "model_fields"):
+            if hasattr(type(x), "model_fields"):
                 out += _models(x)
     return out
 
@@ -165,7 +166,7 @@ class TestNeverAbort:
         bad = cat.events[2]
         # Its reference origin cannot be read: the event is left out.
         bad.origins[0].time = UTCDateTime(2500, 1, 1)
-        with pytest.warns(aw.EventSkippedWarning, match="smi:local/awkward/2"):
+        with pytest.warns(EventSkippedWarning, match="smi:local/awkward/2"):
             t = T.to_tables(cat)
         assert "smi:local/awkward/2" not in set(t.events["event_id"])
         out = T.output_results(cat, t, _new_origin(t, "smi:local/awkward/1"))
@@ -174,7 +175,7 @@ class TestNeverAbort:
         assert len(out.events[1].origins) == 2
         # ... and a frozen input's event itself.
         frozen = out
-        with pytest.warns(aw.EventSkippedWarning, match="smi:local/awkward/2"):
+        with pytest.warns(EventSkippedWarning, match="smi:local/awkward/2"):
             t = T.to_tables(frozen)
         again = T.output_results(frozen, t, _new_origin(t, "smi:local/awkward/0"))
         assert again.events[2] is frozen.events[2]
@@ -186,7 +187,7 @@ class TestNeverAbort:
         plain.picks.append(copy.deepcopy(plain.picks[0]))  # the same id again
         rid = plain.picks[0].resource_id.id
         with pytest.warns(
-            aw.DuplicateWarning,
+            DuplicateWarning,
             match=rf"picks {re.escape(rid)} \(event smi:local/awkward/2\)",
         ):
             t = T.to_tables(cat)
@@ -205,14 +206,14 @@ class TestNeverAbort:
         bad.magnitudes = [mag, mag]  # no program reads magnitudes
         rid, eid = re.escape(mag.resource_id.id), re.escape(bad.resource_id.id)
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
+            warnings.simplefilter("error", EventSkippedWarning)
             with pytest.warns(
-                aw.DuplicateWarning, match=rf"magnitudes {rid} \(event {eid}\)"
+                DuplicateWarning, match=rf"magnitudes {rid} \(event {eid}\)"
             ):
                 t = T.to_tables(cat)
             assert len(t.events) == len(cat)
             assert t.magnitudes["resource_id"].tolist() == [mag.resource_id.id]
-            with pytest.warns(aw.DuplicateWarning):
+            with pytest.warns(DuplicateWarning):
                 picks = E.pick_table(cat)
         assert set(picks["event_index"]) == set(range(len(cat)))
 
@@ -227,9 +228,9 @@ class TestNeverAbort:
         event.picks.append(far)
         rid = re.escape(far.resource_id.id)
         with warnings.catch_warnings():
-            warnings.simplefilter("error", aw.EventSkippedWarning)
+            warnings.simplefilter("error", EventSkippedWarning)
             with pytest.warns(
-                aw.TimeOutOfRangeWarning,
+                TimeOutOfRangeWarning,
                 match=rf"1 pick\(s\) or origin\(s\).*picks {rid}",
             ):
                 t = T.to_tables(cat)
@@ -259,17 +260,17 @@ class TestNeverAbort:
             warnings.simplefilter("always")
             T.to_tables(ev.Catalog(events=events))
         by_kind = {type(w.message): str(w.message) for w in record}
-        assert "smi:e/1" in by_kind[aw.EventSkippedWarning]
-        out_of_range = by_kind[aw.TimeOutOfRangeWarning]
+        assert "smi:e/1" in by_kind[EventSkippedWarning]
+        out_of_range = by_kind[TimeOutOfRangeWarning]
         assert "smi:e/0" in out_of_range and "smi:e/1" not in out_of_range
-        assert "smi:e/1" not in by_kind[aw.DuplicateWarning]
+        assert "smi:e/1" not in by_kind[DuplicateWarning]
         assert all(w.filename == __file__ for w in record)
 
     def test_constructor_warnings_point_at_the_caller(self):
         origins = pd.DataFrame(
             {"event_id": ["a"], "time": [0.0], "creation_time": ["2500-01-01"]}
         )
-        with pytest.warns(aw.TimeOutOfRangeWarning) as record:
+        with pytest.warns(TimeOutOfRangeWarning) as record:
             T.EventTables(origins=origins)
         assert record[0].filename == __file__
 
@@ -413,7 +414,7 @@ class TestStreams:
 
 #: Ways an id becomes text without ``id_string``: ``str(x.resource_id)``,
 #: an f-string field ``{x.resource_id}``, and ``.astype(str)`` (or
-#: ``.map(str)``) of an id column; ``str`` of an obsplus id is its repr.
+#: ``.map(str)``) of an id column; ``str`` of a pydantic id is its repr.
 _ID_TEXT = {
     "str": re.compile(r"\bstr\([^()]*(resource_id|_id\b|\brid\b)"),
     "f-string": re.compile(
@@ -523,13 +524,89 @@ def test_reading_tables_imports_no_obsplus():
     assert out.stdout.strip() == "[]"
 
 
+def _modules(x) -> set:
+    """The modules of the pydantic classes in ``x``."""
+    if hasattr(type(x), "model_fields"):
+        fields = (getattr(x, f) for f in type(x).model_fields)
+        return {type(x).__module__}.union(*map(_modules, fields))
+    return set().union(*map(_modules, x)) if isinstance(x, list | tuple) else set()
+
+
+def test_the_catalog_functions_need_no_obsplus():
+    """Every catalog kind, a program's results and ISOLA's moment tensors
+    with an obsplus that cannot be imported."""
+    code = (
+        "import sys; sys.modules['obsplus'] = None\n"
+        "from seis import core, examples\n"
+        "from seis.source import hash\n"
+        "from seis.source.isola import _catalog\n"
+        "data = examples.load()\n"
+        "cat = core.to_pydantic(data.catalog[:2])\n"
+        "out = hash.focal_mechanisms(cat, data.inventory, data.model, n_trials=2)\n"
+        "ids = _catalog.waveform_ids([('XX', 'A', '', 'HHZ')])\n"
+        "print(type(out).__module__, type(core.to_catalog(out)).__name__,\n"
+        "      len(core.to_tables(out).picks) > 0, ids[0].seed_string)\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert out.stdout.split() == ["seis.core._pydantic", "Catalog", "True", "XX.A..HHZ"]
+
+
+def test_obsplus_catalogs_keep_their_classes():
+    """An obsplus catalog is read as seis's own pydantic one, and results
+    attached to it are obsplus's objects too."""
+    schema = pytest.importorskip("obsplus.events.schema")
+    own = rich_catalog(2)
+    theirs = schema.Catalog(**own.model_dump())
+    assert _modules(theirs) == {"obsplus.events.schema"}
+    tables = T.to_tables(theirs)
+    for name, frame in T.to_tables(own).as_dict().items():
+        pd.testing.assert_frame_equal(getattr(tables, name), frame)
+    new = T.new_rows(
+        "origins", "test", event_id=tables.events["event_id"], time=T0.datetime
+    )
+    for source, module in ((theirs, "obsplus.events.schema"), (own, sc.__name__)):
+        out = T.output_results(source, tables, {"origins": new})
+        assert _modules(out) == {module}
+        assert [len(e.origins) for e in out.events] == [4, 4]
+    assert _modules(T.to_pydantic(tables)) == {sc.__name__}
+    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
+        T.to_tables(theirs.events)
+
+
+def test_validating_an_obspy_catalog_leaves_it_as_it_was():
+    """obsplus's validator wrote the seed string into ObsPy's waveform ids and
+    refused a missing code."""
+    wid = ev.WaveformStreamID("XX", "S1", None, "HHZ")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = sc.WaveformStreamID.model_validate(wid)
+        assert out.seed_string == "XX.S1..HHZ" and out.location_code is None
+    assert "seed_string" not in wid.__dict__
+    given = {"seed_string": "XX.S2.00.HHN"}
+    out = sc.WaveformStreamID(**given)
+    assert (out.network_code, out.station_code) == ("XX", "S2")
+    assert (out.location_code, out.channel_code) == ("00", "HHN")
+    for wrong in ("XX.S1..HHZ", 123, ["XX", "S1"]):  # no codes to read
+        with pytest.raises(ValueError, match="waveform_id"):
+            sc.Pick(waveform_id=wrong)
+
+
+def test_a_schema_that_another_thread_is_importing(monkeypatch):
+    """The module is in ``sys.modules`` before its classes exist."""
+    name = "seis.core._pydantic"
+    monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    assert not _keys.is_pydantic(ev.Event(), "Catalog", "Event")
+
+
 class TestUntimedOrigins:
     def test_tables_to_pydantic_leave_the_event_out(self):
         origins = pd.DataFrame(
             {"event_id": ["a", "b"], "time": [0.0, np.nan], "latitude": [1.0, 2.0]}
         )
         t = T.to_tables({"origins": origins})
-        with pytest.warns(aw.EventSkippedWarning, match="b"):
+        with pytest.warns(EventSkippedWarning, match="b"):
             cat = T.to_pydantic(t)
         assert [e.resource_id.id for e in cat.events] == ["a"]
         assert len(T.to_obspy(t).events) == 2

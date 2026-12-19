@@ -28,16 +28,18 @@ from seis.locate.hypoinverse import (
     HYPOINVERSE_DEFAULTS,
     STATUS,
     CrustModel,
-    DuplicatePickWarning,
-    HypoinverseWarning,
-    LocationFailedWarning,
-    MissingStationWarning,
-    PickSkippedWarning,
     io,
     layered_model,
     locate,
     locate_arrays,
     weight_code,
+)
+from seis.warnings import (
+    DuplicatePickWarning,
+    LocationFailedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+    SeisWarning,
 )
 
 
@@ -166,7 +168,7 @@ def test_events_that_cannot_be_located_warn(dataset):
     with pytest.warns(LocationFailedWarning, match=r"2 event\(s\) not located") as rec:
         out = locate(cat, dataset.inventory, dataset.model)
     assert len(rec) == 1
-    assert issubclass(rec[0].category, HypoinverseWarning)
+    assert issubclass(rec[0].category, SeisWarning)
     message = str(rec[0].message)
     assert f"{cat[1].resource_id} (not enough usable readings)" in message
     assert str(cat[2].resource_id) in message
@@ -192,7 +194,7 @@ def test_missing_stations_and_duplicate_picks_warn(dataset):
                 waveform_id=first.waveform_id,
             )
         )
-    with pytest.warns(HypoinverseWarning) as rec:
+    with pytest.warns(SeisWarning) as rec:
         out = locate(cat, dataset.inventory, dataset.model)
     kinds = {r.category: str(r.message) for r in rec}
     assert len(rec) == len(kinds) == 2
@@ -221,6 +223,95 @@ def test_trial_from_catalog_or_earliest_pick(dataset):
     cat[0].preferred_origin_id = None
     out = locate(cat, dataset.inventory, dataset.model)
     assert horizontal(out[0].preferred_origin(), truth) < 10.0
+
+
+def test_free_trial_depths_near_a_layer_top_do_not_trap():
+    """From a source on a layer top, or close to one, few rays to a wide
+    network have a depth derivative, and Hypoinverse's depths then stay near
+    the trial depth. A free trial depth within 200 m of a layer top starts
+    500 m below it, in the default mode."""
+    top = 5000.0  # the default trial depth
+    vp = np.array([5000.0, 6000.0, 6600.0, 8000.0])
+    model = velocity.layered_model([0.0, top, 15000.0, 30000.0], vp, vp / 1.75)
+    data = make_synthetic(
+        model=model,
+        n_events=40,
+        n_stations=20,
+        station_radius=60000.0,
+        depth_range=(1000.0, 20000.0),
+        seed=5,
+    )
+    truth = data.truth["depth"].to_numpy(float)
+
+    def depths(catalog=data.catalog, **kw):
+        out = hp.locate(catalog, data.inventory, model, **kw)
+        return hp.origin_table(out)["depth"].to_numpy(float)
+
+    def far(*args, **kw):
+        return np.mean(np.abs(depths(*args, **kw) - truth) > 1000.0)
+
+    below = depths(use_catalog_trial=False, trial_depth=top + 500.0)
+    for trial in (top - 200.0, top - 10.0, top, top + 10.0, top + 200.0):
+        got = depths(use_catalog_trial=False, trial_depth=trial)
+        np.testing.assert_array_equal(got, below, err_msg=str(trial))
+    assert np.mean(np.abs(below - truth) > 1000.0) == 0
+    legacy = far(use_catalog_trial=False, legacy_hypoinverse141=True)
+    assert legacy > 0.3  # trapped, as in the original
+    # a depth of the event's own origin is such a trial too
+    own = to_obspy(data.catalog)
+    for event in own:
+        event.preferred_origin().depth = top
+    assert far(own) == 0
+    # a fixed depth stays where it is
+    fixed = depths(use_catalog_trial=False, trial_depth=top, fix_depth=True)
+    np.testing.assert_allclose(fixed, top, atol=1e-6)
+
+
+def test_free_trial_depths_near_a_thin_layer_start_below_it():
+    """The middle of a thin layer is close to two layer tops, and as bad a
+    start as they are. Under a layer thinner than 1 km the next top counts."""
+    vp = np.array([4500.0, 5500.0, 6200.0, 6800.0, 8000.0])
+    model = velocity.layered_model(
+        [0.0, 5000.0, 5500.0, 18000.0, 32000.0], vp, vp / 1.75
+    )
+    data = make_synthetic(
+        model=model,
+        n_events=200,
+        n_stations=20,
+        station_radius=60000.0,
+        depth_range=(1000.0, 20000.0),
+        seed=5,
+    )
+
+    def depths(**kw):
+        out = hp.locate(
+            data.catalog, data.inventory, model, use_catalog_trial=False, **kw
+        )
+        return hp.origin_table(out)["depth"].to_numpy(float)
+
+    got = depths()  # the default trial depth, 5000 m
+    miss = np.abs(got - data.truth["depth"].to_numpy(float))
+    assert np.mean(miss > 1000.0) == 0  # 17% from the middle, 5250 m
+    np.testing.assert_array_equal(got, depths(trial_depth=6000.0))
+
+
+def test_layer_tops_of_s_do_not_start_an_event_without_s():
+    """The S model is built only for a catalog with S picks. A layer top it
+    has alone (vp is the same on both sides) must not move the start of an
+    event without S picks, whose result would then depend on the others."""
+    vp, vs = np.array([5000.0, 5000.0, 7000.0]), np.array([2800.0, 3000.0, 4000.0])
+    model = velocity.layered_model([0.0, 5000.0, 25000.0], vp, vs)
+    data = make_synthetic(model=model, n_events=2, n_stations=12, seed=3)
+    both = to_obspy(data.catalog)
+    event = both[0]
+    event.picks = [p for p in event.picks if p.phase_hint != "S"]
+    kept = {p.resource_id for p in event.picks}
+    for origin in event.origins:
+        origin.arrivals = [a for a in origin.arrivals if a.pick_id in kept]
+    kw = dict(use_catalog_trial=False, trial_depth=5000.0)
+    among = hp.origin_table(hp.locate(both, data.inventory, model, **kw))
+    alone = hp.origin_table(hp.locate(both[:1], data.inventory, model, **kw))
+    assert among["depth"].iloc[0] == alone["depth"].iloc[0]
 
 
 def test_locate_arrays_with_trials_and_fixes():

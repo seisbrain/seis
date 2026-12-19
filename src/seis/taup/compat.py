@@ -21,7 +21,7 @@ ObsPy's structured arrays (``p`` s/rad, ``time`` s, ``dist`` radians,
 sphere). The plots (``Arrivals.plot_times``, ``Arrivals.plot_rays``,
 ``Arrivals.plot``) are not ported and raise ``NotImplementedError``.
 Phases the model cannot have are left out with a
-`seis.taup.PhaseSkippedWarning` (ObsPy prints a line instead).
+`seis.warnings.PhaseSkippedWarning` (ObsPy prints a line instead).
 """
 
 from __future__ import annotations

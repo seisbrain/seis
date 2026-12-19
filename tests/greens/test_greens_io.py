@@ -14,6 +14,7 @@ from shared import slow
 
 import seis.io as sio
 from seis import greens
+from seis.warnings import CoarseStoreWarning, SeisWarning
 
 pytest.importorskip("zarr")
 
@@ -57,7 +58,7 @@ def test_reads_are_lazy(tmp_path, monkeypatch):
     assert opened == ["blocks/0"]
     assert len(sub) == 1
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.CoarseStoreWarning)
+        warnings.simplefilter("ignore", CoarseStoreWarning)
         got = greens.seismograms_arrays(
             lazy,
             source_depth=3500.0,
@@ -140,7 +141,7 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     )
     mid = time.perf_counter()
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.GreensWarning)
+        warnings.simplefilter("ignore", SeisWarning)
         out = greens.seismograms_arrays(
             sub,
             source_depth=10000.0,
@@ -151,7 +152,7 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
         )
     end = time.perf_counter()
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", greens.GreensWarning)
+        warnings.simplefilter("ignore", SeisWarning)
         direct = greens.seismograms_arrays(
             sio.read_greens(path),
             source_depth=10000.0,

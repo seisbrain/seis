@@ -29,11 +29,11 @@ import pytest
 from shared import Unreadable, as_kind, doc_sections, parameter_entries
 
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.core.select import preferred_origins
 from seis.core.stations import channel_table
 from seis.examples import make_synthetic
+from seis.warnings import MissingStationWarning, SeisWarning
 
 
 class Program(NamedTuple):
@@ -53,7 +53,7 @@ class Program(NamedTuple):
     bad: tuple[dict, str]
     #: The numbers of a result to compare: ``(values, times)``, floats
     #: compared exactly and times (ns) to a microsecond, the resolution of
-    #: obsplus pydantic catalogs.
+    #: pydantic catalogs.
     summary: Callable[[Any], tuple[np.ndarray, np.ndarray]]
     #: Contract items that do not apply, with the reason.
     skip: Mapping[str, str] = MappingProxyType({})
@@ -405,7 +405,7 @@ def _run_and_warnings(prog: Program, stations):
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         result = prog.call(prog.function(), fresh(data.input), given)
-    seen = [w for w in record if issubclass(w.category, aw.SeisWarning)]
+    seen = [w for w in record if issubclass(w.category, SeisWarning)]
     messages = {w.category: str(w.message) for w in seen}
     assert len(messages) == len(seen)
     return result, messages
@@ -418,7 +418,7 @@ def _run_with_stations(prog: Program, stations):
 
 def _missing_station(messages) -> str:
     """The one missing-station warning of ``messages``."""
-    kinds = [c for c in messages if issubclass(c, aw.MissingStationWarning)]
+    kinds = [c for c in messages if issubclass(c, MissingStationWarning)]
     assert len(kinds) == 1
     return messages[kinds[0]]
 

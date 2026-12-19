@@ -12,11 +12,12 @@ import pytest
 import xarray as xr
 from seis._seis import hspec96 as _hspec96
 from seis._seis.common import _data_address
-from shared import Draws, run_fuzz, run_with_threads
+from shared import Draws, run_fuzz, run_with_threads, slow
 
 from seis import greens
 from seis.greens import hspec96
 from seis.test import assert_runs_on_seis_pool
+from seis.warnings import WavenumberCapWarning
 
 MEDIUM = {"vp": 6000.0, "vs": 3464.0, "density": 2700.0}
 COMPONENTS = greens.MOMENT_COMPONENTS + greens.FORCE_COMPONENTS
@@ -67,9 +68,7 @@ def _smooth(x: np.ndarray, half: int) -> np.ndarray:
 
 # The largest difference after two 1 s triangles, relative to the largest
 # value among the components of the same source kind (moment or force):
-# measured 0.3, 0.8, 0.08 and 0.02 % at 50 Hz (at lower rates, the whole space's
-# mean over a sample moves an impulse by up to half a sample, which the
-# smoothing turns into several percent).
+# measured 0.3, 0.8, 0.08 and 0.02 % at 50 Hz.
 WHOLE_SPACE_TOLERANCE = 0.02
 
 
@@ -394,7 +393,7 @@ m = pd.DataFrame({"top": [0.0, 2000.0], "vp": [4500.0, 6000.0],
                   "vs": [2600.0, 3460.0], "density": [2400.0, 2700.0],
                   "qp": [200.0, 600.0], "qs": [100.0, 300.0]})
 out = hspec96.compute_arrays(m, source_depths=[3000.0, 6000.0],
-                             distances=[2000.0, 8000.0], sampling_rate=8.0,
+                             distances=[2000.0, 8000.0], sampling_rate=4.0,
                              duration=8.0)
 sys.stdout.buffer.write(pickle.dumps({k: out[k] for k in ("data", "t0", "static")}))
 """
@@ -466,14 +465,14 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
     kw = dict(source_depths=[0.0, 8000.0], receiver_depths=[0.0])
     kw |= dict(components=["ZVF", "RVF"], duration=10.0)
     message = r"^1 depth pair\(s\) \(source/receiver, m\) end .* the cap\): 0/0$"
-    with pytest.warns(greens.WavenumberCapWarning, match=message) as record:
+    with pytest.warns(WavenumberCapWarning, match=message) as record:
         out = hspec96.compute_arrays(
             model, distances=[500.0, 2000.0], sampling_rate=10.0, **kw
         )
     assert [w.filename for w in record] == [__file__]
     assert out["cap_limited"].tolist() == [[True], [False]]
     # two blocks, both limited: one warning
-    with pytest.warns(greens.WavenumberCapWarning, match=message) as record:
+    with pytest.warns(WavenumberCapWarning, match=message) as record:
         store = hspec96.compute(
             model,
             distances=[500.0, 1000.0, 2000.0],
@@ -483,7 +482,7 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
     assert len(store.blocks()) == 2
     assert [w.filename for w in record] == [__file__]
     with warnings.catch_warnings():
-        warnings.simplefilter("error", greens.WavenumberCapWarning)
+        warnings.simplefilter("error", WavenumberCapWarning)
         out = hspec96.compute_arrays(
             model, distances=[2000.0], sampling_rate=10.0, **kw
         )
@@ -493,8 +492,15 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
 @pytest.mark.parametrize(
     ("distance", "rate", "xleng", "depths", "tolerances", "original"),
     [
-        (10000.0, 10.0, 400000.0, [0.0, 1.0, 10.0], [0.02, 0.2], [1.0, 100.0]),
-        (100000.0, 2.0, 1600000.0, [0.0, 10.0, 100.0], [0.05, 0.3], [100.0]),
+        (10000.0, 4.0, 400000.0, [0.0, 1.0, 10.0], [0.02, 0.2], [100.0]),
+        pytest.param(
+            *(10000.0, 10.0, 400000.0, [0.0, 1.0, 10.0], [0.02, 0.2], [1.0, 100.0]),
+            marks=slow,
+        ),
+        pytest.param(
+            *(100000.0, 2.0, 1600000.0, [0.0, 10.0, 100.0], [0.05, 0.3], [100.0]),
+            marks=slow,
+        ),
     ],
 )
 def test_shallow_sources_under_a_free_surface(

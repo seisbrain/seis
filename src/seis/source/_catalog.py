@@ -12,14 +12,14 @@ import pandas as pd
 import xarray as xr
 from obspy import Trace
 
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.select import NSLC, join_stations, phase_picks, usable_origins
 from seis.core.stations import channel_table, receiver_elevation
 from seis.core.velocity import check_layered_model
-from seis.source._warnings import (
+from seis.warnings import (
     EventSkippedWarning,
     MissingStationWarning,
     MissingWaveformWarning,
@@ -56,7 +56,7 @@ def origins(tables: T.EventTables) -> pd.DataFrame:
     others are left out with one `EventSkippedWarning`.
     """
     ref, usable, _ = usable_origins(tables)
-    aw.warn_events(
+    _warn.warn_events(
         EventSkippedWarning,
         "have no reference origin with a time, position and depth",
         ref.loc[~usable, "event_id"],
@@ -117,7 +117,7 @@ def covering(traces: list[Trace], positions: list[int], t_ns: int) -> list[int]:
 
 
 def warn_missing_waveforms(missing: list[str]) -> None:
-    aw.warn_events(
+    _warn.warn_events(
         MissingWaveformWarning,
         "picked without a trace in the stream",
         missing,
@@ -191,7 +191,7 @@ def geometry(rows: pd.DataFrame, refs: pd.DataFrame, stations) -> Geometry:
     has_origin = pos >= 0
     has_station = np.isfinite(joined["latitude"].to_numpy(dtype=np.float64))
     has_station &= np.isfinite(joined["longitude"].to_numpy(dtype=np.float64))
-    aw.warn_events(
+    _warn.warn_events(
         MissingStationWarning,
         "have no coordinates",
         (rows["network"] + "." + rows["station"])[has_origin & ~has_station],

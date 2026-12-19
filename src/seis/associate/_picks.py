@@ -10,13 +10,14 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._checks import require_columns
 from seis.core.geo import gps2dist_azimuth, metres_to_degrees
 from seis.core.select import NSLC, PHASE_CODES, phase_kind
 from seis.core.stations import StationLookup, StationsLike, warn_split_positions
 from seis.core.times import from_seconds, seconds_since, to_datetime64
+from seis.warnings import SeisWarning
 
 
 def usable_picks(hints, times) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -71,7 +72,7 @@ class Prepared:
 
 
 def prepare(
-    picks: pd.DataFrame, stations: StationsLike, missing: type[aw.SeisWarning]
+    picks: pd.DataFrame, stations: StationsLike, missing: type[SeisWarning]
 ) -> Prepared:
     """
     Read a pick table (network, station, location, channel, phase_hint and
@@ -81,7 +82,7 @@ def prepare(
     where the pick's own code fell back to the station's), else of the
     pick. Usable picks at stations without coordinates give one ``missing``
     warning, and stations whose picks have receivers at different positions
-    one `seis.core.warnings.StationPositionWarning`.
+    one `seis.warnings.StationPositionWarning`.
     """
     require_columns(picks, (*NSLC, "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
@@ -91,7 +92,7 @@ def prepare(
     lookup = StationLookup(stations)
     joined, receiver = lookup.join_with_positions(picks, picks["time"])
     located = receiver >= 0
-    aw.warn_events(
+    _warn.warn_events(
         missing,
         "without coordinates left out",
         (picks["network"] + "." + picks["station"])[usable & ~located],

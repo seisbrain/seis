@@ -12,8 +12,9 @@ import xarray as xr
 from seis.core._params import reject_unknown
 from seis.core.tables import EventTables
 from seis.core.velocity import check_velocity_model, require_1d
+from seis.exceptions import FormatError
 from seis.io import _obspy, _registry
-from seis.io._format import Format, FormatError
+from seis.io._format import Format
 from seis.io._models import THREE_D_ONLY, model_roots
 from seis.io._source import Source, is_path, open_source, suffix
 from seis.io.grid import _header_path
@@ -540,7 +541,7 @@ def write_events(catalog, path, format=None, **options) -> None:
     Parameters
     ----------
     catalog : EventTables or Catalog
-        Event tables, an ObsPy or an obsplus pydantic catalog.
+        Event tables, an ObsPy or a pydantic catalog.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix for text formats), or a binary file object

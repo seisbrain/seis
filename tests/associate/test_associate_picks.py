@@ -11,8 +11,8 @@ import pytest
 
 from seis.associate import _picks
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core.stations import channel_table
+from seis.warnings import MissingStationWarning, StationPositionWarning
 
 
 def pick_table(*rows) -> pd.DataFrame:
@@ -67,8 +67,8 @@ def test_prepare():
         ("B", "00", "S", "2021-01-02 00:00:02"),
     )
     given = picks.copy()
-    with pytest.warns(aw.MissingStationWarning, match="2 station.*XX.NOPE, XX.C") as w:
-        got = _picks.prepare(picks, channels(), aw.MissingStationWarning)
+    with pytest.warns(MissingStationWarning, match="2 station.*XX.NOPE, XX.C") as w:
+        got = _picks.prepare(picks, channels(), MissingStationWarning)
     assert len(w) == 1
     pd.testing.assert_frame_equal(picks, given)
     assert got.picks.index.tolist() == list(range(7))
@@ -97,8 +97,8 @@ def test_prepare():
 def test_a_station_that_moved_between_its_picks():
     """One position per station: the first pick's, with a warning."""
     picks = pick_table(("A", "", "P", "2019-01-01"), ("A", "", "S", "2021-01-01"))
-    with pytest.warns(aw.StationPositionWarning, match="network, station and loc"):
-        got = _picks.prepare(picks, channels(), aw.MissingStationWarning)
+    with pytest.warns(StationPositionWarning, match="network, station and loc"):
+        got = _picks.prepare(picks, channels(), MissingStationWarning)
     assert got.stations["latitude"].tolist() == [10.0]
     assert got.station.tolist() == [0, 0]
     # the distances and azimuths of its arrivals are those of each epoch
@@ -109,7 +109,7 @@ def test_no_usable_picks():
     picks = pick_table(("A", "", "PKP", "2019-01-01"), ("B", "", "P", None))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        got = _picks.prepare(picks, channels(), aw.MissingStationWarning)
+        got = _picks.prepare(picks, channels(), MissingStationWarning)
     assert not len(got.stations) and (got.station == -1).all()
     for midnight in (False, True):
         seconds, phase, reference = _picks.relative_inputs(
@@ -127,7 +127,7 @@ def test_new_associations():
         ("A", "", "S", "2021-01-01 00:00:20"),
         ("B", "00", "P", "2021-01-01 00:00:15"),
     )
-    got = _picks.prepare(picks, channels(), aw.MissingStationWarning)
+    got = _picks.prepare(picks, channels(), MissingStationWarning)
     reference = np.datetime64("2021-01-01T00:00:00", "ns")
     origins, arrivals = _picks.new_associations(
         "octo",

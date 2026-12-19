@@ -11,8 +11,8 @@ import xarray as xr
 
 import seis.io as sio
 from seis._seis import hypoinverse as _hyp
+from seis.core import _warn
 from seis.core import tables as T
-from seis.core import warnings as aw
 from seis.core._checks import as_1d
 from seis.core._params import Defaults, reject_unknown
 from seis.core.stations import StationsLike
@@ -24,9 +24,7 @@ from seis.locate.hypoinverse._catalog import (
     check_thresholds,
     layered_model,
 )
-from seis.locate.hypoinverse._warnings import (
-    PickSkippedWarning,
-)
+from seis.warnings import PickSkippedWarning
 
 CrustModel = _hyp.CrustModel
 """
@@ -255,7 +253,12 @@ def locate_arrays(
         origin time (given both); 2 and 3 otherwise fix only the depth.
     trial_depth : float or sequence of float, default 5000.0
         Trial depth (m, model depth); with several, the best result is kept
-        [ZTR].
+        [ZTR]. A depth within 200 m of a layer top of the model, also one
+        from an event's own origin, starts 500 m below that top, because a
+        start at a layer top can trap the depth. If the layer there is
+        thinner than 1 km, the start is 500 m below the next top, or in the
+        middle of the next layer if that is thin too. Fixed depths and
+        ``legacy_hypoinverse141`` start as given.
     fix_depth : bool, default False
         Hold each depth fixed at its trial depth [ZTR fix flag].
     min_stations : int, default 4
@@ -333,7 +336,8 @@ def locate_arrays(
         ``"#"``, ``"-"``, ``"X"`` or ``"O"``, see `REMARKS`) and quality
         (``"A"`` to ``"D"``, blank when not located) as pyarrow string arrays,
         stopped_far (iterations stopped because the second closest station
-        was beyond ``d2far``) and trial_depth (m, model depth). Per pick,
+        was beyond ``d2far``) and trial_depth (m, model depth, as given).
+        Per pick,
         in input order: pick_skipped, pick_residual (s), pick_weight,
         pick_distance (m), pick_azimuth (degrees clockwise from north,
         station seen from the epicenter), pick_takeoff (degrees from the
@@ -544,7 +548,7 @@ def locate(
     Parameters
     ----------
     catalog : Catalog, Event or EventTables
-        An ObsPy or obsplus pydantic ``Catalog`` (or ``Event``) or event
+        An ObsPy or pydantic ``Catalog`` (or ``Event``) or event
         tables (`seis.core.tables.EventTables`, or a mapping of
         table names to DataFrames) with P and S picks (by phase hint, else
         by the phase of the reference origin's arrival that uses the
@@ -611,7 +615,12 @@ def locate(
         Each arrival's ``time_correction`` is its delay (none where 0).
     trial_depth : float or sequence of float, default 5000.0
         Trial depth (m, model depth); with several, the best result is kept
-        [ZTR].
+        [ZTR]. A depth within 200 m of a layer top of the model, also one
+        from an event's own origin, starts 500 m below that top, because a
+        start at a layer top can trap the depth. If the layer there is
+        thinner than 1 km, the start is 500 m below the next top, or in the
+        middle of the next layer if that is thin too. Fixed depths and
+        ``legacy_hypoinverse141`` start as given.
     fix_depth : bool, default False
         Hold each depth fixed at its trial depth [ZTR fix flag].
     min_stations : int, default 4
@@ -732,12 +741,10 @@ def locate(
     iterations after it, and events that iterate past it get remark
     ``"#"``. The damping is halved after 3/5 of ``max_iterations``.
 
-    All warnings subclass `HypoinverseWarning` and, where one
-    exists, the shared kind of `seis.core.warnings`. Objects that
-    repeat a resource id within an event (e.g. a pick appended twice) are
-    used once, with the shared ``DuplicateWarning``; events that the event
-    tables leave out are unchanged, with the shared
-    ``EventSkippedWarning`` (`seis.core.tables`).
+    Objects that repeat a resource id within an event (e.g. a pick appended
+    twice) are used once, with a `DuplicateWarning`; events that the event
+    tables leave out are unchanged, with an `EventSkippedWarning`
+    (`seis.core.tables`).
 
     Examples
     --------
@@ -804,7 +811,7 @@ def _results(inputs: _catalog.Inputs, out: dict, fix_depth: bool) -> dict:
     located = np.flatnonzero((status == 0) & ~out["stopped_far"])
     picks = inputs.picks
     skipped = out["pick_skipped"]
-    aw.warn_events(
+    _warn.warn_events(
         PickSkippedWarning,
         "more than 6 minutes from their event's reference minute left out",
         picks.loc[skipped, "pick_id"],
@@ -863,7 +870,7 @@ def origin_table(catalog) -> pd.DataFrame:
     Every origin `locate()` (or the reference wrapper) made, as rows of
     the origins table (`seis.core.tables.to_tables()`), with four more
     columns that QuakeML has no field for. `locate()` keeps them in the
-    origin's comments, which ObsPy, obsplus pydantic, event tables and
+    origin's comments, which ObsPy, pydantic, event tables and
     QuakeML files all carry, and this function reads them back.
 
     Parameters

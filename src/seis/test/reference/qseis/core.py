@@ -8,7 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
-from seis.test.reference._programs import ProgramError, run_program
+from seis.exceptions import ProgramError
+from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 
 #: QSEIS's source types, in the order of its input file: explosion,

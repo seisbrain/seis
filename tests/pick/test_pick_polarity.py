@@ -24,7 +24,12 @@ import seis.locate.hypoinverse as hypo
 import seis.source.hash as hash
 from seis import pick
 from seis.core import tables as T
-from seis.core import warnings as aw
+from seis.warnings import (
+    DuplicateWarning,
+    PickSkippedWarning,
+    PickUncertaintyWarning,
+    SeisWarning,
+)
 
 N = 3000
 
@@ -149,7 +154,7 @@ def test_pick_table_in_and_out():
         np.full(3, np.nan),
         pd.array(["", "", pd.NA], dtype="string"),
     ):
-        with pytest.warns(pick.PickSkippedWarning, match="not P picks"):
+        with pytest.warns(PickSkippedWarning, match="not P picks"):
             out = pick.polarity(st_, two.assign(polarity=col))
         assert out["polarity"].tolist()[:2] == ["positive", "negative"]
         assert pd.isna(out["polarity"].iat[2]) or out["polarity"].iat[2] == ""
@@ -186,7 +191,7 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
         np.testing.assert_allclose(got, sigma, rtol=1e-12)
         # unconverted, the 95 % half-width is too wide for most picks
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", pick.PickUncertaintyWarning)
+            warnings.simplefilter("ignore", PickUncertaintyWarning)
             assert not np.allclose(p_up(two, uncertainty=0.02 * quantile), sigma)
     for level in (68.27, np.nan):
         np.testing.assert_array_equal(
@@ -196,7 +201,7 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
     got = p_up(two, uncertainty=0.02 * 8.262956071936543, confidence_level=top)
     np.testing.assert_allclose(got, sigma, rtol=1e-12)
     with warnings.catch_warnings():
-        warnings.simplefilter("error", pick.PickSkippedWarning)
+        warnings.simplefilter("error", PickSkippedWarning)
         zero = p_up(two, uncertainty=0.0)
         for level in (95.0, top, 1e-17, 5e-324):
             np.testing.assert_array_equal(
@@ -211,7 +216,7 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
     )
     mixed.loc[2, "phase_hint"] = "S"
     mixed.loc[3, "station"] = "Z"
-    with pytest.warns(pick.PickSkippedWarning) as record:
+    with pytest.warns(PickSkippedWarning) as record:
         out = pick.polarity(st_, mixed)
     skipped = [str(w.message) for w in record]
     assert any("not P picks" in m and "XX.C." in m for m in skipped)
@@ -236,7 +241,7 @@ def test_pick_uncertainty_replaces_wide_catalog_uncertainties():
     )
     wide = picks.assign(uncertainty=0.15)
     expected = ["positive", "negative"] * 5
-    with pytest.warns(pick.PickUncertaintyWarning) as record:
+    with pytest.warns(PickUncertaintyWarning) as record:
         own = pick.polarity(st_, wide)
     assert len(record) == 1 and record[0].filename == __file__
     assert str(record[0].message).startswith(
@@ -385,7 +390,7 @@ def test_catalog_unchanged_and_references():
     twin = dup[0].picks[0].copy()
     twin.phase_hint, twin.polarity = "S", "negative"
     dup[0].picks.append(twin)
-    with pytest.warns(aw.DuplicateWarning):
+    with pytest.warns(DuplicateWarning):
         got = pick.polarity(st_, dup)
     assert [p.polarity for p in got[0].picks] == ["positive", "negative", "negative"]
     assert len(got[0].picks[2].comments) == 0
@@ -420,7 +425,7 @@ def test_catalog_phases_come_from_arrivals(kind):
     event.origins.extend(origins)
     event.preferred_origin_id = origins[0].resource_id
     given = cat if kind == "obspy" else T.to_tables(cat)
-    with pytest.warns(pick.PickSkippedWarning, match=r"1 pick\(s\).*not P picks"):
+    with pytest.warns(PickSkippedWarning, match=r"1 pick\(s\).*not P picks"):
         out = pick.polarity(st_, given)
     picks = T.to_tables(out).picks
     assert picks["polarity"].tolist() == ["", "negative", "positive"]
@@ -441,7 +446,7 @@ def test_skipped_picks_warn():
         ],
         ignore_index=True,
     )
-    with pytest.warns(pick.PickSkippedWarning) as record:
+    with pytest.warns(PickSkippedWarning) as record:
         out = pick.polarity(st_, picks)
     text = " | ".join(str(w.message) for w in record)
     assert len(record) == 4, text
@@ -515,7 +520,7 @@ def test_true_first_motions_of_a_known_mechanism(snr, min_rate, min_decided):
     true mechanism's first motions (agreement among those decided)."""
     ex, st_, truth = mechanism_waveforms(snr)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", pick.PickSkippedWarning)  # S picks
+        warnings.simplefilter("ignore", PickSkippedWarning)  # S picks
         out = pick.polarity(st_, ex.catalog)
     tables = T.to_tables(out)
     position = {e: k for k, e in enumerate(tables.events["event_id"])}
@@ -536,12 +541,12 @@ def test_hash_takes_the_polarities():
     ex, st_, _ = mechanism_waveforms(100.0)
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", pick.PickSkippedWarning)
+        warnings.simplefilter("ignore", PickSkippedWarning)
         with_polarities = pick.polarity(st_, located)
     picks = T.to_tables(with_polarities).picks
     decided = picks[picks["polarity"].isin(["positive", "negative"])]
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", hash.HashWarning)
+        warnings.simplefilter("ignore", SeisWarning)
         mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
     fm = T.to_tables(mechanisms).focal_mechanisms
     assert len(fm) >= 6

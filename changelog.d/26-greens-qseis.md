@@ -1,7 +1,7 @@
 ### Added
 
 - `seis.greens.qseis`: Green's-function stores of a layered, attenuating half-space by Wang's reflectivity method, a Rust rewrite of QSEIS 2006a with the original as a test oracle. `compute` returns a `greens.Store` whose traces start one `lead` before their first P arrival (`p_times`); `compute_arrays` returns the arrays. The guide is under Synthetics, beside hspec96; the About note lists the deviations from QSEIS.
-- `seis.greens.WavenumberCapWarning`: `seis.greens.hspec96.compute` and `compute_arrays` name the depth pairs whose static displacement hspec96's low-frequency wavenumber cap leaves inaccurate. These are forces on or within a few hundred metres of a free surface, recorded at the surface, and receivers level with the source. Such statics can be off by tens of percent or more. `compute_arrays` returns the flags as `cap_limited`, and the hspec96 About note gives the measured errors under "Known limits".
+- `seis.warnings.WavenumberCapWarning`: `seis.greens.hspec96.compute` and `compute_arrays` name the depth pairs whose static displacement hspec96's low-frequency wavenumber cap leaves inaccurate. These are forces on or within a few hundred metres of a free surface, recorded at the surface, and receivers level with the source. Such statics can be off by tens of percent or more. `compute_arrays` returns the flags as `cap_limited`, and the hspec96 About note gives the measured errors under "Known limits".
 
 ### Changed
 

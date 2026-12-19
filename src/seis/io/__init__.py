@@ -34,7 +34,7 @@ line endings all read as line ends (the locale's encoding is never used).
 Formats. ``format=`` takes a format's name or alias, case-insensitive. Without
 it, the format is the one the file's extension names (after a compression
 suffix), else the one whose own parser recognizes the start of the content;
-`FormatError` (a ``ValueError``) if none or several do. For events
+`seis.exceptions.FormatError` (a ``ValueError``) if none or several do. For events
 and stations, ObsPy's formats are read and written by their names
 (``format="NORDIC"``) and content no seis format recognizes is tried with
 ObsPy.
@@ -86,13 +86,12 @@ from seis.io._api import (
     write_stations,
     write_velocity_model,
 )
-from seis.io._format import KINDS, FormatError
+from seis.io._format import KINDS
 from seis.io._ids import number_events
 from seis.io._registry import formats
 
 __all__ = [
     "KINDS",
-    "FormatError",
     "as_velocity_model",
     "detect_format",
     "formats",

@@ -22,7 +22,6 @@ from obspy.core.inventory import Response
 
 from seis._seis import response as _rs
 from seis.inventory import _compile
-from seis.inventory._compile import ResponseWarning
 from seis.inventory._inventory import Inventory, read_inventory
 
 #: What to cite for anything used from this package (`seis.citations`).
@@ -30,7 +29,6 @@ __cite__ = ("beyreuther2010", "megies2011", "krischer2015")
 
 __all__ = [
     "Inventory",
-    "ResponseWarning",
     "evalresp_frequencies",
     "read_inventory",
     "response_spectrum",

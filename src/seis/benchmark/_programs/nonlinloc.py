@@ -13,6 +13,7 @@ import seis.locate.nonlinloc as nll
 import seis.test.reference.nonlinloc.core as reference
 from seis.benchmark._harness import Case, timed
 from seis.benchmark._programs import _data
+from seis.exceptions import _ControlFilesWritten
 
 TITLE = "NonLinLoc"
 SHORT = "NonLinLoc"
@@ -29,12 +30,8 @@ def missing() -> str | None:
     return _data.missing_programs("Vel2Grid", "Grid2Time", "NLLoc")
 
 
-class _Written(Exception):
-    """The control files are written; the original is not run."""
-
-
 def _stop(*args, **kwargs):
-    raise _Written
+    raise _ControlFilesWritten
 
 
 def _search(size):
@@ -47,7 +44,7 @@ def _search(size):
         tempfile.TemporaryDirectory() as wd,
         mock.patch.object(reference, "run_program", _stop),
     ):
-        with contextlib.suppress(_Written):
+        with contextlib.suppress(_ControlFilesWritten):
             reference.locate(ds.catalog, ds.inventory, ds.model, workdir=wd)
         inputs = nll.io.read_control_inputs(Path(wd) / "nll_P.in")
     return inputs["projection"], inputs["locate"]["search_grid"]

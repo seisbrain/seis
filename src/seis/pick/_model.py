@@ -13,11 +13,11 @@ import pyarrow as pa
 
 from seis._seis import ml as _ml
 from seis.citations import cite
-from seis.core import warnings as aw
+from seis.core import _warn
 from seis.core._params import reject_unknown
 from seis.core._traces import split_traces
 from seis.pick import weights as W
-from seis.pick._warnings import (
+from seis.warnings import (
     ModelComponentsWarning,
     ModelDataSkippedWarning,
     ModelPreprocessingWarning,
@@ -246,11 +246,11 @@ def _annotate(net, entry: dict, values: dict, traces: list) -> dict:
         zerophase_resample=values["zerophase_resample"],
         batch_size=values["batch_size"],
     )
-    _warn(out)
+    _warn_input(out)
     return out
 
 
-def _warn(out: dict) -> None:
+def _warn_input(out: dict) -> None:
     """What SeisBench would warn about: one warning per kind."""
     skipped = [
         text
@@ -268,7 +268,7 @@ def _warn(out: dict) -> None:
         if out[flag]
     ]
     if skipped:
-        aw.warn(ModelDataSkippedWarning, "; ".join(skipped))
+        _warn.warn(ModelDataSkippedWarning, "; ".join(skipped))
     adjusted = [
         text
         for flag, text in (
@@ -282,8 +282,8 @@ def _warn(out: dict) -> None:
         if out[flag]
     ]
     if adjusted:
-        aw.warn(ModelPreprocessingWarning, "; ".join(adjusted))
-    aw.warn_events(
+        _warn.warn(ModelPreprocessingWarning, "; ".join(adjusted))
+    _warn.warn_events(
         ModelComponentsWarning,
         "have both 1 and N (or 2 and E) components, taken as one instrument "
         "(select one, or pass flexible_horizontal_components=False)",
@@ -479,8 +479,7 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
         For stations with both 1 and N (or 2 and E) components, taken as
         one instrument.
 
-    All three are `ModelInputWarning`s: what SeisBench warns about, one
-    warning per kind and call.
+    These are what SeisBench warns about, one warning per kind and call.
 
     Examples
     --------
@@ -545,8 +544,8 @@ def model_detection(
 
     Warns
     -----
-    ModelInputWarning
-        Its kinds, as `model_pick()`.
+    ModelDataSkippedWarning, ModelPreprocessingWarning, ModelComponentsWarning
+        As `model_pick()`.
 
     Examples
     --------
@@ -606,8 +605,8 @@ def model_characteristic(
 
     Warns
     -----
-    ModelInputWarning
-        Its kinds, as `model_pick()`.
+    ModelDataSkippedWarning, ModelPreprocessingWarning, ModelComponentsWarning
+        As `model_pick()`.
 
     Examples
     --------

@@ -136,11 +136,11 @@ XX.S000..PhaseNet_S | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z 
 
 ## Messy streams
 
-Gaps split a trace; overlapping traces of one channel merge where their samples agree. An instrument is the traces of one network, station and location code, so two location codes at one station are two instruments, each with its own picks. What SeisBench warns about comes as a `pick.ModelInputWarning`, one per kind, so each can be filtered on its own:
+Gaps split a trace; overlapping traces of one channel merge where their samples agree. An instrument is the traces of one network, station and location code, so two location codes at one station are two instruments, each with its own picks. What SeisBench warns about comes as one [warning](basics.qmd#warnings) per kind:
 
-- `pick.ModelDataSkippedWarning`: parts shorter than the model's window (not annotated), and overlapping traces that disagree (left out).
-- `pick.ModelPreprocessingWarning`: a band-pass that reaches a trace's Nyquist frequency (applied as a high-pass).
-- `pick.ModelComponentsWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
+- `ModelDataSkippedWarning`: parts shorter than the model's window (not annotated), and overlapping traces that disagree (left out).
+- `ModelPreprocessingWarning`: a band-pass that reaches a trace's Nyquist frequency (applied as a high-pass).
+- `ModelComponentsWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
 
 By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. Pass `strict=True` to annotate only where every component is recorded.
 

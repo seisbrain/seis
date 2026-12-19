@@ -22,6 +22,7 @@ from shared import written
 import seis.io as sio
 from seis.core import grid as G
 from seis.core import velocity
+from seis.exceptions import FormatError
 from seis.io import grid as agrid
 from seis.locate.growclust import io as gio
 from seis.locate.hypodd import io as hio
@@ -165,9 +166,9 @@ def test_crt_detected_from_a_prefix():
     long = head + "\n" + body * 4000  # (repeats past the 64 KiB prefix)
     assert len(long) > 64 << 10
     assert sio.detect_format(long.encode(), "velocity_model") == "hypoinverse.crt"
-    with pytest.raises(sio.FormatError):
+    with pytest.raises(FormatError):
         sio.detect_format(b"x" * (70 << 10), "velocity_model")
-    with pytest.raises(sio.FormatError):
+    with pytest.raises(FormatError):
         sio.detect_format(b"x\n" + b"y" * (70 << 10), "velocity_model")
 
 
@@ -264,7 +265,7 @@ def test_layer_errors():
         text = f"LAYER 0 5 0 3 0 2.7 0\n{other}\n"
         with pytest.raises(ValueError, match="1D model of its LAYERs would drop"):
             sio.read_velocity_model(text=text, format="nonlinloc.layer")
-        with pytest.raises(sio.FormatError):
+        with pytest.raises(FormatError):
             sio.read_velocity_model(text=text)
 
 
@@ -274,14 +275,14 @@ def test_layer_detection_past_the_prefix():
     text = "# model comment\n" * 4600 + "LAYER 0 5 0 3 0 2.7 0\n"
     got = sio.read_velocity_model(text=text)
     xr.testing.assert_identical(got, velocity.layered_model([0.0], [5000.0], [3000.0]))
-    with pytest.raises(sio.FormatError):
+    with pytest.raises(FormatError):
         sio.read_velocity_model(text="x y\n" * 20000 + "LAYER 0 5 0 3 0 2.7 0\n")
-    with pytest.raises(sio.FormatError):
+    with pytest.raises(FormatError):
         sio.read_velocity_model(text="# comment\n" * 5000)
 
 
 def test_grid_header_is_not_a_growclust_model():
-    with pytest.raises(sio.FormatError):
+    with pytest.raises(FormatError):
         sio.read_velocity_model(text="2 6 3 0 0 0 1 1 1 VELOCITY FLOAT\n")
 
 
@@ -423,7 +424,7 @@ def test_hypodd_inp(tmp_path):
     hio.write_hypodd_inp(
         {"events": "event.dat"}, [-1.0, 3.0], [5.0, 6.0], [3.0, 3.5], path, data="ct"
     )
-    with pytest.raises(sio.FormatError, match=r"hypodd\.inp"):
+    with pytest.raises(FormatError, match=r"hypodd\.inp"):
         sio.read_velocity_model(path)
     got = sio.read_velocity_model(path, format="hypodd.inp")
     inp = hio.read_hypodd_inp(path)
@@ -451,17 +452,17 @@ def test_detection_lists_the_candidates():
     them, and format= decides."""
     # a CRH file whose layer lines are also GrowClust points
     text = "1 2 3\n 5.00 0.00 3.0\n 6.00 4.00 3.5\n"
-    with pytest.raises(sio.FormatError, match=r"hypoinverse\.crh.*growclust\.vzmodel"):
+    with pytest.raises(FormatError, match=r"hypoinverse\.crh.*growclust\.vzmodel"):
         sio.read_velocity_model(text=text)
     got = sio.read_velocity_model(text=text, format="hypoinverse.crh", vp_vs=2.0)
     assert list(got["depth"].values) == [0.0, 4000.0]
-    with pytest.raises(sio.FormatError, match="no format of velocity_model"):
+    with pytest.raises(FormatError, match="no format of velocity_model"):
         sio.read_velocity_model(b"\x00\x01")
     # (paths without a name are no NonLinLoc grid or model root)
     for path in (Path("."), Path("/")):
-        with pytest.raises(sio.FormatError, match="no format of velocity_model"):
+        with pytest.raises(FormatError, match="no format of velocity_model"):
             sio.read_velocity_model(path)
-        with pytest.raises(sio.FormatError, match="no format recognized"):
+        with pytest.raises(FormatError, match="no format recognized"):
             sio.detect_format(path)
 
 

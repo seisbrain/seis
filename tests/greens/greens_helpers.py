@@ -4,6 +4,8 @@ small stores."""
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -23,24 +25,53 @@ def tensor_ned(m_rtp) -> np.ndarray:
     return _RTP_TO_NED @ m @ _RTP_TO_NED.T
 
 
-def _step(x):
-    return np.where(x > 0, 1.0, np.where(x == 0, 0.5, 0.0))
+def _power(s, n):
+    """The ``n``-th integral of the step H(s)."""
+    return np.where(s > 0, s**n, 0.0) / math.factorial(n)
 
 
-def _near_integral(t, tp, ts):
-    s = np.clip(t, tp, ts) - tp
-    inside = s**3 / 6 + tp * s**2 / 2
-    return np.where(
-        t <= tp, 0.0, inside + 0.5 * (ts**2 - tp**2) * np.maximum(t - ts, 0)
-    )
+def step_samples(dt):
+    """A step as the whole-space store samples it: the history whose
+    ``n``-th integral at ``s`` is the mean of the step's over ``[s - dt,
+    s + dt]``, weighted by a triangle."""
+
+    def integral(s, n):
+        return (
+            _power(s + dt, n + 2) - 2 * _power(s, n + 2) + _power(s - dt, n + 2)
+        ) / dt**2
+
+    return integral
 
 
-def closed_form(offset_ned, times, dt, *, moment=None, force=None, medium=MEDIUM):
+def triangle(duration):
+    """The history of a source with a triangular moment rate."""
+
+    def integral(s, n):
+        p = (_power(s - x * duration, n + 2) for x in (0.0, 0.5, 1.0))
+        return 4 / duration**2 * (next(p) - 2 * next(p) + next(p))
+
+    return integral
+
+
+def boxcar(duration):
+    """The history of a source with a constant moment rate."""
+
+    def integral(s, n):
+        return (_power(s, n + 1) - _power(s - duration, n + 1)) / duration
+
+    return integral
+
+
+def closed_form(
+    offset_ned, times, history, *, moment=None, force=None, medium=MEDIUM, derivative=0
+):
     """
     The displacement (north, east, down; rows) at ``times`` (s after the
-    origin) of a step moment tensor (3 x 3, north-east-down, N·m) or
-    force (north, east, down, N), each sample the mean over
-    ``[t - dt/2, t + dt/2]``.
+    origin) of a moment tensor (3 x 3, north-east-down, N·m) or force
+    (north, east, down, N) that grows as ``history``, or its time
+    ``derivative``. ``history(s, n)`` is the ``n``-th integral of the
+    source's history at ``s`` (s after the origin; the moment rate for
+    ``n`` = -1).
     """
     a, b, rho = medium["vp"], medium["vs"], medium["density"]
     x = np.asarray(offset_ned, dtype=float)
@@ -48,12 +79,14 @@ def closed_form(offset_ned, times, dt, *, moment=None, force=None, medium=MEDIUM
     g = x / r
     tp, ts = r / a, r / b
     t = np.asarray(times, dtype=float)
-    h = dt / 2
-    near = (_near_integral(t + h, tp, ts) - _near_integral(t - h, tp, ts)) / dt
-    hp = np.clip((t + h - tp) / dt, 0, 1)
-    hs = np.clip((t + h - ts) / dt, 0, 1)
-    dp = (_step(t + h - tp) - _step(t - h - tp)) / dt
-    ds = (_step(t + h - ts) - _step(t - h - ts)) / dt
+
+    def h(arrival, n):
+        return history(t - arrival, n - derivative)
+
+    # ∫ τ M(t - τ) dτ from tp to ts, by parts.
+    near = tp * h(tp, 1) - ts * h(ts, 1) + h(tp, 2) - h(ts, 2)
+    hp, hs = h(tp, 0), h(ts, 0)
+    dp, ds = h(tp, -1), h(ts, -1)
     d = np.eye(3)
     k = 1 / (4 * np.pi * rho)
     out = np.zeros((3, len(t)))

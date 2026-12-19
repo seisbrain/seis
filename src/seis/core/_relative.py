@@ -55,10 +55,10 @@ import numpy as np
 import pandas as pd
 from scipy.spatial import KDTree
 
-from seis.core import _objects, geo, select, tables
-from seis.core import warnings as aw
+from seis.core import _objects, _warn, geo, select, tables
 from seis.core._checks import require_columns
 from seis.core._keys import id_strings, isin
+from seis.warnings import EventSkippedWarning
 
 #: Required columns of a differential time table (see the module
 #: docstring): dt is the travel time at event 1 minus the travel time at
@@ -488,8 +488,8 @@ def pick_pairs(
     # Only the depth is missing: worth a warning. An event without a time
     # or an epicentre was never located.
     located = ~(missing["time"] | missing["latitude"] | missing["longitude"])
-    aw.warn_events(
-        aw.EventSkippedWarning,
+    _warn.warn_events(
+        EventSkippedWarning,
         "without an origin depth left out of the pairs",
         origins["event_id"][located & ~usable],
     )
@@ -549,7 +549,7 @@ def catalog_differential_times(
     The pairs: every two events whose reference origins
     (`seis.core.select.usable_origins()`: they need a time, latitude,
     longitude and depth; events that lack only the depth are left out with an
-    `seis.core.warnings.EventSkippedWarning`) lie within
+    `seis.warnings.EventSkippedWarning`) lie within
     ``max_separation`` of each other, with the P and S phases picked at
     the same network and station by both events (the first pick of a
     station and phase in an event counts), and at least ``min_links`` of

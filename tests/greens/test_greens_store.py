@@ -197,7 +197,7 @@ def test_store_id_is_stable():
     # store: a change here means stored ids change too.
     a = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
     b = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
-    assert a.store_id == b.store_id == "ca86ccd0d25c4c26440be1452a1bdfc4"
+    assert a.store_id == b.store_id == "2f9399360862ec08092423bd4149236d"
     c = small_store(distances=[0.0, 1000.0], components=["ZEX"])
     assert c.store_id != a.store_id
 
@@ -310,6 +310,26 @@ def test_concat():
         greens.concat([])
     with pytest.raises(TypeError, match="Stores"):
         greens.concat([a, 1])
+
+
+def test_concat_of_engine_versions():
+    """Versions of one engine may sample differently, so they do not mix."""
+    a = small_store(distances=[0.0, 1000.0])
+
+    def of_version(version, engine="wholespace"):
+        block = _block(lead=a.index["lead"].iloc[0])
+        return greens.Store(
+            [block], model=a.model, engine=engine, engine_version=version
+        )
+
+    for old in ("", "1"):
+        with pytest.raises(
+            ValueError, match=f"versions of wholespace .*'2' and '{old}'"
+        ):
+            greens.concat([a, of_version(old)])
+    assert len(greens.concat([a, of_version("2")])) == 2
+    # Versions of different engines have nothing to do with each other.
+    assert len(greens.concat([a, of_version("1", engine="test")])) == 2
 
 
 def test_to_xarray():

@@ -312,6 +312,26 @@ def test_concat():
         greens.concat([a, 1])
 
 
+def test_concat_of_engine_versions():
+    """Versions of one engine may sample differently, so they do not mix."""
+    a = small_store(distances=[0.0, 1000.0])
+
+    def of_version(version, engine="wholespace"):
+        block = _block(lead=a.index["lead"].iloc[0])
+        return greens.Store(
+            [block], model=a.model, engine=engine, engine_version=version
+        )
+
+    for old in ("", "1"):
+        with pytest.raises(
+            ValueError, match=f"versions of wholespace .*'2' and '{old}'"
+        ):
+            greens.concat([a, of_version(old)])
+    assert len(greens.concat([a, of_version("2")])) == 2
+    # Versions of different engines have nothing to do with each other.
+    assert len(greens.concat([a, of_version("1", engine="test")])) == 2
+
+
 def test_to_xarray():
     a = small_store(distances=[0.0, 1000.0], duration=1.0)
     b = small_store(distances=[2000.0, 3000.0], duration=1.0)

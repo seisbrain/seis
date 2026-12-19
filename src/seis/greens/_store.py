@@ -898,8 +898,9 @@ def concat(stores: Iterable[Store]) -> Store:
     Raises
     ------
     ValueError
-        If there are no stores, or their models, conventions,
-        projections or leads differ.
+        If there are no stores, their models, conventions, projections
+        or leads differ, or stores of one engine have different
+        ``engine_version``.
 
     Examples
     --------
@@ -930,6 +931,15 @@ def concat(stores: Iterable[Store]) -> Store:
         for key in ("conventions", "projection"):
             if s._manifest[key] != first._manifest[key]:
                 raise ValueError(f"the stores have different {key}")
+    versions: dict[str, str] = {}
+    for s in stores:
+        engine, version = s._manifest["engine"], s._manifest["engine_version"]
+        if versions.setdefault(engine, version) != version:
+            raise ValueError(
+                f"the stores come from different versions of {engine} "
+                f"(engine_version {versions[engine]!r} and {version!r}), whose "
+                "samples can differ: compute the older store again"
+            )
     manifest = dict(first._manifest)
     for key in ("engine", "engine_version", "parameters"):
         values = [s._manifest[key] for s in stores]

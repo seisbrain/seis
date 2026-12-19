@@ -33,7 +33,7 @@ ENGINE = "wholespace"
 ENGINE_VERSION = "2"
 
 #: The default ``max_frequency`` as a fraction of the sampling rate: the
-#: triangle-weighted mean of a sample attenuates it by 3.2%.
+#: triangle-weighted mean of a sample attenuates it by 3.2% on average.
 MAX_FREQUENCY_FRACTION = 0.1
 
 #: Samples (of the store's coarsest rate) from each trace's first sample to
@@ -174,7 +174,8 @@ def compute(
         fifteen if None.
     max_frequency : float, optional
         Recorded in each block (Hz); a tenth of its sampling rate if None
-        (where the triangle-weighted mean of a sample attenuates by 3.2%).
+        (where the triangle-weighted mean of a sample attenuates by 3.2%
+        on average).
     lead : float, optional
         Time from each trace's first sample to its P arrival (s);
         ``LEAD_SAMPLES`` samples of the lowest rate if None. Stores to be

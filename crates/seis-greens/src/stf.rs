@@ -13,9 +13,15 @@
 //! keep the moment exactly, at any duration: the gain at low frequencies
 //! is 1 also for a source shorter than a sample, whose rate, taken at the
 //! samples, could be missed altogether. A corner between two samples is
-//! shared between them, which keeps its time. Each difference attenuates
-//! by sinc(f dt). For a step the velocity is the central difference of
-//! the displacement, `(u[k + 1] - u[k - 1]) / 2 dt`, and the acceleration
+//! shared between them. Each difference attenuates by sinc(f dt).
+//!
+//! The differences for the velocity fall half a sample from those for the
+//! displacement and the acceleration, so a source that the samples do not
+//! resolve would move by up to half a sample. For a duration under two
+//! samples the velocity's weights are therefore the central difference of
+//! the displacement's, `(w[j + 1] - w[j - 1]) / 2 dt`, which keeps its
+//! time and attenuates by sinc(2 f dt). A step is the limit: its velocity
+//! is the central difference of the displacement, and its acceleration
 //! `(u[k + 1] - 2 u[k] + u[k - 1]) / dt²`.
 
 use crate::error::{Result, finite, invalid};
@@ -80,6 +86,15 @@ impl Stf {
             Self::Brune(d) => BRUNE_CUT * d / (2.0 * std::f64::consts::PI),
             Self::Rate { values, dt } => values.len() as f64 * dt,
             Self::History { values, dt } => values.len().saturating_sub(1) as f64 * dt,
+        }
+    }
+
+    /// The duration (s) as given: the inverse corner frequency of
+    /// [`Stf::Brune`], not the end of its tail.
+    fn shape_duration(&self) -> f64 {
+        match self {
+            Self::Brune(d) => *d,
+            _ => self.duration(),
         }
     }
 
@@ -183,6 +198,15 @@ impl Stf {
                 "the source time function lasts more than {MAX_WEIGHTS} samples"
             )));
         }
+        if order == 1 && self.shape_duration() < 2.0 * dt * (1.0 - 1e-9) {
+            let w = self.weights(dt, 0)?;
+            let at = |j: Option<usize>| j.and_then(|j| w.get(j)).copied().unwrap_or(0.0);
+            // The weight of lag i - 1 (see `first_lag`).
+            let w: Vec<f64> = (0..w.len() + 2)
+                .map(|i| (at(Some(i)) - at(i.checked_sub(2))) / (2.0 * dt))
+                .collect();
+            return finite_weights(w);
+        }
         let first = first_lag(order);
         let n = n as usize + 2 * first.unsigned_abs() as usize;
         let prefix: Vec<f64> = match self {
@@ -206,12 +230,17 @@ impl Stf {
         for _ in 0..order {
             w.iter_mut().for_each(|w| *w /= dt);
         }
-        if !w.iter().all(|w| w.is_finite()) {
-            return Err(invalid(
-                "the source time function overflows at this sampling interval",
-            ));
-        }
+        finite_weights(w)
+    }
+}
+
+fn finite_weights(w: Vec<f64>) -> Result<Vec<f64>> {
+    if w.iter().all(|w| w.is_finite()) {
         Ok(w)
+    } else {
+        Err(invalid(
+            "the source time function overflows at this sampling interval",
+        ))
     }
 }
 
@@ -372,21 +401,34 @@ mod tests {
     /// acceleration: the first (second) discrete moment of the weights is
     /// that of the derivative of a unit impulse, also for durations below
     /// a sample and for Brune's, whose rate taken at the samples has a
-    /// wrong area.
+    /// wrong area. The next moment gives the time of the source (its
+    /// centroid): it is the displacement's, exactly for acceleration and
+    /// for sources under two samples.
     #[test]
     fn derivatives_keep_the_moment() {
         let dt = 0.1;
-        for samples in [0.3, 0.5, 1.0, 1.5, 2.0, 4.0, 10.0] {
+        for samples in [0.05, 0.3, 0.5, 1.0, 1.5, 1.9, 2.0, 2.3, 2.7, 4.0, 10.0] {
             let d = samples * dt;
             for stf in [Stf::Triangle(d), Stf::Boxcar(d), Stf::Brune(d)] {
-                for (order, want) in [(1, -1.0), (2, 1.0)] {
+                // The sum of w[j] lag^power, the lag in samples.
+                let sum = |order: usize, power: i32| -> f64 {
                     let w = stf.weights(dt, order).unwrap();
-                    let lag = |j: usize| (j as i64 + first_lag(order)) as f64 * dt;
-                    let moment: f64 = (0..w.len())
-                        .map(|j| w[j] * lag(j).powi(order as i32) / order as f64)
-                        .sum();
-                    assert_relative_eq!(moment, want, max_relative = 1e-9);
-                }
+                    let lag = |j: usize| (j as i64 + first_lag(order)) as f64;
+                    (0..w.len()).map(|j| w[j] * lag(j).powi(power)).sum()
+                };
+                assert_relative_eq!(sum(1, 1) * dt, -1.0, max_relative = 1e-9);
+                assert_relative_eq!(sum(2, 2) * dt * dt, 2.0, max_relative = 1e-9);
+                let centroid = sum(0, 1);
+                let velocity = sum(1, 2) * dt / -2.0;
+                let acceleration = sum(2, 3) * dt * dt / 6.0;
+                assert!((acceleration - centroid).abs() < 1e-9, "{stf:?}");
+                // From two samples up both are near the true centroid, on
+                // either side of it: at most 0.06 samples (Brune's, 2).
+                let worst = if samples < 2.0 { 1e-9 } else { 0.12 };
+                assert!(
+                    (velocity - centroid).abs() < worst,
+                    "{stf:?}: {velocity} {centroid}"
+                );
             }
         }
     }

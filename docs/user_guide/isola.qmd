@@ -59,6 +59,7 @@ print(fm.comments[0].text)
 - **Window:** `window_length` seconds from the origin time (ISOLA's 1024 samples by default). The records must cover it; a station without three components at one sampling rate covering it is left out with a `MissingWaveformWarning`.
 - **Stations:** every station of the stream with coordinates, or those of `station_settings` (columns `network`, `station`, and optionally `use_z`, `use_n`, `use_e`, `weight`, `freq_min`, `freq_max`).
 - **Filter:** both records and Green's functions are band-passed between `freq_min` and `freq_max` (ISOLA's causal 4th-order Butterworth) and integrated to displacement.
+- **Sampling rate:** keep that of the records and of the store at 25 times `freq_max` or more, and do not decimate the records further. The moment then comes out at most about 0.5 % high; at 12 times it is up to 3 % high, which is still less than 0.01 in Mw ([why](../about/isola.qmd#sampling-rate)).
 
 ## Choose the main options
 

@@ -4,6 +4,7 @@ Python API and its binding (zero copy, fuzzing, thread counts)."""
 from __future__ import annotations
 
 import sys
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -66,7 +67,7 @@ def _smooth(x: np.ndarray, half: int) -> np.ndarray:
 
 # The largest difference after two 1 s triangles, relative to the largest
 # value among the components of the same source kind (moment or force):
-# measured 0.3, 0.8 and 1.1 % at 50 Hz (at lower rates, the whole space's
+# measured 0.3, 0.8, 0.08 and 0.02 % at 50 Hz (at lower rates, the whole space's
 # mean over a sample moves an impulse by up to half a sample, which the
 # smoothing turns into several percent).
 WHOLE_SPACE_TOLERANCE = 0.02
@@ -78,6 +79,9 @@ WHOLE_SPACE_TOLERANCE = 0.02
         (3000.0, 16000.0, 12000.0),
         (20000.0, 4000.0, 15000.0),
         (10000.0, 10000.0, 20000.0),
+        # at one depth near the source, where the trends of hspec96's own
+        # forms left the near field to the lowest wavenumbers
+        (10000.0, 10000.0, 100.0),
     ],
 )
 def test_matches_the_whole_space(source_depth, receiver_depth, distance):
@@ -205,6 +209,12 @@ def test_model_forms():
         ({"bottom_boundary": 3}, ValueError, "bottom_boundary: expected a str"),
         ({"alp": -1.0}, ValueError, "alp must be finite and positive"),
         ({"source_depths": [-5.0]}, ValueError, "not negative"),
+        # finite, but the traces end at no finite time
+        (
+            {"sampling_rate": 1e-308, "duration": 1.6e308},
+            ValueError,
+            "end at a finite time",
+        ),
     ],
 )
 def test_bad_inputs_raise(kw, error, match):
@@ -283,7 +293,8 @@ def test_outputs_are_moved_and_strided_grids_work():
         )
     )
     np.testing.assert_array_equal(out["data"], same["data"])
-    assert type(out["nfft"]) is int and out["nfft"] == 16
+    # (16 samples padded to 128 periods of the default band, 1 Hz at 4 Hz)
+    assert type(out["nfft"]) is int and out["nfft"] == 512
 
 
 def test_binding_refuses_bad_arrays_and_sizes():
@@ -347,8 +358,11 @@ def _build(d: _Draws):
             lambda: [d.choice(COMPONENTS) for _ in range(d.integer(1, 2))],
             lambda: ["ZZZ"],
         ),
+        # (a short xleng: the FFT is padded to 128 periods of the band, and
+        # the automatic xleng follows it, which costs seconds a call)
         "params": d.rarely(
-            lambda: {}, lambda: d.choice([{"alp": d.value()}, {"top_boundary": "x"}])
+            lambda: {"xleng": 20000.0},
+            lambda: d.choice([{"alp": d.value()}, {"top_boundary": "x"}]),
         ),
     }
 
@@ -440,6 +454,40 @@ def _band(x, rate, lo, hi):
     f = np.fft.rfftfreq(x.shape[-1], 1.0 / rate)
     spec[..., (f < lo) | (f > hi)] = 0.0
     return np.fft.irfft(spec, x.shape[-1], axis=-1)
+
+
+def test_warns_where_the_wavenumber_cap_limits_the_statics():
+    """Forces on a free surface 500 m from a receiver on it: the cap ends
+    the sum short of the static (RVF 18 % off Boussinesq's;
+    crates/seis-hspec96/tests/free_surface.rs), and one warning per call,
+    pointing at the caller, names the pair. From 2 km the sum reaches what
+    the static needs."""
+    model = whole_space_model()  # (a free surface on top by default)
+    kw = dict(source_depths=[0.0, 8000.0], receiver_depths=[0.0])
+    kw |= dict(components=["ZVF", "RVF"], duration=10.0)
+    message = r"^1 depth pair\(s\) \(source/receiver, m\) end .* the cap\): 0/0$"
+    with pytest.warns(greens.WavenumberCapWarning, match=message) as record:
+        out = hspec96.compute_arrays(
+            model, distances=[500.0, 2000.0], sampling_rate=10.0, **kw
+        )
+    assert [w.filename for w in record] == [__file__]
+    assert out["cap_limited"].tolist() == [[True], [False]]
+    # two blocks, both limited: one warning
+    with pytest.warns(greens.WavenumberCapWarning, match=message) as record:
+        store = hspec96.compute(
+            model,
+            distances=[500.0, 1000.0, 2000.0],
+            sampling_rate=[(0.0, 10.0), (800.0, 5.0)],
+            **kw,
+        )
+    assert len(store.blocks()) == 2
+    assert [w.filename for w in record] == [__file__]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", greens.WavenumberCapWarning)
+        out = hspec96.compute_arrays(
+            model, distances=[2000.0], sampling_rate=10.0, **kw
+        )
+    assert not out["cap_limited"].any()
 
 
 @pytest.mark.parametrize(

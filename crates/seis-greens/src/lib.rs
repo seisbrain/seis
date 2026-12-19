@@ -10,12 +10,14 @@
 //! ([`interp`]), resampling ([`resample`]), combination for a moment
 //! tensor or force at an azimuth, convolution with a source time function
 //! ([`stf`]), differentiation and rotation. Engines share first-arrival
-//! times ([`traveltime`]). The store itself (blocks, index,
-//! files) lives in Python (``seis.greens``).
+//! times ([`traveltime`]) and their band limit and FFT length
+//! ([`band`]). The store itself (blocks, index, files) lives in Python
+//! (``seis.greens``).
 //!
 //! Reference: Aki, K. and Richards, P. G. (2002). Quantitative
 //! Seismology, 2nd ed. University Science Books. Eqs. 4.23 and 4.29–4.33.
 
+pub mod band;
 pub mod basis;
 pub mod error;
 pub mod interp;

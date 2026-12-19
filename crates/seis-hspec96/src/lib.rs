@@ -350,8 +350,8 @@ pub struct Output {
     /// Per depth pair, shape `(ns, nr)`: whether the low-frequency
     /// wavenumber cap ends the sum below what the static displacement
     /// needs, so that the static and the late displacement may be far off
-    /// (source and receiver at one depth under a free surface; PORTING.md
-    /// 16). Never with `legacy_hspec96`.
+    /// (source and receiver at one depth under a free surface, or near it
+    /// with one of them on it; PORTING.md 16). Never with `legacy_hspec96`.
     pub cap_limited: Vec<bool>,
 }
 

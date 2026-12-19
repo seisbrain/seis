@@ -84,10 +84,10 @@ store = greens.hspec96.compute(
 
 Two geometries settle less accurately than the rest ([About hspec96](../about/hspec96.qmd#known-limits) gives the measurements):
 
-- **Source and receiver at one depth under a free surface**, such as a force on the surface recorded on it, or a borehole receiver level with the source: the static and late displacement can be tens of percent off, and several times off near the source with long windows or `alp` below its default. `compute` then warns with `greens.WavenumberCapWarning`, naming the depth pairs. A larger `alp`, a shorter duration or a higher `max_frequency` (which shorten the FFT period) reduce it, and so do larger distances.
-- **Source and receiver a few metres to a few hundred metres apart in depth**: far from the source the final displacement can be off by some percent of the static (12 % at 20 km for 100 m apart in a whole space), a few percent of the peak.
+- **Near a free surface**: a force on the surface or within a few hundred metres of it, recorded at the surface, or a borehole receiver level with the source. The static and late displacement can be tens of percent off, and several times off near the source with long windows or `alp` below its default. `compute` then warns with `greens.WavenumberCapWarning`, naming the depth pairs. A larger `alp`, a shorter duration or a higher `max_frequency` (which shorten the FFT period) reduce it, and so do larger distances.
+- **A buried source and receiver a few metres to a few hundred metres apart in depth**: far from the source the final displacement can be off by some percent of the static (12 % at 20 km for 100 m apart in a whole space), a few percent of the peak.
 
-A buried source under a surface receiver, the default geometry, is not affected.
+Sources a kilometre or more under a surface receiver, the usual geometry, are not affected.
 
 ## Synthetic seismograms
 

@@ -1,9 +1,10 @@
-//! Static displacements at one depth under a free surface against closed
-//! forms in a Poisson half-space: forces on the surface (Boussinesq and
-//! Cerruti) and a vertical force with a receiver level with it at 8 km
-//! (Mindlin, 1936). Where the low-frequency wavenumber cap ends the sum too
-//! early (PORTING.md 16), the bounds record today's errors as known limits,
-//! not as an accuracy, and `cap_limited` says so.
+//! Static displacements near a free surface against closed forms in a
+//! Poisson half-space: forces on the surface (Boussinesq and Cerruti), a
+//! vertical force with a receiver level with it at 8 km, and vertical
+//! forces 100 m to 1 km under a surface receiver (Mindlin, 1936). Where the
+//! low-frequency wavenumber cap ends the sum too early (PORTING.md 16), the
+//! bounds record today's errors as known limits, not as an accuracy, and
+//! `cap_limited` says so.
 
 use std::f64::consts::{LN_2, PI};
 
@@ -52,18 +53,18 @@ fn mindlin(r: f64, z: f64, c: f64) -> (f64, f64) {
     (ur, uz)
 }
 
-/// The statics of `components` at `depth` for source and receiver, per
-/// distance and component, and whether the cap limits them.
+/// The statics of `components` for a source and a receiver at `depths`,
+/// per distance and component, and whether the cap limits them.
 fn statics(
-    depth: f64,
+    depths: (f64, f64),
     distances: &[f64],
     (dt, duration): (f64, f64),
     components: &[Component],
     params: &Params,
 ) -> (Vec<f64>, bool) {
     let req = Request {
-        source_depths: &[depth],
-        receiver_depths: &[depth],
+        source_depths: &[depths.0],
+        receiver_depths: &[depths.1],
         distances,
         dt,
         n: (duration / dt).round() as usize + 1,
@@ -81,7 +82,7 @@ fn check(what: &str, ours: &[f64], exact: &[Vec<f64>], scale: &[Vec<f64>], bound
         for (c, ((&e, &s), &b)) in row.iter().zip(s).zip(b).enumerate() {
             let err = (ours[j * row.len() + c] - e) / s.abs();
             eprintln!("{what}: distance {j}, component {c}: {err:+.4}");
-            if !(err.abs() <= b) {
+            if err.is_nan() || err.abs() > b {
                 failures.push(format!(
                     "distance {j}, component {c}: {err:+.4} (at most {b})"
                 ));
@@ -143,7 +144,7 @@ fn surface_forces_match_boussinesq_and_cerruti() {
         ("10 s at ln 2", 10.0, &weak, [2.1, 0.17, 0.05, 0.02]),
     ];
     for (what, window, params, coupled) in cases {
-        let (ours, limited) = statics(0.0, &d, (0.1, window), &SURFACE, params);
+        let (ours, limited) = statics((0.0, 0.0), &d, (0.1, window), &SURFACE, params);
         check(
             what,
             &ours,
@@ -153,9 +154,13 @@ fn surface_forces_match_boussinesq_and_cerruti() {
         );
         assert!(limited, "{what}: the cap limits the statics at 0.5 km");
     }
-    // from 2 km at 10 s the sum reaches 5 over the nearest distance
-    let (_, limited) = statics(0.0, &d[1..], (0.1, 10.0), &SURFACE[..1], &default);
+    // from 2 km at 10 s the sum reaches 5 over the nearest distance (its
+    // end times the distance is 7.0), not at 5 km with 10 s at ln 2 (4.9,
+    // 4.0 % off)
+    let (_, limited) = statics((0.0, 0.0), &d[1..], (0.1, 10.0), &SURFACE[..1], &default);
     assert!(!limited);
+    let (_, limited) = statics((0.0, 0.0), &d[2..3], (0.1, 10.0), &SURFACE[..1], &weak);
+    assert!(limited);
 }
 
 /// A vertical force at 8 km and a receiver level with it, 1 to 10 km, in
@@ -208,9 +213,52 @@ fn a_level_vertical_force_matches_mindlin() {
         ),
     ];
     for (what, window, alp, b, limited) in cases {
-        let (ours, flag) = statics(c, &d, (0.25, window), &comps, &band(alp));
+        let (ours, flag) = statics((c, c), &d, (0.25, window), &comps, &band(alp));
         let bounds: Vec<Vec<f64>> = b.iter().map(|b| b.to_vec()).collect();
         check(what, &ours, &exact, &scale, &bounds);
+        assert_eq!(flag, limited, "{what}");
+    }
+    // far from the force the 450 s store is not flagged: its sum ends
+    // short of 10 over the reflection's path (5.6) but beyond 5 over the
+    // distance (10.6 at 30 km)
+    let (_, flag) = statics((c, c), &[30e3], (0.25, 450.0), &comps[..1], &band(2.5));
+    assert!(!flag);
+}
+
+/// Vertical forces 100 m, 300 m and 1 km under a surface receiver, at
+/// 10 Hz (band 2.5 Hz), 0, 0.5 and 2 km away: ZVF, and RVF over ZVF. ZVF
+/// is within 0.2 % throughout, and so is RVF where the sum reaches what the
+/// static needs; where it does not, RVF is off as on the surface: today by
+/// 3.2 % of ZVF at 0.5 km 100 m deep in 10 s windows, 86 % in 120 s, and
+/// 22 % 300 m deep in 120 s (known limits; 30 m deep, 5.3 % and 128 %, at
+/// three times the cost). At 0 km RVF vanishes and ZVF is within 0.2 %.
+#[test]
+fn shallow_vertical_forces_match_mindlin() {
+    let d = [0.0, 500.0, 2000.0];
+    let comps = [Component::Zvf, Component::Rvf];
+    // (depth, window, bounds of RVF at 0.5 and 2 km, flagged; today
+    // 3.2 and 0.23 %; 86 and 8.6 %; 0.01 %; 22 and 5.9 %; 0.02 %)
+    let cases = [
+        (100.0, 10.0, [0.04, 0.003], true),
+        (100.0, 120.0, [1.08, 0.11], true),
+        (300.0, 10.0, [0.002, 0.002], false),
+        (300.0, 120.0, [0.29, 0.075], true),
+        (1000.0, 10.0, [0.002, 0.002], false),
+        (1000.0, 120.0, [0.002, 0.002], false),
+    ];
+    for (c, window, b, limited) in cases {
+        let exact: Vec<Vec<f64>> = d
+            .iter()
+            .map(|&r| {
+                let (ur, uz) = mindlin(r, 0.0, c);
+                vec![uz, -ur]
+            })
+            .collect();
+        let scale: Vec<Vec<f64>> = exact.iter().map(|e| vec![e[0], e[0]]).collect();
+        let bounds = [vec![0.003, 0.002], vec![0.002, b[0]], vec![0.002, b[1]]];
+        let what = format!("{c} m, {window} s");
+        let (ours, flag) = statics((c, 0.0), &d, (0.1, window), &comps, &Params::default());
+        check(&what, &ours, &exact, &scale, &bounds);
         assert_eq!(flag, limited, "{what}");
     }
 }

@@ -31,8 +31,8 @@ class ShortSourceWarning(GreensWarning):
 class WavenumberCapWarning(GreensWarning):
     """
     hspec96's low-frequency wavenumber cap ends the sum of a source and a
-    receiver at one depth under a free surface (or on it) below the
-    wavenumbers the static displacement needs: their static and late
+    receiver at one depth under a free surface, or near it with one of them
+    on it, below the wavenumbers the static displacement needs: their static and late
     displacement may be off by tens of percent, or several times near the
     source. The cap rises with the damping ``alp`` over the FFT period: a
     larger ``alp``, or a shorter period (a shorter duration or a higher

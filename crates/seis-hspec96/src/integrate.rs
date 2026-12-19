@@ -342,9 +342,9 @@ fn limits(plan: &Plan, pm: &PairModel, omega: f64, om: C) -> (f64, f64, usize, b
 
 /// Whether the cap ends the sum of a pair at the lowest frequency below the
 /// wavenumbers its static displacement needs: 5 over the nearest distance
-/// (and over z), and, unless a reflector lies on the way (as for a pair on
-/// a free surface), 10 over the path of its nearest reflection longer than
-/// the direct one. The trend, fitted below the reflection's decay, takes
+/// (and over z), and, unless a reflector lies on the way (as for a
+/// receiver on a free surface), 10 over the path of its nearest reflection
+/// longer than the direct one. The trend, fitted below the reflection's decay, takes
 /// part of it in, and at a reflector the kernels do not follow the trend
 /// beyond the sum's end; what is lost there is integrated against Bessel
 /// functions that oscillate the faster the larger the distance. Against

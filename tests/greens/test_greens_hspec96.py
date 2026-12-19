@@ -459,22 +459,34 @@ def _band(x, rate, lo, hi):
 def test_warns_where_the_wavenumber_cap_limits_the_statics():
     """Forces on a free surface 500 m from a receiver on it: the cap ends
     the sum short of the static (RVF 18 % off Boussinesq's;
-    crates/seis-hspec96/tests/free_surface.rs), and a warning names the
-    pair. From 2 km it reaches what the static needs."""
+    crates/seis-hspec96/tests/free_surface.rs), and one warning per call,
+    pointing at the caller, names the pair. From 2 km the sum reaches what
+    the static needs."""
     model = whole_space_model()  # (a free surface on top by default)
-    kw = dict(
-        source_depths=[0.0, 8000.0],
-        receiver_depths=[0.0],
-        sampling_rate=10.0,
-        duration=10.0,
-        components=["ZVF", "RVF"],
-    )
-    with pytest.warns(greens.WavenumberCapWarning, match=r"depths \(m\) 0/0,"):
-        out = hspec96.compute_arrays(model, distances=[500.0, 2000.0], **kw)
+    kw = dict(source_depths=[0.0, 8000.0], receiver_depths=[0.0])
+    kw |= dict(components=["ZVF", "RVF"], duration=10.0)
+    message = r"^1 depth pair\(s\) \(source/receiver, m\) end .* the cap\): 0/0$"
+    with pytest.warns(greens.WavenumberCapWarning, match=message) as record:
+        out = hspec96.compute_arrays(
+            model, distances=[500.0, 2000.0], sampling_rate=10.0, **kw
+        )
+    assert [w.filename for w in record] == [__file__]
     assert out["cap_limited"].tolist() == [[True], [False]]
+    # two blocks, both limited: one warning
+    with pytest.warns(greens.WavenumberCapWarning, match=message) as record:
+        store = hspec96.compute(
+            model,
+            distances=[500.0, 1000.0, 2000.0],
+            sampling_rate=[(0.0, 10.0), (800.0, 5.0)],
+            **kw,
+        )
+    assert len(store.blocks()) == 2
+    assert [w.filename for w in record] == [__file__]
     with warnings.catch_warnings():
         warnings.simplefilter("error", greens.WavenumberCapWarning)
-        out = hspec96.compute_arrays(model, distances=[2000.0], **kw)
+        out = hspec96.compute_arrays(
+            model, distances=[2000.0], sampling_rate=10.0, **kw
+        )
     assert not out["cap_limited"].any()
 
 

@@ -17,7 +17,6 @@ before the first P arrival.
 from __future__ import annotations
 
 import math
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -25,6 +24,7 @@ import xarray as xr
 
 from seis._seis import hspec96 as _hspec96
 from seis.citations import cite
+from seis.core import warnings as aw
 from seis.core._params import Defaults
 from seis.greens._engine import rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
@@ -191,13 +191,41 @@ def compute_arrays(
     WavenumberCapWarning
         For source and receiver depths whose static displacement the
         low-frequency wavenumber cap leaves inaccurate (one depth under a
-        free surface, or on it).
+        free surface, or near it with one of them on it).
     """
     params = DEFAULTS.collect(locals(), _NAMES)
-    model = _model(velocity_model)
-    sd = _axis(source_depths, "source_depths")
-    rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
-    d = _axis(distances, "distances")
+    out = _arrays(
+        _model(velocity_model),
+        source_depths=_axis(source_depths, "source_depths"),
+        receiver_depths=_axis(
+            [0.0] if receiver_depths is None else receiver_depths, "receiver_depths"
+        ),
+        distances=_axis(distances, "distances"),
+        sampling_rate=sampling_rate,
+        duration=duration,
+        components=components,
+        params=params,
+        _debug_input_addresses=_debug_input_addresses,
+    )
+    _warn_capped(_capped_pairs(out))
+    return out
+
+
+def _arrays(
+    model: pd.DataFrame,
+    *,
+    source_depths: np.ndarray,
+    receiver_depths: np.ndarray,
+    distances: np.ndarray,
+    sampling_rate,
+    duration,
+    components,
+    params: dict,
+    _debug_input_addresses: bool = False,
+) -> dict:
+    """`compute_arrays()` on checked axes and collected keywords, without
+    its warning."""
+    sd, rd, d = source_depths, receiver_depths, distances
     names = list(_hspec96.COMPONENTS if components is None else components)
     rate = float(sampling_rate)
     if not (math.isfinite(rate) and rate > 0):
@@ -209,8 +237,8 @@ def compute_arrays(
     if not (math.isfinite(dur) and dur > 0):
         raise ValueError(f"duration must be positive and finite, not {dur}")
     n = max(round(dur * rate) + 1, 2)
-    if lead is None:
-        params["lead"] = LEAD_FRACTION * (n - 1) * dt
+    if params.get("lead") is None:
+        params = {**params, "lead": LEAD_FRACTION * (n - 1) * dt}
     out = _hspec96.compute(
         *(model[c].to_numpy() for c in MODEL_COLUMNS),
         sd,
@@ -222,17 +250,6 @@ def compute_arrays(
         _debug_input_addresses=_debug_input_addresses,
         **params,
     )
-    limited = np.argwhere(out["cap_limited"])
-    if len(limited):
-        pairs = ", ".join(f"{sd[i]:g}/{rd[j]:g}" for i, j in limited)
-        warnings.warn(
-            f"for the source/receiver depths (m) {pairs}, hspec96's low-frequency "
-            "wavenumber cap ends the sum below what the static displacement needs: "
-            "their static and late displacement may be far off (a larger alp, a "
-            "higher max_frequency or a shorter duration raises the cap)",
-            WavenumberCapWarning,
-            stacklevel=2,
-        )
     return {
         **out,
         "lead": float(params["lead"]),
@@ -242,6 +259,24 @@ def compute_arrays(
         "components": names,
         "model": model,
     }
+
+
+def _capped_pairs(out: dict) -> list[str]:
+    """The depth pairs (source/receiver, m) whose sum the cap limits."""
+    sd, rd = out["source_depths"], out["receiver_depths"]
+    return [f"{sd[i]:g}/{rd[j]:g}" for i, j in np.argwhere(out["cap_limited"])]
+
+
+def _warn_capped(pairs: list[str]) -> None:
+    aw.warn_events(
+        WavenumberCapWarning,
+        "end hspec96's wavenumber sum, capped at low frequency, short of what "
+        "their static displacement needs: their static and late displacement "
+        "may be far off (a larger alp, a higher max_frequency or a shorter "
+        "duration raises the cap)",
+        pairs,
+        noun="depth pair(s) (source/receiver, m)",
+    )
 
 
 @cite(*_CITE)
@@ -358,7 +393,7 @@ def compute(
     WavenumberCapWarning
         For source and receiver depths whose static displacement the
         low-frequency wavenumber cap leaves inaccurate (one depth under a
-        free surface, or on it).
+        free surface, or near it with one of them on it).
 
     Examples
     --------
@@ -398,10 +433,10 @@ def compute(
         # one lead for every block (seismograms align traces on their first
         # samples), which default durations add to their length
         params["lead"] = LEAD_FRACTION * max(durations)
-    blocks, groups = [], []
+    blocks, groups, capped = [], [], []
     for (idx, rate, given), dur in zip(rates, durations, strict=True):
         dur = dur + params["lead"] if given is None else dur
-        arrays = compute_arrays(
+        arrays = _arrays(
             model,
             source_depths=sd,
             distances=d[idx],
@@ -409,8 +444,9 @@ def compute(
             sampling_rate=rate,
             duration=dur,
             components=components,
-            **params,
+            params=params,
         )
+        capped += _capped_pairs(arrays)
         blocks.append(
             layered_block(
                 arrays["data"],
@@ -437,4 +473,5 @@ def compute(
     parameters = {k: _json_value(v) for k, v in {**DEFAULTS, **params}.items()} | {
         "blocks": groups
     }
+    _warn_capped(capped)
     return Store(blocks, model=model, engine=ENGINE, parameters=parameters)

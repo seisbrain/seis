@@ -34,7 +34,6 @@ from seis.warnings import (
     MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
-    SeisWarning,
 )
 
 
@@ -46,7 +45,8 @@ def tensor_of(fm) -> np.ndarray:
 def run(*args, **kw):
     d = dataset()
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", SeisWarning)
+        for kind in (IllConditionedWarning, MissingWaveformWarning, PoorFitWarning):
+            warnings.simplefilter("ignore", kind)
         catalog_, stations, stream = args or (d.input, d.inventory, d.stream)
         return isola.moment_tensors(
             catalog_,
@@ -338,8 +338,6 @@ def test_skipped_events_and_poor_fits():
 def test_trial_grids_and_mapping_streams():
     """A 3 x 3 grid of nodes 1 km apart (between the store's distances,
     hence the warning) finds the epicentre; streams by event id."""
-    from seis.warnings import CoarseStoreWarning
-
     d = dataset()
     with pytest.warns(CoarseStoreWarning):
         out = run(
@@ -518,7 +516,6 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
     a `CoarseStoreWarning` naming the event; if that fails too, the
     error names the event, its stations and both refusals."""
     from seis.greens import hspec96
-    from seis.warnings import CoarseStoreWarning
 
     d = dataset()
     kw = QUICK | dict(depths=[4000.0, TRUE_DEPTH], n_samples=0, n_bootstrap=0)

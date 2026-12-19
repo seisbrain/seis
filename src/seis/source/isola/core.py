@@ -665,8 +665,6 @@ def moment_tensors(
 
     More in the [ISOLA guide](../user-guide/isola.qmd).
     """
-    from seis.warnings import CoarseStoreWarning
-
     T.check_input(catalog)
     engine = DEFAULTS.collect(locals(), _ENGINE)
     _isola.check_params(**engine)

@@ -576,10 +576,7 @@ fn write_new<'py>(
             .collect();
         new_document(&networks, header)
     });
-    Ok(PyBytes::new(
-        py,
-        out.map_err(PyValueError::new_err)?.as_bytes(),
-    ))
+    Ok(PyBytes::new(py, out.map_err(value_error)?.as_bytes()))
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

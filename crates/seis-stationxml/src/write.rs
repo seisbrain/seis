@@ -10,11 +10,13 @@
 
 use std::ops::Range;
 
+use seis_check::{CheckError, finite, within};
 use seis_xml::pyfmt::{repr_f64, utc_str};
-use seis_xml::{escape_attribute, escape_text};
+use seis_xml::{BadCharacter, Format, NONE, Writer};
 
 use crate::ErrorKind;
 use crate::model::Document;
+use crate::parse::COORDINATES;
 
 type Elem<'a> = seis_xml::Elem<'a, ErrorKind>;
 type Tok<'a> = seis_xml::Tok<'a, ErrorKind>;
@@ -45,8 +47,12 @@ pub fn write(text: &str, doc: &Document, kept: Option<Kept<'_>>) -> String {
     const SPACE: [char; 4] = [' ', '\t', '\r', '\n'];
     let mut out = String::with_capacity(DECLARATION.len() + text.len());
     out.push_str(DECLARATION);
-    let body = without_declaration(text).trim_start_matches(SPACE);
-    let mut at = text.len() - body.len();
+    let mut x = Xml::new(text);
+    let mut at = match x.token().expect(READ) {
+        Tok::Decl(..) => x.position(),
+        _ => 0,
+    };
+    at = text.len() - text[at..].trim_start_matches(SPACE).len();
     for hole in holes(doc, kept) {
         // (With the white space before it: no blank lines are left.)
         out.push_str(text[at..hole.start].trim_end_matches(SPACE));
@@ -58,29 +64,18 @@ pub fn write(text: &str, doc: &Document, kept: Option<Kept<'_>>) -> String {
     }
     out.push_str(text[at..].trim_end_matches(SPACE));
     out.push('\n');
-    let mut x = Xml::new(&out, 0, Vec::new());
+    let mut x = Xml::new(&out);
     let e = root_of(&mut x);
     if in_order(&mut x, &e) {
         return out;
     }
     let mut sorted = String::with_capacity(out.len());
-    let mut x = Xml::new(&out, 0, Vec::new());
+    let mut x = Xml::new(&out);
     let e = root_of(&mut x);
     sorted.push_str(&out[..e.start]);
     sort(&mut x, &e, &out, &mut sorted);
     sorted.push_str(&out[x.position()..]);
     sorted
-}
-
-/// A document's text after its XML declaration.
-fn without_declaration(text: &str) -> &str {
-    match text.strip_prefix("<?xml") {
-        // (Not an instruction such as <?xml-stylesheet ...?>.)
-        Some(rest) if rest.starts_with(char::is_whitespace) => {
-            rest.split_once("?>").map_or(rest, |(_, body)| body)
-        }
-        _ => text,
-    }
 }
 
 /// The byte ranges of the networks, stations and channels that are not
@@ -426,108 +421,73 @@ pub struct NewChannel {
     pub epoch: Epoch,
 }
 
+/// Why a new document was not written.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WriteError {
+    /// A text with a character XML does not allow.
+    #[error(transparent)]
+    Character(#[from] BadCharacter),
+    /// A coordinate StationXML does not allow.
+    #[error(transparent)]
+    Coordinate(#[from] CheckError),
+}
+
 /// The StationXML 1.2 file of `networks`, as ObsPy 1.5.2's writer writes
-/// the same networks; an error names a text with a character XML does not
-/// allow.
-pub fn write_new(networks: &[NewNetwork], header: Header<'_>) -> Result<String, String> {
-    let mut w = Writer(String::from(DECLARATION));
-    w.0.push_str(
-        "<FDSNStationXML xmlns=\"http://www.fdsn.org/xml/station/1\" schemaVersion=\"1.2\">\n",
-    );
-    w.text(1, "Source", header.source)?;
-    w.text(1, "Module", header.module)?;
-    w.text(1, "ModuleURI", header.module_uri)?;
-    w.text(1, "Created", &date(header.created))?;
+/// the same networks.
+pub fn write_new(networks: &[NewNetwork], header: Header<'_>) -> Result<String, WriteError> {
+    let mut w = Writer::new(DECLARATION);
+    let root = [("xmlns", ErrorKind::NAMESPACE), ("schemaVersion", "1.2")];
+    w.start("FDSNStationXML", &root)?;
+    w.leaf("Source", Some(header.source))?;
+    w.leaf("Module", Some(header.module))?;
+    w.leaf("ModuleURI", Some(header.module_uri))?;
+    w.leaf("Created", Some(&date(header.created)))?;
     for net in networks {
-        w.open(1, "Network", &[("code", &net.code)], (None, None))?;
+        w.start("Network", &[("code", &net.code)])?;
         for sta in &net.stations {
-            w.open(2, "Station", &[("code", &sta.code)], sta.epoch)?;
-            w.position(3, &sta.position);
-            w.0.push_str("      <Site>\n        <Name></Name>\n      </Site>\n");
+            let id = format!("{}.{}", net.code, sta.code);
+            w.start("Station", &attributes(&sta.code, sta.epoch, None))?;
+            position(&mut w, &id, &sta.position)?;
+            w.start("Site", &NONE)?;
+            w.leaf("Name", Some(""))?;
+            w.end();
             for cha in &sta.channels {
-                let codes = [("code", &*cha.code), ("locationCode", &*cha.location)];
-                w.open(3, "Channel", &codes, cha.epoch)?;
-                w.position(4, &cha.position);
-                w.close(3, "Channel");
+                let given = attributes(&cha.code, cha.epoch, Some(&cha.location));
+                w.start("Channel", &given)?;
+                position(&mut w, &id, &cha.position)?;
+                w.end();
             }
-            w.close(2, "Station");
+            w.end();
         }
-        w.close(1, "Network");
+        w.end();
     }
-    w.close(0, "FDSNStationXML");
-    Ok(w.0)
+    w.end();
+    Ok(w.finish())
+}
+
+/// The attributes of a station or channel, in ObsPy's order: the code, the
+/// epoch, the location code.
+fn attributes(code: &str, epoch: Epoch, location: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut out = vec![("code", code.to_owned())];
+    out.extend(epoch.0.map(|t| ("startDate", date(t))));
+    out.extend(epoch.1.map(|t| ("endDate", date(t))));
+    out.extend(location.map(|l| ("locationCode", l.to_owned())));
+    out
+}
+
+/// Write the coordinates of the station `id` (three) or a channel of it
+/// (four).
+fn position(w: &mut Writer, id: &str, values: &[f64]) -> Result<(), WriteError> {
+    for ((name, unit, bound), &value) in COORDINATES.into_iter().zip(values) {
+        let what = format!("the {} of {id}", name.to_lowercase());
+        finite(&what, value)?;
+        within(&what, value, -bound, bound)?;
+        w.leaf_with(name, &[("unit", unit)], Some(&repr_f64(value)))?;
+    }
+    Ok(())
 }
 
 /// A date as ``str(UTCDateTime)``, to the microsecond.
 fn date(ns: i64) -> String {
     utc_str(i128::from(ns), 6).expect("64-bit nanoseconds are in the years 1677 to 2262")
-}
-
-/// The text written so far; each element on a line, indented by its depth.
-struct Writer(String);
-
-impl Writer {
-    fn indent(&mut self, depth: usize) {
-        self.0.extend(std::iter::repeat_n("  ", depth));
-    }
-
-    fn open(
-        &mut self,
-        depth: usize,
-        name: &str,
-        attributes: &[(&str, &str)],
-        epoch: Epoch,
-    ) -> Result<(), String> {
-        self.indent(depth);
-        self.0.push('<');
-        self.0.push_str(name);
-        let dates = [("startDate", epoch.0), ("endDate", epoch.1)];
-        let dates = dates.map(|(n, t)| (n, t.map(date)));
-        let given = dates.iter().filter_map(|(n, t)| Some((*n, t.as_deref()?)));
-        // (ObsPy's order: the code, the epoch, the location code.)
-        let (code, rest) = attributes.split_first().expect("an element has a code");
-        for (n, value) in std::iter::once(*code)
-            .chain(given)
-            .chain(rest.iter().copied())
-        {
-            self.0.push(' ');
-            self.0.push_str(n);
-            self.0.push_str("=\"");
-            escape_attribute(&mut self.0, value)
-                .map_err(|c| format!("{n}: character {c:?} cannot be written in XML"))?;
-            self.0.push('"');
-        }
-        self.0.push_str(">\n");
-        Ok(())
-    }
-
-    fn close(&mut self, depth: usize, name: &str) {
-        self.indent(depth);
-        self.0.push_str(&format!("</{name}>\n"));
-    }
-
-    fn text(&mut self, depth: usize, name: &str, text: &str) -> Result<(), String> {
-        self.indent(depth);
-        self.0.push_str(&format!("<{name}>"));
-        escape_text(&mut self.0, text)
-            .map_err(|c| format!("{name}: character {c:?} cannot be written in XML"))?;
-        self.0.push_str(&format!("</{name}>\n"));
-        Ok(())
-    }
-
-    /// The coordinates of a station (three) or a channel (four).
-    fn position(&mut self, depth: usize, values: &[f64]) {
-        const NAMES: [(&str, &str); 4] = [
-            ("Latitude", "DEGREES"),
-            ("Longitude", "DEGREES"),
-            ("Elevation", "METERS"),
-            ("Depth", "METERS"),
-        ];
-        for ((name, unit), v) in NAMES.iter().zip(values) {
-            self.indent(depth);
-            let v = repr_f64(*v);
-            self.0
-                .push_str(&format!("<{name} unit=\"{unit}\">{v}</{name}>\n"));
-        }
-    }
 }

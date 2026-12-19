@@ -241,6 +241,27 @@ def test_unknown_formats():
     assert "unknown format 'typo'" in lines[0]
 
 
+STATIONS = """
+from pathlib import Path
+
+import pandas as pd
+
+import seis.io as sio
+
+folder = Path(sys.argv[1])
+table = pd.read_pickle(folder / "table.pickle")
+sio.write_stations(table, folder / "out.xml")
+"""
+
+
+def test_station_tables(tmp_path):
+    table = core.channel_table(examples.load().inventory)
+    table.to_pickle(tmp_path / "table.pickle")
+    _blocked(STATIONS, str(tmp_path))
+    written = obspy.read_inventory(str(tmp_path / "out.xml"))
+    pd.testing.assert_frame_equal(core.channel_table(written), table)
+
+
 THREADS = """
 import pickle
 import sys

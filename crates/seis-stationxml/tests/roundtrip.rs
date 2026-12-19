@@ -341,7 +341,7 @@ fn regroup<'a>(
 }
 
 fn shuffled(text: &str, seed: u64) -> String {
-    let mut x = Xml::new(text, 0, Vec::new());
+    let mut x = Xml::new(text);
     loop {
         if let Tok::Start(e) = x.token().expect("valid") {
             return regroup(&mut x, &e, text, seed);

@@ -1223,8 +1223,7 @@ fn writes_new_documents_as_obspy() {
       </Channel>
     </Station>
   </Network>
-  <Network code="Y&amp;">
-  </Network>
+  <Network code="Y&amp;"/>
 </FDSNStationXML>
 "#;
     assert_eq!(
@@ -1236,7 +1235,9 @@ fn writes_new_documents_as_obspy() {
         stations: vec![],
     }];
     assert_eq!(
-        write_new(&bad, header).expect_err("a control character"),
+        write_new(&bad, header)
+            .expect_err("a control character")
+            .to_string(),
         "code: character '\\u{1}' cannot be written in XML"
     );
     let header = Header {
@@ -1246,6 +1247,77 @@ fn writes_new_documents_as_obspy() {
     assert!(
         write_new(&networks, header)
             .expect_err("NUL")
+            .to_string()
             .starts_with("Source: ")
     );
+}
+
+#[test]
+fn coordinates_out_of_range_are_not_written() {
+    let header = Header {
+        source: "s",
+        module: "m",
+        module_uri: "u",
+        created: 0,
+    };
+    let message = |position| {
+        let station = NewStation {
+            code: "B".into(),
+            position,
+            epoch: (None, None),
+            channels: vec![],
+        };
+        let network = NewNetwork {
+            code: "A".into(),
+            stations: vec![station],
+        };
+        write_new(&[network], header).map_err(|e| e.to_string())
+    };
+    assert!(message([-90.0, 180.0, f64::MAX]).is_ok());
+    for (position, want) in [
+        (
+            [90.5, 0.0, 0.0],
+            "the latitude of A.B: must be from -90 to 90, got 90.5",
+        ),
+        (
+            [0.0, -181.0, 0.0],
+            "the longitude of A.B: must be from -180 to 180, got -181",
+        ),
+        (
+            [0.0, 0.0, f64::INFINITY],
+            "the elevation of A.B: must be finite, got inf",
+        ),
+        (
+            [f64::NAN, 0.0, 0.0],
+            "the latitude of A.B: must be finite, got NaN",
+        ),
+    ] {
+        assert_eq!(message(position).expect_err("out of range"), want);
+    }
+}
+
+#[test]
+fn nesting_is_limited_as_lxml_limits_it() {
+    // Elements inside each other that the writer follows to put them in
+    // order: without a limit, deep ones would use up the stack.
+    let doc = |n: usize| {
+        let comments = "<Comment>".repeat(n) + &"</Comment>".repeat(n);
+        format!(
+            "<FDSNStationXML xmlns=\"http://www.fdsn.org/xml/station/1\" schemaVersion=\"1.1\">\
+             <Source>s</Source><Created>2020-01-01T00:00:00</Created><Network code=\"A\">\
+             <Station code=\"B\">{comments}<Latitude>1</Latitude><Longitude>2</Longitude>\
+             <Elevation>3</Elevation><Site><Name>n</Name></Site></Station></Network>\
+             </FDSNStationXML>\n"
+        )
+    };
+    // (The root, network and station are the first three of 256.)
+    for parallel in [false, true] {
+        let text = doc(253);
+        let (_, read_back) = read(text.as_bytes(), parallel).expect("not too deep");
+        assert!(write(&text, &read_back, None).ends_with(&text[..]));
+        for n in [254, 25_000] {
+            let e = read(doc(n).as_bytes(), parallel).expect_err("too deep");
+            assert_eq!(e.kind, ErrorKind::Malformed);
+        }
+    }
 }

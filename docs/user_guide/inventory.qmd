@@ -71,7 +71,17 @@ print(type(lazy).__name__, len(lazy), sorted(set(lazy.get_contents()["channels"]
 print("equal to ObsPy's:", lazy == obspy.read_inventory(io.BytesIO(xml.getvalue())))
 ```
 
-The inventory is lazy, so a large file is quick to read: `len`, `get_contents`, `select`, `get_response`, `get_coordinates` and `remove_response` work without building ObsPy's network objects ([details](../about/inventory.qmd#the-lazy-inventory)). Other formats, URLs and compressed files are read by ObsPy.
+The inventory is lazy, so a large file is quick to read: `len`, `get_contents`, `select`, `get_response`, `get_coordinates` and `remove_response` work without building ObsPy's network objects ([details](../about/inventory.qmd#the-lazy-inventory)). Files may be compressed (`.gz`, `.bz2`, `.xz`, `.zst`). Other formats and URLs are read by ObsPy.
+
+## Write StationXML
+
+An inventory read from StationXML, or a selection of it, is written with everything its file has:
+
+```python
+seis.read_inventory("stations.xml").select(station="A*").write("part.xml.gz", "STATIONXML")
+```
+
+Write before you iterate over the inventory, index it or take a response from it: from then on ObsPy writes it, and leaves out [some of what the file has](../about/inventory.qmd#the-lazy-inventory).
 
 ## Evaluate a response spectrum
 

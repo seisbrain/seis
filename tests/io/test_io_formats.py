@@ -363,9 +363,13 @@ def test_inventories_write_as_they_are(tmp_path, synthetic):
 
 
 def test_stationxml_errors(tmp_path):
-    for name, value in (("elevation", np.nan), ("depth", np.inf), ("latitude", 91.0)):
+    for name, value, rule in (
+        ("elevation", np.nan, "must be finite, got NaN"),
+        ("depth", np.inf, "must be finite, got inf"),
+        ("latitude", 91.0, "must be from -90 to 90, got 91"),
+    ):
         bad = stations().assign(**{name: value})
-        with pytest.raises(ValueError, match=f"the {name} of .* is not between"):
+        with pytest.raises(ValueError, match=f"stations: the {name} of .*: {rule}"):
             sio.write_stations(bad, tmp_path / "s.xml")
     bad = stations().assign(station="A\x01")
     with pytest.raises(ValueError, match="cannot be written in XML"):

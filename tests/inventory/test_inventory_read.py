@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime
 import gzip
 import io
+import lzma
 import os
 import pathlib
 import warnings
@@ -313,7 +314,7 @@ def test_inputs_left_to_obspy(tmp_path, monkeypatch):
     path = tmp_path / "a.xml"
     path.write_bytes(data)
     (tmp_path / "b.xml").write_bytes(data)
-    # Several files, other levels, compressed files: ObsPy, wrapped.
+    # Several files, other levels: ObsPy, wrapped.
     for args, kwargs in [
         ((str(tmp_path / "*.xml"),), {}),
         ((str(path),), {"level": "channel"}),
@@ -327,10 +328,20 @@ def test_inputs_left_to_obspy(tmp_path, monkeypatch):
         else:
             assert isinstance(b, seis.Inventory) and not lazy(b)
             assert a == b
-    gz = tmp_path / "a.xml.gz"
-    gz.write_bytes(gzip.compress(data))
-    a, b = same_outcome(str(gz))
-    assert not lazy(b)
+    # Compressed files of other formats, also where ObsPy does not unpack them.
+    buf = io.StringIO()
+    part = obspy.read_inventory(io.BytesIO(data)).select(network="XX")
+    part.write(buf, "STATIONTXT", level="station")
+    text = buf.getvalue().encode()
+    want = obspy.read_inventory(io.BytesIO(text))
+    for name, compress in (("a.txt.gz", gzip.compress), ("a.txt.xz", lzma.compress)):
+        packed = tmp_path / name
+        packed.write_bytes(compress(text))
+        for source in (str(packed), packed.read_bytes()):
+            assert seis.read_inventory(source) == want
+    with pytest.raises(ValueError, match=r"a\.txt\.xz is not a valid xz stream"):
+        packed.write_bytes(packed.read_bytes()[:-9])
+        seis.read_inventory(packed)
     # A single file matched by a pattern takes the Rust path.
     assert lazy(seis.read_inventory(str(tmp_path / "a.x?l"), _strict=True))
     # None: ObsPy's example inventory.

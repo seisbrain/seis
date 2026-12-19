@@ -13,10 +13,6 @@ pub type Xml<'a> = seis_xml::Xml<'a, ErrorKind>;
 pub type Tok<'a> = seis_xml::Tok<'a, ErrorKind>;
 pub type Elem<'a> = seis_xml::Elem<'a, ErrorKind>;
 
-/// libxml2's limit on the depth of elements (``XML_PARSE_HUGE`` unset),
-/// which lxml and so ObsPy apply.
-pub const MAX_DEPTH: usize = 256;
-
 /// An attribute.
 #[derive(Debug, Clone)]
 pub struct Attr {
@@ -160,13 +156,6 @@ impl Dom {
                     stack.last_mut().expect("an open element").1 = true;
                     if stack.len() == 1 && divert(x, &child, self, top)? {
                         continue;
-                    }
-                    if stack.len() >= MAX_DEPTH {
-                        return Err(Error::new(
-                            ErrorKind::Malformed,
-                            child.start,
-                            format!("elements nested deeper than {MAX_DEPTH}"),
-                        ));
                     }
                     let i = self.open(x, &child, Some(top))?;
                     if !child.empty {

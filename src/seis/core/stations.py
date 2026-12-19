@@ -113,6 +113,11 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
     """
     if is_channel_table(stations):
         return stations
+    from_document = getattr(stations, "_channel_table", None)
+    if from_document is not None:  # (a `seis.Inventory`)
+        table = from_document()
+        if table is not None:
+            return table
     if is_inventory(stations):
         rows = []
         for net in stations:

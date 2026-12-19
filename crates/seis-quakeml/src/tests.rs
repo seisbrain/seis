@@ -256,13 +256,18 @@ fn refuses_what_obspy_refuses() {
         kind(&read(after.as_bytes(), false).unwrap_err()),
         ErrorKind::Malformed
     );
-    let deep = doc(&format!(
-        "<event>{}{}</event>",
-        "<a>".repeat(300),
-        "</a>".repeat(300)
-    ));
+    // (lxml's limit: 256 elements, quakeml, eventParameters and event among
+    // them.)
+    let deep = |n| {
+        doc(&format!(
+            "<event>{}{}</event>",
+            "<a>".repeat(n),
+            "</a>".repeat(n)
+        ))
+    };
+    assert!(read(deep(253).as_bytes(), false).is_ok());
     assert_eq!(
-        kind(&read(deep.as_bytes(), false).unwrap_err()),
+        kind(&read(deep(254).as_bytes(), false).unwrap_err()),
         ErrorKind::Malformed
     );
     let unclosed = format!("{HEAD}<event><a>");

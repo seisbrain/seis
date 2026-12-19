@@ -26,6 +26,7 @@ Stations are read in parallel on the current rayon pool when asked (`seis._seis.
 |---|---|
 | what is written reads as before, whole and in part, with elements in any order | `tests/roundtrip.rs`, and the fuzz targets |
 | ObsPy reads the same inventory from the file seis writes as from the original, for ObsPy's StationXML test files and selections of them | `tests/inventory/test_inventory_write.py::TestObsPyFiles` |
+| the channel table read from a file is the one of ObsPy's inventory | `TestObsPyFiles::test_tables` |
 | valid files stay valid, and shuffled ones become valid, by the FDSN schemas 1.0, 1.1 and 1.2 | `TestObsPyFiles::test_whole`, `test_orders_elements_as_the_schema` |
 
 ## Values
@@ -46,11 +47,11 @@ The reader never guesses. Where ObsPy would warn, or where its outcome depends o
 - poles and zeros without a `NormalizationFactor` (ObsPy 1.5 calculates one with numpy, or raises for digital stages), and NaN in coefficient lists (ObsPy raises);
 - `Comment` ids beyond 64 bits (ObsPy raises for negative ones), and comments, processing instructions or elements without a namespace inside an element of another namespace (ObsPy's `_read_extra` raises).
 
-`seis.read_inventory` also leaves to ObsPy: other formats and levels, URLs, several files, compressed files, and StationXML without `schemaVersion` when the format is detected (ObsPy's detection refuses it).
+`seis.read_inventory` also leaves to ObsPy: other formats and levels, URLs, several files, archives, and StationXML without `schemaVersion` when the format is detected (ObsPy's detection refuses it).
 
 ## Leniency: what lxml refuses and this reader reads
 
-The reader checks well-formedness as lxml does for everything it reads or skips: matching tags; names (ASCII characters, the first character, one `:` at most); attributes (white space between them, no `<`, no duplicates, also after namespace resolution); namespace declarations (declared prefixes, the reserved `xml` and `xmlns` prefixes and namespaces, no empty namespace for a prefix); references; comments; processing instructions; `]]>` in character data; characters (one pass over the document); the prolog and the epilog (`src/tests.rs::malformed_and_not_stationxml`, `allowed_characters`). It is not a validating parser. What it does not check: non-ASCII characters in names (lxml refuses a few, such as `×`), and lxml's size limits (text nodes over 10 MB, nesting deeper than 256, which lxml refuses without `huge_tree`). Such documents are read here and refused by ObsPy (`tests/inventory/test_inventory_read.py::test_leniency_is_documented`); building the ObsPy objects of the part concerned then raises lxml's error.
+The reader checks well-formedness as lxml does for everything it reads or skips: matching tags; names (ASCII characters, the first character, one `:` at most); attributes (white space between them, no `<`, no duplicates, also after namespace resolution); namespace declarations (declared prefixes, the reserved `xml` and `xmlns` prefixes and namespaces, no empty namespace for a prefix); references; comments; processing instructions; `]]>` in character data; nesting (at most 256 elements, as in lxml without `huge_tree`; `src/tests.rs::nesting_is_limited_as_lxml_limits_it`); characters (one pass over the document); the prolog and the epilog (`src/tests.rs::malformed_and_not_stationxml`, `allowed_characters`). It is not a validating parser. What it does not check: non-ASCII characters in names (lxml refuses a few, such as `×`), and lxml's limit on the size of text nodes (10 MB, without `huge_tree`). Such documents are read here and refused by ObsPy (`tests/inventory/test_inventory_read.py::test_leniency_is_documented`); building the ObsPy objects of the part concerned then raises lxml's error.
 
 ## Deviations
 

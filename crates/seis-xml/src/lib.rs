@@ -3,7 +3,7 @@
 //! lxml's checks ([`Xml`]), the error of a document that was not read
 //! ([`XmlError`]), numbers, text and dates converted as Python and ObsPy
 //! convert them, from text ([`text`], [`date`]) and to text ([`pyfmt`]),
-//! and text as lxml escapes it ([`escape_text`], [`escape_attribute`]).
+//! and indented elements as lxml writes them ([`Writer`]).
 //!
 //! A format is its enumeration of the kinds of error ([`Format`]).
 //!
@@ -21,11 +21,12 @@ mod escape;
 pub mod pyfmt;
 mod reader;
 pub mod text;
+mod writer;
 
 #[cfg(test)]
 mod tests;
 
 pub use decode::decode;
 pub use error::{Format, Result, XmlError};
-pub use escape::{escape_attribute, escape_text};
-pub use reader::{Binding, Elem, Tok, Xml, check_document, xml_char};
+pub use reader::{Binding, Elem, MAX_DEPTH, Tok, Xml, check_document, xml_char};
+pub use writer::{BadCharacter, NONE, Writer};

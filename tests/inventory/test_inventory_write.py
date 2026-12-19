@@ -83,6 +83,18 @@ def _assert_same(got, want) -> None:
 
 @pytest.mark.parametrize("path", FILES)
 class TestObsPyFiles:
+    def test_tables(self, path):
+        """The table read is the one of ObsPy's inventory, with its warnings."""
+        with warnings.catch_warnings(record=True) as want:
+            warnings.simplefilter("always")
+            table = seis.core.channel_table(obspy.read_inventory(str(path)))
+        with warnings.catch_warnings(record=True) as got:
+            warnings.simplefilter("always")
+            pd.testing.assert_frame_equal(sio.read_stations(path), table)
+        assert {str(w.message) for w in got} >= {
+            str(w.message) for w in want if "Proceed with caution" not in str(w.message)
+        }
+
     def test_whole(self, path):
         data = path.read_bytes()
         inv = _read(data, seis.read_inventory)
@@ -114,6 +126,8 @@ class TestObsPyFiles:
                 warnings.simplefilter("ignore")
                 part = inv.select(**choice)
                 want = original.select(**choice)
+            table = seis.core.channel_table(part)
+            pd.testing.assert_frame_equal(table, seis.core.channel_table(want))
             _assert_same(_read(_written(part)), want)
             assert _lazy(part)
 
@@ -172,6 +186,20 @@ def test_orders_elements_as_the_schema(version):
     assert checked >= 2
 
 
+def test_reading_does_not_change_the_file():
+    """Coordinates, the channel table and selections are taken from the
+    document: no ObsPy object is made that would leave the file to ObsPy."""
+    inv = seis.read_inventory(TWO)
+    time = obspy.UTCDateTime(2020, 1, 1)
+    assert inv.get_coordinates("N.A.00.HHZ", time)["elevation"] == 3.0
+    assert inv.get_orientation("N.A.00.HHZ", time) == {"azimuth": None, "dip": None}
+    assert inv.get_channel_metadata("N.A.00.HHN")["local_depth"] == 0.0
+    assert len(seis.core.channel_table(inv)) == 2
+    assert len(seis.core.station_table(inv.select(channel="HHN"))) == 1
+    assert _written(inv) == _written(seis.read_inventory(TWO))
+    assert b"kept" in _written(inv)
+
+
 def test_changed_inventories_are_written_by_obspy():
     inv = seis.read_inventory(TWO)
     inv.source = "me"
@@ -192,6 +220,10 @@ def test_changed_inventories_are_written_by_obspy():
     for changed in (inv.select(channel="HHZ"), inv):
         out = _read(_written(changed))
         assert out[0][0][0].response.instrument_sensitivity.value == 7.0
+    # (Lookups and tables read that object.)
+    changed[0][0][0].latitude = 5.0
+    assert inv.get_coordinates("N.A.00.HHZ")["latitude"] == 5.0
+    assert seis.core.channel_table(inv)["latitude"].tolist() == [5.0, 1.0]
     # Options are ObsPy's.
     inv = seis.read_inventory(TWO)
     assert b"<Channel" not in _written(inv, level="station")
@@ -224,10 +256,14 @@ def test_files(tmp_path):
     by_obspy = seis.read_inventory(TWO)
     assert len(by_obspy.networks) == 1  # (its ObsPy objects are built)
     for which in (inv, by_obspy):
-        for name in ("a.xml", "a.xml.gz"):
-            which.write(tmp_path / name, format="stationxml")
-            assert seis.read_inventory(tmp_path / name) == seis.read_inventory(TWO)
-        assert (tmp_path / name).read_bytes()[:2] == b"\x1f\x8b"
+        for name in ("a.xml", "a.xml.gz", "a.xml.bz2", "a.xml.xz", "a.xml.zst"):
+            path = tmp_path / name
+            which.write(path, format="stationxml")
+            assert path.read_bytes().startswith(b"<?xml") == (name == "a.xml")
+            packed = path.read_bytes()
+            for source in (path, str(path), packed, io.BytesIO(packed)):
+                got = seis.read_inventory(source, _strict=True)
+                assert got == seis.read_inventory(TWO)
     sio.write_stations(inv.select(channel="HHN"), tmp_path / "b.xml")
     assert (tmp_path / "b.xml").read_bytes().count(b"kept") == 1
     copy = pickle.loads(pickle.dumps(inv))
@@ -296,7 +332,9 @@ def test_tables_of_padded_codes_and_unused_rows():
         b'<Channel code="HHZ" startDate="2020-01-01T00:00:00.000000Z"' in buf.getvalue()
     )
     assert b'locationCode=""' in buf.getvalue()
-    with pytest.raises(ValueError, match=r"the latitude of XX\.A is not between"):
+    with pytest.raises(
+        ValueError, match=r"stations: the latitude of XX\.A: must be finite, got NaN"
+    ):
         sio.write_stations(table[::-1], buf, format="stationxml")
 
 

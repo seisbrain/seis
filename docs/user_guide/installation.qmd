@@ -23,7 +23,7 @@ Check your install:
 seis test
 ```
 
-It runs a small case through every program in a few seconds, prints a table of the results and exits with status 1 if a check failed (`seis.test.test()` does the same in Python). A check marked FAILED names what went wrong; [Running the tests](../developers/tests.qmd) has the full test suite, and [Command line](cli.qmd) the other commands.
+It runs short checks of most programs in a few seconds, prints a table of the results and exits with status 1 if a check failed (`seis.test.test()` does the same in Python). A check marked FAILED names what went wrong; [Running the tests](../developers/tests.qmd) has the full test suite, and [Command line](cli.qmd) the other commands.
 
 Next: [Key concepts](basics.qmd), then the [Tutorial](workflow.qmd). seis is highly experimental: read [Validation and limits](../about/seis.qmd#validation-and-limits) before serious use.
 

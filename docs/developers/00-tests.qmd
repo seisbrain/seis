@@ -2,7 +2,7 @@
 title: "Running the tests"
 ---
 
-The test suite is not installed with seis. To check an installation, run the self-test: a small case through every program in a few seconds.
+The test suite is not installed with seis. To check an installation, run the self-test: short checks of most programs, in a few seconds.
 
 ```bash
 seis test    # exits with status 1 if a check failed
@@ -74,10 +74,12 @@ The oracle tests (`tests/oracle_tests`) compare each program with its original. 
 
 | Original | How to get it |
 |---|---|
-| HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD and ph2dt | `scripts/build_reference.sh` (needs cmake, Ninja, gfortran and a C compiler; downloads HypoDD), then `export SEIS_BIN_DIR=$PWD/build/reference/seis/bin` |
+| HASH, Hypoinverse, NonLinLoc, GrowClust, HypoDD and ph2dt, REAL, ISOLA, QSEIS, hspec96 | `scripts/build_reference.sh` (needs cmake, Ninja, gfortran and a C compiler; downloads HypoDD, ISOLA, four of QSEIS's routines and REAL's demo picks), then `export SEIS_BIN_DIR=$PWD/build/reference/seis/bin` |
 | HypoDD's example data | comes with the HypoDD build; or set `SEIS_HYPODD_EXAMPLES` to its `examples` directory |
 | PyOcto, FilterPicker, SourceSpec | `uv pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six` |
 | SeisBench | `uv pip install torch --index-url https://download.pytorch.org/whl/cpu`, then `uv pip install seisbench==0.13.0`; its PhaseNet and EQTransformer weights download on first use |
+| ISOLA's Event20 example | comes with the ISOLA build; or set `SEIS_ISOLA_EXAMPLE` to the extracted example |
+| TauP Java | a TauP 2.x jar (such as `TauP-2.1.1.jar`) and Java: `export SEIS_TAUP_JAR=<the jar>` (and `SEIS_JAVA` if `java` is not on `PATH`) |
 | SeisDvv.jl | Julia 1.10: `julia src/seis/test/reference/dvv/setup.jl ~/seisdvv`, then `export SEIS_SEISDVV_PROJECT=~/seisdvv` (and `SEIS_JULIA` if `julia` is not on `PATH`) |
 
 : The originals {tbl-colwidths="[30,70]"}

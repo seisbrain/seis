@@ -115,11 +115,12 @@ pub(crate) fn pad_chars(s: &str, n: usize) -> String {
     out
 }
 
-/// The lines of `text` with their 1-based numbers, without `\r`.
+/// The lines of `text` with their 1-based numbers, split at `\n`, `\r\n`
+/// and a lone `\r` ([`seis_core::text::lines`]).
 pub(crate) fn lines(text: &str) -> impl Iterator<Item = Line<'_>> {
-    text.lines()
+    seis_core::text::lines(text)
         .enumerate()
-        .map(|(i, l)| Line::new(l.trim_end_matches('\r'), i as i64 + 1))
+        .map(|(i, l)| Line::new(l, i as i64 + 1))
 }
 
 /// Parse a Fortran `F` field. Returns `None` for malformed text.
@@ -265,5 +266,13 @@ mod tests {
         assert_eq!(south, -12.5);
         let numbered: Vec<i64> = lines("a\r\nb").map(|l| l.number).collect();
         assert_eq!(numbered, vec![1, 2]);
+        // A lone CR (the classic Mac OS ending) ends a line too.
+        let split: Vec<(i64, String)> = lines("a\rb\r\nc\n")
+            .map(|l| (l.number, l.text(1, 1)))
+            .collect();
+        assert_eq!(
+            split,
+            [(1, "a"), (2, "b"), (3, "c")].map(|(n, t)| (n, t.to_string()))
+        );
     }
 }

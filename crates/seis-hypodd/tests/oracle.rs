@@ -16,7 +16,7 @@
 
 mod common;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -1469,6 +1469,108 @@ fn example1_airquake_repeat_is_not_tapered() {
         );
         assert!(worst <= 1.0 + 1e-9, "{name}: {worst}");
         assert!(tapers > 100, "{name}: {tapers}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// hypoDD's numbers for clusters of one size, and its count of successful
+/// iterations, which is the cluster's (black-box findings, PORTING.md,
+/// *Cluster numbers* and *Distance cutoff*). Example 1 twice, the copy's
+/// ids 1e8 larger and no link between the two, CID 0 and one iteration
+/// with distance cutoffs; then two events of the copy renumbered.
+#[test]
+fn equal_clusters_match_oracle() {
+    require!(binary("hypoDD"), "hypoDD binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ex1-twice");
+    example1(&dir, &ex);
+    let read = |name: &str| read_file(dir.join(name)).unwrap();
+    let events = parse_events(&read("event.sel")).unwrap();
+    let dt = ["dt.cc", "dt.ct"].map(|name| (name, read(name)));
+    let mut ctl = parse_hypodd_inp(&read("hypoDD.inp")).unwrap();
+    let wd = (1.0, 1.5);
+    let set = distance_set(1, wd, 20.0);
+    ctl.config.iterations = vec![set];
+    ctl.config.solver = Solver::Lsqr;
+    ctl.config.cluster = 0;
+    write_file(dir.join("twice.inp"), &format_hypodd_inp(&ctl)).unwrap();
+    // (case, ids of the copy that differ from id + 1e8, copy first)
+    let cases = [
+        ("copy + 1e8", vec![], true),
+        // The copy now has the smallest id.
+        ("38520 is 1", vec![(38520, 1)], true),
+        // 38520 and 38542 are a linked pair: the smallest of the larger ids
+        // of the links is 38542 in example 1 and 38000 in the copy.
+        (
+            "38520 is 1, 38542 is 38000",
+            vec![(38520, 1), (38542, 38000)],
+            false,
+        ),
+    ];
+    for (name, renumbered, copy_first) in cases {
+        let copy_id = |id: i64| {
+            let new = renumbered.iter().find(|r| r.0 == id).map(|r| r.1);
+            new.unwrap_or(id + 100_000_000)
+        };
+        let mut copy = events.clone();
+        copy.id.iter_mut().for_each(|id| *id = copy_id(*id));
+        let both = [&events, &copy].map(|e| format_events(e.view()).unwrap());
+        write_file(dir.join("event.sel"), &both.concat()).unwrap();
+        for (file, text) in &dt {
+            let mut both = text.clone();
+            for line in text.lines() {
+                if let Some(head) = line.strip_prefix('#') {
+                    let f: Vec<&str> = head.split_whitespace().collect();
+                    let [a, b] = [0, 1].map(|k| copy_id(f[k].parse().unwrap()));
+                    both += &format!("# {a} {b} {}\n", f[2..].join(" "));
+                } else {
+                    both += line;
+                    both.push('\n');
+                }
+            }
+            write_file(dir.join(file), &both).unwrap();
+        }
+        let (oracle, port) = run_both(&dir, "twice.inp");
+        let numbers = |t: &RelocTable| -> BTreeMap<i64, i64> {
+            t.id.iter()
+                .copied()
+                .zip(t.cluster.iter().copied())
+                .collect()
+        };
+        let (o, p) = (numbers(&oracle), numbers(&port.reloc));
+        assert_eq!(o, p, "{name}");
+        assert_eq!(o.len(), 2 * events.id.len(), "{name}");
+        let (first, second) = if copy_first {
+            (&copy, &events)
+        } else {
+            (&events, &copy)
+        };
+        for (number, members) in [(1, first), (2, second)] {
+            assert!(members.id.iter().all(|id| o[id] == number), "{name}: {o:?}");
+        }
+        // hypoDD.res holds the rows of the last cluster only, and the port's
+        // table those of both. The second cluster's first iteration is its
+        // first successful one, and no weight of either is tapered.
+        let res = parse_res(&read(ctl.files.res.as_ref().unwrap())).unwrap();
+        let last =
+            |t: &ResTable| -> usize { (0..t.kind.len()).filter(|&i| o[&t.id1[i]] == 2).count() };
+        let (pairs, only_oracle, only_port) = matched_weights(&res, &port.res);
+        eprintln!(
+            "example 1 twice, {name}: res rows {} of the oracle, {} of the port, {} of the last cluster",
+            res.kind.len(),
+            port.res.kind.len(),
+            last(&port.res)
+        );
+        assert_eq!(last(&res), res.kind.len(), "{name}");
+        assert_eq!((pairs.len(), only_oracle), (last(&port.res), 0), "{name}");
+        assert_eq!(only_port, port.res.kind.len() - pairs.len(), "{name}");
+        assert!(only_port > 0, "{name}");
+        for (who, t) in [("oracle", &res), ("port", &port.res)] {
+            let r = res_ratios(t, &set, wd);
+            assert!(r.iter().all(|r| r.3 <= 1.0 + 1e-9), "{name}, {who}");
+            let tapers = r.iter().filter(|r| r.2 < 0.9).count();
+            assert!(tapers > 100, "{name}, {who}: {tapers}");
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -979,7 +979,7 @@ pub fn relocate_counted(
             .collect()
     };
     let clustering = cluster_events(
-        n,
+        events.id.view(),
         &pairs(true),
         &pairs(false),
         config.data,

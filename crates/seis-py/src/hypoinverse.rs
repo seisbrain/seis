@@ -1117,11 +1117,7 @@ fn text_column(obj: &Bound<'_, PyAny>, name: &str, n: usize) -> PyResult<Vec<Str
             "{name} must have length {n}, got {len}"
         )));
     }
-    let column = Strings::extract_valid(obj, name)?;
-    Ok(column
-        .iter()
-        .map(|s| s.unwrap_or_default().to_string())
-        .collect())
+    Strings::extract_owned(obj, name)
 }
 
 /// Write a Y2000 archive (phase) file from columns as returned by

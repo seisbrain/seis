@@ -7,3 +7,4 @@
 ### Changed
 
 - A tab in a fixed-column number is read in the same way by the HASH, GrowClust and Hypoinverse readers: blank at either end of the field, and an error inside the number. HASH's readers ignored a tab inside a number, and Hypoinverse's refused one after it. Hypoinverse's phase cards still refuse it, as a blank after a number is a zero there.
+- NonLinLoc and REAL text columns are Arrow-backed, as elsewhere: `nll.io.read_obs`, `read_obs_inputs` and the `phases` of `read_hyp` return pandas `str` arrays, not lists (compare with `list(...)`, or with `==` value by value), and the programs' text arguments also take pyarrow arrays and pandas `str` Series. A missing value among them raises a `ValueError` that names the argument.

@@ -515,6 +515,7 @@ class TestArrowNumericBounds:
 
 
 VENDOR = Path(__file__).parents[2] / "vendor"
+NLL_DATA = Path(__file__).parents[1] / "nonlinloc" / "data"
 REAL_PHASE_SEL = (
     "    1   2016 10 14 00:00:09.048        9.048  0.2871 42.8176  13.2261"
     "   8.00  0.899 0.288  34  32  66  22  29.67\n"
@@ -544,6 +545,10 @@ def _reader(module, function, path):
     return lambda: getattr(_module(module), function)((VENDOR / path).read_text())
 
 
+def _nll(function, name):
+    return _reader("nonlinloc", function, NLL_DATA / name)
+
+
 @functools.cache
 def _document():
     return _module("stationxml").parse(STATIONXML)
@@ -570,6 +575,9 @@ RELEASES = {
         _reader("hypoinverse", "read_archive", "hypoinverse/testone/testone.arc"),
         1,
     ),
+    "nonlinloc-obs": (_nll("parse_obs", "picks.obs"), 1),
+    "nonlinloc-obs-inputs": (_nll("obs_inputs", "picks.obs"), 1),
+    "nonlinloc-hyp": (_nll("parse_hyp", "event.hyp"), 1),
     "real": (lambda: _module("real").parse_phase_sel(REAL_PHASE_SEL), 1),
     "growclust": (lambda: _module("growclust").parse_station_list("A 1 2\n", 1), 1),
     "taup": (_travel_times, 1),

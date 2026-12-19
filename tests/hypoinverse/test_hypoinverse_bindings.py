@@ -23,8 +23,8 @@ from seis._seis import hypoinverse as _hyp
 from shared import run_with_threads, slow, written
 
 import seis.locate.hypoinverse as hp
+from seis.io._source import text_arrays
 from seis.locate.hypoinverse import CrustModel, locate_arrays
-from seis.locate.hypoinverse.io import _text_arrays
 from seis.test import assert_runs_on_seis_pool
 
 TESTONE = Path(__file__).parents[2] / "vendor" / "hypoinverse" / "testone"
@@ -241,7 +241,7 @@ def test_text_is_arrow_and_round_trips():
     assert isinstance(public.dtype, pd.StringDtype) and isinstance(public[0], str)
     assert public.tolist() == station.to_pylist()
     # read_stations wraps the binding's array in place.
-    wrapped = _text_arrays(raw)["station"]
+    wrapped = text_arrays(raw)["station"]
     data = lambda a: a.buffers()[2].address  # noqa: E731
     assert data(wrapped._pa_array.chunks[0]) == data(station)
     cols = ["station", "network", "channel", "location"]

@@ -29,8 +29,8 @@ use seis_real::{Config, Model, Phase, Picks, Row, Station, Table, associate as r
 use crate::common::settings::{apply, dump};
 use crate::common::units::{km, m};
 use crate::common::{
-    Addresses, Built, Columns, Rows, detach, detach_with, functions, rows_checked, same_len,
-    settings, value_error, view,
+    Addresses, Built, Columns, Rows, Strings, detach, detach_with, functions, rows_checked,
+    same_len, settings, value_error, view,
 };
 
 /// Metres of one degree of arc (REAL's 111.19 km).
@@ -254,8 +254,8 @@ fn model(obj: &Bound<'_, PyAny>, native: bool) -> PyResult<Model> {
     ))
 }
 
-/// The text values of a sequence of `n` strings (`None`: `default` of
-/// the row).
+/// The `n` values of a text column ([`Strings`]; `None`: `default` of the
+/// row).
 fn texts(
     obj: Option<&Bound<'_, PyAny>>,
     name: &str,
@@ -265,9 +265,7 @@ fn texts(
     let Some(obj) = obj else {
         return Ok((0..n).map(default).collect());
     };
-    let v: Vec<String> = obj
-        .extract()
-        .map_err(|_| value_error(format!("{name} must be a sequence of str")))?;
+    let v = Strings::extract_owned(obj, name)?;
     if v.len() != n {
         return Err(value_error(format!(
             "{name} has {} values for {n} stations",
@@ -342,7 +340,7 @@ fn event_columns(out: &seis_real::Association, native: bool) -> Vec<(&'static st
 ///
 /// Stations are rows of the ``station_*`` arrays (latitude and longitude
 /// in degrees, elevation in m; ``station_network`` and ``station_code``,
-/// sequences of str, are compared as REAL compares them in the legacy
+/// text columns, are compared as REAL compares them in the legacy
 /// mode, default the row number). Picks are rows of ``pick_time`` (s, any
 /// epoch; REAL's: s after the day of ``-D``), ``pick_station`` (station
 /// row), ``pick_phase`` (0 for P, 1 for S) and ``pick_weight`` (default

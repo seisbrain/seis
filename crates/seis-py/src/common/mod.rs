@@ -893,6 +893,15 @@ impl Strings {
         Ok(column)
     }
 
+    /// [`Strings::extract_valid`] as owned strings, for crates that take
+    /// `&[String]` (station and phase codes).
+    pub(crate) fn extract_owned(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Vec<String>> {
+        Ok(match Self::extract_valid(obj, name)? {
+            Self::Owned(v) => v.into_iter().flatten().collect(),
+            arrow => arrow.iter().flatten().map(str::to_owned).collect(),
+        })
+    }
+
     /// Number of values.
     pub(crate) fn len(&self) -> usize {
         match self {

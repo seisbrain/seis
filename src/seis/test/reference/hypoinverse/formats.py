@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, field
 
 import xarray as xr
@@ -87,9 +88,27 @@ def station_line(
 MAX_CRH_LAYERS = 20
 
 
+def crh_number(value: float) -> str:
+    """``value`` (0 to below 100) in a five-column CRH field, with as many
+    decimals as fit: three below 10, else two. ``hycrh.for`` reads the
+    fields with ``F5.2``, which takes an explicit decimal point, so
+    ``3.646`` is read as 3.646."""
+    for decimals in (3, 2):
+        text = f"{value:5.{decimals}f}"
+        if len(text) == 5:
+            return text
+    raise ValueError(f"{value} does not fit the five columns of a CRH field")
+
+
 def write_crh(path, model: xr.Dataset, wave: str = "P") -> None:
     """Write a Hypoinverse homogeneous-layer (CRH) crust model file of a 1D
-    model; ``ValueError`` for more layers than Hypoinverse reads."""
+    model, velocities (km/s) and layer tops (km) with as many decimals as
+    the file's five columns hold (`crh_number`); ``ValueError`` for more
+    layers than Hypoinverse reads. Warns when two adjacent layers are
+    written with the same velocity: Hypoinverse's ``HYTRH`` then fails for
+    a source in the upper of them or near their shared top (no direct ray,
+    early times; seis merges such layers, see seis-hypoinverse's
+    PORTING.md)."""
     model = km_model(model)
     vel = model["vp" if wave.upper() == "P" else "vs"].values
     tops = model["depth"].values
@@ -101,10 +120,25 @@ def write_crh(path, model: xr.Dataset, wave: str = "P") -> None:
     depth = tops - tops[0]  # the CRH model top must be 0
     name = str(model.attrs.get("name", "seis"))
     lines = [f"{name[:3]}{wave.upper()} {name}"[:30]]
+    written = []
     for v, d in zip(vel, depth, strict=True):
         if d >= 100 or v >= 100:
             raise ValueError("CRH layers must be shallower than 100 km")
-        lines.append(f"{v:5.2f}{d:5.2f}")
+        written.append((crh_number(v), crh_number(d)))
+        lines.append("".join(written[-1]))
+    tied = [
+        float(written[i][1])
+        for i in range(1, len(written))
+        if written[i][0] == written[i - 1][0]
+    ]
+    if tied:
+        warnings.warn(
+            f"the {wave.upper()} CRH file has layers of the same velocity as the "
+            f"layer above at {tied} km below the model top; Hypoinverse's travel "
+            "times can be wrong for a source in the upper layer of such a pair or "
+            "near its shared top (seis merges adjacent layers of equal velocity)",
+            stacklevel=2,
+        )
     with open(path, "w") as fh:
         fh.write("\n".join(lines) + "\n")
 

@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 from hypodd_helpers import PH, SMALL, exact_dataset, relative
 from obspy import UTCDateTime
@@ -398,6 +399,76 @@ def test_station_level_inventories(dataset):
     pd.testing.assert_frame_equal(a, b)
 
 
+def _relocated_with(monkeypatch, dataset, edit=None):
+    """`relocate_tables` of ``dataset``, and the `relocate_arrays` result it
+    used, after ``edit`` (in place) when given."""
+    from seis.locate.hypodd import core
+
+    results, real = [], core.relocate_arrays
+
+    def spy(*args, **kw):
+        results.append(real(*args, **kw))
+        if edit is not None:
+            edit(results[-1])
+        return results[-1]
+
+    monkeypatch.setattr(core, "relocate_arrays", spy)
+    frame = dd(
+        hypodd.relocate_tables, dataset.catalog, dataset.inventory, dataset.model
+    )
+    return frame, results[0]
+
+
+def test_horizontal_ellipse_holds_95_percent(dataset, monkeypatch):
+    # HypoDD's east and north errors are 1.96 sigma each; the ellipse with
+    # those semi-axes holds 85.4% of a bivariate normal, the one written as
+    # 95% must have semi-axes of sqrt(chi2(2).ppf(0.95)) = 2.4477 sigma. An
+    # ellipse needs both errors: one unknown makes all its columns NaN.
+    from scipy.stats import chi2
+
+    def one_unknown(result):
+        result["events"]["x_error"][1] = np.nan
+
+    frame, result = _relocated_with(monkeypatch, dataset, one_unknown)
+    ev = result["events"]
+    ok = ev["status"] == 0
+    ex, ey = ev["x_error"][ok], ev["y_error"][ok]
+    scale = np.sqrt(chi2.ppf(0.95, 2)) / 1.96
+    moved = frame[frame["relocated"]]
+    assert ok.all() and len(moved) == ok.sum()
+    for column, axis in (
+        ("max_horizontal_uncertainty", np.maximum(ex, ey)),
+        ("horizontal_uncertainty", np.maximum(ex, ey)),
+        ("min_horizontal_uncertainty", np.minimum(ex, ey)),
+    ):
+        np.testing.assert_allclose(moved[column], axis * scale, rtol=1e-12)
+        assert np.isnan(moved[column].iloc[1])
+    assert np.isnan(moved["azimuth_max_horizontal_uncertainty"].iloc[1])
+    assert np.isfinite(moved["depth_uncertainty"]).all()
+    assert np.isfinite(moved["horizontal_uncertainty"].drop(moved.index[1])).all()
+
+
+def test_only_failed_clusters_give_their_message(dataset, monkeypatch):
+    # The cluster's message is the reason of the events of a cluster that
+    # failed numerically (status 9), not of events that left a cluster on
+    # their own (issue #35).
+    def statuses(result):
+        ev, clusters = result["events"], result["clusters"]
+        ev["status"][:3] = [9, 10, 8]
+        assert (ev["cluster"][:3] == ev["cluster"][0]).all()
+        message = clusters["message"].to_pylist()
+        message[list(clusters["number"]).index(ev["cluster"][0])] = "boom"
+        result["clusters"]["message"] = pa.array(message, pa.large_string())
+
+    with pytest.warns(Warning, match="3 event"):
+        frame, _ = _relocated_with(monkeypatch, dataset, statuses)
+    assert frame["reason"].iloc[:3].tolist() == [
+        "its cluster failed: boom",
+        "no linked events left",
+        "relocated above the surface",
+    ]
+
+
 def test_errors_reach_the_catalog(dataset):
     import obsplus
 
@@ -638,7 +709,8 @@ def test_defaults_and_status_tables():
     assert hypodd.DEFAULTS["solver"] == "lsqr"
     assert hypodd.DEFAULTS["iterations_ct"].shape == (3, 10)
     assert hypodd.DEFAULTS["iterations_both"].shape == (4, 10)
-    assert hypodd.STATUS[0] == "relocated" and len(hypodd.STATUS) == 11
+    assert hypodd.STATUS[0] == "relocated" and len(hypodd.STATUS) == 12
+    assert hypodd.STATUS[hypodd.core._CLUSTER_FAILED] == "its cluster failed"
     assert hypodd.STATUS[-1].startswith("skipped")
     assert hypodd.PH2DT_STATUS[0] == "linked" and len(hypodd.PH2DT_STATUS) == 4
 
@@ -1250,6 +1322,117 @@ def test_cluster_status_codes():
         1: "not selected (cluster)",
         2: "failed (see its message)",
     }
+
+
+def test_a_cluster_without_relocated_events_failed():
+    # Issue #35: the second event relocates above the surface, which leaves
+    # the first without data, although every cutoff is off.
+    model = layered_model([0.0], [6000.0], [3500.0])
+    events = dict(
+        id=np.array([1, 2]),
+        time=np.array([1e9, 1e9 + 100]),
+        latitude=np.array([39.0, 39.0]),
+        longitude=np.array([-111.0, -111.0]),
+        depth=np.array([500.0, 500.0]),
+    )
+    stations = dict(
+        latitude=np.array([39.01, 39.1, 38.9, 39.0, 39.0]),
+        longitude=np.array([-111.0, -111.0, -111.0, -111.1, -110.9]),
+        elevation=np.zeros(5),
+    )
+    obs = dict(
+        event_1=np.zeros(5, dtype=int),
+        event_2=np.ones(5, dtype=int),
+        station=np.arange(5),
+        phase=np.zeros(5, dtype=int),
+        weight=np.ones(5),
+        travel_time_1=np.array([0.6, 2.0, 2.0, 1.5, 1.5]),
+        travel_time_2=np.array([0.2, 2.0, 2.0, 1.5, 1.5]),
+    )
+    r = hypodd.relocate_arrays(
+        events,
+        stations,
+        model,
+        catalog_dt=obs,
+        solver="svd",
+        min_obs_ct=4,
+        iterations=[(1, 1, 0.5, -9, -9000, 1, 0.5, -9, -9000, 70)],
+    )
+    status = [hypodd.STATUS[int(s)] for s in r["events"]["status"]]
+    assert status == ["no linked events left", "relocated above the surface"]
+    assert [hypodd.CLUSTER_STATUS[int(s)] for s in r["clusters"]["status"]] == [
+        "failed (see its message)"
+    ]
+    assert r["clusters"]["message"].to_pylist() == [
+        "none of its 2 events was relocated"
+    ]
+    assert np.isnan(r["clusters"]["latitude"]).all()
+
+
+def test_cutoffs_not_partners_when_partners_remain():
+    # Event A loses partner B above the surface in set 1; in set 2 the
+    # residual cutoff removes all its data with C, which stays in the
+    # cluster. The cutoffs removed A, not its partners (PR #51 review).
+    model = layered_model([0.0], [6000.0], [3500.0])
+    lat0, lon0, m_per_deg = 39.0, -111.0, 111195.0
+    xyz = np.array(
+        [[0, 0, 3000.0], [0, 0, 300.0], [300, 200, 3000.0], [-200, 300, 3200.0]]
+    )
+    corners = [[6000, 6000], [-6000, -6000], [6000, -6000], [-6000, 6000]]
+    st_xy = np.array(
+        [[0, 1110], [0, 11100], [0, -11100], [-8630, 0], [8630, 0], *corners], float
+    )
+    to_lon = m_per_deg * np.cos(np.radians(lat0))
+    events = dict(
+        id=np.arange(1, 5),
+        time=1e9 + 100.0 * np.arange(4),
+        latitude=lat0 + xyz[:, 1] / m_per_deg,
+        longitude=lon0 + xyz[:, 0] / to_lon,
+        depth=xyz[:, 2],
+    )
+    stations = dict(
+        latitude=lat0 + st_xy[:, 1] / m_per_deg,
+        longitude=lon0 + st_xy[:, 0] / to_lon,
+        elevation=np.zeros(len(st_xy)),
+    )
+
+    def tt(e, s):
+        args = (*xyz[e], st_xy[s, 0], st_xy[s, 1], 0.0)
+        return float(hypodd.travel_times(model, "P", *args)["time"][0])
+
+    rows = []
+    for s in range(len(st_xy)):
+        rows.append((0, 1, s, tt(0, s), tt(1, s) - (0.2 if s == 0 else 0.0)))
+        rows.append((0, 2, s, tt(0, s) + (0.25 if s % 2 else -0.25), tt(2, s)))
+        rows.append((2, 3, s, tt(2, s), tt(3, s)))
+    rows = np.array(rows)
+    obs = dict(
+        event_1=rows[:, 0].astype(int),
+        event_2=rows[:, 1].astype(int),
+        station=rows[:, 2].astype(int),
+        phase=np.zeros(len(rows), dtype=int),
+        weight=np.ones(len(rows)),
+        travel_time_1=rows[:, 3],
+        travel_time_2=rows[:, 4],
+    )
+    no_cut = (1, 1, 0.5, -9, -9000, 1, 0.5, -9, -9000, 70)
+    cut = (1, 1, 0.5, -9, -9000, 1, 0.5, 0.05, -9000, 70)
+    r = hypodd.relocate_arrays(
+        events,
+        stations,
+        model,
+        catalog_dt=obs,
+        solver="svd",
+        min_obs_ct=4,
+        iterations=[no_cut, cut],
+    )
+    status = [hypodd.STATUS[int(s)] for s in r["events"]["status"]]
+    assert status == [
+        "all data removed by the cutoffs",
+        "relocated above the surface",
+        "relocated",
+        "relocated",
+    ]
 
 
 def test_cluster_status_of_a_relocation(dataset):

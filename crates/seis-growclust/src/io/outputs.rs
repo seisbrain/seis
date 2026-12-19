@@ -1369,4 +1369,51 @@ mod tests {
         let again = parse_fine_model(&format_fine_model(&wide), "vz").unwrap();
         assert_eq!(again.vp, vec![111.0]);
     }
+
+    #[test]
+    fn fine_model_file_rounds_interfaces_to_whole_metres() {
+        // PORTING.md deviation 2: the original traces its rays from this
+        // file, so interfaces 661.25 m and 2501.25 m below the datum are
+        // traced at 661 m and 2501 m; the port traces the model in memory.
+        use crate::velocity::{TravelTimeTables, VelocityModel};
+        let depth = [0.0, 0.66125, 0.66125, 2.50125, 2.50125, 30.0];
+        let vp = [4.3, 4.3, 4.4, 4.4, 6.2, 6.2];
+        let vs = [2.19, 2.19, 2.53, 2.53, 3.56, 3.56];
+        let config = Config {
+            tt_dep1: 20.0,
+            tt_ddep: 0.5,
+            tt_del1: 100.0,
+            tt_ddel: 1.0,
+            ..Config::default()
+        };
+        let model = VelocityModel::from_slices(&depth, &vp, &vs);
+        let port = TravelTimeTables::build(&model, &config).unwrap();
+        assert!(port.fine_model.depth.contains(&0.66125));
+        let text = format_fine_model(&port.fine_model);
+        for line in ["     0.661  4.3000  2.1900", "     2.501  6.2000  3.5600"] {
+            assert!(text.lines().any(|l| l == line), "{line}");
+        }
+        let rounded = parse_fine_model(&text, "vzfine").unwrap();
+        assert!(rounded.depth.contains(&0.661) && !rounded.depth.contains(&0.66125));
+        let original = TravelTimeTables::from_fine(rounded, &config).unwrap();
+        // Velocities are exact at four decimals, so the depths alone move
+        // the times: by up to 8.4e-5 s (P) and 1.8e-4 s (S), the order of
+        // twice the shift times the head waves' slowness contrasts.
+        let mut largest = [0.0f64; 2];
+        for (k, phase) in [Phase::P, Phase::S].into_iter().enumerate() {
+            let (a, b) = (port.table(phase), original.table(phase));
+            for ix in 0..a.n_del() {
+                for iz in 0..a.n_dep() {
+                    if a.at(ix, iz) > 0.0 && b.at(ix, iz) > 0.0 {
+                        largest[k] = largest[k].max((a.at(ix, iz) - b.at(ix, iz)).abs());
+                    }
+                }
+            }
+        }
+        let [p, s] = largest;
+        assert!(
+            (5e-5..1.5e-4).contains(&p) && (1e-4..3e-4).contains(&s),
+            "{largest:?}"
+        );
+    }
 }

@@ -45,8 +45,6 @@
 
 mod common;
 
-use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -59,7 +57,8 @@ use seis_growclust::{
     Config, Datum, GridKind, GridValues, GrowClust3DOptions, Output, StationGrids, TravelTimeGrid,
     TravelTimeModel, TravelTimeTables, relocate_3d, relocate_with_tables,
 };
-use seis_testsupport::{exact_golden, fnv, note, read_gz, write_gz};
+use seis_testsupport::pins::Pins;
+use seis_testsupport::{exact_golden, fnv, note, on_threads, read_gz, write_gz};
 
 /// The digests, by case name (checked with ``SEIS_GOLDEN_EXACT`` on).
 const GOLDEN: &[(&str, u64)] = &[
@@ -178,230 +177,132 @@ fn column_tolerance(name: &str, want: f64) -> f64 {
     (NOISE_MARGIN * noise(name)).max(FLOOR_ABSOLUTE + FLOOR_RELATIVE * want.abs())
 }
 
-/// The tolerance pins of one case (a fixture): every value of every column.
-#[derive(Debug, Clone, Default)]
-struct Pins {
-    exact: Vec<(String, Vec<i64>)>,
-    values: Vec<(String, Vec<f64>)>,
+/// Every column of `o`; event times relative to the input times `t0`.
+fn output_pins(o: &Output, t0: &[f64]) -> Pins {
+    let mut p = Pins::default();
+    let e = &o.events;
+    p.exact("events.event_index", &e.event_index);
+    p.exact("events.cluster", &e.cluster);
+    p.exact("events.cluster_size", &e.cluster_size);
+    p.exact("events.n_pairs", &e.n_pairs);
+    p.exact("events.n_dt_p", &e.n_dt_p);
+    p.exact("events.n_dt_s", &e.n_dt_s);
+    assert_eq!(e.time.len(), t0.len());
+    let time: Vec<f64> = e.time.iter().zip(t0).map(|(t, r)| t - r).collect();
+    p.value(TIME_COLUMN, &time);
+    for (name, v) in [
+        ("events.lat", &e.lat),
+        ("events.lon", &e.lon),
+        ("events.depth", &e.depth),
+        ("events.time_offset", &e.time_offset),
+        ("events.x_km", &e.x_km),
+        ("events.y_km", &e.y_km),
+        ("events.z_km", &e.z_km),
+        ("events.rms", &e.rms),
+        ("events.rms_p", &e.rms_p),
+        ("events.rms_s", &e.rms_s),
+        ("events.mad_h", &e.mad_h),
+        ("events.mad_z", &e.mad_z),
+        ("events.mad_t", &e.mad_t),
+        ("events.se_h", &e.se_h),
+        ("events.se_z", &e.se_z),
+        ("events.se_t", &e.se_t),
+    ] {
+        p.value(name, v);
+    }
+    let c = &o.clusters;
+    p.exact("clusters.size", &c.size);
+    for (name, v) in [
+        ("clusters.lat", &c.lat),
+        ("clusters.lon", &c.lon),
+        ("clusters.depth", &c.depth),
+        ("clusters.time_offset", &c.time_offset),
+    ] {
+        p.value(name, v);
+    }
+    let m = &o.merges;
+    for (name, v) in [
+        ("merges.event1", &m.event1),
+        ("merges.event2", &m.event2),
+        ("merges.cluster", &m.cluster),
+        ("merges.size1", &m.size1),
+        ("merges.size2", &m.size2),
+        ("merges.n_pairs", &m.n_pairs),
+        ("merges.n_dt", &m.n_dt),
+    ] {
+        p.exact(name, v);
+    }
+    for (name, v) in [
+        ("merges.dlat", &m.dlat),
+        ("merges.dlon", &m.dlon),
+        ("merges.ddep", &m.ddep),
+        ("merges.distance", &m.distance),
+        ("merges.rms", &m.rms),
+        ("merges.rmed", &m.rmed),
+    ] {
+        p.value(name, v);
+    }
+    let s = &o.summary;
+    let counts = [
+        s.n_events,
+        s.n_relocated,
+        s.n_pairs,
+        s.n_pairs_used,
+        s.n_dt_p,
+        s.n_dt_s,
+    ];
+    p.exact("summary.counts", &counts);
+    p.exact("summary.n_clusters_min", &s.n_clusters_min);
+    p.value(
+        "summary.residuals",
+        &[s.rms_p, s.rms_s, s.mean_res_p, s.mean_res_s, o.datum_km],
+    );
+    p.exact("warnings", o.warnings.join("\n").as_bytes());
+    match &o.bootstrap {
+        None => p.exact("bootstrap.nboot", &[0]),
+        Some(b) => {
+            p.exact("bootstrap.nboot", &[b.nboot]);
+            for (name, v) in [
+                ("bootstrap.cluster", &b.cluster),
+                ("bootstrap.cluster_size", &b.cluster_size),
+                ("bootstrap.size_min", &b.size_min),
+                ("bootstrap.size_max", &b.size_max),
+            ] {
+                p.exact(name, v);
+            }
+            for (name, v) in [
+                ("bootstrap.lat", &b.lat),
+                ("bootstrap.lon", &b.lon),
+                ("bootstrap.depth", &b.depth),
+                ("bootstrap.time_offset", &b.time_offset),
+                ("bootstrap.size_mean", &b.size_mean),
+                ("bootstrap.lat_mean", &b.lat_mean),
+                ("bootstrap.lon_mean", &b.lon_mean),
+                ("bootstrap.depth_mean", &b.depth_mean),
+            ] {
+                p.value(name, v);
+            }
+        }
+    }
+    p
 }
 
-fn ints<T: Copy + TryInto<i64>>(v: &[T]) -> Vec<i64> {
-    v.iter()
-        .map(|&x| x.try_into().ok().expect("an integer beyond i64"))
-        .collect()
-}
-
-impl Pins {
-    fn exact(&mut self, name: &str, v: Vec<i64>) {
-        self.exact.push((name.to_string(), v));
+/// Every node and axis of the P and S tables and of the fine model.
+fn table_pins(t: &TravelTimeTables) -> Pins {
+    let mut p = Pins::default();
+    for (phase, tab) in [("p", &t.p), ("s", &t.s)] {
+        p.exact(&format!("{phase}.n_rays"), &[tab.n_rays]);
+        p.value(&format!("{phase}.time"), &tab.time);
+        p.value(&format!("{phase}.distance"), &tab.distance);
+        p.value(&format!("{phase}.depth"), &tab.depth);
+        p.value(&format!("{phase}.pmax"), &[tab.pmax]);
     }
-
-    fn value(&mut self, name: &str, v: &[f64]) {
-        self.values.push((name.to_string(), v.to_vec()));
-    }
-
-    /// Every column of `o`; event times relative to the input times `t0`.
-    fn of_output(o: &Output, t0: &[f64]) -> Self {
-        let mut p = Pins::default();
-        let e = &o.events;
-        p.exact("events.event_index", e.event_index.clone());
-        p.exact("events.cluster", e.cluster.clone());
-        p.exact("events.cluster_size", e.cluster_size.clone());
-        p.exact("events.n_pairs", e.n_pairs.clone());
-        p.exact("events.n_dt_p", e.n_dt_p.clone());
-        p.exact("events.n_dt_s", e.n_dt_s.clone());
-        assert_eq!(e.time.len(), t0.len());
-        let time: Vec<f64> = e.time.iter().zip(t0).map(|(t, r)| t - r).collect();
-        p.value(TIME_COLUMN, &time);
-        for (name, v) in [
-            ("events.lat", &e.lat),
-            ("events.lon", &e.lon),
-            ("events.depth", &e.depth),
-            ("events.time_offset", &e.time_offset),
-            ("events.x_km", &e.x_km),
-            ("events.y_km", &e.y_km),
-            ("events.z_km", &e.z_km),
-            ("events.rms", &e.rms),
-            ("events.rms_p", &e.rms_p),
-            ("events.rms_s", &e.rms_s),
-            ("events.mad_h", &e.mad_h),
-            ("events.mad_z", &e.mad_z),
-            ("events.mad_t", &e.mad_t),
-            ("events.se_h", &e.se_h),
-            ("events.se_z", &e.se_z),
-            ("events.se_t", &e.se_t),
-        ] {
-            p.value(name, v);
-        }
-        let c = &o.clusters;
-        p.exact("clusters.size", c.size.clone());
-        for (name, v) in [
-            ("clusters.lat", &c.lat),
-            ("clusters.lon", &c.lon),
-            ("clusters.depth", &c.depth),
-            ("clusters.time_offset", &c.time_offset),
-        ] {
-            p.value(name, v);
-        }
-        let m = &o.merges;
-        for (name, v) in [
-            ("merges.event1", &m.event1),
-            ("merges.event2", &m.event2),
-            ("merges.cluster", &m.cluster),
-            ("merges.size1", &m.size1),
-            ("merges.size2", &m.size2),
-            ("merges.n_pairs", &m.n_pairs),
-            ("merges.n_dt", &m.n_dt),
-        ] {
-            p.exact(name, v.clone());
-        }
-        for (name, v) in [
-            ("merges.dlat", &m.dlat),
-            ("merges.dlon", &m.dlon),
-            ("merges.ddep", &m.ddep),
-            ("merges.distance", &m.distance),
-            ("merges.rms", &m.rms),
-            ("merges.rmed", &m.rmed),
-        ] {
-            p.value(name, v);
-        }
-        let s = &o.summary;
-        let counts = [
-            s.n_events,
-            s.n_relocated,
-            s.n_pairs,
-            s.n_pairs_used,
-            s.n_dt_p,
-            s.n_dt_s,
-        ];
-        p.exact("summary.counts", ints(&counts));
-        p.exact("summary.n_clusters_min", ints(&s.n_clusters_min));
-        p.value(
-            "summary.residuals",
-            &[s.rms_p, s.rms_s, s.mean_res_p, s.mean_res_s, o.datum_km],
-        );
-        let text = o.warnings.join("\n");
-        p.exact("warnings", text.bytes().map(i64::from).collect());
-        match &o.bootstrap {
-            None => p.exact("bootstrap.nboot", vec![0]),
-            Some(b) => {
-                p.exact("bootstrap.nboot", ints(&[b.nboot]));
-                for (name, v) in [
-                    ("bootstrap.cluster", &b.cluster),
-                    ("bootstrap.cluster_size", &b.cluster_size),
-                    ("bootstrap.size_min", &b.size_min),
-                    ("bootstrap.size_max", &b.size_max),
-                ] {
-                    p.exact(name, v.clone());
-                }
-                for (name, v) in [
-                    ("bootstrap.lat", &b.lat),
-                    ("bootstrap.lon", &b.lon),
-                    ("bootstrap.depth", &b.depth),
-                    ("bootstrap.time_offset", &b.time_offset),
-                    ("bootstrap.size_mean", &b.size_mean),
-                    ("bootstrap.lat_mean", &b.lat_mean),
-                    ("bootstrap.lon_mean", &b.lon_mean),
-                    ("bootstrap.depth_mean", &b.depth_mean),
-                ] {
-                    p.value(name, v);
-                }
-            }
-        }
-        p
-    }
-
-    /// Every node and axis of the P and S tables and of the fine model.
-    fn of_tables(t: &TravelTimeTables) -> Self {
-        let mut p = Pins::default();
-        for (phase, tab) in [("p", &t.p), ("s", &t.s)] {
-            p.exact(&format!("{phase}.n_rays"), ints(&[tab.n_rays]));
-            p.value(&format!("{phase}.time"), &tab.time);
-            p.value(&format!("{phase}.distance"), &tab.distance);
-            p.value(&format!("{phase}.depth"), &tab.depth);
-            p.value(&format!("{phase}.pmax"), &[tab.pmax]);
-        }
-        let f = &t.fine_model;
-        p.value("fine.depth", &f.depth);
-        p.value("fine.vp", &f.vp);
-        p.value("fine.vs", &f.vs);
-        p.value("fine.range", &[f.zmin, f.zmax]);
-        p
-    }
-
-    /// The mismatches of `self` (computed) against `want` (the fixture), as
-    /// messages (none: they match). Lists the first mismatch of each
-    /// column.
-    fn mismatches(&self, want: &Pins) -> Vec<String> {
-        let mut bad = Vec::new();
-        assert_eq!(self.exact.len(), want.exact.len(), "fixture columns");
-        assert_eq!(self.values.len(), want.values.len(), "fixture columns");
-        for ((name, got), (wname, w)) in self.exact.iter().zip(&want.exact) {
-            assert_eq!(name, wname);
-            if got.len() != w.len() {
-                bad.push(format!("{name}: {} values != {}", got.len(), w.len()));
-            } else if let Some(k) = (0..got.len()).find(|&k| got[k] != w[k]) {
-                bad.push(format!("{name}[{k}]: {} != {}", got[k], w[k]));
-            }
-        }
-        for ((name, got), (wname, w)) in self.values.iter().zip(&want.values) {
-            assert_eq!(name, wname);
-            let close = |g: f64, w: f64| {
-                (g.is_nan() && w.is_nan()) || (g - w).abs() <= column_tolerance(name, w)
-            };
-            if got.len() != w.len() {
-                bad.push(format!("{name}: {} values != {}", got.len(), w.len()));
-            } else if let Some(k) = (0..got.len()).find(|&k| !close(got[k], w[k])) {
-                bad.push(format!("{name}[{k}]: {:?} != {:?}", got[k], w[k]));
-            }
-        }
-        bad
-    }
-
-    /// The fixture text (floats as shortest round-trip decimals).
-    fn write(&self, text: &mut String) {
-        for (name, v) in &self.exact {
-            let v: Vec<String> = v.iter().map(i64::to_string).collect();
-            writeln!(text, "exact {name} {}", v.join(" ")).unwrap();
-        }
-        for (name, v) in &self.values {
-            let v: Vec<String> = v.iter().map(|x| format!("{x:?}")).collect();
-            writeln!(text, "value {name} {}", v.join(" ")).unwrap();
-        }
-    }
-
-    /// The pins of a fixture's text.
-    fn read(text: &str) -> Pins {
-        let mut p = Pins::default();
-        for line in text
-            .lines()
-            .filter(|l| !l.starts_with('#') && !l.is_empty())
-        {
-            let mut w = line.split_whitespace();
-            let key = w.next().unwrap();
-            let name = w.next().unwrap().to_string();
-            match key {
-                "exact" => p
-                    .exact
-                    .push((name, w.map(|x| x.parse().unwrap()).collect())),
-                "value" => p
-                    .values
-                    .push((name, w.map(|x| x.parse().unwrap()).collect())),
-                _ => panic!("unknown fixture line: {line}"),
-            }
-        }
-        p
-    }
-
-    /// Float column `name`.
-    fn column(&mut self, name: &str) -> &mut Vec<f64> {
-        &mut self
-            .values
-            .iter_mut()
-            .find(|(n, _)| n == name)
-            .unwrap_or_else(|| panic!("no column {name}"))
-            .1
-    }
+    let f = &t.fine_model;
+    p.value("fine.depth", &f.depth);
+    p.value("fine.vp", &f.vp);
+    p.value("fine.vs", &f.vs);
+    p.value("fine.range", &[f.zmin, f.zmax]);
+    p
 }
 
 /// The gzip-compressed fixture of case `name` (its characters other than
@@ -433,10 +334,10 @@ impl Case {
                 "# Golden pins of case {name} (tests/golden.rs), written by \
                  SEIS_GOLDEN_PRINT=1.\n"
             );
-            got.write(&mut text);
+            got.write_rows(&mut text);
             write_gz(&path, &text);
         }
-        let want = Pins::read(&read_gz(&path));
+        let want = Pins::read_rows(&read_gz(&path));
         Case {
             name,
             got,
@@ -444,37 +345,18 @@ impl Case {
             want,
         }
     }
-
-    /// The mismatches of `pins` (a changed copy of `self.got`) against the
-    /// fixture.
-    fn check(&self, pins: &Pins) -> Vec<String> {
-        pins.mismatches(&self.want)
-    }
-
-    /// Asserts that `pins` fail the fixture.
-    fn caught(&self, pins: &Pins, what: &str) {
-        assert!(
-            !self.check(pins).is_empty(),
-            "{}: {what} was not caught",
-            self.name
-        );
-    }
 }
 
 /// Run `run` on one thread and on all threads, require identical results,
 /// and make case `case` (input times `t0`).
 fn golden(case: &str, t0: &[f64], run: impl Fn() -> Output + Sync) -> Case {
-    let one = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap()
-        .install(&run);
+    let one = on_threads(1, &run);
     let all = run();
     let text = format!("{one:?}");
     assert_eq!(format!("{all:?}"), text, "{case}: thread-count dependence");
     Case::new(
         case.to_string(),
-        Pins::of_output(&one, t0),
+        output_pins(&one, t0),
         fnv(text.as_bytes()),
     )
 }
@@ -494,7 +376,7 @@ fn tables_case() -> Case {
             bytes.extend_from_slice(&v.to_bits().to_le_bytes());
         }
     }
-    Case::new("tables 0.7/1.3".into(), Pins::of_tables(&t), fnv(&bytes))
+    Case::new("tables 0.7/1.3".into(), table_pins(&t), fnv(&bytes))
 }
 
 fn small_fixture_cases(out: &mut Vec<Case>) {
@@ -660,14 +542,8 @@ fn outputs_match_golden_results() {
     let exact = exact_golden();
     for (c, (golden_name, golden)) in cases.iter().zip(GOLDEN) {
         assert_eq!(c.name, *golden_name);
-        let bad = c.check(&c.got);
+        let bad = c.got.mismatches(&c.want, column_tolerance);
         assert!(bad.is_empty(), "{}: {bad:#?}", c.name);
-        for (name, v) in &c.want.values {
-            for x in v.iter().filter(|x| !x.is_nan()) {
-                let tol = column_tolerance(name, *x);
-                assert!(tol < 1e-6, "{}: the pin of {name} {x} is too loose", c.name);
-            }
-        }
         if c.digest == *golden {
             continue;
         }
@@ -744,201 +620,19 @@ fn maxlink_beyond_the_pair_count_keeps_every_pair() {
     }
 }
 
-/// Rows of float column `v` with finite values.
-fn finite(v: &[f64]) -> Vec<usize> {
-    (0..v.len()).filter(|&k| v[k].is_finite()).collect()
-}
-
 #[test]
-fn pins_catch_a_change_of_one_millionth() {
-    // A change of 1e-6 in the first and in the last finite value of each
-    // float column, and of each integer column, fails the pins in every
-    // case.
-    for c in cases() {
-        assert!(c.check(&c.got).is_empty());
-        for (col, (name, v)) in c.got.values.iter().enumerate() {
-            let rows = finite(v);
-            for k in rows.first().into_iter().chain(rows.last()) {
-                let mut p = c.got.clone();
-                p.values[col].1[*k] += 1e-6;
-                c.caught(&p, &format!("1e-6 in {name}[{k}]"));
-            }
-        }
-        for (col, (name, v)) in c.got.exact.iter().enumerate() {
-            for k in [0, v.len().saturating_sub(1)]
-                .into_iter()
-                .filter(|_| !v.is_empty())
-            {
-                let mut p = c.got.clone();
-                p.exact[col].1[k] += 1;
-                c.caught(&p, &format!("1 in {name}[{k}]"));
-            }
-        }
-        // A value turned NaN.
-        let mut p = c.got.clone();
-        let (name, v) = &mut p.values[0];
-        let k = finite(v)[0];
-        v[k] = f64::NAN;
-        let what = format!("{name}[{k}] turned NaN");
-        c.caught(&p, &what);
-    }
-}
-
-/// The rows the earlier pins sampled: eight spread over `0..n`.
-fn sampled(n: usize) -> Vec<usize> {
-    (0..8).map(|k| k * n.saturating_sub(1) / 7).collect()
-}
-
-#[test]
-fn pins_catch_changes_that_fool_sums() {
-    // The earlier pins compared eight sampled events and sums of the table
-    // nodes: +1e-6 and -1e-6 on two values outside that sample, or on two
-    // nodes of a table (a zero change of its sum), passed them. Every value
-    // is pinned now, so both fail, in every case and float column.
-    let mut tried = 0;
-    for c in cases() {
-        for (col, (name, v)) in c.got.values.iter().enumerate() {
-            let skip = sampled(v.len());
-            let rows: Vec<usize> = finite(v)
-                .into_iter()
-                .filter(|k| !skip.contains(k))
-                .collect();
-            if rows.len() < 2 {
-                continue;
-            }
-            let (i, j) = (rows[rows.len() / 3], rows[2 * rows.len() / 3]);
-            let mut p = c.got.clone();
-            p.values[col].1[i] += 1e-6;
-            p.values[col].1[j] -= 1e-6;
-            let sum = |v: &[f64]| v.iter().filter(|x| !x.is_nan()).sum::<f64>();
-            let (before, after) = (sum(v), sum(&p.values[col].1));
-            assert!((after - before).abs() <= 1e-9 * before.abs().max(1.0));
-            c.caught(&p, &format!("{name}[{i}] +1e-6, [{j}] -1e-6"));
-            tried += 1;
-        }
-    }
-    assert!(tried >= 100, "only {tried} columns tried");
-    // The table nodes, whose sums the earlier pins compared.
-    let tables = &cases()[0];
-    let mut p = tables.got.clone();
-    let time = p.column("p.time");
-    time[100] += 1e-6;
-    time[2000] -= 1e-6;
-    tables.caught(&p, "p.time[100] +1e-6, [2000] -1e-6");
-}
-
-/// `v` with values `i` and `j` swapped.
-fn swapped(v: &[f64], i: usize, j: usize) -> Vec<f64> {
-    let mut v = v.to_vec();
-    v.swap(i, j);
-    v
-}
-
-/// Sum of `column` with weights `1 + k / n` (NaN values left out): a
-/// position-weighted sum, which a double swap can fool.
-fn linear_sum(column: &[f64]) -> f64 {
-    let n = column.len() as f64;
-    column
+fn pins_catch_changes() {
+    // Every change of `assert_catches_changes` (1e-6 in a value, rows
+    // reversed or swapped, changes that keep a column's sums) of every
+    // column of every case. Columns with repeated values (cluster centroids
+    // shared by their events, bootstrap draws) have swaps that cancel in
+    // position-weighted sums.
+    let cancelling: usize = cases()
         .iter()
-        .enumerate()
-        .filter(|(_, x)| !x.is_nan())
-        .map(|(k, x)| (1.0 + k as f64 / n) * x)
-        .sum()
-}
-
-/// Rows `(i, j, k, l)` of `column` whose two swaps (i with j, k with l)
-/// leave [`linear_sum`] unchanged: `j - i == l - k`, values `a` at `i` and
-/// `l` and `b` at `j` and `k` (at least 1e-4 apart, a real change), so the
-/// swaps move the sum by `(b - a) / n * (j - i)` and back. None if the
-/// column has no such rows.
-fn cancelling_double_swap(column: &[f64]) -> Option<(usize, usize, usize, usize)> {
-    let n = column.len();
-    for d in 1..n.min(64) {
-        // Pairs (k, k + d) by their values.
-        let mut pairs: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
-        for k in 0..n - d {
-            let (a, b) = (column[k], column[k + d]);
-            if a.is_finite() && b.is_finite() && (a - b).abs() >= 1e-4 {
-                pairs.entry((a.to_bits(), b.to_bits())).or_default().push(k);
-            }
-        }
-        let mut keys: Vec<_> = pairs.keys().copied().collect();
-        keys.sort_unstable();
-        for (a, b) in keys {
-            let Some(other) = pairs.get(&(b, a)) else {
-                continue;
-            };
-            for &i in &pairs[&(a, b)] {
-                if let Some(&k) = other.iter().find(|&&k| k.abs_diff(i) > d) {
-                    return Some((i, i + d, k, k + d));
-                }
-            }
-        }
-    }
-    None
-}
-
-#[test]
-fn pins_catch_reordered_rows() {
-    // Values moved between rows fail the pins in every case: the rows of
-    // every table of the output reversed, two values of each column
-    // swapped, and double swaps that leave a position-weighted sum
-    // unchanged.
-    let mut double_swaps = 0;
-    for c in cases() {
-        for prefix in ["events.", "clusters.", "merges.", "bootstrap.", "p.", "s."] {
-            let mut p = c.got.clone();
-            for (name, v) in &mut p.values {
-                if name.starts_with(prefix) {
-                    v.reverse();
-                }
-            }
-            for (name, v) in &mut p.exact {
-                if name.starts_with(prefix) {
-                    v.reverse();
-                }
-            }
-            // (Bit for bit, so that NaN equals NaN: a table of one row or
-            // none does not move.)
-            let bits = |p: &Pins| -> Vec<u64> {
-                let floats = p
-                    .values
-                    .iter()
-                    .flat_map(|(_, v)| v.iter().map(|x| x.to_bits()));
-                let ints = p
-                    .exact
-                    .iter()
-                    .flat_map(|(_, v)| v.iter().map(|&x| x as u64));
-                floats.chain(ints).collect()
-            };
-            if bits(&p) != bits(&c.got) {
-                c.caught(&p, &format!("reversed {prefix} rows"));
-            }
-        }
-        for (col, (name, v)) in c.got.values.iter().enumerate() {
-            let rows = finite(v);
-            let Some(&i) = rows.first() else { continue };
-            // (Values at least 1e-6 apart: a real change.)
-            if let Some(&j) = rows.iter().rev().find(|&&j| (v[j] - v[i]).abs() >= 1e-6) {
-                let mut p = c.got.clone();
-                p.values[col].1 = swapped(v, i, j);
-                c.caught(&p, &format!("{name}[{i}] and [{j}] swapped"));
-            }
-            if let Some((i, j, k, l)) = cancelling_double_swap(v) {
-                let mut p = c.got.clone();
-                p.values[col].1 = swapped(&swapped(v, i, j), k, l);
-                let (before, after) = (linear_sum(v), linear_sum(&p.values[col].1));
-                assert!(
-                    (after - before).abs() <= column_tolerance(name, before),
-                    "{}: {name} not a cancelling double swap",
-                    c.name
-                );
-                c.caught(&p, &format!("{name} double swap {i}-{j}, {k}-{l}"));
-                double_swaps += 1;
-            }
-        }
-    }
-    // Columns with repeated values (cluster centroids shared by their
-    // events, bootstrap draws) have such swaps.
-    assert!(double_swaps >= 14, "only {double_swaps} double swaps found");
+        .map(|c| {
+            c.got
+                .assert_catches_changes(&c.name, &c.want, column_tolerance)
+        })
+        .sum();
+    assert!(cancelling >= 14, "only {cancelling} cancelling swaps");
 }

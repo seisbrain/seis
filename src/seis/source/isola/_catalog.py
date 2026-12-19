@@ -416,8 +416,17 @@ def records(
                     f"a window is {data[0].shape[-1]})"
                 )
     table = lookup.channels.iloc[rows].reset_index(drop=True)
-    ground = np.nan_to_num(table["elevation"].to_numpy(dtype=np.float64))
-    burial = np.nan_to_num(table["depth"].to_numpy(dtype=np.float64))
+    # (a missing elevation or burial depth is 0)
+    ground, burial = (
+        table[c].fillna(0.0).to_numpy(dtype=np.float64) for c in ("elevation", "depth")
+    )
+    infinite = np.flatnonzero(~np.isfinite(ground - burial))
+    if len(infinite):
+        i = infinite[0]
+        raise ValueError(
+            f"station {table['network'][i]}.{table['station'][i]}: the elevation "
+            f"({ground[i]} m) and burial depth ({burial[i]} m) must be finite"
+        )
     top = ground if datum is None else np.full(len(table), float(datum))
     if receiver_depth is None:
         depth = top - (ground - burial)

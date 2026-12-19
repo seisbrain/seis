@@ -26,6 +26,7 @@ from isola_helpers import (
 import seis
 import seis.source.isola as isola
 from seis.core import tables as T
+from seis.core.stations import channel_table
 
 
 def tensor_of(fm) -> np.ndarray:
@@ -690,6 +691,24 @@ def test_noise_covariance_and_receiver_depth():
     b = run(n_samples=0, n_bootstrap=0)
     fa, fb = (x[0].preferred_focal_mechanism() for x in (a, b))
     np.testing.assert_array_equal(tensor_of(fa), tensor_of(fb))
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "shown"),
+    [
+        ("elevation", np.inf, r"elevation \(inf m\) and burial depth \(0\.0 m\)"),
+        ("elevation", -np.inf, r"elevation \(-inf m\)"),
+        ("depth", np.inf, r"burial depth \(inf m\)"),
+    ],
+)
+def test_infinite_elevations_are_errors(column, value, shown):
+    """(They gave a huge finite depth, about 1.8e308 m.)"""
+    stations = channel_table(STATIONS)
+    stations[column] = stations[column].where(stations["station"] != "B", value)
+    with pytest.raises(
+        ValueError, match=rf"station XX\.B: the .*{shown}.*must be finite"
+    ):
+        run(catalog(), stations, dataset().stream, n_samples=0, n_bootstrap=0)
 
 
 def test_records_need_one_rate_and_aligned_components():

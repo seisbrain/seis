@@ -1,5 +1,5 @@
 //! First arrivals from a fan of rays through a 1D model, as HASH
-//! (`MK_TABLE`, `GET_TTS`; `vel_subs.f`) and GrowClust (`DEPTAB`,
+//! (`MK_TABLE`, `GET_TTS`; `vel_subs.f`) and GrowClust (`DEPTABLE`,
 //! `GET_TT_FAST`; `vel_subs.f90`, `growclust.f90`) build and read their
 //! tables: each ray is shot from the surface down, the points where it
 //! crosses a source depth give that depth's travel-time branch, and the
@@ -221,6 +221,41 @@ mod tests {
         let points = branch(4, false, |i| at[i], total);
         let got: Vec<_> = points.iter().map(|p| (p.ray, p.up, p.x)).collect();
         assert_eq!(got, [(0, true, 1.0), (1, true, 2.0), (1, false, 8.0)]);
+        // ... each on its own.
+        let at = [(1.0, 0.1), (f64::NAN, 0.2), (3.0, 0.3)];
+        let points = branch(3, false, |i| at[i], |_| (10.0, 1.0));
+        let got: Vec<_> = points.iter().map(|p| (p.ray, p.up)).collect();
+        assert_eq!(got, [(0, true), (0, false)]);
+    }
+
+    /// A segment gives the distances at both its ends, and none where its
+    /// range decreases or its second point is cut.
+    #[test]
+    fn crossings_of_segments() {
+        let at = [(0.0, 0.0), (2.0, 1.0), (1.0, 5.0), (4.0, 2.0)];
+        let points: Vec<_> = (at.iter().enumerate())
+            .map(|(ray, &(x, t))| BranchPoint {
+                x,
+                t,
+                ray,
+                up: true,
+            })
+            .collect();
+        let got = |cut: usize| {
+            let mut out = Vec::new();
+            crossings(
+                &points,
+                &[0.0, 1.0, 2.0, 3.0, 5.0],
+                |b| b.ray == cut,
+                |k, t, b| out.push((k, t, b.ray)),
+            );
+            out
+        };
+        let first = [(0, 0.0, 1), (1, 0.5, 1), (2, 1.0, 1)];
+        let last = [(1, 5.0, 3), (2, 4.0, 3), (3, 3.0, 3)];
+        assert_eq!(got(9), [first, last].concat());
+        assert_eq!(got(1), last);
+        assert_eq!(got(3), first);
     }
 
     #[test]
@@ -230,6 +265,10 @@ mod tests {
         assert_eq!(nearest_pair(&nodes, 1.6, 9.0, |i| i != 2), Some(1));
         assert_eq!(nearest_pair(&nodes, 20.0, 9.0, |_| true), None);
         assert_eq!(nearest_pair(&nodes[..1], 0.0, 9.0, |_| true), None);
+        // The first of two pairs as near; the limit itself is too far.
+        assert_eq!(nearest_pair(&nodes, 1.0, 9.0, |_| true), Some(1));
+        assert_eq!(nearest_pair(&nodes, 4.5, 2.0, |_| true), None);
+        assert_eq!(nearest_pair(&nodes, 4.4, 2.0, |_| true), Some(3));
         assert_eq!(lerp2([[1.0, 2.0], [3.0, 8.0]], 0.5, 0.5), 3.5);
     }
 }

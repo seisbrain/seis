@@ -6,7 +6,7 @@
 //! datum sit in the first layer) and the last downward. The first arrival
 //! is the faster of the direct ray, found by solving for the ray parameter,
 //! and the head waves along the top of every deeper layer that is faster
-//! than all layers above it (the textbook layered-earth solutions, e.g.
+//! than the layers the ray crosses to reach it (the textbook layered-earth solutions, e.g.
 //! Lay & Wallace 1995, ch. 3).
 
 use crate::data::{Col, Phase};

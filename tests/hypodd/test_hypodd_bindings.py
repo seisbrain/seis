@@ -826,6 +826,24 @@ def test_travel_times_match_the_python_solver():
     assert refracted > 100
 
 
+@pytest.mark.parametrize("ends", [(2000.0, 2000.0), (2000.0, 1000.0), (1000.0, 2000.0)])
+def test_travel_times_under_a_fast_lid(ends):
+    """A lid of 8 km/s hides no head wave along the 6 km/s layer from rays
+    that do not cross it, also from an end on its bottom (1 km)."""
+    model = layered_model(
+        [0.0, 1000.0, 4000.0], [8000.0, 3000.0, 6000.0], [4500.0, 1700.0, 3500.0]
+    )
+    source, receiver = ends
+    ray = hypodd.travel_times(model, "P", 0.0, 0.0, source, 60000.0, 0.0, receiver)
+    vertical = np.sqrt(1 / 3000.0**2 - 1 / 6000.0**2)
+    time = 60000.0 / 6000.0 + (8000.0 - source - receiver) * vertical
+    assert ray["refracted"].all()
+    np.testing.assert_allclose(ray["time"], time, rtol=1e-12)
+    np.testing.assert_allclose(ray["takeoff"], 30.0, atol=1e-9)
+    np.testing.assert_allclose(ray["dtdx"], -1 / 6000.0, rtol=1e-12)
+    np.testing.assert_allclose(ray["dtdz"], -vertical, rtol=1e-12)
+
+
 SCRIPT = """
 import pickle, sys
 import numpy as np

@@ -6,6 +6,9 @@
 //! Layer `k` lies between the depths `top[k]` and `top[k + 1]`; the first
 //! extends upward without limit and the last downward. Lengths and times
 //! are in any consistent units.
+//!
+//! The solver is seis's own, written for its clean-room HypoDD from the
+//! published method; nothing of HypoDD's code is in it.
 
 /// Largest tangent of the ray angle in the fastest layer that the direct
 /// ray search tries.
@@ -68,11 +71,14 @@ fn segments(top: &[f64], v: &[f64], a: f64, b: f64, out: &mut Vec<(f64, f64)>) {
 }
 
 /// The first arrival between the depths `source` and `receiver` at
-/// horizontal `distance`, in the layers of tops `top` (strictly
-/// increasing) and velocities `v` (positive), which the caller checks.
+/// horizontal `distance`, in the layers of tops `top` (increasing; equal
+/// ones hold a layer of no thickness) and velocities `v` (positive), which
+/// the caller checks.
 ///
 /// A point on a boundary lies in the layer above it, and a head wave may
-/// run along that boundary.
+/// run along that boundary. A ray that only touches a layer does not cross
+/// it: a head wave along a deeper layer may be slower than the layer above
+/// an end on a boundary, and then leaves that end in the layer below.
 pub fn first_arrival(
     top: &[f64],
     v: &[f64],
@@ -132,6 +138,7 @@ pub fn first_arrival(
         let pm = 1.0 / vm;
         let mut crit = 0.0;
         let mut vert = 0.0;
+        let mut velocity = v_source;
         for end in [upper, lower] {
             let (a, b) = if up { (z, end) } else { (end, z) };
             segments(top, v, a, b, leg);
@@ -141,25 +148,33 @@ pub fn first_arrival(
                 crit += h * s / c;
                 vert += h * c / vk;
             }
+            if end == source && velocity >= vm {
+                // The layer above the source is too fast for this ray.
+                let next = if up { leg.last() } else { leg.first() };
+                velocity = next.map_or(vm, |s| s.1);
+            }
         }
         let t = distance * pm + vert;
         if distance >= crit && t < best.time {
-            // It leaves the source in the source's layer.
-            let s = v_source * pm;
+            let s = velocity * pm;
             best = Arrival {
                 time: t,
                 p: pm,
-                velocity: v_source,
-                cos: (1.0 - s * s).sqrt(),
+                velocity,
+                cos: (1.0 - s * s).max(0.0).sqrt(),
                 up,
                 refracted: true,
             };
         }
     };
+    // The layers between the ends: none when both are on one boundary.
+    let below = top.partition_point(|&t| t <= upper);
+    let (shallow, deep) = (below.saturating_sub(1), layer_of(top, lower));
+    let between = v[shallow..(deep + 1).max(shallow)].iter().copied();
+    let between = between.fold(0.0, f64::max);
     // Along the top of each layer below the deeper end that is faster than
     // every layer between it and the shallower end.
-    let (shallow, deep) = (layer_of(top, upper), layer_of(top, lower));
-    let mut vmax = v[shallow..=deep].iter().copied().fold(0.0, f64::max);
+    let mut vmax = between;
     for m in deep + 1..top.len() {
         if v[m] > vmax {
             head(v[m], top[m], false);
@@ -169,15 +184,12 @@ pub fn first_arrival(
     if head_waves == HeadWaves::Both {
         // Along the bottom of each layer above the shallower end that is
         // faster than every layer between it and the deeper end.
-        let above = top.partition_point(|&t| t <= upper);
-        if above > 1 {
-            let mut vmax = v[above - 1..=deep].iter().copied().fold(0.0, f64::max);
-            for m in (0..above - 1).rev() {
-                if v[m] > vmax {
-                    head(v[m], top[m + 1], true);
-                }
-                vmax = vmax.max(v[m]);
+        let mut vmax = between;
+        for m in (0..shallow).rev() {
+            if v[m] > vmax {
+                head(v[m], top[m + 1], true);
             }
+            vmax = vmax.max(v[m]);
         }
     }
     best
@@ -300,6 +312,38 @@ mod tests {
         let want = 60.0 / 6.0 + 2.0 * 2.0 * (1.0 / 9.0 - 1.0 / 36.0_f64).sqrt();
         assert!((a.time - want).abs() < 1e-12);
         assert!(a.refracted && !a.up);
+    }
+
+    /// The same with one end, or both, on the bottom of the lid: the ray
+    /// touches the lid and leaves in the layer below it.
+    #[test]
+    fn lid_touched_does_not_hide_a_head_wave() {
+        let (top, v) = ([0.0, 1.0, 4.0], [8.0, 3.0, 6.0]);
+        let c = (1.0 / 9.0 - 1.0 / 36.0_f64).sqrt();
+        for (source, receiver) in [(1.0, 2.0), (2.0, 1.0)] {
+            let a = arrival(&top, &v, (source, receiver), 60.0, HeadWaves::Below);
+            assert!((a.time - (10.0 + 5.0 * c)).abs() < 1e-12, "{a:?}");
+            assert!(a.refracted && !a.up && a.velocity == 3.0);
+            assert!((a.cos - 0.75_f64.sqrt()).abs() < 1e-12);
+        }
+        // Along the lid itself, from an end on its bottom.
+        let a = arrival(&top, &v, (1.0, 2.0), 60.0, HeadWaves::Both);
+        let want = 7.5 + (1.0 / 9.0 - 1.0 / 64.0_f64).sqrt();
+        assert!((a.time - want).abs() < 1e-12 && a.cos < 1e-7, "{a:?}");
+        let a = arrival(&top, &v, (1.0, 1.0), 60.0, HeadWaves::Below);
+        assert_eq!((a.time, a.refracted), (7.5, false));
+    }
+
+    /// Tops that rounding made equal, with both ends on them.
+    #[test]
+    fn layers_without_thickness() {
+        let (top, v) = ([0.0, 1.0, 1.0, 1.0], [5.0, 6.0, 4.0, 7.0]);
+        for head in [HeadWaves::Below, HeadWaves::Both] {
+            let a = arrival(&top, &v, (1.0, 1.0), 21.0, head);
+            assert!((a.time - 3.0).abs() < 1e-12, "{a:?}");
+            let a = arrival(&top, &v, (1.0, 0.5), 0.0, head);
+            assert!((a.time - 0.1).abs() < 1e-12, "{a:?}");
+        }
     }
 
     /// Swapping the ends keeps the time, and it is continuous across a

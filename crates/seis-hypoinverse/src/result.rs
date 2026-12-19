@@ -231,8 +231,9 @@ pub struct Locations {
     /// Covariance of (origin time, north, east, depth) in s and km, shape
     /// `(n_events, 4, 4)`.
     pub covariance: Array3<f64>,
-    /// Singular values of the final weighted derivative matrix, shape
-    /// `(n_events, 4)`.
+    /// Singular values of the final weighted derivative matrix (an
+    /// origin-time column with no unit, spatial columns in s/km, so no
+    /// single unit applies), shape `(n_events, 4)`.
     pub singular_values: Array2<f64>,
     /// Number of readings with final weight above 0.1.
     pub n_weighted: Vec<i64>,

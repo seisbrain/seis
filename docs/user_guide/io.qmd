@@ -127,7 +127,7 @@ Every program's `velocity_model` also takes a path. Reading options go to the pr
 
 ## Read NonLinLoc grids
 
-`read_grid` memory-maps NonLinLoc's grid files. Coordinates are in m, but the values stay in the units of the grid type (`attrs["units"]`: `TIME` s, `VELOCITY_METERS` m/s, `VELOCITY` km/s); `read_velocity_model` returns m/s whatever the type:
+`read_grid` memory-maps NonLinLoc's grid files. Coordinates are in m and values are SI (`attrs["units"]`): the grid types whose files are in km (`VELOCITY` km/s, `SLOWNESS` s/km, `VEL2`, `SLOW2`, `DEPTH`, `LENGTH`) are converted as they are read, a copy, and back as they are written. `read_velocity_model` returns m/s whatever the type:
 
 ```{python}
 vp = model_3d["vp"].astype("float32")

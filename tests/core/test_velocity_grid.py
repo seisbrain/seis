@@ -111,6 +111,13 @@ def test_check_velocity_grid():
         MODEL, np.arange(3.0), np.arange(2.0), np.arange(0.0, 10.0, 2.0), FRAME
     )
     assert check_velocity_grid(ds) is ds
+    # NonLinLoc's other velocity type is m/s in memory too, not in km/s
+    km = ds.assign(vp=ds["vp"].assign_attrs(grid_type="VELOCITY"))
+    assert check_velocity_grid(km) is km
+    with pytest.raises(ValueError, match="VELOCITY grids are in m/s"):
+        check_velocity_grid(
+            ds.assign(vp=ds["vp"].assign_attrs(grid_type="VELOCITY", units="km/s"))
+        )
     with pytest.raises(ValueError, match="equal spacings"):
         check_velocity_grid(ds, cubic=True)
     with pytest.raises(ValueError, match="Dataset"):

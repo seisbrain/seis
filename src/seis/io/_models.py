@@ -313,8 +313,9 @@ def model_roots(path: Path) -> dict[str, Path]:
 
 def _model_grid(root: Path) -> tuple[np.ndarray, xr.DataArray]:
     """The velocities (m/s) of the model grid at ``root``, and the grid."""
-    # (read, not mapped: the model outlives no open file)
-    grid = _grid._read_grid(root, mmap=False)
+    # (read, not mapped: the model outlives no open file; in the file's
+    # units, converted below in float64)
+    grid = _grid._read_one(root, mmap=False, phase=None, file_units=True)
     grid_type = grid.attrs["grid_type"]
     convert = _MODEL_TYPES.get(grid_type)
     if convert is None:

@@ -82,9 +82,10 @@ def pydantic_schema(like=None):
 
 
 def _of_schema(obj, module: str, names: tuple) -> bool:
-    # (No object of a module exists before it is imported.)
+    # (No object of a module exists before it is imported; while another thread
+    # imports it, its classes may not be there yet.)
     sc = sys.modules.get(module)
-    return sc is not None and isinstance(obj, tuple(getattr(sc, n) for n in names))
+    return isinstance(obj, tuple(getattr(sc, n) for n in names if hasattr(sc, n)))
 
 
 def is_pydantic(obj, *names: str) -> bool:

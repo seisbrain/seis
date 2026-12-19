@@ -256,8 +256,8 @@ class WaveformStreamID(_ObsPyModel):
     @classmethod
     def parse_seed_id(cls, values):
         """The seed string from the codes, or the codes from the seed string."""
-        if not isinstance(values, Mapping):  # (an object with these attributes)
-            values = {f: getattr(values, f, None) for f in cls.model_fields}
+        if not isinstance(values, Mapping):
+            return values  # another schema's object, or refused by pydantic
         values = dict(values)
         codes = ("network_code", "station_code", "location_code", "channel_code")
         seed = values.get("seed_string")

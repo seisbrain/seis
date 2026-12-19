@@ -890,11 +890,9 @@ def test_the_trees_of_warnings_and_exceptions():
     # Filters by group, and the one kind that is part of another.
     groups = {sw.SkippedWarning, sw.FailedWarning, sw.AdjustedWarning}
     groups |= {sw.QualityWarning}
-    assert {c.__base__ for c in kinds.values()} - groups == {
-        UserWarning,
-        sw.SeisWarning,
-        sw.PickSkippedWarning,
-    }
+    for c in set(kinds.values()) - groups - {sw.SeisWarning}:
+        assert issubclass(c, tuple(groups)), c
+        assert set(c.__bases__) <= groups | {sw.PickSkippedWarning}, c
     assert sw.DuplicatePickWarning.__base__ is sw.PickSkippedWarning
 
 

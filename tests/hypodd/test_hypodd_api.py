@@ -31,6 +31,7 @@ from seis.warnings import (
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
+    QualityWarning,
     SeisWarning,
     StationPositionWarning,
     TimeOutOfRangeWarning,
@@ -1476,13 +1477,13 @@ def test_type_weights_of_minus_nine_are_announced(dataset):
     assert quiet["relocated"].all()
     minus_nine = [PLAIN[0], [4, -9, -9, -9, -9, -9, 0.5, -9, -9, 0]]
     match = r"set\(s\) 2 give a type weight"
-    with pytest.warns(SeisWarning, match=match) as w:
+    with pytest.warns(QualityWarning, match=match) as w:
         dd(hypodd.relocate_tables, *args, iterations=minus_nine)
     text = str(w[0].message)
     assert "weigh 999. Give 0" in text
     assert "any cutoff, WRCC, WDCC, WRCT or WDCT, removes data of either" in text
     cc = hypodd.ph2dt_differential_times(*args[:2], min_links=2, max_distance=200000.0)
-    with pytest.warns(SeisWarning, match=r"set\(s\) 1 give a type weight"):
+    with pytest.warns(QualityWarning, match=r"set\(s\) 1 give a type weight"):
         hypodd.relocate_tables(
             *args,
             differential_times=cc.assign(cc=0.9, kind="cc"),
@@ -1503,7 +1504,7 @@ def test_warnings_and_errors_number_iteration_sets_alike(dataset):
         row[column] = value
         return [PLAIN[0], row]
 
-    with pytest.warns(SeisWarning) as w:
+    with pytest.warns(QualityWarning) as w:
         dd(hypodd.relocate_tables, *args, iterations=second(wtctp, -9))
     numbers = [re.search(r"iteration set\(s\) (\d+) give", str(w[0].message))[1]]
     for column, value in ((damp, -1.0), (wtctp, np.nan), (niter, -1)):

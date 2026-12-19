@@ -6,6 +6,7 @@ so ``except SeisError`` catches all of them, and also the builtin
 exception it stands for, so ``except ValueError`` keeps working::
 
     import seis.exceptions as se
+    import seis.io as sio
 
     try:
         stations = sio.read_stations("stations.txt")

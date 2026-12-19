@@ -17,8 +17,11 @@ The classes form four groups, each with a base class to filter it by:
 - `AdjustedWarning`: a value seis replaced or chose.
 - `QualityWarning`: a result kept, but suspect, or a risky setting.
 
-A function gives one warning per kind and call, which counts the items it is
-about and names the first 20. To filter the warnings of one program only,
+Two kinds, `TimeOutOfRangeWarning` and `StationPositionWarning`, are of two
+groups, as their data may be adjusted or left out.
+
+A function gives one warning per call for each reason, which counts the items
+it is about and names the first 20. To filter the warnings of one program only,
 call it inside ``warnings.catch_warnings()``.
 """
 
@@ -227,7 +230,7 @@ class DepthClampedWarning(AdjustedWarning):
     """Source depths outside a model or table, moved to its edge."""
 
 
-class TimeOutOfRangeWarning(AdjustedWarning):
+class TimeOutOfRangeWarning(SkippedWarning, AdjustedWarning):
     """
     Times outside the ``datetime64[ns]`` range (1677-09-21 to 2262-04-11).
     Those of fields a program does not need (creation times and the like)
@@ -247,7 +250,7 @@ class MissingCorrelationWarning(AdjustedWarning):
     """
 
 
-class StationPositionWarning(AdjustedWarning):
+class StationPositionWarning(SkippedWarning, AdjustedWarning):
     """
     Channels or epochs of one station at different positions where one
     position is needed (`seis.core.stations`): a pick whose candidate
@@ -376,7 +379,7 @@ class GridSourceWarning(QualityWarning):
 # --------------------------------------------------------------------------
 
 
-class ResponseWarning(SeisWarning):
+class ResponseWarning(QualityWarning):
     """
     A condition of instrument responses worth knowing about: several
     matching responses, extrapolated response lists, polynomial offsets, or
@@ -385,11 +388,11 @@ class ResponseWarning(SeisWarning):
     """
 
 
-class CompatWarning(SeisWarning):
+class CompatWarning(QualityWarning):
     """A note of a ``compat`` interface, where the original logs one."""
 
 
-class CitationScanWarning(SeisWarning):
+class CitationScanWarning(SkippedWarning):
     """Files or notebook cells `seis.citations.scan()` could not parse
     (a syntax error) and left out."""
 

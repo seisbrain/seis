@@ -32,6 +32,10 @@ from seis.warnings import (
 )
 
 SHIFTS = {"hshiftmax": 10000.0, "vshiftmax": 10000.0}
+#: The warning of differential times of events left out, not of large ones.
+UNKNOWN_EVENTS = (
+    "ignore:.*not in the catalog:seis.warnings.DifferentialTimeSkippedWarning"
+)
 
 
 @pytest.fixture(scope="module")
@@ -147,7 +151,7 @@ def test_unreadable_reference_origin_leaves_the_event(dataset, dts):
     assert out[0].picks[0].time.year == 1500
 
 
-@pytest.mark.filterwarnings("ignore::seis.warnings.DifferentialTimeSkippedWarning")
+@pytest.mark.filterwarnings(UNKNOWN_EVENTS)
 @pytest.mark.parametrize("dropped", [0, 5])
 def test_results_reach_their_events(dataset, dts, dropped):
     """Each result row reaches its event of the catalog, also when the
@@ -175,7 +179,7 @@ def test_results_reach_their_events(dataset, dts, dropped):
     assert len(out[dropped].origins) == 1
 
 
-@pytest.mark.filterwarnings("ignore::seis.warnings.DifferentialTimeSkippedWarning")
+@pytest.mark.filterwarnings(UNKNOWN_EVENTS)
 @pytest.mark.parametrize("dropped", [0, 5])
 def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
     """For a mapping of tables, each result row reaches its event, also
@@ -492,7 +496,7 @@ TIME_FORMS = {
 }
 
 
-@pytest.mark.filterwarnings("ignore::seis.warnings.DifferentialTimeSkippedWarning")
+@pytest.mark.filterwarnings(UNKNOWN_EVENTS)
 @pytest.mark.parametrize("form", TIME_FORMS)
 def test_result_table_of_unusable_events(dataset, dts, form):
     """An event left out for an unusable time (missing, infinite, outside

@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tokenize
+import types
 import warnings
 
 import numpy as np
@@ -23,9 +24,9 @@ from obspy import UTCDateTime, read_events
 from obspy.core import event as ev
 from shared import as_kind
 
+from seis.core import _keys, to_obspy
 from seis.core import _pydantic as sc
 from seis.core import tables as T
-from seis.core import to_obspy
 from seis.test.reference import _events as E
 from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
 
@@ -587,6 +588,16 @@ def test_validating_an_obspy_catalog_leaves_it_as_it_was():
     out = sc.WaveformStreamID(**given)
     assert (out.network_code, out.station_code) == ("XX", "S2")
     assert (out.location_code, out.channel_code) == ("00", "HHN")
+    for wrong in ("XX.S1..HHZ", 123, ["XX", "S1"]):  # no codes to read
+        with pytest.raises(ValueError, match="waveform_id"):
+            sc.Pick(waveform_id=wrong)
+
+
+def test_a_schema_that_another_thread_is_importing(monkeypatch):
+    """The module is in ``sys.modules`` before its classes exist."""
+    name = "seis.core._pydantic"
+    monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    assert not _keys.is_pydantic(ev.Event(), "Catalog", "Event")
 
 
 class TestUntimedOrigins:

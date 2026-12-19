@@ -186,7 +186,7 @@ Pass tables between programs, then `core.to_catalog(tables)` at the end. `core.c
 
 ## Warnings
 
-Problems with single events or picks never stop a run: each kind gives one warning per call. Every warning is a class of `seis.warnings`, in four groups: `SkippedWarning` (input left out), `FailedWarning` (an item without a result), `AdjustedWarning` (a value seis replaced) and `QualityWarning` (a result to doubt). Filter a kind, a group, or `SeisWarning` for all of them:
+Problems with single events or picks never stop a run: each reason gives one warning per call. Every warning is a class of `seis.warnings`, in four groups: `SkippedWarning` (input left out), `FailedWarning` (an item without a result), `AdjustedWarning` (a value seis replaced) and `QualityWarning` (a result to doubt). Filter a kind, a group, or `SeisWarning` for all of them:
 
 ```python
 import warnings

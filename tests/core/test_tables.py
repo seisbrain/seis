@@ -29,6 +29,7 @@ from seis.core import _objects
 from seis.core import _pydantic as sc
 from seis.core import _schema as schema
 from seis.core import tables as T
+from seis.core._keys import PYDANTIC_SCHEMAS
 from seis.warnings import DuplicateWarning, EventSkippedWarning, TimeOutOfRangeWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456789")
@@ -379,8 +380,10 @@ class TestSchema:
         df = schema.empty_table("picks")
         assert len(df) == 0 and list(df.columns) == list(schema.PICK_SCHEMA)
 
-    def test_enums_match_obsplus(self):
-        # ENUMS is copied so that reading tables never imports obsplus.
+    @pytest.mark.parametrize("module", PYDANTIC_SCHEMAS)
+    def test_enums_match_the_schemas(self, module):
+        # ENUMS is copied so that reading tables imports neither.
+        sc = pytest.importorskip(module)
         literals = {
             "polarity": sc.PickPolarity,
             "onset": sc.PickOnset,

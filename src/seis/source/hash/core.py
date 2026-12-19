@@ -761,7 +761,8 @@ def focal_mechanisms(
         takeoff angle gaps and their limits.
     DepthClampedWarning
         For events whose perturbed depths went below the tables, which
-        clamps them as in HASH.
+        clamps them as the reference driver does (HASH's sample drivers
+        would use an angle of 999 degrees).
     MissingStationWarning
         For polarities and S/P ratios at stations without coordinates, which
         are not used.

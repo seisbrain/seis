@@ -262,18 +262,18 @@ def test_octo(files, tmp_path):
     picks = to_tables(ds.catalog).picks.drop(columns="event_id")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        want = octo.associate(picks, ds.inventory, ds.model, zlim=(0, 30000.0))
+        want = octo.associate(picks, ds.inventory, ds.model, depth_range=(0, 30000.0))
         got = octo.associate(
             picks,
             ds.inventory,
             files["csv"],
             location_model=files["nc"],
-            zlim=(0, 30000.0),
+            depth_range=(0, 30000.0),
         )
     same_tables(got, want)
     assert len(want.events)
     with pytest.raises(ValueError, match="Octo supports 1D velocity models only"):
-        octo.associate(picks, ds.inventory, files["3d"], zlim=(0, 30000.0))
+        octo.associate(picks, ds.inventory, files["3d"], depth_range=(0, 30000.0))
     a = octo.travel_time_table(files["csv"], xdist=50000.0, zdist=20000.0)
     b = octo.travel_time_table(ds.model, xdist=50000.0, zdist=20000.0)
     np.testing.assert_array_equal(a.p_times, b.p_times)
@@ -284,4 +284,6 @@ def test_octo(files, tmp_path):
     )
     for path in ("junk", "table"):
         with pytest.raises(sio.FormatError, match=r"TravelTimeTable\.read"):
-            octo.associate(picks, ds.inventory, tmp_path / path, zlim=(0, 30000.0))
+            octo.associate(
+                picks, ds.inventory, tmp_path / path, depth_range=(0, 30000.0)
+            )

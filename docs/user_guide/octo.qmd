@@ -13,7 +13,7 @@ from seis import core, examples
 
 ds = examples.make_synthetic()
 picks = core.to_tables(ds.catalog).picks.drop(columns="event_id")  # unassociated
-events = octo.associate(picks, ds.inventory, ds.model, zlim=(0, 30000.0),
+events = octo.associate(picks, ds.inventory, ds.model, depth_range=(0, 30000.0),
                         # stricter than the defaults (3): 4 or more stations with P, S and both
                         n_p_picks=4, n_s_picks=4, n_p_and_s_picks=4)
 print(len(events.events), len(events.picks))  # 6 192
@@ -23,8 +23,8 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 
 - **Picks:** a pick table (network, station, location, channel, phase_hint and time columns, as `EventTables.picks` or `obsplus.picks_to_df`). P and S first arrivals count (`Pg`, `Sn`, ...); other picks are left out with a warning.
 - **Result:** always event tables (`seis.core.EventTables`), one event per association, with a preferred origin (method `octo`), its picks and arrivals, ready for any locator or relocator. `core.to_catalog` and `core.to_pydantic` convert them. Each pick keeps its `resource_id`, to join back to the input rows.
-- **Search volume:** the stations' extent plus `padding` m, `zlim` m below sea level, in a transverse Mercator projection centred on the stations (`projection` to change it).
-- **Other layers:** `associate_tables` takes stations already in projected coordinates (id, x, y, z in m) and `associate_arrays` arrays.
+- **Search volume:** the stations' extent plus `padding` m, `depth_range` m below sea level, in a transverse Mercator projection centred on the stations (`projection` to change it).
+- **Other layers:** `associate_tables` takes stations already in projected coordinates (id, x, y and depth in m, the depth below sea level of the receiver, not a channel table's burial depth) and `associate_arrays` arrays.
 - **Units:** m, m/s and s throughout; PyOcto's km are in `seis.associate.octo.compat` ([below](#run-pyocto-scripts)).
 
 ## Choose a velocity model
@@ -42,7 +42,7 @@ Octo's defaults need 3 stations with an S pick and 3 with both phases, which P p
 
 ```{python}
 p_picks = picks[picks["phase_hint"] == "P"]
-events = octo.associate(p_picks, ds.inventory, ds.model, zlim=(0, 30000.0),
+events = octo.associate(p_picks, ds.inventory, ds.model, depth_range=(0, 30000.0),
                         n_picks=6, n_p_picks=6, n_s_picks=0, n_p_and_s_picks=0)
 stations = events.origins["associated_station_count"]
 assert len(stations) > 0 and (stations >= 6).all()  # events, each at 6 or more stations
@@ -53,16 +53,16 @@ print(len(events.events), "events")
 
 ## Search above sea level
 
-A negative `zlim[0]` searches above sea level. A table built from a 1D model starts at the model's top, or at sea level if the model starts below it, and the stations are moved to that depth. To search above sea level, start the first layer at or above `zlim[0]` (for stations about 2000 m up, at −2000 m). `associate` raises a `ValueError` when `zlim[0]` is above the table's top, or when the search reaches above a station lying below the top: start the model at or below the lowest station and keep `zlim[0]` at or below it, or [use one table per station](#one-table-per-station).
+A negative `depth_range[0]` searches above sea level. A table built from a 1D model starts at the model's top, or at sea level if the model starts below it, and the stations are moved to that depth. To search above sea level, start the first layer at or above `depth_range[0]` (for stations about 2000 m up, at −2000 m). `associate` raises a `ValueError` when `depth_range[0]` is above the table's top, or when the search reaches above a station lying below the top: start the model at or below the lowest station and keep `depth_range[0]` at or below it, or [use one table per station](#one-table-per-station).
 
 ## Use one table per station {#one-table-per-station}
 
-`station_tables` builds one table per station, each reaching from `zlim[0]` to `zlim[1]` at its station, so a search above the stations has travel times. Give it the search's `zlim`:
+`station_tables` builds one table per station, each reaching from `depth_range[0]` to `depth_range[1]` at its station, so a search above the stations has travel times. Give it the search's `depth_range`:
 
 ```{python}
-zlim = (-2000.0, 30000.0)  # m below sea level
-tables = octo.station_tables(ds.model, ds.inventory, xdist=150000.0, zlim=zlim)
-events = octo.associate(picks, ds.inventory, tables, zlim=zlim,
+depths = (-2000.0, 30000.0)  # m below sea level
+tables = octo.station_tables(ds.model, ds.inventory, xdist=150000.0, depth_range=depths)
+events = octo.associate(picks, ds.inventory, tables, depth_range=depths,
                         n_p_picks=4, n_s_picks=4, n_p_and_s_picks=4)
 print(len(events.events), len(events.picks))  # 6 192
 ```
@@ -77,7 +77,7 @@ Options left `None` take `seis.associate.octo.DEFAULTS`; lengths in m, times in 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `zlim` | (0, 50000) | Depth range of the search (m below sea level). |
+| `depth_range` | (0, 50000) | Depth range of the search (m below sea level). |
 | `padding` | 20000 | Search margin around the stations (m). |
 | `tolerance` | 2.0 | Half-width of the model's arrival windows in the octree search (s). |
 | `pick_match_tolerance` | 1.5 | Largest residual of a matched pick against the predicted arrival (s). |
@@ -86,7 +86,7 @@ Options left `None` take `seis.associate.octo.DEFAULTS`; lengths in m, times in 
 | `min_interevent_time`, `max_pick_overlap` | 3, 4 | Events closer in time (s), or sharing more picks, are merged. |
 | `table_spacing`, `solver` | 1000, `"plfd"` | Node spacing (m) and eikonal solver of tables from velocity models: `"plfd"` (Podvin–Lecomte finite differences) or `"fmm"` (fast marching). |
 
-Set `tolerance` and `pick_match_tolerance` from how well the model and the location predict arrival times (larger for a crude model or a sparse network); they are not windows for scoring automatic picks against reviewed ones. `zlim` bounds the association only: a locator run afterwards can move depths outside it. The other settings are documented with [`associate_arrays`](../reference/associate.octo.associate_arrays.qmd).
+Set `tolerance` and `pick_match_tolerance` from how well the model and the location predict arrival times (larger for a crude model or a sparse network); they are not windows for scoring automatic picks against reviewed ones. `depth_range` bounds the association only: a locator run afterwards can move depths outside it. The other settings are documented with [`associate_arrays`](../reference/associate.octo.associate_arrays.qmd).
 
 ## Run PyOcto scripts
 

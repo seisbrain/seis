@@ -420,11 +420,15 @@ class StationTables:
 
 def _station_depths(stations) -> tuple[list[str], np.ndarray]:
     """The ids and depths (m below sea level) of the stations of
-    `station_tables()`: a projected table's id and z, else one receiver
-    per network, station and location code of a channel table."""
-    if isinstance(stations, pd.DataFrame) and {"id", "z"} <= set(stations.columns):
+    `station_tables()`: a projected table's id and depth, else one
+    receiver per network, station and location code of a channel table
+    (any table with latitude or longitude columns, whose depth is a burial
+    depth)."""
+    cols = set(stations.columns) if isinstance(stations, pd.DataFrame) else set()
+    projected = {"id", "depth"} <= cols and not {"latitude", "longitude"} & cols
+    if projected:
         ids = stations["id"].astype(str).tolist()
-        depth = stations["z"].to_numpy(dtype=float)
+        depth = stations["depth"].to_numpy(dtype=float)
     else:
         channels = channel_table(stations)
         key = keys(channels, "network", "station", "location")
@@ -435,7 +439,8 @@ def _station_depths(stations) -> tuple[list[str], np.ndarray]:
     if len(set(ids)) != len(ids):
         raise ValueError("station ids must be unique")
     if np.isnan(depth).any():
-        raise ValueError("every station needs an elevation for its table")
+        what = "a depth" if projected else "an elevation"
+        raise ValueError(f"every station needs {what} for its table")
     return ids, depth
 
 
@@ -445,18 +450,19 @@ def station_tables(
     stations: StationsLike,
     *,
     xdist: float,
-    zlim: tuple[float, float],
+    depth_range: tuple[float, float],
     delta: float = 1000.0,
     solver: str = "plfd",
 ) -> StationTables:
     """
     One travel-time table per station of a 1D model, each reaching from
-    ``zlim[0]`` to ``zlim[1]`` m below sea level at every station.
+    ``depth_range[0]`` to ``depth_range[1]`` m below sea level at every
+    station.
 
     A table per station gives sources above a station their travel times
     (one table moves every station to its top). Each table starts the same
     whole number of nodes above its station, enough for the highest
-    ``zlim[0]`` above the deepest station; that padding takes the model's
+    ``depth_range[0]`` above the deepest station; that padding takes the model's
     velocities there (the first layer's above the model's top).
 
     Parameters
@@ -468,12 +474,12 @@ def station_tables(
         one table per network, station and location code, named
         ``NET.STA.LOC`` as `associate()` names them, at the receiver of its
         first channel (elevation less burial depth); or the stations of
-        `associate_tables()`, a DataFrame with id and z (m below sea
-        level) columns.
+        `associate_tables()`, a DataFrame with id and depth (m below sea
+        level of the receiver) columns and no latitude or longitude.
     xdist : float
         Largest epicentral distance the tables serve (m): past the farthest
         corner of the search area from every station.
-    zlim : tuple of float
+    depth_range : tuple of float
         The depths (m below sea level, negative above it) the tables serve
         at every station, both included: those of the search.
     delta : float, default 1000.0
@@ -489,7 +495,7 @@ def station_tables(
     Raises
     ------
     ValueError
-        If ``delta`` or ``xdist`` is not positive and finite, ``zlim`` is not
+        If ``delta`` or ``xdist`` is not positive and finite, ``depth_range`` is not
         an increasing pair of finite depths or does not reach below a
         station, a station has no elevation, station ids repeat, or the
         model is not 1D.
@@ -509,23 +515,25 @@ def station_tables(
 
     ex = examples.load()
     tables = octo.station_tables(ex.model, ex.inventory, xdist=150000.0,
-                                 zlim=(-2000.0, 30000.0))
+                                 depth_range=(-2000.0, 30000.0))
     ```
     """
     model = _as_model(model, "station_tables")
     _check_extent(delta=delta, xdist=xdist)
-    top, bottom = (float(z) for z in zlim)
+    top, bottom = (float(z) for z in depth_range)
     if not (np.isfinite(top) and np.isfinite(bottom) and top < bottom):
-        raise ValueError(f"zlim must be an increasing pair of finite depths: {zlim}")
+        raise ValueError(
+            f"depth_range must be an increasing pair of finite depths: {depth_range}"
+        )
     ids, depth = _station_depths(stations)
     if (depth >= bottom).any():
         deepest = float(depth.max())
         raise ValueError(
-            f"zlim[1] = {bottom} m does not reach below the deepest station "
+            f"depth_range[1] = {bottom} m does not reach below the deepest station "
             f"({deepest} m below sea level)"
         )
     # Padding nodes above the deepest station: one more than its height
-    # over zlim[0] needs, so the top source stays inside the table whatever
+    # over depth_range[0] needs, so the top source stays inside the table whatever
     # the rounding of the binding's conversion to km.
     above = (float(depth.max()) - top) / delta
     n_padding = math.floor(above + _ROUNDING) + 1 if above > -_ROUNDING else 0

@@ -370,28 +370,32 @@ impl PyModel {
         }
     }
 
-    /// Travel times (s) of ``phase`` from points ``(x, y, z)`` (m, 1-D
-    /// arrays of one length) to station ``(station_x, station_y,
-    /// station_z)`` with corrections ``station_residual``; ``table`` is the
-    /// station's table row for station-specific models.
-    #[pyo3(signature = (x, y, z, phase, station_x, station_y, station_z, *, station_residual=0.0, station=0))]
+    /// Travel times (s) of ``phase`` from points ``(x, y, depth)`` (m,
+    /// depths below sea level; 1-D arrays of one length) to station
+    /// ``(station_x, station_y, station_depth)`` with corrections
+    /// ``station_residual``; ``station`` is the station's table row for
+    /// station-specific models.
+    #[pyo3(signature = (
+        x, y, depth, phase, station_x, station_y, station_depth, *,
+        station_residual=0.0, station=0
+    ))]
     #[allow(clippy::too_many_arguments)]
     fn travel_time<'py>(
         &self,
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
         y: PyReadonlyArray1<'py, f64>,
-        z: PyReadonlyArray1<'py, f64>,
+        depth: PyReadonlyArray1<'py, f64>,
         phase: &str,
         station_x: f64,
         station_y: f64,
-        station_z: f64,
+        station_depth: f64,
         station_residual: f64,
         station: usize,
     ) -> PyResult<Bound<'py, PyAny>> {
         let phase = parse_phase(phase)?;
-        let (x, y, z) = (view(&x, "x")?, view(&y, "y")?, view(&z, "z")?);
-        rows_checked(&[("x", &x), ("y", &y), ("z", &z)], MAX_ROWS)?;
+        let (x, y, z) = (view(&x, "x")?, view(&y, "y")?, view(&depth, "depth")?);
+        rows_checked(&[("x", &x), ("y", &y), ("depth", &z)], MAX_ROWS)?;
         let n_stations = match &self.0 {
             VelocityModel::StationTables(s) => s.tables.len(),
             _ => 1,
@@ -404,7 +408,7 @@ impl PyModel {
         let st = Station {
             x: km(station_x),
             y: km(station_y),
-            z: km(station_z),
+            z: km(station_depth),
             p_residual: station_residual,
             s_residual: station_residual,
         };
@@ -444,12 +448,13 @@ const LENGTHS: [&str; 2] = ["min_node_size", "min_node_size_location"];
 
 /// The configuration for the search limits and the settings (keyword
 /// arguments of `function`), validated (``Config::checked``): lengths in
-/// m, or in km with `in_km` (the compatibility layer).
+/// m, or in km with `in_km` (the compatibility layer). ``depth_range`` is
+/// PyOcto's ``zlim``, and an error names it as the caller's API does.
 #[allow(clippy::too_many_arguments)]
 fn config(
     xlim: (f64, f64),
     ylim: (f64, f64),
-    zlim: (f64, f64),
+    depth_range: (f64, f64),
     time_before: f64,
     params: Option<&Bound<'_, PyDict>>,
     function: &str,
@@ -457,7 +462,7 @@ fn config(
 ) -> PyResult<Config> {
     let to_km = |v: f64| if in_km { v } else { km(v) };
     let lim = |(a, b): (f64, f64)| (to_km(a), to_km(b));
-    let mut c = Config::new(lim(xlim), lim(ylim), lim(zlim), time_before);
+    let mut c = Config::new(lim(xlim), lim(ylim), lim(depth_range), time_before);
     let params = match params {
         Some(p) if !in_km => {
             // the length settings in km; a value that is not a number is
@@ -476,7 +481,13 @@ fn config(
         p => p.cloned(),
     };
     apply(&mut c, params.as_ref(), function)?;
-    c.checked().map_err(value_error)
+    c.checked().map_err(|e| {
+        let msg = e.to_string();
+        match msg.strip_prefix("zlim ") {
+            Some(rest) if !in_km => value_error(format!("depth_range {rest}")),
+            _ => value_error(msg),
+        }
+    })
 }
 
 /// The defaults of the settings (``Config::new``), lengths in m.
@@ -490,16 +501,18 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 }
 
 /// Check the settings of :func:`associate` (keyword arguments) and, when
-/// given, its search limits ``xlim``, ``ylim``, ``zlim`` and
-/// ``time_before`` without any data: ``TypeError`` for an unknown name,
-/// ``ValueError`` for a bad value or an invalid combination
+/// given, its search limits ``xlim``, ``ylim``, ``depth_range`` (PyOcto's
+/// ``zlim``) and ``time_before`` without any data: ``TypeError`` for an
+/// unknown name, ``ValueError`` for a bad value or an invalid combination
 /// (``Config::checked``, which :func:`associate` runs first).
 #[pyfunction]
-#[pyo3(signature = (*, xlim=None, ylim=None, zlim=None, time_before=None, _km=false, **params))]
+#[pyo3(signature = (
+    *, xlim=None, ylim=None, depth_range=None, time_before=None, _km=false, **params
+))]
 fn check_params(
     xlim: Option<(f64, f64)>,
     ylim: Option<(f64, f64)>,
-    zlim: Option<(f64, f64)>,
+    depth_range: Option<(f64, f64)>,
     time_before: Option<f64>,
     _km: bool,
     params: Option<&Bound<'_, PyDict>>,
@@ -508,7 +521,7 @@ fn check_params(
     config(
         limit(xlim),
         limit(ylim),
-        limit(zlim),
+        limit(depth_range),
         time_before.unwrap_or(0.0),
         params,
         "check_params",
@@ -519,25 +532,25 @@ fn check_params(
 
 /// Associate picks into events.
 ///
-/// Stations are rows of the ``station_*`` arrays (x, y in m, z in m
-/// positive down, i.e. minus the elevation; residuals in s, added to the
+/// Stations are rows of the ``station_*`` arrays (x, y in m, depth in m
+/// below sea level, i.e. minus the elevation; residuals in s, added to the
 /// predicted times, default 0). Picks are rows of ``pick_time`` (s, any
 /// epoch), ``pick_station`` (station row, or -1 to leave the pick out) and
 /// ``pick_phase`` (0 for P, 1 for S). ``model`` is the association model
 /// and ``location_model`` (default ``model``) the location model, both
-/// :class:`TravelTimeModel`. ``xlim``, ``ylim``, ``zlim`` (m) bound the
-/// search; ``time_before`` (s) is the overlap of the time slices. The
+/// :class:`TravelTimeModel`. ``xlim``, ``ylim``, ``depth_range`` (m)
+/// bound the search; ``time_before`` (s) is the overlap of the time slices. The
 /// settings (``**params``) are those of ``DEFAULTS`` (see
 /// :func:`check_params`); ``None`` takes the default.
 ///
 /// Returns a dict: per event (in time order) ``time``, ``x``, ``y``,
-/// ``z`` (m) and ``n_picks``; per assignment (grouped by event)
+/// ``depth`` (m) and ``n_picks``; per assignment (grouped by event)
 /// ``assignment_event``, ``assignment_pick`` (pick row) and
 /// ``assignment_residual`` (s, observed minus predicted).
 #[pyfunction]
 #[pyo3(signature = (
-    station_x, station_y, station_z, pick_time, pick_station, pick_phase, *,
-    model, xlim, ylim, zlim, time_before, location_model=None,
+    station_x, station_y, station_depth, pick_time, pick_station, pick_phase, *,
+    model, xlim, ylim, depth_range, time_before, location_model=None,
     station_p_residual=None, station_s_residual=None, _debug_input_addresses=false,
     _km=false, **params
 ))]
@@ -546,14 +559,14 @@ fn associate<'py>(
     py: Python<'py>,
     station_x: PyReadonlyArray1<'py, f64>,
     station_y: PyReadonlyArray1<'py, f64>,
-    station_z: PyReadonlyArray1<'py, f64>,
+    station_depth: PyReadonlyArray1<'py, f64>,
     pick_time: PyReadonlyArray1<'py, f64>,
     pick_station: PyReadonlyArray1<'py, i64>,
     pick_phase: PyReadonlyArray1<'py, i64>,
     model: &PyModel,
     xlim: (f64, f64),
     ylim: (f64, f64),
-    zlim: (f64, f64),
+    depth_range: (f64, f64),
     time_before: f64,
     location_model: Option<&PyModel>,
     station_p_residual: Option<PyReadonlyArray1<'py, f64>>,
@@ -562,18 +575,26 @@ fn associate<'py>(
     _km: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let c = config(xlim, ylim, zlim, time_before, params, "associate", _km)?;
+    let c = config(
+        xlim,
+        ylim,
+        depth_range,
+        time_before,
+        params,
+        "associate",
+        _km,
+    )?;
     let to_km = |v: f64| if _km { v } else { km(v) };
     let mut addr = Addresses::new(_debug_input_addresses);
     let sx = addr.view(&station_x, "station_x")?;
     let sy = addr.view(&station_y, "station_y")?;
-    let sz = addr.view(&station_z, "station_z")?;
+    let sz = addr.view(&station_depth, "station_depth")?;
     let sp = addr.view_opt(&station_p_residual, "station_p_residual")?;
     let ss = addr.view_opt(&station_s_residual, "station_s_residual")?;
     let mut lens = vec![
         ("station_x", sx.len()),
         ("station_y", sy.len()),
-        ("station_z", sz.len()),
+        ("station_depth", sz.len()),
     ];
     if let Some(a) = &sp {
         lens.push(("station_p_residual", a.len()));
@@ -617,7 +638,7 @@ fn associate<'py>(
         to_m(&mut out.z);
     }
     let to_i64 = |v: Vec<usize>| v.into_iter().map(|x| x as i64).collect::<Vec<i64>>();
-    let cols = columns!(py, out; time, x, y, z);
+    let cols = columns!(py, out; time, x, y, "depth" => z);
     cols.put("n_picks", to_i64(out.n_picks))?
         .put("assignment_event", to_i64(out.assignment_event))?
         .put("assignment_pick", to_i64(out.assignment_pick))?

@@ -197,7 +197,7 @@ Where seis does not follow this page yet. Each is open for a decision; none is a
 | Interface | Departure |
 |---|---|
 | `sio.read_grid`, `sio.write_grid` | NonLinLoc grid values stay in the grid type's units (`attrs["units"]`: km/s for `VELOCITY`, s/km for `SLOWNESS`, km for `DEPTH` and `LENGTH`, ...; `PROB_DENSITY`, `LIKELIHOOD` and angle grids have none); coordinates are m, and `sio.read_velocity_model` converts to m/s |
-| `octo.associate_arrays` (`station_z`, `zlim`, `z`), `nll.locate_arrays` (`hypocenter`), `hdd.travel_times` (`source_z`, `receiver_z`), the `x, y, z` centroid offsets of `grow` and `hdd` | `z` is positive down |
+| the `x, y, z` centroid offsets of `grow` and `hdd` | `z` is positive down |
 | `wf.cluster`, `wf.cluster_arrays` | `lag` is the shift of trace 2's start time, the opposite sign of the cross-correlation lag |
 | `grow.relocate_arrays` `summary` | `mean_res_p` and `mean_res_s` are predicted − observed |
 | `grow.relocate` | the horizontal uncertainty states no confidence level |

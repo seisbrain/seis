@@ -215,7 +215,9 @@ PROGRAMS = {
         package="seis.associate.octo",
         verb="associate",
         data=_octo_data,
-        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, zlim=(0, 30000.0), **kw),
+        call=lambda f, x, d, **kw: f(
+            x, d.inventory, d.model, depth_range=(0, 30000.0), **kw
+        ),
         bad=(dict(tolerance=-1.0), "tolerance"),
         summary=origins,
         skip={

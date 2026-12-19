@@ -91,7 +91,8 @@ def synthetic_picks(
 
 
 def limits(stations: pd.DataFrame, pad: float = 20.0, zlim=(0.0, 40.0)) -> dict:
-    """The search volume around ``stations``, with time_before."""
+    """The search volume around ``stations``, with time_before, in
+    PyOcto's names."""
     return {
         "xlim": (stations["x"].min() - pad, stations["x"].max() + pad),
         "ylim": (stations["y"].min() - pad, stations["y"].max() + pad),
@@ -101,13 +102,20 @@ def limits(stations: pd.DataFrame, pad: float = 20.0, zlim=(0.0, 40.0)) -> dict:
 
 
 def in_metres(frame: pd.DataFrame) -> pd.DataFrame:
-    """Stations or events of these helpers (x, y, z in km) in m."""
-    return frame.assign(**{c: frame[c] * KM for c in "xyz" if c in frame})
+    """Stations or events of these helpers (x, y, z in km) in m, for the
+    native API: x, y and depth."""
+    out = frame.assign(**{c: frame[c] * KM for c in "xyz" if c in frame})
+    return out.rename(columns={"z": "depth"})
 
 
-def limits_m(stations: pd.DataFrame, pad: float = 20000.0, zlim=(0.0, 40000.0)):
-    """`limits()` of stations in m (pad and zlim in m)."""
-    return limits(stations, pad, zlim)
+def limits_m(
+    stations: pd.DataFrame, pad: float = 20000.0, depth_range=(0.0, 40000.0)
+) -> dict:
+    """`limits()` of stations in m (pad and depth_range in m), in seis's
+    names."""
+    out = limits(stations, pad, depth_range)
+    out["depth_range"] = out.pop("zlim")
+    return out
 
 
 def match(found: pd.DataFrame, truth: pd.DataFrame, tol: float = 2.0) -> np.ndarray:

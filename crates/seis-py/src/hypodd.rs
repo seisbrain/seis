@@ -638,8 +638,8 @@ fn relocate<'py>(
 /// sources are not moved off layer tops or below the surface.
 #[pyfunction]
 #[pyo3(signature = (
-    model_top, model_vp, model_vs, phase, source_x, source_y, source_z,
-    receiver_x, receiver_y, receiver_z
+    model_top, model_vp, model_vs, phase, source_x, source_y, source_depth,
+    receiver_x, receiver_y, receiver_depth
 ))]
 #[allow(clippy::too_many_arguments)]
 fn travel_times<'py>(
@@ -650,20 +650,20 @@ fn travel_times<'py>(
     phase: PyReadonlyArray1<'py, i64>,
     source_x: PyReadonlyArray1<'py, f64>,
     source_y: PyReadonlyArray1<'py, f64>,
-    source_z: PyReadonlyArray1<'py, f64>,
+    source_depth: PyReadonlyArray1<'py, f64>,
     receiver_x: PyReadonlyArray1<'py, f64>,
     receiver_y: PyReadonlyArray1<'py, f64>,
-    receiver_z: PyReadonlyArray1<'py, f64>,
+    receiver_depth: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let model = model(&model_top, &model_vp, &model_vs)?;
     let ph = view(&phase, "phase")?;
     let c = [
         view(&source_x, "source_x")?,
         view(&source_y, "source_y")?,
-        view(&source_z, "source_z")?,
+        view(&source_depth, "source_depth")?,
         view(&receiver_x, "receiver_x")?,
         view(&receiver_y, "receiver_y")?,
-        view(&receiver_z, "receiver_z")?,
+        view(&receiver_depth, "receiver_depth")?,
     ];
     // Limited only when every input is broadcast (no memory behind its
     // rows): stored inputs already bound the outputs.
@@ -672,10 +672,10 @@ fn travel_times<'py>(
             ("phase", &ph),
             ("source_x", &c[0]),
             ("source_y", &c[1]),
-            ("source_z", &c[2]),
+            ("source_depth", &c[2]),
             ("receiver_x", &c[3]),
             ("receiver_y", &c[4]),
-            ("receiver_z", &c[5]),
+            ("receiver_depth", &c[5]),
         ],
         MAX_ROWS,
     )?;

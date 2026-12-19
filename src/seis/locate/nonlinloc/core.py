@@ -1040,7 +1040,7 @@ def locate_arrays(
         Numpy columns, text as pyarrow string arrays (see Notes). Per
         event: ``status`` (`STATUS`), ``reason``
         (`REASONS`), ``failure_index`` (offending pick or -1),
-        ``hypocenter`` (n, 3: x, y, z m, z below sea level),
+        ``hypocenter`` (n, 3: x, y, depth (m below sea level)),
         ``origin_time`` (s, on the time scale of ``time``), ``latitude``,
         ``longitude`` (degrees; NaN without ``projection``), ``prob_max``
         (see Notes), ``misfit``, ``misfit_max``, ``rms`` (s),

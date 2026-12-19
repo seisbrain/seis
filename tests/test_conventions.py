@@ -19,6 +19,9 @@ methods of the extension's documented classes):
   event tables and for a Green's-function source, which is at its moment
   tensor's own origin before that, a centroid's time the middle of its
   triangle;
+- the depths that Octo and HypoDD's ``travel_times`` named ``z`` (m below
+  sea level, positive down) are named ``depth``, in parameters, settings
+  and returned columns (``z`` is up);
 - a moment tensor is in QuakeML's order, r up, t south, p east, in
   `seis.examples` and `seis.greens` alike: `double_couple_tensor` matches
   an ObsPy ``Tensor`` filled by name, and `greens` gives the page's
@@ -502,6 +505,52 @@ def test_event_origins():
     assert select.reference_origins(tables)["depth"].item() == 3000.0
     s = event_source(ev)
     assert (s.depth, s.time) == (5000.0, centroid.time - 1.0)
+
+
+# ------------------------------------------------------------------ depths
+
+#: Parameters that are depths (m below sea level, positive down), by
+#: function: once named ``z``, ``zlim``, ``station_z``, ``source_z`` and
+#: ``receiver_z`` (conventions.qmd, Coordinates: ``z`` is up). The
+#: bindings too: a wrapper that calls one positionally does not show its
+#: keywords.
+DEPTH_PARAMETERS = {
+    "_seis.hypodd.travel_times": ["source_depth", "receiver_depth"],
+    "_seis.octo.associate": ["station_depth", "depth_range"],
+    "_seis.octo.check_params": ["depth_range"],
+    "associate.octo.associate": ["depth_range"],
+    "associate.octo.associate_tables": ["depth_range"],
+    "associate.octo.associate_arrays": ["station_depth", "depth_range"],
+    "associate.octo.station_tables": ["depth_range"],
+    "associate.octo.TravelTimeModel.travel_time": ["depth", "station_depth"],
+    "locate.hypodd.travel_times": ["source_depth", "receiver_depth"],
+}
+
+
+@pytest.mark.parametrize("name", sorted(DEPTH_PARAMETERS))
+def test_depths_are_named_depth(name):
+    params = list(inspect.signature(resolve(name)).parameters)
+    assert set(DEPTH_PARAMETERS[name]) <= set(params), name
+    z = [p for p in params if p in ("z", "zlim") or p.endswith("_z")]
+    assert not z, f"{name}: depths named z: {z}"
+
+
+def test_octo_depths_are_named_depth():
+    """Octo's settings and event columns; compat keeps PyOcto's ``z`` and
+    ``zlim``."""
+    from seis.associate import octo
+    from seis.associate.octo import compat
+
+    assert "depth_range" in octo.DEFAULTS and "zlim" not in octo.DEFAULTS
+    model = octo.TravelTimeModel.homogeneous(6000.0, 3500.0, 1.0)
+    limits = dict(xlim=(0, 1), ylim=(0, 1), depth_range=(0, 1), time_before=1.0)
+    out = octo.associate_arrays([0.0], [0.0], [0.0], [], [], [], model=model, **limits)
+    assert "depth" in out and "z" not in out
+    picks = pd.DataFrame({"station": [], "phase": [], "time": []})
+    stations = pd.DataFrame({"id": ["A"], "x": [0.0], "y": [0.0], "depth": [0.0]})
+    events, _ = octo.associate_tables(picks, stations, (6000.0, 3500.0), **limits)
+    assert "depth" in events and "z" not in events
+    assert "zlim" in inspect.signature(compat.OctoAssociator).parameters
 
 
 # ---------------------------------------------------------- moment tensors

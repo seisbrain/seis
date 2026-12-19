@@ -508,10 +508,10 @@ def travel_times(
     phase,
     source_x,
     source_y,
-    source_z,
+    source_depth,
     receiver_x,
     receiver_y,
-    receiver_z,
+    receiver_depth,
 ) -> dict[str, np.ndarray]:
     """
     First-arrival rays through a layered model, as HypoDD traces them.
@@ -527,13 +527,13 @@ def travel_times(
         East offsets of the sources (m).
     source_y : array_like
         North offsets of the sources (m).
-    source_z : array_like
+    source_depth : array_like
         Depths of the sources (m below sea level).
     receiver_x : array_like
         East offsets of the receivers (m).
     receiver_y : array_like
         North offsets of the receivers (m).
-    receiver_z : array_like
+    receiver_depth : array_like
         Depths of the receivers (m below sea level; at elevation e m, -e).
 
     Returns
@@ -570,7 +570,7 @@ def travel_times(
     model = check_layered_model(velocity_model)
     # As given (no dtype conversion, so no copy of an array): the check
     # comes first.
-    given = (source_x, source_y, source_z, receiver_x, receiver_y, receiver_z)
+    given = (source_x, source_y, source_depth, receiver_x, receiver_y, receiver_depth)
     *coords, ph = (np.asarray(v) for v in (*given, phase))
     shape = _ray_shape([*coords, ph])
     coords = [c.astype(np.float64, copy=False) for c in coords]

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 import itertools
+import pickle
 import re
 import typing
 import warnings
@@ -991,6 +993,34 @@ class TestMappingInput:
         assert c is not full_tables and c.picks is not full_tables.picks
         pd.testing.assert_frame_equal(c.picks, full_tables.picks)
 
+    def test_tables_are_fresh_copies(self, full_tables):
+        """Each access gives a new frame: editing one, ``.loc`` writes
+        included, leaves the tables as they were, and editing a frame
+        after building tables of it does not reach them."""
+        t = full_tables.copy()
+        before = {k: v.copy(deep=True) for k, v in t.as_dict().items()}
+        picks = t.picks
+        assert picks is not t.picks
+        picks.loc[picks.index[0], "station"] = "CHANGED"
+        origins = t.as_dict()["origins"]
+        origins.loc[0, "latitude"] = -89.0
+        for name, frame in t.as_dict().items():
+            pd.testing.assert_frame_equal(frame, before[name])
+        events = before["events"].copy()
+        own = T.EventTables(events=events)
+        events.loc[0, "event_id"] = "changed"
+        assert own.events["event_id"].tolist() == before["events"]["event_id"].tolist()
+        # a replacing frame is copied too: editing it later does not reach
+        picks = t.picks
+        new = t.replace(picks=picks)
+        picks.loc[picks.index[0], "station"] = "LATER"
+        assert new.picks["station"].iloc[0] == before["picks"]["station"].iloc[0]
+        # the frames are held where pickles of earlier versions keep them
+        assert set(vars(t)) >= set(T.TABLES)
+        # on the class, a table is its descriptor (as inspect and the docs
+        # see it), not a frame
+        assert T.EventTables.picks.name == "picks"
+
     def test_bad_input(self):
         with pytest.raises(TypeError, match="expected an ObsPy"):
             T.to_tables(42)
@@ -1717,7 +1747,7 @@ class TestOwnFields:
         fm = fm.assign(
             event_id=t.events["event_id"], resource_id="smi:local/fm", **axes
         )
-        t = T.EventTables(**{**t.as_dict(), "focal_mechanisms": fm})
+        t = t.replace(focal_mechanisms=fm)
         cat = T.to_obspy(t)
         mechanism = cat[0].focal_mechanisms[0]
         assert mechanism.principal_axes is None
@@ -1726,7 +1756,7 @@ class TestOwnFields:
         cat.write(str(path), format="QUAKEML", validate=True)
         # T and P complete: QuakeML holds them, an N without length is own.
         full = fm.assign(t_length=1.0, p_length=-1.0, n_length=n_length)
-        both = T.to_obspy(T.EventTables(**{**t.as_dict(), "focal_mechanisms": full}))
+        both = T.to_obspy(t.replace(focal_mechanisms=full))
         held = both[0].focal_mechanisms[0]
         assert held.principal_axes.t_axis.length == 1.0
         assert (held.principal_axes.n_axis is None) == np.isnan(n_length)
@@ -3112,14 +3142,140 @@ def test_relink_with_random_sharing(rnd):
 
 
 def test_copies_and_attached_tables_own_their_frames():
+    """A copy (``copy()``, ``copy.copy``, `attach()`) holds frames of its
+    own: tables replaced from it leave it and the original as they were."""
     t = T.EventTables(picks=pd.DataFrame({"event_id": ["e"], "time": [0.0]}))
     new = T.attach(t, {})
-    for other in (t.copy(), new):
-        for name, frame in other.as_dict().items():
-            assert frame is not getattr(t, name)
-        other.picks.loc[0, "station"] = "CHANGED"
-        other.events["extra"] = 1
-    assert t.picks["station"].tolist() != ["CHANGED"] and "extra" not in t.events
+    for other in (t.copy(), new, copy.copy(t)):
+        assert vars(other) is not vars(t)
+        picks = other.picks
+        picks.loc[0, "station"] = "CHANGED"
+        changed = other.replace(picks=picks)
+        assert changed.picks["station"].tolist() == ["CHANGED"]
+        assert other.picks["station"].tolist() == [""]
+    assert t.picks["station"].tolist() == [""]
+
+
+class TestImmutableAndReplace:
+    """Event tables cannot be changed; `replace()` gives new ones."""
+
+    def test_nothing_can_be_assigned_or_deleted(self, full_tables):
+        t = full_tables.copy()
+        with pytest.raises(AttributeError, match=r"tables\.replace\(picks=\.\.\.\)"):
+            t.picks = t.picks
+        with pytest.raises(AttributeError, match="immutable"):
+            t.unread = frozenset()
+        with pytest.raises(AttributeError, match="immutable"):
+            t.note = "mine"
+        with pytest.raises(AttributeError, match="immutable"):
+            del t.picks
+        # (not even past __setattr__: the table stays a data descriptor,
+        # so the frame in __dict__ never shadows the copying read)
+        with pytest.raises(AttributeError, match="immutable"):
+            object.__setattr__(t, "picks", t.picks)
+        assert t.picks is not t.picks
+        pd.testing.assert_frame_equal(t.picks, full_tables.picks)
+
+    def test_replace_keeps_the_other_tables_and_unread(self, full):
+        t = T.to_tables(full, read_picks=False)
+        origins = t.origins
+        origins.loc[0, "latitude"] = -89.0
+        new = t.replace(origins=origins)
+        assert new is not t and isinstance(new, T.EventTables)
+        assert new.origins["latitude"].iloc[0] == -89.0
+        assert t.origins["latitude"].iloc[0] != -89.0
+        assert new.unread == t.unread == frozenset(T.PICK_TABLES)
+        for name in T.TABLES:
+            if name != "origins":
+                pd.testing.assert_frame_equal(getattr(new, name), getattr(t, name))
+        assert t.replace().unread == t.unread
+
+    def test_replace_without_tables_changes_nothing(self, full_tables):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            same = full_tables.replace()
+        assert same is not full_tables
+        for name in T.TABLES:
+            pd.testing.assert_frame_equal(
+                getattr(same, name), getattr(full_tables, name)
+            )
+
+    def test_replace_checks_the_links_of_the_kept_tables(self, full_tables):
+        """Kept tables follow the new ones: an event whose arrivals lost
+        their origin leaves every table, and ``preferred`` follows the
+        events table; the original stays as it was."""
+        t = full_tables
+        gone = t.origins["resource_id"].iloc[0]  # event 0's, with arrivals
+        event = t.origins["event_id"].iloc[0]
+        with pytest.warns(aw.EventSkippedWarning, match="not the event's"):
+            new = t.replace(origins=t.origins.iloc[1:])
+        for name in T.TABLES:
+            assert event not in set(getattr(new, name)["event_id"])
+            kept = getattr(t, name)
+            kept = kept[kept["event_id"] != event].reset_index(drop=True)
+            pd.testing.assert_frame_equal(getattr(new, name), kept)
+        assert gone in set(t.origins["resource_id"])
+        # another preferred origin
+        events = t.events
+        other = t.origins["resource_id"].iloc[1]
+        events.loc[0, "preferred_origin_id"] = other
+        moved = t.replace(events=events)
+        flags = moved.origins.set_index("resource_id")["preferred"]
+        assert flags[other] and not flags[gone]
+        assert t.origins.set_index("resource_id")["preferred"][gone]
+
+    def test_replace_normalizes_the_new_tables(self, full_tables):
+        t = full_tables
+        picks = t.picks.drop(columns=["onset"]).assign(mine=1)
+        picks["polarity"] = picks["polarity"].astype(object)
+        new_event = picks.iloc[:1].assign(event_id="smi:local/new", resource_id="")
+        new = t.replace(picks=pd.concat([picks, new_event], ignore_index=True))
+        assert list(new.picks.columns) == list(t.picks.columns)
+        assert (new.picks["onset"] == "").all()
+        assert new.picks.dtypes.equals(t.picks.dtypes)
+        # an event only the new rows name is added, and the row gets an id
+        assert new.events["event_id"].iloc[-1] == "smi:local/new"
+        assert len(new.events) == len(t.events) + 1
+        assert new.picks["resource_id"].iloc[-1] != ""
+
+    def test_replace_refuses_what_the_constructor_refuses(self, full_tables):
+        t = full_tables
+        with pytest.raises(TypeError, match=r"not tables: \['pick'\]"):
+            t.replace(pick=t.picks)
+        for name, value in (("picks", [1, 2]), ("origins", None), ("events", [])):
+            with pytest.raises(TypeError, match=f"{name} must be a DataFrame"):
+                t.replace(**{name: value})
+        with pytest.raises(ValueError, match="polarity"):
+            t.replace(picks=t.picks.assign(polarity="sideways"))
+        with pytest.raises(ValueError, match="without an event_id"):
+            t.replace(picks=t.picks.assign(event_id=""))
+
+    def test_a_missing_table_is_a_missing_attribute(self):
+        """(An instance without its frames, such as a pickle of another
+        layout or a construction that failed part way.)"""
+        bare = T.EventTables.__new__(T.EventTables)
+        assert not hasattr(bare, "picks")
+        assert getattr(bare, "picks", None) is None
+        with pytest.raises(AttributeError, match="no attribute 'picks'") as info:
+            bare.picks  # noqa: B018
+        assert info.value.name == "picks" and info.value.obj is bare
+        assert "picks" in dict(inspect.getmembers(T.EventTables))
+        inspect.getmembers(bare)
+
+    def test_pickle_and_deepcopy_give_independent_equal_tables(self, full):
+        t = T.to_tables(full, read_picks=False)
+        for other in (pickle.loads(pickle.dumps(t)), copy.deepcopy(t)):
+            assert type(other) is T.EventTables and other.unread == t.unread
+            assert set(vars(other)) == set(vars(t))
+            for name in T.TABLES:
+                pd.testing.assert_frame_equal(getattr(other, name), getattr(t, name))
+            here = vars(other)["origins"]["latitude"].to_numpy()
+            there = vars(t)["origins"]["latitude"].to_numpy()
+            assert len(here) and not np.shares_memory(here, there)
+            with pytest.raises(AttributeError, match="immutable"):
+                other.origins = other.origins
+            assert other.replace(origins=other.origins.iloc[:0]).origins.empty
+            assert len(t.origins) == len(here)
 
 
 class TestConcatAndSelect:

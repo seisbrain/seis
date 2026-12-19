@@ -113,3 +113,5 @@ cargo +nightly fuzz run --fuzz-dir fuzz/hash <target> -- -max_total_time=300
 ## What CI runs
 
 CI (`.github/workflows/test.yaml`) runs the linters, both coverage gates, the Rust tests with exact golden digests, and the Python tests against the built wheel (with `src/` removed) on Linux, macOS and Windows. It does not have the originals, so the oracle tests run only on developers' machines: run `pytest tests --oracle` before a pull request that changes a program.
+
+Two slow jobs run on main, for releases and on request, but not on pull requests: the Rust coverage of the two wavenumber-integration engines (`seis-qseis` and `seis-hspec96`, also 98%) and the comparison of the two over a grid of models. A pull request that changes one of them, or `seis-greens`, should run them on its branch with `gh workflow run test.yaml --ref <branch>`.

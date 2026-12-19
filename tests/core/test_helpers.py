@@ -154,7 +154,7 @@ class TestSelect:
         their table position; offsets of the grouped rows."""
         t = T.to_tables(small_synthetic.catalog)
         reversed_picks = t.picks.iloc[::-1].reset_index(drop=True)
-        t = T.EventTables(**{**t.as_dict(), "picks": reversed_picks})
+        t = t.replace(picks=reversed_picks)
         picks = select._event_picks(t, ("P",))
         assert (np.diff(picks["event"].to_numpy()) >= 0).all()
         assert (picks["phase"] == "P").all() and "time_weight" not in picks

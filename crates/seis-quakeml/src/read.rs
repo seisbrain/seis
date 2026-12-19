@@ -12,11 +12,11 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use seis_stationxml::text::{Num as PyNum, py_float, py_int};
-use seis_stationxml::time::parse_iso;
-use seis_stationxml::xml::{Binding, Elem, Tok, Xml, check_document};
+use seis_xml::date::parse_iso;
+use seis_xml::text::{Num as PyNum, py_float, py_int};
+use seis_xml::{Binding, check_document};
 
-use crate::dom::Dom;
+use crate::dom::{Dom, Elem, Tok, Xml};
 use crate::error::{Error, ErrorKind, Result};
 use crate::schema::{Card, Cls, EVENT_TYPE_OTHER, EventType, Kind, Num};
 use crate::store::{Cell, Column, DEFAULT_PRECISION, ExtraItem, ExtraValue, Store, Time, Warning};
@@ -38,8 +38,8 @@ pub fn read(bytes: &[u8], parallel: bool) -> Result<Store> {
         // (UTF-16 without a byte order mark, which lxml reads.)
         return Err(Error::new(ErrorKind::Unsupported, 0, "UTF-16 text"));
     }
-    let text = seis_stationxml::parse::decode(bytes)?;
-    check_document(&text)?;
+    let text = seis_xml::decode::<ErrorKind>(bytes)?;
+    check_document::<ErrorKind>(&text)?;
     let doc = scan(&text)?;
     let qml = [
         doc.root_ns.clone(),

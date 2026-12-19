@@ -1193,6 +1193,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "seis-check"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "thiserror",
+]
+
+[[package]]
 name = "seis-core"
 version = "0.1.0"
 dependencies = [
@@ -1218,6 +1226,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-eikonal"
+version = "0.1.0"
+dependencies = [
+ "ndarray",
+ "proptest",
+ "seis-core",
+ "thiserror",
+]
+
+[[package]]
 name = "seis-greens"
 version = "0.1.0"
 dependencies = [
@@ -1238,6 +1256,7 @@ dependencies = [
  "ndarray",
  "proptest",
  "rayon",
+ "seis-check",
  "seis-core",
  "seis-testsupport",
  "tempfile",
@@ -1252,6 +1271,7 @@ dependencies = [
  "ndarray",
  "proptest",
  "rayon",
+ "seis-check",
  "seis-core",
  "seis-testsupport",
  "thiserror",
@@ -1265,8 +1285,8 @@ dependencies = [
  "proptest",
  "rayon",
  "realfft",
- "seis-core",
  "seis-greens",
+ "seis-testsupport",
  "thiserror",
 ]
 
@@ -1279,6 +1299,7 @@ dependencies = [
  "ndarray",
  "proptest",
  "rayon",
+ "seis-check",
  "seis-core",
  "seis-testsupport",
  "thiserror",
@@ -1292,6 +1313,7 @@ dependencies = [
  "ndarray",
  "proptest",
  "rayon",
+ "seis-check",
  "seis-core",
  "seis-testsupport",
  "thiserror",
@@ -1336,7 +1358,9 @@ dependencies = [
  "ndarray",
  "proptest",
  "rayon",
+ "seis-check",
  "seis-core",
+ "seis-eikonal",
  "seis-testsupport",
  "thiserror",
 ]
@@ -1349,8 +1373,9 @@ dependencies = [
  "ndarray",
  "proptest",
  "rayon",
+ "seis-check",
  "seis-core",
- "seis-nonlinloc",
+ "seis-eikonal",
  "seis-testsupport",
  "thiserror",
 ]
@@ -1379,6 +1404,7 @@ dependencies = [
  "numpy",
  "pyo3",
  "rayon",
+ "seis-check",
  "seis-core",
  "seis-dvv",
  "seis-greens",
@@ -1407,11 +1433,9 @@ name = "seis-quakeml"
 version = "0.1.0"
 dependencies = [
  "proptest",
- "quick-xml",
  "rayon",
  "seis-core",
- "seis-stationxml",
- "thiserror",
+ "seis-xml",
 ]
 
 [[package]]
@@ -1421,7 +1445,9 @@ dependencies = [
  "ndarray",
  "proptest",
  "rayon",
+ "seis-check",
  "seis-core",
+ "seis-testsupport",
  "thiserror",
 ]
 
@@ -1457,11 +1483,10 @@ name = "seis-stationxml"
 version = "0.1.0"
 dependencies = [
  "proptest",
- "quick-xml",
  "rayon",
  "seis-core",
  "seis-response",
- "thiserror",
+ "seis-xml",
 ]
 
 [[package]]
@@ -1479,6 +1504,7 @@ name = "seis-testsupport"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "rayon",
  "seis-core",
 ]
 
@@ -1502,6 +1528,15 @@ dependencies = [
  "rayon",
  "realfft",
  "seis-testsupport",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-xml"
+version = "0.1.0"
+dependencies = [
+ "quick-xml",
+ "seis-core",
  "thiserror",
 ]
 

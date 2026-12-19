@@ -10,9 +10,8 @@ publish = false
 [dependencies]
 seis-core = { path = "../seis-core" }
 seis-response = { path = "../seis-response" }
-quick-xml.workspace = true
+seis-xml = { path = "../seis-xml" }
 rayon.workspace = true
-thiserror.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

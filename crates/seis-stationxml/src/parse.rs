@@ -23,7 +23,11 @@ use crate::model::{
 };
 use crate::text::{Num, py_email, py_float, py_int, py_phone, py_strip};
 use crate::time::Time;
-use crate::xml::{Binding, Elem, Tok, Xml};
+use seis_xml::{Binding, check_document};
+
+type Elem<'a> = seis_xml::Elem<'a, ErrorKind>;
+type Tok<'a> = seis_xml::Tok<'a, ErrorKind>;
+type Xml<'a> = seis_xml::Xml<'a, ErrorKind>;
 
 fn invalid(at: usize, msg: impl Into<String>) -> Error {
     Error::new(ErrorKind::Invalid, at, msg)
@@ -31,66 +35,6 @@ fn invalid(at: usize, msg: impl Into<String>) -> Error {
 
 fn unsupported(at: usize, msg: impl Into<String>) -> Error {
     Error::new(ErrorKind::Unsupported, at, msg)
-}
-
-// --------------------------------------------------------------------------
-// decoding
-// --------------------------------------------------------------------------
-
-/// The declared encoding of `bytes` (from an XML declaration at the start).
-fn declared_encoding(bytes: &[u8]) -> Option<String> {
-    if !bytes.starts_with(b"<?xml") {
-        return None;
-    }
-    let end = bytes.windows(2).position(|w| w == b"?>")?;
-    let decl = std::str::from_utf8(&bytes[..end]).ok()?;
-    let i = decl.find("encoding")?;
-    let rest = decl[i + "encoding".len()..]
-        .trim_start()
-        .strip_prefix('=')?
-        .trim_start();
-    let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-    let value = &rest[1..];
-    Some(value[..value.find(quote)?].to_ascii_lowercase())
-}
-
-/// `bytes` as text, decoded as lxml would decode it: UTF-8 (the default),
-/// ISO-8859-1 (which IRIS's web services declare) or ASCII. A UTF-8 byte
-/// order mark is skipped.
-pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
-    if bytes.starts_with(&[0xfe, 0xff]) || bytes.starts_with(&[0xff, 0xfe]) {
-        return Err(unsupported(0, "UTF-16 documents are not supported"));
-    }
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-    if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
-        // (Character data before the root, which quick-xml would skip.)
-        return Err(Error::new(
-            ErrorKind::Malformed,
-            0,
-            "a second byte order mark",
-        ));
-    }
-    let utf8 = || {
-        std::str::from_utf8(bytes)
-            .map(Cow::Borrowed)
-            .map_err(|e| Error::new(ErrorKind::Malformed, e.valid_up_to(), "invalid UTF-8"))
-    };
-    match declared_encoding(bytes).as_deref() {
-        None | Some("utf-8" | "utf8") => utf8(),
-        Some("iso-8859-1" | "iso8859-1" | "iso_8859-1" | "latin-1" | "latin1" | "l1") => {
-            Ok(if bytes.is_ascii() {
-                // (ASCII is valid UTF-8.)
-                utf8()?
-            } else {
-                Cow::Owned(bytes.iter().map(|&b| char::from(b)).collect())
-            })
-        }
-        Some("us-ascii" | "ascii") if bytes.is_ascii() => utf8(),
-        Some(other) => Err(unsupported(
-            0,
-            format!("encoding {other:?} is not supported"),
-        )),
-    }
 }
 
 // --------------------------------------------------------------------------
@@ -1150,10 +1094,10 @@ fn stationxml_namespace(uri: &str) -> bool {
         && b[pattern.len()..].iter().all(u8::is_ascii_digit)
 }
 
-/// Read `text` (see [`decode`]); stations are read in parallel when
+/// Read `text` (see [`seis_xml::decode`]); stations are read in parallel when
 /// `parallel` is set (on the current rayon pool), with the same result.
 pub fn parse(text: &str, parallel: bool) -> Result<Document> {
-    crate::xml::check_document(text)?;
+    check_document::<ErrorKind>(text)?;
     match parse_with(text, parallel) {
         // (The first error in document order, whatever the thread count.)
         Err(_) if parallel => parse_with(text, false),
@@ -1192,7 +1136,7 @@ fn parse_with(text: &str, parallel: bool) -> Result<Document> {
             "the root is not FDSNStationXML",
         ));
     }
-    if !root.fdsn {
+    if !root.own {
         return Err(unsupported(root.start, format!("namespace {uri:?}")));
     }
     let mut doc = Document {

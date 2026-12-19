@@ -26,6 +26,7 @@ members = [
   "crates/seis-testsupport",
   "crates/seis-waveform",
   "crates/seis-xcorr",
+  "crates/seis-xml",
 ]
 exclude = ["fuzz"]
 

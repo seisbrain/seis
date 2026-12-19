@@ -2,14 +2,12 @@
 //! lxml's ``element.text`` gives it, and byte offsets of every element.
 
 use std::borrow::Cow;
+use std::marker::PhantomData;
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
-use crate::error::{Error, ErrorKind, Result};
-
-/// The namespace of FDSN StationXML elements ObsPy reads.
-pub const FDSN: &str = "http://www.fdsn.org/xml/station/1";
+use crate::error::{Format, Result, XmlError};
 
 /// A namespace binding in scope: prefix (empty for the default namespace)
 /// and URI.
@@ -23,36 +21,37 @@ pub struct Binding {
 
 /// An element whose start tag has just been read.
 #[derive(Debug, Clone)]
-pub struct Elem<'a> {
+pub struct Elem<'a, K> {
     /// Byte offset of its ``<`` in the document.
     pub start: usize,
     /// Byte offset just after its start tag's ``>``.
     pub tag_end: usize,
     /// Whether it is an empty-element tag (``<a/>``).
     pub empty: bool,
-    /// Whether it is in the FDSN StationXML namespace.
-    pub fdsn: bool,
+    /// Whether it is in the format's namespace ([`Format::NAMESPACE`]).
+    pub own: bool,
     /// Its local name.
     pub local: &'a str,
     /// Its qualified name as written.
     pub qname: &'a str,
     tag: BytesStart<'a>,
+    format: PhantomData<K>,
 }
 
-impl<'a> Elem<'a> {
-    /// Whether this is the FDSN element `local`.
+impl<K: Format> Elem<'_, K> {
+    /// Whether this is the format's element `local`.
     pub fn is(&self, local: &str) -> bool {
-        self.fdsn && self.local == local
+        self.own && self.local == local
     }
 
     /// The value of the attribute `name` without a prefix, normalized as an
     /// XML parser does (``element.get(name)`` in lxml).
-    pub fn attr(&self, name: &str) -> Result<Option<String>> {
+    pub fn attr(&self, name: &str) -> Result<Option<String>, K> {
         Ok(self.attr_ref(name)?.map(Cow::into_owned))
     }
 
     /// [`Elem::attr`], borrowed where no normalization was needed.
-    pub fn attr_ref(&self, name: &str) -> Result<Option<Cow<'_, str>>> {
+    pub fn attr_ref(&self, name: &str) -> Result<Option<Cow<'_, str>>, K> {
         for a in self.tag.attributes() {
             let a = a.map_err(|e| malformed(self.start, e))?;
             if a.key.0 == name {
@@ -69,7 +68,7 @@ impl<'a> Elem<'a> {
     /// Every attribute as written (qualified name, normalized value), in
     /// document order, namespace declarations excluded (``element.attrib``
     /// in lxml, before prefixes are resolved with [`Xml::resolve_prefix`]).
-    pub fn attributes(&self) -> Result<Vec<(String, String)>> {
+    pub fn attributes(&self) -> Result<Vec<(String, String)>, K> {
         let mut out = Vec::new();
         for a in self.tag.attributes() {
             let a = a.map_err(|e| malformed(self.start, e))?;
@@ -86,7 +85,7 @@ impl<'a> Elem<'a> {
 
     /// The number of attributes, namespace declarations excluded (``len(
     /// element.attrib)`` in lxml).
-    pub fn attr_count(&self) -> Result<usize> {
+    pub fn attr_count(&self) -> Result<usize, K> {
         let mut n = 0;
         for a in self.tag.attributes() {
             let a = a.map_err(|e| malformed(self.start, e))?;
@@ -98,15 +97,15 @@ impl<'a> Elem<'a> {
     }
 }
 
-fn malformed(position: usize, e: impl std::fmt::Display) -> Error {
-    Error::new(ErrorKind::Malformed, position, e.to_string())
+fn malformed<K: Format>(position: usize, e: impl std::fmt::Display) -> XmlError<K> {
+    XmlError::new(K::MALFORMED, position, e.to_string())
 }
 
 /// What [`Xml::token`] read.
 #[derive(Debug)]
-pub enum Tok<'a> {
+pub enum Tok<'a, K> {
     /// A start or empty-element tag.
-    Start(Elem<'a>),
+    Start(Elem<'a, K>),
     /// An end tag; the offset just after it.
     End(usize),
     /// Character data (text, CDATA or a resolved reference).
@@ -121,8 +120,8 @@ pub enum Tok<'a> {
     Eof,
 }
 
-/// A pull reader over (a part of) a document.
-pub struct Xml<'a> {
+/// A pull reader over (a part of) a document of the format `K`.
+pub struct Xml<'a, K> {
     src: &'a str,
     reader: Reader<&'a [u8]>,
     base: usize,
@@ -133,9 +132,10 @@ pub struct Xml<'a> {
     pending_pop: bool,
     /// The element name checked last (names repeat).
     checked_name: &'a str,
-    /// Whether the default namespace in scope is FDSN's (most elements
-    /// have no prefix).
-    default_fdsn: bool,
+    /// Whether the default namespace in scope is the format's (most
+    /// elements have no prefix).
+    default_own: bool,
+    format: PhantomData<K>,
 }
 
 /// The offset of the first character of `b` (UTF-8) that may not appear
@@ -166,7 +166,7 @@ fn bad_char(b: &[u8]) -> Option<usize> {
 
 /// Check that every character of the document `text` may appear in XML
 /// 1.0 (references are checked where they are resolved).
-pub fn check_document(text: &str) -> Result<()> {
+pub fn check_document<K: Format>(text: &str) -> Result<(), K> {
     match bad_char(text.as_bytes()) {
         Some(at) => Err(malformed(at, "a character not allowed in XML")),
         None => Ok(()),
@@ -174,7 +174,7 @@ pub fn check_document(text: &str) -> Result<()> {
 }
 
 /// `text` if each of its characters may appear in an XML 1.0 document.
-fn check_chars<T: AsRef<str>>(text: T, at: usize) -> Result<T> {
+fn check_chars<T: AsRef<str>, K: Format>(text: T, at: usize) -> Result<T, K> {
     if bad_char(text.as_ref().as_bytes()).is_some() {
         Err(malformed(at, "a character not allowed in XML"))
     } else {
@@ -223,7 +223,7 @@ fn plain_uri(uri: &str) -> bool {
 /// instruction): characters a name may hold ([`NAME_BYTES`]), not
 /// starting with a digit, ``.``, ``-`` or ``:``, and at most one ``:``,
 /// not at the end (XML namespaces' QName).
-fn check_name(name: &str, at: usize) -> Result<()> {
+fn check_name<K: Format>(name: &str, at: usize) -> Result<(), K> {
     let b = name.as_bytes();
     let (mut ok, mut colons) = (true, 0usize);
     for &c in b {
@@ -303,11 +303,11 @@ const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
 
 /// Whether `c` may appear in an XML 1.0 document.
-fn xml_char(c: char) -> bool {
+pub fn xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
 }
 
-impl<'a> Xml<'a> {
+impl<'a, K: Format> Xml<'a, K> {
     /// A reader of `src`, which starts at byte `base` of the document, with
     /// the namespace bindings `bindings` in scope.
     pub fn new(src: &'a str, base: usize, bindings: Vec<Binding>) -> Self {
@@ -323,7 +323,8 @@ impl<'a> Xml<'a> {
             marks: Vec::new(),
             pending_pop: false,
             checked_name: "",
-            default_fdsn: false,
+            default_own: false,
+            format: PhantomData,
         };
         x.scope_changed();
         x
@@ -331,7 +332,7 @@ impl<'a> Xml<'a> {
 
     fn scope_changed(&mut self) {
         let default = self.bindings.iter().rev().find(|b| b.prefix.is_empty());
-        self.default_fdsn = default.is_some_and(|b| b.uri == FDSN);
+        self.default_own = default.is_some_and(|b| b.uri == K::NAMESPACE);
     }
 
     /// The byte offset of the reader in the document.
@@ -354,7 +355,7 @@ impl<'a> Xml<'a> {
 
     /// The namespace URI of `elem`, the element just returned by
     /// [`Xml::token`].
-    pub fn namespace(&self, elem: &Elem<'_>) -> Result<String> {
+    pub fn namespace(&self, elem: &Elem<'_, K>) -> Result<String, K> {
         let prefix = elem.qname.split_once(':').map_or("", |(p, _)| p);
         self.resolve(prefix, elem.start).map(str::to_owned)
     }
@@ -363,11 +364,11 @@ impl<'a> Xml<'a> {
     /// `""` if none is in scope) around the element just returned by
     /// [`Xml::token`], its own declarations included; an error for an
     /// undeclared prefix (`at`: the offset to report).
-    pub fn resolve_prefix(&self, prefix: &str, at: usize) -> Result<&str> {
+    pub fn resolve_prefix(&self, prefix: &str, at: usize) -> Result<&str, K> {
         self.resolve(prefix, at)
     }
 
-    fn resolve(&self, prefix: &str, at: usize) -> Result<&str> {
+    fn resolve(&self, prefix: &str, at: usize) -> Result<&str, K> {
         if prefix == "xml" {
             return Ok(XML_NS);
         }
@@ -382,7 +383,7 @@ impl<'a> Xml<'a> {
     }
 
     /// Push the namespace declarations of `tag`.
-    fn declare(&mut self, tag: &BytesStart<'a>, start: usize) -> Result<()> {
+    fn declare(&mut self, tag: &BytesStart<'a>, start: usize) -> Result<(), K> {
         for a in tag.attributes() {
             let a = a.map_err(|e| malformed(start, e))?;
             let key = a.key.0;
@@ -411,8 +412,8 @@ impl<'a> Xml<'a> {
             if !plain_uri(&uri) {
                 // (lxml refuses many of these as not URIs, by rules not
                 // ported here: left to the caller's fallback.)
-                return Err(Error::new(
-                    ErrorKind::Unsupported,
+                return Err(XmlError::new(
+                    K::UNSUPPORTED,
                     start,
                     format!("namespace {uri:?} with characters outside plain URIs"),
                 ));
@@ -429,7 +430,7 @@ impl<'a> Xml<'a> {
     /// Check the attributes of `tag` as an XML parser does: no
     /// duplicates, declared prefixes, defined references, allowed
     /// characters.
-    fn check_attributes(&self, tag: &BytesStart<'a>, start: usize) -> Result<()> {
+    fn check_attributes(&self, tag: &BytesStart<'a>, start: usize) -> Result<(), K> {
         // Attributes are separated by white space.
         let raw = tag.attributes_raw().as_bytes();
         let mut quote = None;
@@ -472,7 +473,7 @@ impl<'a> Xml<'a> {
         Ok(())
     }
 
-    fn open(&mut self, tag: BytesStart<'a>, start: usize, empty: bool) -> Result<Elem<'a>> {
+    fn open(&mut self, tag: BytesStart<'a>, start: usize, empty: bool) -> Result<Elem<'a, K>, K> {
         self.marks.push(self.bindings.len());
         if !tag.attributes_raw().trim_ascii().is_empty() {
             self.declare(&tag, start)?;
@@ -492,10 +493,10 @@ impl<'a> Xml<'a> {
             Some((p, l)) => (p, l),
             None => ("", qname),
         };
-        let fdsn = if prefix.is_empty() {
-            self.default_fdsn
+        let own = if prefix.is_empty() {
+            self.default_own
         } else {
-            self.resolve(prefix, start)? == FDSN
+            self.resolve(prefix, start)? == K::NAMESPACE
         };
         if empty {
             self.pending_pop = true;
@@ -504,10 +505,11 @@ impl<'a> Xml<'a> {
             start,
             tag_end: self.position(),
             empty,
-            fdsn,
+            own,
             local,
             qname,
             tag,
+            format: PhantomData,
         })
     }
 
@@ -520,7 +522,7 @@ impl<'a> Xml<'a> {
     }
 
     /// The next token.
-    pub fn token(&mut self) -> Result<Tok<'a>> {
+    pub fn token(&mut self) -> Result<Tok<'a, K>, K> {
         if std::mem::take(&mut self.pending_pop) {
             self.close();
         }
@@ -593,7 +595,7 @@ impl<'a> Xml<'a> {
 
     /// Consume the rest of `elem` (after its start tag), checking only that
     /// its tags match (its content is read again later).
-    pub fn skip_raw(&mut self, elem: &Elem<'_>) -> Result<()> {
+    pub fn skip_raw(&mut self, elem: &Elem<'_, K>) -> Result<(), K> {
         if std::mem::take(&mut self.pending_pop) {
             self.close();
         }
@@ -611,18 +613,18 @@ impl<'a> Xml<'a> {
     ///
     /// ObsPy's ``_read_extra`` fails on a comment, a processing
     /// instruction or an element without a namespace inside an element of
-    /// another namespace than FDSN's, so those are left to it.
-    pub fn skip(&mut self, elem: &Elem<'_>) -> Result<()> {
+    /// another namespace than the format's, so those are left to it.
+    pub fn skip(&mut self, elem: &Elem<'_, K>) -> Result<(), K> {
         if std::mem::take(&mut self.pending_pop) {
             self.close();
         }
         if elem.empty {
             return Ok(());
         }
-        let extension = !elem.fdsn;
+        let extension = !elem.own;
         let unsupported = |at| {
-            Error::new(
-                ErrorKind::Unsupported,
+            XmlError::new(
+                K::UNSUPPORTED,
                 at,
                 "a comment, processing instruction or element without a namespace in an extension",
             )
@@ -649,7 +651,7 @@ impl<'a> Xml<'a> {
     /// The text of `elem` as lxml's ``element.text`` (the character data
     /// before its first child node; `None` if there is none), consuming the
     /// element.
-    pub fn text(&mut self, elem: &Elem<'_>) -> Result<Option<Cow<'a, str>>> {
+    pub fn text(&mut self, elem: &Elem<'_, K>) -> Result<Option<Cow<'a, str>>, K> {
         if elem.empty {
             return Ok(None);
         }
@@ -676,7 +678,7 @@ impl<'a> Xml<'a> {
     }
 
     /// Consume the remaining children of `elem`.
-    fn finish(&mut self, elem: &Elem<'_>) -> Result<()> {
+    fn finish(&mut self, elem: &Elem<'_, K>) -> Result<(), K> {
         self.children(elem, |x, child| x.skip(&child)).map(|_| ())
     }
 
@@ -686,9 +688,9 @@ impl<'a> Xml<'a> {
     /// instructions; ``len(element)`` in lxml).
     pub fn children(
         &mut self,
-        elem: &Elem<'_>,
-        mut f: impl FnMut(&mut Self, Elem<'a>) -> Result<()>,
-    ) -> Result<(usize, usize)> {
+        elem: &Elem<'_, K>,
+        mut f: impl FnMut(&mut Self, Elem<'a, K>) -> Result<(), K>,
+    ) -> Result<(usize, usize), K> {
         if elem.empty {
             return Ok((elem.tag_end, 0));
         }
@@ -711,6 +713,6 @@ impl<'a> Xml<'a> {
     }
 }
 
-fn eof(elem: &Elem<'_>) -> Error {
+fn eof<K: Format>(elem: &Elem<'_, K>) -> XmlError<K> {
     malformed(elem.start, format!("unclosed element <{}>", elem.qname))
 }

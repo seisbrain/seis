@@ -393,13 +393,27 @@ fn first_iterations_agree(dir: &Path, inp: &str, bounds: &[(f64, f64)], n_events
 
 /// Run hypoDD and the port on `inp` in `dir`; return (oracle, port).
 fn run_both(dir: &Path, inp: &str) -> (RelocTable, Port) {
+    run_both_with(dir, inp, false)
+}
+
+/// `run_both`, with the port's event coordinates rounded to single
+/// precision if `single`: the oracle keeps them so (its hypoDD.loc
+/// coordinates of example 2 match the port's to their 0.1 m print digit
+/// only then; in double precision they differ by 0.2 m RMS).
+fn run_both_with(dir: &Path, inp: &str, single: bool) -> (RelocTable, Port) {
     let bin = binary("hypoDD").unwrap();
     run(&bin, dir, inp);
     let ctl = parse_hypodd_inp(&read_file(dir.join(inp)).unwrap()).unwrap();
     let f = &ctl.files;
     let stations =
         parse_stations(&read_file(dir.join(f.stations.as_ref().unwrap())).unwrap()).unwrap();
-    let events = parse_events(&read_file(dir.join(f.events.as_ref().unwrap())).unwrap()).unwrap();
+    let mut events =
+        parse_events(&read_file(dir.join(f.events.as_ref().unwrap())).unwrap()).unwrap();
+    if single {
+        for v in events.lat.iter_mut().chain(events.lon.iter_mut()) {
+            *v = f64::from(*v as f32);
+        }
+    }
     let ids = Col::from(&events.id[..]);
     let ct = f.dt_ct.as_ref().map(|p| {
         parse_dt_ct(&read_file(dir.join(p)).unwrap(), ids, &stations.code)
@@ -816,9 +830,14 @@ fn example2_hypodd_lsqr_statistics() {
     h.sort_by(f64::total_cmp);
     z.sort_by(f64::total_cmp);
     let (mh, mz) = (h[h.len() / 2], z[z.len() / 2]);
-    eprintln!("example2: median h {mh:.3} m, median z {mz:.3} m");
-    // Measured 11.29 / 47.0 m; caps 1.3 x.
-    assert!(mh < 14.7 && mz < 61.1, "{mh} {mz}");
+    eprintln!(
+        "example2: median h {mh:.3} m, median z {mz:.3} m, {:?}",
+        stats(&d)
+    );
+    // Measured 0.346 / 2.0 m (11.29 / 47.0 m before the distance taper,
+    // issue #37); caps 1.3 x, and for the depths, printed to 1 m, the
+    // measurement plus 1.05 print units.
+    assert!(mh < 0.46 && mz < 3.05, "{mh} {mz}");
     // The first iteration agrees to the print precision (measured RMS
     // 0.26 m horizontally, 0.46 m in depth; bounds 35% above). Without the
     // boundary rule of the ray tracer it differs by 2.6 m (PORTING.md).
@@ -849,6 +868,20 @@ fn example3_hypodd_removal_rules() {
     );
     let (oracle, port) = run_both(&dir, "hypoDD.inp");
     assert_eq!(matched(&oracle, &port.reloc).len(), 517);
+    let d = location_differences(&oracle, &port.reloc);
+    let mut h: Vec<f64> = d.iter().map(|v| v[0].hypot(v[1])).collect();
+    let mut z: Vec<f64> = d.iter().map(|v| v[2].abs()).collect();
+    h.sort_by(f64::total_cmp);
+    z.sort_by(f64::total_cmp);
+    let (mh, mz) = (h[h.len() / 2], z[z.len() / 2]);
+    eprintln!(
+        "example3 after 25 iterations: median h {mh:.1} m, z {mz:.1} m, {:?}",
+        stats(&d)
+    );
+    // Measured 0.9 / 1.0 m (36 / 57 m before the distance taper); caps
+    // 1.3 x, and for the depths, printed to 1 m, the measurement plus 1.05
+    // print units.
+    assert!(mh < 1.17 && mz < 2.05, "{mh} {mz}");
     // Iterations 1 to 3 agree to the print precision (measured RMS 0.32 to
     // 0.38 m horizontally and 0.40 to 0.59 m in depth; bounds 35% above
     // the largest).
@@ -875,8 +908,9 @@ fn example3_hypodd_removal_rules() {
     eprintln!("res counts: oracle {a:?}, port {b:?}");
     for k in 0..4 {
         let rel = (a[k] as f64 - b[k] as f64).abs() / a[k] as f64;
-        // Measured at most 0.89% (catalog P); cap 1.2%.
-        assert!(rel < 0.012, "type {}: {} vs {}", k + 1, a[k], b[k]);
+        // Measured at most 0.44% (catalog S; 0.89% before the distance
+        // taper); cap 0.58%.
+        assert!(rel < 0.0058, "type {}: {} vs {}", k + 1, a[k], b[k]);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1048,9 +1082,12 @@ fn matched_weights(oracle: &ResTable, port: &ResTable) -> Vec<(i64, f64, f64)> {
 
 /// Largest differences, cross-correlation and catalog, between the final
 /// weights of hypoDD.res and the port's after two iterations of example 2
-/// (`example2_distance_weights_match_oracle`).
-const CC_SLACK: f64 = 1e-2;
-const CT_SLACK: f64 = 1e-2;
+/// (`example2_distance_weights_match_oracle`): 1.3 times the measured
+/// 5.93e-4 and 3.61e-4. They come from the locations, which differ by
+/// below a metre after the first iteration: the taper changes by up to
+/// 1.3e-3 per metre of separation near WDCC = 2 km.
+const CC_SLACK: f64 = 7.7e-4;
+const CT_SLACK: f64 = 4.7e-4;
 
 /// One iteration set: P weight 1, S weight 0.5 for both data types, no
 /// residual reweighting, the distance cutoffs `wd` = (WDCC, WDCT) km.
@@ -1124,6 +1161,36 @@ fn example2_distance_weights_match_oracle() {
             assert!(cc < CC_SLACK && ct < CT_SLACK, "{cc} {ct}");
         }
     }
+    // A first iteration damped so hard that no event moves: the second,
+    // tapered, starts from the catalog locations in both programs (in the
+    // oracle's single-precision coordinates), and the weights agree to the
+    // printed digits.
+    ctl.config.iterations = vec![distance_set(1, wd, 1e9), distance_set(1, wd, 80.0)];
+    write_file(dir.join("frozen.inp"), &format_hypodd_inp(&ctl)).unwrap();
+    let (_, port) = run_both_with(&dir, "frozen.inp", true);
+    let res = ctl.files.res.as_ref().unwrap();
+    let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
+    let pairs = matched_weights(&oracle, &port.res);
+    let set = distance_set(1, wd, 80.0);
+    let tapered = res_ratios(&oracle, &set, wd)
+        .iter()
+        .filter(|r| r.1 < 0.9)
+        .count();
+    let worst = pairs.iter().map(|p| (p.1 - p.2).abs()).fold(0.0, f64::max);
+    let over = pairs.iter().filter(|p| (p.1 - p.2).abs() > 1.5e-6).count();
+    eprintln!(
+        "example 2, a frozen first iteration: {} of {} rows matched, {tapered} oracle \
+         weights tapered below 0.9, weights within {worst:.2e} ({over} beyond 1.5e-6)",
+        pairs.len(),
+        oracle.kind.len()
+    );
+    // 99.65% of the weights agree to the print digit (1.5e-6 with the
+    // rounding of both), and all within 9.0e-6: the oracle's
+    // single-precision arithmetic of the separations (mm) remains.
+    assert_eq!(pairs.len(), oracle.kind.len());
+    assert!(tapered > 1000, "{tapered}");
+    assert!(over * 200 < pairs.len(), "{over} of {}", pairs.len());
+    assert!(worst <= 1.2e-5, "{worst}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

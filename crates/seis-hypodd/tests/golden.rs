@@ -52,7 +52,10 @@
 //! stating in the change why the results moved. The digests were generated
 //! at commit ac3e9ab; the relocation digests differ from commit 719f555
 //! only through the chunked LSQR norm (PORTING.md, *Vector norms in
-//! LSQR*), and the ph2dt digests are the same as there. The fixtures were
+//! LSQR*), and the ph2dt digests are the same as there. The digests of
+//! example1 svd, example1 lsqr and synthetic 50 both changed with the
+//! distance taper of WDCC and WDCT after the first successful iteration
+//! (PORTING.md, *Distance cutoff*), the only change to them. The fixtures were
 //! written by this file at commit cf4edaf (copied into its `tests/`) and
 //! are the same bytes after the migration onto the shared core. The
 //! committed digests are 64-bit hashes, not data.
@@ -81,8 +84,8 @@ use seis_testsupport::{exact_golden, fnv, note, read_gz, write_gz};
 const GOLDEN: &[(&str, u64)] = &[
     ("example1 dt.ct", 0x6451e76aa4b14b8c),
     ("example2 dt.ct", 0x6c459aede3da6bbd),
-    ("example1 svd", 0x515664f579e8e048),
-    ("example1 lsqr", 0x8cf7d229e479b550),
+    ("example1 svd", 0x8d421f2222d06dd5),
+    ("example1 lsqr", 0x9cfb885a571a2363),
     ("synthetic 40 ph2dt", 0x21d5c9a5f307f220),
     ("synthetic 40 dt.ct", 0xfb06ae4bc94185ee),
     ("synthetic 40 svd", 0xf7369c875c03935f),
@@ -92,7 +95,7 @@ const GOLDEN: &[(&str, u64)] = &[
     ("synthetic 50 ph2dt", 0x343b7eab6f6c4d8b),
     ("synthetic 50 dt.ct", 0x99acab2cca2be4c0),
     ("synthetic 50 dt.cc", 0x36c769a8c13ef0a6),
-    ("synthetic 50 both", 0x6399816b74b348f2),
+    ("synthetic 50 both", 0xca4c09675bdb3e32),
 ];
 
 /// The digest `d` of `case` against [`GOLDEN`]: asserted with

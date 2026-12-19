@@ -199,8 +199,9 @@ def document_table(doc, kept: tuple | None = None) -> pd.DataFrame:
 def _read(src: Source, kind: str) -> pd.DataFrame:
     from seis.io._obspy import MISSING, installed
 
+    data = src.data()
     try:
-        doc = _sx.parse(src.data())
+        doc = _sx.parse(data)
     except ValueError as e:
         if not installed():
             raise ValueError(f"{src.name}: {e}{MISSING}") from None

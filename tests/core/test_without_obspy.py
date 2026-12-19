@@ -7,6 +7,7 @@ runs programs on the tables and writes QuakeML and StationXML.
 from __future__ import annotations
 
 import ast
+import io
 import pickle
 import re
 import subprocess
@@ -250,18 +251,31 @@ folder = Path(sys.argv[1])
 table = sio.read_stations(folder / "in.xml")
 sio.write_stations(table, folder / "out.xml")
 table.to_pickle(folder / "table.pickle")
-try:
-    sio.read_stations(b"<FDSNStationXML/>")
-except ValueError as e:
-    print(e)
+for wrong in (b"<FDSNStationXML/>", folder):
+    try:
+        sio.read_stations(wrong, format="stationxml")
+    except ValueError as e:
+        print(e)
 """
 
 
 def test_station_tables(tmp_path):
-    inventory = examples.load().inventory
-    inventory.write(tmp_path / "in.xml", format="STATIONXML")
-    assert "StationXML" in _blocked(STATIONS, str(tmp_path))
+    inventory = examples.load().inventory.copy()
+    channel = inventory[0][0][0]
+    channel.start_date = obspy.UTCDateTime("2020-01-01T04:30:00")
+    channel.end_date = obspy.UTCDateTime("2021-01-01T00:00:00.123456")
+    buf = io.BytesIO()
+    inventory.write(buf, format="STATIONXML")
+    zoned = buf.getvalue().replace(
+        b"2020-01-01T04:30:00.000000Z", b"2020-01-01T10:00:00+05:30"
+    )
+    assert b"+05:30" in zoned
+    (tmp_path / "in.xml").write_bytes(zoned)
+    errors = _blocked(STATIONS, str(tmp_path)).splitlines()
+    assert "ObsPy, which is not installed" in errors[0]
+    assert errors[1].endswith("is a directory, not a file")
     table = core.channel_table(inventory)
+    assert table["start_date"][0] == pd.Timestamp("2020-01-01T04:30:00")
     read = pd.read_pickle(tmp_path / "table.pickle")
     pd.testing.assert_frame_equal(read, table)
     written = obspy.read_inventory(str(tmp_path / "out.xml"))

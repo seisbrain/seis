@@ -173,7 +173,7 @@ These conventions hold for `seis.greens` and every engine that writes its stores
 | 3D coordinates x east, y north, z up, m, as `seis.core.proj.Projection`; depth stays positive down | |
 | 3D stores: receiver components `E N Z`; source components `Mxx Myy Mzz Mxy Mxz Myz` and `Fx Fy Fz` in that x east, y north, z up frame. This is the store's layout: a source's moment tensor is still given in r, t, p ([above](#moment-tensors-and-forces)) | |
 | Forces in N, components east, north, up | `force=(0.0, 0.0, -1e9)`: 1e9 N downward |
-| An event as a source is at the origin its moment tensor was computed at (the `derived_origin_id` of the preferred, else first, focal mechanism's moment tensor), else at its [reference origin](#data-model). An id that names none of the event's origins raises | a result of `seis.source.isola` or a GCMT event is modelled at its centroid, whatever its preferred origin |
+| An event as a source is at the origin its moment tensor was computed at (the `derived_origin_id` of the preferred, else first, focal mechanism's moment tensor), else at its [reference origin](#data-model). Ids are looked up in the event: one that names none of its origins or focal mechanisms raises | a result of `seis.source.isola` or a GCMT event is modelled at its centroid, whatever its preferred origin |
 | A centroid's time (`origin_type="centroid"`) is the centroid, the first moment, of the source time function, which starts that much earlier: half the duration for a triangle or boxcar, the duration / π for `"brune"` | GCMT's 3.6 s triangle starts 1.8 s before its centroid time |
 
 ## Where other conventions apply {#compat}

@@ -273,22 +273,30 @@ def _moment_magnitude(event: Event) -> float | None:
     return None
 
 
+def _own(event: Event, items, rid, what: str, kind: str):
+    """The item of ``items`` (the event's origins or focal mechanisms)
+    whose id is ``rid``, looked up in the event rather than in ObsPy's
+    registry, which can resolve a stale copy or another event's object; an
+    id naming none of them raises."""
+    for item in items:
+        if str(item.resource_id) == str(rid):
+            return item
+    raise ValueError(
+        f"event {event.resource_id}: {what} {rid} names none of its {kind}"
+    )
+
+
 def _mechanism(event: Event):
     """An event's preferred, else first, focal mechanism, or None."""
-    return event.preferred_focal_mechanism() or (
-        event.focal_mechanisms[0] if event.focal_mechanisms else None
-    )
-
-
-def _own_origin(event: Event, rid, what: str):
-    """The origin of ``event`` whose id is ``rid``; an id naming none of
-    its origins raises."""
-    for origin in event.origins:
-        if str(origin.resource_id) == str(rid):
-            return origin
-    raise ValueError(
-        f"event {event.resource_id}: {what} {rid} names none of its origins"
-    )
+    if event.preferred_focal_mechanism_id is not None:
+        return _own(
+            event,
+            event.focal_mechanisms,
+            event.preferred_focal_mechanism_id,
+            "preferred_focal_mechanism_id",
+            "focal mechanisms",
+        )
+    return event.focal_mechanisms[0] if event.focal_mechanisms else None
 
 
 def event_origin(event: Event):
@@ -296,17 +304,27 @@ def event_origin(event: Event):
     The origin of an ObsPy event as a source (conventions.qmd, Green's
     functions): the origin its moment tensor was computed at (the
     ``derived_origin_id`` of its preferred, else first, focal mechanism's
-    moment tensor), else its preferred origin, else its last. An id naming
-    none of the event's origins raises, as does an origin without a time,
-    a position or a depth.
+    moment tensor), else its preferred origin, else its last. Ids are looked
+    up in the event: one naming none of its origins or mechanisms raises,
+    as does an origin without a time, a position or a depth.
     """
     mt = getattr(_mechanism(event), "moment_tensor", None)
     if mt is not None and mt.derived_origin_id is not None:
-        origin = _own_origin(
-            event, mt.derived_origin_id, "the moment tensor's derived_origin_id"
+        origin = _own(
+            event,
+            event.origins,
+            mt.derived_origin_id,
+            "the moment tensor's derived_origin_id",
+            "origins",
         )
     elif event.preferred_origin_id is not None:
-        origin = _own_origin(event, event.preferred_origin_id, "preferred_origin_id")
+        origin = _own(
+            event,
+            event.origins,
+            event.preferred_origin_id,
+            "preferred_origin_id",
+            "origins",
+        )
     else:
         origin = event.origins[-1] if event.origins else None
     if origin is None or None in (

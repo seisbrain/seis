@@ -495,9 +495,11 @@ def test_event_origins():
     assert depths() == (3000.0, 3000.0)  # the preferred
     centroid = origins[2]
     centroid.origin_type = "centroid"
-    ev.origins.append(centroid)
+    ev.origins.insert(1, centroid)  # neither preferred nor last
     mt.derived_origin_id = centroid.resource_id
     mt.source_time_function = SourceTimeFunction(type="triangle", duration=2.0)
+    tables = seis.core.to_tables(Catalog([ev]), read_picks=False)
+    assert select.reference_origins(tables)["depth"].item() == 3000.0
     s = event_source(ev)
     assert (s.depth, s.time) == (5000.0, centroid.time - 1.0)
 

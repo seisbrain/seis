@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import warnings
 
@@ -105,39 +106,65 @@ def _event(**kw):
 
 
 def test_the_origin_of_an_event_as_a_source():
-    """conventions.qmd, Green's functions: the origin the moment tensor was
-    computed at, else the preferred, else the last (not the first). An id
-    naming none of the event's own origins raises."""
-    first = Origin(latitude=0.0, longitude=0.0, depth=3000.0, time=T)
-    last = Origin(latitude=0.1, longitude=0.2, depth=5000.0, time=T + 1)
-    centroid = Origin(latitude=0.3, longitude=0.4, depth=7000.0, time=T + 2)
-    planes = NodalPlanes(nodal_plane_1=NodalPlane(strike=30.0, dip=60.0, rake=90.0))
-    mt = MomentTensor(scalar_moment=1e16)
-    ev = Event(
-        origins=[first, last],
-        focal_mechanisms=[FocalMechanism(nodal_planes=planes, moment_tensor=mt)],
+    """conventions.qmd, Green's functions: the origin the source's moment
+    tensor was computed at (that of the preferred, else first, mechanism),
+    else the preferred origin, else the last (not the first), all looked up
+    in the event itself, by both synthesis paths. An id naming none of the
+    event's own objects raises."""
+    origins = [
+        Origin(latitude=0.1 * i, longitude=0.2 * i, depth=3000.0 + 1e3 * i, time=T + i)
+        for i in range(3)
+    ]
+    first, middle, last = origins
+
+    def mechanism(scale, origin=None):
+        tensor = Tensor(m_rr=scale, m_tt=-scale, m_pp=0.0, m_rt=0.0, m_rp=0.0, m_tp=0.0)
+        rid = None if origin is None else origin.resource_id
+        return FocalMechanism(
+            moment_tensor=MomentTensor(tensor=tensor, derived_origin_id=rid)
+        )
+
+    plain, of_last, of_middle = (
+        mechanism(1e14),
+        mechanism(1e15, last),
+        mechanism(2e15, middle),
     )
-    s = event_source(ev)
-    assert (s.latitude, s.longitude, s.depth) == (0.1, 0.2, 5000.0)
+    ev = Event(origins=origins, focal_mechanisms=[plain])
     assert event_origin(ev) is last
     ev.preferred_origin_id = first.resource_id
     assert event_origin(ev) is first
-    ev.origins.append(centroid)
-    mt.derived_origin_id = centroid.resource_id
-    assert event_origin(ev) is centroid
-    s = event_source(ev)
-    assert (s.latitude, s.longitude, s.depth, s.time) == (0.3, 0.4, 7000.0, T + 2)
-    # ids are looked up in the event: an origin of another event is not its
+    ev.focal_mechanisms = [of_last, of_middle]
+    assert event_origin(ev) is last  # the first mechanism's tensor's origin
+    ev.preferred_focal_mechanism_id = of_middle.resource_id
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", greens.GreensWarning)
+        s = event_source(ev)
+        sta = stations([0.1], [0.21])  # 1.1 km from the middle origin
+        g = greens.basis_seismograms(small_store(), ev, sta, elements=["Mrr"])
+    assert s.moment_tensor[0] == 2e15
+    assert (s.latitude, s.longitude, s.depth, s.time) == (0.1, 0.2, 4000.0, T + 1)
+    assert obspy.UTCDateTime(g.attrs["origin_time"]) == T + 1
+    # a changed copy of the preferred mechanism, keeping its id: ObsPy's
+    # registry still resolves the old one, the event holds the new one
+    new = copy.deepcopy(of_middle)
+    new.moment_tensor.derived_origin_id = first.resource_id
+    ev.focal_mechanisms = [of_last, new]
+    assert ev.preferred_focal_mechanism() is not new
+    assert event_origin(ev) is first
+    # an origin of another event is not the event's, though ObsPy resolves it
     elsewhere = Event(origins=[Origin(latitude=1.0, longitude=1.0, depth=0.0, time=T)])
+    ev.focal_mechanisms, ev.preferred_focal_mechanism_id = [plain], None
     ev.preferred_origin_id = elsewhere.origins[0].resource_id
     assert ev.preferred_origin() is elsewhere.origins[0]
-    assert event_origin(ev) is centroid
-    mt.derived_origin_id = ResourceIdentifier("smi:local/nowhere")
-    with pytest.raises(ValueError, match="derived_origin_id smi:local/nowhere names"):
-        event_origin(ev)
-    mt.derived_origin_id = None
     with pytest.raises(ValueError, match=r"preferred_origin_id .* names none of its"):
         event_source(ev)
+    ev.preferred_focal_mechanism_id = ResourceIdentifier("smi:local/nowhere")
+    with pytest.raises(ValueError, match="focal_mechanism_id smi:local/nowhere names"):
+        event_origin(ev)
+    ev.preferred_focal_mechanism_id = None
+    plain.moment_tensor.derived_origin_id = ResourceIdentifier("smi:local/nowhere")
+    with pytest.raises(ValueError, match="derived_origin_id smi:local/nowhere names"):
+        event_origin(ev)
     # the origin needs a time: the first origin's does not stand in
     ev = Event(origins=[first, Origin(latitude=0.1, longitude=0.2, depth=5000.0)])
     with pytest.raises(ValueError, match="no origin with a time"):

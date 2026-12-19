@@ -23,13 +23,13 @@ use numpy::PyReadonlyArray1;
 use numpy::ndarray::Array1;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
-use seis_real::io::{self, CatalogLine, HypoLine};
+use seis_real::io::{self, CatalogLine, HypoLine, HypoPhaseLine, TableLine};
 use seis_real::{Config, Model, Phase, Picks, Row, Station, Table, associate as run_associate};
 
 use crate::common::settings::{apply, dump};
 use crate::common::units::{km, m};
 use crate::common::{
-    Addresses, Columns, Rows, Text, detach, drop_detached, functions, rows_checked, same_len,
+    Addresses, Built, Columns, Rows, detach, detach_with, functions, rows_checked, same_len,
     settings, value_error, view,
 };
 
@@ -482,23 +482,25 @@ fn associate<'py>(
 /// ``network``, ``station``, ``channel`` and ``elevation`` (km).
 #[pyfunction]
 fn parse_stations<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let s = detach(py, || io::parse_stations(text))?.map_err(value_error)?;
-    let text = |f: fn(&io::StationLine) -> &str| Text::new(s.iter().map(f));
-    let [network, station, channel] = py.detach(|| {
-        [
-            text(|r| &r.network),
-            text(|r| &r.station),
-            text(|r| &r.channel),
-        ]
-    });
+    // Every column is built, and the records freed, without the GIL.
+    let built = detach_with(py, |u| {
+        io::parse_stations(text).map(|s| {
+            let x = |f: fn(&io::StationLine) -> f64| s.iter().map(f).collect::<Vec<f64>>();
+            let [network, station, channel] =
+                u.fields(&s, [|r| &r.network, |r| &r.station, |r| &r.channel]);
+            let mut b = Built::default();
+            b.add("longitude", x(|r| r.longitude))
+                .add("latitude", x(|r| r.latitude))
+                .add("network", network)
+                .add("station", station)
+                .add("channel", channel)
+                .add("elevation", x(|r| r.elevation));
+            b
+        })
+    })?
+    .map_err(value_error)?;
     let c = Columns::new(py);
-    c.put("longitude", s.iter().map(|r| r.longitude).collect())?
-        .put("latitude", s.iter().map(|r| r.latitude).collect())?
-        .put_text("network", network)?
-        .put_text("station", station)?
-        .put_text("channel", channel)?
-        .put("elevation", s.iter().map(|r| r.elevation).collect())?;
-    drop_detached(py, s);
+    c.put_built(built)?;
     Ok(c.into_dict())
 }
 
@@ -518,26 +520,28 @@ fn parse_picks<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
 /// s/degree, s/km) and the phase names ``p_phase`` and ``s_phase``.
 #[pyfunction]
 fn parse_table<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let t = detach(py, || io::parse_table(text))?.map_err(value_error)?;
-    let [p_phase, s_phase] = py.detach(|| {
-        [
-            Text::new(t.iter().map(|l| l.p_phase.as_str())),
-            Text::new(t.iter().map(|l| l.s_phase.as_str())),
-        ]
-    });
+    // Every column is built, and the lines freed, without the GIL.
+    let built = detach_with(py, |u| {
+        io::parse_table(text).map(|t| {
+            let col = |f: fn(&Row) -> f64| t.iter().map(|l| f(&l.row)).collect::<Vec<f64>>();
+            let [p_phase, s_phase] = u.fields(&t, [|l: &TableLine| &l.p_phase, |l| &l.s_phase]);
+            let mut b = Built::default();
+            b.add("distance", col(|r| r.distance))
+                .add("depth", col(|r| r.depth))
+                .add("p_time", col(|r| r.p_time))
+                .add("s_time", col(|r| r.s_time))
+                .add("p_ray_parameter", col(|r| r.p_ray_parameter))
+                .add("s_ray_parameter", col(|r| r.s_ray_parameter))
+                .add("p_vertical_slowness", col(|r| r.p_vertical_slowness))
+                .add("s_vertical_slowness", col(|r| r.s_vertical_slowness))
+                .add("p_phase", p_phase)
+                .add("s_phase", s_phase);
+            b
+        })
+    })?
+    .map_err(value_error)?;
     let c = Columns::new(py);
-    let col = |f: fn(&Row) -> f64| t.iter().map(|l| f(&l.row)).collect::<Vec<f64>>();
-    c.put("distance", col(|r| r.distance))?
-        .put("depth", col(|r| r.depth))?
-        .put("p_time", col(|r| r.p_time))?
-        .put("s_time", col(|r| r.s_time))?
-        .put("p_ray_parameter", col(|r| r.p_ray_parameter))?
-        .put("s_ray_parameter", col(|r| r.s_ray_parameter))?
-        .put("p_vertical_slowness", col(|r| r.p_vertical_slowness))?
-        .put("s_vertical_slowness", col(|r| r.s_vertical_slowness))?
-        .put_text("p_phase", p_phase)?
-        .put_text("s_phase", s_phase)?;
-    drop_detached(py, t);
+    c.put_built(built)?;
     Ok(c.into_dict())
 }
 
@@ -583,29 +587,34 @@ fn parse_catalog<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict
 /// ``pick_backazimuth``.
 #[pyfunction]
 fn parse_phase_sel<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let (e, p) = detach(py, || io::parse_phase_sel(text))?.map_err(value_error)?;
-    let text = |f: fn(&io::PhaseLine) -> &str| Text::new(p.iter().map(f));
-    let [network, station, phase] = py.detach(|| {
-        [
-            text(|l| &l.network),
-            text(|l| &l.station),
-            text(|l| &l.phase),
-        ]
-    });
+    // The pick columns are built, and the picks freed, without the GIL (the
+    // event lines hold no text).
+    let (e, picks) = detach_with(py, |u| {
+        io::parse_phase_sel(text).map(|(e, p)| {
+            let x = |f: fn(&io::PhaseLine) -> f64| p.iter().map(f).collect::<Vec<f64>>();
+            let [network, station, phase] =
+                u.fields(&p, [|l| &l.network, |l| &l.station, |l| &l.phase]);
+            let mut b = Built::default();
+            b.add(
+                "pick_event",
+                p.iter().map(|l| l.event as i64).collect::<Vec<i64>>(),
+            )
+            .add("pick_network", network)
+            .add("pick_station", station)
+            .add("pick_phase", phase)
+            .add("pick_time", x(|l| l.time))
+            .add("pick_travel_time", x(|l| l.travel_time))
+            .add("pick_amplitude", x(|l| l.amplitude))
+            .add("pick_residual", x(|l| l.residual))
+            .add("pick_weight", x(|l| l.weight))
+            .add("pick_backazimuth", x(|l| l.backazimuth));
+            (e, b)
+        })
+    })?
+    .map_err(value_error)?;
     let c = Columns::new(py);
     catalog_columns(&c, &e)?;
-    let x = |f: fn(&io::PhaseLine) -> f64| p.iter().map(f).collect::<Vec<f64>>();
-    c.put("pick_event", p.iter().map(|l| l.event as i64).collect())?
-        .put_text("pick_network", network)?
-        .put_text("pick_station", station)?
-        .put_text("pick_phase", phase)?
-        .put("pick_time", x(|l| l.time))?
-        .put("pick_travel_time", x(|l| l.travel_time))?
-        .put("pick_amplitude", x(|l| l.amplitude))?
-        .put("pick_residual", x(|l| l.residual))?
-        .put("pick_weight", x(|l| l.weight))?
-        .put("pick_backazimuth", x(|l| l.backazimuth))?;
-    drop_detached(py, p);
+    c.put_built(picks)?;
     Ok(c.into_dict())
 }
 
@@ -644,23 +653,29 @@ fn parse_hypoloc<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict
 /// ``pick_station``, ``pick_travel_time`` and ``pick_phase``.
 #[pyfunction]
 fn parse_hypophase<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let (e, p) = detach(py, || io::parse_hypophase(text))?.map_err(value_error)?;
-    let [station, phase] = py.detach(|| {
-        [
-            Text::new(p.iter().map(|l| l.station.as_str())),
-            Text::new(p.iter().map(|l| l.phase.as_str())),
-        ]
-    });
+    // The pick columns are built, and the picks freed, without the GIL (the
+    // event lines hold no text).
+    let (e, picks) = detach_with(py, |u| {
+        io::parse_hypophase(text).map(|(e, p)| {
+            let [station, phase] = u.fields(&p, [|l: &HypoPhaseLine| &l.station, |l| &l.phase]);
+            let mut b = Built::default();
+            b.add(
+                "pick_event",
+                p.iter().map(|l| l.event as i64).collect::<Vec<i64>>(),
+            )
+            .add("pick_station", station)
+            .add(
+                "pick_travel_time",
+                p.iter().map(|l| l.travel_time).collect::<Vec<f64>>(),
+            )
+            .add("pick_phase", phase);
+            (e, b)
+        })
+    })?
+    .map_err(value_error)?;
     let c = Columns::new(py);
     hypo_columns(&c, &e)?;
-    c.put("pick_event", p.iter().map(|l| l.event as i64).collect())?
-        .put_text("pick_station", station)?
-        .put(
-            "pick_travel_time",
-            p.iter().map(|l| l.travel_time).collect(),
-        )?
-        .put_text("pick_phase", phase)?;
-    drop_detached(py, p);
+    c.put_built(picks)?;
     Ok(c.into_dict())
 }
 

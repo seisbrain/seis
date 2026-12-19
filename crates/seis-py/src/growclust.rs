@@ -39,7 +39,7 @@ use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply_with, choice_name, dump, skip_none};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Columns, Text, columns, detach, functions, settings, value_error, view,
+    Addresses, Columns, columns, detach, detach_serial, functions, settings, value_error, view,
 };
 
 /// ``ValueError("<name>: <why>")``.
@@ -406,11 +406,15 @@ fn parse_station_list<'py>(
     fmt: i64,
     path: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let st = py
-        .detach(|| seis_growclust::io::parse_station_list(text, fmt, path))
-        .map_err(value_error)?;
+    let (st, [name]) = detach_serial(py, |u| {
+        seis_growclust::io::parse_station_list(text, fmt, path).map(|mut st| {
+            let name = u.take([&mut st.name]);
+            (st, name)
+        })
+    })
+    .map_err(value_error)?;
     let out = Columns::new(py);
-    out.put_text("station", Text::detached(py, st.name))?
+    out.put_text("station", name)?
         .put("latitude", st.lat)?
         .put("longitude", st.lon)?
         .put("elevation", st.elev)?;
@@ -426,13 +430,17 @@ fn parse_station_list<'py>(
 #[pyfunction]
 #[pyo3(signature = (text, path = "<xcordata>"))]
 fn parse_xcor<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'py, PyDict>> {
-    let x = py
-        .detach(|| seis_growclust::io::parse_xcor(text, path))
-        .map_err(value_error)?;
+    let (x, [station]) = detach_serial(py, |u| {
+        seis_growclust::io::parse_xcor(text, path).map(|mut x| {
+            let station = u.take([&mut x.station]);
+            (x, station)
+        })
+    })
+    .map_err(value_error)?;
     let out = Columns::new(py);
     out.put("id1", x.id1)?
         .put("id2", x.id2)?
-        .put_text("station", Text::detached(py, x.station))?
+        .put_text("station", station)?
         .put("dt", x.dt)?
         .put("rxcor", x.rxcor)?
         .put("phase", x.phase)?

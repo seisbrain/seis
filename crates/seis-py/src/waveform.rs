@@ -35,7 +35,7 @@ use seis_waveform::trim::{Bound as TrimBound, Piece, Segment, TrimSpec, trim_pla
 use seis_waveform::window::{Window, WindowParams};
 use seis_waveform::{Result as WResult, for_each, par};
 
-use crate::common::{detach, value_error, view};
+use crate::common::{detach, detach_if_with, value_error, view};
 
 /// A read-only trace array of a supported numeric type.
 enum Src<'py> {
@@ -233,11 +233,7 @@ where
     T: Send,
     F: FnOnce() -> T + Send,
 {
-    if parallel {
-        detach(py, f)
-    } else {
-        Ok(py.detach(f))
-    }
+    detach_if_with(py, parallel, |_| f())
 }
 
 /// A processed array to hand back.

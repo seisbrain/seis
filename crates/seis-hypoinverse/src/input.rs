@@ -6,10 +6,10 @@
 use std::collections::HashMap;
 
 use ndarray::ArrayView1;
-use seis_core::limits;
+use seis_check::{Rows, check_offsets, each, require_len};
 
 use crate::config::MAX_DEPTH;
-use crate::error::{HypoError, invalid};
+use crate::error::HypoError;
 use crate::model::VelocityModel;
 
 /// Largest number of stations ([`Stations`] rows) of one call.
@@ -151,54 +151,39 @@ impl<'a> Stations<'a> {
     }
 
     pub(crate) fn validate(&self) -> Result<(), HypoError> {
-        let n = limits::check_size("the number of stations", self.len(), MAX_STATIONS)?;
-        let same = |name: &str, len: usize| {
-            if len == n {
-                Ok(())
-            } else {
-                Err(invalid(format!(
-                    "stations.{name} has length {len}, expected {n}"
-                )))
-            }
-        };
-        same("longitude", self.longitude.len())?;
-        same("elevation", self.elevation.len())?;
-        for (name, arr) in [("p_delay", self.p_delay), ("s_delay", self.s_delay)] {
-            if let Some(a) = arr {
-                same(name, a.len())?;
-                if let Some(j) = a.iter().position(|x| x.is_nan() || x.abs() > MAX_DELAY) {
-                    return Err(invalid(format!(
-                        "stations.{name}[{j}] is not finite or exceeds MAX_DELAY (3600 s) in size"
-                    )));
-                }
+        let rows = Rows::checked("stations", self.len(), MAX_STATIONS)?;
+        rows.column("longitude", self.longitude.len())?;
+        rows.column("elevation", self.elevation.len())?;
+        for (column, values) in [("p_delay", self.p_delay), ("s_delay", self.s_delay)] {
+            if let Some(a) = values {
+                rows.column(column, a.len())?;
+                let rule = format!("must be at most MAX_DELAY ({MAX_DELAY} s) in size");
+                each(&format!("stations.{column}"), a, &rule, |x| {
+                    x.abs() <= MAX_DELAY
+                })?;
             }
         }
         if let Some(w) = self.weight {
-            same("weight", w.len())?;
-            if let Some(j) = w.iter().position(|x| !(x.is_finite() && *x >= 0.0)) {
-                return Err(invalid(format!(
-                    "stations.weight[{j}] must be non-negative and finite"
-                )));
-            }
+            rows.column("weight", w.len())?;
+            let rule = "must be finite and not negative";
+            each("stations.weight", w, rule, |x| x.is_finite() && *x >= 0.0)?;
         }
         if let Some(s) = self.site {
-            same("site", s.len())?;
-            if let Some(j) = s.iter().position(|x| *x < 0) {
-                return Err(invalid(format!("stations.site[{j}] is negative")));
-            }
+            rows.column("site", s.len())?;
+            each("stations.site", s, "must not be negative", |x| *x >= 0)?;
         }
-        for j in 0..n {
-            let (lat, lon) = (self.latitude[j], self.longitude[j]);
-            if !(lat.is_finite() && lat.abs() <= 90.0 && lon.is_finite() && lon.abs() <= 360.0) {
-                return Err(invalid(format!("station {j} has invalid coordinates")));
-            }
-            if self.elevation[j].is_nan() || self.elevation[j].abs() > MAX_ELEVATION {
-                return Err(invalid(format!(
-                    "station {j} has an elevation that is not finite or exceeds \
-                     MAX_ELEVATION ({MAX_ELEVATION} m) in size"
-                )));
-            }
-        }
+        let rule = "must be finite and from -90 to 90";
+        each("stations.latitude", self.latitude, rule, |x| {
+            x.abs() <= 90.0
+        })?;
+        let rule = "must be finite and from -360 to 360";
+        each("stations.longitude", self.longitude, rule, |x| {
+            x.abs() <= 360.0
+        })?;
+        let rule = format!("must be at most MAX_ELEVATION ({MAX_ELEVATION} m) in size");
+        each("stations.elevation", self.elevation, &rule, |x| {
+            x.abs() <= MAX_ELEVATION
+        })?;
         Ok(())
     }
 
@@ -278,27 +263,12 @@ impl Picks<'_> {
     /// Check the array lengths and the event offsets. The values of the
     /// picks are checked per event ([`Picks::first_invalid`]).
     pub(crate) fn validate(&self) -> Result<(), HypoError> {
-        let n = limits::check_size("the number of picks", self.len(), MAX_PICKS)?;
-        for (name, len) in [
-            ("phase", self.phase.len()),
-            ("time", self.time.len()),
-            ("weight_code", self.weight_code.len()),
-        ] {
-            if len != n {
-                return Err(invalid(format!(
-                    "picks.{name} has length {len}, expected {n}"
-                )));
-            }
-        }
-        limits::check_offsets(self.event_offsets.iter().copied(), n, MAX_EVENTS).map_err(|e| {
-            match e {
-                limits::LimitError::Offsets(m) => invalid(format!(
-                    "picks.event_offsets {}",
-                    m.replace("the number of rows", "the number of picks")
-                )),
-                other => other.into(),
-            }
-        })?;
+        let rows = Rows::checked("picks", self.len(), MAX_PICKS)?;
+        rows.column("phase", self.phase.len())?;
+        rows.column("time", self.time.len())?;
+        rows.column("weight_code", self.weight_code.len())?;
+        let offsets = self.event_offsets.iter().copied();
+        check_offsets("picks.event_offsets", offsets, rows.count(), MAX_EVENTS)?;
         Ok(())
     }
 
@@ -354,11 +324,7 @@ impl Trials<'_> {
             ("origin_time", self.origin_time.len()),
             ("fix", self.fix.len()),
         ] {
-            if len != n_events {
-                return Err(invalid(format!(
-                    "trials.{name} has length {len}, expected {n_events}"
-                )));
-            }
+            require_len(&format!("trials.{name}"), len, n_events)?;
         }
         Ok(())
     }
@@ -511,20 +477,17 @@ mod tests {
         // The messages name the argument and the rows (picks).
         assert_eq!(
             msg(q),
-            "invalid input: picks.event_offsets must end at the number of picks 2, not 1"
+            "picks.event_offsets[1]: must be the number of rows 2, got 1"
         );
         let mut q = p;
         q.event_offsets = aview1(&[0, 2, 1, 2]);
         assert_eq!(
             msg(q),
-            "invalid input: picks.event_offsets must not decrease (offsets[2] = 1 < 2)"
+            "picks.event_offsets[2]: must not decrease from 2, got 1"
         );
         let mut q = p;
         q.event_offsets = aview1(&[]);
-        assert_eq!(
-            msg(q),
-            "invalid input: picks.event_offsets must have at least one element"
-        );
+        assert_eq!(msg(q), "picks.event_offsets: must have at least one value");
         let mut q = p;
         q.time = aview1(&[1.0]);
         assert!(q.validate().is_err());

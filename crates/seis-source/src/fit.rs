@@ -756,10 +756,11 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
             quality_factor(tt, ts_low),
         )
     };
-    // Radiated energy, with the noise energy subtracted.
+    // Radiated energy, with the noise energy subtracted. A limit that is a
+    // frequency of the grid keeps it, whichever way the grid rounded it.
     let (e_lo, e_hi) = (
-        p.energy_freq_min.unwrap_or(f64::NEG_INFINITY),
-        p.energy_freq_max.unwrap_or(f64::INFINITY),
+        p.energy_freq_min.unwrap_or(f64::NEG_INFINITY) * (1.0 - 1e-9),
+        p.energy_freq_max.unwrap_or(f64::INFINITY) * (1.0 + 1e-9),
     );
     let band: Vec<usize> = (0..n)
         .filter(|&k| f[k] >= e_lo && f[k] <= e_hi && un[k].is_finite())
@@ -1433,6 +1434,28 @@ mod tests {
         let fit = fit_spectra(&inputs(&c), &p).unwrap()[3];
         assert!(fit.energy.is_nan() && fit.mw.value.is_finite());
         assert_eq!(fit.energy_status, 4);
+    }
+
+    /// A limit of the energy band that is a frequency of the grid keeps it
+    /// however the two were rounded: 5 Hz is 4.999999999999999 Hz on the
+    /// grid of the default `SpectraParams`.
+    #[test]
+    fn energy_band_keeps_the_grid_frequencies_at_its_limits() {
+        let c = case(3.0, 6.0, 0.02, 1e4, 1);
+        let energy = |lo: f64, hi: f64| {
+            let p = FitParams {
+                energy_freq_min: Some(lo),
+                energy_freq_max: Some(hi),
+                ..FitParams::default()
+            };
+            fit_spectra(&inputs(&c), &p).unwrap()[0].energy
+        };
+        let (lo, hi) = (c.f[25], c.f[40]);
+        let want = energy(lo, hi);
+        assert_eq!(energy(lo.next_up(), hi.next_down()), want);
+        // half a grid step inside the band they are out
+        assert_ne!(energy(lo * 1.05, hi), want);
+        assert_ne!(energy(lo, hi * 0.95), want);
     }
 
     #[test]

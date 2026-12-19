@@ -39,8 +39,6 @@ pytestmark = requires_reference("sourcespec")
 
 RATE = 100.0
 N = 501  # samples of each window (odd)
-DF = RATE / N
-FMIN = 3 * DF
 FMAX = 30.0
 
 
@@ -104,29 +102,29 @@ def window_data(event: int = 0):
     return np.ascontiguousarray(tr.data, dtype=np.float64), first, noise
 
 
-def sourcespec_spectrum(x, first, smooth=0.2):
+def sourcespec_spectrum(x, first, smooth=0.2, n=N):
     s = ssp()
-    sig = x[first : first + N].copy()
+    sig = x[first : first + n].copy()
     s["ssp_util"].cosine_taper(sig, width=0.05)
     spec = s["Spectrum"](obspy_trace=Trace(sig, header={"delta": 1 / RATE}))
-    spec = spec.slice(FMIN, FMAX)
+    spec = spec.slice(3 * RATE / n, FMAX)
     spec.data /= 2 * np.pi * spec.freq
     s["ssp_build_spectra"]._smooth_spectrum(spec, smooth)
     return spec
 
 
-def ours(x, signal_first, noise_first, smooth=0.2):
+def ours(x, signal_first, noise_first, smooth=0.2, n=N):
     t0, n0 = signal_first / RATE, noise_first / RATE
     return source.spectra_arrays(
         [x],
         [RATE],
         [0],
         [t0],
-        [t0 + (N - 1) / RATE],
+        [t0 + (n - 1) / RATE],
         [n0],
-        [n0 + (N - 1) / RATE],
+        [n0 + (n - 1) / RATE],
         [-1],
-        freq_min=FMIN,
+        freq_min=3 * RATE / n,
         freq_max=FMAX,
         smooth_width=smooth,
     )
@@ -135,17 +133,33 @@ def ours(x, signal_first, noise_first, smooth=0.2):
 @pytest.mark.parametrize("smooth", [0.1, 0.2, 0.4])
 def test_spectra_match_sourcespec(smooth):
     """Same grid, and the smoothed spectra to 1e-9 relative."""
+    check_spectra(smooth, N)
+
+
+@pytest.mark.parametrize("n", [315, 345, 365])
+def test_band_edge_between_two_frequencies_matches_sourcespec(n):
+    """Windows whose 30 Hz band edge lies halfway between two frequencies:
+    the one kept as the nearest is the one rounding puts closer, which
+    SourceSpec takes from numpy's frequencies, ``k * (1 / (n * dt))``."""
+    k = FMAX * n / RATE
+    assert k == int(k) + 0.5
+    check_spectra(0.2, n)
+
+
+def check_spectra(smooth, n):
+    """Compare the spectra of windows of ``n`` samples with SourceSpec's."""
     x, sf, nf = window_data()
-    out = ours(x, sf, nf, smooth)
+    out = ours(x, sf, nf, smooth, n)
+    assert out["n_samples"][0] == n
     for first, name in [(sf, "signal"), (nf, "noise")]:
-        spec = sourcespec_spectrum(x, first, smooth)
+        spec = sourcespec_spectrum(x, first, smooth, n)
         f = out["frequency"]
-        n = min(len(f), len(spec.freq_logspaced))
-        np.testing.assert_allclose(f[:n], spec.freq_logspaced[:n], rtol=1e-12)
-        mine = out[name][0, :n]
+        m = min(len(f), len(spec.freq_logspaced))
+        np.testing.assert_allclose(f[:m], spec.freq_logspaced[:m], rtol=1e-12)
+        mine = out[name][0, :m]
         ok = np.isfinite(mine)
-        assert ok.sum() >= n - 1
-        np.testing.assert_allclose(mine[ok], spec.data_logspaced[:n][ok], rtol=1e-9)
+        assert ok.sum() >= m - 1
+        np.testing.assert_allclose(mine[ok], spec.data_logspaced[:m][ok], rtol=1e-9)
 
 
 def test_noise_weight_matches_sourcespec():

@@ -3,6 +3,8 @@
 
 use ndarray::ArrayView1;
 use rayon::prelude::*;
+use seis_check::{check_size, finite, require, require_len};
+use seis_core::units::in_m;
 
 use crate::config::{Config, VzModelType, grid_count};
 use crate::error::{GrowClustError, Result};
@@ -127,15 +129,8 @@ impl FineModel {
                 "model has no points".into(),
             ));
         }
-        for (name, len) in [("vp", self.vp.len()), ("vs", self.vs.len())] {
-            if len != n {
-                return Err(GrowClustError::LengthMismatch {
-                    name,
-                    got: len,
-                    expected: n,
-                });
-            }
-        }
+        require_len("vp", self.vp.len(), n)?;
+        require_len("vs", self.vs.len(), n)?;
         for i in 0..n {
             let (z, vp, vs) = (self.depth[i], self.vp[i], self.vs[i]);
             if !(z.is_finite()
@@ -148,7 +143,7 @@ impl FineModel {
                 return Err(GrowClustError::input(
                     "fine velocity model",
                     i,
-                    "needs finite depth above the Earth's center, Vp > 0 and Vs >= 0",
+                    "must have a finite depth above the Earth's center, Vp > 0 and Vs >= 0",
                 ));
             }
             if i > 0 && z < self.depth[i - 1] {
@@ -179,41 +174,21 @@ pub fn interpolate_model(
             "model has no points".into(),
         ));
     }
-    if n > MAX_FINE_POINTS {
-        return Err(GrowClustError::InvalidVelocityModel(format!(
-            "model has {n} points, more than the limit of {MAX_FINE_POINTS}"
-        )));
-    }
-    if model.vp.len() != n {
-        return Err(GrowClustError::LengthMismatch {
-            name: "vp",
-            got: model.vp.len(),
-            expected: n,
-        });
-    }
-    if model.vs.len() != n {
-        return Err(GrowClustError::LengthMismatch {
-            name: "vs",
-            got: model.vs.len(),
-            expected: n,
-        });
-    }
-    if !(dz > 0.0 && dz.is_finite()) {
-        return Err(GrowClustError::param(
-            "tt_ddep",
-            "interpolation interval must be positive",
-        ));
-    }
+    check_size("the number of model points", n, MAX_FINE_POINTS)?;
+    require_len("vp", model.vp.len(), n)?;
+    require_len("vs", model.vs.len(), n)?;
+    require(
+        "tt_ddep",
+        in_m(dz),
+        dz > 0.0 && dz.is_finite(),
+        "must be finite and positive",
+    )?;
     let mut d = Vec::with_capacity(n + 1);
     let mut v = Vec::with_capacity(n + 1);
     for i in 0..n {
         let (z, vp, vs) = (model.depth[i], model.vp[i], model.vs[i]);
         if !z.is_finite() || !vp.is_finite() || !vs.is_finite() {
-            return Err(GrowClustError::input(
-                "velocity model",
-                i,
-                "non-finite value",
-            ));
+            return Err(GrowClustError::input("velocity model", i, "must be finite"));
         }
         let z = match kind {
             VzModelType::Depth => z,
@@ -223,7 +198,7 @@ pub fn interpolate_model(
             return Err(GrowClustError::input(
                 "velocity model",
                 i,
-                "depth reaches the Earth's center",
+                "depths must be above the Earth's center",
             ));
         }
         if vp <= 0.0 || vs < 0.0 {
@@ -366,9 +341,7 @@ impl TravelTimeTable {
         del: (f64, f64, f64),
     ) -> Result<(usize, usize)> {
         fine.validate()?;
-        if !plongcut.is_finite() {
-            return Err(GrowClustError::param("rayparam_min", "must be finite"));
-        }
+        finite("rayparam_min", plongcut)?;
         let axis = |name: &'static str, (lo, hi, step): (f64, f64, f64)| {
             if !(lo.is_finite() && step > 0.0 && lo >= 0.0) {
                 return Err(GrowClustError::param(
@@ -394,7 +367,8 @@ impl TravelTimeTable {
             return Err(GrowClustError::param(
                 "tt_ddep",
                 format!(
-                    "the interpolated model has {} points, too many to trace {} rays                      through (at most {}): increase tt_ddep",
+                    "the interpolated model has {} points, too many to trace {} rays \
+                     through (at most {}): increase tt_ddep",
                     fine.depth.len(),
                     N_RAYS + 1,
                     MAX_RAY_LAYERS / (N_RAYS + 1)
@@ -1098,7 +1072,7 @@ mod tests {
             vs: huge,
         };
         let e = interpolate_model(&big, 1.73, 1.0, 10.0, VzModelType::Depth).unwrap_err();
-        assert!(e.to_string().contains("limit"), "{e}");
+        assert!(e.to_string().contains("must be at most"), "{e}");
         let fine = model(&[0.0, 30.0], &[6.0, 6.0]);
         let grid = |f: &FineModel, p: f64, dep: (f64, f64, f64), del: (f64, f64, f64)| {
             TravelTimeTable::build(f, Phase::P, p, dep, del)

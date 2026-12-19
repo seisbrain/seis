@@ -49,16 +49,13 @@
 pub mod angles;
 mod cfmt;
 pub mod control;
-mod eikonal;
 pub mod error;
-pub mod fmm;
 pub mod grid;
 pub mod grid2time;
 pub mod hyp;
 pub mod io;
 pub mod locate;
 pub mod obs;
-pub mod plfd;
 pub mod velocity;
 
 #[cfg(test)]
@@ -67,7 +64,7 @@ mod testutil;
 pub use error::{NllError, Result};
 pub use grid::{GridValues, MAX_GRID_NODES, TravelTimeGrid};
 pub use grid2time::{
-    Solver, Station, TimeGrid, TimeGridMode, TimeGridOptions, grid2time, station_from_latlon,
+    Station, TimeGrid, TimeGridMode, TimeGridOptions, grid2time, station_from_latlon,
 };
 pub use locate::{
     DropReason, DuplicatePolicy, EventLocation, Events, Exclude, Gaussian, Gaussian2, IgnoreReason,
@@ -80,4 +77,6 @@ pub use seis_core::grid::GridGeometry;
 pub use seis_core::grid::interp;
 /// Map projections (`TRANS`; shared).
 pub use seis_core::proj::Projection;
+/// The travel-time solvers (shared with `seis-octo`).
+pub use seis_eikonal::{Solver, fmm, plfd};
 pub use velocity::{Layer, ModelGridType, WaveType, vel2grid};

@@ -215,17 +215,17 @@ def test_validation(table):
     # Lookups are allocated per row: inputs that are all broadcast cannot ask
     # for more than common.MAX_ROWS.
     many = np.broadcast_to(np.zeros(1), common.MAX_ROWS + 1)
-    with pytest.raises(ValueError, match="more than the limit"):
+    with pytest.raises(ValueError, match="must be at most"):
         table.takeoff(many, many)
     # The km copies of metre inputs are checked first: broadcast inputs
     # (no memory of their own) cannot ask for an allocation beyond the limits
-    with pytest.raises(ValueError, match="more than the limit"):
+    with pytest.raises(ValueError, match="must be at most"):
         TakeoffTable(many, many)
-    with pytest.raises(ValueError, match="more than the limit"):
+    with pytest.raises(ValueError, match="must be at most"):
         run(**dict(ev, azimuth=many, distance=many))
     per_event = np.broadcast_to(np.zeros(1), LIMITS["max_events"] + 1)
     for name in ("depth", "depth_sigma"):
-        with pytest.raises(ValueError, match=f"length of {name}.*more than the limit"):
+        with pytest.raises(ValueError, match=f"length of {name}: must be at most"):
             run(**dict(ev, **{name: per_event}))
     # With an array in memory, broadcasting the other input is fine.
     distance = np.linspace(0.0, 100000.0, 5)

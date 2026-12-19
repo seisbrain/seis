@@ -262,6 +262,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-check"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "seis-greens"
 version = "0.1.0"
 dependencies = [
@@ -279,6 +286,7 @@ dependencies = [
  "ndarray",
  "rayon",
  "realfft",
+ "seis-check",
  "seis-greens",
  "thiserror",
 ]

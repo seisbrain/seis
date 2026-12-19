@@ -592,9 +592,13 @@ def test_relocate_3d_binding_checks():
     bad("spacing", grids=[(vol, "volume", (0, 0, 0), "x", 1.0)])
     bad("scale", grids=[(vol, "volume", (0, 0, 0), (1, 1, 1), "x")])
     bad("spacing", grids=[(vol, "volume", (0, 0, 0), (1, 0, 1), 1.0)])
-    bad("out of range", grids=ok, p_grid=np.array([0, 1]))
-    bad("out of range", grids=ok, s_grid=np.array([-2, 0]))
-    bad("p_grid: has 1 entries for 2 stations", grids=ok, p_grid=np.array([0]))
+    bad(
+        r"p_grid\[1\]: must be -1 \(none\), or at least 0 and below",
+        grids=ok,
+        p_grid=np.array([0, 1]),
+    )
+    bad(r"s_grid\[0\]: must be -1", grids=ok, s_grid=np.array([-2, 0]))
+    bad("p_grid: must have length 2, got 1", grids=ok, p_grid=np.array([0]))
     bad("maxlink", grids=ok, maxlink=0)
     bad("maxlink", grids=ok, maxlink=True)
     bad("nbeststa", grids=ok, nbeststa="many")

@@ -7,9 +7,10 @@
 //! keeping the first arrival, and the takeoff angle of that arrival is
 //! stored. Lookups interpolate bilinearly in the table.
 
-use crate::error::{HashError, check_finite, check_len};
+use crate::error::HashError;
 use ndarray::{Array2, ArrayView1, ArrayView2};
 use rayon::prelude::*;
+use seis_check::{CheckError, all_finite, require_len};
 use seis_core::ray::fan::{BranchPoint, branch, crossings, lerp, lerp2, nearest_pair, shoot};
 use seis_core::units::in_m;
 
@@ -118,20 +119,23 @@ impl TakeoffTable {
         velocity: ArrayView1<f64>,
         grid: &TableGrid,
     ) -> Result<Self, HashError> {
-        check_len("velocity", velocity.len(), depth.len())?;
+        require_len("velocity", velocity.len(), depth.len())?;
         if depth.len() < 2 {
             return Err(HashError::VelocityModel(
                 "at least two depth points are needed".into(),
             ));
         }
-        check_finite("depth", depth)?;
-        check_finite("velocity", velocity)?;
+        all_finite("depth", depth)?;
+        all_finite("velocity", velocity)?;
         if let Some(i) = velocity.iter().position(|&v| v <= 0.0) {
-            return Err(HashError::value("velocity", i, "must be positive"));
+            let e = CheckError::value("velocity", "must be positive").at(i);
+            return Err(e.got(in_m(velocity[i])).into());
         }
         let (depth, velocity) = (depth.to_vec(), velocity.to_vec());
         if let Some(i) = depth.windows(2).position(|w| w[1] < w[0]) {
-            return Err(HashError::value("depth", i + 1, "depths must not decrease"));
+            let rule = format!("must not decrease from {}", in_m(depth[i]));
+            let e = CheckError::value("depth", rule).at(i + 1);
+            return Err(e.got(in_m(depth[i + 1])).into());
         }
         // HASH measures depth from the surface, the model's first depth.
         let top = depth[0];
@@ -163,7 +167,7 @@ impl TakeoffTable {
         if distances.len().saturating_mul(nd) > MAX_TABLE_CELLS {
             return Err(HashError::param(
                 "grid",
-                format!("more than {MAX_TABLE_CELLS} distance-depth nodes"),
+                format!("must have at most {MAX_TABLE_CELLS} distance-depth nodes"),
             ));
         }
         if grid.n_rays == 0 || grid.n_rays.saturating_add(1).saturating_mul(nd) > MAX_TABLE_CELLS {

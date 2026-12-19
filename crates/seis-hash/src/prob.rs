@@ -1,8 +1,9 @@
 //! Average mechanism, rotation angles and solution probability (HASH
 //! MECH_ROT, MECH_AVG and MECH_PROB in uncert_subs.f).
 
-use crate::error::{HashError, check_finite_params};
+use crate::error::HashError;
 use ndarray::ArrayView2;
+use seis_check::{CheckError, finite, require, require_len};
 use seis_core::geom::{Vec3, acos_clamped, dot, min_rotation, unit, vectors_to_sdr};
 #[cfg(test)]
 use seis_core::geom::{cross, norm};
@@ -57,12 +58,7 @@ fn read_pairs(
     slips: &ArrayView2<f64>,
 ) -> Result<(Vec<Vec3>, Vec<Vec3>), HashError> {
     let read = |name: &'static str, a: &ArrayView2<f64>| -> Result<Vec<Vec3>, HashError> {
-        if a.ncols() != 3 {
-            return Err(HashError::param(
-                name,
-                format!("must have 3 columns, got {}", a.ncols()),
-            ));
-        }
+        require(name, a.ncols(), a.ncols() == 3, "must have 3 columns")?;
         a.outer_iter()
             .enumerate()
             .map(|(i, r)| {
@@ -70,13 +66,13 @@ fn read_pairs(
                 if v.iter().all(|x| x.is_finite()) {
                     Ok(v)
                 } else {
-                    Err(HashError::value(name, i, "vector is not finite"))
+                    Err(CheckError::value(name, "must be finite").at(i).into())
                 }
             })
             .collect()
     };
     let (n, s) = (read("normals", normals)?, read("slips", slips)?);
-    crate::error::check_len("slips", s.len(), n.len())?;
+    require_len("slips", s.len(), n.len())?;
     Ok((n, s))
 }
 
@@ -92,7 +88,7 @@ pub fn mech_avg(
     if n.is_empty() {
         return Err(HashError::param(
             "normals",
-            "at least one mechanism is needed",
+            "must have at least one mechanism",
         ));
     }
     Ok(average(&n, &s))
@@ -189,7 +185,8 @@ pub fn mech_prob(
     legacy_hash_v12: bool,
 ) -> Result<Vec<Solution>, HashError> {
     let (n, s) = read_pairs(&normals, &slips)?;
-    check_finite_params(&[("cutoff", cutoff), ("min_probability", min_probability)])?;
+    finite("cutoff", cutoff)?;
+    finite("min_probability", min_probability)?;
     Ok(probability(
         &n,
         &s,

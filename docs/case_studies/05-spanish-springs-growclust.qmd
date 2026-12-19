@@ -13,7 +13,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/05-spanish-springs-growclust/">
 <p class="seis-study-summary">Relocating GrowClust’s own Spanish Springs example with seis: cluster membership, centroid and relative positions against the original program’s output.</p>
-<p class="seis-study-meta">Spanish Springs, Nevada, USA · GrowClust · seis 0.1.0 (bbe14a0), run 2026-12-17 · <a href="https://seisbrain.github.io/seis_studies/studies/05-spanish-springs-growclust/">View on its own</a></p>
+<p class="seis-study-meta">Spanish Springs, Nevada, USA · GrowClust · seis 0.1.0 (12fec0c), run 2026-12-19 · <a href="https://seisbrain.github.io/seis_studies/studies/05-spanish-springs-growclust/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/05-spanish-springs-growclust/" title="Spanish Springs: GrowClust clusters"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

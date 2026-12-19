@@ -368,8 +368,11 @@ reference:
         - associate.octo.associate_arrays
         - associate.octo.resolve_model
         - associate.octo.travel_time_table
+        - associate.octo.TravelTimeTable
+        - associate.octo.TravelTimeModel
         - associate.octo.station_tables
         - associate.octo.StationTables
+        - associate.octo.station_projection
         - associate.octo.DEFAULTS
         - associate.octo.compat.OctoAssociator
         - associate.octo.compat.VelocityModel0D
@@ -410,6 +413,9 @@ reference:
         - locate.hypoinverse.origin_table
         - locate.hypoinverse.CrustModel
         - locate.hypoinverse.layered_model
+        - locate.hypoinverse.weight_codes
+        - locate.hypoinverse.weight_code
+        - locate.hypoinverse.distance_azimuth
         - locate.hypoinverse.DEFAULTS
         - locate.hypoinverse.REMARKS
         - locate.hypoinverse.STATUS
@@ -534,6 +540,7 @@ reference:
         - source.peak_ground_motion_arrays
         - source.horizontal_peaks
         - source.horizontal_peaks_arrays
+        - source.clipped_traces
         - source.moment_magnitude
         - source.seismic_moment
         - source.energy_magnitude

@@ -4,6 +4,8 @@
 #
 # - lint: ruff, ty, rustfmt, clippy.
 # - coverage: Python and Rust line coverage with floors.
+#   The coverage of seis-qseis and seis-hspec96 is in slow_tests.yaml; the
+#   rust job runs their own tests here.
 # - wheels: an sdist and one abi3 wheel (cp314-abi3) per platform, each
 #   installed (not the source tree) and tested on Python 3.15 only, to
 #   save CI time. The macOS arm64 wheel is cross-compiled on the Intel
@@ -55,8 +57,9 @@ env:
   # dependencies, except on tags.
   USE_CACHE: ${{ !startsWith(github.ref, 'refs/tags/') }}
   # Coverage floors (lines), measured without the reference programs:
-  # Python 100% (src/seis/test/reference excluded), Rust 98.97% (seis-py
-  # excluded), rounded down. AGENTS.md's per-program minimum is 90%.
+  # Python 100% (src/seis/test/reference excluded), Rust 98.62% (seis-py,
+  # seis-qseis and seis-hspec96 excluded), rounded down. AGENTS.md's
+  # per-program minimum is 90%.
   PYTHON_COVERAGE_MIN: "100"
   RUST_COVERAGE_MIN: "98"
 
@@ -145,10 +148,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
         if: env.USE_CACHE == 'true'
       # seis-py is the pyo3 binding layer, exercised from Python, not by
-      # cargo tests.
+      # cargo tests; seis-qseis and seis-hspec96 are in slow_tests.yaml.
       - name: coverage
         run: |
-          cargo llvm-cov --workspace --exclude seis-py --locked --release --summary-only \
+          cargo llvm-cov --workspace --exclude seis-py --exclude seis-qseis --exclude seis-hspec96 \
+            --locked --release --summary-only \
             --fail-under-lines "${RUST_COVERAGE_MIN}" | tee coverage.txt
       - name: summary
         if: ${{ !cancelled() }}

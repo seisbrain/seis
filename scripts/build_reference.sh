@@ -12,6 +12,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cmake -S "$root" -B "$root/build/reference/cmake" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DSEIS_HYPODD="${SEIS_HYPODD:-ON}" \
+  -DSEIS_QSEIS="${SEIS_QSEIS:-ON}" \
   -DSEIS_ISOLA="${SEIS_ISOLA:-ON}" \
   -DCMAKE_INSTALL_PREFIX="$root/build/reference"
 cmake --build "$root/build/reference/cmake" --parallel

@@ -25,7 +25,8 @@ namespaces, by task (with the alias the documentation imports them as):
 - `seis.core`: event and station tables, velocity models, grids and
   projections shared by every task.
 - `seis.greens` (``greens``): Green's-function stores and synthetic
-  seismograms.
+  seismograms, with the engines `seis.greens.wholespace` and
+  `seis.greens.qseis`.
 - `seis.examples`: example datasets with known truth.
 - `seis.test`: test helpers, and `seis.test.reference` to run the
   original programs as oracles.

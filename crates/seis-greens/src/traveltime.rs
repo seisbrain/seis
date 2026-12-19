@@ -48,10 +48,15 @@ pub fn first_p(
     let mut best = direct(&segs, x, vp[layer_at(zs)]);
     // head waves along each interface at or below the deeper end (in the
     // layer under it) or at or above the shallower end (in the layer over
-    // it), when it is faster than every layer the ray crosses to reach it
-    for (k, &z) in tops.iter().enumerate().skip(1) {
-        let below = z >= zd;
-        if !below && z > zs {
+    // it), when it is faster than every layer the ray crosses to reach it;
+    // an interface through both ends carries either
+    for ((k, &z), below) in tops
+        .iter()
+        .enumerate()
+        .skip(1)
+        .flat_map(|kz| [(kz, true), (kz, false)])
+    {
+        if (below && z < zd) || (!below && z > zs) {
             continue;
         }
         let vk = if below { vp[k] } else { vp[k - 1] };
@@ -183,5 +188,19 @@ mod tests {
         let m = [(1.0, 6.0), (0.5, 7.0), (0.0, 3.0)];
         let head = 30.0 / 7.0 + 2.0 * 0.5 * (1.0 / 9.0 - 1.0 / 49.0_f64).sqrt();
         assert!((t(&m, 2.0, 2.0, 30.0) - head).abs() < 1e-12);
+    }
+
+    #[test]
+    fn both_ends_on_an_interface_take_the_faster_side() {
+        // on the bottom of a fast lid: along it, as just above or below
+        let m = [(2.0, 7.5), (0.0, 5.0)];
+        let on = t(&m, 2.0, 2.0, 40.0);
+        assert!((on - 40.0 / 7.5).abs() < 1e-12);
+        for z in [2.0 - 1e-8, 2.0 + 1e-8] {
+            assert!((t(&m, z, z, 40.0) - on).abs() < 1e-6);
+        }
+        // on the top of a fast half-space
+        let m = [(2.0, 5.0), (0.0, 7.5)];
+        assert!((t(&m, 2.0, 2.0, 40.0) - 40.0 / 7.5).abs() < 1e-12);
     }
 }

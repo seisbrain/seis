@@ -1,10 +1,11 @@
-//! First P arrival times in a layered model, from ray theory: the direct
-//! ray, found by bisection on the ray parameter, and the head waves along
-//! every interface below both ends (in the faster layer under it) or above
-//! both (in the faster layer over it, as under a fast lid). Engines use it
-//! to start their traces before the first arrival and to refuse a start
+//! First P arrival times in a layered model, from ray theory
+//! ([`seis_core::ray::layered`]): the direct ray, and the head waves along
+//! the faster layers below both ends and above both. Engines use it to
+//! start their traces before the first arrival and to refuse a start
 //! after it (the inverse FFT of a wavenumber engine wraps earlier signal
 //! into the trace).
+
+use seis_core::ray::layered::{HeadWaves, Scratch, first_arrival};
 
 /// The first P arrival time (s) between `source_depth` and
 /// `receiver_depth` (m, below the first top) at horizontal `distance` (m),
@@ -25,102 +26,17 @@ pub fn first_p(
         !top.is_empty() && top.len() == vp.len(),
         "first_p: a model with matching top and vp"
     );
-    let n = top.len();
     let tops: Vec<f64> = top.iter().map(|t| t - top[0]).collect();
-    let (hs, hr, x) = (source_depth.max(0.0), receiver_depth.max(0.0), distance);
-    let bottom = |i: usize| {
-        if i + 1 < n {
-            tops[i + 1]
-        } else {
-            f64::INFINITY
-        }
-    };
-    let layer_at = |z: f64| (0..n).rev().find(|&i| tops[i] <= z).unwrap_or(0);
-    let (zs, zd) = (hs.min(hr), hs.max(hr));
-    // the segments of the direct ray: (thickness, velocity)
-    let mut segs = Vec::new();
-    for i in 0..n {
-        let h = bottom(i).min(zd) - tops[i].max(zs);
-        if h > 0.0 {
-            segs.push((h, vp[i]));
-        }
-    }
-    let mut best = direct(&segs, x, vp[layer_at(zs)]);
-    // head waves along each interface at or below the deeper end (in the
-    // layer under it) or at or above the shallower end (in the layer over
-    // it), when it is faster than every layer the ray crosses to reach it;
-    // an interface through both ends carries either
-    for ((k, &z), below) in tops
-        .iter()
-        .enumerate()
-        .skip(1)
-        .flat_map(|kz| [(kz, true), (kz, false)])
-    {
-        if (below && z < zd) || (!below && z > zs) {
-            continue;
-        }
-        let vk = if below { vp[k] } else { vp[k - 1] };
-        let mut t = x / vk;
-        let mut reach = 0.0;
-        let mut valid = true;
-        for end in [hs, hr] {
-            for i in 0..n {
-                // the part of layer i between the end and the interface
-                let h = if below {
-                    bottom(i).min(z) - tops[i].max(end)
-                } else {
-                    bottom(i).min(end) - tops[i].max(z)
-                };
-                if h <= 0.0 {
-                    continue;
-                }
-                let v = vp[i];
-                if v >= vk {
-                    valid = false;
-                }
-                let c = (1.0 / (v * v) - 1.0 / (vk * vk)).max(0.0).sqrt();
-                t += h * c;
-                reach += h * (v / vk) / (1.0 - (v / vk).powi(2)).max(1e-300).sqrt();
-            }
-        }
-        if valid && x >= reach && t < best {
-            best = t;
-        }
-    }
-    best
-}
-
-/// The direct ray through `segs` (thickness, velocity) to distance `x`;
-/// `v0` is the velocity at both ends when they are at the same depth.
-fn direct(segs: &[(f64, f64)], x: f64, v0: f64) -> f64 {
-    if segs.is_empty() {
-        return x / v0;
-    }
-    let vmax = segs.iter().map(|s| s.1).fold(0.0, f64::max);
-    let range = |p: f64| -> f64 {
-        segs.iter()
-            .map(|&(h, v)| h * p * v / (1.0 - (p * v).powi(2)).sqrt())
-            .sum()
-    };
-    let (mut lo, mut hi) = (0.0, 1.0 / vmax);
-    for _ in 0..200 {
-        let mid = 0.5 * (lo + hi);
-        if mid <= lo || mid >= hi {
-            break;
-        }
-        if range(mid) < x {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    let p = lo;
-    let t: f64 = segs
-        .iter()
-        .map(|&(h, v)| h / (v * (1.0 - (p * v).powi(2)).sqrt()))
-        .sum();
-    // what the bisection could not reach travels at the fastest velocity
-    t + (x - range(p)).max(0.0) * p
+    first_arrival(
+        &tops,
+        vp,
+        source_depth.max(0.0),
+        receiver_depth.max(0.0),
+        distance,
+        HeadWaves::Both,
+        &mut Scratch::default(),
+    )
+    .time
 }
 
 #[cfg(test)]

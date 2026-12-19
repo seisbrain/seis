@@ -2,7 +2,10 @@
 //! exponentially with depth: `LAYERTRACE` with `imth = 3`, shared by HASH
 //! (`vel_subs.f`) and GrowClust (`vel_subs.f90`), which trace with the same
 //! arithmetic. Depth matching, model flattening, branch building and table
-//! interpolation stay with each program.
+//! interpolation stay with each program. [`layered`] holds the first
+//! arrivals through constant-velocity layers.
+
+pub mod layered;
 
 /// How a ray left a layer (`irtr` of `LAYERTRACE`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

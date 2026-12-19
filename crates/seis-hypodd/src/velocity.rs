@@ -11,7 +11,10 @@
 
 use crate::data::{Col, Phase};
 use crate::error::{Error, Result};
+use seis_core::ray::layered::{Arrival, HeadWaves, first_arrival};
 use seis_core::units::in_m;
+
+pub use seis_core::ray::layered::Scratch as RayScratch;
 
 /// Slowest velocity accepted (km/s): slower ones are no rock velocities,
 /// and extreme ones overflow the travel times.
@@ -20,10 +23,6 @@ pub const MIN_VELOCITY: f64 = 1e-3;
 pub const MAX_VELOCITY: f64 = 1e3;
 /// Largest distance of a layer top from the datum (km).
 pub const MAX_DEPTH: f64 = 1e4;
-
-/// Largest tangent of the ray angle in the fastest layer that the direct
-/// ray search tries.
-const MAX_TAN: f64 = 1e150;
 
 /// Travel time and its derivatives for one source-receiver path.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -168,32 +167,6 @@ impl LayeredModel {
         }
     }
 
-    /// Index of the layer containing depth `z` (a depth on a boundary
-    /// belongs to the layer above it).
-    fn layer_of(&self, z: f64) -> usize {
-        self.top.partition_point(|&t| t < z).saturating_sub(1)
-    }
-
-    /// Bottom depth of layer `k` (infinite for the last layer).
-    fn bottom(&self, k: usize) -> f64 {
-        self.top.get(k + 1).copied().unwrap_or(f64::INFINITY)
-    }
-
-    /// (thickness, velocity) of the layer pieces between depths `a` < `b`.
-    fn segments(&self, v: &[f64], a: f64, b: f64, out: &mut Vec<(f64, f64)>) {
-        out.clear();
-        if b <= a {
-            return;
-        }
-        for k in self.layer_of(a)..=self.layer_of(b) {
-            let lo = if k == 0 { a } else { self.top[k].max(a) };
-            let hi = self.bottom(k).min(b);
-            if hi > lo {
-                out.push((hi - lo, v[k]));
-            }
-        }
-    }
-
     /// First-arrival ray of `phase` from `source` to `receiver`, both given
     /// as (east km, north km, depth km).
     pub fn ray(&self, phase: Phase, source: [f64; 3], receiver: [f64; 3]) -> Ray {
@@ -214,65 +187,25 @@ impl LayeredModel {
         let ex = receiver[0] - source[0];
         let ny = receiver[1] - source[1];
         let delta = ex.hypot(ny);
-        let (zs, zr) = (source[2], receiver[2]);
-        let source_below = zs >= zr;
-        let (upper, lower) = if source_below { (zr, zs) } else { (zs, zr) };
-
-        let RayScratch { segs, leg } = scratch;
-        self.segments(v, upper, lower, segs);
-        // Direct ray. The ray leaves the source in a layer of velocity
-        // `vsrc` at an angle with cosine `cos_src`, upward if `up`.
-        let (mut time, mut p, mut vsrc, mut cos_src, mut up) = if segs.is_empty() {
-            // Both ends at the same depth: a horizontal ray.
-            let vh = v[self.layer_of(zs)];
-            (delta / vh, 1.0 / vh, vh, 0.0, false)
-        } else {
-            let d = direct(segs, delta);
-            if source_below {
-                (d.time, d.p, segs[segs.len() - 1].1, d.cos_last, true)
-            } else {
-                (d.time, d.p, segs[0].1, d.cos_first, false)
-            }
-        };
-        let mut refracted = false;
-
-        // Head waves along the top of each layer below the deeper end that
-        // is faster than every layer above it. A point on a boundary lies in
-        // the layer above it, so a head wave may run along that boundary.
-        let first = self.layer_of(lower) + 1;
-        let mut vmax_above = v[..first].iter().copied().fold(0.0, f64::max);
-        for m in first..self.top.len() {
-            let vm = v[m];
-            // t = delta pm + vert >= delta pm: no faster than `time` then.
-            if vm > vmax_above && delta * (1.0 / vm) < time {
-                let pm = 1.0 / vm;
-                let mut crit = 0.0;
-                let mut vert = 0.0;
-                for end in [upper, lower] {
-                    self.segments(v, end, self.top[m], leg);
-                    for &(h, vk) in leg.iter() {
-                        let s = vk * pm;
-                        let c = (1.0 - s * s).sqrt();
-                        crit += h * s / c;
-                        vert += h * c / vk;
-                    }
-                }
-                let t = delta * pm + vert;
-                if delta >= crit && t < time {
-                    time = t;
-                    p = pm;
-                    refracted = true;
-                    // The head wave leaves the source downward, in the
-                    // source's layer; a source on a boundary lies in the
-                    // layer above it (black-box finding, PORTING.md).
-                    vsrc = v[self.layer_of(zs)];
-                    let s = vsrc * pm;
-                    cos_src = (1.0 - s * s).sqrt();
-                    up = false;
-                }
-            }
-            vmax_above = vmax_above.max(vm);
-        }
+        // Head waves from below only: the original puts receivers at or
+        // above the top of the model (PORTING.md, *Station elevation*), so
+        // no layer lies above both ends.
+        let Arrival {
+            time,
+            p,
+            velocity: vsrc,
+            cos: cos_src,
+            up,
+            refracted,
+        } = first_arrival(
+            &self.top,
+            v,
+            source[2],
+            receiver[2],
+            delta,
+            HeadWaves::Below,
+            scratch,
+        );
 
         let (dtdx, dtdy) = if delta > 0.0 {
             (-p * ex / delta, -p * ny / delta)
@@ -308,99 +241,6 @@ impl LayeredModel {
             azimuth,
             refracted,
         }
-    }
-}
-
-/// Reusable buffers of [`LayeredModel::ray_with`].
-#[derive(Clone, Debug, Default)]
-pub struct RayScratch {
-    segs: Vec<(f64, f64)>,
-    leg: Vec<(f64, f64)>,
-}
-
-/// Direct ray: travel time, ray parameter and the cosines of the ray
-/// angle in the first (shallowest) and last (deepest) layer piece.
-struct Direct {
-    time: f64,
-    p: f64,
-    cos_first: f64,
-    cos_last: f64,
-}
-
-/// Direct ray through the (non-empty) stack `segs` of (thickness,
-/// velocity) over horizontal distance `delta`.
-///
-/// The unknown is t = tan(theta) of the ray angle in the fastest layer, in
-/// which the horizontal distance is X(t) = sum h r t / sqrt(1 + (1 - r^2)
-/// t^2) with r = v / vmax: increasing, concave and at least h_fast * t. The
-/// root is bracketed and found by Newton steps with geometric bisection as
-/// the fallback, which also handles near-horizontal rays in thin fast
-/// layers.
-fn direct(segs: &[(f64, f64)], delta: f64) -> Direct {
-    if delta == 0.0 {
-        return Direct {
-            time: segs.iter().map(|(h, v)| h / v).sum(),
-            p: 0.0,
-            cos_first: 1.0,
-            cos_last: 1.0,
-        };
-    }
-    let vmax = segs.iter().map(|s| s.1).fold(0.0, f64::max);
-    let h_fast: f64 = segs.iter().filter(|s| s.1 == vmax).map(|s| s.0).sum();
-    let x_of = |t: f64| -> (f64, f64) {
-        let mut x = 0.0;
-        let mut dx = 0.0;
-        for &(h, v) in segs {
-            let r = v / vmax;
-            let a = 1.0 + (1.0 - r * r) * t * t;
-            let sa = a.sqrt();
-            x += h * r * t / sa;
-            dx += h * r / (a * sa);
-        }
-        (x, dx)
-    };
-    // The bracket is capped where t^2 stays finite: a ray that would need a
-    // larger t (a fast layer far thinner than the distance) runs along
-    // that layer, which the time below (T = p X + sum h cos / v, exact on
-    // the ray and stationary in p) handles in the limit.
-    let (mut lo, mut hi) = (0.0, (delta / h_fast).min(MAX_TAN));
-    let thick: f64 = segs.iter().map(|s| s.0).sum();
-    let mut t = (delta / thick).min(hi);
-    for it in 0..500 {
-        let (x, dx) = x_of(t);
-        let f = x - delta;
-        if f.abs() <= 1e-14 * delta {
-            break;
-        }
-        if f > 0.0 {
-            hi = t;
-        } else {
-            lo = t;
-        }
-        if hi - lo <= 1e-15 * hi {
-            break;
-        }
-        let newton = t - f / dx;
-        t = if it % 8 != 7 && newton > lo && newton < hi {
-            newton
-        } else if lo > 0.0 {
-            (lo * hi).sqrt()
-        } else {
-            0.5 * hi
-        };
-    }
-    let tt = t * t;
-    let sec = (1.0 + tt).sqrt();
-    let cos_in = |v: f64| {
-        let r = v / vmax;
-        (1.0 + (1.0 - r * r) * tt).sqrt() / sec
-    };
-    let p = t / (sec * vmax);
-    Direct {
-        time: p * delta + segs.iter().map(|&(h, v)| h * cos_in(v) / v).sum::<f64>(),
-        p,
-        cos_first: cos_in(segs[0].1),
-        cos_last: cos_in(segs[segs.len() - 1].1),
     }
 }
 

@@ -586,6 +586,19 @@ def test_writers_refuse_control_characters():
         _hyp.write_archive(dict(arc, p_remark=remark.astype(str)))
 
 
+@pytest.mark.parametrize("code", ["", "    A", "$ABC"])
+def test_write_archive_refuses_codes_that_do_not_read_back(code, tmp_path):
+    # Blank columns 1-4 end the event, and a line starting with $ is skipped.
+    arc = hp.io.read_archive(TESTONE / "testone.arc")
+    station = arc["phase_station"].astype(object)
+    station[1] = code
+    with pytest.raises(ValueError, match=r"station .* starts with"):
+        hp.io.write_archive(
+            dict(arc, phase_station=station.astype(str)), tmp_path / "x.arc"
+        )
+    assert not (tmp_path / "x.arc").exists()
+
+
 def test_archive_round_trip():
     arc = hp.io.read_archive(TESTONE / "testone.arc")
     assert len(arc["header_minute"]) == 1
@@ -1167,9 +1180,13 @@ def test_fuzz_archive(sampled):
             out = _hyp.write_archive(arc)
         except ValueError:
             return False
-        # What the writer accepts reads back.
-        again = _hyp.read_archive(out)
+        # What the writer accepts reads back, with every station line.
+        try:
+            again = _hyp.read_archive(out)
+        except ValueError as err:
+            raise AssertionError(f"not read back: {out!r}") from err
         assert len(again["header_minute"]) == len(arc["header_minute"])
+        np.testing.assert_array_equal(again["phase_event"], arc["phase_event"])
         return len(arc["phase_station"]) > 0
 
     def build(d):

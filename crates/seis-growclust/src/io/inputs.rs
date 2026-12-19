@@ -738,6 +738,10 @@ pub fn format_xcor(x: &XcorData) -> String {
         } else {
             'P'
         };
+        // (a `#` in the first column would make it a pair line)
+        if x.station[k].starts_with('#') {
+            s.push(' ');
+        }
         let _ = writeln!(s, "{:>7} {:?} {:?} {ph}", x.station[k], x.dt[k], x.rxcor[k]);
     }
     s
@@ -1085,6 +1089,9 @@ mod tests {
         let mut z = x.clone();
         z.otc[1] = 0.5;
         assert_eq!(format_xcor(&z).matches('#').count(), 3);
+        assert_eq!(parse_xcor(&format_xcor(&z), "x").unwrap(), z);
+        // a long station code that starts with a # does not become a pair line
+        z.station[1] = "#STATION".into();
         assert_eq!(parse_xcor(&format_xcor(&z), "x").unwrap(), z);
         let st = parse_station_list("PAH 39.7 -119.4\nSRV2 39.6 -120.3\n", 1, "x").unwrap();
         let d = x.resolve(&events(), &st).unwrap();

@@ -330,7 +330,8 @@ fn write_minute(minute: f64) -> Result<String, HypoError> {
 /// weight codes and times; and the terminator (a blank one with the
 /// header's event ID if there is none). Output fields (residuals,
 /// weights, the header's statistics) are not written. Values that do not
-/// fit their columns are errors.
+/// fit their columns are errors, and so is a station code that would end
+/// the event or hide its line (blank in columns 1-4, or starting with `$`).
 pub fn write_archive(events: &[ArchiveEvent]) -> Result<String, HypoError> {
     let mut out = String::new();
     for ev in events {
@@ -369,11 +370,22 @@ pub fn write_archive(events: &[ArchiveEvent]) -> Result<String, HypoError> {
                     }
                 })
             };
+            let station = code(&ph.station, 5, "station")?;
+            // ([`read_archive`] ends the event at the one and skips the other)
+            if station.starts_with("    ") || station.starts_with('$') {
+                return Err(format_error(
+                    0,
+                    format!(
+                        "station {:?} is blank in its first 4 columns or starts with $",
+                        ph.station
+                    ),
+                ));
+            }
             let (p_rmk, p_code, p_sec) = reading(&ph.p, 3)?;
             let (s_rmk, s_code, s_sec) = reading(&ph.s, 2)?;
             out.push_str(&format!(
                 "{}{} {}{} {}{}{}{}{:7}{}{} {}{:61}{}\n",
-                code(&ph.station, 5, "station")?,
+                station,
                 code(&ph.network, 2, "network")?,
                 code(&ph.component1, 1, "component")?,
                 code(&ph.channel, 3, "channel")?,
@@ -578,6 +590,17 @@ mod tests {
             f(&mut e[0]);
             assert!(write_archive(&e).is_err());
         };
+        // codes that would read back as the event's end or as a shadow line
+        bad(&|e| e.phases[0].station = String::new());
+        bad(&|e| e.phases[0].station = "    A".into());
+        bad(&|e| e.phases[0].station = "$ABC".into());
+        for name in ["   A", " $ABC", "A$", "\u{a0}   A"] {
+            let mut e = events.clone();
+            e[0].phases[0].station = name.into();
+            let back = read_archive(&write_archive(&e).unwrap()).unwrap();
+            assert_eq!(back[0].phases.len(), e[0].phases.len());
+            assert_eq!(back[0].phases[0].station, name);
+        }
         bad(&|e| e.header.minute += 1.0);
         bad(&|e| e.header.depth = f64::NAN);
         bad(&|e| e.header.latitude = 100.0);

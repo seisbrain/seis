@@ -43,8 +43,6 @@ pub const OUTLIER_SLACK: f64 = 0.5;
 /// Kilometres per degree of the spherical Earth used for inter-event
 /// separations.
 pub const KM_PER_DEGREE: f64 = KM_PER_DEG_HYPODD;
-/// Picks with weights in [0, MIN_PICK_WEIGHT) are never used.
-pub const MIN_PICK_WEIGHT: f64 = 1e-5;
 /// Smallest cell (km) of the neighbour grid; smaller MAXSEP values still
 /// work, with cells larger than MAXSEP.
 const MIN_CELL: f64 = 1e-6;
@@ -309,7 +307,9 @@ fn prepare(
             continue;
         }
         let w = picks.weight[k];
-        if (0.0..MIN_PICK_WEIGHT).contains(&w) || (w > 0.0 && w < config.min_weight) {
+        // As the original (probed, PORTING.md): a pick is used when its
+        // weight is negative (flagged) or at least MINWGHT, weight 0 too.
+        if w >= 0.0 && w < config.min_weight {
             stats.low_weight_picks += 1;
             continue;
         }
@@ -1095,6 +1095,37 @@ mod tests {
         assert_eq!(r.status, vec![1; 8]);
         assert_eq!(r.stats.weakly_linked_events, 8);
         assert!(r.stats.avg_offset.is_nan() && r.stats.max_offset_strong.is_nan());
+    }
+
+    /// A pick of weight 0 is used from MINWGHT 0 on, as by the original
+    /// (probed with ph2dt, PORTING.md); a pair of them weighs 0.
+    #[test]
+    fn zero_weight_picks_are_used_at_min_weight_zero() {
+        let (ev, st, mut pk) = setup(2, 4);
+        let n = pk.len();
+        pk.weight.iter_mut().for_each(|w| *w = 0.0);
+        let cfg = Ph2dtConfig {
+            max_sep: 5.0,
+            min_lnk: 1,
+            min_obs: 1,
+            ..Default::default()
+        };
+        assert_eq!(cfg.min_weight, 0.0);
+        let r = ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap();
+        assert_eq!(r.stats.low_weight_picks, 0);
+        assert_eq!(r.dt.weight, vec![0.0; n / 2]);
+        let r = ph2dt(
+            ev.view(),
+            st.view(),
+            pk.view(),
+            &Ph2dtConfig {
+                min_weight: 1e-9,
+                ..cfg
+            },
+        )
+        .unwrap();
+        assert_eq!(r.stats.low_weight_picks, n);
+        assert!(r.dt.weight.is_empty());
     }
 
     #[test]

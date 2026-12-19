@@ -603,6 +603,58 @@ fn ph2dt_min_obs_above_max_obs_matches_oracle() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Picks of weight 0: ph2dt uses them from MINWGHT 0 on (rows of weight 0
+/// when both picks weigh 0) and drops them for any positive MINWGHT
+/// (PORTING.md). Example 1 with every pick at NCCBR of weight 0, so its
+/// pairs shift the MAXOBS selection of the other stations; the oracle
+/// writes 68 rows at NCCBR with MINWGHT 0 and none with 0.5.
+#[test]
+fn ph2dt_zero_weight_picks_match_oracle() {
+    require!(binary("ph2dt"), "ph2dt binary");
+    let ex = require!(examples(), "HypoDD example data");
+    let dir = scratch("ph2dt-zero");
+    copy(&ex.join("example1"), &dir, &["station.dat", "ph2dt.inp"]);
+    let zero: String = read_file(ex.join("example1/El16.pha"))
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.first() == Some(&"NCCBR") {
+                format!("{} {} 0.000 {}\n", f[0], f[1], f[3])
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    write_file(dir.join("zero.pha"), &zero).unwrap();
+    let mut ctl = parse_ph2dt_inp(&read_file(dir.join("ph2dt.inp")).unwrap()).unwrap();
+    ctl.phase_file = "zero.pha".into();
+    // (MINWGHT, observations, of them at NCCBR) of the oracle.
+    for (min_weight, obs, at_zero) in [(0.0, 2012, 68), (0.5, 988, 0)] {
+        ctl.config.min_weight = min_weight;
+        let inp = format!("zero{min_weight}.inp");
+        write_file(dir.join(&inp), &format_ph2dt_inp(&ctl)).unwrap();
+        let (cmp, unexplained, _) = ph2dt_both(&dir, &inp);
+        eprintln!("MINWGHT {min_weight}: {cmp:?}");
+        assert!(unexplained.is_empty(), "{unexplained:?}");
+        assert_eq!(
+            cmp,
+            DtComparison {
+                common: obs,
+                only_a: 0,
+                only_b: 0,
+                value_mismatches: 0
+            },
+            "MINWGHT {min_weight}"
+        );
+        let rows = read_file(dir.join("dt.ct")).unwrap();
+        let nccbr: Vec<&str> = rows.lines().filter(|l| l.starts_with("NCCBR")).collect();
+        assert_eq!(nccbr.len(), at_zero);
+        assert!(nccbr.iter().all(|l| l.split_whitespace().nth(3) == Some("0.0000")));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// MINOBS above MAXOBS without flagged picks, and its strong neighbours:
 /// the original tests MINOBS, and counts strong neighbours, on the
 /// observations a pair could take before the MAXOBS cap. Ten events on a

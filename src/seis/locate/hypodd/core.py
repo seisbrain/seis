@@ -211,7 +211,8 @@ def ph2dt_differential_times_arrays(
     observations a pair could take before the ``max_observations`` cap, so with
     ``min_observations`` above ``max_observations`` pairs keep fewer than
     ``min_observations``. Picks with weights below ``min_weight`` (but not negative) are
-    not used.
+    not used; at the default 0, picks of weight 0 are used, as by the original (a pair
+    of them weighs 0, which `relocate()` does not use).
 
     Following the user guide, delay times larger than the inter-event travel time at
     4000 m/s (P) or 2300 m/s (S) plus 0.5 s are removed as outliers:

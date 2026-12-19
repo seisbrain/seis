@@ -5,3 +5,4 @@
 ### Fixed
 
 - In an iteration set with any cutoff on (WRCC, WDCC, WRCT or WDCT), `seis.locate.hypodd` now removes the data of either type whose weight is below 1e-5 for the rest of the run, as the original does. Before, it removed them only within the data type of a residual cutoff.
+- `seis.locate.hypodd.ph2dt_differential_times` uses picks of weight 0 at the default `min_weight` of 0, as ph2dt does: their pairs take places among the `max_observations` of a pair and count as links. Before, picks with weights below 1e-5 were never used.

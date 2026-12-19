@@ -196,7 +196,6 @@ Where seis does not follow this page. Each is open for a decision unless it says
 
 | Interface | Departure |
 |---|---|
-| `sio.read_grid`, `sio.write_grid` | NonLinLoc grid values stay in the grid type's units (`attrs["units"]`: km/s for `VELOCITY`, s/km for `SLOWNESS`, km for `DEPTH` and `LENGTH`, ...; `PROB_DENSITY`, `LIKELIHOOD` and angle grids have none); coordinates are m, and `sio.read_velocity_model` converts to m/s |
 | `octo.associate_arrays` (`station_z`, `zlim`, `z`), `nll.locate_arrays` (`hypocenter`), `hdd.travel_times` (`source_z`, `receiver_z`), the `x, y, z` centroid offsets of `grow` and `hdd` | `z` is positive down |
 | `grow.relocate` | the horizontal uncertainty states no confidence level |
 | `hypo.locate` | the horizontal uncertainty (Hypoinverse's ERH, the largest horizontal one-sigma error) is labelled 68.27 %, a level for one quantity: as a circle it holds 39.3–68.3 % in two dimensions, depending on the ellipse's shape |

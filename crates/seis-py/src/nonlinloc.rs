@@ -1241,6 +1241,17 @@ fn parse_hyp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyList>> {
     let events = py.detach(|| rs_parse_hyp(text)).map_err(value_error)?;
     let out = PyList::empty(py);
     for e in events {
+        // TRANSFORM GLOBAL's x and y are degrees, not km: they cannot be
+        // read as lengths.
+        if let Some((_, t)) = e.text.iter().find(|(k, _)| k == "TRANSFORM")
+            && t.split_whitespace().next() == Some("GLOBAL")
+        {
+            return Err(value_error(format!(
+                "hyp TRANSFORM {}: x and y are degrees in a GLOBAL transform; \
+                 only projected transforms (x and y in km) are supported",
+                t.trim()
+            )));
+        }
         let d = PyDict::new(py);
         d.set_item("file_root", &e.file_root)?;
         d.set_item("status", &e.status)?;

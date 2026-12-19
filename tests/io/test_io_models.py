@@ -288,15 +288,15 @@ def test_grid_header_is_not_a_growclust_model():
 def _write_model_grids(folder: Path, model: xr.Dataset, p_type: str = "SLOW_LEN"):
     vp = model["vp"].astype("float32")
     spacing = vp.attrs["spacing"][0]
-    # (the model is m/s and m; NonLinLoc's types are km/s, s/km, ...)
-    km_s = vp / 1000
+    # (grids hold SI values: the writer converts them to the km/s, s/km,
+    # ... of NonLinLoc's types)
     values = {
         "SLOW_LEN": spacing / vp,
-        "VELOCITY": km_s,
+        "VELOCITY": vp,
         "VELOCITY_METERS": vp,
-        "SLOWNESS": 1 / km_s,
-        "VEL2": km_s * km_s,
-        "SLOW2": 1 / (km_s * km_s),
+        "SLOWNESS": 1 / vp,
+        "VEL2": vp * vp,
+        "SLOW2": 1 / (vp * vp),
         "SLOW2_METERS": 1 / (vp * vp),
     }[p_type]
     agrid.write_grid(

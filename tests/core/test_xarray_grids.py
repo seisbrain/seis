@@ -15,6 +15,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from seis._seis import common as _common
 
+import seis.io as sio
 import seis.locate.nonlinloc as nll
 from seis.core import grid as G
 from seis.core.proj import Projection
@@ -100,7 +101,7 @@ class TestMakeAndCheck:
         da = G.make_grid(data, origin=ORIGIN, spacing=SPACING, grid_type="VELOCITY")
         assert da.dims == ("x", "y", "depth") and np.shares_memory(da.data, data)
         assert not da.data.flags.writeable and data.flags.writeable
-        assert da.attrs["spacing"] == SPACING and da.attrs["units"] == "km/s"
+        assert da.attrs["spacing"] == SPACING and da.attrs["units"] == "m/s"
         assert da["depth"].attrs == {"units": "m", "positive": "down"}
         assert da["x"].attrs == {"units": "m"}
         np.testing.assert_array_equal(da["y"].values, 2.0 + np.arange(5))
@@ -481,10 +482,59 @@ def test_time_dataset_checks_its_angles():
 
 class TestFiles:
     @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize(
+        ("grid_type", "power"),
+        [
+            ("VELOCITY", 1),
+            ("SLOWNESS", -1),
+            ("VEL2", 2),
+            ("SLOW2", -2),
+            ("DEPTH", 1),
+            ("LENGTH", 1),
+        ],
+    )
+    def test_km_files_are_si_in_memory(self, tmp_path, dtype, grid_type, power):
+        """Grid types whose files are in km hold SI values: converted as
+        they are written and read (a copy in the file's float type, never
+        mapped), a round trip within its two roundings."""
+        si = linear(dtype, grid_type=grid_type) + 1.0  # (no zeros)
+        si = si.assign_attrs(linear(dtype, grid_type=grid_type).attrs)
+        root = G._write_grid(si, tmp_path / "g.P.mod")
+        raw = np.fromfile(root.with_name("g.P.mod.buf"), dtype=dtype)
+        f = 1000.0 ** abs(power)
+        exact = si.values.astype(np.float64).ravel()
+        want = (exact * f if power < 0 else exact / f).astype(dtype)
+        np.testing.assert_array_equal(raw, want)  # the file's km units
+        for mmap in (True, False):
+            back = G._read_grid(root, mmap=mmap)
+            assert not is_mapped(back.data) and back.dtype == dtype
+            assert not back.data.flags.writeable
+            assert back.attrs["units"] == si.attrs["units"]
+            np.testing.assert_array_max_ulp(back.values, si.values, maxulp=2)
+        assert G.grid_header(back) == root.with_name("g.P.mod.hdr").read_text()
+
+    def test_km_velocities_read_exactly(self, tmp_path):
+        """A float32 km/s file reads as the float32 nearest each value times
+        1000; `seis.io.read_velocity_model` converts the file's values in
+        float64, as before."""
+        km_s = linear(np.float32, grid_type="VELOCITY_METERS") + 3.0
+        km_s = km_s.assign_attrs(linear(grid_type="VELOCITY_METERS").attrs)
+        root = G._write_grid(km_s, tmp_path / "m.P.mod")
+        hdr = root.with_name("m.P.mod.hdr")
+        hdr.write_text(hdr.read_text().replace("VELOCITY_METERS", "VELOCITY"))
+        back = G._read_grid(root)
+        assert back.attrs["grid_type"] == "VELOCITY" and back.dtype == np.float32
+        exact = km_s.values.astype(np.float64) * 1000.0
+        np.testing.assert_array_equal(back.values, exact.astype(np.float32))
+        model = sio.read_velocity_model(root)
+        np.testing.assert_array_equal(model["vp"].values, exact)
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
     @pytest.mark.parametrize("mmap", [True, False])
     def test_model_files_round_trip(self, tmp_path, dtype, mmap):
         """R8: model grids are 3D, also with nx = 2 (NonLinLoc's 2D mode)."""
-        for da in (linear(dtype), linear(dtype).isel(x=slice(0, 2))):
+        model = linear(dtype, grid_type="VELOCITY_METERS")
+        for da in (model, model.isel(x=slice(0, 2))):
             root = G._write_grid(da, tmp_path / "model.P.mod.hdr")
             assert root == tmp_path / "model.P.mod"
             back = G._read_grid(tmp_path / "model.P.mod.buf", mmap=mmap)
@@ -842,19 +892,20 @@ def test_header_text_never_crashes(text):
 @pytest.mark.parametrize(
     ("grid_type", "units"),
     [
-        ("VEL2", "km²/s²"),
-        ("SLOW2", "s²/km²"),
+        ("VELOCITY", "m/s"),
+        ("SLOWNESS", "s/m"),
+        ("VEL2", "m²/s²"),
+        ("SLOW2", "s²/m²"),
         ("SLOW2_METERS", "s²/m²"),
         ("MISFIT", "s"),
         ("SSST_TIMECORR", "s"),
-        ("DEPTH", "km"),
-        ("LENGTH", "km"),
+        ("DEPTH", "m"),
+        ("LENGTH", "m"),
     ],
 )
 def test_grid_types_name_their_units(grid_type, units):
-    """Every grid type with a physical unit names the units of its values
-    (docs/about/conventions.qmd, Known departures: grid values keep
-    NonLinLoc's)."""
+    """Every grid type with a physical unit names the SI units of its values
+    (docs/about/conventions.qmd, Units), whatever its file holds."""
     data = np.zeros((2, 2, 2), dtype=np.float32)
     da = G.make_grid(data, origin=ORIGIN, spacing=SPACING, grid_type=grid_type)
     assert da.attrs["units"] == units

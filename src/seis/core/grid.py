@@ -20,12 +20,15 @@ location PDFs) is a DataArray that follows one convention, checked by
   round. A unit-step ``isel``/``sel`` keeps a valid grid; a strided or
   resampled selection does not (rebuild it with `make_grid()`).
 - **Values** are float32 or float64 numpy arrays (no dask), used without a
-  copy; any strides are accepted, in the units of the grid type
-  (NonLinLoc's: ``TIME`` s, ``VELOCITY_METERS`` m/s, the 3D velocity models
-  of `seis.core.velocity`; a ``VELOCITY`` file is km/s), named by
-  ``attrs["units"]``: the one exception to seis's SI units, so that file
-  values are mapped without a copy (`seis.io.read_velocity_model()`
-  returns m/s). Angle grids hold NonLinLoc's packed float32 angle words.
+  copy; any strides are accepted. They are SI, named by ``attrs["units"]``
+  (``TIME`` s; ``VELOCITY`` and ``VELOCITY_METERS`` m/s, the 3D velocity
+  models of `seis.core.velocity`; ``SLOWNESS`` s/m; ``DEPTH`` and
+  ``LENGTH`` m), whatever the file holds: the grid types whose NonLinLoc
+  files are in km (``VELOCITY``, ``SLOWNESS``, ``VEL2``, ``SLOW2``,
+  ``DEPTH``, ``LENGTH``) are converted as they are read, a copy in the
+  file's float type, and back as they are written. Every other type is
+  memory-mapped as the file holds it. Angle grids hold NonLinLoc's packed
+  float32 angle words.
 - **attrs**: ``grid_type`` (one of `GRID_TYPES`), ``spacing``,
   ``projection`` (the lossless text of `~~seis.core.proj.Projection`,
   see `projection_of()`), ``nll_transform`` (NonLinLoc's ``TRANSFORM``
@@ -89,19 +92,30 @@ DIMS_2D = ("distance", "depth")
 _TWO_D = ("TIME2D", "ANGLE2D", "INCLINATION2D")
 _SOURCE_TYPES = ("TIME", "TIME2D", "ANGLE", "ANGLE2D", "INCLINATION", "INCLINATION2D")
 _UNITS = {
-    "VELOCITY": "km/s",
+    "VELOCITY": "m/s",
     "VELOCITY_METERS": "m/s",
-    "SLOWNESS": "s/km",
+    "SLOWNESS": "s/m",
     "SLOW_LEN": "s",
-    "VEL2": "km²/s²",
-    "SLOW2": "s²/km²",
+    "VEL2": "m²/s²",
+    "SLOW2": "s²/m²",
     "SLOW2_METERS": "s²/m²",
     "TIME": "s",
     "TIME2D": "s",
     "MISFIT": "s",
     "SSST_TIMECORR": "s",
-    "DEPTH": "km",
-    "LENGTH": "km",
+    "DEPTH": "m",
+    "LENGTH": "m",
+}
+#: The grid types whose NonLinLoc files are not SI: the power of 1000 that
+#: turns a file value into the grid's SI value (km/s to m/s is 1, s/km to
+#: s/m is -1, ...).
+_FILE_POWERS = {
+    "VELOCITY": 1,
+    "SLOWNESS": -1,
+    "VEL2": 2,
+    "SLOW2": -2,
+    "DEPTH": 1,
+    "LENGTH": 1,
 }
 _DTYPES = {"FLOAT": np.dtype("<f4"), "DOUBLE": np.dtype("<f8")}
 _REBUILD = "rebuild the grid with seis.core.grid.make_grid"
@@ -719,6 +733,17 @@ def grid_header(grid: xr.DataArray) -> str:
     )
 
 
+def _scaled(values: np.ndarray, power: int) -> np.ndarray:
+    """``values`` times ``1000 ** power``, a copy in their float type,
+    computed in float64: a float32 times 1000 or 10^6 is exact there, so it
+    is rounded once, to the float32 nearest the exact product; a quotient
+    is within one unit in the last place."""
+    factor = 1000.0 ** abs(power)
+    v = np.asarray(values, dtype=np.float64)
+    out = v * factor if power > 0 else v / factor
+    return out.astype(values.dtype)
+
+
 def _root(path) -> Path:
     path = Path(path)
     if path.suffix in (".hdr", ".buf"):
@@ -729,6 +754,9 @@ def _root(path) -> Path:
 def _write(root: Path, da: xr.DataArray) -> None:
     check_grid(da)
     values, origin, spacing, source = _header_args(da)
+    power = _FILE_POWERS.get(da.attrs["grid_type"])
+    if power is not None:
+        values = _scaled(values, -power)
     _common.write_grid_files(
         str(root),
         values,
@@ -746,8 +774,11 @@ def _write_grid(grid, path) -> Path:
     (`seis.io.write_grid()`, format ``nonlinloc.grid``); the header is in
     the files' km.
 
-    Values are written as they are stored (float32 as ``FLOAT``, float64 as
-    ``DOUBLE``), streamed from any strides without a copy of the grid. Each
+    Values are written in their float type (float32 as ``FLOAT``, float64
+    as ``DOUBLE``), streamed from any strides without a copy of the grid;
+    the grid types whose files are in km (``VELOCITY`` km/s, ``SLOWNESS``,
+    ``VEL2``, ``SLOW2``, ``DEPTH``, ``LENGTH``) are converted from SI first,
+    a copy (see the module docstring). Each
     file is written to a temporary file and renamed over the old one, so a
     grid read from ``root`` (memory-mapped) can be written back to it, and
     grids that still map the old files keep their values (on Windows this
@@ -811,7 +842,12 @@ def _remove_angles(aroot: Path) -> None:
         aroot.with_name(aroot.name + ".buf").unlink(missing_ok=True)
 
 
-def _read_one(root: Path, mmap: bool, phase: str | None) -> xr.DataArray:
+def _read_one(
+    root: Path, mmap: bool, phase: str | None, file_units: bool = False
+) -> xr.DataArray:
+    """One grid file pair as a DataArray. ``file_units`` keeps the values
+    in the file's units (for a reader that converts them itself; the units
+    attr is then not theirs)."""
     hdr = root.with_name(root.name + ".hdr")
     buf = root.with_name(root.name + ".buf")
     h = _common.parse_grid_header(hdr.read_text())
@@ -831,6 +867,9 @@ def _read_one(root: Path, mmap: bool, phase: str | None) -> xr.DataArray:
     if grid_type.startswith("ANGLE") and data.dtype != np.float32:
         # DOUBLE angle files hold the packed float words as doubles
         data = data.astype(np.float32)
+    power = _FILE_POWERS.get(grid_type)
+    if power is not None and not file_units:
+        data = _scaled(data, power)
     origin, spacing = h["origin"], h["spacing"]
     attrs = {}
     if grid_type in _TWO_D:
@@ -880,7 +919,8 @@ def _read_grid(path, *, mmap: bool = True, phase: str | None = None):
     """
     Read a NonLinLoc grid (``<root>.hdr`` and ``<root>.buf``) as a DataArray
     (`seis.io.read_grid()`, format ``nonlinloc.grid``); the header's km
-    become metres.
+    become metres, and the values of the grid types whose files are in km
+    become SI, a copy (see the module docstring).
 
     A travel-time grid ``<root>.time`` with an angle grid ``<root>.angle``
     next to it is returned as a Dataset with ``time`` and (packed)
@@ -894,9 +934,9 @@ def _read_grid(path, *, mmap: bool = True, phase: str | None = None):
         Memory-map the values: a read-only array mapped from the ``.buf``
         file (nothing is read until used; on Linux and macOS no file stays
         open, on Windows each map holds a file handle, so any number of grids
-        can be mapped). Otherwise they are read into memory. A mapped file can
-        still be replaced by `_write_grid()`, but not truncated or overwritten
-        in place.
+        can be mapped). Otherwise they are read into memory, as are the
+        values converted to SI. A mapped file can still be replaced by
+        `_write_grid()`, but not truncated or overwritten in place.
     phase : str, optional
         Labels time and angle grids; by default it is taken from file names
         of the form ``<model>.<phase>.<station>.time``.

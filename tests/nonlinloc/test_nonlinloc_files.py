@@ -98,6 +98,18 @@ def test_hyp():
     assert nll.io.read_hyp(text="") == []
 
 
+def test_hyp_with_a_global_transform_is_refused():
+    """A GLOBAL transform's x and y are degrees: read as km they would be
+    scaled by 1000, so the file is refused, naming the transform."""
+    line = next(t for t in HYP.splitlines() if t.startswith("TRANSFORM"))
+    text = HYP.replace(line, "TRANSFORM  GLOBAL")
+    with pytest.raises(ValueError, match="TRANSFORM GLOBAL"):
+        nll.io.read_hyp(text=text)
+    # the second of two events
+    with pytest.raises(ValueError, match="TRANSFORM GLOBAL"):
+        nll.io.read_hyp(text=HYP + text)
+
+
 def test_hyp_maximum_likelihood_and_sed_lines_in_metres():
     """The MAXIMUM_LIKELIHOOD depth and the SED_Origin errors, which
     NonLinLoc writes in km, are read in m like every other length

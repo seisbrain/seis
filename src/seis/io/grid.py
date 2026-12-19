@@ -41,10 +41,11 @@ def read_grid(path, *, mmap: bool = True, phase: str | None = None):
 
     A travel-time grid ``<root>.time`` with an angle grid ``<root>.angle``
     next to it is returned as a Dataset with ``time`` and (packed)
-    ``angles``. Coordinates, spacings and the source are in metres; the
-    values are the file's, in the units of the grid type
-    (``attrs["units"]``; e.g. km/s for ``VELOCITY``), as they are mapped
-    without a copy.
+    ``angles``. Coordinates, spacings and the source are in metres, and
+    the values are SI (``attrs["units"]``): the grid types whose files are
+    in km (``VELOCITY`` km/s, ``SLOWNESS`` s/km, ``VEL2``, ``SLOW2``,
+    ``DEPTH`` and ``LENGTH``) are converted as they are read, a copy in the
+    file's float type; every other type is the file's values.
 
     Parameters
     ----------
@@ -55,7 +56,8 @@ def read_grid(path, *, mmap: bool = True, phase: str | None = None):
         file (nothing is read until used; on Linux and macOS no file stays
         open, on Windows each map holds a file handle). A mapped file can
         still be replaced by `write_grid()`, but not truncated or overwritten
-        in place. Otherwise the values are read into memory.
+        in place. Otherwise the values are read into memory, as are the
+        values converted to SI.
     phase : str, optional
         Labels time and angle grids; by default taken from names like
         ``<model>.<phase>.<station>.time``.
@@ -84,10 +86,12 @@ def write_grid(grid: xr.DataArray | xr.Dataset, path) -> None:
     """
     Write a grid to ``<root>.hdr`` and ``<root>.buf``, each atomically.
 
-    Values are written as they are stored (float32 as ``FLOAT``, float64 as
-    ``DOUBLE``), streamed without a copy, so they must be in the units of
-    the grid type (``attrs["units"]``; e.g. km/s for ``VELOCITY``);
-    coordinates are metres, the header holds the files' km.
+    Values are SI (``attrs["units"]``) and written in their float type
+    (float32 as ``FLOAT``, float64 as ``DOUBLE``), streamed without a copy;
+    the grid types whose files are in km (``VELOCITY`` km/s, ``SLOWNESS``
+    s/km, ``VEL2``, ``SLOW2``, ``DEPTH`` and ``LENGTH``) are converted to
+    the file's units first, a copy. Coordinates are metres, the header holds
+    the files' km.
     Each file is written to a temporary file and renamed over the old one,
     so a grid read from ``path`` (memory-mapped) can be written back to it
     (on Windows this needs POSIX rename semantics: NTFS, Windows 10 1607 or

@@ -5,5 +5,5 @@
 
 ### Fixed
 
-- `seis.greens.wholespace` places S at its true time. It put each far-field pulse on the nearest sample, up to half a sample off, which @F@. The errors of finite sources now fall with the square of the sampling interval instead of in proportion to it.
+- `seis.greens.wholespace` places S at its true time. It put each far-field pulse on the nearest sample, up to half a sample off. At 50 Hz and below 5 Hz, seismograms were up to 9.6 % of their peak off the exact solution for a 0.2 s triangle and 8.5 % for a 0.5 s boxcar; they are now within 1.8 % and 1.5 %. The errors of finite sources now fall with the square of the sampling interval instead of in proportion to it.
 - Velocity and acceleration seismograms of `seis.greens` keep their amplitude. They were central differences of the displacement, which lost 6.5 % (velocity) and 12.6 % (acceleration) at a tenth of the sampling rate, and 36 % and 59 % at the default `max_frequency` of `hspec96` and `qseis`. They now follow the derivatives of the source time function. The velocity of a step source is still a central difference.

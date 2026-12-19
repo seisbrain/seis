@@ -8,14 +8,14 @@
 //! moment sum to 1 exactly and the static displacement is kept.
 //!
 //! Velocity and acceleration are the step response convolved with the
-//! derivatives of dM/dt, so they have weights of their own, as exact as
-//! those of the displacement: the same difference of the derivative of M
-//! over the sample's interval, where that derivative is continuous. Where
-//! it jumps (a boxcar's corners), the jump falls between two samples, and
-//! a difference over one interval would put it on the nearest; a second
-//! (third) central difference of the continuous function below it,
-//! divided by dt (dt²), shares it between them in proportion, which keeps
-//! its time. For a step this is the central difference of the trace,
+//! derivatives of dM/dt, so they have weights of their own: the same
+//! difference over the sample's interval, of dM/dt for velocity, where
+//! that is continuous (a triangle, Brune's). Where the function to
+//! difference jumps (a boxcar's corners), the jump falls between two
+//! samples, and a difference over one interval would put it on the
+//! nearest; a second (third) central difference of the continuous
+//! function below it, divided by dt (dt²), shares it between them in
+//! proportion, which keeps its time. For a step this is the central difference of the trace,
 //! `(u[k + 1] - u[k - 1]) / 2 dt`, and for acceleration
 //! `(u[k + 1] - 2 u[k] + u[k - 1]) / dt²`.
 
@@ -113,15 +113,10 @@ impl Stf {
         }
     }
 
-    /// The order of the highest derivative of M that is continuous, or
-    /// jumps only at the origin time, where a jump is on a sample (at
-    /// most 2, the most [`Stf::weights`] needs).
+    /// The order of the highest derivative of M that is continuous: 1
+    /// where that is the rate, else 0.
     fn smoothness(&self) -> usize {
-        match self {
-            Self::Brune(_) => 2,
-            Self::Triangle(_) => 1,
-            _ => 0,
-        }
+        usize::from(matches!(self, Self::Triangle(_) | Self::Brune(_)))
     }
 
     /// Derivative `order` (at most [`Stf::smoothness`]) of M at `t` (s
@@ -147,14 +142,12 @@ impl Stf {
                 }
             }
             Self::Brune(d) => {
-                let per_tau = 2.0 * std::f64::consts::PI / d;
-                let x = t * per_tau;
-                match order {
-                    0 if x >= BRUNE_CUT => 1.0,
-                    0 => 1.0 - (1.0 + x) * (-x).exp(),
-                    _ if x >= BRUNE_CUT => 0.0,
-                    1 => per_tau * x * (-x).exp(),
-                    _ => per_tau * per_tau * (1.0 - x) * (-x).exp(),
+                let x = t * 2.0 * std::f64::consts::PI / d;
+                match (order, x >= BRUNE_CUT) {
+                    (0, true) => 1.0,
+                    (0, false) => 1.0 - (1.0 + x) * (-x).exp(),
+                    (_, true) => 0.0,
+                    (_, false) => 2.0 * std::f64::consts::PI / d * x * (-x).exp(),
                 }
             }
             Self::Rate { values, dt } => {
@@ -342,25 +335,27 @@ mod tests {
     fn derivatives_in_the_band() {
         let dt = 0.02;
         let rate = [1.0, 3.0, 2.0, 0.5].map(|v| v / (6.5 * 0.07)).to_vec();
+        // The corners alias (by at most 0.0063 for the first three, from
+        // their spectra); a step keeps its central difference's gain.
         for (stf, worst) in [
-            (Stf::Triangle(0.313), [0.001, 0.02]),
-            (Stf::Brune(0.5), [0.001, 0.02]),
-            (Stf::Boxcar(0.313), [0.02, 0.04]),
+            (Stf::Triangle(0.313), 0.007),
+            (Stf::Brune(0.5), 0.007),
+            (Stf::Boxcar(0.313), 0.007),
             (
                 Stf::Rate {
                     values: rate,
                     dt: 0.07,
                 },
-                [0.02, 0.04],
+                0.02,
             ),
             (
                 Stf::History {
                     values: vec![0.0, 2.0, -1.0, 3.0],
                     dt: 0.07,
                 },
-                [0.02, 0.04],
+                0.02,
             ),
-            (Stf::Step, [0.07, 0.04]),
+            (Stf::Step, 0.07),
         ] {
             let u = stf.weights(dt, 0).unwrap();
             for order in [1, 2] {
@@ -380,7 +375,7 @@ mod tests {
                     let misfit = (got.0 - want.0).hypot(got.1 - want.1);
                     let size = omega.powi(order as i32);
                     assert!(
-                        misfit < worst[order - 1] * size,
+                        misfit < worst * size,
                         "{stf:?} {order} {f}: {misfit} of {size}"
                     );
                 }
@@ -405,7 +400,7 @@ mod tests {
     fn invalid_functions() {
         assert!(Stf::Step.weights(0.1, 3).is_err());
         assert!(Stf::Step.weights(1e-200, 2).is_err());
-        assert!(Stf::Step.weights(f64::from_bits(1)).is_err());
+        assert!(Stf::Step.weights(f64::from_bits(1), 0).is_err());
         let bad = |s: Stf| s.weights(0.1, 0).is_err();
         assert!(bad(Stf::Triangle(0.0)));
         assert!(bad(Stf::Boxcar(f64::NAN)));

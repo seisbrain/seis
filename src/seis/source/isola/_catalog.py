@@ -20,7 +20,7 @@ from seis.core._keys import obsplus_schema
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
-from seis.core.select import reference_origins
+from seis.core.select import usable_origins
 from seis.core.stations import StationLookup, split_positions
 from seis.source.isola._warnings import (
     EventSkippedWarning,
@@ -71,16 +71,13 @@ def origins(tables: T.EventTables) -> pd.DataFrame:
     The reference origin of each event with a time, latitude, longitude
     and depth (m); the others are left out with one `EventSkippedWarning`.
     """
-    ref = reference_origins(tables)
-    ok = ref["found"].to_numpy() & ref["time"].notna().to_numpy()
-    for col in ("latitude", "longitude", "depth"):
-        ok &= np.isfinite(ref[col].to_numpy(dtype=np.float64))
+    ref, usable, _ = usable_origins(tables)
     aw.warn_events(
         EventSkippedWarning,
         "have no reference origin with a time, position and depth",
-        ref.loc[~ok, "event_id"],
+        ref.loc[~usable, "event_id"],
     )
-    return ref[ok].reset_index(drop=True)
+    return ref[usable].reset_index(drop=True)
 
 
 def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None:

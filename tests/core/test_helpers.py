@@ -20,6 +20,7 @@ from seis.core import _checks as checks
 from seis.core import geo, select, times
 from seis.core import tables as T
 from seis.core import warnings as aw
+from seis.core._events import reference_origin
 from seis.core._params import Defaults, reject_unknown
 
 
@@ -148,6 +149,52 @@ class TestSelect:
         bare = select.reference_origins(T.to_tables({"events": events}))
         assert bare["event_id"].tolist() == ["a", "c", "b"]
         assert not bare["found"].any() and bare["latitude"].isna().all()
+
+    def test_usable_origins(self):
+        """The reference origins, and which lack a required column: NaT,
+        NaN and infinite values, and all of them without an origin."""
+        origins = pd.DataFrame(
+            {
+                "event_id": ["a", "b", "c", "d"],
+                "resource_id": ["a1", "b1", "c1", "d1"],
+                "time": pd.to_datetime(["2024-01-01", None, "2024-01-01"] * 2)[:4],
+                "latitude": [1.0, 1.0, np.inf, 1.0],
+                "longitude": 2.0,
+                "depth": [3.0, 3.0, 3.0, np.nan],
+            }
+        )
+        events = pd.DataFrame({"event_id": ["d", "none", "c", "b", "a"]})
+        t = T.to_tables({"events": events, "origins": origins})
+        ref, usable, missing = select.usable_origins(t)
+        pd.testing.assert_frame_equal(ref, select.reference_origins(t))
+        assert usable.tolist() == [False, False, False, False, True]
+        assert {k: np.flatnonzero(m).tolist() for k, m in missing.items()} == {
+            "time": [1, 3],
+            "latitude": [1, 2],
+            "longitude": [1],
+            "depth": [0, 1],
+        }
+        _, usable, missing = select.usable_origins(t, ("latitude",))
+        assert usable.tolist() == [True, False, False, True, True]
+        assert list(missing) == ["latitude"]
+
+    @pytest.mark.parametrize("wanted", ["other", "unknown"])
+    def test_preferred_ids_are_looked_up_in_the_event(self, wanted):
+        """A preferred origin id that names another event's origin, or
+        none, counts as not given: the event's last origin is used, in
+        tables and in the oracle wrappers (ObsPy's ``preferred_origin()``
+        follows the id to the other event)."""
+        a, b, other = (
+            ev.Origin(time=UTCDateTime(i), latitude=i, longitude=i) for i in range(3)
+        )
+        rid = other.resource_id if wanted == "other" else "smi:local/unknown"
+        first = ev.Event(origins=[a, b], preferred_origin_id=rid)
+        catalog = ev.Catalog(events=[first, ev.Event(origins=[other])])
+        if wanted == "other":
+            assert first.preferred_origin() is other
+        ref = select.reference_origins(T.to_tables(catalog))
+        assert ref["latitude"].tolist() == [1.0, 2.0]
+        assert reference_origin(first) is b
 
     def test_event_picks_and_offsets(self, small_synthetic):
         """Picks sorted by event row, each event's in table order, with

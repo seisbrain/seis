@@ -25,6 +25,8 @@ import xarray as xr
 from scipy.stats import chi2
 
 from seis.core import tables as T
+from seis.core._events import reference_origin
+from seis.core._keys import id_string
 from seis.core._relative import check_differential_times, event_numbers, station_codes
 from seis.core.stations import (
     StationsLike,
@@ -66,29 +68,15 @@ def _value(v) -> float:
     return float(v) if np.isfinite(v) else 0.0
 
 
-def _rid(value) -> str:
-    """The id string of an ObsPy resource identifier ("" for None)."""
-    return "" if value is None else str(getattr(value, "id", value))
-
-
 def _finite(value) -> float:
     """A float, NaN for None."""
     return np.nan if value is None else float(value)
 
 
-def _reference_origin(event):
-    """The preferred origin of an ObsPy event, else its last one."""
-    pid = _rid(event.preferred_origin_id)
-    for o in event.origins:
-        if pid and _rid(o.resource_id) == pid:
-            return o
-    return event.origins[-1] if event.origins else None
-
-
 def _magnitude(event) -> float:
-    pid = _rid(event.preferred_magnitude_id)
+    pid = id_string(event.preferred_magnitude_id)
     for m in event.magnitudes:
-        if pid and _rid(m.resource_id) == pid:
+        if pid and id_string(m.resource_id) == pid:
             return _finite(m.mag)
     return _finite(event.magnitudes[-1].mag) if event.magnitudes else np.nan
 
@@ -107,7 +95,7 @@ def _events(catalog, numbers: dict[str, int], datum: float):
     rows, objects = [], {}
     # event_numbers lists the events in catalog order.
     for event_id, event in zip(numbers, T.events_of(catalog), strict=True):
-        o = _reference_origin(event)
+        o = reference_origin(event)
         if o is None or o.time is None:
             continue
         values = [_finite(o.latitude), _finite(o.longitude), _finite(o.depth)]
@@ -174,10 +162,10 @@ def _phase_file(events, objects, codes) -> tuple[str, int]:
     for e in events.itertuples():
         text.append(_phase_header(e))
         event, origin = objects[e.Index]
-        arrivals = {_rid(a.pick_id): a for a in origin.arrivals}
+        arrivals = {id_string(a.pick_id): a for a in origin.arrivals}
         seen, ids = set(), set()
         for pick in event.picks:
-            rid = _rid(pick.resource_id)
+            rid = id_string(pick.resource_id)
             if rid in ids:
                 continue
             ids.add(rid)

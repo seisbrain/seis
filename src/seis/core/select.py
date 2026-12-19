@@ -32,8 +32,10 @@ from seis.core.times import seconds_since
 def preferred_origins(tables) -> pd.DataFrame:
     """
     One origin per event that has any: the preferred one, else the last
-    one listed (as ``Event.preferred_origin`` falls back in obsplus), in
-    the order of the events table. The index is the event id.
+    one listed, in the order of the events table. The index is the event
+    id. The preferred id is looked up among the event's own origins: one
+    that names none of them (an id of another event's origin too, which
+    ObsPy's ``Event.preferred_origin`` follows) counts as not given.
     """
     origins = tables.origins
     if not len(origins):
@@ -74,6 +76,40 @@ def reference_origins(tables) -> pd.DataFrame:
     out["event_id"] = ids.to_numpy()
     out["found"] = pos >= 0
     return out
+
+
+def usable_origins(
+    tables, require=("time", "latitude", "longitude", "depth")
+) -> tuple[pd.DataFrame, np.ndarray, dict[str, np.ndarray]]:
+    """
+    The reference origin of each event (`reference_origins()`) and whether
+    a program can use it.
+
+    Parameters
+    ----------
+    tables : seis.core.tables.EventTables
+        The event tables.
+    require : tuple of str
+        The columns an origin needs: a time (not NaT) and finite numbers.
+
+    Returns
+    -------
+    origins : pandas.DataFrame
+        `reference_origins()`: one row per event, in the events' order.
+    usable : numpy.ndarray
+        Whether each has every column of ``require`` (bool).
+    missing : dict of numpy.ndarray
+        For each column of ``require``, the rows that lack it (bool): all
+        of them for an event without an origin.
+    """
+    origins = reference_origins(tables)
+    missing = {
+        name: np.isnat(origins[name].to_numpy(dtype="datetime64[ns]"))
+        if name == "time"
+        else ~np.isfinite(origins[name].to_numpy(dtype=np.float64))
+        for name in require
+    }
+    return origins, ~np.logical_or.reduce(list(missing.values())), missing
 
 
 FIRST_ARRIVALS = {"P": "P", "p": "P", "S": "S", "s": "S"} | {
@@ -520,4 +556,5 @@ __all__ = [
     "reference_origins",
     "relative_seconds",
     "seed_ids",
+    "usable_origins",
 ]

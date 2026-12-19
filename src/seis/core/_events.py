@@ -48,11 +48,17 @@ PICK_COLUMNS = [
 
 
 def reference_origin(event: Event) -> Origin | None:
-    """Return the preferred origin of an event, else its last origin."""
-    origin = event.preferred_origin()
-    if origin is None and event.origins:
-        origin = event.origins[-1]
-    return origin
+    """
+    The event's preferred origin if it is one of the event's own origins
+    (by id), else its last origin, None without any: ObsPy's
+    ``preferred_origin`` follows the id to any origin in memory, even
+    another event's.
+    """
+    want = id_string(event.preferred_origin_id)
+    for origin in event.origins:
+        if want and id_string(origin.resource_id) == want:
+            return origin
+    return event.origins[-1] if event.origins else None
 
 
 def _none(values) -> list:

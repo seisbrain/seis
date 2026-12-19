@@ -9,3 +9,8 @@
 - `seis.test.test()` reports each check's time in a `duration` column, and the total in `attrs["duration"]` (both were `seconds`).
 - Every resource id seis makes follows `smi:local/seis/<program>/<kind>/<id>`, as the Conventions page says. The ids that tables and catalogs fill in name the program `tables` (`smi:local/seis/tables/pick/...`, `smi:local/seis/tables/event/<digest>` for an event without an id; were `smi:local/seis/pick/...` and `smi:local/seis/event/<digest>`), the synthetic events are `smi:local/seis/examples/event/<n>` (were `smi:local/synthetic/event/<n>`), and the picks of `seis.source.hash.io`'s phase readers are `smi:local/seis/hash/pick/<event_id>/<row>` (were `smi:local/hash/pick/...`). Ids you gave are kept.
 - The settings of `seis.pick.ar_aic` and `ar_aic_arrays` (and `DEFAULTS["ar_aic"]`) put the phase first: `p_lta`, `p_sta`, `p_window`, `p_order`, `s_lta`, `s_sta`, `s_window` and `s_order` (were `lta_p`, `sta_p`, `window_p`, `order_p`, `lta_s`, ...), since a trailing `_s` reads as seconds. `s_pick` is unchanged.
+
+### Fixed
+
+- `seis.locate.catalog_differential_times` and `seis.waveform.correlation_differential_times` leave out an event whose reference origin has an infinite latitude, longitude or depth, as the relocation programs do. Before, they stopped with SciPy's "data must be finite".
+- The reference wrappers look a preferred origin id up within its own event, as seis's programs do: NonLinLoc's followed an id that points into another event to that event's origin. GrowClust's leaves out an event without a depth, and the differential times of every event it leaves out, as `grow.relocate` does: it gave the original a depth of 0 m, and the original stopped at a pair whose event it was not given.

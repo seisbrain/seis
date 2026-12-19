@@ -630,15 +630,16 @@ def test_reference_inputs_are_built_independently(dataset):
     shared tables the rewrite uses), with the same rules."""
     from obspy.core.inventory import Station
 
+    from seis.core._events import reference_origin
     from seis.core.stations import station_table
-    from seis.test.reference.growclust.core import _reference_origin, _station_rows
+    from seis.test.reference.growclust.core import _station_rows
 
     cat = to_obspy(dataset.catalog)
     cat[1].preferred_origin_id = cat[2].origins[0].resource_id
-    assert _reference_origin(cat[1]) is cat[1].origins[-1]
-    assert _reference_origin(cat[0]) is cat[0].preferred_origin()
+    assert reference_origin(cat[1]) is cat[1].origins[-1]
+    assert reference_origin(cat[0]) is cat[0].preferred_origin()
     cat[0].origins = []
-    assert _reference_origin(cat[0]) is None
+    assert reference_origin(cat[0]) is None
     inv = dataset.inventory.copy()
     inv[0].stations.append(Station("BARE", 40.5, -120.5, 12.0))
     rows = _station_rows(inv)
@@ -648,6 +649,60 @@ def test_reference_inputs_are_built_independently(dataset):
     pd.testing.assert_frame_equal(_station_rows(pd.concat([table, table])), table)
     with pytest.raises(TypeError, match="Inventory or a pandas DataFrame"):
         _station_rows([])
+
+
+def test_reference_inputs_leave_out_unusable_origins(dataset, tmp_path):
+    """The reference wrapper's event list, pinned: each event's reference
+    origin read from the ObsPy objects, without the events that lack a time,
+    epicentre or depth, whose differential times are left out too (the
+    original stops at a pair it has no event for). Before, an event without
+    a depth was relocated from sea level, which the port refuses."""
+    from seis.test.reference.growclust.core import write_inputs
+
+    cat = to_obspy(dataset.catalog)[:6]
+    for event in cat:
+        event.magnitudes = []
+    late = Origin(
+        time=UTCDateTime(2024, 1, 1), latitude=40.0, longitude=-120.0, depth=2500.0
+    )
+    cat[0].origins.append(late)  # not preferred
+    cat[1].origins.append(late.copy())
+    cat[1].preferred_origin_id = cat[0].origins[0].resource_id  # not its own
+    for event, name in zip(cat[2:5], ("time", "latitude", "depth"), strict=True):
+        setattr(event.preferred_origin(), name, None)
+    dts = catalog_differential_times(dataset.catalog)
+    dts = dts[dts["event_id_2"].isin([str(e.resource_id) for e in cat])]
+    with pytest.warns(aw.MissingCorrelationWarning):
+        numbers, max_depth, _ = write_inputs(
+            tmp_path,
+            cat,
+            dataset.inventory,
+            dts.drop(columns="cc"),
+            dataset.model,
+        )
+
+    def line(o, number):
+        t = o.time
+        return (
+            f"{t.year} {t.month} {t.day} {t.hour} {t.minute} "
+            f"{t.second + t.microsecond / 1e6:.4f} {o.latitude:.17g} "
+            f"{o.longitude:.17g} {o.depth / 1000.0:.17g} 0.00 0.0 0.0 0.0 {number}"
+        )
+
+    first, last = cat[0].origins[0], cat[5].origins[0]
+    assert (tmp_path / "evlist.txt").read_text().splitlines() == [
+        line(first, 1),
+        "2024 1 1 0 0 0.0000 40 -120 2.5 0.00 0.0 0.0 0.0 2",
+        line(last, 6),
+    ]
+    assert max_depth == max(first.depth, last.depth, 2500.0) / 1000.0
+    assert list(numbers.values()) == [1, 2, 3, 4, 5, 6]
+    text = (tmp_path / "xcordata.txt").read_text().splitlines()
+    assert [t for t in text if t.startswith("#")] == [
+        "# 1 2 0.0",
+        "# 1 6 0.0",
+        "# 2 6 0.0",
+    ]
 
 
 def test_reference_station_reader_reads_missing_values(dataset, tmp_path, monkeypatch):

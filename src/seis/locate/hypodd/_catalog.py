@@ -36,8 +36,8 @@ from seis.core.select import (
     phase_codes,
     phase_picks,
     pick_weights,
-    reference_origins,
     relative_seconds,
+    usable_origins,
 )
 from seis.core.stations import (
     StationsLike,
@@ -119,7 +119,7 @@ class Inputs:
     #: depth in m below sea level; errors in m; NaN when unknown).
     events: dict[str, np.ndarray]
     #: Reference origin of each event given to HypoDD, indexed by event id
-    #: (`seis.core.select.preferred_origins()`).
+    #: (`seis.core.select.usable_origins()`).
     origins: pd.DataFrame
     #: (network, station) of each station row.
     station_keys: list[tuple[str, str]]
@@ -192,19 +192,13 @@ def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
     tables = T.to_tables(catalog, read_picks=read_picks)
     ev = tables.events
     ids = ev["event_id"].to_numpy(dtype=object)
-    ref = reference_origins(tables)
+    ref, usable, missing = usable_origins(tables)
 
     def value(name):
         return ref[name].to_numpy(dtype=np.float64)
 
     ns = ref["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64)
     lat, lon, depth = value("latitude"), value("longitude"), value("depth")
-    missing = {
-        "time": ns == np.iinfo(np.int64).min,
-        "latitude": ~np.isfinite(lat),
-        "longitude": ~np.isfinite(lon),
-        "depth": ~np.isfinite(depth),
-    }
     reasons = []
     for i in range(len(ids)):
         absent = [k for k, m in missing.items() if m[i]]
@@ -212,7 +206,7 @@ def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
             reasons.append("no origin")
         else:
             reasons.append(f"no {', '.join(absent)} in its origin" if absent else "")
-    rows = np.flatnonzero([not r for r in reasons])
+    rows = np.flatnonzero(usable)
     aw.warn_events(
         EventSkippedWarning,
         "without a complete origin skipped (returned unchanged)",

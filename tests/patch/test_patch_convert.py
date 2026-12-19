@@ -72,6 +72,14 @@ class TestObsPy:
         end = (len(data) - 1) / Fraction(trace.stats.sampling_rate) * 10**9
         assert abs(coord.max().astype("i8") - end) < 2
 
+    @pytest.mark.parametrize("rate", [0.0015904259448963074, 1 / 3600, 1e-9])
+    def test_a_spool_holds_any_rate(self, rate):
+        trace = obspy.Trace(np.zeros(5), {"sampling_rate": rate})
+        (patch,) = seis.spool(trace)
+        (back,) = patch.to_obspy()
+        assert back.stats.sampling_rate == pytest.approx(rate, rel=1e-14)
+        assert abs(back.stats.endtime.ns - trace.stats.endtime.ns) < 2
+
     def test_times_of_files_agree(self, tmp_path):
         header = {"network": "IU", "station": "ANMO", "sampling_rate": 30}
         trace = obspy.Trace(np.arange(100, dtype="i4"), header)
@@ -133,6 +141,12 @@ class TestObsPy:
             seis.Patch(np.zeros((2, 2)), {}, ("x", "y")).to_obspy()
         with pytest.raises(ValueError, match="not evenly sampled"):
             seis.Patch(np.zeros(3), {"time": [0, 1, 5]}, "time").to_obspy()
+        time = seis.get_coord(start=START, step=-0.5, shape=4)
+        patch = seis.Patch(np.zeros(4), {"time": time}, "time")
+        with pytest.raises(ValueError, match="decrease"):
+            patch.to_obspy()
+        with pytest.raises(ValueError, match="0 samples along time"):
+            patch.select(time=(0, 1)).to_obspy()
         stream = obspy.read()
         start = stream[0].stats.starttime
         stream[1].stats.starttime = obspy.UTCDateTime(ns=start.ns + 400)

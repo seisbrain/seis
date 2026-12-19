@@ -26,12 +26,12 @@ patch = seis.Patch(
 patch
 ```
 
-Each dimension has a coordinate of its name; other coordinates name the dimension they lie along, as `station` does. `seis.get_coord` keeps evenly spaced labels as their start and exact step, so times do not drift; it also takes the labels themselves (`seis.get_coord([0.0, 10.0, 25.0], units="m")`).
+Each dimension has a coordinate of its name; other coordinates name the dimension they lie along, as `station` does. `seis.get_coord` keeps evenly spaced labels as their start and exact step, so times do not drift; it also takes the labels themselves (`seis.get_coord([0.0, 10.0, 25.0], units="m")`). The step of times is in seconds: `step=1` is 1 s, where DASCore's `get_coord` takes the integer 1 as 1 ns.
 
 ::: {.callout-important}
 ## A patch reads your array, it does not copy it
 
-The patch sees every later change to the array you gave it. Do not change the array while the patch, or anything made from it, is in use; give a copy (`x.copy()`) if you need to.
+The patch sees every later change to the array you gave it. Do not change or resize the array, or close the file or shared memory it maps, while the patch, or anything made from it, is in use: the samples read would be wrong, or Python could crash. Give a copy (`x.copy()`) if you need to.
 :::
 
 Nothing changes a patch: `patch.data` is read-only, and every method returns a new patch that shares the samples where it can.
@@ -119,9 +119,9 @@ joined = spool.chunk(time=None)  # join patches that follow one another
 joined[0]
 ```
 
-A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through DASCore, where it is installed: `seis.spool(dascore.spool(path))`.
+A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through ObsPy, `seis.spool(seis.read(path))`, or through DASCore, where it is installed: `seis.spool(dascore.spool(path))`. MiniSEED of some sampling rates (1/3, 1/60 or 1000/3 Hz, for example) needs ObsPy for now.
 
-Join a file's patches before you use them: one recording can be read as several, as miniSEED stores times to the microsecond and the samples of, say, 30 Hz data fall between them. `chunk(time=None)` closes gaps of up to 1.5 samples, as DASCore's does, and puts all samples on one even grid.
+Join a file's patches before you use them: one recording can be read as several, as miniSEED stores times to the microsecond and the samples of, say, 30 Hz data fall between them. `chunk(time=None)` closes gaps of up to 1.5 samples, as DASCore's does, and puts all samples on one even grid. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; clear it first: `seis.Spool(p.update_attrs(mseed_encoding=None) for p in spool)`.
 
 Join one station at a time (`spool.select(station="ANMO").chunk(time=None)`): the patches of different stations with one channel code do not join.
 

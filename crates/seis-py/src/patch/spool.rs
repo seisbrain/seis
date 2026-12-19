@@ -2,13 +2,19 @@
 
 use std::path::PathBuf;
 
-use dasrust::{LabelKind, Patch, Spool};
+use dasrust::{Error, LabelKind, Patch, Spool};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use super::values::{self, raised};
+use super::values::{self, raised, unknown};
 use super::{PyPatch, named, size_engine};
-use crate::common::detach_serial;
+use crate::common::{detach_serial, value_error};
+
+/// What dasrust advises where patches that follow one another differ in an
+/// attr, though it has no such argument yet, and what can be done.
+const CONFLICT: &str = "Consider using the `conflict` argument to loosen this restriction.";
+const SETTLE: &str = "Select the patches that agree, or clear the attr in all of them first: \
+                      patch.update_attrs(name=None).";
 
 /// Patches in order, read from files as they are taken.
 #[pyclass(frozen, name = "Spool", module = "seis._seis.patch")]
@@ -33,10 +39,18 @@ impl PySpool {
         size_engine();
         let read = || {
             let patches = paths.iter().map(dasrust::read);
-            patches.collect::<Result<Vec<_>, _>>()
+            let patches = patches.collect::<Result<Vec<_>, _>>().map_err(raised)?;
+            Spool::new(patches.concat()).map_err(|error| {
+                // which file it is (a patch may have a step that no spool holds)
+                let mut files = paths.iter().zip(patches);
+                let refused = files.find_map(|(path, p)| Some((path, Spool::new(p).err()?)));
+                refused.map_or_else(
+                    || raised(error),
+                    |(path, e)| unknown(format!("{} was not read: {e}.", path.display())),
+                )
+            })
         };
-        let patches = detach_serial(py, |_| read()).map_err(raised)?;
-        PySpool::of(patches.concat())
+        Ok(PySpool(detach_serial(py, |_| read())?))
     }
 
     fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
@@ -86,9 +100,35 @@ impl PySpool {
         Ok(PySpool(out.map_err(raised)?))
     }
 
-    /// Patches that follow one another along `dim` joined.
+    /// Patches of one dtype that follow one another along `dim` joined.
+    /// What cannot be joined is refused here, not when it is taken.
     fn merge(&self, py: Python<'_>, dim: &str) -> PyResult<PySpool> {
-        let merged = detach_serial(py, |_| self.0.merge(dim)).map_err(raised)?;
-        Ok(PySpool(merged))
+        let merge = || {
+            // the engine does not convert dtypes
+            let mut alike: Vec<Vec<Patch>> = vec![];
+            for patch in self.0.iter() {
+                let patch = patch?;
+                if patch.shape().contains(&0) {
+                    continue;
+                }
+                let mut held = alike.iter_mut();
+                match held.find(|p| p[0].dtype() == patch.dtype()) {
+                    Some(patches) => patches.push(patch),
+                    None => alike.push(vec![patch]),
+                }
+            }
+            let mut joined = vec![];
+            for patches in alike {
+                let merged = Spool::new(patches)?.merge(dim)?;
+                joined.extend(merged.iter().collect::<Result<Vec<_>, _>>()?);
+            }
+            Spool::new(joined)
+        };
+        Ok(PySpool(detach_serial(py, |_| merge()).map_err(
+            |error| match &error {
+                Error::Core(e) => value_error(e.message().replace(CONFLICT, SETTLE)),
+                _ => raised(error),
+            },
+        )?))
     }
 }

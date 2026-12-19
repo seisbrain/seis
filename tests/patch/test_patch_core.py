@@ -242,6 +242,12 @@ class TestEquality:
         assert back.attrs["gain"] == 1.5
         assert back.get_coord("time").step_exact == Fraction(1, 3)
 
+    @pytest.mark.parametrize("shape", [(0,), (2, 0, 4), (3, 0)])
+    def test_pickle_without_samples(self, shape):
+        patch = seis.Patch(np.zeros(shape, "f4"), {}, ("x", "y", "z")[: len(shape)])
+        back = pickle.loads(pickle.dumps(patch))
+        assert back == patch and back.dtype == "f4" and back.shape == shape
+
 
 class TestSelect:
     def test_time_ranges(self):
@@ -272,6 +278,29 @@ class TestSelect:
         assert patch.select(time=(None, end)).shape == (2, 51)
         assert patch.select(time=slice(end, ...)).shape == (2, 50)
         assert patch.select(time=[end, None]).shape == (2, 50)
+
+    @pytest.mark.parametrize(
+        "end",
+        [
+            UTCDateTime(ns=1_704_067_200_000_000_001),
+            pd.Timestamp("2024-01-01T00:00:00.000000001"),
+            pd.Timestamp("2024-01-01T01:00:00.000000001+01:00"),
+            "2024-01-01T00:00:00.000000001",
+            "2024-01-01 00:00:00.000000001Z",
+        ],
+    )
+    def test_times_to_the_nanosecond(self, end):
+        patch = seis.Patch(np.zeros(3), {"time": START + np.arange(3)}, "time")
+        assert patch.select(time=(end, None)).shape == (2,)
+
+    @given(st.integers(0, 4 * 10**15))
+    def test_seconds_are_the_decimal_written(self, micros):
+        """A float of today's seconds is 0.1 to 0.2 microseconds from the
+        time it was written as."""
+        seconds = micros / 10**6
+        time = np.arange(micros * 1000 - 1, micros * 1000 + 2).astype("M8[ns]")
+        patch = seis.Patch(np.zeros(3), {"time": time}, "time")
+        assert patch.select(time=(seconds, None)).shape == (2,)
 
     def test_labels(self):
         patch = make_patch(stations=("ANMO", "COLA", "ANTO"))
@@ -323,6 +352,10 @@ class TestSelect:
             ({"time": (1, 2, 3)}, ValueError),
             ({"time": slice(None, None, 2)}, ValueError),
             ({"time": (np.datetime64("NaT", "ns"), None)}, ValueError),
+            ({"time": (None, np.nan)}, ValueError),
+            ({"channel": (np.nan, None)}, ValueError),
+            ({"time": (np.datetime64("2500-01-01"), None)}, ValueError),
+            ({"time": ("2500-01-01", None)}, ValueError),
             ({"time": (object(), None)}, TypeError),
             ({"time": (True, None)}, TypeError),
             ({"time": ("not a time", None)}, ValueError),
@@ -423,6 +456,27 @@ class TestCoord:
             coord.min()
         assert coord.units is None and coord.step is None
 
+    def test_objects_are_what_they_hold(self):
+        """Numbers are never read as seconds since 1970."""
+        numbers = np.array([1, 2, 5], dtype=object)
+        assert seis.get_coord(numbers).values.tolist() == [1, 2, 5]
+        halves = np.array([1, 2.5, np.nan], dtype=object)
+        assert seis.get_coord(halves).dtype == "f8"
+        times = np.array([np.datetime64("2024-01-01"), None], dtype=object)
+        assert np.isnat(seis.get_coord(times).values).tolist() == [False, True]
+        for wrong in ([1, None, 3], [1, datetime.datetime(2024, 1, 1)]):
+            with pytest.raises(ValueError, match="numbers beside"):
+                seis.get_coord(wrong)
+        for wrong in (["A", None], np.array(["A", 1], dtype=object)):
+            with pytest.raises(ValueError, match="text labels must not be missing"):
+                seis.get_coord(wrong)
+
+    def test_big_endian_labels(self):
+        days = np.array(["2024-01-01", "2024-01-02", "2024-01-05"], "M8[ns]")
+        for labels in (days, days - days[0], days.astype("i8"), np.arange(3.0)):
+            other = labels.astype(labels.dtype.newbyteorder())
+            np.testing.assert_array_equal(seis.get_coord(other).values, labels)
+
     def test_wrong_text(self):
         with pytest.raises(ValueError, match="one dimension"):
             seis.get_coord([["a", "b"]])
@@ -508,6 +562,8 @@ class TestCoord:
                 seis.get_coord(start=START, step=step, shape=3)
         with pytest.raises(ValueError):
             seis.get_coord(np.array([1j, 2j]))
+        with pytest.raises(ValueError, match="shape: "):
+            seis.get_coord(start=0, step=1, shape=-1)
 
 
 LABELS = hnp.arrays(
@@ -559,7 +615,7 @@ class TestFuzz:
             low, high = ends
             if samples:
                 kept = x[low:high]
-            else:  # (the ends in either order, and NaN an open one)
+            else:  # (the ends in either order)
                 if low > high:
                     low, high = high, low
                 kept = x[~(x < low) & ~(x > high)]
@@ -597,3 +653,23 @@ def test_threads_are_the_engines_own(tmp_path):
         text=True,
     ).stdout
     assert out.split() == ["0", "0", "3"]
+
+
+BARE = """
+import datetime, sys
+import numpy as np, seis
+time = seis.get_coord(start="2024-01-01", step=0.01, shape=1000)
+patch = seis.Patch(np.zeros((2, 1000)), {"time": time}, ("channel", "time"))
+patch = patch.select(time=("2024-01-01T00:00:02", datetime.datetime(2024, 1, 2)))
+assert patch.shape == (2, 800)
+repr(patch)
+print(*{"obspy", "pandas", "pyarrow"} & set(sys.modules))
+"""
+
+
+def test_patches_need_no_other_package():
+    """Patches are made and selected without importing ObsPy or pandas."""
+    out = subprocess.run(
+        [sys.executable, "-c", BARE], check=True, capture_output=True, text=True
+    )
+    assert out.stdout.strip() == ""

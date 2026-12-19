@@ -31,9 +31,11 @@ class Patch:
     data : array_like
         The samples: float32, float64 or an integer type. A numpy array is
         read where it lies, without a copy and without changing its flags.
-        The patch therefore sees every later change to the array: do not
-        change it while the patch or anything made from it is in use, or
-        give a copy (``x.copy()``).
+        The patch therefore sees every later change to the array. Do not
+        change or resize it, or close the file or the shared memory it maps,
+        while the patch or anything made from it is in use: what is then
+        read may be wrong, or crash Python. Else give a copy
+        (``x.copy()``).
     coords : mapping
         The coordinate of each dimension by name: its labels, or a
         coordinate from `seis.get_coord()`. A coordinate that lies along a
@@ -199,8 +201,8 @@ class Patch:
             as a Python slice counts them) rather than labels.
         **queries
             What to keep of each coordinate by name. Numbers and times: a
-            ``(start, stop)`` range with both ends kept, None (or NaN) for
-            an open end; times as ``datetime64``, ``datetime``, ``UTCDateTime``,
+            ``(start, stop)`` range with both ends kept, None for an open
+            end; times as ``datetime64``, ``datetime``, ``UTCDateTime``,
             text or seconds since 1970. Text: a label, a pattern with
             ``*``, ``?`` or ``[...]``, or a list of them.
 
@@ -559,8 +561,8 @@ class Patch:
 
     @property
     def tr(self) -> TraceMethods:
-        """The processing of the time dimension under ObsPy's names
-        (`seis.TraceMethods`)."""
+        """Processing along time under ObsPy's names: `filter()`, `detrend()`,
+        `normalize()` and `integrate()`."""
         return TraceMethods(self)
 
     def to_dascore(self):
@@ -675,13 +677,23 @@ class Patch:
     def __eq__(self, other) -> bool:
         if not isinstance(other, Patch):
             return NotImplemented
-        return (
+        return self._equals(other)
+
+    def _equals(self, other: Patch, read: bool = True) -> bool:
+        """Whether the two are equal. Without `read`, samples not read yet
+        are compared by the id of what they are read from."""
+        if not (
             self.dims == other.dims
             and self.shape == other.shape
             and self._raw.same_coords(other._raw)
             and self._same_attrs(other)
-            and np.array_equal(self.data, other.data)
-        )
+        ):
+            return False
+        ids = [p.attrs.get("data_id") for p in (self, other)]
+        loaded = self._raw.is_loaded and other._raw.is_loaded
+        if read or loaded or not any(ids):  # (what is read from a file has an id)
+            return np.array_equal(self.data, other.data)
+        return ids[0] == ids[1]
 
     def _same_attrs(self, other: Patch) -> bool:
         a, b = self.attrs, other.attrs

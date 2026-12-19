@@ -20,11 +20,11 @@ use dasrust::{Attrs, Coord, Patch, coordinate};
 use numpy::PyUntypedArray;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::types::{PyDict, PyString, PyTuple};
 
 use crate::common::{Strings, detach_serial, functions, value_error, wanted_threads};
 use process::PyStep;
-use values::{Scalar, raised, scalar_in};
+use values::{Scalar, epoch_ns, raised, scalar_in};
 
 /// Coordinates of a patch: each name, the dimensions it lies along (None:
 /// it is a dimension) and its labels.
@@ -61,9 +61,7 @@ fn step_in(step: &Bound<'_, PyAny>, times: bool) -> PyResult<engine::Step> {
         Scalar::Float(x) if !x.is_finite() => return Err(refuse()),
         Scalar::Int(s) if times => engine::fraction(s.into(), 1),
         // (a step is often one over a rate, and so rounded twice)
-        Scalar::Float(s) if times => {
-            engine::Step::Frac(engine::simplest(s, f64::EPSILON).ok_or_else(refuse)?)
-        }
+        Scalar::Float(s) if times => engine::Step::Frac(engine::simplest(s, 4).ok_or_else(refuse)?),
         Scalar::Time(_) => return Err(refuse()),
         step => engine::Step::Num(step.num()),
     })
@@ -87,7 +85,11 @@ impl PyCoord {
         size_engine();
         let end = |name: &str, value: Option<&Bound<'_, PyAny>>| {
             let Some(value) = value else { return Ok(None) };
-            let found = scalar_in(value)?;
+            let found = if value.is_instance_of::<PyString>() {
+                Some(Scalar::Time(epoch_ns(value)?))
+            } else {
+                scalar_in(value)?
+            };
             found.map(Some).ok_or_else(|| {
                 value_error(format!("{name}: {value} is neither a number nor a time"))
             })
@@ -396,7 +398,7 @@ fn same_units(a: Option<&str>, b: Option<&str>) -> bool {
 /// numerator and denominator.
 #[pyfunction]
 fn simplest_fraction(x: f64) -> PyResult<(i128, i128)> {
-    let found = engine::simplest(x, 0.0).map(|f| (f.num, f.den));
+    let found = engine::simplest(x, 1).map(|f| (f.num, f.den));
     found.ok_or_else(|| value_error(format!("{x} is no fraction")))
 }
 

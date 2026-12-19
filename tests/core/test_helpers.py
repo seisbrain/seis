@@ -354,6 +354,8 @@ class TestTimes:
         assert out.dtype == np.dtype("datetime64[ns]")
         expected = 1_704_067_201_000_000_000 + (0 if unit == "s" else 500_000_000)
         assert out[0].astype(np.int64) == expected and np.isnat(out[1])
+        swapped = values.astype(values.dtype.newbyteorder())
+        np.testing.assert_array_equal(times.to_datetime64(swapped), out)
 
     @pytest.mark.parametrize("unit", ["us", "ns", "ms"])
     def test_pandas_units(self, unit):

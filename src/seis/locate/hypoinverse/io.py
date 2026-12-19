@@ -255,6 +255,13 @@ def write_archive(columns: dict, path) -> None:
         The file: a path (written atomically) or a binary file object. It
         gets the input fields only (times, epicenters, depths, event IDs,
         codes, remarks, weight codes and fix codes).
+
+    Raises
+    ------
+    ValueError
+        If a value does not fit its columns, or a station code is blank in
+        its first four characters or starts with ``$``: such a line would
+        end the event or be skipped when the file is read.
     """
     write_text(path, _hyp.write_archive(columns))
 

@@ -330,7 +330,8 @@ fn write_minute(minute: f64) -> Result<String, HypoError> {
 /// weight codes and times; and the terminator (a blank one with the
 /// header's event ID if there is none). Output fields (residuals,
 /// weights, the header's statistics) are not written. Values that do not
-/// fit their columns are errors.
+/// fit their columns are errors, and so is a station code that would end
+/// the event or hide its line (blank in columns 1-4, or starting with `$`).
 pub fn write_archive(events: &[ArchiveEvent]) -> Result<String, HypoError> {
     let mut out = String::new();
     for ev in events {
@@ -369,6 +370,16 @@ pub fn write_archive(events: &[ArchiveEvent]) -> Result<String, HypoError> {
                     }
                 })
             };
+            // (blank columns 1-4 end the event, and a `$` line is skipped)
+            if ph.station.starts_with('$') || ph.station.chars().take(4).all(char::is_whitespace) {
+                return Err(format_error(
+                    0,
+                    format!(
+                        "station {:?} is blank in its first 4 columns or starts with $",
+                        ph.station
+                    ),
+                ));
+            }
             let (p_rmk, p_code, p_sec) = reading(&ph.p, 3)?;
             let (s_rmk, s_code, s_sec) = reading(&ph.s, 2)?;
             out.push_str(&format!(
@@ -578,6 +589,10 @@ mod tests {
             f(&mut e[0]);
             assert!(write_archive(&e).is_err());
         };
+        // codes that would read back as the event's end or as a shadow line
+        bad(&|e| e.phases[0].station = String::new());
+        bad(&|e| e.phases[0].station = "    A".into());
+        bad(&|e| e.phases[0].station = "$ABC".into());
         bad(&|e| e.header.minute += 1.0);
         bad(&|e| e.header.depth = f64::NAN);
         bad(&|e| e.header.latitude = 100.0);

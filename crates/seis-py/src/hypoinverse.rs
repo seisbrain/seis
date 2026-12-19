@@ -473,8 +473,9 @@ fn all_defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 
 /// The lengths of `r` (km) in metres: depths, errors, distances and the
 /// covariance of (origin time, north, east, depth) in s and m. The depth
-/// datum is metres already; the singular values stay those of the
-/// crate's derivative matrix (s/km columns).
+/// datum is metres already. The singular values stay those of the
+/// crate's derivative matrix: its origin-time column has no unit and its
+/// spatial columns are s/km, so no unit conversion applies to them.
 fn to_metres(r: &mut Locations) {
     for v in [
         &mut r.depth,

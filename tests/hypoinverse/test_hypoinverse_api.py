@@ -331,6 +331,32 @@ def test_time_scale_is_preserved():
     )
 
 
+def test_singular_values_are_of_hypoinverse_scaled_derivatives():
+    """`singular_values` are those of Hypoinverse's weighted derivative
+    matrix, rebuilt here: an origin-time column of weights (no unit) and
+    spatial columns in s/km. No SI unit applies (Conventions, Known
+    departures), so they must not be rescaled."""
+    model = layered()
+    data = exact_picks(model, EVENTS[:1])
+    p = data["pick_phase"] == 0
+    for key in ("pick_station", "pick_phase", "pick_time", "pick_weight_code"):
+        data[key] = data[key][p]
+    data["event_offsets"] = np.array([0, p.sum()])
+    out = locate_arrays(**data, p_model=model, **TIGHT)
+    assert out["status"].tolist() == [0]
+    ray = model.ray(
+        out["pick_distance"],
+        np.full(p.sum(), out["model_depth"][0]),
+        data["station_elevation"][data["pick_station"]],
+    )
+    w, az = out["pick_weight"], np.radians(out["pick_azimuth"])
+    dtdr, dtdz = 1000.0 * ray["dtdr"], 1000.0 * ray["dtdz"]  # s/km
+    a = np.column_stack([w, -dtdr * np.cos(az) * w, -dtdr * np.sin(az) * w, dtdz * w])
+    s = out["singular_values"][0]
+    assert np.count_nonzero(s) == 4  # depth solved for
+    np.testing.assert_allclose(s, np.linalg.svd(a, compute_uv=False), rtol=1e-9)
+
+
 def station_table(dataset, elevation) -> pd.DataFrame:
     """The dataset's channels with ``elevation(station index)`` in m."""
     rows = []

@@ -281,9 +281,9 @@ def locate_arrays(
     damp : float, default 0.9
         Damping factor of the inversion [DAM].
     eigtol : float, default 0.012
-        Smallest singular value used in the inversion, of the derivative
-        matrix as Hypoinverse scales it (spatial columns in s/km, as
-        ``singular_values``) [DAM].
+        Smallest singular value used in the inversion, as
+        ``singular_values``: of the derivative matrix as Hypoinverse scales
+        it, so no SI unit applies [DAM].
     rback : float, default 0.02
         Move back when the RMS increases by more than this (s) [DAM].
     bacfac : float, default 0.6
@@ -325,8 +325,10 @@ def locate_arrays(
         error_axis_azimuth (degrees clockwise from north) and
         error_axis_dip (degrees down), each (n, 3), covariance (n, 4, 4;
         origin time in s, north, east and depth down in m),
-        singular_values (n, 4; of the derivatives per km, as Hypoinverse
-        computes them), n_weighted, n_s_weighted, n_valid, gap
+        singular_values (n, 4; of the weighted derivative matrix as
+        Hypoinverse scales it, an origin-time column with no unit and
+        spatial columns in s/km, so no SI unit applies; 0 past the
+        parameters solved for), n_weighted, n_s_weighted, n_valid, gap
         (degrees), min_distance (m), iterations, n_free, remark (``" "``,
         ``"#"``, ``"-"``, ``"X"`` or ``"O"``, see `REMARKS`) and quality
         (``"A"`` to ``"D"``, blank when not located) as pyarrow string arrays,
@@ -634,9 +636,9 @@ def locate(
     damp : float, default 0.9
         Damping factor of the inversion [DAM].
     eigtol : float, default 0.012
-        Smallest singular value used in the inversion, of the derivative
-        matrix as Hypoinverse scales it (spatial columns in s/km, as
-        ``singular_values``) [DAM].
+        Smallest singular value used in the inversion, as
+        ``singular_values``: of the derivative matrix as Hypoinverse scales
+        it, so no SI unit applies [DAM].
     rback : float, default 0.02
         Move back when the RMS increases by more than this (s) [DAM].
     bacfac : float, default 0.6

@@ -10,13 +10,20 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from hash_helpers import add_arrivals, preferred, rotation, shifted, true_origins
+from hash_helpers import (
+    add_arrivals,
+    preferred,
+    rotation,
+    shifted,
+    sp_ratios,
+    true_origins,
+)
 from obspy.core.event import OriginUncertainty
 from shared import requires_reference
 
 from seis.core import to_obspy
 from seis.core._params import Defaults
-from seis.examples import make_synthetic
+from seis.examples import double_couple_tensor, make_synthetic
 from seis.source.hash import DEFAULTS, focal_mechanisms, focal_mechanisms_arrays
 from seis.source.hash import io as hio
 from seis.test.reference.hash import focal_mechanisms as reference
@@ -126,16 +133,21 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
         reference(cat, max_azimuthal_gap=80.5)
 
 
-@pytest.mark.parametrize("tables", [False, True])
-def test_single_trial_matches(dataset, tables):
+@pytest.mark.parametrize("mode", ["rays", "tables", "sp_ratios"])
+def test_single_trial_matches(dataset, mode):
     """
     With one trial nothing is random but the sample of 500 (HASH's
     ``nmax0``) of an event with more acceptable mechanisms: the same
-    observations, gaps, grades and (to single precision) mechanisms.
+    observations, gaps, grades and (to single precision) mechanisms, from
+    the arrivals' rays, from takeoff tables, and from tables with S/P
+    ratios. The oracle must use the S/P ratios of every event, not only the
+    first (PORTING.md, deviation 20).
     """
     kw = dict(n_trials=1)
-    if tables:
+    if mode != "rays":
         kw.update(stations=dataset.inventory, velocity_models=dataset.model)
+    if mode == "sp_ratios":
+        kw.update(sp_ratios=sp_ratios(dataset, double_couple_tensor(*MECHANISM)))
     ref, new = run_both(dataset, **kw)
     assert sum(r is not None for r in ref) >= 20
     rot = []
@@ -152,17 +164,27 @@ def test_single_trial_matches(dataset, tables):
         # seis 0.67 to 0.70 (seeds 0-19), so 0.03 between two runs of the
         # original itself, plus the 0.01 of printing.
         tol = 0.01 if n[5] <= 500 else 0.04  # (the original prints at most 500)
+        if mode == "sp_ratios":
+            # Some acceptable sets differ by a few mechanisms (below), which
+            # moves the probabilities too: measured at most 0.01 (sets
+            # differing by up to 5 of about 120 mechanisms), on top of the
+            # 0.01 of printing. An empirical allowance, not a bound.
+            tol += 0.01
         assert n[4] == pytest.approx(r[4], abs=tol)
         rot.append(rotation(r[0], n[0]))
     # Single versus double precision in the search and the averaging
     # (diff_search.rs measures at most 1 degree for identical acceptable
     # sets). Table angles differ by about 0.01 degree, which moves rays
     # near a nodal plane across it for a few grid mechanisms, changing the
-    # acceptable set and moving the average by a few degrees. Measured: 2
-    # (given rays) and 4 (tables) of 24 events above 0.1 degree, at most
-    # 0.7 and 2.5 degrees; the median is below 0.01 degree.
+    # acceptable set and moving the average by a few degrees. With S/P
+    # ratios, the single-precision lookups of FOCALAMP_MC's ratio table and
+    # its nodal entries (deviation 7) also move a few summed ratio misfits
+    # across the limit. Measured: 2 (given rays), 4 (tables) and 8 (S/P
+    # ratios) of 24 events above 0.1 degree, at most 0.7, 2.5 and 0.6
+    # degrees; the median is below 0.01 degree. An oracle that ignores the
+    # S/P ratios after the first event gives a median of 3 degrees.
     assert np.median(rot) < 0.02
-    assert sum(r > 0.1 for r in rot) <= 5
+    assert sum(r > 0.1 for r in rot) <= (10 if mode == "sp_ratios" else 5)
     assert max(rot) < 5.0
 
 

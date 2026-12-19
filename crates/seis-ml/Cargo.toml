@@ -1,0 +1,21 @@
+[package]
+name = "seis-ml"
+description = "Deep-learning phase pickers (PhaseNet, EQTransformer) without PyTorch: SeisBench's annotate pipeline and ONNX networks run by tract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+ndarray.workspace = true
+prost = "0.14"
+rayon.workspace = true
+realfft.workspace = true
+seis-pick = { path = "../seis-pick" }
+seis-waveform = { path = "../seis-waveform" }
+thiserror.workspace = true
+tract-onnx = { version = "0.23.11", default-features = false }
+
+[dev-dependencies]
+proptest.workspace = true

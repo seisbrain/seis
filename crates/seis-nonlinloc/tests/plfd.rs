@@ -15,6 +15,7 @@ use seis_core::rng::Rng;
 use seis_nonlinloc::GridValues;
 use seis_nonlinloc::io::{FloatType, encode};
 use seis_nonlinloc::plfd::podvin_lecomte_from_node;
+use seis_testsupport::oracle::skip;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -57,7 +58,7 @@ fn harness() -> Option<Harness> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let src = root.join("../../vendor/nonlinloc/src/Time_3d_NLL.c");
     if !src.exists() {
-        return common::skip("vendor/nonlinloc source missing");
+        return skip("vendor/nonlinloc source missing");
     }
     let cc = std::env::var("CC").unwrap_or_default();
     let mut cc = cc.split_whitespace();
@@ -81,11 +82,11 @@ fn harness() -> Option<Harness> {
             h.exe = exe;
             Some(h)
         }
-        Ok(o) => common::skip(&format!(
+        Ok(o) => skip(&format!(
             "cc failed: {}",
             String::from_utf8_lossy(&o.stderr)
         )),
-        Err(e) => common::skip(&format!("no C compiler: {e}")),
+        Err(e) => skip(&format!("no C compiler: {e}")),
     }
 }
 

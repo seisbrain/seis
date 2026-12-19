@@ -33,7 +33,6 @@ pub mod model;
 pub mod parse;
 pub mod text;
 pub mod time;
-pub mod xml;
 
 #[cfg(test)]
 mod tests;
@@ -47,7 +46,7 @@ pub use model::Document;
 /// order mark) and the [`Document`]. Stations are read in parallel on the
 /// current rayon pool when `parallel` is set.
 pub fn read(bytes: &[u8], parallel: bool) -> Result<(Cow<'_, str>, Document)> {
-    let text = parse::decode(bytes)?;
+    let text = seis_xml::decode::<ErrorKind>(bytes)?;
     let doc = parse::parse(&text, parallel)?;
     Ok((text, doc))
 }

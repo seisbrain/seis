@@ -11,50 +11,17 @@ use seis_hash::{
     EventResult, Events, FocalMechanisms, HashError, HashParams, Observations, RaySource,
     TableGrid, TakeoffTable, focal_mechanisms,
 };
+use seis_testsupport::scratch_dir;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The oracle binary, or ``None`` when ``SEIS_BIN_DIR`` is unset or does
-/// not hold ``hash_seis`` (the latter with a note). With
-/// ``SEIS_ORACLE`` on ([`seis_core::env::flag`]) a missing
-/// oracle is a test failure.
+/// The oracle binary, or ``None`` (with a note) when it is missing: see
+/// [`seis_testsupport::oracle`].
 pub fn oracle() -> Option<PathBuf> {
-    let required = seis_core::env::flag("SEIS_ORACLE");
-    let Some(dir) = std::env::var_os("SEIS_BIN_DIR") else {
-        assert!(!required, "SEIS_ORACLE is on but SEIS_BIN_DIR is not set");
-        return None;
-    };
-    let bin = Path::new(&dir).join("hash_seis");
-    if bin.is_file() {
-        Some(bin)
-    } else {
-        assert!(
-            !required,
-            "SEIS_ORACLE is on but {} is missing",
-            bin.display()
-        );
-        eprintln!("skipping: {} not found", bin.display());
-        None
-    }
+    seis_testsupport::oracle::program("hash_seis")
 }
-
-#[allow(unused_macros)] // Not every test target uses it.
-macro_rules! require_oracle {
-    () => {
-        match common::oracle() {
-            Some(bin) => bin,
-            None => {
-                eprintln!("skipping differential test: SEIS_BIN_DIR is unset or lacks hash_seis");
-                return;
-            }
-        }
-    };
-}
-#[allow(unused_imports)]
-pub(crate) use require_oracle;
 
 pub fn vendor_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/hash")
@@ -216,21 +183,6 @@ pub struct OracleOutput {
     pub planes: HashMap<usize, Vec<[f64; 3]>>,
 }
 
-static RUN: AtomicUsize = AtomicUsize::new(0);
-
-fn work_dir(tag: &str) -> PathBuf {
-    let base = option_env!("CARGO_TARGET_TMPDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join(format!(
-        "hash-oracle-{tag}-{}-{}",
-        std::process::id(),
-        RUN.fetch_add(1, Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 /// Run the oracle on ``events`` in the order ``order`` (indices into
 /// ``events``); the output is keyed by the index into ``events``. HASH
 /// draws its random numbers from one stream for the whole run, so another
@@ -316,7 +268,7 @@ pub fn read_driver_input(control: &Path) -> (Vec<Event>, Control) {
 
 /// Run the oracle on ``events``.
 pub fn run_oracle(bin: &Path, tag: &str, events: &[Event], c: &Control) -> OracleOutput {
-    let dir = work_dir(tag);
+    let dir = scratch_dir(&format!("hash-{tag}"));
     let mut input = String::new();
     for (i, ev) in events.iter().enumerate() {
         input.push_str(&format!(

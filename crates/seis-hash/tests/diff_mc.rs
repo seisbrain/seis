@@ -13,7 +13,7 @@
 
 mod common;
 
-use common::{Control, Event, Obs, OracleMech, OracleOutput, mean, median, require_oracle};
+use common::{Control, Event, Obs, OracleMech, OracleOutput, mean, median};
 use seis_hash::{EventResult, FocalMechanisms, RaySource, TakeoffTable, focal_mechanisms};
 
 /// One solution's comparable values.
@@ -203,7 +203,7 @@ fn reversed(n: usize) -> Vec<usize> {
 
 #[test]
 fn monte_carlo_given_rays_north1() {
-    let bin = require_oracle!();
+    let Some(bin) = common::oracle() else { return };
     let events = common::north1_events();
     let control = Control {
         nmc: 30,
@@ -264,7 +264,7 @@ fn synthetic_tables(seed: u64, n_events: usize, table: &TakeoffTable) -> Vec<Eve
 
 #[test]
 fn monte_carlo_tables_synthetic() {
-    let bin = require_oracle!();
+    let Some(bin) = common::oracle() else { return };
     let paths = common::model_paths();
     let tables = common::tables(&paths);
     let refs: Vec<&TakeoffTable> = tables.iter().collect();
@@ -303,7 +303,7 @@ fn monte_carlo_tables_synthetic() {
 
 #[test]
 fn monte_carlo_amplitudes_synthetic() {
-    let bin = require_oracle!();
+    let Some(bin) = common::oracle() else { return };
     let (events, _) = common::synthetic_amp(31, 25, 12, 10, 0.05, 0.2);
     let control = Control {
         nmc: 20,

@@ -1,7 +1,7 @@
 // The byte cursor of the fuzz crates, included (`include!`) by each
-// crate's `fuzz_targets/common.rs` with the decoders it uses (`special.rs`
-// or `small.rs`, then `vec.rs` or `array.rs`). Past the end it reads
-// zeros. What each decoder returns and how many bytes it consumes decide
+// crate's `fuzz_targets/common.rs` with the decoders it uses (`special.rs`,
+// `special16.rs` or `small.rs`, then `vec.rs`, `array.rs` or `trace.rs`).
+// Past the end it reads zeros. What each decoder returns and how many bytes it consumes decide
 // what the saved corpus inputs mean: add decoders rather than change one.
 
 pub struct Bytes<'a>(pub &'a [u8]);

@@ -20,32 +20,10 @@ pub fn read(path: &Path) -> String {
     String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned()
 }
 
-/// The `hyp2000` binary, or `None` (with a note) when `SEIS_BIN_DIR` is
-/// unset or does not hold it. With `SEIS_ORACLE` on
-/// ([`seis_core::env::flag`], the rule of `tests/shared.py::env_flag`)
-/// a missing oracle is a failure.
+/// The `hyp2000` binary, or `None` (with a note) when it is missing: see
+/// [`seis_testsupport::oracle`].
 pub fn oracle_binary() -> Option<PathBuf> {
-    let required = seis_core::env::flag("SEIS_ORACLE");
-    let Some(dir) = std::env::var_os("SEIS_BIN_DIR") else {
-        assert!(!required, "SEIS_ORACLE is on but SEIS_BIN_DIR is not set");
-        eprintln!("skipping the oracle comparison: SEIS_BIN_DIR is not set");
-        return None;
-    };
-    let bin = Path::new(&dir).join("hyp2000");
-    if bin.is_file() {
-        Some(bin)
-    } else {
-        assert!(
-            !required,
-            "SEIS_ORACLE is on but {} is missing",
-            bin.display()
-        );
-        eprintln!(
-            "skipping the oracle comparison: {} not found",
-            bin.display()
-        );
-        None
-    }
+    seis_testsupport::oracle::program("hyp2000")
 }
 
 /// The configuration of `testone.hyp` (the settings that differ from

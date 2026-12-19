@@ -16,13 +16,13 @@ pub enum PyOctoError {
     Table(String),
     /// A size beyond a documented limit.
     #[error(transparent)]
-    Limit(#[from] seis_core::limits::LimitError),
+    Limit(#[from] seis_check::CheckError),
     /// Reading or writing a table file failed.
     #[error("{0}")]
     Io(#[from] std::io::Error),
     /// The eikonal solver refused the velocity model.
     #[error(transparent)]
-    Eikonal(#[from] seis_nonlinloc::NllError),
+    Eikonal(#[from] seis_eikonal::EikonalError),
 }
 
 /// The crate's result type.

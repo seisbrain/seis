@@ -14,6 +14,10 @@ use std::collections::HashMap;
 
 use ndarray::ArrayView1;
 use rayon::prelude::*;
+use seis_check::{
+    all_finite, check_offsets, check_size, checked_product, finite, nonnegative, positive, require,
+    require_len,
+};
 use seis_core::rng::Rng;
 
 use crate::GridGeometry;
@@ -341,32 +345,25 @@ impl LocateConfig {
     pub fn validate(&self) -> Result<()> {
         self.grid.validate()?;
         let g = &self.gaussian;
-        if !(g.sigma_t >= 0.0 && g.sigma_t.is_finite()) || !g.corr_len.is_finite() {
-            return invalid("LOCGAU sigma_t must be finite and >= 0 and corr_len finite");
-        }
+        nonnegative("LOCGAU sigma_t", g.sigma_t)?;
+        finite("LOCGAU corr_len", g.corr_len)?;
         if let Some(g) = self.gaussian2
             && !(g.fraction >= 0.0 && g.min >= 0.0 && g.max >= g.min && g.max.is_finite())
         {
             return invalid("LOCGAU2 needs fraction >= 0 and 0 <= min <= max (finite)");
         }
-        if self
-            .vp_vs_ratio
-            .is_some_and(|r| !(r > 0.0 && r.is_finite()))
-        {
-            return invalid("vp_vs_ratio must be finite and > 0 (None: S grids)");
+        if let Some(r) = self.vp_vs_ratio {
+            positive("vp_vs_ratio", r)?;
         }
-        if self.max_dist_sta_grid.is_nan() || self.min_dist_sta_grid.is_nan() {
-            return invalid("station distance limits must not be NaN");
+        for (name, v) in [
+            ("max_dist_sta_grid", self.max_dist_sta_grid),
+            ("min_dist_sta_grid", self.min_dist_sta_grid),
+        ] {
+            require(name, v, !v.is_nan(), "must be a number")?;
         }
-        if self.max_num_arrivals > MAX_ARRIVALS {
-            return invalid(format!("max_num_arrivals must be <= {MAX_ARRIVALS}"));
-        }
-        if self.search.num_scatter() > MAX_SCATTER {
-            return invalid(format!("num_scatter must be <= {MAX_SCATTER}"));
-        }
-        if self.delays.iter().any(|d| !d.delay.is_finite()) {
-            return invalid("LOCDELAY delays must be finite");
-        }
+        check_size("max_num_arrivals", self.max_num_arrivals, MAX_ARRIVALS)?;
+        check_size("num_scatter", self.search.num_scatter(), MAX_SCATTER)?;
+        all_finite("LOCDELAY delays", self.delays.iter().map(|d| &d.delay))?;
         match self.search {
             Search::OctTree(p) => {
                 if p.init_num_cells.contains(&0)
@@ -376,24 +373,19 @@ impl LocateConfig {
                         "LOCSEARCH OCT needs >= 1 initial cells and a finite min_node_size > 0",
                     );
                 }
-                let roots = p
-                    .init_num_cells
-                    .iter()
-                    .try_fold(1usize, |a, &n| a.checked_mul(n));
-                if roots.is_none_or(|r| r > MAX_OCTREE_NODES) || p.max_num_nodes > MAX_OCTREE_NODES
-                {
-                    return invalid(format!(
-                        "oct-tree initial cells and max_num_nodes must be <= {MAX_OCTREE_NODES}"
-                    ));
-                }
+                let cells = &p.init_num_cells;
+                checked_product("the number of initial cells", cells, MAX_OCTREE_NODES)?;
+                check_size("max_num_nodes", p.max_num_nodes, MAX_OCTREE_NODES)?;
                 if self.grid.shape.iter().any(|&n| n < 2) {
                     return invalid("oct-tree search grid needs >= 2 nodes per axis");
                 }
             }
             Search::Grid { .. } => {
-                if self.grid.len() > MAX_SEARCH_NODES {
-                    return invalid(format!("grid search needs <= {MAX_SEARCH_NODES} nodes"));
-                }
+                check_size(
+                    "the number of search grid nodes",
+                    self.grid.len(),
+                    MAX_SEARCH_NODES,
+                )?;
             }
         }
         Ok(())
@@ -432,16 +424,16 @@ impl Picks<'_> {
 
     fn validate(&self) -> Result<()> {
         let n = self.len();
-        let ok = self.phase.len() == n
-            && self.time.len() == n
-            && self.error.len() == n
-            && self.weight.is_none_or(|w| w.len() == n)
-            && self.instrument.is_none_or(|i| i.len() == n);
-        if ok {
-            Ok(())
-        } else {
-            invalid("pick columns must all have the same length")
+        for (name, len) in [
+            ("picks.phase", self.phase.len()),
+            ("picks.time", self.time.len()),
+            ("picks.error", self.error.len()),
+            ("picks.weight", self.weight.map_or(n, |w| w.len())),
+            ("picks.instrument", self.instrument.map_or(n, |i| i.len())),
+        ] {
+            require_len(name, len, n)?;
         }
+        Ok(())
     }
 
     fn weight(&self, i: usize) -> f64 {
@@ -475,10 +467,10 @@ impl Events<'_> {
     }
 
     fn validate(&self, n_picks: usize) -> Result<()> {
-        seis_core::limits::check_offsets(self.offsets.iter().copied(), n_picks, MAX_EVENTS)
-            .map_err(|e| crate::error::NllError::InvalidParameter(e.to_string()))?;
-        if self.stream.is_some_and(|s| s.len() != self.len()) {
-            return invalid("stream must have one value per event");
+        let offsets = self.offsets.iter().copied();
+        let n_events = check_offsets("offsets", offsets, n_picks, MAX_EVENTS)?;
+        if let Some(stream) = self.stream {
+            require_len("stream", stream.len(), n_events)?;
         }
         Ok(())
     }

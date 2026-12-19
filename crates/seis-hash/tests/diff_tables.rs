@@ -3,11 +3,11 @@
 
 mod common;
 
-use common::{Control, Event, Obs, require_oracle};
+use common::{Control, Event, Obs};
 
 #[test]
 fn takeoff_angles_match_oracle() {
-    let bin = require_oracle!();
+    let Some(bin) = common::oracle() else { return };
     // Depths on and between the 2 km table nodes, distances likewise,
     // including 0-2 km (extrapolated in both programs), beyond the 300 km
     // table edge, and around GET_TTS's 999 km extrapolation limit (the last

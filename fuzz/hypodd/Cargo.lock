@@ -314,6 +314,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-check"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "seis-core"
 version = "0.1.0"
 dependencies = [
@@ -330,6 +337,7 @@ dependencies = [
  "nalgebra",
  "ndarray",
  "rayon",
+ "seis-check",
  "seis-core",
  "thiserror",
 ]

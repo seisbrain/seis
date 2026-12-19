@@ -3,7 +3,7 @@
 //! (equivalent to ``vendor/hash/seis_driver.f``, which combines HASH's
 //! hash_driver1, hash_driver2 and hash_driver3).
 
-use crate::error::{HashError, check_len};
+use crate::error::HashError;
 use crate::grid::RotationGrid;
 use crate::misfit::{amplitude_misfit_unchecked, gaps, polarity_misfit_unchecked};
 use crate::prob::{Solution, probability};
@@ -13,7 +13,9 @@ use crate::search::{
 use crate::table::TakeoffTable;
 use ndarray::{Array1, Array2, ArrayView1};
 use rayon::prelude::*;
-use seis_core::limits;
+use seis_check::{
+    CheckError, Kind, check_offsets, finite, nonnegative, require, require_len, within,
+};
 use seis_core::rng::Rng;
 
 /// Largest accepted number of trial rays of one event (``n_trials`` times
@@ -470,48 +472,25 @@ impl FocalMechanisms {
 }
 
 fn check_params(p: &HashParams) -> Result<(), HashError> {
-    let finite_nonneg = |name, v: f64| {
-        if v.is_finite() && v >= 0.0 {
-            Ok(())
-        } else {
-            Err(HashError::param(
-                name,
-                format!("must be finite and not negative, got {v}"),
-            ))
-        }
-    };
-    if !(0.0..=1.0).contains(&p.bad_fraction) {
-        return Err(HashError::param(
-            "bad_fraction",
-            format!("must be between 0 and 1, got {}", p.bad_fraction),
-        ));
-    }
-    finite_nonneg("sp_noise", p.sp_noise)?;
-    finite_nonneg("cutoff_angle", p.cutoff_angle)?;
-    if !p.min_multiple_probability.is_finite() {
-        return Err(HashError::param(
-            "min_multiple_probability",
-            "must be finite",
-        ));
-    }
+    within("bad_fraction", p.bad_fraction, 0.0, 1.0)?;
+    nonnegative("sp_noise", p.sp_noise)?;
+    nonnegative("cutoff_angle", p.cutoff_angle)?;
+    finite("min_multiple_probability", p.min_multiple_probability)?;
     for (name, v) in [
         ("max_azimuthal_gap", p.max_azimuthal_gap),
         ("max_takeoff_gap", p.max_takeoff_gap),
         ("max_distance", p.max_distance),
     ] {
-        if v.is_nan() {
-            return Err(HashError::param(name, "must not be NaN"));
-        }
+        require(name, v, !v.is_nan(), "must be a number")?;
     }
-    if !(1..=MAX_TRIAL_RAYS).contains(&p.n_trials) {
-        return Err(HashError::param(
-            "n_trials",
-            format!("must be 1 to {MAX_TRIAL_RAYS}, got {}", p.n_trials),
-        ));
-    }
-    if p.max_mechanisms == 0 {
-        return Err(HashError::param("max_mechanisms", "must be at least 1"));
-    }
+    within("n_trials", p.n_trials, 1, MAX_TRIAL_RAYS)?;
+    let some = p.max_mechanisms > 0;
+    require(
+        "max_mechanisms",
+        p.max_mechanisms,
+        some,
+        "must be at least 1",
+    )?;
     Ok(())
 }
 
@@ -525,28 +504,28 @@ fn check_input(
     p: &HashParams,
 ) -> Result<Vec<(usize, usize)>, HashError> {
     let n = obs.azimuth.len();
-    check_len("distance", obs.distance.len(), n)?;
-    check_len("polarity", obs.polarity.len(), n)?;
-    check_len("impulsive", obs.impulsive.len(), n)?;
+    require_len("distance", obs.distance.len(), n)?;
+    require_len("polarity", obs.polarity.len(), n)?;
+    require_len("impulsive", obs.impulsive.len(), n)?;
     match obs.log_sp_ratio {
-        Some(sp) => check_len("log_sp_ratio", sp.len(), n)?,
+        Some(sp) => require_len("log_sp_ratio", sp.len(), n)?,
         None if p.use_sp_ratios => {
             return Err(HashError::param(
                 "log_sp_ratio",
-                "S/P ratios are needed when use_sp_ratios is set",
+                "must be given when use_sp_ratios is set",
             ));
         }
         None => {}
     }
     let off = &events.offsets;
-    let n_events = limits::check_offsets(off.iter().copied(), n, MAX_EVENTS)?;
+    let n_events = check_offsets("offsets", off.iter().copied(), n, MAX_EVENTS)?;
     let ranges: Vec<(usize, usize)> = off
         .windows(2)
         .into_iter()
         .map(|w| (w[0] as usize, w[1] as usize))
         .collect();
     if let Some(stream) = events.stream {
-        check_len("stream", stream.len(), n_events)?;
+        require_len("stream", stream.len(), n_events)?;
     }
     match rays {
         RaySource::Given {
@@ -554,9 +533,9 @@ fn check_input(
             azimuth_sigma,
             takeoff_sigma,
         } => {
-            check_len("takeoff", takeoff.len(), n)?;
-            check_len("azimuth_sigma", azimuth_sigma.len(), n)?;
-            check_len("takeoff_sigma", takeoff_sigma.len(), n)?;
+            require_len("takeoff", takeoff.len(), n)?;
+            require_len("azimuth_sigma", azimuth_sigma.len(), n)?;
+            require_len("takeoff_sigma", takeoff_sigma.len(), n)?;
         }
         RaySource::Tables {
             tables,
@@ -564,21 +543,19 @@ fn check_input(
             depth_sigma,
         } => {
             if tables.is_empty() {
-                return Err(HashError::param("tables", "at least one table is needed"));
+                return Err(HashError::param("tables", "must have at least one table"));
             }
-            check_len("depth", depth.len(), n_events)?;
-            check_len("depth_sigma", depth_sigma.len(), n_events)?;
+            require_len("depth", depth.len(), n_events)?;
+            require_len("depth_sigma", depth_sigma.len(), n_events)?;
         }
     }
     let largest = ranges.iter().map(|(a, b)| b - a).max().unwrap_or(0);
     if largest.saturating_mul(p.n_trials) > MAX_TRIAL_RAYS {
-        return Err(HashError::param(
-            "n_trials",
-            format!(
-                "{} trials of an event with {largest} observations exceed {MAX_TRIAL_RAYS} rays",
-                p.n_trials
-            ),
-        ));
+        let rule = format!(
+            "must give at most {MAX_TRIAL_RAYS} rays for an event of {largest} observations"
+        );
+        let e = CheckError::new(Kind::TooLarge, "n_trials", rule);
+        return Err(e.got(p.n_trials).into());
     }
     Ok(ranges)
 }
@@ -616,14 +593,12 @@ pub fn focal_mechanisms(
         .count();
     let rows = candidates.saturating_mul(params.max_output.min(grid.len()));
     if rows > MAX_OUTPUT_ROWS {
-        return Err(HashError::param(
-            "max_output",
-            format!(
-                "{candidates} events times {} acceptable mechanisms exceed {MAX_OUTPUT_ROWS} \
-                 rows; lower max_output",
-                params.max_output
-            ),
-        ));
+        let rule = format!(
+            "must give at most {MAX_OUTPUT_ROWS} rows of acceptable mechanisms for the \
+             {candidates} events"
+        );
+        let e = CheckError::new(Kind::TooLarge, "max_output", rule);
+        return Err(e.got(params.max_output).into());
     }
     let results: Vec<EventResult> = ranges
         .par_iter()
@@ -1018,7 +993,7 @@ mod tests {
     use crate::misfit::predicted_sp_ratio;
     use crate::table::TableGrid;
     use crate::testutil::polarities;
-    use seis_core::limits::LimitError;
+    use seis_testsupport::on_threads;
 
     use ndarray::{Array1, aview1};
 
@@ -1343,14 +1318,7 @@ mod tests {
                 max_mechanisms: 40,
                 ..params()
             };
-            let run = |threads: usize| {
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(threads)
-                    .build()
-                    .unwrap()
-                    .install(|| d.run(&p))
-                    .unwrap()
-            };
+            let run = |threads: usize| on_threads(threads, || d.run(&p)).unwrap();
             let one = run(1);
             assert_eq!(one, run(4));
             assert_eq!(one, run(3));
@@ -1557,7 +1525,7 @@ mod tests {
         let err = focal_mechanisms(&obs, &ev, &rays, &params()).unwrap_err();
         assert!(matches!(
             err,
-            HashError::Limit(LimitError::TooLarge { size, .. }) if size == MAX_EVENTS + 1
+            HashError::Check(e) if e.kind == Kind::TooLarge
         ));
         // Acceptable-mechanism rows: events times max_output (at most the
         // grid size) is checked before the search.
@@ -1572,10 +1540,7 @@ mod tests {
         let err = d.run(&p).unwrap_err();
         assert!(matches!(
             err,
-            HashError::InvalidParameter {
-                name: "max_output",
-                ..
-            }
+            HashError::Check(e) if e.name == "max_output"
         ));
         let p = HashParams {
             max_output: 0,
@@ -1670,7 +1635,7 @@ mod tests {
             if edit == 2 {
                 assert_eq!(
                     err.to_string(),
-                    "offsets must not decrease (offsets[2] = 10 < 12)"
+                    "offsets[2]: must not decrease from 12, got 10"
                 );
             }
         }

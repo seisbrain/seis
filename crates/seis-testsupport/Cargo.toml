@@ -1,6 +1,6 @@
 [package]
 name = "seis-testsupport"
-description = "Shared support of seis's golden tests (a dev-dependency only)"
+description = "Shared support of seis's Rust tests (a dev-dependency only)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,5 +8,6 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+rayon.workspace = true
 seis-core = { path = "../seis-core" }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }

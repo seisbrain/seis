@@ -3,6 +3,7 @@
 
 use rayon::prelude::*;
 use realfft::num_complex::Complex64 as C;
+use seis_check::{check_size, checked_product};
 
 use crate::kernel::{ICS, Kernel, MS, Medium, N_SOURCES, Solution};
 use crate::model::{EARTH_RADIUS, Structure, VS_VP_MIN};
@@ -193,31 +194,14 @@ pub(crate) fn integrate(
         ([0.0; 4], kcut2, 1)
     };
     let nbsj = 2 + (kcut1[3].max(kcut2[3]) / dk).min(1e15) as usize;
-    if nbsj > MAX_WAVENUMBERS {
-        return Err(QseisError::TooLarge {
-            what: "the wavenumber samples per frequency (lower the windows' end or \
-                   max_frequency, or give wavenumber_sampling)",
-            value: nbsj,
-            limit: MAX_WAVENUMBERS,
-        });
-    }
-    let work = nf.saturating_mul(nbsj).saturating_mul(s.lp + nr);
-    if work > MAX_WORK {
-        return Err(QseisError::TooLarge {
-            what: "the work of a run, frequencies x wavenumbers x (sublayers + distances) \
-                   (lower the windows' end or max_frequency, or give wavenumber_sampling)",
-            value: work,
-            limit: MAX_WORK,
-        });
-    }
-    let values = nbsj.saturating_mul(nr).saturating_mul(5);
-    if values > MAX_BESSEL_VALUES {
-        return Err(QseisError::TooLarge {
-            what: "the Bessel-function table (wavenumbers x distances x 5)",
-            value: values,
-            limit: MAX_BESSEL_VALUES,
-        });
-    }
+    let name = "the wavenumber samples per frequency (lower the windows' end or max_frequency, \
+                or give wavenumber_sampling)";
+    check_size(name, nbsj, MAX_WAVENUMBERS)?;
+    let name = "the work of a run, frequencies x wavenumbers x (sublayers + distances) (lower \
+                the windows' end or max_frequency, or give wavenumber_sampling)";
+    checked_product(name, &[nf, nbsj, s.lp + nr], MAX_WORK)?;
+    let name = "the Bessel-function table (wavenumbers x distances x 5)";
+    checked_product(name, &[nbsj, nr, 5], MAX_BESSEL_VALUES)?;
     // bsj[ik][ir] = J_n(k r) / (z^2 + r^2)^ndtrans, n = -1..=3, ik from 1.
     let geospr: Vec<f64> = r
         .iter()

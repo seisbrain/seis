@@ -686,7 +686,7 @@ def test_binding_checks_its_arguments():
         _binding(model=[np.array([0.0, 0.0]), *[np.ones(2)] * 5])
     with pytest.raises(ValueError, match="not decrease"):
         _binding(model=[np.array([1.0, 0.0]), *[np.ones(2)] * 5], layers=False)
-    with pytest.raises(ValueError, match="more than the limit"):
+    with pytest.raises(ValueError, match="number of samples: must be at most"):
         _binding(n=_qseis.LIMITS["max_samples"] + 1)
     # Strided inputs are read (copied) correctly.
     strided = np.array([3000.0, -1.0, 5000.0, -1.0])[::2]

@@ -5,8 +5,10 @@ use std::collections::HashMap;
 
 use ndarray::ArrayView1;
 
+use seis_check::{CheckError, Rows, all_finite, check_indices, each};
+
 use crate::config::Config;
-use crate::error::{GrowClustError, Result};
+use crate::error::Result;
 use crate::geo::flat_km;
 use crate::velocity::Phase;
 
@@ -18,36 +20,16 @@ pub const MAX_STATIONS: usize = 1_000_000;
 /// Largest number of differential times (about 10 GB of working memory).
 pub const MAX_DIFF_TIMES: usize = 100_000_000;
 
-/// `n` entries of `name`, at most `max` ([`seis_core::limits::check_size`]).
-fn check_count(name: &'static str, n: usize, max: usize) -> Result<()> {
-    seis_core::limits::check_size(&format!("the number of {name}"), n, max)?;
-    Ok(())
-}
-
-fn check_len(name: &'static str, got: usize, expected: usize) -> Result<()> {
-    if got == expected {
-        Ok(())
-    } else {
-        Err(GrowClustError::LengthMismatch {
-            name,
-            got,
-            expected,
-        })
-    }
-}
-
-fn check_finite(name: &'static str, v: &ArrayView1<f64>) -> Result<()> {
-    match v.iter().position(|x| !x.is_finite()) {
-        Some(i) => Err(GrowClustError::input(name, i, "must be finite")),
-        None => Ok(()),
-    }
-}
-
-fn check_lat(name: &'static str, v: &ArrayView1<f64>) -> Result<()> {
-    match v.iter().position(|x| x.abs() > 90.0) {
-        Some(i) => Err(GrowClustError::input(name, i, "must be within [-90, 90]")),
-        None => Ok(()),
-    }
+/// Error unless the latitudes and longitudes of `table` are finite and the
+/// latitudes within 90 degrees.
+fn check_coordinates(table: &str, lat: &ArrayView1<f64>, lon: &ArrayView1<f64>) -> Result<()> {
+    each(
+        &format!("{table}.latitude"),
+        lat,
+        "must be finite and from -90 to 90",
+        |x| x.abs() <= 90.0,
+    )?;
+    Ok(all_finite(&format!("{table}.longitude"), lon)?)
 }
 
 /// Event catalog as parallel arrays (views of any stride).
@@ -75,16 +57,13 @@ impl Events<'_> {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        let n = self.len();
-        check_count("events", n, MAX_EVENTS)?;
-        check_len("time", self.time.len(), n)?;
-        check_len("lon", self.lon.len(), n)?;
-        check_len("depth", self.depth.len(), n)?;
-        check_finite("time", &self.time)?;
-        check_finite("lat", &self.lat)?;
-        check_finite("lon", &self.lon)?;
-        check_finite("depth", &self.depth)?;
-        check_lat("lat", &self.lat)
+        let rows = Rows::checked("events", self.len(), MAX_EVENTS)?;
+        rows.column("time", self.time.len())?;
+        rows.column("longitude", self.lon.len())?;
+        rows.column("depth", self.depth.len())?;
+        all_finite("events.time", self.time)?;
+        check_coordinates("events", &self.lat, &self.lon)?;
+        Ok(all_finite("events.depth", self.depth)?)
     }
 }
 
@@ -113,13 +92,10 @@ impl Stations<'_> {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        let n = self.len();
-        check_count("stations", n, MAX_STATIONS)?;
-        check_len("station lon", self.lon.len(), n)?;
-        check_len("station elev", self.elev.len(), n)?;
-        check_finite("station lat", &self.lat)?;
-        check_finite("station lon", &self.lon)?;
-        check_lat("station lat", &self.lat)
+        let rows = Rows::checked("stations", self.len(), MAX_STATIONS)?;
+        rows.column("longitude", self.lon.len())?;
+        rows.column("elevation", self.elev.len())?;
+        check_coordinates("stations", &self.lat, &self.lon)
     }
 
     /// Mean elevation (km) of the stations referenced by `dts`, summed in
@@ -134,11 +110,9 @@ impl Stations<'_> {
             if u {
                 let e = self.elev[s];
                 if !e.is_finite() {
-                    return Err(GrowClustError::input(
-                        "station elev",
-                        s,
-                        "must be finite for stations used by the datum",
-                    ));
+                    let rule = "must be finite for stations used by the datum";
+                    let e = CheckError::value("stations.elevation", rule).got(e);
+                    return Err(e.at(s).into());
                 }
                 sum += e;
                 n += 1;
@@ -182,35 +156,23 @@ impl DiffTimes<'_> {
     }
 
     pub(crate) fn validate(&self, n_events: usize, n_stations: usize) -> Result<()> {
-        let n = self.len();
-        check_count("differential times", n, MAX_DIFF_TIMES)?;
-        check_len("ev1", self.ev1.len(), n)?;
-        check_len("ev2", self.ev2.len(), n)?;
-        check_len("station", self.station.len(), n)?;
-        check_len("phase", self.phase.len(), n)?;
-        check_len("rxcor", self.rxcor.len(), n)?;
-        for (name, v, max) in [
-            ("ev1", &self.ev1, n_events),
-            ("ev2", &self.ev2, n_events),
-            ("station", &self.station, n_stations),
-        ] {
-            if let Some(i) = v.iter().position(|&x| x < 0 || x as u64 >= max as u64) {
-                return Err(GrowClustError::input(
-                    name,
-                    i,
-                    format!("index {} out of range 0..{max}", v[i]),
-                ));
-            }
-        }
-        if let Some(i) = self
-            .phase
-            .iter()
-            .position(|&p| Phase::from_index(p).is_none())
-        {
-            return Err(GrowClustError::input("phase", i, "must be 0 (P) or 1 (S)"));
-        }
-        check_finite("dt", &self.dt)?;
-        check_finite("rxcor", &self.rxcor)
+        let rows = Rows::checked("differential_times", self.len(), MAX_DIFF_TIMES)?;
+        rows.column("event_1", self.ev1.len())?;
+        rows.column("event_2", self.ev2.len())?;
+        rows.column("station", self.station.len())?;
+        rows.column("phase", self.phase.len())?;
+        rows.column("cc", self.rxcor.len())?;
+        check_indices("differential_times.event_1", self.ev1, n_events)?;
+        check_indices("differential_times.event_2", self.ev2, n_events)?;
+        check_indices("differential_times.station", self.station, n_stations)?;
+        each(
+            "differential_times.phase",
+            self.phase,
+            "must be 0 (P) or 1 (S)",
+            |&p| Phase::from_index(p).is_some(),
+        )?;
+        all_finite("differential_times.dt", self.dt)?;
+        Ok(all_finite("differential_times.cc", self.rxcor)?)
     }
 }
 
@@ -438,14 +400,24 @@ mod tests {
             lon: b,
             depth: b,
         };
-        assert!(e.validate().unwrap_err().to_string().contains("limit"));
+        assert!(
+            e.validate()
+                .unwrap_err()
+                .to_string()
+                .contains("must be at most")
+        );
         let b = f(MAX_STATIONS + 1);
         let s = Stations {
             lat: b,
             lon: b,
             elev: b,
         };
-        assert!(s.validate().unwrap_err().to_string().contains("limit"));
+        assert!(
+            s.validate()
+                .unwrap_err()
+                .to_string()
+                .contains("must be at most")
+        );
         let (b, k) = (f(MAX_DIFF_TIMES + 1), i(MAX_DIFF_TIMES + 1));
         let d = DiffTimes {
             ev1: k,
@@ -455,7 +427,12 @@ mod tests {
             dt: b,
             rxcor: b,
         };
-        assert!(d.validate(1, 1).unwrap_err().to_string().contains("limit"));
+        assert!(
+            d.validate(1, 1)
+                .unwrap_err()
+                .to_string()
+                .contains("must be at most")
+        );
     }
 
     #[test]

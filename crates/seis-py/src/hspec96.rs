@@ -86,8 +86,9 @@ fn column<'py>(
 /// The step-response basis of a layered model. Returns a dict of ``data``
 /// (source depth, receiver depth, distance, component, time), ``t0``
 /// (source depth, receiver depth, distance), ``static`` (as ``data``
-/// without time), and the floats ``dt``, ``max_frequency``, ``xleng`` and
-/// ``alpha`` and the int ``nfft``.
+/// without time), ``cap_limited`` (bool, source depth, receiver depth),
+/// and the floats ``dt``, ``max_frequency``, ``xleng`` and ``alpha`` and
+/// the int ``nfft``.
 #[pyfunction(name = "compute")]
 #[pyo3(signature = (
     top, vp, vs, density, qp, qs, source_depths, receiver_depths, distances, dt, n,
@@ -175,10 +176,12 @@ fn compute_py<'py>(
     let data = Array::from_shape_vec((ns, nr, nd, nc, n), out.data).map_err(value_error)?;
     let t0 = Array::from_shape_vec((ns, nr, nd), out.t0).map_err(value_error)?;
     let static_ = Array::from_shape_vec((ns, nr, nd, nc), out.static_).map_err(value_error)?;
+    let cap_limited = Array::from_shape_vec((ns, nr), out.cap_limited).map_err(value_error)?;
     let cols = Columns::new(py);
     cols.put_array("data", data)?
         .put_array("t0", t0)?
         .put_array("static", static_)?
+        .put_array("cap_limited", cap_limited)?
         .put_value("dt", dt)?
         .put_value("max_frequency", out.max_frequency)?
         .put_value("xleng", out.xleng)?

@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: >-
   If you use seis, please cite it as below, and cite the original programs
   and methods your work uses: `seis citations` lists them for your code.
-title: "seis: Seismic Environment of Integrated Software"
+title: "seis: Seismology Environment of Integrated Software"
 type: software
 authors:
   - family-names: Chambers

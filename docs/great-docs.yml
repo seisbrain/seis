@@ -35,7 +35,7 @@ hero:
     light: assets/logo-hero-light.svg
     dark: assets/logo-hero-dark.svg
   logo_height: 96px
-  tagline: "Seismic Environment of Integrated Software"
+  tagline: "Seismology Environment of Integrated Software"
   badges: false
 
 # Repository link as an icon (the widget's star and fork counts add little)
@@ -113,6 +113,7 @@ user_guide:
   - section: Synthetics
     contents:
       - greens.qmd
+      - qseis.qmd
       - hspec96.qmd
   - section: Reference
     contents:
@@ -172,6 +173,7 @@ sections:
       - section: Synthetics
         contents:
           - greens.qmd
+          - qseis.qmd
           - hspec96.qmd
   # Case Studies: seis on real data, embedded from the case-studies site
   # (https://seisbrain.github.io/seis_studies/). The pages are generated
@@ -697,6 +699,14 @@ reference:
         - greens.GreensWarning
         - greens.CoarseStoreWarning
         - greens.ShortSourceWarning
+        - greens.WavenumberCapWarning
+    - subtitle: qseis
+      desc: Basis traces of layered models by the reflectivity method (Wang's QSEIS).
+      contents:
+        - greens.qseis.compute
+        - greens.qseis.compute_arrays
+        - greens.qseis.p_times
+        - greens.qseis.DEFAULTS
     - subtitle: hspec96
       desc: Basis traces of layered models by wavenumber integration (Herrmann's hspec96).
       contents:

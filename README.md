@@ -7,7 +7,7 @@
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](https://github.com/seisbrain/seis/blob/main/LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-seisbrain.github.io%2Fseis-b4441f)](https://seisbrain.github.io/seis/)
 
-**The Seismic Environment of Integrated Software.**
+**The Seismology Environment of Integrated Software.**
 
 [**Documentation**](<https://seisbrain.github.io/seis/>)
 

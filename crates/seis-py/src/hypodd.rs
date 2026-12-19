@@ -1238,6 +1238,7 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         ),
         (EventStatus::AirQuake, "relocated above the surface"),
         (EventStatus::ClusterFailed, "its cluster failed"),
+        (EventStatus::PartnersRemoved, "no linked events left"),
     ] {
         d.set_item(s.code(), name)?;
     }

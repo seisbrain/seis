@@ -30,8 +30,20 @@ from seis.core._relative import check_differential_times
 from seis.core.select import PHASE_CODES, phase_codes
 from seis.core.velocity import layered_model
 from seis.io._ids import integer_ids
-from seis.io._source import source_text, write_text
+from seis.io._source import open_source, write_text
 from seis.locate.hypodd._warnings import DataDroppedWarning, MissingStationWarning
+
+
+def _parsed(parse, path, text, *args):
+    """``parse(text, *args)`` of a reader's file; its ``ValueError`` names
+    the file when the file has a name."""
+    src = open_source(path, text=text)
+    try:
+        return parse(src.text(), *args)
+    except ValueError as e:
+        if src.name.startswith("<"):
+            raise
+        raise ValueError(f"{src.name}: {e}") from e
 
 
 def _text(values) -> pd.api.extensions.ExtensionArray:
@@ -115,7 +127,7 @@ def read_stations(path=None, *, text: str | None = None) -> pd.DataFrame:
     pandas.DataFrame
         Columns code, latitude, longitude and elevation (m).
     """
-    d = _hypodd.parse_stations(source_text(path, text=text))
+    d = _parsed(_hypodd.parse_stations, path, text)
     d["code"] = _text(d["code"])
     return pd.DataFrame(
         {k: d[k] for k in ("code", "latitude", "longitude", "elevation")}
@@ -155,7 +167,7 @@ def read_events(path=None, *, text: str | None = None) -> pd.DataFrame:
         Columns id, time (s since 1970), latitude, longitude, depth (m), magnitude,
         horizontal_error, depth_error (m) and rms (s).
     """
-    d = _hypodd.parse_events(source_text(path, text=text))
+    d = _parsed(_hypodd.parse_events, path, text)
     return pd.DataFrame({k: d[k] for k in ("id", *_EVENT_FLOATS)})
 
 
@@ -203,7 +215,7 @@ def read_phase(
         their number and the stations' codes.
     """
     codes = [str(c) for c in stations["code"]]
-    d = _hypodd.parse_phase(source_text(path, text=text), codes)
+    d = _parsed(_hypodd.parse_phase, path, text, codes)
     aw.warn_events(
         MissingStationWarning,
         "without coordinates, dropped",
@@ -315,7 +327,7 @@ def read_dt_ct(
     ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
     codes = [str(c) for c in stations["code"]]
     return _dt_frame(
-        _hypodd.parse_dt_ct(source_text(path, text=text), ids, codes), ids, codes, "ct"
+        _parsed(_hypodd.parse_dt_ct, path, text, ids, codes), ids, codes, "ct"
     )
 
 
@@ -351,7 +363,7 @@ def read_dt_cc(
     ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
     codes = [str(c) for c in stations["code"]]
     return _dt_frame(
-        _hypodd.parse_dt_cc(source_text(path, text=text), ids, codes), ids, codes, "cc"
+        _parsed(_hypodd.parse_dt_cc, path, text, ids, codes), ids, codes, "cc"
     )
 
 
@@ -421,7 +433,7 @@ def read_ph2dt_inp(path=None, *, text: str | None = None) -> dict:
         ``station_file``, ``phase_file`` and the parameters of
         `seis.locate.hypodd.ph2dt_differential_times_arrays()`.
     """
-    return dict(_hypodd.parse_ph2dt_inp(source_text(path, text=text)))
+    return dict(_parsed(_hypodd.parse_ph2dt_inp, path, text))
 
 
 def write_ph2dt_inp(station_file: str, phase_file: str, path, **params) -> None:
@@ -464,7 +476,7 @@ def read_hypodd_inp(path=None, *, text: str | None = None) -> dict:
         (m), ``model_vp``, ``model_vs`` (m/s) and the parameters of
         `seis.locate.hypodd.relocate_arrays()`. `read_inputs()` reads the files too.
     """
-    return dict(_hypodd.parse_hypodd_inp(source_text(path, text=text)))
+    return dict(_parsed(_hypodd.parse_hypodd_inp, path, text))
 
 
 def write_hypodd_inp(
@@ -769,7 +781,7 @@ def read_reloc(path=None, *, text: str | None = None) -> pd.DataFrame:
         numbers of differential times used, rms_cc and rms_ct (s; -9 for none, NaN in
         .loc) and cluster.
     """
-    d = _hypodd.parse_reloc(source_text(path, text=text))
+    d = _parsed(_hypodd.parse_reloc, path, text)
     return pd.DataFrame({k: d[k] for k in _RELOC_COLUMNS})
 
 
@@ -791,7 +803,7 @@ def read_res(path=None, *, text: str | None = None) -> pd.DataFrame:
         Columns station, dt, id_1, id_2, kind (1 cc P, 2 cc S, 3 ct P, 4 ct S),
         weight_apriori, residual (s), weight and separation (m).
     """
-    d = _hypodd.parse_res(source_text(path, text=text))
+    d = _parsed(_hypodd.parse_res, path, text)
     d["station"] = _text(d["station"])
     return pd.DataFrame(
         {
@@ -829,7 +841,7 @@ def read_sta(path=None, *, text: str | None = None) -> pd.DataFrame:
         Columns station, latitude, longitude, the numbers of differential times, rms_cc,
         rms_ct (s) and cluster.
     """
-    d = _hypodd.parse_sta(source_text(path, text=text))
+    d = _parsed(_hypodd.parse_sta, path, text)
     d["station"] = _text(d["station"])
     return pd.DataFrame(
         {

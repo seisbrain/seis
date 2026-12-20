@@ -172,7 +172,7 @@ def _arrays(label):
     start = (
         -DATA[label].get("duration", 80.0) if DATA[label].get("correlation") else 0.0
     )
-    return reference.data, np.array([tr.data for tr in current]), start
+    return reference.data[0], np.concatenate([p.data for p in current]), start
 
 
 def _case(k):

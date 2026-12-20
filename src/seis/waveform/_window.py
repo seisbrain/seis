@@ -228,8 +228,9 @@ def cluster(
         ``ds.<name>`` reaches each.)
 
         - Coordinates: ``trace`` and ``other`` (positions 0 to ``n - 1``,
-          which keep duplicate traces apart), ``seed_id`` and
-          ``starttime`` (datetime64[ns]) on ``trace``; ``entry``:
+          which keep duplicate traces apart), ``seed_id``, ``starttime``
+          (datetime64[ns]) and ``patch`` (the place of the patch or trace
+          among those given, from 0) on ``trace``; ``entry``:
           ``cluster_1``, ``cluster_2``, ``distance``, ``count``.
         - ``cc``, ``lag``, ``status`` (``trace``, ``other``): each pair's
           peak correlation coefficient, its lag (s, the delay of trace
@@ -361,6 +362,7 @@ def cluster(
             "other": np.arange(n),
             "seed_id": ("trace", np.array(ids, dtype=object)),
             "starttime": ("trace", starts.astype("datetime64[ns]")),
+            "patch": ("trace", lanes.place),
             "step": np.arange(len(out["linkage"])),
             "entry": list(_LINKAGE_COLUMNS),
         },

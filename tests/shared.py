@@ -28,6 +28,7 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.event import Catalog
 
+from seis import examples
 from seis.core import _lanes
 from seis.test.reference._programs import PROGRAMS, available_programs
 from seis.test.reference.pyocto import VERSION as PYOCTO_VERSION
@@ -255,6 +256,26 @@ class Draws:
         if self.draw is not None:
             return self.draw(st.floats(lo, hi))
         return float(self.rng.uniform(lo, hi))
+
+
+def as_stream(waveforms):
+    """A patch or a spool as a stream of seis's traces."""
+    from seis.waveform import from_obspy
+
+    return from_obspy(waveforms.to_obspy())
+
+
+def source_example(*args, **kwargs):
+    """`seis.examples.make_source()`, with its records as a ``stream`` too."""
+    data = examples.make_source(*args, **kwargs)
+    data.stream = as_stream(data.waveforms)
+    return data
+
+
+def dvv_traces(*args, **kwargs):
+    """`seis.examples.make_dvv_pair()` as a trace and a stream."""
+    reference, current = examples.make_dvv_pair(*args, **kwargs)
+    return as_stream(reference)[0], as_stream(current)
 
 
 def seeded_cases(build, n: int, seed: int = SAMPLE_SEED, draws=Draws) -> list:

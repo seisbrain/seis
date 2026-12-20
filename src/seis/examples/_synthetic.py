@@ -20,13 +20,13 @@ from obspy.core.event import (
 from obspy.core.inventory import Channel, Network, Station
 from obspy.geodetics import gps2dist_azimuth
 
+from seis._patch import Patch, Spool
 from seis.core._frozen import freeze
 from seis.core._keys import id_string
 from seis.core._mechanism import tensor_from_planes
 from seis.core.geo import wrap_longitude
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import check_layered_model, layered_model, velocity_at
-from seis.waveform import Stream, Trace
 
 #: A simple crustal model used by default (each dataset gets its own copy):
 #: layer tops in m, velocities in m/s, Vp/Vs 1.75.
@@ -298,8 +298,9 @@ class SourceExample:
         The stations, with HHZ, HHN and HHE channels.
     model : xarray.Dataset
         The 1D velocity model.
-    stream : seis.Stream
-        Velocity records (m/s) of every event at every station.
+    waveforms : seis.Spool
+        Velocity records (m/s): a patch of three channels for every event at
+        every station.
     truth : pandas.DataFrame
         One row per event: ``event_id``, ``mw``, ``m0`` (N·m), ``fc`` (Hz)
         and ``t_star`` (s).
@@ -308,7 +309,7 @@ class SourceExample:
     catalog: Catalog
     inventory: Inventory
     model: xr.Dataset
-    stream: Stream
+    waveforms: Spool
     truth: pd.DataFrame
 
 
@@ -339,7 +340,7 @@ def make_source(
     moment, corner frequency and t*.
 
     The catalog, stations and model are `make_synthetic()`'s.
-    Every station has HHZ, HHN and HHE traces (m/s) from 20 s before to
+    Every station has a patch of HHZ, HHN and HHE (m/s) from 20 s before to
     60 s after each origin: a P pulse on HHZ at the P pick and an S pulse
     split equally between HHN and HHE at the S pick, scaled for 1/r
     spreading, the average radiation pattern (0.52, 0.62), a free surface
@@ -371,7 +372,7 @@ def make_source(
     Returns
     -------
     SourceExample
-        The ``catalog``, ``inventory``, ``model``, ``stream`` and
+        The ``catalog``, ``inventory``, ``model``, ``waveforms`` and
         ``truth`` (one row per event: ``event_id``, ``mw``, ``m0`` in N·m,
         ``fc`` in Hz and ``t_star`` in s).
 
@@ -379,8 +380,8 @@ def make_source(
     --------
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4, mw=2.5)
-    >>> len(data.stream), float(data.truth.mw[0])
-    (12, 2.5)
+    >>> len(data.waveforms), float(data.truth.mw[0])
+    (4, 2.5)
     """
     from seis._seis import source as _src
     from seis.core import tables as T
@@ -405,10 +406,10 @@ def make_source(
     rows = picks.assign(location="", channel="HHZ")
     geo = C.geometry(rows, refs, ds.inventory)
     rng = np.random.default_rng(seed)
-    traces = []
+    patches = []
     for k, pk in enumerate(rows.to_dict("records")):
         e = refs.index.get_loc(pk["event_id"])
-        start = UTCDateTime(ns=int(geo.origin_ns[k])) - 20.0
+        start = int(geo.origin_ns[k]) - 20 * C.NS
         n = int(80 * sampling_rate)
         depth, elev = geo.depth[k : k + 1], -geo.elevation[k : k + 1]
         comps = {c: np.zeros(n) for c in "ZNE"}
@@ -418,21 +419,23 @@ def make_source(
             v_sta = velocity_at(ds.model, elev, phase)[0]
             coeff = 4 * np.pi * density * v_src**2.5 * v_sta**0.5 / (2.0 * radiation)
             omega0 = truth.m0[e] / (coeff * geo.distance[k])
-            t0 = (pd.Timestamp(when).value - start.ns) / C.NS
+            t0 = (pd.Timestamp(when).value - start) / C.NS
             pulse = _pulse(n, sampling_rate, t0, omega0, fcs[e], t_star)
             for c in chans:
                 comps[c] += pulse / np.sqrt(len(chans))
         scale = noise * max(np.abs(comps["N"]).max(), np.abs(comps["Z"]).max())
-        for c, x in comps.items():
-            header = dict(
-                network=pk["network"],
-                station=pk["station"],
-                channel=f"HH{c}",
-                sampling_rate=sampling_rate,
-                starttime=start,
-            )
-            traces.append(Trace(x + scale * rng.standard_normal(n), header=header))
-    return SourceExample(ds.catalog, ds.inventory, ds.model, Stream(traces), truth)
+        records = np.stack(list(comps.values()))
+        records += scale * rng.standard_normal(records.shape)
+        patches.append(
+            Patch.from_timeseries(
+                records,
+                start=np.datetime64(start, "ns"),
+                step=1.0 / sampling_rate,
+                units="m/s",
+                channel=[f"{pk['network']}.{pk['station']}..HH{c}" for c in comps],
+            ).update_attrs(data_type="velocity")
+        )
+    return SourceExample(ds.catalog, ds.inventory, ds.model, Spool(patches), truth)
 
 
 def _coda(t, freqs, amplitudes, phases, decay):
@@ -456,14 +459,14 @@ def make_dvv_pair(
     noise: float = 0.0,
     correlation: bool = False,
     seed: int = 0,
-) -> tuple[Trace, Stream]:
+) -> tuple[Patch, Spool]:
     """
     A reference waveform and current waveforms of known velocity changes,
     for the dv/v measurements of `seis.waveform`.
 
     The reference is a band-limited coda: 200 cosines of random
     frequencies in ``freqmin``-``freqmax`` and random phases, under an
-    exponential envelope decaying over ``duration / 3``. Current trace
+    exponential envelope decaying over ``duration / 3``. Current waveform
     ``k`` is the reference with its lag axis stretched by ``dvv[k]``,
     ``current(t) = reference(t (1 + dvv[k]))`` (evaluated exactly, not
     interpolated), plus independent band-limited noise of ``noise`` times
@@ -472,8 +475,8 @@ def make_dvv_pair(
     Parameters
     ----------
     dvv : float or sequence of float, default 0.004
-        The velocity change of each current trace (a fraction; positive
-        for faster, the current trace's waves arriving earlier).
+        The velocity change of each current waveform (a fraction; positive
+        for faster, its waves arriving earlier).
     sampling_rate : float, default 20.0
         Samples per second (Hz).
     duration : float, default 80.0
@@ -481,8 +484,8 @@ def make_dvv_pair(
     freqmin, freqmax : float, default 0.5 and 2.0
         The band of the waveforms (Hz).
     noise : float, default 0.0
-        The rms of the noise added to each current trace, relative to the
-        reference's.
+        The rms of the noise added to each current waveform, relative to
+        the reference's.
     correlation : bool, default False
         Make correlation functions of lags ``-duration..duration`` (zero
         lag at the middle sample, ``zero_lag="center"``; the two sides
@@ -493,9 +496,9 @@ def make_dvv_pair(
 
     Returns
     -------
-    tuple of seis.Trace and seis.Stream
-        The reference (``XX.DVV..HHZ``, starting 2020-01-01) and one current
-        trace per value of ``dvv`` (the same id, starting a day apart).
+    tuple of seis.Patch and seis.Spool
+        The reference (one channel, ``XX.DVV..HHZ``, starting 2020-01-01) and
+        one such patch per value of ``dvv``, each starting a day later.
     """
     rng = np.random.default_rng(seed)
     values = np.atleast_1d(np.asarray(dvv, dtype=np.float64))
@@ -513,13 +516,14 @@ def make_dvv_pair(
     decay = duration / 3.0
     reference = _coda(lag, freqs, amplitudes, phases, decay)
     rms = np.sqrt(np.mean(reference**2))
-    start = UTCDateTime(2020, 1, 1)
-    header = {
-        "network": "XX",
-        "station": "DVV",
-        "channel": "HHZ",
-        "sampling_rate": sampling_rate,
-    }
+
+    def patch(data, day) -> Patch:
+        start = np.datetime64("2020-01-01", "ns") + np.timedelta64(day, "D")
+        step = 1.0 / sampling_rate
+        return Patch.from_timeseries(
+            data, start=start, step=step, channel="XX.DVV..HHZ"
+        )
+
     current = []
     for k, change in enumerate(values):
         data = _coda(lag * (1.0 + change), freqs, amplitudes, phases, decay)
@@ -527,11 +531,8 @@ def make_dvv_pair(
             f, a, p = draw()
             extra = _coda(lag, f, a, p, np.inf)
             data = data + noise * rms * extra / np.sqrt(np.mean(extra**2))
-        current.append(
-            Trace(data, header={**header, "starttime": start + 86400.0 * (k + 1)})
-        )
-    ref_trace = Trace(reference, header={**header, "starttime": start})
-    return ref_trace, Stream(current)
+        current.append(patch(data, k + 1))
+    return patch(reference, 0), Spool(current)
 
 
 __all__ = [

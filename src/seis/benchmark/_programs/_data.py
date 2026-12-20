@@ -61,3 +61,9 @@ def missing_programs(*names: str) -> str | None:
     if absent:
         return f"{', '.join(absent)} not found (set SEIS_BIN_DIR)"
     return None
+
+
+def read_samples(spool) -> None:
+    """Read the samples of every patch: a spool may compute them only then."""
+    for patch in spool:
+        assert patch.data is not None

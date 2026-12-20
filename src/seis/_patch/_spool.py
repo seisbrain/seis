@@ -11,11 +11,14 @@ from seis._patch import _convert, _response, _write
 from seis._patch._patch import Patch, _writer
 from seis._patch._processing import Processing
 from seis._seis import patch as _bindings
+from seis.citations import cite
+from seis.citations._bib import OBSPY
 
 if TYPE_CHECKING:
     import pandas as pd
 
 
+@cite(*OBSPY, "virtanen2020")
 class Spool(Processing):
     """
     Patches in order, to select from, join and iterate over.
@@ -436,6 +439,7 @@ class Spool(Processing):
         return f"<seis.Spool of {n} patch{'' if n == 1 else 'es'}>"
 
 
+@cite(*OBSPY, "virtanen2020")
 def spool(obj) -> Spool:
     """
     Make a spool of files, patches or the objects of ObsPy and DASCore.

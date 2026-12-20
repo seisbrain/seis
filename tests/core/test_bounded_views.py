@@ -128,13 +128,13 @@ def _spectra(**changes):
     floats = (
         "sensitivity sensitivity_frequency gain gain_frequency a0 "
         "normalization_frequency input_rate correction coefficients denominators "
-        "list_frequency list_amplitude list_phase"
+        "list_frequency list_amplitude list_phase polynomial"
     )
     columns = dict.fromkeys(floats.split(), np.zeros(0))
     columns |= dict.fromkeys(("kind", "sequence"), np.zeros(0, INT))
     columns |= dict.fromkeys(("zeros", "poles"), np.zeros(0, complex))
     names = ("response", "coefficient", "denominator", "list", "zero", "pole")
-    columns |= {f"{n}_offsets": np.zeros(1, INT) for n in names}
+    columns |= {f"{n}_offsets": np.zeros(1, INT) for n in (*names, "polynomial")}
     frequencies = changes.pop("frequencies", ONE)
     return _response.response_spectra(
         {**columns, "input_units": [], **changes}, frequencies

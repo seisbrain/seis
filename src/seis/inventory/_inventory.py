@@ -130,7 +130,7 @@ class Response(_Immutable):
     _inventory: Inventory
     _parts: dict[str, Any]
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *_args, **_kwargs):
         raise TypeError("a Response is made by Inventory.get_response()")
 
     @classmethod
@@ -297,7 +297,7 @@ class Inventory(_Immutable):
     _kept: tuple[np.ndarray, ...]
     _until: dict[str, np.ndarray]  # (of the kinds asked for, see `_ends()`)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *_args, **_kwargs):
         raise TypeError(
             "an Inventory is made by read_inventory(), Inventory.from_table() or "
             "Inventory.from_obspy()"
@@ -486,8 +486,9 @@ class Inventory(_Immutable):
             Codes or patterns (``*``, ``?``, ``[]``), in any case.
         time : time, optional
             Epochs of networks, stations and channels that contain this time
-            (UTC): from their start up to their end, and at the end too where
-            no other epoch of the same codes contains it.
+            (``datetime64``, ``UTCDateTime`` or text, in UTC): from their
+            start up to their end, and at the end too where no other epoch of
+            the same codes contains it.
         starttime : time, optional
             Epochs that end at or after this time.
         endtime : time, optional

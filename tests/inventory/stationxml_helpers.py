@@ -9,8 +9,10 @@ import io
 import os
 import re
 import warnings
+from pathlib import Path
 
 import obspy
+import pytest
 from inventory_helpers import OBSPY, _require_data
 from obspy.io.stationxml.core import _is_stationxml
 
@@ -245,3 +247,34 @@ def compiled_like_obspy(obspy_inv, lazy_inv, selections=((None, None),)) -> int:
             assert want is None or same_columns(want, got), (i, start, end)
             compared += 1
     return compared
+
+
+def _files():
+    """ObsPy's StationXML files, smaller than 3 MB, as parameters."""
+    for path in sorted(Path(OBSPY).rglob("*.xml")):
+        data = path.read_bytes()
+        if b"FDSNStationXML" in data[:2000] and len(data) < 3_000_000:
+            yield pytest.param(path, id=path.name)
+
+
+FILES = list(_files())
+
+
+def read(data, reader=obspy.read_inventory):
+    """The inventory ``reader`` reads from StationXML, without warnings."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return reader(io.BytesIO(data), format="STATIONXML")
+
+
+def infoset(node) -> tuple:
+    """An element, comment or instruction without the white space between
+    elements."""
+    text = node.text if len(node) == 0 else (node.text or "").strip()
+    return (
+        node.tag,
+        dict(node.attrib),
+        text,
+        (node.tail or "").strip(),
+        [infoset(e) for e in node],
+    )

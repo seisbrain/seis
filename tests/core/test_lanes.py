@@ -145,10 +145,21 @@ def test_the_stream_stays_as_it_was():
 
 
 def test_iterators():
-    """Traces that come one by one are split too."""
-    assert _lanes.lanes(iter(gappy())).npts.tolist() == [200, 350, 299, 50]
+    """Traces that come one by one, or as the values of a dict, are split
+    too."""
+    for given in (iter(gappy()), dict(enumerate(gappy())).values()):
+        assert _lanes.lanes(given).npts.tolist() == [200, 350, 299, 50]
     patches = iter(seis.spool(network(2)))
     assert _lanes.lanes(patches).station.tolist() == ["S000", "S001"]
+
+
+def test_bools():
+    """A trigger's samples are 0 and 1."""
+    on = noise(50) > 0.5
+    for given in (trace(on), [trace(on), trace(on[:20])]):
+        np.testing.assert_array_equal(_lanes.lanes(given).samples(0), on)
+    patch = seis.Patch.from_obspy(obspy.Stream([trace(on), trace(~on)]))
+    np.testing.assert_array_equal(patch.data, [on, ~on])
 
 
 def test_random_rates_come_back():
@@ -171,7 +182,6 @@ def test_times():
     labels = patch.get_array("time")
     np.testing.assert_array_equal(lanes.times(index, np.ones(5, int)), labels[index])
     assert lanes.end[0] == labels[-1].astype(np.int64)
-    assert lanes.step(1) == Fraction(50, 4999)
     out = lanes.times([3, -1])
     assert out[0] == labels[3] and np.isnat(out[1])
 
@@ -224,17 +234,87 @@ class TestCodes:
         one = seis.Patch(np.zeros(9), coords, ("time",), attrs)
         cable = seis.Patch(np.zeros((9, 2)), coords, ("time", "distance"))
         lanes = _lanes.lanes([one, cable])
-        assert lanes.ids == ["7.A..HHZ", "...", "..."]
+        assert lanes.ids == ["7.A.0.HHZ", "...", "..."]
         assert lanes.ids == [tr.id for tr in seis.Spool([one, cable]).to_obspy()]
         assert lanes.patch.tolist() == [0, 1, 1] and lanes.row.tolist() == [0, 0, 1]
 
+    def patch(self, rows=3, **more):
+        """A patch of channels with other coordinates and attrs."""
+        time = seis.get_coord(start="2024-01-01", step=0.01, shape=9)
+        coords = {"time": time} | {k: v for k, v in more.items() if k != "attrs"}
+        dims, shape = ("channel", "time"), (rows, 9)
+        if not rows:
+            dims, shape = dims[1:], shape[1:]
+        return seis.Patch(np.zeros(shape), coords, dims, more.get("attrs"))
+
+    def ids(self, patch) -> list[str]:
+        ids = _lanes.lanes(patch).ids
+        assert ids == [tr.id for tr in patch.to_obspy()]
+        return ids
+
+    @pytest.mark.parametrize("rows", [0, 3])
     @pytest.mark.parametrize("labels", [[], ["A"], ["A", "B"]])
-    def test_codes_along_no_dimension(self, labels):
-        """One is the code of a patch without another dimension."""
-        coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=9)}
-        coords["station"] = ((), np.array(labels, dtype="U1"))
-        lanes = _lanes.lanes(seis.Patch(np.zeros(9), coords, ("time",)))
-        assert lanes.station.tolist() == (["A"] if len(labels) == 1 else [""])
+    def test_codes_along_no_dimension(self, labels, rows):
+        """One is the code of every channel, others name none."""
+        patch = self.patch(rows, station=((), np.array(labels, dtype="U1")))
+        code = "A" if len(labels) == 1 else ""
+        assert self.ids(patch) == [f".{code}.."] * max(rows, 1)
+
+    def test_numbered_stations(self):
+        for dtype in (np.int64, np.int32, np.uint8):
+            labels = ("channel", np.array([1, 2, 30], dtype=dtype))
+            assert self.ids(self.patch(station=labels)) == [".1..", ".2..", ".30.."]
+        one = self.patch(1, station=("channel", np.array([7])))
+        assert self.ids(one) == [".7.."]
+        # before an attr, which is for every channel
+        patch = self.patch(
+            station=("channel", [1, 2, 3]), attrs={"station": "A", "network": 4}
+        )
+        assert self.ids(patch) == ["4.1..", "4.2..", "4.3.."]
+
+    def test_the_channel_dimension(self):
+        """Its text labels are channel codes, its numbers positions."""
+        codes = ["HHZ", "HHN", "HHE"]
+        assert self.ids(self.patch(channel=codes)) == ["...HHZ", "...HHN", "...HHE"]
+        assert self.ids(self.patch(channel=[0, 1, 2])) == ["..."] * 3
+        seed = ("channel", ["BHZ", "BHN", "BHE"])
+        patch = self.patch(channel=codes, seed_channel=seed)
+        assert self.ids(patch) == ["...BHZ", "...BHN", "...BHE"]
+
+    @pytest.mark.parametrize(
+        "more",
+        [
+            {"station": ("channel", [1.0, 2.0, 3.0])},
+            {"station": ("channel", [True, False, True])},
+            {"station": ((), np.array([1.5]))},
+            {"attrs": {"station": 10.0}},
+            {"attrs": {"station": True}},
+        ],
+    )
+    def test_no_codes(self, more):
+        """What is no code is refused by name, not left out."""
+        patch = self.patch(**more)
+        for call in (patch.to_obspy, lambda: _lanes.lanes(patch)):
+            with pytest.raises(ValueError, match="station is neither text nor an int"):
+                call()
+
+    def test_codes_along_time(self):
+        patch = self.patch(station=("time", list("ABCDEFGHI")))
+        for call in (patch.to_obspy, lambda: _lanes.lanes(patch)):
+            with pytest.raises(ValueError, match="its station lies along time"):
+                call()
+
+    def test_by_channel(self):
+        """The lanes of the same codes, but not two rows of one patch; those
+        without codes alone."""
+        station = ("channel", ["A", "A", "B"])
+        twice = self.patch(station=station, attrs={"channel": "HHZ"})
+        later = twice.update_attrs(tag="later")  # (a spool drops a double)
+        lanes = _lanes.lanes([twice, self.patch(2), later, self.patch(2)])
+        assert lanes.by_channel == [[0, 5], [1, 6], [2, 7], [3], [4], [8], [9]]
+        traces = [trace(noise(9), code=c) for c in ("XX.A..HHZ", "XX.A..HHN")] * 2
+        for lanes in (_lanes.lanes(traces), _lanes.headers(traces)):
+            assert lanes.by_channel == [[0, 2], [1, 3]]
 
     def test_groups(self):
         codes = [
@@ -299,20 +379,6 @@ class TestChoice:
                     assert lane == 0 and last - 1e-6 < index <= last
                     after = (*pick[:4], pick[4] + 2)
                     assert one.find(after, "Z")[0] == -1
-
-    def test_covering(self):
-        """One lane per channel: its first that covers the time, else its
-        first."""
-        lanes = _lanes.lanes([*overlapping(), trace(noise(9), code="XX.A..HHN")])
-        every = range(4)
-        for seconds, chosen in (
-            (0.0, [0, 3]),
-            (4.0, [0, 3]),
-            (6.0, [1, 3]),
-            (99, [0, 3]),
-        ):
-            assert lanes.covering(every, (START + seconds).ns) == chosen
-        assert lanes.covering([2, 1], START.ns) == [2]
 
     def test_common(self):
         z = trace(noise(500), start=START)

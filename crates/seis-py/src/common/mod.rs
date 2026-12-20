@@ -384,7 +384,7 @@ pub(crate) fn view<'a, T: Element, D: Dimension>(
              np.ascontiguousarray({name})"
         )));
     }
-    if array.len() == 0 {
+    if array.len() == 0 && array.strides().iter().any(|step| *step < 0) {
         // (numpy's crate moves the pointer of a reversed axis by its length
         // less one, out of the data of an empty one)
         return ArrayView::from_shape(array.dims(), &[]).map_err(|e| value_error(e.to_string()));

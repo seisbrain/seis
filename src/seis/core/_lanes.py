@@ -10,8 +10,8 @@ across patches and never read patches themselves.
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterator, Sequence
-from fractions import Fraction
+from collections import Counter
+from collections.abc import Iterable
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
@@ -47,12 +47,12 @@ class Lanes:
     patch: np.ndarray
     row: np.ndarray
 
-    def __init__(self, columns: dict, grids: Sequence = (), source: Any = None):
+    def __init__(self, columns: dict, grids: Any = None, source: Any = None):
         vars(self).update(columns)
         self._columns = tuple(columns)
-        #: The exact terms of each patch's times (`Coord._raw.grid`).
+        #: The exact times of each patch, and what the lanes are of
+        #: (`_Patches`); none for `headers()`.
         self._grids = grids
-        #: What they are of (`_Patches`; none for `headers()`).
         self._source = source
         self._blocks: dict[int, np.ndarray] = {}
 
@@ -117,24 +117,12 @@ class Lanes:
 
     # -------------------------------------------------------------- times
 
-    def step(self, lane: int) -> Fraction:
-        """The exact time from one sample of a lane to the next (s)."""
-        _, num, den, _, _ = self._grids[self.patch[lane]]
-        return Fraction(num, den * 10**9)
-
     def times(self, index, lanes=slice(None)) -> np.ndarray:
         """The times (``datetime64[ns]``) of sample ``index[i]`` of lane
         ``lanes[i]`` (of each lane, without), as the patch labels them; NaT
         for an index below 0."""
-        out = np.full(len(index), np.iinfo(np.int64).min)
-        patches = self.patch[lanes].tolist()
-        for i, (p, k) in enumerate(
-            zip(patches, np.asarray(index).tolist(), strict=True)
-        ):
-            if k >= 0:
-                origin, num, den, _, phase = self._grids[p]
-                out[i] = origin + (phase + k * num) // den
-        return out.view("datetime64[ns]")
+        index = np.asarray(index, dtype=np.int64)
+        return self._grids.times(self.patch[lanes], index).view("datetime64[ns]")
 
     # -------------------------------------------------------------- codes
 
@@ -146,6 +134,20 @@ class Lanes:
     def ids(self) -> list[str]:
         """NET.STA.LOC.CHA of each lane."""
         return list(map(".".join, zip(*self.codes().values(), strict=True)))
+
+    @cached_property
+    def by_channel(self) -> list[list[int]]:
+        """The lanes of each channel: those of the same codes. Rows of one
+        patch are different channels, even of the same codes; a lane without
+        codes is a channel by itself."""
+        seen: Counter[tuple[int, str]] = Counter()
+        out: dict[tuple[str, int], list[int]] = {}
+        for k, (p, code) in enumerate(zip(self.patch.tolist(), self.ids, strict=True)):
+            row = seen[p, code]  # among those of its codes in the patch
+            seen[p, code] += 1
+            key = (code, row) if code != "..." else ("", k)
+            out.setdefault(key, []).append(k)
+        return list(out.values())
 
     @cached_property
     def by_station(self) -> dict[tuple[str, str], list[int]]:
@@ -207,17 +209,6 @@ class Lanes:
             if room >= 0.0 and room > margin:
                 best, margin = (k, index), room
         return best
-
-    def covering(self, lanes, time: int) -> list[int]:
-        """One lane per channel among ``lanes``: its first that contains
-        ``time`` (ns), else its first."""
-        chosen: dict[str, tuple[int, bool]] = {}
-        for k in lanes:
-            inside = bool(self.start[k] <= time <= self.end[k])
-            previous = chosen.get(self.ids[k])
-            if previous is None or (inside and not previous[1]):
-                chosen[self.ids[k]] = (k, inside)
-        return [k for k, _ in chosen.values()]
 
     def common(self, lanes) -> tuple[list[int], int] | None:
         """
@@ -325,8 +316,8 @@ def lanes(waveforms) -> Lanes:
         The samples of files are read when `Lanes.data` or
         `Lanes.samples()` is.
     """
-    if isinstance(waveforms, Iterator):
-        waveforms = list(waveforms)
+    if isinstance(waveforms, Iterable) and not hasattr(waveforms, "__getitem__"):
+        waveforms = list(waveforms)  # an iterator, a set or a dict's values
     source = _Traces(waveforms) if _are_traces(waveforms) else _Patches(waveforms)
     columns = _bindings.read_lanes(source.spool._raw)
     grids = columns.pop("grids")
@@ -348,4 +339,5 @@ def headers(traces: list[obspy.Trace]) -> Lanes:
     }.items():
         columns[name] = np.array(values, dtype=np.int64)
     columns["rate"] = np.array([s.sampling_rate for s in stats], dtype=np.float64)
+    columns["patch"] = np.arange(len(traces))
     return Lanes(columns)

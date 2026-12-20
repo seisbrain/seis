@@ -1,11 +1,13 @@
 //! The lanes of a spool, read in one call: each channel of each patch, as
 //! `seis.core._lanes` gives it to the functions on waveforms.
 
-use dasrust::{Coord, Coordinate, LabelKind, Patch, Value};
+use dasrust::{LabelKind, Labels, Patch, Value};
+use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use super::engine;
+use super::PyPatch;
+use super::engine::{self, ExactGrid};
 use super::spool::PySpool;
 use super::values::raised;
 use crate::common::{Columns, detach_serial, value_error};
@@ -18,6 +20,118 @@ const CODES: [(&str, &str); 4] = [
     ("channel", "seed_channel"),
 ];
 
+/// The codes of each channel of a patch, in the order of `CODES`. A code is
+/// text or an integer: labels along the channels (a coordinate of the name,
+/// or `channel` where it holds text: its numbers are positions), one label
+/// along no dimension, or an attr, for every channel. "" without one.
+fn codes(patch: &Patch) -> Result<[Vec<String>; 4], String> {
+    let others = || {
+        patch
+            .dims()
+            .iter()
+            .zip(patch.shape())
+            .filter(|(dim, _)| *dim != "time")
+    };
+    let rows = others().map(|(_, n)| *n).product::<usize>();
+    let mut out: [Vec<String>; 4] = Default::default();
+    for (held, (column, name)) in out.iter_mut().zip(CODES) {
+        let neither = || format!("its {name} is neither text nor an integer");
+        let found = patch.coordinates().find(|c| c.name() == name);
+        let named = || {
+            patch
+                .coordinates()
+                .find(|c| c.name() == column && c.kind() == LabelKind::Text)
+        };
+        let labels = match found.or_else(named) {
+            None => Vec::new(),
+            // (several along no dimension, as a mean over the channels may
+            // leave them, name none)
+            Some(c) if c.dims().is_empty() && c.len() != 1 => Vec::new(),
+            Some(c) if c.dims().is_empty() || c.dims().iter().eq(others().map(|(dim, _)| dim)) => {
+                match c.labels().map_err(|_| neither())? {
+                    Some(Labels::Text(text)) => text,
+                    Some(Labels::Int(numbers)) => numbers.iter().map(i64::to_string).collect(),
+                    None => Vec::new(), // (labels not known)
+                    Some(_) => return Err(neither()),
+                }
+            }
+            Some(c) => return Err(format!("its {name} lies along {}", c.dims().join(", "))),
+        };
+        *held = match labels.as_slice() {
+            [code] => vec![code.clone(); rows],
+            [] => {
+                let attr = |name: &str| match patch.attrs().get(name) {
+                    Some(Value::Str(code)) if code.is_empty() => Ok(None),
+                    Some(Value::Str(code)) => Ok(Some(code.to_string())),
+                    Some(Value::Int(code)) => Ok(Some(code.to_string())),
+                    Some(Value::Null) | None => Ok(None),
+                    Some(_) => Err(neither()),
+                };
+                let code = attr(name)?.map_or_else(|| attr(column), |code| Ok(Some(code)))?;
+                vec![code.unwrap_or_default(); rows]
+            }
+            _ => labels,
+        };
+    }
+    Ok(out)
+}
+
+/// The codes of each channel of a patch, by name, as lists of ``str``.
+#[pyfunction]
+pub(super) fn read_codes<'py>(py: Python<'py>, patch: &PyPatch) -> PyResult<Bound<'py, PyDict>> {
+    let found = codes(&patch.patch).map_err(value_error)?;
+    let out = PyDict::new(py);
+    for ((column, _), text) in CODES.into_iter().zip(found) {
+        out.set_item(column, text)?;
+    }
+    Ok(out)
+}
+
+/// The exact times of each patch of a spool; None for one without samples
+/// or times, which has no lanes.
+#[pyclass(frozen, module = "seis._seis.patch")]
+pub(super) struct Grids(Vec<Option<ExactGrid>>);
+
+#[pymethods]
+impl Grids {
+    /// The time (ns) of sample ``index[i]`` of patch ``patch[i]``, NaT for
+    /// an index below 0.
+    fn times<'py>(
+        &self,
+        py: Python<'py>,
+        patch: PyReadonlyArray1<'py, i64>,
+        index: PyReadonlyArray1<'py, i64>,
+    ) -> PyResult<Bound<'py, PyArray1<i64>>> {
+        let (patch, index) = (patch.as_array(), index.as_array());
+        if patch.len() != index.len() {
+            return Err(value_error("patch and index differ in length"));
+        }
+        let time = |(&p, &k): (&i64, &i64)| {
+            let grid = usize::try_from(p)
+                .ok()
+                .and_then(|p| self.0.get(p)?.as_ref());
+            match grid {
+                _ if k < 0 => Ok(i64::MIN),
+                Some(grid) => label(grid, k).map_err(|what| format!("patch {p}: {what}")),
+                None => Err(format!("patch {p} has no times")),
+            }
+        };
+        let times = py.detach(|| {
+            patch
+                .iter()
+                .zip(index)
+                .map(time)
+                .collect::<Result<Vec<_>, _>>()
+        });
+        Ok(times.map_err(value_error)?.into_pyarray(py))
+    }
+}
+
+/// The time of sample `k` (ns).
+fn label(grid: &ExactGrid, k: i64) -> Result<i64, String> {
+    i64::try_from(grid.tick(k.into())).map_err(|_| "its times are out of range".into())
+}
+
 /// One entry per lane, and the grid of each patch's time.
 #[derive(Default)]
 struct Lanes {
@@ -28,7 +142,7 @@ struct Lanes {
     npts: Vec<i64>,
     rate: Vec<f64>,
     codes: [Vec<String>; 4],
-    grids: Vec<Option<engine::Grid>>,
+    grids: Vec<Option<ExactGrid>>,
 }
 
 impl Lanes {
@@ -44,7 +158,7 @@ impl Lanes {
             ));
         };
         let time = patch.coordinate("time").map_err(|e| e.to_string())?;
-        let grid = engine::grid(time.coord()).filter(|_| time.kind() == LabelKind::Time);
+        let grid = engine::exact_grid(time.coord()).filter(|_| time.kind() == LabelKind::Time);
         self.grids.push(grid);
         let Some(grid) = grid else {
             return match time.kind() {
@@ -55,56 +169,32 @@ impl Lanes {
                 _ => Err("its time holds numbers, not times".into()),
             };
         };
-        if grid.1 <= 0 {
+        if grid.num <= 0 {
             return Err("its times do not increase".into());
         }
-        let label = |k: usize| {
-            let ns = i64::try_from(engine::tick(grid, k as i64));
-            ns.map_err(|_| "its times are out of range".to_string())
-        };
-        let (start, end) = (label(0)?, label(npts.saturating_sub(1))?);
-        let rows = others.iter().map(|(_, n)| **n).product::<usize>();
+        let last = npts.saturating_sub(1) as i64;
+        let (start, end) = (label(&grid, 0)?, label(&grid, last)?);
+        let codes = codes(patch)?;
+        let rows = codes[0].len();
         let (patches, count) = (self.grids.len(), self.patch.len() + rows);
         self.row.extend(0..rows as i64);
         self.patch.resize(count, patches as i64 - 1);
         self.start.resize(count, start);
         self.end.resize(count, end);
         self.npts.resize(count, npts as i64);
-        self.rate.resize(count, engine::rate(grid));
-        let along = |c: &Coordinate| c.dims().iter().eq(others.iter().map(|(dim, _)| *dim));
-        for (held, (column, name)) in self.codes.iter_mut().zip(CODES) {
-            let coord = patch.coordinates().find(|c| c.name() == name && along(c));
-            match coord.map(|c| c.coord()) {
-                // (one along no dimension can be of any length)
-                Some(Coord::Text(text)) if text.values().len() == rows => {
-                    held.extend((0..rows).map(|k| text.text(k)));
-                }
-                // (a patch of one channel may name it in its attrs, either way)
-                _ => {
-                    let code = attr(patch, name).or_else(|| attr(patch, column));
-                    held.resize(count, code.unwrap_or_default());
-                }
-            }
+        self.rate.resize(count, engine::rate(&grid));
+        for (held, codes) in self.codes.iter_mut().zip(codes) {
+            held.extend(codes);
         }
         Ok(())
-    }
-}
-
-/// The code an attr of this name holds, as `to_obspy` reads it.
-fn attr(patch: &Patch, name: &str) -> Option<String> {
-    match patch.attrs().get(name)? {
-        Value::Str(code) if !code.is_empty() => Some(code.to_string()),
-        Value::Int(code) if *code != 0 => Some(code.to_string()),
-        _ => None,
     }
 }
 
 /// The lanes of a spool in order. Columns with one entry per lane:
 /// ``patch`` and ``row`` (where it is), ``start`` and ``end`` (its first
 /// and last time, ns), ``npts``, ``rate`` (Hz) and the codes ``network``,
-/// ``station``, ``location`` and ``channel``. And ``grids``, one per patch:
-/// the exact terms of its time, as ``Coord.grid`` gives them, None for a
-/// patch without samples or times, which has no lanes.
+/// ``station``, ``location`` and ``channel``. And ``grids`` (`Grids`), the
+/// exact times of each patch.
 #[pyfunction]
 pub(super) fn read_lanes<'py>(py: Python<'py>, spool: &PySpool) -> PyResult<Bound<'py, PyDict>> {
     let (found, codes) = detach_serial(py, |unlocked| {
@@ -123,7 +213,7 @@ pub(super) fn read_lanes<'py>(py: Python<'py>, spool: &PySpool) -> PyResult<Boun
         .put("end", found.end)?
         .put("npts", found.npts)?
         .put("rate", found.rate)?
-        .put_value("grids", found.grids)?;
+        .put_value("grids", Grids(found.grids))?;
     for ((column, _), text) in CODES.into_iter().zip(codes) {
         out.put_text(column, text)?;
     }

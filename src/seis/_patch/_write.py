@@ -10,6 +10,9 @@ from datetime import datetime
 from pathlib import PurePath
 from string import Formatter
 
+import numpy as np
+
+from seis._patch._memory import free_memory
 from seis._seis import patch as _bindings
 
 #: The name of a file that is given none, before the extension of its format.
@@ -38,6 +41,8 @@ class _Fields(Formatter):
         return kwargs[field_name], field_name
 
     def format_field(self, value, format_spec):
+        if isinstance(value, np.datetime64):
+            value = value.astype("datetime64[us]").item()
         if value in (None, ""):  # (what this patch lacks takes no format)
             return ""
         if isinstance(value, str):
@@ -63,7 +68,7 @@ def _fields(patch, index: int) -> dict:
         fields[name] = None
         if dated:
             at = time.min() if name == "time_min" else time.max()
-            fields[name] = at.astype("datetime64[us]").item()
+            fields[name] = at
     return fields | {"index": index}
 
 
@@ -119,7 +124,8 @@ def _batches(sizes: list[int]) -> Iterator[range]:
     memory has room for, and few enough to stop between them."""
     first = 0
     while first < len(sizes):
-        room = _bindings.free_memory() * _ROOM
+        free = free_memory()
+        room = float("inf") if free is None else free * _ROOM
         stop, held = first, 0
         while stop < len(sizes) and stop - first < 4 * (os.cpu_count() or 1):
             held += sizes[stop]
@@ -169,7 +175,7 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
             progress.update(batch.stop)
     if failed and len(failed) == len(jobs):
         (k, error), *_ = failed
-        raise type(error)(f"patch {k}: {error}") from None
+        raise _bindings.of_patch(k, error) from None
     _warn.warn_events(
         PatchSkippedWarning,
         "not written, as they could not be read or processed, or the format does "
@@ -183,7 +189,8 @@ def fitting(patches: list, what: str) -> None:
     """Refuse to hold the samples of these patches where the free memory is
     less than they take."""
     size = sum(p.size * p.dtype.itemsize for p in patches if not p._raw.is_loaded)
-    if size > (free := _bindings.free_memory()):
+    free = free_memory()
+    if free is not None and size > free:
         raise MemoryError(
             f"load: the samples take {size / 1e9:.1f} GB and {free / 1e9:.1f} GB of "
             f"memory are free; use {what} one at a time, or write them to files"

@@ -43,14 +43,12 @@ arrow-schema = { version = "60.1", features = ["ffi"] }
 # Patches and spools (patch/): dasrust's Rust API, and its engine for the
 # coordinates the API does not reach yet. Both are pinned to one revision of
 # dasrust's main, newer than its release 0.0.1: the next release replaces it.
-dasrust = { git = "https://github.com/DASDAE/dasrust", rev = "2ff875d4418fb2897ab561af45addf8355d3e736" }
-dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "2ff875d4418fb2897ab561af45addf8355d3e736", default-features = false }
+dasrust = { git = "https://github.com/DASDAE/dasrust", rev = "0841889c5501950f81daa26d387f8f9abb00dfe3" }
+dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "0841889c5501950f81daa26d387f8f9abb00dfe3", default-features = false }
 ndarray.workspace = true
 numpy = "0.30"
 pyo3 = { version = "0.30", features = ["abi3-py314"] }
 rayon.workspace = true
-# The free memory. (0.39 needs a newer Rust than the workspace.)
-sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 
 # mimalloc as the global allocator (lib.rs), except on macOS: there mimalloc 3
 # keeps its thread state in fixed TLS slots that another mimalloc in the

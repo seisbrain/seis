@@ -292,7 +292,14 @@ pub(super) fn memory(column: &Column) -> (*const c_void, isize, String) {
     (first.cast(), stride * item as isize, dtype.descr(false))
 }
 
-/// `f` of each item, in order, one item a task on the engine's threads.
+/// `f` of each item, in order, one item a task on the engine's threads:
+/// where they are enough to keep every thread busy, each on its thread
+/// alone, which would start others while it waits on parts of its own, and
+/// hold the samples of all of them.
 pub(super) fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
-    pool::each(items.len(), |k| f(&items[k]))
+    let alone = items.len() >= pool::threads();
+    pool::each(items.len(), |k| match alone {
+        true => pool::alone(|| f(&items[k])),
+        false => f(&items[k]),
+    })
 }

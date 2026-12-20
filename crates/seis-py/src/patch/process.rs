@@ -519,6 +519,12 @@ impl PyStep {
             let Some(given) = &given else {
                 return p.correlate(&dim, Sources::All, &options);
             };
+            // (a position is looked up among the labels too)
+            if p.coordinate(&dim).is_ok_and(|coord| coord.is_blank()) {
+                return Err(engine::refused(format!(
+                    "{dim} has no labels, which correlate needs: make the patch with some"
+                )));
+            }
             let labels = match samples {
                 true => given.labels.clone(),
                 false => given.along(&p.coordinate(&dim)?)?,

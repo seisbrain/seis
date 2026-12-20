@@ -27,11 +27,11 @@ use numpy::PyUntypedArray;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyString, PyTuple};
-use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 
 use crate::common::{Strings, detach_serial, functions, value_error, wanted_threads};
 use lanes::{read_codes, read_lanes};
 use process::PyStep;
+use spool::of_patch;
 use values::{Scalar, epoch_ns, raised, scalar_in};
 use write::PyWriter;
 
@@ -264,6 +264,15 @@ fn refusal(patch: &Patch, error: Error) -> PyErr {
     }
 }
 
+/// Why none of the labels of one of these names is found: it has none.
+fn blank(patch: &Patch, names: &[String]) -> Option<String> {
+    let blank = |name: &&String| patch.coordinate(name).is_ok_and(|c| c.is_blank());
+    let name = names.iter().find(blank)?;
+    Some(format!(
+        "{name} has no labels: give positions with samples=True"
+    ))
+}
+
 impl From<Patch> for PyPatch {
     fn from(patch: Patch) -> PyPatch {
         PyPatch {
@@ -437,8 +446,11 @@ impl PyPatch {
             let queries = values::sample_queries(queries)?;
             detach_serial(py, |_| self.patch.iselect(&named(&queries)))
         } else {
-            let queries = values::patch_queries(queries, kind_of)?;
-            detach_serial(py, |_| self.patch.select(&named(&queries)))
+            let names: Vec<String> = queries.keys().extract()?;
+            let refuse = |error| blank(&self.patch, &names).map_or(error, value_error);
+            let queries = values::patch_queries(queries, kind_of).map_err(refuse)?;
+            let out = detach_serial(py, |_| self.patch.select(&named(&queries)));
+            return Ok(out.map_err(|error| refuse(raised(error)))?.into());
         };
         Ok(out.map_err(raised)?.into())
     }
@@ -513,19 +525,6 @@ impl PyPatch {
     }
 }
 
-/// The memory (bytes) that can be used before the system swaps or a
-/// container is stopped.
-#[pyfunction]
-fn free_memory() -> u64 {
-    let ram = MemoryRefreshKind::nothing().with_ram();
-    let system = System::new_with_specifics(RefreshKind::nothing().with_memory(ram));
-    let free = system.available_memory();
-    match system.cgroup_limits() {
-        Some(own) => free.min(own.total_memory.saturating_sub(own.rss)),
-        None => free,
-    }
-}
-
 /// The FDSN source id of each channel by its codes; None where one of them
 /// has none (`engine::source_id`).
 #[pyfunction]
@@ -555,7 +554,7 @@ fn metres(units: Option<&str>) -> Option<f64> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(
-        m; free_memory, source_ids, same_units, simplest_fraction, metres, read_codes, read_lanes
+        m; source_ids, same_units, simplest_fraction, metres, read_codes, read_lanes, of_patch
     );
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;

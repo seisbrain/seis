@@ -11,7 +11,7 @@ from patch_helpers import START, make_patch
 
 import seis
 import seis.warnings as sw
-from seis._patch import _write
+from seis._patch import _memory, _write
 from seis.core import _progress
 
 
@@ -66,13 +66,16 @@ class TestFolder:
             ("x.mseed", ["x.mseed", "x_1.mseed"]),
             ("{data_type}{run}", ["v1", "v2"]),
             ("{tag}-{index}", ["a_b-0", "-1"]),
+            ("{made:%Y}-{made}", ["-", "2020-2020-02-03T04-05-06"]),
             (lambda patch: f"{patch.attrs['run']}.ms", ["1.ms", "2.ms"]),
         ],
     )
     def test_names(self, tmp_path, name, expected):
         patches = [
             trace("A", run=1, data_type="v", tag="a/b"),
-            trace("B", 1, run=2, data_type="v"),
+            trace(
+                "B", 1, run=2, data_type="v", made=np.datetime64("2020-02-03T04:05:06")
+            ),
         ]
         # (the folder is made)
         assert sorted(write(patches, tmp_path / "out", name)) == sorted(expected)
@@ -125,6 +128,44 @@ class TestFolder:
         with pytest.raises(FileExistsError, match="A is there"):
             write([trace("A")], tmp_path, "{station}")
         assert taken.read_text() == "x"
+
+    @pytest.mark.parametrize(
+        ("file_format", "options", "match"),
+        [
+            ("MSEED", {"record_length": 1000}, "not a power of two"),
+            ("MSEED", {"file_version": 7}, "version"),
+            ("SAC", {"file_version": 5}, "version"),
+        ],
+    )
+    def test_options_no_file_has(self, tmp_path, file_format, options, match):
+        """Refused before a patch is read or the folder made."""
+        with pytest.raises(ValueError, match=match) as refused:
+            write([trace()], tmp_path / "out", None, file_format, **options)
+        assert "patch 0" not in str(refused.value) and names(tmp_path) == []
+        assert not (tmp_path / "out").exists()
+
+    def test_no_samples_are_held(self, tmp_path):
+        """A spool of files keeps none of what it has read."""
+        write([trace("A"), trace("B")], tmp_path, "{station}")
+        files = seis.spool([tmp_path / "A", tmp_path / "B"])
+        members = list(files)
+        files.write(tmp_path / "out", "MSEED", name="{index}")
+        assert names(tmp_path / "out") == ["0", "1"]
+        assert not any(patch._raw.is_loaded for patch in [*files, *members])
+
+    @pytest.mark.skipif(
+        not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user's rights"
+    )
+    def test_the_disk_refuses(self, tmp_path):
+        """The file is named, also by one whose name is too long."""
+        with pytest.raises(OSError, match=r"x{300}"):
+            write([trace()], tmp_path, "x" * 300)
+        tmp_path.chmod(0o500)
+        try:
+            with pytest.raises(OSError, match=r"A\.ms: Permission denied"):
+                write([trace()], tmp_path, "A.ms")
+        finally:
+            tmp_path.chmod(0o700)
 
     def test_a_spectrum_is_left_out(self, tmp_path):
         """No file holds it, and it does not keep the others."""
@@ -198,9 +239,13 @@ class TestFolder:
 
 def test_batches_fit_the_memory(monkeypatch):
     """As many as there is room for, and one that has none by itself."""
-    monkeypatch.setattr(_write._bindings, "free_memory", lambda: 200)
-    batches = list(_write._batches([40, 40, 40, 500, 10, 95, 1]))
-    assert [list(batch) for batch in batches] == [[0, 1], [2], [3], [4], [5, 6]]
+    sizes = [40, 40, 40, 500, 10, 95, 1]
+    monkeypatch.setattr(_write, "free_memory", lambda: 200)
+    batches = [list(batch) for batch in _write._batches(sizes)]
+    assert batches == [[0, 1], [2], [3], [4], [5, 6]]
+    monkeypatch.setattr(_write, "free_memory", lambda: None)
+    monkeypatch.setattr(_write.os, "cpu_count", lambda: 1)
+    assert list(_write._batches(sizes)) == [range(4), range(4, 7)]
 
 
 class TestLoad:
@@ -221,15 +266,83 @@ class TestLoad:
     def test_more_than_the_memory(self, tmp_path, monkeypatch):
         write([trace("A")], tmp_path, "{station}")
         files = seis.spool(tmp_path / "A")
-        monkeypatch.setattr(_write._bindings, "free_memory", lambda: 100)
+        monkeypatch.setattr(_write, "free_memory", lambda: 100)
         for obj in (files, files[0]):
             with pytest.raises(MemoryError, match=r"take 0\.0 GB and 0\.0 GB"):
                 obj.load()
         assert seis.Spool([trace()]).load()[0] == trace()  # (held already)
 
-    def test_free_memory(self):
-        free = _write._bindings.free_memory()
-        assert 10**6 < free < 10**15
+        monkeypatch.setattr(_write, "free_memory", lambda: None)
+        assert files.load()[0]._raw.is_loaded
+
+
+class TestFreeMemory:
+    def test_here(self):
+        assert 10**6 < _memory.free_memory() < 10**15
+
+    @staticmethod
+    def made(root, monkeypatch, groups: str, files: dict):
+        """A system of these files, 8 GB of its memory available."""
+        files = files | {
+            "proc/meminfo": "MemTotal: 16000000 kB\nMemAvailable: 8000000 kB\n",
+            "proc/self/cgroup": groups,
+        }
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{text}\n")
+        monkeypatch.setattr(_memory, "_ROOT", root)
+        monkeypatch.setattr(_memory.sys, "platform", "linux")
+        return _memory.free_memory()
+
+    @pytest.mark.parametrize(
+        ("limits", "free"),
+        [
+            ({}, 8_192_000_000),
+            ({"user/job": ("max", 5)}, 8_192_000_000),
+            ({"user/job": (1000, 900)}, 400),  # (300 of the 900 are of files)
+            ({"user/job": (1000, 900), "user": (800, 900)}, 200),
+            ({"user/job": (1000, 2000)}, 0),
+            ({".": (500, 400)}, 400),  # (a container sees its group as the root)
+        ],
+    )
+    def test_groups(self, tmp_path, monkeypatch, limits, free):
+        """The least that a group from the process's own up has left."""
+        files = {}
+        for group, (limit, used) in limits.items():
+            folder = f"sys/fs/cgroup/{group}"
+            files[f"{folder}/memory.max"] = limit
+            files[f"{folder}/memory.current"] = used
+            files[f"{folder}/memory.stat"] = (
+                "anon 600\nfile 350\nshmem 50\nactive_file 100\ninactive_file 200"
+            )
+        assert self.made(tmp_path, monkeypatch, "0::/user/job", files) == free
+
+    def test_groups_of_version_1(self, tmp_path, monkeypatch):
+        folder = "sys/fs/cgroup/memory/slurm/job_5"
+        files = {
+            f"{folder}/memory.limit_in_bytes": 1000,
+            f"{folder}/memory.usage_in_bytes": 900,
+            f"{folder}/memory.stat": (
+                "active_file 1\ntotal_active_file 100\ntotal_inactive_file 200"
+            ),
+        }
+        groups = "9:cpu,cpuacct:/slurm\n5:memory:/slurm/job_5\n0::/"
+        assert self.made(tmp_path, monkeypatch, groups, files) == 400
+
+    def test_elsewhere(self, tmp_path, monkeypatch):
+        """The memory of the machine, or nothing known."""
+        monkeypatch.setattr(_memory, "_ROOT", tmp_path)
+        monkeypatch.setattr(_memory.sys, "platform", "darwin")
+        sizes = {"SC_PHYS_PAGES": 1000, "SC_PAGE_SIZE": 4096}
+        monkeypatch.setattr(_memory.os, "sysconf", sizes.__getitem__, raising=False)
+        assert _memory.free_memory() == 4_096_000
+
+        def unknown(name):
+            raise ValueError(name)
+
+        monkeypatch.setattr(_memory.os, "sysconf", unknown, raising=False)
+        assert _memory.free_memory() is None
 
 
 class TestProgress:

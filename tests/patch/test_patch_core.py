@@ -531,6 +531,21 @@ class TestCoord:
             coord.max()
         assert pickle.loads(pickle.dumps(coord)) == coord
 
+    def test_no_label_is_found_without_labels(self):
+        time = seis.get_coord(start="2024-01-01", step=0.01, shape=50)
+        patch = seis.Patch(np.zeros((3, 50)), {"time": time}, ("channel", "time"))
+        why = "channel has no labels: give positions with samples=True"
+        spool = seis.Spool([make_patch(), patch])
+        for held, values in ((patch, (0, (0, 1), "ANMO")), (spool, (0, "ANMO"))):
+            for value in values:
+                with pytest.raises(ValueError, match=why):
+                    held.select(channel=value)
+            for samples in (False, True):
+                with pytest.raises(ValueError, match="no labels, which correlate"):
+                    held.correlate(channel=0, samples=samples)
+        assert len(spool.select(channel=(0, 1))) == 1  # (what has none in it goes)
+        assert patch.select(channel=(0, 1), samples=True).shape == (1, 50)
+
     @pytest.mark.parametrize(
         "coord",
         [

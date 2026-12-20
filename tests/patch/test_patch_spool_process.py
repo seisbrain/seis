@@ -8,7 +8,7 @@ import warnings
 import numpy as np
 import obspy
 import pytest
-from patch_helpers import START, make_patch
+from patch_helpers import START, make_patch, verticals
 
 import seis
 import seis.warnings as sw
@@ -48,7 +48,8 @@ def test_each_patch_is_processed(name, args, kwargs):
     for a, b in zip(out, before, strict=True):
         alone = getattr(b, name)(*args, **kwargs)
         np.testing.assert_array_equal(a.data, alone.data)
-        assert a == alone and a.attrs["history"] == alone.attrs["history"]
+        assert a.attrs == alone.attrs and a.attrs["history"]
+        assert a.dims == alone.dims and dict(a.coords) == dict(alone.coords)
 
 
 def test_obspy_names():
@@ -114,7 +115,7 @@ class TestResponse:
 
     def test_units_are_each_patchs_own(self):
         inventory = obspy.read_inventory()
-        for channel in inventory.select(channel="EHZ")[0][0]:
+        for channel in verticals(inventory):
             channel.response.response_stages[0].input_units = "PA"
         patches = [seis.Patch.from_obspy(trace) for trace in obspy.read()]
         with warnings.catch_warnings():

@@ -13,7 +13,7 @@ import obspy
 import pytest
 import scipy.signal as sig
 from obspy.core.inventory import PolynomialResponseStage, Response
-from patch_helpers import START, make_patch
+from patch_helpers import START, make_patch, verticals
 
 import seis
 import seis.warnings as sw
@@ -365,13 +365,6 @@ class TestTraceNames:
         with pytest.raises(ValueError, match=r"zerophase.*patch\.pass_filter"):
             tr.filter("lowpass", freq=2.0, zerophase=True)
         assert repr(tr).startswith("<seis.Patch") and repr(tr).endswith(".tr")
-
-
-def verticals(inventory):
-    """The EHZ channels of BW.RJOB in ObsPy's example inventory, one for
-    each of its epochs."""
-    found = inventory.select(network="BW", station="RJOB", channel="EHZ")
-    return [channel for network in found for station in network for channel in station]
 
 
 def louder(channel, factor, **changes):

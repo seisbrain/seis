@@ -28,14 +28,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from obspy.geodetics import gps2dist_azimuth
 
 from seis.test._selftest import test
-
-
-def epicentral_distance(lat1, lon1, lat2, lon2) -> float:
-    """WGS84 distance in m between two points."""
-    return gps2dist_azimuth(lat1, lon1, lat2, lon2)[0]
 
 
 def assert_strings_moved(func, *args, **kwargs):
@@ -192,7 +186,6 @@ __all__ = [
     "POOL_THREAD",
     "assert_runs_on_seis_pool",
     "assert_strings_moved",
-    "epicentral_distance",
     "test",
     "thread_census",
 ]

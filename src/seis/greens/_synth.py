@@ -9,24 +9,22 @@ import math
 from functools import partial
 
 import numpy as np
-import obspy
 import pandas as pd
 import xarray as xr
-from obspy.core.event import Event
 
 from seis._patch import Patch, Spool
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._lanes import MOTION
 from seis.core._params import Defaults
+from seis.core.times import from_seconds, seconds_since
 from seis.greens._source import (
     FORCE_ELEMENTS,
     TENSOR_ELEMENTS,
     Source,
     as_sources,
-    centroid_delay,
-    event_origin,
-    is_centroid,
+    at_origin,
+    events,
     source,
 )
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store
@@ -47,6 +45,9 @@ _ELEMENTS = TENSOR_ELEMENTS + FORCE_ELEMENTS
 
 
 _DIM_NAMES = ("source_depth", "receiver_depth", "distance")
+
+#: The origin time of a source given by its position alone.
+_EPOCH = np.datetime64(0, "ns")
 
 
 def _greens():
@@ -572,13 +573,14 @@ def seismograms(
     ----------
     store : Store
         A layered store.
-    sources : Event, Source or list
-        An ObsPy Event (its moment tensor, or its nodal plane with the
-        scalar moment or Mw, at the origin its moment tensor was computed
-        at, else its reference origin, and timed as
-        [Conventions](../about/conventions.qmd#greens-functions) say), a
-        `seis.greens.source()`,
-        or a list (or Catalog) of either: their seismograms are summed.
+    sources : Source, Catalog, EventTables or list
+        A `seis.greens.source()`; events, as every program takes them (event
+        tables, a seis or ObsPy ``Catalog`` or ``Event``); or a list of
+        either. The seismograms of all are summed. An event's source is its
+        moment tensor, or its nodal plane with the scalar moment or Mw, at
+        the origin its moment tensor was computed at, else its reference
+        origin, timed as
+        [Conventions](../about/conventions.qmd#greens-functions) say.
     stations : obspy.Inventory or pandas.DataFrame
         Anything `seis.core.stations.channel_table()` reads; one output per
         network and station, at its first channel's position.
@@ -641,7 +643,6 @@ def seismograms(
     Examples
     --------
     ```python
-    import obspy
     import pandas as pd
     from seis import greens
 
@@ -650,7 +651,7 @@ def seismograms(
         distances=[0.0, 5000.0, 10000.0], sampling_rate=50.0,
     )
     src = greens.source(
-        0.0, 0.0, 8000.0, obspy.UTCDateTime(2020, 1, 1),
+        0.0, 0.0, 8000.0, "2020-01-01",
         moment_tensor=[1e15, -1e15, 0.0, 0.0, 0.0, 0.0],
         source_time_function="triangle", duration=0.5,
     )
@@ -671,8 +672,9 @@ def seismograms(
     table, top, depth = _stations(stations, receiver_depth, datum)
     dist, az, baz = _geometry(srcs, table)
     ns, nr = len(srcs), len(table)
-    reference = min(s.time for s in srcs)
-    origin = np.array([s.time - reference for s in srcs])
+    times = np.array([s.time for s in srcs])
+    reference = times.min()
+    origin = seconds_since(times, reference)
     rows = {
         "source": np.tile(np.arange(ns), nr),
         "origin": np.tile(origin, nr),
@@ -696,12 +698,13 @@ def seismograms(
         interpolation=interpolation,
     )
     step = 1.0 / out["sampling_rate"]
+    starts = from_seconds(out["start"], reference)
     codes = table[["network", "station", "location"]].to_dict("records")
     channels = [prefix + name for name in components]
     return Spool(
         Patch.from_timeseries(
             out["data"][g, :, :n],
-            start=reference + float(out["start"][g]),
+            start=starts[g],
             step=step,
             units=MOTION[quantity],
             coords={"seed_channel": channels, **codes[g]},
@@ -1059,11 +1062,11 @@ def basis_seismograms(
     ----------
     store : Store
         A layered store.
-    location : Event, Source or tuple
-        Where the source is: an ObsPy Event (its origin as in
-        `seismograms()`, the source time function timed as
-        [Conventions](../about/conventions.qmd#greens-functions) say), a
-        `seis.greens.source()` (its position, depth and origin time), or
+    location : Source, Event, EventTables or tuple
+        Where the source is: a `seis.greens.source()` (its position, depth
+        and origin time); one event, as `seismograms()` takes them (its
+        origin as there, the source time function timed as
+        [Conventions](../about/conventions.qmd#greens-functions) say); or
         ``(latitude, longitude, depth)`` (degrees, m) with the origin time
         1970-01-01.
     stations : obspy.Inventory or pandas.DataFrame
@@ -1097,37 +1100,30 @@ def basis_seismograms(
         seismograms are ``(G * m).sum("element")`` with ``m`` the elements'
         values.
     """
-    if isinstance(location, tuple) and not isinstance(location, Source):
+    if isinstance(location, Source):
+        src = location
+    elif isinstance(location, tuple):
         if len(location) != 3:
             raise ValueError("location must be (latitude, longitude, depth)")
-        lat, lon, depth = (float(v) for v in location)
-        time = obspy.UTCDateTime(0)
-    elif isinstance(location, Event):
+        src = source(*location, _EPOCH, moment_tensor=np.zeros(6))
+    else:
+        found = events(location)
+        if len(found) != 1:
+            raise ValueError(f"location must be one event, not {len(found)}")
         # Its origin only (a design matrix is for the mechanism unknown),
         # the one its seismograms() would use, with the keyword function.
-        o = event_origin(location)
-        lat, lon, depth, time = o.latitude, o.longitude, o.depth, o.time
-        if is_centroid(o):
-            shape = source(
-                lat,
-                lon,
-                depth,
-                time,
-                moment_tensor=np.zeros(6),
-                source_time_function=source_time_function,
-                duration=duration,
-                sampling_rate=stf_sampling_rate,
-            )
-            time = time - centroid_delay(shape)
-    else:
-        (src,) = as_sources(location)
-        lat, lon, depth, time = src.latitude, src.longitude, src.depth, src.time
+        src = at_origin(
+            found[0].origin,
+            moment_tensor=np.zeros(6),
+            source_time_function=source_time_function,
+            duration=duration,
+            sampling_rate=stf_sampling_rate,
+        )
     table, top, rdepth = _stations(stations, receiver_depth, datum)
-    probe = _row_source(np.zeros(6), None, None, None, None)
-    dist, az, baz = _geometry([probe.replace(latitude=lat, longitude=lon)], table)
+    dist, az, baz = _geometry([src], table)
     out = basis_seismograms_arrays(
         store,
-        source_depth=depth + top,
+        source_depth=src.depth + top,
         receiver_depth=rdepth,
         distance=dist[:, 0],
         azimuth=az[:, 0],
@@ -1156,7 +1152,7 @@ def basis_seismograms(
             "t0": ("station", out["t0"]),
         },
         attrs={
-            "origin_time": str(time),
+            "origin_time": str(src.time),
             "quantity": _option("quantity", quantity, MOTION),
             "sampling_rate": float(out["sampling_rate"]),
         },
@@ -1187,7 +1183,7 @@ def point_traces(
     sets, corner_set, corner_node, dt, _ = plan.node_sets(dt_out)
     out = _greens().interpolate(sets, corner_set, corner_node, plan.weight, dt)
     names = MOMENT_COMPONENTS + FORCE_COMPONENTS
-    start = obspy.UTCDateTime(0) + float(out["t0"])
+    start = from_seconds(float(out["t0"]), _EPOCH)[()]
     channels = [names[s] for s in out["slots"]]
     patch = Patch.from_timeseries(out["data"], start=start, step=dt, channel=channels)
     return patch.update_attrs(data_type="displacement")

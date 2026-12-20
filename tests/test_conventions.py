@@ -534,7 +534,7 @@ def test_event_origins():
     )
 
     from seis.core import select
-    from seis.greens._source import event_source
+    from seis.greens._source import as_sources
 
     t = obspy.UTCDateTime(2020, 1, 1)
     origins = [
@@ -547,7 +547,8 @@ def test_event_origins():
 
     def depths():
         tables = seis.core.to_tables(Catalog([ev]), read_picks=False)
-        return select.reference_origins(tables)["depth"].item(), event_source(ev).depth
+        (src,) = as_sources(tables)
+        return select.reference_origins(tables)["depth"].item(), src.depth
 
     assert depths() == (4000.0, 4000.0)  # the last
     ev.preferred_origin_id = origins[0].resource_id
@@ -559,8 +560,8 @@ def test_event_origins():
     mt.source_time_function = SourceTimeFunction(type="triangle", duration=2.0)
     tables = seis.core.to_tables(Catalog([ev]), read_picks=False)
     assert select.reference_origins(tables)["depth"].item() == 3000.0
-    s = event_source(ev)
-    assert (s.depth, s.time) == (5000.0, centroid.time - 1.0)
+    (s,) = as_sources(tables)
+    assert (s.depth, s.time) == (5000.0, np.datetime64("2020-01-01T00:00:01"))
 
 
 # ------------------------------------------------------------------ depths

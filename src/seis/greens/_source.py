@@ -1,24 +1,26 @@
-"""
-Point sources for synthetic seismograms: `source()` and the conversion of
-ObsPy events.
-"""
+"""Point sources for synthetic seismograms: `source()`, and events as sources."""
 
 from __future__ import annotations
 
 import dataclasses
 import math
 from dataclasses import dataclass
+from typing import Any, NamedTuple
 
 import numpy as np
-import obspy
-from obspy.core.event import Event
+import pandas as pd
 
 from seis.citations import cite
 from seis.core._mechanism import tensor_from_planes
+from seis.core.tables import to_tables
+from seis.core.times import from_seconds, to_datetime64
 from seis.source.core import seismic_moment
 
 #: The named source time functions (``"step"`` and those with a duration).
 SHAPES = ("step", "triangle", "boxcar", "brune")
+
+#: Those that QuakeML names, by its names.
+_NAMED = {"triangle": "triangle", "box car": "boxcar"}
 
 #: The moment tensor elements in QuakeML's r, t, p order: r up, t south,
 #: p east.
@@ -39,8 +41,9 @@ class Source:
         Position (degrees).
     depth : float
         Depth (m, positive down).
-    time : obspy.UTCDateTime
-        Origin time (`UTCDateTime`): the start of the source time function.
+    time : numpy.datetime64
+        Origin time (UTC, ``datetime64[ns]``): the start of the source time
+        function.
     moment_tensor : numpy.ndarray or None
         Final moment tensor (N·m) in QuakeML's r, t, p order,
         `TENSOR_ELEMENTS`.
@@ -60,7 +63,7 @@ class Source:
     latitude: float
     longitude: float
     depth: float
-    time: obspy.UTCDateTime
+    time: np.datetime64
     moment_tensor: np.ndarray | None
     force: np.ndarray | None
     source_time_function: str | np.ndarray
@@ -150,9 +153,9 @@ def source(
         Position (degrees).
     depth : float
         Depth (m, positive down from the model's top).
-    time : obspy.UTCDateTime or str
-        Origin time (`UTCDateTime`, or what it reads), where the source time
-        function starts.
+    time : time
+        Origin time (UTC), where the source time function starts: text, a
+        ``datetime64``, a ``datetime`` or an ObsPy ``UTCDateTime``.
     moment_tensor : sequence of 6 float, optional
         Final moment tensor (N·m) in QuakeML's r, t, p order: Mrr, Mtt,
         Mpp, Mrt, Mrp, Mtp, with r up, t south, p east
@@ -190,11 +193,10 @@ def source(
     Examples
     --------
     ```python
-    import obspy
     from seis import greens
 
     src = greens.source(
-        35.0, -117.0, 8000.0, obspy.UTCDateTime(2020, 1, 1),
+        35.0, -117.0, 8000.0, "2020-01-01",
         moment_tensor=[1e15, -1e15, 0.0, 0.0, 0.0, 0.0],
         source_time_function="triangle", duration=1.0,
     )
@@ -205,6 +207,10 @@ def source(
         raise ValueError(f"latitude must be in [-90, 90], not {lat}")
     lon = _finite(longitude, "longitude")
     dep = _finite(depth, "depth")
+    start = to_datetime64(time)
+    if start.shape or np.isnat(start):
+        raise ValueError(f"time must be one time, not {time!r}")
+    ns = np.datetime64(int(start.astype(np.int64)), "ns")
     if moment_tensor is None and force is None:
         raise ValueError("a source needs a moment_tensor, a force or both")
     mt = (
@@ -255,7 +261,7 @@ def source(
         latitude=lat,
         longitude=lon,
         depth=dep,
-        time=obspy.UTCDateTime(time),
+        time=ns,
         moment_tensor=mt,
         force=f,
         source_time_function=stf,
@@ -264,79 +270,74 @@ def source(
     )
 
 
-def _moment_magnitude(event: Event) -> float | None:
-    for m in (event.preferred_magnitude(), *event.magnitudes):
-        if m is None or m.mag is None:
-            continue
-        if str(m.magnitude_type or "").lower().startswith("mw"):
-            return float(m.mag)
-    return None
+class _Event(NamedTuple):
+    """What an event gives a source: its id, the row of its origin, the row of
+    its mechanism and the moment tensor of that (each None without one), and
+    the rows of its magnitudes."""
+
+    id: str
+    origin: Any
+    mechanism: Any
+    moment_tensor: Any
+    magnitudes: list
 
 
-def _own(event: Event, items, rid, what: str, kind: str):
-    """The item of ``items`` (the event's origins or focal mechanisms)
-    whose id is ``rid``, looked up in the event rather than in ObsPy's
-    registry, which can resolve a stale copy or another event's object; an
-    id naming none of them raises."""
-    for item in items:
-        if str(item.resource_id) == str(rid):
-            return item
-    raise ValueError(
-        f"event {event.resource_id}: {what} {rid} names none of its {kind}"
+def _rows(table: pd.DataFrame, *columns: str) -> dict[str, list]:
+    """The rows of a table, with their id and ``columns``, by their event."""
+    out: dict[str, list] = {}
+    rows = table[["event_id", "resource_id", *columns]]
+    for row in rows.itertuples(index=False):
+        out.setdefault(row.event_id, []).append(row)
+    return out
+
+
+def _own(event: str, rows: list, rid: str, what: str, kind: str):
+    """The row called ``rid`` of those of an event, or an error: an id of
+    another event's object is none of this one's."""
+    for row in rows:
+        if row.resource_id == rid:
+            return row
+    raise ValueError(f"event {event}: {what} {rid} names none of its {kind}")
+
+
+def events(catalog) -> list[_Event]:
+    """
+    The events of a catalog (what `seis.core.tables.to_tables()` reads) as
+    sources (conventions.qmd, Green's functions): their preferred, else first,
+    focal mechanism, and the origin its moment tensor was computed at (the
+    ``derived_origin_id``), else the preferred origin, else the last. An id
+    naming none of the event's own origins or mechanisms raises, as does an
+    origin without a time, a position or a depth.
+    """
+    tables = to_tables(catalog, read_picks=False)
+    position = ["time", "latitude", "longitude", "depth"]
+    origins = _rows(tables.origins, *position, "origin_type")
+    planes = _rows(
+        tables.focal_mechanisms, "strike_1", "dip_1", "rake_1", "moment_tensor"
     )
-
-
-def _mechanism(event: Event):
-    """An event's preferred, else first, focal mechanism, or None."""
-    if event.preferred_focal_mechanism_id is not None:
-        return _own(
-            event,
-            event.focal_mechanisms,
-            event.preferred_focal_mechanism_id,
-            "preferred_focal_mechanism_id",
-            "focal mechanisms",
-        )
-    return event.focal_mechanisms[0] if event.focal_mechanisms else None
-
-
-def event_origin(event: Event):
-    """
-    The origin of an ObsPy event as a source (conventions.qmd, Green's
-    functions): the origin its moment tensor was computed at (the
-    ``derived_origin_id`` of its preferred, else first, focal mechanism's
-    moment tensor), else its preferred origin, else its last. Ids are looked
-    up in the event: one naming none of its origins or mechanisms raises,
-    as does an origin without a time, a position or a depth.
-    """
-    mt = getattr(_mechanism(event), "moment_tensor", None)
-    if mt is not None and mt.derived_origin_id is not None:
-        origin = _own(
-            event,
-            event.origins,
-            mt.derived_origin_id,
-            "the moment tensor's derived_origin_id",
-            "origins",
-        )
-    elif event.preferred_origin_id is not None:
-        origin = _own(
-            event,
-            event.origins,
-            event.preferred_origin_id,
-            "preferred_origin_id",
-            "origins",
-        )
-    else:
-        origin = event.origins[-1] if event.origins else None
-    if origin is None or None in (
-        origin.time,
-        origin.latitude,
-        origin.longitude,
-        origin.depth,
-    ):
-        raise ValueError(
-            f"event {event.resource_id} has no origin with a time, position and depth"
-        )
-    return origin
+    magnitudes = _rows(tables.magnitudes, "preferred", "mag", "magnitude_type")
+    out = []
+    ids = ["event_id", "preferred_focal_mechanism_id", "preferred_origin_id"]
+    for name, best, located in zip(*(tables.events[c] for c in ids), strict=True):
+        given = planes.get(name, [])
+        mechanism = given[0] if given else None
+        if best:
+            what = "preferred_focal_mechanism_id"
+            mechanism = _own(name, given, best, what, "focal mechanisms")
+        mt = next(iter(() if mechanism is None else mechanism.moment_tensor), None)
+        given = origins.get(name, [])
+        origin = given[-1] if given else None
+        if mt is not None and mt.derived_origin_id is not None:
+            what = "the moment tensor's derived_origin_id"
+            origin = _own(name, given, mt.derived_origin_id.id, what, "origins")
+        elif located:
+            origin = _own(name, given, located, "preferred_origin_id", "origins")
+        if origin is None or any(pd.isna(getattr(origin, c)) for c in position):
+            raise ValueError(
+                f"event {name} has no origin with a time, position and depth"
+            )
+        out.append(_Event(name, origin, mechanism, mt, magnitudes.get(name, [])))
+    return out
 
 
 def centroid_delay(src: Source) -> float:
@@ -356,79 +357,67 @@ def centroid_delay(src: Source) -> float:
     return share[stf] * float(src.duration or 0.0)
 
 
-def is_centroid(origin) -> bool:
-    """Whether an origin is a centroid (``origin_type="centroid"``), whose
-    time is the centroid of the source time function (`centroid_delay()`)."""
-    return str(origin.origin_type or "") == "centroid"
+def at_origin(origin, **options) -> Source:
+    """`source()` at the origin of an event: its source time function starts at
+    the origin time, or, where that is a centroid's
+    (``origin_type="centroid"``), its `centroid_delay()` before it."""
+    position = origin.latitude, origin.longitude, origin.depth
+    src = source(*position, origin.time, **options)
+    if origin.origin_type != "centroid":
+        return src
+    return src.replace(time=from_seconds(-centroid_delay(src), src.time))
 
 
-def event_source(event: Event) -> Source:
-    """
-    The source of an ObsPy event: at `event_origin()`, with its preferred
-    (else first) focal mechanism's moment tensor, or its first nodal plane
-    with the scalar moment or Mw. A triangle or box car source time
-    function of the moment tensor is kept; otherwise a step. The function
-    starts at the origin time, or, for a centroid (`is_centroid()`), half
-    its duration before it.
-    """
-    name = str(event.resource_id)
-    origin = event_origin(event)
-    fm = _mechanism(event)
-    if fm is None:
-        raise ValueError(f"event {name} has no focal mechanism")
-    mt = fm.moment_tensor
-    kind, duration = "step", None
-    if mt is not None and mt.source_time_function is not None:
-        stf = mt.source_time_function
-        if stf.duration and stf.type in ("triangle", "box car"):
-            kind = "triangle" if stf.type == "triangle" else "boxcar"
-            duration = float(stf.duration)
+def _moment(event: _Event) -> float | None:
+    """The scalar moment of an event (N·m): its moment tensor's, else that of
+    its preferred, else first, Mw."""
+    mt = event.moment_tensor
+    if mt is not None and mt.scalar_moment is not None:
+        return float(mt.scalar_moment)
+    for row in sorted(event.magnitudes, key=lambda row: not row.preferred):
+        if row.magnitude_type.lower().startswith("mw") and not math.isnan(row.mag):
+            return float(seismic_moment(row.mag))
+    return None
+
+
+def _event_source(event: _Event) -> Source:
+    """The source of an event: at its origin (`at_origin()`), with its moment
+    tensor, or its first nodal plane with the scalar moment or Mw. A triangle
+    or box car source time function of the moment tensor is kept; otherwise a
+    step."""
+    if event.mechanism is None:
+        raise ValueError(f"event {event.id} has no focal mechanism")
+    mt, plane = event.moment_tensor, event.mechanism
+    shape, duration = "step", None
+    stf = None if mt is None else mt.source_time_function
+    if stf is not None and stf.duration and stf.type in _NAMED:
+        shape, duration = _NAMED[stf.type], float(stf.duration)
     if mt is not None and mt.tensor is not None:
         t = mt.tensor
         tensor = [t.m_rr, t.m_tt, t.m_pp, t.m_rt, t.m_rp, t.m_tp]
     else:
-        planes = fm.nodal_planes
-        plane = planes.nodal_plane_1 if planes is not None else None
-        m0 = mt.scalar_moment if mt is not None else None
-        if m0 is None:
-            mw = _moment_magnitude(event)
-            m0 = None if mw is None else float(seismic_moment(mw))
-        if plane is None or m0 is None:
+        angles = plane.strike_1, plane.dip_1, plane.rake_1
+        moment = _moment(event)
+        if moment is None or any(map(math.isnan, angles)):
             raise ValueError(
-                f"event {name} has no moment tensor, nor a nodal plane with a "
+                f"event {event.id} has no moment tensor, nor a nodal plane with a "
                 "scalar moment or Mw"
             )
-        tensor = tensor_from_planes(plane.strike, plane.dip, plane.rake, m0)
-    src = source(
-        origin.latitude,
-        origin.longitude,
-        origin.depth,
-        origin.time,
+        tensor = tensor_from_planes(*angles, moment)
+    return at_origin(
+        event.origin,
         moment_tensor=tensor,
-        source_time_function=kind,
+        source_time_function=shape,
         duration=duration,
     )
-    if is_centroid(origin):
-        src = src.replace(time=src.time - centroid_delay(src))
-    return src
 
 
 def as_sources(sources) -> list[Source]:
-    """``sources`` (an Event, a `Source`, a Catalog or a list of either)
-    as a list of `Source`."""
-    if isinstance(sources, Source | Event):
-        sources = [sources]
+    """``sources`` (a `Source`, events, or a list of either) as a list of
+    `Source`."""
     out = []
-    for s in sources:
-        if isinstance(s, Source):
-            out.append(s)
-        elif isinstance(s, Event):
-            out.append(event_source(s))
-        else:
-            raise TypeError(
-                f"a source is an ObsPy Event or a seis.greens.source(), not "
-                f"{type(s).__name__}"
-            )
+    for one in sources if isinstance(sources, list | tuple) else [sources]:
+        out += [one] if isinstance(one, Source) else map(_event_source, events(one))
     if not out:
         raise ValueError("no sources given")
     return out

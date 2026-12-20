@@ -81,7 +81,7 @@ class TestData:
         patch = seis.Patch(np.ones(4, dtype), {}, ("time",))
         assert patch.dtype == np.dtype(dtype) == patch.data.dtype
 
-    @pytest.mark.parametrize("dtype", ["c8", "f2", ">f4", "?", "U3", "M8[ns]", "O"])
+    @pytest.mark.parametrize("dtype", [">c8", "f2", ">f4", "?", "U3", "M8[ns]", "O"])
     def test_other_dtypes_are_refused(self, dtype):
         with pytest.raises(ValueError, match="is not supported"):
             seis.Patch(np.zeros(4, dtype), {}, ("time",))

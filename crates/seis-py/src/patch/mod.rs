@@ -416,6 +416,7 @@ impl PyPatch {
     }
 
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
+        writer.check(&self.patch, &path)?;
         detach_serial(py, |_| writer.patch(&self.patch, &path)).map_err(raised)
     }
 

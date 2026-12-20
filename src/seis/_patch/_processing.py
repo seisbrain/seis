@@ -390,7 +390,7 @@ class Processing:
     def stft(
         self,
         taper_window: str = "hann",
-        overlap=(50.0, "percent"),
+        overlap=(50, "percent"),
         samples: bool = False,
         *,
         nfft=None,
@@ -523,7 +523,8 @@ class Processing:
         ----------
         samples : bool, default False
             Whether the sources are given by their positions along the
-            dimension and not by their labels.
+            dimension and not by their labels. The result then has the
+            positions for labels.
         lag_dim : str, optional
             The dimension to correlate along; a patch of more than two has
             to be told.
@@ -532,7 +533,9 @@ class Processing:
             that the correlation is between -1 and 1.
         **dim
             The dimension of the channels, and the sources to correlate with
-            along it: one label, a list of them, or None for all.
+            along it: one label, a list of them, or None for all. Give
+            labels that the dimension has: for another one the next channel
+            is taken, as in DASCore, and the result keeps the label given.
 
         Returns
         -------

@@ -477,12 +477,17 @@ class Patch(Processing):
             f"{d}: {n}" for d, n in zip(self.dims, self.shape, strict=True)
         )
         rows = [f"<seis.Patch ({shape}) {self.dtype}>"]
-        rows += [f"  {name}: {coord._summary()}" for name, coord in self.coords.items()]
+        rows += [
+            f"  {name}: {coord._summary()}"
+            for name, coord in self.coords.items()
+            if name[0] != "_"
+        ]
         hidden = ("history", "origin_id", "data_id")
         attrs = [
             f"{k}={v!r}"
             for k, v in self.attrs.items()
             if k not in hidden
+            and k[0] != "_"
             and v is not None
             and not (isinstance(v, str | tuple) and not v)
         ]
@@ -499,4 +504,8 @@ def _writer(file_format: str, file_version, options: dict) -> _bindings.Writer:
         raise ValueError(
             f"file_format: {file_format!r} is not one of {', '.join(formats)}"
         )
-    return make(None if file_version is None else int(file_version), **options)
+    if file_version is not None:
+        if not str(file_version).isdecimal():
+            raise ValueError(f"file_version: {file_version!r} is no version")
+        file_version = int(file_version)
+    return make(file_version, **options)

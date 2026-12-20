@@ -230,6 +230,7 @@ class Coords(Mapping):
         rows = [
             f"  {name} ({', '.join(self._dim_map[name])}) {coord._summary()}"
             for name, coord in self.items()
+            if name[0] != "_"  # (what an inverse transform needs)
         ]
         return "\n".join(["<coordinates>", *rows])
 

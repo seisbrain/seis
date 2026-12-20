@@ -22,7 +22,7 @@ def spool(*lengths) -> seis.Spool:
     for k, n in enumerate(lengths):
         like = make_patch(n=n, start=START + np.timedelta64(k, "h"))
         data = rng.normal(size=like.shape)
-        patches.append(seis.Patch(data, dict(like.coords), like.dims, {}))
+        patches.append(seis.Patch(data, like.coords, like.dims, {}))
     return seis.Spool(patches)
 
 

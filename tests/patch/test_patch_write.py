@@ -16,7 +16,7 @@ def whole(**kwargs) -> seis.Patch:
     """Two stations of whole numbers, as int32."""
     patch = make_patch(**kwargs)
     return seis.Patch(
-        patch.data.astype("i4"), dict(patch.coords), patch.dims, dict(patch.attrs)
+        patch.data.astype("i4"), patch.coords, patch.dims, dict(patch.attrs)
     )
 
 
@@ -106,9 +106,7 @@ class TestSac:
     def test_rounding(self, tmp_path):
         path, patch = tmp_path / "a.sac", make_patch(stations=["ANMO"])
         patch = patch.pass_filter(time=(1.0, 10.0))
-        double = seis.Patch(
-            patch.data.astype("f8") / 3, dict(patch.coords), patch.dims, {}
-        )
+        double = seis.Patch(patch.data.astype("f8") / 3, patch.coords, patch.dims, {})
         with pytest.raises(ValueError, match="float32"):
             double.write(path, "SAC")
         double.write(path, "SAC", 7, round_samples=True)
@@ -132,6 +130,8 @@ class TestRefusals:
             {"publication_version": 256},
             {"file_version": 4},
             {"file_version": 300},
+            {"file_version": "two"},
+            {"file_version": 2.5},
         ):
             with pytest.raises(
                 ValueError, match="|".join([*wrong, "version", "record"])
@@ -140,12 +140,21 @@ class TestRefusals:
         assert not path.exists()
 
     def test_what_a_file_does_not_hold(self, tmp_path):
-        with pytest.raises(ValueError, match="one channel"):
+        with pytest.raises(ValueError, match="patch has 2; give a folder"):
             make_patch().write(tmp_path / "a.sac", "SAC")
         with pytest.raises(ValueError, match="write each patch to a folder"):
             seis.Spool([make_patch()]).write(tmp_path, "SAC")
         with pytest.raises(ValueError, match="long"):
             make_patch(stations=["TOOLONG"]).write(tmp_path / "a.mseed", "MSEED")
+        # (miniSEED refuses a channel without a code)
+        time = make_patch().coords["time"]
+        data, dims = np.ones((1, 100), "f4"), ("channel", "time")
+        patch = seis.Patch(data, {"channel": ["EHZ"], "time": time}, dims)
+        for file_format in ("SAC", "MSEED"):
+            with pytest.raises(ValueError, match="seed_channel"):
+                patch.write(tmp_path / "a", file_format)
+        seis.Patch(data[0], {"time": time}, "time").write(tmp_path / "a", "SAC")
+        (tmp_path / "a").unlink()
         with pytest.raises(FileNotFoundError):
             make_patch().write(tmp_path / "missing" / "a.mseed", "MSEED")
         assert not list(tmp_path.iterdir())

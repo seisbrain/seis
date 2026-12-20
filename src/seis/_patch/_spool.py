@@ -80,9 +80,10 @@ class Spool:
         List the channels, without reading samples.
 
         A channel is told by its codes and its sampling rate (rates that
-        differ in their last digits are one, the lowest). Channels that have the same
-        codes in one patch, or none, as a cable's, are told by their place in
-        it.
+        differ in their last digits are one, the lowest). The channels of a
+        patch that have the same codes, or none, as a cable's, have one row
+        together. Two cables are told apart as by `chunk()`, by the labels of
+        their channels, such as their distances.
 
         Returns
         -------
@@ -91,7 +92,9 @@ class Spool:
             (``NET.STA.LOC.CHA``), ``network``, ``station``, ``location``,
             ``channel``, ``sampling_rate`` (Hz), ``starttime`` (of its first
             sample, ``datetime64[ns]``), ``endtime`` (of its last),
-            ``n_records`` (the patches it is in) and ``n_samples``.
+            ``channels`` (how many the row stands for: 1 with codes of its
+            own), ``n_records`` (the patches it is in) and ``n_samples`` (in
+            all, of each channel).
 
         Raises
         ------
@@ -120,8 +123,9 @@ class Spool:
         without reading samples.
 
         Two records go on from one another where the next one starts within a
-        fifth of a sample of where the last one ends, as in `chunk()`, which
-        joins them. Channels are told apart as in `get_channels()`.
+        fifth of a sample of where the last one ends. `chunk()` joins them
+        where their steps and dtypes are the same too. Channels are told apart
+        as in `get_channels()`, and a cable has one row for each gap.
 
         Returns
         -------

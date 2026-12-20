@@ -14,7 +14,7 @@ import seis
 
 T0 = obspy.UTCDateTime("2024-01-01T00:00:00.25")
 CODES = ["seed_id", "network", "station", "location", "channel", "sampling_rate"]
-COUNTS = ["n_records", "n_samples"]
+COUNTS = ["channels", "n_records", "n_samples"]
 
 
 def trace(n, start=0.0, code="XX.A..HHZ", rate=100.0) -> obspy.Trace:
@@ -58,7 +58,7 @@ def test_channels(tmp_path):
     ):
         row = rows.loc[key]
         assert (row.starttime, row.endtime) == (at(start), at(end))
-        assert (row.n_records, row.n_samples) == (n_records, n_samples)
+        assert row[COUNTS].tolist() == [1, n_records, n_samples]
     assert len(table) == 4
     assert list(table["channel"]) == ["HHZ"] * 4
     gaps = of_file.get_gaps()
@@ -186,28 +186,79 @@ def test_rates_in_their_last_digits():
     assert len(given_.get_gaps()) == 0
 
 
-def test_channels_without_codes():
-    """Are told by their place in a patch, as those of a cable in successive
-    files are, and as channels of the same codes."""
+def cable(start, labels=(0.0, 10.0, 20.0), dim="distance", station=None):
+    """100 samples of each channel from ``start`` s after `T0` on."""
+    time = seis.get_coord(
+        start=np.datetime64((T0 + start).ns, "ns"), step=0.01, shape=100
+    )
+    coords = {"time": time}
+    if not isinstance(labels, int):  # (else only their number)
+        coords[dim], labels = list(labels), len(labels)
+    if station:
+        coords["station"] = (dim, list(station))
+    return seis.Patch(np.zeros((labels, 100)), coords, (dim, "time"))
 
-    def patch(start, **coords):
-        time = seis.get_coord(
-            start=np.datetime64((T0 + start).ns, "ns"), step=0.01, shape=100
-        )
-        coords = {"distance": [0.0, 10.0, 20.0], "time": time} | coords
-        return seis.Patch(np.zeros((3, 100)), coords, ("distance", "time"))
 
-    for coords, seed_id in (
-        ({}, "..."),
-        ({"station": ("distance", ["A"] * 3)}, ".A.."),
-    ):
-        files = seis.Spool([patch(s, **coords) for s in (0.0, 1.0, 5.0)])
-        table = files.get_channels()
-        assert table["seed_id"].tolist() == [seed_id] * 3
-        assert table["n_records"].tolist() == [3, 3, 3]
-        gaps = files.get_gaps()
-        np.testing.assert_allclose(gaps["duration"], [3.0] * 3)
-        assert len(files.chunk(time=None)) == 2
+@pytest.mark.parametrize("station", [None, "AAA"])
+def test_a_cable(station):
+    """Has one row, with the number of its channels, and one for each gap."""
+    files = seis.Spool([cable(s, station=station) for s in (0.0, 1.0, 5.0)])
+    ((_, row),) = files.get_channels().iterrows()
+    assert row["seed_id"] == ("..." if station is None else ".A..")
+    assert row[COUNTS].tolist() == [3, 3, 300]
+    assert files.get_gaps()["duration"].tolist() == pytest.approx([3.0])
+    assert len(files.chunk(time=None)) == 2
+
+
+@pytest.mark.parametrize("station", [None, "AA"])
+def test_two_cables(station):
+    """Recorded at once, are told by the labels of their channels."""
+    far = [1000.0, 1010.0]
+    files = seis.Spool(
+        [
+            cable(s, labels, station=station)
+            for s in (0.0, 1.0, 2.0)
+            for labels in ([0.0, 10.0], far)
+        ]
+    )
+    assert files.get_channels()[COUNTS].to_numpy().tolist() == [[2, 3, 300]] * 2
+    assert len(files.get_gaps()) == 0
+    assert len(files.chunk(time=None)) == 2
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ({}, {"labels": (10.0, 20.0)}),  # (begins one channel further on)
+        ({}, {"labels": (0, 10, 20)}),
+        ({}, {"labels": (0.0, 10.0, 20.0), "dim": "depth"}),
+        ({}, {"labels": 3}),
+        ({"labels": 3}, {"labels": 2}),
+        ({"labels": 3}, {"labels": 3}),
+        ({}, {}),
+        ({"labels": "abc"}, {"labels": "abc"}),
+        ({"labels": "abc"}, {"labels": "abd"}),
+        ({"labels": (0, 1), "dim": "channel"}, {"labels": (1, 2), "dim": "channel"}),
+        ({"station": "AAA"}, {"station": "AAA", "labels": (5.0, 6.0, 7.0)}),
+        ({"station": "AAA"}, {}),
+        ({"labels": (0.0,)}, {"labels": (1.0,)}),
+    ],
+)
+def test_cables_as_chunk_joins_them(one, other):
+    files = seis.Spool([cable(0.0, **one), cable(1.0, **other)])
+    assert len(files.get_channels()) == len(files.chunk(time=None))
+    assert len(files.get_gaps()) == 0
+
+
+def test_a_cable_beside_channels_with_codes():
+    files = seis.Spool([cable(s, station="ABA") for s in (0.0, 1.0)])
+    table = files.get_channels()
+    assert table["station"].tolist() == ["A", "B"]
+    assert table[COUNTS].to_numpy().tolist() == [[2, 2, 200], [1, 2, 200]]
+    # of one dimension
+    time = cable(0.0).coords["time"]
+    alone = seis.Spool([seis.Patch(np.zeros(100), {"time": time}, ("time",))])
+    assert alone.get_channels()[COUNTS].to_numpy().tolist() == [[1, 1, 100]]
 
 
 def test_no_waveforms():

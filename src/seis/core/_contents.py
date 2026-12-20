@@ -14,12 +14,15 @@ from seis.core.times import seconds_since
 #: `seis.Spool.chunk()` joins them.
 TOUCHING, PRECISION = 0.2, 1.001e-9
 
+#: The last columns of the table of channels.
+COUNTS = ["channels", "n_records", "n_samples"]
+
 
 def _records(spool) -> tuple[pd.DataFrame, np.ndarray]:
     """Each record (a channel of a patch, in the order of the spool), with the
     codes of its channel; and the number of its channel, in order of
-    appearance. A channel has its codes and one sampling rate; channels of one
-    patch with the same codes, or none, are told by their place among them."""
+    appearance. A channel has its codes and one sampling rate. The channels of
+    a patch that have the same codes, or none, are one, a cable."""
     lanes = _lanes.lanes(spool)
     lanes = lanes.take(lanes.npts > 0)
     text = {"seed_id": lanes.ids, **lanes.codes()}
@@ -32,12 +35,30 @@ def _records(spool) -> tuple[pd.DataFrame, np.ndarray]:
             "n_samples": lanes.npts,
         }
     )
-    place = records.groupby([lanes.patch, "seed_id"]).cumcount()
     records["sampling_rate"] = records.groupby("seed_id")["sampling_rate"].transform(
         lambda rates: _lanes.equal_rates(rates.to_numpy())
     )
-    by = ["seed_id", "sampling_rate", place]
+    of = records.groupby([lanes.patch, "seed_id"], sort=False).ngroup().to_numpy()
+    first, n_channels = np.unique(of, return_index=True, return_counts=True)[1:]
+    records = records.iloc[first].assign(channels=n_channels)
+    order, last = np.argsort(of, kind="stable"), np.cumsum(n_channels)
+    cables: dict[tuple, int] = {}
+    cable = np.zeros(len(records), dtype=np.int64)  # (0: one channel with codes)
+    for k in np.flatnonzero((n_channels > 1) | (records["seed_id"] == "...")):
+        rows = lanes.row[order[last[k] - n_channels[k] : last[k]]]
+        labels = _labels(spool[int(lanes.patch[first[k]])], rows)
+        cable[k] = cables.setdefault(labels, len(cables) + 1)
+    by = ["seed_id", "sampling_rate", cable]
     return records, records.groupby(by, sort=False).ngroup().to_numpy()
+
+
+def _labels(patch, rows: np.ndarray) -> tuple:
+    """What tells these channels of a patch from those of another cable: their
+    labels along the dimension beside time, as `seis.Spool.chunk()` does."""
+    for dim, coord in patch.coords.items():
+        if dim != "time" and dim in patch.dims and not coord._raw.is_blank:
+            return dim, str(coord.dtype), *coord.values.take(rows).tolist()
+    return (len(rows),)
 
 
 def channels(spool) -> pd.DataFrame:
@@ -47,8 +68,9 @@ def channels(spool) -> pd.DataFrame:
     table = of.first()
     table["starttime"], table["endtime"] = of["starttime"].min(), of["endtime"].max()
     table["n_samples"] = of["n_samples"].sum()
-    table.insert(len(table.columns) - 1, "n_records", of.size())
-    return table.reset_index(drop=True)
+    table["n_records"] = of.size()
+    columns = [*table.columns.drop(COUNTS), *COUNTS]
+    return table[columns].reset_index(drop=True)
 
 
 def gaps(spool) -> pd.DataFrame:

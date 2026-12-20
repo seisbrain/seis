@@ -7,7 +7,7 @@ import sys
 from collections.abc import Iterable, Iterator
 
 from seis._patch import _convert
-from seis._patch._patch import Patch
+from seis._patch._patch import Patch, _writer
 from seis._seis import patch as _bindings
 
 
@@ -112,6 +112,20 @@ class Spool:
         evenly spaced coordinate from its first label, so labels after a
         small gap or overlap can move by that much.
 
+        Where patches have station codes (network, station, location and
+        channel), each channel joins along ``time`` with its own next piece,
+        whichever channels the patches hold beside it: a patch is cut where
+        some of its channels have another next piece than the others. The
+        pieces must have exactly the same step. The numbers of ``channel``
+        only count the channels of a file, and the joined patch has those of
+        its first part. Patches with one code for several channels, as a
+        cable's, join as a whole where all their channels are the same.
+
+        Patches without codes join as DASCore's do, also where their steps
+        differ by up to 5 %: all samples go on one grid then, whose labels
+        can be off by many steps. Select those of one step first where this
+        matters.
+
         Parameters
         ----------
         **dims
@@ -122,9 +136,11 @@ class Spool:
         Returns
         -------
         Spool
-            One patch for each stretch without gaps. Overlapping samples
-            are kept once. Patches of different dtypes stay apart, and
-            patches without samples are left out.
+            One patch for each stretch without gaps. Samples of one channel
+            that overlap are kept once. Patches of different dtypes or
+            dimensions stay apart, as do those whose channels differ in
+            another coordinate, such as ``distance``. Patches without samples
+            are left out.
 
         Raises
         ------
@@ -151,6 +167,34 @@ class Spool:
                 f"yet; use spool.to_dascore().chunk({dim}={length!r})"
             )
         return Spool._of(self._raw.merge(dim))
+
+    def write(self, path, file_format: str, file_version=None, **options) -> None:
+        """
+        Write every patch to one miniSEED file, in order.
+
+        Each patch is read when it is written. A file that is there is
+        replaced, only once the new one is complete. SAC holds one channel a
+        file: see `seis.Patch.write()`.
+
+        Parameters
+        ----------
+        path : str or path
+            The file.
+        file_format : {"MSEED"}
+            The format.
+        file_version : int, optional
+            2 (the default) or 3.
+        **options
+            Those of `seis.Patch.write()`.
+
+        Examples
+        --------
+        ```python
+        spool.write("days.mseed", "MSEED")
+        ```
+        """
+        writer = _writer(file_format, file_version, options)
+        self._raw.write(os.path.expanduser(path), writer)
 
     def to_dascore(self):
         """

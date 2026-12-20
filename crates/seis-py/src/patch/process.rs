@@ -3,9 +3,12 @@
 //! one can run on many patches, on the engine's threads.
 
 use dasrust::{
-    Amount, Band, Detrend, Differentiate, Dims, Edges, Integrate, Norm, Normalize, PassFilter,
-    Patch, Result, Taper, Trend, Window,
+    Amount, Antialias, Band, Coordinate, Correlate, Decimate, Detrend, Dft, Differentiate, Dims,
+    Edges, Integrate, LabelKind, Labels, Norm, Normalize, PassFilter, Patch, Resample, Result,
+    Sources, Stalta, Stft, Taper, Trend, Window,
 };
+use numpy::PyReadonlyArray1;
+use numpy::datetime::{Datetime, Timedelta, units::Nanoseconds};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyEllipsis, PyString};
@@ -100,14 +103,17 @@ fn only<'py>(
     }
 }
 
+/// What dasrust calls a coordinate in what it refuses of one.
+const UNNAMED: &str = "<coordinate>";
+
 /// A count of one or more.
-fn count(name: &str, value: i64) -> PyResult<usize> {
+pub(super) fn count(name: &str, value: i64) -> PyResult<usize> {
     let count = usize::try_from(value).ok().filter(|&n| n > 0);
     count.ok_or_else(|| value_error(format!("{name}: {value} is less than 1")))
 }
 
 /// What `name` names among `choices`.
-fn choice<T: Copy>(what: &str, name: &str, choices: &[(&str, T)]) -> PyResult<T> {
+pub(super) fn choice<T: Copy>(what: &str, name: &str, choices: &[(&str, T)]) -> PyResult<T> {
     let found = choices.iter().find(|(known, _)| *known == name);
     found.map(|(_, value)| *value).ok_or_else(|| {
         let known: Vec<String> = choices.iter().map(|(k, _)| format!("{k:?}")).collect();
@@ -126,6 +132,81 @@ fn along(dims: &Bound<'_, PyAny>) -> PyResult<Dims> {
     let one = dims.extract().map(Dims::One);
     one.or_else(|_| dims.extract().map(Dims::Each))
         .map_err(|_| PyTypeError::new_err(format!("dim: {dims} is no name, names or None")))
+}
+
+/// Places along a dimension, as `_places` of `_coords.py` gives them.
+struct Places {
+    labels: Labels,
+    units: Option<String>,
+    /// Whether one was given, not a list.
+    alone: bool,
+}
+
+impl Places {
+    /// Those of a numpy array of int64, float64 or times of nanoseconds,
+    /// with their units and whether there is one; None for None.
+    fn of(given: &Bound<'_, PyAny>) -> PyResult<Option<Places>> {
+        type Times<'py> = PyReadonlyArray1<'py, Datetime<Nanoseconds>>;
+        type Durations<'py> = PyReadonlyArray1<'py, Timedelta<Nanoseconds>>;
+        if given.is_none() {
+            return Ok(None);
+        }
+        let (values, units, alone): (Bound<'_, PyAny>, _, _) = given.extract()?;
+        let labels = if let Ok(held) = values.extract::<PyReadonlyArray1<'_, f64>>() {
+            Labels::Float(held.as_array().to_vec())
+        } else if let Ok(held) = values.extract::<PyReadonlyArray1<'_, i64>>() {
+            Labels::Int(held.as_array().to_vec())
+        } else if let Ok(held) = values.extract::<Times<'_>>() {
+            Labels::Time(held.as_array().iter().map(|&t| t.into()).collect())
+        } else {
+            let held = values.extract::<Durations<'_>>()?;
+            Labels::Duration(held.as_array().iter().map(|&t| t.into()).collect())
+        };
+        Ok(Some(Places {
+            labels,
+            units,
+            alone,
+        }))
+    }
+
+    /// These as labels of a coordinate: in its units, and of its kind,
+    /// where numbers along times are seconds.
+    fn along(&self, coord: &Coordinate<'_>) -> Result<Labels> {
+        let name = coord.name();
+        let refuse = |why: String| Err(engine::refused(format!("{name}: {why}")));
+        let kind = coord.kind();
+        let timed = matches!(kind, LabelKind::Time | LabelKind::Duration);
+        let numbers: Vec<f64> = match (&self.labels, kind) {
+            (_, LabelKind::Text) => return refuse("its labels are text, not numbers".into()),
+            (Labels::Int(numbers), _) => numbers.iter().map(|&n| n as f64).collect(),
+            (Labels::Float(numbers), _) => numbers.clone(),
+            (Labels::Time(_), LabelKind::Time) | (Labels::Duration(_), LabelKind::Duration) => {
+                return Ok(self.labels.clone());
+            }
+            _ => return refuse("times are given, and its labels are of another kind".into()),
+        };
+        let to = if timed { Some("s") } else { coord.units() };
+        let from = self.units.as_deref();
+        let scale = match from.map_or(Some(1.0), |from| engine::scale(Some(from), to)) {
+            Some(1.0) if !timed => return Ok(self.labels.clone()),
+            Some(scale) => scale,
+            None => {
+                let (from, to) = (from.unwrap_or_default(), to.unwrap_or("no units"));
+                return refuse(format!("{from} cannot be converted to its {to}"));
+            }
+        };
+        let numbers = numbers.into_iter().map(|x| x * scale);
+        if !timed {
+            return Ok(Labels::Float(numbers.collect()));
+        }
+        let past = |x| engine::refused(format!("{name}: {x:?} s is past what nanoseconds hold"));
+        let ns = numbers.map(|x| engine::nanoseconds(x).ok_or_else(|| past(x)));
+        let ns = ns.collect::<Result<_>>()?;
+        Ok(match kind {
+            LabelKind::Time => Labels::Time(ns),
+            _ => Labels::Duration(ns),
+        })
+    }
 }
 
 #[pymethods]
@@ -246,5 +327,185 @@ impl PyStep {
         let dims = along(dims)?;
         let options = Integrate::default().definite(definite);
         Ok(PyStep::new(move |p| p.integrate(dims.clone(), &options)))
+    }
+
+    #[staticmethod]
+    fn decimate(dims: &Bound<'_, PyDict>, filter: Option<&str>) -> PyResult<PyStep> {
+        let (dim, factor) = only("decimate", "time=4", dims)?;
+        let filters = [("iir", Antialias::Iir), ("fir", Antialias::Fir)];
+        let filter = filter.map(|name| choice("filter_type", name, &filters));
+        let options = Decimate::default().filter(filter.transpose()?);
+        let Some(Scalar::Int(whole)) = scalar_in(&factor)? else {
+            return Err(value_error(format!(
+                "{dim}: {factor} is not a whole number"
+            )));
+        };
+        let factor = count(&dim, whole)?;
+        Ok(PyStep::new(move |p| p.decimate(&dim, factor, &options)))
+    }
+
+    #[staticmethod]
+    fn interpolate(dims: &Bound<'_, PyDict>) -> PyResult<PyStep> {
+        let (dim, at) = only("interpolate", "time=times", dims)?;
+        let at = Places::of(&at)?;
+        Ok(PyStep::new(move |p| {
+            let along = |at: &Places| at.along(&p.coordinate(&dim)?);
+            p.interpolate(&dim, at.as_ref().map(along).transpose()?.as_ref())
+        }))
+    }
+
+    #[staticmethod]
+    fn resample(dims: &Bound<'_, PyDict>, samples: bool) -> PyResult<PyStep> {
+        let (dim, to) = only("resample", "time=0.02", dims)?;
+        let number = pair(&to).map_or_else(|| to.clone(), |(number, _)| number);
+        let above = match scalar_in(&number)? {
+            Some(Scalar::Int(n)) => n > 0,
+            Some(Scalar::Float(x)) => x > 0.0 || x.is_nan(),
+            Some(Scalar::Duration(ns)) => ns > 0,
+            _ => true, // (refused below)
+        };
+        if !above {
+            return Err(value_error(format!("{dim}: {number} is not above 0")));
+        }
+        let to = amount(&dim, &to)?;
+        let options = Resample::default().samples(samples);
+        Ok(PyStep::new(move |p| p.resample(&dim, to.clone(), &options)))
+    }
+
+    #[staticmethod]
+    fn hilbert(dim: String) -> PyStep {
+        PyStep::new(move |p| p.hilbert(&dim))
+    }
+
+    #[staticmethod]
+    fn envelope(dim: String) -> PyStep {
+        PyStep::new(move |p| p.envelope(&dim))
+    }
+
+    #[staticmethod]
+    fn stalta(dims: &Bound<'_, PyDict>, samples: bool) -> PyResult<PyStep> {
+        let example = "time=(0.5, 10.0)";
+        let (dim, value) = only("stalta", example, dims)?;
+        let Some([Some(short), Some(long)]) = ends(&dim, &value)? else {
+            return Err(value_error(format!(
+                "{dim}: {value} is not a short and a long window, as {example}"
+            )));
+        };
+        let options = Stalta::default().samples(samples);
+        Ok(PyStep::new(move |p| {
+            p.stalta(&dim, (short.clone(), long.clone()), &options)
+        }))
+    }
+
+    #[staticmethod]
+    fn dft(dims: &Bound<'_, PyAny>, real: &Bound<'_, PyAny>, pad: bool) -> PyResult<PyStep> {
+        let dims = along(dims)?;
+        let options = Dft::default().pad(pad);
+        let (options, real) = match real.extract::<Option<bool>>() {
+            Ok(Some(true)) => (options.real(), None),
+            Ok(_) => (options, None),
+            Err(_) => {
+                let real: String = real.extract().map_err(|_| {
+                    PyTypeError::new_err(format!("real: {real} is no dimension, True or False"))
+                })?;
+                (options.real_along(&real), Some(real))
+            }
+        };
+        Ok(PyStep::new(move |p| {
+            let among = |real: &String| match &dims {
+                Dims::All => p.dims().contains(real),
+                Dims::One(dim) => dim == real,
+                Dims::Each(dims) => dims.contains(real),
+            };
+            if let Some(real) = real.as_ref().filter(|real| !among(real)) {
+                return Err(engine::refused(format!(
+                    "real: {real:?} is not one of the dimensions to transform"
+                )));
+            }
+            p.dft(dims.clone(), &options)
+        }))
+    }
+
+    #[staticmethod]
+    fn idft(dims: &Bound<'_, PyAny>) -> PyResult<PyStep> {
+        let dims = along(dims)?;
+        Ok(PyStep::new(move |p| p.idft(dims.clone())))
+    }
+
+    #[staticmethod]
+    fn stft(
+        dims: &Bound<'_, PyDict>,
+        taper: &str,
+        overlap: Option<&Bound<'_, PyAny>>,
+        samples: bool,
+        nfft: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyStep> {
+        let (dim, window) = only("stft", "time=10.0", dims)?;
+        let window = amount(&dim, &window)?;
+        let mut options = Stft::default()
+            .taper_window(choice("taper_window", taper, &Window::NAMED)?)
+            .samples(samples);
+        options = match overlap {
+            Some(overlap) => options.overlap(amount("overlap", overlap)?),
+            None => options.no_overlap(),
+        };
+        if let Some(nfft) = nfft {
+            options = options.nfft(amount("nfft", nfft)?);
+        }
+        Ok(PyStep::new(move |p| p.stft(&dim, window.clone(), &options)))
+    }
+
+    #[staticmethod]
+    fn istft() -> PyStep {
+        PyStep::new(|p| p.istft())
+    }
+
+    #[staticmethod]
+    fn correlate(
+        dims: &Bound<'_, PyDict>,
+        samples: bool,
+        lag_dim: Option<&str>,
+        normalize: bool,
+    ) -> PyResult<PyStep> {
+        let (dim, sources) = only("correlate", "distance=0.0", dims)?;
+        let given = Places::of(&sources)?;
+        let whole = |at: &Places| matches!(at.labels, Labels::Int(_)) && at.units.is_none();
+        if samples && !given.as_ref().is_none_or(whole) {
+            return Err(value_error(format!(
+                "{dim}: with samples=True a source is a whole number, its position"
+            )));
+        }
+        // (dasrust takes the labels of all for positions, #52)
+        let samples = samples && given.is_some();
+        let mut options = Correlate::default().samples(samples).normalize(normalize);
+        if let Some(lag_dim) = lag_dim {
+            options = options.lag_dim(lag_dim);
+        }
+        Ok(PyStep::new(move |p| {
+            let Some(given) = &given else {
+                return p.correlate(&dim, Sources::All, &options);
+            };
+            let labels = match samples {
+                true => given.labels.clone(),
+                false => given.along(&p.coordinate(&dim)?)?,
+            };
+            let sources = match &labels {
+                Labels::Int(held) if given.alone => Sources::One(held[0].into()),
+                Labels::Float(held) if given.alone => Sources::One(held[0].into()),
+                _ => Sources::Each(labels),
+            };
+            p.correlate(&dim, sources, &options).map_err(|error| {
+                // (dasrust does not know the name of the coordinate)
+                let why = error.to_string();
+                if !why.contains(UNNAMED) {
+                    return error;
+                }
+                let why = why
+                    .trim_start_matches("Coord: ")
+                    .replace(" to use get_next_index, <coordinate> is not.", ".")
+                    .replace(UNNAMED, "its labels");
+                engine::refused(format!("{dim}: {why}"))
+            })
+        }))
     }
 }

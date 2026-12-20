@@ -222,7 +222,9 @@ class TestOrientations:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             found = channels(wf.rotate(traces, "->ZNE", inventory=inv))
-        if abs(np.linalg.det(axes)) <= 0.01:
+        with np.errstate(divide="ignore"):  # (numpy's, of angles near 0)
+            volume = abs(np.linalg.det(axes))
+        if volume <= 0.01:
             assert not found and len(caught) == 1
         else:
             got = np.array([found[f"XX.A..HH{c}"] for c in "ZNE"])

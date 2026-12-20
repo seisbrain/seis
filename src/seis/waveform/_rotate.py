@@ -205,7 +205,9 @@ def _instruments(lanes: _lanes.Lanes, sets: tuple[str, ...]):
         for letters in sets:  # (a station can change from Z12 to ZNE)
             groups: list[list[int]] = [[]]
             for c in letters:
-                each = np.array([k for k in components.get(c, ()) if k not in used])
+                each = np.array(
+                    [k for k in components.get(c, ()) if k not in used], dtype=np.int64
+                )
                 groups = [
                     [*group, int(k)]
                     for group in groups
@@ -284,8 +286,8 @@ def _oriented(lanes: _lanes.Lanes, found, alone: list[int], inventory):
     matrices = []
     for group, _ in found:
         rows = np.array([ways[k] for k in group])
-        independent = np.isfinite(rows).all() and abs(np.linalg.det(rows)) > 0.01
-        matrices.append(np.linalg.inv(rows) if independent else None)
+        volume = abs(rows[0] @ np.cross(rows[1], rows[2]))  # 1 at right angles
+        matrices.append(np.linalg.inv(rows) if volume > 0.01 else None)
     return matrices, aligned
 
 

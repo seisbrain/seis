@@ -117,16 +117,8 @@ class TestTimeseries:
                 ValueError,
                 "station: the ids",
             ),
-            (
-                {"coords": {"time": [1, 2], "channel": [1, 2]}},
-                ValueError,
-                "coords: time is given by `start` and `step`",
-            ),
-            (
-                {"coords": {"distance": 1}},
-                ValueError,
-                "distance is given by `distance`",
-            ),
+            ({"coords": {"time": [1, 2]}}, ValueError, "coords: the times are those"),
+            ({"coords": {"distance": 1}}, ValueError, "distance is an argument"),
             ({"data_units": "mm/s"}, TypeError, "data_units"),
         ],
     )

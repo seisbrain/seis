@@ -1110,8 +1110,8 @@ class Patch:
             ``source_id``, as in a patch of a miniSEED file. Without it the
             channels are 0, 1, 2 and so on.
         distance : array_like, optional
-            Where each channel lies along a fibre or a line, in metres
-            unless it states other units (`seis.get_coord`).
+            Where each channel lies along a fibre or a line (m), or a
+            coordinate in units of its own (`seis.get_coord`).
         coords : mapping, optional
             Other coordinates of the channels by name, as in
             ``{"station": ["A", "B"], "depth": 10.0}``: a label for each, or

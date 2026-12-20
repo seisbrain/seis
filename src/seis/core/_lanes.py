@@ -9,6 +9,7 @@ across patches and never read patches themselves.
 
 from __future__ import annotations
 
+import math
 import re
 import sys
 from collections import Counter
@@ -82,9 +83,11 @@ class Lanes:
     station: np.ndarray
     location: np.ndarray
     channel: np.ndarray
-    #: First and last sample (ns since 1970; the same without samples).
+    #: First and last sample (ns since 1970; the same without samples), and
+    #: whether they are lags (ns after zero lag; `lanes()`).
     start: np.ndarray
     end: np.ndarray
+    lag: np.ndarray
     #: Number of samples, and samples per second.
     npts: np.ndarray
     rate: np.ndarray
@@ -111,6 +114,13 @@ class Lanes:
         out = Lanes(columns, self._grids, self._source)
         out._blocks = self._blocks
         return out
+
+    @property
+    def place(self) -> np.ndarray:
+        """The place of the patch of each lane in the waveforms given (a patch
+        given twice is there once); of a part of a trace with gaps, that of
+        the trace."""
+        return self._source.places[self.patch]
 
     def used(self, chosen) -> tuple[Lanes, np.ndarray]:
         """The lanes that are ``chosen`` (positions, some more than once), each
@@ -140,7 +150,7 @@ class Lanes:
         the first of them: all its rows, or of a patch above `PART` those from
         the first to the last of the lanes here."""
         patch = self._source.spool[p]
-        dim = next((d for d in patch.dims if d != "time"), None)
+        dim = _axes(patch)[1]
         first, last = 0, 1 if dim is None else patch.shape[patch.get_axis(dim)]
         where = {}
         if dim is not None and patch.size > PART:
@@ -165,13 +175,13 @@ class Lanes:
         out: list = [None] * len(lane)
         for (p, begin, n), places in of_patch.items():
             patch = self._source.spool[p]
-            dim = next((d for d in patch.dims if d != "time"), None)
+            time, dim = _axes(patch)
             rows = self.row[lane[places]]
             order = np.argsort(rows)
             # (rows next to each other at once)
             ends = np.flatnonzero(np.diff(rows[order]) != 1) + 1
             for run in np.split(order, ends):
-                where = {"time": (begin, begin + n)}
+                where = {time: (begin, begin + n)}
                 if dim is not None:
                     where[dim] = int(rows[run[0]]), int(rows[run[-1]]) + 1
                 for i, samples in zip(run, _rows(patch, where), strict=True):
@@ -472,12 +482,22 @@ class Lanes:
         return (first.tolist(), int(count)) if count > 0 else None
 
 
+def _axes(patch: Patch) -> tuple[str, str | None]:
+    """The dimension of ``patch`` along its samples, and that of its lanes, if
+    it has more than one."""
+    time = "time" if "time" in patch.dims else "lag_time"
+    # (one label, as that of the source of correlations, is one row)
+    sizes = zip(patch.dims, patch.shape, strict=True)
+    return time, next((d for d, n in sizes if d != time and n != 1), None)
+
+
 def _rows(patch: Patch, where: dict[str, tuple[int, int]]) -> np.ndarray:
     """The samples of ``patch`` ``where`` (first and last position along some
     dimensions) it says, a lane in each row."""
     if where:  # (a dimension may have the name of an argument of `select()`)
         patch = Patch._of(patch._raw.select(where, True))
-    return np.atleast_2d(patch.data if patch.dims[-1] == "time" else patch.data.T)
+    data = np.moveaxis(patch.data, patch.get_axis(_axes(patch)[0]), -1)
+    return data.reshape(math.prod(data.shape[:-1]), data.shape[-1])
 
 
 class _Patches:
@@ -486,6 +506,8 @@ class _Patches:
     def __init__(self, given):
         self.lone = isinstance(given, Patch)
         self.spool = spool(given)
+        #: The place of each patch in what was given.
+        self.places = np.arange(len(self.spool))
 
     def like(self, lanes: Lanes, arrays, attrs: dict):
         kept = [0] if self.lone else np.unique(lanes.patch).tolist()
@@ -545,13 +567,16 @@ class _Traces(_Patches):
 
         self.lone = isinstance(given, obspy.Trace)
         # (the text records of a log channel are no waveforms)
-        self.traces = [
-            tr
-            for tr in split_traces(given)
+        kept = [
+            (place, tr)
+            for place, whole in enumerate([given] if self.lone else given)
+            for tr in split_traces(whole)
             if tr.data.dtype.kind not in "SU"
             and (components is None or tr.stats.channel[-1:].upper() in components)
         ]
+        self.traces = [tr for _, tr in kept]
         self.spool = Spool(map(self._patch, self.traces))
+        self.places = np.array([place for place, _ in kept], dtype=np.int64)
 
     @staticmethod
     def _patch(trace) -> Patch:
@@ -584,7 +609,9 @@ def _are_traces(waveforms) -> bool:
     )
 
 
-def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
+def lanes(
+    waveforms, components: Collection[str] | None = None, *, lags: bool = False
+) -> Lanes:
     """
     The lanes of waveforms.
 
@@ -599,12 +626,16 @@ def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
         The components (last letters of channel codes, upper case) the caller
         takes. ObsPy's traces of others are left out before they become
         patches; patches have their lanes whatever their component.
+    lags : bool, default False
+        Take patches whose samples are at lags too: a ``time`` of numbers (s)
+        or time differences or, in patches without it, the ``lag_time`` of
+        `Patch.correlate()` with one source.
     """
     if isinstance(waveforms, Iterable) and not hasattr(waveforms, "__getitem__"):
         waveforms = list(waveforms)  # an iterator, a set or a dict's values
     traces = _are_traces(waveforms)
     source = _Traces(waveforms, components) if traces else _Patches(waveforms)
-    columns = _bindings.read_lanes(source.spool._raw)
+    columns = _bindings.read_lanes(source.spool._raw, lags)
     grids = columns.pop("grids")
     for name in NSLC:
         columns[name] = columns[name].to_numpy(zero_copy_only=False)

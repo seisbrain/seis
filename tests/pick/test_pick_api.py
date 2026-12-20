@@ -189,23 +189,6 @@ def test_ar_aic_groups_and_skips():
             assert ap.ar_aic(bad).empty
 
 
-def test_ar_aic_trace_subclasses():
-    """Traces of a seis Trace subclass whose constructor takes more
-    arguments are cut to the common length without calling it."""
-
-    class Tagged(seis.Trace):
-        def __init__(self, data=None, header=None, *, tag):
-            super().__init__(data, header)
-            self.tag = tag
-
-    st = station_stream(2)
-    st[1].stats.starttime += 0.5  # trimmed to the common span
-    tagged = seis.Stream([Tagged(tr.data, tr.stats, tag="t") for tr in st])
-    df = ap.ar_aic(tagged, s_pick=False)
-    assert df["phase_hint"].tolist() == ["P"]
-    assert seconds(df)[0] == pytest.approx(ap.ar_aic(st, s_pick=False).pipe(seconds)[0])
-
-
 def test_ar_aic_keeps_every_recording():
     """Two recordings of one station, an hour apart, are both picked."""
     first = station_stream(4)
@@ -313,19 +296,21 @@ def test_refine_arrays():
 
 
 def test_characteristic_kinds():
-    """A Stream gives a Stream, a Trace without gaps a Trace; arrays go
-    through characteristic_arrays, in the form they come."""
+    """A patch gives a patch, all else a spool; arrays go through
+    characteristic_arrays, in the form they come."""
     x = onset_signal(5, n=2000, at=1500)
     st = Stream([trace("HHZ", x), trace("HHN", x * 2)])
     cf = ap.characteristic(st, "classic", sta=0.1, lta=1.0)
-    assert isinstance(cf, Stream) and len(cf) == 2 and cf[0].stats == st[0].stats
-    assert cf[0] is not st[0] and cf[0].stats is not st[0].stats
-    one = ap.characteristic(st[0], "classic", sta=0.1, lta=1.0)
-    assert isinstance(one, Trace)
-    np.testing.assert_array_equal(one.data, cf[0].data)
-    assert isinstance(ap.characteristic(Stream(), "classic"), Stream)
+    assert isinstance(cf, seis.Spool) and len(cf) == 2
+    assert cf[0].coords == seis.spool(st)[0].coords
+    (one,) = ap.characteristic(st[0], "classic", sta=0.1, lta=1.0)
+    assert one == cf[0]
+    patch = ap.characteristic(seis.spool(st)[0], "classic", sta=0.1, lta=1.0)
+    assert isinstance(patch, seis.Patch) and patch == one
+    none = ap.characteristic(Stream(), "classic")
+    assert isinstance(none, seis.Spool) and len(none) == 0
     arr = ap.characteristic_arrays(x, RATE, "classic", sta=0.1, lta=1.0)
-    np.testing.assert_array_equal(arr, cf[0].data)
+    np.testing.assert_array_equal(arr, cf[0].data[0])
     both = ap.characteristic_arrays(np.stack([x, x]), [RATE, 50.0], "z")
     assert both.shape == (2, 2000) and not np.array_equal(both[0], both[1])
     many = ap.characteristic_arrays([x, x[:10]], RATE, "recursive")
@@ -335,21 +320,6 @@ def test_characteristic_kinds():
     # the function of an array chains into trigger_onset_arrays
     r = ap.trigger_onset_arrays(arr, RATE, on=3.0, off=1.0)
     assert len(r["index"]) and np.all(r["index"] >= 1400)
-
-
-def test_characteristic_returns_seis_waveforms():
-    """ObsPy input gives seis traces, whose methods return new objects."""
-    import seis
-
-    x = onset_signal(5, n=2000, at=1500)
-    st = Stream([trace("HHZ", x)])
-    cf = ap.characteristic(st, "classic", sta=0.1, lta=1.0)
-    one = ap.characteristic(st[0], "classic", sta=0.1, lta=1.0)
-    assert type(cf) is seis.Stream and type(cf[0]) is seis.Trace
-    assert type(one) is seis.Trace
-    before = cf[0].data.copy()
-    assert cf.detrend("constant") is not cf
-    np.testing.assert_array_equal(cf[0].data, before)
 
 
 def test_characteristic_errors():
@@ -390,8 +360,8 @@ def test_gaps_split_traces():
 
 @pytest.mark.parametrize("kind", [Trace, Stream])
 def test_characteristic_splits_at_gaps(kind):
-    """A trace with gaps gives a trace for each part between them, each
-    computed on its own as those of Trace.split()."""
+    """A trace with gaps gives a patch for each part between them, each
+    computed on its own."""
     x = onset_signal(6)
     masked = np.ma.masked_array(x, mask=np.zeros(len(x), bool))
     masked.mask[1000:1100] = True
@@ -400,17 +370,18 @@ def test_characteristic_splits_at_gaps(kind):
     tr.stats.processing = ["filtered"]
     before = tr.copy()
     out = ap.characteristic(tr if kind is Trace else Stream([tr]), sta=0.1, lta=1.0)
-    assert isinstance(out, Stream) and tr == before  # the input is unchanged
+    assert isinstance(out, seis.Spool) and tr == before  # the input is unchanged
+    out = out.to_obspy()
     starts = [round((part.stats.starttime - T0) * RATE) for part in out]
     assert starts == [3, 1100] and [len(part) for part in out] == [997, 4900]
     for part, at in zip(out, starts, strict=True):
         want = ap.characteristic_arrays(x[at : at + len(part)], RATE, sta=0.1, lta=1.0)
         np.testing.assert_array_equal(part.data, want)
-    # a fully masked trace gives none, one without masked samples a trace
+    # a fully masked trace gives none, one without masked samples one patch
     blank = trace("HHZ", np.ma.masked_all(len(x)))
     assert len(ap.characteristic(blank)) == 0
-    plain = ap.characteristic(trace("HHZ", np.ma.masked_array(x)))
-    assert isinstance(plain, Trace) and not np.ma.isMaskedArray(plain.data)
+    (plain,) = ap.characteristic(trace("HHZ", np.ma.masked_array(x)))
+    assert plain.shape == (1, len(x)) and not np.ma.isMaskedArray(plain.data)
     # only the samples between the gaps are converted: masked storage may
     # hold anything
     odd = np.ma.masked_array(x.astype(np.float32), mask=masked.mask.copy())

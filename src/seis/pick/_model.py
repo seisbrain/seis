@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Hashable, Iterable, Mapping
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -25,9 +25,6 @@ from seis.warnings import (
     ModelDataSkippedWarning,
     ModelPreprocessingWarning,
 )
-
-if TYPE_CHECKING:
-    import seis
 
 #: The names SeisBench gives the models' outputs (``PhaseNet_P``).
 _NAMES = {"phasenet": "PhaseNet", "eqtransformer": "EQTransformer"}
@@ -479,29 +476,6 @@ def _seisbench_keywords(model, params: Mapping[str, Any], kind: str) -> dict:
 # ----------------------------------------------------------------- outputs
 
 
-def _annotations(model: str, entry: dict, ann: dict, traces: bool):
-    """The annotations: a stream for ObsPy's `traces`, else a spool."""
-    sites = (ann[name].to_pylist() for name in NSLC[:3])
-    outputs = [f"{_NAMES[model]}_{entry['labels'][int(i)]}" for i in ann["label"]]
-    starts, rates = ann["start"].tolist(), ann["sampling_rate"].tolist()
-    rows = zip(*sites, outputs, starts, rates, ann["data"], strict=True)
-    return (_annotation_stream if traces else annotation_spool)(rows)
-
-
-def _annotation_stream(rows: Iterable[tuple]) -> seis.Stream:
-    """The rows of `annotation_spool()` as a trace each."""
-    from obspy import UTCDateTime
-
-    from seis.waveform import Stream, Trace
-
-    traces = []
-    for *codes, start, rate, data in rows:
-        header = dict(zip(NSLC, codes, strict=True), sampling_rate=rate)
-        header["starttime"] = UTCDateTime(ns=start)
-        traces.append(Trace(data=data, header=header))
-    return Stream(traces)
-
-
 def annotation_spool(rows: Iterable[tuple]) -> Spool:
     """Annotations (network, station, location, output of the model, start in
     ns, sampling rate, samples) as a patch for each instrument and stretch,
@@ -724,9 +698,7 @@ def model_detection(
 
 
 @cite(*_CITES)
-def model_characteristic(
-    stream, model="phasenet", *, weights=None, **params
-) -> Spool | seis.Stream:
+def model_characteristic(stream, model="phasenet", *, weights=None, **params) -> Spool:
     """
     The probabilities of a deep-learning model: PhaseNet or EQTransformer.
 
@@ -746,15 +718,14 @@ def model_characteristic(
 
     Returns
     -------
-    Spool or seis.waveform.Stream
+    Spool
         A patch per instrument and interval, at the model's rate, with
         probabilities from 0 to 1 (float32). All of them are held in memory,
         and the waveforms while the model runs: give it a day or so of a
         large archive at a time. Its channels are the model's
         outputs, named as SeisBench names them: ``seed_channel``
         ``PhaseNet_P``, ``PhaseNet_S``, ``PhaseNet_N``,
-        ``EQTransformer_Detection``, ... For an ObsPy stream or trace a
-        stream, with a trace for each output.
+        ``EQTransformer_Detection``, ...
 
     Raises
     ------
@@ -795,7 +766,12 @@ def model_characteristic(
         model, weights, "model_characteristic", "characteristic", params, stream
     )
     ann = _annotate(net, entry, values, lanes)
-    return _annotations(model, entry, ann, lanes.of_traces)
+    sites = (ann[name].to_pylist() for name in NSLC[:3])
+    outputs = [f"{_NAMES[model]}_{entry['labels'][int(i)]}" for i in ann["label"]]
+    starts, rates = ann["start"].tolist(), ann["sampling_rate"].tolist()
+    return annotation_spool(
+        zip(*sites, outputs, starts, rates, ann["data"], strict=True)
+    )
 
 
 def _sort(df: pd.DataFrame) -> pd.DataFrame:

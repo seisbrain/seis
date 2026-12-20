@@ -1,16 +1,7 @@
 """
-Waveform processing in Rust behind ObsPy's ``Trace`` and ``Stream``.
-
-`Trace` and `Stream` subclass ObsPy's classes and run
-``detrend``, ``taper``, Butterworth ``filter``, ``differentiate``,
-``integrate``, ``normalize``, ``trim``/``slice``, ``Stream.merge``,
-``remove_response`` and ``remove_sensitivity`` in Rust, a stream's traces
-in parallel. Unlike ObsPy's, seis objects are immutable: every method
-returns a new object and leaves its input unchanged, and trace data is
-read-only. Everything else (reading, writing, plotting, ...) is ObsPy's.
-
-`read()` wraps `obspy.read()`; `from_obspy()` converts without copying
-data, `to_obspy()` with writable copies of the data.
+Functions of many waveforms, in Rust: cross-correlation, clustering,
+rotation and velocity changes. `seis.Patch` and `seis.Spool` have the
+processing of each one, such as filters and the instrument response.
 
 `correlation_differential_times()` measures the differential times of a
 catalog's pick pairs by waveform cross-correlation (HypoDD's dt.cc,
@@ -32,7 +23,6 @@ wave interferometry on repeating-event codas or noise correlation
 functions), in Rust; each has an ``*_arrays`` form for numpy arrays.
 """
 
-from seis.waveform._core import Stream, Trace, from_obspy, read, to_obspy
 from seis.waveform._dvv import (
     DVV_DEFAULTS,
     DVV_LIMITS,
@@ -64,12 +54,6 @@ from seis.waveform._xcorr import (
     correlation_differential_times_arrays,
 )
 
-#: What to cite for anything used from this package (`seis.citations`):
-#: SciPy, whose filter design, detrending and tapering the trace and stream
-#: methods follow. Methods are called on objects, which a scan does not
-#: follow, so the package carries their papers.
-__cite__ = ("virtanen2020",)
-
 __all__ = [
     "CHANNELS",
     "CLUSTER_DEFAULTS",
@@ -81,22 +65,17 @@ __all__ = [
     "DVV_DEFAULTS",
     "DVV_LIMITS",
     "DVV_STATUS",
-    "Stream",
-    "Trace",
     "cluster",
     "cluster_arrays",
     "correlation_differential_times",
     "correlation_differential_times_arrays",
     "dtw",
     "dtw_arrays",
-    "from_obspy",
     "mwcs",
     "mwcs_arrays",
-    "read",
     "rotate",
     "stretching",
     "stretching_arrays",
-    "to_obspy",
     "trim_to",
     "wcc",
     "wcc_arrays",

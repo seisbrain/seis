@@ -12,6 +12,7 @@ import xarray as xr
 from patch_helpers import START, make_patch
 
 import seis
+from seis.warnings import ChannelSkippedWarning
 
 
 class TestTimeseries:
@@ -141,6 +142,59 @@ class TestObsPy:
         spool[0].to_obspy()[0].data[:] = -1  # the trace's own samples
         np.testing.assert_array_equal(spool[0].data, before)
 
+    @pytest.mark.parametrize("make", [seis.spool, seis.Spool.from_obspy])
+    def test_gaps_divide_a_trace(self, make):
+        stream = obspy.read()[:2]
+        whole = stream[0].data.copy()
+        data = np.ma.masked_array(whole, np.zeros(len(whole), bool))
+        data.mask[100:200] = True
+        stream[0].data = data
+        stats = stream[0].stats.copy()
+        spool = make(stream)
+        assert [patch.shape[1] for patch in spool] == [100, 2800, 3000]
+        np.testing.assert_array_equal(spool[1].data[0], whole[200:])
+        first, second = (patch.get_array("time")[0] for patch in spool[:2])
+        assert second - first == np.timedelta64(2, "s")
+        # (splitting a trace writes to its header in ObsPy)
+        assert stream[0].stats == stats and np.ma.isMaskedArray(stream[0].data)
+        assert [patch.shape for patch in make(stream[0])] == [(1, 100), (1, 2800)]
+        data.mask[:] = True
+        assert len(make(stream[0])) == 0
+
+    def test_parts_keep_the_times_of_their_trace(self):
+        """At a rate whose interval is no whole number of nanoseconds too."""
+        data = np.arange(1000)
+        trace = obspy.Trace(data, {"sampling_rate": 3})
+        times = seis.Patch.from_obspy(trace).get_array("time")
+        trace.data = np.ma.masked_array(data, data % 100 == 1)
+        parts = [patch.get_array("time") for patch in seis.spool(trace)]
+        assert len(parts) == 11
+        np.testing.assert_array_equal(np.concatenate(parts), times[data % 100 != 1])
+
+    def test_log_channels_are_left_out(self):
+        """With one warning for the call, of streams in a list too."""
+        text = obspy.Trace(np.frombuffer(b"clock set", "S1"), {"channel": "LOG"})
+        still = obspy.Trace(np.ones(9), {"channel": "ACE", "sampling_rate": 0.0})
+        stream = obspy.Stream([text, obspy.read()[0], still])
+        for make, given in (
+            (seis.Spool.from_obspy, stream),
+            (seis.spool, stream),
+            (seis.spool, [stream, stream[:1]]),
+        ):
+            with pytest.warns(ChannelSkippedWarning) as caught:
+                assert [patch.shape for patch in make(given)] == [(1, 3000)]
+            assert len(caught) == 1 and caught[0].filename == __file__
+            message = str(caught[0].message)
+            assert message.startswith("2 channel(s) left out: text, or a sampling rate")
+            assert message.endswith("have: ...LOG, ...ACE")
+
+    def test_a_trace_that_cannot_be_taken_is_named(self):
+        stream = obspy.read()
+        stream[1].stats.sampling_rate = -1
+        match = r"^from_obspy: BW\.RJOB\.\.EHN: .*sampling rate of -1"
+        with pytest.raises(ValueError, match=match):
+            seis.Spool.from_obspy(stream)
+
     def test_aligned_traces_make_one_patch(self):
         stream = obspy.read()
         patch = seis.Patch.from_obspy(stream)
@@ -155,7 +209,7 @@ class TestObsPy:
         trace = obspy.read()[0]
         patch = seis.Patch.from_obspy(trace)
         assert not np.shares_memory(patch.data, trace.data)
-        trace = seis.waveform.from_obspy(trace)
+        trace.data.flags.writeable = False
         assert np.shares_memory(seis.Patch.from_obspy(trace).data, trace.data)
 
     @pytest.mark.parametrize(

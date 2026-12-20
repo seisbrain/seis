@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from functools import partial
 
 import numpy as np
@@ -24,6 +25,8 @@ PICKERS = {
     "refine": pick.refine,
     "polarity": pick.polarity,
 }
+#: those that take the channels of some components only
+BY_COMPONENT = ("trigger", "filterpicker", "baer")
 
 
 def network(dtype=np.float32) -> obspy.Stream:
@@ -192,7 +195,7 @@ class TestCharacteristic:
         st = gappy()
         cf = pick.characteristic(seis.spool(st.split()))
         assert isinstance(cf, seis.Spool)
-        want, got = pick.characteristic(st), _lanes.lanes(cf)
+        want, got = pick.characteristic(st).to_obspy(), _lanes.lanes(cf)
         assert len(want) == 2 * len(st)
         assert got.ids == [tr.id for tr in want]
         assert got.start.tolist() == [tr.stats.starttime.ns for tr in want]
@@ -232,13 +235,21 @@ def test_no_time_all_components_share():
         assert pick.ar_aic(apart).empty
 
 
-def test_log_records_are_left_out():
-    """The text of a log channel (RT130) has no rate and no samples."""
+@pytest.mark.parametrize("data", [np.frombuffer(b"on", "S1"), np.ones(9)])
+def test_log_channels_are_left_out(data):
+    """They have no rate, as that of an RT130; one warning names them, but
+    where a component is picked that they are not of."""
     st = network()
-    log = trace("LOG", np.frombuffer(b"started", dtype="S1"), rate=0.0)
+    logs = [trace(channel, data, rate=0.0) for channel in ("LOG", "LOG", "ACE")]
     picks = pick.filterpicker(st).assign(phase_hint="P", polarity=None)
-    for function in PICKERS.values():
-        same_table(function([log, *st, log], picks), function(st, picks))
+    for name, function in PICKERS.items():
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            got = function([logs[0], *st, *logs[1:]], picks)
+        said = [] if name in BY_COMPONENT else ["XX.A..LOG, XX.A..ACE"]
+        assert [w.category for w in caught] == len(said) * [ChannelSkippedWarning]
+        assert [str(w.message).split(": ")[-1] for w in caught] == said
+        same_table(got, function(st, picks))
 
 
 def test_rows_of_the_same_codes():
@@ -302,26 +313,30 @@ def test_two_instruments_of_the_same_codes(order):
 
 
 @pytest.mark.parametrize(
-    ("channel", "change", "why"),
+    ("change", "why"),
     [
-        ("LOG", {"rate": 0.0}, r"a sampling rate of 0\.0 Hz"),
-        ("LDO", {"dtype": complex}, "dtype complex128 is not supported"),
-        ("LDO", {"start": obspy.UTCDateTime(1600, 1, 1)}, "exceeds the datetime64"),
+        ({"rate": -1.0}, r"^from_obspy: XX\.A\.\.LDO: a sampling rate of -1\.0 Hz"),
+        ({"dtype": complex}, r"^patch 0 \(XX\.A\.\.LDO\): its samples are complex"),
+        (
+            {"start": obspy.UTCDateTime(1600, 1, 1)},
+            r"^from_obspy: XX\.A\.\.LDO: .* exceeds the datetime64",
+        ),
     ],
 )
-def test_a_trace_that_cannot_be_used(channel, change, why):
-    """The pickers that choose components do without it; the others name it."""
-    change = dict(change)
-    data = np.ones(500, change.pop("dtype", np.float64))
-    st, bad = network(), trace(channel, data, **change)
-    for name in ("trigger", "filterpicker", "baer"):
-        same_table(PICKERS[name]([bad, *st], None), PICKERS[name](st, None))
-    bad.stats.channel = channel[:2] + "Z"
-    for name in ("trigger", "ar_aic"):
-        with pytest.raises(
-            ValueError, match=rf"stream: XX\.A\.\.L.Z cannot be used: .*{why}"
-        ):
-            PICKERS[name]([*st, bad], None)
+def test_a_trace_that_cannot_be_used(change, why):
+    """It is named, and does not stop what picks another component."""
+    change, st = dict(change), network()
+    broken = trace("LDO", np.ones(500, change.pop("dtype", np.float64)), **change)
+    with pytest.raises(ValueError, match=why):
+        pick.ar_aic([broken, *st])
+    for name in BY_COMPONENT:
+        picks = PICKERS[name](st, None)
+        assert len(picks)
+        for given in ([broken, *st], obspy.Stream([broken, *st])):
+            same_table(PICKERS[name](given, None), picks)
+    assert pick.trigger(broken).empty
+    with pytest.raises(ValueError, match=why):
+        pick.trigger(broken, phases={"O": "P"})
 
 
 @pytest.mark.parametrize("picker", [pick.trigger, pick.filterpicker, pick.baer])
@@ -343,4 +358,4 @@ def test_parts_keep_the_rate():
     x = np.ma.masked_array(onset_signal(6), mask=np.zeros(6000, bool))
     x[1000:1100] = np.ma.masked
     cf = pick.characteristic(trace("HHZ", x, rate=93.0))
-    assert [tr.stats.sampling_rate for tr in cf] == [93.0, 93.0]
+    assert [patch.tr.sampling_rate for patch in cf] == [93.0, 93.0]

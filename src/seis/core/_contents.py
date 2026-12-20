@@ -6,10 +6,13 @@ import numpy as np
 import pandas as pd
 
 from seis.core import _lanes
+from seis.core.select import NSLC
+from seis.core.times import seconds_since
 
-#: How far from where a record ends the next one may start, in sampling
-#: intervals, and still go on: as `seis.Spool.chunk()` joins them.
-TOUCHING = 0.2
+#: How far from where a record ends the next one may start and still go on, in
+#: sampling intervals, and the precision of times that is added to it (s): as
+#: `seis.Spool.chunk()` joins them.
+TOUCHING, PRECISION = 0.2, 1.001e-9
 
 
 def _records(spool) -> tuple[pd.DataFrame, np.ndarray]:
@@ -29,10 +32,12 @@ def _records(spool) -> tuple[pd.DataFrame, np.ndarray]:
             "n_samples": lanes.npts,
         }
     )
-    ids = records["seed_id"]
-    place = records.groupby([lanes.patch, ids]).cumcount()
-    rate = _lanes.equal_rates(lanes.rate)
-    return records, records.groupby([ids, rate, place], sort=False).ngroup().to_numpy()
+    place = records.groupby([lanes.patch, "seed_id"]).cumcount()
+    records["sampling_rate"] = records.groupby("seed_id")["sampling_rate"].transform(
+        lambda rates: _lanes.equal_rates(rates.to_numpy())
+    )
+    by = ["seed_id", "sampling_rate", place]
+    return records, records.groupby(by, sort=False).ngroup().to_numpy()
 
 
 def channels(spool) -> pd.DataFrame:
@@ -49,21 +54,23 @@ def channels(spool) -> pd.DataFrame:
 def gaps(spool) -> pd.DataFrame:
     """The table of `seis.Spool.get_gaps()`."""
     records, channel = _records(spool)
-    start, end = (
-        records[name].to_numpy().astype(np.int64) for name in ("starttime", "endtime")
-    )
-    order = np.lexsort((end, start, channel))
-    channel, start, end = channel[order], start[order], end[order]
+    order = np.lexsort((records["endtime"], records["starttime"], channel))
+    records, channel = records.iloc[order], channel[order]
     # (a record can end before an earlier one does: the next goes on from the
     # latest end of those before it)
-    reach = pd.Series(end).groupby(channel).cummax().to_numpy()
+    reach = records.groupby(channel)["endtime"].cummax()
     after = np.flatnonzero(channel[1:] == channel[:-1]) + 1
-    start, end, reach = start[after], end[after], reach[after - 1]
-    table = records.iloc[order[after]].drop(columns="n_samples")
-    rate = table["sampling_rate"].to_numpy()
-    samples = (start - np.minimum(reach, end)) * (rate / 1e9) - 1.0
-    table["starttime"] = reach.view("datetime64[ns]")
-    table["endtime"] = start.view("datetime64[ns]")
-    table["duration"] = samples / rate
-    off = (start - reach) * (rate / 1e9) - 1.0
-    return table[np.abs(off) > TOUCHING].reset_index(drop=True)
+    table, reach = records.iloc[after], reach.iloc[after - 1].to_numpy()
+    step = 1.0 / table["sampling_rate"].to_numpy()
+    start, end = table["starttime"].to_numpy(), table["endtime"].to_numpy()
+    late = seconds_since(start, reach) - step
+    table = pd.DataFrame(
+        {
+            **table[["seed_id", *NSLC, "sampling_rate"]],
+            "starttime": reach,
+            "endtime": start,
+            "duration": seconds_since(start, np.minimum(reach, end)) - step,
+        }
+    )
+    apart = np.abs(late) > TOUCHING * step + PRECISION
+    return table[apart].reset_index(drop=True)

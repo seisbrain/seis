@@ -131,6 +131,39 @@ def test_obspys(records):
         assert (pieces.get_gaps()["duration"] > 0).all()
 
 
+@pytest.mark.parametrize("step", [10_000_000, 8_333_333, 1_000_000_000])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_the_rule_of_chunk(step, sign):
+    """To the nanosecond."""
+
+    def patch(start):
+        time = seis.get_coord(
+            start=np.datetime64(start, "ns"), step=np.timedelta64(step, "ns"), shape=50
+        )
+        coords = {"station": ("channel", ["A"]), "time": time}
+        return seis.Patch(np.zeros((1, 50)), coords, ("channel", "time"))
+
+    joined = []
+    for off in range(-3, 4):
+        given_ = seis.Spool(
+            [patch(T0.ns), patch(T0.ns + 50 * step + sign * (step // 5 + off))]
+        )
+        joined.append(len(given_.chunk(time=None)) == 1)
+        assert joined[-1] == (len(given_.get_gaps()) == 0)
+    assert joined[0] and not joined[-1]
+
+
+def test_years_apart():
+    """More than an integer holds in nanoseconds."""
+    late = trace(2)
+    late.stats.starttime = obspy.UTCDateTime("2210-01-01")
+    early = trace(2)
+    early.stats.starttime = obspy.UTCDateTime("1900-01-01")
+    assert spool(early, late).get_gaps()["duration"][0] == pytest.approx(
+        late.stats.starttime - early.stats.starttime, rel=1e-6
+    )
+
+
 def test_a_record_within_another():
     """It overlaps, and the next record goes on from the longer one, where
     ObsPy has a gap of 7 s."""

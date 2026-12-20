@@ -80,7 +80,7 @@ class Spool:
         List the channels, without reading samples.
 
         A channel is told by its codes and its sampling rate (rates that
-        differ in their last digits are one). Channels that have the same
+        differ in their last digits are one, the lowest). Channels that have the same
         codes in one patch, or none, as a cable's, are told by their place in
         it.
 
@@ -131,9 +131,8 @@ class Spool:
             ``sampling_rate`` (Hz), ``starttime`` (the last sample before,
             ``datetime64[ns]``), ``endtime`` (the first one after) and
             ``duration`` (s), the time without samples: 0.03 where 3 samples
-            are missing at 100 Hz. It is negative for an overlap, whose
-            ``endtime`` is before its ``starttime``; `chunk()` keeps the
-            samples of one once.
+            are missing at 100 Hz, and negative for an overlap: -0.03 where
+            3 samples are there twice.
 
         Raises
         ------

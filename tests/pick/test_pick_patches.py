@@ -72,6 +72,16 @@ class TestSamePicks:
         self.check(name, st, patch)
         self.check(name, st, patch.transpose("time", "channel"))
 
+    @pytest.mark.parametrize("size", [1, 13_000])
+    def test_in_parts(self, name, size, monkeypatch):
+        """The same picks however few lanes go to a kernel at once."""
+        st = gappy()
+        picks = pick.filterpicker(st).assign(phase_hint="P", polarity=None)
+        want = PICKERS[name](st, picks)
+        monkeypatch.setattr(_lanes, "PART", size)
+        assert 1 < sum(1 for _ in _lanes.lanes(st).parts()) <= 12
+        same_table(PICKERS[name](st, picks), want)
+
     def test_files(self, name, tmp_path):
         st, path = network(), tmp_path / "a.mseed"
         st.write(path, "MSEED")

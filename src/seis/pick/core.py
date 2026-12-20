@@ -200,8 +200,9 @@ def characteristic(stream, method: str = "recursive", **params):
         patch for a patch, a spool for a spool or files. ObsPy's traces
         give a `seis.Stream` with a trace for each trace, or for each part
         between the gaps of one; a single trace gives a `seis.Trace`,
-        unless gaps divide it. `characteristic_arrays()` takes and returns
-        numpy arrays.
+        unless gaps divide it. All of them are held in memory: for a spool
+        that does not fit, loop over its patches. `characteristic_arrays()`
+        takes and returns numpy arrays.
 
     Notes
     -----
@@ -440,14 +441,7 @@ def trigger(
         )
     )
     lanes, hints = _phased(stream, phases)
-    r = _pick.trigger(
-        lanes.data,
-        lanes.rate,
-        method,
-        on=on,
-        off=off,
-        **kw,
-    )
+    r = lanes.in_parts(partial(_pick.trigger, method=method, on=on, off=off, **kw))
     return _table(
         method,
         lanes,
@@ -648,7 +642,7 @@ def filterpicker(
     params.pop("on", None)
     params.pop("off", None)
     lanes, hints = _phased(stream, phases)
-    r = _pick.filterpicker(lanes.data, lanes.rate, **params)
+    r = lanes.in_parts(partial(_pick.filterpicker, **params))
     return _table(
         "filterpicker",
         lanes,
@@ -754,7 +748,7 @@ def baer(
     trigger that lasts ``min_up``, with no drop longer than ``max_down``.
     """
     lanes, hints = _phased(stream, phases)
-    r = _pick.baer(lanes.data, lanes.rate, **_given("baer", params, "baer"))
+    r = lanes.in_parts(partial(_pick.baer, **_given("baer", params, "baer")))
     return _table(
         "baer",
         lanes,
@@ -1073,7 +1067,12 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
         noun="pick(s)",
     )
     at = np.round(index).astype(np.int64)
-    new = _pick.refine(lanes.data, lanes.rate, lane, at, **_window(window))
+    window = _window(window)
+
+    def onsets(data, rates, trace, picks):
+        return {"index": _pick.refine(data, rates, trace, at[picks], **window)}
+
+    new = lanes.at_picks(onsets, lane)["index"]
     ok = new >= 0
     times = np.atleast_1d(to_datetime64(out["time"])).copy()
     times[rows[ok]] = lanes.times(new[ok], lane[ok])
@@ -1184,7 +1183,19 @@ def polarity_arrays(
     return dict(r)
 
 
-def _check_own_uncertainties(data, rates, p, r: dict, params: dict) -> None:
+def _measured(p: C.Plan, chosen: np.ndarray, uncertainty, params: dict) -> dict:
+    """The polarities of the ``chosen`` picks of a plan, with the time
+    ``uncertainty`` of each of them (None: that of ``params``)."""
+
+    def kernel(data, rates, trace, picks):
+        own = None if uncertainty is None else uncertainty[picks]
+        index = p.index[chosen[picks]]
+        return _pick.polarity(data, rates, trace, index, own, **params)
+
+    return p.lanes.at_picks(kernel, p.trace[chosen])
+
+
+def _check_own_uncertainties(p: C.Plan, r: dict, params: dict) -> None:
     """
     One `PickUncertaintyWarning` when most measured picks are undecidable
     and measuring those with their own time uncertainties again with the
@@ -1199,7 +1210,7 @@ def _check_own_uncertainties(data, rates, p, r: dict, params: dict) -> None:
     again = np.flatnonzero(undecidable & np.isfinite(p.uncertainty))
     if not len(again):
         return
-    r2 = _pick.polarity(data, rates, p.trace[again], p.index[again], None, **params)
+    r2 = _measured(p, again, None, params)
     n_fixed = int((np.asarray(r2["polarity"]) != 0).sum())
     if 2 * n_fixed > n_undecidable:
         default = DEFAULTS["polarity"]["pick_uncertainty"]
@@ -1376,14 +1387,13 @@ def polarity(
         raise ValueError(f"overwrite must be True or False, not {overwrite!r}")
     rows = C.read_picks(picks)
     p = C.plan(_lanes.lanes(stream), rows)
-    data, rates = p.lanes.data, p.lanes.rate
     # A given pick_uncertainty replaces the picks' own (the binding fills
     # every pick with it when no per-pick values are given).
     own = None if pick_uncertainty is not None else p.uncertainty
-    r = _pick.polarity(data, rates, p.trace, p.index, own, **params)
+    r = _measured(p, np.arange(len(p.trace)), own, params)
     method = params.get("method", DEFAULTS["polarity"]["method"])
     if method == "pugh" and own is not None:
-        _check_own_uncertainties(data, rates, p, r, params)
+        _check_own_uncertainties(p, r, params)
     res = C.results(rows.picks, p, r, POLARITY_STATUS, bool(overwrite), method)
     if rows.kind == "frame":
         return C.write_frame(picks, res)

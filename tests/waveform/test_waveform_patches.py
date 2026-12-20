@@ -161,7 +161,10 @@ def test_dvv(method, params):
     line = seis.Patch(one.data[0], {"time": one.get_coord("time")}, ("time",))
     for first in (one, seis.spool(reference), line):
         for given in (patch, patch.transpose("time", "channel"), seis.spool(current)):
-            same(function(first, given, **LAGS, **params), want)
+            got = function(first, given, **LAGS, **params)
+            places = [0, 0, 0] if isinstance(given, seis.Patch) else [0, 1, 2]
+            assert got["patch"].tolist() == places
+            same(got.assign(patch=want["patch"]), want)
 
 
 def test_dvv_of_a_trace_with_a_gap():
@@ -488,7 +491,7 @@ class TestLags:
         flipped = current.transpose("source_channel", "lag_time", "channel")
         same(self.measure(reference, flipped), want)
         each = [current.select(channel=(k, k + 1), samples=True) for k in range(3)]
-        same(self.measure(reference, each), want)
+        same(self.measure(reference, each), want.assign(patch=[0, 1, 2]))
         line = seis.Patch(reference.data[0, :, 0], {"time": seconds}, ("time",))
         assert self.measure(line, self.labelled(current, seconds))["dvv"].equals(
             want["dvv"]
@@ -546,6 +549,59 @@ class TestLags:
             table = self.measure(first, given)
         assert table["status"].tolist() == [0, 0, 6]
 
+    def test_rates_of_a_day(self):
+        """Over a day, rates that differ in their last digits move the first
+        lag by more than 1 % of a sample, and zero lag by nothing."""
+        n = 20 * 86_400
+        lags = np.arange(-n, n + 1)
+        rng = np.random.default_rng(0)
+        near = np.abs(lags) <= 3000
+        noise = np.interp(
+            np.arange(-3300, 3301), np.arange(-3300, 3301, 5), rng.normal(size=1321)
+        )
+
+        def patch(step, dvv=0.0, shift=0):
+            data = np.zeros(len(lags))
+            data[near] = np.interp(
+                lags[near] * (1 + dvv), np.arange(-3300, 3301), noise
+            )
+            labels = seis.get_coord(
+                start=(shift - n) * float(step), step=float(step), shape=len(lags)
+            )
+            return seis.Patch(data, {"time": labels}, ("time",))
+
+        steps = (0.05, np.float32(0.05), 0.05 * (1 + 2e-7), 0.05 * (1 + 1e-6))
+        current = [patch(step, 0.002) for step in steps]
+        current += [patch(0.05, 0.002, 1), patch(0.05 * (1 + 1e-5), 0.002)]
+        with pytest.warns(DvvFailedWarning, match="2 of 6"):
+            table = wf.stretching(
+                patch(0.05), current, lag_window=(10.0, 100.0), side="both", **BAND
+            )
+        assert table["status"].tolist() == [0, 0, 0, 0, 6, 6]
+        np.testing.assert_allclose(table["dvv"][:4], 0.002, atol=2e-4)
+
+    def test_rows_join_to_patches(self, correlated):
+        """``patch`` says which patch a row is of, where channels are missing
+        or a patch has no samples; of traces, which trace."""
+        reference, current = correlated
+        days = np.array(["2024-01-01", "2024-01-02", "2024-01-03"], "M8[D]")
+        second = current.select(channel=(1, 2), samples=True)
+        empty = current.select(lag_time=(0, 0), samples=True)
+        third = current.update_attrs(day=3)  # (a spool holds one patch once)
+        for given, places in (
+            ([current, second, third], [0, 0, 0, 1, 2, 2, 2]),
+            ([current, empty, second], [0, 0, 0, 2]),
+        ):
+            table = self.measure(reference, given)
+            assert table["patch"].tolist() == places
+            assert (days[table["patch"]] == days[places]).all()
+        # (a part of a trace with gaps has the place of the trace)
+        whole = trace(np.random.default_rng(0).normal(size=500))
+        gap = trace(np.ma.masked_array(whole.data, np.arange(500) == 250))
+        with pytest.warns(DvvFailedWarning, match="2 of 3"):
+            table = wf.stretching(whole, [gap, whole], lag_window=(1.0, 4.0), **BAND)
+        assert table["patch"].tolist() == [0, 0, 1]
+
     @pytest.mark.parametrize("zero_lag", [0, 0.0, 80.0, "center"])
     def test_zero_lag_is_in_the_labels(self, correlated, zero_lag):
         with pytest.raises(ValueError, match=r"^zero_lag: the labels .* are lags"):
@@ -567,7 +623,9 @@ class TestLags:
         uneven = np.sort(np.random.default_rng(0).uniform(-80, 80, len(lags)))
         cases = {
             "its time is in ms, not in s": self.labelled(current, seconds, "ms"),
-            "its lags are not evenly spaced": self.labelled(current, uneven),
+            "its lags are not evenly spaced: give them as time differ": self.labelled(
+                current, uneven
+            ),
             "its time is out of range": self.labelled(current, seconds + 1e10),
             "its lags do not increase": self.labelled(current, seconds[::-1]),
             "its time holds neither times nor lags": self.labelled(

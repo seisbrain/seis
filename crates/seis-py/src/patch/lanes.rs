@@ -235,6 +235,10 @@ impl Lanes {
                 "" if lags => Err(format!("its {name} holds neither times nor lags")),
                 "" => Err("its time holds numbers, not times".into()),
                 _ if npts == 1 => Err("one sample gives no sampling rate".into()),
+                // (seconds made of whole nanoseconds are uneven at high rates)
+                "lags" if time.kind() != LabelKind::Duration => {
+                    Err("its lags are not evenly spaced: give them as time differences".into())
+                }
                 _ => Err(format!("its {what} are not evenly spaced")),
             };
         };

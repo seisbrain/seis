@@ -44,8 +44,8 @@ stretching grid.
 #: reference (sampling rate, number of samples or first lag).
 _MISMATCH = 6
 
-#: The per-trace columns of each method's table, after ``seed_id`` and
-#: ``starttime``.
+#: The per-trace columns of each method's table, after ``seed_id``,
+#: ``starttime`` and ``patch``.
 _COLUMNS = {
     "stretching": ("dvv", "dvv_error", "cc", "status"),
     "mwcs": (
@@ -156,8 +156,9 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
         )
     start_lag = _start_lag(zero_lag, one)
     match = _lanes.same_rate(lanes.rate, fs) & (lanes.npts == npts)
-    # (lags must begin together, to 1 % of a sample)
-    match &= ~lanes.lag | (np.abs(lanes.start - one.start[0]) * fs <= 1e7)
+    # (zero lag must be at the same sample, to 1 % of one: where the rates differ
+    # in their last digits, the first lags of long records do not agree so well)
+    match &= ~lanes.lag | (np.abs(lanes.start * lanes.rate - one.start[0] * fs) <= 1e7)
     data = np.reshape(lanes.take(match).data, (int(match.sum()), npts))
     out = _arrays(method, one.data[0], data, fs, start_lag, params, False)
     table = {
@@ -165,6 +166,7 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
         "starttime": np.where(
             lanes.lag, np.datetime64("NaT", "ns"), lanes.start.view("datetime64[ns]")
         ),
+        "patch": lanes.place,
     }
     for name in _COLUMNS[method]:
         values = out[name]
@@ -336,11 +338,12 @@ def stretching(
     -------
     pandas.DataFrame
         One row per current trace (or part between gaps): ``seed_id``,
-        ``starttime`` (``datetime64[ns]``, NaT at lags), ``dvv`` (a fraction,
-        positive for faster waves), ``dvv_error`` (the rms error of Weaver et
-        al., 2011, eq. 20, from ``cc``, the band and the lag window), ``cc``
-        (the correlation coefficient at the best stretch) and ``status``
-        (`DVV_STATUS`); NaN where ``status`` is not 0.
+        ``starttime`` (``datetime64[ns]``, NaT at lags), ``patch`` (the place
+        of the row's patch or trace in ``current``, from 0), ``dvv`` (a
+        fraction, positive for faster waves), ``dvv_error`` (the rms error of
+        Weaver et al., 2011, eq. 20, from ``cc``, the band and the lag
+        window), ``cc`` (the correlation coefficient at the best stretch) and
+        ``status`` (`DVV_STATUS`); NaN where ``status`` is not 0.
 
     Warns
     -----
@@ -543,8 +546,8 @@ def mwcs(
     -------
     pandas.DataFrame
         One row per current trace (or part between gaps): ``seed_id``,
-        ``starttime``, ``dvv``, ``dvv_error`` (the standard error of the
-        slope), ``intercept`` (s, the delay at zero lag), ``coherence`` (the
+        ``starttime``, ``patch``, ``dvv``, ``dvv_error`` (the standard error
+        of the slope), ``intercept`` (s, the delay at zero lag), ``coherence`` (the
         mean of the fitted windows), ``n_windows`` (fitted) and ``status``
         (`DVV_STATUS`). `mwcs_arrays()` also gives each window's delay.
 
@@ -745,8 +748,8 @@ def wcc(
     -------
     pandas.DataFrame
         One row per current trace (or part between gaps): ``seed_id``,
-        ``starttime``, ``dvv``, ``dvv_error`` (the standard error of the
-        slope), ``intercept`` (s), ``cc`` (the mean coefficient of the fitted
+        ``starttime``, ``patch``, ``dvv``, ``dvv_error`` (the standard error
+        of the slope), ``intercept`` (s), ``cc`` (the mean coefficient of the fitted
         windows), ``n_windows`` (fitted) and ``status`` (`DVV_STATUS`).
         `wcc_arrays()` also gives each window's delay, coefficient and whether
         it was fitted.
@@ -941,8 +944,8 @@ def dtw(
     -------
     pandas.DataFrame
         One row per current trace (or part between gaps): ``seed_id``,
-        ``starttime``, ``dvv``, ``dvv_error`` (the standard error of the slope,
-        which treats every sample as independent), ``intercept`` (s),
+        ``starttime``, ``patch``, ``dvv``, ``dvv_error`` (the standard error of
+        the slope, which treats every sample as independent), ``intercept`` (s),
         ``distance`` (the summed squared difference along the path) and
         ``status`` (`DVV_STATUS`). `dtw_arrays()` also gives the warping path.
 

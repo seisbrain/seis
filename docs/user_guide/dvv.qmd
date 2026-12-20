@@ -51,7 +51,7 @@ The reference and the current traces must have the same sampling rate and number
 
 The reference and the current traces can also be a `seis.Patch`, a `seis.Spool` or the path of a file, such as a miniSEED file. The rows are in the order of the spool, and of the channels in each patch; channels without codes have the `seed_id` `...` and are told apart by their place.
 
-Correlation functions that `patch.correlate` made go straight in, without `zero_lag`: zero lag is where the label of `lag_time` is 0. Correlate with one source, or select one: `lags.select(source_channel=(0, 1), samples=True)` takes the first. A patch with a `time` of seconds or time differences instead of dates is read the same way. The `starttime` of these rows is NaT, so keep the dates of your patches yourself: the rows are in the order of the spool.
+Correlation functions that `patch.correlate` made go straight in, without `zero_lag`: zero lag is where the label of `lag_time` is 0. Correlate with one source, or select one: `lags.select(source_channel=(0, 1), samples=True)` takes the first. A patch with a `time` of seconds or time differences instead of dates is read the same way. The `starttime` of these rows is NaT; the column `patch`, the place of each row's patch in `current`, joins them to dates of your own: `table["date"] = days[table["patch"]]` for an array `days` with one date for each patch. A correlation of the source with itself has a row too; leave it out with `select` first.
 
 ## Choose a method
 

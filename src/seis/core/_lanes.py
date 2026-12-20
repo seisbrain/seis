@@ -114,6 +114,13 @@ class Lanes:
         out._blocks = self._blocks
         return out
 
+    @property
+    def place(self) -> np.ndarray:
+        """The place of the patch of each lane in the waveforms given (a patch
+        given twice is there once); of a part of a trace with gaps, that of
+        the trace."""
+        return self._source.places[self.patch]
+
     def used(self, chosen) -> tuple[Lanes, np.ndarray]:
         """The lanes that are ``chosen`` (positions, some more than once), each
         once, and the place of each choice among them."""
@@ -453,6 +460,8 @@ class _Patches:
     def __init__(self, given):
         self.lone = isinstance(given, Patch)
         self.spool = spool(given)
+        #: The place of each patch in what was given.
+        self.places = np.arange(len(self.spool))
 
     def like(self, lanes: Lanes, arrays, attrs: dict):
         kept = [0] if self.lone else np.unique(lanes.patch).tolist()
@@ -512,13 +521,16 @@ class _Traces(_Patches):
 
         self.lone = isinstance(given, obspy.Trace)
         # (the text records of a log channel are no waveforms)
-        self.traces = [
-            tr
-            for tr in split_traces(given)
+        kept = [
+            (place, tr)
+            for place, whole in enumerate([given] if self.lone else given)
+            for tr in split_traces(whole)
             if tr.data.dtype.kind not in "SU"
             and (components is None or tr.stats.channel[-1:].upper() in components)
         ]
+        self.traces = [tr for _, tr in kept]
         self.spool = Spool(map(self._patch, self.traces))
+        self.places = np.array([place for place, _ in kept], dtype=np.int64)
 
     @staticmethod
     def _patch(trace) -> Patch:

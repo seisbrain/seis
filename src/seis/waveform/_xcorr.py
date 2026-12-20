@@ -17,7 +17,7 @@ from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core._params import Defaults
 from seis.core._relative import dt_table, pick_pairs
-from seis.core._traces import array_rows, rates, split_traces
+from seis.core._traces import array_rows, rates
 from seis.warnings import MissingWaveformWarning
 
 CHANNELS = MappingProxyType({"P": "Z", "S": "NE12"})
@@ -254,10 +254,11 @@ def correlation_differential_times(
     catalog : Catalog or EventTables
         The events with their origins and picks: anything
         `seis.core.tables.to_tables()` accepts.
-    stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
-        Waveforms holding the picks (event waveforms or continuous data;
-        traces with gaps are split at them), measured as given: filter
-        them first (see Notes).
+    stream : obspy.Stream, Patch or Spool
+        Waveforms holding the picks (event waveforms or continuous data):
+        a stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
+        reads). Traces with gaps are split at them. Measured as given:
+        filter them first (see Notes).
     max_separation : float, default 10000.0
         Largest distance between the hypocentres of a pair (m), as in
         `seis.locate.catalog_differential_times()`.
@@ -406,15 +407,16 @@ def correlation_differential_times(
     catalog = examples.load().catalog[:2]
     st = seis.Stream()
     for event in catalog:
-        event.picks = [p for p in event.picks if p.phase_hint == "P"]
         start = event.preferred_origin().time - 5.0
-        for pick in event.picks:
-            x = np.arange(3000) / 100.0 - (pick.time - start)
-            data = np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
-            header = {"station": pick.waveform_id.station_code, "network": "XX",
-                      "channel": "HHZ", "sampling_rate": 100.0, "starttime": start}
-            st += seis.Trace(data, header=header)
-    cc = wf.correlation_differential_times(catalog, st)
+        for p in event.picks:
+            if p.phase_hint == "P":
+                x = np.arange(3000) / 100.0 - (p.time - start)
+                data = np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
+                header = {"network": "XX", "station": p.waveform_id.station_code,
+                          "channel": "HHZ", "sampling_rate": 100.0,
+                          "starttime": start}
+                st += seis.Trace(data, header=header)
+    cc = wf.correlation_differential_times(catalog, st, channels={"S": ""})
     print(len(cc), "delays, median cc", round(cc["cc"].median(), 3))  # 16 ... 1.0
     ```
 
@@ -432,8 +434,7 @@ def correlation_differential_times(
     used = np.unique(np.concatenate([links.pick_1, links.pick_2]))
     letters = [rule[str(picks["phase"].iat[p])] for p in used]
     width = max((len(w) for w in letters), default=1) or 1
-    traces = split_traces(stream)
-    lookup = _lanes.headers(traces)
+    lanes = _lanes.lanes(stream, components=set("".join(rule.values())))
     nslc = zip(
         *(_text(picks[c].to_numpy()[used]) for c in ("network", "station")),
         *(_text(picks[c].to_numpy()[used]) for c in ("location", "channel")),
@@ -447,16 +448,17 @@ def correlation_differential_times(
     absent = np.zeros(len(used), dtype=bool)
     for row, (pick, components) in enumerate(zip(nslc, letters, strict=True)):
         for j, letter in enumerate(components):
-            trace[row, j], index[row, j] = lookup.find(pick, letter)
+            trace[row, j], index[row, j] = lanes.find(pick, letter)
         absent[row] = trace[row].max() < 0 and not any(
-            lookup.on_channel(pick, letter) for letter in components
+            lanes.on_channel(pick, letter) for letter in components
         )
     kept = np.unique(trace[trace >= 0])
+    lanes.check_codes(kept)
     trace = np.where(trace >= 0, np.searchsorted(kept, trace), -1)
     at_1 = np.searchsorted(used, links.pick_1)
     at_2 = np.searchsorted(used, links.pick_2)
     data, rates, pairs = _common_rates(
-        [traces[k] for k in kept],
+        lanes.take(kept),
         picks["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64),
         (
             trace[at_1],
@@ -492,20 +494,20 @@ def correlation_differential_times(
     )
 
 
-def _common_rates(traces: list, times: np.ndarray, pairs: tuple):
+def _common_rates(lanes: _lanes.Lanes, times: np.ndarray, pairs: tuple):
     """
-    The traces' data and rates and the pairs' arrays with every pair of
-    traces at one sampling rate. ``pairs`` is ``(trace_1, index_1,
-    trace_2, index_2, pick_1, pick_2)``: the rows of ``traces`` and the
-    picks' sample positions (one column per component) and the picks
-    (rows of ``times``, ns). Where a pair's two rates differ, the faster
-    trace is resampled to the slower rate (`_at_rate()`) and the pick's
-    sample found again in it; the resampled traces follow ``traces`` in
-    the data returned.
+    The lanes' data and rates and the pairs' arrays with every pair of
+    lanes at one sampling rate. ``pairs`` is ``(trace_1, index_1,
+    trace_2, index_2, pick_1, pick_2)``: the lanes and the picks' sample
+    positions (one column per component) and the picks (rows of
+    ``times``, ns). Where a pair's two rates differ, by more than their last
+    digits (`_lanes.same_rate()`), the faster lane is resampled to the slower
+    rate (`_at_rate()`) and the pick's sample found again in it; the resampled
+    samples follow those of the lanes in the data returned.
     """
-    data = [np.ascontiguousarray(tr.data, dtype=np.float64) for tr in traces]
-    rates = [float(tr.stats.sampling_rate) for tr in traces]
-    starts = [tr.stats.starttime.ns for tr in traces]
+    data = list(lanes.data)
+    rates = _lanes.equal_rates(lanes.rate).tolist()
+    starts = lanes.start.tolist()
     trace_1, index_1, trace_2, index_2, pick_1, pick_2 = pairs
     trace_1, index_1, trace_2, index_2 = (
         a.copy() for a in (trace_1, index_1, trace_2, index_2)

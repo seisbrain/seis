@@ -118,6 +118,14 @@ class StationSkippedWarning(SkippedWarning):
     """
 
 
+class ChannelSkippedWarning(SkippedWarning):
+    """
+    Channels without a channel code, which `seis.pick.trigger()`,
+    `filterpicker()` and `baer()` leave out: they pick by component, the
+    last letter of the code.
+    """
+
+
 class PhaseSkippedWarning(SkippedWarning):
     """
     Phases a `seis.taup` model cannot have (a reflection or conversion at a
@@ -408,6 +416,7 @@ class CitationScanWarning(SkippedWarning):
 
 __all__ = [
     "AdjustedWarning",
+    "ChannelSkippedWarning",
     "CitationScanWarning",
     "ClippedWarning",
     "CoarseStoreWarning",

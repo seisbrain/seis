@@ -92,10 +92,10 @@ impl PyWriter {
 
     /// One file of every patch; None where the format holds one channel.
     pub(super) fn spool(&self, spool: &Spool, path: &Path) -> Option<Result<()>> {
-        match &self.0 {
-            Format::Mseed(options) => Some(spool.write_mseed(path, options)),
-            Format::Sac(_) => None,
-        }
+        let Format::Mseed(options) = &self.0 else {
+            return None;
+        };
+        Some(spool.write_mseed(path, options))
     }
 }
 

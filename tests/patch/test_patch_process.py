@@ -98,7 +98,6 @@ class TestPassFilter:
             ({"time": (START, None)}, "neither a number"),
             ({"time": (1.0, 10.0), "corners": -1}, "corners: -1 is less than 1"),
             ({"time": (1.0, 60.0)}, "60.0"),
-            ({"depth": (1.0, 10.0)}, "depth"),
         ],
     )
     def test_refusals(self, band, match):
@@ -242,6 +241,27 @@ class TestOthers:
         out = patch.demean()
         assert not patch._raw.is_loaded
         assert out == patch.load().demean()
+
+
+@pytest.mark.parametrize(
+    ("method", "kwargs", "name"),
+    [
+        ("interpolate", {"time": None, "kind": "linear"}, "kind"),
+        ("resample", {"time": 0.02, "window": "hann"}, "window"),
+        ("stft", {"time": 0.5, "detrend": True}, "detrend"),
+        ("correlate", {"channel": 0, "other": None}, "other"),
+        ("pass_filter", {"depth": (1.0, 10.0)}, "depth"),
+        ("notch_filter", {"q": 30, "time": 5.0, "order": 2}, "order"),
+        ("taper", {"time": 0.1, "p": 1}, "p"),
+        ("decimate", {"time": 2, "copy": True}, "copy"),
+        ("stalta", {"time": (0.1, 0.5), "kind": "z"}, "kind"),
+    ],
+)
+def test_an_argument_there_is_not(method, kwargs, name):
+    """Named, and not taken for a dimension."""
+    match = rf"^{method}: '{name}' is neither an argument nor a dimension of .*channel"
+    with pytest.raises(TypeError, match=match):
+        getattr(make_patch(), method)(**kwargs)
 
 
 class TestDascore:

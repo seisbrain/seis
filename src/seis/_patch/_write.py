@@ -130,7 +130,6 @@ def _batches(sizes: list[int]) -> Iterator[range]:
 
 def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
     """Each patch to a file of its own (`seis.Spool.write()`)."""
-    folder = os.path.expanduser(os.fspath(folder))
     extension = writer.extension
     # (the patches' headers: no samples are read or computed)
     members, files = [], []

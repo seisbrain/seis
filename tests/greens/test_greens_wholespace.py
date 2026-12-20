@@ -91,17 +91,16 @@ def test_geographic_stations_and_rotation():
     from seis.core.geo import gps2dist_azimuth
 
     dist, az, baz = gps2dist_azimuth(10.0, 20.0, sta["latitude"], sta["longitude"])
+    assert len(st) == len(rt) == 3
     for i in range(3):
-        z, n, e = (tr.data for tr in st[3 * i : 3 * i + 3])
-        assert [tr.stats.channel for tr in st[3 * i : 3 * i + 3]] == [
-            "XXZ",
-            "XXN",
-            "XXE",
-        ]
+        z, n, e = st[i].data
+        assert st[i].get_array("seed_channel").to_pylist() == ["XXZ", "XXN", "XXE"]
         node = 500.0 * np.round(dist[i] / 500.0)
         a = np.radians(az[i])
-        dt = st[0].stats.delta
-        times = st[3 * i].stats.starttime - t + np.arange(len(z)) * dt
+        time = st[i].get_coord("time")
+        dt = float(time.step_exact)
+        start = (time.values[0] - np.datetime64(t.ns, "ns")) / np.timedelta64(1, "s")
+        times = start + np.arange(len(z)) * dt
         ned = closed_form(
             [node * np.cos(a), node * np.sin(a), -3000.0],
             times,
@@ -113,9 +112,9 @@ def test_geographic_stations_and_rotation():
         # (2e-5 of a sample).
         _assert_close(np.array([z, n, e]), _zne(ned), rtol=1.2e-4)
         r, tt = rotate_ne_rt(n, e, baz[i])
-        _assert_close(rt[3 * i + 1].data, r, rtol=1e-9)
-        _assert_close(rt[3 * i + 2].data, tt, rtol=1e-9)
-        assert rt[3 * i + 2].stats.channel == "XXT"
+        _assert_close(rt[i].data[1], r, rtol=1e-9)
+        _assert_close(rt[i].data[2], tt, rtol=1e-9)
+        assert rt[i].get_array("seed_channel").to_pylist() == ["XXZ", "XXR", "XXT"]
 
 
 def _low_pass(x, dt, corner):
@@ -333,20 +332,21 @@ def test_sources_sum():
     sta = stations([0.0], [0.03])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", CoarseStoreWarning)
-        both = greens.seismograms(store, [s1, s2], sta)
-        one = greens.seismograms(store, s1, sta)
-        two = greens.seismograms(store, s2, sta)
+        both, one, two = (
+            greens.seismograms(store, s, sta)[0] for s in ([s1, s2], s1, s2)
+        )
+    residual = np.array(both.data)
+    start, npts = both.get_array("time")[0], both.shape[1]
+    for part in (one, two):
+        time = part.get_coord("time")
+        offset = round((time.values[0] - start) / time.step)
+        x = np.repeat(part.data[:, -1:], npts, axis=1)
+        x[:, :offset] = 0.0
+        x[:, offset : offset + len(time)] = part.data[:, : npts - offset]
+        residual -= x
     for c in range(3):
-        residual = np.array(both[c].data)
-        start, npts = both[c].stats.starttime, both[c].stats.npts
-        for part in (one[c], two[c]):
-            offset = round((part.stats.starttime - start) / part.stats.delta)
-            x = np.full(npts, part.data[-1])
-            x[:offset] = 0.0
-            x[offset : offset + part.stats.npts] = part.data[: npts - offset]
-            residual -= x
         np.testing.assert_allclose(
-            residual, 0.0, atol=1e-9 * np.abs(both[c].data).max()
+            residual[c], 0.0, atol=1e-9 * np.abs(both.data[c]).max()
         )
 
 
@@ -375,12 +375,10 @@ def test_basis_seismograms_combine_to_seismograms():
     m = np.concatenate([mt, [1e9, 2e9, 3e9]])
     syn = (g * g["element"].copy(data=m)).sum("element")
     for i in range(2):
-        for c in range(3):
-            tr = st[3 * i + c]
-            assert tr.stats.starttime == t + float(g["t0"][i])
-            np.testing.assert_allclose(
-                syn[i, c, : tr.stats.npts], tr.data, atol=1e-9 * np.abs(tr.data).max()
-            )
+        start = t + float(g["t0"][i])
+        assert st[i].get_array("time")[0] == np.datetime64(start.ns, "ns")
+        for x, y in zip(syn[i].values, st[i].data, strict=True):
+            np.testing.assert_allclose(x[: len(y)], y, atol=1e-9 * np.abs(y).max())
     one = greens.basis_seismograms(
         store, (0.0, 0.0, 3000.0), sta, elements=["Mrr"], interpolation="nearest"
     )
@@ -390,18 +388,21 @@ def test_basis_seismograms_combine_to_seismograms():
 
 def test_point_traces_are_the_stored_traces():
     store = small_store()
-    st = store.traces(source_depth=3900.0, distance=2100.0)
+    at = store.traces(source_depth=3900.0, distance=2100.0)
     block = store.blocks()[0].sel(
         source_depth=4000.0, distance=2000.0, receiver_depth=0.0
     )
-    assert [tr.stats.channel for tr in st] == list(block["component"].values)
-    for tr, name in zip(st, block["component"].values, strict=True):
-        np.testing.assert_array_equal(tr.data, block.sel(component=name).values)
-    assert st[0].stats.starttime == obspy.UTCDateTime(0) + float(block["t0"])
+    assert at.dims == ("channel", "time")
+    assert at.get_array("channel").to_pylist() == list(block["component"].values)
+    np.testing.assert_array_equal(at.data, block.values)
+    zss = at.select(channel="ZSS")
+    np.testing.assert_array_equal(zss.data[0], block.sel(component="ZSS").values)
+    start = obspy.UTCDateTime(0) + float(block["t0"])
+    assert at.get_array("time")[0] == np.datetime64(start.ns, "ns")
     lin = store.traces(
         source_depth=3500.0, distance=2000.0, interpolation="linear", sampling_rate=25.0
     )
-    assert lin[0].stats.sampling_rate == 25.0
+    assert 1 / lin.get_coord("time").step_exact == 25
 
 
 def test_thread_count_does_not_change_results():

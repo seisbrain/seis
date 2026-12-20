@@ -21,8 +21,8 @@ class Spool(Processing):
     files are read when a patch's `seis.Patch.data` is first used. Use
     `seis.spool()` to open files.
 
-    The processing methods are those of `seis.Patch`. Each is applied to
-    every patch, several at once, and the results are held in memory.
+    The processing methods are those of `seis.Patch`, for every patch. An
+    error of one patch names its place in the spool.
 
     Parameters
     ----------
@@ -124,6 +124,20 @@ class Spool(Processing):
         evenly spaced coordinate from its first label, so labels after a
         small gap or overlap can move by that much.
 
+        Where patches have station codes (network, station, location and
+        channel), each channel joins along ``time`` with its own next piece,
+        whichever channels the patches hold beside it: a patch is cut where
+        some of its channels have another next piece than the others. The
+        pieces must have exactly the same step. The numbers of ``channel``
+        only count the channels of a file, and the joined patch has those of
+        its first part. Patches with one code for several channels, as a
+        cable's, join as a whole where all their channels are the same.
+
+        Patches without codes join as DASCore's do, also where their steps
+        differ by up to 5 %: all samples go on one grid then, whose labels
+        can be off by many steps. Select those of one step first where this
+        matters.
+
         Parameters
         ----------
         **dims
@@ -134,9 +148,11 @@ class Spool(Processing):
         Returns
         -------
         Spool
-            One patch for each stretch without gaps. Overlapping samples
-            are kept once. Patches of different dtypes stay apart, and
-            patches without samples are left out.
+            One patch for each stretch without gaps. Samples of one channel
+            that overlap are kept once. Patches of different dtypes or
+            dimensions stay apart, as do those whose channels differ in
+            another coordinate, such as ``distance``. Patches without samples
+            are left out.
 
         Raises
         ------
@@ -195,11 +211,11 @@ class Spool(Processing):
         Write the patches to a file each in a folder, or all to one file.
 
         Where `path` is a folder, or `name` is given, each patch goes to a
-        file there. The patches are read, processed and written a few at a
-        time, as the free memory allows. One that cannot be read or
-        processed, or that the format does not hold, is left out, and a
-        warning lists these at the end. No file is written over: where one
-        of the files is there, none is written.
+        file there, a few at a time as the free memory allows. One that
+        cannot be written, as its samples cannot be read or the format does
+        not hold them, is left out, and a warning lists these at the end. No
+        file is written over: where one of the files is there, none is
+        written.
 
         Any other `path` is one miniSEED file of every patch, in order,
         which replaces a file that is there once it is complete.
@@ -246,6 +262,7 @@ class Spool(Processing):
         ```
         """
         writer = _writer(file_format, file_version, options)
+        path = os.path.expanduser(path)
         if name is not None or writer.one_channel or os.path.isdir(path):
             _write.write_folder(self, path, writer, name)
         else:

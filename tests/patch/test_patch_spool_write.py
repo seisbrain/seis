@@ -120,6 +120,15 @@ class TestFolder:
         assert text.startswith("2 patch(es) not written") and "patch 1 (" in text
         assert "patch 3 (" in text and warning.filename == __file__
 
+    def test_the_home_folder(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        seis.Spool([trace()]).write("~/one.mseed", "MSEED")
+        seis.Spool([trace()]).write("~/out", "MSEED", name="{station}")
+        (tmp_path / "there").mkdir()
+        seis.Spool([trace()]).write("~/there", "MSEED", name="{station}")
+        assert names(tmp_path) == ["one.mseed", "out/A", "there/A"]
+
     def test_all_fail(self, tmp_path):
         odd = seis.Patch(np.zeros((1, 200)) + 0j, trace().coords, trace().dims)
         with pytest.raises((TypeError, ValueError), match=r"^patch 0: "):

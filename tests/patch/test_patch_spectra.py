@@ -252,6 +252,12 @@ class TestDetection:
         np.testing.assert_array_equal(same.data, some.data)
         with pytest.raises(ValueError, match="lag_dim"):
             patch.correlate(distance=0.0, lag_dim="depth")
+        with pytest.raises(ValueError, match=r"^distance: .*99.* for its labels"):
+            patch.correlate(distance=99.0)
+        blank = {"distance": seis.get_coord(shape=3), "time": patch.coords["time"]}
+        blank = seis.Patch(patch.data, blank, patch.dims)
+        with pytest.raises(ValueError, match=r"^distance: Coords must be sorted\.$"):
+            blank.correlate(samples=True, distance=0)
 
     def test_a_source_in_seconds(self):
         """The sample of that time, not the one after it."""

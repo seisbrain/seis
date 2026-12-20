@@ -1,14 +1,20 @@
+//! What joins in one patch: the records of a file, and the patches of a spool
+//! channel by channel.
+//!
 //! One patch for one continuous recording. A miniSEED 2 record states its
 //! start to the microsecond, and clocks jitter, so dasrust starts a patch
 //! wherever a record is off the grid of those before it (DASDAE/dasrust#45),
 //! and one recording is many patches. Here the patches of a file that go on where
 //! another ends are joined, by the rule of ObsPy's reader.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use dasrust::{Conflict, Labels, Merge, Patch, Result, Samples, Spool, Value};
+use dasrust::{
+    Conflict, Error, LabelKind, Labels, Merge, Patch, Ratio, Result, Samples, Spool, Value,
+};
 
 use super::engine::{self, Grid};
+use super::lanes::{coded, codes_along};
 
 /// The attrs that name a patch or say how it was made.
 const OWN: [&str; 3] = ["data_id", "origin_id", "history"];
@@ -146,47 +152,173 @@ pub(super) fn joined(patches: Vec<Patch>) -> Result<Vec<Patch>> {
     if found.iter().all(|parts| parts.len() == 1) {
         return Ok(patches);
     }
+    let dim = |k: usize| held[k].as_ref().map_or("", |(_, dim, _)| *dim);
     for (parts, rows) in blocks(found) {
-        let mut members = vec![];
-        for &(k, row) in &parts {
-            let (ids, dim, _) = held[k].as_ref().expect("a part is of channels");
-            let span = Samples::Range(Some(row as i64), Some((row + rows) as i64));
-            members.push(if rows == ids.len() {
-                patches[k].clone()
-            } else {
-                patches[k].iselect(&[(dim, span)])?
-            });
-        }
-        out.push((parts[0], one(members)));
+        out.push((parts[0], one(cut(&patches, dim, &parts, rows)?)));
     }
     out.sort_by_key(|(part, _)| *part);
     Ok(out.into_iter().flat_map(|(_, patches)| patches).collect())
 }
 
-/// The members with the first one's coordinates and its times going on from
-/// one to the next, which leaves dasrust's merge nothing to fit: the joined
-/// patch has the start of the first record and the step of the file, as in
-/// ObsPy, also where the clock drifts. (A channel cut from a patch of
-/// several keeps the step between the channels' numbers and the width of
-/// their longest text, and dasrust joins only patches that have these alike.)
-fn aligned(members: &[Patch]) -> Result<Vec<Patch>> {
+/// The part of each of these patches that holds a block of `rows` channels,
+/// which lie along the dimension `on` gives of a patch.
+fn cut<'a>(
+    patches: &[Patch],
+    on: impl Fn(usize) -> &'a str,
+    parts: &[Part],
+    rows: usize,
+) -> Result<Vec<Patch>> {
+    let cut = |&(k, row): &Part| {
+        let (patch, dim) = (&patches[k], on(k));
+        let mut sizes = patch.dims().iter().zip(patch.shape());
+        if sizes.any(|(name, n)| name == dim && *n != rows) {
+            let span = Samples::Range(Some(row as i64), Some((row + rows) as i64));
+            return patch.iselect(&[(dim, span)]);
+        }
+        Ok(patch.clone())
+    };
+    parts.iter().map(cut).collect()
+}
+
+/// What patches agree in that join along time: their dtype, and where they
+/// have codes the dimensions, the step and who they are, a channel or all
+/// of a patch's.
+type Same<C> = (String, Option<(Vec<String>, Option<Ratio<i128>>, C)>);
+
+/// The patches of a spool in the groups to join along time, each in the
+/// order given. Where a patch has codes, and no two channels of it the same,
+/// the codes say what a channel is: those that go through the same patches
+/// side by side are a group, cut from patches that hold others too, so that
+/// each channel joins with its own next piece however the files group them.
+/// Other patches are groups by all their codes. The engine would join steps
+/// up to 5 % apart on one grid, seconds from where the samples were
+/// recorded, which codes do not ask for: it is left the patches without.
+/// Patches without samples are left out.
+pub(super) fn by_channel(patches: Vec<Patch>) -> Result<Vec<Vec<Patch>>> {
+    let mut whole: HashMap<Same<_>, Vec<usize>> = HashMap::new();
+    let mut each: HashMap<Same<_>, Vec<Part>> = HashMap::new();
+    let on: Vec<Vec<String>> = patches.iter().map(coded).collect();
+    for (k, patch) in patches.iter().enumerate() {
+        if patch.shape().contains(&0) {
+            continue;
+        }
+        let dtype = patch.dtype().name();
+        let codes = codes_along(patch, &on[k]);
+        let codes = codes.map_err(|why| engine::refused(format!("patch {k}: {why}")))?;
+        if codes.iter().flatten().all(String::is_empty) {
+            whole.entry((dtype, None)).or_default().push(k);
+            continue;
+        }
+        let step = engine::step_exact(patch.coordinate("time")?.coord());
+        let dims = patch.dims().to_vec();
+        let id = |row: usize| codes.each_ref().map(|code| code[row].clone());
+        let ids: Vec<_> = (0..codes[0].len()).map(id).collect();
+        let apart = ids.iter().collect::<HashSet<_>>().len() == ids.len();
+        if !apart || on[k].len() > 1 {
+            let same = (dtype, Some((dims, step, (on[k].clone(), codes))));
+            whole.entry(same).or_default().push(k);
+            continue;
+        }
+        for (row, id) in ids.into_iter().enumerate() {
+            let same = (dtype.clone(), Some((dims.clone(), step, id)));
+            each.entry(same).or_default().push((k, row));
+        }
+    }
+    let spans: Vec<_> = patches.iter().map(span).collect::<Result<_>>()?;
+    let runs = each.into_values().flat_map(|parts| near(parts, &spans));
+    let dim = |k: usize| on[k].first().map_or("", |dim| &dim[..]);
+    let mut out: Vec<(Part, Vec<Patch>)> = vec![];
+    for (parts, rows) in blocks(runs.collect()) {
+        let members = cut(&patches, dim, &parts, rows)?;
+        out.push((parts[0], onto_first(&members, None)?));
+    }
+    for of in whole.into_values() {
+        out.push(((of[0], 0), of.iter().map(|&k| patches[k].clone()).collect()));
+    }
+    out.sort_by_key(|(part, _)| *part);
+    Ok(out.into_iter().map(|(_, patches)| patches).collect())
+}
+
+/// The patches of one dtype together, as the engine converts none, and none
+/// without samples.
+pub(super) fn by_dtype(patches: Vec<Patch>) -> Vec<Vec<Patch>> {
+    let mut out: Vec<Vec<Patch>> = vec![];
+    for patch in patches {
+        if patch.shape().contains(&0) {
+            continue;
+        }
+        match out.iter_mut().find(|of| of[0].dtype() == patch.dtype()) {
+            Some(of) => of.push(patch),
+            None => out.push(vec![patch]),
+        }
+    }
+    out
+}
+
+/// The first and the last time of a patch and the time between two samples,
+/// as ticks or numbers; endless where its times are unknown.
+fn span(patch: &Patch) -> Result<(f64, f64, f64)> {
+    let time = patch.coordinate("time").ok();
+    let ends = time.map_or(Ok(None), |time| engine::extremes(time.coord()))?;
+    let (first, last) = ends.map_or((f64::NEG_INFINITY, f64::INFINITY), |(first, last)| {
+        (first.as_f64(), last.as_f64())
+    });
+    // (a patch of one sample states the step to the next one)
+    let step = match time.as_ref().and_then(|time| engine::grid(time.coord())) {
+        Some((_, num, den, ..)) => num as f64 / den as f64,
+        None => {
+            let steps = time.map_or(0, |time| time.len()).saturating_sub(1).max(1);
+            (last - first) / steps as f64
+        }
+    };
+    Ok((first, last, step))
+}
+
+/// The parts of one channel in runs of those that may join: where the next
+/// one starts within two steps of the end of those before it, which is more
+/// than the engine closes. What is a gap away does not join, so it need not
+/// be cut out of its patch either.
+fn near(mut parts: Vec<Part>, spans: &[(f64, f64, f64)]) -> Vec<Vec<Part>> {
+    parts.sort_by(|a, b| spans[a.0].0.total_cmp(&spans[b.0].0).then(a.cmp(b)));
+    let mut runs: Vec<Vec<Part>> = vec![];
+    let mut reach = f64::NEG_INFINITY;
+    for part in parts {
+        let (first, last, step) = spans[part.0];
+        match runs.last_mut() {
+            Some(run) if first - 2.0 * step <= reach => run.push(part),
+            _ => runs.push(vec![part]),
+        }
+        reach = reach.max(last);
+    }
+    runs
+}
+
+/// The members with the first one's coordinates where the labels are the
+/// same, and its numbers of the channels, which only count those of a file.
+/// (A channel cut from a patch of several keeps the step between the numbers
+/// and the width of the longest text, and dasrust joins only patches that
+/// have these alike.) With `due`, the first one's grid, the times go on from
+/// one member to the next on it.
+fn onto_first(members: &[Patch], due: Option<Grid>) -> Result<Vec<Patch>> {
     let first: HashMap<_, _> = (members[0].coordinates())
         .filter(|c| c.name() != "time")
         .map(|c| Ok((c.name(), (c, c.labels()?))))
         .collect::<Result<_>>()?;
-    let time = members[0].coordinate("time")?;
-    let (origin, num, den, _, phase) = engine::grid(time.coord()).expect("parts have a grid");
-    let mut due = phase;
+    let mut due = due;
     let onto = |member: &Patch| {
         let mut coords = vec![];
         for c in member.coordinates() {
-            let coord = match first.get(c.name()) {
-                Some((like, labels)) if *labels == c.labels()? => like.coord().clone(),
-                _ if c.name() == "time" => {
+            let counts = c.name() == "channel" && c.kind() == LabelKind::Int;
+            let alike = |labels: &Option<Labels>| Ok::<_, Error>(counts || *labels == c.labels()?);
+            let coord = match (first.get(c.name()), &mut due) {
+                (Some((like, labels)), _) if like.kind() == c.kind() && alike(labels)? => {
+                    like.coord().clone()
+                }
+                (_, Some((origin, num, den, _, phase))) if c.name() == "time" => {
                     let count = c.len() as i64;
-                    let start = origin + due.div_euclid(den);
-                    let grid = (start, num, den, count, due.rem_euclid(den));
-                    due += i128::from(count) * num;
+                    let start = *origin + phase.div_euclid(*den);
+                    let grid = (start, *num, *den, count, phase.rem_euclid(*den));
+                    *phase += i128::from(count) * *num;
                     engine::of_grid(grid, "<M8[ns]", c.units().map(String::from))?
                 }
                 _ => c.coord().clone(),
@@ -214,7 +346,11 @@ fn one(members: Vec<Patch>) -> Vec<Patch> {
         Conflict::Drop
     };
     let options = Merge::default().conflict(conflict);
-    let merged = aligned(&members)
+    // (the times leave dasrust's merge nothing to fit: the joined patch has
+    // the start of the first record and the step of the file, as in ObsPy,
+    // also where the clock drifts)
+    let time = members[0].coordinate("time").expect("parts have times");
+    let merged = onto_first(&members, engine::grid(time.coord()))
         .and_then(Spool::new)
         .and_then(|spool| spool.merge_with("time", &options))
         .and_then(|spool| spool.iter().collect::<Result<Vec<_>>>());

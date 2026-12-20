@@ -443,6 +443,13 @@ fn free_memory() -> u64 {
     }
 }
 
+/// The FDSN source id of each channel by its codes; None where one of them
+/// has none (`engine::source_id`).
+#[pyfunction]
+fn source_ids(codes: Vec<[String; 4]>) -> Option<Vec<String>> {
+    codes.into_iter().map(engine::source_id).collect()
+}
+
 /// Whether two texts name the same units (`"m/s"` and `"m / s"`).
 #[pyfunction]
 fn same_units(a: Option<&str>, b: Option<&str>) -> bool {
@@ -464,7 +471,9 @@ fn metres(units: Option<&str>) -> Option<f64> {
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; free_memory, same_units, simplest_fraction, metres, read_codes, read_lanes);
+    functions!(
+        m; free_memory, source_ids, same_units, simplest_fraction, metres, read_codes, read_lanes
+    );
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;
     m.add_class::<PyStep>()?;

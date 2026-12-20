@@ -360,7 +360,7 @@ def test_keywords_reach_seisbench_alike(stream, key):
         "strict": True,
         "batch_size": 7,
     }
-    plain = sb._plain(stream.copy().split())
+    plain = sb.to_obspy(stream.split())
     theirs_cf = sb.annotations(quiet(m.annotate, plain.copy(), **direct))
     ours_cf = quiet(model_characteristic, stream, model, weights=weights, **annotate)
     assert_same_annotations(ours_cf, theirs_cf, TOLS.get(key, TOL))
@@ -452,7 +452,7 @@ def test_both_engines_warn_about_the_same(stream):
     logger = logging.getLogger("seisbench")
     logger.addHandler(handler)
     try:
-        quiet(m.annotate, sb._plain(st.copy().split()))
+        quiet(m.annotate, sb.to_obspy(st.split()))
     finally:
         logger.removeHandler(handler)
     theirs = {k for k in KINDS if any(k in r.getMessage() for r in records)}

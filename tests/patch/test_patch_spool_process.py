@@ -107,6 +107,17 @@ def test_the_patch_refused_is_named():
     assert len(seis.Spool().detrend("time")) == 0
 
 
+def test_a_keyword_that_is_no_dimension():
+    """Refused with the dimensions there are; where only some patches lack
+    it, the first of them is named."""
+    with pytest.raises(TypeError, match=r"'tiem' .* of the spool \(channel, time\)"):
+        spool(300).pass_filter(tiem=(1.0, 10.0))
+    along = seis.Patch(np.zeros(9), {"depth": np.arange(9.0)}, "depth")
+    with pytest.raises(ValueError, match=r"^patch 1: "):
+        seis.Spool([*spool(300), along]).taper(time=0.1)
+    assert len(seis.Spool().taper(time=0.1)) == 0
+
+
 def test_nothing_is_selected_from_nothing():
     """A loop goes on where a step found nothing."""
     for queries in ({"seed_channel": "BHZ"}, {"time": (None, START)}):

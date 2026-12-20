@@ -83,6 +83,23 @@ class TestMseed:
         (back,) = seis.spool(tmp_path / "a.mseed")
         np.testing.assert_array_equal(back.data, patch.data)
 
+    @pytest.mark.parametrize("channel", ["Z", "HZ"])
+    def test_short_channel_codes(self, tmp_path, channel):
+        """The dasrust pinned here does not write them (its #70 does)."""
+        trace = obspy.Trace(np.arange(100, dtype="i4"), {"channel": channel})
+        patch = seis.Patch.from_obspy(trace)
+        for version in (2, 3):
+            with pytest.raises(ValueError, match=f'its seed_channel "{channel}" is'):
+                patch.write(tmp_path / "a.mseed", "MSEED", version)
+
+    def test_the_home_folder(self, tmp_path, monkeypatch):
+        """`~` is it, as for `seis.spool`."""
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        make_patch().write("~/a.mseed", "MSEED")
+        seis.Spool([make_patch()]).write("~/b.mseed", "MSEED")
+        assert len(seis.spool(["~/a.mseed", "~/b.mseed"])) == 2
+
     def test_a_spool(self, tmp_path):
         first, later = whole(), whole(start=START + np.timedelta64(1, "h"))
         seis.Spool([first, later]).write(tmp_path / "a.mseed", "MSEED")
@@ -104,6 +121,17 @@ class TestSac:
         assert_holds(path, patch)
         (back,) = seis.spool(path)
         np.testing.assert_array_equal(back.data.squeeze(), patch.data[0])
+
+    @pytest.mark.parametrize("channel", ["", "Z", "HZ"])
+    def test_short_channel_codes(self, tmp_path, channel):
+        header = {"station": "AAA", "channel": channel} if channel else {}
+        trace = obspy.Trace(np.arange(100, dtype="f4"), header)
+        seis.Patch.from_obspy(trace).write(tmp_path / "a.sac", "SAC")
+        seis.spool(tmp_path / "a.sac")[0].write(tmp_path / "b.sac", "SAC")
+        for name in "ab":
+            (read,) = obspy.read(tmp_path / f"{name}.sac")
+            assert read.id == trace.id
+            np.testing.assert_array_equal(read.data, trace.data)
 
     def test_a_folder(self, tmp_path):
         """A file for each channel."""
@@ -172,4 +200,13 @@ class TestRefusals:
         (tmp_path / "a").unlink()
         with pytest.raises(FileNotFoundError):
             make_patch().write(tmp_path / "missing" / "a.mseed", "MSEED")
+        # in seis's names
+        nameless = seis.Patch(data[0], {"time": time}, "time")
+        with pytest.raises(ValueError, match="no code names its file; give the path"):
+            nameless.write(tmp_path, "SAC")
+        far = np.array([[0, 2**31 - 1, -(2**31)] * 10], dtype="i4")
+        jumps = make_patch(30, ["ANMO"])
+        jumps = seis.Patch(far, jumps.coords, jumps.dims)
+        with pytest.raises(ValueError, match='; encoding="INT32" holds it, as does no'):
+            jumps.write(tmp_path / "a", "MSEED", encoding="STEIM2")
         assert not list(tmp_path.iterdir())

@@ -24,6 +24,17 @@ class Processing:
     def _run(self, step: _bindings.Step) -> Self:
         raise NotImplementedError
 
+    def _along(self, method: str, names) -> None:
+        """Refuse a keyword that is no dimension, as an argument of DASCore's
+        that seis does not have."""
+        dims = self._raw.dims
+        for name in names:
+            if dims and name not in dims:  # (an empty spool has none)
+                raise TypeError(
+                    f"{method}: {name!r} is neither an argument nor a dimension of "
+                    f"the {type(self).__name__.lower()} ({', '.join(dims)})"
+                )
+
     def _without_response(self, *args, **kwargs) -> Self:
         raise NotImplementedError
 
@@ -59,6 +70,7 @@ class Processing:
         long = patch.pass_filter(distance=((50.0, "m"), None))
         ```
         """
+        self._along("pass_filter", dim)
         return self._run(_bindings.Step.pass_filter(dim, corners, zerophase))
 
     def notch_filter(self, q: float, **dims) -> Self:
@@ -87,6 +99,7 @@ class Processing:
         quiet = patch.notch_filter(q=30, time=50.0)
         ```
         """
+        self._along("notch_filter", dims)
         return self._run(_bindings.Step.notch_filter(dims, q))
 
     def detrend(self, dim: str, type: str = "linear") -> Self:
@@ -200,6 +213,7 @@ class Processing:
         start = patch.taper(time=((2.0, "s"), None))
         ```
         """
+        self._along("taper", dim)
         return self._run(_bindings.Step.taper(dim, window_type))
 
     def differentiate(self, dim, *, step: int = 1) -> Self:
@@ -268,6 +282,7 @@ class Processing:
         slow = patch.decimate(time=4)
         ```
         """
+        self._along("decimate", dim)
         return self._run(_bindings.Step.decimate(dim, filter_type))
 
     def resample(self, *, samples: bool = False, **dim) -> Self:
@@ -275,10 +290,12 @@ class Processing:
         Change the sampling interval along an evenly sampled dimension, in
         the frequency domain.
 
-        Where the interval does not divide the length of the dimension, the
-        samples are then interpolated linearly, which takes up to 5 % off a
-        sinusoid of a tenth of the new rate. Use `decimate()` for a whole
-        factor.
+        Where the new interval does not divide the length of the dimension,
+        the samples are then interpolated linearly, which takes up to 5 % off
+        a sinusoid of a tenth of the new rate and up to 19 % off one of a
+        fifth. One sample too many is enough: a minute that `select()` cuts
+        has both its ends, so 6001 samples at 100 Hz and not 6000. Use
+        `decimate()` for a whole factor, which keeps the band.
 
         Parameters
         ----------
@@ -303,6 +320,7 @@ class Processing:
         slow = patch.resample(time=(50.0, "Hz"))
         ```
         """
+        self._along("resample", dim)
         return self._run(_bindings.Step.resample(dim, samples))
 
     def interpolate(self, **dim) -> Self:
@@ -334,6 +352,7 @@ class Processing:
         shifted = patch.interpolate(time=time)
         ```
         """
+        self._along("interpolate", dim)
         at = {name: _places(name, values) for name, values in dim.items()}
         return self._run(_bindings.Step.interpolate(at))
 
@@ -435,6 +454,7 @@ class Processing:
         power = abs(spectra.data) ** 2
         ```
         """
+        self._along("stft", dim)
         step = _bindings.Step.stft(dim, taper_window, overlap, samples, nfft)
         return self._run(step)
 
@@ -511,6 +531,7 @@ class Processing:
         ratio = patch.envelope("time").stalta(time=(0.5, 10.0))
         ```
         """
+        self._along("stalta", dim)
         return self._run(_bindings.Step.stalta(dim, samples))
 
     def correlate(
@@ -557,6 +578,7 @@ class Processing:
         pairs = patch.correlate(channel=None, normalize=True)
         ```
         """
+        self._along("correlate", dim)
         sources = {name: _places(name, values) for name, values in dim.items()}
         step = _bindings.Step.correlate(sources, samples, lag_dim, normalize)
         return self._run(step)

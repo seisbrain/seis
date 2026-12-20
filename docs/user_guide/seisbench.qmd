@@ -14,7 +14,7 @@ The extra installs SeisBench and PyTorch. For a CPU-only PyTorch, install it fir
 
 ## Pick, associate and locate
 
-`pick(model, st)` runs `model.classify(st)` and returns a pick table, which goes straight to Octo and a locator. Keywords go to SeisBench unchanged (here its pick thresholds). SeisBench resamples the stream to the model's `sampling_rate` and filters it only where the weights define a filter (`model.filter_args` and `model.filter_kwargs`, `None` for none), so check those before you decide whether to filter it yourself ([Instruments and missing components](#instruments)).
+`pick(model, st)` runs `model.classify(st)` and returns a pick table, which goes straight to Octo and a locator. `st` is an ObsPy stream, a `seis.Patch`, a `seis.Spool` or the path of a file. Keywords go to SeisBench unchanged (here its pick thresholds). SeisBench resamples the stream to the model's `sampling_rate` and filters it only where the weights define a filter (`model.filter_args` and `model.filter_kwargs`, `None` for none), so check those before you decide whether to filter it yourself ([Instruments and missing components](#instruments)).
 
 The examples on this page need SeisBench and a model download, so the docs show the output of a run rather than run them.
 
@@ -82,7 +82,7 @@ picks = seisbench.pick(model, st, strict=True, P_threshold=0.1, S_threshold=0.1)
 
 ## Plot the characteristic functions
 
-`characteristic(model, st)` runs `model.annotate(st)` and returns a seis Stream of the model's probabilities, one trace per instrument and output. The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
+`characteristic(model, st)` runs `model.annotate(st)` and returns the model's probabilities: for a stream a seis Stream, one trace per instrument and output, else a `seis.Spool`, one patch per instrument and interval with a channel for each output (`seed_channel`). The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
 
 ```python
 cf = seisbench.characteristic(model, st)

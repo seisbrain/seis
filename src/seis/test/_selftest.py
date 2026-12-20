@@ -280,11 +280,11 @@ def _check_cluster(data: _Data) -> str:
 
     src = data.source
     vertical = src.stream.copy().select(channel="HHZ")
+    filtered = vertical.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
     late = _late_picks(src.catalog, 0.05)
-    windows = wf.trim_to(vertical, late, pre=0.5, post=1.5)
+    windows = wf.trim_to(filtered, late, pre=0.5, post=1.5)
     _expect(len(windows) == len(vertical), f"{len(windows)} of {len(vertical)} cut")
-    filtered = windows.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
-    clusters = wf.cluster(filtered, max_lag=0.2)
+    clusters = wf.cluster(windows, max_lag=0.2)
     _expect(clusters.sizes["trace"] == len(windows), "a window is missing")
     n = len(set(clusters["cluster"].values.tolist()))
     _expect(n == 1, f"{n} clusters of one waveform shape")
@@ -626,18 +626,18 @@ def _check_isola(data: _Data) -> str:
         distances=[33000.0, 33250.0, 33500.0],
         sampling_rate=1.0,
         duration=100.0,
+        lead=8.0,  # traces that start before the origin time, as the window does
     )
     t0 = obspy.UTCDateTime(2024, 1, 1)
     truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
     src = greens.source(0.0, 0.0, 8000.0, t0, moment_tensor=truth)
-    st = greens.seismograms(store, src, stations, quantity="velocity")
-    st = st.trim(t0 - 10, t0 + 100, pad=True, fill_value=0.0)
+    spool = greens.seismograms(store, src, stations, quantity="velocity")
     event = Event(origins=[Origin(latitude=0.0, longitude=0.0, depth=8000.0, time=t0)])
     out = isola.moment_tensors(
         Catalog([event]),
         stations,
         None,
-        st,
+        spool,
         store=store,
         freqmin=0.02,
         freqmax=0.15,

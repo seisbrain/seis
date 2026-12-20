@@ -60,7 +60,7 @@ pub(super) fn raised(error: Error) -> PyErr {
         }
         Error::Select { kind, message, .. } => refused(*kind, message),
         Error::Core(e) => refused(e.kind(), &e.message()),
-        _ => value_error(error),
+        _ => refused(Kind::Value, &error.to_string()),
     }
 }
 
@@ -73,12 +73,17 @@ pub(super) fn unknown(error: impl std::fmt::Display) -> PyErr {
 }
 
 /// What dasrust advises and seis does not have, and what it has.
-const ADVICE: [(&str, &str); 2] = [
+const ADVICE: [(&str, &str); 4] = [
     (
         "Use Patch.snap_coords to put the labels on a grid.",
         "Use interpolate with None for the labels to put the samples on a grid.",
     ),
     ("filter_type to False", "filter_type to None"),
+    ("; write_sac takes a path", "; give the path of a file"),
+    (
+        "the encoding Int32 holds it, as Auto finds",
+        "encoding=\"INT32\" holds it, as does no encoding",
+    ),
 ];
 
 fn refused(kind: Kind, message: &str) -> PyErr {

@@ -23,7 +23,7 @@ $$
 c_i = \frac{\frac{1}{n_s}\sum_{j=i-n_s+1}^{i} u_j^2}{\frac{1}{n_l}\sum_{j=i-n_l+1}^{i} u_j^2}, \qquad i \ge n_l - 1,
 $$
 
-and 0 before (and where the denominator is 0).
+and 0 before (and where the denominator is 0). Each window is summed from its own samples. ObsPy adds the sample that enters a running sum and subtracts the one that leaves it, so that the rounding of a strong event stays in the sums, and the ratios in quieter noise after it are wrong.
 
 **Recursive STA/LTA** [@withers1998], as ObsPy's `recursive_sta_lta`, replaces the windows with exponentially decaying averages, starting from $s_0 = l_0 = 0$ (sample 0 is not used):
 
@@ -178,6 +178,7 @@ On 10,000 picks (ten per 60 s trace at 100 Hz, 16 threads) the Bayesian method t
 
 - **FilterPicker** follows the paper where 1.1.0 departs from it. The bands run from `n = 0` (`T_0 = Δt`) to the first period at or above `filter_window`, as in the paper's worked example and Earthworm's pick_FP (Table 1's count has one band fewer; 1.1.0 omits band 0 as well). A trigger is confirmed by the integral over all of `T_up`, also near the end of the data. The uncertainty floor is `T/40` on the half width, as in the paper, and at least one sample. After a pick, no new pick is made until the function drops below 2. Picks also get a polarity and a strength. As in 1.1.0, the data are differenced once and the pick is the last sample in the noise before the trigger. `legacy_filterpicker110=True` restores 1.1.0's picks.
 - **Baer:** ObsPy's `pk_baer` returns a 1-based sample number `p` (and 1 for no pick); `seis.pick.baer` reports the same time, `(p - 1) / df` after the first sample, and no row for no pick.
+- **Classic STA/LTA:** ObsPy adds the sample that enters a running sum and subtracts the one that leaves it, so the rounding of a strong event stays in the ratios to the end of the data. seis sums each window from its own samples.
 - **Delayed STA/LTA:** ObsPy adds instead of subtracting the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)); fixed.
 - **Robustness:** several functions give NaN on zero data or fail on short data in the originals; fixed without a switch.
 - **AR-AIC:** ObsPy's `ar_pick` includes the predicted sample in its prediction and accepts only negative criteria. `legacy_obspy=True` restores both; the fixed picker is closer to synthetic truth.

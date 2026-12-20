@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use seis_waveform::sum::sum;
+use dasrust_core::kernels::sum::pairwise;
 
 use crate::error::{Result, TaupError, slowness_err};
 use crate::velocity::{VelocityLayer, VelocityModel, Wave};
@@ -1145,8 +1145,9 @@ impl SlownessModel {
             dists.push(td.dist);
         }
         Ok(TimeDist {
-            time: 2.0 * sum(&times),
-            dist: 2.0 * sum(&dists),
+            // numpy sums from 0.0, so never to -0.0
+            time: 2.0 * (0.0 + pairwise(&times)),
+            dist: 2.0 * (0.0 + pairwise(&dists)),
         })
     }
 

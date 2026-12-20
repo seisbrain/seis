@@ -31,7 +31,7 @@ pub(crate) fn window_sums(src: &[f64], w: usize) -> Vec<f64> {
 /// `f64::max`) and whether every value is finite, in one pass of eight
 /// lanes that the compiler vectorizes (`f64::max` alone is a chain of
 /// dependent operations).
-pub(crate) fn scan(x: &[f64]) -> (f64, bool) {
+fn scan(x: &[f64]) -> (f64, bool) {
     let mut lanes = [0.0f64; 8];
     let mut finite = [true; 8];
     let (blocks, rest) = x.as_chunks::<8>();
@@ -52,6 +52,11 @@ pub(crate) fn scan(x: &[f64]) -> (f64, bool) {
     (max, all_finite)
 }
 
+/// The largest |value| of `x` ([`scan`]).
+pub(crate) fn largest(x: &[f64]) -> f64 {
+    scan(x).0
+}
+
 /// Power of two that brings `max` (a largest |value|) into `[1, 2)` (as
 /// near as the exponent range allows for subnormal maxima), or 1 for 0 or
 /// a non-finite `max`. Multiplying by it is exact.
@@ -66,7 +71,7 @@ fn unit_scale_of(max: f64) -> f64 {
 /// [`unit_scale_of`] the largest |value| of `x`, or 1 for all-zero or
 /// non-finite data.
 pub(crate) fn unit_scale(x: &[f64]) -> f64 {
-    unit_scale_of(scan(x).0)
+    unit_scale_of(largest(x))
 }
 
 /// [`unit_scale_of`] `max` when it is outside `[2^-60, 2^60]`, else 1:
@@ -82,13 +87,7 @@ fn safe_scale_of(max: f64) -> f64 {
 
 /// [`safe_scale_of`] the largest |value| of `x`.
 pub(crate) fn safe_scale(x: &[f64]) -> f64 {
-    safe_scale_of(scan(x).0)
-}
-
-/// Whether data of [`scan`] `(max, finite)` are finite and need no scaling
-/// ([`safe_scale`] 1).
-pub(crate) fn unscaled((max, finite): (f64, bool)) -> bool {
-    finite && safe_scale_of(max) == 1.0
+    safe_scale_of(largest(x))
 }
 
 /// `x` times `k`, borrowed when that is 1.

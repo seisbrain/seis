@@ -6,6 +6,7 @@
 
 use std::f64::consts::PI;
 
+use dasrust_core::kernels::spectral::transform_length;
 use rustfft::FftPlanner;
 
 use crate::model::C;
@@ -57,30 +58,6 @@ fn turns(t: f64) -> C {
     C::new(c, -s)
 }
 
-/// A length of at least `n` whose prime factors are 2, 3, 5 and 7 (fast
-/// for rustfft).
-fn fast_len(n: usize) -> usize {
-    let mut best = n.next_power_of_two();
-    let mut p7 = 1;
-    while p7 < best {
-        let mut p5 = p7;
-        while p5 < best {
-            let mut p3 = p5;
-            while p3 < best {
-                let mut p2 = p3;
-                while p2 < n {
-                    p2 *= 2;
-                }
-                best = best.min(p2);
-                p3 *= 3;
-            }
-            p5 *= 5;
-        }
-        p7 *= 7;
-    }
-    best
-}
-
 /// `sum_n taps[n] * exp(-2 pi i n k / period)` for `k = 0..m`, by a
 /// chirp-z transform; `period` (frequency samples per turn of `w`, any
 /// positive real) is the input rate over the grid step.
@@ -98,7 +75,7 @@ pub fn chirp(taps: &[f64], m: usize, period: f64) -> Vec<C> {
         turns(frac_div(i * i, d))
     };
     let c: Vec<C> = (0..l.max(m)).map(chirp_at).collect();
-    let p = fast_len(l + m - 1);
+    let p = transform_length(l + m - 1);
     let mut planner = FftPlanner::<f64>::new();
     let forward = planner.plan_fft_forward(p);
     let inverse = planner.plan_fft_inverse(p);
@@ -195,25 +172,5 @@ mod tests {
         let f = frac_div(1e15 + 3.0, 1e15 / 7.0);
         assert!((0.0..1.0).contains(&f));
         assert!(frac_div(3.0, 3.0) < 1.0);
-    }
-
-    #[test]
-    fn fast_lengths() {
-        assert_eq!(fast_len(1), 1);
-        assert_eq!(fast_len(11), 12);
-        assert_eq!(fast_len(1000), 1000);
-        assert_eq!(fast_len(1001), 1008);
-        assert_eq!(fast_len(360_400), 362_880);
-        for n in 1..300 {
-            let f = fast_len(n);
-            assert!(f >= n);
-            let mut r = f;
-            for p in [2, 3, 5, 7] {
-                while r.is_multiple_of(p) {
-                    r /= p;
-                }
-            }
-            assert_eq!(r, 1, "{n} -> {f}");
-        }
     }
 }

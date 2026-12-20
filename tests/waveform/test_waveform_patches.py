@@ -670,7 +670,8 @@ class TestLags:
 
 
 class TestRates:
-    """Rates that differ in their last digits are one rate."""
+    """Rates that differ in their last digits are one rate: nothing is refused
+    or resampled."""
 
     #: 33.3 Hz of SAC's spacing, as two readers give it.
     RATES = (33.3000333, 33.30000003)
@@ -682,7 +683,9 @@ class TestRates:
         with pytest.warns(DvvFailedWarning, match="1 of 3"):
             table = wf.stretching(reference, current, lag_window=(5.0, 20.0), **BAND)
         assert table["status"].tolist() == [0, 0, 6]
-        assert table["dvv"][0] == table["dvv"][1]
+        # the labels state the two steps: the results differ by their ratio alone
+        first, second = 1 + table["dvv"][:2]
+        assert first / second == pytest.approx(self.RATES[0] / self.RATES[1], rel=1e-9)
 
     def test_differential_times(self, monkeypatch):
         """Nothing is resampled."""

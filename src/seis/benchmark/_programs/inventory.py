@@ -162,14 +162,12 @@ def setup(case, size):
         stream = response_stream(size, NPTS)
         return response_inventory(size), seis.spool(stream), stream
     path = _data.cached(f"inventory-xml-{size}", lambda: _xml(size))
-    channel = obspy.read_inventory(path).get_contents()["channels"][0]
-    return path, channel
+    trace = _trace(obspy.read_inventory(path).get_contents()["channels"][0])
+    return path, seis.spool(trace), trace
 
 
 def prepare(case, inputs, impl):
-    if case != "remove_response":
-        return inputs
-    inventory, spool, stream = inputs
+    inventory, spool, stream = inputs  # (or the path of one)
     return inventory, (spool if impl == "seis" else stream.copy())
 
 
@@ -187,9 +185,8 @@ def run_seis(case, inputs, threads):
     elif case == "read":
         seis.read_inventory(inputs[0])
     else:
-        path, channel = inputs
-        waveforms = seis.spool(_trace(channel))
-        waveforms.remove_response(seis.read_inventory(path), **RESPONSE)
+        path, spool = inputs
+        spool.remove_response(seis.read_inventory(path), **RESPONSE)
 
 
 def run_original(case, inputs, threads):
@@ -199,5 +196,5 @@ def run_original(case, inputs, threads):
     elif case == "read":
         obspy.read_inventory(inputs[0])
     else:
-        path, channel = inputs
-        _trace(channel).remove_response(obspy.read_inventory(path), **RESPONSE)
+        path, trace = inputs
+        trace.remove_response(obspy.read_inventory(path), **RESPONSE)

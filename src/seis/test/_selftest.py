@@ -192,15 +192,15 @@ def _check_processing(data: _Data) -> str:
         .detrend("time")
         .pass_filter(time=(1.0, 10.0), zerophase=False)
         .integrate("time")
-        .normalize("time", norm="max")
     )
     ref = (
         stream.detrend("linear")
         .filter("bandpass", freqmin=1.0, freqmax=10.0)
         .integrate()
-        .normalize()
     )
-    diff = _relative_difference(out.to_obspy(), ref)
+    diff = _relative_difference(out.to_obspy(), ref)  # (amplitudes too)
+    out = out.normalize("time", norm="max")
+    diff = max(diff, _relative_difference(out.to_obspy(), ref.normalize()))
     _expect(diff < 1e-9, f"differs from ObsPy by {diff:.1e} (relative)")
     return (
         f"detrend, filter, integrate, normalize {len(out)} channels: "

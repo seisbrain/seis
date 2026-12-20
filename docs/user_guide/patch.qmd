@@ -154,7 +154,7 @@ Each channel's response is found in the inventory by its codes, at the start of 
 ```{python}
 recorded = seis.Patch.from_obspy(obspy.read())
 velocity = recorded.remove_response(
-    seis.read_inventory(), output="VEL", pre_filt=(0.05, 0.1, 30, 35)
+    obspy.read_inventory(), output="VEL", pre_filt=(0.05, 0.1, 30, 35)
 )
 velocity
 ```

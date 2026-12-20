@@ -1,24 +1,13 @@
 //! What the reader keeps of a StationXML document: the network, station
 //! and channel epochs with the attributes seis needs, every response as
-//! ObsPy's reader would hold it, and the byte ranges of every element (so
-//! that the rest can be read later by ObsPy's own reader).
+//! ObsPy's reader would hold it, and where the networks, stations and
+//! channels are (so that some of them can be written).
 
 use std::ops::Range;
 
 use seis_response::model::C;
 
 use crate::time::Time;
-
-/// Where an element is in the document.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Place {
-    /// The whole element.
-    pub element: Range<usize>,
-    /// Its start tag.
-    pub tag: Range<usize>,
-    /// Its qualified name (for the end tag).
-    pub qname: String,
-}
 
 /// A network.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,12 +18,10 @@ pub struct Network {
     pub start: Time,
     /// ``endDate``.
     pub end: Time,
-    /// Where it is.
-    pub place: Place,
+    /// Its byte range.
+    pub element: Range<usize>,
     /// Its stations (indices into [`Document::stations`]).
     pub stations: Range<usize>,
-    /// The byte ranges of its ``Station`` children.
-    pub children: Vec<Range<usize>>,
 }
 
 /// A station.
@@ -54,8 +41,8 @@ pub struct Station {
     pub elevation: f64,
     /// ``Site/Name`` as ObsPy reads it (``None``: no name element).
     pub site_name: Option<String>,
-    /// Where it is.
-    pub place: Place,
+    /// Its byte range.
+    pub element: Range<usize>,
     /// The network it belongs to.
     pub network: usize,
     /// Its channels (indices into [`Document::channels`]).
@@ -92,8 +79,6 @@ pub struct Channel {
     pub dip: f64,
     /// ``SampleRate`` (NaN: none).
     pub sample_rate: f64,
-    /// Where it is.
-    pub place: Place,
     /// The station it belongs to.
     pub station: usize,
     /// Its response (index into [`Document::responses`]), if it has one.
@@ -232,11 +217,19 @@ pub struct Stage {
 pub struct Response {
     /// ``InstrumentSensitivity``.
     pub sensitivity: Option<Sensitivity>,
-    /// Whether there is an ``InstrumentPolynomial``.
-    pub polynomial: bool,
+    /// The coefficients of ``InstrumentPolynomial`` (empty: none).
+    pub polynomial: Vec<f64>,
     /// The stages, in document order (stages without child nodes are
     /// skipped, as ObsPy does).
     pub stages: Vec<Stage>,
+}
+
+impl Response {
+    /// Whether the file says nothing in it (``<Response/>``).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.stages.is_empty() && self.polynomial.is_empty() && self.sensitivity.is_none()
+    }
 }
 
 /// A parsed StationXML document.
@@ -244,10 +237,6 @@ pub struct Response {
 pub struct Document {
     /// The root's ``schemaVersion`` attribute.
     pub version: Option<String>,
-    /// Where the root element is.
-    pub root: Place,
-    /// The byte ranges of the root's ``Network`` children.
-    pub root_children: Vec<Range<usize>>,
     /// The networks, in document order.
     pub networks: Vec<Network>,
     /// The stations of all networks, in document order.
@@ -258,15 +247,17 @@ pub struct Document {
     pub responses: Vec<Response>,
     /// Channels ObsPy drops with a warning, in document order.
     pub dropped: Vec<Dropped>,
-    /// Texts that ObsPy converts with ``UTCDateTime`` and fails on if they
-    /// are not times (equipment calibration dates, data availability).
-    pub checked_times: Vec<String>,
-    /// Whether an ``Identifier`` or ``sourceID`` is not a URI, which ObsPy
-    /// warns of when it reads it.
-    pub not_uris: bool,
 }
 
 impl Document {
+    /// The SEED id of channel `c`.
+    #[must_use]
+    pub fn seed_id(&self, c: &Channel) -> String {
+        let station = &self.stations[c.station];
+        let network = &self.networks[station.network].code;
+        format!("{network}.{}.{}.{}", station.code, c.location, c.code)
+    }
+
     /// Every time attribute that is still text, in a fixed order (networks,
     /// stations, channels; start before end).
     pub fn times_mut(&mut self) -> impl Iterator<Item = &mut Time> {

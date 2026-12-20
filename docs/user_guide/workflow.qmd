@@ -68,7 +68,7 @@ model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 | `location`, `channel` | SEED codes; `""` where unknown. |
 | `polarity`, `onset` | For HASH: `positive`/`negative` and `impulsive`/`emergent`. |
 
-- Stations: a DataFrame with `network`, `station`, `latitude`, `longitude`, `elevation` (m), or an ObsPy inventory.
+- Stations: a DataFrame with `network`, `station`, `latitude`, `longitude`, `elevation` (m), or an inventory.
 - Model: a 1D velocity model, an `xarray.Dataset` ([Velocity models](basics.qmd#velocity-models-and-grids)).
 
 Picks can come from an analyst or from waveforms. The [deep-learning pickers](model_pick.qmd) take raw waveforms; for the [classic pickers](pick.qmd), [process the waveforms](waveform.qmd) first, filtering causally (`zerophase=False`) so the picks are not early.

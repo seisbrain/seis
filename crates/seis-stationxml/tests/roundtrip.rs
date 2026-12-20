@@ -5,11 +5,11 @@
 
 use proptest::prelude::*;
 use seis_core::time::civil_from_days;
+use seis_stationxml::model::Document;
 use seis_stationxml::model::Filter;
-use seis_stationxml::model::{Document, Place};
 use seis_stationxml::time::Time;
 use seis_stationxml::write::{Header, Kept, NewChannel, NewNetwork, NewStation};
-use seis_stationxml::{ErrorKind, Part, fragment, read, write, write_new};
+use seis_stationxml::{ErrorKind, read, write, write_new};
 use seis_xml::{Elem, Tok, Xml};
 
 #[derive(Debug, Clone)]
@@ -288,16 +288,11 @@ fn check_filter(got: &Filter, want: &GenFilter) {
 
 /// A document without the places of its parts.
 fn bare(mut doc: Document) -> Document {
-    doc.root = Place::default();
-    doc.root_children.clear();
     for n in &mut doc.networks {
-        (n.place, n.children) = (Place::default(), Vec::new());
+        n.element = 0..0;
     }
     for s in &mut doc.stations {
-        (s.place, s.children) = (Place::default(), Vec::new());
-    }
-    for c in &mut doc.channels {
-        c.place = Place::default();
+        (s.element, s.children) = (0..0, Vec::new());
     }
     doc
 }
@@ -450,7 +445,7 @@ proptest! {
     #[test]
     fn generated_documents_read_back(d in document()) {
         let text = xml(&d);
-        let (decoded, doc) = read(text.as_bytes(), false).expect("valid");
+        let (_, doc) = read(text.as_bytes(), false).expect("valid");
         let (_, par) = read(text.as_bytes(), true).expect("valid");
         prop_assert_eq!(format!("{doc:?}"), format!("{par:?}"));
         let stations: Vec<_> = d.networks.iter().flat_map(|n| &n.1).collect();
@@ -464,7 +459,7 @@ proptest! {
         for (s, g) in doc.stations.iter().zip(&stations) {
             prop_assert_eq!((&s.code, s.latitude), (&g.code, g.lat));
         }
-        for (k, (c, g)) in doc.channels.iter().zip(&channels).enumerate() {
+        for (c, g) in doc.channels.iter().zip(&channels) {
             prop_assert_eq!((&c.code, &c.location), (&g.code, &g.location));
             prop_assert_eq!([c.latitude, c.longitude, c.elevation, c.depth], g.coords);
             prop_assert_eq!(c.start.clone(), g.start.map_or(Time::None, |t| Time::Ns(i128::from(t) * 1_000_000_000)));
@@ -482,17 +477,6 @@ proptest! {
                 }
                 other => prop_assert!(false, "{other:?}"),
             }
-            // Each channel's fragment: the channel inside its ancestors.
-            let frag = String::from_utf8(fragment(decoded.as_bytes(), &doc, Part::Channel(k))).expect("utf-8");
-            let station = &doc.stations[c.station];
-            let network = &doc.networks[station.network];
-            let want = [&doc.root.tag, &network.place.tag, &station.place.tag, &c.place.element]
-                .map(|r| &decoded[r.clone()])
-                .concat();
-            prop_assert!(frag.starts_with(&want));
-            let p = if d.prefix { "s:" } else { "" };
-            let end = format!("</{p}Station></{p}Network></{p}FDSNStationXML>");
-            prop_assert!(frag.ends_with(&end));
         }
     }
 

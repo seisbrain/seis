@@ -1,12 +1,10 @@
-"""seis.inventory.response_spectrum against ObsPy's evalresp: every
+"""`seis.inventory.Response.spectrum` against ObsPy's evalresp: every
 bundled response, synthetic responses of every stage type and gain rule,
 and the deliberate differences."""
 
 from __future__ import annotations
 
 import collections
-import copy
-import pickle
 import warnings
 
 import numpy as np
@@ -26,7 +24,9 @@ from inventory_helpers import (
     pz,
     response,
     response_list,
+    seis_response,
     seismometer,
+    spectrum,
     spectrum_error,
 )
 from obspy.core.inventory.response import (
@@ -36,7 +36,6 @@ from obspy.core.inventory.response import (
     ResponseListResponseStage,
 )
 
-from seis.inventory import evalresp_frequencies, response_spectrum
 from seis.warnings import ResponseWarning
 
 # Responses evalresp (or ObsPy's code around it) rejects and seis
@@ -74,16 +73,6 @@ def _analog_with_denominator(r: Response, start=None, end=None) -> bool:
     )
 
 
-# Input units of motion (crates/seis-response/src/units.rs).
-_MOTION = {
-    f"{scale}{unit}"
-    for scale in ("", "N", "C", "M")
-    for unit in (
-        *("M", "M/S", "M/SEC", "M/S**2", "M/(S**2)", "M/SEC**2", "M/(SEC**2)"),
-    )
-} | {"M/M", "M**3/M**3", "M/S/S"}
-
-
 def _listed_band(stages: list, freqs: np.ndarray) -> np.ndarray | None:
     """Where ``freqs`` lie inside every selected response list's frequencies
     (``None`` without a response list stage)."""
@@ -95,6 +84,17 @@ def _listed_band(stages: list, freqs: np.ndarray) -> np.ndarray | None:
         f = [float(e.frequency) for e in s.response_list_elements]
         inside &= (freqs >= min(f)) & (freqs <= max(f))
     return inside
+
+
+#: Units of no ground motion in ObsPy's files.
+OTHER_UNITS = {"PA", "V", "C", "K", "COUNTS", "T", ""}
+
+#: Units of length evalresp does not know, and their size (m).
+SCALED: dict[str, float] = {}
+
+
+def _first(r: Response):
+    return min(r.response_stages, key=lambda s: s.stage_sequence_number)
 
 
 def _selected(r: Response, start=None, end=None) -> list:
@@ -134,44 +134,44 @@ def _stage_kind(s) -> str:
     return name
 
 
-def _compare(r, freqs, outcomes, key, **kw):
+def _compare(r, ours, freqs, outcomes, key, **kw):
     """One comparison; returns the error, or None if either side failed."""
     ref = evalresp(r, freqs, **kw)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", ResponseWarning)
-            ours = response_spectrum(r, freqs, **kw)
+            got = ours.spectrum(freqs, **kw)
     except ValueError as e:
-        ours = e
-    ref_failed = isinstance(ref, Exception)
-    if isinstance(ours, Exception):
-        if ref_failed:
+        if isinstance(ref, Exception):
             outcomes["both_error"] += 1
-            return None
-        text = str(ours)
-        selected = _selected(r, kw.get("start_stage"), kw.get("end_stage"))
-        if "cannot be converted" in text:
-            assert kw["output"] in ("DISP", "ACC"), (key, kw, text)
-            units = (selected[0].input_units or "").upper()
-            assert units not in _MOTION, (key, kw, text)
+        elif "no response to" in str(e) or "cannot be converted" in str(e):
+            assert kw["output"] != "DEF", (key, kw, str(e))
+            units = (_first(r).input_units or "").upper()
+            assert units in OTHER_UNITS, (key, kw, str(e))
             outcomes["d2_rejected"] += 1
         else:
-            assert "decimation input sample rate" in text, (key, kw, text)
-            assert _has_bad_rate(selected), (key, kw, text)
+            assert "decimation input sample rate" in str(e), (key, kw, str(e))
+            selected = _selected(r, kw.get("start_stage"), kw.get("end_stage"))
+            assert _has_bad_rate(selected), (key, kw, str(e))
             outcomes["bad_rate"] += 1
         return None
-    if ref_failed:
+    if isinstance(ref, Exception):
         outcomes["lenient"] += 1
         outcomes[key[:2]] += 1
         return None
-    err = spectrum_error(ours, ref)
+    units = (_first(r).input_units or "").upper()
+    if units in SCALED and kw["output"] != "DEF":
+        # evalresp does not know the unit of length, so it leaves it.
+        ref = ref / SCALED[units]
+        outcomes["scaled"] += 1
+    err = spectrum_error(got, ref)
     if _analog_with_denominator(r, kw.get("start_stage"), kw.get("end_stage")):
         outcomes["analog_fix"] += 1
         return None
     band = _listed_band(_selected(r, kw.get("start_stage"), kw.get("end_stage")), freqs)
     if band is not None and not band.all():
         assert err < EXTRAPOLATED_TOL, (key, kw, err)
-        err = spectrum_error(ours[band], ref[band])
+        err = spectrum_error(got[band], ref[band])
         outcomes["extrapolated"] += 1
     assert err < TOL, (key, kw, err)
     outcomes["match"] += 1
@@ -187,20 +187,20 @@ def test_bundled_responses_match_evalresp():
     worst: dict[str, float] = collections.defaultdict(float)
     channels = corpus()
     for key, r, fs in channels:
+        ours = seis_response(r)
         grids = (
             np.linspace(0, fs / 2, 2049),
-            evalresp_frequencies(1 / fs, 2000),
-            evalresp_frequencies(1 / 20, 12000),
+            np.linspace(0, fs / 2, 1001),
+            np.linspace(0, 10, 6001),
             np.logspace(-3, np.log10(fs / 2), 200),
         )
         for freqs in grids:
             for output in OUTPUTS:
-                _compare(r, freqs, outcomes, key, output=output)
+                _compare(r, ours, freqs, outcomes, key, output=output)
         for s in r.response_stages:
             q = s.stage_sequence_number
-            err = _compare(
-                r, grids[1], outcomes, key, output="DEF", start_stage=q, end_stage=q
-            )
+            alone = {"output": "DEF", "start_stage": q, "end_stage": q}
+            err = _compare(r, ours, grids[1], outcomes, key, **alone)
             if err is not None:
                 worst[_stage_kind(s)] = max(worst[_stage_kind(s)], err)
     print(dict(outcomes))
@@ -358,13 +358,6 @@ def _cases():
     )
     # Sequence numbers, units and decimations.
     out.append(("pz stage 0", response([pz(0), digitizer(1), fir(2)], 7.0)))
-    # A digital stage without a decimation: ObsPy gives it 1 sample/s.
-    undecimated = digital_pz(1, 3.0, 1.0)
-    for k in ("decimation_input_sample_rate", "decimation_factor", "decimation_offset"):
-        setattr(undecimated, k, None)
-    undecimated.decimation_delay = undecimated.decimation_correction = None
-    undecimated.input_units = "M/S"
-    out.append(("digital pz without a decimation", response([undecimated], None)))
     stage0 = gain(0, 5.0, units=("M/S", "M/S"))
     out.append(("gain stage 0", response([stage0, pz(1), gain(2)], 7.0)))
     for f in (1.0, 5.0):
@@ -398,8 +391,7 @@ def test_gain_rules_match_evalresp(name, r):
     for output in ("DEF", "VEL", "DISP", "ACC"):
         ref = evalresp(r, F, output=output)
         assert not isinstance(ref, Exception), (name, output, ref)
-        ours = response_spectrum(r, F, output=output)
-        assert spectrum_error(ours, ref) < TOL, (name, output)
+        assert spectrum_error(spectrum(r, F, output=output), ref) < TOL, (name, output)
     for s in r.response_stages:
         q = s.stage_sequence_number
         kw = {"output": "DEF", "start_stage": q, "end_stage": q}
@@ -408,7 +400,7 @@ def test_gain_rules_match_evalresp(name, r):
             # evalresp cannot select a gain stage 0 alone (no stage left).
             assert q == 0, (name, q, ref)
             continue
-        assert spectrum_error(response_spectrum(r, F, **kw), ref) < TOL, (name, q)
+        assert spectrum_error(spectrum(r, F, **kw), ref) < TOL, (name, q)
 
 
 def test_gain_rule_cases_cover_every_rule():
@@ -427,6 +419,22 @@ def test_gain_rule_cases_cover_every_rule():
         "Polynomial",
         "Gain",
     } <= kinds
+
+
+def test_digital_stages_without_a_decimation():
+    """The rate of the neighbours, as ObsPy; without any an error, where ObsPy
+    takes 1 sample/s."""
+    bare = digital_pz(3, 3.0, 1.0)
+    for name in ("input_sample_rate", "factor", "offset", "delay", "correction"):
+        setattr(bare, f"decimation_{name}", None)
+    r = response([pz(1), digitizer(2), bare], 7.0)
+    ref = evalresp(r, F, output="VEL")
+    assert spectrum_error(spectrum(r, F), ref) < TOL
+    bare.input_units = "M/S"
+    r = response([bare], None)
+    assert not isinstance(evalresp(r, F, output="VEL"), Exception)
+    with pytest.raises(ValueError, match="stage 3: no stage gives a sampling rate"):
+        spectrum(r, F)
 
 
 def _lenient_cases() -> dict:
@@ -479,9 +487,9 @@ def test_lenient_where_evalresp_rejects(name):
     rejected, accepted = LENIENT_CASES[name]
     assert isinstance(evalresp(rejected, F, output="VEL"), Exception)
     ref = evalresp(accepted, F, output="VEL")
-    ours = response_spectrum(rejected, F, output="VEL")
+    ours = spectrum(rejected, F)
     assert spectrum_error(ours, ref) < TOL
-    np.testing.assert_array_equal(ours, response_spectrum(accepted, F, output="VEL"))
+    np.testing.assert_array_equal(ours, spectrum(accepted, F))
 
 
 ERROR_CASES = {
@@ -515,7 +523,7 @@ def test_rejected_like_evalresp(name):
     r, match = ERROR_CASES[name]
     assert isinstance(evalresp(r, F, output="VEL"), Exception)
     with pytest.raises(ValueError, match=match):
-        response_spectrum(r, F, output="VEL")
+        spectrum(r, F)
 
 
 # --------------------------------------------------------------------------
@@ -529,7 +537,7 @@ def test_fir_taps_summing_to_zero_are_not_normalized():
     r = response([pz(1), digitizer(2), fir(3, 2.0, 1.0, taps)], 7.0)
     w = 2 * np.pi * F / FS
     want = 2.0 * np.polyval(taps[::-1], np.exp(-1j * w))
-    ours = response_spectrum(r, F, output="DEF", start_stage=3, end_stage=3)
+    ours = spectrum(r, F, output="DEF", start_stage=3, end_stage=3)
     np.testing.assert_allclose(ours, want, rtol=1e-13, atol=1e-15)
     assert not np.isfinite(
         evalresp(r, F, output="DEF", start_stage=3, end_stage=3)
@@ -550,13 +558,11 @@ def test_analog_coefficients_are_numerator_over_denominator(kind, scale, den):
         r = response([st], 3.0, 1.0)
         s = 1j * scale * F
         want = 3.0 * np.polyval(num[::-1], s) / np.polyval(den[::-1] or (1.0,), s)
-        ours = response_spectrum(r, F, output="DEF")
+        ours = spectrum(r, F, output="DEF")
         np.testing.assert_allclose(ours, want, rtol=1e-13, atol=1e-300)
         ref = evalresp(r, F, output="DEF")
         if den and extra:
-            legacy = response_spectrum(r, F, output="DEF", legacy_obspy=True)
-            np.testing.assert_array_equal(legacy, ref)
-            assert spectrum_error(legacy, want) > 0.1
+            assert spectrum_error(ref, want) > 0.1
         else:
             assert isinstance(ref, Exception)
 
@@ -577,27 +583,34 @@ def test_response_list_phase_is_unwrapped():
         * InterpolatedUnivariateSpline(fl, amp)(f)
         * np.exp(1j * np.deg2rad(wrapped))
     )
-    ours = response_spectrum(r, f, output="DEF")
-    np.testing.assert_allclose(ours, want, rtol=1e-12)
-    legacy = response_spectrum(r, f, output="DEF", legacy_obspy=True)
-    assert spectrum_error(legacy, want) > 0.1
-    np.testing.assert_allclose(np.abs(legacy), np.abs(want), rtol=1e-12)
+    np.testing.assert_allclose(spectrum(r, f, output="DEF"), want, rtol=1e-12)
+    ref = evalresp(r, f, output="DEF")
+    assert spectrum_error(ref, want) > 0.1
+    np.testing.assert_allclose(np.abs(ref), np.abs(want), rtol=1e-12)
 
 
-@pytest.mark.filterwarnings("ignore:The unit 'FURLONGS' is not known to ObsPy")
 @pytest.mark.parametrize("units", ["PA", "V", "FURLONGS"])
 def test_non_motion_units(units):
-    """VEL output of a response in other units is DEF; DISP and ACC raise
-    (ObsPy treats the input as velocity, kept by legacy_obspy=True)."""
+    """Only ``DEF`` has a meaning; ObsPy takes the input for a velocity."""
     r = response([pz(1, units=(units, "V")), gain(2)], 7.0)
+    ref = evalresp(r, F, output="DEF")
+    assert spectrum_error(spectrum(r, F, output="DEF"), ref) < TOL
+    for output in ("DISP", "VEL", "ACC"):
+        assert not isinstance(evalresp(r, F, output=output), Exception)
+        with pytest.raises(ValueError, match=r"XX\.S0\.\.HHZ: .*output='DEF'"):
+            spectrum(r, F, output=output)
+
+
+def test_the_units_of_the_first_stage_used():
+    """Ground motion is asked of the first stage that is used."""
+    r = response([pz(1), digitizer(2)], 7.0)
     np.testing.assert_array_equal(
-        response_spectrum(r, F, output="VEL"), response_spectrum(r, F, output="DEF")
+        spectrum(r, F, end_stage=1, output="VEL"),
+        spectrum(r, F, end_stage=1, output="DEF"),
     )
-    for output, word in (("DISP", "displacement"), ("ACC", "acceleration")):
-        with pytest.raises(ValueError, match=f"cannot be converted to {word}"):
-            response_spectrum(r, F, output=output)
-        legacy = response_spectrum(r, F, output=output, legacy_obspy=True)
-        np.testing.assert_array_equal(legacy, evalresp(r, F, output=output))
+    with pytest.raises(ValueError, match="output='DEF'"):
+        spectrum(r, F, start_stage=2)
+    assert spectrum(r, F, start_stage=2, output="DEF")[3] == 1000.0
 
 
 # --------------------------------------------------------------------------
@@ -605,79 +618,22 @@ def test_non_motion_units(units):
 # --------------------------------------------------------------------------
 
 
-def test_many_responses_at_once():
-    rs = [seismometer(1500.0), seismometer(1600.0), response([pz(1), gain(2)], 7.0)]
-    f = evalresp_frequencies(0.01, 3000)
-    rows = response_spectrum(rs, f)
-    assert rows.shape == (3, len(f)) and rows.dtype == np.complex128
-    for row, r in zip(rows, rs, strict=True):
-        np.testing.assert_array_equal(row, response_spectrum(r, f))
-        assert spectrum_error(row, evalresp(r, f, output="VEL")) < TOL
-    assert response_spectrum([], f).shape == (0, len(f))
-    assert response_spectrum(rs[0], []).shape == (0,)
-    legacy = response_spectrum(rs, f, legacy_obspy=True)
-    assert legacy.shape == rows.shape
-    assert response_spectrum(rs[0], f, legacy_obspy=True).shape == (len(f),)
-    np.testing.assert_array_equal(
-        evalresp_frequencies(0.01, 3001), np.linspace(0, 1 / (0.01 * 2.0), 1501)
-    )
-
-
-def test_evalresp_frequencies_end_at_nyquist():
-    """Finding 32: ObsPy's grid, the real FFT's bins for an even ``nfft``
-    only: for an odd one it still ends at the Nyquist frequency."""
-    np.testing.assert_array_equal(
-        evalresp_frequencies(0.01, 6), np.fft.rfftfreq(6, 0.01)
-    )
-    np.testing.assert_array_equal(evalresp_frequencies(0.01, 5), [0.0, 25.0, 50.0])
-    assert np.fft.rfftfreq(5, 0.01).tolist() == [0.0, 20.0, 40.0]
-    from seis import inventory
-
-    assert not hasattr(inventory, "fft_frequencies")
-    # finding 31: the implementation's helpers are not the namespace's
-    for name in ("compile_responses", "warn_diagnostics"):
-        assert not hasattr(inventory, name)
-
-
-def test_responses_are_not_modified():
-    rs = [seismometer(), response([polynomial(1)], None)]
-    before = pickle.dumps(rs)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ResponseWarning)
-        response_spectrum(rs, F, output="DEF")
-    assert pickle.dumps(rs) == before
-
-
 def test_bad_arguments():
-    r = seismometer()
-    with pytest.raises(TypeError, match="ObsPy Response"):
-        response_spectrum([r, "x"], F)
+    r = seis_response(seismometer())
+    assert r.spectrum([]).shape == (0,)
     with pytest.raises(ValueError, match="one-dimensional"):
-        response_spectrum(r, [[1.0]])
+        r.spectrum([[1.0]])
     with pytest.raises(ValueError, match="must be a str"):
-        response_spectrum(r, F, output=3)
+        r.spectrum(F, output=3)
     with pytest.raises(ValueError, match="output"):
-        response_spectrum(r, F, output="SPEED")
-    with pytest.raises(ValueError, match=r"response 1: .*no stages"):
-        response_spectrum([r, response([pz(1)], 1.0)], F, start_stage=2)
+        r.spectrum(F, output="SPEED")
+    with pytest.raises(ValueError, match=r"XX\.S0\.\.HHZ: .*no stages"):
+        r.spectrum(F, start_stage=4)
     # Non-finite frequencies give NaN, as evalresp.
     f = [1.0, np.nan, np.inf, 3.0]
-    ours = response_spectrum(r, f)
-    assert spectrum_error(ours, evalresp(r, f, output="VEL")) < TOL
+    ours = r.spectrum(f)
+    assert spectrum_error(ours, evalresp(seismometer(), f, output="VEL")) < TOL
     assert np.isnan(ours[1:3]).all()
-    # (ObsPy's setters check these; the stored values can be anything.)
-    for i, attribute, match in (
-        (0, "_pz_transfer_function_type", "unknown transfer function"),
-        (2, "_symmetry", "unknown FIR symmetry"),
-    ):
-        broken = copy.deepcopy(r)
-        setattr(broken.response_stages[i], attribute, "NONSENSE")
-        with pytest.raises(ValueError, match=f"response 0: {match}"):
-            response_spectrum(broken, F)
-    broken = response([coefficients(1)], 1.0)
-    broken.response_stages[0]._cf_transfer_function_type = "NONSENSE"
-    with pytest.raises(ValueError, match="response 0: unknown transfer function"):
-        response_spectrum(broken, F)
 
 
 MISMATCH_CASES = {
@@ -734,7 +690,8 @@ def test_sensitivity_mismatch_warning_like_evalresp(name, capfd):
     assert ("sensitivities differ" in capfd.readouterr().err) == expected
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        response_spectrum(r, F, output="DEF", **kw)
+        ours = seis_response(r)
+        ours.spectrum(F, output="DEF", **kw)
     ours = any("sensitivities differ" in str(x.message) for x in w)
     assert ours == expected
 
@@ -754,7 +711,7 @@ def test_singular_digital_filters():
         r = response([pz(1), digitizer(2), st], 7.0)
         kw = {"output": "DEF", "start_stage": 3, "end_stage": 3}
         ref = evalresp(r, f, **kw)
-        ours = response_spectrum(r, f, **kw)
+        ours = spectrum(r, f, **kw)
         assert np.isnan(ref[0]) and ours[0] == 0
         assert np.abs(ours[1:] - ref[1:]).max() < TOL * np.abs(ref[1:]).max()
     st = coefficients(1, 1.0, 1.0, (1.0, -1.0), (1.0, 0.5))
@@ -762,7 +719,7 @@ def test_singular_digital_filters():
     r = response([st], 7.0, 0.0)
     assert np.isnan(evalresp(r, f, output="DEF")).all()
     with pytest.raises(ValueError, match="cannot normalize"):
-        response_spectrum(r, f, output="DEF")
+        spectrum(r, f, output="DEF")
 
 
 def test_response_list_at_0_hz_only():
@@ -772,22 +729,20 @@ def test_response_list_at_0_hz_only():
     r = response([response_list(1)], 3.0)
     f = np.array([0.0])
     assert isinstance(evalresp(r, f, output="DEF"), Exception)
-    out = response_spectrum(r, f, output="DEF")
-    with_more = response_spectrum(r, np.array([0.0, 1.0]), output="DEF")
+    out = spectrum(r, f, output="DEF")
+    with_more = spectrum(r, np.array([0.0, 1.0]), output="DEF")
     assert out[0] == with_more[0] and np.isfinite(out).all()
 
 
-def test_warnings_are_aggregated():
-    mismatched = response([pz(1), gain(2)], 1.0)
-    match = r"sensitivities differ.*response 0, response 1"
+def test_warnings():
+    mismatched = seis_response(response([pz(1), gain(2)], 1.0))
+    match = r"sensitivities differ.*: XX\.S0\.\.HHZ\."
     with pytest.warns(ResponseWarning, match=match) as w:
-        response_spectrum([mismatched, mismatched], F)
+        mismatched.spectrum(F)
     assert w[0].filename == __file__
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        response_spectrum(mismatched, F, hide_sensitivity_mismatch_warning=True)
+    offset = seis_response(response([polynomial(1)], None))
     with pytest.warns(ResponseWarning, match="DC offset"):
-        response_spectrum(response([polynomial(1)], None), F, output="DEF")
-    many = [response([response_list(1), gain(2)], None)] * 12
-    with pytest.warns(ResponseWarning, match=r"extrapolated.*response 9 and 2 more"):
-        response_spectrum(many, [0.01, 1.0], output="DEF")
+        offset.spectrum(F, output="DEF")
+    listed = seis_response(response([response_list(1), gain(2)], None))
+    with pytest.warns(ResponseWarning, match="extrapolated"):
+        listed.spectrum([0.01, 1.0], output="DEF")

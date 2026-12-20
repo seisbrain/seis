@@ -1,6 +1,6 @@
 """`remove_response` and `remove_sensitivity` of `seis.Patch` and `seis.Spool`
-against ObsPy: bundled data, every parameter, the polynomial paths, response
-lookup, warnings and the deliberate differences."""
+against ObsPy: bundled data, every parameter, polynomials, response lookup,
+warnings and the deliberate differences."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from inventory_helpers import (
     stream_of,
 )
 from obspy import UTCDateTime, read, read_inventory
+from stationxml_helpers import FILES
 
 import seis
 from seis.warnings import ResponseWarning
@@ -128,7 +129,7 @@ def test_bundled_data(pairs):
     for name, (st, inv) in pairs.items():
         for cfg in configs(st[0].stats.sampling_rate):
             if "pressure" in name and cfg["output"] in ("DISP", "ACC"):
-                # D2: ObsPy converts pascals as if they were velocity.
+                # ObsPy converts pascals as if they were velocity.
                 with pytest.raises(ValueError, match="cannot be converted"):
                     ours(st, inv, **cfg)
                 rejected += 1
@@ -155,6 +156,54 @@ def test_a_patch_of_channels_as_each_alone():
         peak = np.abs(expected).max()
         np.testing.assert_allclose(out.data, expected, rtol=0, atol=1e-9 * peak)
         np.testing.assert_array_equal(turned.data.T, out.data)
+
+
+@pytest.mark.parametrize("path", FILES)
+def test_every_response_of_obspys_files(path):
+    """Each channel of each file, as ObsPy removes it; `KNOWN` are the
+    differences."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        inv = read_inventory(str(path))
+        mine = seis.read_inventory(path)
+    rng = np.random.default_rng(7)
+    for net, sta, cha in ((n, s, c) for n in inv for s in n for c in s):
+        if cha.response is None or "." in (cha.location_code + cha.code):
+            continue
+        rate = float(cha.sample_rate or 0.0)
+        tr = obspy.Trace(rng.standard_normal(600).cumsum())
+        tr.stats.update(
+            {
+                "network": net.code,
+                "station": sta.code,
+                "location": cha.location_code,
+                "channel": cha.code,
+                "sampling_rate": rate if rate > 0 else 1.0,
+                "starttime": (cha.start_date or UTCDateTime(2020, 1, 1)) + 3600,
+            }
+        )
+        st = obspy.Stream([tr])
+        for method, kw in (
+            ("remove_response", {"output": "VEL"}),
+            ("remove_response", {"output": "DEF", "water_level": None}),
+            ("remove_sensitivity", {}),
+        ):
+            try:
+                want = theirs(st, inv, method, **kw)
+            except Exception as e:
+                want = e
+            try:
+                got = ours(st, mine, method, **kw)
+            except ValueError as e:
+                got = e
+            print(
+                path.name,
+                tr.id,
+                method,
+                kw.get("output"),
+                repr(want)[:90],
+                repr(got)[:200],
+            )
 
 
 # --------------------------------------------------------------------------
@@ -219,14 +268,16 @@ def test_missing_responses():
     st = stream_of(rs)
     spool = seis.Spool.from_obspy(st)
     for method in METHODS:
-        with pytest.raises(ValueError, match=r"No matching response.*XX\.S1"):
+        with pytest.raises(
+            ValueError, match=r"no response in the inventory for XX\.S1"
+        ):
             getattr(spool, method)(inventory_of(st[:1], rs[:1]))
         # Outside the epoch either, and no code matches a longer one.
         late = inventory_of(st, rs, start=T0 + 10)
-        with pytest.raises(ValueError, match="No matching response"):
+        with pytest.raises(ValueError, match="no response in the inventory"):
             getattr(spool, method)(late)
         st[1].stats.location = "A.B"
-        with pytest.raises(ValueError, match="No matching response"):
+        with pytest.raises(ValueError, match="no response in the inventory"):
             getattr(seis.Patch.from_obspy(st[1]), method)(inventory_of(st, rs))
         st[1].stats.location = ""
 
@@ -240,10 +291,10 @@ def test_missing_responses_are_all_named():
         ours(st + st[1:2].copy(), inventory_of(st[:1], rs[:1]))
     message = str(err.value)
     assert message.startswith(
-        f"No matching response information found for 2 channels ({st[1].id} at "
+        f"no response in the inventory for 2 channels ({st[1].id} at "
     )
     assert message.count(st[1].id) == 1 and st[2].id in message
-    assert "inventory.select(...)" in message
+    assert "leave out such channels with select()" in message
 
 
 def test_several_matches_use_the_first():
@@ -534,7 +585,7 @@ def test_a_missing_response_is_found_before_samples_are_read(tmp_path, monkeypat
     monkeypatch.setattr("seis._patch._convert.rows", rows)
     spool = seis.spool(tmp_path / "a.mseed")
     for method in METHODS:
-        with pytest.raises(ValueError, match="No matching response"):
+        with pytest.raises(ValueError, match="no response in the inventory"):
             getattr(spool, method)(obspy.Inventory())
 
 

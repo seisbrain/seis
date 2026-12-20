@@ -177,6 +177,10 @@ pub struct Response {
     pub stages: Vec<Stage>,
     /// The overall sensitivity, if given.
     pub sensitivity: Option<Sensitivity>,
+    /// The coefficients of the polynomial of the whole instrument (StationXML
+    /// ``InstrumentPolynomial``), in ascending order; empty without one. Used
+    /// where there are no stages.
+    pub polynomial: Vec<f64>,
 }
 
 impl Stage {

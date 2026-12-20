@@ -805,7 +805,7 @@ def associate(
         ``Sn`` included (`seis.core.select.phase_kind()`); others are left
         out with a `PickSkippedWarning`.
     stations
-        An ObsPy Inventory or a station DataFrame
+        An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
         associator is the network, station and location code of the
         channel its picks resolve to, at the receiver of its first pick

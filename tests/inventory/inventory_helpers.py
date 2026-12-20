@@ -26,6 +26,9 @@ from obspy.core.inventory.response import (
     ResponseStage,
 )
 
+import seis
+from seis.warnings import ResponseWarning
+
 OBSPY = os.path.dirname(obspy.__file__)
 
 # ObsPy's test files with responses (StationXML, dataless SEED, RESP).
@@ -105,6 +108,37 @@ def evalresp(r: Response, freqs, **kw):
             return r.get_evalresp_response_for_frequencies(freqs, **kw)
     except Exception as e:
         return e
+
+
+def seis_inventory(responses) -> seis.Inventory:
+    """The responses as seis has them, from the file ObsPy's writer makes of
+    them: of the channels XX.S0..HHZ, XX.S1..HHZ, ..."""
+    stations = []
+    for i, r in enumerate(responses):
+        one = Channel("HHZ", "", 0.0, 0.0, 0.0, 0.0, sample_rate=200.0, response=r)
+        stations.append(Station(f"S{i}", 0.0, 0.0, 0.0, channels=[one]))
+    inv = Inventory([Network("XX", stations=stations)], source="seis tests")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return seis.Inventory.from_obspy(inv)
+
+
+def seis_response(r: Response) -> seis.inventory.Response:
+    """The response of XX.S0..HHZ, see `seis_inventory()`."""
+    return seis_inventory([r]).get_response("XX.S0..HHZ")
+
+
+def response_columns(responses) -> dict:
+    """The responses as the binding takes them."""
+    doc = seis_inventory(responses)._contents.doc
+    return doc.response_columns(np.arange(len(responses), dtype=np.int64))
+
+
+def spectrum(r: Response, freqs, **kw) -> np.ndarray:
+    """seis's spectrum of ObsPy's response, without its warnings."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ResponseWarning)
+        return seis_response(r).spectrum(freqs, **kw)
 
 
 def spectrum_error(ours: np.ndarray, ref: np.ndarray) -> float:

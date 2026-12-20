@@ -334,8 +334,8 @@ fn fir(
     Ok((scalar, Some(shape), false))
 }
 
-/// The plan of `response` for `opts` (see the module docs).
-pub fn plan(response: &Response, opts: &Options) -> Result<Plan> {
+/// The stages of `response` that `opts` selects, by sequence number.
+fn selected<'a>(response: &'a Response, opts: &Options) -> Vec<&'a Stage> {
     let mut stages: Vec<&Stage> = response
         .stages
         .iter()
@@ -343,6 +343,71 @@ pub fn plan(response: &Response, opts: &Options) -> Result<Plan> {
         .filter(|s| opts.end_stage.is_none_or(|b| s.sequence <= b))
         .collect();
     stages.sort_by_key(|s| s.sequence);
+    stages
+}
+
+/// What a sensor with a polynomial records (air pressure, temperature, mass
+/// positions): ``sum(c_i (x / gain)^i)`` of the samples ``x``, in the units
+/// of its input. It has no spectrum to divide by.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Polynomial {
+    gain: f64,
+    coefficients: Vec<f64>,
+}
+
+impl Polynomial {
+    /// The polynomial of `response`, if its first selected stage is one: of
+    /// what that stage gives, the samples over the gains of the later stages.
+    /// Without stages, the polynomial of the whole instrument, of the samples.
+    pub fn of(response: &Response, opts: &Options) -> Result<Option<Self>> {
+        let stages = selected(response, opts);
+        let (gain, coefficients) = match stages.split_first() {
+            None if response.stages.is_empty() && !response.polynomial.is_empty() => {
+                (1.0, &response.polynomial)
+            }
+            Some((first, later)) => {
+                let Filter::Polynomial { coefficients } = &first.filter else {
+                    return Ok(None);
+                };
+                let again = |s: &&&Stage| matches!(s.filter, Filter::Polynomial { .. });
+                if let Some(s) = later.iter().find(again) {
+                    return Err(ResponseError::invalid(format!(
+                        "stage {}: a second polynomial",
+                        s.sequence
+                    )));
+                }
+                let gains = later.iter().filter_map(|s| s.gain.map(|g| g.value));
+                (gains.product(), coefficients)
+            }
+            None => return Ok(None),
+        };
+        all_finite("the polynomial coefficients", coefficients)?;
+        if finite("the gain of the stages after the polynomial", gain)? == 0.0 {
+            return Err(ResponseError::invalid("the stage gain is 0"));
+        }
+        if coefficients.iter().skip(1).all(|c| *c == 0.0) {
+            return Err(ResponseError::invalid(
+                "the polynomial does not depend on its input",
+            ));
+        }
+        Ok(Some(Self {
+            gain,
+            coefficients: coefficients.clone(),
+        }))
+    }
+
+    /// Replaces the samples by what the sensor recorded.
+    pub fn apply(&self, data: &mut [f64]) {
+        for x in data {
+            let v = *x / self.gain;
+            *x = self.coefficients.iter().rev().fold(0.0, |s, c| s * v + c);
+        }
+    }
+}
+
+/// The plan of `response` for `opts` (see the module docs).
+pub fn plan(response: &Response, opts: &Options) -> Result<Plan> {
+    let mut stages = selected(response, opts);
     if stages.is_empty() {
         return Err(ResponseError::invalid(
             "no stages to evaluate (none, or none between start_stage and end_stage)",
@@ -478,6 +543,7 @@ mod tests {
         Response {
             stages,
             sensitivity: sens.map(|(value, frequency)| Sensitivity { value, frequency }),
+            polynomial: vec![],
         }
     }
 
@@ -913,5 +979,73 @@ mod tests {
                 .message()
                 .contains("unknown")
         );
+    }
+
+    fn polynomial(sequence: i64, coefficients: &[f64]) -> Stage {
+        Stage::new(
+            sequence,
+            Filter::Polynomial {
+                coefficients: coefficients.to_vec(),
+            },
+        )
+    }
+
+    fn gain(sequence: i64, value: f64) -> Stage {
+        Stage::new(sequence, Filter::Gain).with_gain(value, 0.0)
+    }
+
+    #[test]
+    fn polynomials_of_the_samples() {
+        let of = |r: &Response, opts: &Options| {
+            let mut x = vec![0.0, 20.0, -40.0];
+            Polynomial::of(r, opts).map(|p| {
+                p.map(|p| {
+                    p.apply(&mut x);
+                    x
+                })
+            })
+        };
+        let def = Options::default();
+        // 1 + 2 v + 3 v^2 of the sensor's output, v = x / (4 * 5).
+        let stages = vec![gain(3, 5.0), polynomial(1, &[1.0, 2.0, 3.0]), gain(2, 4.0)];
+        let mut r = response(stages, Some((7.0, 0.0)));
+        assert_eq!(of(&r, &def).unwrap(), Some(vec![1.0, 6.0, 9.0]));
+        // Without the last stage.
+        let opts = Options {
+            end_stage: Some(2),
+            ..def
+        };
+        assert_eq!(of(&r, &opts).unwrap(), Some(vec![1.0, 86.0, 281.0]));
+        // Without the first one it is a gain.
+        let opts = Options {
+            start_stage: Some(2),
+            ..def
+        };
+        assert_eq!(of(&r, &opts).unwrap(), None);
+        // The polynomial of the instrument counts where there are no stages.
+        r.polynomial = vec![1.0, 0.5];
+        assert_eq!(of(&r, &def).unwrap(), Some(vec![1.0, 6.0, 9.0]));
+        r.stages.clear();
+        assert_eq!(of(&r, &def).unwrap(), Some(vec![1.0, 11.0, -19.0]));
+        for (stages, why) in [
+            (vec![polynomial(1, &[1.0])], "does not depend"),
+            (vec![polynomial(1, &[1.0, 0.0])], "does not depend"),
+            (vec![polynomial(1, &[1.0, f64::NAN])], "include NaN"),
+            (
+                vec![polynomial(1, &[0.0, 1.0]), polynomial(2, &[0.0, 1.0])],
+                "stage 2: a second polynomial",
+            ),
+            (
+                vec![polynomial(1, &[0.0, 1.0]), gain(2, 0.0)],
+                "the stage gain is 0",
+            ),
+            (
+                vec![polynomial(1, &[0.0, 1.0]), gain(2, f64::INFINITY)],
+                "is not finite",
+            ),
+        ] {
+            let e = Polynomial::of(&response(stages, None), &def).unwrap_err();
+            assert!(e.message().contains(why), "{}", e.message());
+        }
     }
 }

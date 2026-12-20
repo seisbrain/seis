@@ -10,6 +10,7 @@ import sys
 import warnings
 
 import numpy as np
+import obspy
 import pytest
 import seis._seis.stationxml as sx
 from hypothesis import HealthCheck, given, settings
@@ -18,16 +19,16 @@ from obspy import UTCDateTime
 from shared import run_with_threads
 from stationxml_helpers import (
     RESPONSE,
+    assert_same_channels,
     channel,
     document,
     example,
     network,
-    read_both,
     station,
 )
 
+import seis
 from seis.core.times import text_ns
-from seis.io._source import compression_of
 from seis.io.stationxml import parse_document
 from seis.test import assert_runs_on_seis_pool
 
@@ -68,7 +69,7 @@ def test_the_input_is_read_in_place():
     latin = latin.replace(b"site AAA", b"site \xe9")
     doc = sx.parse(latin)
     assert doc._debug_text_address() != address(latin)
-    assert doc.fragment("root", 0).startswith(b"<FDSNStationXML")
+    assert "site \xe9".encode() in doc.write()
 
 
 def test_columns_and_results_are_moved_out_of_rust():
@@ -85,7 +86,7 @@ def test_columns_and_results_are_moved_out_of_rust():
     assert all(moved(a) for a in res.values())
     resp = doc.response_columns(np.array([0, 1]))
     arrays = [v for v in resp.values() if isinstance(v, np.ndarray)]
-    assert len(arrays) == 23 and all(moved(a) for a in arrays)
+    assert len(arrays) == 25 and all(moved(a) for a in arrays)
     # Codes are pyarrow strings.
     assert cols["channels"]["code"].to_pylist()[:2] == ["HHZ", "HHZ"]
 
@@ -106,14 +107,9 @@ def test_channel_indices_are_read_with_their_strides():
 @pytest.mark.parametrize(
     "call, match",
     [
-        (lambda d: d.fragment("channel", 99), "channel index 99 out of range"),
-        (lambda d: d.fragment("station", -1), "station index -1 out of range"),
-        (lambda d: d.fragment("network", 5), "network index 5"),
-        (lambda d: d.fragment("thing", 0), "unknown part"),
         (lambda d: d.sensitivity(7), "channel index 7"),
-        (lambda d: d.response_columns(np.array([3])), "no response seis compiles"),
+        (lambda d: d.response_columns(np.array([3])), r"XX\.AAA\.\.LHZ: no response"),
         (lambda d: d.response_columns(np.array([-2])), "channel index -2"),
-        (lambda d: d.lookup(["A.B.C.D"], [1, 2]), "1 ids for 2 times"),
         (lambda d: d.resolve_times([None]), "1 values for 0 dates"),
     ],
 )
@@ -122,13 +118,12 @@ def test_bad_arguments(call, match):
         call(parsed(example()))
 
 
-def test_lookups_need_resolved_dates():
+def test_columns_need_resolved_dates():
     doc = sx.parse(document(network("A", station("S", channel(start="2010-001")))))
     assert doc.time_texts() == ["2010-001"]
     with pytest.raises(ValueError, match="not resolved"):
-        doc.lookup(["A.S.00.HHZ"])
+        doc.columns()
     doc.resolve_times([None])
-    assert doc.lookup(["A.S.00.HHZ"])["channels"].tolist() == [0]
     assert doc.columns()["channels"]["start"] == [None]
 
 
@@ -209,30 +204,29 @@ def test_fuzz_parse(data):
         doc = parsed(data)
     except ValueError:
         return
-    cols = doc.columns()
-    for k, n in (("network", 0), ("station", 0), ("channel", 0)):
-        if len(cols[k + "s"]["code"]):
-            doc.fragment(k, n)
-    doc.fragment("root", 0)
+    doc.columns()
+    again = parsed(doc.write())
+    assert again.write() == doc.write()
 
 
 @given(broken_documents())
 @settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 def test_fuzz_read_inventory(data):
-    # seis.read_inventory raises what ObsPy raises, with the same warnings,
-    # or returns an equal inventory, whose ObsPy objects are then built
-    # without warnings.
-    a, wa, b, wb = read_both(io.BytesIO(data))
-    assert wa == wb
-    if compression_of(data) is not None:
-        assert "stream" in str(b)  # (ObsPy does not unpack what it is given)
-    elif isinstance(a, Exception):
-        assert type(b) is type(a)
-    else:
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            assert b == a
-        assert not w, [str(x.message) for x in w]
+    """What ObsPy reads seis reads as ObsPy does; what it refuses seis may
+    read, or raises a ValueError."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            want = obspy.read_inventory(io.BytesIO(data))
+        except Exception:
+            want = None
+        try:
+            inv = seis.read_inventory(data)
+        except ValueError:
+            assert want is None
+            return
+        if want is not None:
+            assert_same_channels(inv, want)
 
 
 def test_fuzz_reaches_the_success_path():
@@ -274,13 +268,11 @@ def summary(doc) -> bytes:
         for k, part in cols.items()
         for c, v in part.items()
     ]
-    ids = [f"XX.S{i:03d}.00.HHZ" for i in range(0, 400, 7)]
-    found = doc.lookup(ids, [UTCDateTime(2012, 1, 1)._ns] * len(ids))
+    found = doc.lookup([f"XX.S{i:03d}.00.HHZ" for i in range(0, 400, 7)])
     resp = doc.response_columns(np.arange(0, 30, dtype=np.int64))
-    frags = [doc.fragment("station", i) for i in (0, 399, 799)]
     found = {k: v.tolist() for k, v in found.items()}
     resp = {k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in resp.items()}
-    return pickle.dumps((parts, found, resp, frags))
+    return pickle.dumps((parts, found, resp, doc.write()))
 
 
 def test_parallel_reading_gives_the_same_document():

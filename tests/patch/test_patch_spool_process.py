@@ -131,7 +131,7 @@ def test_nothing_is_selected_from_nothing():
 class TestResponse:
     def test_each_patch(self):
         """As of each alone, and in one call: one warning for a reason."""
-        inventory = seis.read_inventory()
+        inventory = obspy.read_inventory()
         stream = obspy.read()
         patches = [seis.Patch.from_obspy(trace) for trace in stream]
         patches.append(seis.Patch.from_obspy(stream))
@@ -149,7 +149,7 @@ class TestResponse:
     def test_one_warning_for_a_reason(self):
         patches = [seis.Patch.from_obspy(trace) for trace in obspy.read()]
         with pytest.warns(sw.ResponseWarning) as caught:
-            seis.Spool(patches).remove_response(seis.read_inventory(), end_stage=1)
+            seis.Spool(patches).remove_response(obspy.read_inventory(), end_stage=1)
         (warning,) = caught
         assert warning.filename == __file__
 
@@ -158,7 +158,7 @@ class TestResponse:
         patch = seis.Patch.from_obspy(obspy.read()[0])
         empty = patch.select(time=(0, 0), samples=True)
         patches = seis.Spool([patch, empty])
-        inventory = seis.read_inventory()
+        inventory = obspy.read_inventory()
         with pytest.raises(TypeError, match="waterlevel"):
             patches.remove_response(inventory, waterlevel=60)
         with pytest.raises(ValueError, match="'BAD'"):

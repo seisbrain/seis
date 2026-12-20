@@ -84,6 +84,7 @@ proptest! {
                     .with_decimation(rate, 0.0),
             ],
             sensitivity: None,
+            polynomial: vec![],
         };
         let grid = Grid::fft(1.0 / rate, 3000).unwrap();
         let only = |s| spectra(std::slice::from_ref(&r), &grid, &Options { start_stage: Some(s), end_stage: Some(s), ..def() }, false).unwrap().0;
@@ -104,6 +105,7 @@ proptest! {
         let r = vec![Response {
             stages: vec![Stage::new(1, Filter::Gain).with_gain(g, 1.0)],
             sensitivity: Some(Sensitivity { value: g, frequency: 1.0 }),
+            polynomial: vec![],
         }];
         let spec = [TraceSpec { response: 0, npts: x.len(), delta: 0.01 }];
         let o = RemoveOptions {
@@ -137,6 +139,7 @@ proptest! {
         let r: Vec<Response> = [1000.0, 1200.0].iter().map(|&g| Response {
             stages: vec![pz_stage(1, &[(-corner, corner), (-corner, -corner)], g)],
             sensitivity: Some(Sensitivity { value: g, frequency: 1.0 }),
+            polynomial: vec![],
         }).collect();
         let specs: Vec<TraceSpec> = lens.iter().enumerate()
             .map(|(i, &n)| TraceSpec { response: i % 2, npts: n, delta: 0.01 })

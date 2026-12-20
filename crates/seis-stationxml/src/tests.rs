@@ -1,14 +1,14 @@
-//! Tests of the reader, the compilation of responses, the index, the
-//! fragments and the writer. Expected values are ObsPy 1.5.2's (probed with its reader).
+//! Tests of the reader, the compilation of responses, the index and the
+//! writer. Expected values are ObsPy 1.5.2's (probed with its reader).
 
 use seis_response::model::codes;
 
-use crate::compile::{compilable, compile};
+use crate::compile::compile;
 use crate::index::Index;
 use crate::model::{Document, Filter};
 use crate::time::Time;
 use crate::write::{Header, Kept, NewChannel, NewNetwork, NewStation};
-use crate::{ErrorKind, Part, fragment, read, write, write_new};
+use crate::{ErrorKind, read, write, write_new};
 
 const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2"><Source>x</Source><Created>2020-01-01T00:00:00</Created>"#;
@@ -138,7 +138,6 @@ fn namespaces_and_foreign_elements() {
     assert_eq!((d.networks.len(), d.stations.len()), (1, 1));
     // (An unprefixed Channel is in no namespace: not a channel.)
     assert!(d.channels.is_empty());
-    assert_eq!(d.root.qname, "f:FDSNStationXML");
 }
 
 #[test]
@@ -196,7 +195,7 @@ fn every_unknown_child_is_skipped() {
     let r = &d.responses[0];
     assert_eq!(r.stages.len(), 5);
     assert_eq!(r.stages[0].decimation.factor, None);
-    assert!(r.polynomial);
+    assert_eq!(r.polynomial, [1.0]);
     assert_eq!(d.channels[0].dip, 0.0);
 }
 
@@ -267,27 +266,25 @@ fn channels_obspy_drops_or_skips() {
 }
 
 #[test]
-fn checked_values() {
-    let d = ok(&cha(
-        r#"code="C" locationCode="""#,
-        r#"<Sensor><CalibrationDate>2020-01-01</CalibrationDate></Sensor><Equipment><CalibrationDate>x</CalibrationDate></Equipment>
-        <DataAvailability><Extent start="a" end="b"/><Span start="c" end="d" numberSegments="1" maximumTimeTear="1"/></DataAvailability>
-        <DataAvailability><Span/></DataAvailability>"#,
-    ));
-    assert_eq!(d.checked_times, ["2020-01-01", "x", "a", "b", "c", "d"]);
-    ok(&sta(
-        r#"<Comment id="1"><Value>x</Value><Author><Email>a@b.c</Email><Phone><PhoneNumber>555-1234</PhoneNumber></Phone></Author></Comment>"#,
-    ));
-    ok(&sta(
-        r#"<Operator><Agency>A</Agency><Contact><Name>x</Name></Contact></Operator><Identifier type="DOI">10.1/x</Identifier><Identifier>a:b</Identifier>"#,
-    ));
-    ok(&net(
-        "<TotalNumberStations>x</TotalNumberStations><SelectedNumberStations>1</SelectedNumberStations><Operator><Agency>A</Agency></Operator>",
-    ));
-    ok(&sta(
-        r#"<TotalNumberChannels>2</TotalNumberChannels><WaterLevel>1</WaterLevel><Equipment/><Comment id="x"/>"#,
-    ));
-    ok(&sta(r#"<DataAvailability><Extent/></DataAvailability>"#));
+fn what_is_not_kept_is_not_checked() {
+    // (ObsPy refuses these, or warns of them.)
+    for inner in [
+        "<Operator/>",
+        r#"<Operator><Agency>A</Agency><Contact><Email>bad</Email></Contact></Operator>"#,
+        r#"<Comment id="-1"><Author><Phone/></Author></Comment>"#,
+        r#"<Identifier type="DOI"/><Identifier>nocolon</Identifier>"#,
+        r#"<DataAvailability><Span end="b"/></DataAvailability>"#,
+        "<Equipment><CalibrationDate>x</CalibrationDate></Equipment>",
+        "<TotalNumberChannels>-1</TotalNumberChannels><WaterLevel>x</WaterLevel>",
+    ] {
+        assert_eq!(ok(&sta(inner)).stations.len(), 1, "{inner}");
+    }
+    let channel = r#"code="C" locationCode="" sourceID="nocolon""#;
+    let xml = cha(
+        channel,
+        "<ClockDrift>-1</ClockDrift><Sensor><CalibrationDate/></Sensor>",
+    );
+    assert_eq!(ok(&xml).channels.len(), 1);
 }
 
 #[test]
@@ -307,36 +304,10 @@ fn invalid_as_obspy_raises() {
         sta("").replace("<Longitude>2</Longitude>", "<Longitude>-inf</Longitude>"),
         cha(r#"code="C" locationCode="""#, "<Azimuth>360.5</Azimuth>"),
         cha(r#"code="C" locationCode="""#, "<Dip>-91</Dip>"),
-        cha(r#"code="C" locationCode="""#, "<ClockDrift>-1</ClockDrift>"),
         cha(
             r#"code="C" locationCode="""#,
             r#"<Dip minusError="x">1</Dip>"#,
         ),
-        cha(
-            r#"code="C" locationCode="""#,
-            "<Sensor><CalibrationDate/></Sensor>",
-        ),
-        sta(r#"<Operator/>"#),
-        sta(r#"<Operator><Agency/></Operator>"#),
-        sta(r#"<Operator><Agency>A</Agency><Contact><Email>bad</Email></Contact></Operator>"#),
-        sta(r#"<Comment><Author><Phone><PhoneNumber>12</PhoneNumber></Phone></Author></Comment>"#),
-        sta(r#"<Comment><Author><Phone/></Author></Comment>"#),
-        sta(r#"<Comment id="-1"/>"#),
-        sta(r#"<Identifier type="DOI"/>"#),
-        sta(r#"<DataAvailability><Span start="a" end="b" numberSegments="1"/></DataAvailability>"#),
-        sta(r#"<DataAvailability><Extent/><Span end="b" numberSegments="1"/></DataAvailability>"#),
-        sta(
-            r#"<DataAvailability><Extent/><Span start="a" numberSegments="1"/></DataAvailability>"#,
-        ),
-        sta(r#"<DataAvailability><Extent/><Span start="a" end="b"/></DataAvailability>"#),
-        sta(
-            r#"<DataAvailability><Extent/><Span start="a" end="b" numberSegments="1.0"/></DataAvailability>"#,
-        ),
-        sta(
-            r#"<DataAvailability><Extent/><Span start="a" end="b" numberSegments="1" maximumTimeTear="x"/></DataAvailability>"#,
-        ),
-        sta("<TotalNumberChannels>-1</TotalNumberChannels>"),
-        net("<SelectedNumberStations>-2</SelectedNumberStations>"),
         resp(r#"<Stage><StageGain><Value>1</Value><Frequency>1</Frequency></StageGain></Stage>"#),
         resp(
             r#"<Stage number="1.0"><StageGain><Value>1</Value><Frequency>1</Frequency></StageGain></Stage>"#,
@@ -395,7 +366,6 @@ fn invalid_as_obspy_raises() {
 #[test]
 fn unsupported_left_to_obspy() {
     let unsupported = [
-        net(r#"<Comment id="-9223372036854775809"><Value>x</Value></Comment>"#),
         net(r#"<x:a xmlns:x="u"><x:b><!--c--></x:b></x:a>"#),
         net(r#"<x:a xmlns:x="u"><?p?></x:a>"#),
         net(r#"<x:a xmlns:x="u"><b xmlns=""/></x:a>"#),
@@ -408,14 +378,6 @@ fn unsupported_left_to_obspy() {
             "<Latitude>1</Latitude>",
             "<Latitude plusError=\"\u{661}\">1</Latitude>",
         ),
-        sta("<WaterLevel>x</WaterLevel>"),
-        sta(
-            "<DataAvailability><Extent/><Span start=\"a\" end=\"b\" numberSegments=\"\u{661}\"/></DataAvailability>",
-        ),
-        sta(
-            "<DataAvailability><Extent/><Span start=\"a\" end=\"b\" numberSegments=\"1\" maximumTimeTear=\"\u{661}\"/></DataAvailability>",
-        ),
-        sta("<TotalNumberChannels>99999999999999999999</TotalNumberChannels>"),
         resp("<Stage number=\"\u{661}\"/>"),
         resp(&pz(NORM).replace("LAPLACE (RADIANS/SECOND)", "LAPLACE (\u{212a})")),
         resp(&pz(NORM).replace(
@@ -451,27 +413,7 @@ fn unsupported_left_to_obspy() {
 }
 
 #[test]
-fn identifiers_that_are_not_uris_are_read_and_noted() {
-    for xml in [
-        doc(r#"<Network code="N" sourceID="nocolon"/>"#),
-        sta("").replace(r#"code="S""#, r#"code="S" sourceID=" :x""#),
-        cha(r#"code="C" locationCode="" sourceID="x: ""#, ""),
-        sta("<Identifier>nocolon</Identifier>"),
-        sta("<Identifier/>"),
-        sta("<Identifier> :x</Identifier>"),
-        sta("<Identifier>\u{a0}:x</Identifier>"),
-        // (of a channel ObsPy drops, too)
-        sta(r#"<Channel code="C" locationCode="" sourceID="x"/>"#),
-    ] {
-        assert!(ok(&xml).not_uris, "{xml}");
-    }
-    let good = sta("<Identifier type=\"DOI\">x</Identifier>")
-        .replace(r#"code="S""#, r#"code="S" sourceID="FDSN:\u{e9}""#);
-    assert!(!ok(&good).not_uris);
-}
-
-#[test]
-fn codes_and_emails_outside_ascii() {
+fn codes_outside_ascii() {
     let space = "\u{a0}\u{2003}\u{e9}A \u{3000}";
     let d = ok(
         &cha(&format!(r#"code="{space}" locationCode="{space}""#), "")
@@ -480,13 +422,6 @@ fn codes_and_emails_outside_ascii() {
     assert_eq!(d.stations[0].code, "\u{e9}A");
     assert_eq!(d.channels[0].code, "\u{e9}A");
     assert_eq!(d.channels[0].location, "\u{e9}A");
-    let contact = |email: &str| {
-        sta(&format!(
-            "<Operator><Agency>A</Agency><Contact><Email>{email}</Email></Contact></Operator>"
-        ))
-    };
-    ok(&contact("\u{e9}@b"));
-    assert_eq!(kind(&contact("\u{e9}")), ErrorKind::Invalid);
 }
 
 #[test]
@@ -746,7 +681,7 @@ fn gains_decimations_and_skipped_stages() {
     let s = r.sensitivity.as_ref().unwrap();
     assert_eq!(s.value, None);
     assert!(s.frequency.unwrap().is_nan());
-    assert!(r.polynomial);
+    assert_eq!(r.polynomial, [1.0]);
     assert_eq!(
         r.stages.iter().map(|s| s.number).collect::<Vec<_>>(),
         [4, 5]
@@ -848,8 +783,7 @@ fn compiles_each_kind() {
         <Stage number="10"><PolesZeros>{UNITS}<PzTransferFunctionType>LAPLACE (RADIANS/SECOND)</PzTransferFunctionType>{NORM}</PolesZeros>{gain}</Stage>
         <Stage number="11">{gain}</Stage>"#
     ));
-    assert!(compilable(&r));
-    let c = compile(&r, None, None);
+    let c = compile(&r, None, None).unwrap();
     assert_eq!((c.sensitivity, c.sensitivity_frequency), (8.0, 0.0));
     let kinds: Vec<i64> = c.stages.iter().map(|s| s.kind).collect();
     assert_eq!(
@@ -884,17 +818,18 @@ fn compiles_each_kind() {
     );
     assert_eq!(c.stages[7].list_phase, [3.0]);
     assert_eq!(c.stages[8].coefficients, [1.0]);
-    let c = compile(&r, Some(2), Some(3));
+    let c = compile(&r, Some(2), Some(3)).unwrap();
     assert_eq!(
         c.stages.iter().map(|s| s.sequence).collect::<Vec<_>>(),
         [2, 3]
     );
-    let c = compile(&r, Some(12), None);
+    let c = compile(&r, Some(12), None).unwrap();
     assert!(c.stages.is_empty());
     let r = response(&format!(
         r#"<Stage number="1"><PolesZeros><PzTransferFunctionType>DIGITAL</PzTransferFunctionType>{NORM}</PolesZeros>{gain}{dec}</Stage>"#
     ));
-    assert_eq!(compile(&r, None, None).stages[0].kind, codes::PZ_DIGITAL);
+    let c = compile(&r, None, None).unwrap();
+    assert_eq!(c.stages[0].kind, codes::PZ_DIGITAL);
 }
 
 #[test]
@@ -903,7 +838,7 @@ fn compiles_units_and_sensitivity_rules() {
         let r = response(&format!(
             r#"{sens}<Stage number="1"><FIR>{units}<Symmetry>NONE</Symmetry></FIR></Stage>"#
         ));
-        compile(&r, None, None)
+        compile(&r, None, None).unwrap()
     };
     let c = first("", "");
     assert!(c.sensitivity.is_nan() && c.sensitivity_frequency == 0.0);
@@ -923,118 +858,126 @@ fn compiles_units_and_sensitivity_rules() {
     let r = response(
         r#"<InstrumentSensitivity><InputUnits><Name>PA</Name></InputUnits></InstrumentSensitivity><Stage number="2"><FIR><InputUnits><Name/></InputUnits><Symmetry>NONE</Symmetry></FIR></Stage>"#,
     );
-    assert_eq!(compile(&r, None, None).stages[0].input_units, None);
+    let c = compile(&r, None, None).unwrap();
+    assert_eq!(c.stages[0].input_units, None);
+}
+
+/// A digital poles-and-zeros stage with a gain, without a rate.
+fn digital(number: i64) -> String {
+    format!(
+        r#"<Stage number="{number}"><PolesZeros><PzTransferFunctionType>DIGITAL</PzTransferFunctionType>{NORM}</PolesZeros><StageGain><Value>4</Value><Frequency>1</Frequency></StageGain></Stage>"#
+    )
 }
 
 #[test]
-fn not_compilable() {
-    let dec = |inner: &str| format!("<Decimation>{inner}</Decimation>");
-    let gain = "<StageGain><Value>4</Value><Frequency>1</Frequency></StageGain>";
-    let cases = [
-        String::new(),
-        r#"<Stage number="1"><Polynomial/></Stage>"#.to_owned(),
-        r#"<Stage number="1"><FIR><Symmetry>BOTH</Symmetry></FIR></Stage>"#.to_owned(),
-        r#"<Stage number="1"><FIR/></Stage>"#.to_owned(),
-        format!(
-            r#"<Stage number="1">{gain}{}</Stage>"#,
-            dec("<InputSampleRate>1</InputSampleRate>")
+fn says_what_a_response_lacks() {
+    let gain = |value: u8| {
+        format!("<StageGain><Value>{value}</Value><Frequency>1</Frequency></StageGain>")
+    };
+    let pz = format!(
+        "<PolesZeros><PzTransferFunctionType>LAPLACE (HZ)</PzTransferFunctionType>{NORM}</PolesZeros>"
+    );
+    let part = "<Decimation><Factor>1</Factor></Decimation>";
+    for (xml, why) in [
+        (String::new(), "the response is empty"),
+        (
+            "<InstrumentSensitivity><Value>2</Value></InstrumentSensitivity>".to_owned(),
+            "no stages: remove_sensitivity() divides by it",
         ),
-        format!(
-            r#"<Stage number="1"><PolesZeros><PzTransferFunctionType>DIGITAL</PzTransferFunctionType>{NORM}</PolesZeros>{gain}</Stage>"#
+        (
+            r#"<Stage number="1"><FIR><Symmetry>BOTH</Symmetry></FIR></Stage>"#.to_owned(),
+            r#"stage 1: an unknown FIR symmetry, "BOTH""#,
         ),
-    ];
-    for xml in cases {
-        let r = response(&xml);
-        assert!(!compilable(&r), "{xml}");
-        assert!(std::panic::catch_unwind(|| compile(&r, None, None)).is_err());
+        (
+            r#"<Stage number="2"><FIR/></Stage>"#.to_owned(),
+            "stage 2: a FIR filter without its symmetry",
+        ),
+        (
+            format!(r#"<Stage number="1">{}{part}</Stage>"#, gain(4)),
+            "stage 1: a decimation without all of its five values",
+        ),
+        // (only a poles-and-zeros stage with a gain is filled)
+        (
+            format!(r#"<Stage number="1">{pz}{}{part}</Stage>"#, gain(0)),
+            "stage 1: a decimation without all of its five values",
+        ),
+        (digital(1), "stage 1: no stage gives a sampling rate"),
+    ] {
+        let e = compile(&response(&xml), None, None).unwrap_err();
+        assert!(e.ends_with(why), "{e}");
     }
-    // A poles-and-zeros stage with a zero gain is not filled: its partial
-    // decimation is ObsPy's error.
     let r = response(&format!(
-        r#"<Stage number="1"><PolesZeros><PzTransferFunctionType>LAPLACE (HZ)</PzTransferFunctionType>{NORM}</PolesZeros><StageGain><Value>0</Value><Frequency>1</Frequency></StageGain>{}</Stage>"#,
-        dec("<Factor>1</Factor>")
+        r#"<Stage number="1">{pz}{}{part}</Stage>"#,
+        gain(4)
     ));
-    assert!(!compilable(&r));
-    let r = response(&format!(
-        r#"<Stage number="1"><PolesZeros><PzTransferFunctionType>LAPLACE (HZ)</PzTransferFunctionType>{NORM}</PolesZeros>{gain}{}</Stage>"#,
-        dec("<Factor>1</Factor>")
-    ));
-    assert!(compilable(&r));
+    let c = compile(&r, None, None).unwrap();
+    assert!(c.stages[0].input_rate.is_nan() && c.stages[0].correction == 0.0);
 }
 
-// --------------------------------------------------------------------------
-// index and fragments
-// --------------------------------------------------------------------------
-
 #[test]
-fn index_matches_as_obspy() {
-    let ch = |code: &str, start: &str, end: &str, r: bool| {
+fn rates_of_digital_stages_come_from_their_neighbours() {
+    let gain = |number: i64, rate: f64, factor: i64| {
         format!(
-            r#"<Channel code="{code}" locationCode="" startDate="{start}" endDate="{end}">{COORDS}<Depth>0</Depth>{}</Channel>"#,
-            if r { "<Response/>" } else { "" }
+            r#"<Stage number="{number}"><StageGain><Value>1</Value><Frequency>1</Frequency></StageGain><Decimation><InputSampleRate>{rate}</InputSampleRate><Factor>{factor}</Factor><Offset>0</Offset><Delay>0</Delay><Correction>0.5</Correction></Decimation></Stage>"#
         )
     };
-    let mut d = ok(&sta(&[
-        ch("A", "2010-01-01", "2010-12-31T23:59:59.9999995", true),
-        ch("A", "2011-01-01", "x", true),
-        ch("A", "2009-01-01", "2020-01-01", false),
-        ch("B.C", "2010-01-01", "2020-01-01", true),
-    ]
-    .concat()));
-    let n = d.time_texts().len();
-    d.resolve_times(
-        &vec![Some(1_293_839_999_999_999_500); n][..1]
-            .iter()
-            .cloned()
-            .chain(std::iter::repeat_n(None, n - 1))
-            .collect::<Vec<_>>(),
+    let rates = |stages: &[String]| {
+        let c = compile(&response(&stages.concat()), None, None).unwrap();
+        c.stages.iter().map(|s| s.input_rate).collect::<Vec<_>>()
+    };
+    let (before, after) = (gain(1, 400.0, 4), gain(4, 50.0, 1));
+    let all = [before.clone(), digital(2), digital(3), after.clone()];
+    assert_eq!(rates(&all), [400.0, 100.0, 100.0, 50.0]);
+    assert_eq!(rates(&[digital(2), after]), [50.0, 50.0]);
+    // The order of the file does not matter, nor which stages are used.
+    assert_eq!(rates(&[digital(2), before.clone()]), [100.0, 400.0]);
+    let r = response(&[before, digital(2)].concat());
+    assert_eq!(
+        compile(&r, Some(2), None).unwrap().stages[0].input_rate,
+        100.0
     );
-    let index = Index::new(&d);
-    let ns = |s: i128| s * 1_000_000_000;
-    let at = |t: i128| index.matches(&d, "N.S..A", t).collect::<Vec<_>>();
-    assert_eq!(at(ns(1_262_304_000)), [0]);
-    // The end rounds to the next microsecond (half to even of .9999995),
-    // and so does a time just before it.
-    assert_eq!(at(ns(1_293_839_999) + 999_999_400), [0]);
-    assert_eq!(at(ns(1_293_839_999) + 999_999_600), [0, 1]);
-    assert_eq!(at(ns(1_293_840_000)), [0, 1]);
-    assert_eq!(at(ns(1_293_840_000) + 1_000), [1]);
-    assert!(at(ns(1_000_000_000)).is_empty());
-    assert_eq!(index.channels("N.S..A"), [0, 1, 2]);
-    assert!(index.channels("N.S..B.C").is_empty());
-    assert!(index.matches(&d, "X.S..A", 0).next().is_none());
 }
 
 #[test]
-fn fragments_hold_one_part() {
-    let xml = r#"<?xml version="1.0"?><f:FDSNStationXML xmlns:f="http://www.fdsn.org/xml/station/1" schemaVersion="1.2"><f:Source>x</f:Source><f:Network code="N"><f:Description>d</f:Description><f:Station code="S"><f:Latitude>1</f:Latitude><f:Longitude>2</f:Longitude><f:Elevation>3</f:Elevation><f:Site/><f:Channel code="C" locationCode=""><f:Latitude>1</f:Latitude><f:Longitude>2</f:Longitude><f:Elevation>3</f:Elevation><f:Depth>0</f:Depth></f:Channel><f:Channel/></f:Station></f:Network></f:FDSNStationXML>"#;
-    let (text, d) = read(xml.as_bytes(), false).unwrap();
-    let frag = |p| String::from_utf8(fragment(text.as_bytes(), &d, p)).unwrap();
-    let root =
-        r#"<f:FDSNStationXML xmlns:f="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">"#;
-    assert_eq!(
-        frag(Part::Root),
-        format!("{root}<f:Source>x</f:Source></f:FDSNStationXML>")
+fn polynomials_compile() {
+    let r = response(
+        "<InstrumentPolynomial><Coefficient>1</Coefficient><Coefficient>2</Coefficient></InstrumentPolynomial>",
     );
+    assert!(!r.is_empty());
+    let c = compile(&r, None, None).unwrap();
     assert_eq!(
-        frag(Part::Network(0)),
-        format!(
-            r#"{root}<f:Network code="N"><f:Description>d</f:Description></f:Network></f:FDSNStationXML>"#
-        )
+        (c.stages.len(), c.polynomial.as_slice()),
+        (0, &[1.0, 2.0][..])
     );
+    let r = response(
+        r#"<Stage number="1"><Polynomial><Coefficient>3</Coefficient></Polynomial></Stage>"#,
+    );
+    let c = compile(&r, None, None).unwrap();
+    assert_eq!(c.stages[0].kind, codes::POLYNOMIAL);
+    assert!(c.polynomial.is_empty());
+    assert!(response("").is_empty());
+}
+
+// --------------------------------------------------------------------------
+// index
+// --------------------------------------------------------------------------
+
+#[test]
+fn the_channels_of_an_id() {
+    let ch = |code: &str| {
+        format!(r#"<Channel code="{code}" locationCode="">{COORDS}<Depth>0</Depth></Channel>"#)
+    };
+    let d = ok(&sta(
+        &[ch("A"), ch("B.C"), ch("A"), "<Channel/>".into()].concat()
+    ));
+    let index = Index::new(&d);
+    assert_eq!(index.channels("N.S..A"), [0, 2]);
+    assert!(index.channels("N.S..B.C").is_empty());
+    assert!(index.channels("X.S..A").is_empty());
     assert_eq!(
-        frag(Part::Station(0)),
-        format!(
-            r#"{root}<f:Network code="N"><f:Station code="S"><f:Latitude>1</f:Latitude><f:Longitude>2</f:Longitude><f:Elevation>3</f:Elevation><f:Site/></f:Station></f:Network></f:FDSNStationXML>"#
-        )
+        d.stations[0].child_channels,
+        [Some(0), Some(1), Some(2), None]
     );
-    assert_eq!(
-        frag(Part::Channel(0)),
-        format!(
-            r#"{root}<f:Network code="N"><f:Station code="S"><f:Channel code="C" locationCode=""><f:Latitude>1</f:Latitude><f:Longitude>2</f:Longitude><f:Elevation>3</f:Elevation><f:Depth>0</f:Depth></f:Channel></f:Station></f:Network></f:FDSNStationXML>"#
-        )
-    );
-    assert_eq!(d.stations[0].child_channels, [Some(0), None]);
 }
 
 #[test]

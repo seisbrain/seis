@@ -1,9 +1,9 @@
 //! Bindings of instrument response evaluation and removal
 //! (``seis._seis.response``).
 //!
-//! Responses arrive as columns (see [`parse_responses`]), built by
-//! ``seis.inventory`` from ObsPy ``Response`` objects; trace data arrive
-//! as a list of arrays as in ``seis._seis.waveform``. Every call checks
+//! Responses arrive as columns (see [`parse_responses`]), made by
+//! ``Document.response_columns`` of ``seis._seis.stationxml``; trace data
+//! arrive as a list of arrays as in ``seis._seis.waveform``. Every call checks
 //! all its inputs before it computes anything. Results do not depend on the
 //! number of threads.
 
@@ -63,7 +63,8 @@ fn part<T: Copy>(values: ArrayView1<'_, T>, offs: ArrayView1<'_, i64>, s: usize)
 /// * per response: ``response_offsets`` (int64, stages of response ``i``
 ///   are ``response_offsets[i]:response_offsets[i + 1]``),
 ///   ``sensitivity`` and ``sensitivity_frequency`` (float64, NaN
-///   sensitivity: none);
+///   sensitivity: none), ``polynomial`` (the coefficients of the instrument
+///   polynomials) split by ``polynomial_offsets``;
 /// * per stage: ``kind`` (int64, see the constants), ``sequence`` (int64),
 ///   ``gain`` and ``gain_frequency`` (NaN gain: none), ``a0`` and
 ///   ``normalization_frequency`` (poles and zeros), ``input_rate`` (NaN:
@@ -96,6 +97,11 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
     let response_offsets = view(&response_offsets, "response_offsets")?;
     let n = offsets("response_offsets", response_offsets, n_stages)?;
     floats!(sensitivity, sensitivity_frequency; n);
+    borrow!(polynomial: f64);
+    borrow!(polynomial_offsets: i64);
+    let len = limit("the length of polynomial", polynomial.len(), MAX_ROWS)?;
+    offsets("polynomial_offsets", polynomial_offsets, len)?;
+    check_len("polynomial_offsets", polynomial_offsets.len(), n + 1)?;
     borrow!(sequence: i64);
     check_len("sequence", sequence.len(), n_stages)?;
     floats!(gain, gain_frequency, a0, normalization_frequency, input_rate, correction; n_stages);
@@ -198,6 +204,7 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
                 value: sensitivity[i],
                 frequency: sensitivity_frequency[i],
             }),
+            polynomial: part(polynomial, polynomial_offsets, i),
         });
     }
     Ok(out)
@@ -282,7 +289,8 @@ fn response_spectra<'py>(
 /// the parameters as ObsPy's (``water_level`` ``None`` for none,
 /// ``pre_filt`` four corner frequencies). Arrays are float64, float32,
 /// int64, int32 or int16, never written to; the results are new float64
-/// arrays. Returns
+/// arrays. A response whose first stage is a polynomial, or that has only
+/// that of the instrument, is evaluated on the samples as they are. Returns
 /// ``{"arrays": [...], "sensitivity_mismatch", "list_extrapolated",
 /// "polynomial_offset", "ground_motion": bool per array}``; ``names`` (one
 /// per array) name the trace in error messages.

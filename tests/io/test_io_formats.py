@@ -20,7 +20,7 @@ from io_helpers import (
     stations,
     time_grid,
 )
-from obspy import Inventory, read_inventory
+from obspy import read_inventory
 
 import seis
 import seis.io as sio
@@ -359,7 +359,8 @@ def test_inventories_write_as_they_are(tmp_path, synthetic):
     sio.write_stations(inv, tmp_path / "inv.xml")
     got = sio.read_stations(tmp_path / "inv.xml")
     pd.testing.assert_frame_equal(got, channel_table(inv))
-    assert isinstance(seis.read_inventory(tmp_path / "inv.xml"), Inventory)
+    read = seis.read_inventory(tmp_path / "inv.xml")
+    assert read.to_obspy().networks == inv.networks
 
 
 def test_stationxml_errors(tmp_path):

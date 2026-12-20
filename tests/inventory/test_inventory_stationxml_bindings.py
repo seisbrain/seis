@@ -98,8 +98,7 @@ def test_channel_indices_are_read_with_their_strides():
     doc = parsed(document(network("XX", station("AAA", channels))))
     idx = np.array([1, 0, 2], dtype=np.int64)[::-1]
     assert not idx.flags.c_contiguous
-    gains = doc.response_columns(idx)["gain"]
-    assert gains[gains > 0.5].tolist()[:3] == [3.0, 1.0, 2.0]
+    assert doc.response_columns(idx)["sensitivity"].tolist() == [3.0, 1.0, 2.0]
     with pytest.raises(TypeError):
         doc.response_columns(np.array([0.0]))
 

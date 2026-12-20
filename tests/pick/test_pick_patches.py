@@ -302,26 +302,23 @@ def test_two_instruments_of_the_same_codes(order):
 
 
 @pytest.mark.parametrize(
-    ("channel", "change", "why"),
+    ("change", "why"),
     [
-        ("LOG", {"rate": 0.0}, r"a sampling rate of 0\.0 Hz"),
-        ("LDO", {"dtype": complex}, "dtype complex128 is not supported"),
-        ("LDO", {"start": obspy.UTCDateTime(1600, 1, 1)}, "exceeds the datetime64"),
+        ({"rate": 0.0}, r"^from_obspy: XX\.A\.\.LDO: a sampling rate of 0\.0 Hz"),
+        ({"dtype": complex}, "^patch 0: its samples are complex"),
+        (
+            {"start": obspy.UTCDateTime(1600, 1, 1)},
+            r"^from_obspy: XX\.A\.\.LDO: .* exceeds the datetime64",
+        ),
     ],
 )
-def test_a_trace_that_cannot_be_used(channel, change, why):
-    """The pickers that choose components do without it; the others name it."""
+@pytest.mark.parametrize("name", ["trigger", "ar_aic"])
+def test_a_trace_that_cannot_be_used(name, change, why):
+    """It is named, whatever its component."""
     change = dict(change)
     data = np.ones(500, change.pop("dtype", np.float64))
-    st, bad = network(), trace(channel, data, **change)
-    for name in ("trigger", "filterpicker", "baer"):
-        same_table(PICKERS[name]([bad, *st], None), PICKERS[name](st, None))
-    bad.stats.channel = channel[:2] + "Z"
-    for name in ("trigger", "ar_aic"):
-        with pytest.raises(
-            ValueError, match=rf"stream: XX\.A\.\.L.Z cannot be used: .*{why}"
-        ):
-            PICKERS[name]([*st, bad], None)
+    with pytest.raises(ValueError, match=why):
+        PICKERS[name]([trace("LDO", data, **change), *network()], None)
 
 
 @pytest.mark.parametrize("picker", [pick.trigger, pick.filterpicker, pick.baer])

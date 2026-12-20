@@ -283,18 +283,19 @@ def from_obspy(cls, obj):
         labels = np.array([window[name] for window in windows])
         coords[name] = get_coord(labels, units="s" if name == "offset" else None)
     coords = {name: ("channel", labels) for name, labels in coords.items()}
-    time = time_grid(first.starttime.ns, first.sampling_rate, first.npts)
+    time = time_grid(first.starttime.ns, first.sampling_rate, data.shape[1])
     dims = {"channel": np.arange(len(traces)), "time": time}
     return cls(data, coords | dims, ("channel", "time"), attrs)
 
 
 def _shared(trace) -> dict:
     """What the traces of one patch have in common. (ObsPy's times compare
-    equal within a microsecond, so the start is in nanoseconds.)"""
+    equal within a microsecond, so the start is in nanoseconds; and a trace
+    made with the header of another keeps the ``npts`` of that one.)"""
     return {
         "starttime": trace.stats.starttime.ns,
         "sampling_rate": trace.stats.sampling_rate,
-        "npts": trace.stats.npts,
+        "npts": len(trace.data),
         "dtype": trace.data.dtype,
         "window": list(_window(trace.stats)),
     }

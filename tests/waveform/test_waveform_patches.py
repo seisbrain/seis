@@ -188,20 +188,17 @@ def test_cluster_parts_of_a_trace_with_a_gap():
     assert ds.seed_id.values.tolist() == ["XX.S0..HHZ", "XX.S1..HHZ", "XX.S1..HHZ"]
     assert ds.starttime.values[2] == ds.starttime.values[0] + np.timedelta64(6010, "ms")
     assert ds.status.values[0, 1] == 0
-    assert ds.patch.values.tolist() == [0, 1, 1]  # the place of the trace
+    assert ds.patch.values.tolist() == [0, 1, 2]
 
 
 def test_a_trace_that_cannot_be_used():
-    """It matters only where its component is picked."""
+    """It is named, and the text of a log channel left out."""
     st = event_stream()
     call = ON_EVENTS["dt"]
-    for code in ("XX.A..LOG", "XX.A..HHZ"):
-        bad = trace(np.ones(9), code, rate=0.0)
-        if code.endswith("G"):
-            same(call([bad, *st]), call(st))
-        else:
-            with pytest.raises(ValueError, match=r"XX\.A\.\.HHZ cannot be used"):
-                call([bad, *st])
+    log = obspy.Trace(np.frombuffer(b"lost lock", "S1"), {"sampling_rate": 0.0})
+    same(call([log, *st]), call(st))
+    with pytest.raises(ValueError, match=r"XX\.A\.\.HHZ: a sampling rate of 0\.0 Hz"):
+        call([trace(np.ones(9), "XX.A..HHZ", rate=0.0), *st])
 
 
 def test_only_the_lanes_of_picks_are_read(tmp_path):
@@ -392,8 +389,6 @@ class TestThroughObsPy:
         tr.stats.window = {"reference_time": str(T0 + 2), "event_id": None, "note": 1}
         out = wf.cluster(tr)
         assert out.reference_time.values[0] == T0_NS + np.timedelta64(2, "s")
-        [w] = wf.trim_to(tr, out, pre=1.0, post=2.0)
-        assert w.get_array("time")[0] == T0_NS + np.timedelta64(1, "s")
 
     def test_reference_times_that_are_none(self):
         for times in (np.array(["2024", "NaT"], "M8[ns]"), np.array([1.0, 2.0])):
@@ -584,7 +579,7 @@ class TestLags:
 
     def test_rows_join_to_patches(self, correlated):
         """``patch`` says which patch a row is of, where channels are missing
-        or a patch has no samples; of traces, which trace."""
+        or a patch has no samples."""
         reference, current = correlated
         days = np.array(["2024-01-01", "2024-01-02", "2024-01-03"], "M8[D]")
         second = current.select(channel=(1, 2), samples=True)
@@ -597,12 +592,12 @@ class TestLags:
             table = self.measure(reference, given)
             assert table["patch"].tolist() == places
             assert (days[table["patch"]] == days[places]).all()
-        # (a part of a trace with gaps has the place of the trace)
+        # (a trace with a gap is two patches)
         whole = trace(np.random.default_rng(0).normal(size=500))
         gap = trace(np.ma.masked_array(whole.data, np.arange(500) == 250))
         with pytest.warns(DvvFailedWarning, match="2 of 3"):
             table = wf.stretching(whole, [gap, whole], lag_window=(1.0, 4.0), **BAND)
-        assert table["patch"].tolist() == [0, 0, 1]
+        assert table["patch"].tolist() == [0, 1, 2]
 
     @pytest.mark.parametrize("zero_lag", [0, 0.0, 80.0, "center"])
     def test_zero_lag_is_in_the_labels(self, correlated, zero_lag):

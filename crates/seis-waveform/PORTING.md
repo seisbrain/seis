@@ -2,7 +2,7 @@
 
 The originals are the trace and stream methods of ObsPy 1.5.2 (`obspy/core/trace.py`, `obspy/core/stream.py`, `obspy/signal/filter.py`, `obspy/signal/detrend.py`, `obspy/signal/invsim.py`; LGPL-3.0) and the SciPy and NumPy functions they call (`scipy.signal` filter design, `sosfilt`, `detrend` and windows, `scipy.integrate.cumulative_trapezoid`, `numpy.gradient`, `numpy.polyfit`; BSD-3-Clause). There is no compiled oracle: the differential tests run ObsPy itself on a copy of the same data.
 
-Patches replaced the streams that called these kernels, and process with the crate `dasrust`. seis still uses `resample::lanczos_resample` (`wf.correlation_differential_times`) and `rotate` (`wf.rotate`); the others are kept and tested through `seis._seis.waveform` until they are removed.
+Patches replaced the streams that called these kernels, and process with the crate `dasrust`. Other crates use the filter, the windows, merging and the time arithmetic (`seis-ml`, `seis-isola`, `seis-greens`, `seis-source`, `seis-response`), and `wf.correlation_differential_times` uses `resample::lanczos_resample`. `detrend`, `taper`, `calculus` and `normalize` are kept, and tested through `seis._seis.waveform`, until they are removed.
 
 ## What is ported
 

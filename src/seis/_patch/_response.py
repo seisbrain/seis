@@ -170,11 +170,11 @@ def _made(patch, rows: list, kind: str, call: str):
     ``kind`` (one of `MOTION`, or ``""``)."""
     axis = patch.get_axis("time")
     data = rows[0] if patch.ndim == 1 else np.stack(rows, axis=1 - axis)
-    return patch.update(data=data).update_attrs(
-        data_units=MOTION.get(kind, ""),
-        data_type=kind,
-        history=[*(patch.attrs.get("history") or ()), call],
-    )
+    # (the samples are others: the id that names them goes)
+    attrs = {name: v for name, v in patch.attrs.items() if name != "data_id"}
+    attrs["data_units"], attrs["data_type"] = MOTION.get(kind, ""), kind
+    attrs["history"] = [*(attrs.get("history") or ()), call]
+    return type(patch)(data, patch.coords, patch.dims, attrs)
 
 
 # ------------------------------------------------------------- responses

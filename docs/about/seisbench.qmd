@@ -16,7 +16,7 @@ seis does not port or run the models: SeisBench and PyTorch do. `seis.pick.seisb
 
 ## What SeisBench is given
 
-SeisBench filters, resamples and merges the stream it is given in place. `pick()` and `characteristic()` hand it an ObsPy stream of their own, with copies of the samples, so that the waveforms you pass stay as they are. To call a model directly, pass `spool.to_obspy()`.
+SeisBench changes the stream it is given: it filters, resamples and merges it in place. `pick()` and `characteristic()` hand it an ObsPy stream of their own, with copies of the samples, so that the waveforms you pass stay as they are. To call a model directly, pass `spool.to_obspy()`.
 
 ## Validation
 

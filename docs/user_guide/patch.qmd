@@ -166,8 +166,8 @@ velocity
 ```{python}
 import seis.waveform as wf
 
-back_azimuth = {"IU.ANMO": 57.1, "IU.COLA": 231.4}  # degrees
-zrt = wf.rotate(velocity, "NE->RT", back_azimuth=back_azimuth)
+zrt = wf.rotate(velocity, "NE->RT", back_azimuth={"BW.RJOB": 57.1})  # degrees
+zrt.get_array("seed_channel").to_pylist()
 ```
 
 `seis.core.geo.gps2dist_azimuth()` gives the back azimuth from the coordinates. Channels named 1, 2 and 3, or those of a sensor that is not aligned with north, are turned first, by the orientations in the inventory: `wf.rotate(velocity, "->ZNE", inventory=inv)`. Only the times that all components of a station cover are rotated; what has no partner is left out with a warning.

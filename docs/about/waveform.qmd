@@ -325,7 +325,7 @@ The processing is compared with ObsPy on the same records, in CI on Linux, macOS
 
 float32 records stay in float32, with a tolerance of 1e-6.
 
-On 9,779 records (74 million samples) of six [case studies](../case_studies/01-trona-california.qmd), detrending, integration and normalization gave the same bits as ObsPy's algorithms, and `chunk(time=None)` the records of `merge(-1)` in 13 of 16 files. In the other three it keeps 71 records for ObsPy's 45, where a digitizer states rates that differ in their last digits; 2,249 for 2,266, as it joins records whose clocks are up to a fifth of a sample apart, ObsPy up to a hundredth; and 5,679 for 5,665, where a file holds a record twice.
+On 9,779 records (74 million samples) of six [case studies](../case_studies/01-trona-california.qmd), removing the mean, integrating and normalizing gave the same bits as ObsPy, and removing a line the same within 2e-11 of the largest sample.
 
 Cross-correlation lags agree with an ObsPy loop over the same windows (`correlate_template` and the same cosine refinement) to 1e-15 s.
 

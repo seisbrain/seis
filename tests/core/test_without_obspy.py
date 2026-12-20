@@ -38,8 +38,6 @@ UNTIL_MIGRATED = {
     "seis.inventory._compile",
     "seis.inventory._inventory",
     "seis.test",
-    "seis.waveform._core",
-    "seis.waveform._response",
 }
 #: Tools that compare seis with the original programs, ObsPy among them.
 COMPARISONS = ("seis.benchmark", "seis.test.reference")

@@ -8,7 +8,7 @@ The public namespaces, by task:
 |---|---|
 | `seis.read_inventory`, `seis.Inventory` | station metadata |
 | `seis.Patch`, `seis.Spool`, `seis.spool`, `seis.get_coord`, `seis.Coord` | n-D arrays with labelled dimensions and spools of them (networks, DAS), thin classes (`src/seis/_patch`) over the Rust crate `dasrust` with DASCore's names and semantics; DASCore is optional |
-| `seis.waveform` | cross-correlation, windows, clustering, dv/v |
+| `seis.waveform` | cross-correlation, windows, clustering, rotation of components, dv/v |
 | `seis.inventory` | StationXML and instrument responses |
 | `seis.io` | one reader and writer per kind of data |
 | `seis.taup` | travel times, ray parameters and angles of any seismic phase in spherical 1D models (TauP), and the tables and grids of first arrivals other programs take |
@@ -41,7 +41,7 @@ The programs:
 | PhaseNet and EQTransformer (SeisBench 0.13.0's inference without PyTorch: `model_pick`, `model_detection`, `model_characteristic`, `weights`) | `crates/seis-ml` | `seis.pick` | not vendored: PyPI `seisbench==0.13.0` (GPL-3.0) with CPU torch, installed locally for tests; the weights are downloaded, never vendored |
 | Octo (port of PyOcto 0.2.2) | `crates/seis-octo` | `seis.associate.octo` | not vendored; the PyPI package `pyocto==0.2.2` (MIT), installed locally for tests |
 | REAL (GitHub master 6435ace) | `crates/seis-real` | `seis.associate.real` | `vendor/real` (C, MIT); demo picks fetched by `scripts/build_reference.sh` |
-| Waveform processing (the kernels of ObsPy's `Trace` and `Stream` methods; all but two of them unused since patches replaced seis's streams) | `crates/seis-waveform` | `seis.waveform` | not vendored: ObsPy 1.5.2 (LGPL-3.0) and SciPy (BSD-3-Clause), run from Python as the oracle |
+| Waveform processing (the kernels of ObsPy's `Trace` and `Stream` methods: filters, windows, merging, resampling; patches process with dasrust) | `crates/seis-waveform` | `seis.waveform` | not vendored: ObsPy 1.5.2 (LGPL-3.0) and SciPy (BSD-3-Clause), run from Python as the oracle |
 | StationXML and instrument responses | `crates/seis-stationxml`, `crates/seis-response` | `seis.inventory` | not vendored: ObsPy 1.5.2 (LGPL-3.0), run from Python as the oracle |
 | Cross-correlation differential times and clustering (Detex's method) | `crates/seis-xcorr` | `seis.waveform` | not vendored: ObsPy 1.5.2 and SciPy, run from Python as the oracle |
 | dv/v measurements (stretching, MWCS, WCC, DTW) | `crates/seis-dvv` | `seis.waveform` | not vendored: SeisDvv.jl (MIT), run through Julia for the oracle tests (`SEIS_SEISDVV_PROJECT`) |

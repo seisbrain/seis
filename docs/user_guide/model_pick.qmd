@@ -147,12 +147,12 @@ An ObsPy stream gives a stream instead, with a trace for each output.
 
 ## Messy data
 
-Each patch of a spool is one contiguous record. Overlapping records of one channel merge where their samples agree. An instrument is the channels of one network, station and location code, so two location codes at one station are two instruments, each with its own picks. What SeisBench warns about comes as one [warning](basics.qmd#warnings) per kind:
+Each patch of a spool is one contiguous record. Overlapping records of one channel merge where their samples agree. Two location codes at one station are picked each on its own. Where one location has several instruments at the same time (`HH*` and `BH*`), one is read: that of the most components, then the fastest, then `HH` before `HN`. The others are read where it has no record. `spool.select(seed_channel="BH*")` before picking chooses another. What SeisBench warns about comes as one [warning](basics.qmd#warnings) per kind, and so does what is left out:
 
 - `ModelDataSkippedWarning`: parts shorter than the model's window (not annotated), and overlapping records that disagree (left out).
 - `ModelPreprocessingWarning`: a band-pass that reaches a record's Nyquist frequency (applied as a high-pass).
 - `ModelComponentsWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
-- `ChannelSkippedWarning`: channels without a channel code, whose component is not known (left out). Give a patch the coordinate `seed_channel`.
+- `ChannelSkippedWarning`: stations with several instruments of which one is read, channels sampled at 2 Hz or less, and channels without a channel code, whose component is not known. Give a patch the coordinate `seed_channel`.
 
 By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. Pass `strict=True` to annotate only where every component is recorded.
 

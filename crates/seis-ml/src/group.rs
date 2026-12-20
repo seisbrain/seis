@@ -1,5 +1,5 @@
 //! SeisBench's ``GroupingHelper`` with ``grouping="instrument"``: the
-//! traces of each instrument (``NET.STA.LOC``) are aligned to the sample
+//! traces of each instrument ([`TraceId::instrument`]) are aligned to the sample
 //! grid, the times some component covers are split into intervals,
 //! intervals shorter than a window are merged or dropped by SeisBench's
 //! greedy rule, and each interval becomes one [`Stretch`]: an array, and
@@ -622,7 +622,7 @@ mod tests {
         let ids = ids();
         let t = [tr(0, 0, 3), tr(1, 0, 3), tr(2, 0, 3)];
         let comp = comp_dict("ZNE", true);
-        assert_eq!(both_horizontals(&t, &ids, &comp, true), ["XX.A."]);
+        assert_eq!(both_horizontals(&t, &ids, &comp, true), ["XX.A..HH"]);
         assert!(both_horizontals(&t[..2], &ids, &comp, true).is_empty());
         assert!(both_horizontals(&t, &ids, &comp, false).is_empty());
     }

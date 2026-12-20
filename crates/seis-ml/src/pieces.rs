@@ -318,12 +318,6 @@ impl Long {
                 (r, of)
             })
             .collect();
-        stream::check_fourier_growth(
-            (records.iter().map(|(r, _)| r.span))
-                .filter(|s| s.sampling_rate != target && py_mod(s.sampling_rate, target) != 0.0)
-                .map(|s| (s.npts, s.sampling_rate)),
-            target,
-        )?;
         let mut resampled = Vec::with_capacity(records.len());
         for (k, (Record { span, dtype, .. }, _)) in records.iter().enumerate() {
             let rate = span.sampling_rate;
@@ -1277,7 +1271,7 @@ mod tests {
             let (.., notes, _) = run(&ids, &traces, &spec, &params, &RULES, longest).unwrap();
             assert!(notes.mismatching_records && notes.both_horizontals.is_empty());
             let (.., notes, _) = run(&ids, &traces[1..], &spec, &params, &RULES, longest).unwrap();
-            assert_eq!(notes.both_horizontals, ["XX.A."]);
+            assert_eq!(notes.both_horizontals, ["XX.A..HH"]);
         }
     }
 

@@ -15,7 +15,7 @@ use std::collections::{BinaryHeap, HashMap};
 use rayon::prelude::*;
 use seis_waveform::filter::{Band, Butterworth};
 use seis_waveform::merge::{self, Fill, MergeSpec, MergeTrace, Step, merge};
-use seis_waveform::time::{self, py_mod};
+use seis_waveform::time;
 
 use crate::error::{MlError, Result};
 use crate::group::Span;
@@ -36,16 +36,28 @@ pub struct TraceId {
 }
 
 impl TraceId {
-    /// ``NET.STA.LOC``, SeisBench's instrument key.
+    /// What is picked on its own: ``NET.STA.LOC`` and the channel code
+    /// without the component. (SeisBench's key is ``NET.STA.LOC``, so that
+    /// channels of two instruments there overwrite each other.)
     #[must_use]
     pub fn instrument(&self) -> String {
-        format!("{}.{}.{}", self.network, self.station, self.location)
+        let mut id = self.dotted();
+        if !self.channel.is_empty() {
+            id.pop();
+        }
+        id
     }
 
     /// ``NET.STA.LOC.CHA``, ObsPy's ``trace.id``.
     #[must_use]
     pub fn dotted(&self) -> String {
-        format!("{}.{}", self.instrument(), self.channel)
+        let Self {
+            network,
+            station,
+            location,
+            channel,
+        } = self;
+        format!("{network}.{station}.{location}.{channel}")
     }
 
     /// The last character of ``NET.STA.LOC.CHA`` (``trace.id[-1]``), the
@@ -315,35 +327,6 @@ fn cleanup_mixed<'a>(traces: Vec<Trace<'a>>, ids: &[TraceId]) -> Result<Vec<Trac
     Ok(out)
 }
 
-/// How many times its traces' samples Fourier resampling may give one call
-/// beyond [`crate::MAX_SAMPLES`]: far above any real rate change (1 Hz to
-/// 100 Hz is 100), far below what tiny inputs at absurd rates ask for.
-pub const MAX_GROWTH: f64 = 1000.0;
-
-/// Refuses Fourier resampling that would give more than
-/// [`crate::MAX_SAMPLES`] samples and more than [`MAX_GROWTH`] times the
-/// samples resampled: what bounds a call whose traces are resampled in
-/// parallel, each within the limit of one trace. `traces` are the
-/// (samples, rate) of the traces resampled to `target` Hz.
-pub fn check_fourier_growth(
-    traces: impl IntoIterator<Item = (usize, f64)>,
-    target: f64,
-) -> Result<()> {
-    let (mut given, mut made) = (0.0_f64, 0.0_f64);
-    for (n, rate) in traces {
-        given += n as f64;
-        made += n as f64 * target / rate;
-    }
-    if made > crate::MAX_SAMPLES as f64 && made > MAX_GROWTH * given {
-        return Err(MlError::input(format!(
-            "resampling to {target} Hz gives {made:.0} samples from {given:.0}: more \
-             than {} in all and {MAX_GROWTH} times as many",
-            crate::MAX_SAMPLES
-        )));
-    }
-    Ok(())
-}
-
 /// The model's band-pass, if it has one.
 fn butterworth(spec: &ModelSpec) -> Option<Butterworth> {
     spec.filter.map(|f| Butterworth {
@@ -394,13 +377,6 @@ pub fn preprocess(
     notes: &mut Notes,
 ) -> Result<()> {
     let target = spec.sampling_rate;
-    check_fourier_growth(
-        traces
-            .iter()
-            .filter(|t| t.sampling_rate != target && py_mod(t.sampling_rate, target) != 0.0)
-            .map(|t| (t.data.len(), t.sampling_rate)),
-        target,
-    )?;
     let results: Vec<Result<(bool, bool)>> = traces
         .par_iter_mut()
         .enumerate()
@@ -540,7 +516,7 @@ mod tests {
     #[test]
     fn ids() {
         let a = id("A", "HHZ");
-        assert_eq!(a.instrument(), "XX.A.");
+        assert_eq!(a.instrument(), "XX.A..HH");
         assert_eq!(a.component(), 'Z');
         assert_eq!(a.dotted(), "XX.A..HHZ");
         let b = TraceId {
@@ -670,34 +646,5 @@ mod tests {
         bad[0].sampling_rate = 1.5;
         let e = preprocess(&mut bad, &spec, true, &mut notes).unwrap_err();
         assert!(e.to_string().contains("trace 0"), "{e}");
-    }
-
-    #[test]
-    fn fourier_resampling_is_bounded_in_all() {
-        // Each trace's 1.5e9 new samples are below the limit, both together
-        // are not, from 2 samples: refused before any is resampled.
-        let spec = crate::tests::phasenet_spec();
-        let mut t = vec![tr(0, 0, vec![1.0]), tr(1, 0, vec![1.0])];
-        for x in &mut t {
-            x.sampling_rate = 100.0 / 1.5e9;
-        }
-        let e = preprocess(&mut t, &spec, true, &mut Notes::default()).unwrap_err();
-        assert!(e.to_string().contains("more than"), "{e}");
-        assert_eq!(t[0].data.len(), 1);
-    }
-
-    #[test]
-    fn network_days_resample_in_one_call() {
-        // A day of 100 three-component stations at 40 Hz to 100 Hz: 2.6e9
-        // samples, beyond MAX_SAMPLES but 2.5 times the input.
-        let day = 86_400 * 40;
-        check_fourier_growth(std::iter::repeat_n((day, 40.0), 300), 100.0).unwrap();
-        // and at 1 Hz (LH), 100 times
-        check_fourier_growth(std::iter::repeat_n((86_400, 1.0), 30_000), 100.0).unwrap();
-        // a lone tiny trace may ask as much as one trace may have
-        check_fourier_growth([(1, 1e-7)], 100.0).unwrap();
-        // many may not
-        let e = check_fourier_growth(std::iter::repeat_n((1, 1e-7), 1000), 100.0);
-        assert!(e.unwrap_err().to_string().contains("1000 times as many"));
     }
 }

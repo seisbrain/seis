@@ -9,6 +9,10 @@ use seis_waveform::window::Window;
 
 use crate::error::{MlError, Result};
 
+/// How many times its samples a record may be resampled to: 100 Hz from
+/// 0.1 Hz. A few kilobytes at a rate near 0 would make gigabytes otherwise.
+pub const MAX_GROWTH: f64 = 1000.0;
+
 /// What resampling one trace did.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resampled {
@@ -130,9 +134,10 @@ pub(crate) fn check(npts: usize, sampling_rate: f64, target: f64) -> Result<bool
         )));
     }
     let samples = npts as f64 * target / sampling_rate;
-    if samples > crate::MAX_SAMPLES as f64 {
+    if target > MAX_GROWTH * sampling_rate || samples > crate::MAX_SAMPLES as f64 {
         return Err(MlError::input(format!(
-            "resampling {npts} samples from {sampling_rate} Hz to {target} Hz gives {samples:.0}, more than {}",
+            "resampling {npts} samples from {sampling_rate} Hz to {target} Hz gives {samples:.0}: \
+             more than {MAX_GROWTH} times as many, or than {}",
             crate::MAX_SAMPLES
         )));
     }
@@ -347,8 +352,13 @@ mod tests {
         assert!(r.one_sample);
         assert_eq!(r.data.len(), 1);
         assert_eq!(fourier(&[], 1.0, 2.0, 0), Vec::<f64>::new());
-        let e = resample(&x, 1e-6, 100.0, true).unwrap_err();
-        assert!(e.to_string().contains("more than"), "{e}");
+        // At most 1000 times as many, however few they are.
+        let r = resample(&x[..1], 0.1, 100.0, true).unwrap().unwrap();
+        assert_eq!(r.data.len(), 1000);
+        let e = resample(&x[..1], 0.099, 100.0, true).unwrap_err();
+        assert!(e.to_string().contains("more than 1000 times"), "{e}");
+        let e = check(crate::MAX_SAMPLES, 99.98, 100.0).unwrap_err();
+        assert!(e.to_string().contains("or than 2147483648"), "{e}");
         // An odd number of samples, both ways.
         for (from, to, n) in [(100.0, 30.0, 90), (30.0, 100.0, 1000)] {
             let r = resample(&x[..301], from, to, true).unwrap().unwrap();

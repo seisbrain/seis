@@ -263,12 +263,17 @@ fn found(c: &Case, ann: &[seis_ml::Annotation]) -> Vec<Row> {
     rows(c, &found)
 }
 
+/// What SeisBench's results name.
+fn station(id: &TraceId) -> String {
+    format!("{}.{}.{}", id.network, id.station, id.location)
+}
+
 /// Picks and detections, whose trace is the position of an id, as rows.
 fn rows(c: &Case, found: &[classify::Found]) -> Vec<Row> {
     let rows = found
         .iter()
         .map(|f| {
-            let inst = c.ids[f.trace].instrument();
+            let inst = station(&c.ids[f.trace]);
             let r = c.rules[f.rule];
             match r.kind {
                 Kind::Pick => {
@@ -320,7 +325,7 @@ fn check(c: &Case, parallel: bool) {
         out.annotations.iter().zip(&c.annotations).enumerate()
     {
         let what = format!("{} annotation {k}", c.name);
-        assert_eq!(c.ids[a.id].instrument(), *inst, "{what}");
+        assert_eq!(station(&c.ids[a.id]), *inst, "{what}");
         assert_eq!(a.label, *label, "{what}");
         assert_eq!(a.start, *start, "{what}: start");
         assert_eq!(a.sampling_rate, *sr, "{what}");
@@ -352,7 +357,7 @@ fn check(c: &Case, parallel: bool) {
         .annotations
         .iter()
         .map(|(inst, label, start, sr, data)| seis_ml::Annotation {
-            id: c.ids.iter().position(|i| i.instrument() == *inst).unwrap(),
+            id: c.ids.iter().position(|i| station(i) == *inst).unwrap(),
             label: *label,
             start: *start,
             sampling_rate: *sr,

@@ -18,8 +18,8 @@ from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core._params import reject_unknown
 from seis.core.select import NSLC
-from seis.pick import _catalog as C
 from seis.pick import weights as W
+from seis.pick._channels import lanes_for, lanes_for_seisbench
 from seis.warnings import (
     ModelComponentsWarning,
     ModelDataSkippedWarning,
@@ -201,7 +201,6 @@ def _settings(model: str, weights, function: str, kind: str, params, stream):
         _check_detection(model, entry["labels"])
     allowed = _ANNOTATE + _thresholds(kind, entry["labels"])
     given = _check(_keywords(function, params, allowed))
-    lanes = usable_lanes(stream)
     rate, n = entry["sampling_rate"], entry["in_samples"]
     values = {k: given.get(k, entry["defaults"].get(k)) for k in allowed}
     overlap, blinding = values["overlap"], tuple(values["blinding"])
@@ -216,22 +215,8 @@ def _settings(model: str, weights, function: str, kind: str, params, stream):
             f"blinding must be at most the window's {n / rate:g} s at each end, "
             f"got {blinding[0]:g} s and {blinding[1]:g} s"
         )
+    lanes = lanes_for(entry, values, stream)
     return W._network(model, name), entry, values, lanes
-
-
-def usable_lanes(stream) -> _lanes.Lanes:
-    """The lanes of `stream` whose component a model can tell, with a word on
-    the others."""
-    if isinstance(stream, np.ndarray):
-        raise TypeError(
-            "the waveforms are an array: the functions on arrays, such as "
-            "model_pick_arrays(), take windows of data"
-        )
-    lanes = _lanes.lanes(stream)
-    C.warn_unnamed(lanes)
-    lanes = lanes.take(lanes.channel != "")
-    lanes.check_codes(range(len(lanes)))
-    return lanes
 
 
 def _pipeline(entry: dict, values: dict) -> dict:
@@ -444,7 +429,7 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
 def _seisbench_detections(model, stream, kwargs: dict) -> pd.DataFrame:
     """A SeisBench model's detections of `stream`, as a table."""
     _sb()._require_seisbench()
-    output = model.classify(_sb()._plain(usable_lanes(stream)), **kwargs)
+    output = model.classify(_sb()._plain(lanes_for_seisbench(model, stream)), **kwargs)
     detections = getattr(output, "detections", None)
     if detections is None:
         raise ValueError(f"{type(model).__name__} has no detection output")
@@ -546,9 +531,9 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     stream : obspy.Stream, Patch or Spool
         Raw waveforms, any rate and any number of stations: a stream, or a
         `seis.Patch` or `seis.Spool` (anything `seis.spool()` reads, such as
-        the path of a miniSEED file). Each instrument (the channels of one
-        ``NET.STA.LOC``) is picked on its own. Traces are split at gaps
-        (masked samples); overlaps are merged.
+        the path of a miniSEED file). Each ``NET.STA.LOC`` is picked on its
+        own, at each time from one instrument (see `Notes`). Traces are split
+        at gaps (masked samples); overlaps are merged.
     model : str or seisbench.models.WaveformModel
         ``"phasenet"`` or ``"eqtransformer"``, run by seis without PyTorch;
         or a SeisBench model object, run by SeisBench (and PyTorch, the
@@ -614,14 +599,24 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
         For stations with both 1 and N (or 2 and E) components, taken as
         one instrument.
     ChannelSkippedWarning
-        For channels without a channel code, whose component is not known
-        (left out).
+        For channels left out: those without a channel code, whose component
+        is not known, those sampled at 2 Hz or less, in which the models find
+        nothing, and all but one instrument where a station has several.
 
     The first three are what SeisBench warns about. There is one warning per
     kind and call.
 
     Notes
     -----
+    Channels of other components (``LOG``) are not read. Where a station has
+    records of several instruments (the channel code without its last letter,
+    such as ``HH`` and ``BH``) at the same time, one is read: that of the most
+    components, then the one sampled fastest (from the model's rate on all are
+    alike), then a high-gain one (``HH`` before ``HN``), then the first by code,
+    decided once for a station from all of its records. The others are read
+    where it has no record, or one shorter than the model's window. To choose
+    otherwise, select before picking: ``spool.select(seed_channel="BH*")``.
+
     A record whose rate is no whole multiple of the model's (40 or 125 Hz for
     100 Hz) is cut at its end, by less than a second, to a whole number of
     samples at that rate, so that its picks do not depend on its last sample
@@ -704,7 +699,8 @@ def model_detection(
 
     Notes
     -----
-    Records of other rates and drifting clocks as in `model_pick()`.
+    Several instruments, records of other rates and drifting clocks as in
+    `model_pick()`.
 
     Examples
     --------
@@ -774,10 +770,10 @@ def model_characteristic(
 
     Notes
     -----
-    Records of other rates and drifting clocks as in `model_pick()`: the
-    probabilities of a record that is cut end with it. An unbroken stretch has
-    one even step from its first to its last sample, also over files of
-    several rates.
+    Several instruments, records of other rates and drifting clocks as in
+    `model_pick()`: the probabilities of a record that is cut end with it. An
+    unbroken stretch has one even step from its first to its last sample, also
+    over files of several rates.
 
     Examples
     --------

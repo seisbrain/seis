@@ -33,11 +33,8 @@ BOUNDARY = {"seis.core._frozen", "seis.core._obspy"}
 UNTIL_MIGRATED = {
     "seis.examples",
     "seis.examples._synthetic",
-    "seis.greens._source",
-    "seis.greens._synth",
     "seis.inventory._compile",
     "seis.inventory._inventory",
-    "seis.test",
 }
 #: Tools that compare seis with the original programs, ObsPy among them.
 COMPARISONS = ("seis.benchmark", "seis.test.reference")
@@ -103,7 +100,7 @@ for name in (
     "taup.compat", "citations", "warnings", "exceptions", "associate.octo",
     "associate.octo.compat", "associate.real", "associate.real.compat",
     "locate.growclust", "locate.hypodd", "locate.hypoinverse",
-    "locate.nonlinloc", "source", "source.hash",
+    "locate.nonlinloc", "source", "source.hash", "greens", "test",
 ):
     importlib.import_module(f"seis.{name}")
 
@@ -115,7 +112,7 @@ import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
-from seis import citations, core, locate, taup
+from seis import citations, core, greens, locate, taup
 
 tmp = Path(sys.argv[1])
 model = tmp / "model.csv"
@@ -132,6 +129,16 @@ assert len(nll.locate(tables, stations, model).origins) > len(tables.origins)
 dt = locate.catalog_differential_times(located)
 hdd.relocate(located, stations, model, differential_times=dt)
 grow.relocate(located, stations, model, differential_times=dt)
+
+store = greens.wholespace.compute(
+    vp=6000.0, vs=3500.0, density=2700.0, source_depths=[5000.0, 15000.0],
+    distances=[0.0, 80000.0], sampling_rate=2.0, duration=60.0,
+)
+source = greens.source(40.0, -120.0, 9000.0, "2024-01-01", force=[0.0, 0.0, -1e9])
+records = greens.seismograms(store, source, stations, interpolation="nearest")
+assert len(records) == len(core.stations.station_table(stations))
+event = mechanisms.select(mechanisms.events["event_id"][:1])
+greens.basis_seismograms(store, event, stations, interpolation="nearest")
 
 picks = tables.picks.drop(columns="event_id")
 speeds = 6000.0, 3500.0

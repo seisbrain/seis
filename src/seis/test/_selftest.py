@@ -600,12 +600,10 @@ def _check_hash(data: _Data) -> str:
 
 
 def _check_isola(data: _Data) -> str:
-    import obspy
     import pandas as pd
-    from obspy.core.event import Catalog, Event, Origin
 
     import seis.source.isola as isola
-    from seis import examples, greens, source
+    from seis import core, examples, greens, source
     from seis.greens import hspec96
 
     model = pd.DataFrame(
@@ -636,13 +634,13 @@ def _check_isola(data: _Data) -> str:
         duration=100.0,
         lead=8.0,  # traces that start before the origin time, as the window does
     )
-    t0 = obspy.UTCDateTime(2024, 1, 1)
+    event = {"event_id": ["event"], "time": ["2024-01-01"], "depth": [8000.0]}
+    event |= {"latitude": [0.0], "longitude": [0.0]}
     truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
-    src = greens.source(0.0, 0.0, 8000.0, t0, moment_tensor=truth)
+    src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
     spool = greens.seismograms(store, src, stations, quantity="velocity")
-    event = Event(origins=[Origin(latitude=0.0, longitude=0.0, depth=8000.0, time=t0)])
     out = isola.moment_tensors(
-        Catalog([event]),
+        core.EventTables(events=pd.DataFrame(event)),
         stations,
         None,
         spool,
@@ -656,15 +654,13 @@ def _check_isola(data: _Data) -> str:
         n_samples=100,
         n_bootstrap=5,
     )
-    fms = out[0].focal_mechanisms
-    _expect(len(fms) == 1, f"{len(fms)} moment tensors")
-    mt = fms[0].moment_tensor
-    centroid = mt.derived_origin_id.get_referred_object()
-    plane = fms[0].nodal_planes.nodal_plane_1
-    angle = float(
-        source.kagan_angle(30.0, 60.0, 90.0, plane.strike, plane.dip, plane.rake)
-    )
-    _expect(centroid.depth == 8000.0, f"centroid at {centroid.depth:.0f} m")
+    mechanisms = out.focal_mechanisms
+    _expect(len(mechanisms) == 1, f"{len(mechanisms)} moment tensors")
+    (mt,) = mechanisms["moment_tensor"].iloc[0]
+    plane = mechanisms[["strike_1", "dip_1", "rake_1"]].iloc[0]
+    angle = float(source.kagan_angle(30.0, 60.0, 90.0, *plane))
+    depth = out.origins.set_index("resource_id")["depth"][mt.derived_origin_id.id]
+    _expect(depth == 8000.0, f"centroid at {depth:.0f} m")
     _expect(angle < 5.0, f"the tensor {angle:.1f} deg from the truth")
     _expect(
         mt.variance_reduction > 99.0,

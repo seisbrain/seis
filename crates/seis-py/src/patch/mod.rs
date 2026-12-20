@@ -10,6 +10,7 @@
 //! number of threads seis's would have.
 
 mod engine;
+mod join;
 mod spool;
 mod values;
 

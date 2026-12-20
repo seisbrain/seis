@@ -76,7 +76,7 @@ for ax in axes[-1]:
     ax.set_xlabel("Time after the origin (s)")
 ```
 
-`sources` is a `greens.source(...)`, an ObsPy `Event` (its moment tensor, or a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid), or a list or `Catalog` of them, whose seismograms are summed. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
+`sources` is a `greens.source(...)`, a catalog or event tables, as every program takes them (an event's moment tensor, or a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid), or a list of them; the seismograms of all are summed. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
 
 | Keyword | Meaning |
 |---|---|

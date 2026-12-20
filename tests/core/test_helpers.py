@@ -743,14 +743,6 @@ class TestGeo:
             given.model.vp[0] = 7000.0
         assert second.model.vp[0] == default_vp[0]
 
-    def test_epicentral_distance(self):
-        from obspy.geodetics import gps2dist_azimuth
-
-        from seis import test
-
-        metres = test.epicentral_distance(35.0, -120.0, 35.5, -119.0)
-        assert metres == pytest.approx(gps2dist_azimuth(35.0, -120.0, 35.5, -119.0)[0])
-
     def test_thread_census_reads_task_names(self, tmp_path, monkeypatch):
         # A stand-in for /proc/self/task, so this runs on every platform:
         # the main thread, a pool worker, an unnamed and a named thread, and

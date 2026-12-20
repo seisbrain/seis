@@ -16,7 +16,7 @@ import pandas as pd
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._keys import pydantic_schema
-from seis.core._lanes import Lanes
+from seis.core._lanes import MOTION, Lanes
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
@@ -288,6 +288,7 @@ def records(
     noise_duration: float | None,
     datum: float | None,
     receiver_depth: float | None,
+    motion: str,
     missing_waveforms: list,
     missing_stations: list,
     split_stations: list,
@@ -309,7 +310,9 @@ def records(
     whose window is covered but not the noise before it, to
     ``missing_noise``. Without a ``noise_duration``, the station that
     cuts the others' noise to less than they have is added to
-    ``short_noise``.
+    ``short_noise``. Patches that state other units than those of
+    ``motion`` are refused, as are used channels of one patch with the same
+    codes.
     """
     if settings is not None:
         wanted = list(zip(settings["network"], settings["station"], strict=True))
@@ -354,7 +357,11 @@ def records(
             f"noise_duration={noise_duration} s is {round(noise_duration * rate)} "
             f"sample(s) at {rate} Hz: the noise covariance needs 2 or more"
         )
-    ids = pd.DataFrame(lanes.codes([k for _, (*_, trio) in chosen for k, *_ in trio]))
+    taken = [k for _, (*_, trio) in chosen for k, *_ in trio]
+    lanes.check_codes(taken)
+    advice = f'give the motion of the records (now motion="{motion}")'
+    lanes.check_units(taken, (MOTION[motion],), advice)
+    ids = pd.DataFrame(lanes.codes(taken))
     at = np.full(len(ids), origin_ns, dtype="datetime64[ns]")
     receivers = lookup.resolve(ids, at).reshape(-1, 3)
     # the three components must be at one position too

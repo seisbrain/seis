@@ -22,6 +22,9 @@ from seis._seis import patch as _bindings
 from seis.core._traces import split_traces
 from seis.core.select import NSLC
 
+#: The units of each motion of the ground, as patches state them.
+MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
+
 
 def same_rate(rates: np.ndarray, rate: float) -> np.ndarray:
     """Which of ``rates`` are ``rate``, but for their last digits (2e-6 of

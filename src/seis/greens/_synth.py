@@ -15,8 +15,10 @@ import xarray as xr
 from obspy.core.event import Event
 
 from seis._patch import Patch, Spool, get_coord
+from seis._patch._patch import channel_patch
 from seis.citations import cite
 from seis.core import _warn
+from seis.core._lanes import MOTION
 from seis.core._params import Defaults
 from seis.greens._source import (
     FORCE_ELEMENTS,
@@ -42,8 +44,6 @@ DEFAULTS = Defaults(
 """The defaults of `seismograms` and `seismograms_arrays` keywords left None."""
 
 _SLOTS = {name: i for i, name in enumerate(MOMENT_COMPONENTS + FORCE_COMPONENTS)}
-#: The quantities, and the units of each.
-_QUANTITIES = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
 _ELEMENTS = TENSOR_ELEMENTS + FORCE_ELEMENTS
 
 
@@ -662,7 +662,7 @@ def seismograms(
     spool = greens.seismograms(store, src, stations, quantity="velocity")
     ```
     """
-    quantity = _option("quantity", quantity, _QUANTITIES)
+    quantity = _option("quantity", quantity, MOTION)
     components = _option("components", components, ("ZNE", "ZRT"))
     interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
     prefix = DEFAULTS["channel_prefix"] if channel_prefix is None else channel_prefix
@@ -696,31 +696,21 @@ def seismograms(
         sampling_rate=sampling_rate,
         interpolation=interpolation,
     )
-    attrs = {"data_units": _QUANTITIES[quantity], "data_type": quantity}
+    step = 1.0 / out["sampling_rate"]
     codes = table[["network", "station", "location"]].to_dict("records")
     channels = [prefix + name for name in components]
     return Spool(
-        _channels(
+        channel_patch(
             out["data"][g, :, :n],
-            reference + float(out["start"][g]),
-            1.0 / out["sampling_rate"],
-            {name: [code] * len(channels) for name, code in codes[g].items()}
-            | {"seed_channel": channels},
-            attrs,
+            get_coord(
+                start=reference + float(out["start"][g]), step=step, shape=int(n)
+            ),
+            codes[g] | {"seed_channel": channels},
+            data_units=MOTION[quantity],
+            data_type=quantity,
         )
         for g, n in enumerate(out["n"])
     )
-
-
-def _channels(data: np.ndarray, start, dt: float, labels: dict, attrs: dict) -> Patch:
-    """A patch of channels, the rows of ``data``, sampled every ``dt`` s from
-    the time ``start``; ``labels``: the coordinates along them."""
-    coords = {
-        "channel": np.arange(len(data)),
-        "time": get_coord(start=start, step=dt, shape=data.shape[-1]),
-        **{name: ("channel", values) for name, values in labels.items()},
-    }
-    return Patch(data, coords, ("channel", "time"), attrs)
 
 
 def _array(value, name: str, n: int | None = None) -> np.ndarray:
@@ -812,7 +802,7 @@ def seismograms_arrays(
         of each group, int64), ``group`` (the group labels, sorted),
         ``sampling_rate`` (Hz) and ``components`` (str).
     """
-    quantity = _option("quantity", quantity, _QUANTITIES)
+    quantity = _option("quantity", quantity, MOTION)
     components = _option("components", components, ("ZNE", "ZRT"))
     interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
     if moment_tensor is None and force is None:
@@ -989,7 +979,7 @@ def basis_seismograms_arrays(
         of each receiver's first sample after the origin time, s),
         ``elements``, ``components`` and ``sampling_rate``.
     """
-    quantity = _option("quantity", quantity, _QUANTITIES)
+    quantity = _option("quantity", quantity, MOTION)
     components = _option("components", components, ("ZNE", "ZRT"))
     interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
     per_receiver = (source_depth, receiver_depth, distance, azimuth)
@@ -1170,7 +1160,7 @@ def basis_seismograms(
         },
         attrs={
             "origin_time": str(time),
-            "quantity": _option("quantity", quantity, _QUANTITIES),
+            "quantity": _option("quantity", quantity, MOTION),
             "sampling_rate": float(out["sampling_rate"]),
         },
     )
@@ -1202,4 +1192,5 @@ def point_traces(
     names = MOMENT_COMPONENTS + FORCE_COMPONENTS
     start = obspy.UTCDateTime(0) + float(out["t0"])
     labels = {"channel": [names[s] for s in out["slots"]]}
-    return _channels(out["data"], start, dt, labels, {"data_type": "displacement"})
+    time = get_coord(start=start, step=dt, shape=out["data"].shape[-1])
+    return channel_patch(out["data"], time, labels, data_type="displacement")

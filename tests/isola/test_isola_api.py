@@ -6,6 +6,7 @@ from __future__ import annotations
 import warnings
 
 import numpy as np
+import obspy
 import pandas as pd
 import pytest
 from isola_helpers import (
@@ -778,7 +779,7 @@ def _records(traces, inventory, missing, split=None, **kw):
         split_stations=[] if split is None else split,
         missing_noise=missing,
         short_noise=[],
-        **({"noise": False, "noise_duration": None} | kw),
+        **({"noise": False, "noise_duration": None, "motion": "velocity"} | kw),
     )
 
 
@@ -786,8 +787,6 @@ def test_noise_records():
     """The noise before the window: ``noise_duration``, else as much as
     the components and stations all have, from one to four windows; the
     last samples before each window, aligned."""
-    import obspy
-
     from seis.core.stations import StationLookup
     from seis.source.isola import _catalog as C
 
@@ -835,6 +834,7 @@ def test_noise_records():
             noise_duration=noise_duration,
             datum=0.0,
             receiver_depth=None,
+            motion="velocity",
             missing_waveforms=[],
             missing_stations=[],
             split_stations=[],
@@ -945,7 +945,10 @@ def test_patches_spools_and_files_give_the_same_tensor(tmp_path):
     assert np.linalg.norm(want - TRUTH) < 0.02 * np.linalg.norm(TRUTH)
     assert channels == [tr.id for tr in stream]
     other = {"another event": stream[:0], event.resource_id.id: patches}
-    for given in (seis.spool(stream), patches, other):
+    # a log channel as obspy.read() gives it, and one of numbers: not read
+    stats = dict(network="XX", station="A", channel="LOG", sampling_rate=0.0)
+    logs = [obspy.Trace(np.array(x), stats) for x in ([b"a", b"b"], [1, 2])]
+    for given in (seis.spool(stream), patches, other, [*logs, *stream]):
         tensor, ids = result(given)
         np.testing.assert_array_equal(tensor, want)
         assert ids == channels
@@ -983,6 +986,25 @@ def test_records_of_a_patch():
     np.testing.assert_allclose(rec.start, [0.3], atol=1e-12)
     first = np.array([1000.0, 2000.0, 0.0]) + 10
     np.testing.assert_array_equal(rec.data[0], first[:, None] + np.arange(200))
+    # (of the units a patch states, and of codes that name one channel)
+    stated = patch.update_attrs(data_units="m/s")
+    assert _records(stated, STATIONS.iloc[:1], missing) is not None
+    for units, right, motion in (
+        ("m/s", "m", "displacement"),
+        ("m", "m/s", "velocity"),
+    ):
+        with pytest.raises(ValueError, match=rf"not in {right}: .*{motion}"):
+            _records(
+                patch.update_attrs(data_units=units),
+                STATIONS.iloc[:1],
+                missing,
+                motion=motion,
+            )
+    labels["seed_channel"] = ("channel", ["HHE", "HHZ", "HHZ"])
+    twice = seis.Patch(patch.data, labels, ("channel", "time"))
+    north = patch.select(seed_channel="HHN")
+    with pytest.raises(ValueError, match=r"codes XX\.A\.\.HHZ"):
+        _records([twice, north], STATIONS.iloc[:1], missing)
 
 
 def test_gaps_and_the_first_instrument():

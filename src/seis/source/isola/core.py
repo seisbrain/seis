@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import Any
 
@@ -702,11 +703,12 @@ def moment_tensors(
     skipped: list[str] = []
     mode = DEFAULTS.value("mode", engine.get("mode"))
     events = []
-    shared = None if isinstance(stream, Mapping) else _lanes.lanes(stream)
+    lanes_of = partial(_lanes.lanes, components=C.COMPONENTS)
+    shared = None if isinstance(stream, Mapping) else lanes_of(stream)
     for origin in C.rows_of(refs):
         rec = C.records(
             origin.event_id,
-            _lanes.lanes(stream.get(origin.event_id, [])) if shared is None else shared,
+            lanes_of(stream.get(origin.event_id, [])) if shared is None else shared,
             lookup,
             settings,
             int(origin.time.value),
@@ -718,6 +720,7 @@ def moment_tensors(
             noise_duration=opts["noise_duration"],
             datum=datum,
             receiver_depth=receiver_depth,
+            motion=motion_name,
             missing_waveforms=missing_waveforms,
             missing_stations=missing_stations,
             split_stations=split_stations,

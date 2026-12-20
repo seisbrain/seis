@@ -423,14 +423,7 @@ class Spool(Processing):
         ValueError
             For a trace that no patch can hold, by its codes.
         """
-        patches = []
-        for trace in _convert.obspy_parts(stream):
-            try:
-                patches.append(Patch.from_obspy(trace))
-            except ValueError as e:
-                why = str(e).removeprefix("from_obspy: ")
-                raise ValueError(f"from_obspy: {trace.id}: {why}") from None
-        return cls(patches)
+        return cls(_convert.patches_of(Patch, stream))
 
     def __eq__(self, other) -> bool:
         """Whether the two hold equal patches in the same order, as DASCore

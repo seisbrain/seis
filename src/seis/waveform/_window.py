@@ -503,7 +503,9 @@ def _window(
     # distance from a source, and an attr goes before a coordinate in
     # `Spool.select()`)
     cut_before = any(w <= coords.keys() for w in (_AT_PICK, _OF_CLUSTER))
-    own = {dim, *cut.attrs} | (set() if cut_before else coords.keys())
+    # (one `reference_time` is where `cluster()` counts from: it moves)
+    labels_kept = set() if cut_before else coords.keys() - {"reference_time"}
+    own = {dim, *cut.attrs} | labels_kept
     if taken := sorted(own.intersection(WINDOW)):
         raise ValueError(
             f"stream: {lanes.ids[k]} has its own {taken[0]!r}, a name that windows "

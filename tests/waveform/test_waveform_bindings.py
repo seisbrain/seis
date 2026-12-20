@@ -90,6 +90,12 @@ def test_keep_float32():
     )
 
 
+def test_sums_of_integers_do_not_overflow():
+    x = np.full(1000, 2**30, dtype=np.int32)
+    (out,) = rs.calculus_arrays([x], np.ones(1), "integrate")["arrays"]
+    np.testing.assert_array_equal(out, np.arange(1000) * 2.0**30)
+
+
 def test_other_outputs_are_moved():
     sos, _ = rs.butterworth_sos("lowpass", 100.0, freq=5.0)
     assert moved(sos)

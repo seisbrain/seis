@@ -466,8 +466,8 @@ class TestTimes:
         masked[0].data = np.ma.masked_array(masked[0].data, mask)
         found = wf.rotate(masked, "NE->RT", back_azimuth=40.0)
         whole = traces.rotate("NE->RT", 40.0)
-        lengths = sorted(patch.shape[1] for patch in found)
-        assert lengths == [100, 100, 250, 250]
+        found = found.to_obspy()
+        assert sorted(len(tr) for tr in found) == [100, 100, 250, 250]
         for tr in found:
             first = round((tr.stats.starttime - T0) * 100)
             (same_channel,) = whole.select(id=tr.id)

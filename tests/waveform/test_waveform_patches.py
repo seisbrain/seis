@@ -374,7 +374,7 @@ class TestThroughObsPy:
         picks = [w.get_array("reference_time")[0] for w in windows]
         moved = clusters.reference_time.values - np.array(picks)
         assert (np.abs(moved) <= np.timedelta64(300, "ms")).all()
-        # seis's own traces, and windows of windows
+        # (windows of windows)
         again = wf.trim_to(st, clusters, pre=0.5, post=1.5)
         assert len(again) == len(windows)
 
@@ -389,6 +389,9 @@ class TestThroughObsPy:
         tr.stats.window = {"reference_time": str(T0 + 2), "event_id": None, "note": 1}
         out = wf.cluster(tr)
         assert out.reference_time.values[0] == T0_NS + np.timedelta64(2, "s")
+        for waveforms in (tr, seis.spool(tr)):
+            [w] = wf.trim_to(waveforms, out, pre=1.0, post=2.0)
+            assert w.get_array("time")[0] == T0_NS + np.timedelta64(1, "s")
 
     def test_reference_times_that_are_none(self):
         for times in (np.array(["2024", "NaT"], "M8[ns]"), np.array([1.0, 2.0])):

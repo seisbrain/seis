@@ -149,8 +149,8 @@ def from_xarray(cls, array):
 
 
 def channels(patch, what: str):
-    """The samples of a patch as one row for each channel, the codes of each
-    row by ObsPy's names, and the evenly sampled time. ``what`` asks, in
+    """The codes of each channel of a patch by ObsPy's names, and the evenly
+    sampled time; `rows()` gives the samples of each. ``what`` asks, in
     errors."""
     others = tuple(dim for dim in patch.dims if dim != "time")
     if "time" not in patch.dims or len(others) > 1:
@@ -171,8 +171,12 @@ def channels(patch, what: str):
         raise ValueError(f"{what}: the time of the patch is not evenly sampled")
     if time.step_exact <= 0:
         raise ValueError(f"{what}: the times of the patch decrease")
-    rows = np.atleast_2d(patch.transpose(..., "time").data)
-    return rows, _bindings.read_codes(patch._raw), time
+    return _bindings.read_codes(patch._raw), time
+
+
+def rows(patch) -> np.ndarray:
+    """The samples of a patch, one row for each of its `channels()`."""
+    return np.atleast_2d(patch.transpose(..., "time").data)
 
 
 def start(time):
@@ -182,7 +186,7 @@ def start(time):
 
 def to_obspy(patch):
     obspy = import_obspy()
-    rows, header, time = channels(patch, "to_obspy")
+    header, time = channels(patch, "to_obspy")
     header["sampling_rate"] = float(1 / time.step_exact)
     if len(time):
         header["starttime"] = start(time)
@@ -192,7 +196,7 @@ def to_obspy(patch):
             continue
         labels = coord.values
         if dim == "distance":
-            metres = _bindings.metres(coord.units)
+            metres = _bindings.scale(coord.units, "m")
             if metres is None:
                 raise ValueError(f"to_obspy: distance is in {coord.units}, no length")
             labels = labels * metres
@@ -206,7 +210,7 @@ def to_obspy(patch):
         windows = zip(times, *labels, strict=True)
         header["window"] = [dict(zip(names, w, strict=True)) for w in windows]
     traces = []
-    for k, row in enumerate(rows):
+    for k, row in enumerate(rows(patch)):
         own = {n: v[k] if isinstance(v, list) else v for n, v in header.items()}
         traces.append(obspy.Trace(data=np.array(row), header=own))
     return obspy.Stream(traces)
@@ -233,21 +237,29 @@ def _are_times(coord: Coord) -> bool:
     return coord.dtype.kind == "M" and not np.isnat(coord.values).any()
 
 
-def obspy_parts(stream):
-    """The traces of a stream (or a trace) as patches take them: cut at their
-    gaps (masked samples), and without the text of log channels."""
+def patches_of(cls, stream) -> list:
+    """A patch for each trace of a stream (or a trace), or for each stretch
+    between the gaps (masked samples) of one, at the times of the trace."""
     obspy = import_obspy()
+    patches = []
     for trace in [stream] if isinstance(stream, obspy.Trace) else stream:
-        if trace.data.dtype.kind in "SU":
+        if trace.data.dtype.kind in "SU":  # the text of a log channel
             continue
-        if not np.ma.isMaskedArray(trace.data):
-            yield trace
+        samples, gappy = trace.data, np.ma.isMaskedArray(trace.data)
+        if gappy:
+            stats, trace = trace.stats, obspy.Trace(samples.data)
+            trace.stats = stats  # (a copy can round the rate in its last digit)
+        try:
+            patch = cls.from_obspy(trace)
+        except ValueError as e:
+            why = str(e).removeprefix("from_obspy: ")
+            raise ValueError(f"from_obspy: {trace.id}: {why}") from None
+        if not gappy:
+            patches.append(patch)
             continue
-        # (of a new header: ObsPy's split adds a processing entry to its
-        # input's, and can round the rate of the parts in its last digit)
-        for part in obspy.Trace(trace.data, trace.stats.copy()).split():
-            part.stats.sampling_rate = trace.stats.sampling_rate
-            yield part
+        for part in np.ma.flatnotmasked_contiguous(samples):
+            patches.append(patch.select(time=(part.start, part.stop), samples=True))
+    return patches
 
 
 def from_obspy(cls, obj):

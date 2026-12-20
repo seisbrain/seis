@@ -94,6 +94,8 @@ class TestData:
     def test_masked_data_are_refused(self):
         with pytest.raises(ValueError, match="masked"):
             seis.Patch(np.ma.masked_less([1.0, 2.0], 1.5), {}, ("time",))
+        with pytest.raises(ValueError, match="masked"):
+            seis.Patch([np.ma.masked_less([1.0, 2.0], 1.5)], {}, ("channel", "time"))
 
     def test_lists_are_taken(self):
         assert seis.Patch([[1.0, 2.0]], {}, ("x", "time")).shape == (1, 2)

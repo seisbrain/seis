@@ -79,7 +79,8 @@ class Patch(Processing):
     _coords: Coords | None
 
     def __init__(self, data, coords, dims, attrs=None):
-        if isinstance(data, np.ma.MaskedArray):
+        rows = data if isinstance(data, list | tuple) else [data]
+        if any(map(np.ma.isMaskedArray, rows)):
             raise ValueError("data: masked samples are not supported; fill them first")
         data = np.asarray(data)
         dims = (dims,) if isinstance(dims, str) else tuple(dims)

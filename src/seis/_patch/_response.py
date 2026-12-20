@@ -81,35 +81,41 @@ def _options(
 
 
 class Channel(NamedTuple):
-    """A channel of a patch: its codes, samples, start (a ``UTCDateTime``) and
-    sampling interval (s)."""
+    """A channel of a patch: its codes, start (a ``UTCDateTime``) and sampling
+    interval (s)."""
 
     id: str
-    data: np.ndarray
     start: Any
     delta: float
 
 
-def _channels(patches, method: str) -> list[list[Channel]]:
-    """The channels of each patch. What cannot be taken of a `Spool` names its
-    patch; a list has one."""
+def _each(patches, read: Callable) -> list:
+    """What ``read`` gives of each patch. An error of one of a `Spool` names
+    it; a list has one."""
     found = []
     for k, patch in enumerate(patches):
         try:
-            if not patch.size:
-                raise ValueError(f"{method}: the patch has no samples")
-            rows, codes, time = _convert.channels(patch, method)
-            # (the interval of a trace of this patch, to the bit)
-            times = _convert.start(time), 1.0 / float(1 / time.step_exact)
-            ids = map(".".join, zip(*(codes[c] for c in _convert.CODES), strict=True))
-            found.append(
-                [Channel(name, x, *times) for name, x in zip(ids, rows, strict=True)]
-            )
+            found.append(read(patch))
         except (OSError, TypeError, ValueError) as error:
             if isinstance(patches, list):
                 raise
             raise _bindings.of_patch(k, error) from None
     return found
+
+
+def _channels(patches, method: str) -> list[list[Channel]]:
+    """The channels of each patch; no samples are read."""
+
+    def read(patch) -> list[Channel]:
+        if not patch.size:
+            raise ValueError(f"{method}: the patch has no samples")
+        codes, time = _convert.channels(patch, method)
+        # (the interval of a trace of this patch, to the bit)
+        times = _convert.start(time), 1.0 / float(1 / time.step_exact)
+        ids = map(".".join, zip(*(codes[c] for c in _convert.CODES), strict=True))
+        return [Channel(name, *times) for name in ids]
+
+    return _each(patches, read)
 
 
 # ------------------------------------------------- what patches do with them
@@ -124,7 +130,7 @@ def remove_response(patches, inventory, output, *, stages, **options) -> list:
     given = inventories(inventory)
     held = _channels(patches, "remove_response")
     hide = bool(stages.get(_STAGES[2], False))
-    out, motion = _deconvolved(list(chain(*held)), given, kernel, hide)
+    out, motion = _deconvolved(patches, list(chain(*held)), given, kernel, hide)
     said = sorted({"output": output, **options, **stages}.items())
     call = ",".join(f"{name}='{value}'" for name, value in said)
     # (with stages left in, a result is in none of the units of an output)
@@ -149,18 +155,21 @@ def remove_sensitivity(patches, inventory) -> list:
 
     given = inventories(inventory)
     held = _channels(patches, "remove_sensitivity")
-    responses, which, several = resolve(list(chain(*held)), given)
+    channels = list(chain(*held))
+    responses, which, several = resolve(channels, given)
+    gains = []
+    for k, one in zip(which, channels, strict=True):
+        value, units = _sensitivity(responses[k], one.id)
+        si, kind = _motion(units)
+        gains.append((value / si, kind))
     made, first = [], 0
-    for patch, own in zip(patches, held, strict=True):
-        rows, kinds = [], set()
-        for k, one in zip(which[first : first + len(own)], own, strict=True):
-            value, units = _sensitivity(responses[k], one.id)
-            si, kind = _motion(units)
-            rows.append(one.data / (value / si))
-            kinds.add(kind)
+    for patch, data in zip(patches, _each(patches, _convert.rows), strict=True):
+        own = gains[first : first + len(data)]
+        kinds = {kind for _, kind in own}
         kind = kinds.pop() if len(kinds) == 1 else ""
-        made.append(_made(patch, rows, kind, "remove_sensitivity()"))
-        first += len(own)
+        divided = [x / gain for x, (gain, _) in zip(data, own, strict=True)]
+        made.append(_made(patch, divided, kind, "remove_sensitivity()"))
+        first += len(data)
     warn("several", several, 4)
     return made
 
@@ -181,16 +190,20 @@ def _made(patch, rows: list, kind: str, call: str):
 
 
 def _deconvolved(
-    channels: list[Channel], inventories: list, options: dict, hide_mismatch: bool
+    patches,
+    channels: list[Channel],
+    inventories: list,
+    options: dict,
+    hide_mismatch: bool,
 ) -> tuple[list[np.ndarray], list[bool]]:
-    """The samples of each channel without its response, and whether it
-    records ground motion, in SI units. Warnings are attributed to the caller
-    of the method of the patch or spool."""
+    """The samples of each channel of the patches without its response, and
+    whether it records ground motion, in SI units. Warnings are attributed to
+    the caller of the method of the patch or spool."""
     from seis.inventory._compile import compile_any, resolve
     from seis.inventory._diagnostics import warn, warn_diagnostics
 
     responses, which, several = resolve(channels, inventories)
-    # Everything that can fail is checked before any samples are computed.
+    # What can fail without the samples does before any are read.
     no_gain: list[str] = []
     special = {}
     for i, one in enumerate(channels):
@@ -199,8 +212,9 @@ def _deconvolved(
     rest = [i for i in range(len(channels)) if i not in special]
     outs: list = [None] * len(channels)
     motion = [False] * len(channels)
+    data = list(chain(*_each(patches, _convert.rows)))
     for i, apply in special.items():
-        outs[i] = apply(channels[i].data)
+        outs[i] = apply(data[i])
     if rest:
         used = sorted({which[i] for i in rest})
         position = {k: j for j, k in enumerate(used)}
@@ -212,7 +226,7 @@ def _deconvolved(
         stages = options["start_stage"], options["end_stage"]
         res = _rs.remove_response_arrays(
             [
-                x if (x := channels[i].data).dtype in _READ else x.astype(np.float64)
+                x if (x := data[i]).dtype in _READ else x.astype(np.float64)
                 for i in rest
             ],
             compile_any(
@@ -279,15 +293,15 @@ def _sensitivity(response, name: str) -> tuple[float, str | None]:
         value, units = overall and overall.value, overall and overall.input_units
     if value is None:
         raise ValueError(f"{name}: the response has no instrument sensitivity")
+    if not (math.isfinite(value) and value):
+        raise ValueError(f"{name}: an instrument sensitivity of {value}")
     return float(value), units
 
 
 def _motion(units: str | None) -> tuple[float, str]:
     """What takes ground motion in ``units`` to SI (1e-9 for ``"NM/S"``), and
     which of `MOTION` it is; 1 and ``""`` for other units."""
-    length, per, rest = (units or "").lower().partition("/")
-    if metres := _bindings.metres(length or None):
-        for kind, si in MOTION.items():
-            if _bindings.same_units(f"m{per}{rest}", si):
-                return metres, kind
+    for kind, si in MOTION.items():
+        if units and (scale := _bindings.scale(units.lower(), si)):
+            return scale, kind
     return 1.0, ""

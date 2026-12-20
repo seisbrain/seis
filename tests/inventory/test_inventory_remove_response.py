@@ -363,6 +363,10 @@ def test_synthetic_polynomial_paths():
     plain = inventory_of(first, [response([pz(1), digitizer(2)], None)])
     with pytest.raises(ValueError, match="no instrument sensitivity"):
         ours(first, plain, "remove_sensitivity")
+    for value in (0.0, np.nan, np.inf):
+        rs[3].instrument_sensitivity.value = value
+        with pytest.raises(ValueError, match=f"HHZ: an instrument sens.* of {value}"):
+            ours(first, inventory_of(first, [rs[3]]), "remove_sensitivity")
 
 
 # --------------------------------------------------------------------------
@@ -449,11 +453,13 @@ def test_warnings_are_aggregated():
     [
         ("M/S", 1.0, "m/s", "velocity"),
         ("NM/S", 1e-9, "m/s", "velocity"),
+        ("nm s^-1", 1e-9, "m/s", "velocity"),
         ("M/S**2", 1.0, "m/s^2", "acceleration"),
         ("CM/SEC**2", 1e-2, "m/s^2", "acceleration"),
         ("M", 1.0, "m", "displacement"),
         ("PA", 1.0, "", ""),
-        (None, 1.0, "", ""),
+        ("M/M", 1.0, "", ""),
+        ("", 1.0, "", ""),
     ],
 )
 @pytest.mark.parametrize("read", [read_inventory, seis.read_inventory])
@@ -461,7 +467,7 @@ def test_sensitivity_in_si(units, si, data_units, data_type, read, tmp_path):
     """Ground motion in SI units, whatever units the sensitivity is for; its
     other units are not stated."""
     rs = [seismometer(1500.0)]
-    rs[0].instrument_sensitivity.input_units = units or "V"
+    rs[0].instrument_sensitivity.input_units = units
     st = stream_of(rs)
     inventory_of(st, rs).write(str(tmp_path / "i.xml"), format="STATIONXML")
     patch = seis.Patch.from_obspy(st)
@@ -470,6 +476,19 @@ def test_sensitivity_in_si(units, si, data_units, data_type, read, tmp_path):
     np.testing.assert_allclose(out.data[0], expected.data * si, rtol=1e-15)
     assert out == out.update_attrs(data_units=data_units, data_type=data_type)
     assert out.attrs["history"][-1] == "remove_sensitivity()"
+
+
+def test_a_missing_response_is_found_before_samples_are_read(tmp_path, monkeypatch):
+    def rows(patch):
+        raise AssertionError("samples were read")
+
+    st = stream_of([seismometer(1500.0)])
+    st.write(str(tmp_path / "a.mseed"), format="MSEED")
+    monkeypatch.setattr("seis._patch._convert.rows", rows)
+    spool = seis.spool(tmp_path / "a.mseed")
+    for method in METHODS:
+        with pytest.raises(ValueError, match="No matching response"):
+            getattr(spool, method)(obspy.Inventory())
 
 
 def test_sensitivities_of_two_kinds_have_no_units():

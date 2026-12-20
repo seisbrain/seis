@@ -160,6 +160,16 @@ class TestObsPy:
         data.mask[:] = True
         assert len(make(stream[0])) == 0
 
+    def test_parts_keep_the_times_of_their_trace(self):
+        """At a rate whose interval is no whole number of nanoseconds too."""
+        data = np.arange(1000)
+        trace = obspy.Trace(data, {"sampling_rate": 3})
+        times = seis.Patch.from_obspy(trace).get_array("time")
+        trace.data = np.ma.masked_array(data, data % 100 == 1)
+        parts = [patch.get_array("time") for patch in seis.spool(trace)]
+        assert len(parts) == 11
+        np.testing.assert_array_equal(np.concatenate(parts), times[data % 100 != 1])
+
     def test_text_is_left_out(self):
         log = obspy.Trace(np.frombuffer(b"clock set", "S1"), {"channel": "LOG"})
         stream = obspy.Stream([log, obspy.read()[0]])

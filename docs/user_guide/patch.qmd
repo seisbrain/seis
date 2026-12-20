@@ -2,7 +2,7 @@
 title: "Work with patches"
 ---
 
-A `seis.Patch` is an array of samples whose dimensions have names and labels: a trace, a network over one time window, or a distributed acoustic sensing (DAS) recording. A `seis.Spool` holds many of them, from files or memory. Both have the names and the behaviour of [DASCore](https://dascore.org)'s `Patch` and spool, and run in Rust without DASCore or ObsPy. `seis.read`, `seis.Trace` and `seis.Stream` are not affected: [Process waveforms](waveform.qmd) is about those.
+A `seis.Patch` is an array of samples whose dimensions have names and labels: a trace, a network over one time window, or a distributed acoustic sensing (DAS) recording. A `seis.Spool` holds many of them, from files or memory. Both have the names and the behaviour of [DASCore](https://dascore.org)'s `Patch` and spool, and run in Rust without DASCore or ObsPy. [Process waveforms](waveform.qmd) is the short way through them for seismic records, with a table of ObsPy's methods.
 
 ## Make a patch
 
@@ -163,7 +163,7 @@ joined = spool.chunk(time=None)  # join patches that follow one another
 joined[0]
 ```
 
-A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through ObsPy, `seis.spool(seis.read(path))`, or through DASCore, where it is installed: `seis.spool(dascore.spool(path))`.
+A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through ObsPy, `seis.spool(obspy.read(path))`, or through DASCore, where it is installed: `seis.spool(dascore.spool(path))`.
 
 A continuous recording in a miniSEED file is one patch, as it is one trace in ObsPy: records join where the next one starts within half a sample of where the last one ends. A gap or a longer overlap starts a new patch. Records out of order join in order of time, where ObsPy starts a trace. Where `mseed_encoding` or `mseed_record_length` changes within a recording, the patch has no such attr. Records of different sampling rates do not join, however close the rates. Where two windows of one recording overlap and their records start together, these records stay patches of their own.
 

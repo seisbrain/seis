@@ -2,126 +2,95 @@
 title: "Process waveforms"
 ---
 
-`seis.Trace` and `seis.Stream` are ObsPy's `Trace` and `Stream` [@beyreuther2010; @krischer2015] with fast processing methods; a stream's traces are processed in parallel. Cross-correlation and clustering: [Cross-correlate and cluster](xcorr.qmd); velocity changes: [Measure dv/v](dvv.qmd). Background, validation and licence: [About waveform processing](../about/waveform.qmd).
+Waveforms are a `seis.Patch`, the channels of one record over time, or a `seis.Spool` of many patches, from files or memory. This page processes the records of a network for the next step: [picking](pick.qmd), [cross-correlation](xcorr.qmd), [dv/v](dvv.qmd) or [source parameters](source.qmd). [Work with patches](patch.qmd) has the rest: making patches, every method, spectra, reading and writing files. Background, validation and licence: [About waveform processing](../about/waveform.qmd).
 
-::: {.callout-important}
-## Methods return new objects
-
-Every function and method returns a new object and leaves its input as it was; trace data is read-only and stats are immutable. ObsPy's methods (`filter`, `trim`, `resample`, `sort`, `append`, ...) change the trace or stream in place; seis's return a new one. Writing into `tr.data` raises `ValueError`; assigning `tr.data` or setting a stats field (`tr.stats.station = "X"`) raises `TypeError`. `replace_stats` returns a new trace or stream with the changes, sharing the data, and new data makes a new trace: `seis.Trace(data=x, header=tr.stats)` (`npts` follows `x`). Keep the result, since a call whose result is discarded does nothing:
-
-```python
-st = seis.read()
-st = st.filter("bandpass", freqmin=1, freqmax=10)
-st = st.replace_stats(network="XX")  # every trace
-tr = st[0].replace_stats(station="ABC", location="00")
-tr = seis.Trace(data=tr.data * 2.0, header=tr.stats)  # not tr.data *= 2.0
-```
-
-Catalogs are immutable too: [Key concepts](basics.qmd#results).
-
-Pass `wf.to_obspy(st)` (plain ObsPy objects with writable copies of the data) to code that changes traces in place, such as SeisBench's preprocessing. Why: [About waveform processing](../about/waveform.qmd#immutable-objects).
-:::
-
-## Process a stream
+## Process the records of a network
 
 ```{python}
-import seis
+from seis import examples
 
-st = seis.read()  # obspy.read, as a seis Stream (the example data)
-out = (
-    st.detrend("linear")
-    .taper(0.05)
-    .filter("bandpass", freqmin=2.0, freqmax=15.0)  # causal: zerophase=False
-)
-print(type(out).__name__, out[0].stats.processing[-1])
-print("input unchanged:", st[0].stats.get("processing") is None)
+# Velocity records of one event: a patch of three channels for each station.
+raw = examples.make_source(n_events=1, n_stations=4).waveforms  # or seis.spool("day.mseed")
+
+band = raw.detrend("time").taper(time=0.05).pass_filter(time=(1.0, 10.0), zerophase=False)
+print(band)
+band[0]
 ```
 
-Use a causal filter (the default) before picking: a zero-phase filter spreads an onset's energy to before it and makes picks early. Keep `zerophase=True` for plots, amplitudes and cross-correlation. See [Filtering before picking](pick.qmd#filtering-before-picking) and [Trace edges and tapers](pick.qmd#trace-edges-and-tapers).
+Each method works on every patch by itself, several at once, and returns a new spool: `raw` stays as it was, and its samples cannot be changed. Keep the result, since a call whose result is discarded does nothing.
 
-Every ObsPy method, argument, plot and writer works. `detrend`, `taper`, Butterworth `filter`, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `Stream.merge`, and `remove_response` and `remove_sensitivity` ([Instrument responses](inventory.qmd)) are fast; other options of these methods (Chebyshev and FIR filters, spline detrend, some windows) and ObsPy's other methods run ObsPy's code on a copy.
+`pass_filter` runs forward and back unless you pass `zerophase=False`. Filter causally, as here, before picking: a zero-phase filter spreads an onset's energy to before it and makes picks early. Keep the default for plots, amplitudes and cross-correlation. See [Filtering before picking](pick.qmd#filtering-before-picking) and [Trace edges and tapers](pick.qmd#trace-edges-and-tapers).
 
-## Convert to and from ObsPy
+For ground motion from counts, [remove the instrument response](inventory.qmd).
+
+## Select channels and times
 
 ```{python}
-import obspy
-
-import seis.waveform as wf
-
-plain = obspy.read()
-st = wf.from_obspy(plain)       # read-only views of the data arrays
-back = wf.to_obspy(st)          # plain ObsPy objects, writable copies
-print(st[0].data.flags.writeable, back[0].data.flags.writeable)
+vertical = band.select(station="S00[0-2]", seed_channel="*Z")
+print(len(vertical), vertical[0].shape)
 ```
 
-## Cut half-open time windows
-
-`trim` and `slice` keep the samples nearest their bounds by default (`nearest_sample=True`), so a sample just past the end can be kept. For a half-open window `[t1, t2)`, as when cutting a day into hours, use `nearest_sample=False` (both bounds included) and drop a last sample that falls exactly on `t2`:
+A range of times keeps both of its ends. For windows that share no sample, as when a day is cut into hours, end each one a nanosecond before the next:
 
 ```{python}
 import numpy as np
 
-t1 = obspy.UTCDateTime(2024, 1, 1, 0, 0, 1)
-t2 = t1 + 2.0
-for offset in (0.0, 4e-6):  # a sample grid on t1, and one 4 µs late
-    tr = seis.Trace(np.zeros(100), header={"sampling_rate": 10.0,
-                                           "starttime": t1 - 1.0 + offset})
-    nearest = tr.trim(t1, t2)                          # the default
-    part = tr.trim(t1, t2, nearest_sample=False)       # t1 <= t <= t2
-    if part.stats.npts and part.stats.endtime == t2:   # drop a sample on t2
-        part = part.trim(endtime=t2 - part.stats.delta, nearest_sample=False)
-    print(f"grid {offset * 1e6:.0f} µs late: default {nearest.stats.npts} samples, "
-          f"half-open {part.stats.npts}, ending {part.stats.endtime - t2:+.6f} s from t2")
+import seis
+
+patch = band[0]
+edges = patch.get_array("time")[0] + np.arange(0, 81, 20) * np.timedelta64(1, "s")
+last = np.timedelta64(1, "ns")
+windows = seis.Spool(
+    patch.select(time=(start, stop - last)) for start, stop in zip(edges[:-1], edges[1:])
+)
+print([window.shape[1] for window in windows])
 ```
 
-As in ObsPy, bounds are compared after rounding to 10⁻⁷ of a sample, so on very slow channels a sample a few microseconds from a bound counts as on it.
+## Join records that follow one another
 
-## Merge overlapping traces
-
-`merge(method=-1)` merges overlapping traces of one id only where their overlapping samples are equal and their sample grids agree within `misalignment_threshold` (a fraction of a sample, 0.01 by default). `get_gaps` counts overlaps in samples, so it cannot tell an aligned duplicate from one a fraction of a sample off. If traces that overlap stay apart after a merge, their samples conflict or their grids are offset. A smaller threshold finds offsets the default merges away:
+`spool.chunk(time=None)` joins the patches of one station that follow one another, such as the files of successive days. A gap keeps two patches apart, so no sample is ever made up or masked:
 
 ```{python}
-x = np.random.default_rng(0).normal(size=3000)
-t0 = obspy.UTCDateTime(2024, 1, 1)
-for shift in (0.0, 1e-4):  # the second copy on the grid, or 0.1 ms (1% of a sample) late
-    a = seis.Trace(x[:2000], header={"station": "A", "sampling_rate": 100.0,
-                                      "starttime": t0})
-    b = seis.Trace(x[1500:], header={"station": "A", "sampling_rate": 100.0,
-                                      "starttime": t0 + 15.0 + shift})
-    pair = seis.Stream([a, b])
-    counts = [len(pair.merge(method=-1, misalignment_threshold=m))
-              for m in (0.01, 0.001)]
-    print(f"shift {shift} s: traces after merge (threshold 0.01, 0.001): {counts}")
+t = patch.get_array("time")
+parts = seis.Spool([
+    patch.select(time=(None, t[3000])),
+    patch.select(time=(t[2500], t[5000])),  # overlaps the first
+    patch.select(time=(t[6000], None)),     # after a gap
+])
+print([part.shape[1] for part in parts.chunk(time=None)])
 ```
 
-The grid offset is `(b.stats.starttime - a.stats.starttime) % a.stats.delta`. To keep both clocks instead, check that the overlap is a duplicate and drop it from the later trace on that trace's own grid:
+An overlap is kept once, as the earlier patch has it, even where the two disagree. Compare them first where that can happen:
 
 ```{python}
-# a and b: the pair 0.1 ms off the grid, from the loop above
-n = round((a.stats.endtime - b.stats.starttime) / a.stats.delta) + 1  # b's samples to a's end
-first, second = a.data[-n:], b.data[:n]
-duplicate = (not np.ma.is_masked(first) and not np.ma.is_masked(second)
-             and np.array_equal(first, second))
-if not duplicate:
-    raise ValueError("the overlap conflicts: compare the traces before choosing")
-tail = b.copy().trim(starttime=b.stats.starttime + n * b.stats.delta,
-                     nearest_sample=False)
-clean = seis.Stream([a, tail])
-print(f"dropped {n} samples; gaps and overlaps left: {clean.get_gaps()}")
+first, second = parts[0], parts[1]
+overlap = (second.get_array("time")[0], first.get_array("time")[-1])
+np.array_equal(first.select(time=overlap).data, second.select(time=overlap).data)
 ```
 
-Samples that differ in the overlap, or masked ones (gaps a merge filled), are not a duplicate: compare the traces before choosing one.
+Join one station at a time, `spool.select(station="ANMO").chunk(time=None)`; [Read files](patch.qmd#read-files) has the rules for files.
 
 ## Coming from ObsPy
 
-| ObsPy | seis |
+| A stream of ObsPy | A spool of seis |
 |---|---|
-| methods change the trace and return it | return a new object; `tr.data` is read-only |
-| `tr.stats.station = "X"` | `tr = tr.replace_stats(station="X")` (`st.replace_stats(...)` for every trace) |
-| `detrend`, `taper`, `differentiate`, `integrate` of an empty trace return `None` | return the empty trace |
-| a stream method fails part way | checks every trace before changing any |
-| bad `filter` frequencies, sampling rate 0, bad `merge` method | `ValueError` before any work |
+| `st = obspy.read("day.mseed")` | `spool = seis.spool("day.mseed")` |
+| `select(station="ANMO", component="Z")` | `select(station="ANMO", seed_channel="*Z")` |
+| `trim(t1, t2)`, `slice(t1, t2)` | `select(time=(t1, t2))`: no padding |
+| `merge()` | `chunk(time=None)`: joins over overlaps, not over gaps |
+| `detrend("linear")`, `detrend("demean")` | `detrend("time")`, `demean("time")` |
+| `taper(0.05)` | `taper(time=0.05)` |
+| `filter("bandpass", freqmin=1, freqmax=10)` | `pass_filter(time=(1.0, 10.0), zerophase=False)` |
+| `filter("lowpass", freq=10, zerophase=True)` | `pass_filter(time=(None, 10.0))` |
+| `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")` |
+| `normalize()` | `normalize("time", norm="max")` |
+| `remove_response(inv)` | the same |
+| `tr.data`, `tr.times()` | `patch.data[0]`, `patch.get_array("time")` (dates, not seconds) |
+| `tr.stats.station` | `patch.get_array("station")`, one for each channel |
+| `plot()`, and methods seis does not have | `spool.to_obspy().plot()` |
 
-`legacy_obspy=True` runs ObsPy's own code. All differences: [About waveform processing](../about/waveform.qmd#differences-from-obspy).
+: {tbl-colwidths="[46,54]"}
+
+ObsPy's methods change the traces in place; seis's return new patches. `spool.tr` has `filter`, `detrend`, `normalize` and `integrate` under ObsPy's names and with its results. Every function of seis that takes waveforms also takes an ObsPy stream; `seis.spool(stream)` makes a spool of one, with a patch for each trace, or for each stretch between the gaps of a trace.
 
 ## References

@@ -23,7 +23,7 @@ stretched = wf.stretching(reference, current, freqmin=0.5, freqmax=2.0, max_dvv=
 stretched
 ```
 
-Each method returns one row per current trace and takes the same lag window:
+Each method returns one row per current waveform and takes the same lag window:
 
 ```{python}
 import pandas as pd
@@ -40,16 +40,16 @@ pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth)
 
 | Keyword | Meaning |
 |---|---|
-| `zero_lag` | where zero lag is in each trace: seconds after its start (default 0, a coda cut at its origin time), or `"center"` for a correlation function |
+| `zero_lag` | where zero lag is in each waveform: seconds after its start (default 0, a coda cut at its origin time), or `"center"` for a correlation function |
 | `lag_window` | `(min_lag, max_lag)` in seconds: the coda after the direct waves and before the noise |
 | `side` | `"causal"` (default), `"acausal"`, or `"both"` sides of a correlation function |
 | `max_dvv` | the largest change you expect (default 0.1; WCC: from the data, below): the stretching search; MWCS's and WCC's per-window delays, within `max_dvv` times each window's lag; DTW's shifts, within `max_dvv` times the largest lag |
 
 : Lag keywords {tbl-colwidths="[18,82]"}
 
-The reference and the current traces must have the same sampling rate and number of samples. A trace that does not keeps its row with NaN and a `status` (`wf.DVV_STATUS`), and one `DvvFailedWarning` counts them. A trace with gaps is split at them and has a row for each part, so fill its gaps or leave it out where the rows have to match the traces.
+The reference (one channel) and the current waveforms are a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or anything else `seis.spool()` reads, such as ObsPy traces. The rows are in the order of the spool, and of the channels in each patch; channels without codes have the `seed_id` `...` and are told apart by their place.
 
-The reference and the current traces can also be a `seis.Patch`, a `seis.Spool` or the path of a file, such as a miniSEED file. The rows are in the order of the spool, and of the channels in each patch; channels without codes have the `seed_id` `...` and are told apart by their place.
+All must have the same sampling rate and number of samples. A waveform that does not keeps its row with NaN and a `status` (`wf.DVV_STATUS`), and one `DvvFailedWarning` counts them. An ObsPy trace with gaps is split at them and has a row for each part.
 
 ## Choose a method
 
@@ -82,7 +82,7 @@ pd.DataFrame({"lag": out["window_lag"], "delay": out["delay"][0],
 
 WCC takes each window's correlation peak within `max_dvv` times its lag. Too wide a bound lets a window jump to a peak a whole period away (cycle skipping), which can flip the sign of dv/v at a high `cc`. By default WCC keeps each window's search within half a period of the reference's dominant frequency in that window, and a larger `max_dvv` raises `CycleSkippingWarning`. A window whose delay exceeds the bound is flagged `at_bound` and not fitted. The default is a rule of thumb, not a guarantee: a change larger than it can still come out with a wrong sign, so measure large changes with DTW, at earlier lags or at lower frequencies.
 
-Before stacking dv/v over days or station pairs, check each trace's windows: how many were fitted, their lowest coefficient, and how far the farthest lies off the fitted line (a skipped cycle puts a window about a period off):
+Before stacking dv/v over days or station pairs, check each waveform's windows: how many were fitted, their lowest coefficient, and how far the farthest lies off the fitted line (a skipped cycle puts a window about a period off):
 
 ```{python}
 out = wf.wcc_arrays(first, data, rate, start_lag=-80.0, window_length=10.0,
@@ -99,4 +99,4 @@ pd.DataFrame({
 }).round(4)
 ```
 
-Drop or down-weight the traces with few fitted windows, a low coefficient or a window off the line, rather than weighting by `cc` alone.
+Drop or down-weight the waveforms with few fitted windows, a low coefficient or a window off the line, rather than weighting by `cc` alone.

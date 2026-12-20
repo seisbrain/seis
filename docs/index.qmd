@@ -20,7 +20,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 ## Programs
 
 ::: {.gd-cta-grid .seis-programs}
-[[Process · Waveforms]{.gd-cta-title} [Filter, trim, merge, resample]{.gd-cta-desc}](user-guide/waveform.qmd){.gd-cta-card}
+[[Process · Waveforms]{.gd-cta-title} [Filter, select, join, resample]{.gd-cta-desc}](user-guide/waveform.qmd){.gd-cta-card}
 
 [[Process · Responses]{.gd-cta-title} [Read StationXML, remove responses]{.gd-cta-desc}](user-guide/inventory.qmd){.gd-cta-card}
 

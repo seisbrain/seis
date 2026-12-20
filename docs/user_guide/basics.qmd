@@ -7,7 +7,7 @@ title: "Key concepts"
 - **Results:** no function changes its input, and the catalogs seis returns are immutable: `replace` makes changed copies; [Results](#results).
 - **Three layers:** `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames, `<verb>_arrays` numpy arrays; [Events and picks](#events-and-picks).
 - **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
-- **Files:** `seis.io` reads and writes data files; waveforms with `seis.read`, inventories with `seis.read_inventory`; [Files and formats](io.qmd).
+- **Files:** `seis.io` reads and writes data files; waveforms with `seis.spool`, inventories with `seis.read_inventory`; [Files and formats](io.qmd).
 :::
 
 What every program takes and returns, in which units. The location, relocation and focal-mechanism programs take events, then stations:
@@ -18,8 +18,8 @@ What every program takes and returns, in which units. The location, relocation a
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
 | Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection) |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
-| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, stream, freqmin=..., freqmax=...)`: a 1D model (or None and `store=`) and records |
-| Pick | `pick.filterpicker(st)` and the other pickers: a stream only |
+| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, freqmin=..., freqmax=...)`: a 1D model (or None and `store=`) and records |
+| Pick | `pick.filterpicker(waveforms)` and the other pickers: waveforms only |
 
 ## Events and picks
 
@@ -36,6 +36,10 @@ What every program takes and returns, in which units. The location, relocation a
 - **Arrays:** each program also has an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `relocate_arrays`, `focal_mechanisms_arrays`, `associate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples and GrowClust's bootstrap samples. Numbers come back as numpy arrays and text columns as pyarrow string arrays: `.to_pylist()` (or `.as_py()` of one value) gives Python strings.
 - **Read:** picks, each event's preferred origin (else its last) and its arrivals. Pick evaluation status is not read, so rejected picks are used: drop them first ([Check your picks](check_picks.qmd)).
 - **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`seis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
+
+## Waveforms
+
+A `seis.Patch` is the channels of one record over time, as an array with labelled dimensions; a `seis.Spool` holds many patches, from files or memory. `seis.spool("day.mseed")` opens a file. Every function of waveforms takes a patch, a spool, the path of a file or an ObsPy stream (anything `seis.spool()` reads), with the same values for the same records. A gap separates two patches. [Process waveforms](waveform.qmd) and [Work with patches](patch.qmd).
 
 ## Stations
 
@@ -134,9 +138,9 @@ Every program returns the kind it was given, whatever its options, and never cha
 
 What is guaranteed, and what is not:
 
-- **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). Trace data (`tr.data`) is read-only and cannot be assigned, and trace stats are immutable: `tr.replace_stats(station="X")` returns a new trace with the change, `seis.Trace(data=x, header=tr.stats)` one with new data. ObsPy catalogs seis returns are immutable too (below).
+- **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). The samples and labels of patches are read-only, and every method returns a new patch or spool. ObsPy catalogs seis returns are immutable too (below).
 - **Event tables:** they are immutable. A table is a fresh copy on every access (`tables.picks`), so editing it with pandas (`.loc`, new columns) leaves the tables as they were. To keep an edit, `tables = tables.replace(picks=picks)` gives new tables with the edited table, normalized and checked as the constructor does. The other tables stay as they were, except where the links need a change: an event left out leaves every table, and `preferred` follows the events table. Assigning a table (`tables.picks = picks`) raises `AttributeError`.
-- **Not locked:** pydantic catalogs, inventories and a stream's list of traces (`st.traces`). A pydantic result shares its unchanged parts (picks, earlier origins) with the input, so copy before editing those (`copy.deepcopy(catalog)`; a pydantic catalog's `copy()` is shallow). No seis function changes an inventory (ObsPy's or `seis.Inventory`) or `st.traces`, but you can: ObsPy's own stream methods append to `st.traces`.
+- **Not locked:** pydantic catalogs and inventories, and the array a patch was made from, which the patch reads where it lies. A pydantic result shares its unchanged parts (picks, earlier origins) with the input, so copy before editing those (`copy.deepcopy(catalog)`; a pydantic catalog's `copy()` is shallow). No seis function changes an inventory (ObsPy's or `seis.Inventory`).
 
 ::: {.callout-important}
 ## Catalogs are immutable
@@ -160,7 +164,7 @@ print(cat[0].picks[0].time - ex.catalog[0].picks[0].time, len(cat))
 | `pick.time += 0.1` | `pick = pick.replace(time=pick.time + 0.1)` |
 | `event.picks.append(p)` | `event = event.replace(picks=[*event.picks, p])` |
 | `cat[0] = event`, `del cat[0]` | `cat = cat.substitute(cat[0], event)`, `cat = cat[1:]` |
-| `cat.append(event)`, `cat.extend(events)` | `cat = cat.append(event)`: a new catalog, as for seis streams |
+| `cat.append(event)`, `cat.extend(events)` | `cat = cat.append(event)`: a new catalog |
 | editing a catalog in place | `plain = core.to_obspy(cat)`: an ordinary, editable copy |
 
 Replacing a pick or an origin within an event (`event.replace(picks=...)`) keeps the event's references right: arrivals refer to the new picks, the preferred ids to the new objects. Hand code that edits events in place, such as obsplus's `Catalog.model_validate`, an ordinary copy (`core.to_obspy(cat)`); `core.to_pydantic(cat)` converts without one.
@@ -209,8 +213,8 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 
 | Import | Module |
 |---|---|
-| `import seis` | `seis.read`, `seis.read_inventory`, `seis.Stream`, `seis.Trace`, `seis.Inventory`, `seis.Patch`, `seis.Spool`, `seis.spool`, `seis.get_coord` |
-| `import seis.waveform as wf` | waveform processing, cross-correlation, dv/v |
+| `import seis` | `seis.spool`, `seis.Patch`, `seis.Spool`, `seis.get_coord`, `seis.read_inventory`, `seis.Inventory` |
+| `import seis.waveform as wf` | cross-correlation, windows at picks, clustering, dv/v |
 | `from seis import inventory` | StationXML and instrument responses |
 | `import seis.io as sio` | one reader and writer per kind of data |
 | `from seis import taup` | TauP travel times, ray parameters and angles of any phase |

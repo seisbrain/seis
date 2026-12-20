@@ -1,4 +1,4 @@
-"""Time ``Stream.remove_response`` of seis against ObsPy.
+"""Time ``seis.Spool.remove_response`` against ObsPy's ``Stream``.
 
 Usage::
 
@@ -14,7 +14,7 @@ stages repeat. Traces are int32 noise at 100 Hz, ``output="VEL"`` and
 ``water_level=60``.
 
 Prints the best of ``--repeat`` wall-clock times as a Markdown table: seis
-(a new stream) on one thread and on all threads (``RAYON_NUM_THREADS``),
+(a new spool) on one thread and on all threads (``RAYON_NUM_THREADS``),
 and ObsPy's ``remove_response`` on a fresh copy (not timed). ObsPy is timed
 once, and only for workloads of at most ``--obspy-max-traces`` traces of an
 hour (it takes about 1.7 s per hour-long trace).
@@ -60,11 +60,11 @@ KWARGS = {"output": "VEL", "water_level": 60.0}
 
 
 def time_seis(repeat: int) -> dict:
-    from seis.waveform import from_obspy
+    import seis
 
     out = {}
     for name, (n, npts) in WORKLOADS.items():
-        inv, st = make_inventory(n), from_obspy(make_stream(n, npts))
+        inv, st = make_inventory(n), seis.spool(make_stream(n, npts))
         out[name] = best(lambda _, s=st, i=inv: s.remove_response(i, **KWARGS), repeat)
     return out
 

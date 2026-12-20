@@ -104,7 +104,7 @@ class MissingRayWarning(SkippedWarning):
 
 class ModelDataSkippedWarning(SkippedWarning):
     """
-    Parts of a stream that a picking model (`seis.pick.model_pick()`) does
+    Parts of the waveforms that a picking model (`seis.pick.model_pick()`) does
     not annotate: fragments shorter than its window or misaligned, and
     overlapping traces of one channel that disagree.
     """

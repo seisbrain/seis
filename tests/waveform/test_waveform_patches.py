@@ -378,7 +378,7 @@ class TestThroughObsPy:
         moved = clusters.reference_time.values - np.array(picks)
         assert (np.abs(moved) <= np.timedelta64(300, "ms")).all()
         # seis's own traces, and windows of windows
-        again = wf.trim_to(seis.Stream(st), clusters, pre=0.5, post=1.5)
+        again = wf.trim_to(st, clusters, pre=0.5, post=1.5)
         assert len(again) == len(windows)
 
     @pytest.mark.parametrize("window", ["hann", {"pre": 1.0}, None])

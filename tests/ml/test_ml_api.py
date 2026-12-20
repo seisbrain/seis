@@ -16,7 +16,6 @@ from obspy import UTCDateTime
 from shared import source_example
 
 import seis
-import seis.waveform as wf
 from seis.pick import (
     _model,
     _registry,
@@ -100,7 +99,7 @@ def test_overlap_and_blinding_are_seconds(synthetic, data):
         data, "phasenet", weights="synthetic", overlap=0, blinding=(0, 0)
     )
     order = W.info("phasenet", "synthetic")["component_order"]
-    first = wf.to_obspy(data).select(station="S000")
+    first = data.select(station="S000")
     start = min(tr.stats.starttime for tr in first)
     x = np.stack(
         [first.select(component=k)[0].data[:3001] for k in order]
@@ -161,7 +160,7 @@ def test_characteristic_traces(synthetic, data):
 def test_a_trace_and_gappy_streams(synthetic, data):
     one = model_characteristic(data[0], "phasenet", weights="synthetic")
     assert len(one) == 3  # Z only, N and E zero
-    gappy = wf.to_obspy(data)
+    gappy = data.copy()
     tr = gappy[0]
     masked = np.ma.masked_array(tr.data, mask=np.zeros(tr.stats.npts, bool))
     masked.mask[4000:4100] = True
@@ -306,10 +305,10 @@ def test_times_of_annotations(rate):
 
 
 def test_nothing_gives_nothing(synthetic):
-    for given, kind in ((obspy.Stream(), seis.Stream), (seis.Spool([]), seis.Spool)):
+    for given in (obspy.Stream(), seis.Spool([])):
         assert list(model_pick(given, "phasenet", weights="synthetic")) == COLUMNS
         cf = model_characteristic(given, "phasenet", weights="synthetic")
-        assert isinstance(cf, kind) and len(cf) == 0
+        assert isinstance(cf, seis.Spool) and len(cf) == 0
 
 
 def test_keywords_are_checked(synthetic, data):
@@ -634,7 +633,7 @@ def test_a_seisbench_object_gets_the_stream_seis_annotates(fake_seisbench, data)
     )[1]
     model_pick(data[0], model)
     assert len(seen[-1]) == 1  # a Trace
-    gappy = wf.to_obspy(data)
+    gappy = data.copy()
     tr = gappy[0]
     masked = np.ma.masked_array(tr.data, mask=np.zeros(tr.stats.npts, bool))
     masked.mask[4000:4100] = True

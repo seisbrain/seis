@@ -90,8 +90,7 @@ def test_horizontals_are_obspys(back_azimuth):
     patch = seis.Patch.from_obspy(traces)
     for given_ in (patch, seis.Spool([patch]), seis.Spool.from_obspy(traces), traces):
         found = wf.rotate(given_, "NE->RT", back_azimuth=back_azimuth)
-        kind = given_ if isinstance(given_, seis.Patch | seis.Spool) else wf.Stream()
-        assert type(found) is type(kind)
+        assert type(found) is (seis.Patch if given_ is patch else seis.Spool)
         same(found, expected)
         same(wf.rotate(found, "RT->NE", back_azimuth=back_azimuth), traces)
 
@@ -310,7 +309,7 @@ class TestOrientations:
         level = found.select(component="[NE]")
         assert not level.get_gaps()
         expected = wf.rotate(whole, "->ZNE", inventory=inv)
-        same(level.merge(), expected.select(component="[NE]"))
+        same(level.merge(), expected.to_obspy().select(component="[NE]"))
 
     def test_epochs(self):
         """The orientation is that of the record's time; a record over a
@@ -332,7 +331,7 @@ class TestOrientations:
         early = traces.slice(T0, change - 0.01)
         same(
             wf.rotate(early, "->ZNE", inventory=epochs(TILTED)),
-            expected.slice(T0, change - 0.01),
+            expected.to_obspy().slice(T0, change - 0.01),
         )
 
     @pytest.mark.parametrize("n", [1, 2, 400])
@@ -389,8 +388,8 @@ class TestOrientations:
         inv = inventory(("A", turned | new))
         found = wf.rotate(obspy.Stream(traces), "->ZNE", inventory=inv)
         for start, part in ((T0, traces[:3]), (T0 + 10.0, traces[3:])):
-            own = wf.Stream([tr for tr in found if tr.stats.starttime == start])
-            same(own, wf.rotate(obspy.Stream(part), "->ZNE", inventory=inv))
+            own = [tr for tr in found.to_obspy() if tr.stats.starttime == start]
+            same(obspy.Stream(own), wf.rotate(obspy.Stream(part), "->ZNE", inventory=inv))
 
     def test_codes_that_change_beside_one_vertical(self):
         """The vertical goes with the old horizontals, then with the new."""
@@ -401,9 +400,9 @@ class TestOrientations:
         found = wf.rotate(obspy.Stream([z, *old, *late]), "->ZNE", inventory=inv)
         assert len(found) == 6
         for start, horizontals in ((T0, old), (T0 + 4.0, late)):
-            own = wf.Stream([tr for tr in found if tr.stats.starttime == start])
+            own = [tr for tr in found.to_obspy() if tr.stats.starttime == start]
             part = obspy.Stream([z.slice(start, start + 3.99), *horizontals])
-            same(own, wf.rotate(part, "->ZNE", inventory=inv))
+            same(obspy.Stream(own), wf.rotate(part, "->ZNE", inventory=inv))
 
     @pytest.mark.parametrize("seconds", [2.0, -2.0])
     def test_an_epoch_of_part_of_a_record(self, seconds):

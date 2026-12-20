@@ -66,7 +66,6 @@ STREAMS = {
     "counts": lambda: list(obspy.read()) + network(3, np.int32),
     "float32": lambda: network(3, np.float32),
     "big-endian": lambda: network(2, ">f4") + network(2, ">i4"),
-    "seis": lambda: network(3, cls=seis.Trace),
     "gaps": gappy,
     "overlaps": overlapping,
     "odd rates": odd_rates,
@@ -236,9 +235,6 @@ class TestSamples:
         for data in (lanes.take([2, 0]).data, _lanes.lanes([patch, other]).data):
             assert isinstance(data, list)
             assert all(np.shares_memory(x, block) for x in data)
-        # a seis trace's, too
-        tr = trace(noise(50), cls=seis.Trace)
-        assert np.shares_memory(_lanes.lanes(tr).data, tr.data)
 
     def test_others_are_converted(self):
         for dtype in (np.int16, np.float32):
@@ -785,16 +781,12 @@ class TestLike:
         assert _lanes.lanes(out).ids == kept.ids
 
     def test_traces(self):
-        """ObsPy's traces give seis's, with their headers."""
+        """ObsPy's traces give a spool, a patch each."""
         stream = obspy.read()
-        stream[2].stats.note = "kept"
-        lanes = _lanes.lanes(stream).take([0, 2])
-        out = lanes.like(lanes.data)
-        assert isinstance(out, seis.Stream) and len(out) == 2
-        assert out[1].stats.note == "kept"
-        np.testing.assert_array_equal(out[1].data, stream[2].data)
-        lanes = _lanes.lanes(stream[0])
-        assert isinstance(lanes.like(lanes.data), seis.Trace)
+        for given in (stream, stream[0]):
+            lanes = _lanes.lanes(given)
+            assert isinstance(out := lanes.like(lanes.data), seis.Spool)
+            assert list(out) == list(seis.spool(given))
 
     def test_a_patch_without_its_lane(self):
         """What is left of a one-dimensional patch has no samples."""

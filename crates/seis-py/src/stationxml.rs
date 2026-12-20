@@ -395,20 +395,16 @@ impl Document {
         Ok(out.into_dict())
     }
 
-    /// The overall sensitivity value of the responses of ``channels``
-    /// (``None`` without one).
-    fn sensitivities(&self, channels: PyReadonlyArray1<'_, i64>) -> PyResult<Vec<Option<f64>>> {
+    /// The overall sensitivity of the response of ``channel`` and the units
+    /// of its input (``None``: not given).
+    fn sensitivity(&self, channel: i64) -> PyResult<(Option<f64>, Option<&str>)> {
         let m = &self.model;
-        channels
-            .as_array()
-            .iter()
-            .map(|&i| {
-                let c = &m.channels[index_of(i, m.channels.len(), "channel")?];
-                Ok(c.response
-                    .and_then(|r| m.responses[r].sensitivity.as_ref())
-                    .and_then(|s| s.value))
-            })
-            .collect()
+        let c = &m.channels[index_of(channel, m.channels.len(), "channel")?];
+        let given = c.response.and_then(|r| m.responses[r].sensitivity.as_ref());
+        Ok((
+            given.and_then(|s| s.value),
+            given.and_then(|s| s.input_units.as_deref()),
+        ))
     }
 
     /// The response of ``channel``, as the file gives it: ``sensitivity``,

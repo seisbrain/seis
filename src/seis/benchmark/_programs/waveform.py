@@ -74,7 +74,7 @@ def pieces(st: obspy.Stream) -> obspy.Stream:
 
 
 def methods(st: obspy.Stream) -> dict[str, tuple[str, tuple, dict]]:
-    """Name to ``(method, args, kwargs)`` of the timed `Stream` methods."""
+    """Name to ``(method, args, kwargs)`` of the methods timed on ObsPy's stream."""
     t = st[0].stats.starttime
     end = st[0].stats.endtime
     return {

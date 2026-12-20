@@ -387,48 +387,8 @@ fn remove_response_arrays<'py>(
     Ok(out)
 }
 
-/// ``Trace.remove_sensitivity``: each array divided by ``divisors[i]``
-/// (numpy's ``data / value``: float32 stays float32, integers become
-/// float64), as new arrays. Returns ``{"arrays": [...]}``.
-#[pyfunction]
-#[pyo3(signature = (arrays, divisors, *, _debug_input_addresses=false))]
-fn divide_arrays<'py>(
-    py: Python<'py>,
-    arrays: Vec<Bound<'py, PyAny>>,
-    divisors: &Bound<'py, PyAny>,
-    _debug_input_addresses: bool,
-) -> PyResult<Bound<'py, PyDict>> {
-    let divisors = array_arg::<f64, Ix1>(divisors, "divisors")?;
-    let divisors = view(&divisors, "divisors")?;
-    check_len("divisors", divisors.len(), arrays.len())?;
-    let (list, _, seen) = run(
-        py,
-        &arrays,
-        Opts {
-            keep_float32: true,
-            addresses: _debug_input_addresses,
-            splits: true,
-        },
-        |_, _| Ok(()),
-        |i, w: &mut Work<'_>| {
-            // numpy divides float32 data by the divisor rounded to float32;
-            // float64 division of the float32 operands rounded to float32
-            // is that quotient exactly (53 >= 2 * 24 + 2 bits).
-            let d = if w.is_f32() {
-                f64::from(divisors[i] as f32)
-            } else {
-                divisors[i]
-            };
-            pieces_mut(w.data(), |_, part| part.iter_mut().for_each(|x| *x /= d));
-            Ok(())
-        },
-    )?;
-    result(py, list, seen)
-}
-
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(response_spectra, m)?)?;
     m.add_function(wrap_pyfunction!(remove_response_arrays, m)?)?;
-    m.add_function(wrap_pyfunction!(divide_arrays, m)?)?;
     Ok(())
 }

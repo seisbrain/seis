@@ -9,7 +9,7 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from shared import dvv_traces
+from shared import dvv_traces, restated
 
 import seis.waveform as wf
 from seis.warnings import CycleSkippingWarning, DvvFailedWarning
@@ -73,8 +73,8 @@ def test_zero_lag_after_the_start():
     pad = np.zeros(100)  # 5 s at 20 Hz
 
     def early(tr):
-        out = tr.replace_stats(starttime=tr.stats.starttime - 5.0)
-        return wf.Trace(np.concatenate([pad, tr.data]), out.stats)
+        out = restated(tr, starttime=tr.stats.starttime - 5.0)
+        return obspy.Trace(np.concatenate([pad, tr.data]), out.stats)
 
     shifted = wf.stretching(
         early(reference),
@@ -96,12 +96,12 @@ def test_mismatched_and_bad_traces_warn_and_keep_their_rows():
     reference, current = dvv_traces(dvv=[0.002, 0.002, 0.002, 0.002])
     bad = np.array(current[3].data)
     bad[50] = np.nan
-    current = wf.Stream(
+    current = obspy.Stream(
         [
             current[0],
-            current[1].replace_stats(sampling_rate=40.0),
-            wf.Trace(current[2].data[:-1], current[2].stats),
-            wf.Trace(bad, current[3].stats),
+            restated(current[1], sampling_rate=40.0),
+            obspy.Trace(current[2].data[:-1], current[2].stats),
+            obspy.Trace(bad, current[3].stats),
         ]
     )
     with pytest.warns(
@@ -135,7 +135,7 @@ def test_errors():
         _run("wcc", reference, current, zero_lag="middle")
     with pytest.raises(ValueError, match="zero_lag must be finite"):
         _run("wcc", reference, current, zero_lag=np.nan)
-    still = reference.replace_stats(sampling_rate=0.0)
+    still = restated(reference, sampling_rate=0.0)
     with pytest.raises(ValueError, match=r"a sampling rate of 0\.0 Hz"):
         _run("wcc", still, current, zero_lag="center")
     with pytest.raises(ValueError, match="n_stretch must be in"):
@@ -291,7 +291,6 @@ def test_wcc_windows_at_the_bound_are_not_fitted():
 def test_testing_pair():
     reference, current = dvv_traces(dvv=[0.01], noise=0.5, correlation=True)
     assert reference.stats.npts == 3201 and len(current) == 1
-    assert isinstance(reference, wf.Trace) and isinstance(current, wf.Stream)
     rms = np.sqrt(np.mean(reference.data**2))
     _, clean = dvv_traces(dvv=[0.01], correlation=True)
     added = current[0].data - clean[0].data

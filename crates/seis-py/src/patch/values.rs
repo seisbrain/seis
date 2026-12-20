@@ -67,7 +67,7 @@ pub(super) fn raised(error: Error) -> PyErr {
 /// What dasrust's readers refuse of a file.
 pub(super) fn unknown(error: impl std::fmt::Display) -> PyErr {
     FormatError::new_err(format!(
-        "{error} ObsPy may read it: seis.spool(seis.read(path)); or DASCore: \
+        "{error} ObsPy may read it: seis.spool(obspy.read(path)); or DASCore: \
          seis.spool(dascore.spool(path))"
     ))
 }

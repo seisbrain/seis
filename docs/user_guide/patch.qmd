@@ -159,6 +159,19 @@ velocity = recorded.remove_response(
 velocity
 ```
 
+## Rotate the components
+
+`wf.rotate` turns north and east into radial and transverse, with the azimuth from each station back to the source:
+
+```{python}
+import seis.waveform as wf
+
+back_azimuth = {"IU.ANMO": 57.1, "IU.COLA": 231.4}  # degrees
+zrt = wf.rotate(velocity, "NE->RT", back_azimuth=back_azimuth)
+```
+
+`seis.core.geo.gps2dist_azimuth()` gives the back azimuth from the coordinates. Channels named 1, 2 and 3, or those of a sensor that is not aligned with north, are turned first, by the orientations in the inventory: `wf.rotate(velocity, "->ZNE", inventory=inv)`. Only the times that all components of a station cover are rotated; what has no partner is left out with a warning.
+
 ## Read files
 
 `seis.spool` opens miniSEED, SAC and the common DAS formats by their content. Samples are read when a patch's `data` is first used, and then kept by that patch. Until then, whatever is made of the patch (a selection, say) reads the file for itself, so load a patch that you use several times first: `patch = spool[0].load()`.
@@ -193,6 +206,22 @@ The patch has the start of the first record and the step between samples that th
 Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, and keeps samples that overlap once. Pieces of other sample types, such as integers beside floats, stay apart. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; clear it first: `seis.Spool(p.update_attrs(mseed_encoding=None) for p in spool)`.
 
 Files of many stations join in one call: each channel, told by its network, station, location and channel codes, joins with its own next piece of the same sampling rate, also where the next file holds other channels or one of them has a gap. Channels that go on together stay one patch. Data without codes, such as most DAS recordings, join as DASCore's do, also where the sampling rates differ by up to 5 %.
+
+### See what is in a spool
+
+`get_channels` lists the channels and `get_gaps` the gaps and overlaps between the records of each, as tables, without reading samples:
+
+```{python}
+days = seis.spool(sorted(folder.glob("[ab].mseed")))
+days.get_channels()
+```
+
+```{python}
+gaps = days.get_gaps()
+gaps[gaps["duration"] > 1.0]  # s; an overlap has a negative duration
+```
+
+A channel is told by its codes and its sampling rate. What `chunk(time=None)` joins is no gap.
 
 ### Process every patch
 

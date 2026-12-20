@@ -9,7 +9,8 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from obspy import Stream
+from obspy import Stream, Trace
+from shared import restated
 from source_helpers import FC, T_STAR, dataset, s_pick, s_spectra
 
 import seis
@@ -23,7 +24,6 @@ from seis.warnings import (
     MissingWaveformWarning,
     SpectrumSkippedWarning,
 )
-from seis.waveform import Trace
 
 
 def brune_displacement(f, m0_over_c, fc, t_star):
@@ -525,10 +525,10 @@ def test_full_scale_belongs_to_the_channel():
         assert not any(clipped for _, clipped in _clips([gappy]))
         # alone, without codes, or of another channel, it is judged by itself
         assert _clips([quiet])[0][1]
-        other = loud.replace_stats(channel="HHN")
+        other = restated(loud, channel="HHN")
         assert [clipped for _, clipped in _clips([quiet, other])] == [True, False]
         blank = [
-            tr.replace_stats(network="", station="", channel="") for tr in (quiet, loud)
+            restated(tr, network="", station="", channel="") for tr in (quiet, loud)
         ]
         assert [clipped for _, clipped in _clips(blank)] == [True, False]
 
@@ -547,7 +547,7 @@ def test_a_gap_divides_a_flat_top():
         # in any order, and of three records the two beside the gap
         first, last = Stream([gappy]).split()
         before = Trace(x[:500], dict(network="XX", station="A", channel="HHZ"))
-        before = before.replace_stats(starttime=first.stats.starttime - 1000)
+        before = restated(before, starttime=first.stats.starttime - 1000)
         found = _clips([last, before, first])
         assert found[::2] == [(14, True), (14, True)] and not found[1][1]
         # an overlap is no gap
@@ -557,7 +557,7 @@ def test_a_gap_divides_a_flat_top():
         for span in (slice(0, 3000), slice(3045, 3056), slice(3100, 6000)):
             mask[span] = False
         held = Trace(np.ma.masked_array(y, mask=mask), gappy.stats)
-        dead = Trace(np.zeros(50), gappy.stats).replace_stats(station="B")
+        dead = restated(Trace(np.zeros(50), gappy.stats), station="B")
         assert _clips([held, dead])[1::2] == [(11, True), (0, False)]
         assert not _clips([held])[0][1] and not _clips([held])[2][1]
 

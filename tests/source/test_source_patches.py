@@ -9,6 +9,7 @@ import obspy
 import pandas as pd
 import pytest
 import xarray as xr
+from shared import restated
 from source_helpers import dataset, s_pick
 
 import seis
@@ -158,7 +159,7 @@ class TestWoodAnderson:
         """One of ObsPy's traces gives a stream of one."""
         tr = dataset().stream[0]
         wa = source.wood_anderson(tr)
-        assert type(wa) is seis.Stream
+        assert type(wa) is seis.Spool
         np.testing.assert_array_equal(
             wa[0].data, source.wood_anderson(dataset().stream[:1])[0].data
         )
@@ -171,19 +172,19 @@ def test_rows_of_the_same_codes():
     def waveforms(*three) -> list[seis.Patch]:
         return [seis.Patch.from_obspy(obspy.Stream(three)), *seis.spool(others)]
 
-    two = waveforms(n, z.replace_stats(channel="HHN"), e)
+    two = waveforms(n, restated(z, channel="HHN"), e)
     for name in ("spectra", "horizontal_peaks", "local_magnitudes"):
         with pytest.raises(
             ValueError, match=r"several channels .* codes XX\.S000\.\.HHN"
         ):
             FUNCTIONS[name](two)
     # nor whose record gives the extremes that a window is judged by
-    far = [tr.replace_stats(starttime=tr.stats.starttime - 9000) for tr in (n, n)]
+    far = [restated(tr, starttime=tr.stats.starttime - 9000) for tr in (n, n)]
     far = seis.Patch.from_obspy(obspy.Stream([far[0], far[1].normalize()]))
     with pytest.raises(ValueError, match=r"several channels .* codes XX\.S000\.\.HHN"):
         spectra([far, *seis.spool(dataset().stream)])
     # channels that are not asked for do not matter
-    two = waveforms(z, n.replace_stats(channel="HHZ"), e)
+    two = waveforms(z, restated(n, channel="HHZ"), e)
     for name in ("horizontal_peaks", "local_magnitudes"):
         assert len(FUNCTIONS[name](two))
 
@@ -223,7 +224,7 @@ def test_units_of_the_motion():
     with pytest.raises(ValueError, match=r'is in m, .* \(now motion="velocity"\)'):
         source.wood_anderson(wa)
     # patches that are not asked for do not matter
-    far = [tr.replace_stats(station="FAR") for tr in d.stream[:3]]
+    far = [restated(tr, station="FAR") for tr in d.stream[:3]]
     other = seis.Patch.from_obspy(obspy.Stream(far)).update_attrs(data_units="degC")
     assert spectra([other, *patches]).identical(spectra(patches))
 
@@ -372,7 +373,7 @@ def test_each_row_is_of_its_channel():
 def test_only_the_records_used_are_read(tmp_path):
     """The patches with a channel of a picked station, and no other file."""
     d, near, far = dataset(), tmp_path / "near.mseed", tmp_path / "far.mseed"
-    other = [tr.replace_stats(station="FAR") for tr in d.stream]
+    other = [restated(tr, station="FAR") for tr in d.stream]
     obspy.Stream(d.stream).write(near, "MSEED")
     obspy.Stream(other).write(far, "MSEED")
     spool = seis.spool([near, far])

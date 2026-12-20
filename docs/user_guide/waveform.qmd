@@ -2,7 +2,7 @@
 title: "Process waveforms"
 ---
 
-Waveforms are a `seis.Patch`, the channels of one record over time, or a `seis.Spool` of many patches, from files or memory. This page processes the records of a network for the next step: [picking](pick.qmd), [cross-correlation](xcorr.qmd), [dv/v](dvv.qmd) or [source parameters](source.qmd). [Work with patches](patch.qmd) has the rest: making patches, every method, spectra, reading and writing files. [About waveform processing](../about/waveform.qmd) has the methods of cross-correlation and dv/v, their validation, and the older `seis.Trace` and `seis.Stream`.
+Waveforms are a `seis.Patch`, the channels of one record over time, or a `seis.Spool` of many patches, from files or memory. This page processes the records of a network for the next step: [picking](pick.qmd), [cross-correlation](xcorr.qmd), [dv/v](dvv.qmd) or [source parameters](source.qmd). [Work with patches](patch.qmd) has the rest: making patches, every method, spectra, reading and writing files. [About waveform processing](../about/waveform.qmd) has the methods behind them and their validation.
 
 ## Open the records
 
@@ -100,17 +100,20 @@ print([window.shape[1] for window in windows])
 | `decimate(4)` | `decimate(time=4)`: filters without a delay, where ObsPy's low-pass delays the signal |
 | `interpolate(50.0)` | `interpolate(time=times)`: linear, at the times you give; ObsPy's other methods are not there |
 | `normalize()` | `normalize("time", norm="max")` |
-| `remove_response(inv)` | the same |
+| `remove_response(inv)`, `remove_sensitivity(inv)` | the same |
+| `rotate("NE->RT", back_azimuth)` | [`wf.rotate(spool, "NE->RT", back_azimuth=back_azimuth)`](patch.qmd#rotate-the-components) |
+| `get_gaps()`, `print_gaps()` | [`get_gaps()`](patch.qmd#see-what-is-in-a-spool), a table |
 | `trigger("recstalta", sta=1, lta=10)` | [`pick.characteristic(spool, "recursive", sta=1.0, lta=10.0)`](pick.qmd#classic-pickers) |
 | `for tr in st` | [go through the channels](patch.qmd#go-through-the-channels) of every patch: a patch can hold several stations |
 | `tr.data`, `tr.times()` | `patch.data`, a row for each channel; `patch.get_array("time")` (dates, not seconds) |
 | `tr.stats.station`, `tr.stats.channel` | `patch.get_array("station")`, `patch.get_array("seed_channel")`, one for each channel |
 | `tr.stats.sampling_rate` (Hz) | `patch.tr.sampling_rate` |
 | `tr.stats.starttime` | `patch.get_coord("time").min()`, a `datetime64` |
+| `tr.data = x` | `patch = patch.update(data=x)` |
 | `plot()`, and methods seis does not have | `spool.to_obspy().plot()` |
 
 : {tbl-colwidths="[46,54]"}
 
-ObsPy's methods change the traces in place; seis's return new patches. `spool.tr` has `filter`, `detrend`, `normalize` and `integrate` under ObsPy's names and with its results. Every function of seis that takes waveforms also takes an ObsPy stream, and divides its traces at gaps. `seis.spool(stream)` makes a spool of one, with a patch for each trace; it refuses a trace with a gap (masked samples), so split the stream first: `seis.spool(stream.split())`.
+ObsPy's methods change the traces in place; seis's return new patches. `spool.tr` has `filter`, `detrend`, `normalize` and `integrate` under ObsPy's names and with its results. Every function of seis that takes waveforms also takes an ObsPy stream, and `seis.spool(stream)` makes a spool of one. Each trace is a patch; one with gaps (masked samples) is a patch for each stretch between them.
 
 ## References

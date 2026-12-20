@@ -9,6 +9,7 @@ import sys
 import warnings
 
 import numpy as np
+import obspy
 import pandas as pd
 import pytest
 import xarray as xr
@@ -17,7 +18,7 @@ from obspy.core.event import Arrival, Catalog, Event, Origin, Pick, WaveformStre
 from obspy.signal.cross_correlation import correlate, correlate_template, xcorr_max
 from scipy.cluster.hierarchy import dendrogram, fcluster
 from scipy.cluster.hierarchy import linkage as scipy_linkage
-from shared import env_flag
+from shared import env_flag, restated
 
 import seis
 import seis.waveform as wf
@@ -41,7 +42,7 @@ def trace(data, start=T0, station="A", channel="HHZ", location="", network="XX")
         "sampling_rate": RATE,
         "starttime": start,
     }
-    return seis.Trace(np.asarray(data, dtype=np.float64), header=header)
+    return obspy.Trace(np.asarray(data, dtype=np.float64), header=header)
 
 
 def pick_row(time, station="A", channel="HHZ", phase="P", event="e0", location=""):
@@ -65,7 +66,7 @@ def events_stream(n=4, seed=0):
     from their P picks, with P and S picks."""
     rng = np.random.default_rng(seed)
     t = np.arange(1000) / RATE
-    st, picks, truth = seis.Stream(), [], {}
+    st, picks, truth = obspy.Stream(), [], {}
     for k in range(n):
         start = T0 + 86400 * k + rng.uniform(0, 1)
         at = 2.0 + rng.uniform(0, 3)
@@ -182,7 +183,7 @@ def test_windows_at_high_rates_are_exact():
     [w] = cut(tr, picks, pre=0.0005, post=0.0005)
     assert w.data[0] == 1001.0 and len(w.data) == 2001
     assert w.start.ns == T0.ns + 500_500
-    tr = tr.replace_stats(sampling_rate=0.0)
+    tr = restated(tr, sampling_rate=0.0)
     with pytest.raises(ValueError, match=r"a sampling rate of 0\.0 Hz"):
         wf.trim_to(tr, picks, pre=0.1, post=0.1)
 
@@ -190,7 +191,7 @@ def test_windows_at_high_rates_are_exact():
 def test_catalog_input_and_arrival_phases():
     """An ObsPy catalog; a pick without a phase hint takes its arrival's."""
     t = np.arange(600) / RATE
-    cat, st = Catalog(), seis.Stream()
+    cat, st = Catalog(), obspy.Stream()
     for k in range(2):
         start = T0 + 1000 * k
         p_time = start + 2.5 + 0.3 * k
@@ -233,7 +234,7 @@ def test_matching_by_seed_id_band_location_and_time():
     )
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always", MissingWindowWarning)
-        out = cut(seis.Stream(traces), picks, pre=0.1, post=0.1)
+        out = cut(obspy.Stream(traces), picks, pre=0.1, post=0.1)
     [w] = rec
     assert str(w.message) == (
         "2 trace(s) left out (2 without a P pick in their time span): "
@@ -256,7 +257,7 @@ def test_matching_by_seed_id_band_location_and_time():
     loc = pd.DataFrame([pick_row(t0 + 2.0, location="10")])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", MissingWindowWarning)
-        only = cut(seis.Stream(traces), loc, pre=0.1, post=0.1)
+        only = cut(obspy.Stream(traces), loc, pre=0.1, post=0.1)
     assert [w.labels["location"] for w in only] == ["10"]
 
 
@@ -277,7 +278,7 @@ def test_ambiguous_missing_and_outside_traces_warn_once_and_are_dropped():
     )
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always", MissingWindowWarning)
-        out = cut(seis.Stream([long, short, edge]), picks, pre=0.3, post=1)
+        out = cut(obspy.Stream([long, short, edge]), picks, pre=0.3, post=1)
     [w] = rec
     assert str(w.message) == (
         "2 trace(s) left out (1 with P picks of more than one event; 1 with a "
@@ -304,7 +305,7 @@ def test_one_warning_for_all_reasons_and_any_channel_counts():
     )
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always", MissingWindowWarning)
-        out = wf.trim_to(seis.Stream(traces), picks, pre=0.1, post=0.1)
+        out = wf.trim_to(obspy.Stream(traces), picks, pre=0.1, post=0.1)
     assert len(out) == 0
     [w] = rec
     assert str(w.message) == (
@@ -328,7 +329,7 @@ def test_trim_to_errors():
     # No picks at all: every trace warned about and dropped.
     with pytest.warns(MissingWindowWarning, match="3 trace"):
         assert len(wf.trim_to(st, picks.iloc[:0], pre=1, post=1)) == 0
-    assert len(wf.trim_to(seis.Stream(), picks, pre=1, post=1)) == 0
+    assert len(wf.trim_to(obspy.Stream(), picks, pre=1, post=1)) == 0
     # A clustering: of this stream only, and without phase.
     z = st.select(channel="HHZ")
     ds = wf.cluster(z)
@@ -338,7 +339,7 @@ def test_trim_to_errors():
         ValueError, match="the stream has 3 traces but the clustering 1"
     ):
         wf.trim_to(st, ds, pre=1, post=1)
-    moved = wf.Stream([z[0].replace_stats(starttime=z[0].stats.starttime + 0.01)])
+    moved = obspy.Stream([restated(z[0], starttime=z[0].stats.starttime + 0.01)])
     with pytest.raises(ValueError, match=r"trace 0 is XX\.A\.\.HHZ starting"):
         wf.trim_to(moved, ds, pre=1, post=1)
     with pytest.raises(
@@ -356,14 +357,14 @@ def test_trim_to_errors():
     inf["time_shift"].values[0] = np.inf
     with pytest.raises(ValueError, match="time shifts that are not finite"):
         wf.trim_to(z, inf, pre=1, post=1)
-    resampled = z.replace_stats(sampling_rate=50.0)
+    resampled = restated(z, sampling_rate=50.0)
     with pytest.raises(ValueError, match=r"has 50\.0 Hz but the clustering 100\.0"):
         wf.trim_to(resampled, ds, pre=1, post=1)
     # Duplicate ids: the start times keep the traces apart, in order.
-    two = seis.Stream([z[0], z[0].replace_stats(starttime=z[0].stats.starttime + 1)])
+    two = obspy.Stream([z[0], restated(z[0], starttime=z[0].stats.starttime + 1)])
     pair = wf.cluster(two)
     with pytest.raises(ValueError, match=r"trace 0 is XX\.A\.\.HHZ starting"):
-        wf.trim_to(seis.Stream([two[1], two[0]]), pair, pre=1, post=1)
+        wf.trim_to(obspy.Stream([two[1], two[0]]), pair, pre=1, post=1)
     assert len(wf.trim_to(two, pair, pre=-1, post=2)) == 2
 
 
@@ -374,7 +375,7 @@ def shifted_stream(arrivals, n=1000, noise=0.02, seed=0, starts=None, freq=5.0):
     rng = np.random.default_rng(seed)
     t = np.arange(n) / RATE
     starts = np.zeros(len(arrivals)) if starts is None else starts
-    return seis.Stream(
+    return obspy.Stream(
         [
             trace(
                 wavelet(t, at, freq) + noise * rng.standard_normal(n),
@@ -510,7 +511,7 @@ def test_min_cc_splits_clusters_and_lone_traces_keep_their_times():
     data = [wavelet(t, 4.0 + 0.03 * k) for k in range(4)]
     data += [-wavelet(t, 5.0 - 0.04 * k, freq=11.0) for k in range(3)]
     data.insert(3, 0.3 * rng.standard_normal(t.size))
-    st = seis.Stream([trace(x, station=f"S{k}") for k, x in enumerate(data)])
+    st = obspy.Stream([trace(x, station=f"S{k}") for k, x in enumerate(data)])
     ds = wf.cluster(st, max_lag=0.5, min_cc=0.8)
     assert list(ds.cluster.values) == [0, 0, 0, 1, 0, 2, 2, 2]
     assert ds.time_shift.values[3] == 0.0 and np.isnan(ds.stack_cc.values[3])
@@ -530,7 +531,7 @@ def test_stack_cc_is_the_correlation_with_the_other_traces():
     rng = np.random.default_rng(4)
     lengths = [900, 700, 1000, 800]
     arrivals = [4.0, 4.07, 3.95, 4.12]
-    st = seis.Stream()
+    st = obspy.Stream()
     for k, (n, at) in enumerate(zip(lengths, arrivals, strict=True)):
         t = np.arange(n) / RATE
         x = wavelet(t, at) + 0.1 * rng.standard_normal(n)
@@ -587,7 +588,7 @@ def test_same_bits_as_align_similarity(linkage):
     (on the same start times: then relative to the first trace's)."""
     rng = np.random.default_rng(11)
     t = np.arange(400) / 100.0
-    st = seis.Stream()
+    st = obspy.Stream()
     for k in range(10):
         at = 2.0 + rng.uniform(-0.2, 0.2)
         freq, sign = (4.0, 1.0) if k % 4 else (8.0, -1.0)
@@ -595,7 +596,7 @@ def test_same_bits_as_align_similarity(linkage):
         x = x * np.cos(2 * np.pi * freq * (t - at))
         x = x + 0.05 * rng.standard_normal(t.size)
         start = UTCDateTime(2024, 1, 1) + 0.0007 * k
-        st += seis.Trace(
+        st += obspy.Trace(
             x,
             header={
                 "network": "XX",
@@ -636,14 +637,14 @@ def labelled(stream, name, values):
 
 
 def test_cluster_edge_cases():
-    empty = wf.cluster(seis.Stream())
+    empty = wf.cluster(obspy.Stream())
     assert empty.sizes["trace"] == 0 and empty.linkage.shape == (0, 4)
     assert np.isnan(empty.attrs["sampling_rate"])
     one = wf.cluster(trace(np.arange(10.0)))
     assert one.time_shift.values[0] == 0.0 and one.cluster.values[0] == 0
     # Traces count from their start times, wherever those are: these, a
     # minute apart, are compared.
-    st = seis.Stream(
+    st = obspy.Stream(
         [
             trace(
                 np.random.default_rng(k).normal(size=100), T0 + 60 * k, station=f"S{k}"
@@ -670,7 +671,7 @@ def test_cluster_edge_cases():
 
 def test_cluster_errors_name_the_traces():
     st = shifted_stream([5.0, 5.1, 5.2])
-    st = st[:1] + st[1:2].replace_stats(sampling_rate=50.0) + st[2:]
+    st = st[:1] + restated(st[1:2], sampling_rate=50.0) + st[2:]
     with pytest.raises(
         ValueError, match=r"XX.A?.*100.0 Hz, other rates in XX.S01..HHZ"
     ):
@@ -678,14 +679,14 @@ def test_cluster_errors_name_the_traces():
     st = shifted_stream([5.0, 5.1, 5.2])
     data = st[2].data.copy()
     data[5] = np.nan
-    st = st[:2] + seis.Stream([seis.Trace(data, st[2].stats)])
+    st = st[:2] + obspy.Stream([obspy.Trace(data, st[2].stats)])
     with pytest.raises(ValueError, match=r"non-finite samples in XX.S02..HHZ;"):
         wf.cluster(st)
     st = shifted_stream([5.0, 5.1])
     for value in (np.array([3.0]), np.array(["NaT"], dtype="datetime64[ns]")):
         with pytest.raises(ValueError, match=r"reference_time of XX\.S00\.\.HHZ is no"):
             wf.cluster(labelled(st, "reference_time", [value, value]))
-    many = seis.Stream(
+    many = obspy.Stream(
         [trace(np.full(10, np.inf), station=f"Q{k:02d}") for k in range(23)]
     )
     with pytest.raises(ValueError, match=r"Q19\.\.HHZ and 3 more;"):
@@ -772,7 +773,7 @@ def test_pair_lags_have_the_sign_of_the_differential_times(shift):
     )
     assert measured["lag"][0] == pytest.approx(shift, abs=1e-4)
     assert pair["lag"][0] == pytest.approx(measured["lag"][0], abs=1e-4)
-    ds = wf.cluster(seis.Stream([trace(a), trace(b, station="B")]), max_lag=0.3)
+    ds = wf.cluster(obspy.Stream([trace(a), trace(b, station="B")]), max_lag=0.3)
     assert ds.lag.sel(trace=0, other=1) == pair["lag"][0]
     assert ds.lag.sel(trace=1, other=0) == -pair["lag"][0]
 

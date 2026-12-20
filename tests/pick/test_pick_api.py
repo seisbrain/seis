@@ -10,7 +10,6 @@ import pytest
 from obspy import Stream, Trace
 from pick_helpers import RATE, T0, onset_signal, station_stream, trace
 
-import seis
 import seis.pick as ap
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
@@ -189,23 +188,6 @@ def test_ar_aic_groups_and_skips():
             assert ap.ar_aic(bad).empty
 
 
-def test_ar_aic_trace_subclasses():
-    """Traces of a seis Trace subclass whose constructor takes more
-    arguments are cut to the common length without calling it."""
-
-    class Tagged(seis.Trace):
-        def __init__(self, data=None, header=None, *, tag):
-            super().__init__(data, header)
-            self.tag = tag
-
-    st = station_stream(2)
-    st[1].stats.starttime += 0.5  # trimmed to the common span
-    tagged = seis.Stream([Tagged(tr.data, tr.stats, tag="t") for tr in st])
-    df = ap.ar_aic(tagged, s_pick=False)
-    assert df["phase_hint"].tolist() == ["P"]
-    assert seconds(df)[0] == pytest.approx(ap.ar_aic(st, s_pick=False).pipe(seconds)[0])
-
-
 def test_ar_aic_keeps_every_recording():
     """Two recordings of one station, an hour apart, are both picked."""
     first = station_stream(4)
@@ -335,21 +317,6 @@ def test_characteristic_kinds():
     # the function of an array chains into trigger_onset_arrays
     r = ap.trigger_onset_arrays(arr, RATE, on=3.0, off=1.0)
     assert len(r["index"]) and np.all(r["index"] >= 1400)
-
-
-def test_characteristic_returns_seis_waveforms():
-    """ObsPy input gives seis traces, whose methods return new objects."""
-    import seis
-
-    x = onset_signal(5, n=2000, at=1500)
-    st = Stream([trace("HHZ", x)])
-    cf = ap.characteristic(st, "classic", sta=0.1, lta=1.0)
-    one = ap.characteristic(st[0], "classic", sta=0.1, lta=1.0)
-    assert type(cf) is seis.Stream and type(cf[0]) is seis.Trace
-    assert type(one) is seis.Trace
-    before = cf[0].data.copy()
-    assert cf.detrend("constant") is not cf
-    np.testing.assert_array_equal(cf[0].data, before)
 
 
 def test_characteristic_errors():

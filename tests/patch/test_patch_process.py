@@ -424,9 +424,7 @@ class TestRemoveResponse:
         patch = seis.Patch.from_obspy(stream)
         options = {"pre_filt": (0.05, 0.1, 30, 35), "water_level": 40}
         out = patch.remove_response(inventory, output, **options)
-        expected = seis.waveform.from_obspy(stream).remove_response(
-            inventory, output, **options
-        )
+        expected = stream.remove_response(inventory, output, **options)
         for row, trace in zip(out.data, expected, strict=True):
             np.testing.assert_array_equal(row, trace.data)
         units = {"VEL": "m/s", "DISP": "m", "ACC": "m/s^2", "DEF": None}
@@ -469,7 +467,7 @@ class TestRemoveResponse:
 
     def test_options(self):
         patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
-        stream = seis.waveform.from_obspy(obspy.read())
+        stream = obspy.read()
         for options, units in (
             ({"zero_mean": False, "taper": False}, "m/s"),
             ({"taper_fraction": 0.2, "water_level": None}, "m/s"),

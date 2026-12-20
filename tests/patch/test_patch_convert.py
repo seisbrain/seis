@@ -155,7 +155,7 @@ class TestObsPy:
         trace = obspy.read()[0]
         patch = seis.Patch.from_obspy(trace)
         assert not np.shares_memory(patch.data, trace.data)
-        trace = seis.waveform.from_obspy(trace)
+        trace.data.flags.writeable = False
         assert np.shares_memory(seis.Patch.from_obspy(trace).data, trace.data)
 
     @pytest.mark.parametrize(

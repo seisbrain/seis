@@ -135,8 +135,8 @@ def test_errors():
         _run("wcc", reference, current, zero_lag="middle")
     with pytest.raises(ValueError, match="zero_lag must be finite"):
         _run("wcc", reference, current, zero_lag=np.nan)
-    still = restated(reference, sampling_rate=0.0)
-    with pytest.raises(ValueError, match=r"a sampling rate of 0\.0 Hz"):
+    still = restated(reference, sampling_rate=-1.0)
+    with pytest.raises(ValueError, match=r"a sampling rate of -1\.0 Hz"):
         _run("wcc", still, current, zero_lag="center")
     with pytest.raises(ValueError, match="n_stretch must be in"):
         _run("stretching", reference, current, n_stretch=2**61)

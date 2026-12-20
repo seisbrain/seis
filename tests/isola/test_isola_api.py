@@ -941,10 +941,7 @@ def test_patches_spools_and_files_give_the_same_tensor(tmp_path):
     assert np.linalg.norm(want - TRUTH) < 0.02 * np.linalg.norm(TRUTH)
     assert channels == [tr.id for tr in stream]
     other = {"another event": stream[:0], event.resource_id.id: patches}
-    # a log channel as obspy.read() gives it: not read
-    stats = dict(network="XX", station="A", channel="LOG", sampling_rate=0.0)
-    log = obspy.Trace(np.array([b"a", b"b"]), stats)
-    for given in (seis.spool(stream), patches, other, [log, *stream]):
+    for given in (seis.spool(stream), patches, other):
         tensor, ids = result(given)
         np.testing.assert_array_equal(tensor, want)
         assert ids == channels

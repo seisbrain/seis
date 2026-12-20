@@ -12,6 +12,7 @@ import xarray as xr
 from patch_helpers import START, make_patch
 
 import seis
+from seis.warnings import ChannelSkippedWarning
 
 
 class TestTimeseries:
@@ -170,16 +171,27 @@ class TestObsPy:
         assert len(parts) == 11
         np.testing.assert_array_equal(np.concatenate(parts), times[data % 100 != 1])
 
-    def test_text_is_left_out(self):
-        log = obspy.Trace(np.frombuffer(b"clock set", "S1"), {"channel": "LOG"})
-        stream = obspy.Stream([log, obspy.read()[0]])
-        assert [patch.shape for patch in seis.spool(stream)] == [(1, 3000)]
-        assert len(seis.spool(log)) == 0
+    def test_log_channels_are_left_out(self):
+        """With one warning for the call, of streams in a list too."""
+        text = obspy.Trace(np.frombuffer(b"clock set", "S1"), {"channel": "LOG"})
+        still = obspy.Trace(np.ones(9), {"channel": "ACE", "sampling_rate": 0.0})
+        stream = obspy.Stream([text, obspy.read()[0], still])
+        for make, given in (
+            (seis.Spool.from_obspy, stream),
+            (seis.spool, stream),
+            (seis.spool, [stream, stream[:1]]),
+        ):
+            with pytest.warns(ChannelSkippedWarning) as caught:
+                assert [patch.shape for patch in make(given)] == [(1, 3000)]
+            assert len(caught) == 1 and caught[0].filename == __file__
+            message = str(caught[0].message)
+            assert message.startswith("2 channel(s) left out: text, or a sampling rate")
+            assert message.endswith("have: ...LOG, ...ACE")
 
     def test_a_trace_that_cannot_be_taken_is_named(self):
         stream = obspy.read()
-        stream[1].stats.sampling_rate = 0
-        match = r"^from_obspy: BW\.RJOB\.\.EHN: .*sampling rate of 0"
+        stream[1].stats.sampling_rate = -1
+        match = r"^from_obspy: BW\.RJOB\.\.EHN: .*sampling rate of -1"
         with pytest.raises(ValueError, match=match):
             seis.Spool.from_obspy(stream)
 

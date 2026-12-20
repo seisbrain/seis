@@ -6,8 +6,7 @@
 ### Changed
 
 - Functions of waveforms give a spool for ObsPy's streams and traces, as for a file: `seis.pick.characteristic`, `seis.pick.model_characteristic`, `seis.pick.seisbench.characteristic` and `annotations`, `seis.source.wood_anderson` and `seis.waveform.rotate`. `.to_obspy()` gives a stream.
-- `seis.spool()` and `seis.Spool.from_obspy` divide a trace with gaps (masked samples) into a patch for each stretch between them, which they refused before, and leave out text records. The column `patch` of tables counts these patches, not the traces. `seis.Patch.from_obspy`, which gives one patch, refuses gaps and points to `seis.Spool.from_obspy`.
-- A trace with a sampling rate of 0 Hz stops every function of a stream, also a picker that does not pick its component. The error names the trace; leave it out of the stream.
+- `seis.spool()` and `seis.Spool.from_obspy` divide a trace with gaps (masked samples) into a patch for each stretch between them, which they refused before. They leave out log channels (text, or a sampling rate of 0 Hz), with one `ChannelSkippedWarning` that names them. The column `patch` of tables counts these patches, not the traces. `seis.Patch.from_obspy`, which gives one patch, refuses gaps and points to `seis.Spool.from_obspy`.
 - `remove_response` takes an inventory, a network or a list of them, and nothing else in the list.
 
 ### Removed

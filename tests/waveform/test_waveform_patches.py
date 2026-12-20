@@ -16,7 +16,11 @@ import seis
 import seis.waveform as wf
 from seis import examples, pick
 from seis.core import _lanes
-from seis.warnings import DvvFailedWarning, MissingWindowWarning
+from seis.warnings import (
+    ChannelSkippedWarning,
+    DvvFailedWarning,
+    MissingWindowWarning,
+)
 from seis.waveform import _dvv, _xcorr
 
 SOURCE = source_example(n_events=3, n_stations=4)
@@ -192,13 +196,15 @@ def test_cluster_parts_of_a_trace_with_a_gap():
 
 
 def test_a_trace_that_cannot_be_used():
-    """It is named, and the text of a log channel left out."""
+    """It is named, and a log channel left out."""
     st = event_stream()
     call = ON_EVENTS["dt"]
     log = obspy.Trace(np.frombuffer(b"lost lock", "S1"), {"sampling_rate": 0.0})
-    same(call([log, *st]), call(st))
-    with pytest.raises(ValueError, match=r"XX\.A\.\.HHZ: a sampling rate of 0\.0 Hz"):
-        call([trace(np.ones(9), "XX.A..HHZ", rate=0.0), *st])
+    with pytest.warns(ChannelSkippedWarning, match=r"1 channel\(s\) left out: text"):
+        found = call([log, *st])
+    same(found, call(st))
+    with pytest.raises(ValueError, match=r"XX\.A\.\.HHZ: a sampling rate of -1\.0 Hz"):
+        call([trace(np.ones(9), "XX.A..HHZ", rate=-1.0), *st])
 
 
 def test_only_the_lanes_of_picks_are_read(tmp_path):

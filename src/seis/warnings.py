@@ -122,8 +122,10 @@ class ChannelSkippedWarning(SkippedWarning):
     """
     Channels left out: those without a channel code by `seis.pick.trigger()`,
     `filterpicker()` and `baer()`, which pick by component, the last letter
-    of the code; and by `seis.waveform.rotate()` those without the other
-    components at the same times, or without an orientation.
+    of the code; by `seis.waveform.rotate()` those without the other
+    components at the same times, or without an orientation; and by
+    `seis.spool()`, so by every function of an ObsPy stream, log channels
+    (text, or a sampling rate of 0 Hz).
     """
 
 

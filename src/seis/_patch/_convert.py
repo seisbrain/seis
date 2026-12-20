@@ -10,6 +10,7 @@ import numpy as np
 
 from seis._patch._coords import Coord, _of_grid, get_coord
 from seis._seis import patch as _bindings
+from seis.warnings import ChannelSkippedWarning
 
 #: ObsPy's name of each code and the coordinate that holds it, as the
 #: readers of miniSEED and SAC name them.
@@ -237,13 +238,15 @@ def _are_times(coord: Coord) -> bool:
     return coord.dtype.kind == "M" and not np.isnat(coord.values).any()
 
 
-def patches_of(cls, stream) -> list:
+def patches_of(cls, stream, skipped: list[str]) -> list:
     """A patch for each trace of a stream (or a trace), or for each stretch
-    between the gaps (masked samples) of one, at the times of the trace."""
+    between the gaps (masked samples) of one, at the times of the trace. The
+    ids of log channels go to ``skipped``."""
     obspy = import_obspy()
     patches = []
     for trace in [stream] if isinstance(stream, obspy.Trace) else stream:
-        if trace.data.dtype.kind in "SU":  # the text of a log channel
+        if trace.data.dtype.kind in "SU" or trace.stats.sampling_rate == 0:
+            skipped.append(trace.id)
             continue
         samples, gappy = trace.data, np.ma.isMaskedArray(trace.data)
         if gappy:
@@ -260,6 +263,19 @@ def patches_of(cls, stream) -> list:
         for part in np.ma.flatnotmasked_contiguous(samples):
             patches.append(patch.select(time=(part.start, part.stop), samples=True))
     return patches
+
+
+def warn_skipped(skipped: list[str]) -> None:
+    """One warning for what `patches_of()` left out."""
+    if skipped:
+        from seis.core import _warn  # (it imports pandas)
+
+        _warn.warn_events(
+            ChannelSkippedWarning,
+            "left out: text, or a sampling rate of 0 Hz, as log channels have",
+            skipped,
+            noun="channel(s)",
+        )
 
 
 def from_obspy(cls, obj):

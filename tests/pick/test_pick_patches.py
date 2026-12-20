@@ -232,13 +232,19 @@ def test_no_time_all_components_share():
         assert pick.ar_aic(apart).empty
 
 
-def test_log_records_are_left_out():
-    """The text of a log channel (RT130) has no rate and no samples."""
+@pytest.mark.parametrize("data", [np.frombuffer(b"on", "S1"), np.ones(9)])
+def test_log_channels_are_left_out(data):
+    """They have no rate, as that of an RT130; one warning names them."""
     st = network()
-    log = trace("LOG", np.frombuffer(b"started", dtype="S1"), rate=0.0)
+    logs = [trace(channel, data, rate=0.0) for channel in ("LOG", "LOG", "ACE")]
     picks = pick.filterpicker(st).assign(phase_hint="P", polarity=None)
     for function in PICKERS.values():
-        same_table(function([log, *st, log], picks), function(st, picks))
+        with pytest.warns(ChannelSkippedWarning) as caught:
+            got = function([logs[0], *st, *logs[1:]], picks)
+        assert [str(w.message).split(": ")[-1] for w in caught] == [
+            "XX.A..LOG, XX.A..ACE"
+        ]
+        same_table(got, function(st, picks))
 
 
 def test_rows_of_the_same_codes():
@@ -304,7 +310,7 @@ def test_two_instruments_of_the_same_codes(order):
 @pytest.mark.parametrize(
     ("change", "why"),
     [
-        ({"rate": 0.0}, r"^from_obspy: XX\.A\.\.LDO: a sampling rate of 0\.0 Hz"),
+        ({"rate": -1.0}, r"^from_obspy: XX\.A\.\.LDO: a sampling rate of -1\.0 Hz"),
         ({"dtype": complex}, "^patch 0: its samples are complex"),
         (
             {"start": obspy.UTCDateTime(1600, 1, 1)},

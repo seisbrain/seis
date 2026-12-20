@@ -183,8 +183,8 @@ def test_windows_at_high_rates_are_exact():
     [w] = cut(tr, picks, pre=0.0005, post=0.0005)
     assert w.data[0] == 1001.0 and len(w.data) == 2001
     assert w.start.ns == T0.ns + 500_500
-    tr = restated(tr, sampling_rate=0.0)
-    with pytest.raises(ValueError, match=r"a sampling rate of 0\.0 Hz"):
+    tr = restated(tr, sampling_rate=-1.0)
+    with pytest.raises(ValueError, match=r"a sampling rate of -1\.0 Hz"):
         wf.trim_to(tr, picks, pre=0.1, post=0.1)
 
 

@@ -151,13 +151,14 @@ class Spool(Processing):
             One patch for each stretch without gaps. Samples of one channel
             that overlap are kept once. Patches of different dtypes or
             dimensions stay apart, as do those whose channels differ in
-            another coordinate, such as ``distance``. Patches without samples
-            are left out.
+            another coordinate, such as ``distance``, or whose attrs say that
+            they are of another kind (such as ``tag`` and
+            ``data_category``). Patches without samples are left out.
 
         Raises
         ------
         ValueError
-            If patches that follow one another differ in an attr. The parts
+            If patches that follow one another differ in another attr. The parts
             of one recording can differ in ``mseed_encoding`` or
             ``mseed_record_length``, where the digitizer's settings were
             changed; clear it first, as in the example.

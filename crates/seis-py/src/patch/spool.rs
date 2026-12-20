@@ -7,7 +7,7 @@ use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use super::join::{by_channel, by_dtype, merged};
+use super::join::{by_channel, by_dtype};
 use super::process::PyStep;
 use super::values::{self, raised, unknown};
 use super::write::PyWriter;
@@ -217,7 +217,12 @@ impl PySpool {
                 "time" => by_channel(patches)?,
                 _ => by_dtype(patches),
             };
-            Spool::new(merged(groups, dim)?)
+            let mut joined = vec![];
+            for patches in groups {
+                let merged = Spool::new(patches)?.merge(dim)?;
+                joined.extend(merged.iter().collect::<Result<Vec<_>, _>>()?);
+            }
+            Spool::new(joined)
         };
         Ok(PySpool(detach_serial(py, |_| merge()).map_err(
             |error| match &error {

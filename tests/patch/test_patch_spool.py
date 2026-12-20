@@ -425,6 +425,25 @@ class TestChunk:
         assert pickle.loads(pickle.dumps(spool)) == spool
         assert len(spool.to_obspy()) == 6
 
+    def test_patches_that_do_not_join_change_nothing(self):
+        """Patches join by steps within 5 % of one another, and those of
+        another dtype are not among them, nor is their other unit."""
+
+        def patch(start, step, dtype="f4", units="m"):
+            time = np.datetime64(START, "ns") + np.arange(10) * step + start
+            distance = seis.get_coord([0.0, 10.0], units=units)
+            coords = {"distance": distance, "time": time}
+            return seis.Patch(np.ones((2, 10), dtype), coords, ("distance", "time"))
+
+        ms = np.timedelta64(1_000_000, "ns")
+        near = [patch(0 * ms, 100 * ms), patch(1000 * ms, 104 * ms)]
+        (joined,) = seis.Spool(near).chunk(time=None)
+        other = patch(5000 * ms, 98 * ms, "i4", "km")
+        spool = seis.Spool([*near, other]).chunk(time=None)
+        assert spool == seis.Spool([joined, other])
+        spool = seis.Spool([near[0], other]).chunk(distance=None)
+        assert [p.shape for p in spool] == [(2, 10)] * 2
+
     def test_what_cannot_join_is_refused_at_once(self):
         """Not when the patch is taken from the spool."""
         near, far = (

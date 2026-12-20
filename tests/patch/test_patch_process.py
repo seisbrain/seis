@@ -556,7 +556,7 @@ class TestRemoveResponse:
         assert not out.attrs["data_units"] and not out.attrs["data_type"]
 
     def test_a_polynomial_response(self):
-        """In float64 too, where a trace keeps float32."""
+        """Of the samples, in float64 too."""
         inventory = obspy.read_inventory()
         for channel in verticals(inventory):
             stage = PolynomialResponseStage(
@@ -565,18 +565,14 @@ class TestRemoveResponse:
             channel.response = Response(response_stages=[stage])
         trace = obspy.read()[0]
         trace.data = trace.data.astype("f4")
-        with pytest.warns(sw.ResponseWarning, match="no gain"):
-            out = seis.Patch.from_obspy(trace).remove_response(inventory)
+        out = seis.Patch.from_obspy(trace).remove_response(inventory)
         assert out.dtype == "f8" and not out.attrs["data_units"]
-        with pytest.warns(UserWarning, match="gain not defined"):
-            expected = trace.copy().remove_response(inventory).data
-        np.testing.assert_allclose(out.data[0], expected, rtol=1e-6)
+        expected = 1.0 + 2.0 * trace.data.astype("f8")
+        np.testing.assert_allclose(out.data[0], expected, rtol=1e-12)
 
     def test_refusals(self):
         patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()
-        with pytest.raises(
-            ValueError, match=r"No matching response.*IU\.ANMO\.00\.BHZ"
-        ):
+        with pytest.raises(ValueError, match=r"no response in.*IU\.ANMO\.00\.BHZ"):
             make_patch().remove_response(inventory)
         with pytest.raises(ValueError, match="output"):
             patch.remove_response(inventory, "JERK")

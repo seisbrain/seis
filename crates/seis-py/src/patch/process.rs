@@ -495,8 +495,6 @@ impl PyStep {
                 "{dim}: with samples=True a source is a whole number, its position"
             )));
         }
-        // (dasrust takes the labels of all for positions, #52)
-        let samples = samples && given.is_some();
         let mut options = Correlate::default().samples(samples).normalize(normalize);
         if let Some(lag_dim) = lag_dim {
             options = options.lag_dim(lag_dim);

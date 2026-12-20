@@ -98,7 +98,8 @@ class Spool(Processing):
             What to keep of each attr or coordinate by name: for a
             coordinate as in `seis.Patch.select()`; for an attr its value,
             a pattern or a list of values. A name that some patch holds as
-            an attr is looked up among the attrs of every patch.
+            an attr is looked up among the attrs of every patch. One that
+            no patch holds is an error, unless the spool is empty.
 
         Returns
         -------

@@ -91,6 +91,9 @@ impl PySpool {
         queries: &Bound<'_, PyDict>,
         samples: bool,
     ) -> PyResult<PySpool> {
+        if self.0.is_empty().map_err(raised)? {
+            return PySpool::of(vec![]); // (dasrust misses the names)
+        }
         let out = if samples {
             let queries = values::sample_queries(queries)?;
             detach_serial(py, |_| self.0.iselect(&named(&queries)))

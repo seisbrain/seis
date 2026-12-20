@@ -85,6 +85,16 @@ def test_the_patch_refused_is_named():
     assert len(seis.Spool().detrend("time")) == 0
 
 
+def test_nothing_is_selected_from_nothing():
+    """A loop goes on where a step found nothing."""
+    for queries in ({"seed_channel": "BHZ"}, {"time": (None, START)}):
+        assert len(seis.Spool().select(**queries)) == 0
+        nothing = spool(300).select(time=(None, START - np.timedelta64(1, "D")))
+        assert len(nothing.select(**queries)) == 0
+    with pytest.raises(ValueError, match="'seed_chanel' is neither"):
+        spool(300).select(seed_chanel="BHZ")
+
+
 class TestResponse:
     def test_each_patch(self):
         """As of each alone, and in one call: one warning for a reason."""

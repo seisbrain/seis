@@ -157,6 +157,9 @@ impl Lanes {
                 "waveforms have time and at most one other dimension, got ({dims})"
             ));
         };
+        if patch.dtype().name().starts_with("complex") {
+            return Err("its samples are complex".into());
+        }
         let time = patch.coordinate("time").map_err(|e| e.to_string())?;
         let grid = engine::exact_grid(time.coord()).filter(|_| time.kind() == LabelKind::Time);
         self.grids.push(grid);

@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use crate::error::{Result, WaveformError};
-use crate::time;
+use crate::{pyslice, time};
 
 /// Largest trace length a merge may produce (samples); bounds the allocation
 /// that a gap between far-away times would make.
@@ -62,10 +62,13 @@ pub fn slice_range(seg: &Segment, start: i64, end: i64) -> Result<(i64, Range<us
         if time::key(end) < time::key(first) {
             first = time::add(last, -(cut as f64) * dt)?;
             kept.end = kept.start;
-        } else if time::key(end) == time::key(first) {
-            kept.end = kept.start + 1;
         } else {
-            kept.end -= cut as usize;
+            let n = match time::key(end) == time::key(first) {
+                true => 1,
+                false => kept.len() as i64 - cut,
+            };
+            // (a Python slice: never more than there are)
+            kept.end = kept.start + pyslice::range(kept.len(), None, Some(n)).end;
         }
     }
     Ok((first, if kept.is_empty() { 0..0 } else { kept }))
@@ -105,6 +108,14 @@ mod tests {
         assert_eq!(cut(5, -4 * S, -3 * S), (-3 * S, 0..0));
         assert_eq!(cut(1, 10_200_000_000, 11 * S), (10 * S, 0..0));
         assert_eq!(cut(0, 0, S), (0, 0..0));
+        // Times compare in whole microseconds: the end is at the new start
+        // here, and no sample is left to keep there.
+        let fast = Segment {
+            start: 1075,
+            npts: 2,
+            sampling_rate: 1.6e6,
+        };
+        assert_eq!(slice_range(&fast, 1700, 1700).unwrap(), (2325, 0..0));
     }
 
     #[test]

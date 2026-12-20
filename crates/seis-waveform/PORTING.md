@@ -18,7 +18,7 @@ The merge groups traces by id and merges the groups in parallel (rayon, in the c
 
 ## Deviations
 
-1. **`filter` input checks.** Non-finite frequencies, a sampling rate of 0, corners at or above the Nyquist frequency and more than 1000 corners raise `ValueError` naming the problem.
+1. **`filter` input checks.** Non-finite frequencies, a sampling rate of 0, corner frequencies at or above the Nyquist frequency (but the upper one of a band-pass, which makes it a high-pass, as in ObsPy) and more than 1000 corners raise `ValueError` naming the problem.
 2. **`merge` orders its output.** ObsPy restores the input order of merged traces with `id()` of the input traces, and CPython reuses the ids of traces freed while merging, so their place varies from run to run; seis puts traces joined by the merge first, in id order, then the others, as ObsPy's comment intends.
 3. **Interpolation to a slower rate** (`resample::lanczos_resample`). The kernel and the sums of ObsPy's `lanczos_interpolation` with `a=20`, which refuses a last sample that rounding puts beyond the end of the trace (31 samples at 100 Hz taken at 80 Hz); seis returns it. Test: `test_waveform_bindings.py::test_lanczos_resample_is_obspys`.
 

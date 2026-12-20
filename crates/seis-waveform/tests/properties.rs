@@ -3,6 +3,7 @@
 use proptest::prelude::*;
 use seis_waveform::filter::{Band, Butterworth, filter};
 use seis_waveform::merge::{Fill, MergeSpec, MergeTrace, merge};
+use seis_waveform::trim::{Segment, slice_range};
 
 const S: i64 = 1_000_000_000;
 
@@ -17,6 +18,19 @@ proptest! {
         let spec = Butterworth { band: Band::Lowpass(10.0), corners, zerophase: false };
         filter(&mut y, 100.0, &spec).unwrap();
         prop_assert!((y[3999] - c).abs() <= 1e-9 * c.abs().max(1.0));
+    }
+
+    /// What a slice keeps is in the data, also at rates above the microsecond
+    /// in which times compare.
+    #[test]
+    fn a_slice_keeps_samples_there_are(
+        (npts, start, rate) in (0usize..6, 0i64..3000, 1e5..1e8f64),
+        (a, length) in (-3000i64..12_000, 0i64..3000),
+    ) {
+        let seg = Segment { start, npts, sampling_rate: rate };
+        if let Ok((_, kept)) = slice_range(&seg, a, a + length) {
+            prop_assert!(kept.start <= kept.end && kept.end <= npts, "{kept:?}");
+        }
     }
 
     /// Cutting a series into overlapping pieces (equal data where they

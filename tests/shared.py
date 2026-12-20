@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.metadata
 import inspect
 import io
+import math
 import os
 import pickle
 import re
@@ -659,3 +660,30 @@ def in_parts_of(size: int, monkeypatch) -> list[int]:
     monkeypatch.setattr(_lanes, "LARGE_PART", size)
     monkeypatch.setattr(_lanes.Lanes, "parts", counted)
     return count
+
+
+# --------------------------------------------------------------------------
+# geometry, apart from seis's
+# --------------------------------------------------------------------------
+
+
+def _vectors(*mechanism) -> tuple[np.ndarray, np.ndarray]:
+    """The fault normal and the slip (north, east, down) of a strike, dip and
+    rake (Aki and Richards, 2002)."""
+    (ss, sd, sr), (cs, cd, cr) = (f(np.radians(mechanism)) for f in (np.sin, np.cos))
+    slip = [cr * cs + cd * sr * ss, cr * ss - cd * sr * cs, -sr * sd]
+    return np.array([-sd * ss, sd * cs, -cd]), np.array(slip)
+
+
+def rotation(a, b) -> float:
+    """Smallest rotation (degrees) between two double couples (s, d, r)."""
+    assert np.all(np.isfinite(a)) and np.all(np.isfinite(b)), (a, b)
+    (n1, s1), (n2, s2) = _vectors(*a), _vectors(*b)
+    f1 = np.column_stack([n1, s1, np.cross(n1, s1)])
+    best = 180.0
+    for n, s in ((n2, s2), (s2, n2), (-n2, -s2), (-s2, -n2)):
+        f2 = np.column_stack([n, s, np.cross(n, s)])
+        c = (np.trace(f2 @ f1.T) - 1.0) / 2.0
+        assert math.isfinite(c), (a, b)
+        best = min(best, math.degrees(math.acos(max(-1.0, min(1.0, c)))))
+    return best

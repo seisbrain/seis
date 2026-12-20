@@ -410,7 +410,8 @@ fn remove_response_arrays<'py>(
         });
         data.push(x);
     }
-    let par = parallel(py, specs.iter().map(|t| t.npts).sum())?;
+    let samples = specs.iter().fold(0, |n: usize, t| n.saturating_add(t.npts));
+    let par = parallel(py, samples)?;
     let (removed, diagnostics) = detach_if(py, par, || {
         let mut removal = Removal::new(&parsed, &specs, &opts)?;
         removal.precompute(par);

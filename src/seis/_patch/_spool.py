@@ -10,6 +10,8 @@ from seis._patch import _convert, _response, _write
 from seis._patch._patch import Patch, _writer
 from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
+from seis.core import _warn
+from seis.warnings import FileSkippedWarning
 
 
 class Spool(Processing):
@@ -192,6 +194,31 @@ class Spool(Processing):
             )
         return Spool._of(self._raw.merge(dim))
 
+    def update(self) -> Spool:
+        """
+        Look for new, changed and removed files in the spool's directory.
+
+        Returns
+        -------
+        Spool
+            The spool of the directory as it is now. Only new and changed
+            files are opened. A spool that is not of a directory is returned
+            as it is.
+
+        Raises
+        ------
+        ValueError
+            If the spool was selected from or processed: update the spool of
+            the directory, and make the selection again.
+
+        Examples
+        --------
+        ```python
+        archive = seis.spool("archive").update()
+        ```
+        """
+        return _indexed(self._raw.update())
+
     def load(self) -> Spool:
         """
         Read and compute the samples of every patch, and hold them.
@@ -367,6 +394,14 @@ def spool(obj) -> Spool:
     ObsPy or DASCore: miniSEED, SAC and the common DAS formats. Their
     samples are read when first used.
 
+    A directory gives the patches of every file under it, in order of time.
+    The first call opens all files and keeps an index of them in the
+    directory (``.dasrust_index.sqlite3``, the one that the Python package
+    dasrust keeps), or in the user's cache folder where the directory cannot
+    be written. Later calls read the index alone, so they are fast however
+    many files there are, and do not see what has changed since:
+    `seis.Spool.update()` does. Files that are no waveforms are left out.
+
     In a miniSEED file, records join into one patch where the next one
     starts within half a sample of where the last one ends, as in ObsPy.
     Files are not joined with one another; ``spool.chunk(time=None)`` does
@@ -378,7 +413,8 @@ def spool(obj) -> Spool:
     Parameters
     ----------
     obj : path, Patch, obspy.Stream, obspy.Trace, dascore.Patch or dascore.BaseSpool
-        What to make the spool of, or a list of these.
+        What to make the spool of, or a list of these: the path of a file or
+        of a directory, which goes alone.
 
     Returns
     -------
@@ -392,7 +428,12 @@ def spool(obj) -> Spool:
         it: ``seis.spool(seis.read(path))``,
         ``seis.spool(dascore.spool(path))``.
     FileNotFoundError
-        If there is no such file.
+        If there is no such file or directory.
+
+    Warns
+    -----
+    seis.warnings.FileSkippedWarning
+        Where files of a directory are left out, when it is indexed.
 
     Examples
     --------
@@ -401,6 +442,7 @@ def spool(obj) -> Spool:
 
     spool = seis.spool("2024.001.mseed")
     patch = spool[0]
+    day = seis.spool("archive").select(time=("2024-01-01", "2024-01-02"))
     ```
     """
     if isinstance(obj, Spool):
@@ -408,7 +450,10 @@ def spool(obj) -> Spool:
     if isinstance(obj, Patch):
         return Spool([obj])
     if isinstance(obj, str | os.PathLike):
-        return _read([obj])
+        path = os.path.expanduser(os.fspath(obj))
+        if os.path.isdir(path):
+            return _indexed(_bindings.Spool.open(path))
+        return _read([path])
     for module, names, make in (
         ("obspy", ("Stream",), Spool.from_obspy),
         ("obspy", ("Trace",), lambda trace: Spool([Patch.from_obspy(trace)])),
@@ -430,14 +475,25 @@ def spool(obj) -> Spool:
     return Spool(patch for item in items for patch in spool(item))
 
 
+def _indexed(raw: _bindings.Spool) -> Spool:
+    """The spool of a directory, with a warning of the files that it is
+    without where they were just looked at."""
+    _warn.warn_events(
+        FileSkippedWarning,
+        "left out, as seis reads no waveforms from them",
+        [f"{path} ({why})" for path, why in raw.left_out()],
+        noun="file(s)",
+    )
+    return Spool._of(raw)
+
+
 def _read(paths: list) -> Spool:
     """The spool of these files."""
     paths = [os.path.expanduser(os.fspath(path)) for path in paths]
     for path in paths:
         if os.path.isdir(path):
             raise ValueError(
-                f"{path} is a directory; give its files, as "
-                "seis.spool(sorted(pathlib.Path(folder).glob('*.mseed')))"
+                f"{path} is a directory, which goes alone: seis.spool({path!r})"
             )
         open(path, "rb").close()  # a missing file is refused by its name
     return Spool._of(_bindings.Spool.read(paths))

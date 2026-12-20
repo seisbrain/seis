@@ -9,7 +9,6 @@ use pyo3::types::PyDict;
 use super::PyPatch;
 use super::engine::{self, ExactGrid};
 use super::spool::PySpool;
-use super::values::raised;
 use crate::common::{Columns, detach_serial, value_error};
 
 /// Each column of codes, and the coordinate that holds them.
@@ -220,8 +219,8 @@ impl Lanes {
 pub(super) fn read_lanes<'py>(py: Python<'py>, spool: &PySpool) -> PyResult<Bound<'py, PyDict>> {
     let (found, codes) = detach_serial(py, |unlocked| {
         let mut found = Lanes::default();
-        for (k, patch) in spool.0.iter().enumerate() {
-            let added = found.add(&patch.map_err(raised)?);
+        for (k, patch) in spool.patches()?.iter().enumerate() {
+            let added = found.add(patch);
             added.map_err(|what| value_error(format!("patch {k}: {what}")))?;
         }
         let codes = std::mem::take(&mut found.codes).map(|codes| unlocked.text(codes));

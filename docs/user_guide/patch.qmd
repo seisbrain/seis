@@ -150,6 +150,18 @@ Files are not joined with one another; `chunk(time=None)` does that. It joins pa
 
 Files of many stations join in one call: each channel, told by its network, station, location and channel codes, joins with its own next piece of the same sampling rate, also where the next file holds other channels or one of them has a gap. Channels that go on together stay one patch. A file whose step follows a drifting clock has a sampling rate of its own and does not join the next one. Data without codes, such as most DAS recordings, join as DASCore's do, also where the sampling rates differ by up to 5 %.
 
+### Open a directory
+
+The path of a directory opens every file under it, also in folders within it. The first call opens each file and keeps an index of them in the directory. Later calls read the index alone, so that they are fast however many files there are; `update()` looks for files that are new, changed or gone:
+
+```{python}
+archive = seis.spool(folder)
+archive = archive.update()
+archive.select(station="RJOB", time=(middle.isoformat(), None))
+```
+
+Files without waveforms, or of a format that seis does not read itself, are left out and listed in a warning when the index is made. `select` asks the index and opens no file, so select first and then loop, join or process.
+
 ### Process every patch
 
 A spool has the processing methods of a patch, `tr` and `remove_response` among them. Each applies to every patch by itself:
@@ -159,7 +171,7 @@ band = spool.chunk(time=None).detrend("time").pass_filter(time=(1.0, 10.0))
 print(band)
 ```
 
-A step on a spool checks its arguments and returns at once; no file is read for it. The samples of a patch are read and computed when something uses them, so a spool can hold more files than the memory does:
+A step on a spool checks its arguments and returns at once; no file is read for it. Of a directory only the first patch is tried then, and what a later one refuses is told when it is reached, with the number of the patch. The samples of a patch are read and computed when something uses them, so a spool can hold more files than the memory does:
 
 | To compute | Write |
 |---|---|

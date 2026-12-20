@@ -78,6 +78,15 @@ class MissingWaveformWarning(SkippedWarning):
     """
 
 
+class FileSkippedWarning(SkippedWarning):
+    """
+    Files under a directory of which `seis.spool()` has no patch: they are
+    no waveforms, or of a format that seis's readers do not know. Given when
+    the directory is indexed, and by `seis.Spool.update()` where it finds
+    files that are new or changed.
+    """
+
+
 class PatchSkippedWarning(SkippedWarning):
     """
     Patches that `seis.Spool.write()` did not write to a folder: their file
@@ -430,6 +439,7 @@ __all__ = [
     "EnergyFailedWarning",
     "EventSkippedWarning",
     "FailedWarning",
+    "FileSkippedWarning",
     "FitFailedWarning",
     "GridFailedWarning",
     "GridSourceWarning",

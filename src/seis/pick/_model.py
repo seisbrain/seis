@@ -608,8 +608,8 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     [the note on the pickers](../about/model_pick.qmd#differences-from-seisbench).
     The rate of a clock that drifts (99.99998 Hz) is taken as the whole one,
     and the times of the picks are put right for it. A clock that is off by
-    more than 2e-6 is another rate: its records are read whole, about 2 GB for
-    a day of three channels.
+    more than 2e-6 is another rate: each unbroken record is read whole, which
+    takes about 6 GB for a day of three channels, so pick a day at a time.
 
     Examples
     --------

@@ -230,6 +230,7 @@ def test_clipped_traces():
         "location",
         "channel",
         "starttime",
+        "patch",
         "flat_samples",
         "clipped",
     ]

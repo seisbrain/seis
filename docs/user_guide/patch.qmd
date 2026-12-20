@@ -80,10 +80,12 @@ for station, samples in zip(stations, patch.data, strict=True):
     print(station, f"{samples.std():.3f}")
 ```
 
-For a patch of each channel, select them one by one, as a range of one number:
+For a patch of each channel, select them one by one by position, which needs no labels:
 
 ```{python}
-single = seis.Spool(patch.select(channel=(k, k)) for k in patch.get_array("channel"))
+single = seis.Spool(
+    patch.select(channel=(k, k + 1), samples=True) for k in range(len(patch.data))
+)
 print(single)
 ```
 
@@ -100,7 +102,7 @@ patch.select(time=("2024-01-01T00:00:10", "2024-01-01T00:00:20"), station="AN*")
 | several labels of text | `station=["ANMO", "COLA"]` |
 | samples by position, as a Python slice | `time=(0, 100), samples=True` |
 
-Two numbers are always the ends of a range, as a list too: `channel=[3, 7]` keeps channels 3 to 7, not those two, as in DASCore. Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, and `patch.update_attrs(data_units="m")` returns a patch with other attrs.
+Two numbers are always the ends of a range, as a list too: `channel=[3, 7]` keeps channels 3 to 7, not those two, as in DASCore. For those two, select each: `seis.Spool(patch.select(channel=(k, k)) for k in (3, 7))`. Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, and `patch.update_attrs(data_units="m")` returns a patch with other attrs.
 
 ## Process
 
@@ -188,7 +190,7 @@ The stations of one network in a miniSEED file share a patch for each location a
 
 The patch has the start of the first record and the step between samples that the file states, as in ObsPy. Where the digitizer's clock drifts, later labels are off by the drift: one that runs 1 ppm fast or slow is 86 ms off after a day. The next file starts at its own recorded time, so days of such a clock meet with a small gap or overlap.
 
-Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, and keeps samples that overlap once. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; clear it first: `seis.Spool(p.update_attrs(mseed_encoding=None) for p in spool)`.
+Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, and keeps samples that overlap once. Pieces of other sample types, such as integers beside floats, stay apart. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; clear it first: `seis.Spool(p.update_attrs(mseed_encoding=None) for p in spool)`.
 
 Files of many stations join in one call: each channel, told by its network, station, location and channel codes, joins with its own next piece of the same sampling rate, also where the next file holds other channels or one of them has a gap. Channels that go on together stay one patch. Data without codes, such as most DAS recordings, join as DASCore's do, also where the sampling rates differ by up to 5 %.
 

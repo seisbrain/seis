@@ -381,3 +381,13 @@ def test_only_the_records_used_are_read(tmp_path):
     for patch in spool:
         stations = set(patch.get_array("station").to_pylist())
         assert patch._raw.is_loaded == (stations != {"FAR"})
+
+
+def test_rows_join_to_patches():
+    """``patch`` is the place of each row's patch among those given."""
+    patches = three_rows()
+    for function in (source.peak_ground_motion, source.clipped_traces):
+        table = function(patches)
+        assert table["patch"].tolist() == [
+            k for k in range(len(patches)) for _ in "ZNE"
+        ]

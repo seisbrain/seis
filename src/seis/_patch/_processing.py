@@ -675,6 +675,7 @@ class Processing:
         - ``normalize()``: divide each channel by its largest magnitude.
         - ``integrate()``: the integral up to each sample, by the
           trapezoidal rule.
+        - ``sampling_rate``: samples per second (Hz), of a patch only.
 
         What has other results than ObsPy's is not here, and a method of the
         patch does it: `pass_filter()` for ``zerophase=True``,

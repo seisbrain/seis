@@ -270,6 +270,8 @@ def test_of_a_method_cites_its_class_and_package():
     assert keys(citations.of(seis.read)) == expected
     assert set(keys(citations.of("seis.read"))) == set(expected)
     assert set(keys(citations.of(seis.Patch.remove_response))) == set(expected)
+    for made in (seis.spool, seis.Patch, seis.Spool):
+        assert set(keys(citations.of(made))) == set(expected)
 
 
 def test_of_plumbing_cites_seis_only():

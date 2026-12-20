@@ -293,7 +293,7 @@ def test_peak_ground_motion_of_each_segment():
     tr = Trace(data, header={"channel": "HHZ", "sampling_rate": 1.0})
     out = source.peak_ground_motion(tr)
     start = tr.stats.starttime.ns
-    assert out.peak.tolist() == [4.0, 2.0]
+    assert out.peak.tolist() == [4.0, 2.0] and out.patch.tolist() == [0, 0]
     assert out.starttime.tolist() == [
         pd.Timestamp(start),
         pd.Timestamp(start + 4_000_000_000),

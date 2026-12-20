@@ -187,6 +187,7 @@ def test_cluster_parts_of_a_trace_with_a_gap():
     assert ds.seed_id.values.tolist() == ["XX.S0..HHZ", "XX.S1..HHZ", "XX.S1..HHZ"]
     assert ds.starttime.values[2] == ds.starttime.values[0] + np.timedelta64(6010, "ms")
     assert ds.status.values[0, 1] == 0
+    assert ds.patch.values.tolist() == [0, 1, 1]  # the place of the trace
 
 
 def test_a_trace_that_cannot_be_used():

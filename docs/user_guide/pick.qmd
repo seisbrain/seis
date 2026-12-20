@@ -86,7 +86,7 @@ The other classic pickers are called the same way:
 ```python
 pick.trigger(patch, "recursive", on=3.5, off=1.5)  # STA/LTA triggers
 pick.baer(patch)                                   # Baer-Kradolfer
-pick.ar_aic(spool)                                 # P and S, from Z, N and E (or 1, 2) of a station
+pick.ar_aic("event.mseed")                         # P and S, from Z, N and E (or 1, 2) of a station
 pick.refine(patch, picks, window=(1.0, 0.5))       # AIC onsets
 pick.characteristic(patch, "classic", sta=0.5, lta=10.0)  # a patch of functions
 ```
@@ -272,7 +272,8 @@ The two warnings (shortened here) are expected: `polarity` measures P picks only
 
 ```{python}
 cf = pick.characteristic(patch, "recursive", sta=0.5, lta=10.0)
-onsets = pick.trigger_onset_arrays(cf.data, 100.0, on=3.5, off=1.5)
+rate = patch.tr.sampling_rate  # Hz
+onsets = pick.trigger_onset_arrays(cf.data, rate, on=3.5, off=1.5)
 np.column_stack((onsets["index"], onsets["end_index"]))
 ```
 
@@ -280,7 +281,7 @@ Pick times lie on the sample grid, so rounding recovers the indices:
 
 ```{python}
 seconds = (generic["time"] - patch.get_array("time")[0]).dt.total_seconds()
-(seconds * 100.0).round().astype(int).tolist()  # at 100 Hz
+(seconds * rate).round().astype(int).tolist()
 ```
 
 

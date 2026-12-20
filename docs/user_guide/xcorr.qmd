@@ -58,7 +58,7 @@ import seis.waveform as wf
 import pandas as pd
 from seis import locate
 
-filtered = waveforms.pass_filter(time=(1.0, 15.0))
+filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
 cc = wf.correlation_differential_times(catalog, filtered)
 ct = locate.catalog_differential_times(catalog)
 relocated = grow.relocate(
@@ -219,7 +219,7 @@ Each window says where it was cut in its coordinates: `reference_time` (the pick
 `wf.cluster` correlates every pair of waveforms, builds the dendrogram of their similarity (the tree in which the most similar waveforms and groups join first) and finds the shift that lines each one up with the others of its cluster. Filter first, before cutting, so that the ends of the windows are not those of the filter. Windows cut by `trim_to` are compared from their picks, so waveforms of different events can be clustered:
 
 ```{python}
-filtered = waveforms.pass_filter(time=(1.0, 15.0))
+filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
 clusters = wf.cluster(wf.trim_to(filtered, picks, pre=2.0, post=6.0), max_lag=0.2)
 print(clusters[["cluster", "time_shift", "stack_cc"]].to_dataframe().head(3))
 ```

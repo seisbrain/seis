@@ -2,55 +2,30 @@
 title: "Process waveforms"
 ---
 
-Waveforms are a `seis.Patch`, the channels of one record over time, or a `seis.Spool` of many patches, from files or memory. This page processes the records of a network for the next step: [picking](pick.qmd), [cross-correlation](xcorr.qmd), [dv/v](dvv.qmd) or [source parameters](source.qmd). [Work with patches](patch.qmd) has the rest: making patches, every method, spectra, reading and writing files. Background, validation and licence: [About waveform processing](../about/waveform.qmd).
+Waveforms are a `seis.Patch`, the channels of one record over time, or a `seis.Spool` of many patches, from files or memory. This page processes the records of a network for the next step: [picking](pick.qmd), [cross-correlation](xcorr.qmd), [dv/v](dvv.qmd) or [source parameters](source.qmd). [Work with patches](patch.qmd) has the rest: making patches, every method, spectra, reading and writing files. [About waveform processing](../about/waveform.qmd) has the methods of cross-correlation and dv/v, their validation, and the older `seis.Trace` and `seis.Stream`.
 
-## Process the records of a network
+## Open the records
 
 ```{python}
 from seis import examples
 
 # Velocity records of one event: a patch of three channels for each station.
 raw = examples.make_source(n_events=1, n_stations=4).waveforms  # or seis.spool("day.mseed")
-
-band = raw.detrend("time").taper(time=0.05).pass_filter(time=(1.0, 10.0), zerophase=False)
-print(band)
-band[0]
+raw[0]
 ```
 
-Each method works on every patch by itself and returns a new spool: `raw` stays as it was, and its samples cannot be changed. Keep the result, since a call whose result is discarded does nothing.
+`channel` numbers the rows of a patch; the channel code, such as `HHZ`, is the coordinate `seed_channel`, beside `network`, `station` and `location`. (The tables that seis returns, such as picks, call the code `channel`.) The samples are in the units that `data_units` states, here m/s.
 
-`pass_filter` runs forward and back unless you pass `zerophase=False`. Filter causally, as here, before picking: a zero-phase filter spreads an onset's energy to before it and makes picks early. Keep the default for plots, amplitudes and cross-correlation. See [Filtering before picking](pick.qmd#filtering-before-picking) and [Trace edges and tapers](pick.qmd#trace-edges-and-tapers).
+## Join records that follow one another
 
-For ground motion from counts, [remove the instrument response](inventory.qmd).
-
-## Select channels and times
-
-```{python}
-vertical = band.select(station="S00[0-2]", seed_channel="*Z")
-print(len(vertical), vertical[0].shape)
-```
-
-A range of times keeps both of its ends. For windows that share no sample, as when a day is cut into hours, end each one a nanosecond before the next:
+`spool.chunk(time=None)` joins the patches of the same channels that follow one another, such as the files of successive days of a network. A gap keeps two patches apart, so no sample is ever made up or masked. Join first and process afterwards: every patch is detrended, tapered and filtered to its own ends, so a taper of each file cuts a hole into the record at every file boundary.
 
 ```{python}
 import numpy as np
 
 import seis
 
-patch = band[0]
-edges = patch.get_array("time")[0] + np.arange(0, 81, 20) * np.timedelta64(1, "s")
-last = np.timedelta64(1, "ns")
-windows = seis.Spool(
-    patch.select(time=(start, stop - last)) for start, stop in zip(edges[:-1], edges[1:])
-)
-print([window.shape[1] for window in windows])
-```
-
-## Join records that follow one another
-
-`spool.chunk(time=None)` joins the patches of the same channels that follow one another, such as the files of successive days of a network. A gap keeps two patches apart, so no sample is ever made up or masked:
-
-```{python}
+patch = raw[0]
 t = patch.get_array("time")
 parts = seis.Spool([
     patch.select(time=(None, t[3000])),
@@ -69,7 +44,44 @@ overlap = (second.get_array("time")[0] - half, first.get_array("time")[-1] + hal
 np.array_equal(first.select(time=overlap).data, second.select(time=overlap).data)
 ```
 
-[Read files](patch.qmd#read-files) has the rules for files.
+Pieces whose samples have different types, such as integers and floats, stay apart too. [Read files](patch.qmd#read-files) has the other rules for files.
+
+## Process the records of a network
+
+```{python}
+band = (
+    raw.detrend("time")
+    .taper(time=0.05)  # 5 % of the record at each end
+    .pass_filter(time=(1.0, 10.0), zerophase=False)  # 1 to 10 Hz
+)
+print(band)
+band[0]
+```
+
+Each method works on every patch by itself and returns a new spool: `raw` stays as it was, and its samples cannot be changed. Keep the result, since a call whose result is discarded does nothing. The numbers of a band are frequencies (Hz); those of `select(time=...)`, below, are times.
+
+`pass_filter` runs forward and back unless you pass `zerophase=False`. Filter causally, as here, before picking: a zero-phase filter spreads an onset's energy to before it and makes picks early. Keep the default for plots, amplitudes and cross-correlation. See [Filtering before picking](pick.qmd#filtering-before-picking) and [Trace edges and tapers](pick.qmd#trace-edges-and-tapers).
+
+For ground motion from counts, [remove the instrument response](inventory.qmd).
+
+## Select channels and times
+
+```{python}
+vertical = band.select(station="S00[0-2]", seed_channel="*Z")  # text takes patterns
+print(len(vertical), vertical[0].shape)
+```
+
+A range of times keeps both of its ends. For windows that share no sample, as when a day is cut into hours, end each one a nanosecond before the next:
+
+```{python}
+patch = band[0]
+edges = patch.get_array("time")[0] + np.arange(0, 81, 20) * np.timedelta64(1, "s")
+last = np.timedelta64(1, "ns")
+windows = seis.Spool(
+    patch.select(time=(start, stop - last)) for start, stop in zip(edges[:-1], edges[1:])
+)
+print([window.shape[1] for window in windows])
+```
 
 ## Coming from ObsPy
 
@@ -88,7 +100,9 @@ np.array_equal(first.select(time=overlap).data, second.select(time=overlap).data
 | `remove_response(inv)` | the same |
 | `for tr in st` | [go through the channels](patch.qmd#go-through-the-channels) of every patch: a patch can hold several stations |
 | `tr.data`, `tr.times()` | `patch.data`, a row for each channel; `patch.get_array("time")` (dates, not seconds) |
-| `tr.stats.station` | `patch.get_array("station")`, one for each channel |
+| `tr.stats.station`, `tr.stats.channel` | `patch.get_array("station")`, `patch.get_array("seed_channel")`, one for each channel |
+| `tr.stats.sampling_rate` (Hz) | `patch.tr.sampling_rate` |
+| `tr.stats.starttime` | `patch.get_coord("time").min()`, a `datetime64` |
 | `plot()`, and methods seis does not have | `spool.to_obspy().plot()` |
 
 : {tbl-colwidths="[46,54]"}

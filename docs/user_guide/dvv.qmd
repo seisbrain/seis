@@ -75,7 +75,7 @@ import numpy as np
 
 first = reference.data[0]  # its one channel
 data = np.concatenate([patch.data for patch in current])  # a row for each
-rate = 20.0  # Hz
+rate = reference.tr.sampling_rate  # Hz
 out = wf.mwcs_arrays(first, data, rate, start_lag=-80.0, window_length=10.0,
                      freqmin=0.5, freqmax=2.0, lag_window=(10.0, 60.0), side="both")
 pd.DataFrame({"lag": out["window_lag"], "delay": out["delay"][0],

@@ -27,6 +27,26 @@ class TraceMethods[P: Processing]:
     def __init__(self, patch: P):
         self._patch = patch
 
+    @property
+    def sampling_rate(self) -> float:
+        """
+        Samples per second along ``time`` (Hz), of a patch.
+
+        The patches of a spool each have their own: ``spool[0].tr.sampling_rate``.
+        """
+        get_coord = getattr(self._patch, "get_coord", None)
+        if get_coord is None:
+            raise AttributeError(
+                "sampling_rate: the patches of a spool each have their own, as in "
+                "spool[0].tr.sampling_rate"
+            )
+        time = get_coord("time")
+        if time.units and not _bindings.same_units(time.units, "s"):
+            raise ValueError(f"sampling_rate: the times are in {time.units}, not in s")
+        if not time.step_exact:
+            raise ValueError("sampling_rate: the times are not evenly spaced")
+        return float(1 / time.step_exact)
+
     def filter(
         self,
         type: str,

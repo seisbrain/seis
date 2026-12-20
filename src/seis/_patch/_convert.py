@@ -41,9 +41,11 @@ def import_obspy():
 def _kept(data) -> np.ndarray:
     """Samples another library holds: as they are if they are read-only
     (or masked, which a patch refuses), else a copy, since its objects are
-    changed in place."""
+    changed in place. A patch holds them in the machine's byte order."""
     data = np.asanyarray(data)
-    return data.copy() if data.flags.writeable else data
+    native = data.dtype.newbyteorder("=")
+    kept = data.dtype == native and not data.flags.writeable
+    return data if kept else data.astype(native)
 
 
 def to_dascore(patch):
@@ -148,14 +150,7 @@ def to_obspy(patch):
     if len(time):
         header["starttime"] = obspy.UTCDateTime(ns=int(time.values[0].astype("i8")))
     rows = np.atleast_2d(patch.transpose(..., "time").data)
-    along = patch.coords.dim_map
-    for code, name in _CODES.items():
-        if along.get(name) == tuple(others) and patch.coords[name]._raw.is_text:
-            header[code] = patch.get_array(name).to_pylist()
-        else:
-            # (a one-dimensional patch may call its channel either)
-            held = patch.attrs.get(name) or patch.attrs.get(code) or ""
-            header[code] = [str(held)] * len(rows)
+    header |= _bindings.read_codes(patch._raw)
     for dim in others:  # what tells the traces apart where no code does
         coord = patch.coords[dim]
         if dim in header or coord._raw.is_blank:
@@ -195,6 +190,8 @@ def from_obspy(cls, obj):
         # (a patch refuses masked samples; np.stack would unmask them)
         stack = np.ma.stack if masked else np.stack
         data = stack([trace.data for trace in traces])
+    if data.dtype == bool:  # (of no patch: a trigger's 0 and 1)
+        data = data.astype(np.uint8)
     if not 0 < first.sampling_rate < np.inf:
         raise ValueError(f"from_obspy: a sampling rate of {first.sampling_rate} Hz")
     step = 10**9 / Fraction(*_bindings.simplest_fraction(first.sampling_rate))

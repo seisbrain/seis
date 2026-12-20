@@ -89,7 +89,7 @@ use arrow_schema::ffi::FFI_ArrowSchema;
 use ndarray::{ArrayView, ArrayView1, Dimension, Ix1};
 use numpy::ndarray::{Array as NdArray, Array2};
 use numpy::{
-    Element, IntoPyArray, PyArray1, PyArray2, PyArrayDescrMethods, PyReadonlyArray,
+    Element, IntoPyArray, PyArray1, PyArray2, PyArrayDescrMethods, PyArrayMethods, PyReadonlyArray,
     PyReadonlyArray1, PyReadonlyArrayDyn, PyUntypedArray, PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyValueError;
@@ -383,6 +383,11 @@ pub(crate) fn view<'a, T: Element, D: Dimension>(
             "{name} is unaligned or its strides are not whole items; pass \
              np.ascontiguousarray({name})"
         )));
+    }
+    if array.len() == 0 && array.strides().iter().any(|step| *step < 0) {
+        // (numpy's crate moves the pointer of a reversed axis by its length
+        // less one, out of the data of an empty one)
+        return ArrayView::from_shape(array.dims(), &[]).map_err(|e| value_error(e.to_string()));
     }
     Ok(array.as_array())
 }

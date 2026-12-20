@@ -395,14 +395,11 @@ fn invalid_as_obspy_raises() {
 #[test]
 fn unsupported_left_to_obspy() {
     let unsupported = [
-        doc(r#"<Network code="N" sourceID="nocolon"/>"#),
         net(r#"<Comment id="-9223372036854775809"><Value>x</Value></Comment>"#),
         net(r#"<x:a xmlns:x="u"><x:b><!--c--></x:b></x:a>"#),
         net(r#"<x:a xmlns:x="u"><?p?></x:a>"#),
         net(r#"<x:a xmlns:x="u"><b xmlns=""/></x:a>"#),
         net(r#"<a xmlns=""><!--c--></a>"#),
-        sta("").replace(r#"code="S""#, r#"code="S" sourceID=" :x""#),
-        cha(r#"code="C" locationCode="" sourceID="x: ""#, ""),
         sta("").replace("<Latitude>1</Latitude>", "<Latitude>x</Latitude>"),
         sta("").replace("<Latitude>1</Latitude>", "<Latitude>nan</Latitude>"),
         sta("").replace("<Latitude>1</Latitude>", "<Latitude/>"),
@@ -411,14 +408,7 @@ fn unsupported_left_to_obspy() {
             "<Latitude>1</Latitude>",
             "<Latitude plusError=\"\u{661}\">1</Latitude>",
         ),
-        sta("").replace(r#"code="S""#, "code=\"\u{e9}\""),
-        cha("code=\"\u{e9}\" locationCode=\"\"", ""),
-        cha("code=\"C\" locationCode=\"\u{e9}\"", ""),
         sta("<WaterLevel>x</WaterLevel>"),
-        sta(r#"<Identifier>nocolon</Identifier>"#),
-        sta(r#"<Identifier/>"#),
-        sta(r#"<Identifier> :x</Identifier>"#),
-        sta("<Operator><Agency>A</Agency><Contact><Email>\u{e9}@b</Email></Contact></Operator>"),
         sta(
             "<DataAvailability><Extent/><Span start=\"a\" end=\"b\" numberSegments=\"\u{661}\"/></DataAvailability>",
         ),
@@ -458,6 +448,45 @@ fn unsupported_left_to_obspy() {
         read(&[0xff, 0xfe, b'<', 0], false).unwrap_err().kind,
         ErrorKind::Unsupported
     );
+}
+
+#[test]
+fn identifiers_that_are_not_uris_are_read_and_noted() {
+    for xml in [
+        doc(r#"<Network code="N" sourceID="nocolon"/>"#),
+        sta("").replace(r#"code="S""#, r#"code="S" sourceID=" :x""#),
+        cha(r#"code="C" locationCode="" sourceID="x: ""#, ""),
+        sta("<Identifier>nocolon</Identifier>"),
+        sta("<Identifier/>"),
+        sta("<Identifier> :x</Identifier>"),
+        sta("<Identifier>\u{a0}:x</Identifier>"),
+        // (of a channel ObsPy drops, too)
+        sta(r#"<Channel code="C" locationCode="" sourceID="x"/>"#),
+    ] {
+        assert!(ok(&xml).not_uris, "{xml}");
+    }
+    let good = sta("<Identifier type=\"DOI\">x</Identifier>")
+        .replace(r#"code="S""#, r#"code="S" sourceID="FDSN:\u{e9}""#);
+    assert!(!ok(&good).not_uris);
+}
+
+#[test]
+fn codes_and_emails_outside_ascii() {
+    let space = "\u{a0}\u{2003}\u{e9}A \u{3000}";
+    let d = ok(
+        &cha(&format!(r#"code="{space}" locationCode="{space}""#), "")
+            .replace(r#"code="S""#, &format!(r#"code="{space}""#)),
+    );
+    assert_eq!(d.stations[0].code, "\u{e9}A");
+    assert_eq!(d.channels[0].code, "\u{e9}A");
+    assert_eq!(d.channels[0].location, "\u{e9}A");
+    let contact = |email: &str| {
+        sta(&format!(
+            "<Operator><Agency>A</Agency><Contact><Email>{email}</Email></Contact></Operator>"
+        ))
+    };
+    ok(&contact("\u{e9}@b"));
+    assert_eq!(kind(&contact("\u{e9}")), ErrorKind::Invalid);
 }
 
 #[test]
@@ -1158,14 +1187,16 @@ fn puts_elements_in_the_order_of_the_schema() {
 
 #[test]
 fn writes_new_documents_as_obspy() {
-    let channel = |code: &str, location: &str, depth, start| NewChannel {
+    let channel = |code: &str, location: &str, depth, start: Option<i64>| NewChannel {
         code: code.into(),
         location: location.into(),
         position: [1.5, 2.0, 10.0, depth],
+        values: [start.map(|_| 360.0), None, start.map(|_| 20.0)],
         epoch: (start, None),
     };
     let station = |code: &str, channels| NewStation {
         code: code.into(),
+        site: "Here & there".into(),
         position: [-3.0, 170.123_456_789, 1e-7],
         epoch: (
             Some(1_609_462_923_000_004_567),
@@ -1207,13 +1238,15 @@ fn writes_new_documents_as_obspy() {
       <Longitude unit="DEGREES">170.123456789</Longitude>
       <Elevation unit="METERS">1e-07</Elevation>
       <Site>
-        <Name></Name>
+        <Name>Here &amp; there</Name>
       </Site>
       <Channel code="HHZ" startDate="1970-01-01T00:00:00.000000Z" locationCode="00">
         <Latitude unit="DEGREES">1.5</Latitude>
         <Longitude unit="DEGREES">2.0</Longitude>
         <Elevation unit="METERS">10.0</Elevation>
         <Depth unit="METERS">0.0</Depth>
+        <Azimuth unit="DEGREES">360.0</Azimuth>
+        <SampleRate unit="SAMPLES/S">20.0</SampleRate>
       </Channel>
       <Channel code="HHN" locationCode="">
         <Latitude unit="DEGREES">1.5</Latitude>
@@ -1264,8 +1297,7 @@ fn coordinates_out_of_range_are_not_written() {
         let station = NewStation {
             code: "B".into(),
             position,
-            epoch: (None, None),
-            channels: vec![],
+            ..NewStation::default()
         };
         let network = NewNetwork {
             code: "A".into(),

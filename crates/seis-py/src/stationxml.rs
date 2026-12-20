@@ -8,14 +8,15 @@
 //! codes as pyarrow strings, dates as lists of nanosecond integers (which
 //! may exceed 64 bits, as ``UTCDateTime._ns`` may) or ``None``.
 
-use numpy::PyReadonlyArray1;
+use numpy::{IntoPyArray, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 use seis_response::model::C;
+use seis_response::units::Unit;
 use seis_stationxml::compile::{CompiledResponse, compilable, compile};
 use seis_stationxml::index::Index;
-use seis_stationxml::model::Document as Model;
+use seis_stationxml::model::{Document as Model, Filter, Stage};
 use seis_stationxml::time::Time;
 use seis_stationxml::write::{Epoch, Header, Kept, NewChannel, NewNetwork, NewStation};
 use seis_stationxml::{Part, fragment, read, write, write_new as new_document};
@@ -188,6 +189,13 @@ impl Document {
     /// not a date) in elements the reader does not keep.
     fn checked_times(&self) -> Vec<String> {
         self.model.checked_times.clone()
+    }
+
+    /// Whether an ``Identifier`` or ``sourceID`` is not a URI, which ObsPy
+    /// warns of.
+    #[getter]
+    fn not_uris(&self) -> bool {
+        self.model.not_uris
     }
 
     /// The channels ObsPy drops for incomplete coordinates, with the
@@ -403,6 +411,42 @@ impl Document {
             .collect()
     }
 
+    /// The response of ``channel``, as the file gives it: ``sensitivity``,
+    /// ``sensitivity_frequency``, ``input_units`` and ``output_units``
+    /// (``None``: not given), whether the input units are of ground
+    /// ``motion``, and ``stages``, a dict each with what it has. ``None``
+    /// without a response.
+    fn response<'py>(&self, py: Python<'py>, channel: i64) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let m = &self.model;
+        let c = &m.channels[index_of(channel, m.channels.len(), "channel")?];
+        let Some(r) = c.response.map(|r| &m.responses[r]) else {
+            return Ok(None);
+        };
+        let sens = r.sensitivity.as_ref();
+        // (those of the first stage as it is evaluated, see `compile`)
+        let first = r.stages.iter().min_by_key(|s| s.number);
+        let last = r.stages.iter().max_by_key(|s| s.number);
+        let named = |s: Option<&String>| s.filter(|s| !s.is_empty()).cloned();
+        let input = named(first.and_then(|s| s.input_units.as_ref())).or_else(|| {
+            let overall = first.is_none_or(|s| s.number == 1);
+            named(
+                sens.filter(|_| overall)
+                    .and_then(|s| s.input_units.as_ref()),
+            )
+        });
+        let output = named(last.and_then(|s| s.output_units.as_ref()))
+            .or_else(|| named(sens.and_then(|s| s.output_units.as_ref())));
+        let out = PyDict::new(py);
+        out.set_item("sensitivity", sens.and_then(|s| s.value))?;
+        out.set_item("sensitivity_frequency", sens.and_then(|s| s.frequency))?;
+        out.set_item("motion", Unit::parse(input.as_deref()).motion().is_some())?;
+        out.set_item("input_units", input)?;
+        out.set_item("output_units", output)?;
+        let stages: PyResult<Vec<_>> = r.stages.iter().map(|s| stage(py, s)).collect();
+        out.set_item("stages", stages?)?;
+        Ok(Some(out))
+    }
+
     /// The responses of ``channels`` (each compilable) with the stages
     /// from ``start_stage`` to ``end_stage`` as the columns of
     /// ``seis._seis.response``.
@@ -417,6 +461,75 @@ impl Document {
         let compiled = self.compiled(channels.as_array(), start_stage, end_stage)?;
         columns(py, &compiled)
     }
+}
+
+/// A stage of [`Document::response`]: its ``kind`` and what the file gives.
+fn stage<'py>(py: Python<'py>, s: &Stage) -> PyResult<Bound<'py, PyDict>> {
+    let out = PyDict::new(py);
+    out.set_item("stage", s.number)?;
+    out.set_item("input_units", &s.input_units)?;
+    out.set_item("output_units", &s.output_units)?;
+    out.set_item("gain", s.gain)?;
+    out.set_item("gain_frequency", s.gain_frequency)?;
+    let d = &s.decimation;
+    out.set_item("input_sampling_rate", d.input_rate)?;
+    out.set_item("decimation_factor", d.factor)?;
+    out.set_item("decimation_offset", d.offset)?;
+    out.set_item("decimation_delay", d.delay)?;
+    out.set_item("decimation_correction", d.correction)?;
+    let reals = |name: &str, v: &Vec<f64>| out.set_item(name, v.clone().into_pyarray(py));
+    let complex = |name: &str, v: &Vec<C>| out.set_item(name, v.clone().into_pyarray(py));
+    let kind = match &s.filter {
+        Filter::Gain => "gain",
+        Filter::PolesZeros {
+            transfer,
+            normalization_factor,
+            normalization_frequency,
+            zeros,
+            poles,
+        } => {
+            out.set_item("transfer_function", transfer)?;
+            out.set_item("normalization_factor", normalization_factor)?;
+            out.set_item("normalization_frequency", normalization_frequency)?;
+            complex("zeros", zeros)?;
+            complex("poles", poles)?;
+            "poles_zeros"
+        }
+        Filter::Coefficients {
+            transfer,
+            numerator,
+            denominator,
+        } => {
+            out.set_item("transfer_function", transfer)?;
+            reals("coefficients", numerator)?;
+            reals("denominators", denominator)?;
+            "coefficients"
+        }
+        Filter::List {
+            frequency,
+            amplitude,
+            phase,
+        } => {
+            reals("list_frequency", frequency)?;
+            reals("list_amplitude", amplitude)?;
+            reals("list_phase", phase)?;
+            "response_list"
+        }
+        Filter::Fir {
+            symmetry,
+            coefficients,
+        } => {
+            out.set_item("symmetry", symmetry)?;
+            reals("coefficients", coefficients)?;
+            "fir"
+        }
+        Filter::Polynomial { coefficients } => {
+            reals("coefficients", coefficients)?;
+            "polynomial"
+        }
+    };
+    out.set_item("kind", kind)?;
+    Ok(out)
 }
 
 /// The columns of ``seis._seis.response`` for `responses`.
@@ -528,17 +641,18 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
 }
 
 /// A channel: its code, location code, position (latitude, longitude,
-/// elevation, depth) and epoch.
-type ChannelRow = (String, String, [f64; 4], Epoch);
-/// A station: its code, position (latitude, longitude, elevation), epoch
-/// and channels.
-type StationRow = (String, [f64; 3], Epoch, Vec<ChannelRow>);
+/// elevation, depth), epoch, azimuth, dip and sampling rate (NaN: not known).
+type ChannelRow = (String, String, [f64; 4], Epoch, [f64; 3]);
+/// A station: its code, position (latitude, longitude, elevation), epoch,
+/// the name of its site and its channels.
+type StationRow = (String, [f64; 3], Epoch, String, Vec<ChannelRow>);
 
 /// A StationXML 1.2 file of ``networks``: ``(code, stations)`` each, a
-/// station ``(code, (latitude, longitude, elevation), (start, end),
+/// station ``(code, (latitude, longitude, elevation), (start, end), site,
 /// channels)`` and a channel ``(code, location code, (latitude, longitude,
-/// elevation, depth), (start, end))``, dates in nanoseconds since 1970
-/// (``None``: open), as ``created``.
+/// elevation, depth), (start, end), (azimuth, dip, sampling rate))``, dates
+/// in nanoseconds since 1970 (``None``: open), as ``created``; the last three
+/// are NaN where they are not known.
 #[pyfunction]
 fn write_new<'py>(
     py: Python<'py>,
@@ -548,14 +662,16 @@ fn write_new<'py>(
     module_uri: &str,
     created: i64,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let channel = |(code, location, position, epoch): ChannelRow| NewChannel {
+    let channel = |(code, location, position, epoch, values): ChannelRow| NewChannel {
         code,
         location,
         position,
+        values: values.map(|v| (!v.is_nan()).then_some(v)),
         epoch,
     };
-    let station = |(code, position, epoch, channels): StationRow| NewStation {
+    let station = |(code, position, epoch, site, channels): StationRow| NewStation {
         code,
+        site,
         position,
         epoch,
         channels: channels.into_iter().map(channel).collect(),

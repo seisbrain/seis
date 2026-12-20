@@ -11,7 +11,7 @@ from pick_helpers import RATE, T0, onset_signal, three_component, trace
 import seis
 from seis import pick
 from seis.core import _lanes
-from seis.warnings import StationSkippedWarning
+from seis.warnings import ChannelSkippedWarning, StationSkippedWarning
 
 PICKERS = {
     "trigger": lambda w, picks: pick.trigger(w, phases={"Z": "P", "N": "S"}),
@@ -76,6 +76,25 @@ class TestSamePicks:
         st, path = network(), tmp_path / "a.mseed"
         st.write(path, "MSEED")
         self.check(name, st, path)
+
+
+@pytest.mark.parametrize("rate", [99.98, 66.7])
+def test_a_recording_in_a_file(rate, tmp_path):
+    """Its records, whose starts are written to the microsecond, are one
+    recording: a picker does not start anew at each."""
+    st = obspy.Stream(
+        trace("HH" + c, (x * 1000).astype(np.int32), rate=rate)
+        for c, x in zip("ZNE", three_component(3), strict=True)
+    )
+    path = tmp_path / "a.mseed"
+    st.write(path, "MSEED", reclen=512)
+    read = obspy.read(path)
+    picks = pick.trigger(read).assign(phase_hint="P", polarity=None)
+    for function in PICKERS.values():
+        got, want = function(path, picks), function(read, picks)
+        assert len(got) == len(want) > 0
+        assert ((got["time"] - want["time"]).abs() <= pd.Timedelta("2us")).all()
+        same_table(got.assign(time=0, end_time=0), want.assign(time=0, end_time=0))
 
 
 class TestCharacteristic:
@@ -194,6 +213,84 @@ def test_rows_of_the_same_codes():
     one = patch.select(distance=1, samples=True)
     got = pick.polarity(one, picks[:1], overwrite=True)
     assert got["polarity"].tolist() == ["negative"]
+
+
+def nodes(order, **coords) -> list[seis.Patch]:
+    """Two three-component nodes, the second 2 s later: patches of the rows
+    ``order`` (node, component) each."""
+    patches = []
+    for rows in order:
+        data = [np.roll(three_component(4)[c], 200 * node) for node, c in rows]
+        time = seis.get_coord(start="2024-01-01", step=1 / RATE, shape=len(data[0]))
+        own = {"seed_channel": (("channel",), ["HH" + "ZNE"[c] for _, c in rows])}
+        own |= {
+            k: (("channel",), [v[node] for node, _ in rows]) for k, v in coords.items()
+        }
+        patches.append(seis.Patch(data, {"time": time} | own, ("channel", "time")))
+    return patches
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        [[(node, c) for node in (0, 1) for c in range(3)]],
+        [[(node, c) for node in (0, 1)] for c in range(3)],
+        [[(0, 0)], [(0, 1), (1, 1)], [(0, 2)]],
+    ],
+    ids=["a patch", "a patch per component", "horizontals only"],
+)
+def test_two_instruments_of_the_same_codes(order):
+    """`ar_aic()` paired the second vertical with the horizontals of the
+    first."""
+    with pytest.raises(ValueError, match=r"several channels .* codes \.\.\.HH[ZN]"):
+        pick.ar_aic(nodes(order))
+    picks = pick.ar_aic(nodes(order, station="AB"))
+    want = pick.ar_aic(nodes([[(0, 0), (0, 1), (0, 2)]]))
+    assert want["phase_hint"].tolist() == ["P", "S"]
+    for k, code in enumerate(sorted(set(picks["station"]))):
+        got = picks[picks["station"] == code]
+        assert got["phase_hint"].tolist() == ["P", "S"]
+        late = (got["time"].to_numpy() - want["time"].to_numpy()) / np.timedelta64(
+            1, "s"
+        )
+        np.testing.assert_allclose(late, 2.0 * k, atol=0.011)
+
+
+@pytest.mark.parametrize(
+    ("channel", "change", "why"),
+    [
+        ("LOG", {"rate": 0.0}, r"a sampling rate of 0\.0 Hz"),
+        ("LDO", {"dtype": complex}, "dtype complex128 is not supported"),
+        ("LDO", {"start": obspy.UTCDateTime(1600, 1, 1)}, "exceeds the datetime64"),
+    ],
+)
+def test_a_trace_that_cannot_be_used(channel, change, why):
+    """The pickers that choose components do without it; the others name it."""
+    change = dict(change)
+    data = np.ones(500, change.pop("dtype", np.float64))
+    st, bad = network(), trace(channel, data, **change)
+    for name in ("trigger", "filterpicker", "baer"):
+        same_table(PICKERS[name]([bad, *st], None), PICKERS[name](st, None))
+    bad.stats.channel = channel[:2] + "Z"
+    for name in ("trigger", "ar_aic"):
+        with pytest.raises(
+            ValueError, match=rf"stream: XX\.A\.\.L.Z cannot be used: .*{why}"
+        ):
+            PICKERS[name]([*st, bad], None)
+
+
+@pytest.mark.parametrize("picker", [pick.trigger, pick.filterpicker, pick.baer])
+def test_channels_without_codes(picker):
+    """A cable has no components: nothing is picked unless asked for."""
+    x = onset_signal(1, at=2200)
+    time = seis.get_coord(start="2024-01-01", step=1 / RATE, shape=len(x))
+    cable = seis.Patch([x, x, x], {"time": time}, ("distance", "time"))
+    with pytest.warns(ChannelSkippedWarning, match=r"^3 channel\(s\) left out"):
+        assert picker(cable).empty
+    with pytest.warns(ChannelSkippedWarning, match=r'phases=\{"": "P"\}$'):
+        assert set(picker([trace("", x), trace("HHZ", x)])["channel"]) == {"HHZ"}
+    picks = picker(cable, phases={"": "P"})  # (no warning)
+    assert len(picks) % 3 == 0 and set(picks["phase_hint"]) == {"P"}
 
 
 def test_parts_keep_the_rate():

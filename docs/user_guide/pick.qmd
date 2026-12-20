@@ -187,6 +187,8 @@ generic = pick.trigger(st, "recursive", on=3.5, off=1.5, phases={"Z": None})
 generic[["time", "end_time", "channel", "phase_hint", "strength"]]
 ```
 
+The channels of a patch need codes: the component comes from the coordinate (or attr) `seed_channel`, and `station` tells them apart in the table. Channels without a channel code, such as those of a DAS cable, are left out with a `ChannelSkippedWarning`; `phases={"": "P"}` picks them, but the table does not say which channel a pick is on unless each has a `station`.
+
 ## Find first-motion polarities {#polarities}
 
 `polarity` adds first-motion polarities to picks you already have (from any picker, or analyst picks in a catalog). It does not move the picks. It returns the kind it was given: a pick table gets `polarity`, `p_up` and `p_down` (the probabilities of an up and a down first motion); a catalog's picks get `polarity`, with the probabilities in a pick comment.

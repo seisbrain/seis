@@ -1,7 +1,7 @@
 ### Changed
 
 - Event tables and pydantic catalogs are written to QuakeML without making ObsPy objects. The files are the same as before, and are written in about half the time. Reading QuakeML into event tables no longer makes ObsPy objects either.
-- `seis.core`, `seis.io`, `seis.taup`, `seis.citations` and the location, association and HASH programs no longer import ObsPy until an ObsPy object comes in or goes out, and run on event tables and station DataFrames without it. StationXML, inventories and waveforms still need it.
+- `seis.core`, `seis.io`, `seis.taup`, `seis.citations` and the location, association and HASH programs no longer import ObsPy until an ObsPy object comes in or goes out, and run on event tables and station DataFrames without it.
 
 ### Fixed
 

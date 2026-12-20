@@ -139,7 +139,7 @@ fn error_messages() {
         (
             "another root",
             "<a/>",
-            "not StationXML: the root is not FDSNStationXML (at byte 0)",
+            "not StationXML: the root is not an FDSNStationXML element of FDSN's namespace (at byte 0)",
         ),
         (
             "an encoding",

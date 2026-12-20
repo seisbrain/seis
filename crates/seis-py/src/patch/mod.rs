@@ -10,13 +10,17 @@
 //! number of threads seis's would have.
 
 mod engine;
-mod lanes;
+mod join;
+mod process;
 mod spool;
 mod values;
 
+// What functions take waveforms as (`seis.core._lanes`).
+mod lanes;
+
 use std::sync::Once;
 
-use dasrust::{Attrs, Coord, Patch, coordinate};
+use dasrust::{Attrs, Coord, Error, Patch, Value, coordinate};
 use numpy::PyUntypedArray;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -24,6 +28,7 @@ use pyo3::types::{PyDict, PyString, PyTuple};
 
 use crate::common::{Strings, detach_serial, functions, value_error, wanted_threads};
 use lanes::{read_codes, read_lanes};
+use process::PyStep;
 use values::{Scalar, epoch_ns, raised, scalar_in};
 
 /// Coordinates of a patch: each name, the dimensions it lies along (None:
@@ -229,6 +234,28 @@ pub(super) struct PyPatch {
     attrs: PyOnceLock<Py<PyAny>>,
 }
 
+impl PyPatch {
+    /// The refusal of the first units of the patch that the engine does not
+    /// read, which dasrust leaves to dascore.
+    fn unknown_units(&self) -> Option<PyErr> {
+        let data = match self.patch.attrs().get("data_units") {
+            Some(Value::Str(units)) => Some(("data_units", &units[..])),
+            _ => None,
+        };
+        let along = self.patch.coordinates();
+        let along = along.filter_map(|c| Some((c.name(), c.units()?)));
+        let mut stated = data.into_iter().chain(along);
+        let (name, units) = stated.find(|(_, units)| !engine::reads(units))?;
+        let remedy = match name {
+            "data_units" => "; change them with update_attrs(data_units=...)",
+            _ => "",
+        };
+        Some(value_error(format!(
+            "{name}: the units {units:?} are not known{remedy}"
+        )))
+    }
+}
+
 impl From<Patch> for PyPatch {
     fn from(patch: Patch) -> PyPatch {
         PyPatch {
@@ -244,7 +271,9 @@ impl From<Patch> for PyPatch {
 /// comes first.
 fn size_engine() {
     static SIZED: Once = Once::new();
-    SIZED.call_once(|| engine::set_threads(wanted_threads()));
+    SIZED.call_once(|| {
+        dasrust::set_threads(Some(wanted_threads()));
+    });
 }
 
 /// The names of a query, or of samples, beside what each asks.
@@ -357,6 +386,16 @@ impl PyPatch {
         Ok(self.patch.transpose(&dims).map_err(raised)?.into())
     }
 
+    /// What a processing step makes of the patch.
+    fn run(&self, py: Python<'_>, step: &PyStep) -> PyResult<PyPatch> {
+        let out = detach_serial(py, |_| step.run(&self.patch));
+        let out = out.map_err(|error| match &error {
+            Error::NeedsDascore { .. } => self.unknown_units().unwrap_or_else(|| raised(error)),
+            _ => raised(error),
+        });
+        Ok(out?.into())
+    }
+
     fn update_attrs(&self, attrs: &Bound<'_, PyDict>) -> PyResult<PyPatch> {
         let mut changes = vec![];
         for (name, value) in attrs {
@@ -376,7 +415,7 @@ impl PyPatch {
     /// them.
     fn same_coords(&self, py: Python<'_>, other: &PyPatch) -> PyResult<bool> {
         let (a, b) = (self.patch.coords(), other.patch.coords());
-        detach_serial(py, |_| engine::same_coords(a, b)).map_err(raised)
+        detach_serial(py, |_| dasrust::same_coords(a, b)).map_err(raised)
     }
 }
 
@@ -404,6 +443,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; same_units, simplest_fraction, metres, read_codes, read_lanes);
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;
+    m.add_class::<PyStep>()?;
     m.add_class::<spool::PySpool>()?;
     Ok(())
 }

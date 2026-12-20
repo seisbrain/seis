@@ -1,12 +1,13 @@
 """
 seis without ObsPy: which modules may import it at their top, and an
-interpreter where ObsPy cannot be imported that reads QuakeML, runs programs on
-event tables and writes QuakeML.
+interpreter where ObsPy cannot be imported that reads QuakeML and StationXML,
+runs programs on the tables and writes QuakeML and StationXML.
 """
 
 from __future__ import annotations
 
 import ast
+import io
 import pickle
 import re
 import subprocess
@@ -34,7 +35,6 @@ UNTIL_MIGRATED = {
     "seis.examples._synthetic",
     "seis.greens._source",
     "seis.greens._synth",
-    "seis.inventory",
     "seis.inventory._compile",
     "seis.inventory._inventory",
     "seis.pick._model",
@@ -42,9 +42,7 @@ UNTIL_MIGRATED = {
     "seis.source.isola._catalog",
     "seis.test",
     "seis.waveform._core",
-    "seis.waveform._dvv",
     "seis.waveform._response",
-    "seis.waveform._window",
 }
 #: Tools that compare seis with the original programs, ObsPy among them.
 COMPARISONS = ("seis.benchmark", "seis.test.reference")
@@ -126,7 +124,7 @@ from seis import citations, core, locate, taup
 
 tmp = Path(sys.argv[1])
 model = tmp / "model.csv"
-stations = sio.read_stations(tmp / "stations.csv")
+stations = sio.read_stations(tmp / "stations.xml")
 tables = sio.read_events(tmp / "events.xml")
 assert citations.of(hypo.locate)
 assert len(taup.travel_times(tables, stations, phases=["p", "P"]))
@@ -152,7 +150,7 @@ def test_programs_and_quakeml(tmp_path):
     half_space = core.velocity.layered_model([0.0], [6000.0], [3500.0])
     ex = examples.make_synthetic(model=half_space, n_events=8)
     sio.write_events(ex.catalog, tmp_path / "events.xml")
-    sio.write_stations(core.channel_table(ex.inventory), tmp_path / "stations.csv")
+    ex.inventory.write(tmp_path / "stations.xml", format="STATIONXML")
     sio.write_velocity_model(half_space, tmp_path / "model.csv")
     _blocked(PROGRAMS, str(tmp_path))
 
@@ -240,22 +238,66 @@ def test_unknown_formats():
 STATIONS = """
 from pathlib import Path
 
-import pandas as pd
-
 import seis.io as sio
 
 folder = Path(sys.argv[1])
-table = pd.read_pickle(folder / "table.pickle")
+table = sio.read_stations(folder / "in.xml")
 sio.write_stations(table, folder / "out.xml")
+table.to_pickle(folder / "table.pickle")
+for wrong in (b"<FDSNStationXML/>", folder):
+    try:
+        sio.read_stations(wrong, format="stationxml")
+    except ValueError as e:
+        print(e)
 """
 
 
 def test_station_tables(tmp_path):
-    table = core.channel_table(examples.load().inventory)
-    table.to_pickle(tmp_path / "table.pickle")
-    _blocked(STATIONS, str(tmp_path))
+    inventory = examples.load().inventory.copy()
+    channel = inventory[0][0][0]
+    channel.start_date = obspy.UTCDateTime("2020-01-01T04:30:00")
+    channel.end_date = obspy.UTCDateTime("2021-01-01T00:00:00.123456")
+    buf = io.BytesIO()
+    inventory.write(buf, format="STATIONXML")
+    zoned = buf.getvalue().replace(
+        b"2020-01-01T04:30:00.000000Z", b"2020-01-01T10:00:00+05:30"
+    )
+    assert b"+05:30" in zoned
+    (tmp_path / "in.xml").write_bytes(zoned)
+    errors = _blocked(STATIONS, str(tmp_path)).splitlines()
+    assert errors[0].startswith("<bytes>: not StationXML: the root is not ")
+    assert "ObsPy" not in errors[0]
+    assert errors[1].endswith("is a directory, not a file")
+    table = core.channel_table(inventory)
+    assert table["start_date"][0] == pd.Timestamp("2020-01-01T04:30:00")
+    read = pd.read_pickle(tmp_path / "table.pickle")
+    pd.testing.assert_frame_equal(read, table)
     written = obspy.read_inventory(str(tmp_path / "out.xml"))
     pd.testing.assert_frame_equal(core.channel_table(written), table)
+
+
+INVENTORY = """
+from seis import core
+from seis.inventory._model import Inventory, read_inventory
+
+inv = read_inventory(sys.argv[1]).select(network="BW", channel="EH?")
+inv.write(sys.argv[2])
+print(Inventory.from_table(core.channel_table(inv)))
+response = inv.get_response("BW.RJOB..EHZ", "2008-01-01")
+print(abs(response.spectrum([1.0]))[0] / response.sensitivity)
+"""
+
+
+def test_inventory(tmp_path):
+    """The inventory that is to replace `seis.Inventory`."""
+    example = obspy.read_inventory()
+    example.write(tmp_path / "in.xml", format="STATIONXML")
+    out = _blocked(INVENTORY, str(tmp_path / "in.xml"), str(tmp_path / "out.xml"))
+    counts, ratio = out.splitlines()
+    assert counts == "<Inventory: 1 network, 1 station, 9 channels>"
+    assert 0.9 < float(ratio) < 1.1
+    part = example.select(network="BW", channel="EH?")
+    assert obspy.read_inventory(tmp_path / "out.xml").networks == part.networks
 
 
 THREADS = """
@@ -263,12 +305,19 @@ import pickle
 import sys
 import threading
 
+import seis
 from seis import core, io
 
 with open(sys.argv[1], "rb") as f:
     pickled, quakeml = pickle.load(f)
 tables = io.read_events(quakeml)
-calls = [lambda: pickle.loads(pickled), lambda: core.to_catalog(tables)] * 4
+calls = {
+    "events": [lambda: pickle.loads(pickled), lambda: core.to_catalog(tables)],
+    "inventories": [
+        lambda: seis.Inventory,
+        lambda: seis.inventory.response_spectrum([], [1.0]),
+    ],
+}[sys.argv[2]] * 4
 start, errors = threading.Barrier(len(calls)), []
 
 def run(call):
@@ -288,7 +337,8 @@ assert not errors, errors
 """
 
 
-def test_first_use_from_several_threads(tmp_path):
+@pytest.mark.parametrize("what", ["events", "inventories"])
+def test_first_use_from_several_threads(tmp_path, what):
     """The modules of ObsPy's objects do not import each other in a cycle:
     threads that enter them from either end find them whole."""
     data = quakeml.quakeml_bytes(rich_catalog(1))
@@ -296,4 +346,4 @@ def test_first_use_from_several_threads(tmp_path):
     frozen = pickle.dumps(quakeml.read_quakeml(data))
     path.write_bytes(pickle.dumps((frozen, data)))
     for _ in range(3):
-        subprocess.run([sys.executable, "-c", THREADS, str(path)], check=True)
+        subprocess.run([sys.executable, "-c", THREADS, str(path), what], check=True)

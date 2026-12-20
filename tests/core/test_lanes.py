@@ -116,6 +116,28 @@ class TestSameTable:
         pd.testing.assert_frame_equal(function(path), table, check_exact=True)
 
 
+@pytest.mark.parametrize("rate", [99.98, 33.3, 18.2])
+def test_a_recording_in_a_file_is_one_lane(rate, tmp_path):
+    """Records whose starts are written to the microsecond join, as they do
+    in ObsPy, so a flat top is not cut into records of few samples."""
+    x = noise(20_000, dtype=np.int32)
+    x[9_990:10_030] = 8388607
+    path = tmp_path / "a.mseed"
+    obspy.Stream([trace(x, rate)]).write(path, "MSEED", reclen=512)
+    table = source.clipped_traces(path)
+    assert table[["flat_samples", "clipped"]].to_numpy().tolist() == [[40, True]]
+    for function in FUNCTIONS.values():
+        (got,), (want,) = (
+            function(w).to_dict("records") for w in (path, obspy.read(path))
+        )
+        # (the file's times are whole microseconds, and ObsPy's rate is rounded)
+        times = {
+            name for name, value in want.items() if isinstance(value, pd.Timestamp)
+        }
+        assert all(abs(got[n] - want[n]) < pd.Timedelta("1us") for n in times)
+        assert all(got[n] == want[n] for n in want.keys() - times)
+
+
 def test_columns(stream):
     """Starts, rates, lengths and codes are those of the traces."""
     traces = list(stream.split())

@@ -55,6 +55,9 @@ dev = [
 [dependency-groups]
 # Optional in the tests, which compare with obsplus only where it is installed.
 obsplus = ["obsplus>=0.3.5"]
+# Optional in the tests of seis.Patch, which compare with DASCore and convert
+# to it only where it is installed.
+dascore = ["dascore==1.0.0b1"]
 
 [project.scripts]
 # Every command-line tool is a subcommand of `seis` (seis._cli).
@@ -96,4 +99,5 @@ include = ["src/seis"]
 
 [tool.ty.analysis]
 # The compiled extension has no stubs; its members are typed as Any.
-allowed-unresolved-imports = ["seis._seis", "seis._seis.**"]
+# DASCore is optional.
+allowed-unresolved-imports = ["seis._seis", "seis._seis.**", "dascore"]

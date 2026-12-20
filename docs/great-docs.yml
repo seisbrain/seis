@@ -79,6 +79,7 @@ user_guide:
   - section: Waveforms
     contents:
       - waveform.qmd
+      - patch.qmd
       - xcorr.qmd
       - dvv.qmd
   - section: Inventory
@@ -239,6 +240,14 @@ reference:
         - waveform.DVV_DEFAULTS
         - waveform.DVV_LIMITS
         - waveform.DVV_STATUS
+    - title: Patches
+      desc: Arrays of samples with labelled dimensions, of networks and of distributed acoustic sensing (DAS), with DASCore's names, and spools of them read from files.
+      contents:
+        - Patch
+        - Spool
+        - spool
+        - get_coord
+        - Coord
     - title: Inventory
       desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Trace and Stream.
       contents:

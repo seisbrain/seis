@@ -210,6 +210,24 @@ def _check_processing(data: _Data) -> str:
     return f"detrend, taper, filter, resample {len(out)} traces: ObsPy's to {diff:.0e}"
 
 
+def _check_patches(data: _Data) -> str:
+    import obspy
+
+    import seis
+
+    stream = obspy.read()  # three channels of one station
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "day.mseed"
+        stream.write(path, "MSEED", encoding="FLOAT64")
+        spool = seis.spool(path).select(seed_channel="EH[NE]")
+        back = {trace.id: trace for trace in spool.to_obspy()}
+    for trace in stream[1:]:
+        same = trace.id in back and np.array_equal(back[trace.id].data, trace.data)
+        _expect(same, f"{trace.id} is not as ObsPy wrote it")
+    _expect(len(back) == 2, f"selected {sorted(back)}, not EHN and EHE")
+    return f"{len(back)} of {len(stream)} channels read from miniSEED: ObsPy's exactly"
+
+
 def _check_response(data: _Data) -> str:
     import obspy
 
@@ -701,6 +719,7 @@ def _check_magnitudes(data: _Data) -> str:
 CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("example data", _check_examples),
     ("waveform processing", _check_processing),
+    ("patches", _check_patches),
     ("response removal", _check_response),
     ("cross-correlation dt", _check_correlation),
     ("trim_to and cluster", _check_cluster),

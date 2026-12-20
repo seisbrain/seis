@@ -73,6 +73,7 @@ mod isola;
 mod ml;
 mod nonlinloc;
 mod octo;
+mod patch;
 mod pick;
 mod qseis;
 mod quakeml;
@@ -116,6 +117,7 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "isola", isola::register)?;
     add_submodule(m, "ml", ml::register)?;
     add_submodule(m, "nonlinloc", nonlinloc::register)?;
+    add_submodule(m, "patch", patch::register)?;
     add_submodule(m, "pick", pick::register)?;
     add_submodule(m, "qseis", qseis::register)?;
     add_submodule(m, "octo", octo::register)?;

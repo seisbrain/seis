@@ -209,7 +209,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 
 | Import | Module |
 |---|---|
-| `import seis` | `seis.read`, `seis.read_inventory`, `seis.Stream`, `seis.Trace`, `seis.Inventory` |
+| `import seis` | `seis.read`, `seis.read_inventory`, `seis.Stream`, `seis.Trace`, `seis.Inventory`, `seis.Patch`, `seis.Spool`, `seis.spool`, `seis.get_coord` |
 | `import seis.waveform as wf` | waveform processing, cross-correlation, dv/v |
 | `from seis import inventory` | StationXML and instrument responses |
 | `import seis.io as sio` | one reader and writer per kind of data |

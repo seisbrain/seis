@@ -152,7 +152,8 @@ def _datetime_ns(arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     some versions.
     """
     unit, count = np.datetime_data(arr.dtype)
-    ints = arr.view(np.int64).ravel()
+    native = arr.astype(arr.dtype.newbyteorder("="), copy=False)
+    ints = native.view(np.int64).ravel()
     missing = ints == _NAT
     if unit == "generic":  # holds only NaT (np.datetime64("NaT"))
         ns, bad = np.full(ints.shape, _NAT), np.zeros(ints.shape, dtype=bool)

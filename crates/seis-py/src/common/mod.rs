@@ -190,7 +190,7 @@ fn pool() -> PyResult<&'static rayon::ThreadPool> {
 /// The thread count rayon itself would choose: the first of
 /// ``RAYON_NUM_THREADS`` and ``RAYON_RS_NUM_CPUS`` that is an integer, with
 /// 0 meaning the CPU count, else the CPU count.
-fn wanted_threads() -> usize {
+pub(crate) fn wanted_threads() -> usize {
     let cpus = || std::thread::available_parallelism().map_or(1, |n| n.get());
     for name in ["RAYON_NUM_THREADS", "RAYON_RS_NUM_CPUS"] {
         match std::env::var(name)

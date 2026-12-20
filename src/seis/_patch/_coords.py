@@ -258,7 +258,8 @@ def get_coord(
     shape : int or tuple of int, optional
         The number of labels.
     units : str, optional
-        The units of the labels.
+        The units of the labels; those of an xarray ``DataArray`` without
+        it.
 
     Returns
     -------
@@ -282,6 +283,8 @@ def get_coord(
         if any(n < 0 for n in shape):
             raise ValueError(f"shape: {shape} has a negative number of labels")
     if data is not None:
+        if units is None:  # (as xarray keeps them)
+            units = getattr(data, "attrs", {}).get("units")
         data = _labels(data)
         if not isinstance(data, np.ndarray):
             return Coord._of(_bindings.Coord.text(data))

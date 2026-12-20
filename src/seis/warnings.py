@@ -78,6 +78,14 @@ class MissingWaveformWarning(SkippedWarning):
     """
 
 
+class PatchSkippedWarning(SkippedWarning):
+    """
+    Patches that `seis.Spool.write()` did not write to a folder: their file
+    could not be read, a processing step refused them, or the format does
+    not hold them. The others are written.
+    """
+
+
 class MissingWindowWarning(SkippedWarning):
     """
     Traces left out of `seis.waveform.trim_to()`: without a pick of the
@@ -112,9 +120,10 @@ class StationSkippedWarning(SkippedWarning):
 
 class ChannelSkippedWarning(SkippedWarning):
     """
-    Channels without a channel code, which `seis.pick.trigger()`,
-    `filterpicker()` and `baer()` leave out: they pick by component, the
-    last letter of the code.
+    Channels left out: those without a channel code by `seis.pick.trigger()`,
+    `filterpicker()` and `baer()`, which pick by component, the last letter
+    of the code; and by `seis.waveform.rotate()` those without the other
+    components at the same times, or without an orientation.
     """
 
 
@@ -438,6 +447,7 @@ __all__ = [
     "ModelDataSkippedWarning",
     "ModelPreprocessingWarning",
     "OutsideModelWarning",
+    "PatchSkippedWarning",
     "PhaseSkippedWarning",
     "PickSkippedWarning",
     "PickUncertaintyWarning",

@@ -534,6 +534,44 @@ class TestCoord:
     @pytest.mark.parametrize(
         "coord",
         [
+            lambda: seis.get_coord([1.0, 5.0, 6.0]),
+            lambda: seis.get_coord(np.array([1, 5, 6], "i4")),
+            lambda: seis.get_coord(np.array([1.5, 5.0, 6.0], "f4")),
+            lambda: seis.get_coord(np.array([1, 5, 6], "M8[s]")),
+            lambda: seis.get_coord(np.array([1, 5, 6], "m8[us]")),
+            lambda: seis.get_coord(start=START, step=0.01, shape=5),
+            lambda: seis.get_coord(start=0, step=1, shape=5),
+            lambda: seis.get_coord(shape=(2, 3)),
+        ],
+    )
+    def test_the_dtype_is_that_of_the_labels(self, coord):
+        coord = coord()
+        assert coord.dtype == coord.values.dtype
+
+    def test_labels_are_not_made_to_tell_of_them(self):
+        """There is no memory for these."""
+        time = seis.get_coord(start=START, step=0.001, shape=10**12)
+        assert time.dtype == "M8[ns]" and time.min() == START
+        assert "1000000000000" in repr(time) and time.evenly_sampled
+
+    def test_no_label_is_found_without_labels(self):
+        time = seis.get_coord(start="2024-01-01", step=0.01, shape=50)
+        patch = seis.Patch(np.zeros((3, 50)), {"time": time}, ("channel", "time"))
+        why = "channel has no labels: give positions with samples=True"
+        spool = seis.Spool([make_patch(), patch])
+        for held, values in ((patch, (0, (0, 1), "ANMO")), (spool, (0, "ANMO"))):
+            for value in values:
+                with pytest.raises(ValueError, match=why):
+                    held.select(channel=value)
+            for samples in (False, True):
+                with pytest.raises(ValueError, match="no labels, which correlate"):
+                    held.correlate(channel=0, samples=samples)
+        assert len(spool.select(channel=(0, 1))) == 1  # (what has none in it goes)
+        assert patch.select(channel=(0, 1), samples=True).shape == (1, 50)
+
+    @pytest.mark.parametrize(
+        "coord",
+        [
             lambda: seis.get_coord(["a", "bc"]),
             lambda: seis.get_coord([1.0, 5.0, 6.0], units="m"),
             lambda: seis.get_coord(start=0.1, step=0.1, shape=7),

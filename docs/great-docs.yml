@@ -220,6 +220,7 @@ reference:
         - waveform.correlation_differential_times
         - waveform.correlation_differential_times_arrays
         - waveform.trim_to
+        - waveform.rotate
         - waveform.cluster
         - waveform.cluster_arrays
         - waveform.stretching
@@ -243,8 +244,10 @@ reference:
     - title: Patches
       desc: Arrays of samples with labelled dimensions, of networks and of distributed acoustic sensing (DAS), with DASCore's names, and spools of them read from files.
       contents:
-        - Patch
-        - Spool
+        - name: Patch
+          include_inherited: true
+        - name: Spool
+          include_inherited: true
         - spool
         - get_coord
         - Coord
@@ -745,6 +748,7 @@ reference:
         - warnings.ModelDataSkippedWarning
         - warnings.StationSkippedWarning
         - warnings.ChannelSkippedWarning
+        - warnings.PatchSkippedWarning
         - warnings.PhaseSkippedWarning
         - warnings.DifferentialTimeSkippedWarning
         - warnings.RatioSkippedWarning

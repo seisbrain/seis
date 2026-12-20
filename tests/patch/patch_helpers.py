@@ -23,3 +23,10 @@ def make_patch(n=100, stations=("ANMO", "COLA"), step=0.01, start=START, **attrs
     }
     attrs.setdefault("tag", "IU.00.BHZ")
     return seis.Patch(data, coords, ("channel", "time"), attrs)
+
+
+def verticals(inventory):
+    """The EHZ channels of BW.RJOB in ObsPy's example inventory, one for
+    each of its epochs."""
+    found = inventory.select(network="BW", station="RJOB", channel="EHZ")
+    return [channel for network in found for station in network for channel in station]

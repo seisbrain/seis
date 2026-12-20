@@ -121,7 +121,7 @@ class TestWaiting:
         batches = _write._batches
         monkeypatch.setattr(_write, "_batches", lambda n: taken.extend(n) or batches(n))
         few = files(folder).demean().select(time=(0, 10), samples=True)
-        few.write(folder / "few", "MSEED", file_version=3)
+        few.write(folder / "few", "MSEED", name="{index}.mseed", file_version=3)
         # (float32 read and computed, and ten samples written)
         assert taken == [2 * 2000 * 4 + 10 * 8] * 3
 

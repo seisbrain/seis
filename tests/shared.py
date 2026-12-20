@@ -624,5 +624,6 @@ def in_parts_of(size: int, monkeypatch) -> list[int]:
             yield first, part
 
     monkeypatch.setattr(_lanes, "PART", size)
+    monkeypatch.setattr(_lanes, "LARGE_PART", size)
     monkeypatch.setattr(_lanes.Lanes, "parts", counted)
     return count

@@ -259,14 +259,16 @@ class TestParts:
     @pytest.fixture(autouse=True)
     def small(self, monkeypatch):
         monkeypatch.setattr(_lanes, "PART", 1000)
+        monkeypatch.setattr(_lanes, "LARGE_PART", 1000)
 
-    def cable(self, dims=("channel", "time"), first=None):
+    def cable(self, dims=("channel", "time"), first=None, codes=True):
         rows, npts = 7, 300
         block = noise(rows * npts).reshape(rows, npts)
         if first is not None:
             block[4, 0] = first
         coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=npts)}
-        coords["seed_channel"] = ("channel", [f"HH{k}" for k in range(rows)])
+        if codes:
+            coords["seed_channel"] = ("channel", [f"HH{k}" for k in range(rows)])
         patch = seis.Patch(block, coords, ("channel", "time"))
         return patch.transpose(*dims), block
 
@@ -287,6 +289,20 @@ class TestParts:
         assert not lanes._blocks
         # none: one part, so that a kernel checks its parameters
         assert [len(part) for _, part in _lanes.lanes([]).parts()] == [0]
+
+    def test_lanes_for_the_threads(self, monkeypatch):
+        """A part of long lanes has 8 of them, up to 5,000 samples."""
+        monkeypatch.setattr(_lanes, "LARGE_PART", 5000)
+        for sizes, parts in [
+            ([300] * 20, [8, 8, 4]),
+            ([800] * 14, [6, 6, 2]),
+            ([60] * 40, [16, 16, 8]),
+            ([6000, 900, 4100, 1], [1, 2, 1]),
+        ]:
+            lanes = _lanes.lanes(
+                [trace(np.zeros(n), code=f"XX.A..{k}") for k, n in enumerate(sizes)]
+            )
+            assert [len(part) for _, part in lanes.parts()] == parts
 
     @pytest.mark.parametrize("dims", [("channel", "time"), ("time", "channel")])
     def test_rows_of_a_large_patch(self, dims):
@@ -348,12 +364,17 @@ class TestParts:
             return {"n": rates}
 
         lanes = _lanes.lanes(self.cable(first=13.0)[0])
-        with pytest.raises(ValueError, match=r"^trace 4: no$"):
+        with pytest.raises(ValueError, match=r"^trace \.\.\.HH4: no$"):
             lanes.in_parts(kernel)
         with pytest.raises(ValueError, match=r"^parameter x: no$"):
             lanes.in_parts(partial(kernel, text="parameter x: no"))
-        with pytest.raises(ValueError, match=r"^trace 4: no$"):
+        with pytest.raises(ValueError, match=r"^trace \.\.\.HH4: no$"):
             lanes.at_picks(lambda x, rates, *_: kernel(x, rates), [6, 4])
+        # without codes: the row
+        patch, _ = self.cable(first=13.0, codes=False)
+        lanes = _lanes.lanes([patch, patch.update_attrs(tag="another")])
+        with pytest.raises(ValueError, match=r"^row 4 of patch 1: no$"):
+            lanes.take([7, 8, 9, 10, 11]).in_parts(kernel)
 
     def test_parts_without_picks_are_not_read(self):
         patch, _ = self.cable()

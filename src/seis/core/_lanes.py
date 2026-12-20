@@ -27,10 +27,14 @@ from seis.core.select import NSLC
 #: The units of each motion of the ground, as patches state them.
 MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
 
-#: The most samples `Lanes.parts()` hands on at once, and those up to which a
-#: patch is read whole: 256 MB as float64, almost four days of a channel at
-#: 100 Hz, so that there are lanes for several threads.
+#: The samples that `Lanes.parts()` hands on at once (256 MB as float64), and
+#: those up to which a patch is read whole.
 PART = 32_000_000
+#: A kernel runs a lane on each thread, so a part goes on to this many lanes
+#: while it has at most `LARGE_PART` samples (1 GB as float64): channels of a
+#: day at 200 Hz have 17 million each.
+PART_LANES = 8
+LARGE_PART = 128_000_000
 
 
 def same_rate(rates: np.ndarray, rate: float) -> np.ndarray:
@@ -51,18 +55,20 @@ def equal_rates(rates: np.ndarray) -> np.ndarray:
 
 
 @contextmanager
-def _traces_from(first: int) -> Generator[None]:
-    """Errors of a kernel on a part of the lanes name one by its number in the
-    part: those raised here by its number among all, of which that of the part
-    is ``first``."""
+def _named(lanes: Lanes) -> Generator[None]:
+    """A kernel's errors name one of ``lanes`` by its number: those raised
+    here by its codes, or the row of the patch if it has none."""
     try:
         yield
     except ValueError as e:
         of = re.match(r"trace (\d+)(?=: )", str(e))
-        if not (first and of):
+        if not of:
             raise
-        where = f"trace {first + int(of[1])}{str(e)[of.end() :]}"
-        raise ValueError(where) from None
+        k = int(of[1])
+        name = f"trace {lanes.ids[k]}"
+        if not lanes.ids[k].strip("."):
+            name = f"row {lanes.row[k]} of patch {lanes.patch[k]}"
+        raise ValueError(f"{name}{str(e)[of.end() :]}") from None
 
 
 class Lanes:
@@ -170,14 +176,16 @@ class Lanes:
         return [np.ascontiguousarray(row, dtype=np.float64) for row in rows]
 
     def parts(self) -> Iterator[tuple[int, Lanes]]:
-        """The lanes in order, in parts of at most `PART` samples (a longer
-        lane is a part), and the position of the first lane of each. What was
-        read for a part is let go after it, unless the next one needs it."""
+        """The lanes in order, in parts of at most `PART` samples, or of
+        `PART_LANES` lanes and `LARGE_PART` samples (a longer lane is a part),
+        and the position of the first lane of each. What was read for a part
+        is let go after it, unless the next one needs it."""
         ends = np.cumsum(self.npts)
         first = 0
         while True:
-            most = PART + (ends[first - 1] if first else 0)
-            last = max(first + 1, int(np.searchsorted(ends, most, "right")))
+            most = np.array([PART, LARGE_PART]) + (ends[first - 1] if first else 0)
+            small, large = np.searchsorted(ends, most, "right").tolist()
+            last = max(first + 1, small, min(first + PART_LANES, large))
             yield first, self.take(slice(first, last))
             next_patch = self.patch[last] if last < len(self) else None
             for p in set(self.patch[first:last].tolist()) - {next_patch}:
@@ -192,7 +200,7 @@ class Lanes:
         ``trace``."""
         found = []
         for first, part in self.parts():
-            with _traces_from(first):
+            with _named(part):
                 columns = dict(kernel(part.data, part.rate))
             if "trace" in columns:
                 columns["trace"] = columns["trace"] + first
@@ -205,16 +213,18 @@ class Lanes:
         the picks: ``picks`` are the positions of those on a part, ``lanes``
         theirs in it."""
         lane = np.asarray(lane, dtype=np.int64)
-        picks, found = [], []
+        # (by lane: of several errors, that of the first lane is raised)
+        order = np.argsort(lane, kind="stable")
+        found = []
         for first, part in self.parts():
-            here = np.flatnonzero((lane >= first) & (lane < first + len(part)))
-            if not len(here) and (len(lane) or found):
+            a, b = np.searchsorted(lane[order], [first, first + len(part)])
+            if a == b and (len(lane) or found):
                 continue
-            picks.append(here)
-            with _traces_from(first):
+            here = order[a:b]
+            with _named(part):
                 found.append(kernel(part.data, part.rate, lane[here] - first, here))
-        order = np.argsort(np.concatenate(picks))
-        return {k: np.concatenate([c[k] for c in found])[order] for k in found[0]}
+        back = np.argsort(order)
+        return {k: np.concatenate([c[k] for c in found])[back] for k in found[0]}
 
     @property
     def of_traces(self) -> bool:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import numpy as np
 import obspy
 import pandas as pd
@@ -90,20 +92,35 @@ class TestSamePicks:
         self.check(name, st, path)
 
 
-@pytest.mark.parametrize("name", ["filterpicker", "baer", "refine"])
+@pytest.mark.parametrize("name", ["filterpicker", "baer", "refine", "polarity"])
 @pytest.mark.parametrize("size", [_lanes.PART, 1])
-def test_errors_name_the_trace(name, size, monkeypatch):
-    """Not the pick, and the same however few lanes go to a kernel at once."""
-    data = [three_component(k)[0] for k in range(3)]
-    data[2][3000:] = np.nan
+@pytest.mark.parametrize("picked", ["E", "EA", "EAC", "EDCBA"])
+def test_errors_name_the_trace(name, size, picked, monkeypatch):
+    """By its codes, the first of two, and the same whichever traces are
+    picked and however few lanes go to a kernel at once."""
     st = obspy.Stream(
-        trace("HHZ", x, station=code) for x, code in zip(data, "ABC", strict=True)
-    )
+        trace("HH" + c, x, station=station)
+        for k, station in enumerate("ABCDEF")
+        for c, x in zip("ZNE", three_component(k), strict=True)
+    ).sort(["station", "channel"])
+    bad = "E" if "C" not in picked or name == "polarity" else "C"
+    for tr in st.select(channel="HHZ"):
+        if tr.stats.station in (bad, "E"):
+            if name == "polarity":  # (it takes NaN; the window is too short)
+                tr.stats.sampling_rate = 1.0
+            else:
+                tr.data[3000:] = np.nan
     time = pd.Timestamp((T0 + 3000 / RATE).datetime)
-    picks = pick.trigger(st[:1]).iloc[[0] * 3].assign(station=list("CAB"), time=time)
-    monkeypatch.setattr(_lanes, "PART", size)
-    with pytest.raises(ValueError, match=r"^trace 2: "):
-        PICKERS[name](st, picks)
+    picks = pick.trigger(st[2:3]).iloc[[0] * len(picked)]
+    picks = picks.assign(station=list(picked), time=time)
+    call = PICKERS[name]
+    if name == "polarity":
+        call = partial(pick.polarity, method="sign", window=0.05)
+    elif name in ("filterpicker", "baer"):  # (of every vertical trace)
+        st = st.select(station=f"[{picked}]")
+    in_parts_of(size, monkeypatch)
+    with pytest.raises(ValueError, match=rf"^trace XX\.{bad}\.\.HHZ: "):
+        call(st, picks)
 
 
 @pytest.mark.parametrize("rate", [99.98, 66.7])

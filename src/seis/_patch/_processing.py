@@ -40,9 +40,10 @@ class Processing:
             phase. It then applies twice.
         **dim
             The dimension, evenly sampled, and the band to keep as ``(low,
-            high)``, None for an open end: in Hz along ``time``, else in one
-            over the units of the coordinate. A limit with units, as ``(0.1,
-            "s")``, may be a period or a wavelength too.
+            high)``, None for an open end: in one over the units of the
+            coordinate, which is Hz along dates and seconds. A limit with
+            units, as ``(5.0, "Hz")`` or ``(0.1, "s")``, may be a period or a
+            wavelength too.
 
         Returns
         -------
@@ -70,10 +71,10 @@ class Processing:
             The quality factor: the frequency over the width of the band
             that goes with it. A higher one takes out less.
         **dims
-            Each dimension and what to take out along it: a frequency in Hz
-            along ``time``, else a wavenumber in one over the units of the
-            coordinate. With units, as ``(5.0, "m")``, it may be a period
-            or a wavelength.
+            Each dimension and what to take out along it: a frequency or
+            wavenumber in one over the units of the coordinate, which is Hz
+            along dates and seconds. With units, as ``(5.0, "m")``, it may be
+            a period or a wavelength.
 
         Returns
         -------
@@ -528,7 +529,7 @@ class Processing:
         samples : bool, default False
             Whether the sources are given by their positions along the
             dimension and not by their labels. The result then has the
-            positions for labels.
+            positions for labels, unless all are sources.
         lag_dim : str, optional
             The dimension to correlate along; a patch of more than two has
             to be told.
@@ -640,7 +641,8 @@ class Processing:
         """
         Processing along ``time`` under the names of ObsPy's ``Trace``.
 
-        Each method works on every channel at once and returns a new patch:
+        Each method works on every channel at once and returns a new patch,
+        or of a spool a new spool:
 
         - ``filter(type, freqmin=, freqmax=, freq=, corners=4)``: a
           Butterworth filter that runs forward only, with its limits in Hz.

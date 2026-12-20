@@ -49,6 +49,8 @@ ndarray.workspace = true
 numpy = "0.30"
 pyo3 = { version = "0.30", features = ["abi3-py314"] }
 rayon.workspace = true
+# The free memory. (0.39 needs a newer Rust than the workspace.)
+sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 
 # mimalloc as the global allocator (lib.rs), except on macOS: there mimalloc 3
 # keeps its thread state in fixed TLS slots that another mimalloc in the

@@ -69,7 +69,8 @@ class TraceMethods[P: Processing]:
         given = {name for name, value in limits.items() if value is not None}
         for name in sorted(given):
             value = limits[name]
-            if not (isinstance(value, Real) and math.isfinite(value)):
+            number = isinstance(value, Real) and not isinstance(value, bool)
+            if not (number and math.isfinite(value)):
                 raise ValueError(f"{name}: {value!r} is not a finite number")
         bands = {
             "bandpass": ({"freqmin", "freqmax"}, (freqmin, freqmax)),

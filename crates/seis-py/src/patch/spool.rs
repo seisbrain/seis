@@ -114,27 +114,59 @@ impl PySpool {
     }
 
     /// The spool of what a processing step makes of each patch, several at
-    /// once on the engine's threads. Of patches it refuses, the first is
-    /// named.
+    /// once on the engine's threads. Of patches it refuses, or whose result
+    /// no spool holds (a step of many digits), the first is named.
     fn run(&self, py: Python<'_>, step: &PyStep) -> PyResult<PySpool> {
         let patches = self.patches(py)?;
-        let made = detach_serial(py, |_| engine::each(&patches, |patch| step.run(patch)));
-        let made = made.into_iter().zip(&patches).enumerate();
-        let made = made.map(|(k, (out, patch))| {
-            out.map_err(|error| {
-                let why = refusal(patch, error);
-                let text = format!("patch {k}: {}", why.value(py));
-                PyErr::from_type(why.get_type(py), text)
+        let run = || {
+            let made = engine::each(&patches, |patch| step.run(patch));
+            let of = |(k, made): (usize, Result<Patch, Error>)| made.map_err(|error| (k, error));
+            let made: Vec<Patch> = made
+                .into_iter()
+                .enumerate()
+                .map(of)
+                .collect::<Result<_, _>>()?;
+            Spool::new(made.iter().cloned()).map_err(|error| {
+                let alone = |patch: &Patch| Spool::new([patch.clone()]).is_err();
+                (made.iter().position(alone).unwrap_or_default(), error)
             })
-        });
-        PySpool::of(made.collect::<PyResult<_>>()?)
+        };
+        let spool = detach_serial(py, |_| run()).map_err(|(k, error)| {
+            let why = refusal(&patches[k], error);
+            let text = format!("patch {k}: {}", why.value(py));
+            PyErr::from_type(why.get_type(py), text)
+        })?;
+        Ok(PySpool(spool))
     }
 
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
         let written = detach_serial(py, |_| writer.spool(&self.0, &path));
-        let one = "file_format: a SAC file holds one channel; write each patch to a folder of \
-                   its own, as patch.write(\"folder\", \"SAC\")";
+        let one = "file_format: a SAC file holds one channel";
         written.ok_or_else(|| value_error(one))?.map_err(raised)
+    }
+
+    /// The spool with every patch read or computed, several at once.
+    fn load(&self, py: Python<'_>) -> PyResult<PySpool> {
+        let patches = self.patches(py)?;
+        let load = || {
+            let held = engine::each(&patches, |patch| patch.load());
+            Spool::new(held.into_iter().collect::<Result<Vec<_>, _>>()?)
+        };
+        Ok(PySpool(detach_serial(py, |_| load()).map_err(raised)?))
+    }
+
+    /// Patches, by their places, each to the files given
+    /// (`PyWriter::files`), several at once: for each None, or the
+    /// exception that left it out.
+    fn write_each(
+        &self,
+        py: Python<'_>,
+        jobs: Vec<(usize, Vec<PathBuf>)>,
+        writer: &PyWriter,
+    ) -> PyResult<Vec<Option<PyErr>>> {
+        let write = |(k, paths): &(usize, Vec<PathBuf>)| writer.files(self.0.get(*k), paths);
+        let written = detach_serial(py, |_| engine::each(&jobs, write));
+        written.into_iter().collect()
     }
 
     /// Patches of one dtype that follow one another along `dim` joined.

@@ -1,13 +1,14 @@
 //! Patches written to files: a format of dasrust's with its options, read
 //! from Python.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use dasrust::{Mseed, MseedEncoding, Patch, Result, Sac, Spool, Value};
+use dasrust::{Error, Mseed, MseedEncoding, Patch, Result, Sac, Samples, Spool, Value};
 use pyo3::prelude::*;
 
 use super::lanes::codes;
 use super::process::{choice, count};
+use super::values::raised;
 use crate::common::value_error;
 
 /// A format to write, and how.
@@ -56,6 +57,39 @@ impl PyWriter {
         }
     }
 
+    /// The patch read or computed and written to this file, or a file for
+    /// each of its channels: None once it is, or why it is left out. What
+    /// the disk refuses is an error, as it would refuse the next patch too.
+    pub(super) fn files(&self, patch: Result<Patch>, paths: &[PathBuf]) -> PyResult<Option<PyErr>> {
+        let patch = match patch.and_then(|patch| patch.load()) {
+            Ok(patch) => patch,
+            Err(error) => return Ok(Some(raised(error))),
+        };
+        let other = patch.dims().iter().find(|dim| *dim != "time");
+        for (row, path) in paths.iter().enumerate() {
+            let row = row as i64;
+            let channel = match other {
+                Some(dim) if paths.len() > 1 => {
+                    patch.iselect(&[(dim, Samples::Range(Some(row), Some(row + 1)))])
+                }
+                _ => Ok(patch.clone()),
+            };
+            let channel = channel.map_err(raised)?;
+            if let Err(refused) = self.check(&channel, path) {
+                return Ok(Some(refused));
+            }
+            match self
+                .patch(&channel, path)
+                .map_err(|e| (matches!(e, Error::Io(_)), e))
+            {
+                Ok(()) => (),
+                Err((true, disk)) => return Err(raised(disk)),
+                Err((false, refused)) => return Ok(Some(raised(refused))),
+            }
+        }
+        Ok(None)
+    }
+
     /// One file of every patch; None where the format holds one channel.
     pub(super) fn spool(&self, spool: &Spool, path: &Path) -> Option<Result<()>> {
         match &self.0 {
@@ -72,6 +106,21 @@ fn byte(name: &str, value: i64) -> PyResult<u8> {
 
 #[pymethods]
 impl PyWriter {
+    /// What the names of the format's files end in.
+    #[getter]
+    fn extension(&self) -> &'static str {
+        match self.0 {
+            Format::Mseed(_) => ".mseed",
+            Format::Sac(_) => ".sac",
+        }
+    }
+
+    /// Whether a file holds one channel.
+    #[getter]
+    fn one_channel(&self) -> bool {
+        matches!(self.0, Format::Sac(_))
+    }
+
     #[staticmethod]
     #[pyo3(signature = (
         version=None, *, encoding=None, record_length=None, publication_version=None,

@@ -9,6 +9,7 @@ import numpy as np
 import obspy
 import pytest
 from patch_helpers import START, make_patch, verticals
+from seis._seis import patch as _bindings
 
 import seis
 import seis.warnings as sw
@@ -42,12 +43,19 @@ def spool(*lengths) -> seis.Spool:
     ],
 )
 def test_each_patch_is_processed(name, args, kwargs):
-    before = spool(300, 500, 400)
+    before = list(spool(300, 500, 400))
+    # of other dtypes and another order of dimensions too
+    single = (before[1].data * 100).astype(np.float32)
+    before[1] = seis.Patch(single, before[1].coords, before[1].dims)
+    whole = (before[2].data * 100).astype(np.int16)
+    before[2] = seis.Patch(whole, before[2].coords, before[2].dims).transpose()
+    before = seis.Spool(before)
     out = getattr(before, name)(*args, **kwargs)
     assert isinstance(out, seis.Spool) and len(out) == 3
     for a, b in zip(out, before, strict=True):
         alone = getattr(b, name)(*args, **kwargs)
-        np.testing.assert_array_equal(a.data, alone.data)
+        assert a.data.dtype == alone.data.dtype
+        assert a.data.tobytes() == alone.data.tobytes()
         assert a.attrs == alone.attrs and a.attrs["history"]
         assert a.dims == alone.dims and dict(a.coords) == dict(alone.coords)
 
@@ -56,6 +64,19 @@ def test_obspy_names():
     before = spool(300, 500)
     out = before.tr.detrend("demean").tr.filter("lowpass", freq=10.0)
     assert out[1] == before[1].tr.detrend("demean").tr.filter("lowpass", freq=10.0)
+
+
+def test_the_limits_of_a_filter_keep_their_kind():
+    """As `pass_filter` tells them in the history, and no flags."""
+    patch = make_patch()
+    for limit in (10, 10.0):
+        a = patch.tr.filter("lowpass", freq=limit)
+        b = patch.pass_filter(4, False, time=(None, (limit, "Hz")))
+        assert a.attrs["history"] == b.attrs["history"]
+    with pytest.raises(ValueError, match="freq: True is not a finite number"):
+        patch.tr.filter("lowpass", freq=True)
+    with pytest.raises(ValueError, match="neither limit"):
+        _bindings.Step.filter(None, None, 4)
 
 
 def test_both_have_every_method():
@@ -111,7 +132,30 @@ class TestResponse:
             alone = b.remove_response(inventory, pre_filt=(0.1, 0.2, 30, 40))
             np.testing.assert_array_equal(a.data, alone.data)
             assert a == alone and a.attrs["data_units"] == "m/s"
+            assert a.attrs == alone.attrs
         assert len(seis.Spool().remove_response(inventory)) == 0
+
+    def test_one_warning_for_a_reason(self):
+        patches = [seis.Patch.from_obspy(trace) for trace in obspy.read()]
+        with pytest.warns(sw.ResponseWarning) as caught:
+            seis.Spool(patches).remove_response(seis.read_inventory(), end_stage=1)
+        (warning,) = caught
+        assert warning.filename == __file__
+
+    def test_what_is_refused(self):
+        """Arguments before a patch is read, then the patch by its place."""
+        patch = seis.Patch.from_obspy(obspy.read()[0])
+        empty = patch.select(time=(0, 0), samples=True)
+        patches = seis.Spool([patch, empty])
+        inventory = seis.read_inventory()
+        with pytest.raises(TypeError, match="waterlevel"):
+            patches.remove_response(inventory, waterlevel=60)
+        with pytest.raises(ValueError, match="'BAD'"):
+            patches.remove_response(inventory, output="BAD")
+        with pytest.raises(ValueError, match=r"^patch 1: .* no samples"):
+            patches.remove_response(inventory)
+        with pytest.raises(ValueError, match=r"^remove_response: .* no samples"):
+            empty.remove_response(inventory)
 
     def test_units_are_each_patchs_own(self):
         inventory = obspy.read_inventory()

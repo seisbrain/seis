@@ -238,18 +238,31 @@ impl PyStep {
     /// A Butterworth filter along time that runs forward only, with limits
     /// in Hz whatever the units of time (none where it has none).
     #[staticmethod]
-    fn filter(low: Option<f64>, high: Option<f64>, corners: i64) -> PyResult<PyStep> {
+    fn filter(
+        py: Python<'_>,
+        low: Option<Bound<'_, PyAny>>,
+        high: Option<Bound<'_, PyAny>>,
+        corners: i64,
+    ) -> PyResult<PyStep> {
+        let end = |limit: &Option<Bound<'_, PyAny>>, hertz: bool| {
+            let given = |limit: &Bound<'_, PyAny>| match hertz {
+                true => amount("filter", (limit, "Hz").into_pyobject(py)?.as_any()),
+                false => amount("filter", limit),
+            };
+            limit.as_ref().map(given).transpose()
+        };
+        let band = |hertz| {
+            let band = band_of([end(&low, hertz)?, end(&high, hertz)?]);
+            band.ok_or_else(|| value_error("filter: neither limit is given"))
+        };
+        let (hertz, plain) = (band(true)?, band(false)?);
         let options = PassFilter::default()
             .corners(count("corners", corners)?)
             .zerophase(false);
         Ok(PyStep::new(move |p| {
-            let units = p.coordinate("time")?.units().filter(|u| !u.is_empty());
-            let hertz = |limit: f64| match units {
-                Some(_) => Amount::from((limit, "Hz")),
-                None => limit.into(),
-            };
-            let band = band_of([low, high].map(|limit| limit.map(hertz)));
-            p.pass_filter("time", band.expect("a filter has a limit"), &options)
+            let units = p.coordinate("time")?.units().unwrap_or_default();
+            let band = if units.is_empty() { &plain } else { &hertz };
+            p.pass_filter("time", band.clone(), &options)
         }))
     }
 

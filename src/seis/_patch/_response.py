@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from itertools import chain, islice
+from itertools import chain
 from types import SimpleNamespace
 
 import numpy as np
@@ -19,26 +19,39 @@ _OUTPUTS = {
 }
 
 
-def _check(zero_mean, taper, pre_filt):
-    """Refuse by name what a trace's method gives to ObsPy's code."""
-    for name, value in (("zero_mean", zero_mean), ("taper", taper)):
-        if not isinstance(value, bool | np.bool_):
-            raise TypeError(f"{name}: {value!r} is neither True nor False")
-    if pre_filt is not None and np.shape(pre_filt) != (4,):
-        raise ValueError(f"pre_filt: {pre_filt!r} is not four frequencies")
-
-
-def remove_response(patches, inventory, output, *, stages, **options) -> list:
-    """Each patch without the responses of its channels."""
+def _check(inventory, output, *, stages, **options):
+    """Refuse what no patch is processed with, before one is read: by name
+    what a trace's method gives to ObsPy's code."""
     from seis.waveform import _response
 
-    _check(options["zero_mean"], options["taper"], options["pre_filt"])
+    for name in ("zero_mean", "taper"):
+        if not isinstance(options[name], bool | np.bool_):
+            raise TypeError(f"{name}: {options[name]!r} is neither True nor False")
+    if (limits := options.pop("pre_filt")) is not None and np.shape(limits) != (4,):
+        raise ValueError(f"pre_filt: {limits!r} is not four frequencies")
+    del options["zero_mean"]
+    _response._check(output, pre_filt=limits, kwargs=stages, **options)
     _response.check_inventory(inventory)
     if inventory is None:
         raise TypeError("remove_response: an inventory is needed, got None")
-    held = [_traces(patch) for patch in patches]
-    traces = list(chain.from_iterable(held))
+
+
+def remove_response(patches, inventory, output, *, stages, **options) -> list:
+    """Each patch without the responses of its channels: of a `Spool`, or
+    of a list with one. What cannot be taken of a spool names its patch."""
+    from seis.waveform import _response
+
     try:
+        _check(inventory, output, stages=stages, **options)
+        held = []
+        for k, patch in enumerate(patches):
+            try:
+                held.append(_traces(patch))
+            except (OSError, TypeError, ValueError) as error:
+                if isinstance(patches, list):
+                    raise
+                raise type(error)(f"patch {k}: {error}") from None
+        traces = list(chain.from_iterable(held))
         out, motion = _response.deconvolved(
             traces, inventory, output, kwargs=stages, stacklevel=5, **options
         )
@@ -53,11 +66,12 @@ def remove_response(patches, inventory, output, *, stages, **options) -> list:
     # (with stages left in, a result is in none of the units of an output)
     whole = stages.get("end_stage") is None
     named = _OUTPUTS.get(output.upper(), ("", "")) if whole else ("", "")
-    made, found = [], iter(zip(out, motion, strict=True))
+    made, first = [], 0
     for patch, own in zip(patches, held, strict=True):
-        rows, ground = zip(*islice(found, len(own)), strict=True)
-        units = named if all(ground) else ("", "")
-        made.append(_made(patch, rows, units, f"remove_response({call})"))
+        mine = slice(first, first + len(own))
+        units = named if all(motion[mine]) else ("", "")
+        made.append(_made(patch, out[mine], units, f"remove_response({call})"))
+        first = mine.stop
     return made
 
 
@@ -77,7 +91,7 @@ def _traces(patch) -> list:
     ]
 
 
-def _made(patch, rows: tuple, named: tuple[str, str], call: str):
+def _made(patch, rows: list, named: tuple[str, str], call: str):
     """The patch of these channels, in the units and of the type ``named``."""
     # (the samples are others: the id that names them goes)
     attrs = {name: v for name, v in patch.attrs.items() if name != "data_id"}

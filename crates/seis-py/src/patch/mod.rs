@@ -27,6 +27,7 @@ use numpy::PyUntypedArray;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyString, PyTuple};
+use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 
 use crate::common::{Strings, detach_serial, functions, value_error, wanted_threads};
 use lanes::{read_codes, read_lanes};
@@ -410,9 +411,10 @@ impl PyPatch {
         Ok(self.patch.update_attrs(changes).map_err(raised)?.into())
     }
 
-    fn load(&self, py: Python<'_>) -> PyResult<()> {
-        detach_serial(py, |_| self.patch.load()).map_err(raised)?;
-        Ok(())
+    /// The patch, its samples read or computed.
+    fn load(&self, py: Python<'_>) -> PyResult<PyPatch> {
+        let patch = detach_serial(py, |_| self.patch.load());
+        Ok(patch.map_err(raised)?.into())
     }
 
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
@@ -425,6 +427,19 @@ impl PyPatch {
     fn same_coords(&self, py: Python<'_>, other: &PyPatch) -> PyResult<bool> {
         let (a, b) = (self.patch.coords(), other.patch.coords());
         detach_serial(py, |_| dasrust::same_coords(a, b)).map_err(raised)
+    }
+}
+
+/// The memory (bytes) that can be used before the system swaps or a
+/// container is stopped.
+#[pyfunction]
+fn free_memory() -> u64 {
+    let ram = MemoryRefreshKind::nothing().with_ram();
+    let system = System::new_with_specifics(RefreshKind::nothing().with_memory(ram));
+    let free = system.available_memory();
+    match system.cgroup_limits() {
+        Some(own) => free.min(own.total_memory.saturating_sub(own.rss)),
+        None => free,
     }
 }
 
@@ -449,7 +464,7 @@ fn metres(units: Option<&str>) -> Option<f64> {
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; same_units, simplest_fraction, metres, read_codes, read_lanes);
+    functions!(m; free_memory, same_units, simplest_fraction, metres, read_codes, read_lanes);
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;
     m.add_class::<PyStep>()?;

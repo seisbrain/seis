@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 import numpy as np
 
-from seis._patch import _convert, _response
+from seis._patch import _convert, _response, _write
 from seis._patch._coords import Coord, Coords, _named
 from seis._patch._processing import Processing
 from seis._seis import patch as _bindings
@@ -268,10 +268,15 @@ class Patch(Processing):
         Returns
         -------
         Patch
-            This patch.
+            The patch, with its samples in memory.
+
+        Raises
+        ------
+        MemoryError
+            If the samples take more than the free memory.
         """
-        self._raw.load()
-        return self
+        _write.fitting([self], "parts of the patch")
+        return Patch._of(self._raw.load())
 
     def _run(self, step: _bindings.Step) -> Patch:
         return Patch._of(self._raw.run(step))

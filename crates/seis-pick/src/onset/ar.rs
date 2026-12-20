@@ -21,7 +21,7 @@ use std::f64::consts::PI;
 use dasrust_core::kernels::level::detrend;
 
 use crate::error::{PickError, check_finite, positive, samples_truncated};
-use crate::util::{unit_scale, window_sums};
+use crate::util::{largest, unit_scale, window_sums};
 
 /// AR-AIC parameters, as ObsPy's ``ar_pick`` (times in seconds).
 #[derive(Clone, Debug, PartialEq)]
@@ -272,10 +272,15 @@ fn aic_stage(
     criterion(&f, &b, end, w, legacy)
 }
 
-/// The samples less their least-squares line.
+/// The samples less their least-squares line; zeros where they are a line
+/// but for rounding, which [`scale`] would make a signal of.
 fn detrended(x: &[f64]) -> Vec<f64> {
+    const ROUNDING: f64 = 1e-10;
     let mut out = x.to_vec();
     detrend(&mut out);
+    if largest(&out) <= ROUNDING * largest(x) {
+        out.fill(0.0);
+    }
     out
 }
 
@@ -670,6 +675,29 @@ mod tests {
         };
         assert!((tone(5.0) - 1.0).abs() < 0.05);
         assert!(tone(0.2) < 0.01 && tone(40.0) < 0.01);
+    }
+
+    #[test]
+    fn a_line_has_no_picks() {
+        let zeros = vec![0.0; 1000];
+        for (offset, slope) in [
+            (0.0, 0.9),
+            (3.0, 0.5),
+            (-1e6, 0.1),
+            (7.3, -1e-4),
+            (0.3, 0.0),
+        ] {
+            let x: Vec<f64> = (0..1000).map(|i| offset + slope * i as f64).collect();
+            assert_eq!(detrended(&x), zeros);
+            for legacy_obspy in [false, true] {
+                let p = ArParams {
+                    legacy_obspy,
+                    ..ArParams::default()
+                };
+                let picks = ar_aic(&x, &x, &zeros, 100.0, &p).unwrap();
+                assert_eq!((picks.p, picks.s), (None, None), "{offset} {slope}");
+            }
+        }
     }
 
     proptest! {

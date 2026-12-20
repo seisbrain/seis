@@ -66,11 +66,22 @@ def test_classic_is_right_after_a_strong_event():
     assert not ours[: nlta - 1].any()
     theirs = obspy_trigger.classic_sta_lta(x, nsta, nlta)[nlta - 1 :]
     assert np.abs(theirs - want).max() > 1  # 2.8
-    # ObsPy's picks of the two arrivals are 3 and 2 samples late.
+    # (ObsPy's picks of the two arrivals were 3 and 2 samples late.)
     picks = ap.trigger_arrays(
         x, RATE, "classic", sta=0.5, lta=10.0, on=3.5, off=1.5
     )
     np.testing.assert_array_equal(picks["index"], [60_001, 150_004, 250_004])
+
+
+def test_classic_is_zero_in_zeros_after_data():
+    """A gap filled with zeros: ObsPy divides the rounding left in one
+    running sum by that in the other."""
+    x = np.random.default_rng(0).normal(size=4000)
+    x[2000:] = 0.0
+    ours = ap.characteristic_arrays(x, RATE, "classic", sta=0.5, lta=10.0)
+    assert not ours[2050:].any()
+    theirs = obspy_trigger.classic_sta_lta(x, 50, 1000)
+    assert np.abs(theirs[3000:]).max() > 0.1
 
 
 def test_delayed_matches_its_definition_and_fixes_obspy():

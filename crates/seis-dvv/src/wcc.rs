@@ -33,7 +33,6 @@
 
 use std::sync::Arc;
 
-use dasrust_core::kernels::spectral::transform_length;
 use ndarray::Array2;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
@@ -128,6 +127,23 @@ fn mean_frequency(spectrum: &[Complex<f64>], df: f64) -> f64 {
     moment / total * df
 }
 
+/// The length windows are transformed at: the least from `n` of no prime
+/// factor past 5. The mean frequency of a window, and so the default of
+/// `max_dvv`, is a sum over its bins, hence not dasrust's `transform_length`,
+/// which skips the odd ones.
+fn fft_len(n: usize) -> usize {
+    let smooth = |m: &usize| {
+        let divided = |mut m: usize, p: usize| {
+            while m.is_multiple_of(p) {
+                m /= p;
+            }
+            m
+        };
+        [2, 3, 5].into_iter().fold(*m, divided) == 1
+    };
+    (n.max(1)..).find(smooth).expect("a power of two")
+}
+
 /// The results of [`wcc`]: one value per current trace (NaN where
 /// `status` is not 0), and per window.
 #[derive(Debug, Clone, PartialEq)]
@@ -192,7 +208,7 @@ struct Work {
 impl Setup {
     fn new(reference: &[f64], g: &Geometry, len: usize, step: usize) -> Result<Self> {
         let fs = g.sampling_rate;
-        let size = transform_length(2 * len - 1);
+        let size = fft_len(2 * len - 1);
         let starts = windows(g, len, step);
         check_spectra(starts.len(), size / 2 + 1)?;
         let mut planner = RealFftPlanner::<f64>::new();
@@ -260,10 +276,13 @@ impl Setup {
         for (c, r) in w.spectrum.iter_mut().zip(conj_ref) {
             *c *= r;
         }
-        // The DC and Nyquist bins of a real signal's spectrum (of even
-        // length) are real; clear their rounding.
-        for bin in [0, w.input.len() / 2] {
-            w.spectrum[bin].im = 0.0;
+        // The DC and (even lengths) Nyquist bins of a real signal's
+        // spectrum are real; clear their rounding.
+        w.spectrum[0].im = 0.0;
+        if w.input.len().is_multiple_of(2)
+            && let Some(last) = w.spectrum.last_mut()
+        {
+            last.im = 0.0;
         }
         let done = self.inverse.process_with_scratch(
             &mut w.spectrum,
@@ -565,6 +584,13 @@ mod tests {
         );
         assert!(out.delay.iter().all(|d| d.abs() < 0.5 / fs));
         assert_eq!(out.status[0], 0);
+    }
+
+    #[test]
+    fn transform_lengths_keep_the_odd_ones() {
+        for (n, length) in [(5, 5), (45, 45), (47, 48), (121, 125), (1021, 1024)] {
+            assert_eq!(fft_len(n), length);
+        }
     }
 
     #[test]

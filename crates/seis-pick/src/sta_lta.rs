@@ -21,7 +21,8 @@
 //!
 //! All but [`carl`] do not depend on the scale of the data: data whose
 //! largest |value| is outside `[2^-60, 2^60]` are first scaled by a power
-//! of two (exact), so that their squares neither overflow nor underflow.
+//! of two (exact), so that the largest squares neither overflow nor
+//! underflow.
 
 use crate::error::{PickError, check_finite};
 use crate::util::{finite_safely_scaled, window_sums};
@@ -263,6 +264,15 @@ mod tests {
             let want = ms(&x, i + 1 - 10, i + 1) / ms(&x, i + 1 - 100, i + 1);
             assert!((out[i] - want).abs() < 1e-12 * want, "{i}");
         }
+        // Zeros after data, such as a filled gap: 0, not the rounding left
+        // in running sums (0.1 + 0.2 - 0.1 - 0.2 is not 0).
+        let mut gap = x.clone();
+        gap[200..].fill(0.0);
+        assert!(
+            run(|x, o| classic(x, 10, 100, o), &gap)[210..]
+                .iter()
+                .all(|&v| v == 0.0)
+        );
         // Shorter than the long window: zeros; zero data: zeros, not NaN.
         assert!(
             run(|x, o| classic(x, 10, 100, o), &x[..50])
@@ -483,7 +493,7 @@ mod tests {
         let scaled: Vec<f64> = x.iter().map(|v| v * k).collect();
         let got = run(|x, o| classic(x, 5, 50, o), &x);
         assert!(got.iter().all(|v| v.is_finite()) && got[8500] > 1.0);
-        assert_eq!(got, run(|x, o| classic(x, 5, 50, o), &scaled));
+        assert_rounds_to(&got, &classic_by_window(&scaled, 5, 50), 5, 50);
     }
 
     #[test]

@@ -12,15 +12,11 @@ use ndarray::{ArrayViewMut1, s};
 
 use crate::error::{Result, WaveformError};
 
-/// Largest number of corners (filter order).
-pub const MAX_CORNERS: usize = 1000;
-
 /// A Butterworth filter designed for one sampling rate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Filter {
     sections: Sections,
     zerophase: bool,
-    highpass: bool,
 }
 
 impl Filter {
@@ -63,14 +59,7 @@ impl Filter {
         Ok(Self {
             sections: Sections::new(sections, false).expect("one pass starts from rest"),
             zerophase,
-            highpass,
         })
-    }
-
-    /// Whether the filter has no upper corner.
-    #[must_use]
-    pub fn is_highpass(&self) -> bool {
-        self.highpass
     }
 
     /// Filters `x` in place, on this thread.
@@ -129,11 +118,10 @@ mod tests {
     fn a_band_that_reaches_nyquist_has_no_upper_corner() {
         let new = |band| Filter::new(band, 4, true, 100.0).unwrap();
         let above = new((1.0, f64::INFINITY));
-        assert!(above.is_highpass());
         for high in [50.0, 50.0 * (1.0 - 0.9e-6), 80.0] {
             assert_eq!(new((1.0, high)), above);
         }
-        assert!(!new((1.0, 49.99)).is_highpass() && !new((0.0, 10.0)).is_highpass());
+        assert_ne!(new((1.0, 49.99)), above);
     }
 
     #[test]
@@ -162,6 +150,6 @@ mod tests {
         ] {
             assert!(Filter::new(band, 4, true, rate).is_err(), "{band:?} {rate}");
         }
-        assert!(Filter::new((1.0, 10.0), MAX_CORNERS + 1, true, 100.0).is_err());
+        assert!(Filter::new((1.0, 10.0), 1001, true, 100.0).is_err());
     }
 }

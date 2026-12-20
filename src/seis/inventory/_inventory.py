@@ -898,8 +898,4 @@ def read_inventory(path, *, format: str | None = None) -> Inventory:
             return Inventory._of(_Contents(doc))
     else:
         require(f"{src.name}: not StationXML, which seis reads")
-    inventory = stationxml._read_inventory(src, format)
-    try:
-        return Inventory.from_obspy(inventory)
-    except ValueError as e:
-        raise ValueError(f"{src.name}: {e}") from None
+    return Inventory.from_obspy(stationxml._read_inventory(src, format))

@@ -708,17 +708,6 @@ def test_files_that_cannot_be_read(tmp_path, read_file):
         read_file(path, format="NONE")
 
 
-def test_files_obspy_reads_and_seis_does_not(tmp_path):
-    """The reason with the file's name (an id beyond 64 bits, which ObsPy
-    writes as it is)."""
-    comment = f'</Site><Comment id="{10**20}"><Value>x</Value></Comment>'
-    data = TWO.replace(b"</Site>", comment.encode(), 1)
-    assert len(read(data)) == 1
-    (tmp_path / "file.xml").write_bytes(data)
-    with pytest.raises(ValueError, match=r"file.xml: unsupported .*: Comment id"):
-        read_inventory(tmp_path / "file.xml")
-
-
 def test_responses_that_cannot_be_evaluated():
     """The channel, what it lacks, and what there is instead."""
     sensitivity = RESPONSE.partition("<Stage")[0] + "</Response>"

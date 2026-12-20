@@ -5,11 +5,15 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Iterable, Iterator
+from typing import TYPE_CHECKING
 
 from seis._patch import _convert, _response, _write
 from seis._patch._patch import Patch, _writer
 from seis._patch._processing import Processing
 from seis._seis import patch as _bindings
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 class Spool(Processing):
@@ -81,6 +85,90 @@ class Spool(Processing):
 
     def _without_response(self, *args, **kwargs) -> Spool:
         return Spool(_response.remove_response(self, *args, **kwargs))
+
+    def get_channels(self) -> pd.DataFrame:
+        """
+        List the channels, without reading samples.
+
+        A channel is told by its codes and its sampling rate (rates that
+        differ in their last digits are one, the lowest). The channels of a
+        patch that have the same codes, or none, as a cable's, have one row
+        together. Two cables are told apart as by `chunk()`, by the labels of
+        their channels, such as their distances.
+
+        Returns
+        -------
+        pandas.DataFrame
+            A row for each channel, in the order of the spool: ``seed_id``
+            (``NET.STA.LOC.CHA``), ``network``, ``station``, ``location``,
+            ``channel``, ``sampling_rate`` (Hz), ``starttime`` (of its first
+            sample, ``datetime64[ns]``), ``endtime`` (of its last),
+            ``n_channels`` (how many the row stands for: 1 with codes of its
+            own), ``n_records`` (the patches it is in) and ``n_samples`` (in
+            all, of each channel).
+
+        Raises
+        ------
+        ValueError
+            If a patch is no waveform: it has no ``time`` of evenly spaced
+            times, or several dimensions beside it.
+
+        See Also
+        --------
+        get_gaps : The gaps between the records of each channel.
+
+        Examples
+        --------
+        ```python
+        channels = seis.spool("day.mseed").get_channels()
+        channels[channels["station"] == "ANMO"]
+        ```
+        """
+        from seis.core import _contents
+
+        return _contents.channels(self)
+
+    def get_gaps(self) -> pd.DataFrame:
+        """
+        List the gaps and overlaps between the records of each channel,
+        without reading samples.
+
+        Two records go on from one another where the next one starts within a
+        fifth of a sample of where the last one ends. `chunk()` joins them
+        where their steps and dtypes are the same too. Channels are told apart
+        as in `get_channels()`, and a cable has one row for each gap.
+
+        Returns
+        -------
+        pandas.DataFrame
+            A row for each gap or overlap, by channel and time: ``seed_id``,
+            ``network``, ``station``, ``location``, ``channel``,
+            ``sampling_rate`` (Hz), ``starttime`` (the last sample before,
+            ``datetime64[ns]``), ``endtime`` (the first one after) and
+            ``duration`` (s), the time without samples: 0.03 where 3 samples
+            are missing at 100 Hz, and negative for an overlap: -0.03 where
+            3 samples are there twice.
+
+        Raises
+        ------
+        ValueError
+            As `get_channels()`.
+
+        Notes
+        -----
+        A record is compared with the latest end of those before it, so one
+        that lies within another is an overlap and starts no gap.
+
+        Examples
+        --------
+        ```python
+        gaps = seis.spool("day.mseed").get_gaps()
+        gaps[gaps["duration"] > 60.0]  # s
+        ```
+        """
+        from seis.core import _contents
+
+        return _contents.gaps(self)
 
     def select(self, *, samples: bool = False, **queries) -> Spool:
         """

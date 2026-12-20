@@ -159,7 +159,7 @@ The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/3
 
 ## An earthquake of your own {#download}
 
-Data centres serve events with their picks, stations and waveforms. ObsPy's client fetches them into files; it needs ObsPy and the network, and this page only shows it. These are four earthquakes of magnitude 1.1 to 3.6 near Newport Beach, California, with the analysts' picks (about 15 MB in all):
+Data centres serve events with their picks, stations and waveforms. ObsPy's client fetches them into files; it needs ObsPy and the network, and this page only shows it. These are four earthquakes of magnitude 1.1 to 3.6 near Newport Beach, California, with the network's picks (about 15 MB in all):
 
 ```python
 import obspy
@@ -192,8 +192,14 @@ sio.write_velocity_model(model, "model.csv")
 Then read the files as in [Your data](#your-data), "Instead: your own files", and go on from [step 1](#associate). It goes as with the example, but for what real data bring:
 
 - **Associate, locate:** Octo finds the four events again, and Hypoinverse puts them about 1 km from the network's own epicentres, and 0.3 to 1.7 km deeper.
-- **Relocate:** all four keep their Hypoinverse origins, since no merge of analysts' times fits within GrowClust's `max_rms` of 0.2 s. With `max_rms=0.5` it relocates two of them, and HypoDD relocates all four.
-- **Mechanisms:** HASH finds one for the two largest. The two small events have too few polarities, as a warning says.
+- **Relocate:** all four keep their Hypoinverse origins, since no merge of these times fits within GrowClust's `max_rms` of 0.2 s. With `max_rms=0.5` it relocates two of them, and HypoDD relocates all four.
+- **Mechanisms:** HASH finds one for the two largest. The two small events have too few polarities, as a warning says. Some of the picks are automatic (`evaluation_mode`); for mechanisms of your own, check the polarities first.
 - **Stations:** `StationPositionWarning` names the stations whose channels are not all at one position.
 
-`event.mseed` has the records of the first event at four stations, `seis.spool("event.mseed")`, for the [pickers](model_pick.qmd) and the other guides on [waveforms](waveform.qmd).
+`event.mseed` has the records of the first event at four stations, for the [pickers](model_pick.qmd) and the guides on [waveforms](waveform.qmd):
+
+```python
+import seis
+
+waveforms = seis.spool("event.mseed")
+```

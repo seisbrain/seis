@@ -146,7 +146,7 @@ def test_pair_selection_and_channels():
         warnings.simplefilter("error")
         p_only = wf.correlation_differential_times(noisy, st, channels={"S": ""})
     assert set(p_only["phase"]) == {"P"}
-    with pytest.warns(MissingWaveformWarning, match="without a record"):
+    with pytest.warns(MissingWaveformWarning, match="without any record"):
         no_p = wf.correlation_differential_times(noisy, st, channels={"P": "X"})
     assert set(no_p["phase"]) == {"S"}
     best = wf.correlation_differential_times(noisy, st, combine="best")
@@ -189,7 +189,7 @@ def test_traces_are_matched_by_location_band_and_time():
     for ev in located:
         for pick in ev.picks:
             pick.waveform_id.location_code = "00"
-    with pytest.warns(MissingWaveformWarning, match="without a record"):
+    with pytest.warns(MissingWaveformWarning, match="without any record"):
         assert len(wf.correlation_differential_times(located, st)) == 0
     for tr in st:
         tr.stats.location = "00"
@@ -315,9 +315,9 @@ def test_a_dead_channel_at_a_faster_rate_gives_no_measurement():
     assert len(out) == 0
 
 
-def test_missing_stations_are_counted_apart_from_missing_event_traces():
+def test_missing_stations_are_counted_apart_from_missing_event_records():
     """A station with no record in the waveforms (not downloaded) and a station
-    without the traces of one event: two counts in one warning, the first
+    without the records of one event: two counts in one warning, the first
     naming the missing station."""
     noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
     full = wf.correlation_differential_times(noisy, st)
@@ -347,8 +347,8 @@ def test_missing_stations_are_counted_apart_from_missing_event_traces():
     assert f"{n_lost + n_gap} of {len(full)} pick pair(s) not measured" in message
     assert f"{n_gap} without a record of the channels at one or both events" in message
     assert (
-        f"{n_lost} with a pick at 1 station(s) without a record of the picked "
-        f"channel in the waveforms: XX.{lost}"
+        f"{n_lost} with a pick at 1 station(s) without any record of the "
+        f"channels in the waveforms: XX.{lost}"
     ) in message
     assert len(out) == len(full) - n_lost - n_gap
 

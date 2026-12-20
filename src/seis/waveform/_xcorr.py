@@ -305,10 +305,10 @@ def correlation_differential_times(
         (counted apart and its stations named: expected for the stations
         whose waveforms were not fetched), no record of the channels at
         one or both events, a window outside its record, non-finite
-        samples. Pairs whose correlation has no peak inside ``max_lag``, or no positive
-        one, and pairs of picks on one trace so close that the search
-        reaches the first window's own samples, are left out without a
-        warning.
+        samples. Pairs whose correlation has no peak inside ``max_lag``,
+        or no positive one, and pairs of picks on one record so close that
+        the search reaches the first window's own samples, are left out
+        without a warning.
 
     Notes
     -----
@@ -555,7 +555,7 @@ def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> Non
     if n_absent:
         # Last: the station list ends the message.
         where = _warn.warning_message(
-            "without a record of the picked channel in the waveforms",
+            "without any record of the channels in the waveforms",
             stations,
             noun="station(s)",
         )

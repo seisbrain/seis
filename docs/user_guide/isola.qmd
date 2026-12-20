@@ -34,12 +34,13 @@ store = greens.hspec96.compute(
     sampling_rate=2.0, duration=150.0,
     lead=15.0,  # the records start before the origin time, as the records must
 )
+t0 = np.datetime64("2024-01-01")
 truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
-src = greens.source(0.0, 0.0, 8000.0, "2024-01-01T00:00:01", moment_tensor=truth)
+src = greens.source(0.0, 0.0, 8000.0, t0 + np.timedelta64(1, "s"), moment_tensor=truth)
 spool = greens.seismograms(store, src, stations, quantity="velocity")
 
 events = core.EventTables(events=pd.DataFrame({  # the origin, 1 s early
-    "event_id": ["example"], "time": ["2024-01-01"],
+    "event_id": ["example"], "time": [t0],
     "latitude": 0.0, "longitude": 0.0, "depth": 8000.0,
 }))
 out = isola.moment_tensors(

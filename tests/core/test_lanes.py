@@ -152,10 +152,6 @@ def test_columns(stream):
     for k, tr in enumerate(traces):
         np.testing.assert_array_equal(lanes.samples(k), tr.data)
         np.testing.assert_array_equal(lanes.data[k], tr.data)
-    # the headers alone
-    headers = _lanes.headers(traces)
-    for name in ("network", "station", "location", "channel", "start", "rate", "npts"):
-        np.testing.assert_array_equal(getattr(headers, name), getattr(lanes, name))
 
 
 def test_the_stream_stays_as_it_was():
@@ -335,8 +331,7 @@ class TestCodes:
         lanes = _lanes.lanes([twice, self.patch(2), later, self.patch(2)])
         assert lanes.by_channel == [[0, 5], [1, 6], [2, 7], [3], [4], [8], [9]]
         traces = [trace(noise(9), code=c) for c in ("XX.A..HHZ", "XX.A..HHN")] * 2
-        for lanes in (_lanes.lanes(traces), _lanes.headers(traces)):
-            assert lanes.by_channel == [[0, 2], [1, 3]]
+        assert _lanes.lanes(traces).by_channel == [[0, 2], [1, 3]]
 
     def test_check_codes(self):
         """Records of one channel share their codes; channels of one patch
@@ -407,14 +402,14 @@ class TestChoice:
         """Its time can be rounded up, past the exact time of the sample."""
         for rate in (6.0, 1024.0, 99.98, 1 / 3):
             stream = [trace(noise(n), rate) for n in (5, 1000)]
-            for lanes in (_lanes.lanes(stream), _lanes.headers(stream)):
-                for k in (0, 1):
-                    one, last = lanes.take([k]), lanes.npts[k] - 1
-                    pick = ("XX", "A", "", "HHZ", int(one.end[0]))
-                    lane, index = one.find(pick, "Z")
-                    assert lane == 0 and last - 1e-6 < index <= last
-                    after = (*pick[:4], pick[4] + 2)
-                    assert one.find(after, "Z")[0] == -1
+            lanes = _lanes.lanes(stream)
+            for k in (0, 1):
+                one, last = lanes.take([k]), lanes.npts[k] - 1
+                pick = ("XX", "A", "", "HHZ", int(one.end[0]))
+                lane, index = one.find(pick, "Z")
+                assert lane == 0 and last - 1e-6 < index <= last
+                after = (*pick[:4], pick[4] + 2)
+                assert one.find(after, "Z")[0] == -1
 
     def test_common(self):
         z = trace(noise(500), start=START)
@@ -465,6 +460,57 @@ class TestChoice:
                         tr.data[k : k + count], like.data[:count]
                     )
         assert found > 50
+
+
+class TestCut:
+    def test_channels_of_a_patch(self):
+        """A channel with its own labels; the samples are copies."""
+        patch = seis.Patch.from_obspy(obspy.Stream(network(3, np.float32)))
+        for given in (patch, patch.transpose("time", "channel")):
+            out = _lanes.lanes(given).cut(1, 20, 30)
+            assert out.dims == given.dims and out.dtype == np.float32
+            assert list(out.get_array("station")) == [patch.get_array("station")[1]]
+            np.testing.assert_array_equal(np.ravel(out.data), patch.data[1, 20:50])
+            assert not np.shares_memory(out.data, patch.data)
+            times = patch.get_array("time")[20:50]
+            np.testing.assert_array_equal(out.get_array("time"), times)
+            assert dict(out.attrs) == dict(given.attrs)
+
+    def test_time_alone(self):
+        """The channel it lacks is added; its other labels stay."""
+        time = seis.get_coord(start="2024-01-01", step=0.01, shape=9)
+        coords = {"time": time, "weight": (("time",), np.arange(9.0))}
+        patch = seis.Patch(noise(9), coords, ("time",), {"station": "A"})
+        out = _lanes.lanes([patch.update_attrs(tag="other"), patch]).cut(1, 2, 3)
+        assert out.dims == ("channel", "time") and out.shape == (1, 3)
+        assert out.get_array("weight").tolist() == [2.0, 3.0, 4.0]
+        assert out.attrs["station"] == "A"
+        np.testing.assert_array_equal(out.data, patch.data[None, 2:5])
+
+
+def test_coordinate():
+    """One value for each lane, where its patch has the coordinate."""
+    time = seis.get_coord(start="2024-01-01", step=0.01, shape=9)
+    more = {
+        "along": (("channel",), [1.0, 2.0]),
+        "text": (("channel",), ["a", "b"]),
+        "one": ((), 5.0),
+        "also_one": ((), ["a"]),
+        "two": ((), [1.0, 2.0]),
+        "in_time": (("time",), np.arange(9.0)),
+    }
+    data, dims = noise(18).reshape(2, 9), ("channel", "time")
+    patch = seis.Patch(data, {"time": time, **more}, dims)
+    lanes = _lanes.lanes([patch, seis.Patch(data, {"time": time}, dims)])
+    assert lanes.coordinate("along") == [1.0, 2.0, None, None]
+    assert lanes.coordinate("text") == ["a", "b", None, None]
+    one = lanes.coordinate("one")
+    assert one == [5.0, 5.0, None, None] and np.ndim(one[0]) == 0
+    assert lanes.coordinate("also_one") == ["a", "a", None, None]
+    for name in ("in_time", "none", "two"):
+        assert lanes.coordinate(name) == [None] * 4
+    later = lanes.take(np.array([False, True, False, True]))
+    assert later.coordinate("along") == [2.0, None]
 
 
 class TestLike:

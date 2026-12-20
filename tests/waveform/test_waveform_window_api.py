@@ -82,51 +82,75 @@ def events_stream(n=4, seed=0):
     return st, pd.DataFrame(picks), truth
 
 
-def window_index(tr, orig):
-    """The index in ``orig`` of the first sample of its window ``tr``."""
-    k = (tr.stats.starttime - orig.stats.starttime) * RATE
-    assert abs(k - round(k)) < 1e-6  # a sample time of the trace
-    return round(k)
+class Window:
+    """A window of `trim_to()`: its samples, the times of the first and the
+    last, and its labels."""
+
+    def __init__(self, patch):
+        assert patch.dims[-1] == "time" and patch.shape[0] == 1
+        [self.data] = patch.data
+        times = patch.get_array("time").astype(np.int64)
+        self.start, self.end = (UTCDateTime(ns=int(times[k])) for k in (0, -1))
+        on_channel = [n for n, on in patch.coords.dim_map.items() if on != ("time",)]
+        labels = {name: np.asarray(patch.get_array(name)) for name in on_channel}
+        self.labels = {name: label[0] for name, label in labels.items() if len(label)}
+        reference = self.labels["reference_time"].astype("datetime64[ns]")
+        self.reference_time = UTCDateTime(ns=int(reference.astype(np.int64)))
+        self.offset = self.labels["offset"]
+
+    def first_of(self, orig):
+        """The index in the trace ``orig`` of the first sample."""
+        k = (self.start - orig.stats.starttime) * RATE
+        assert abs(k - round(k)) < 1e-6  # a sample time of the trace
+        return round(k)
+
+
+def cut(*args, **kwargs):
+    spool = wf.trim_to(*args, **kwargs)
+    assert isinstance(spool, seis.Spool)
+    return [Window(patch) for patch in spool]
 
 
 def test_trim_to_picks_cuts_windows_at_true_times():
     st, picks, truth = events_stream()
     before = [(tr.stats.starttime, tr.data.copy()) for tr in st]
-    out = wf.trim_to(st, picks, pre=1.0, post=2.0)
-    assert isinstance(out, seis.Stream) and len(out) == len(st)
-    for tr, orig in zip(out, st, strict=True):
-        w = tr.stats.window
-        pick = truth[w.event_id]
-        assert w.reference_time == pick and (w.pre, w.post) == (1.0, 2.0)
-        assert len(tr.data) == 301
-        k = window_index(tr, orig)
-        np.testing.assert_array_equal(tr.data, orig.data[k : k + 301])
-        assert tr.data is not orig.data and not np.shares_memory(tr.data, orig.data)
+    spool = wf.trim_to(st, picks, pre=1.0, post=2.0)
+    out = [Window(patch) for patch in spool]
+    assert len(out) == len(st)
+    for w, orig in zip(out, st, strict=True):
+        pick = truth[w.labels["event_id"]]
+        assert w.reference_time == pick
+        assert len(w.data) == 301
+        k = w.first_of(orig)
+        np.testing.assert_array_equal(w.data, orig.data[k : k + 301])
+        assert not np.shares_memory(w.data, orig.data)
         # The nearest sample: within half a sample, the offset being the rest.
         assert abs(w.offset) <= 0.5 / RATE
-        late = (tr.stats.starttime.ns - pick.ns) / 1e9 + 1.0
+        late = (w.start.ns - pick.ns) / 1e9 + 1.0
         assert late == pytest.approx(w.offset, abs=1e-9)
-        assert w.pick_id.endswith("/A/HHZ/P")
-        assert tr.stats.processing[-1].startswith("seis ")
-        assert "trim_to(event_id=" in tr.stats.processing[-1]
-        assert "::pre=1.0::reference_time=" in tr.stats.processing[-1]
+        assert w.labels["pick_id"].endswith("/A/HHZ/P")
+        assert w.labels["seed_channel"] == orig.stats.channel
     # The input is unchanged.
     for tr, (start, data) in zip(st, before, strict=True):
         assert tr.stats.starttime == start and "window" not in tr.stats
         assert "processing" not in tr.stats
         np.testing.assert_array_equal(tr.data, data)
     # The wavelets peak at the picks: 1 s into each window, less the offset.
-    for tr in out.select(channel="HHZ"):
-        peak = np.argmax(tr.data) / RATE + tr.stats.window.offset
+    for w in out[::3]:
+        assert w.labels["seed_channel"] == "HHZ"
+        peak = np.argmax(w.data) / RATE + w.offset
         assert peak == pytest.approx(1.0, abs=0.6 / RATE)
+    # The labels choose windows.
+    assert len(spool.select(event_id="e2")) == 3
 
 
 def test_s_phase_and_rounding_ties():
     st, picks, truth = events_stream(n=2)
-    out = wf.trim_to(st, picks, phase="S", pre=0.5, post=0.5)
-    for tr in out:
-        assert tr.stats.window.reference_time == truth[tr.stats.window.event_id] + 1.5
-        assert len(tr.data) == 101
+    out = cut(st, picks, phase="S", pre=0.5, post=0.5)
+    assert len(out) == 6
+    for w in out:
+        assert w.reference_time == truth[w.labels["event_id"]] + 1.5
+        assert len(w.data) == 101
 
 
 @pytest.mark.parametrize(
@@ -143,11 +167,11 @@ def test_s_phase_and_rounding_ties():
 def test_windows_start_at_the_nearest_sample(pick, pre, post, first, count):
     tr = trace(np.arange(200.0), T0)
     picks = pd.DataFrame([pick_row(UTCDateTime(ns=T0.ns + round(pick * 1e9)))])
-    [w] = wf.trim_to(tr, picks, pre=pre, post=post)
+    [w] = cut(tr, picks, pre=pre, post=post)
     assert w.data[0] == first and len(w.data) == count
     expected = (first / RATE) - (pick - pre)
-    assert w.stats.window.offset == pytest.approx(expected, abs=1e-12)
-    assert abs(w.stats.window.offset) <= 0.5 / RATE
+    assert w.offset == pytest.approx(expected, abs=1e-12)
+    assert abs(w.offset) <= 0.5 / RATE
 
 
 def test_windows_at_high_rates_are_exact():
@@ -155,11 +179,11 @@ def test_windows_at_high_rates_are_exact():
     rate = 2e6
     tr = trace(np.arange(5000.0), T0).replace_stats(sampling_rate=rate)
     picks = pd.DataFrame([pick_row(UTCDateTime(ns=T0.ns + 1_000_250))])  # sample 2000.5
-    [w] = wf.trim_to(tr, picks, pre=0.0005, post=0.0005)
+    [w] = cut(tr, picks, pre=0.0005, post=0.0005)
     assert w.data[0] == 1001.0 and len(w.data) == 2001
-    assert w.stats.starttime.ns == T0.ns + 500_500
+    assert w.start.ns == T0.ns + 500_500
     tr = tr.replace_stats(sampling_rate=0.0)
-    with pytest.raises(ValueError, match="sampling rates must be positive"):
+    with pytest.raises(ValueError, match=r"a sampling rate of 0\.0 Hz"):
         wf.trim_to(tr, picks, pre=0.1, post=0.1)
 
 
@@ -178,12 +202,12 @@ def test_catalog_input_and_arrival_phases():
         event.preferred_origin_id = origin.resource_id
         cat.append(event)
         st += trace(wavelet(t, 2.5 + 0.3 * k), start)
-    out = wf.trim_to(st, cat, pre=0.5, post=1.0)
-    assert [tr.stats.starttime - st[0].stats.starttime for tr in out] == [
+    out = cut(st, cat, pre=0.5, post=1.0)
+    assert [w.start - st[0].stats.starttime for w in out] == [
         pytest.approx(2.0),
         pytest.approx(1002.3),
     ]
-    assert out[0].stats.window.event_id != out[1].stats.window.event_id
+    assert out[0].labels["event_id"] != out[1].labels["event_id"]
     # A Trace alone is taken too.
     assert len(wf.trim_to(st[0], cat, pre=0.5, post=1.0)) == 1
 
@@ -209,17 +233,17 @@ def test_matching_by_seed_id_band_location_and_time():
     )
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always", MissingWindowWarning)
-        out = wf.trim_to(seis.Stream(traces), picks, pre=0.1, post=0.1)
+        out = cut(seis.Stream(traces), picks, pre=0.1, post=0.1)
     [w] = rec
     assert str(w.message) == (
         "2 trace(s) left out (2 without a P pick in their time span): "
         "XX.A..EHZ, XX.A..HHZ"
     )
     refs = {
-        (tr.stats.station, tr.stats.channel, tr.stats.location): (
-            tr.stats.window.reference_time - t0
+        tuple(w.labels[c] for c in ("station", "seed_channel", "location")): (
+            w.reference_time - t0
         )
-        for tr in out
+        for w in out
     }
     assert refs == {
         ("A", "HHZ", ""): 2.0,
@@ -232,8 +256,8 @@ def test_matching_by_seed_id_band_location_and_time():
     loc = pd.DataFrame([pick_row(t0 + 2.0, location="10")])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", MissingWindowWarning)
-        only = wf.trim_to(seis.Stream(traces), loc, pre=0.1, post=0.1)
-    assert [tr.stats.location for tr in only] == ["10"]
+        only = cut(seis.Stream(traces), loc, pre=0.1, post=0.1)
+    assert [w.labels["location"] for w in only] == ["10"]
 
 
 def test_ambiguous_missing_and_outside_traces_warn_once_and_are_dropped():
@@ -253,16 +277,16 @@ def test_ambiguous_missing_and_outside_traces_warn_once_and_are_dropped():
     )
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always", MissingWindowWarning)
-        out = wf.trim_to(seis.Stream([long, short, edge]), picks, pre=0.3, post=1)
+        out = cut(seis.Stream([long, short, edge]), picks, pre=0.3, post=1)
     [w] = rec
     assert str(w.message) == (
         "2 trace(s) left out (1 with P picks of more than one event; 1 with a "
         "window beyond their data): XX.A..HHZ, XX.E..HHZ"
     )
-    assert [tr.stats.window.reference_time for tr in out] == [T0 + 61]
+    assert [w.reference_time for w in out] == [T0 + 61]
     # Up to the last sample is inside.
-    [end] = wf.trim_to(short, picks, pre=1.0, post=1.99)
-    assert end.stats.endtime == short.stats.endtime
+    [end] = cut(short, picks, pre=1.0, post=1.99)
+    assert end.end == short.stats.endtime
     # Picks without an event id are each an event of their own.
     anonymous = picks.drop(columns=["event_id"]).iloc[2:4]
     with warnings.catch_warnings(record=True) as rec:
@@ -409,10 +433,10 @@ def test_the_dataset_saves_to_netcdf(tmp_path):
     back = xr.load_dataset(path, engine="h5netcdf")
     np.testing.assert_array_equal(back.reference_time.values, ds.reference_time.values)
     np.testing.assert_array_equal(back.linkage.values, ds.linkage.values)
-    a = wf.trim_to(windows, ds, pre=0.5, post=1.0)
-    b = wf.trim_to(windows, back, pre=0.5, post=1.0)
-    assert [tr.stats.starttime for tr in a] == [tr.stats.starttime for tr in b]
-    assert [tr.stats.window.offset for tr in a] == [tr.stats.window.offset for tr in b]
+    a = cut(windows, ds, pre=0.5, post=1.0)
+    b = cut(windows, back, pre=0.5, post=1.0)
+    assert [w.start for w in a] == [w.start for w in b]
+    assert [w.offset for w in a] == [w.offset for w in b]
 
 
 @pytest.mark.parametrize("linkage", ["single", "complete", "average", "weighted"])
@@ -427,21 +451,21 @@ def test_cluster_then_trim_to_lines_the_windows_up(linkage):
     assert abs(shift.mean()) < 1e-9
     assert set(ds.cluster.values) == {0}
     assert (ds.stack_cc.values > 0.95).all()
-    out = wf.trim_to(st, ds, pre=-4.0, post=6.0)
+    out = cut(st, ds, pre=-4.0, post=6.0)
     # Each true arrival is at one time of its window, less the offset.
     at = np.array(
         [
-            (T0 + s + a) - tr.stats.starttime + tr.stats.window.offset
-            for tr, s, a in zip(out, starts, arrivals, strict=True)
+            (T0 + s + a) - w.start + w.offset
+            for w, s, a in zip(out, starts, arrivals, strict=True)
         ]
     )
     assert np.ptp(at) < 2e-3
-    for tr, orig, s in zip(out, st, shift, strict=True):
-        assert tr.stats.window.shift == s and tr.stats.window.cluster == 0
-        assert len(tr.data) == 201
-        k = window_index(tr, orig)
-        np.testing.assert_array_equal(tr.data, orig.data[k : k + 201])
-        assert "trim_to(cluster=0::post=6.0::pre=-4.0::" in tr.stats.processing[-1]
+    for w, orig, s in zip(out, st, shift, strict=True):
+        moved = (w.reference_time.ns - orig.stats.starttime.ns) / 1e9
+        assert moved == pytest.approx(-s, abs=1e-9) and w.labels["cluster"] == 0
+        assert len(w.data) == 201
+        k = w.first_of(orig)
+        np.testing.assert_array_equal(w.data, orig.data[k : k + 201])
     # The input is unchanged.
     assert [tr.stats.starttime for tr in st] == [T0 + s for s in starts]
 
@@ -457,11 +481,9 @@ def test_picks_then_cluster_refines_the_reference_times():
     z = st.select(channel="HHZ")
     windows = wf.trim_to(z, picks, pre=1.5, post=3.0)
     ds = wf.cluster(windows, max_lag=0.3)
-    arrival = [truth[tr.stats.window.event_id] for tr in windows]
-    on_picks = [
-        tr.stats.window.reference_time - a
-        for tr, a in zip(windows, arrival, strict=True)
-    ]
+    at_picks = [Window(patch) for patch in windows]
+    arrival = [truth[w.labels["event_id"]] for w in at_picks]
+    on_picks = [w.reference_time - a for w, a in zip(at_picks, arrival, strict=True)]
     refined = [
         UTCDateTime(ns=int(r)) - a
         for r, a in zip(ds.reference_time.values.astype(np.int64), arrival, strict=True)
@@ -469,14 +491,17 @@ def test_picks_then_cluster_refines_the_reference_times():
     assert np.ptp(on_picks) > 0.02
     assert np.ptp(refined) < 2e-3
     # Cut again around them: the windows line up, and keep their true times.
-    final = wf.trim_to(windows, ds, pre=0.5, post=1.0)
+    final = cut(windows, ds, pre=0.5, post=1.0)
     errors = [
-        (a - tr.stats.starttime) - (0.5 - tr.stats.window.offset)
-        for tr, a in zip(final, arrival, strict=True)
+        (a - w.start) - (0.5 - w.offset) for w, a in zip(final, arrival, strict=True)
     ]
     assert np.ptp(errors) < 2e-3
-    for tr, a in zip(final, arrival, strict=True):
-        assert abs(tr.stats.starttime - (a - 0.5)) < 0.06
+    for w, at_pick, a in zip(final, at_picks, arrival, strict=True):
+        assert abs(w.start - (a - 0.5)) < 0.06
+        # They keep what the first cut said, but for the times.
+        assert w.labels["cluster"] == 0
+        for name in ("event_id", "pick_id", "seed_channel"):
+            assert w.labels[name] == at_pick.labels[name]
 
 
 def test_min_cc_splits_clusters_and_lone_traces_keep_their_times():
@@ -492,9 +517,9 @@ def test_min_cc_splits_clusters_and_lone_traces_keep_their_times():
     assert ds.reference_time.values[3] == np.datetime64(T0.ns, "ns")
     for c in (0, 2):
         assert abs(ds.time_shift.values[ds.cluster.values == c].mean()) < 1e-9
-    out = wf.trim_to(st, ds, pre=-3.0, post=3.0)
-    assert out[3].stats.window.cluster == 1 and out[3].stats.window.shift == 0.0
-    assert out[3].stats.starttime == T0 + 3.0
+    out = cut(st, ds, pre=-3.0, post=3.0)
+    assert out[3].labels["cluster"] == 1 and out[3].reference_time == T0
+    assert out[3].start == T0 + 3.0
 
 
 def test_stack_cc_is_the_correlation_with_the_other_traces():
@@ -600,6 +625,16 @@ def test_same_bits_as_align_similarity(linkage):
     assert list(out["cluster"]) == [0, 1, 1, 1, 0, 1, 1, 1, 0, 1]
 
 
+def labelled(stream, name, values):
+    """A patch of each trace with a coordinate along its channel."""
+    patches = []
+    for patch, value in zip(seis.spool(stream), values, strict=True):
+        coords = {n: (patch.coords.dim_map[n], c) for n, c in patch.coords.items()}
+        coords[name] = (("channel",), value)
+        patches.append(seis.Patch(patch.data, coords, patch.dims, dict(patch.attrs)))
+    return patches
+
+
 def test_cluster_edge_cases():
     empty = wf.cluster(seis.Stream())
     assert empty.sizes["trace"] == 0 and empty.linkage.shape == (0, 4)
@@ -619,11 +654,11 @@ def test_cluster_edge_cases():
     assert (wf.cluster(st, max_lag=0.1).status.values == 0).all()
     # Windows count from their reference times: these, a minute apart from
     # their starts, never overlap within the search, so stay apart, not moved.
-    st = wf.Stream(
-        tr.replace_stats(window={"reference_time": tr.stats.starttime - 60 * k})
+    origins = [
+        np.array([(tr.stats.starttime - 60 * k).ns], dtype="datetime64[ns]")
         for k, tr in enumerate(st)
-    )
-    ds = wf.cluster(st, max_lag=0.1)
+    ]
+    ds = wf.cluster(labelled(st, "reference_time", origins), max_lag=0.1)
     assert list(ds.cluster.values) == [0, 1, 2]
     assert (ds.time_shift.values == 0).all()
     assert (ds.status.values[np.triu_indices(3, 1)] == 1).all()
@@ -647,10 +682,9 @@ def test_cluster_errors_name_the_traces():
     with pytest.raises(ValueError, match=r"non-finite samples in XX.S02..HHZ;"):
         wf.cluster(st)
     st = shifted_stream([5.0, 5.1])
-    masked = np.ma.masked_array(st[0].data, mask=st[0].data > 0.5)
-    st = seis.Stream([seis.Trace(masked, st[0].stats), *st[1:]])
-    with pytest.raises(ValueError, match="masked"):
-        wf.cluster(st)
+    for value in (np.array([3.0]), np.array(["NaT"], dtype="datetime64[ns]")):
+        with pytest.raises(ValueError, match=r"reference_time of XX\.S00\.\.HHZ is no"):
+            wf.cluster(labelled(st, "reference_time", [value, value]))
     many = seis.Stream(
         [trace(np.full(10, np.inf), station=f"Q{k:02d}") for k in range(23)]
     )

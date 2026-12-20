@@ -13,7 +13,7 @@ import sys
 from collections import Counter
 from collections.abc import Collection, Iterable
 from functools import cached_property
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 
@@ -22,8 +22,22 @@ from seis._seis import patch as _bindings
 from seis.core._traces import split_traces
 from seis.core.select import NSLC
 
-if TYPE_CHECKING:
-    import obspy
+
+def same_rate(rates: np.ndarray, rate: float) -> np.ndarray:
+    """Which of ``rates`` are ``rate``, but for their last digits (2e-6 of
+    it, 0.02 samples in 10,000): those differ from reader to reader, as
+    ObsPy rounds the sample spacing of SAC files."""
+    return np.abs(rates - rate) <= 2e-6 * rate
+
+
+def equal_rates(rates: np.ndarray) -> np.ndarray:
+    """``rates``, those that are one by `same_rate()` replaced by the lowest
+    of them."""
+    out = rates.copy()
+    for rate in np.unique(rates):
+        if rate in out:  # (else a lower one took its place)
+            out[(out > rate) & same_rate(out, rate)] = rate
+    return out
 
 
 class Lanes:
@@ -47,11 +61,11 @@ class Lanes:
     patch: np.ndarray
     row: np.ndarray
 
-    def __init__(self, columns: dict, grids: Any = None, source: Any = None):
+    def __init__(self, columns: dict, grids: Any, source: Any):
         vars(self).update(columns)
         self._columns = tuple(columns)
         #: The exact times of each patch, and what the lanes are of
-        #: (`_Patches`); none for `headers()`.
+        #: (`_Patches`).
         self._grids = grids
         self._source = source
         self._blocks: dict[int, np.ndarray] = {}
@@ -96,6 +110,11 @@ class Lanes:
         rows = map(self.samples, range(len(self)))
         return [np.ascontiguousarray(row, dtype=np.float64) for row in rows]
 
+    @property
+    def of_traces(self) -> bool:
+        """Whether the waveforms are ObsPy's traces."""
+        return isinstance(self._source, _Traces)
+
     def like(self, arrays, **attrs):
         """
         New samples in the kind of input: a patch for a patch, else a spool
@@ -114,6 +133,24 @@ class Lanes:
         places = list(zip(self.patch.tolist(), self.row.tolist(), strict=True))
         assert places == sorted(set(places)), "lanes in the order of the spool"
         return self._source.like(self, arrays, attrs)
+
+    def cut(self, lane: int, first: int, count: int) -> Patch:
+        """``count`` samples of a lane from sample ``first`` on, copied, as a
+        patch of one channel: its labels are those of the lane along the
+        dimension of the channels (``channel`` in a patch of time alone)."""
+        patch, row = self._source.spool[int(self.patch[lane])], int(self.row[lane])
+        (dim,) = [d for d in patch.dims if d != "time"] or ["channel"]
+        where = {dim: (row, row + 1)} if dim in patch.dims else {}
+        part = patch.select(time=(first, first + count), **where, samples=True)
+        coords = {n: (part.coords.dim_map[n], c) for n, c in part.coords.items()}
+        dims = part.dims
+        if dim not in dims:
+            dims = (dim, "time")
+            if dim in coords:  # (the code of the one channel)
+                coords[dim] = ((dim,), np.atleast_1d(coords[dim][1].values).tolist())
+        samples = self.samples(lane)[first : first + count].copy()
+        data = np.expand_dims(samples, dims.index(dim))
+        return Patch(data, coords, dims, dict(part.attrs))
 
     # -------------------------------------------------------------- times
 
@@ -134,6 +171,25 @@ class Lanes:
     def ids(self) -> list[str]:
         """NET.STA.LOC.CHA of each lane."""
         return list(map(".".join, zip(*self.codes().values(), strict=True)))
+
+    def coordinate(self, name: str) -> list:
+        """The value of a coordinate for each lane: that of its channel, or
+        the one along no dimension; None for the lanes of a patch without
+        either."""
+        values: dict[int, np.ndarray] = {}
+        out = []
+        for p, row in zip(self.patch.tolist(), self.row.tolist(), strict=True):
+            if p not in values:
+                patch = self._source.spool[p]
+                on = patch.coords.dim_map.get(name, ("time",))
+                found = [] if "time" in on else patch.coords[name].values
+                found = np.atleast_1d(np.asarray(found))
+                if not on:  # (several along no dimension are of no channel)
+                    lanes = patch.size // max(len(patch.get_coord("time")), 1)
+                    found = np.repeat(found, lanes if len(found) == 1 else 0)
+                values[p] = found
+            out.append(values[p][row] if len(values[p]) else None)
+        return out
 
     def check_codes(self, lanes) -> None:
         """``ValueError`` if one of ``lanes`` has the codes of another lane of
@@ -362,20 +418,3 @@ def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
     for name in NSLC:
         columns[name] = columns[name].to_numpy(zero_copy_only=False)
     return Lanes(columns, grids, source)
-
-
-def headers(traces: list[obspy.Trace]) -> Lanes:
-    """The lanes of ObsPy traces, one each, without their samples and exact
-    times: for what looks picks up in traces it reads itself, until those
-    functions take lanes."""
-    stats = [trace.stats for trace in traces]
-    columns = {c: np.array([s[c] for s in stats], dtype=object) for c in NSLC}
-    for name, values in {
-        "start": [s.starttime.ns for s in stats],
-        "end": [s.endtime.ns for s in stats],
-        "npts": [s.npts for s in stats],
-    }.items():
-        columns[name] = np.array(values, dtype=np.int64)
-    columns["rate"] = np.array([s.sampling_rate for s in stats], dtype=np.float64)
-    columns["patch"] = np.arange(len(traces))
-    return Lanes(columns)

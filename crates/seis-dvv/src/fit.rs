@@ -1,6 +1,8 @@
 //! Weighted least squares of a line, and the per-window preprocessing
 //! shared by MWCS and WCC.
 
+use dasrust_core::kernels::level;
+
 /// A line fitted to `(x, y)`: `y = intercept + slope * x`, with the
 /// standard errors of both.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,26 +81,10 @@ const LINE_RESIDUAL: f64 = 1e-10;
 /// A window that is a line (constant included) becomes exactly zero, not
 /// rounding residuals that a normalization would blow up.
 pub fn detrend(x: &mut [f64]) {
-    let n = x.len();
-    if n == 0 {
-        return;
-    }
-    let scale = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    let tm = (n - 1) as f64 / 2.0;
-    let mean = x.iter().sum::<f64>() / n as f64;
-    let (mut stt, mut sty) = (0.0, 0.0);
-    for (i, v) in x.iter().enumerate() {
-        let dt = i as f64 - tm;
-        stt += dt * dt;
-        sty += dt * (v - mean);
-    }
-    let slope = if stt > 0.0 { sty / stt } else { 0.0 };
-    let mut residual = 0.0f64;
-    for (i, v) in x.iter_mut().enumerate() {
-        *v -= mean + slope * (i as f64 - tm);
-        residual = residual.max(v.abs());
-    }
-    if residual <= LINE_RESIDUAL * scale {
+    let largest = |x: &[f64]| x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let scale = largest(x);
+    level::detrend(x);
+    if largest(x) <= LINE_RESIDUAL * scale {
         x.fill(0.0);
     }
 }

@@ -33,10 +33,11 @@
 
 use std::sync::Arc;
 
+use dasrust_core::kernels::spectral::transform_length;
 use ndarray::Array2;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
-use seis_xcorr::correlate::{fft_len, interpolate};
+use seis_xcorr::correlate::interpolate;
 
 use crate::error::{DvvError, Result};
 use crate::fit::{Taper, detrend, line};
@@ -191,7 +192,7 @@ struct Work {
 impl Setup {
     fn new(reference: &[f64], g: &Geometry, len: usize, step: usize) -> Result<Self> {
         let fs = g.sampling_rate;
-        let size = fft_len(2 * len - 1);
+        let size = transform_length(2 * len - 1);
         let starts = windows(g, len, step);
         check_spectra(starts.len(), size / 2 + 1)?;
         let mut planner = RealFftPlanner::<f64>::new();
@@ -259,13 +260,10 @@ impl Setup {
         for (c, r) in w.spectrum.iter_mut().zip(conj_ref) {
             *c *= r;
         }
-        // The DC and (even lengths) Nyquist bins of a real signal's
-        // spectrum are real; clear their rounding.
-        w.spectrum[0].im = 0.0;
-        if w.input.len().is_multiple_of(2)
-            && let Some(last) = w.spectrum.last_mut()
-        {
-            last.im = 0.0;
+        // The DC and Nyquist bins of a real signal's spectrum (of even
+        // length) are real; clear their rounding.
+        for bin in [0, w.input.len() / 2] {
+            w.spectrum[bin].im = 0.0;
         }
         let done = self.inverse.process_with_scratch(
             &mut w.spectrum,

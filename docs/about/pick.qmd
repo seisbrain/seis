@@ -23,7 +23,7 @@ $$
 c_i = \frac{\frac{1}{n_s}\sum_{j=i-n_s+1}^{i} u_j^2}{\frac{1}{n_l}\sum_{j=i-n_l+1}^{i} u_j^2}, \qquad i \ge n_l - 1,
 $$
 
-and 0 before (and where the denominator is 0).
+and 0 before (and where the denominator is 0). Each window is summed from its own samples. ObsPy adds the sample that enters a running sum and subtracts the one that leaves it, so that the rounding of a strong event stays in the sums, and the ratios in quieter noise after it are wrong.
 
 **Recursive STA/LTA** [@withers1998], as ObsPy's `recursive_sta_lta`, replaces the windows with exponentially decaying averages, starting from $s_0 = l_0 = 0$ (sample 0 is not used):
 

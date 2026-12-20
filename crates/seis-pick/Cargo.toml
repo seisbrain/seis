@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+dasrust-core.workspace = true
 libm = "0.2"
 rayon.workspace = true
 thiserror.workspace = true

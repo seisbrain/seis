@@ -17,6 +17,8 @@ The originals are the trace and stream methods of ObsPy 1.5.2 (`obspy/core/trace
 | `Stream.merge` with `Stream._cleanup` (`misalignment_threshold`), `Trace.__add__` (methods -1, 0, 1; fills `None`, number, `latest`, `interpolate`; `interpolation_samples`; masked arrays), `create_empty_data_chunk` | `merge::merge` | `Stream.merge` |
 | `np.sum`/`np.mean` (pairwise summation, so `demean` is bit-identical) | `sum` | |
 
+`butterworth::Filter` is no method of `Trace`: the Butterworth filter that programs run inside (Green's functions, ISOLA), with dasrust's design and recursion, and ObsPy's zero-phase pass (forward, then backward, each from rest) and its high-pass for a band that reaches Nyquist.
+
 A stream's traces are processed by one Rust call, in parallel (`for_each`, rayon on seis's pool), with the GIL released. Merge groups traces by id and merges the groups in parallel. Results do not depend on the number of threads (`tests/waveform/test_waveform_bindings.py::test_thread_count_does_not_change_results`).
 
 ## Not yet in Rust

@@ -31,7 +31,7 @@ pub(crate) fn window_sums(src: &[f64], w: usize) -> Vec<f64> {
 /// `f64::max`) and whether every value is finite, in one pass of eight
 /// lanes that the compiler vectorizes (`f64::max` alone is a chain of
 /// dependent operations).
-pub(crate) fn scan(x: &[f64]) -> (f64, bool) {
+fn scan(x: &[f64]) -> (f64, bool) {
     let mut lanes = [0.0f64; 8];
     let mut finite = [true; 8];
     let (blocks, rest) = x.as_chunks::<8>();
@@ -83,12 +83,6 @@ fn safe_scale_of(max: f64) -> f64 {
 /// [`safe_scale_of`] the largest |value| of `x`.
 pub(crate) fn safe_scale(x: &[f64]) -> f64 {
     safe_scale_of(scan(x).0)
-}
-
-/// Whether data of [`scan`] `(max, finite)` are finite and need no scaling
-/// ([`safe_scale`] 1).
-pub(crate) fn unscaled((max, finite): (f64, bool)) -> bool {
-    finite && safe_scale_of(max) == 1.0
 }
 
 /// `x` times `k`, borrowed when that is 1.

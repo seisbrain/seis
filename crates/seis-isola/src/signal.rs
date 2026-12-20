@@ -3,7 +3,7 @@
 //! FILTER_PLAY), then integration of velocity to displacement by a
 //! running sum (`x_i = dt * sum_{k <= i} v_k`).
 
-use seis_waveform::filter::{Band, Butterworth, Sos, design, sosfilt};
+use seis_waveform::butterworth::Filter;
 
 use crate::error::{IsolaError, Result};
 
@@ -27,7 +27,7 @@ pub fn station_filter(
     freq_max: f64,
     sampling_rate: f64,
     n: usize,
-) -> Result<Option<Sos>> {
+) -> Result<Option<Filter>> {
     if !(sampling_rate.is_finite() && sampling_rate > 0.0) {
         return Err(IsolaError::invalid(format!(
             "sampling_rate must be positive and finite, not {sampling_rate}"
@@ -57,25 +57,17 @@ pub fn station_filter(
             "freqmin 0 starts the band at 1 / (n dt) = {lo} Hz, not below freqmax {freq_max} Hz"
         )));
     }
-    let band = if freq_max >= nyquist {
-        Band::Highpass(lo)
-    } else {
-        Band::Bandpass(lo, freq_max)
-    };
-    let spec = Butterworth {
-        band,
-        corners: 4,
-        zerophase: false,
-    };
-    let d = design(&spec, sampling_rate).map_err(|e| IsolaError::invalid(e.to_string()))?;
-    Ok(Some(d.sos))
+    let filter = Filter::new((lo, freq_max), 4, false, sampling_rate);
+    filter
+        .map(Some)
+        .map_err(|e| IsolaError::invalid(e.to_string()))
 }
 
-/// Filter `x` in place with `sos` (if any) and integrate it if it is
+/// Filter `x` in place with `filter` (if any) and integrate it if it is
 /// velocity.
-pub fn process(x: &mut [f64], sos: Option<&Sos>, motion: Motion, dt: f64) {
-    if let Some(sos) = sos {
-        sosfilt(sos, x, false);
+pub fn process(x: &mut [f64], filter: Option<&Filter>, motion: Motion, dt: f64) {
+    if let Some(filter) = filter {
+        filter.run(x);
     }
     if motion == Motion::Velocity {
         let mut sum = 0.0;

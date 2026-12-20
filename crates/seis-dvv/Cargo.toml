@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+dasrust-core.workspace = true
 seis-xcorr = { path = "../seis-xcorr" }
 ndarray.workspace = true
 rayon.workspace = true

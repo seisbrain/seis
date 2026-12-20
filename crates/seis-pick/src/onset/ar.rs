@@ -18,6 +18,8 @@
 
 use std::f64::consts::PI;
 
+use dasrust_core::kernels::level::detrend;
+
 use crate::error::{PickError, check_finite, positive, samples_truncated};
 use crate::util::{unit_scale, window_sums};
 
@@ -270,22 +272,11 @@ fn aic_stage(
     criterion(&f, &b, end, w, legacy)
 }
 
-/// Least-squares line removed, as ``scipy.signal.detrend``.
-fn detrend(x: &[f64]) -> Vec<f64> {
-    let n = x.len() as f64;
-    let tm = (n - 1.0) / 2.0;
-    let xm = x.iter().sum::<f64>() / n;
-    let (mut sxy, mut sxx) = (0.0, 0.0);
-    for (i, v) in x.iter().enumerate() {
-        let dt = i as f64 - tm;
-        sxy += dt * (v - xm);
-        sxx += dt * dt;
-    }
-    let slope = if sxx > 0.0 { sxy / sxx } else { 0.0 };
-    x.iter()
-        .enumerate()
-        .map(|(i, v)| v - xm - slope * (i as f64 - tm))
-        .collect()
+/// The samples less their least-squares line.
+fn detrended(x: &[f64]) -> Vec<f64> {
+    let mut out = x.to_vec();
+    detrend(&mut out);
+    out
 }
 
 /// ObsPy's amplitude scaling (to 1e6 when the maximum is below 100), else
@@ -361,9 +352,9 @@ pub fn ar_aic(
         return Ok(out);
     }
     let legacy = p.legacy_obspy;
-    let mut tr = detrend(z);
-    let mut h1 = detrend(n);
-    let mut h2 = detrend(e);
+    let mut tr = detrended(z);
+    let mut h1 = detrended(n);
+    let mut h2 = detrended(e);
     scale(&mut [&mut tr], legacy);
     scale(&mut [&mut h1, &mut h2], legacy);
     let tsa = 1.0 / rate;
@@ -679,13 +670,6 @@ mod tests {
         };
         assert!((tone(5.0) - 1.0).abs() < 0.05);
         assert!(tone(0.2) < 0.01 && tone(40.0) < 0.01);
-    }
-
-    #[test]
-    fn detrend_removes_a_line() {
-        let x: Vec<f64> = (0..50).map(|i| 3.0 + 0.5 * i as f64).collect();
-        assert!(detrend(&x).iter().all(|v| v.abs() < 1e-12));
-        assert_eq!(detrend(&[4.0]), [0.0]);
     }
 
     proptest! {

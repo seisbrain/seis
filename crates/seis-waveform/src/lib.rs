@@ -35,6 +35,7 @@
 //!
 //! See `PORTING.md` for the differences from ObsPy.
 
+pub mod butterworth;
 pub mod calculus;
 pub mod complex;
 pub mod detrend;

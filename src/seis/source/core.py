@@ -1169,7 +1169,7 @@ def spectra(
     if clip:
         rows = _unclipped(rows, lanes, clip)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
-    lanes, lane = C.used(lanes, [r["lane"] for r in rows])
+    lanes, lane = lanes.used([r["lane"] for r in rows])
     out = _src.spectra(
         lanes.data,
         lanes.rate,
@@ -2440,7 +2440,7 @@ def local_magnitudes(
     )
     geo = C.geometry(table, refs, stations)
     table = table[geo.keep].reset_index(drop=True)
-    lanes, lane = C.used(lanes, table["lane"])
+    lanes, lane = lanes.used(table["lane"])
     out = _src.local_magnitudes(
         lanes.data,
         lanes.rate,

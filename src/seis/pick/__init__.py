@@ -4,16 +4,16 @@ crate ``seis-pick``: ObsPy's STA/LTA family (classic, recursive, delayed,
 carl, Z-detector) with its trigger logic, the Baer-Kradolfer and AR-AIC
 pickers, AIC onset refinement, and FilterPicker (Lomax et al., 2012).
 
-Every picker takes an ObsPy Stream and returns a pick table: the columns of
-the pick schema (`seis.core.tables.SCHEMAS`) without ``event_id``, plus
-`EXTRA_COLUMNS`, ready for association into events. Those named above also
-take a `seis.Patch`, a `seis.Spool` or the path of a file. Each has an
-``*_arrays`` form, numpy arrays in and a dict of arrays out
-(`characteristic_arrays` returns the functions as arrays and
-`refine_arrays` one sample per pick); `trigger_onset_arrays` triggers on
-a characteristic function already computed. `polarity` adds the
-first-motion polarity to picks you already have (Pugh et al., 2016). Traces
-and picks run in parallel; results do not depend on the number of threads.
+Every picker takes an ObsPy Stream, a `seis.Patch`, a `seis.Spool` or the
+path of a file, and returns a pick table: the columns of the pick schema
+(`seis.core.tables.SCHEMAS`) without ``event_id``, plus `EXTRA_COLUMNS`,
+ready for association into events. Each has an ``*_arrays`` form, numpy
+arrays in and a dict of arrays out (`characteristic_arrays` returns the
+functions as arrays and `refine_arrays` one sample per pick);
+`trigger_onset_arrays` triggers on a characteristic function already
+computed. `polarity` adds the first-motion polarity to picks you already
+have (Pugh et al., 2016). Traces and picks run in parallel; results do not
+depend on the number of threads.
 
 `model_pick`, `model_detection` and `model_characteristic` run the
 deep-learning pickers PhaseNet (Zhu & Beroza, 2019) and EQTransformer

@@ -80,6 +80,12 @@ class Lanes:
         out._blocks = self._blocks
         return out
 
+    def used(self, chosen) -> tuple[Lanes, np.ndarray]:
+        """The lanes that are ``chosen`` (positions, some more than once), each
+        once, and the place of each choice among them."""
+        once, at = np.unique(np.asarray(chosen, dtype=np.int64), return_inverse=True)
+        return self.take(once), at
+
     # ------------------------------------------------------------ samples
 
     def samples(self, lane: int) -> np.ndarray:
@@ -133,6 +139,11 @@ class Lanes:
         places = list(zip(self.patch.tolist(), self.row.tolist(), strict=True))
         assert places == sorted(set(places)), "lanes in the order of the spool"
         return self._source.like(self, arrays, attrs)
+
+    def waveforms(self):
+        """The lanes as waveforms, in the kind of input (`like()`): without
+        what `take()` left out, and traces split at gaps."""
+        return self.like([self.samples(k) for k in range(len(self))])
 
     def cut(self, lane: int, first: int, count: int) -> Patch:
         """``count`` samples of a lane from sample ``first`` on, copied, as a
@@ -355,7 +366,13 @@ def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
             coords[name] = (on, coord)
         elif coord._raw.is_text:
             coords[name] = (on, coord.values.take(rows))
-        elif not coord._raw.is_blank:
+        elif coord._raw.is_blank:
+            shape = [
+                len(rows) if d == dim else n
+                for d, n in zip(on, coord.shape, strict=True)
+            ]
+            coords[name] = (on, get_coord(shape=tuple(shape), units=coord.units))
+        else:
             labels = coord.values.take(rows, on.index(dim))
             # (the units of times are their dtype's)
             units = None if labels.dtype.kind in "mM" else coord.units

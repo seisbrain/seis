@@ -196,6 +196,22 @@ def to_obspy(patch):
     return obspy.Stream(traces)
 
 
+def time_grid(start: int, rate: float, count: int) -> Coord:
+    """The times of ``count`` samples at ``rate`` (Hz) from ``start`` (ns since
+    1970) on, rounded as ObsPy's are."""
+    step = 10**9 / Fraction(*_bindings.simplest_fraction(rate))
+    # (the engine keeps count * denominator in 64 bits, and a spool the
+    # numerator; what this leaves out of a long trace of an odd rate is about
+    # a nanosecond at its end)
+    most = min(2**61 // max(count, 1), int(2**61 / step))
+    step = step.limit_denominator(max(most, 1))
+    # Half a nanosecond past the start: rounded, as ObsPy's times are, where
+    # a grid's labels are rounded down. (An exact half goes up; ObsPy rounds
+    # it to even.)
+    num, den = 2 * step.numerator, 2 * step.denominator
+    return _of_grid((start, num, den, count, step.denominator), "<M8[ns]", None)
+
+
 def _are_times(coord: Coord) -> bool:
     """Whether every label is a time."""
     return coord.dtype.kind == "M" and not np.isnat(coord.values).any()
@@ -226,20 +242,9 @@ def from_obspy(cls, obj):
         data = data.astype(np.uint8)
     if not 0 < first.sampling_rate < np.inf:
         raise ValueError(f"from_obspy: a sampling rate of {first.sampling_rate} Hz")
-    step = 10**9 / Fraction(*_bindings.simplest_fraction(first.sampling_rate))
-    # (the engine keeps count * denominator in 64 bits, and a spool the
-    # numerator; what this leaves out of a long trace of an odd rate is about
-    # a nanosecond at its end)
-    most = min(2**61 // max(first.npts, 1), int(2**61 / step))
-    step = step.limit_denominator(max(most, 1))
-    # Half a nanosecond past the start: rounded, as ObsPy's times are, where
-    # a grid's labels are rounded down. (An exact half goes up; ObsPy rounds
-    # it to even.)
-    num, den = 2 * step.numerator, 2 * step.denominator
-    time = (first.starttime.ns, num, den, first.npts, step.denominator)
     coords = {
         "channel": np.arange(len(traces)),
-        "time": _of_grid(time, "<M8[ns]", None),
+        "time": time_grid(first.starttime.ns, first.sampling_rate, first.npts),
         "source_id": ("channel", [_source_id(trace.stats) for trace in traces]),
     }
     for code, name in CODES.items():

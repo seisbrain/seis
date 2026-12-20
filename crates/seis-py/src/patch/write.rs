@@ -11,7 +11,9 @@ use crate::common::value_error;
 
 /// A format to write, and how.
 #[pyclass(frozen, name = "Writer", module = "seis._seis.patch")]
-pub(super) enum PyWriter {
+pub(super) struct PyWriter(Format);
+
+enum Format {
     Mseed(Mseed),
     Sac(Sac),
 }
@@ -19,20 +21,18 @@ pub(super) enum PyWriter {
 impl PyWriter {
     /// One file; or for SAC in a folder, a file for each channel.
     pub(super) fn patch(&self, patch: &Patch, path: &Path) -> Result<()> {
-        match self {
-            PyWriter::Mseed(options) => patch.write_mseed(path, options),
-            PyWriter::Sac(options) if path.is_dir() => {
-                patch.write_sac_files(path, options).map(drop)
-            }
-            PyWriter::Sac(options) => patch.write_sac(path, options),
+        match &self.0 {
+            Format::Mseed(options) => patch.write_mseed(path, options),
+            Format::Sac(options) if path.is_dir() => patch.write_sac_files(path, options).map(drop),
+            Format::Sac(options) => patch.write_sac(path, options),
         }
     }
 
     /// One file of every patch; None where the format holds one channel.
     pub(super) fn spool(&self, spool: &Spool, path: &Path) -> Option<Result<()>> {
-        match self {
-            PyWriter::Mseed(options) => Some(spool.write_mseed(path, options)),
-            PyWriter::Sac(_) => None,
+        match &self.0 {
+            Format::Mseed(options) => Some(spool.write_mseed(path, options)),
+            Format::Sac(_) => None,
         }
     }
 }
@@ -74,7 +74,7 @@ impl PyWriter {
         if let Some(publication) = publication_version {
             options = options.publication_version(byte("publication_version", publication)?);
         }
-        Ok(PyWriter::Mseed(options))
+        Ok(PyWriter(Format::Mseed(options)))
     }
 
     #[staticmethod]
@@ -86,6 +86,6 @@ impl PyWriter {
         if let Some(version) = version {
             options = options.version(byte("file_version", version)?);
         }
-        Ok(PyWriter::Sac(options))
+        Ok(PyWriter(Format::Sac(options)))
     }
 }

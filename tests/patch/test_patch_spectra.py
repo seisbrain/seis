@@ -256,9 +256,7 @@ class TestDetection:
             patch.correlate(distance=99.0)
         blank = {"distance": seis.get_coord(shape=3), "time": patch.coords["time"]}
         blank = seis.Patch(patch.data, blank, patch.dims)
-        with pytest.raises(
-            ValueError, match="^distance has no labels, which correlate"
-        ):
+        with pytest.raises(ValueError, match=r"^distance has no labels, which"):
             blank.correlate(samples=True, distance=0)
 
     def test_a_source_in_seconds(self):

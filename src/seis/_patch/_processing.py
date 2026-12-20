@@ -33,8 +33,9 @@ class Processing(ABC):
         """What the step makes of this."""
 
     @classmethod
+    @abstractmethod
     def _of(cls, raw) -> Self:
-        raise NotImplementedError
+        """That of the binding's object."""
 
     @property
     def backend(self) -> str:

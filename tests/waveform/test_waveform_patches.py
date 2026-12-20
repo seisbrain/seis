@@ -412,7 +412,7 @@ def correlated() -> tuple[seis.Patch, seis.Patch]:
     reference, current = examples.make_dvv_pair(
         dvv=CHANGES, correlation=True, noise=0.05
     )
-    npts = len(reference.data)
+    npts = reference.shape[1]
     impulse = np.zeros(npts)
     impulse[npts // 2] = 1.0
 
@@ -429,7 +429,7 @@ def correlated() -> tuple[seis.Patch, seis.Patch]:
         )
         return patch.correlate(channel=0).select(channel=(1, None), samples=True)
 
-    return correlate(reference.data), correlate(*(tr.data for tr in current))
+    return correlate(*reference.data), correlate(*(p.data[0] for p in current))
 
 
 class TestLags:

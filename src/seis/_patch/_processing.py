@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import Self
 
+from seis._patch import _response
 from seis._patch._coords import _places
 from seis._patch._trace import TraceMethods
 from seis._seis import patch as _bindings
@@ -39,8 +41,9 @@ class Processing(ABC):
                 )
 
     @abstractmethod
-    def _without_response(self, *args, **kwargs) -> Self:
-        """This without the instrument's response (`remove_response()`)."""
+    def _of_channels(self, step: Callable, *args, **kwargs) -> Self:
+        """What ``step(patches, *args, **kwargs)`` (of `_response`) makes of
+        the one patch or those of the spool."""
 
     def pass_filter(self, corners: int = 4, zerophase: bool = True, **dim) -> Self:
         """
@@ -600,14 +603,13 @@ class Processing(ABC):
         taper_fraction: float = 0.05,
         **stages,
     ) -> Self:
-        """
+        r"""
         Deconvolve the response of each channel's instrument.
 
         The channels are found in the inventory by their codes (the
         coordinates or attrs ``network``, ``station``, ``location`` and
-        ``seed_channel``) at the start of the patch. The method, its
-        equations and its arguments are those of
-        `seis.Trace.remove_response()`.
+        ``seed_channel``) at the start of the patch. The method is that of
+        ObsPy's ``Trace.remove_response()``.
 
         Parameters
         ----------
@@ -615,11 +617,14 @@ class Processing(ABC):
             The station metadata with the responses.
         output : {"VEL", "DISP", "ACC", "DEF"}
             The result: ground velocity (m/s), displacement (m) or
-            acceleration (m/s²), or the response's own units.
+            acceleration (m/s²), or the response's own units. For a sensor of
+            something else, such as pressure, ``"VEL"`` is ``"DEF"``.
         water_level : float or None, default 60
             The water level of the inverse spectrum (dB), None for none.
         pre_filt : sequence of float, optional
-            Four corner frequencies (Hz) of a cosine taper of the spectrum.
+            Four corner frequencies (Hz), ``f1 < f2 <= f3 < f4``, of a cosine
+            taper of the spectrum: one between ``f2`` and ``f3``, zero below
+            ``f1`` and above ``f4``.
         zero_mean : bool, default True
             Whether to take the mean out first.
         taper : bool, default True
@@ -627,9 +632,9 @@ class Processing(ABC):
         taper_fraction : float, default 0.05
             The fraction of the patch tapered, both ends together.
         **stages
-            ``start_stage``, ``end_stage`` (int) and
-            ``hide_sensitivity_mismatch_warning`` (bool), as in
-            `seis.Trace.remove_response()`.
+            ``start_stage`` and ``end_stage`` (int), the first and the last
+            stage of the response to remove, and
+            ``hide_sensitivity_mismatch_warning`` (bool).
 
         Returns
         -------
@@ -642,8 +647,41 @@ class Processing(ABC):
         Raises
         ------
         ValueError
-            If a channel has no response in the inventory, or an argument
-            is out of its range.
+            If a channel has no response in the inventory (the error names
+            every such channel), an argument is out of its range, or
+            ``"DISP"`` or ``"ACC"`` is asked of a sensor of something else
+            than ground motion.
+        TypeError
+            For the path of an inventory, which `seis.read_inventory()` reads.
+
+        Warns
+        -----
+        ResponseWarning
+            Where several responses match a channel (the first is used), the
+            stages do not give the stated sensitivity, or a list of amplitudes
+            is extrapolated.
+
+        See Also
+        --------
+        remove_sensitivity : The same for frequencies at which the response
+            is flat.
+
+        Notes
+        -----
+        The samples, without their mean and tapered, are padded with zeros and
+        Fourier transformed ($U(f)$), and the spectrum is divided by the
+        response $H(f)$ (counts per unit of `output`) after the water level
+        $w$ (dB) has raised its amplitude, keeping its phase, to at least
+
+        $$
+        h_w = 10^{-w/20} \max_f |H(f)|,
+        $$
+
+        giving $\tilde H(f)$. The spectrum of the result is
+        $V(f) = T(f)\,U(f)/\tilde H(f)$, with the taper $T(f)$ of `pre_filt`.
+        Where $H(f) = 0$ its inverse is 0 with a water level; without one only
+        that of 0 Hz is. See
+        [About instrument responses](../about/inventory.qmd#method).
 
         Examples
         --------
@@ -651,7 +689,8 @@ class Processing(ABC):
         velocity = patch.remove_response(inventory, pre_filt=(0.05, 0.1, 30, 35))
         ```
         """
-        return self._without_response(
+        return self._of_channels(
+            _response.remove_response,
             inventory,
             output,
             water_level=water_level,
@@ -661,6 +700,48 @@ class Processing(ABC):
             taper_fraction=taper_fraction,
             stages=stages,
         )
+
+    def remove_sensitivity(self, inventory) -> Self:
+        """
+        Divide each channel by the overall sensitivity of its instrument.
+
+        That is the response at one frequency, so the result is ground motion
+        where the response is flat. The channels are found in the inventory as
+        by `remove_response()`.
+
+        Parameters
+        ----------
+        inventory : seis.Inventory, obspy.Inventory, Network or list
+            The station metadata with the responses.
+
+        Returns
+        -------
+        Patch or Spool
+            The samples in the units the sensitivity is for, ground motion in
+            m, m/s or m/s², which ``data_units`` and ``data_type`` state where
+            the channels of a patch record one kind. They are empty otherwise.
+            float32 stays float32, integers become float64.
+
+        Raises
+        ------
+        ValueError
+            If a channel has no response in the inventory, or one without a
+            sensitivity.
+        TypeError
+            For the path of an inventory, which `seis.read_inventory()` reads.
+
+        Warns
+        -----
+        ResponseWarning
+            Where several responses match a channel (the first is used).
+
+        Examples
+        --------
+        ```python
+        acceleration = strong_motion.remove_sensitivity(inventory)
+        ```
+        """
+        return self._of_channels(_response.remove_sensitivity, inventory)
 
     @property
     def tr(self) -> TraceMethods[Self]:

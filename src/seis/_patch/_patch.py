@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 import numpy as np
 
-from seis._patch import _convert, _response, _write
+from seis._patch import _convert, _write
 from seis._patch._coords import Coord, Coords, _named
 from seis._patch._processing import Processing
 from seis._seis import patch as _bindings
@@ -260,6 +260,43 @@ class Patch(Processing):
         """
         return Patch._of(self._raw.update_attrs(attrs))
 
+    def update(self, data) -> Patch:
+        """
+        Put other samples in the place of these.
+
+        Parameters
+        ----------
+        data : array_like
+            The samples, of the shape of the patch. Make them of `data`, which
+            is read-only itself.
+
+        Returns
+        -------
+        Patch
+            The new samples with the coordinates and the attrs of this patch:
+            also its ``data_units``, which `update_attrs()` changes.
+
+        Raises
+        ------
+        ValueError
+            For samples of another shape, whose coordinates are not known.
+
+        Examples
+        --------
+        ```python
+        clipped = patch.update(data=np.clip(patch.data, -1e-3, 1e-3))
+        ```
+        """
+        if np.shape(data) != self.shape:
+            raise ValueError(
+                f"data: shape {np.shape(data)} for a patch of {self.shape}; give "
+                "samples of another shape their coordinates with "
+                "seis.Patch(data, coords, dims, attrs)"
+            )
+        # (`data_id` names the samples there were)
+        attrs = {name: v for name, v in self.attrs.items() if name != "data_id"}
+        return Patch(data, self.coords, self.dims, attrs)
+
     def load(self) -> Patch:
         """
         Read the samples now and keep them, where the patch came from a
@@ -285,8 +322,8 @@ class Patch(Processing):
     def _run(self, step: _bindings.Step) -> Patch:
         return Patch._of(self._raw.run(step))
 
-    def _without_response(self, *args, **kwargs) -> Patch:
-        (patch,) = _response.remove_response([self], *args, **kwargs)
+    def _of_channels(self, step: Callable, *args, **kwargs) -> Patch:
+        (patch,) = step([self], *args, **kwargs)
         return patch
 
     def write(self, path, file_format: str, file_version=None, **options) -> None:
@@ -500,9 +537,9 @@ class Patch(Processing):
         ----------
         trace : obspy.Trace or obspy.Stream
             The trace, or a stream whose traces all have the same start,
-            sampling rate, number of samples and dtype. The samples are
-            copied, unless one trace's are read-only (those of
-            `seis.read()`).
+            sampling rate, number of samples and dtype, and no gaps (masked
+            samples): `seis.Spool.from_obspy()` divides traces at theirs. The
+            samples are copied, unless those of a single trace are read-only.
 
         Returns
         -------

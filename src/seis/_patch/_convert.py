@@ -20,6 +20,9 @@ CODES = {
     "channel": "seed_channel",
 }
 
+#: The units of each motion of the ground, as patches state them.
+MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
+
 #: What says where `seis.waveform.trim_to()` cut a window: the coordinates of
 #: a patch, and the entries of ``stats.window`` of a trace.
 WINDOW = ("reference_time", "offset", "event_id", "pick_id", "cluster")
@@ -230,11 +233,33 @@ def _are_times(coord: Coord) -> bool:
     return coord.dtype.kind == "M" and not np.isnat(coord.values).any()
 
 
+def obspy_parts(stream):
+    """The traces of a stream (or a trace) as patches take them: cut at their
+    gaps (masked samples), and without the text of log channels."""
+    obspy = import_obspy()
+    for trace in [stream] if isinstance(stream, obspy.Trace) else stream:
+        if trace.data.dtype.kind in "SU":
+            continue
+        if not np.ma.isMaskedArray(trace.data):
+            yield trace
+            continue
+        # (of a new header: ObsPy's split adds a processing entry to its
+        # input's, and can round the rate of the parts in its last digit)
+        for part in obspy.Trace(trace.data, trace.stats.copy()).split():
+            part.stats.sampling_rate = trace.stats.sampling_rate
+            yield part
+
+
 def from_obspy(cls, obj):
     obspy = import_obspy()
     traces = [obj] if isinstance(obj, obspy.Trace) else list(obj)
     if not traces:
         raise ValueError("from_obspy: the stream is empty")
+    if any(np.ma.isMaskedArray(trace.data) for trace in traces):
+        raise ValueError(
+            "from_obspy: a trace has gaps (masked samples); seis.Spool.from_obspy() "
+            "makes a patch of each part between them"
+        )
     first = traces[0].stats
     shared = _shared(traces[0])
     for trace in traces[1:]:

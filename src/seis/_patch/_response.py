@@ -1,105 +1,291 @@
-"""The response removal of a patch: each channel as a trace for
-`seis.waveform._response`, found in the inventory by its codes."""
+"""Instrument responses taken out of patches: each channel's is found in the
+inventory by its codes, at the start of the patch. The deconvolution and the
+spectra of the responses are in Rust (`seis._seis.response`); the polynomial
+responses are ObsPy's few lines, here."""
 
 from __future__ import annotations
 
+import copy
+import math
+from collections.abc import Callable
 from itertools import chain
+from numbers import Real
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 
 from seis._patch import _convert
+from seis._patch._convert import MOTION
 from seis._seis import patch as _bindings
-from seis.exceptions import _Unrecognised
+from seis._seis import response as _rs
 
-#: What each output is, where a channel records ground motion.
-_OUTPUTS = {
-    "DISP": ("m", "displacement"),
-    "VEL": ("m/s", "velocity"),
-    "ACC": ("m/s^2", "acceleration"),
-}
+#: The motion that each output is, where a channel records ground motion.
+_OUTPUTS = {"DISP": "displacement", "VEL": "velocity", "ACC": "acceleration"}
+_STAGES = ("start_stage", "end_stage", "hide_sensitivity_mismatch_warning")
+#: The types the kernel reads; others become float64 first.
+_READ = frozenset(np.dtype(t) for t in ("f8", "f4", "i8", "i4", "i2"))
 
 
-def _check(inventory, output, *, stages, **options):
-    """Refuse what no patch is processed with, before one is read: by name
-    what a trace's method gives to ObsPy's code."""
-    from seis.waveform import _response
+# ------------------------------------------------------------- arguments
 
-    for name in ("zero_mean", "taper"):
-        if not isinstance(options[name], bool | np.bool_):
-            raise TypeError(f"{name}: {options[name]!r} is neither True nor False")
-    if (limits := options.pop("pre_filt")) is not None and np.shape(limits) != (4,):
-        raise ValueError(f"pre_filt: {limits!r} is not four frequencies")
-    del options["zero_mean"]
-    _response._check(output, pre_filt=limits, kwargs=stages, **options)
-    _response.check_inventory(inventory)
-    if inventory is None:
-        raise TypeError("remove_response: an inventory is needed, got None")
+
+def _number(name: str, value) -> float:
+    if isinstance(value, bool | np.bool_) or not isinstance(value, Real):
+        raise TypeError(f"{name}: {value!r} is not a number")
+    return float(value)
+
+
+def _options(
+    output, *, water_level, pre_filt, zero_mean, taper, taper_fraction, stages
+) -> dict[str, Any]:
+    """The arguments of `remove_response()` as the kernel takes them."""
+    if unknown := sorted(set(stages) - set(_STAGES)):
+        raise TypeError(
+            f"remove_response() got an unexpected keyword argument {unknown[0]!r}"
+        )
+    if not isinstance(output, str) or output.upper() not in (*_OUTPUTS, "DEF"):
+        raise ValueError(
+            f"output: {output!r} must be one of 'DISP', 'VEL', 'ACC' or 'DEF'"
+        )
+    for name, value in (("zero_mean", zero_mean), ("taper", taper)):
+        if not isinstance(value, bool | np.bool_):
+            raise TypeError(f"{name}: {value!r} is neither True nor False")
+    if water_level is not None:
+        water_level = _number("water_level", water_level)
+        if not math.isfinite(water_level):
+            raise ValueError(f"water_level: {water_level} is neither finite nor None")
+    if pre_filt is not None:
+        if np.shape(pre_filt) != (4,):
+            raise ValueError(f"pre_filt: {pre_filt!r} is not four frequencies")
+        a, b, c, d = pre_filt = [_number("pre_filt", f) for f in pre_filt]
+        if not (all(map(math.isfinite, pre_filt)) and a < b <= c < d):
+            raise ValueError(
+                f"pre_filt: {tuple(pre_filt)} is not f1 < f2 <= f3 < f4, all finite"
+            )
+    fraction = _number("taper_fraction", taper_fraction) if taper else 0.0
+    if not 0.0 <= fraction <= 1.0:
+        raise ValueError(f"taper_fraction: {fraction} is not between 0 and 1")
+    for name in _STAGES[:2]:
+        stage = stages.get(name)
+        if stage is not None and not _number(name, stage).is_integer():
+            raise TypeError(f"{name}: {stage!r} is not a whole number")
+    return {
+        "output": output.upper(),
+        "water_level": water_level,
+        "pre_filt": pre_filt,
+        "zero_mean": bool(zero_mean),
+        "taper": bool(taper),
+        "taper_fraction": fraction,
+        **{n: None if (s := stages.get(n)) is None else int(s) for n in _STAGES[:2]},
+    }
+
+
+def _channels(patches, method: str) -> list[list]:
+    """The channels of each patch as traces of ObsPy are: their ``id``,
+    ``data``, ``stats.starttime`` and ``stats.delta``. What cannot be taken
+    of a `Spool` names its patch; a list has one."""
+    found = []
+    for k, patch in enumerate(patches):
+        try:
+            if not patch.size:
+                raise ValueError(f"{method}: the patch has no samples")
+            rows, codes, time = _convert.channels(patch, method)
+            # (the interval of a trace of this patch, to the bit)
+            stats = SimpleNamespace(
+                starttime=_convert.start(time), delta=1.0 / float(1 / time.step_exact)
+            )
+            ids = map(".".join, zip(*(codes[c] for c in _convert.CODES), strict=True))
+            found.append(
+                [
+                    SimpleNamespace(id=name, data=row, stats=stats)
+                    for name, row in zip(ids, rows, strict=True)
+                ]
+            )
+        except (OSError, TypeError, ValueError) as error:
+            if isinstance(patches, list):
+                raise
+            raise _bindings.of_patch(k, error) from None
+    return found
+
+
+# ------------------------------------------------- what patches do with them
 
 
 def remove_response(patches, inventory, output, *, stages, **options) -> list:
-    """Each patch without the responses of its channels: of a `Spool`, or
-    of a list with one. What cannot be taken of a spool names its patch."""
-    from seis.waveform import _response
+    """Each patch (of a `Spool`, or of a list of one) without the responses of
+    its channels."""
+    from seis.inventory._compile import inventories
 
-    try:
-        _check(inventory, output, stages=stages, **options)
-        held = []
-        for k, patch in enumerate(patches):
-            try:
-                held.append(_traces(patch))
-            except (OSError, TypeError, ValueError) as error:
-                if isinstance(patches, list):
-                    raise
-                raise _bindings.of_patch(k, error) from None
-        traces = list(chain.from_iterable(held))
-        out, motion = _response.deconvolved(
-            traces, inventory, output, kwargs=stages, stacklevel=5, **options
-        )
-    except _Unrecognised:
-        raise TypeError(
-            "remove_response: water_level, pre_filt and taper_fraction are numbers, "
-            "start_stage and end_stage whole ones, and the inventory one of ObsPy's "
-            "or seis's"
-        ) from None
-    given = sorted({"output": output, **options, **stages}.items())
-    call = ",".join(f"{name}='{value}'" for name, value in given)
+    kernel = _options(output, stages=stages, **options)
+    given = inventories(inventory)
+    held = _channels(patches, "remove_response")
+    hide = bool(stages.get(_STAGES[2], False))
+    out, motion = _deconvolved(list(chain(*held)), given, kernel, hide)
+    said = sorted({"output": output, **options, **stages}.items())
+    call = ",".join(f"{name}='{value}'" for name, value in said)
     # (with stages left in, a result is in none of the units of an output)
-    whole = stages.get("end_stage") is None
-    named = _OUTPUTS.get(output.upper(), ("", "")) if whole else ("", "")
+    whole = kernel["end_stage"] is None
+    kind = _OUTPUTS.get(kernel["output"], "") if whole else ""
     made, first = [], 0
     for patch, own in zip(patches, held, strict=True):
         mine = slice(first, first + len(own))
-        units = named if all(motion[mine]) else ("", "")
-        made.append(_made(patch, out[mine], units, f"remove_response({call})"))
+        # (a polynomial response leaves float32 samples in float32)
+        rows = [row.astype(np.float64, copy=False) for row in out[mine]]
+        named = kind if all(motion[mine]) else ""
+        made.append(_made(patch, rows, named, f"remove_response({call})"))
         first = mine.stop
     return made
 
 
-def _traces(patch) -> list:
-    """The channels of a patch, as `seis.waveform._response` takes them."""
-    if not patch.size:
-        raise ValueError("remove_response: the patch has no samples")
-    rows, codes, time = _convert.channels(patch, "remove_response")
-    # (the interval of a trace of this patch, to the bit)
-    stats = SimpleNamespace(
-        starttime=_convert.start(time), delta=1.0 / float(1 / time.step_exact)
-    )
-    ids = map(".".join, zip(*(codes[c] for c in _convert.CODES), strict=True))
-    return [
-        SimpleNamespace(id=name, data=row, stats=stats)
-        for name, row in zip(ids, rows, strict=True)
-    ]
+def remove_sensitivity(patches, inventory) -> list:
+    """Each patch (of a `Spool`, or of a list of one), each channel divided by
+    the overall sensitivity of its instrument."""
+    from seis.inventory._compile import inventories, resolve
+    from seis.inventory._diagnostics import warn
+
+    given = inventories(inventory)
+    held = _channels(patches, "remove_sensitivity")
+    traces = list(chain(*held))
+    responses, which, several = resolve(traces, given)
+    made, first = [], 0
+    for patch, own in zip(patches, held, strict=True):
+        rows, kinds = [], set()
+        for k, tr in zip(which[first : first + len(own)], own, strict=True):
+            value, units = _sensitivity(responses[k], tr.id)
+            si, kind = _motion(units)
+            rows.append(tr.data / (value / si))
+            kinds.add(kind)
+        kind = kinds.pop() if len(kinds) == 1 else ""
+        made.append(_made(patch, rows, kind, "remove_sensitivity()"))
+        first += len(own)
+    warn("several", several, 4)
+    return made
 
 
-def _made(patch, rows: list, named: tuple[str, str], call: str):
-    """The patch of these channels, in the units and of the type ``named``."""
-    # (the samples are others: the id that names them goes)
-    attrs = {name: v for name, v in patch.attrs.items() if name != "data_id"}
-    attrs["data_units"], attrs["data_type"] = named
-    attrs["history"] = [*(attrs.get("history") or ()), call]
+def _made(patch, rows: list, kind: str, call: str):
+    """The patch with these samples of its channels, which record the motion
+    ``kind`` (one of `MOTION`, or ``""``)."""
     axis = patch.get_axis("time")
     data = rows[0] if patch.ndim == 1 else np.stack(rows, axis=1 - axis)
-    # (a polynomial response leaves float32 samples in float32)
-    data = data.astype(np.float64, copy=False)
-    return type(patch)(data, patch.coords, patch.dims, attrs)
+    return patch.update(data=data).update_attrs(
+        data_units=MOTION.get(kind, ""),
+        data_type=kind,
+        history=[*(patch.attrs.get("history") or ()), call],
+    )
+
+
+# ------------------------------------------------------------- responses
+
+
+def _deconvolved(
+    traces: list, inventories: list, options: dict, hide_mismatch: bool
+) -> tuple[list[np.ndarray], list[bool]]:
+    """The samples of each trace without its response, and whether it
+    records ground motion, in SI units. Warnings are attributed to the caller
+    of the method of the patch or spool."""
+    from seis.inventory._compile import compile_any, resolve
+    from seis.inventory._diagnostics import warn, warn_diagnostics
+
+    responses, which, several = resolve(traces, inventories)
+    # Everything that can fail is checked before any samples are computed.
+    no_gain: list[str] = []
+    special = {}
+    for i, tr in enumerate(traces):
+        if apply := _polynomial(responses[which[i]], tr.id, no_gain):
+            special[i] = apply
+    rest = [i for i in range(len(traces)) if i not in special]
+    outs: list = [None] * len(traces)
+    motion = [False] * len(traces)
+    for i, apply in special.items():
+        outs[i] = apply(traces[i].data)
+    if rest:
+        used = sorted({which[i] for i in rest})
+        position = {k: j for j, k in enumerate(used)}
+        names = [traces[i].id for i in rest]
+        # Each response is named after the first trace that uses it.
+        first: dict[int, str] = {}
+        for i in rest:
+            first.setdefault(which[i], traces[i].id)
+        stages = options["start_stage"], options["end_stage"]
+        res = _rs.remove_response_arrays(
+            [
+                x if (x := traces[i].data).dtype in _READ else x.astype(np.float64)
+                for i in rest
+            ],
+            compile_any(
+                [responses[k] for k in used], [first[k] for k in used], *stages
+            ),
+            np.array([position[which[i]] for i in rest], dtype=np.int64),
+            np.array([traces[i].stats.delta for i in rest], dtype=np.float64),
+            names=names,
+            **options,
+        )
+        for k, i in enumerate(rest):
+            outs[i] = res["arrays"][k]
+            motion[i] = bool(res["ground_motion"][k])
+        warn_diagnostics(res, names, hide_mismatch, 5)
+    warn("several", several, 5)
+    warn("gain", no_gain, 5)
+    return outs, motion
+
+
+def _polynomial(response, name: str, no_gain: list[str]) -> Callable | None:
+    """ObsPy's way with a polynomial response as a function of the samples;
+    None for the others, which are divided out of the spectrum."""
+    from obspy.core.inventory import PolynomialResponseStage
+
+    from seis.inventory._inventory import RustResponse
+
+    if isinstance(response, RustResponse):
+        # (only responses whose first stage is not a polynomial)
+        return None
+    if not response.response_stages:
+        if response.instrument_polynomial:
+            coefficients = response.instrument_polynomial.coefficients
+            return lambda data: np.poly1d(coefficients[::-1])(data)
+        raise ValueError(f"{name}: the response has no stages")
+    first = response.response_stages[0]
+    if not isinstance(first, PolynomialResponseStage):
+        return None
+    if len(response.response_stages) > 1:
+        gain, _ = _sensitivity(response, name)
+    elif first.stage_gain is None:
+        no_gain.append(name)
+        gain = 1
+    else:
+        gain = first.stage_gain
+    offset = first.coefficients[0] if len(first.coefficients) else 0
+    return lambda data: data / gain + offset
+
+
+def _sensitivity(response, name: str) -> tuple[float, str | None]:
+    """The overall sensitivity of a response and the units it is for; of a
+    polynomial first stage without one it is calculated, on a copy."""
+    from obspy.core.inventory import PolynomialResponseStage
+
+    from seis.inventory._inventory import RustResponse
+
+    if isinstance(response, RustResponse):
+        value, units = response.sensitivity()
+    else:
+        stages, overall = response.response_stages, response.instrument_sensitivity
+        if stages and isinstance(stages[0], PolynomialResponseStage) and not overall:
+            response = copy.copy(response)
+            response.recalculate_overall_sensitivity()
+            overall = response.instrument_sensitivity
+        value, units = overall and overall.value, overall and overall.input_units
+    if value is None:
+        raise ValueError(f"{name}: the response has no instrument sensitivity")
+    return float(value), units
+
+
+def _motion(units: str | None) -> tuple[float, str]:
+    """What takes ground motion in ``units`` to SI (1e-9 for ``"NM/S"``), and
+    which of `MOTION` it is; 1 and ``""`` for other units."""
+    length, per, rest = (units or "").lower().partition("/")
+    if metres := _bindings.metres(length or None):
+        for kind, si in MOTION.items():
+            if _bindings.same_units(f"m{per}{rest}", si):
+                return metres, kind
+    return 1.0, ""

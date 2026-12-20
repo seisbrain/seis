@@ -485,8 +485,8 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
         ``stream``: per trace, or per channel of each patch. A trace with
         gaps (masked samples) is split at them, each stretch a record with
         a row of its own. ``network``, ``station``, ``location``, ``channel``,
-        ``starttime``, ``patch`` (the place of the row's patch or trace in
-        ``stream``, from 0), ``flat_samples`` (flat-top samples, the larger
+        ``starttime``, ``patch`` (the place of the row's patch in
+        ``seis.spool(stream)``, from 0), ``flat_samples`` (flat-top samples, the larger
         count) and ``clipped``.
 
     Notes
@@ -521,7 +521,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
         {
             **{c: pd.array(v, dtype="str") for c, v in lanes.codes().items()},
             "starttime": pd.to_datetime(lanes.start, unit="ns"),
-            "patch": lanes.place,
+            "patch": lanes.patch,
             "flat_samples": np.array(flat, dtype=np.int64),
             "clipped": np.array([n > 0 and f >= n for f in flat], dtype=bool),
         }
@@ -2069,8 +2069,8 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     contiguous segment gets its own row, with its start time. The units
     are those of the samples: displacement (m) gives PGD, velocity
     (m/s) PGV and acceleration (m/s²) PGA. Convert first (e.g.
-    ``acc = st.remove_response(inv, output="ACC")`` or
-    ``acc = vel.differentiate()``: seis methods return a new stream);
+    ``acc = spool.remove_response(inventory, "ACC")`` or
+    ``acc = velocity.differentiate("time")``);
     gmprocess and the USGS ShakeMap report PGA in %g and PGV in cm/s.
 
     Parameters
@@ -2086,7 +2086,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
         channel of each patch):
         ``network``, ``station``, ``location``, ``channel``, ``starttime``
         (of the segment, ``datetime64[ns]``), ``patch`` (the place of the
-        row's patch or trace in ``stream``, from 0), ``peak`` and ``time``
+        row's patch in ``seis.spool(stream)``, from 0), ``peak`` and ``time``
         (of the peak, NaT for none).
 
     Examples
@@ -2105,7 +2105,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
         {
             **lanes.codes(),
             "starttime": lanes.start.view("datetime64[ns]"),
-            "patch": lanes.place,
+            "patch": lanes.patch,
             "peak": out["peak"],
             "time": lanes.times(out["index"]),
         }
@@ -2237,19 +2237,17 @@ def wood_anderson(stream, *, motion=None, clip_samples=None):
 
     Returns
     -------
-    Patch, Spool or seis.Stream
+    Patch or Spool
         Wood-Anderson displacement (m) with the coordinates of the input: a
-        patch for a patch, a spool for a spool or files, a `seis.Stream` for
-        ObsPy's traces. Flat-topped (clipped) records are left out with a
-        `ClippedWarning` (`clipped_traces()`; check the raw records too,
-        as removing the response hides most clipping), so
+        patch for a patch, else a spool. Flat-topped (clipped) records are
+        left out with a `ClippedWarning` (`clipped_traces()`; check the raw
+        records too, as removing the response hides most clipping), so
         `local_magnitudes()` uses none; a patch keeps its other channels.
     """
     params = {"motion": DEFAULTS.value("motion", motion)}
     _src.check_spectra_params(**params)
     clip = _clip_samples(clip_samples)
-    # (one of ObsPy's traces gives a stream too)
-    lanes = _lanes.lanes([stream] if hasattr(stream, "stats") else stream)
+    lanes = _lanes.lanes(stream)
     _check_motion(lanes, range(len(lanes)), motion)
     if clip:
         bad = np.array(_channel_flats(lanes), dtype=np.int64) >= clip

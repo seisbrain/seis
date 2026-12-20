@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING
 
-from seis._patch import _convert, _response, _write
+from seis._patch import _convert, _write
 from seis._patch._patch import Patch, _writer
 from seis._patch._processing import Processing
 from seis._seis import patch as _bindings
@@ -86,8 +86,8 @@ class Spool(Processing):
     def _run(self, step: _bindings.Step) -> Spool:
         return Spool._of(self._raw.run(step))
 
-    def _without_response(self, *args, **kwargs) -> Spool:
-        return Spool(_response.remove_response(self, *args, **kwargs))
+    def _of_channels(self, step: Callable, *args, **kwargs) -> Spool:
+        return Spool(step(self, *args, **kwargs))
 
     def get_channels(self) -> pd.DataFrame:
         """
@@ -408,15 +408,29 @@ class Spool(Processing):
 
         Parameters
         ----------
-        stream : obspy.Stream
+        stream : obspy.Stream or obspy.Trace
             The stream.
 
         Returns
         -------
         Spool
-            One patch for each trace (`seis.Patch.from_obspy()`).
+            One patch for each trace (`seis.Patch.from_obspy()`), or for each
+            part between the gaps (masked samples) of one. Log channels, whose
+            samples are text, are left out.
+
+        Raises
+        ------
+        ValueError
+            For a trace that no patch can hold, by its codes.
         """
-        return cls(Patch.from_obspy(trace) for trace in stream)
+        patches = []
+        for trace in _convert.obspy_parts(stream):
+            try:
+                patches.append(Patch.from_obspy(trace))
+            except ValueError as e:
+                why = str(e).removeprefix("from_obspy: ")
+                raise ValueError(f"from_obspy: {trace.id}: {why}") from None
+        return cls(patches)
 
     def __eq__(self, other) -> bool:
         """Whether the two hold equal patches in the same order, as DASCore
@@ -454,6 +468,9 @@ def spool(obj) -> Spool:
     file states. Where the digitizer's clock drifts, later labels are off by
     the drift: 86 ms after a day for a clock 1 ppm off.
 
+    A trace of ObsPy's with gaps (masked samples) becomes a patch for each part
+    between them.
+
     Parameters
     ----------
     obj : path, Patch, obspy.Stream, obspy.Trace, dascore.Patch or dascore.BaseSpool
@@ -468,7 +485,7 @@ def spool(obj) -> Spool:
     ------
     seis.exceptions.FormatError
         If no reader knows the format of a file. ObsPy or DASCore may read
-        it: ``seis.spool(seis.read(path))``,
+        it: ``seis.spool(obspy.read(path))``,
         ``seis.spool(dascore.spool(path))``.
     FileNotFoundError
         If there is no such file.
@@ -489,8 +506,7 @@ def spool(obj) -> Spool:
     if isinstance(obj, str | os.PathLike):
         return _read([obj])
     for module, names, make in (
-        ("obspy", ("Stream",), Spool.from_obspy),
-        ("obspy", ("Trace",), lambda trace: Spool([Patch.from_obspy(trace)])),
+        ("obspy", ("Stream", "Trace"), Spool.from_obspy),
         ("dascore", ("BaseSpool",), Spool.from_dascore),
         ("dascore", ("Patch",), lambda patch: Spool([Patch.from_dascore(patch)])),
     ):

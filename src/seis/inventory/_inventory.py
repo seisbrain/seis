@@ -109,9 +109,11 @@ class RustResponse:
         self.source = source
         self.index = index
 
-    def sensitivity(self) -> float | None:
-        """The overall sensitivity value (``None`` without one)."""
-        return self.source.doc.sensitivities(np.array([self.index]))[0]
+    def sensitivity(self) -> tuple[float | None, str | None]:
+        """The overall sensitivity and its input units (each ``None`` where
+        the file gives none)."""
+        given = self.source.doc.response(self.index)
+        return given["sensitivity"], given["input_units"]
 
 
 class _Source:

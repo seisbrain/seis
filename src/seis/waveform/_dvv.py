@@ -13,7 +13,7 @@ import pandas as pd
 
 from seis._seis import dvv as _dvv
 from seis.citations import cite
-from seis.core import _lanes, _warn
+from seis.core import _arrays, _lanes, _warn
 from seis.core._params import Defaults
 from seis.warnings import CycleSkippingWarning, DvvFailedWarning
 
@@ -61,16 +61,9 @@ _COLUMNS = {
 }
 
 
-def _unmasked(values) -> np.ndarray:
-    """``values`` as float64, masked samples NaN."""
-    if np.ma.isMaskedArray(values):
-        return np.ma.filled(values.astype(np.float64), np.nan)
-    return np.asarray(values, dtype=np.float64)
-
-
-def _arrays(method, reference, current, sampling_rate, start_lag, params, debug):
-    reference = np.ascontiguousarray(_unmasked(reference))
-    current = _unmasked(current)
+def _measured(method, reference, current, sampling_rate, start_lag, params, debug):
+    reference = np.ascontiguousarray(_arrays.unmasked(reference))
+    current = _arrays.unmasked(current)
     if current.ndim == 1:
         current = current[np.newaxis, :]
     if params.get("lag_window") is not None:
@@ -160,13 +153,13 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
     # in their last digits, the first lags of long records do not agree so well)
     match &= ~lanes.lag | (np.abs(lanes.start * lanes.rate - one.start[0] * fs) <= 1e7)
     data = np.reshape(lanes.take(match).data, (int(match.sum()), npts))
-    out = _arrays(method, one.data[0], data, fs, start_lag, params, False)
+    out = _measured(method, one.data[0], data, fs, start_lag, params, False)
     table = {
         "seed_id": pd.array(lanes.ids, dtype="str"),
         "starttime": np.where(
             lanes.lag, np.datetime64("NaT", "ns"), lanes.start.view("datetime64[ns]")
         ),
-        "patch": lanes.place,
+        "patch": lanes.patch,
     }
     for name in _COLUMNS[method]:
         values = out[name]
@@ -258,7 +251,7 @@ def stretching_arrays(
     `stretching()`.
     """
     params = DVV_DEFAULTS["stretching"].collect(locals(), _NAMES["stretching"])
-    return _arrays(
+    return _measured(
         "stretching",
         reference,
         current,
@@ -339,7 +332,7 @@ def stretching(
     pandas.DataFrame
         One row per current trace (or part between gaps): ``seed_id``,
         ``starttime`` (``datetime64[ns]``, NaT at lags), ``patch`` (the place
-        of the row's patch or trace in ``current``, from 0), ``dvv`` (a
+        of the row's patch in ``seis.spool(current)``, from 0), ``dvv`` (a
         fraction, positive for faster waves), ``dvv_error`` (the rms error of
         Weaver et al., 2011, eq. 20, from ``cc``, the band and the lag
         window), ``cc`` (the correlation coefficient at the best stretch) and
@@ -469,7 +462,7 @@ def mwcs_arrays(
     and ``intercept`` is $a$; see `mwcs()`.
     """
     params = DVV_DEFAULTS["mwcs"].collect(locals(), _NAMES["mwcs"])
-    return _arrays(
+    return _measured(
         "mwcs",
         reference,
         current,
@@ -683,7 +676,7 @@ def wcc_arrays(
     (s), and ``intercept`` is $a$; see `wcc()`.
     """
     params = DVV_DEFAULTS["wcc"].collect(locals(), _NAMES["wcc"])
-    return _arrays(
+    return _measured(
         "wcc",
         reference,
         current,
@@ -884,7 +877,7 @@ def dtw_arrays(
     ``intercept`` is $a$; see `dtw()`.
     """
     params = DVV_DEFAULTS["dtw"].collect(locals(), _NAMES["dtw"])
-    return _arrays(
+    return _measured(
         "dtw",
         reference,
         current,

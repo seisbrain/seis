@@ -464,7 +464,7 @@ impl<'a> Picker<'a> {
             traces,
         };
         let mut together = Vec::new();
-        let mut samples = 0;
+        let mut samples = 0_usize;
         for mut members in group::instruments(&out.traces, ids) {
             members.retain(|&i| out.traces[i].npts > 0);
             let n = out.samples(&members);

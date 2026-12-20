@@ -32,8 +32,13 @@ def _obspy(text: str) -> dt.datetime | None:
 
 
 _SPACE = re.compile(
-    r"^\s*[\dW-]+\s\d\d(:?\d\d(:?\d\d)?)?([.,]\d+)?[+-]\d\d:?(\d\d)?\s*$"
+    r"^\s*[\dW-]{7,}\s\d\d(:?\d\d(:?\d\d)?)?([.,]\d+)?[+-]\d\d:?(\d\d)?\s*$"
 )
+
+
+#: What Python's ``datetime``, and so ObsPy, takes for its own pickled state:
+#: ten characters, the third of them the month (with a flag in its top bit).
+_PICKLED = re.compile(r".{2}[\x01-\x0c\x81-\x8c].{7}", re.DOTALL)
 
 
 def _seis(text: str) -> dt.datetime | None:
@@ -97,8 +102,12 @@ _CLOCKS = st.builds(
 @example("2020-01T10:00")
 @example("+2020-W19")
 @example("+2020-W53")
+@example("&0\x010000000")
+@example("&0\x810000000")
 def test_texts_as_obspy(text):
-    assert _seis(text) == _obspy(text)
+    when = _seis(text)
+    refused = when is None and _PICKLED.fullmatch(text)
+    assert refused or when == _obspy(text)
 
 
 def test_pydantic_catalogs_as_json():

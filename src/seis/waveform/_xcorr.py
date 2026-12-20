@@ -9,12 +9,13 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 import numpy as np
+import obspy
 import pandas as pd
 
 from seis._seis import waveform as _waveform
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import _lanes, _warn
+from seis.core import _warn
 from seis.core._params import Defaults
 from seis.core._relative import dt_table, pick_pairs
 from seis.core._traces import array_rows, rates, split_traces
@@ -221,6 +222,54 @@ def _channels(channels: Mapping[str, str] | None) -> dict[str, str]:
 
 def _text(values) -> list[str]:
     return pd.Series(values, dtype=object).fillna("").astype(str).tolist()
+
+
+class _Lookup:
+    """The trace holding each pick, by component."""
+
+    def __init__(self, traces: list[obspy.Trace]):
+        self.traces = traces
+        self.by_station: dict[tuple[str, str], list[int]] = {}
+        for k, tr in enumerate(traces):
+            key = (tr.stats.network, tr.stats.station)
+            self.by_station.setdefault(key, []).append(k)
+        self.start = [tr.stats.starttime.ns for tr in traces]
+
+    def channel(
+        self, pick: tuple, letter: str, exact_location: bool = False
+    ) -> list[int]:
+        """The traces of the pick's station, its location and band and
+        instrument codes where the pick has them, and component
+        ``letter``, at any time. With ``exact_location`` an empty
+        location matches only an empty one."""
+        net, sta, loc, cha, _ = pick
+        out = []
+        for k in self.by_station.get((net, sta), ()):
+            s = self.traces[k].stats
+            if ((loc or exact_location) and s.location != loc) or (
+                len(cha) >= 2 and s.channel[:2] != cha[:2]
+            ):
+                continue
+            if s.channel[-1:].upper() == letter:
+                out.append(k)
+        return out
+
+    def find(
+        self, pick: tuple, letter: str, exact_location: bool = False
+    ) -> tuple[int, float]:
+        """The trace of `channel()` that holds the pick's time farthest
+        from its ends (overlapping traces: the one most likely to hold the
+        windows; the first in stream order of equals); and the pick's
+        sample position in it. (-1, NaN) if none."""
+        time = pick[-1]
+        best, margin = (-1, np.nan), -1.0
+        for k in self.channel(pick, letter, exact_location):
+            s = self.traces[k].stats
+            index = (time - self.start[k]) * s.sampling_rate / 1e9
+            room = min(index, s.npts - 1 - index) / s.sampling_rate
+            if room >= 0.0 and room > margin:
+                best, margin = (k, index), room
+        return best
 
 
 @cite("schaff2004", "cespedes1995")
@@ -433,7 +482,7 @@ def correlation_differential_times(
     letters = [rule[str(picks["phase"].iat[p])] for p in used]
     width = max((len(w) for w in letters), default=1) or 1
     traces = split_traces(stream)
-    lookup = _lanes.headers(traces)
+    lookup = _Lookup(traces)
     nslc = zip(
         *(_text(picks[c].to_numpy()[used]) for c in ("network", "station")),
         *(_text(picks[c].to_numpy()[used]) for c in ("location", "channel")),
@@ -449,7 +498,7 @@ def correlation_differential_times(
         for j, letter in enumerate(components):
             trace[row, j], index[row, j] = lookup.find(pick, letter)
         absent[row] = trace[row].max() < 0 and not any(
-            lookup.on_channel(pick, letter) for letter in components
+            lookup.channel(pick, letter) for letter in components
         )
     kept = np.unique(trace[trace >= 0])
     trace = np.where(trace >= 0, np.searchsorted(kept, trace), -1)

@@ -231,7 +231,6 @@ fn put_diagnostics(out: &Bound<'_, PyDict>, d: &[Diagnostics]) -> PyResult<()> {
     out.set_item("sensitivity_mismatch", col(|d| d.sensitivity_mismatch))?;
     out.set_item("list_extrapolated", col(|d| d.list_extrapolated))?;
     out.set_item("polynomial_offset", col(|d| d.polynomial_offset))?;
-    out.set_item("ground_motion", col(|d| d.ground_motion))?;
     Ok(())
 }
 
@@ -240,8 +239,7 @@ fn put_diagnostics(out: &Bound<'_, PyDict>, d: &[Diagnostics]) -> PyResult<()> {
 /// evaluates them (``output`` ``"DISP"``, ``"VEL"``, ``"ACC"`` or
 /// ``"DEF"``; stages ``start_stage`` to ``end_stage``). Returns
 /// ``{"spectra": complex128 (responses, frequencies), "sensitivity_mismatch",
-/// "list_extrapolated", "polynomial_offset", "ground_motion": bool per
-/// response}``.
+/// "list_extrapolated", "polynomial_offset": bool per response}``.
 /// ``names`` (one per response) name the response in error messages.
 #[pyfunction]
 #[pyo3(signature = (responses, frequencies, *, output="VEL", start_stage=None, end_stage=None,
@@ -285,8 +283,8 @@ fn response_spectra<'py>(
 /// int64, int32 or int16, never written to; the results are new float64
 /// arrays. Returns
 /// ``{"arrays": [...], "sensitivity_mismatch", "list_extrapolated",
-/// "polynomial_offset", "ground_motion": bool per array}``; ``names`` (one
-/// per array) name the trace in error messages.
+/// "polynomial_offset": bool per array}``; ``names`` (one per array) name
+/// the trace in error messages.
 #[pyfunction]
 #[pyo3(signature = (arrays, responses, response_index, delta, *, output="VEL",
     water_level=Some(60.0), pre_filt=None, zero_mean=true, taper=true, taper_fraction=0.05,

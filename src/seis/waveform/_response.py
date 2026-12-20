@@ -236,19 +236,10 @@ def remove_response(
     if not all(_real(tr.data) for tr in traces):
         return None
     try:
-        outs, _ = deconvolved(
-            traces,
-            inventory,
-            output,
-            water_level=water_level,
-            pre_filt=pre_filt,
-            zero_mean=zero_mean,
-            taper=taper,
-            taper_fraction=taper_fraction,
-            kwargs=kwargs,
-            # (Attributed to the caller of the Trace or Stream method.)
-            stacklevel=5,
+        (output_, wl, limits, fraction, start, end, hide) = _check(
+            output, water_level, pre_filt, taper, taper_fraction, kwargs
         )
+        responses, which, several = resolve(traces, inventory)
     except _Unrecognised:
         return None
     info = _core._processing_info(
@@ -264,30 +255,6 @@ def remove_response(
         fig,
         **kwargs,
     )
-    return [_attach(tr, data, info) for tr, data in zip(traces, outs, strict=True)]
-
-
-def deconvolved(
-    traces: Sequence,
-    inventory,
-    output,
-    *,
-    water_level,
-    pre_filt,
-    zero_mean,
-    taper,
-    taper_fraction,
-    kwargs: dict,
-    stacklevel: int,
-) -> tuple[list[np.ndarray], bool]:
-    """The samples of each trace without its response, and whether all of
-    them record ground motion, in SI units. A trace is anything with the ``id``,
-    ``data``, ``stats.starttime`` and ``stats.delta`` of ObsPy's.
-    Warnings are attributed ``stacklevel`` frames up (1: this one)."""
-    (output_, wl, limits, fraction, start, end, hide) = _check(
-        output, water_level, pre_filt, taper, taper_fraction, kwargs
-    )
-    responses, which, several = resolve(traces, inventory)
     # Everything that can fail is checked before any data changes.
     no_gain: list[str] = []
     special = {}
@@ -296,10 +263,8 @@ def deconvolved(
         if f is not None:
             special[i] = f
     rest = [i for i in range(len(traces)) if i not in special]
-    outs: list = [None] * len(traces)
-    motion = not special
-    for i, f in special.items():
-        outs[i] = f(traces[i].data)
+    outs: list = list(traces)
+    polynomial_out = {i: f(traces[i].data) for i, f in special.items()}
     if rest:
         used = sorted({which[i] for i in rest})
         position = {k: j for j, k in enumerate(used)}
@@ -335,12 +300,14 @@ def deconvolved(
         if _core._debug_addresses is not None:
             _core._debug_addresses.extend(res["_input_addresses"])
         for k, i in enumerate(rest):
-            outs[i] = res["arrays"][k]
-        motion = motion and bool(res["ground_motion"].all())
-        warn_diagnostics(res, names, hide, stacklevel)
-    warn("several", several, stacklevel)
-    warn("gain", no_gain, stacklevel)
-    return outs, motion
+            outs[i] = _attach(traces[i], res["arrays"][k], info)
+        # (Attributed to the caller of the Trace or Stream method.)
+        warn_diagnostics(res, names, hide, stacklevel=4)
+    for i, data in polynomial_out.items():
+        outs[i] = _attach(traces[i], data, info)
+    warn("several", several, 4)
+    warn("gain", no_gain, 4)
+    return outs
 
 
 def remove_sensitivity(traces: Sequence[obspy.Trace], inventory) -> list | None:

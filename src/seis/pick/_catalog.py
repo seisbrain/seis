@@ -12,12 +12,12 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from seis.core import _lanes, _objects, _warn
+from seis.core import _objects, _warn
 from seis.core import tables as T
 from seis.core.select import phase_kind, phase_picks, pick_errors
 from seis.core.times import to_datetime64
 from seis.warnings import PickSkippedWarning
-from seis.waveform._xcorr import CHANNELS
+from seis.waveform._xcorr import CHANNELS, _Lookup
 
 #: Start of the pick comment that holds the probabilities.
 COMMENT_PREFIX = "seis.pick.polarity"
@@ -124,7 +124,7 @@ def find_traces(traces: list, picks: pd.DataFrame, rows, letters):
     The trace of each pick of ``rows`` (positions in ``picks``): the
     first of its component ``letters`` (a str per row) with a trace of
     the pick's station, location and band and instrument codes (where the
-    pick has them) that holds the pick's time (`_lanes.Lanes.find()`, as
+    pick has them) that holds the pick's time (`_Lookup`, as
     `seis.waveform.correlation_differential_times()` finds them); a trace
     of exactly the pick's location (an empty one too) before one of
     another location for a pick without one.
@@ -136,7 +136,7 @@ def find_traces(traces: list, picks: pd.DataFrame, rows, letters):
     net, sta, loc, cha = (
         _text(picks, c) for c in ("network", "station", "location", "channel")
     )
-    lookup = _lanes.headers(traces)
+    lookup = _Lookup(traces)
     found, trace, index, missing = [], [], [], []
     for i, wanted in zip(rows, letters, strict=True):
         k, x = -1, np.nan

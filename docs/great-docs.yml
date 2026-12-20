@@ -249,7 +249,7 @@ reference:
         - get_coord
         - Coord
     - title: Inventory
-      desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Patch, Trace and Stream.
+      desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Trace and Stream.
       contents:
         - inventory.read_inventory
         - inventory.Inventory

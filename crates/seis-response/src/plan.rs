@@ -84,9 +84,6 @@ pub struct Plan {
     /// A two-coefficient polynomial stage has a constant term, which a
     /// frequency response ignores (ObsPy warns).
     pub polynomial_offset: bool,
-    /// The input is ground motion, taken to SI (see
-    /// [`Unit::ground`](crate::units::Unit::ground)).
-    pub ground_motion: bool,
 }
 
 fn finite(what: &str, v: f64) -> Result<f64> {
@@ -455,7 +452,6 @@ pub fn plan(response: &Response, opts: &Options) -> Result<Plan> {
         power,
         sensitivity_mismatch,
         polynomial_offset,
-        ground_motion: unit.ground,
     })
 }
 

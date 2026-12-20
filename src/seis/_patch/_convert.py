@@ -12,7 +12,7 @@ from seis._seis import patch as _bindings
 
 #: ObsPy's name of each code and the coordinate that holds it, as the
 #: readers of miniSEED and SAC name them.
-CODES = {
+_CODES = {
     "network": "network",
     "station": "station",
     "location": "location",
@@ -41,11 +41,9 @@ def import_obspy():
 def _kept(data) -> np.ndarray:
     """Samples another library holds: as they are if they are read-only
     (or masked, which a patch refuses), else a copy, since its objects are
-    changed in place. A patch holds them in the machine's byte order."""
+    changed in place."""
     data = np.asanyarray(data)
-    native = data.dtype.newbyteorder("=")
-    kept = data.dtype == native and not data.flags.writeable
-    return data if kept else data.astype(native)
+    return data.copy() if data.flags.writeable else data
 
 
 def to_dascore(patch):
@@ -129,45 +127,38 @@ def from_xarray(cls, array):
     return cls(_kept(array.values), coords, array.dims, attrs)
 
 
-def channels(patch, what: str):
-    """The samples of a patch as one row for each channel, the codes of each
-    row by ObsPy's names, and the evenly sampled time. ``what`` asks, in
-    errors."""
-    others = tuple(dim for dim in patch.dims if dim != "time")
+def to_obspy(patch):
+    obspy = import_obspy()
+    others = [dim for dim in patch.dims if dim != "time"]
     if "time" not in patch.dims or len(others) > 1:
         raise ValueError(
-            f"{what}: the patch has dimensions {patch.dims}, not time and at most "
-            "one other"
+            f"to_obspy: the patch has dimensions {patch.dims}; a stream has time and "
+            "at most one other"
         )
     time = patch.get_coord("time")
     if time.step_exact is None and len(time) < 2:
         raise ValueError(
-            f"{what}: {len(time)} samples along time give no sampling rate"
+            f"to_obspy: {len(time)} samples along time give no sampling rate"
         )
-    if len(time) and time.dtype.kind != "M":
-        raise ValueError(f"{what}: the times of the patch are numbers, not dates")
-    if time.step_exact is None:
-        raise ValueError(f"{what}: the time of the patch is not evenly sampled")
+    if time.step_exact is None or (len(time) and time.dtype.kind != "M"):
+        raise ValueError("to_obspy: the time of the patch is not evenly sampled")
     if time.step_exact <= 0:
-        raise ValueError(f"{what}: the times of the patch decrease")
-    rows = np.atleast_2d(patch.transpose(..., "time").data)
-    return rows, _bindings.read_codes(patch._raw), time
-
-
-def start(time):
-    """The first of these times, as ObsPy's."""
-    return import_obspy().UTCDateTime(ns=int(time.values[0].astype("i8")))
-
-
-def to_obspy(patch):
-    obspy = import_obspy()
-    rows, header, time = channels(patch, "to_obspy")
-    header["sampling_rate"] = float(1 / time.step_exact)
+        raise ValueError("to_obspy: the times of the patch decrease")
+    header = {"sampling_rate": float(1 / time.step_exact)}
     if len(time):
-        header["starttime"] = start(time)
-    for dim in patch.dims:  # what tells the traces apart where no code does
+        header["starttime"] = obspy.UTCDateTime(ns=int(time.values[0].astype("i8")))
+    rows = np.atleast_2d(patch.transpose(..., "time").data)
+    along = patch.coords.dim_map
+    for code, name in _CODES.items():
+        if along.get(name) == tuple(others) and patch.coords[name]._raw.is_text:
+            header[code] = patch.get_array(name).to_pylist()
+        else:
+            # (a one-dimensional patch may call its channel either)
+            held = patch.attrs.get(name) or patch.attrs.get(code) or ""
+            header[code] = [str(held)] * len(rows)
+    for dim in others:  # what tells the traces apart where no code does
         coord = patch.coords[dim]
-        if dim == "time" or dim in header or coord._raw.is_blank:
+        if dim in header or coord._raw.is_blank:
             continue
         labels = coord.values
         if dim == "distance":
@@ -204,8 +195,6 @@ def from_obspy(cls, obj):
         # (a patch refuses masked samples; np.stack would unmask them)
         stack = np.ma.stack if masked else np.stack
         data = stack([trace.data for trace in traces])
-    if data.dtype == bool:  # (of no patch: a trigger's 0 and 1)
-        data = data.astype(np.uint8)
     if not 0 < first.sampling_rate < np.inf:
         raise ValueError(f"from_obspy: a sampling rate of {first.sampling_rate} Hz")
     step = 10**9 / Fraction(*_bindings.simplest_fraction(first.sampling_rate))
@@ -224,7 +213,7 @@ def from_obspy(cls, obj):
         "time": _of_grid(time, "<M8[ns]", None),
         "source_id": ("channel", [_source_id(trace.stats) for trace in traces]),
     }
-    for code, name in CODES.items():
+    for code, name in _CODES.items():
         coords[name] = ("channel", [trace.stats[code] for trace in traces])
     # as the miniSEED reader tags a patch
     tag = ".".join((first.network, first.location, first.channel))

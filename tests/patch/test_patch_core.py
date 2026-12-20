@@ -193,10 +193,6 @@ class TestMetadata:
         assert "tag='IU.00.BHZ'" in text
         bare = repr(seis.Patch(np.zeros((2, 0)), {"x": [0.5, 2]}, ("x", "time")))
         assert "x: 2: 0.5, 2" in bare and "time: 0 without labels" in bare
-        held = {"shot_time": START, "gain": 0.0, "tag": "", "notes": []}
-        dated = repr(make_patch().update_attrs(**held))
-        assert "shot_time=" in dated and "gain=0.0" in dated
-        assert "tag=" not in dated and "notes=" not in dated
 
     def test_wrong_construction(self):
         data = np.zeros((2, 3))

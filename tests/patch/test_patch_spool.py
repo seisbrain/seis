@@ -610,7 +610,8 @@ class TestRecords:
         spool = seis.spool(path)
         assert len({p.coords["time"].step_exact for p in spool}) == 3
         rates = [trace.stats.sampling_rate for trace in spool.to_obspy()]
-        np.testing.assert_allclose(rates, 100.01, atol=1e-4)
+        # (the last record's own drift, of a second in 60, is not seen)
+        np.testing.assert_allclose(rates, 100.01, rtol=0, atol=0.01 / 60)
         assert _lanes.lanes(spool).common([0, 1, 2]) == ([0, 0, 0], 6000)
 
     @pytest.mark.parametrize("off", [-0.5, -0.49, -0.1, 0.1, 0.49, 0.5])

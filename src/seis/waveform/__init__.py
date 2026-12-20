@@ -17,7 +17,7 @@ catalog's pick pairs by waveform cross-correlation (HypoDD's dt.cc,
 GrowClust's xcordata), in Rust; `correlation_differential_times_arrays()`
 is its form for numpy arrays.
 
-`cluster()` clusters a stream's traces by waveform similarity and finds
+`cluster()` clusters waveforms by similarity and finds
 the shifts that line them up (`cluster_arrays()` for arrays);
 `trim_to()` cuts each trace to a window around its pick or its lined-up
 reference time from a clustering.

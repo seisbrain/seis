@@ -115,6 +115,8 @@ pub struct Diagnostics {
     /// below its lowest at the lowest positive grid frequency, or above its
     /// highest.
     pub list_extrapolated: bool,
+    /// See [`Plan::ground_motion`].
+    pub ground_motion: bool,
 }
 
 /// The lowest positive and the highest frequency of `f` (infinite when
@@ -143,6 +145,7 @@ impl Diagnostics {
             sensitivity_mismatch: p.sensitivity_mismatch,
             polynomial_offset: p.polynomial_offset,
             list_extrapolated,
+            ground_motion: p.ground_motion,
         }
     }
 }
@@ -267,7 +270,12 @@ mod tests {
         let m = grid.len();
         assert_eq!(rows.len(), 3 * m);
         assert_eq!(&rows[..m], &rows[2 * m..]);
-        assert_eq!(diag, vec![Diagnostics::default(); 3]);
+        // (nothing to warn of, and an input of ground motion)
+        let sound = Diagnostics {
+            ground_motion: true,
+            ..Diagnostics::default()
+        };
+        assert_eq!(diag, vec![sound; 3]);
         // The product of the single-stage spectra (velocity input, so no
         // conversion for VEL; DISP multiplies by 2 pi i f).
         let stage = |s, output| {

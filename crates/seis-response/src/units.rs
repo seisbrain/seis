@@ -43,6 +43,10 @@ pub struct Unit {
     /// ObsPy's scale factor for the unit (1e2 for cm, 1e3 for mm, 1e9 for
     /// nm, else 1).
     pub scale: f64,
+    /// Whether `scale` takes it to m, m/s or m/s² of ground motion: not
+    /// for strain, nor for the spellings ObsPy leaves unscaled
+    /// (``NM/(S**2)``).
+    pub ground: bool,
 }
 
 impl Default for Unit {
@@ -50,6 +54,7 @@ impl Default for Unit {
         Self {
             kind: UnitKind::Unknown,
             scale: 1.0,
+            ground: false,
         }
     }
 }
@@ -86,7 +91,15 @@ impl Unit {
             "NM/S**2" | "NM/S" | "NM/SEC" | "NM" => 1e9,
             _ => 1.0,
         };
-        Self { kind, scale }
+        let metres = matches!(
+            key.as_str(),
+            "M" | "M/S" | "M/SEC" | "M/S**2" | "M/(S**2)" | "M/SEC**2" | "M/(SEC**2)" | "M/S/S"
+        );
+        Self {
+            kind,
+            scale,
+            ground: metres || scale != 1.0,
+        }
     }
 
     /// The motion of a kinematic unit.
@@ -123,6 +136,19 @@ mod tests {
         assert_eq!(Unit::parse(Some("furlong")).kind, UnitKind::Unknown);
         assert_eq!(Unit::parse(None), Unit::default());
         assert_eq!(Unit::parse(Some("V")).motion(), None);
+        for (name, ground) in [
+            ("m/s", true),
+            ("M/(S**2)", true),
+            ("nm/s**2", true),
+            ("NM/(S**2)", false),
+            ("CM/SEC**2", false),
+            ("M/M", false),
+            ("M**3/M**3", false),
+            ("PA", false),
+            ("furlong", false),
+        ] {
+            assert_eq!(Unit::parse(Some(name)).ground, ground, "{name}");
+        }
         assert_eq!(Motion::Displacement.order(), 0);
         assert_eq!(Motion::Velocity.order(), 1);
         assert_eq!(Motion::Acceleration.order(), 2);

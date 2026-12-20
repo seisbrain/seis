@@ -250,6 +250,8 @@ class TestDetection:
         assert (some.get_array("source_distance") == [0, 50]).all()
         same = patch.correlate(True, lag_dim="time", distance=[0, 2])
         np.testing.assert_array_equal(same.data, some.data)
+        with pytest.raises(ValueError, match="lag_dim"):
+            patch.correlate(distance=0.0, lag_dim="depth")
 
     def test_a_source_in_seconds(self):
         """The sample of that time, not the one after it."""
@@ -259,8 +261,6 @@ class TestDetection:
         np.testing.assert_array_equal(
             out.data, patch.correlate(samples=True, time=13).data
         )
-        with pytest.raises(ValueError, match="lag_dim"):
-            patch.correlate(distance=0.0, lag_dim="depth")
 
 
 class TestComplex:
@@ -282,6 +282,9 @@ class TestComplex:
             there = spectrum.to_xarray()
             np.testing.assert_array_equal(there.data, spectrum.data)
             assert set(there.dims) == set(spectrum.dims) and "ft_time" in there.coords
+        one = {"x": [1.0, 2.0], "depth": ((), np.array([5.0]))}
+        one = seis.Patch(np.ones(2), one, "x").to_xarray()
+        assert one.coords["depth"].item() == 5 and one.coords["depth"].dims == ()
 
     def test_single_stays_single(self):
         assert waves(dtype="f4").dft("time").dtype == "c8"

@@ -659,7 +659,7 @@ def _check_isola(data: _Data) -> str:
     (mt,) = mechanisms["moment_tensor"].iloc[0]
     plane = mechanisms[["strike_1", "dip_1", "rake_1"]].iloc[0]
     angle = float(source.kagan_angle(30.0, 60.0, 90.0, *plane))
-    (depth,) = out.origins.query("origin_type == 'centroid'")["depth"]
+    depth = out.origins.set_index("resource_id")["depth"][mt.derived_origin_id.id]
     _expect(depth == 8000.0, f"centroid at {depth:.0f} m")
     _expect(angle < 5.0, f"the tensor {angle:.1f} deg from the truth")
     _expect(

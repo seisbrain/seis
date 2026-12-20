@@ -189,6 +189,19 @@ class TestResponse:
             held = out.demean().load()
         assert [p.data.dtype for p in held] == [np.float64] * 3
 
+    def test_the_sensitivity_waits(self):
+        """In the type that the call states: float32 stays, whole numbers
+        become float64."""
+        st, inventory = obspy.read(), seis.read_inventory()
+        for dtype, made in (("f4", np.float32), ("i4", np.float64)):
+            patch = seis.Patch.from_obspy(st)
+            patch = patch.update(data=(patch.data * 100).astype(dtype))
+            out = seis.Spool([patch]).remove_sensitivity(inventory)
+            assert waits(out[0]) and out[0].dtype == made
+            now = patch.remove_sensitivity(inventory)
+            np.testing.assert_array_equal(out[0].data, now.data)
+            assert out[0].attrs["data_units"] == now.attrs["data_units"] == "m/s"
+
     def test_the_inventory_is_that_of_the_call(self):
         """Whatever becomes of it before the samples are used."""
         trace = obspy.read()[0]

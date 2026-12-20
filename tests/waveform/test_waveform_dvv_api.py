@@ -4,14 +4,17 @@ conventions, statuses and warnings."""
 from __future__ import annotations
 
 import warnings
+from fractions import Fraction
 
 import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from shared import dvv_traces
+from shared import dvv_traces, restated
 
+import seis
 import seis.waveform as wf
+from seis import examples
 from seis.warnings import CycleSkippingWarning, DvvFailedWarning
 
 TRUTH = [0.004, -0.002, 0.0]
@@ -63,6 +66,28 @@ def test_correlation_functions_on_each_side(method, side):
     np.testing.assert_allclose(table["dvv"], TRUTH[:2], atol=CALLS[method][1])
 
 
+@pytest.mark.parametrize("slow", [114e-6, -114e-6])
+@pytest.mark.parametrize("method", METHODS)
+def test_a_clock_that_drifts(method, slow):
+    """The same waves recorded by a clock that ran ``slow``, which the times
+    of the samples show: without the drift, dv/v is 0."""
+    reference, current = examples.make_dvv_pair(dvv=slow, seed=4)
+    (same,) = current
+    time = same.get_coord("time")
+    step = time.step_exact * (1 + Fraction(str(slow)))
+    late = seis.get_coord(start=time.min(), step=step, shape=len(time))
+    coords = {n: (same.coords.dim_map[n], c) for n, c in same.coords.items()}
+    coords["time"] = late
+    drifted = seis.Patch(same.data, coords, same.dims, {"sample_rate": 20.0})
+    (seen,), (true,) = (
+        _run(method, reference, patch)["dvv"] for patch in (same, drifted)
+    )
+    if method != "dtw":  # (which finds lags of whole samples)
+        assert seen == pytest.approx(slow, abs=3e-5)
+        assert true == pytest.approx(0.0, abs=3e-5)
+    assert true == pytest.approx((1 + seen) / (1 + slow) - 1, abs=1e-8)
+
+
 def test_zero_lag_after_the_start():
     """A coda cut 5 s before its origin, with zero_lag=5, measures as the
     coda cut at the origin."""
@@ -73,8 +98,8 @@ def test_zero_lag_after_the_start():
     pad = np.zeros(100)  # 5 s at 20 Hz
 
     def early(tr):
-        out = tr.replace_stats(starttime=tr.stats.starttime - 5.0)
-        return wf.Trace(np.concatenate([pad, tr.data]), out.stats)
+        out = restated(tr, starttime=tr.stats.starttime - 5.0)
+        return obspy.Trace(np.concatenate([pad, tr.data]), out.stats)
 
     shifted = wf.stretching(
         early(reference),
@@ -96,12 +121,12 @@ def test_mismatched_and_bad_traces_warn_and_keep_their_rows():
     reference, current = dvv_traces(dvv=[0.002, 0.002, 0.002, 0.002])
     bad = np.array(current[3].data)
     bad[50] = np.nan
-    current = wf.Stream(
+    current = obspy.Stream(
         [
             current[0],
-            current[1].replace_stats(sampling_rate=40.0),
-            wf.Trace(current[2].data[:-1], current[2].stats),
-            wf.Trace(bad, current[3].stats),
+            restated(current[1], sampling_rate=40.0),
+            obspy.Trace(current[2].data[:-1], current[2].stats),
+            obspy.Trace(bad, current[3].stats),
         ]
     )
     with pytest.warns(
@@ -135,8 +160,8 @@ def test_errors():
         _run("wcc", reference, current, zero_lag="middle")
     with pytest.raises(ValueError, match="zero_lag must be finite"):
         _run("wcc", reference, current, zero_lag=np.nan)
-    still = reference.replace_stats(sampling_rate=0.0)
-    with pytest.raises(ValueError, match=r"a sampling rate of 0\.0 Hz"):
+    still = restated(reference, sampling_rate=-1.0)
+    with pytest.raises(ValueError, match=r"a sampling rate of -1\.0 Hz"):
         _run("wcc", still, current, zero_lag="center")
     with pytest.raises(ValueError, match="n_stretch must be in"):
         _run("stretching", reference, current, n_stretch=2**61)
@@ -291,7 +316,6 @@ def test_wcc_windows_at_the_bound_are_not_fitted():
 def test_testing_pair():
     reference, current = dvv_traces(dvv=[0.01], noise=0.5, correlation=True)
     assert reference.stats.npts == 3201 and len(current) == 1
-    assert isinstance(reference, wf.Trace) and isinstance(current, wf.Stream)
     rms = np.sqrt(np.mean(reference.data**2))
     _, clean = dvv_traces(dvv=[0.01], correlation=True)
     added = current[0].data - clean[0].data

@@ -23,7 +23,7 @@ from isola_helpers import (
     dataset,
     records,
 )
-from shared import slow
+from shared import restated, slow
 
 import seis
 import seis.source.isola as isola
@@ -31,6 +31,7 @@ from seis.core import tables as T
 from seis.core._lanes import lanes
 from seis.core.stations import channel_table
 from seis.warnings import (
+    ChannelSkippedWarning,
     CoarseStoreWarning,
     EventSkippedWarning,
     IllConditionedWarning,
@@ -168,9 +169,7 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
                 sampling_rate=RATE,
                 datum=0.0,
             )
-        model = seis.Stream(spool.to_obspy()).trim(
-            T0 - 20, T0 + 200, pad=True, fill_value=0.0
-        )
+        model = spool.to_obspy().trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
         for a, b in zip(model, data, strict=True):
             assert a.stats.starttime == b.stats.starttime
             scale = np.abs(b.data).max()
@@ -321,9 +320,9 @@ def test_skipped_events_and_poor_fits():
             **(QUICK | dict(depths=[-500.0])),
         )
     rng = np.random.default_rng(0)
-    noisy = seis.Stream(
+    noisy = obspy.Stream(
         [
-            seis.Trace(data=rng.standard_normal(tr.stats.npts) * 1e-9, header=tr.stats)
+            obspy.Trace(data=rng.standard_normal(tr.stats.npts) * 1e-9, header=tr.stats)
             for tr in d.stream
         ]
     )
@@ -660,11 +659,11 @@ def test_noise_covariance_and_receiver_depth():
     given is the one the datum implies."""
     d = dataset()
     rng = np.random.default_rng(3)
-    padded = d.stream.trim(T0 - 120, T0 + 200, pad=True, fill_value=0.0)
+    padded = d.stream.copy().trim(T0 - 120, T0 + 200, pad=True, fill_value=0.0)
     scale = 1e-3 * max(np.abs(tr.data).max() for tr in padded)
-    noisy = seis.Stream(
+    noisy = obspy.Stream(
         [
-            seis.Trace(
+            obspy.Trace(
                 data=tr.data + scale * rng.standard_normal(tr.stats.npts),
                 header=tr.stats,
             )
@@ -676,8 +675,8 @@ def test_noise_covariance_and_receiver_depth():
     np.testing.assert_allclose(tensor_of(fm), TRUTH, atol=0.02 * np.linalg.norm(TRUTH))
     # a station with less noise cuts the others': the warning says how much
     first = noisy[0].stats.station
-    shorter = seis.Stream(
-        [tr.trim(T0 - 110) if tr.stats.station == first else tr for tr in noisy]
+    shorter = obspy.Stream(
+        [tr.slice(T0 - 110) if tr.stats.station == first else tr for tr in noisy]
     )
     with pytest.warns(
         MissingWaveformWarning,
@@ -731,10 +730,8 @@ def test_records_need_one_rate_and_aligned_components():
     d = dataset()
     a = d.stream.select(station="A")
     other = d.stream.select(station="[BCDE]")
-    slow = seis.Stream([a[0].replace_stats(sampling_rate=1.0), *a[1:]])
-    late = seis.Stream(
-        [a[0].replace_stats(starttime=a[0].stats.starttime + 0.3), *a[1:]]
-    )
+    slow = obspy.Stream([restated(a[0], sampling_rate=1.0), *a[1:]])
+    late = obspy.Stream([restated(a[0], starttime=a[0].stats.starttime + 0.3), *a[1:]])
     for bad in (slow, late):
         with pytest.warns(MissingWaveformWarning, match="XX.A"):
             out = isola.moment_tensors(
@@ -896,7 +893,7 @@ def test_records_take_aligned_traces_at_one_position():
     a = dataset().stream.select(station="A")
     z, n, e = (a.select(component=c)[0] for c in "ZNE")
     # an N segment a quarter sample late, first in the list
-    late = n.replace_stats(starttime=n.stats.starttime + 0.25 / n.stats.sampling_rate)
+    late = restated(n, starttime=n.stats.starttime + 0.25 / n.stats.sampling_rate)
     inventory = STATIONS.iloc[:1]
     missing: list[str] = []
     rec = _records([z, late, n, e], inventory, missing)
@@ -945,17 +942,34 @@ def test_patches_spools_and_files_give_the_same_tensor(tmp_path):
     assert np.linalg.norm(want - TRUTH) < 0.02 * np.linalg.norm(TRUTH)
     assert channels == [tr.id for tr in stream]
     other = {"another event": stream[:0], event.resource_id.id: patches}
-    # a log channel as obspy.read() gives it, and one of numbers: not read
-    stats = dict(network="XX", station="A", channel="LOG", sampling_rate=0.0)
-    logs = [obspy.Trace(np.array(x), stats) for x in ([b"a", b"b"], [1, 2])]
-    for given in (seis.spool(stream), patches, other, [*logs, *stream]):
+    for given in (seis.spool(stream), patches, other):
         tensor, ids = result(given)
         np.testing.assert_array_equal(tensor, want)
         assert ids == channels
     # (the times of the file are those of its records, in microseconds)
-    (tensor, ids), (want, channels) = result(path), result(seis.read(path))
+    (tensor, ids), (want, channels) = result(path), result(obspy.read(path))
     np.testing.assert_array_equal(tensor, want)
     assert ids == channels
+
+
+def test_a_log_channel_of_every_event():
+    """One warning for the call names it once."""
+    cat, stream = catalog(3), dataset().stream
+    log = obspy.Trace(np.ones(9), {"station": "A", "channel": "LOG"})
+    log.stats.sampling_rate = 0.0
+    given = {event.resource_id.id: [*stream, log] for event in cat}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = run(cat, STATIONS, given, mode="deviatoric", n_samples=0)
+    said = [w for w in caught if w.category is ChannelSkippedWarning]
+    (message,) = (str(w.message) for w in said)
+    assert message.count(".A..LOG") == 1
+    want = run(catalog(), STATIONS, stream, mode="deviatoric", n_samples=0)[0]
+    for event in out:
+        fm = event.preferred_focal_mechanism()
+        assert tensor_of(fm) == pytest.approx(
+            tensor_of(want.preferred_focal_mechanism())
+        )
 
 
 def test_records_of_a_patch():
@@ -1018,7 +1032,7 @@ def test_gaps_and_the_first_instrument():
     def holed(tr, at):
         data = np.ma.array(tr.data, mask=False)
         data[at : at + 3] = np.ma.masked
-        return seis.Trace(data=data, header=tr.stats)
+        return obspy.Trace(data=data, header=tr.stats)
 
     missing: list[str] = []
     assert _records([holed(z, origin + 20), n, e], inventory, missing) is None
@@ -1028,7 +1042,7 @@ def test_gaps_and_the_first_instrument():
     assert not missing
     np.testing.assert_array_equal(rec.data, _records([z, n, e], inventory, []).data)
     codes = ["BH1", "HHZ", "HHN", "HHE", "BHZ", "BHN", "BHE"]
-    two = [z.replace_stats(channel=code) for code in codes]
+    two = [restated(z, channel=code) for code in codes]
     assert [c for *_, c in _records(two, inventory, []).channels] == codes[1:4]
 
 
@@ -1058,9 +1072,9 @@ def test_records_take_the_covering_segment_and_its_instrument():
 
     d = dataset()
     a = d.stream.select(station="A")
-    buried = seis.Stream([tr.replace_stats(location="10") for tr in a])
-    early = seis.Stream(
-        [tr.slice(T0 - 20, T0 - 5).replace_stats(location="10") for tr in a]
+    buried = obspy.Stream([restated(tr, location="10") for tr in a])
+    early = obspy.Stream(
+        [restated(tr.slice(T0 - 20, T0 - 5), location="10") for tr in a]
     )
     inventory = pd.concat(
         [

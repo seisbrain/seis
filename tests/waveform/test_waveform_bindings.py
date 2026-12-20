@@ -3,12 +3,12 @@ thread-count determinism."""
 
 from __future__ import annotations
 
-import os
 import sys
 from collections import Counter
 
 import numpy as np
 import pytest
+import scipy.signal
 import seis._seis.waveform as rs
 import shared
 from hypothesis import HealthCheck, given, settings
@@ -88,6 +88,12 @@ def test_keep_float32():
         rs.detrend_arrays([x], "demean", keep_float32=False)["arrays"][0].dtype
         == np.float64
     )
+
+
+def test_sums_of_integers_do_not_overflow():
+    x = np.full(1000, 2**30, dtype=np.int32)
+    (out,) = rs.calculus_arrays([x], np.ones(1), "integrate")["arrays"]
+    np.testing.assert_array_equal(out, np.arange(1000) * 2.0**30)
 
 
 def test_other_outputs_are_moved():
@@ -445,45 +451,39 @@ def test_fuzz_inputs_reach_the_success_path():
 SCRIPT = """
 import pickle, sys
 import numpy as np
-from waveform_helpers import stream
-from seis.waveform import from_obspy
-st = from_obspy(stream(40, 3000))
-out = []
-out.append(st.detrend("linear"))
-out.append(st.detrend("polynomial", order=3))
-out.append(st.taper(0.2, type="kaiser", beta=4.0))
-out.append(st.filter("bandpass", freqmin=1.0, freqmax=8.0, zerophase=True))
-out.append(st.differentiate())
-out.append(st.integrate())
-out.append(st.normalize(global_max=True))
-t = st[0].stats.starttime
-out.append(st.trim(t - 1, t + 5, pad=True, fill_value=0.0))
-pieces = st.slice(t, t + 3) + st.slice(t + 2.5, t + 6) + st.slice(t + 7, t + 9)
-out.append(pieces.merge(method=1, fill_value="interpolate",
-                        interpolation_samples=3))
-long = from_obspy(stream(2, 300_000))  # processed in parallel pieces
-out.append(long.normalize())
-out.append(long.taper(0.5))
-out.append(long.detrend("demean"))
-rows = [[(tr.id, tr.stats.starttime.ns, np.asarray(tr.data)) for tr in s] for s in out]
+import seis._seis.waveform as rs
+rng = np.random.default_rng(0)
+def walks(count, npts):
+    steps = rng.normal(size=(count, npts))
+    return [x[: npts - 13 * k] for k, x in enumerate(np.cumsum(steps, axis=1))]
+def kernels(xs):
+    rates = np.full(len(xs), 100.0)
+    yield rs.detrend_arrays(xs, "linear")
+    yield rs.detrend_arrays(xs, "polynomial", order=3)
+    yield rs.taper_arrays(xs, rates, max_percentage=0.2, window="kaiser", beta=4.0)
+    yield rs.filter_arrays(xs, rates, "bandpass", freqmin=1.0, freqmax=8.0)
+    yield rs.calculus_arrays(xs, 1 / rates, "integrate")
+    yield rs.normalize_arrays(xs)
+inputs = walks(40, 3000), walks(2, 300_000)  # (long ones go in parallel pieces)
+rows = [out["arrays"] for xs in inputs for out in kernels(xs)]
 pickle.dump(rows, sys.stdout.buffer)
 """
 
 
 def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[here])
-    assert all(len(rows) > 0 for rows in one)
+    one, _ = run_with_threads(SCRIPT)
+    assert [len(rows) for rows in one] == [40] * 6 + [2] * 6
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
-        "import seis\n"
-        "st = seis.read()\n"
-        "st.filter('bandpass', freqmin=1.0, freqmax=5.0)\n"
-        "st.detrend('linear').taper(0.1).integrate().normalize()\n"
-        "st.merge()\n",
+        "import numpy as np\n"
+        "import seis._seis.waveform as rs\n"
+        "xs = list(np.random.default_rng(0).normal(size=(40, 3000)))\n"
+        "rates = np.full(40, 100.0)\n"
+        "rs.filter_arrays(xs, rates, 'bandpass', freqmin=1.0, freqmax=5.0)\n"
+        "rs.detrend_arrays(xs, 'linear')\n",
         threads=3,
     )
 
@@ -508,3 +508,48 @@ def test_lanczos_resample_is_obspys(step):
     for bad in ((x, 0.5, 2), (x, np.nan, 2), (x, step, len(x) + 1), (x, step, -1)):
         with pytest.raises(ValueError):
             rs.lanczos_resample(*bad)
+
+
+WINDOWS = [
+    *((name, {}) for name in ("hann", "hamming", "boxcar", "triang", "bartlett")),
+    ("blackman", {}),
+    ("blackmanharris", {}),
+    ("nuttall", {}),
+    ("flattop", {}),
+    ("barthann", {}),
+    ("bohman", {}),
+    ("parzen", {}),
+    ("kaiser", {"beta": 6.0}),
+    ("gaussian", {"std": 7.5}),
+    ("general_gaussian", {"p": 1.5, "sig": 9.0}),
+]
+
+
+@pytest.mark.parametrize(("name", "kwargs"), WINDOWS)
+def test_window_values_match_scipy(name, kwargs):
+    for m in (0, 1, 2, 3, 10, 51):
+        for sym in (True, False):
+            ours = rs.window_values(name, m, sym=sym, **kwargs)
+            ref = getattr(scipy.signal.windows, name)(m, sym=sym, **kwargs)
+            np.testing.assert_allclose(ours, ref, rtol=1e-13, atol=1e-15)
+
+
+@pytest.mark.parametrize("corners", [0, 1, 2, 4, 8, 10, 13])
+@pytest.mark.parametrize("kind", ["lowpass", "highpass", "bandpass", "bandstop"])
+@pytest.mark.parametrize("sr", [1.0, 100.0, 1000.0])
+def test_butterworth_sections_match_scipy(corners, kind, sr):
+    fe = sr / 2
+    if kind in ("lowpass", "highpass"):
+        sos, _ = rs.butterworth_sos(kind, sr, freq=0.11 * fe, corners=corners)
+        ref = scipy.signal.iirfilter(
+            corners, 0.11, btype=kind, ftype="butter", output="sos"
+        )
+    else:
+        sos, _ = rs.butterworth_sos(
+            kind, sr, freqmin=0.02 * fe, freqmax=0.4 * fe, corners=corners
+        )
+        ref = scipy.signal.iirfilter(
+            corners, [0.02, 0.4], btype=kind, ftype="butter", output="sos"
+        )
+    assert sos.shape == ref.shape
+    np.testing.assert_allclose(sos, ref, rtol=4e-15, atol=1e-300)

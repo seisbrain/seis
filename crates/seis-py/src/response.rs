@@ -4,8 +4,8 @@
 //! Responses arrive as columns (see [`parse_responses`]), built by
 //! ``seis.inventory`` from ObsPy ``Response`` objects; trace data arrive
 //! as a list of arrays as in ``seis._seis.waveform``. Every call checks
-//! all its inputs before it computes anything, so a failing call changes
-//! no array, even in place. Results do not depend on the number of threads.
+//! all its inputs before it computes anything. Results do not depend on the
+//! number of threads.
 
 use numpy::ndarray::{Array2, ArrayView1, Ix1, s};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyUntypedArrayMethods};
@@ -21,8 +21,7 @@ use seis_response::model::{
 };
 use seis_response::plan::{Options, Output};
 use seis_response::spectrum::{Diagnostics, check_size, spectra};
-use seis_response::units::Unit;
-use seis_waveform::par::pieces_mut;
+use seis_response::units::{Motion, Unit};
 
 use crate::common::{MAX_ROWS, Strings, array_arg, limit, slice, value_error, view};
 use crate::waveform::{Opts, Work, detach_if, parallel, result, run, untyped};
@@ -477,49 +476,24 @@ fn remove_response_arrays<'py>(
     Ok(out)
 }
 
-/// ``Trace.remove_sensitivity``: each array divided by ``divisors[i]``
-/// (numpy's ``data / value``: float32 stays float32, integers become
-/// float64), as new arrays. Returns ``{"arrays": [...]}``.
+/// The motion of the ground that ``units`` are of (``"displacement"``,
+/// ``"velocity"`` or ``"acceleration"``), and what takes it to m, m/s or
+/// m/s² (1e-9 for ``"NM/S"``); None for other units.
 #[pyfunction]
-#[pyo3(signature = (arrays, divisors, *, _debug_input_addresses=false))]
-fn divide_arrays<'py>(
-    py: Python<'py>,
-    arrays: Vec<Bound<'py, PyAny>>,
-    divisors: &Bound<'py, PyAny>,
-    _debug_input_addresses: bool,
-) -> PyResult<Bound<'py, PyDict>> {
-    let divisors = array_arg::<f64, Ix1>(divisors, "divisors")?;
-    let divisors = view(&divisors, "divisors")?;
-    check_len("divisors", divisors.len(), arrays.len())?;
-    let (list, _, seen) = run(
-        py,
-        &arrays,
-        Opts {
-            keep_float32: true,
-            addresses: _debug_input_addresses,
-            splits: true,
-        },
-        |_, _| Ok(()),
-        |i, w: &mut Work<'_>| {
-            // numpy divides float32 data by the divisor rounded to float32;
-            // float64 division of the float32 operands rounded to float32
-            // is that quotient exactly (53 >= 2 * 24 + 2 bits).
-            let d = if w.is_f32() {
-                f64::from(divisors[i] as f32)
-            } else {
-                divisors[i]
-            };
-            pieces_mut(w.data(), |_, part| part.iter_mut().for_each(|x| *x /= d));
-            Ok(())
-        },
-    )?;
-    result(py, list, seen)
+fn ground_motion(units: Option<&str>) -> Option<(&'static str, f64)> {
+    let unit = Unit::parse(units);
+    let name = match unit.motion().filter(|_| unit.ground)? {
+        Motion::Displacement => "displacement",
+        Motion::Velocity => "velocity",
+        Motion::Acceleration => "acceleration",
+    };
+    Some((name, 1.0 / unit.scale))
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(ground_motion, m)?)?;
     m.add_function(wrap_pyfunction!(response_spectra, m)?)?;
     m.add_function(wrap_pyfunction!(remove_response_arrays, m)?)?;
-    m.add_function(wrap_pyfunction!(divide_arrays, m)?)?;
     m.add_class::<PyRemoval>()?;
     Ok(())
 }

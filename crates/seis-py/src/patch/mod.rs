@@ -501,17 +501,20 @@ impl PyPatch {
         Ok(self.patch.update_attrs(changes).map_err(raised)?.into())
     }
 
-    /// What `run` makes of the samples, as an array of float64 of the same
-    /// shape, with these attrs. On the lazy backend it is called when they
+    /// What `run` makes of the samples, as an array of the same shape and of
+    /// `dtype`, with these attrs. On the lazy backend it is called when they
     /// are first used, on any thread; `step` is what an error calls it then.
     fn computed(
         &self,
         py: Python<'_>,
         step: &str,
         attrs: &Bound<'_, PyDict>,
+        dtype: &str,
         run: Py<PyAny>,
     ) -> PyResult<PyPatch> {
         let attrs = values::attrs_in(attrs)?;
+        let dtype = engine::native(dtype)
+            .ok_or_else(|| value_error(format!("{dtype:?} is no dtype of samples")))?;
         let run = move |data: &Data| {
             let made = |py: Python<'_>| {
                 let made = run.bind(py).call1((values::data_out(py, data)?,))?;
@@ -520,7 +523,7 @@ impl PyPatch {
             Python::attach(made).map_err(engine::carrying)
         };
         let coords = self.patch.coords().clone();
-        let make = || (self.patch).computed(step, coords, attrs, engine::float64(), run);
+        let make = || (self.patch).computed(step, coords, attrs, dtype, run);
         Ok(detach_serial(py, |_| make()).map_err(raised)?.into())
     }
 
@@ -568,15 +571,16 @@ fn simplest_fraction(x: f64) -> PyResult<(i128, i128)> {
     found.ok_or_else(|| value_error(format!("{x} is no fraction")))
 }
 
-/// What turns a number of `units` into metres, None for units of no length.
+/// What turns a number of some units into one of others, None where they
+/// measure different things; a number without units is one of the others.
 #[pyfunction]
-fn metres(units: Option<&str>) -> Option<f64> {
-    engine::scale(units, Some("m"))
+fn scale(units: Option<&str>, to: &str) -> Option<f64> {
+    engine::scale(units, Some(to))
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(
-        m; source_ids, same_units, simplest_fraction, metres, read_codes, read_lanes, equal_rates,
+        m; source_ids, same_units, simplest_fraction, scale, read_codes, read_lanes, equal_rates,
         of_patch
     );
     m.add("SAME_RATE", engine::SAME_RATE)?;

@@ -37,16 +37,16 @@ def test_every_import_form(project):
         (7, "seis.pick"),
         (8, "seis.locate.nonlinloc.locate"),
         (9, "seis.source.hash"),
-        (10, "seis.waveform.read"),
+        (10, "seis.waveform.cluster"),
         (14, "seis.locate.hypoinverse.locate"),
         (15, "seis.source.hash.focal_mechanisms"),  # import seis, full name
         (16, "seis.locate.nonlinloc.travel_time_grids"),
         (17, "seis.pick.filterpicker"),
         (18, "seis.locate.nonlinloc.locate"),
         (19, "seis.source.hash.takeoff_table"),  # the star import
-        (20, "seis.waveform.read"),
-        (21, "seis.read"),  # the method called on its result is not followed
-        (22, "seis.Stream"),
+        (20, "seis.waveform.cluster"),
+        (21, "seis.spool"),  # the method called on its result is not followed
+        (22, "seis.Spool"),
         (23, "obspy.read"),
         (24, "seis.locate.hypoinverse"),
         (25, "seis.locate.hypoinverse.locate"),  # through alias = hypo
@@ -99,18 +99,18 @@ def test_flow(project):
     assert uses_of(project, "flow.py") == {
         (3, "seis"),
         (4, pick),
-        (6, "seis.Trace"),  # an annotation alone
+        (6, "seis.Patch"),  # an annotation alone
         (7, pick),
         (8, f"{pick}.baer"),  # q: object = seis.pick
         (9, pick),
         (9, "seis.waveform"),
         (10, f"{pick}.ar_aic"),  # unpacked
-        (11, "seis.waveform.read"),
+        (11, "seis.waveform.cluster"),
         (16, pick),
         (17, f"{pick}.baer"),
-        (22, "seis.Stream"),  # matched classes and values
-        (22, "seis.Trace"),
-        (24, "seis.waveform.Trace"),
+        (22, "seis.Spool"),  # matched classes and values
+        (22, "seis.Patch"),
+        (24, "seis.waveform.CHANNELS"),
         (31, pick),
         (35, f"{pick}.baer"),  # bound before the break
         (39, f"{pick}.baer"),  # a function in a branch sees the later import
@@ -118,10 +118,10 @@ def test_flow(project):
         (43, pick),
         (48, f"{pick}.baer"),  # comprehensions and lambdas skip the class body
         (49, f"{pick}.ar_aic"),
-        (57, "seis.Stream"),
+        (57, "seis.Spool"),
         (62, pick),
         (65, f"{pick}.baer"),  # bound in the try before the raise
-        (67, "seis.read"),
+        (67, "seis.spool"),
         (72, pick),
         (74, f"{pick}.baer"),  # bound before the continue
         (78, pick),
@@ -250,7 +250,7 @@ def test_unreadable_notebooks_are_reported(tmp_path, text):
 
 def test_unreadable_files_are_reported(tmp_path):
     deep = tmp_path / "deep.py"
-    deep.write_text("import seis\nx = " + " + ".join(["seis.read"] * 5000) + "\n")
+    deep.write_text("import seis\nx = " + " + ".join(["seis.spool"] * 5000) + "\n")
     found, errors = _scan.scan_file(deep)
     assert found == [] and errors == [(str(deep), "nested too deeply to analyse")]
     found, errors = _scan.scan_file(tmp_path / "gone.py")

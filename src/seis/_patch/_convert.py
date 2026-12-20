@@ -10,6 +10,7 @@ import numpy as np
 
 from seis._patch._coords import Coord, _of_grid, get_coord
 from seis._seis import patch as _bindings
+from seis.warnings import ChannelSkippedWarning
 
 #: ObsPy's name of each code and the coordinate that holds it, as the
 #: readers of miniSEED and SAC name them.
@@ -19,6 +20,9 @@ CODES = {
     "location": "location",
     "channel": "seed_channel",
 }
+
+#: The units of each motion of the ground, as patches state them.
+MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
 
 #: What says where `seis.waveform.trim_to()` cut a window: the coordinates of
 #: a patch, and the entries of ``stats.window`` of a trace.
@@ -147,7 +151,8 @@ def from_xarray(cls, array):
 
 def channels(patch, what: str):
     """The codes of each channel of a patch by ObsPy's names, and the evenly
-    sampled time. ``what`` asks, in errors."""
+    sampled time; `rows()` gives the samples of each. ``what`` asks, in
+    errors."""
     others = tuple(dim for dim in patch.dims if dim != "time")
     if "time" not in patch.dims or len(others) > 1:
         raise ValueError(
@@ -170,6 +175,11 @@ def channels(patch, what: str):
     return _bindings.read_codes(patch._raw), time
 
 
+def rows(patch) -> np.ndarray:
+    """The samples of a patch, one row for each of its `channels()`."""
+    return np.atleast_2d(patch.transpose(..., "time").data)
+
+
 def start(time):
     """The first of these times, which do not decrease, as ObsPy's."""
     return import_obspy().UTCDateTime(ns=int(time.min().astype("i8")))
@@ -178,7 +188,6 @@ def start(time):
 def to_obspy(patch):
     obspy = import_obspy()
     header, time = channels(patch, "to_obspy")
-    rows = np.atleast_2d(patch.transpose(..., "time").data)
     header["sampling_rate"] = float(1 / time.step_exact)
     if len(time):
         header["starttime"] = start(time)
@@ -188,7 +197,7 @@ def to_obspy(patch):
             continue
         labels = coord.values
         if dim == "distance":
-            metres = _bindings.metres(coord.units)
+            metres = _bindings.scale(coord.units, "m")
             if metres is None:
                 raise ValueError(f"to_obspy: distance is in {coord.units}, no length")
             labels = labels * metres
@@ -202,7 +211,7 @@ def to_obspy(patch):
         windows = zip(times, *labels, strict=True)
         header["window"] = [dict(zip(names, w, strict=True)) for w in windows]
     traces = []
-    for k, row in enumerate(rows):
+    for k, row in enumerate(rows(patch)):
         own = {n: v[k] if isinstance(v, list) else v for n, v in header.items()}
         traces.append(obspy.Trace(data=np.array(row), header=own))
     return obspy.Stream(traces)
@@ -229,11 +238,56 @@ def _are_times(coord: Coord) -> bool:
     return coord.dtype.kind == "M" and not np.isnat(coord.values).any()
 
 
+def patches_of(cls, stream, skipped: list[str]) -> list:
+    """A patch for each trace of a stream (or a trace), or for each stretch
+    between the gaps (masked samples) of one, at the times of the trace. The
+    ids of log channels go to ``skipped``."""
+    obspy = import_obspy()
+    patches = []
+    for trace in [stream] if isinstance(stream, obspy.Trace) else stream:
+        if trace.data.dtype.kind in "SU" or trace.stats.sampling_rate == 0:
+            skipped.append(trace.id)
+            continue
+        samples, gappy = trace.data, np.ma.isMaskedArray(trace.data)
+        if gappy:
+            stats, trace = trace.stats, obspy.Trace(samples.data)
+            trace.stats = stats  # (a copy can round the rate in its last digit)
+        try:
+            patch = cls.from_obspy(trace)
+        except ValueError as e:
+            why = str(e).removeprefix("from_obspy: ")
+            raise ValueError(f"from_obspy: {trace.id}: {why}") from None
+        if not gappy:
+            patches.append(patch)
+            continue
+        for part in np.ma.flatnotmasked_contiguous(samples):
+            patches.append(patch.select(time=(part.start, part.stop), samples=True))
+    return patches
+
+
+def warn_skipped(skipped: list[str]) -> None:
+    """One warning for what `patches_of()` left out."""
+    if skipped:
+        from seis.core import _warn  # (it imports pandas)
+
+        _warn.warn_events(
+            ChannelSkippedWarning,
+            "left out: text, or a sampling rate of 0 Hz, as log channels have",
+            skipped,
+            noun="channel(s)",
+        )
+
+
 def from_obspy(cls, obj):
     obspy = import_obspy()
     traces = [obj] if isinstance(obj, obspy.Trace) else list(obj)
     if not traces:
         raise ValueError("from_obspy: the stream is empty")
+    if any(np.ma.isMaskedArray(trace.data) for trace in traces):
+        raise ValueError(
+            "from_obspy: a trace has gaps (masked samples); seis.Spool.from_obspy() "
+            "makes a patch of each part between them"
+        )
     first = traces[0].stats
     shared = _shared(traces[0])
     for trace in traces[1:]:
@@ -257,18 +311,19 @@ def from_obspy(cls, obj):
         labels = np.array([window[name] for window in windows])
         coords[name] = get_coord(labels, units="s" if name == "offset" else None)
     coords = {name: ("channel", labels) for name, labels in coords.items()}
-    time = time_grid(first.starttime.ns, first.sampling_rate, first.npts)
+    time = time_grid(first.starttime.ns, first.sampling_rate, data.shape[1])
     dims = {"channel": np.arange(len(traces)), "time": time}
     return cls(data, coords | dims, ("channel", "time"), attrs)
 
 
 def _shared(trace) -> dict:
     """What the traces of one patch have in common. (ObsPy's times compare
-    equal within a microsecond, so the start is in nanoseconds.)"""
+    equal within a microsecond, so the start is in nanoseconds; and a trace
+    made with the header of another keeps the ``npts`` of that one.)"""
     return {
         "starttime": trace.stats.starttime.ns,
         "sampling_rate": trace.stats.sampling_rate,
-        "npts": trace.stats.npts,
+        "npts": len(trace.data),
         "dtype": trace.data.dtype,
         "window": list(_window(trace.stats)),
     }

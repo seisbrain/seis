@@ -61,6 +61,16 @@ def noise(n: int, seed: int = 0) -> np.ndarray:
     return np.random.default_rng(seed).standard_normal(n).astype("f4")
 
 
+def stretch(data, rate, *, start=0.0, code="XX.A..HHZ") -> seis.Patch:
+    """A patch that states ``rate`` (Hz), ``start`` s after `T0`."""
+    return seis.Patch.from_timeseries(
+        data,
+        start=np.datetime64((T0 + start).ns, "ns"),
+        step=1 / rate,
+        channel=code,
+    ).update_attrs(sample_rate=rate)
+
+
 def steps(spool) -> set:
     return {patch.get_coord("time").step_exact for patch in spool}
 
@@ -127,17 +137,12 @@ class TestChunk:
 
     def test_measured_rates(self):
         """A digitizer that measures its rate states it record by record:
-        these are of one file of 2000. Whatever the other channels state, the
-        records of one join, and its rate is the one that most have."""
+        these are of one file of 2000. The records of a channel join, and its
+        rate is the one that most have."""
         one = (20.0, 19.999956130981445, 19.999975204467773, 20.0)
         others = (20.000026702880859, 19.999956130981445)
         parts = [
-            seis.Patch.from_timeseries(
-                noise(1000, k),
-                start=np.datetime64(T0.ns, "ns") + np.timedelta64(50 * k, "s"),
-                step=1 / rate,
-                channel=code,
-            ).update_attrs(sample_rate=rate)
+            stretch(noise(1000, k), rate, start=50.0 * k, code=code)
             for code, rates in (("XX.A..BHZ", one), ("XX.B..BHZ", others))
             for k, rate in enumerate(rates)
         ]
@@ -147,6 +152,33 @@ class TestChunk:
         assert list(channels["sampling_rate"]) == [20.0, 19.999956130981445]
         assert list(channels["n_records"]) == [4, 2]
         assert len(spool.get_gaps()) == 0
+
+    @pytest.mark.parametrize("other", [99.9995, 100.0, 100.0012])
+    def test_the_rates_of_another_channel(self, other):
+        """They do not decide what is one rate in this one."""
+        parts = [
+            stretch(noise(2000), 100.0),
+            stretch(noise(2000), 100.0008, start=20.0),
+            stretch(noise(2000), other, code="XX.B..HHZ"),
+        ]
+        shapes = [p.shape for p in seis.Spool(parts).chunk(time=None)]
+        assert sorted(shapes) == [(1, 2000), (1, 4000)]
+
+    def test_patches_without_codes(self):
+        """Each keeps the rate that it states, but for its last digits."""
+        parts = [
+            seis.Patch(
+                noise(1000),
+                {"time": stretch(noise(1000), rate, start=s).coords["time"]},
+                ("time",),
+                {"sample_rate": rate},
+            )
+            for rate, s in ((1000.0, 0.0), (500.0, 100.0), (500.001, 102.0))
+        ]
+        joined = seis.Spool(parts).chunk(time=None)
+        assert [p.shape for p in joined] == [(1000,), (2000,)]
+        assert [p.attrs["sample_rate"] for p in joined] == [1000.0, 500.0]
+        assert _lanes.lanes(joined).rate.tolist() == [1000.0, 500.0]
 
 
 class TestStatedRate:
@@ -349,3 +381,12 @@ class TestComponents:
         assert found.attrs["sampling_rate"] == 100.0
         assert (found["cc"].values > 0.9).all()
         assert len(wf.trim_to(spool, found, pre=-1.0, post=50.0)) == 4
+
+    @pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (2, 1, 0)])
+    def test_cluster_whatever_the_order(self, order):
+        """The second rate is as good as each of the others, which are not as
+        good as one another."""
+        parts = [stretch(noise(500), 100.0 + 0.0008 * k) for k in order]
+        with pytest.raises(ValueError, match="must share one sampling rate"):
+            wf.cluster(seis.Spool(parts))
+        assert wf.cluster(seis.Spool(parts[:2])).sizes["trace"] == 2

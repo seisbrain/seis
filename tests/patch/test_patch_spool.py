@@ -616,7 +616,7 @@ class TestFiles:
         with pytest.raises(ValueError, match="is a directory, which goes alone"):
             seis.spool([tmp_path])
         (tmp_path / "text.txt").write_text("not a waveform")
-        with pytest.raises(se.FormatError, match=r"text\.txt.*seis\.read\(path\)"):
+        with pytest.raises(se.FormatError, match=r"text\.txt.*obspy\.read\(path\)"):
             seis.spool(tmp_path / "text.txt")
 
 

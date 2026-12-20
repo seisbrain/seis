@@ -10,19 +10,19 @@ SeisBench [@woollam2022seisbench], the PyPI package `seisbench` (tested with 0.1
 
 ## What seis does
 
-seis does not port or run the models: SeisBench and PyTorch do. `seis.pick.seisbench` converts SeisBench's output to seis's tables and streams, and `pick()` and `characteristic()` call `classify()` and `annotate()` with the keywords given. SeisBench is optional and imported only by those two calls; `import seis` never imports SeisBench or PyTorch. The conversions read the objects' attributes and need no SeisBench.
+seis does not port or run the models: SeisBench and PyTorch do. `seis.pick.seisbench` converts SeisBench's output to seis's tables and spools, and `pick()` and `characteristic()` call `classify()` and `annotate()` with the keywords given. SeisBench is optional and imported only by those two calls; `import seis` never imports SeisBench or PyTorch. The conversions read the objects' attributes and need no SeisBench.
 
 `seis.associate.octo.compat.OctoAssociator.associate_seisbench()` keeps its own conversion to PyOcto's table, as PyOcto 0.2.2 makes it.
 
-## seis streams
+## What SeisBench is given
 
-SeisBench filters, resamples and merges the stream it is given with ObsPy's methods, in place. seis's versions of these methods return a new stream instead, so SeisBench would skip that preprocessing on a seis Stream: at 200 Hz, PhaseNet's `annotate` then fails, finding the traces still at 200 Hz after its resampling. `pick()` and `characteristic()` therefore hand SeisBench a plain ObsPy Stream with writable copies of the data (`seis.waveform.to_obspy`), since seis's trace data is read-only. Call a model directly on `seis.waveform.to_obspy(st)`, not on a seis Stream.
+SeisBench changes the stream it is given: it filters, resamples and merges it in place. `pick()` and `characteristic()` hand it an ObsPy stream of their own, with copies of the samples, so that the waveforms you pass stay as they are. To call a model directly, pass `spool.to_obspy()`.
 
 ## Validation
 
 With `pytest --oracle` and `seisbench==0.13.0` on CPU PyTorch, PhaseNet's `original` weights on synthetic records of four events at ten stations (`seis.examples.make_source()` with 3% noise):
 
-- `pick()` equals `picks_table(model.classify(...).picks)` and `characteristic()` equals `model.annotate()` sample for sample, for ObsPy and seis streams.
+- `pick()` equals `picks_table(model.classify(...).picks)` and `characteristic()` equals `model.annotate()` sample for sample, for spools and for ObsPy's streams.
 - At thresholds of 0.1 PhaseNet picks 39 of the 40 P and 39 of the 40 S arrivals, all within 0.2 s of the true times (about 0.08 s early on these pulses); Octo associates them into the four events.
 - EQTransformer's detections convert one row each.
 

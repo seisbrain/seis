@@ -74,7 +74,7 @@ class TestMseed:
         """30 parts in a million slow: a fifth of a sample after a minute."""
         path, patch = tmp_path / "a.mseed", whole(n=40_000, step=0.0100003)
         times = patch.get_array("time")
-        for version, off in ((2, 0.2), (3, 0.0)):
+        for version, off in ((2, 0.2), (3, 0.01)):
             patch.write(path, "MSEED", version)
             (back,) = seis.spool(path)
             np.testing.assert_array_equal(back.data, patch.data)

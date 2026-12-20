@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 import numpy as np
 
-from seis._patch import _convert, _response, _write
+from seis._patch import _convert, _write
 from seis._patch._coords import Coord, Coords, _named
 from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
@@ -79,7 +79,8 @@ class Patch(Processing):
     _coords: Coords | None
 
     def __init__(self, data, coords, dims, attrs=None):
-        if isinstance(data, np.ma.MaskedArray):
+        rows = data if isinstance(data, list | tuple) else [data]
+        if any(map(np.ma.isMaskedArray, rows)):
             raise ValueError("data: masked samples are not supported; fill them first")
         data = np.asarray(data)
         dims = (dims,) if isinstance(dims, str) else tuple(dims)
@@ -264,8 +265,59 @@ class Patch(Processing):
         -------
         Patch
             The patch with the new attrs, over the same samples.
+
+        Raises
+        ------
+        ValueError
+            For the name of a coordinate, such as ``station``, whose labels an
+            attr does not change.
         """
+        for name in attrs:
+            if name in self.coords:
+                on = ", ".join(self.coords.dim_map[name]) or "the patch"
+                raise ValueError(
+                    f"update_attrs: {name} is a coordinate of {on}, not an attr: "
+                    "make a new patch, seis.Patch(data, coords, dims, attrs), or "
+                    "change it in the ObsPy stream of patch.to_obspy()"
+                )
         return Patch._of(self._raw.update_attrs(attrs))
+
+    def update(self, data) -> Patch:
+        """
+        Put other samples in the place of these.
+
+        Parameters
+        ----------
+        data : array_like
+            The samples, of the shape of the patch. Make them of `data`, which
+            is read-only itself.
+
+        Returns
+        -------
+        Patch
+            The new samples with the coordinates and the attrs of this patch:
+            also its ``data_units``, which `update_attrs()` changes.
+
+        Raises
+        ------
+        ValueError
+            For samples of another shape, whose coordinates are not known.
+
+        Examples
+        --------
+        ```python
+        clipped = patch.update(data=np.clip(patch.data, -1e-3, 1e-3))
+        ```
+        """
+        if np.shape(data) != self.shape:
+            raise ValueError(
+                f"data: shape {np.shape(data)} for a patch of {self.shape}; give "
+                "samples of another shape their coordinates with "
+                "seis.Patch(data, coords, dims, attrs)"
+            )
+        # (`data_id` names the samples there were)
+        attrs = {name: v for name, v in self.attrs.items() if name != "data_id"}
+        return Patch(data, self.coords, self.dims, attrs)
 
     def load(self) -> Patch:
         """
@@ -293,8 +345,8 @@ class Patch(Processing):
     def _run(self, step: _bindings.Step) -> Patch:
         return Patch._of(self._raw.run(step))
 
-    def _without_response(self, *args, **kwargs) -> Patch:
-        (patch,) = _response.remove_response([self], *args, **kwargs)
+    def _of_channels(self, step: Callable, *args, **kwargs) -> Patch:
+        (patch,) = step([self], *args, **kwargs)
         return patch
 
     def write(self, path, file_format: str, file_version=None, **options) -> None:
@@ -309,8 +361,8 @@ class Patch(Processing):
         an error that says so, unless an option rounds it. A file that is
         there is replaced, only once the new one is complete.
 
-        The times of a clock that drifted are exact in version 3 of miniSEED;
-        read back from version 2, they can be up to a fifth of a sample off.
+        The times of a clock that drifted are read back within a fifth of a
+        sample from miniSEED 2, and closer from version 3.
 
         Parameters
         ----------
@@ -516,9 +568,9 @@ class Patch(Processing):
         ----------
         trace : obspy.Trace or obspy.Stream
             The trace, or a stream whose traces all have the same start,
-            sampling rate, number of samples and dtype. The samples are
-            copied, unless one trace's are read-only (those of
-            `seis.read()`).
+            sampling rate, number of samples and dtype, and no gaps (masked
+            samples): `seis.Spool.from_obspy()` divides traces at theirs. The
+            samples are copied, unless those of a single trace are read-only.
 
         Returns
         -------

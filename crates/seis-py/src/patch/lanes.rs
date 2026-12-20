@@ -96,6 +96,19 @@ pub(super) fn codes_along(patch: &Patch, on: &[String]) -> Result<[Vec<String>; 
     Ok(out)
 }
 
+/// What an error calls patch `k` of a spool: its place, and the id of its
+/// first channel, if it has codes.
+fn called(k: usize, patch: &Patch) -> String {
+    let first = |codes: [Vec<String>; 4]| {
+        let of = codes.iter().map(|c| c.first().map_or("", String::as_str));
+        of.collect::<Vec<_>>().join(".")
+    };
+    match codes(patch).map(first) {
+        Ok(id) if id != "..." => format!("patch {k} ({id})"),
+        _ => format!("patch {k}"),
+    }
+}
+
 /// The codes of each channel of a patch, by name, as lists of ``str``.
 #[pyfunction]
 pub(super) fn read_codes<'py>(py: Python<'py>, patch: &PyPatch) -> PyResult<Bound<'py, PyDict>> {
@@ -290,7 +303,7 @@ pub(super) fn read_lanes<'py>(
         let mut found = Lanes::default();
         for (k, patch) in spool.patches()?.iter().enumerate() {
             let added = found.add(patch, lags);
-            added.map_err(|what| value_error(format!("patch {k}: {what}")))?;
+            added.map_err(|what| value_error(format!("{}: {what}", called(k, patch))))?;
         }
         let codes = std::mem::take(&mut found.codes).map(|codes| unlocked.text(codes));
         Ok::<_, PyErr>((found, codes))

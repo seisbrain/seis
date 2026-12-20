@@ -98,10 +98,9 @@ def test_channel_indices_are_read_with_their_strides():
     doc = parsed(document(network("XX", station("AAA", channels))))
     idx = np.array([1, 0, 2], dtype=np.int64)[::-1]
     assert not idx.flags.c_contiguous
-    assert doc.sensitivities(idx) == [3.0, 1.0, 2.0]
-    assert doc.sensitivities(np.array([[0, 1], [2, 0]])[:, 1]) == [2.0, 1.0]
+    assert doc.response_columns(idx)["sensitivity"].tolist() == [3.0, 1.0, 2.0]
     with pytest.raises(TypeError):
-        doc.sensitivities(np.array([0.0]))
+        doc.response_columns(np.array([0.0]))
 
 
 @pytest.mark.parametrize(
@@ -111,7 +110,7 @@ def test_channel_indices_are_read_with_their_strides():
         (lambda d: d.fragment("station", -1), "station index -1 out of range"),
         (lambda d: d.fragment("network", 5), "network index 5"),
         (lambda d: d.fragment("thing", 0), "unknown part"),
-        (lambda d: d.sensitivities(np.array([7])), "channel index 7"),
+        (lambda d: d.sensitivity(7), "channel index 7"),
         (lambda d: d.response_columns(np.array([3])), "no response seis compiles"),
         (lambda d: d.response_columns(np.array([-2])), "channel index -2"),
         (lambda d: d.lookup(["A.B.C.D"], [1, 2]), "1 ids for 2 times"),

@@ -14,7 +14,7 @@ __all__ = ["every", "warn", "warn_diagnostics"]
 
 def every(ids: Sequence[str]) -> str:
     """``ids`` (in order, each once), as one name or a count and every name:
-    an error names every trace that lacks a response."""
+    an error names every channel that lacks a response."""
     ids = list(dict.fromkeys(ids))
     if len(ids) == 1:
         return ids[0]

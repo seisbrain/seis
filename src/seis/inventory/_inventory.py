@@ -37,7 +37,7 @@ import sys
 import threading
 import types
 import warnings
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from pathlib import PurePath
 from typing import Any
 
@@ -109,9 +109,10 @@ class RustResponse:
         self.source = source
         self.index = index
 
-    def sensitivity(self) -> float | None:
-        """The overall sensitivity value (``None`` without one)."""
-        return self.source.doc.sensitivities(np.array([self.index]))[0]
+    def sensitivity(self) -> tuple[float | None, str | None]:
+        """The overall sensitivity and its input units (each ``None`` where
+        the file gives none)."""
+        return self.source.doc.sensitivity(self.index)
 
 
 class _Source:
@@ -423,18 +424,14 @@ class _View:
             )
         return types.SimpleNamespace(networks=networks)
 
-    def finder(self, traces: list):
-        """``find(i, key, t)``: the responses matching trace ``i`` (SEED id
+    def finder(self, channels: Sequence[Any]):
+        """``find(i, key, t)``: the responses matching channel ``i`` (SEED id
         ``key``, start ``t``) in inventory order, as ``resolve`` in
         ``seis.inventory._compile`` matches them."""
         src = self.source
-        fast = [
-            i
-            for i, tr in enumerate(traces)
-            if tr.stats.starttime.precision == 6 and tr.id.count(".") == 3
-        ]
+        coded = [i for i, one in enumerate(channels) if one.id.count(".") == 3]
         res = src.doc.lookup(
-            [traces[i].id for i in fast], [traces[i].stats.starttime._ns for i in fast]
+            [channels[i].id for i in coded], [channels[i].start._ns for i in coded]
         )
         flat, offsets = res["channels"].tolist(), res["offsets"].tolist()
         members = self.members()
@@ -444,7 +441,7 @@ class _View:
                 for c in flat[offsets[k] : offsets[k + 1]]
                 if (members is None or c in members) and c not in src.channels
             ]
-            for k, i in enumerate(fast)
+            for k, i in enumerate(coded)
         }
 
         def matches(cha, t) -> bool:
@@ -454,24 +451,15 @@ class _View:
             )
 
         def find(i: int, key: tuple, t) -> list:
-            if len(key) != 4:
+            if i not in rows:  # (a code with a dot in it)
                 return []
-            found = rows.get(i)
-            if found is None:
-                # Not at microsecond precision: by the objects themselves.
-                found = [
-                    c
-                    for c in sorted(self._with_codes(key))
-                    if matches(src.channel(c), t)
-                ]
-            else:
-                # (Channels handed out since are matched by their objects.)
-                handed = [
-                    c
-                    for c in src.handed_with(key)
-                    if (members is None or c in members) and matches(src.channels[c], t)
-                ]
-                found = sorted({c for c in found if c not in src.channels} | {*handed})
+            # (Channels handed out since are matched by their objects.)
+            handed = [
+                c
+                for c in src.handed_with(key)
+                if (members is None or c in members) and matches(src.channels[c], t)
+            ]
+            found = sorted({c for c in rows[i] if c not in src.channels} | {*handed})
             return [src.response(c) for c in found]
 
         return find

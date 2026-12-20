@@ -4,9 +4,7 @@ stream in place, on a fresh copy made before each repetition (not timed);
 seis's return a new spool and leave the input unchanged. Two steps do not do
 the same at the edges: `seis.Spool.pass_filter()` also pads the ends before it
 filters, and at a gap `seis.Spool.chunk()` keeps the pieces apart, where
-ObsPy's ``merge()`` joins them with masked samples.
-``crates/seis-waveform/benches`` times more of ObsPy's methods with these
-generators."""
+ObsPy's ``merge()`` joins them with masked samples."""
 
 from __future__ import annotations
 
@@ -74,7 +72,7 @@ def pieces(st: obspy.Stream) -> obspy.Stream:
 
 
 def methods(st: obspy.Stream) -> dict[str, tuple[str, tuple, dict]]:
-    """Name to ``(method, args, kwargs)`` of the timed `Stream` methods."""
+    """Name to ``(method, args, kwargs)`` of the methods timed on ObsPy's stream."""
     t = st[0].stats.starttime
     end = st[0].stats.endtime
     return {

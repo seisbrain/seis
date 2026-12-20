@@ -20,13 +20,12 @@ from seis._patch._convert import WINDOW
 from seis._seis import patch as _patch
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import _lanes, _warn
+from seis.core import _arrays, _lanes, _warn
 from seis.core._checks import require_columns
 from seis.core._params import Defaults
 from seis.core.select import phase_kind, phase_picks
 from seis.core.tables import conform, to_tables
 from seis.warnings import MissingWindowWarning
-from seis.waveform._xcorr import _array_traces
 
 CLUSTER_DEFAULTS = Defaults(_xcorr.CLUSTER_DEFAULTS)
 """Defaults of the keywords of `cluster()` and `cluster_arrays()`."""
@@ -148,7 +147,7 @@ def cluster_arrays(
     """
     params = CLUSTER_DEFAULTS.collect(locals(), tuple(CLUSTER_DEFAULTS))
     _xcorr.check_cluster_params(**params)
-    arrays = _array_traces(data)
+    arrays = _arrays.traces(data)
     rate = np.asarray(sampling_rate, dtype=np.float64)
     rate = np.full(len(arrays), float(rate)) if rate.ndim == 0 else rate
     start = np.zeros(len(arrays)) if starttime is None else starttime
@@ -229,8 +228,8 @@ def cluster(
 
         - Coordinates: ``trace`` and ``other`` (positions 0 to ``n - 1``,
           which keep duplicate traces apart), ``seed_id``, ``starttime``
-          (datetime64[ns]) and ``patch`` (the place of the patch or trace
-          among those given, from 0) on ``trace``; ``entry``:
+          (datetime64[ns]) and ``patch`` (the place of the patch in
+          ``seis.spool(stream)``, from 0) on ``trace``; ``entry``:
           ``cluster_1``, ``cluster_2``, ``distance``, ``count``.
         - ``cc``, ``lag``, ``status`` (``trace``, ``other``): each pair's
           peak correlation coefficient, its lag (s, the delay of trace
@@ -314,12 +313,12 @@ def cluster(
     import seis.waveform as wf
 
     t = np.arange(800) / 100.0
-    st = seis.Stream([
-        seis.Trace(np.exp(-((t - at) * 8) ** 2) * np.cos(25 * (t - at)),
-                    header={"station": f"S{k}", "sampling_rate": 100.0})
-        for k, at in enumerate([4.0, 4.12, 3.91])
-    ])
-    clusters = wf.cluster(st)
+    patch = seis.Patch.from_timeseries(
+        [np.exp(-((t - at) * 8) ** 2) * np.cos(25 * (t - at))
+         for at in (4.0, 4.12, 3.91)],
+        start="2024-01-01", step=0.01, channel=[f"XX.S{k}..HHZ" for k in range(3)],
+    )
+    clusters = wf.cluster(patch)
     print(clusters.time_shift.values.round(3))  # [ 0.01 -0.11  0.1 ]
     tree = dendrogram(clusters.linkage.values, no_plot=True)
     ```
@@ -327,8 +326,8 @@ def cluster(
     params = CLUSTER_DEFAULTS.collect(locals(), tuple(CLUSTER_DEFAULTS))
     _xcorr.check_cluster_params(**params)
     lanes = _lanes.lanes(stream)
-    ids, rates, n = lanes.ids, lanes.rate, len(lanes)
-    other = [ids[k] for k in np.flatnonzero(~_lanes.same_rate(rates, rates[:1]))]
+    ids, rates, n = lanes.ids, _lanes.equal_rates(lanes.rate), len(lanes)
+    other = [ids[k] for k in np.flatnonzero(rates != rates[:1])]
     if other:
         raise ValueError(
             f"the traces must share one sampling rate: {ids[0]} has "
@@ -341,7 +340,6 @@ def cluster(
             f"non-finite samples in {_listed(bad)}; fill or remove them first"
         )
     starts, origins = lanes.start, _origins(lanes)
-    rates = np.repeat(rates[:1], n)
     out = cluster_arrays(data, rates, (starts - origins) / _NS, **params)
     shift_ns = np.round(out["shift"] * _NS).astype(np.int64)
     used = {**CLUSTER_DEFAULTS, **params}
@@ -362,7 +360,7 @@ def cluster(
             "other": np.arange(n),
             "seed_id": ("trace", np.array(ids, dtype=object)),
             "starttime": ("trace", starts.astype("datetime64[ns]")),
-            "patch": ("trace", lanes.place),
+            "patch": ("trace", lanes.patch),
             "step": np.arange(len(out["linkage"])),
             "entry": list(_LINKAGE_COLUMNS),
         },
@@ -502,13 +500,13 @@ def _window(
     cut = lanes.cut(k, first, count)
     coords = {name: (cut.coords.dim_map[name], c) for name, c in cut.coords.items()}
     (dim,) = [d for d in cut.dims if d != "time"]
-    # (a window of a window takes new ones, as does a trace, whose labels are
-    # those of its `stats.window`; `offset` is also a name for the distance
-    # from a source, and an attr goes before a coordinate in `Spool.select()`)
-    cut_before = lanes.of_traces or any(
-        w <= coords.keys() for w in (_AT_PICK, _OF_CLUSTER)
-    )
-    own = {dim, *cut.attrs} | (set() if cut_before else coords.keys())
+    # (a window of a window takes new ones; `offset` is also a name for the
+    # distance from a source, and an attr goes before a coordinate in
+    # `Spool.select()`)
+    cut_before = any(w <= coords.keys() for w in (_AT_PICK, _OF_CLUSTER))
+    # (one `reference_time` is where `cluster()` counts from: it moves)
+    labels_kept = set() if cut_before else coords.keys() - {"reference_time"}
+    own = {dim, *cut.attrs} | labels_kept
     if taken := sorted(own.intersection(WINDOW)):
         raise ValueError(
             f"stream: {lanes.ids[k]} has its own {taken[0]!r}, a name that windows "
@@ -596,8 +594,9 @@ def trim_to(
         A phase other than P or S, a pick table without the columns, a
         clustering of other traces (or not a clustering), ``pre``/``post``
         not finite or summing to less than 0, a patch with a dimension,
-        coordinate or attr of its own under one of the names above, or
-        picks on a patch in which several channels have the pick's codes.
+        coordinate or attr of its own under one of the names above (a
+        coordinate ``reference_time`` is replaced), or picks on a patch in
+        which several channels have the pick's codes.
 
     Warns
     -----
@@ -632,23 +631,20 @@ def trim_to(
 
     ```python
     import numpy as np
-    import obspy
     import pandas as pd
 
     import seis
     import seis.waveform as wf
 
     t = np.arange(1000) / 100.0
-    st = seis.Stream()
-    picks = []
+    records, picks = [], []
     for k, (start, at) in enumerate([("2024-01-01", 2.0), ("2024-02-01", 3.5)]):
-        header = {"network": "XX", "station": "A", "channel": "HHZ",
-                  "sampling_rate": 100.0, "starttime": obspy.UTCDateTime(start)}
-        st += seis.Trace(np.exp(-((t - at) * 10) ** 2), header=header)
+        records.append(seis.Patch.from_timeseries(
+            np.exp(-((t - at) * 10) ** 2), start=start, step=0.01, channel="XX.A..HHZ"))
         picks.append({"network": "XX", "station": "A", "phase_hint": "P",
                       "event_id": f"e{k}",
                       "time": pd.Timestamp(start) + pd.Timedelta(seconds=at)})
-    windows = wf.trim_to(st, pd.DataFrame(picks), pre=1.0, post=2.0)
+    windows = wf.trim_to(records, pd.DataFrame(picks), pre=1.0, post=2.0)
     print([w.shape for w in windows])  # [(1, 301), (1, 301)]
     print(windows[1].get_array("time")[0])  # 2024-02-01T00:00:02.500000000
     print(windows[1].get_array("reference_time"))  # ['2024-02-01T00:00:03.500...']

@@ -1,6 +1,6 @@
 ### Added
 
-- `seis.source.spectra`, `horizontal_peaks`, `wood_anderson` and `local_magnitudes` take a `seis.Patch`, a `seis.Spool` or anything `seis.spool()` reads, such as the path of a miniSEED file, as well as ObsPy streams, with the same values for the same records. `wood_anderson` gives a patch for a patch and a spool for a spool, in metres (`data_units`).
+- `seis.source.spectra`, `horizontal_peaks`, `wood_anderson` and `local_magnitudes` take a `seis.Patch`, a `seis.Spool` or anything `seis.spool()` reads, such as the path of a miniSEED file, as well as ObsPy streams, with the same values for the same records. `wood_anderson` gives a patch for a patch and a spool for the rest, in metres (`data_units`).
 
 ### Changed
 

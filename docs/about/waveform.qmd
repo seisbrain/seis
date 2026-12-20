@@ -2,11 +2,11 @@
 title: "About waveform processing"
 ---
 
-Background on `seis.Trace`, `seis.Stream` and `seis.waveform`; to use them, see [Waveforms](../user-guide/waveform.qmd).
+Background on the processing methods of `seis.Patch` and `seis.Spool` and on `seis.waveform`; to use them, see [Process waveforms](../user-guide/waveform.qmd).
 
 ## Based on
 
-ObsPy 1.5.2's trace and stream methods [@beyreuther2010; @megies2011; @krischer2015] and the SciPy [@virtanen2020] and NumPy functions they call (Butterworth filter design and `sosfilt`, `detrend`, windows, `cumulative_trapezoid`, `numpy.gradient`, `numpy.polyfit`). Cross-correlation differential times follow @schaff2004, with the cosine subsample refinement of @cespedes1995. Clustering by similarity follows Detex and @harris2006.
+Patches and spools have the names and the semantics of DASCore (<https://github.com/DASDAE/dascore>), and are thin classes over its Rust counterpart, the crate `dasrust`. Their filters, detrending and windows are those of SciPy [@virtanen2020], which ObsPy uses too [@beyreuther2010; @megies2011; @krischer2015]. Cross-correlation differential times follow @schaff2004, with the cosine subsample refinement of @cespedes1995. Clustering by similarity follows Detex and @harris2006.
 
 The velocity-change (dv/v) measurements are coda wave interferometry [@snieder2002]: stretching [@lobkis2003; @sensschonfelder2006] with the error of @weaver2011, the moving-window cross-spectrum [@poupinet1984; @clarke2011] as in MSNoise [@lecocq2014], windowed cross-correlation, and dynamic time warping [@hale2013; @mikesell2015]. SeisDvv.jl (Tim Clements, with SeisNoise.jl) is the reference implementation; @mikesell2015 and @yuan2021 compare the methods.
 
@@ -16,7 +16,7 @@ The equations below are those the Rust code computes. $\Delta t$ is the sample i
 
 ### Butterworth filters
 
-A filter of order $N$ (`corners`) starts from the analogue Butterworth low-pass prototype of unit cut-off, as SciPy's `iirfilter` designs it [@virtanen2020]:
+A filter of `pass_filter` of order $N$ (`corners`) starts from the analogue Butterworth low-pass prototype of unit cut-off, as SciPy's `iirfilter` designs it [@virtanen2020]:
 
 $$
 H_N(s) = \prod_{m=1}^{N} \frac{1}{s - p_m}, \qquad p_m = -\exp\left(\frac{i\pi\,(2m - N - 1)}{2N}\right), \qquad |H_N(i\Omega)|^2 = \frac{1}{1 + \Omega^{2N}},
@@ -42,13 +42,13 @@ $$
 y_k = b_0 x_k + b_1 x_{k-1} + b_2 x_{k-2} - a_1 y_{k-1} - a_2 y_{k-2},
 $$
 
-where $x_k$ and $y_k$ are a section's input and output samples and $b_0, b_1, b_2, a_1, a_2$ its coefficients. With `zerophase=True` the sections run forwards over the trace and then backwards (as ObsPy does, without the padding of SciPy's `sosfiltfilt`), which cancels the phase and squares the magnitude [@krischer2015]:
+where $x_k$ and $y_k$ are a section's input and output samples and $b_0, b_1, b_2, a_1, a_2$ its coefficients. By default (`zerophase=True`) the sections run forwards over the record and then backwards, with both ends padded as SciPy's `sosfiltfilt` pads them, which cancels the phase and squares the magnitude:
 
 $$
 H_{\mathrm{zp}}(f) = |H(f)|^2,
 $$
 
-where $H(f)$ is the frequency response of the one-way filter: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB. A band-pass whose upper corner is at or above the Nyquist frequency is applied as a high-pass, as in ObsPy.
+where $H(f)$ is the frequency response of the one-way filter: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB. A corner at or above the Nyquist frequency is refused.
 
 ### Correlation coefficient, lag and differential time
 
@@ -99,6 +99,8 @@ $$
 $$
 
 where $\delta t$ is the delay (s, positive when the current waveform arrives later) at lag $t$ (s). Below, $r_i$ and $u_i$ are the reference and current samples at the lags $t_i$ of the lag window.
+
+A recorder whose clock runs slow takes its samples farther apart, which every method measures as a change of the waves: 1e-4 for a clock 100 parts in a million slow. Where the times of the samples show it (a miniSEED file whose records start later and later), dv/v is corrected: $1 + \mathrm{d}v/v = (1 + m)\,\Delta t_r/\Delta t_u$ for the measured $m$ and the time between two samples of the reference, $\Delta t_r$, and of the current waveform, $\Delta t_u$. The array functions take one sampling rate, so they leave this to their caller.
 
 **Stretching** models the current waveform as the reference on a stretched lag axis, $u_{\mathrm{cur}}(t) = u_{\mathrm{ref}}(t(1 + \varepsilon))$, and takes the $\varepsilon$ that maximises Pearson's coefficient of the reference with the current trace resampled (by linear interpolation) at $t_i/(1 + \varepsilon)$ [@lobkis2003; @sensschonfelder2006]:
 
@@ -154,21 +156,7 @@ Where seis differs from SeisDvv.jl, the reference implementation, is listed in [
 
 ## How it was made
 
-The methods were rewritten in Rust from ObsPy's and SciPy's code and called from Python. `seis.Trace` and `seis.Stream` subclass ObsPy's classes; the methods below run in Rust. Each takes ObsPy's arguments plus `legacy_obspy=False`, and writes ObsPy's `stats.processing` entry. ObsPy's other methods that change a trace or stream (`resample`, `decimate`, `interpolate`, `simulate`, `trigger`, `rotate`, `stack`, `attach_response`, `sort`, `append`, ...) are overridden to run ObsPy's code on a copy and return it (see [Immutable objects](#immutable-objects)).
-
-| Method | In Rust | Runs ObsPy's code |
-|---|---|---|
-| `detrend` | `simple`, `linear`/`constant`/`demean` with `bp`, `polynomial` | `spline`; masked arrays |
-| `taper` | `hann`, `hamming`, `blackman`, `blackmanharris`, `nuttall`, `flattop`, `barthann`, `bartlett`, `bohman`, `boxcar`, `parzen`, `triang`, `kaiser`, `gaussian`, `general_gaussian`, `cosine`; `sym`, `side`, `max_length` | `chebwin`, `dpss`, others |
-| `filter` | Butterworth `bandpass`, `bandstop`, `lowpass`, `highpass`, `corners`, `zerophase` | Chebyshev, FIR, other `ftype` |
-| `differentiate`, `integrate` | `gradient`, `cumtrapz` | `spline`; masked arrays |
-| `normalize` | `norm`, `Stream.normalize(global_max)` | masked arrays with infinite samples |
-| `trim`, `slice` | all options | bounds with a non-default `UTCDateTime.precision` |
-| `Stream.merge` | methods -1, 0, 1; fills `None`, number, `latest`, `interpolate`{.gd-no-link}; `interpolation_samples`; `misalignment_threshold`; masked traces | other fills |
-
-float64, float32, int64, int32 and int16 data are processed in Rust; other dtypes run ObsPy's code, on a copy with writable data. The Rust kernels read the read-only data without copying it and write their results into new arrays. ObsPy's own code calling these methods for their effect in place (`Stream.get_gaps` sorting, plotting trimming its copy) still gets that effect: the object it holds takes the new data and stats, as writable copies; no array is written to. `remove_response` and `remove_sensitivity` are described in [About instrument responses](inventory.qmd).
-
-A stream's traces are processed in parallel; results do not depend on the number of threads.
+The classes are in `src/seis/_patch`: they add the dates of ObsPy's catalogs, conversions to and from ObsPy, and the removal of instrument responses (see [About instrument responses](inventory.qmd)) to `dasrust`, which does the processing. The channels of a patch, and the patches of a spool, are processed in parallel; results do not depend on the number of threads. `wf.rotate` was written from the definitions of the components in the [conventions](conventions.qmd#components-and-polarity).
 
 ### Cross-correlation
 
@@ -186,9 +174,10 @@ On the synthetic example of the guide (picks off by 30 ms), the cross-correlatio
 ```{python}
 #| code-fold: true
 #| code-summary: "Setup: synthetic waveforms and noisy picks (as in the guide)"
+import numpy as np
+import obspy
 import seis
 import seis.waveform as wf
-import numpy as np
 from seis import examples, locate
 
 ex = examples.load()
@@ -199,7 +188,7 @@ def wavelet(t, freq):
     return np.exp(-((t * freq / 0.6) ** 2)) * np.cos(2 * np.pi * freq * t)
 
 
-st = seis.Stream()
+st = obspy.Stream()
 for event in ex.catalog:
     start = event.preferred_origin().time - 5.0
     t = np.arange(4000) / 100.0
@@ -217,12 +206,12 @@ for event in ex.catalog:
                 network="XX", station=sta, channel=f"HH{comp}",
                 sampling_rate=100.0, starttime=start,
             )
-            st += seis.Trace(x, header=header)
+            st += obspy.Trace(x, header=header)
 catalog = ex.catalog.replace(events=[  # picks with 30 ms of noise
     e.replace(picks=[p.replace(time=p.time + rng.normal(0.0, 0.03)) for p in e.picks])
     for e in ex.catalog
 ])
-filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+filtered = seis.spool(st).pass_filter(time=(1.0, 15.0))
 ```
 
 ```{python}
@@ -260,11 +249,11 @@ On the synthetic example of the guide (P picks off by 40 ms), the picks miss the
 # Synthetic traces stand in for your own: two families of events (eight
 # and four), each P arrival 4 to 8 s into its trace, and P picks off by
 # 40 ms (standard deviation).
-import seis
-import seis.waveform as wf
 import numpy as np
 import obspy
 import pandas as pd
+import seis
+import seis.waveform as wf
 
 rng = np.random.default_rng(1)
 t = np.arange(2000) / 100.0
@@ -276,7 +265,7 @@ def event(x, freq, sign):
     return pulse + 0.4 * coda
 
 
-st = seis.Stream()
+st = obspy.Stream()
 rows, arrival_times = [], []
 for k in range(12):
     start = obspy.UTCDateTime(2024, 1, 1) + 3600 * k
@@ -285,7 +274,7 @@ for k in range(12):
     data = event(t - arrival, freq, sign) + 0.05 * rng.standard_normal(t.size)
     header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0,
                   starttime=start)
-    st += seis.Trace(data, header=header)
+    st += obspy.Trace(data, header=header)
     arrival_times.append(start + arrival)
     rows.append(dict(event_id=f"ev{k}", network="XX", station="A", channel="HHZ",
                      phase_hint="P",
@@ -294,7 +283,7 @@ picks = pd.DataFrame(rows)  # a pick table; a Catalog works too
 ```
 
 ```{python}
-filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+filtered = seis.spool(st).pass_filter(time=(1.0, 15.0))
 windows = wf.trim_to(filtered, picks, pre=2.0, post=6.0)
 clusters = wf.cluster(windows, max_lag=0.2)
 arrived = np.array([at.ns for at in arrival_times], dtype="datetime64[ns]")
@@ -323,17 +312,22 @@ The dv/v methods were written in Rust from the papers. SeisDvv.jl fixed what the
 
 ## Validation
 
-There is no compiled oracle: the tests run ObsPy itself on a copy of the same data, in CI on Linux, macOS and Windows. Tolerances, relative to the largest reference sample:
+The processing is compared with ObsPy on the same records, in CI on Linux, macOS and Windows (`tests/patch/test_patch_obspy.py`). Tolerances, relative to the largest sample of ObsPy's result:
 
-| Method | Tolerance | Why |
+| Method | Tolerance | Where |
 |---|---|---|
-| `detrend` simple/constant/demean, `differentiate`, `integrate`, `normalize`, `trim`, `slice`, `merge` | exact | same operations in the same order |
-| `taper` with hann, hamming, boxcar, triang, bartlett and cosine windows | 1e-15 | numpy's SIMD `cos` can differ by one ulp |
-| `filter` (Butterworth) | 1e-11 | numpy's SIMD `tan` can differ by one ulp; measured at most 1.5e-13 for orders up to 10 |
-| `detrend` linear | 1e-12 | closed form versus LAPACK; measured 2e-16 |
-| `detrend` polynomial (order up to 5) | 1e-9 | conditioning of `np.polyfit`; measured up to 1e-11 |
-| `taper` with exp/sin/pow/Bessel windows | 1e-13 | libm versus numpy |
-| float32 data | 8 float32 ulps of the largest input | ObsPy computes parts in float32 |
+| `detrend`, `demean`, `integrate`, `normalize("time", norm="max")` | 1e-12 | everywhere |
+| `pass_filter(zerophase=False)` | 1e-10 | everywhere; measured 1.4e-13 on real records |
+| `pass_filter` | 1e-12 | 15 s from the ends of a 60 s record at 2 to 12 Hz: the ends are padded, which ObsPy does not |
+| `differentiate` | 1e-12 | all but the first and the last sample |
+| `taper` | 1e-12 | where the length is a whole number of samples |
+| `select(time=...)`, `chunk(time=None)` | exact | starts of the records too, against `trim(nearest_sample=False)` and `merge(method=1).split()` |
+| `pick.characteristic` | 1e-9 | against `trigger` |
+| `wf.rotate` | 1e-12 | against `Stream.rotate` |
+
+float32 records stay in float32, with a tolerance of 1e-6.
+
+On 9,779 records (74 million samples) of six [case studies](../case_studies/01-trona-california.qmd), removing the mean, integrating and normalizing gave the same bits as ObsPy, and removing a line the same within 2e-11 of the largest sample.
 
 Cross-correlation lags agree with an ObsPy loop over the same windows (`correlate_template` and the same cosine refinement) to 1e-15 s.
 
@@ -354,29 +348,19 @@ All four recover the dv/v put in to 2e-4 to 1e-3 on these data.
 
 ## Differences from ObsPy
 
-### Immutable objects
+### Objects that never change
 
-ObsPy's methods change the trace or stream they are called on and return it. seis objects are immutable: every function and method returns a new object and leaves its input unchanged, trace data is read-only (`tr.data[0] = 1` raises `ValueError`, as in DASCore, a Python library for distributed acoustic sensing data), and trace stats are immutable (`tr.stats.station = "X"` raises `TypeError`). In-place changes are ObsPy's most common source of silent mistakes: a stream filtered for one purpose is filtered for every other part of the program that holds it, processing a stream twice (a notebook cell run again, say) applies the step twice, and a function that "only reads" a stream may have trimmed or merged it. With immutable objects a variable keeps what it was assigned, and a function's input is the same after the call.
+ObsPy's methods change the trace or stream they are called on and return it. seis objects are immutable: every function and method returns a new object and leaves its input unchanged, and samples and labels are read-only (`patch.data[0] = 1` raises `ValueError`, as in DASCore). In-place changes are ObsPy's most common source of silent mistakes: a stream filtered for one purpose is filtered for every other part of the program that holds it, processing a stream twice (a notebook cell run again, say) applies the step twice, and a function that "only reads" a stream may have trimmed or merged it. With immutable objects a variable keeps what it was assigned, and a function's input is the same after the call. Read-only samples also make sharing safe, so a patch that only relabels or selects reads the samples of the one it was made from.
 
-Read-only data also makes sharing safe, which pays for the copies: `copy()` shares the samples, `trim` and `slice` without padding return views, and `merge` and `Stream.__init__` share the data of traces they leave as they are. `tr.data` cannot be assigned or deleted (`TypeError`), so a trace's samples never change under code that shares it: new samples make a new trace, `seis.Trace(data=tr.data * 2, header=tr.stats)`, which stores a read-only view of the new array (the array itself keeps its flag) and sets `npts` to its length. The methods ObsPy chains (`sort`, `append`, `extend`, `insert`, `remove`, `reverse`, `clear`, `cutout`, `+=`) return a new stream too; `pop`, `st[i] = tr` and `del st[i]` raise `TypeError`, as for a tuple (use slicing, `st.select(...)` or `wf.Stream([...])`).
-
-Stats are immutable for the same reason: a header edited for one purpose (a channel renamed, a start time corrected) would otherwise change every trace and stream that shares it, and a trace's derived fields (`endtime`, `npts`) could drift from its data. Setting a field, in the stats or in a container they hold (`tr.stats.sac`, `tr.stats.processing`), raises `TypeError`, as do assigning and deleting `tr.stats`. `tr.replace_stats(**changes)` (or `st.replace_stats(...)` for every trace) returns a new trace with the changes, sharing the data array. The changes are set as ObsPy's `Stats` sets them, so `endtime` and `delta` or `sampling_rate` follow (a new rate relabels the samples; it does not resample them), and `npts` follows the data. Stats stay immutable when pickled or copied; `wf.to_obspy` gives plain, editable ObsPy stats.
-
-The cost is in code written for ObsPy that relies on the change in place and discards the result, such as SeisBench's preprocessing: on a seis Stream it silently does nothing, and code that writes into `tr.data` (ObsPy's `PPSD.add` of gappy data, `obspy.realtime`) or assigns it, even on its own copy (obsplus's `merge_traces`), raises. Hand such code `wf.to_obspy(st)`: plain ObsPy objects with writable copies of the data (one copy of every sample).
-
-The guarantee covers what seis does, not what other code does with the arrays and values. A trace built from your array (`seis.Trace(x)`, `wf.from_obspy`) holds a read-only view of it without copying, so writing to `x` itself still changes the trace; pass `x.copy()` to cut the link. ObsPy's own functions given a seis object may still change it as they would an ObsPy one (`Stream.get_gaps` sorts and restores it; `obspy.signal.polarization` sorts the stream it is given): seis lets ObsPy's code get the change in place it expects, stats included, so that it keeps working. Values in the stats that are objects of their own (`UTCDateTime`, an attached `Response`, SEG-Y trace headers) are not frozen. Data is read-only, not locked: code that deliberately re-enables writing (`tr.data.flags.writeable = True`, or writing through `tr.data.base`) is responsible for what it changes.
+Code written for ObsPy expects its own objects: `patch.to_obspy()` and `spool.to_obspy()` give ordinary ones, with writable copies of the samples.
 
 ### Other differences
 
-- Empty traces come back as empty traces where ObsPy returns `None`.
-- `detrend("simple")` of a single sample gives 0, not NaN.
-- `integrate` of integer data accumulates in float64; ObsPy's int32 sums wrap around.
-- `filter` raises `ValueError` for non-finite frequencies, a zero sampling rate or more than 1000 corners, and returns an empty trace unchanged.
-- `Stream.merge` rejects an invalid `method` or `interpolation_samples` before merging, and puts merged traces first in a fixed order (ObsPy's order depends on reused object ids).
-- A stream method checks all traces before changing any.
-- `detrend("polynomial")` is numerically more accurate than `np.polyfit`; float32 data is processed in float64 and rounded once.
+- A gap separates two records: there are no masked samples, and none are made up.
+- Integers are integrated in float64; ObsPy's int32 sums wrap around.
+- `pass_filter` refuses a band that reaches the Nyquist frequency, where ObsPy makes a high-pass with a warning.
 
-`legacy_obspy=True` runs ObsPy's own code and reproduces it exactly. The full list, with tests and tolerances, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-waveform/PORTING.md).
+The guide lists the [method that replaces each of ObsPy's](../user-guide/waveform.qmd#coming-from-obspy) and how its numbers differ.
 
 ### Differences from SeisDvv.jl
 
@@ -392,34 +376,9 @@ The full list, with the original routines and tests, is in [PORTING.md](https://
 
 ## Performance
 
-Best of 5 runs, wall clock, seconds, on 16 CPUs (`crates/seis-waveform/benches/bench_vs_obspy.py`, ObsPy 1.5.2, numpy 2.5.5). Compare **seis** with **ObsPy copy+op** (both leave the input unchanged: ObsPy's `st.copy().method(...)`, the copy timed); **ObsPy in place** is ObsPy's method on a fresh copy, not timed, as ObsPy is usually used.
+The [benchmarks](../benchmarks/01-waveform.qmd) time the processing against ObsPy.
 
-| shape | method | ObsPy in place | ObsPy copy+op | seis, 1 thread | seis, all threads |
-|---|---|---:|---:|---:|---:|
-| 1 x 1e6 | detrend linear | 0.0455 | 0.0509 | 0.0021 | 0.0021 |
-| 1 x 1e6 | detrend demean | 0.0014 | 0.0019 | 0.0011 | 0.0009 |
-| 1 x 1e6 | taper 5% hann | 0.0041 | 0.0046 | 0.0020 | 0.0012 |
-| 1 x 1e6 | filter bandpass zerophase | 0.0133 | 0.0139 | 0.0112 | 0.0112 |
-| 1 x 1e6 | differentiate | 0.0021 | 0.0030 | 0.0009 | 0.0009 |
-| 1 x 1e6 | integrate | 0.0045 | 0.0052 | 0.0013 | 0.0013 |
-| 1 x 1e6 | normalize | 0.0009 | 0.0011 | 0.0008 | 0.0004 |
-| 1 x 1e6 | trim with padding | 0.0006 | 0.0009 | 0.0004 | 0.0004 |
-| 1 x 1e6 | merge (gaps, overlaps) | 0.0016 | 0.0021 | 0.0006 | 0.0006 |
-| 500 x 1e5 | detrend linear | 1.1250 | 1.3276 | 0.2411 | 0.0680 |
-| 500 x 1e5 | detrend demean | 0.2495 | 0.4454 | 0.1802 | 0.0651 |
-| 500 x 1e5 | taper 5% hann | 0.2313 | 0.3998 | 0.2051 | 0.0524 |
-| 500 x 1e5 | filter bandpass zerophase | 1.1354 | 1.3322 | 0.6772 | 0.0968 |
-| 500 x 1e5 | differentiate | 0.1871 | 0.3629 | 0.1775 | 0.0671 |
-| 500 x 1e5 | integrate | 0.3185 | 0.4855 | 0.2007 | 0.0683 |
-| 500 x 1e5 | normalize | 0.0727 | 0.2409 | 0.1813 | 0.0568 |
-| 500 x 1e5 | trim with padding | 0.0728 | 0.2480 | 0.1691 | 0.0539 |
-| 500 x 1e5 | merge (gaps, overlaps) | 0.2503 | 0.2975 | 0.1339 | 0.0631 |
-
-Where seis is not faster:
-
-- Against ObsPy in place, on one thread, seis is slower for `normalize` and `trim` with padding of 500 traces (0.18 and 0.17 s against 0.07 s) and ties for `taper`, `differentiate` and `detrend("demean")`: ObsPy writes into memory it already holds, while seis writes every result into new memory, and touching 400 MB of fresh pages costs about 100,000 page faults. With all threads seis is faster. A trim without padding makes no copy: the data are views.
-
-Cross-correlation: 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows. How the work is scheduled across threads is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-waveform/PORTING.md#speed).
+Cross-correlation: 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows.
 
 Clustering by similarity: 500 traces of 2000 samples (124,750 pairs, `max_lag` 1 s at 100 Hz) take 0.63 s on 16 threads and 4.9 s on one, against 24 s for a Python loop of ObsPy's `correlate` and `xcorr_max` over the pairs and SciPy's `linkage`, which finds whole-sample lags only.
 
@@ -434,14 +393,13 @@ dv/v on 1000 current traces of 4000 samples (200 s at 20 Hz, lags 20 to 180 s), 
 
 ## Licence and attribution
 
-ObsPy is © The ObsPy Development Team, LGPL-3.0; SciPy and NumPy are © their developers, BSD-3-Clause. The Rust crate `seis-waveform` names them in its `lib.rs` header and is distributed under seis's GPL-3.0-only licence. Detex is © Derrick Chambers, BSD-3-Clause; the crate `seis-xcorr` credits it in its documentation and `PORTING.md`.
+DASCore and `dasrust` are © the DASDAE developers. ObsPy is © The ObsPy Development Team, LGPL-3.0; SciPy and NumPy are © their developers, BSD-3-Clause. The Rust crate `seis-waveform` names them in its `lib.rs` header and is distributed under seis's GPL-3.0-only licence. Detex is © Derrick Chambers, BSD-3-Clause; the crate `seis-xcorr` credits it in its documentation and `PORTING.md`.
 
 SeisDvv.jl and SeisNoise.jl are © 2020 Tim Clements, MIT. They are used as the oracle of the tests, not shipped; the crate `seis-dvv`, written from the papers, names them in its `lib.rs` header and is distributed under seis's GPL-3.0-only licence.
 
 ## Limits
 
-- Only the methods in the table above are in Rust; `simulate`, `resample`, `decimate`, `interpolate`, `split`, `rotate`, `trigger`, `spectrogram`, `plot`, `write` and the rest are ObsPy's, unchanged.
-- `seis.read` is `obspy.read`: file reading is ObsPy's.
+- Some methods of ObsPy's streams have no counterpart on patches, among them `simulate`, `trim` with padding, `merge` with filled gaps, band-stop, Chebyshev and FIR filters, and `plot`. Go through ObsPy for these: `seis.spool(spool.to_obspy().trim(t1, t2, pad=True, fill_value=0))`.
 - dv/v is measured only: noise preprocessing, correlation and stacking are not part of seis. SeisDvv.jl's wavelet methods (wavelet cross-spectrum, wavelet stretching and DTW) are not ported.
 
 ## References

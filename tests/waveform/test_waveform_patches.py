@@ -78,11 +78,12 @@ def cable(n=4, npts=800) -> obspy.Stream:
 
 
 def same(a, b):
-    """Equal results: tables, datasets, or the windows of a spool."""
+    """Equal results but for the places of patches: tables, datasets, or the
+    windows of a spool."""
     if isinstance(a, pd.DataFrame):
         pd.testing.assert_frame_equal(a, b, check_exact=True)
     elif isinstance(a, xr.Dataset):
-        xr.testing.assert_identical(a, b)
+        xr.testing.assert_identical(a.drop_vars("patch"), b.drop_vars("patch"))
     else:
         assert len(a) == len(b) > 0
         for x, y in zip(a, b, strict=True):

@@ -43,9 +43,11 @@ class TraceMethods[P: Processing]:
         time = get_coord("time")
         if time.units and not _bindings.same_units(time.units, "s"):
             raise ValueError(f"sampling_rate: the times are in {time.units}, not in s")
-        if not time.step_exact:
+        # (times as numbers have a float step only)
+        step = time.step if time.step_exact is None else time.step_exact
+        if not step:
             raise ValueError("sampling_rate: the times are not evenly spaced")
-        return float(1 / time.step_exact)
+        return float(1 / step)
 
     def filter(
         self,

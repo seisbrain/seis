@@ -308,6 +308,7 @@ def test_peak_ground_motion_of_each_segment():
         "location",
         "channel",
         "starttime",
+        "patch",
         "peak",
         "time",
     ]

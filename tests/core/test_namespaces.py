@@ -31,17 +31,17 @@ def test_import_seis_alone_reaches_every_namespace():
         "assert not loaded, loaded\n"
         "print(seis.locate.hypoinverse.locate.__name__, "
         "seis.associate.octo.associate.__name__, "
-        "seis.source.hash.focal_mechanisms.__name__, seis.read.__name__)\n"
+        "seis.source.hash.focal_mechanisms.__name__, seis.spool.__name__)\n"
     )
     out = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
-    assert out.stdout.split() == ["locate", "associate", "focal_mechanisms", "read"]
+    assert out.stdout.split() == ["locate", "associate", "focal_mechanisms", "spool"]
 
 
 def test_dir_lists_the_lazy_names():
     names = dir(seis)
-    for name in ("read", "Stream", "Trace", "Inventory", "read_inventory"):
+    for name in ("Patch", "Spool", "spool", "Inventory", "read_inventory"):
         assert name in names
     for name in ("associate", "core", "io", "locate", "pick", "source", "waveform"):
         assert name in names
@@ -60,11 +60,11 @@ def test_lazy_attributes_import_on_access():
     from seis import _lazy
 
     getattr_, dir_ = _lazy.attributes(
-        "seis", {"own": 1}, modules=("io",), names={"Stream": "seis.waveform"}
+        "seis", {"own": 1}, modules=("io",), names={"Spool": "seis._patch"}
     )
     assert getattr_("io") is importlib.import_module("seis.io")
-    assert getattr_("Stream") is importlib.import_module("seis.waveform").Stream
-    assert dir_() == ["Stream", "io", "own"]
+    assert getattr_("Spool") is importlib.import_module("seis._patch").Spool
+    assert dir_() == ["Spool", "io", "own"]
 
 
 @pytest.mark.parametrize("module", [seis, seis.locate, seis.associate])

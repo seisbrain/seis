@@ -293,11 +293,12 @@ def test_changes_to_responses_reach_remove_response():
     _, inv = pair()
     stats = {"network": "XX", "station": "AAA", "location": "00", "channel": "HHZ",
              "sampling_rate": 100, "starttime": UTCDateTime(2012, 1, 1)}  # fmt: skip
-    tr = seis.Trace(np.random.default_rng(1).standard_normal(500), header=stats)
-    before = tr.copy().remove_sensitivity(inventory=inv).data
+    tr = obspy.Trace(np.random.default_rng(1).standard_normal(500), header=stats)
+    patch = seis.Patch.from_obspy(tr)
+    before = patch.remove_sensitivity(inv).data
     r = inv.get_response("XX.AAA.00.HHZ", tr.stats.starttime)
     r.instrument_sensitivity.value *= 2
-    after = tr.copy().remove_sensitivity(inventory=inv).data
+    after = patch.remove_sensitivity(inv).data
     np.testing.assert_allclose(after * 2, before, rtol=1e-15)
 
 

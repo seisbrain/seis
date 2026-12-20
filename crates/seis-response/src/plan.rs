@@ -434,8 +434,7 @@ pub fn plan(response: &Response, opts: &Options) -> Result<Plan> {
         (Some(_), kind) => {
             return Err(ResponseError::invalid(format!(
                 "the response's input unit is {} and cannot be converted to {}; use \
-                 output='DEF' (or legacy_obspy=True for ObsPy's conversion as if it were \
-                 velocity)",
+                 output='DEF'",
                 if kind == UnitKind::Other {
                     "not a motion"
                 } else {

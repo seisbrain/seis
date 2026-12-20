@@ -314,7 +314,7 @@ For PGA, convert first: `acc = good.remove_response(inv, output="ACC")` or `acc 
 
 ## Patches, spools and files
 
-Every function of this page that takes waveforms takes a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or an ObsPy stream, with the same values for the same records. `wood_anderson` gives a patch for a patch and a spool for a spool.
+Every function of this page that takes waveforms takes a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or an ObsPy stream, with the same values for the same records. `wood_anderson` gives a patch for a patch and a spool for the rest.
 
 A patch that states its units (the attr `data_units`) must have those the function reads: `spectra` and `wood_anderson` refuse `m/s^2` without `motion="acceleration"`, and `local_magnitudes` anything but metres. Without stated units, as in ObsPy traces and most files, the samples are taken as they are.
 

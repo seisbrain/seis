@@ -4,7 +4,7 @@ crate ``seis-pick``: ObsPy's STA/LTA family (classic, recursive, delayed,
 carl, Z-detector) with its trigger logic, the Baer-Kradolfer and AR-AIC
 pickers, AIC onset refinement, and FilterPicker (Lomax et al., 2012).
 
-Every picker takes an ObsPy Stream, a `seis.Patch`, a `seis.Spool` or the
+Every picker takes a `seis.Patch`, a `seis.Spool`, an ObsPy Stream or the
 path of a file, and returns a pick table: the columns of the pick schema
 (`seis.core.tables.SCHEMAS`) without ``event_id``, plus `EXTRA_COLUMNS`,
 ready for association into events. Each has an ``*_arrays`` form, numpy

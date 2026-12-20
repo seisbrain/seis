@@ -8,6 +8,7 @@ import re
 import warnings
 
 import numpy as np
+import obspy
 import pandas as pd
 import pyarrow as pa
 import pytest
@@ -564,7 +565,6 @@ def test_pairs_of_picks_on_two_sensors_are_used(dataset):
     two picks of a pair are on different sensors: those of
     catalog_differential_times and correlation_differential_times are all
     used."""
-    import seis
     import seis.waveform as wf
 
     both, _ = two_sensors(channel_table(dataset.inventory))
@@ -575,8 +575,8 @@ def test_pairs_of_picks_on_two_sensors_are_used(dataset):
     tables = tables.replace(picks=picks.assign(channel=channel))
     t = np.arange(400) / 100.0 - 2.0
     wavelet = (1 - 2 * (np.pi * 4 * t) ** 2) * np.exp(-((np.pi * 4 * t) ** 2))
-    stream = seis.Stream(
-        seis.Trace(
+    stream = obspy.Stream(
+        obspy.Trace(
             wavelet,
             header=dict(
                 network=p.network,

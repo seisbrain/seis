@@ -83,7 +83,7 @@ picks = seisbench.pick(model, data.waveforms, strict=True, P_threshold=0.1, S_th
 
 ## Plot the characteristic functions
 
-`characteristic(model, waveforms)` runs `model.annotate` and returns the model's probabilities: a `seis.Spool` with a patch for each instrument and interval and a channel for each output (`seed_channel`). An ObsPy stream gives a stream instead, with a trace for each output. The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
+`characteristic(model, waveforms)` runs `model.annotate` and returns the model's probabilities: a `seis.Spool` with a patch for each instrument and interval and a channel for each output (`seed_channel`). The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
 
 ```python
 cf = seisbench.characteristic(model, data.waveforms)

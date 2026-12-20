@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use dasrust::{Backend, Conflict, Error, LabelKind, Merge, Patch, Spool};
+use dasrust::{Backend, Conflict, Error, Kind, LabelKind, Merge, Patch, Spool};
 use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -308,13 +308,20 @@ impl PySpool {
                 "time" => by_channel(patches).map_err(raised)?,
                 _ => by_dtype(patches),
             };
-            let mut joined = vec![];
+            let (mut joined, mut short) = (vec![], None);
             for patches in groups {
                 let merged = Spool::new(patches).and_then(|spool| spool.merge_with(dim, &how));
                 let members = merged.and_then(|spool| spool.iter().collect::<Result<Vec<_>, _>>());
-                joined.extend(members.map_err(raised)?);
+                match members {
+                    // (refused where no group has a stretch as long)
+                    Err(e) if e.kind() == Some(Kind::NoOutput) => short = short.or(Some(e)),
+                    members => joined.extend(members.map_err(raised)?),
+                }
             }
-            self.of(joined)
+            match short {
+                Some(error) if joined.is_empty() => Err(raised(error)),
+                _ => self.of(joined),
+            }
         };
         detach_serial(py, |_| merge())
     }

@@ -492,7 +492,12 @@ class TestChunk:
         same(spool.chunk(time=2, keep_partial=True), ends)
         lapped = [*cut(joined, (0, 200), (150, 350)), *cut(after, (0, 200))]
         same(spool.chunk(time=2, overlap=0.5), lapped)
-        assert len(spool.chunk(time=60)) == 0
+        # (a length that no stretch has is refused, as DASCore's)
+        with pytest.raises(ValueError, match="keep_partial=True"):
+            spool.chunk(time=60)
+        other = make_patch(700, ["ANTO"])
+        (one,) = seis.Spool([*parts, other]).chunk(time=6)
+        assert one.coords["station"].values.to_pylist() == ["ANTO"]
 
     def test_conflicts(self):
         first, then = hours(0, 100)
@@ -502,7 +507,7 @@ class TestChunk:
         for conflict, kept in (("drop", None), ("keep_first", 1)):
             (joined,) = spool.chunk(time=None, conflict=conflict)
             assert joined.attrs.get("gain") == kept and joined.shape == (2, 200)
-        with pytest.raises(ValueError, match="conflict: 'keep' is not one of"):
+        with pytest.raises(ValueError, match='conflict: "keep" is not one of'):
             spool.chunk(time=None, conflict="keep")
 
     def test_wrong_use(self):
@@ -510,9 +515,9 @@ class TestChunk:
         with pytest.raises(TypeError, match="one dimension"):
             spool.chunk()
         for wrong in ({"time": "long"}, {"time": (1, "grams")}, {"time": -1.0}):
-            with pytest.raises(ValueError, match="time"):
+            with pytest.raises(ValueError, match=r"time|greater than 0"):
                 spool.chunk(**wrong)
-        with pytest.raises(ValueError, match="overlap"):
+        with pytest.raises(ValueError, match=r"1 g: .*must have units of time"):
             spool.chunk(time=1.0, overlap=(1, "grams"))
         with pytest.raises(ValueError, match="depth: patch 0 has no such"):
             spool.chunk(depth=None)
@@ -574,10 +579,9 @@ class TestFiles:
         before.write(paths[0], "MSEED", encoding="STEIM2", reclen=512)
         trace.slice(starttime=middle).write(paths[1], "MSEED", **changed)
         spool = seis.spool(paths)
-        with pytest.raises(ValueError, match=r"mseed_.*update_attrs\(name=None\)"):
+        with pytest.raises(ValueError, match=r"mseed_.*`conflict`"):
             spool.chunk(time=None)
-        same = {"mseed_encoding": None, "mseed_record_length": None}
-        (patch,) = seis.Spool(p.update_attrs(**same) for p in spool).chunk(time=None)
+        (patch,) = spool.chunk(time=None, conflict="drop")
         np.testing.assert_array_equal(patch.data[0], trace.data)
 
     @pytest.mark.parametrize("rate", [(1, 3), (1, 60), (1000, 3)])

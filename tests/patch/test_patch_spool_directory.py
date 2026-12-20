@@ -51,6 +51,11 @@ def starts(spool) -> list:
     return [patch.coords["time"].min() for patch in spool]
 
 
+def by_time(folder) -> list:
+    """The files in the order of a directory's patches."""
+    return sorted(folder.glob("*/*.mseed"), key=lambda path: (path.name, path))
+
+
 def gone(folder) -> None:
     """Take the files away, so that one that is opened is an error."""
     for path in folder.glob("*/*.mseed"):
@@ -75,7 +80,7 @@ class TestIndex:
         """Its index is kept in the user's cache."""
         for name in ("HOME", "XDG_CACHE_HOME"):
             monkeypatch.setenv(name, str(tmp_path / "home"))
-        expected = seis.spool(sorted(archive.glob("*/*.mseed"))).load()
+        expected = seis.spool(by_time(archive)).load()
         archive.chmod(0o555)
         try:
             if os.access(archive, os.W_OK):
@@ -136,13 +141,13 @@ class TestSteps:
         """Two tell what the index leaves out of the others, which are away."""
         spool = seis.spool(archive)
         first = [archive / station / "0.mseed" for station in ("ANMO", "COLA")]
-        away = [p for p in sorted(archive.glob("*/*.mseed")) if p not in first]
+        away = [p for p in by_time(archive) if p not in first]
         for path in away:
             path.rename(path.with_suffix(".away"))
         band = spool.detrend("time").pass_filter(time=(1.0, 10.0))
         assert len(band) == 6 and band.backend == "lazy"
         assert len(spool.chunk(time=None)) == 6
-        with pytest.raises(OSError, match=r"2\.mseed"):
+        with pytest.raises(ValueError, match=r"2\.mseed changed .*update\(\)"):
             band[5].load()
         for path in away:
             path.with_suffix(".away").rename(path)
@@ -153,12 +158,12 @@ class TestSteps:
     def test_a_file_changed_since(self, archive):
         spool = seis.spool(archive).demean()
         write(archive / "ANMO" / "2.mseed", "ANMO", 7)
-        with pytest.raises(OSError, match=r"update\(\)"):
+        with pytest.raises(ValueError, match=r"^patch 4: .*update\(\)"):
             spool.load()
         assert len(seis.spool(archive).update().demean().load()) == 6
 
     def test_steps_give_what_they_give_of_files(self, archive):
-        files = seis.spool(sorted(archive.glob("*/*.mseed")))
+        files = seis.spool(by_time(archive))
         for spool in (files, seis.spool(archive).set_backend("numpy")):
             for station in ("ANMO", "COLA"):
                 want = spool.select(station=station).detrend("time")
@@ -173,7 +178,7 @@ class TestSteps:
                 assert band.decimate(time=2) == want.decimate(time=2)
 
     def test_what_takes_the_spool(self, archive, tmp_path):
-        files = seis.spool(sorted(archive.glob("*/*.mseed")))
+        files = seis.spool(by_time(archive))
         settings = {"sta": 0.1, "lta": 1.0}
         band = seis.spool(archive).select(station="ANMO").demean()
         want = files.select(station="ANMO").demean()
@@ -207,7 +212,7 @@ class TestSteps:
 
     def test_chunk(self, archive):
         """Files that follow one another join."""
-        files = seis.spool(sorted(archive.glob("*/*.mseed")))
+        files = seis.spool(by_time(archive))
         assert seis.spool(archive).chunk(time=None) == files.chunk(time=None)
 
 
@@ -237,9 +242,10 @@ class TestOpenings:
             ]
             obspy.Stream(traces).write(folder / f"{n:02d}.mseed", "MSEED")
         inventory = obspy.read_inventory().select(network="BW", station="RJOB")
-        other = inventory[0][0].copy()
-        other.code = "RJOC"
-        inventory[0].stations.append(other)
+        for epoch in list(inventory[0]):
+            other = epoch.copy()
+            other.code = "RJOC"
+            inventory[0].stations.append(other)
         return folder, [0, 9] if request.param else [0], inventory
 
     def test_one_for_each_set_of_channels(self, days, tmp_path):
@@ -261,7 +267,8 @@ class TestOpenings:
             path.with_suffix(".away").rename(path)
 
         assert len(spool) == 150
-        assert list(channels["n_records"]) == [50] * 3 + [55 - 5 * len(kept)] * 3
+        records = channels.sort_values("seed_id")["n_records"]
+        assert list(records) == [50] * 3 + [55 - 5 * len(kept)] * 3
         assert len(gaps) == (0 if len(kept) == 1 else 12)
         written = sorted(path.name for path in (tmp_path / "out").iterdir())
         assert len(written) == 3 * len(kept)

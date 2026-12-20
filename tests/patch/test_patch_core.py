@@ -366,7 +366,7 @@ class TestSelect:
             ({"time": ("not a time", None)}, ValueError),
             ({"channel": (2**70, None)}, ValueError),
             ({"channel": (np.uint64(2**63), None)}, ValueError),
-            ({"channel": np.array([True, False, True])}, ValueError),
+            ({"channel": np.array([True, False, True])}, IndexError),
             ({"channel": np.array([[0, 1]])}, ValueError),
             ({"channel": np.array([1j])}, ValueError),
             ({"channel": np.array([2**63], dtype="uint64")}, ValueError),

@@ -36,10 +36,11 @@ use std::sync::Arc;
 use ndarray::Array2;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
+use seis_waveform::level::detrend;
 use seis_xcorr::correlate::interpolate;
 
 use crate::error::{DvvError, Result};
-use crate::fit::{Taper, detrend, line};
+use crate::fit::{Taper, line};
 use crate::input::{
     Geometry, Input, Side, Status, check_row, check_spectra, lag_window, per_row, row_slice,
     window_samples, window_seconds, windows,

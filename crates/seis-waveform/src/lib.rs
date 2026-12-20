@@ -23,6 +23,7 @@ pub mod butterworth;
 pub mod complex;
 pub mod error;
 pub mod filter;
+pub mod level;
 pub mod merge;
 pub mod nfft;
 pub mod pyslice;

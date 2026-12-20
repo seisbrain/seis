@@ -474,7 +474,7 @@ impl<'a> Picker<'a> {
                 }
                 continue;
             }
-            if samples + n > longest {
+            if samples.saturating_add(n) > longest {
                 out.jobs
                     .push_back(Job::Whole(std::mem::take(&mut together)));
                 samples = 0;
@@ -488,8 +488,13 @@ impl<'a> Picker<'a> {
         Ok(out)
     }
 
+    /// The samples of traces, or of what resampling makes of them if that is
+    /// more.
     fn samples(&self, members: &[usize]) -> usize {
-        members.iter().map(|&i| self.traces[i].npts).sum()
+        (members.iter().map(|&i| &self.traces[i])).fold(0, |sum, t| {
+            let more = (self.spec.sampling_rate / t.sampling_rate).max(1.0);
+            sum.saturating_add((t.npts as f64 * more) as usize)
+        })
     }
 
     /// The jobs of traces of one instrument.
@@ -553,9 +558,10 @@ impl<'a> Picker<'a> {
         let mut jobs = vec![Job::Open(long)];
         let mut samples = usize::MAX;
         for piece in pieces {
-            let n: usize = piece.blocks.iter().map(|b| b.raw.len()).sum();
+            let read: usize = piece.blocks.iter().map(|b| b.raw.len()).sum();
+            let n = read.max(piece.samples * self.spec.channels());
             match jobs.last_mut() {
-                Some(Job::Pieces(with)) if samples + n <= self.longest => {
+                Some(Job::Pieces(with)) if samples.saturating_add(n) <= self.longest => {
                     with.push(piece);
                     samples += n;
                 }
@@ -1155,16 +1161,19 @@ mod tests {
 
     #[test]
     fn small_instruments_go_together() {
-        let given: Vec<Given> = (0..2)
-            .map(|k| (2 * k, 0, RATE, noise(k as u64, 300), 12))
-            .chain([(3, 0, RATE, Vec::new(), 12)])
-            .collect();
-        let sizes = |longest| {
+        let sizes = |rate, longest| {
+            let given: Vec<Given> = (0..2)
+                .map(|k| (2 * k, 0, rate, noise(k as u64, 300), 12))
+                .chain([(3, 0, RATE, Vec::new(), 12)])
+                .collect();
             let (spec, params) = (spec(None), params(false, 10));
             find(&given, &spec, &params, longest).unwrap().2
         };
-        assert_eq!(sizes(600), [600]);
-        assert_eq!(sizes(599), [300, 300]);
+        assert_eq!(sizes(RATE, 600), [600]);
+        assert_eq!(sizes(RATE, 599), [300, 300]);
+        // Resampled, they are more.
+        assert_eq!(sizes(RATE / 2.0, 1200), [600]);
+        assert_eq!(sizes(RATE / 2.0, 1199), [300, 300]);
         assert!(
             find(&[], &spec(None), &params(false, 10), 9)
                 .unwrap()

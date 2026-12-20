@@ -135,6 +135,18 @@ class Lanes:
         """NET.STA.LOC.CHA of each lane."""
         return list(map(".".join, zip(*self.codes().values(), strict=True)))
 
+    def check_codes(self, lanes) -> None:
+        """``ValueError`` if one of ``lanes`` has the codes of another lane of
+        its patch: a pick, or a row of a result, could be of either."""
+        rows = Counter(zip(self.patch.tolist(), self.ids, strict=True))
+        for k in lanes:
+            if rows[self.patch[k], self.ids[k]] > 1:
+                raise ValueError(
+                    f"stream: several channels of a patch have the codes "
+                    f"{self.ids[k]}, which do not say which of them is meant; "
+                    "give them different codes, or select one"
+                )
+
     @cached_property
     def by_channel(self) -> list[list[int]]:
         """The lanes of each channel: those of the same codes. Rows of one

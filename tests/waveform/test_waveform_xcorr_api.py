@@ -204,6 +204,30 @@ def test_traces_are_matched_by_location_band_and_time():
     assert len(wf.correlation_differential_times(located, st)) == len(full)
 
 
+def test_a_fragment_at_a_faster_rate_is_counted():
+    """A record too short to be resampled holds no window; the other
+    stations are measured."""
+    noisy, st, *_ = dataset_with_waveforms(
+        n_events=3, n_stations=3, noise=0.0, rates={0: 200.0}
+    )
+    full = wf.correlation_differential_times(noisy, st)
+    p = next(p for p in noisy[0].picks if p.phase_hint == "P")
+    code, cut = p.waveform_id.get_seed_string(), obspy.Stream()
+    for tr in st:
+        if tr.id == code and tr.stats.sampling_rate == 200.0:
+            tr = tr.slice(p.time - 0.05, p.time + 0.046)
+            assert len(tr) <= 20 and tr.stats.starttime < p.time
+        cut += tr
+    with pytest.warns(MissingWaveformWarning, match="window outside its trace"):
+        out = wf.correlation_differential_times(noisy, cut)
+    first = (full[["event_id_1", "event_id_2"]] == str(noisy[0].resource_id)).any(
+        axis=1
+    )
+    lost = first & (full["station"] == code.split(".")[1]) & (full["phase"] == "P")
+    assert 0 < lost.sum() < len(full)
+    pd.testing.assert_frame_equal(out, full[~lost].reset_index(drop=True))
+
+
 def test_missing_and_partial_waveforms():
     noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
     full = wf.correlation_differential_times(noisy, st)

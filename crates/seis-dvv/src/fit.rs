@@ -1,8 +1,6 @@
 //! Weighted least squares of a line, and the per-window preprocessing
 //! shared by MWCS and WCC.
 
-use dasrust_core::kernels::level;
-
 /// A line fitted to `(x, y)`: `y = intercept + slope * x`, with the
 /// standard errors of both.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,22 +71,6 @@ pub fn line(x: &[f64], y: &[f64], w: Option<&[f64]>, intercept: bool) -> Option<
     })
 }
 
-/// What is left of a window that is a line, relative to its largest
-/// value, below which it is rounding: the window is set to zero.
-const LINE_RESIDUAL: f64 = 1e-10;
-
-/// Removes the least-squares line from `x` (which also removes its mean).
-/// A window that is a line (constant included) becomes exactly zero, not
-/// rounding residuals that a normalization would blow up.
-pub fn detrend(x: &mut [f64]) {
-    let largest = |x: &[f64]| x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    let scale = largest(x);
-    level::detrend(x);
-    if largest(x) <= LINE_RESIDUAL * scale {
-        x.fill(0.0);
-    }
-}
-
 /// A Hann taper of both ends of a window of `len` samples: each end's
 /// `floor(len * fraction)` samples (at most half the window) are scaled by
 /// the rising half of a Hann window, `sin^2(pi k / (2 m - 1))` for
@@ -153,24 +135,6 @@ mod tests {
         assert_relative_eq!(l.intercept, -0.193_023_255_813_953_7, epsilon = 1e-12);
         assert_relative_eq!(l.slope_error, 0.048_055_763_534_353_12, epsilon = 1e-12);
         assert_relative_eq!(l.intercept_error, 0.161_098_625_883_596_14, epsilon = 1e-12);
-    }
-
-    #[test]
-    fn detrend_removes_a_line() {
-        let mut x: Vec<f64> = (0..7).map(|i| 3.0 - 0.25 * f64::from(i)).collect();
-        detrend(&mut x);
-        assert!(x.iter().all(|v| *v == 0.0));
-        // A constant whose mean rounds: exactly zero, not rounding.
-        let mut flat = vec![0.1; 201];
-        detrend(&mut flat);
-        assert!(flat.iter().all(|v| *v == 0.0));
-        let mut wave: Vec<f64> = (0..50).map(|i| (f64::from(i) * 0.7).sin() + 1e3).collect();
-        detrend(&mut wave);
-        assert!(wave.iter().any(|v| v.abs() > 0.1));
-        let mut one = [5.0];
-        detrend(&mut one);
-        assert_eq!(one, [0.0]);
-        detrend(&mut []);
     }
 
     #[test]

@@ -1394,11 +1394,11 @@ name = "seis-dvv"
 version = "0.0.1"
 dependencies = [
  "approx",
- "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=7257beb39b89ece93986e20f204469562aa49c62)",
  "ndarray",
  "proptest",
  "rayon",
  "realfft",
+ "seis-waveform",
  "seis-xcorr",
  "thiserror",
 ]
@@ -1567,6 +1567,7 @@ dependencies = [
  "libm",
  "proptest",
  "rayon",
+ "seis-waveform",
  "thiserror",
 ]
 

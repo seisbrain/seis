@@ -18,10 +18,10 @@
 
 use std::f64::consts::PI;
 
-use dasrust_core::kernels::level::detrend;
+use seis_waveform::level::detrend;
 
 use crate::error::{PickError, check_finite, positive, samples_truncated};
-use crate::util::{largest, unit_scale, window_sums};
+use crate::util::{unit_scale, window_sums};
 
 /// AR-AIC parameters, as ObsPy's ``ar_pick`` (times in seconds).
 #[derive(Clone, Debug, PartialEq)]
@@ -272,15 +272,10 @@ fn aic_stage(
     criterion(&f, &b, end, w, legacy)
 }
 
-/// The samples less their least-squares line; zeros where they are a line
-/// but for rounding, which [`scale`] would make a signal of.
+/// The samples less their least-squares line (zeros where they are one).
 fn detrended(x: &[f64]) -> Vec<f64> {
-    const ROUNDING: f64 = 1e-10;
     let mut out = x.to_vec();
     detrend(&mut out);
-    if largest(&out) <= ROUNDING * largest(x) {
-        out.fill(0.0);
-    }
     out
 }
 
@@ -697,6 +692,21 @@ mod tests {
                 let picks = ar_aic(&x, &x, &zeros, 100.0, &p).unwrap();
                 assert_eq!((picks.p, picks.s), (None, None), "{offset} {slope}");
             }
+        }
+    }
+
+    #[test]
+    fn an_event_on_a_large_constant_keeps_its_picks() {
+        // (the P wave is 1)
+        let traces = event(1000, 1800);
+        for constant in [0.0, 1e9, 1e11, 1e12] {
+            let [z, n, e] = traces
+                .each_ref()
+                .map(|x| x.iter().map(|v| v / 20.0 + constant).collect::<Vec<_>>());
+            let picks = ar_aic(&z, &n, &e, 100.0, &ArParams::default()).unwrap();
+            let (p, s) = (picks.p.unwrap(), picks.s.unwrap());
+            assert!(p.abs_diff(1000) <= 5, "{constant} {picks:?}");
+            assert!(s.abs_diff(1800) <= 15, "{constant} {picks:?}");
         }
     }
 

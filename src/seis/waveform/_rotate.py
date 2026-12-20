@@ -62,24 +62,26 @@ def rotate(
         `seis.core.geo.gps2dist_azimuth()` gives it.
     inventory : Inventory or pandas.DataFrame
         For ``"->ZNE"``: the orientation of each channel at the time of its
-        record. A `seis.Inventory` or ObsPy's, or a table with the columns
-        of `seis.inventory.Inventory.channels`.
+        record. A `seis.Inventory` or ObsPy's, or a table that
+        `seis.core.channel_table()` reads with the columns ``azimuth`` and
+        ``dip`` (degrees) beside its own.
 
     Returns
     -------
-    Patch or Spool
-        A patch for a patch, else a spool. The patches are those given, with
-        the rotated samples in the place of the old ones (R in that of N, T
-        of E, and Z, N and E in the order of the components above) and their
-        channel codes (``HHR``); a patch is cut to the stretch that was
-        rotated. Other channels, such as Z in ``"NE->RT"``, are as they were.
+    Patch, Spool or Stream
+        A patch for a patch, a stream for a stream, else a spool. The patches
+        are those given, with the rotated samples in the place of the old ones
+        (R in that of N, T of E, and Z, N and E in the order of the components
+        above) and their channel codes (``HHR``); a patch is cut to the stretch
+        that was rotated. Other channels, such as Z in ``"NE->RT"``, are as
+        they were.
 
     Raises
     ------
     ValueError
         For an unknown method, a station without a back azimuth, components of
-        one station in different units, and channels of a patch that have the
-        same codes.
+        one station in different units, channels of a patch that have the same
+        codes, and channels that have the new codes already at the same time.
 
     Warns
     -----
@@ -105,10 +107,11 @@ def rotate(
     solved for $u_Z$, $u_N$ and $u_E$, so its components need not be at right
     angles.
 
-    The samples of the components are taken together with the nearest ones, up
-    to half a sampling interval apart, and have the times of the first
-    component. Where their sampling rates differ in the last digits only, they
-    are one rate, unless the samples drift apart by more than that.
+    Each sample is taken with the nearest one of the first component, up to
+    half a sampling interval away, and has its time. Where records of one
+    component overlap, the samples of the one that begins first are taken.
+    Sampling rates that differ in their last digits are one, unless the
+    samples drift apart by more than half an interval.
 
     Examples
     --------
@@ -135,6 +138,7 @@ def rotate(
     sets, into = _METHODS[method]
     lanes = _lanes.lanes(waveforms)
     found, alone = _instruments(lanes, sets)
+    lanes.check_codes([*alone, *(k for group, _ in found for k in group)])
     if by_angle:
         matrices, aligned = _horizontal(lanes, found, method, back_azimuth), set()
     else:
@@ -165,16 +169,13 @@ def rotate(
     )
 
     gone = {*alone, *(k for group, *_ in turned for k in group)}
-    pieces = [
-        _lanes.Piece(k, 0, int(lanes.npts[k]))
-        for k in range(len(lanes))
-        if k not in gone
-    ]
+    kept = [k for k in range(len(lanes)) if k not in gone]
+    pieces = [_lanes.Piece(k, 0, int(lanes.npts[k])) for k in kept]
     for group, (first, count), matrix in turned:
         if matrix is None:
             continue
-        lanes.check_codes(group)
         _check_units(lanes, group)
+        _check_free(lanes, group, into, kept)
         rows = [
             lanes.samples(k)[at : at + count]
             for k, at in zip(group, first, strict=True)
@@ -197,26 +198,34 @@ def rotate(
 
 def _instruments(lanes: _lanes.Lanes, sets: tuple[str, ...]):
     """The lanes of each instrument, one of each component, that have a stretch
-    of time in common, with it (`Lanes.common()`); and the lanes of these
-    components without one."""
+    of time in common, with it (`Lanes.common()`), no time twice; and the lanes
+    of these components without one."""
     found, alone = [], []
     for components in lanes.by_instrument.values():
-        used: set[int] = set()
-        for letters in sets:  # (a station can change from Z12 to ZNE)
+        spans = []
+        for rank, letters in enumerate(sets):  # (a station can change its codes)
             groups: list[list[int]] = [[]]
             for c in letters:
-                each = np.array(
-                    [k for k in components.get(c, ()) if k not in used], dtype=np.int64
-                )
+                each = np.array(components.get(c, ()), dtype=np.int64)
                 groups = [
                     [*group, int(k)]
                     for group in groups
                     for k in (each[_overlap(lanes, each, group)] if group else each)
                 ]
-            spans = [(group, lanes.common(group, within=0.5)) for group in groups]
-            pairs = [(group, span) for group, span in spans if span is not None]
-            found += pairs
-            used.update(k for group, _ in pairs for k in group)
+            for group in groups:
+                if span := lanes.common(group, within=0.5):
+                    begin = lanes.times(span[0][:1], group[:1])[0].astype(np.int64)
+                    spans.append((int(begin), rank, group, *span))
+        used: set[int] = set()
+        end = -np.inf
+        for begin, _, group, first, count in sorted(spans):
+            # (where records overlap, those that begin first are taken)
+            step = 1e9 / lanes.rate[group[0]]
+            done = max(int(np.ceil((end - begin) / step + 0.5)), 0) if used else 0
+            if done < count:
+                found.append((group, ([k + done for k in first], count - done)))
+                used.update(group)
+                end = begin + (count - 1) * step
         for c in sorted(set("".join(sets))):
             alone += [k for k in components.get(c, ()) if k not in used]
     return found, alone
@@ -272,10 +281,16 @@ def _oriented(lanes: _lanes.Lanes, found, alone: list[int], inventory):
     def direction(k: int) -> np.ndarray:
         """That of a lane, NaN without one for all of its record."""
         rows = np.array(groups.get(lanes.ids[k], []), dtype=np.int64)
-        during = (start[rows] <= lanes.end[k]) & (end[rows] > lanes.start[k])
-        held = axes[rows[during]]
-        one = len(held) and np.allclose(held, held[0], atol=1e-9)
-        return held[0] if one else np.full(3, np.nan)
+        rows = rows[(start[rows] <= lanes.end[k]) & (end[rows] > lanes.start[k])]
+        half = 0.5e9 / lanes.rate[k]  # (records start a little before midnight)
+        if (
+            len(rows)
+            and start[rows].min() <= lanes.start[k] + half
+            and end[rows].max() >= lanes.end[k] - half
+            and np.allclose(axes[rows], axes[rows[0]], atol=1e-9)
+        ):
+            return axes[rows[0]]
+        return np.full(3, np.nan)
 
     ways = {k: direction(k) for k in {*alone, *(k for g, _ in found for k in g)}}
     aligned = {
@@ -289,6 +304,18 @@ def _oriented(lanes: _lanes.Lanes, found, alone: list[int], inventory):
         volume = abs(rows[0] @ np.cross(rows[1], rows[2]))  # 1 at right angles
         matrices.append(np.linalg.inv(rows) if volume > 0.01 else None)
     return matrices, aligned
+
+
+def _check_free(lanes: _lanes.Lanes, group: list[int], into: str, kept) -> None:
+    """``ValueError`` if one of the lanes ``kept`` has the codes of one that the
+    lanes of ``group`` become, at the same time."""
+    become = {lanes.ids[k][:-1] + c for k, c in zip(group, into, strict=True)}
+    same = np.array([k for k in kept if lanes.ids[k] in become], dtype=np.int64)
+    for k in same[_overlap(lanes, same, group)]:
+        raise ValueError(
+            f"stream: it has {lanes.ids[k]} beside {lanes.ids[group[0]]}, which would "
+            "become it: select the components to rotate"
+        )
 
 
 def _check_units(lanes: _lanes.Lanes, group: list[int]) -> None:

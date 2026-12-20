@@ -283,6 +283,31 @@ class TestOrientations:
             own = wf.Stream([tr for tr in found if tr.stats.starttime == start])
             same(own, wf.rotate(obspy.Stream(part), "->ZNE", inventory=inv))
 
+    def test_codes_that_change_beside_one_vertical(self):
+        """The vertical goes with the old horizontals, then with the new."""
+        new = {"N": (10.0, 0.0), "E": (100.0, 0.0)}
+        z = trace("XX.A..HHZ", n=800)
+        old, late = station(letters="12"), station(letters="NE", start=4.0)
+        inv = inventory(("A", TILTED | new))
+        found = wf.rotate(obspy.Stream([z, *old, *late]), "->ZNE", inventory=inv)
+        assert len(found) == 6
+        for start, horizontals in ((T0, old), (T0 + 4.0, late)):
+            own = wf.Stream([tr for tr in found if tr.stats.starttime == start])
+            part = obspy.Stream([z.slice(start, start + 3.99), *horizontals])
+            same(own, wf.rotate(part, "->ZNE", inventory=inv))
+
+    @pytest.mark.parametrize("seconds", [2.0, -2.0])
+    def test_an_epoch_of_part_of_a_record(self, seconds):
+        """A record is left out, but for half a sample at its ends."""
+        traces = obspy.Stream(station(letters="Z12"))
+        name = "start_date" if seconds > 0 else "end_date"
+        end = T0 if seconds > 0 else traces[0].stats.endtime
+        inv = inventory(("A", TILTED), **{name: end + seconds})
+        with pytest.warns(ChannelSkippedWarning, match="no orientation for all"):
+            assert not len(wf.rotate(traces, "->ZNE", inventory=inv))
+        inv = inventory(("A", TILTED), **{name: end + seconds / 500.0})
+        assert len(wf.rotate(traces, "->ZNE", inventory=inv)) == 3
+
     def test_without_orientation(self):
         traces = station(letters="Z12") + station("B", letters="Z12")
         missing = {"Z": (0.0, -90.0), "1": (None, None), "2": (90.0, 0.0)}
@@ -351,6 +376,49 @@ class TestTimes:
         traces[1].stats.starttime = T0
         same(found, stream.rotate("NE->RT", 40.0))
 
+    def test_halfway_between_samples(self):
+        """A record cut in two pairs its samples as the whole does."""
+        north = trace("XX.A..HHN")
+        east = trace("XX.A..HHE", start=0.005)
+        cut = [east.slice(endtime=T0 + 1.005), east.slice(T0 + 1.015)]
+        whole, parts = (
+            wf.rotate(obspy.Stream([north, *rest]), "NE->RT", back_azimuth=40.0)
+            for rest in ([east], cut)
+        )
+        assert len(parts) == 4
+        same(obspy.Stream(parts).merge(), whole)
+
+    def test_horizontals_on_both_sides(self):
+        """Of the vertical's samples, each less than half a sample away."""
+        traces = station(letters="Z12")
+        expected = wf.rotate(traces, "->ZNE", inventory=inventory(("A", TILTED)))
+        traces[1].stats.starttime += 0.004
+        traces[2].stats.starttime -= 0.004
+        found = wf.rotate(traces, "->ZNE", inventory=inventory(("A", TILTED)))
+        assert all(tr.stats.starttime == T0 for tr in found)
+        same(found, expected)
+
+    @pytest.mark.parametrize("kind", [obspy.Stream, seis.Spool.from_obspy])
+    def test_overlaps(self, kind):
+        """No time is there twice: the record that begins first is taken."""
+        north = trace("XX.A..HHN", n=1000)
+        early = trace("XX.A..HHE", n=500)
+        late = trace("XX.A..HHE", n=600, start=4.0, seed=3)
+        within = trace("XX.A..HHE", n=100, start=1.0, seed=4)
+        with pytest.warns(ChannelSkippedWarning, match=r"1 record\(s\).*HHE"):
+            found = wf.rotate(
+                kind(obspy.Stream([north, early, late, within])),
+                "NE->RT",
+                back_azimuth=40.0,
+            )
+        found = seis.spool(found).to_obspy()
+        assert sorted(len(tr) for tr in found) == [500, 500, 500, 500]
+        assert not found.get_gaps()
+        east = early.copy()
+        east.data = np.concatenate([early.data, late.data[100:]])
+        expected = obspy.Stream([north, east]).rotate("NE->RT", 40.0)
+        same(found.merge(), expected)
+
     def test_rates(self):
         """Rates that differ in their last digits are one, other ones not."""
         near = [trace("XX.A..HHN"), trace("XX.A..HHE", rate=100.00001)]
@@ -397,6 +465,36 @@ class TestTimes:
         assert isinstance(found, seis.Patch) and found.size == 0
 
 
+class TestPatches:
+    def test_records_that_stay_are_not_read(self, tmp_path):
+        """Also where other channels of their patch are left out."""
+        obspy.Stream(station("A", "Z") + station("B", "Z") + station("C", "Z")).write(
+            tmp_path / "z.mseed", "MSEED"
+        )
+        spool = seis.spool(tmp_path / "z.mseed")
+        assert len(spool) == 1
+        inv = inventory(("A", NORTH), ("B", NORTH))
+        with pytest.warns(ChannelSkippedWarning, match=r"XX\.C\.\.HHZ"):
+            found = wf.rotate(spool, "->ZNE", inventory=inv)
+        assert found[0].get_array("station").to_pylist() == ["A", "B"]
+        assert not found[0]._raw.is_loaded
+        expected = spool[0].data[:2]
+        np.testing.assert_array_equal(found[0].data, expected)
+
+    def test_codes_as_attrs(self):
+        """Those of a patch of one channel without a dimension for it."""
+
+        def scalar(tr):
+            array = seis.Patch.from_obspy(tr).to_xarray().isel(channel=0)
+            return seis.Patch.from_xarray(array)
+
+        spool = seis.Spool(map(scalar, station(letters="NE")))
+        found = wf.rotate(spool, "NE->RT", back_azimuth=40.0)
+        for patch, code in zip(found, "RT", strict=True):
+            assert patch.attrs["seed_channel"] == f"HH{code}"
+            assert patch.attrs["source_id"] == f"FDSN:XX_A__H_H_{code}"
+
+
 class TestRefused:
     def test_arguments(self):
         traces = obspy.Stream(station())
@@ -425,6 +523,14 @@ class TestRefused:
             ValueError, match=r"XX\.A\.\.HHN is in m ?/ ?s and XX\.A\.\.HHE in m:"
         ):
             wf.rotate(spool, "NE->RT", back_azimuth=1.0)
+
+    def test_codes_that_are_there(self):
+        """Two channels would have them, unless at other times."""
+        patch = seis.Patch.from_obspy(obspy.Stream(station(letters="NERT")))
+        with pytest.raises(ValueError, match=r"has XX\.A\.\.HHR beside XX\.A\.\.HHN"):
+            wf.rotate(patch, "NE->RT", back_azimuth=1.0)
+        traces = station(letters="NE") + station(letters="RT", start=9.0)
+        assert len(wf.rotate(obspy.Stream(traces), "NE->RT", back_azimuth=1.0)) == 4
 
     def test_codes_of_several_channels(self):
         patch = seis.Patch.from_obspy(obspy.Stream(station(letters="NNE")))

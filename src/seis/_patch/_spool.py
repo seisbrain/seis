@@ -7,15 +7,16 @@ import sys
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING
 
-from seis._patch import _convert
+from seis._patch import _convert, _response, _write
 from seis._patch._patch import Patch, _writer
+from seis._patch._processing import Processing
 from seis._seis import patch as _bindings
 
 if TYPE_CHECKING:
     import pandas as pd
 
 
-class Spool:
+class Spool(Processing):
     """
     Patches in order, to select from, join and iterate over.
 
@@ -23,6 +24,9 @@ class Spool:
     changes: each method returns a new one. The samples of patches from
     files are read when a patch's `seis.Patch.data` is first used. Use
     `seis.spool()` to open files.
+
+    The processing methods are those of `seis.Patch`, for every patch. An
+    error says which patch it is about.
 
     Parameters
     ----------
@@ -35,7 +39,8 @@ class Spool:
     import seis
 
     spool = seis.spool(["day1.mseed", "day2.mseed"])
-    for patch in spool.select(station="ANMO").chunk(time=None):
+    anmo = spool.select(station="ANMO").chunk(time=None)
+    for patch in anmo.detrend("time").pass_filter(time=(1.0, 10.0)):
         print(patch)
     ```
     """
@@ -74,6 +79,12 @@ class Spool:
         if not 0 <= at < len(self):
             raise IndexError(f"index {index} of a spool of {len(self)} patches")
         return Patch._of(self._raw.get(at))
+
+    def _run(self, step: _bindings.Step) -> Spool:
+        return Spool._of(self._raw.run(step))
+
+    def _without_response(self, *args, **kwargs) -> Spool:
+        return Spool(_response.remove_response(self, *args, **kwargs))
 
     def get_channels(self) -> pd.DataFrame:
         """
@@ -175,7 +186,8 @@ class Spool:
             What to keep of each attr or coordinate by name: for a
             coordinate as in `seis.Patch.select()`; for an attr its value,
             a pattern or a list of values. A name that some patch holds as
-            an attr is looked up among the attrs of every patch.
+            an attr is looked up among the attrs of every patch. One that
+            no patch holds is an error, unless the spool is empty.
 
         Returns
         -------
@@ -256,22 +268,74 @@ class Spool:
             )
         return Spool._of(self._raw.merge(dim))
 
-    def write(self, path, file_format: str, file_version=None, **options) -> None:
+    def load(self) -> Spool:
         """
-        Write every patch to one miniSEED file, in order.
+        Read and compute the samples of every patch, and hold them.
 
-        Each patch is read when it is written. A file that is there is
-        replaced, only once the new one is complete. SAC holds one channel a
-        file: see `seis.Patch.write()`.
+        Returns
+        -------
+        Spool
+            The same patches in memory.
+
+        Raises
+        ------
+        MemoryError
+            If the samples take more than the free memory. None is read
+            then.
+
+        Examples
+        --------
+        ```python
+        held = seis.spool(["day1.mseed", "day2.mseed"]).load()
+        ```
+        """
+        _write.fitting(list(self), "the patches")
+        return Spool._of(self._raw.load())
+
+    def write(
+        self, path, file_format: str, file_version=None, *, name=None, **options
+    ) -> None:
+        """
+        Write the patches to a file each in a folder, or all to one file.
+
+        Where `path` is a folder, or `name` is given, each patch goes to a
+        file there, a few at a time as the free memory allows. One that
+        cannot be written, as its samples cannot be read or the format does
+        not hold them, is left out, and a warning lists these at the end. No
+        file is written over: where one of the files is there, none is
+        written.
+
+        Any other `path` is one miniSEED file of every patch, in order,
+        which replaces a file that is there once it is complete.
 
         Parameters
         ----------
         path : str or path
-            The file.
-        file_format : {"MSEED"}
-            The format.
+            The folder, made where it is not there and `name` is given or the
+            format is SAC; or the file.
+        file_format : {"MSEED", "SAC"}
+            The format. SAC holds one channel a file, so it needs a folder,
+            where each channel of a patch has a file.
         file_version : int, optional
-            2 (the default) or 3.
+            That of `seis.Patch.write()`.
+        name : str or callable, optional
+            The name of each file. Text is a format over these fields of the
+            patch, as in ``"{network}/{station}/{time_min:%Y.%j}.mseed"``:
+
+            - ``network``, ``station``, ``location`` and ``channel``: the
+              codes, each empty where the channels of the patch do not share
+              it.
+            - ``time_min`` and ``time_max``: the first and the last time,
+              with the formats of ``strftime``.
+            - ``index``: the place of the patch in the spool, from 0.
+            - Every attr, empty where the patch does not have it.
+
+            A ``/`` makes folders. Or a function that gets the patch and
+            returns the name. Either way the name is taken as it is, so it
+            states its extension. Where two patches have one name, the later
+            one gets a number, as in ``day_1.mseed``. The default is
+            ``"{network}.{station}.{location}.{channel}__{time_min:%Y-%m-%dT%H-%M-%S}"``
+            and the extension of the format, ``.mseed`` or ``.sac``.
         **options
             Those of `seis.Patch.write()`.
 
@@ -279,10 +343,18 @@ class Spool:
         --------
         ```python
         spool.write("days.mseed", "MSEED")
+        band = spool.pass_filter(time=(1.0, 10.0))
+        band.write("filtered", "MSEED", name="{station}/{index:04d}.mseed")
+        sds = "{network}.{station}.{location}.{channel}.D.{time_min:%Y.%j}"
+        spool.write("archive", "MSEED", name=sds)
         ```
         """
         writer = _writer(file_format, file_version, options)
-        self._raw.write(os.path.expanduser(path), writer)
+        path = os.path.expanduser(path)
+        if name is not None or writer.one_channel or os.path.isdir(path):
+            _write.write_folder(self, path, writer, name)
+        else:
+            self._raw.write(path, writer)
 
     def to_dascore(self):
         """

@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+from itertools import chain
 from types import SimpleNamespace
 
 import numpy as np
 
 from seis._patch import _convert
+from seis._seis import patch as _bindings
 from seis.exceptions import _Unrecognised
 
 #: What each output is, where a channel records ground motion.
@@ -18,22 +20,64 @@ _OUTPUTS = {
 }
 
 
-def _check(zero_mean, taper, pre_filt):
-    """Refuse by name what a trace's method gives to ObsPy's code."""
-    for name, value in (("zero_mean", zero_mean), ("taper", taper)):
-        if not isinstance(value, bool | np.bool_):
-            raise TypeError(f"{name}: {value!r} is neither True nor False")
-    if pre_filt is not None and np.shape(pre_filt) != (4,):
-        raise ValueError(f"pre_filt: {pre_filt!r} is not four frequencies")
-
-
-def remove_response(patch, inventory, output, *, stages, **options):
+def _check(inventory, output, *, stages, **options):
+    """Refuse what no patch is processed with, before one is read: by name
+    what a trace's method gives to ObsPy's code."""
     from seis.waveform import _response
 
-    _check(options["zero_mean"], options["taper"], options["pre_filt"])
+    for name in ("zero_mean", "taper"):
+        if not isinstance(options[name], bool | np.bool_):
+            raise TypeError(f"{name}: {options[name]!r} is neither True nor False")
+    if (limits := options.pop("pre_filt")) is not None and np.shape(limits) != (4,):
+        raise ValueError(f"pre_filt: {limits!r} is not four frequencies")
+    del options["zero_mean"]
+    _response._check(output, pre_filt=limits, kwargs=stages, **options)
     _response.check_inventory(inventory)
     if inventory is None:
         raise TypeError("remove_response: an inventory is needed, got None")
+
+
+def remove_response(patches, inventory, output, *, stages, **options) -> list:
+    """Each patch without the responses of its channels: of a `Spool`, or
+    of a list with one. What cannot be taken of a spool names its patch."""
+    from seis.waveform import _response
+
+    try:
+        _check(inventory, output, stages=stages, **options)
+        held = []
+        for k, patch in enumerate(patches):
+            try:
+                held.append(_traces(patch))
+            except (OSError, TypeError, ValueError) as error:
+                if isinstance(patches, list):
+                    raise
+                raise _bindings.of_patch(k, error) from None
+        traces = list(chain.from_iterable(held))
+        out, motion = _response.deconvolved(
+            traces, inventory, output, kwargs=stages, stacklevel=5, **options
+        )
+    except _Unrecognised:
+        raise TypeError(
+            "remove_response: water_level, pre_filt and taper_fraction are numbers, "
+            "start_stage and end_stage whole ones, and the inventory one of ObsPy's "
+            "or seis's"
+        ) from None
+    given = sorted({"output": output, **options, **stages}.items())
+    call = ",".join(f"{name}='{value}'" for name, value in given)
+    # (with stages left in, a result is in none of the units of an output)
+    whole = stages.get("end_stage") is None
+    named = _OUTPUTS.get(output.upper(), ("", "")) if whole else ("", "")
+    made, first = [], 0
+    for patch, own in zip(patches, held, strict=True):
+        mine = slice(first, first + len(own))
+        units = named if all(motion[mine]) else ("", "")
+        made.append(_made(patch, out[mine], units, f"remove_response({call})"))
+        first = mine.stop
+    return made
+
+
+def _traces(patch) -> list:
+    """The channels of a patch, as `seis.waveform._response` takes them."""
     if not patch.size:
         raise ValueError("remove_response: the patch has no samples")
     rows, codes, time = _convert.channels(patch, "remove_response")
@@ -42,31 +86,20 @@ def remove_response(patch, inventory, output, *, stages, **options):
         starttime=_convert.start(time), delta=1.0 / float(1 / time.step_exact)
     )
     ids = map(".".join, zip(*(codes[c] for c in _convert.CODES), strict=True))
-    traces = [
+    return [
         SimpleNamespace(id=name, data=row, stats=stats)
         for name, row in zip(ids, rows, strict=True)
     ]
-    try:
-        out, motion = _response.deconvolved(
-            traces, inventory, output, kwargs=stages, stacklevel=4, **options
-        )
-    except _Unrecognised:
-        raise TypeError(
-            "remove_response: water_level, pre_filt and taper_fraction are numbers, "
-            "start_stage and end_stage whole ones, and the inventory one of ObsPy's "
-            "or seis's"
-        ) from None
-    # (with stages left in, the result is in none of these units)
-    whole = motion and stages.get("end_stage") is None
-    units, kind = _OUTPUTS.get(output.upper(), ("", "")) if whole else ("", "")
+
+
+def _made(patch, rows: list, named: tuple[str, str], call: str):
+    """The patch of these channels, in the units and of the type ``named``."""
     # (the samples are others: the id that names them goes)
     attrs = {name: v for name, v in patch.attrs.items() if name != "data_id"}
-    attrs |= {"data_units": units, "data_type": kind}
-    given = sorted({"output": output, **options, **stages}.items())
-    call = ",".join(f"{name}='{value}'" for name, value in given)
-    attrs["history"] = [*(attrs.get("history") or ()), f"remove_response({call})"]
+    attrs["data_units"], attrs["data_type"] = named
+    attrs["history"] = [*(attrs.get("history") or ()), call]
     axis = patch.get_axis("time")
-    data = out[0] if patch.ndim == 1 else np.stack(out, axis=1 - axis)
+    data = rows[0] if patch.ndim == 1 else np.stack(rows, axis=1 - axis)
     # (a polynomial response leaves float32 samples in float32)
     data = data.astype(np.float64, copy=False)
     return type(patch)(data, patch.coords, patch.dims, attrs)

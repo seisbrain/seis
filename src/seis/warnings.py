@@ -78,6 +78,14 @@ class MissingWaveformWarning(SkippedWarning):
     """
 
 
+class PatchSkippedWarning(SkippedWarning):
+    """
+    Patches that `seis.Spool.write()` did not write to a folder: their file
+    could not be read, a processing step refused them, or the format does
+    not hold them. The others are written.
+    """
+
+
 class MissingWindowWarning(SkippedWarning):
     """
     Traces left out of `seis.waveform.trim_to()`: without a pick of the
@@ -438,6 +446,7 @@ __all__ = [
     "ModelDataSkippedWarning",
     "ModelPreprocessingWarning",
     "OutsideModelWarning",
+    "PatchSkippedWarning",
     "PhaseSkippedWarning",
     "PickSkippedWarning",
     "PickUncertaintyWarning",

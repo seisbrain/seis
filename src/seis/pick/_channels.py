@@ -93,7 +93,7 @@ def _several(lanes: _lanes.Lanes, rows: dict[str, int]) -> dict[tuple, list[tupl
     without the component), how many `rows` it has, its lanes, and its name (the
     code, or the channels if they have one letter)."""
     # (a record ends where the next sample would be, but for rounding)
-    end = lanes.start + np.rint((lanes.npts - 0.01) * 1e9 / lanes.rate).astype(np.int64)
+    end = lanes.start + np.rint((lanes.npts - 0.01) * lanes.step).astype(np.int64)
     stations: dict[tuple, list[tuple]] = {}
     for (*site, code), channels in lanes.by_instrument.items():
         of = np.sort(np.concatenate([*channels.values()]))

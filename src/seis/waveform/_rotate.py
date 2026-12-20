@@ -122,8 +122,8 @@ def rotate(
     Each sample is taken with the nearest one of the first component, up to
     half a sampling interval away, and has its time. Where records of one
     component overlap, the samples of the one that begins first are taken.
-    Sampling rates that differ in their last digits are one, unless the
-    samples drift apart by more than half an interval.
+    Sampling rates that are the same to 1 part in 100,000 are one, unless
+    the samples drift apart by more than half an interval.
 
     Examples
     --------
@@ -237,7 +237,7 @@ def _instruments(lanes: _lanes.Lanes, sets: tuple[str, ...]):
         end = -np.inf
         for begin, _, group, first, count in sorted(spans):
             # (where records overlap, those that begin first are taken)
-            step = 1e9 / lanes.rate[group[0]]
+            step = lanes.step[group[0]]
             done = max(int(np.ceil((end - begin) / step + 0.5)), 0) if used else 0
             if done < count:
                 found.append((group, ([k + done for k in first], count - done)))
@@ -321,7 +321,7 @@ def _oriented(lanes: _lanes.Lanes, found, alone: list[int], inventory):
         rows = np.array(groups.get(lanes.ids[k], []), dtype=np.int64)
         # (a record starts a little before midnight, or ends with the first
         # sample of the next day)
-        half = int(min(0.5e9 / lanes.rate[k], (lanes.end[k] - lanes.start[k]) / 2))
+        half = int(min(lanes.step[k] / 2, (lanes.end[k] - lanes.start[k]) / 2))
         first, last = lanes.start[k] + half, lanes.end[k] - half
         rows = rows[(start[rows] <= last) & (end[rows] > first)]
         if (

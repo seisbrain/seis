@@ -443,16 +443,7 @@ def correlation_differential_times(
     at_1 = np.searchsorted(used, links.pick_1)
     at_2 = np.searchsorted(used, links.pick_2)
     data, rates, pairs = _common_rates(
-        lanes.take(kept),
-        picks["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64),
-        (
-            trace[at_1],
-            index[at_1],
-            trace[at_2],
-            index[at_2],
-            links.pick_1,
-            links.pick_2,
-        ),
+        lanes.take(kept), (trace[at_1], index[at_1], trace[at_2], index[at_2])
     )
     out = correlation_differential_times_arrays(
         data,
@@ -479,33 +470,25 @@ def correlation_differential_times(
     )
 
 
-def _common_rates(lanes: _lanes.Lanes, times: np.ndarray, pairs: tuple):
+def _common_rates(lanes: _lanes.Lanes, pairs: tuple):
     """
     The lanes' data and rates and the pairs' arrays with every pair of
     lanes at one sampling rate. ``pairs`` is ``(trace_1, index_1,
-    trace_2, index_2, pick_1, pick_2)``: the lanes and the picks' sample
-    positions (one column per component) and the picks (rows of
-    ``times``, ns). Where a pair's two rates differ, by more than their last
+    trace_2, index_2)``: the lanes and the picks' sample positions (one
+    column per component). Where a pair's two rates differ, by more than their last
     digits (`_lanes.same_rate()`), the faster lane is resampled to the slower
-    rate (`_at_rate()`) and the pick's sample found again in it; the resampled
+    rate (`_at_rate()`) and the pick's sample moved with it; the resampled
     samples follow those of the lanes in the data returned.
     """
     data = list(lanes.data)
     rates = _lanes.equal_rates(lanes.rate).tolist()
-    starts = lanes.start.tolist()
-    trace_1, index_1, trace_2, index_2, pick_1, pick_2 = pairs
-    trace_1, index_1, trace_2, index_2 = (
-        a.copy() for a in (trace_1, index_1, trace_2, index_2)
-    )
+    trace_1, index_1, trace_2, index_2 = (a.copy() for a in pairs)
     resampled: dict[tuple[int, float], int] = {}
     both = (trace_1 >= 0) & (trace_2 >= 0)
     for r, j in zip(*np.nonzero(both), strict=True):
         k1, k2 = int(trace_1[r, j]), int(trace_2[r, j])
         rate = min(rates[k1], rates[k2])
-        for k, trace, index, pick in (
-            (k1, trace_1, index_1, pick_1[r]),
-            (k2, trace_2, index_2, pick_2[r]),
-        ):
+        for k, trace, index in ((k1, trace_1, index_1), (k2, trace_2, index_2)):
             if rates[k] == rate:
                 continue
             if (k, rate) not in resampled:
@@ -513,7 +496,7 @@ def _common_rates(lanes: _lanes.Lanes, times: np.ndarray, pairs: tuple):
                 rates.append(rate)
                 resampled[k, rate] = len(data) - 1
             trace[r, j] = resampled[k, rate]
-            index[r, j] = (times[pick] - starts[k]) * rate / 1e9
+            index[r, j] *= rate / rates[k]
     return data, np.array(rates), (trace_1, index_1, trace_2, index_2)
 
 

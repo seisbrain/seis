@@ -37,8 +37,11 @@ HH = ("HHZ", "HHN", "HHE")
 BH = ("BHZ", "BHN", "BHE")
 
 
-def record(channel, first=0.0, last=300.0, rate=100.0, station="A", seed=0):
-    """Noise with a burst every 17 s, from `first` to `last` (s)."""
+def record(
+    channel, first=0.0, last=300.0, rate=100.0, station="A", seed=0, stated=None
+):
+    """Noise with a burst every 17 s, from `first` to `last` (s); `stated` is the
+    rate that its file states, if the clock went at another."""
     n = round((last - first) * rate)
     time = first + np.arange(n) / rate
     size = 1 + 40 * np.maximum(0, np.sin(time * 2 * np.pi / 17)) ** 30
@@ -51,6 +54,7 @@ def record(channel, first=0.0, last=300.0, rate=100.0, station="A", seed=0):
         "seed_channel": ("channel", [channel]),
     }
     attrs = {"network": "XX", "station": station}
+    attrs |= {} if stated is None else {"sample_rate": stated}
     data = (100 * size * noise).astype("i4")[None]
     return seis.Patch(data, coords, ("channel", "time"), attrs)
 
@@ -186,6 +190,28 @@ def test_the_other_instrument_is_read_where_the_first_has_no_record():
             assert np.allclose(parts, want, atol=0.0251, rtol=0)
     read, _ = read_of(*bh, *hh, blinding=(0, 0))
     assert ("BHZ", 0.0, 99.975) in read
+
+
+def test_the_choice_by_the_rates_that_files_state(synthetic):
+    """All instruments of a station on a clock that is 5 s a day late."""
+    hh = records(HH, 100, 400, 99.994, stated=100.0)
+    bh = records(BH, 0, 600, 39.9976, stated=40.0)
+    other = records(("HNZ", "HNN", "HNE"), 0, 600, 199.988, stated=200.0)
+    read, [said] = read_of(*other[:1], *bh, *hh)
+    assert "XX.A. (HH, BH, HN)" in said
+    spans = {c: [r[1:] for r in read if r[0] == c] for c in ("HHZ", "BHZ", "HNZ")}
+    want = {"HHZ": [(100, 400)], "BHZ": [(0, 105), (395, 600)], "HNZ": []}
+    for channel, parts in spans.items():
+        assert np.allclose(parts, want[channel], atol=0.05, rtol=0)
+    call = dict(weights="synthetic", p_threshold=0.05)
+    alone = silent(model_pick, seis.Spool(hh), **call)
+    with pytest.warns(ChannelSkippedWarning):
+        both = model_pick(seis.Spool(bh + hh), **call)
+    first, last = (T0 + np.timedelta64(s, "s") for s in (105, 395))
+    got, want = (t[t["time"].between(first, last)] for t in (both, alone))
+    assert len(want) > 5 and got["strength"].tolist() == want["strength"].tolist()
+    apart = got["time"].to_numpy() - want["time"].to_numpy()
+    assert np.abs(apart.astype("int64")).max() <= 2  # (ns)
 
 
 @pytest.mark.parametrize(

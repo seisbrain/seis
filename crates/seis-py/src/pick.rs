@@ -818,7 +818,7 @@ fn refine<'py>(
     }
     let Refine { before, after } = w;
     let rates = t.rates(&mut a)?;
-    let refined = |k: usize, i: usize| {
+    let refined = |k: usize, i: usize| -> Result<i64, PickError> {
         let r = seis_pick::error::rate(rates[i])?;
         let (b, a) = (
             samples("before", before, r, 0)?,

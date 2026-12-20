@@ -356,7 +356,7 @@ class TestRecords:
         assert patch.to_obspy()[0].stats.sampling_rate == rate
         assert not seis.spool(path)[0]._raw.is_loaded
 
-    @pytest.mark.parametrize(("early", "rate"), [(90, 100.0), (1000, 100.098)])
+    @pytest.mark.parametrize(("early", "rate"), [(90, 100.0), (1000, 4999 / 49.941)])
     def test_a_clock_that_drifts(self, tmp_path, early, rate):
         """
         Each record starts some microseconds early.
@@ -376,7 +376,7 @@ class TestRecords:
         times = patch.get_coord("time").values.astype("i8")
         assert times[0] == starts[0]
         assert (times[-1] == starts[-1] + 99 * 10_000_000) == fitted
-        assert patch.to_obspy()[0].stats.sampling_rate == pytest.approx(rate, abs=1e-4)
+        assert patch.to_obspy()[0].stats.sampling_rate == pytest.approx(rate)
         assert patch.attrs["sample_rate"] == 100
 
     @pytest.mark.parametrize("off", [-0.49, -0.1, 0.1, 0.49])

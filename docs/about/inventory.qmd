@@ -102,21 +102,18 @@ Wall clock, seconds; "first removal" is reading and then `remove_response` of on
 
 | 85 MB synthetic file | ObsPy | seis, 1 thread | seis, all threads | speedup |
 |---|---:|---:|---:|---:|
-| read | 4.27 | 0.361 | 0.197 | 22x |
-| first removal | 4.42 | 0.339 | 0.176 | 25x |
-| `select(station="S00*")` | 0.0011 | 0.00089 | 0.00088 | 1.3x |
-| 100 `get_response` | 0.0019 | 0.00079 | 0.00079 | 2.4x |
-| pickle and unpickle | 11.7 | 0.34 | 0.175 | 67x |
-| `deepcopy` | 7.15 | 0.000012 | 0.000012 | 600000x |
-| memory (MB) | 699 | 104 | 106 | 6.7x |
+| read | 5.20 | 0.420 | 0.264 | 20x |
+| first removal | 4.95 | 0.443 | 0.255 | 19x |
+| pickle and unpickle | 14.4 | 0.67 | 0.53 | 27x |
+| memory (MB) | 699 | 118 | 133 | 5.3x |
 
-| ObsPy's bundled files | size (MB) | read | first removal | `deepcopy` | memory (MB) |
-|---|---:|---:|---:|---:|---:|
-| `IM_IL31__BHZ.xml` | 0.47 | 0.030 / 0.0034 | 0.036 / 0.013 | 0.023 / 0.000012 | 11 / 2.2 |
-| `Modified_IRIS_response_level_station.xml` | 0.31 | 0.029 / 0.0021 | 0.035 / 0.0032 | 0.016 / 0.000012 | 8.6 / 2.1 |
-| `BW_GR_misc.xml` | 0.26 | 0.019 / 0.0013 | 0.028 / 0.0030 | 0.009 / 0.000011 | 7.0 / 2.0 |
+| ObsPy's bundled files | size (MB) | read | first removal | memory (MB) |
+|---|---:|---:|---:|---:|
+| `IM_IL31__BHZ.xml` | 0.47 | 0.037 / 0.0062 | 0.044 / 0.019 | 11 / 10 |
+| `Modified_IRIS_response_level_station.xml` | 0.31 | 0.032 / 0.0047 | 0.039 / 0.0083 | 8.0 / 10 |
+| `BW_GR_misc.xml` | 0.26 | 0.020 / 0.0040 | 0.030 / 0.0089 | 6.5 / 11 |
 
-(ObsPy / seis.) Copies and pickles carry the document, not ObsPy's objects: a pickle is the size of the file, larger than ObsPy's (45 MB) for the synthetic file. On small files, `select` and `get_response` take a few microseconds more than ObsPy's, the fixed cost of the lookup in Rust.
+(ObsPy / seis.) About 3 ms of each reading are for the tables `stations` and `channels`. A `select` takes 1 to 3 ms and a `get_response` 0.2 ms whatever the size of the file; ObsPy's take microseconds on small files. `remove_response` looks up all the channels of a patch or spool in one go. A pickle is the file itself: for the synthetic one 85 MB, ObsPy's 45 MB.
 
 ## Licence and attribution
 

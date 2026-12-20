@@ -34,6 +34,7 @@ import json
 import operator
 import os
 import pickle
+import re
 import subprocess
 import sys
 import tempfile
@@ -60,6 +61,10 @@ def best(f, repeat: int) -> float:
 def peak_rss_mb() -> float:
     import resource
 
+    status = Path("/proc/self/status")
+    if status.exists():  # (Linux counts the parent's memory in ru_maxrss)
+        (line,) = re.findall(r"VmHWM:\s*(\d+) kB", status.read_text())
+        return int(line) / (1 << 10)
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return rss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
 

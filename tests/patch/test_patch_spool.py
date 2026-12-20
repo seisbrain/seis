@@ -385,8 +385,9 @@ class TestChunk:
 
     @pytest.mark.parametrize("rate", [99.0, 99.99])
     def test_other_rates_stay_apart(self, rate):
-        """DASCore puts both on one grid, seconds from where the samples were
-        recorded, and so are patches without codes."""
+        """DASCore puts steps up to 5 % apart on one grid, seconds from where
+        the samples were recorded. Patches without codes join where no sample
+        moves by more than an interval."""
         header = {"station": "A", "channel": "HHZ", "sampling_rate": 100.0}
         start = obspy.UTCDateTime(2024, 1, 1)
         first = obspy.Trace(np.zeros(1000), header | {"starttime": start})
@@ -396,7 +397,8 @@ class TestChunk:
         assert [p.shape for p in joined] == [(1, 1000)] * 2
         assert joined[1].get_coord("time").min() == np.datetime64("2024-01-01T00:00:10")
         bare = [seis.Patch(p.data, {"time": p.coords["time"]}, p.dims) for p in spool]
-        assert [p.shape for p in seis.Spool(bare).chunk(time=None)] == [(1, 2000)]
+        shapes = [p.shape for p in seis.Spool(bare).chunk(time=None)]
+        assert shapes == ([(1, 1000)] * 2 if rate == 99.0 else [(1, 2000)])
 
     def test_joining_in_turns(self):
         """As in one call, also where the starts are off the grid."""

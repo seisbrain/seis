@@ -485,7 +485,8 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
         ``stream``: per trace, or per channel of each patch. A trace with
         gaps (masked samples) is split at them, each stretch a record with
         a row of its own. ``network``, ``station``, ``location``, ``channel``,
-        ``starttime``, ``flat_samples`` (flat-top samples, the larger
+        ``starttime``, ``patch`` (the place of the row's patch or trace in
+        ``stream``, from 0), ``flat_samples`` (flat-top samples, the larger
         count) and ``clipped``.
 
     Notes
@@ -509,9 +510,8 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     from seis import examples, source
 
     data = examples.make_source(n_events=1, n_stations=2)
-    stream = data.stream.split()  # a trace for each row of the table
-    table = source.clipped_traces(stream)
-    keep = [tr for tr, bad in zip(stream, table.clipped) if not bad]
+    table = source.clipped_traces(data.waveforms)  # a row for each channel
+    print(table["clipped"].sum(), "of", len(table), "clipped")  # 0 of 6 clipped
     ```
     """
     n = _clip_samples(clip_samples)
@@ -521,6 +521,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
         {
             **{c: pd.array(v, dtype="str") for c, v in lanes.codes().items()},
             "starttime": pd.to_datetime(lanes.start, unit="ns"),
+            "patch": lanes.place,
             "flat_samples": np.array(flat, dtype=np.int64),
             "clipped": np.array([n > 0 and f >= n for f in flat], dtype=bool),
         }
@@ -958,7 +959,6 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
             codes = lanes.codes(i)
             *site, channel = codes.values()
             key = (pk.event_id, *site, channel[:-1])
-            start_ns = int(lanes.start[i])
             rows.append(
                 dict(
                     event_id=pk.event_id,
@@ -967,7 +967,7 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
                     group=groups.setdefault(key, len(groups)),
                     pick_time=pick,
                     times=w,
-                    relative=[(t - start_ns) / C.NS for t in w],
+                    relative=[lanes.since(t, i) for t in w],
                 )
             )
     C.warn_missing_waveforms(missing)
@@ -1139,7 +1139,7 @@ def spectra(
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4)
-    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> int(spec.combined.sum())
     4
     """
@@ -1610,7 +1610,7 @@ def fit_spectra(
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4, mw=3.0)
-    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
     >>> bool(abs(fits.mw.median() - 3.0) < 0.05)
     True
@@ -1789,7 +1789,7 @@ def averaged_fits(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=6, mw=3.0)
-    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
     >>> used = source.averaged_fits(fits)
     >>> counts = source.source_parameters(fits)
@@ -2084,8 +2084,9 @@ def peak_ground_motion(stream) -> pd.DataFrame:
         One row per contiguous segment (per trace without gaps, or per
         channel of each patch):
         ``network``, ``station``, ``location``, ``channel``, ``starttime``
-        (of the segment, ``datetime64[ns]``), ``peak`` and ``time`` (of
-        the peak, NaT for none).
+        (of the segment, ``datetime64[ns]``), ``patch`` (the place of the
+        row's patch or trace in ``stream``, from 0), ``peak`` and ``time``
+        (of the peak, NaT for none).
 
     Examples
     --------
@@ -2103,6 +2104,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
         {
             **lanes.codes(),
             "starttime": lanes.start.view("datetime64[ns]"),
+            "patch": lanes.place,
             "peak": out["peak"],
             "time": lanes.times(out["index"]),
         }
@@ -2174,7 +2176,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
     used = [k for x, y in pairs.values() for k in (*x, *y)]
     lanes.check_codes(used)
     lanes.check_units(used, tuple(_lanes.MOTION.values()), _REMOVE)
-    start, end, rate = (x.tolist() for x in (lanes.start, lanes.end, lanes.rate))
+    start, end, step = (x.tolist() for x in (lanes.start, lanes.end, lanes.step))
     keys, first, second = [], [], []
     for key, pair in pairs.items():
         # Peaks are maxima over samples: the common spans of every pair of
@@ -2184,7 +2186,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
             a, b = both
             # (records more than an interval apart have no common span)
             apart = max(start[a], start[b]) - min(end[a], end[b])
-            if apart * rate[a] > 1e9:
+            if apart > step[a]:
                 continue
             if span := lanes.common(list(both)):
                 at, n = span
@@ -2374,7 +2376,7 @@ def local_magnitudes(
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4)
-    >>> wa = source.wood_anderson(data.stream)
+    >>> wa = source.wood_anderson(data.waveforms)
     >>> cat = source.local_magnitudes(data.catalog, data.inventory, wa)
     >>> cat[0].preferred_magnitude().magnitude_type
     'ML'
@@ -2420,7 +2422,7 @@ def local_magnitudes(
                     pick_id=pk.s_id if use_s else pk.p_id,
                     begin=begin,
                     finish=finish,
-                    start=(begin - int(lanes.start[i])) / C.NS,
+                    start=lanes.since(begin, i),
                 )
             )
     used = [r["lane"] for r in rows]

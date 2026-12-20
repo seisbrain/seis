@@ -10,16 +10,16 @@ import obspy
 import pandas as pd
 import pytest
 import xarray as xr
+from shared import dvv_traces, source_example
 
 import seis
 import seis.waveform as wf
 from seis import examples, pick
 from seis.core import _lanes
-from seis.examples import make_source
 from seis.warnings import DvvFailedWarning, MissingWindowWarning
 from seis.waveform import _dvv, _xcorr
 
-SOURCE = make_source(n_events=3, n_stations=4)
+SOURCE = source_example(n_events=3, n_stations=4)
 T0 = obspy.UTCDateTime("2024-01-01")
 T0_NS = np.datetime64(T0.ns, "ns")
 LAGS = {"lag_window": (10.0, 60.0), "zero_lag": "center"}
@@ -78,11 +78,12 @@ def cable(n=4, npts=800) -> obspy.Stream:
 
 
 def same(a, b):
-    """Equal results: tables, datasets, or the windows of a spool."""
+    """Equal results but for the places of patches: tables, datasets, or the
+    windows of a spool."""
     if isinstance(a, pd.DataFrame):
         pd.testing.assert_frame_equal(a, b, check_exact=True)
     elif isinstance(a, xr.Dataset):
-        xr.testing.assert_identical(a, b)
+        xr.testing.assert_identical(a.drop_vars("patch"), b.drop_vars("patch"))
     else:
         assert len(a) == len(b) > 0
         for x, y in zip(a, b, strict=True):
@@ -148,7 +149,7 @@ def test_a_patch_of_channels(name):
 
 @pytest.mark.parametrize(("method", "params"), DVV)
 def test_dvv(method, params):
-    reference, current = examples.make_dvv_pair(
+    reference, current = dvv_traces(
         dvv=[0.002, -0.001, 0.0], correlation=True, noise=0.1
     )
     current = [trace(tr.data, f"XX.S{k}..HHZ", 20.0) for k, tr in enumerate(current)]
@@ -169,7 +170,7 @@ def test_dvv(method, params):
 
 def test_dvv_of_a_trace_with_a_gap():
     """Each part has a row; neither is as long as the reference."""
-    reference, current = examples.make_dvv_pair(dvv=[0.002, 0.002], correlation=True)
+    reference, current = dvv_traces(dvv=[0.002, 0.002], correlation=True)
     mask = np.arange(len(reference)) == 700
     split = trace(np.ma.masked_array(current[1].data, mask=mask), rate=20.0)
     with pytest.warns(seis.warnings.DvvFailedWarning, match="2 of 3"):
@@ -187,6 +188,7 @@ def test_cluster_parts_of_a_trace_with_a_gap():
     assert ds.seed_id.values.tolist() == ["XX.S0..HHZ", "XX.S1..HHZ", "XX.S1..HHZ"]
     assert ds.starttime.values[2] == ds.starttime.values[0] + np.timedelta64(6010, "ms")
     assert ds.status.values[0, 1] == 0
+    assert ds.patch.values.tolist() == [0, 1, 1]  # the place of the trace
 
 
 def test_a_trace_that_cannot_be_used():
@@ -410,7 +412,7 @@ def correlated() -> tuple[seis.Patch, seis.Patch]:
     reference, current = examples.make_dvv_pair(
         dvv=CHANGES, correlation=True, noise=0.05
     )
-    npts = len(reference.data)
+    npts = reference.shape[1]
     impulse = np.zeros(npts)
     impulse[npts // 2] = 1.0
 
@@ -427,7 +429,7 @@ def correlated() -> tuple[seis.Patch, seis.Patch]:
         )
         return patch.correlate(channel=0).select(channel=(1, None), samples=True)
 
-    return correlate(reference.data), correlate(*(tr.data for tr in current))
+    return correlate(*reference.data), correlate(*(p.data[0] for p in current))
 
 
 class TestLags:
@@ -572,7 +574,7 @@ class TestLags:
 
         steps = (0.05, np.float32(0.05), 0.05 * (1 + 2e-7), 0.05 * (1 + 1e-6))
         current = [patch(step, 0.002) for step in steps]
-        current += [patch(0.05, 0.002, 1), patch(0.05 * (1 + 1e-5), 0.002)]
+        current += [patch(0.05, 0.002, 1), patch(0.05 * (1 + 2e-5), 0.002)]
         with pytest.warns(DvvFailedWarning, match="2 of 6"):
             table = wf.stretching(
                 patch(0.05), current, lag_window=(10.0, 100.0), side="both", **BAND
@@ -670,7 +672,7 @@ class TestRates:
     RATES = (33.3000333, 33.30000003)
 
     def test_dvv(self):
-        reference, [tr] = examples.make_dvv_pair(dvv=[0.002])
+        reference, [tr] = dvv_traces(dvv=[0.002])
         reference = trace(reference.data, rate=self.RATES[0])
         current = [trace(tr.data, rate=rate) for rate in (*self.RATES, 33.301)]
         with pytest.warns(DvvFailedWarning, match="1 of 3"):
@@ -693,10 +695,13 @@ class TestRates:
         np.testing.assert_allclose(got["lag"], want["lag"], atol=1e-5)
 
     def test_equal_rates(self):
-        """Each the lowest of those within the tolerance of it."""
-        rates = np.array([50.00005, 100.0, 50.0, 50.00012, 33.3])
-        want = [50.0, 100.0, 50.0, 50.00012, 33.3]
-        assert _lanes.equal_rates(rates).tolist() == want
+        """Each the most common one, or the lowest, of those within 1e-5 of
+        the lowest of them."""
+        rates = np.array([50.0003, 100.0, 50.0, 50.0007, 33.3, np.nan])
+        want = [50.0, 100.0, 50.0, 50.0007, 33.3, np.nan]
+        np.testing.assert_array_equal(_lanes.equal_rates(rates), want)
+        most = _lanes.equal_rates(np.array([19.99996, 20.0, 19.99998, 20.0]))
+        assert most.tolist() == [20.0] * 4
         assert _lanes.equal_rates(np.zeros(0)).size == 0
 
 

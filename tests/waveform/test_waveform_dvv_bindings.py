@@ -11,14 +11,13 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import dvv as _dvv
 from seis._seis.common import _data_address
-from shared import run_with_threads
+from shared import dvv_traces, run_with_threads
 
 import seis.waveform as wf
-from seis import examples
 from seis.test import assert_runs_on_seis_pool
 
 FS = 20.0
-REF, CUR = examples.make_dvv_pair(dvv=[0.004, -0.002], noise=0.1)
+REF, CUR = dvv_traces(dvv=[0.004, -0.002], noise=0.1)
 R = np.ascontiguousarray(REF.data)
 C = np.array([tr.data for tr in CUR])
 
@@ -245,8 +244,8 @@ import seis.waveform as wf
 from seis import examples
 ref, cur = examples.make_dvv_pair(dvv=np.linspace(-0.006, 0.006, 24), noise=0.3,
                                  correlation=True, seed=5)
-r = ref.data
-c = np.array([t.data for t in cur])
+r = ref.data[0]
+c = np.concatenate([patch.data for patch in cur])
 kw = dict(start_lag=-80.0, lag_window=(10.0, 60.0), side="both")
 out = [
     wf.stretching_arrays(r, c, 20.0, freqmin=0.5, freqmax=2.0, **kw),
@@ -271,7 +270,7 @@ def test_runs_on_the_seis_pool():
         "import seis.waveform as wf\n"
         "from seis import examples\n"
         "ref, cur = examples.make_dvv_pair(dvv=[0.001] * 8)\n"
-        "c = np.array([t.data for t in cur])\n"
-        "wf.dtw_arrays(ref.data, c, 20.0, lag_window=(10.0, 60.0))\n",
+        "c = np.concatenate([patch.data for patch in cur])\n"
+        "wf.dtw_arrays(ref.data[0], c, 20.0, lag_window=(10.0, 60.0))\n",
         threads=3,
     )

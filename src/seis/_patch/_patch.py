@@ -11,12 +11,15 @@ from seis._patch import _convert, _response, _write
 from seis._patch._coords import Coord, Coords, _named
 from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
+from seis.citations import cite
+from seis.citations._bib import OBSPY
 
 #: The attrs two patches must share to be equal, as DASCore's; one that a
 #: patch lacks is empty. The units of the samples are compared as units.
 _COMPARED = ("data_type", "data_category", "acquisition_key", "tag")
 
 
+@cite(*OBSPY, "virtanen2020")
 class Patch(Processing):
     """
     An array of samples with the coordinates that label its dimensions.
@@ -417,7 +420,12 @@ class Patch(Processing):
         Returns
         -------
         obspy.Stream
-            Traces with their own copies of the samples.
+            Traces with their own copies of the samples. Their sampling rate is
+            that of the times. Where the clock of a digitizer drifted in a
+            file, that is not quite the rate the file states
+            (``attrs["sample_rate"]``), so ObsPy refuses to merge the traces of
+            several such files: join the files first, with
+            ``spool.chunk(time=None)``.
         """
         return _convert.to_obspy(self)
 

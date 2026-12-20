@@ -230,6 +230,7 @@ def test_clipped_traces():
         "location",
         "channel",
         "starttime",
+        "patch",
         "flat_samples",
         "clipped",
     ]
@@ -495,7 +496,9 @@ def _clips(stream) -> list[tuple[int, bool]]:
     traces and from patches; `wood_anderson()` leaves out the clipped."""
     table = source.clipped_traces(stream)
     spool = seis.spool(Stream(stream).split())
-    pd.testing.assert_frame_equal(source.clipped_traces(spool), table)
+    of_spool = source.clipped_traces(spool)
+    assert of_spool.patch.tolist() == list(range(len(spool)))
+    pd.testing.assert_frame_equal(of_spool.assign(patch=table.patch), table)
     kept = table.starttime[~table.clipped].astype("int64").tolist()
     for given in (stream, spool):
         with warnings.catch_warnings(record=True) as caught:

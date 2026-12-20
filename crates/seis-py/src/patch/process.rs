@@ -32,7 +32,7 @@ impl PyStep {
     }
 
     pub(super) fn run(&self, patch: &Patch) -> Result<Patch> {
-        (self.0)(patch)
+        engine::restated((self.0)(patch)?, patch)
     }
 }
 

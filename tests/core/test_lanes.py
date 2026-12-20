@@ -11,12 +11,11 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from shared import in_parts_of
+from shared import in_parts_of, source_example
 
 import seis
 from seis import source
 from seis.core import _lanes
-from seis.examples import make_source
 
 START = obspy.UTCDateTime("2024-01-01T00:00:00.123456")
 NS = 10**9
@@ -63,7 +62,7 @@ def network(n=40, dtype=np.float64, cls=obspy.Trace):
 
 
 STREAMS = {
-    "example": lambda: list(make_source(n_events=2, n_stations=4).stream),
+    "example": lambda: list(source_example(n_events=2, n_stations=4).stream),
     "counts": lambda: list(obspy.read()) + network(3, np.int32),
     "float32": lambda: network(3, np.float32),
     "big-endian": lambda: network(2, ">f4") + network(2, ">i4"),
@@ -91,6 +90,14 @@ def stream(request):
     return obspy.Stream(STREAMS[request.param]())
 
 
+def same_rows(got, want, patch) -> None:
+    """The same table, each row with its place ``patch``."""
+    assert got["patch"].tolist() == list(patch)
+    pd.testing.assert_frame_equal(
+        got.assign(patch=want["patch"]), want, check_exact=True
+    )
+
+
 @pytest.mark.parametrize("name", FUNCTIONS)
 class TestSameTable:
     """A function gives one table for a stream, its spool and its patch."""
@@ -100,8 +107,8 @@ class TestSameTable:
         table = function(stream)
         # (a patch refuses masked samples; ObsPy splits them in a stream)
         spool = seis.spool(stream.split())
-        pd.testing.assert_frame_equal(function(spool), table, check_exact=True)
-        pd.testing.assert_frame_equal(function(list(spool)), table, check_exact=True)
+        same_rows(function(spool), table, range(len(spool)))
+        same_rows(function(list(spool)), table, range(len(spool)))
 
     @pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int32])
     def test_a_patch_of_many_channels(self, name, dtype):
@@ -110,14 +117,13 @@ class TestSameTable:
         patch = seis.Patch.from_obspy(stream)
         assert patch.shape == (40, 300)
         for given in (patch, patch.transpose("time", "channel")):
-            pd.testing.assert_frame_equal(function(given), table, check_exact=True)
+            same_rows(function(given), table, [0] * 40)
 
     def test_files(self, name, tmp_path):
         """The records of a file, several stations in a patch."""
         function, path = FUNCTIONS[name], tmp_path / "a.mseed"
         obspy.Stream(network(5, np.int32)).write(path, "MSEED")
-        table = function(obspy.read(path))
-        pd.testing.assert_frame_equal(function(path), table, check_exact=True)
+        same_rows(function(path), function(obspy.read(path)), [0] * 5)
 
     def test_in_parts(self, name, monkeypatch):
         function, stream = FUNCTIONS[name], network()

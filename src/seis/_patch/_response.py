@@ -88,10 +88,11 @@ def _traces(patch) -> list:
     if not patch.size:
         raise ValueError("remove_response: the patch has no samples")
     codes, time = _convert.channels(patch, "remove_response")
-    # (the interval of a trace of this patch, to the bit)
+    # (the interval of a trace of this patch, to the bit; that of the rate
+    # which a file states, so files of one clock that drifts share a spectrum)
     stats = SimpleNamespace(
         starttime=_convert.start(time),
-        delta=1.0 / float(1 / time.step_exact),
+        delta=1.0 / patch._raw.rate,
         npts=len(time),
     )
     ids = map(".".join, zip(*(codes[c] for c in _convert.CODES), strict=True))

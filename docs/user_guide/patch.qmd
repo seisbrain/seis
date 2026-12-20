@@ -2,7 +2,9 @@
 title: "Work with patches"
 ---
 
-A `seis.Patch` is an array of samples whose dimensions have names and labels: a trace, a network over one time window, or a distributed acoustic sensing (DAS) recording. A `seis.Spool` holds many of them, from files or memory. Both have the names and the behaviour of [DASCore](https://dascore.org)'s `Patch` and spool, and run in Rust without DASCore or ObsPy. `seis.read`, `seis.Trace` and `seis.Stream` are not affected: [Process waveforms](waveform.qmd) is about those.
+A `seis.Patch` is an array of samples whose dimensions have names and labels: a trace, a network over one time window, or a distributed acoustic sensing (DAS) recording. A `seis.Spool` holds many of them, from files or memory. Both have the names and the behaviour of [DASCore](https://dascore.org)'s `Patch` and spool, and run in Rust without DASCore or ObsPy. [Process waveforms](waveform.qmd) is the short way through them for seismic records, with a table of ObsPy's methods.
+
+A patch can hold several stations and channels, one row each: where the records of several stations of a network have one location and channel code and the same times, `seis.spool` puts them into one patch. So go through all its channels, and never take the first one for the patch.
 
 ## Make a patch
 
@@ -68,6 +70,25 @@ print(patch.get_array("station").to_pylist())  # text is a pyarrow array
 print(patch.get_coord("time").step_exact)  # 1/100 s, as a fraction
 ```
 
+## Go through the channels
+
+Each code has a label for each channel, in the order of the rows:
+
+```{python}
+stations = patch.get_array("station").to_pylist()
+for station, samples in zip(stations, patch.data, strict=True):
+    print(station, f"{samples.std():.3f}")
+```
+
+For a patch of each channel, select them one by one by position, which needs no labels:
+
+```{python}
+single = seis.Spool(
+    patch.select(channel=(k, k + 1), samples=True) for k in range(len(patch.data))
+)
+print(single)
+```
+
 ## Select
 
 ```{python}
@@ -82,7 +103,7 @@ patch.select(time=("2024-01-01T00:00:10", "2024-01-01T00:00:20"), station="AN*")
 | several numbers, or every label where a condition holds | `channel=np.array([0, 3])`, `distance=d > 50.0` (an array of bools) |
 | samples by position, as a Python slice or an array | `time=(0, 100), samples=True` |
 
-Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, and `patch.update_attrs(data_units="m")` returns a patch with other attrs.
+Two numbers are always the ends of a range, as a list too: `channel=[3, 7]` keeps channels 3 to 7, not those two, as in DASCore. For those two, give an array: `channel=np.array([3, 7])`. Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, and `patch.update_attrs(data_units="m")` returns a patch with other attrs.
 
 ## Process
 
@@ -141,7 +162,7 @@ velocity
 
 ## Read files
 
-`seis.spool` opens miniSEED, SAC and the common DAS formats by their content. Samples are read when a patch's `data` is first used, and then kept. Until then, whatever is made of the patch (a selection, say) reads the file for itself, so load a patch that you use several times first: `patch = spool[0].load()`.
+`seis.spool` opens miniSEED, SAC and the common DAS formats by their content. Samples are read when a patch's `data` is first used, and then kept by that patch. Until then, whatever is made of the patch (a selection, say) reads the file for itself, so load a patch that you use several times first: `patch = spool[0].load()`.
 
 ```{python}
 #| code-fold: true
@@ -164,17 +185,17 @@ joined = spool.chunk(time=None)  # join patches that follow one another
 joined[0]
 ```
 
-A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through ObsPy, `seis.spool(seis.read(path))`, or through DASCore, where it is installed: `seis.spool(dascore.spool(path))`.
+A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through ObsPy, `seis.spool(obspy.read(path))`, or through DASCore, where it is installed: `seis.spool(dascore.spool(path))`.
 
-A continuous recording in a miniSEED file is one patch, as it is one trace in ObsPy: records join where the next one starts within half a sample of where the last one ends. A gap or a longer overlap starts a new patch. Records out of order join in order of time, where ObsPy starts a trace. Where `mseed_encoding` changes within a recording, the patch has no such attr, and `mseed_record_length` is that of the longest record. Records of different sampling rates do not join. Where two windows of one recording overlap, each is a patch.
+The stations of one network in a miniSEED file share a patch for each location and channel code, where their records cover the same times; a station with a gap has patches of its own. Each continuous recording is one row of one patch, as it is one trace in ObsPy: records join where the next one starts within half a sample of where the last one ends. A gap or a longer overlap starts a new patch. Records out of order join in order of time, where ObsPy starts a trace. Where `mseed_encoding` changes within a recording, the patch has no such attr, and `mseed_record_length` is that of the longest record. Records that state different sampling rates do not join in a file, however close the rates; `chunk(time=None)` joins them where the rates are the same to 1 part in 100,000. Where two windows of one recording overlap, each is a patch.
 
-The patch has the start of the first record and the step between samples that the file states, as in ObsPy. Where the last record ends more than a fifth of a sample off that step, because the digitizer's clock drifts, the patch has the even step from the start of the first record to the end of the last one, so that its labels stay with the recorded times. In ObsPy the last ones are off by the drift: 86 ms after a day for a clock 1 ppm off. `patch.attrs["sample_rate"]` is the rate that the file states.
+The patch has the start of the first record and the step between samples that the file states, as in ObsPy. Where the last record ends more than a fifth of a sample off that step, because the digitizer's clock drifts or was set, the patch has the even step from the start of the first record to the end of the last one. In ObsPy the last labels are off by the drift: 86 ms after a day for a clock 1 ppm off. The drift is spread evenly from the first to the last record, so after a jump, labels in between can be off by part of a sample. `patch.attrs["sample_rate"]` stays the rate that the file states: it is what tells one channel from another, and what filters, windows and pickers go by. Only the times follow the clock.
 
-Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, and keeps samples that overlap once. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; `conflict="drop"` leaves such attrs out. Patches of different `tag`, `acquisition_key` or `data_category` stay apart.
+Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, which moves no time by more than one interval, and keeps samples that overlap once. Pieces of other sample types, such as integers beside floats, stay apart, as do patches of different `tag`, `acquisition_key` or `data_category`. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; `conflict="drop"` leaves such attrs out.
 
 With a length, `chunk` gives patches of that length instead, across the files: `spool.chunk(time=3600, overlap=60)` gives hours, each with the last minute of the one before. They count from the first sample of each stretch without a gap, and the rest at its end is left out, unless `keep_partial=True`.
 
-Files of many stations join in one call: each channel, told by its network, station, location and channel codes, joins with its own next piece of the same sampling rate, also where the next file holds other channels or one of them has a gap. Channels that go on together stay one patch. A file whose step follows a drifting clock has a sampling rate of its own and joins the next one only where that has the same. Data without codes, such as most DAS recordings, join as DASCore's do, also where the sampling rates differ by up to 5 %.
+Files of many stations join in one call: each channel, told by its network, station, location and channel codes, joins with its own next piece of the same sampling rate, also where the next file holds other channels or one of them has a gap. Channels that go on together stay one patch. Files whose clock drifts join as long as one even step holds all their times to an interval: two day files at 100 Hz where the drift changes by less than 0.3 ppm from one to the next.
 
 ### Open a directory
 
@@ -218,7 +239,7 @@ one = seis.spool(folder / "network.mseed").select(station="ANMO")
 one.write(folder / "anmo.mseed", "MSEED", record_length=512)
 ```
 
-A file holds the samples, the times and the codes of the channels, nothing else of the patch. What the format cannot hold as it is, such as a time between two microseconds in miniSEED 2, stops with an error that says so, unless you round it (`round_times=True`). SAC holds one channel a file: `patch.write("folder", "SAC")` writes one for each channel into a folder that is there, where the next record of a channel replaces it.
+A file holds the samples, the times and the codes of the channels, nothing else of the patch. What the format cannot hold as it is, such as a time between two microseconds in miniSEED 2, or the step of a clock that drifted, stops with an error that says so, unless you round it (`round_times=True`). SAC holds one channel a file: `patch.write("folder", "SAC")` writes one for each channel into a folder that is there, where the next record of a channel replaces it.
 
 A spool written to a folder has a file for each patch. The patches are written a few at a time, as the memory allows. What cannot be written, as a file that cannot be read, is left out and listed in one warning at the end, and no file is written over.
 

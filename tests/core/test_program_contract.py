@@ -120,7 +120,7 @@ def _source_data():
 
     ds = make_source(n_events=2, n_stations=6)
     return SimpleNamespace(
-        input=ds.catalog, inventory=ds.inventory, wa=source.wood_anderson(ds.stream)
+        input=ds.catalog, inventory=ds.inventory, wa=source.wood_anderson(ds.waveforms)
     )
 
 

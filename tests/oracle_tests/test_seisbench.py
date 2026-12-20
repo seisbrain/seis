@@ -18,11 +18,11 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from shared import requires_reference
+from shared import requires_reference, source_example
 
 import seis.associate.octo as octo
 import seis.waveform as wf
-from seis import core, examples
+from seis import core
 from seis.pick import seisbench
 
 pytestmark = requires_reference("seisbench")
@@ -41,9 +41,7 @@ def phasenet():
 
 @pytest.fixture(scope="module")
 def data():
-    return examples.make_source(
-        n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08
-    )
+    return source_example(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
 
 
 def assert_same_streams(a, b):
@@ -58,7 +56,7 @@ def test_pick(phasenet, data):
     picks = seisbench.pick(phasenet, plain, **THRESHOLDS)
     direct = seisbench.picks_table(phasenet.classify(plain, **THRESHOLDS).picks)
     pd.testing.assert_frame_equal(picks.drop(columns=NEW), direct.drop(columns=NEW))
-    # A seis Stream (as make_source gives) gives the same picks.
+    # A seis Stream gives the same picks.
     seis_picks = seisbench.pick(phasenet, data.stream, **THRESHOLDS)
     pd.testing.assert_frame_equal(
         seis_picks.drop(columns=NEW), direct.drop(columns=NEW)
@@ -97,7 +95,7 @@ def test_seis_stream_is_converted(phasenet):
     seis Stream given to SeisBench directly would not do (SeisBench then
     finds the old rate): characteristic() gives SeisBench a plain ObsPy
     Stream."""
-    st = examples.make_source(
+    st = source_example(
         n_events=1, n_stations=3, noise=0.03, fc=3.0, t_star=0.08, sampling_rate=200.0
     ).stream
     assert isinstance(st, wf.Stream)
@@ -120,7 +118,7 @@ def test_detections():
     import seisbench.models as sbm
 
     eqt = sbm.EQTransformer.from_pretrained("original")
-    st = examples.make_source(
+    st = source_example(
         n_events=1, n_stations=3, noise=0.03, fc=3.0, t_star=0.08
     ).stream
     output = eqt.classify(wf.to_obspy(st), detection_threshold=0.1)

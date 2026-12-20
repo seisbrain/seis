@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use ndarray::{Array3, ArrayView3};
 use seis_ml::annotate::annotate;
 use seis_ml::classify::{self, Kind, Rule};
+use seis_ml::pieces::Picker;
 use seis_ml::spec::{AnnotateParams, Bandpass, ModelSpec, Norm, NormAxes, Stacking};
 use seis_ml::stream::{Trace, TraceId};
 use seis_ml::{Network, Result};
@@ -195,7 +196,6 @@ fn traces(c: &Case) -> Vec<Trace<'_>> {
             data: Cow::Borrowed(data),
             dtype: *dtype,
             calib: *calib,
-            t_offset: 0.0,
         })
         .collect()
 }
@@ -243,7 +243,7 @@ fn expected(c: &Case) -> Vec<Row> {
     )
 }
 
-fn found(c: &Case, ann: &[seis_ml::Annotation], ids: &[TraceId]) -> Vec<Row> {
+fn found(c: &Case, ann: &[seis_ml::Annotation]) -> Vec<Row> {
     let views: Vec<classify::Trace<'_>> = ann
         .iter()
         .map(|a| classify::Trace {
@@ -253,11 +253,22 @@ fn found(c: &Case, ann: &[seis_ml::Annotation], ids: &[TraceId]) -> Vec<Row> {
             data: &a.data,
         })
         .collect();
-    let rows = classify::classify(&views, &c.rules)
-        .unwrap()
+    let found: Vec<classify::Found> = (classify::classify(&views, &c.rules).unwrap())
         .into_iter()
+        .map(|f| classify::Found {
+            trace: ann[f.trace].id,
+            ..f
+        })
+        .collect();
+    rows(c, &found)
+}
+
+/// Picks and detections, whose trace is the position of an id, as rows.
+fn rows(c: &Case, found: &[classify::Found]) -> Vec<Row> {
+    let rows = found
+        .iter()
         .map(|f| {
-            let inst = ids[ann[f.trace].id].instrument();
+            let inst = c.ids[f.trace].instrument();
             let r = c.rules[f.rule];
             match r.kind {
                 Kind::Pick => {
@@ -349,20 +360,17 @@ fn check(c: &Case, parallel: bool) {
         })
         .collect();
     let want = expected(c);
-    assert_eq!(found(c, &theirs, &c.ids), want, "{}: picks", c.name);
-    // From ours: times exact, the peak values within the annotations'
-    // tolerance.
-    let ours = found(c, &out.annotations, &c.ids);
-    assert_eq!(
-        ours.len(),
-        want.len(),
-        "{}: picks from our annotations",
-        c.name
-    );
-    for (a, b) in ours.iter().zip(&want) {
-        let times = |r: &Row| (r.0.clone(), r.1.clone(), r.2.clone(), r.3, r.4, r.5);
-        assert_eq!(times(a), times(b), "{}: picks from our annotations", c.name);
-        assert!((a.6 - b.6).abs() <= 2e-6, "{}: {a:?} vs {b:?}", c.name);
+    assert_eq!(found(c, &theirs), want, "{}: picks", c.name);
+    assert_same(&found(c, &out.annotations), &want, &c.name);
+}
+
+/// The same times, and peak values within the annotations' tolerance.
+fn assert_same(ours: &[Row], theirs: &[Row], case: &str) {
+    let times = |r: &Row| (r.0.clone(), r.1.clone(), r.2.clone(), r.3, r.4, r.5);
+    let of = |rows: &[Row]| rows.iter().map(times).collect::<Vec<_>>();
+    assert_eq!(of(ours), of(theirs), "{case}");
+    for (a, b) in ours.iter().zip(theirs) {
+        assert!((a.6 - b.6).abs() <= 2e-6, "{case}: {a:?} vs {b:?}");
     }
 }
 
@@ -372,6 +380,43 @@ fn matches_seisbench() {
     assert_eq!(cases.len(), 22);
     for c in &cases {
         check(c, true);
+    }
+}
+
+/// SeisBench's picks come out of pieces of any size.
+#[test]
+fn pieces_match_too() {
+    for c in parse() {
+        let (spec, params) = (c.spec.as_ref().unwrap(), c.params.as_ref().unwrap());
+        let net = Fake {
+            channels: spec.channels(),
+            samples: spec.in_samples,
+            classes: c.classes,
+            parallel: true,
+        };
+        let spans: Vec<_> = traces(&c).iter().map(Trace::span).collect();
+        let dtypes: Vec<i32> = c.traces.iter().map(|t| t.3).collect();
+        for longest in [1, 3 * spec.in_samples, usize::MAX] {
+            let mut picker = Picker::new(
+                spans.clone(),
+                &dtypes,
+                &c.ids,
+                spec,
+                params,
+                &c.rules,
+                &net,
+                longest,
+            )
+            .unwrap();
+            while let Some(reads) = picker.next().unwrap() {
+                let samples = (reads.iter())
+                    .map(|r| Cow::Borrowed(&c.traces[r.trace].5[r.first..r.first + r.count]))
+                    .collect();
+                picker.give(samples).unwrap();
+            }
+            let (found, _) = picker.finish();
+            assert_same(&rows(&c, &found), &expected(&c), &c.name);
+        }
     }
 }
 

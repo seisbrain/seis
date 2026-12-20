@@ -529,7 +529,7 @@ def _common_rates(lanes: _lanes.Lanes, times: np.ndarray, pairs: tuple):
                 rates.append(rate)
                 resampled[k, rate] = len(data) - 1
             trace[r, j] = resampled[k, rate]
-            index[r, j] = (times[pick] - starts[k]) * rate / 1e9
+            index[r, j] = (times[pick] - starts[k]) * rate / 1e9 * lanes.speed[k]
     return data, np.array(rates), (trace_1, index_1, trace_2, index_2)
 
 

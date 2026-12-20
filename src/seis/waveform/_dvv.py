@@ -117,7 +117,7 @@ def _start_lag(zero_lag, one: _lanes.Lanes) -> float:
             )
         # (labels are whole nanoseconds: zero lag that is so near a sample, or
         # the middle between two, is there)
-        zero = -one.start[0] * sampling_rate / 1e9
+        zero = -one.start[0] * sampling_rate / 1e9 * one.speed[0]
         on = round(2 * zero) / 2
         return -(on if abs(zero - on) <= sampling_rate / 1e9 else zero) / sampling_rate
     if isinstance(zero_lag, str):
@@ -157,8 +157,9 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
     start_lag = _start_lag(zero_lag, one)
     match = _lanes.same_rate(lanes.rate, fs) & (lanes.npts == npts)
     # (zero lag must be at the same sample, to 1 % of one: where the rates differ
-    # in their last digits, the first lags of long records do not agree so well)
-    match &= ~lanes.lag | (np.abs(lanes.start * lanes.rate - one.start[0] * fs) <= 1e7)
+    # slightly, the first lags of long records do not agree so well)
+    zero, first = (x.start * x.rate * x.speed for x in (lanes, one))
+    match &= ~lanes.lag | (np.abs(zero - first) <= 1e7)
     data = np.reshape(lanes.take(match).data, (int(match.sum()), npts))
     out = _arrays(method, one.data[0], data, fs, start_lag, params, False)
     table = {

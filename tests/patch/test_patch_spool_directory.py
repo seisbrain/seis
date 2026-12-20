@@ -128,6 +128,19 @@ class TestIndex:
             warnings.simplefilter("error")
             assert len(seis.spool(archive)) == len(spool.update()) == 6
 
+    def test_a_log_beside_waveforms(self, archive):
+        """Records at 0 Hz are no reason to list their file."""
+        path = archive / "ANMO" / "0.mseed"
+        seis.spool(path)[0].write(path, "MSEED", record_length=512)
+        waves = path.read_bytes()
+        log = bytearray(waves[:512])
+        log[15:18], log[32:36] = b"LOG", bytes(4)  # (the channel and the rate)
+        path.write_bytes(waves + log)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            spool = seis.spool(archive)
+        assert len(spool) == 6 and "LOG" not in spool.get_channels()["channel"].values
+
     def test_an_empty_directory(self, tmp_path):
         spool = seis.spool(tmp_path)
         assert len(spool) == 0 and len(spool.demean()) == 0

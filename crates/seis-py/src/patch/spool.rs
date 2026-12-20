@@ -21,6 +21,9 @@ const CONFLICTS: [(&str, Conflict); 3] = [
     ("keep_first", Conflict::KeepFirst),
 ];
 
+/// The most intervals a sample is moved by where patches join in time.
+const MOVED: f64 = 1.0;
+
 /// Patches in order, read from files as they are used. A backend is always
 /// set: the lazy one, unless the caller chose another.
 #[pyclass(frozen, name = "Spool", module = "seis._seis.patch")]
@@ -152,13 +155,15 @@ impl PySpool {
     }
 
     /// The files of which the spool has no patch, and why, where its index
-    /// was made or changed for it.
+    /// was made or changed for it. One that holds a log beside its waveforms
+    /// has patches.
     fn left_out(&self, py: Python<'_>) -> PyResult<Vec<(PathBuf, String)>> {
         if self.0.scanned() == 0 {
             return Ok(vec![]);
         }
         let skipped = detach_serial(py, |_| self.0.skipped()).map_err(raised)?;
-        Ok(skipped.into_iter().map(|s| (s.path, s.why)).collect())
+        let whole = skipped.into_iter().filter(|s| !s.partly);
+        Ok(whole.map(|s| (s.path, s.why)).collect())
     }
 
     fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
@@ -304,6 +309,9 @@ impl PySpool {
         let mut how = Merge::default()
             .conflict(conflict)
             .keep_partial(keep_partial);
+        if dim == "time" {
+            how = how.max_drift(MOVED); // (dasrust alone joins steps up to 5 % apart)
+        }
         how.length = length.map(|x| amount(dim, x)).transpose()?;
         how.overlap = overlap.map(|x| amount("overlap", x)).transpose()?;
         let merge = || {

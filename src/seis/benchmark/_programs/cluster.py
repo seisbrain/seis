@@ -12,6 +12,7 @@ from obspy.signal.cross_correlation import correlate, xcorr_max
 from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial.distance import squareform
 
+import seis
 import seis.waveform as wf
 from seis.benchmark._harness import Case
 
@@ -29,7 +30,7 @@ MIN_CC = 0.5
 
 def setup(case, size):
     """``size`` traces of three wavelets (three families), each shifted by
-    up to 0.2 s, with noise."""
+    up to 0.2 s, with noise; as a spool and as a stream."""
     rng = np.random.default_rng(0)
     t = np.arange(NPTS) / RATE - 1.5
     family = rng.integers(0, 3, size)
@@ -41,7 +42,7 @@ def setup(case, size):
         data[k] = np.exp(-((u / 0.3) ** 2)) * np.sin(2 * np.pi * f * u)
     data += 0.1 * rng.standard_normal(data.shape)
     t0 = obspy.UTCDateTime(0)
-    return obspy.Stream(
+    stream = obspy.Stream(
         [
             obspy.Trace(
                 x,
@@ -50,20 +51,22 @@ def setup(case, size):
             for k, x in enumerate(data)
         ]
     )
+    return seis.spool(stream), stream
 
 
 def run_seis(case, inputs, threads):
-    wf.cluster(inputs, max_lag=MAX_LAG, min_cc=MIN_CC)
+    wf.cluster(inputs[0], max_lag=MAX_LAG, min_cc=MIN_CC)
 
 
 def run_original(case, inputs, threads):
-    n = len(inputs)
+    _, stream = inputs
+    n = len(stream)
     shift = int(MAX_LAG * RATE)
     cc = np.eye(n)
     lag = np.zeros((n, n))
     for i in range(n):
         for j in range(i + 1, n):
-            c = correlate(inputs[i], inputs[j], shift)
+            c = correlate(stream[i], stream[j], shift)
             lag[i, j], cc[i, j] = xcorr_max(c, abs_max=False)
             cc[j, i], lag[j, i] = cc[i, j], -lag[i, j]
     tree = linkage(squareform(1 - cc, checks=False), "single")

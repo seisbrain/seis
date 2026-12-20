@@ -12,7 +12,7 @@ title: "Files and formats"
 | velocity models | `read_velocity_model` | an `xarray.Dataset`, 1D or 3D | `write_velocity_model` |
 | grids | `read_grid` | an `xarray.DataArray`, or a `Dataset` for a file of several grids | `write_grid` |
 
-Waveforms are read by `seis.read` ([Process waveforms](waveform.qmd)), inventories by `seis.read_inventory` ([Instrument responses](inventory.qmd)), everything else by `seis.io`. Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs, NonLinLoc observations) are read by each program's own `io` module ([below](#read-and-write-a-programs-own-files)).
+Waveforms are read by `seis.spool` ([Work with patches](patch.qmd#read-files)), inventories by `seis.read_inventory` ([Instrument responses](inventory.qmd)), everything else by `seis.io`. Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs, NonLinLoc observations) are read by each program's own `io` module ([below](#read-and-write-a-programs-own-files)).
 
 ## Read a file
 

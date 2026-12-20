@@ -13,7 +13,7 @@ from patch_helpers import START, make_patch
 import seis
 import seis.warnings as sw
 from seis import pick
-from seis._patch import _response
+from seis._patch import _response, _write
 
 
 def whole(patch) -> dict:
@@ -114,6 +114,16 @@ class TestWaiting:
         assert all(waits(patch) for patch in band)
         loaded = band.load()
         assert loaded == band and not any(waits(patch) for patch in loaded)
+
+    def test_a_folder_write_counts_what_is_read(self, folder, monkeypatch):
+        """Not only the few samples that a patch gives."""
+        taken = []
+        batches = _write._batches
+        monkeypatch.setattr(_write, "_batches", lambda n: taken.extend(n) or batches(n))
+        few = files(folder).demean().select(time=(0, 10), samples=True)
+        few.write(folder / "few", "MSEED", file_version=3)
+        # (float32 read and computed, and ten samples written)
+        assert taken == [2 * 2000 * 4 + 10 * 8] * 3
 
     def test_arguments_are_refused_at_the_call(self, folder):
         spool = files(folder)

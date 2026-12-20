@@ -383,6 +383,13 @@ impl PyPatch {
         self.patch.is_loaded()
     }
 
+    /// The bytes of what the largest step still to be computed takes and
+    /// gives; of the samples where none is.
+    #[getter]
+    fn working_bytes(&self) -> usize {
+        self.patch.working_bytes()
+    }
+
     /// Whether a step is still to be computed.
     #[getter]
     fn is_pending(&self) -> bool {

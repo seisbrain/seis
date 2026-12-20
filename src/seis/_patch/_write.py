@@ -165,8 +165,8 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
         os.makedirs(path, exist_ok=True)
     paths = iter(paths)
     jobs = [(k, [next(paths) for _ in range(n)]) for k, n in enumerate(files)]
-    # (what a step takes, what it gives and the file's bytes)
-    sizes = [3 * p.size * max(p.dtype.itemsize, 8) for p in spool]
+    # (what the largest step takes and gives, and its work or the file's bytes)
+    sizes = [p._raw.working_bytes + p.size * max(p.dtype.itemsize, 8) for p in spool]
     failed = []
     with Progress(len(jobs), "patches done") as progress:
         for batch in _batches(sizes):

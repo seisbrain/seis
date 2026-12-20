@@ -596,10 +596,7 @@ class TestRecords:
         assert abs(firsts - starts).max() <= (abs(early) * 1000 if seen else 2_000_000)
 
     def test_components_that_drift_stay_together(self, tmp_path):
-        """
-        One clock, and records of other lengths in each component, whose
-        steps then differ in the last digits.
-        """
+        """One clock gives one step, whatever the lengths of the records."""
         path = tmp_path / "day.mseed"
         for channel, length in (("HHZ", 60), ("HHN", 75), ("HHE", 100)):
             counts = [length] * (6000 // length)
@@ -608,7 +605,8 @@ class TestRecords:
             starts = [t - (t - starts[0]) // 10_000_000 * 1000 for t in starts]
             write_records(path, starts, counts, 100, channel=channel)
         spool = seis.spool(path)
-        assert len({p.coords["time"].step_exact for p in spool}) == 3
+        assert len(spool) == 3
+        assert len({p.coords["time"].step_exact for p in spool}) == 1
         rates = [trace.stats.sampling_rate for trace in spool.to_obspy()]
         # (the last record's own drift, of a second in 60, is not seen)
         np.testing.assert_allclose(rates, 100.01, rtol=0, atol=0.01 / 60)

@@ -1,9 +1,10 @@
 """
-Text as a time, read as ObsPy's ``UTCDateTime`` reads it, without ObsPy. Two
+Text as a time, read as ObsPy's ``UTCDateTime`` reads it, without ObsPy. Three
 differences: ``2020-01-01 12:00:00-05:00``, with a space before the clock, is
 the time it says (17:00; ObsPy refuses it, or reads the zone as digits of the
-second), and a year with a ``+`` is always refused (ObsPy reads a few such
-texts, as another date).
+second), a year with a ``+`` is always refused (ObsPy reads a few such texts,
+as another date), and so are ten characters with a control character third
+(ObsPy reads some as a pickled ``datetime``).
 
 Ported from ``UTCDateTime`` of ObsPy 1.5.2 (``obspy.core.utcdatetime``) by the
 ObsPy Development Team (https://obspy.org), GNU Lesser General Public License

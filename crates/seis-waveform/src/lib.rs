@@ -35,11 +35,13 @@
 //!
 //! See `PORTING.md` for the differences from ObsPy.
 
+pub mod butterworth;
 pub mod calculus;
 pub mod complex;
 pub mod detrend;
 pub mod error;
 pub mod filter;
+pub mod level;
 pub mod merge;
 pub mod nfft;
 pub mod normalize;

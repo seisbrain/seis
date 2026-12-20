@@ -1381,6 +1381,7 @@ dependencies = [
  "proptest",
  "rayon",
  "realfft",
+ "seis-waveform",
  "seis-xcorr",
  "thiserror",
 ]
@@ -1545,9 +1546,11 @@ dependencies = [
 name = "seis-pick"
 version = "0.0.1"
 dependencies = [
+ "dasrust-core",
  "libm",
  "proptest",
  "rayon",
+ "seis-waveform",
  "thiserror",
 ]
 
@@ -1637,6 +1640,7 @@ dependencies = [
 name = "seis-response"
 version = "0.0.1"
 dependencies = [
+ "dasrust-core",
  "proptest",
  "rayon",
  "realfft",
@@ -1678,9 +1682,9 @@ name = "seis-taup"
 version = "0.0.1"
 dependencies = [
  "approx",
+ "dasrust-core",
  "proptest",
  "rayon",
- "seis-waveform",
  "thiserror",
 ]
 
@@ -1698,6 +1702,8 @@ name = "seis-waveform"
 version = "0.0.1"
 dependencies = [
  "approx",
+ "dasrust-core",
+ "ndarray",
  "proptest",
  "rayon",
  "thiserror",
@@ -1708,11 +1714,11 @@ name = "seis-xcorr"
 version = "0.0.1"
 dependencies = [
  "approx",
+ "dasrust-core",
  "ndarray",
  "proptest",
  "rayon",
  "realfft",
- "seis-testsupport",
  "thiserror",
 ]
 

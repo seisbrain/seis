@@ -92,7 +92,7 @@ impl PySpool {
         samples: bool,
     ) -> PyResult<PySpool> {
         if self.0.is_empty().map_err(raised)? {
-            return PySpool::of(vec![]); // (dasrust misses the names)
+            return PySpool::of(vec![]); // (as DASCore it would miss the names, dasrust #66)
         }
         let out = if samples {
             let queries = values::sample_queries(queries)?;

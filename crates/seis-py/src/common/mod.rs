@@ -164,6 +164,44 @@ where
     }
 }
 
+/// [`detach`] when `parallel`, else on this thread (where `f` must not use
+/// rayon).
+pub(crate) fn detach_if<T, F>(py: Python<'_>, parallel: bool, f: F) -> PyResult<T>
+where
+    T: Send,
+    F: FnOnce() -> T + Send,
+{
+    detach_if_with(py, parallel, |_| f())
+}
+
+/// Below this many samples in all, a call runs on the calling thread:
+/// handing the work to the thread pool would cost more than it saves. Only
+/// the scheduling changes, so the results are the same.
+const PARALLEL_MIN_SAMPLES: usize = 1 << 16;
+
+/// Whether work of `samples` samples in all goes to the pool: when it is
+/// large enough and the pool has more than one thread (a one-thread pool
+/// would only move the work, and the data, to another core).
+pub(crate) fn parallel(py: Python<'_>, samples: usize) -> PyResult<bool> {
+    Ok(samples >= PARALLEL_MIN_SAMPLES && pool_threads(py)? > 1)
+}
+
+/// The number of threads of seis's pool, asked once per process (a forked
+/// child builds its own pool, which may have another size).
+pub(crate) fn pool_threads(py: Python<'_>) -> PyResult<usize> {
+    static THREADS: std::sync::Mutex<Option<(u32, usize)>> = std::sync::Mutex::new(None);
+    let pid = std::process::id();
+    let cached = *lock(&THREADS);
+    if let Some((owner, n)) = cached
+        && owner == pid
+    {
+        return Ok(n);
+    }
+    let n = detach(py, rayon::current_num_threads)?;
+    *lock(&THREADS) = Some((pid, n));
+    Ok(n)
+}
+
 /// seis's rayon pool (see [`detach`]).
 ///
 /// A forked child inherits the pool but not its threads, so a pool built in
@@ -1352,41 +1390,6 @@ macro_rules! functions {
 }
 pub(crate) use functions;
 
-/// Fault normals and slip vectors (north, east, down) of mechanisms.
-///
-/// Inputs are borrowed without copying; the two (n, 3) outputs are moved
-/// into numpy without copying.
-#[pyfunction]
-#[allow(clippy::type_complexity)]
-fn sdr_to_vectors<'py>(
-    py: Python<'py>,
-    strike: PyReadonlyArray1<'py, f64>,
-    dip: PyReadonlyArray1<'py, f64>,
-    rake: PyReadonlyArray1<'py, f64>,
-) -> PyResult<(Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>)> {
-    let (s, d, r) = (
-        view(&strike, "strike")?,
-        view(&dip, "dip")?,
-        view(&rake, "rake")?,
-    );
-    let n = same_len(
-        &[("strike", s.len()), ("dip", d.len()), ("rake", r.len())],
-        MAX_ROWS,
-    )?;
-    let (normal, slip): (Vec<[f64; 3]>, Vec<[f64; 3]>) = detach(py, || {
-        (0..n)
-            .into_par_iter()
-            .map(|i| geom::sdr_to_vectors(s[i], d[i], r[i]))
-            .unzip()
-    })?;
-    let rows = |v: Vec<[f64; 3]>| Array2::from_shape_vec((n, 3), v.into_flattened());
-    let (normal, slip) = (
-        rows(normal).map_err(value_error)?,
-        rows(slip).map_err(value_error)?,
-    );
-    Ok((normal.into_pyarray(py), slip.into_pyarray(py)))
-}
-
 /// Strike, dip and rake of the auxiliary planes of mechanisms.
 #[pyfunction]
 #[allow(clippy::type_complexity)]
@@ -1870,7 +1873,6 @@ mod testing {
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(sdr_to_vectors, m)?)?;
     m.add_function(wrap_pyfunction!(auxiliary_plane, m)?)?;
     m.add_function(wrap_pyfunction!(principal_axes, m)?)?;
     m.add_function(wrap_pyfunction!(kagan_angle, m)?)?;

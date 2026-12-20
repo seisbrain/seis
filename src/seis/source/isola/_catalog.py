@@ -16,7 +16,7 @@ import pandas as pd
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._keys import pydantic_schema
-from seis.core._lanes import MOTION, Lanes
+from seis.core._lanes import MOTION, Lanes, same_rate
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
@@ -26,9 +26,6 @@ from seis.warnings import EventSkippedWarning
 
 #: The program name of new rows and ids.
 PROGRAM = "isola"
-
-#: Nanoseconds per second.
-NS = 1_000_000_000
 
 #: The component letters of the data, in the order of the arrays.
 COMPONENTS = "ZNE"
@@ -238,14 +235,17 @@ def _select(
             [
                 (k, *w)
                 for k in comps[c]
-                if lanes.rate[k] == r
+                if same_rate(lanes.rate[k], r)
                 and (w := _window(lanes, k, origin_ns, n, before)) is not None
             ]
             for c in COMPONENTS
         ]
         for trio in itertools.product(*covering):
             starts = [start for *_, start in trio]
-            if max(starts) - min(starts) <= ALIGNMENT / r:
+            if (
+                max(starts) - min(starts)
+                <= lanes.apart([k for k, *_ in trio], ALIGNMENT) / r
+            ):
                 return r, n, before + more, trio
     return None
 
@@ -259,7 +259,7 @@ def _window(
     from it and ``before`` more before it.
     """
     rate = float(lanes.rate[k])
-    offset = (origin_ns - int(lanes.start[k])) / NS * rate
+    offset = lanes.since(origin_ns, k) * rate
     first = int(np.ceil(offset - 1e-6))
     if first - before < 0 or first + n > lanes.npts[k]:
         return None

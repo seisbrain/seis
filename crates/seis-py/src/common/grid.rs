@@ -13,7 +13,7 @@ use pyo3::prelude::*;
 use pyo3::types::{IntoPyDict, PyDict};
 use rayon::prelude::*;
 use seis_core::grid::angles::{self, AngleValues};
-use seis_core::grid::interp::{interp_value, interp3, locate_cell};
+use seis_core::grid::interp::{interp_value, interp3};
 use seis_core::grid::{
     FloatType, GRID_TYPES, GridError, GridGeometry, GridHeader, GridValues, MAX_GRID_NODES,
     MappedFile, MappedValue, Source, check_alloc,
@@ -277,30 +277,6 @@ fn grid_travel_times<'py>(
     let d = d.into_dict();
     addresses.attach(&d)?;
     Ok(d)
-}
-
-/// Whether each point ``(x, y, z)`` lies inside the grid of ``shape``
-/// (NonLinLoc's rule, as :func:`grid_interpolate`).
-#[pyfunction]
-fn grid_contains<'py>(
-    py: Python<'py>,
-    shape: Vec<i64>,
-    origin: Vec<f64>,
-    spacing: Vec<f64>,
-    x: &Bound<'py, PyAny>,
-    y: &Bound<'py, PyAny>,
-    z: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let g = geometry(shape3(shape)?, origin, spacing)?;
-    let p = points(x, y, z)?;
-    let [x, y, z] = views(&p, &mut Addresses::new(false))?;
-    let out: Vec<bool> = detach(py, || {
-        (0..x.len())
-            .into_par_iter()
-            .map(|i| locate_cell(&g, [km(x[i]), km(y[i]), km(z[i])]).is_some())
-            .collect()
-    })?;
-    Ok(out.into_pyarray(py).into_any())
 }
 
 fn header_dict<'py>(py: Python<'py>, h: &GridHeader) -> PyResult<Bound<'py, PyDict>> {
@@ -570,7 +546,6 @@ fn pack_angles<'py>(
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(grid_interpolate, m)?)?;
     m.add_function(wrap_pyfunction!(grid_travel_times, m)?)?;
-    m.add_function(wrap_pyfunction!(grid_contains, m)?)?;
     m.add_function(wrap_pyfunction!(parse_grid_header, m)?)?;
     m.add_function(wrap_pyfunction!(format_grid_header, m)?)?;
     m.add_function(wrap_pyfunction!(write_grid_files, m)?)?;

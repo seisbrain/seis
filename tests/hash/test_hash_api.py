@@ -14,7 +14,6 @@ import pytest
 from hash_helpers import (
     add_arrivals,
     preferred,
-    rotation,
     shifted,
     sp_ratios,
     true_origins,
@@ -22,7 +21,7 @@ from hash_helpers import (
 from obspy import Catalog
 from obspy.core.event import Event, Origin, ResourceIdentifier
 from obspy.geodetics import gps2dist_azimuth
-from shared import Unreadable
+from shared import Unreadable, rotation
 
 from seis.core import _pydantic as sc
 from seis.core import tables as T

@@ -3,32 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
-import math
 
-import numpy as np
 from obspy.core.event import Arrival, QuantityError
 from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
-from seis._seis import common
 
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import layered_model
 from seis.examples import radiation
 from seis.test.reference._events import reference_origin
-
-
-def rotation(a, b) -> float:
-    """Smallest rotation (degrees) between two double couples (s, d, r)."""
-    assert np.all(np.isfinite(a)) and np.all(np.isfinite(b)), (a, b)
-    (n1,), (s1,) = common.sdr_to_vectors(*(np.array([x], dtype=float) for x in a))
-    (n2,), (s2,) = common.sdr_to_vectors(*(np.array([x], dtype=float) for x in b))
-    f1 = np.column_stack([n1, s1, np.cross(n1, s1)])
-    best = 180.0
-    for n, s in ((n2, s2), (s2, n2), (-n2, -s2), (-s2, -n2)):
-        f2 = np.column_stack([n, s, np.cross(n, s)])
-        c = (np.trace(f2 @ f1.T) - 1.0) / 2.0
-        assert math.isfinite(c), (a, b)
-        best = min(best, math.degrees(math.acos(max(-1.0, min(1.0, c)))))
-    return best
 
 
 def preferred(event):

@@ -21,7 +21,6 @@ use seis_stationxml::write::{Epoch, Header, Kept, NewChannel, NewNetwork, NewSta
 use seis_stationxml::{read, write, write_new as new_document};
 
 use crate::common::{self, Columns, value_error};
-use crate::waveform::pool_threads;
 
 /// Documents at least this large are read in parallel.
 const PARALLEL_BYTES: usize = 1 << 22;
@@ -523,7 +522,7 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
     let bytes = data.as_bytes();
     let parallel = match parallel {
         Some(p) => p,
-        None => bytes.len() >= PARALLEL_BYTES && pool_threads(py)? > 1,
+        None => bytes.len() >= PARALLEL_BYTES && common::pool_threads(py)? > 1,
     };
     let (text, model, codes) = common::detach_if_with(py, parallel, |u| {
         read(bytes, parallel).map(|(text, model)| {

@@ -83,16 +83,14 @@ pub(crate) fn linspace(start: f64, stop: f64, num: usize) -> Vec<f64> {
 }
 
 fn general_cosine(m: usize, a: &[f64]) -> Vec<f64> {
-    let fac = linspace(-PI, PI, m);
-    let mut w = Vec::new();
-    crate::par::map_into(&fac, &mut w, |f| {
+    let value = |f: f64| {
         let mut w = 0.0;
         for (k, &ak) in a.iter().enumerate() {
             w += ak * (k as f64 * f).cos();
         }
         w
-    });
-    w
+    };
+    linspace(-PI, PI, m).into_iter().map(value).collect()
 }
 
 /// The modified Bessel function of the first kind of order 0 (power

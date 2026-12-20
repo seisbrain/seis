@@ -343,14 +343,14 @@ def test_classify_and_predict_check_their_input(call, match):
 def pick(read=None, **changes):
     """`_ml.pick()` of `stream()`, with the arguments of the reads."""
     args = {**stream(n=20_000), **SPEC, "longest": 30_000, **changes}
-    data, dtype = args.pop("traces"), args.pop("dtype")
+    data = args.pop("traces")
     del args["calib"]
     asked = []
 
     def plain(trace, first, count):
         asked.append((trace, first, count))
         parts = zip(trace, first, count, strict=True)
-        return [data[k][a : a + n] for k, a, n in parts], dtype[trace].tolist()
+        return [data[k][a : a + n] for k, a, n in parts]
 
     args.setdefault("rules", [(0, 0.2, "pick"), (1, 0.2, "detection")])
     args.setdefault("npts", np.array([len(x) for x in data]))
@@ -376,9 +376,9 @@ def test_pick_asks_for_its_samples():
 def test_pick_checks_what_is_read():
     x = np.zeros(20_000)
     for read, match in [
-        (lambda k, a, n: ([x], [12]), "1 arrays and 1 types for 3"),
-        (lambda k, a, n: ([x[: n[0] - 1]] * 3, [12] * 3), r"samples of trace \d, not"),
-        (lambda k, a, n: ([x[: n[0]].astype("f4")] * 3, [12] * 3), "float64"),
+        (lambda k, a, n: [x], "3 pieces of traces were asked for, not 1"),
+        (lambda k, a, n: [x[: n[0] - 1]] * 3, r"samples of trace \d were asked for"),
+        (lambda k, a, n: [x[: n[0]].astype("f4")] * 3, "float64"),
     ]:
         with pytest.raises(ValueError, match=match):
             pick(read)
@@ -389,6 +389,7 @@ def test_pick_checks_what_is_read():
         (dict(rules=[(0, -0.2, "pick")]), "threshold"),
         (dict(rules=[(0, 0.2, "peak")]), "kind"),
         (dict(npts=np.array([1, 2])), "npts"),
+        (dict(dtype=np.full(3, 2**40)), "type number"),
         (dict(npts=np.array([1, -2, 3])), r"npts\[1\]"),
         (dict(trace_station=["A", "A"]), "trace_station has 2"),
         (dict(sampling_rate=np.array([100.0, 0.0, 100.0])), "sampling rate"),

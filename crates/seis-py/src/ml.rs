@@ -24,7 +24,7 @@ use seis_ml::annotate::{Annotated, normalise};
 use seis_ml::classify::{self, Kind, Rule};
 use seis_ml::group::Span;
 use seis_ml::network::run_windows;
-use seis_ml::pieces::{Picker, Read, Samples};
+use seis_ml::pieces::{Picker, Read};
 use seis_ml::spec::{AnnotateParams, Bandpass, ModelSpec, Norm, NormAxes, Stacking};
 use seis_ml::stream::{Notes, Trace, TraceId};
 use seis_ml::template::{self, Weight};
@@ -432,8 +432,7 @@ fn annotate<'py>(
                 start: starts[i],
                 sampling_rate: rates[i],
                 data: Cow::Borrowed(d.as_ref()),
-                dtype: i32::try_from(dtypes[i])
-                    .map_err(|_| format!("dtype[{i}] is not a numpy type number"))?,
+                dtype: i32::try_from(dtypes[i]).map_err(|_| not_a_type(i))?,
                 calib: calibs[i],
             });
         }
@@ -458,18 +457,22 @@ fn annotate<'py>(
     Ok(d)
 }
 
+fn not_a_type(i: usize) -> String {
+    format!("dtype[{i}] is not a numpy type number")
+}
+
 /// The picks and detections of `rules` (as of [`classify_annotations`]) in
 /// traces whose samples are read as they are needed, about `longest` at a
 /// time: ``read(trace, first, count)`` gets three int64 arrays and returns
 /// the float64 array of ``count[i]`` samples from ``first[i]`` on of each
-/// ``trace[i]``, and the numpy type numbers of what is stored. A dict of
+/// ``trace[i]`` (``dtype`` is that of the stored ones). A dict of
 /// ``network``, ``station`` and ``location`` (pyarrow strings), ``rule``
 /// (index), ``start``, ``end``, ``peak`` (ns) and ``peak_value``, in no
 /// order, and what [`annotate`] notes.
 #[pyfunction]
 #[pyo3(signature = (
     network, read, sampling_rate, start, npts, trace_network, trace_station, trace_location,
-    trace_channel, *, rules, longest, component_order, in_samples, model_sampling_rate, norm,
+    trace_channel, dtype, *, rules, longest, component_order, in_samples, model_sampling_rate, norm,
     norm_axes, taper, filter, overlap, blinding, stacking, strict, flexible_horizontal_components,
     zerophase_resample, batch_size
 ))]
@@ -485,6 +488,7 @@ fn pick<'py>(
     trace_station: &Bound<'py, PyAny>,
     trace_location: &Bound<'py, PyAny>,
     trace_channel: &Bound<'py, PyAny>,
+    dtype: &Bound<'py, PyAny>,
     rules: Vec<(i64, f64, String)>,
     longest: i64,
     component_order: String,
@@ -527,16 +531,19 @@ fn pick<'py>(
     let rates = array_arg::<f64, Ix1>(sampling_rate, "sampling_rate")?;
     let starts = array_arg::<i64, Ix1>(start, "start")?;
     let npts = array_arg::<i64, Ix1>(npts, "npts")?;
-    let (rates, starts, npts) = (
+    let dtypes = array_arg::<i64, Ix1>(dtype, "dtype")?;
+    let (rates, starts, npts, dtypes) = (
         view(&rates, "sampling_rate")?,
         view(&starts, "start")?,
         view(&npts, "npts")?,
+        view(&dtypes, "dtype")?,
     );
     let n = same_len(
         &[
             ("sampling_rate", rates.len()),
             ("start", starts.len()),
             ("npts", npts.len()),
+            ("dtype", dtypes.len()),
         ],
         MAX_ROWS,
     )?;
@@ -562,12 +569,15 @@ fn pick<'py>(
             })
         })
         .collect::<PyResult<Vec<Span>>>()?;
+    let dtypes = (dtypes.iter().enumerate())
+        .map(|(i, &d)| i32::try_from(d).map_err(|_| value_error(not_a_type(i))))
+        .collect::<PyResult<Vec<i32>>>()?;
     let net = &network.0;
     let mut picker = detach(py, || {
-        Picker::new(spans, &ids, &spec, &params, &rules, net, longest)
+        Picker::new(spans, &dtypes, &ids, &spec, &params, &rules, net, longest)
     })?
     .map_err(value_error)?;
-    while let Some(wanted) = picker.next() {
+    while let Some(wanted) = detach(py, || picker.next())?.map_err(value_error)? {
         py.check_signals()?;
         let column =
             |of: fn(&Read) -> usize| -> Vec<i64> { wanted.iter().map(|r| of(r) as i64).collect() };
@@ -577,31 +587,10 @@ fn pick<'py>(
             column(|r| r.count),
         ]
         .map(|c| c.into_pyarray(py));
-        let (arrays, dtypes): (Bound<'py, PyAny>, Vec<i32>) =
-            read.call1(PyTuple::new(py, columns)?)?.extract()?;
-        let arrays = array_list::<f64, Ix1>(&arrays, "samples")?;
-        if arrays.len() != wanted.len() || dtypes.len() != wanted.len() {
-            return Err(value_error(format!(
-                "read gave {} arrays and {} types for {} traces",
-                arrays.len(),
-                dtypes.len(),
-                wanted.len()
-            )));
-        }
-        let mut samples = Vec::with_capacity(wanted.len());
-        for (i, (array, r)) in arrays.iter().zip(&wanted).enumerate() {
-            let data = slice(view(array, "samples")?, "samples")?;
-            if data.len() != r.count {
-                return Err(value_error(format!(
-                    "read gave {} samples of trace {}, not {}",
-                    data.len(),
-                    r.trace,
-                    r.count
-                )));
-            }
-            let dtype = dtypes[i];
-            samples.push(Samples { data, dtype });
-        }
+        let arrays = array_list::<f64, Ix1>(&read.call1(PyTuple::new(py, columns)?)?, "samples")?;
+        let samples = (arrays.iter())
+            .map(|a| slice(view(a, "samples")?, "samples"))
+            .collect::<PyResult<Vec<_>>>()?;
         detach(py, || picker.give(samples))?.map_err(value_error)?;
     }
     let (found, notes) = picker.finish();

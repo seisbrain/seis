@@ -24,7 +24,7 @@
 //! ``UTCDateTime`` arithmetic) is ObsPy 1.5.2's by the ObsPy Development
 //! Team, licensed under the GNU Lesser General Public License, version 3,
 //! here under the GPL as its section 2 permits; most of it comes from the
-//! crates ``seis-waveform`` and ``seis-pick``.
+//! crate ``seis-waveform``.
 //!
 //! **The graph templates** (``templates/*.onnx``, [`template`]) are the
 //! networks of SeisBench's ``PhaseNet`` and ``EQTransformer`` classes

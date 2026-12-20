@@ -4,6 +4,7 @@ PyTorch) or by a SeisBench model object."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -245,20 +246,68 @@ def _codes(lanes: _lanes.Lanes) -> dict:
     return {f"trace_{name}": code.tolist() for name, code in lanes.codes().items()}
 
 
+def _grid(lanes: _lanes.Lanes, rate: float) -> tuple[np.ndarray, np.ndarray]:
+    """The sampling rates and numbers of samples of `lanes` for a model at
+    `rate`. The rate of a clock that drifts, such as 99.99998 Hz, is taken as
+    the one it is but for its last digits (`_lanes.same_rate()`), with the
+    samples that then end no later: nothing is resampled for it, and channels
+    go together. `_late()` is the error of the times."""
+    rates, npts = lanes.rate.copy(), lanes.npts.copy()
+    for r in np.unique(rates):
+        near = rate * float(Fraction(r / rate).limit_denominator(100))
+        if _lanes.same_rate(r, near) and abs(r - near) > 1e-12 * r:
+            rates[lanes.rate == r] = near
+    fast = lanes.rate > rates
+    last = (npts - 1) * rates / lanes.rate
+    npts[fast] = np.floor(last[fast] + 1e-6).astype(np.int64) + 1
+    return rates, npts
+
+
+def _late(lanes: _lanes.Lanes, rates: np.ndarray, found: dict, time) -> pd.DataFrame:
+    """How much later than `time` (ns, at the `rates` of `_grid()`) samples of
+    the instruments `found` are, by the lane that started last before: ``ns``,
+    and ``each`` second of it."""
+    each = rates / lanes.rate - 1.0
+    if not each.any():
+        return pd.DataFrame({"ns": 0, "each": 0.0}, index=range(len(time)))
+    of = {name: found[name].to_pylist() for name in NSLC[:3]}
+    at = pd.DataFrame({"time": time, **of}).sort_values("time", kind="stable")
+    of = {name: getattr(lanes, name).astype(object) for name in NSLC[:3]}
+    clocks = pd.DataFrame({"start": lanes.start, "each": each, **of})
+    near = pd.merge_asof(
+        at,
+        clocks.sort_values("start", kind="stable"),
+        left_on="time",
+        right_on="start",
+        by=list(NSLC[:3]),
+    ).set_axis(at.index)
+    near = near.sort_index()
+    near["ns"] = (near["time"] - near["start"]) * near["each"]
+    near = near[["ns", "each"]].fillna(0.0)
+    return near.assign(ns=near["ns"].round().astype(np.int64))
+
+
 def _annotate(net, entry: dict, values: dict, lanes: _lanes.Lanes) -> dict:
     """seis-ml's annotate on `lanes`, warning about what SeisBench would
     warn about."""
-    dtypes = [lanes.samples(k).dtype.num for k in range(len(lanes))]
-    out = _ml.annotate(
-        net,
-        lanes.data,
-        lanes.rate,
-        lanes.start,
-        **_codes(lanes),
-        dtype=np.array(dtypes, dtype=np.int64),
-        calib=np.ones(len(lanes)),
-        **_pipeline(entry, values),
-    )
+    rates, npts = _grid(lanes, entry["sampling_rate"])
+    data = lanes.data
+    if (npts < lanes.npts).any():
+        data = [x[:n] for x, n in zip(data, npts, strict=True)]
+    with _lanes.named(lanes):
+        out = _ml.annotate(
+            net,
+            data,
+            rates,
+            lanes.start,
+            **_codes(lanes),
+            dtype=lanes.dtype,
+            calib=np.ones(len(lanes)),
+            **_pipeline(entry, values),
+        )
+    late = _late(lanes, rates, out, out["start"])
+    out["start"] = out["start"] + late["ns"].to_numpy()
+    out["sampling_rate"] = out["sampling_rate"] / (1.0 + late["each"].to_numpy())
     _warn_input(out)
     return out
 
@@ -324,32 +373,37 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
 
     def read(lane, first, count):
         parts = lanes.read(lane, first, count)
-        data = [np.ascontiguousarray(x, dtype=np.float64) for x in parts]
-        return data, [x.dtype.num for x in parts]
+        return [np.ascontiguousarray(x, dtype=np.float64) for x in parts]
 
     labels, rules = entry["labels"], _rules(entry["labels"], values, kind)
-    found = _ml.pick(
-        net,
-        read,
-        lanes.rate,
-        lanes.start,
-        lanes.npts,
-        **_codes(lanes),
-        rules=rules,
-        longest=PIECE,
-        **_pipeline(entry, values),
-    )
+    rates, npts = _grid(lanes, entry["sampling_rate"])
+    with _lanes.named(lanes):
+        found = _ml.pick(
+            net,
+            read,
+            rates,
+            lanes.start,
+            npts,
+            **_codes(lanes),
+            dtype=lanes.dtype,
+            rules=rules,
+            longest=PIECE,
+            **_pipeline(entry, values),
+        )
     _warn_input(found)
     sites = (found[name].to_pylist() for name in NSLC[:3])
-    peak = found["peak"].astype("datetime64[ns]")
-    start = found["start"].astype("datetime64[ns]")
+    late = _late(lanes, rates, found, found["peak"])["ns"].to_numpy()
+    start, end, peak = (
+        (found[name] + late).astype("datetime64[ns]")
+        for name in ("start", "end", "peak")
+    )
     phase = [labels[rules[r][0]] if kind == "pick" else None for r in found["rule"]]
     frame = pd.DataFrame(
         {
             "trace_id": list(map(".".join, zip(*sites, strict=True))),
             "time": peak if kind == "pick" else start,
             "start_time": start,
-            "end_time": found["end"].astype("datetime64[ns]"),
+            "end_time": end,
             "peak_value": found["peak_value"].astype(np.float64),
             "phase": pd.Series(phase, dtype=object),
             "polarity": pd.Series([None] * len(peak), dtype=object),
@@ -455,6 +509,8 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     has to change by other than a whole factor (40 to 100 Hz), the picks of a
     long recording can differ from SeisBench's, see
     [About the deep-learning pickers](../about/model_pick.qmd#long-recordings).
+    The rate of a clock that drifts (99.99998 Hz) is taken as the whole one;
+    the times are those of the clock.
 
     Parameters
     ----------

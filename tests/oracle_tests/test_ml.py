@@ -356,11 +356,20 @@ def test_pieces_match_seisbench(stream, model, monkeypatch):
 
     monkeypatch.setattr(_lanes.Lanes, "read", spied)
     monkeypatch.setattr(_model, "PIECE", 10_000)
-    low = {"p_threshold": 0.05, "s_threshold": 0.05}
-    if model == "eqtransformer":
-        low["detection_threshold"] = 0.05
-    n, _ = compare(model, "original", m, stream, theirs, TOL, **low)
-    assert n, "no picks at 0.05"
+    # Half the highest probability of each output: picks, whatever the weights.
+    half = {
+        name: round(
+            0.5 * max(np.nanmax(tr.data) for tr in theirs.select(channel=of)), 4
+        )
+        for name, of in (
+            ("p_threshold", "*_P"),
+            ("s_threshold", "*_S"),
+            ("detection_threshold", "*_Detection"),
+        )
+        if theirs.select(channel=of)
+    }
+    n, _ = compare(model, "original", m, stream, theirs, TOL, **half)
+    assert n >= len(half), half
     assert len(reads) > 10, reads
 
 

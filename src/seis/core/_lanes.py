@@ -55,7 +55,7 @@ def equal_rates(rates: np.ndarray) -> np.ndarray:
 
 
 @contextmanager
-def _named(lanes: Lanes) -> Generator[None]:
+def named(lanes: Lanes) -> Generator[None]:
     """A kernel's errors name one of ``lanes`` by its number: those raised
     here by its codes, or the row of the patch if it has none."""
     try:
@@ -179,6 +179,13 @@ class Lanes:
         return out
 
     @property
+    def dtype(self) -> np.ndarray:
+        """The number of numpy's type that the samples of each lane have."""
+        patches, of = np.unique(self.patch, return_inverse=True)
+        numbers = [self._source.spool[p].dtype.num for p in patches.tolist()]
+        return np.array(numbers, dtype=np.int64)[of]
+
+    @property
     def data(self) -> np.ndarray | list[np.ndarray]:
         """
         The samples as the bindings take them, C-contiguous float64: one
@@ -218,7 +225,7 @@ class Lanes:
         ``trace``."""
         found = []
         for first, part in self.parts():
-            with _named(part):
+            with named(part):
                 columns = dict(kernel(part.data, part.rate))
             if "trace" in columns:
                 columns["trace"] = columns["trace"] + first
@@ -239,7 +246,7 @@ class Lanes:
             if a == b and (len(lane) or found):
                 continue
             here = order[a:b]
-            with _named(part):
+            with named(part):
                 found.append(kernel(part.data, part.rate, lane[here] - first, here))
         back = np.argsort(order)
         return {k: np.concatenate([c[k] for c in found])[back] for k in found[0]}

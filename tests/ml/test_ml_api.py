@@ -376,6 +376,72 @@ class TestLongRecordings:
             assert max(count.sum() for _, count in reads) <= self.PIECE
 
 
+def ticking(tr: obspy.Trace, step: int, first: int = 0, n: int | None = None):
+    """``n`` samples of a trace from ``first`` on, on a clock whose interval is
+    ``step`` ns."""
+    p = seis.Patch.from_obspy(tr)
+    samples = p.data[..., first:][..., :n]
+    coords = {name: (p.coords.dim_map[name], c) for name, c in p.coords.items()}
+    start = np.datetime64(tr.stats.starttime.ns + first * step, "ns")
+    coords["time"] = seis.get_coord(
+        start=start, step=np.timedelta64(step, "ns"), shape=samples.shape[-1]
+    )
+    return seis.Patch(samples, coords, p.dims, dict(p.attrs))
+
+
+@pytest.mark.parametrize("step", [10_000_015, 9_999_985])
+@pytest.mark.parametrize("piece", [60_000, 10**9])
+def test_clocks_that_drift(switching, monkeypatch, step, piece):
+    """99.99985 Hz is 100 Hz, whose samples are at other times."""
+    monkeypatch.setattr(_model, "PIECE", piece)
+    st = recording(900)
+    kw = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+    want = model_pick(st, "phasenet", **kw)
+    times = ["time", "start_time", "end_time"]
+    # (a fast clock has a sample less: that moves the last window)
+    start, end = (
+        pd.Timestamp(T0.datetime),
+        pd.Timestamp(T0.datetime) + pd.Timedelta(seconds=860),
+    )
+    want = want[want["end_time"] < end]
+    assert len(want) > 100
+    all_drift = [ticking(tr, step) for tr in st]
+    one_does_not = [all_drift[0], seis.Patch.from_obspy(st[1]), all_drift[2]]
+    for given in (all_drift, one_does_not):
+        got = model_pick(seis.Spool(given), "phasenet", **kw)
+        got = got[got["start_time"] < end].iloc[: len(want)]
+        for name in times:
+            late = (got[name] - want[name]).dt.total_seconds()
+            since = (want[name] - start).dt.total_seconds()
+            # (those a millisecond early or late, to the microsecond)
+            np.testing.assert_allclose(late, since * (step / 1e7 - 1), atol=1.1e-6)
+        assert late.abs().max() > 1e-3
+        np.testing.assert_array_equal(got["peak_value"], want["peak_value"])
+    # Files of five minutes: whole up to their ends, with nothing at odds.
+    files = [
+        ticking(tr, step, first, 30_000) for tr in st for first in (0, 30_000, 60_000)
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ModelDataSkippedWarning)
+        got = model_pick(seis.Spool(files), "phasenet", **kw)
+    assert len(got) > 0.9 * len(want)
+    cf = model_characteristic(seis.Spool(all_drift), "phasenet", weights="synthetic")
+    whole = model_characteristic(seis.Spool(st), "phasenet", weights="synthetic")
+    [cf], [whole] = cf, whole
+    assert cf.get_coord("time").step == np.timedelta64(step, "ns")
+    late = cf.get_coord("time").min() - whole.get_coord("time").min()
+    assert abs(late) <= np.timedelta64(1, "us")
+    np.testing.assert_array_equal(cf.data[:, :86_000], whole.data[:, :86_000])
+
+
+def test_errors_name_the_channel(synthetic):
+    st = recording(60)
+    slow = st[2].copy().decimate(100, no_filter=True)
+    for find in (model_pick, model_characteristic):
+        with pytest.raises(ValueError, match=r"trace XX\.A\.\.HHE: .*Nyquist"):
+            find(obspy.Stream([*st[:2], slow]), "eqtransformer", weights="synthetic")
+
+
 def test_a_patch_of_components(synthetic, data):
     """The three components of a station as one patch, either way round."""
     st = data.select(station="S000")[:3]

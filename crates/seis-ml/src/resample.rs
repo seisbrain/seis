@@ -63,28 +63,36 @@ pub fn resample(
             one_sample: false,
         }));
     }
-    // ObsPy's frequency step; not finite for rates near f64's limits.
-    let df = 1.0 / (data.len() as f64 * (1.0 / sampling_rate));
-    if !data.is_empty() && !(df.is_finite() && df > 0.0) {
-        return Err(MlError::input(format!(
-            "cannot resample {} samples at {sampling_rate} Hz: the frequency step is {df}",
-            data.len()
-        )));
-    }
-    let samples = data.len() as f64 * target / sampling_rate;
-    if samples > crate::MAX_SAMPLES as f64 {
-        return Err(MlError::input(format!(
-            "resampling {} samples from {sampling_rate} Hz to {target} Hz gives {samples:.0}, more than {}",
-            data.len(),
-            crate::MAX_SAMPLES
-        )));
-    }
-    let num = self::samples(data.len(), sampling_rate, target);
+    let one_sample = check(data.len(), sampling_rate, target)?;
+    let num = samples(data.len(), sampling_rate, target);
     Ok(Some(Resampled {
         data: fourier(data, sampling_rate, target, num),
         sampling_rate: target,
-        one_sample: (data.len() as f64 / (sampling_rate / target)) < 1.0,
+        one_sample,
     }))
+}
+
+/// Whether [`resample`] leaves one sample of `npts` that would have been
+/// none, or fails.
+pub(crate) fn check(npts: usize, sampling_rate: f64, target: f64) -> Result<bool> {
+    if sampling_rate == target || py_mod(sampling_rate, target) == 0.0 {
+        return Ok(false);
+    }
+    // ObsPy's frequency step; not finite for rates near f64's limits.
+    let df = 1.0 / (npts as f64 * (1.0 / sampling_rate));
+    if npts > 0 && !(df.is_finite() && df > 0.0) {
+        return Err(MlError::input(format!(
+            "cannot resample {npts} samples at {sampling_rate} Hz: the frequency step is {df}"
+        )));
+    }
+    let samples = npts as f64 * target / sampling_rate;
+    if samples > crate::MAX_SAMPLES as f64 {
+        return Err(MlError::input(format!(
+            "resampling {npts} samples from {sampling_rate} Hz to {target} Hz gives {samples:.0}, more than {}",
+            crate::MAX_SAMPLES
+        )));
+    }
+    Ok((npts as f64 / (sampling_rate / target)) < 1.0)
 }
 
 /// numpy's ``interp(x, xp, fp)`` for increasing `xp` (no NaN), with the

@@ -2,31 +2,37 @@
 //!
 //! [`Picker`] is given where the traces lie, not their samples. It says
 //! which samples it needs next ([`Picker::next`]), and takes them
-//! ([`Picker::give`]). An instrument of at most `longest` samples goes
-//! through [`annotate`] as a whole, several small ones together. The arrays
-//! of a larger one ([`Stretch`]) are cut between windows:
+//! ([`Picker::give`]). Instruments of at most `longest` samples go through
+//! [`annotate`], several small ones together. A larger one goes through the
+//! same steps, each done on where its traces lie:
 //!
-//! - A piece is a run of windows. The next one starts with the first window
-//!   that reaches past the samples this one completes, so every sample gets
-//!   the sum of the same windows in the same order, and the stacked
-//!   predictions are those of the whole, bit for bit.
+//! - Traces that follow each other, or share equal samples, are one
+//!   [`Record`]. Only shared samples are read for this ([`Channel`]).
+//! - The records at the model's rate are joined again, and those at odds
+//!   dropped, as [`stream::sanitize`] does: [`group::stretches`] gives the
+//!   arrays of the rest ([`Long`]).
+//! - An array is cut between windows into pieces of about `longest` samples
+//!   ([`Piece`]). The next one starts with the first window that reaches past
+//!   the samples this one completes, so every sample gets the sum of the same
+//!   windows in the same order, and the stacked predictions are those of the
+//!   whole, bit for bit.
 //! - The filters of the model need samples before and after a piece:
 //!   [`margin`] is where what lies beyond has no more effect than rounding.
-//! - A trigger that is on at the end of a piece waits for the next.
-//!
-//! Records of one channel that follow each other, or overlap with equal
-//! samples, are one, as [`stream::cleanup`] makes them; those that overlap
-//! otherwise, and rates without a small whole ratio to the model's, leave
-//! an instrument (its records without a gap between them) to [`annotate`].
+//!   A record whose rate has no small whole ratio to the model's is resampled
+//!   whole, and kept while pieces need it.
+//! - A trigger that is on at the end of a piece goes on in the next
+//!   ([`Trigger`]).
 
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
+use rayon::prelude::*;
+use seis_waveform::merge::{Step, step};
 use seis_waveform::time::{self, py_mod};
 
-use crate::annotate::{self, annotate, window_offsets};
-use crate::classify::{self, Rule, classify};
+use crate::annotate::{self, Windows, annotate};
+use crate::classify::{self, Rule, Source, Trigger, classify};
 use crate::error::{MlError, Result};
 use crate::group::{self, Part, Span, Stretch};
 use crate::network::Network;
@@ -40,14 +46,6 @@ pub struct Read {
     pub trace: usize,
     pub first: usize,
     pub count: usize,
-}
-
-/// The samples of a [`Read`], and the number of the type they are stored in
-/// ([`Trace::dtype`]).
-#[derive(Debug, Clone)]
-pub struct Samples<'a> {
-    pub data: Cow<'a, [f64]>,
-    pub dtype: i32,
 }
 
 /// A pick or a detection, as [`classify::Found`], and the id of a trace of
@@ -99,26 +97,38 @@ fn ratio(rate: f64, target: f64) -> Option<(usize, usize)> {
     None
 }
 
-/// The traces of a channel that are one record, at their own rate.
-#[derive(Debug)]
+/// Traces of one id that are one, as [`stream::cleanup`] makes them.
+#[derive(Debug, Clone)]
 struct Record {
     span: Span,
-    /// The sample at which each trace takes over, and its first of use.
+    /// [`Trace::dtype`].
+    dtype: i32,
+    /// The sample at which each trace takes over, and its samples from there
+    /// on.
     members: Vec<(usize, Read)>,
-    /// Samples in and out of the resampling.
-    ratio: (usize, usize),
-    /// The stored type of the samples read so far.
-    dtype: Option<i32>,
 }
 
 impl Record {
-    /// Where the samples of `range` are.
-    fn reads(&self, range: Range<usize>) -> Vec<Read> {
+    fn new(trace: usize, span: Span, dtype: i32) -> Self {
+        let all = Read {
+            trace,
+            first: 0,
+            count: span.npts,
+        };
+        Self {
+            span,
+            dtype,
+            members: vec![(0, all)],
+        }
+    }
+
+    /// Where the samples of `range` are, one after the other.
+    fn reads(&self, range: Range<usize>) -> impl Iterator<Item = Read> {
         let from = self.members.partition_point(|(at, _)| *at <= range.start);
         self.members[from.saturating_sub(1)..]
             .iter()
-            .take_while(|(at, _)| *at < range.end)
-            .filter_map(|&(at, r)| {
+            .take_while(move |(at, _)| *at < range.end)
+            .filter_map(move |&(at, r)| {
                 let (a, b) = (range.start.max(at), range.end.min(at + r.count));
                 (a < b).then(|| Read {
                     trace: r.trace,
@@ -126,112 +136,143 @@ impl Record {
                     count: b - a,
                 })
             })
-            .collect()
     }
 
-    /// The span at the model's rate.
-    fn resampled(&self, target: f64) -> Span {
-        Span {
-            npts: resample::samples(self.span.npts, self.span.sampling_rate, target),
-            sampling_rate: target,
-            ..self.span
+    /// Adds the trace `next`, which starts no earlier, and follows or shares
+    /// equal samples (``Trace.__add__``).
+    fn add(&mut self, next: &Self, ids: &[TraceId]) -> Result<()> {
+        if self.span.sampling_rate != next.span.sampling_rate {
+            return Err(stream::unlike(&ids[self.span.id], "sampling rate"));
         }
+        if self.dtype != next.dtype {
+            return Err(stream::unlike(&ids[self.span.id], "data type"));
+        }
+        let (end, next_end) = (self.span.end()?, next.span.end()?);
+        let steps = time::sub(next.span.start, end) * self.span.sampling_rate;
+        let shared = (1.0 - time::round_away(steps)) as usize;
+        if shared > 0 && time::key(next_end) <= time::key(end) {
+            return Ok(());
+        }
+        let at = self.span.npts.saturating_sub(shared);
+        self.members.retain_mut(|(from, r)| {
+            r.count = r.count.min(at.saturating_sub(*from));
+            r.count > 0
+        });
+        self.members
+            .extend(next.members.iter().map(|&(from, r)| (at + from, r)));
+        self.span.npts = at + next.span.npts;
+        Ok(())
     }
 }
 
-/// Two reads of the same samples.
-type Overlap = (Read, Read);
+/// The traces of one id on their way into records.
+#[derive(Debug)]
+struct Channel {
+    /// Those to come, by start and end.
+    rest: std::vec::IntoIter<Record>,
+    /// The sample interval of the first, for which alignment counts.
+    delta: f64,
+    records: Vec<Record>,
+    current: Record,
+    /// The next trace, if samples decide whether it belongs to `current`,
+    /// and the shared samples of both that are still to compare.
+    shares: Option<(Record, Range<usize>, Range<usize>)>,
+}
 
-/// The records of the traces `members`, as [`stream::cleanup`] joins them,
-/// and the overlaps whose samples must be equal for it (of at most `longest`
-/// samples in both); `None` when two overlap without sharing a grid, or touch
-/// without sharing a rate.
-fn records(
-    traces: &[Span],
-    members: &[usize],
-    ids: &[TraceId],
-    target: f64,
-    longest: usize,
-) -> Result<Option<(Vec<Record>, Vec<Overlap>)>> {
-    let spans: Vec<Span> = members.iter().map(|&i| traces[i]).collect();
-    let (mut out, mut overlaps) = (Vec::new(), Vec::new());
-    for channel in stream::by_id(&spans, ids)? {
-        let mut open: Option<Record> = None;
-        for i in channel {
-            let (trace, span) = (members[i], spans[i]);
-            if let Some(r) = &mut open {
-                let delta = time::delta(r.span.sampling_rate);
-                let gap = time::sub(span.start, time::add(r.span.end()?, delta)?) / delta;
-                if gap <= MISALIGNMENT {
-                    let aligned = (gap - gap.round()).abs() <= MISALIGNMENT;
-                    if !aligned || span.sampling_rate != r.span.sampling_rate {
-                        return Ok(None);
-                    }
-                    let shared = -gap.round() as usize;
-                    let Some(at) = r.span.npts.checked_sub(shared) else {
-                        return Ok(None);
-                    };
-                    let mut first = 0;
-                    let most = (longest / 2).max(1);
-                    for a in r.reads(at..r.span.npts.min(at + span.npts)) {
-                        for k in (0..a.count).step_by(most) {
-                            let count = most.min(a.count - k);
-                            let held = Read {
-                                first: a.first + k,
-                                count,
-                                ..a
-                            };
-                            overlaps.push((
-                                held,
-                                Read {
-                                    trace,
-                                    first,
-                                    count,
-                                },
-                            ));
-                            first += count;
-                        }
-                    }
-                    if let Some(count) = span.npts.checked_sub(shared).filter(|&n| n > 0) {
-                        let first = shared;
-                        r.members.push((
-                            r.span.npts,
-                            Read {
-                                trace,
-                                first,
-                                count,
-                            },
-                        ));
-                        r.span.npts += count;
-                    }
-                    continue;
+impl Channel {
+    /// Goes on to the next trace that shares samples with `current`.
+    fn advance(&mut self, ids: &[TraceId]) -> Result<()> {
+        while let Some(mut next) = self.rest.next() {
+            let (current, trace) = (self.current.span.segment(), next.span.segment());
+            let (start, how) = step(&current, &trace, self.delta, MISALIGNMENT)?;
+            next.span.start = start;
+            match how {
+                Step::Shares { held, new } if held.len() == new.len() && !held.is_empty() => {
+                    self.shares = Some((next, held, new));
+                    return Ok(());
                 }
+                Step::Follows => self.current.add(&next, ids)?,
+                Step::Shares { .. } | Step::Apart => self.part(next),
             }
-            let Some(ratio) = ratio(span.sampling_rate, target) else {
-                return Ok(None);
-            };
-            let all = Read {
-                trace,
-                first: 0,
-                count: span.npts,
-            };
-            out.extend(open.replace(Record {
-                span,
-                members: vec![(0, all)],
-                ratio,
-                dtype: None,
-            }));
         }
-        out.extend(open);
+        Ok(())
     }
-    Ok(Some((out, overlaps)))
+
+    /// `next` does not belong to the current record: it starts another.
+    fn part(&mut self, next: Record) {
+        let done = std::mem::replace(&mut self.current, next);
+        self.records.push(done);
+    }
+
+    /// The samples to compare next, at most `most` of each side: those of
+    /// the current record, and those of the next trace.
+    fn asks(&self, most: usize) -> Option<(Vec<Read>, Vec<Read>)> {
+        let (next, held, new) = self.shares.as_ref()?;
+        let n = held.len().min(most);
+        Some((
+            self.current.reads(held.start..held.start + n).collect(),
+            next.reads(new.start..new.start + n).collect(),
+        ))
+    }
+
+    /// What became of those `n` samples.
+    fn compared(&mut self, n: usize, equal: bool, ids: &[TraceId]) -> Result<()> {
+        let Some((next, mut held, mut new)) = self.shares.take() else {
+            return Ok(());
+        };
+        (held.start, new.start) = (held.start + n, new.start + n);
+        if equal && !held.is_empty() {
+            self.shares = Some((next, held, new));
+            return Ok(());
+        }
+        if equal {
+            self.current.add(&next, ids)?;
+        } else {
+            self.part(next);
+        }
+        self.advance(ids)
+    }
+}
+
+/// The channels of `traces`, each up to the first samples to compare.
+fn channels(traces: Vec<Record>, ids: &[TraceId]) -> Result<Vec<Channel>> {
+    let spans: Vec<Span> = traces.iter().map(|r| r.span).collect();
+    let mut traces: Vec<Option<Record>> = traces.into_iter().map(Some).collect();
+    let mut out = Vec::new();
+    for of in stream::by_id(&spans, ids)? {
+        let mut rest = of
+            .into_iter()
+            .map(|i| traces[i].take().expect("each trace once"))
+            .collect::<Vec<_>>()
+            .into_iter();
+        let current = rest.next().expect("a group is not empty");
+        let mut channel = Channel {
+            rest,
+            delta: time::delta(current.span.sampling_rate),
+            records: Vec::new(),
+            current,
+            shares: None,
+        };
+        channel.advance(ids)?;
+        out.push(channel);
+    }
+    Ok(out)
+}
+
+/// The records of channels without samples left to compare.
+fn records(channels: Vec<Channel>) -> Vec<Record> {
+    let of = |mut c: Channel| {
+        c.records.push(c.current);
+        c.records
+    };
+    channels.into_iter().flat_map(of).collect()
 }
 
 /// What a piece needs of a record.
 #[derive(Debug)]
 struct Block {
     record: usize,
-    /// The samples of the record.
+    /// The samples of the record; none of one that is kept.
     raw: Range<usize>,
     /// Of what preprocessing makes of them, the part that goes into the
     /// array.
@@ -255,41 +296,146 @@ struct Piece {
 /// An instrument that is read in pieces.
 #[derive(Debug)]
 struct Long {
-    records: Vec<Record>,
-    stretches: Vec<Stretch>,
+    /// At their own rates; samples in and out of the resampling, if there is
+    /// a small ratio.
+    records: Vec<(Record, Option<(usize, usize)>)>,
+    /// At the model's rate: their traces are the `records`.
+    joined: Vec<Record>,
+    /// Of these, and the samples a piece may have.
+    stretches: Vec<(Stretch, usize)>,
+    /// Where the next piece starts: the stretch, its windows from the first
+    /// to take up to those that a piece had, and its samples that are done.
+    at: (usize, Range<usize>, usize),
+    /// A piece that did not fit into `batch`.
+    waiting: Option<Piece>,
+    /// The pieces at hand, and the records they need whole.
+    batch: Vec<Piece>,
+    load: Vec<usize>,
+    /// Records without a ratio, as preprocessing makes them, while pieces
+    /// need them.
+    kept: HashMap<usize, Vec<f64>>,
+    /// By rule: the start of the annotation, and the trigger.
+    triggers: Vec<(Option<i64>, Trigger)>,
 }
 
 impl Long {
-    /// The pieces of its stretches, each of about `longest` samples of all
-    /// components together.
-    fn pieces(&self, spec: &ModelSpec, overlap: usize, longest: usize) -> Vec<Piece> {
-        let faster = (self.records.iter())
-            .map(|r| r.ratio.0 as f64 / r.ratio.1 as f64)
-            .fold(1.0, f64::max);
-        let n = spec.in_samples;
-        let most = ((longest / spec.channels()) as f64 / faster) as usize;
-        let mut out = Vec::new();
-        for (stretch, s) in self.stretches.iter().enumerate() {
-            let offsets = window_offsets(s.samples, n, overlap);
-            let (mut a, mut b, mut done) = (0, 0, 0);
-            while b < offsets.len() {
-                let start = offsets[a];
-                b = (b + 1).max(offsets.partition_point(|&o| o + n <= start.saturating_add(most)));
-                let end = offsets.get(b).copied().unwrap_or(s.samples);
-                let samples = offsets[b - 1] + n - start;
-                out.push(Piece {
-                    stretch,
-                    start,
-                    samples,
-                    offsets: offsets[a..b].iter().map(|o| o - start).collect(),
-                    done: done..end,
-                    blocks: self.blocks(s, start..start + samples, spec),
-                });
-                done = end;
-                a += offsets[a..b].partition_point(|&o| o + n <= done);
+    /// Of the records that the traces of an instrument make. What the
+    /// preprocessing and the grouping of them say goes into `notes`.
+    fn new(
+        records: Vec<Record>,
+        ids: &[TraceId],
+        spec: &ModelSpec,
+        params: &AnnotateParams,
+        longest: usize,
+        notes: &mut Notes,
+    ) -> Result<Self> {
+        let target = spec.sampling_rate;
+        let records: Vec<_> = (records.into_iter())
+            .map(|r| {
+                let of = ratio(r.span.sampling_rate, target);
+                (r, of)
+            })
+            .collect();
+        stream::check_fourier_growth(
+            (records.iter().map(|(r, _)| r.span))
+                .filter(|s| s.sampling_rate != target && py_mod(s.sampling_rate, target) != 0.0)
+                .map(|s| (s.npts, s.sampling_rate)),
+            target,
+        )?;
+        let mut resampled = Vec::with_capacity(records.len());
+        for (k, (Record { span, dtype, .. }, _)) in records.iter().enumerate() {
+            let rate = span.sampling_rate;
+            notes.one_sample |= resample::check(span.npts, rate, target)?;
+            let as_stored = rate == target && spec.filter.is_none();
+            let span = Span {
+                npts: resample::samples(span.npts, rate, target),
+                sampling_rate: target,
+                ..*span
+            };
+            resampled.push(Record::new(
+                k,
+                span,
+                if as_stored { *dtype } else { FLOAT64 },
+            ));
+        }
+        // [`stream::sanitize`]. Records that share samples here were at odds
+        // before, and their filtered samples are too.
+        let mut channels = channels(resampled, ids)?;
+        for c in &mut channels {
+            while c.shares.is_some() {
+                c.compared(0, false, ids)?;
             }
         }
-        out
+        let mut joined = self::records(channels);
+        let spans: Vec<Span> = joined.iter().map(|r| r.span).collect();
+        let mut drop = stream::mismatching(&spans)?.into_iter();
+        joined.retain(|_| !drop.next().expect("one for each record"));
+        notes.mismatching_records |= joined.len() < spans.len();
+        let spans: Vec<Span> = joined.iter().map(|r| r.span).collect();
+        let mut of = Notes::default();
+        let stretches = group::stretches(
+            &spans,
+            ids,
+            spec,
+            params.strict,
+            params.flexible_horizontal_components,
+            &mut of,
+        )?;
+        notes.add(of);
+        let stretches = (stretches.into_iter())
+            .map(|s| {
+                // A sample of the stretch is one of each channel, at its rate.
+                let mut faster: HashMap<usize, f64> = HashMap::new();
+                for p in &s.parts {
+                    for (_, r) in &joined[p.trace].members {
+                        let span = records[r.trace].0.span;
+                        let of = faster.entry(span.id).or_insert(1.0);
+                        *of = of.max(span.sampling_rate / target);
+                    }
+                }
+                let each = faster.values().sum::<f64>().max(spec.channels() as f64);
+                let most = (longest as f64 / each) as usize;
+                (s, most)
+            })
+            .collect();
+        Ok(Self {
+            records,
+            joined,
+            stretches,
+            at: (0, 0..0, 0),
+            waiting: None,
+            batch: Vec::new(),
+            load: Vec::new(),
+            kept: HashMap::new(),
+            triggers: Vec::new(),
+        })
+    }
+
+    /// The next piece, if there is one left.
+    fn piece(&mut self, spec: &ModelSpec, overlap: usize) -> Option<Piece> {
+        let (stretch, Range { start: a, end: b }, done) = self.at.clone();
+        let (s, most) = self.stretches.get(stretch)?;
+        let n = spec.in_samples;
+        let windows = Windows::new(s.samples, n, overlap);
+        let start = windows.start(a);
+        let b = windows.before(start.saturating_add(*most)).max(b + 1);
+        let samples = windows.start(b - 1) + n - start;
+        let (end, next) = if b < windows.count {
+            let end = windows.start(b);
+            (end, (stretch, windows.before(end).clamp(a, b)..b, end))
+        } else {
+            (s.samples, (stretch + 1, 0..0, 0))
+        };
+        let piece = Piece {
+            stretch,
+            start,
+            samples,
+            offsets: (a..b).map(|k| windows.start(k) - start).collect(),
+            done: done..end,
+            blocks: self.blocks(s, start..start + samples, spec),
+        };
+        self.at = next;
+        Some(piece)
     }
 
     /// What the samples `range` of a stretch need of the records.
@@ -300,140 +446,120 @@ impl Long {
             if a >= b {
                 continue;
             }
-            let r = &self.records[p.trace];
-            let (first, last) = (p.first + (a - p.at), p.first + (b - p.at));
-            let (i, o) = r.ratio;
-            let rate = r.span.sampling_rate;
-            let beyond = (margin(spec, rate) * rate).ceil() as usize;
-            // Whole numbers of samples out start at multiples of `i`.
-            let from = (first / o * i).saturating_sub(beyond) / i * i;
-            let npts = r.span.npts;
-            let to = match (last.div_ceil(o) * i).saturating_add(beyond) {
-                to if to < npts => to.next_multiple_of(i).min(npts),
-                _ => npts,
-            };
-            out.push(Block {
-                record: p.trace,
-                raw: from..to,
-                part: Part {
-                    trace: out.len(),
-                    first: first - from / i * o,
-                    row: p.row,
-                    at: a - range.start,
-                    count: b - a,
-                },
-            });
+            let mut at = a - range.start;
+            let of = p.first + (a - p.at)..p.first + (b - p.at);
+            for Read {
+                trace: record,
+                first,
+                count,
+            } in self.joined[p.trace].reads(of)
+            {
+                let (raw, first) = self.raw(record, first..first + count, spec);
+                out.push(Block {
+                    record,
+                    raw,
+                    part: Part {
+                        trace: out.len(),
+                        first,
+                        row: p.row,
+                        at,
+                        count,
+                    },
+                });
+                at += count;
+            }
         }
         out
     }
-}
 
-/// What to do next.
-#[derive(Debug)]
-enum Job {
-    /// Annotate these traces.
-    Whole(Vec<usize>),
-    /// Compare the overlaps of the traces `members`, from the last; if all
-    /// are equal, they are `records`.
-    Compare {
-        members: Vec<usize>,
-        records: Vec<Record>,
-        overlaps: Vec<Overlap>,
-        batch: usize,
-    },
-    /// Pieces of [`Picker::long`].
-    Pieces(Vec<Piece>),
-    /// The instrument of the pieces that follow.
-    Open(Long),
-}
-
-/// The predictions of the stretch at hand that may belong to a trigger which
-/// is still on.
-#[derive(Debug, Default)]
-struct Held {
-    /// By class.
-    of: Vec<HeldClass>,
-}
-
-#[derive(Debug, Default, Clone)]
-struct HeldClass {
-    /// The first sample of the stretch with a prediction.
-    begin: Option<usize>,
-    /// Where `values` start, counted from that one.
-    first: usize,
-    values: Vec<f32>,
-}
-
-impl HeldClass {
-    /// Adds the predictions from sample `at` of the stretch on, and gives
-    /// what is found in them once all triggers are off (at the end of the
-    /// stretch, they are).
-    fn push(
-        &mut self,
-        mut values: Vec<f32>,
-        at: usize,
-        (label, rules): (usize, &[Rule]),
-        (stretch, rate): (&Stretch, f64),
-        last: bool,
-    ) -> Result<Vec<Found>> {
-        if self.begin.is_none() {
-            // SeisBench's annotations start with the first prediction.
-            let Some(b) = values.iter().position(|v| !v.is_nan()) else {
-                return Ok(Vec::new());
-            };
-            values.drain(..b);
-            self.begin = Some(at + b);
-        }
-        let old = self.values.len();
-        self.values.append(&mut values);
-        let off = (rules.iter().filter(|r| r.label == label))
-            .map(Rule::off)
-            .fold(f32::INFINITY, f32::min);
-        let is_off = |v: &f32| v.is_nan() || *v < off;
-        let end = if last {
-            self.values.len()
-        } else {
-            match self.values[old..].iter().rposition(is_off) {
-                Some(k) => old + k + 1,
-                None => return Ok(Vec::new()),
-            }
+    /// The samples of a record that its samples `range` at the model's rate
+    /// need, and which of what becomes of them the first is.
+    fn raw(&self, record: usize, range: Range<usize>, spec: &ModelSpec) -> (Range<usize>, usize) {
+        let (r, Some((i, o))) = &self.records[record] else {
+            return (0..0, range.start);
         };
-        let begin = self.begin.expect("a first prediction") as f64;
-        let annotation = classify::Trace {
-            label,
-            start: time::add(stretch.start, begin / rate)?,
-            sampling_rate: rate,
-            data: &self.values[..end],
+        let rate = r.span.sampling_rate;
+        let beyond = (margin(spec, rate) * rate).ceil() as usize;
+        // Whole numbers of samples out start at multiples of `i`.
+        let from = (range.start / o * i).saturating_sub(beyond) / i * i;
+        let npts = r.span.npts;
+        let to = match (range.end.div_ceil(*o) * i).saturating_add(beyond) {
+            to if to < npts => to.next_multiple_of(*i).min(npts),
+            _ => npts,
         };
-        let found = classify::trace_found(stretch.id, &annotation, self.first, rules)?;
-        self.values.drain(..end);
-        self.first += end;
-        Ok(found)
+        (from..to, range.start - from / i * o)
     }
+
+    /// Fills the batch with as many pieces as fit into `longest` samples, at
+    /// least one if there is one.
+    fn fill(&mut self, spec: &ModelSpec, overlap: usize, longest: usize) {
+        let mut samples = 0_usize;
+        while let Some(piece) = self.waiting.take().or_else(|| self.piece(spec, overlap)) {
+            let mut load: Vec<usize> = (piece.blocks.iter().map(|b| b.record))
+                .filter(|r| self.records[*r].1.is_none())
+                .filter(|r| !self.kept.contains_key(r) && !self.load.contains(r))
+                .collect();
+            load.sort_unstable();
+            load.dedup();
+            let read: usize = (piece.blocks.iter().map(|b| b.raw.len()))
+                .chain(load.iter().map(|&r| self.records[r].0.span.npts))
+                .sum();
+            samples = samples.saturating_add(read.max(piece.samples * spec.channels()));
+            if !self.batch.is_empty() && samples > longest {
+                self.waiting = Some(piece);
+                return;
+            }
+            self.load.append(&mut load);
+            self.batch.push(piece);
+        }
+    }
+
+    /// The samples that the batch needs.
+    fn reads(&self) -> Vec<Read> {
+        let load = (self.load.iter()).map(|&r| (r, 0..self.records[r].0.span.npts));
+        let blocks = (self.batch.iter().flat_map(|p| &p.blocks)).map(|b| (b.record, b.raw.clone()));
+        load.chain(blocks)
+            .flat_map(|(r, range)| self.records[r].0.reads(range))
+            .collect()
+    }
+}
+
+/// What is at hand.
+#[derive(Debug)]
+enum Stage {
+    /// Traces to annotate.
+    Whole(Vec<usize>),
+    /// The traces of a long instrument become records.
+    Records(Vec<Channel>),
+    Pieces(Box<Long>),
 }
 
 /// Picks and detections of traces whose samples are asked for as they are
 /// needed (see the module).
 pub struct Picker<'a> {
     traces: Vec<Span>,
+    dtypes: &'a [i32],
     ids: &'a [TraceId],
     spec: &'a ModelSpec,
     params: &'a AnnotateParams,
     rules: &'a [Rule],
     net: &'a dyn Network,
     longest: usize,
-    jobs: VecDeque<Job>,
-    long: Option<Long>,
-    held: Held,
+    /// The traces of small instruments that go together, or of a long one.
+    waiting: VecDeque<(bool, Vec<usize>)>,
+    stage: Option<Stage>,
+    asked: Vec<Read>,
     found: Vec<Found>,
     notes: Notes,
 }
 
 impl<'a> Picker<'a> {
-    /// Of `traces` (their ids indexing `ids`), reading about `longest`
-    /// samples at a time.
+    /// Of `traces` (their ids indexing `ids`) with samples stored as `dtypes`
+    /// ([`Trace::dtype`]), reading about `longest` samples at a time.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         traces: Vec<Span>,
+        dtypes: &'a [i32],
         ids: &'a [TraceId],
         spec: &'a ModelSpec,
         params: &'a AnnotateParams,
@@ -444,242 +570,185 @@ impl<'a> Picker<'a> {
         annotate::check_model(spec, params, net)?;
         annotate::check_traces(&traces, ids)?;
         classify::check_rules(rules)?;
-        let flexible = params.flexible_horizontal_components;
-        let comp = group::comp_dict(&spec.component_order, flexible);
-        let mut out = Self {
+        if dtypes.len() != traces.len() {
+            return Err(MlError::input(format!(
+                "{} data types for {} traces",
+                dtypes.len(),
+                traces.len()
+            )));
+        }
+        let mut waiting = VecDeque::new();
+        let mut together = Vec::new();
+        let mut samples = 0_usize;
+        for mut members in group::instruments(&traces, ids) {
+            members.retain(|&i| traces[i].npts > 0);
+            // Their samples, or those that resampling makes of them.
+            let n = members.iter().fold(0_usize, |sum, &i| {
+                let more = (spec.sampling_rate / traces[i].sampling_rate).max(1.0);
+                sum.saturating_add((traces[i].npts as f64 * more) as usize)
+            });
+            if n > longest {
+                waiting.push_back((true, members));
+                continue;
+            }
+            samples = samples.saturating_add(n);
+            if samples > longest {
+                waiting.push_back((false, std::mem::take(&mut together)));
+                samples = n;
+            }
+            together.append(&mut members);
+        }
+        if !together.is_empty() {
+            waiting.push_back((false, together));
+        }
+        Ok(Self {
+            notes: Notes {
+                became_highpass: stream::check_bandpass(&traces, spec)?,
+                ..Notes::default()
+            },
+            traces,
+            dtypes,
             ids,
             spec,
             params,
             rules,
             net,
             longest,
-            jobs: VecDeque::new(),
-            long: None,
-            held: Held::default(),
+            waiting,
+            stage: None,
+            asked: Vec::new(),
             found: Vec::new(),
-            notes: Notes {
-                both_horizontals: group::both_horizontals(&traces, ids, &comp, flexible),
-                ..Notes::default()
-            },
-            traces,
-        };
-        let mut together = Vec::new();
-        let mut samples = 0_usize;
-        for mut members in group::instruments(&out.traces, ids) {
-            members.retain(|&i| out.traces[i].npts > 0);
-            let n = out.samples(&members);
-            if n > longest {
-                for job in out.plan(members)? {
-                    out.jobs.push_back(job);
-                }
-                continue;
-            }
-            if samples.saturating_add(n) > longest {
-                out.jobs
-                    .push_back(Job::Whole(std::mem::take(&mut together)));
-                samples = 0;
-            }
-            together.append(&mut members);
-            samples += n;
-        }
-        if !together.is_empty() {
-            out.jobs.push_back(Job::Whole(together));
-        }
-        Ok(out)
-    }
-
-    /// The samples of traces, or of what resampling makes of them if that is
-    /// more.
-    fn samples(&self, members: &[usize]) -> usize {
-        (members.iter().map(|&i| &self.traces[i])).fold(0, |sum, t| {
-            let more = (self.spec.sampling_rate / t.sampling_rate).max(1.0);
-            sum.saturating_add((t.npts as f64 * more) as usize)
         })
-    }
-
-    /// The jobs of traces of one instrument.
-    fn plan(&mut self, members: Vec<usize>) -> Result<Vec<Job>> {
-        if self.samples(&members) <= self.longest {
-            return Ok(vec![Job::Whole(members)]);
-        }
-        let target = self.spec.sampling_rate;
-        match records(&self.traces, &members, self.ids, target, self.longest)? {
-            Some((records, overlaps)) => self.compared(members, records, overlaps),
-            None => self.apart(members),
-        }
-    }
-
-    /// The jobs of traces that are `records` if their overlaps are equal.
-    fn compared(
-        &mut self,
-        members: Vec<usize>,
-        records: Vec<Record>,
-        overlaps: Vec<Overlap>,
-    ) -> Result<Vec<Job>> {
-        if !overlaps.is_empty() {
-            // As many as fit, at least one.
-            let mut samples = 0;
-            let batch = (overlaps.iter().rev())
-                .take_while(|(a, _)| {
-                    samples += 2 * a.count;
-                    samples <= self.longest
-                })
-                .count()
-                .max(1);
-            return Ok(vec![Job::Compare {
-                members,
-                records,
-                overlaps,
-                batch,
-            }]);
-        }
-        let target = self.spec.sampling_rate;
-        let spans: Vec<Span> = records.iter().map(|r| r.resampled(target)).collect();
-        for pair in spans.windows(2) {
-            let next = time::add(pair[0].end()?, time::delta(target))?;
-            let gap = time::sub(pair[1].start, next) * target;
-            // (joined after the resampling, or at odds)
-            if pair[0].id == pair[1].id && gap <= MISALIGNMENT {
-                return self.apart(members);
-            }
-        }
-        let mut notes = Notes::default();
-        let stretches = group::stretches(
-            &spans,
-            self.ids,
-            self.spec,
-            self.params.strict,
-            self.params.flexible_horizontal_components,
-            &mut notes,
-        )?;
-        self.notes.add(&notes);
-        let long = Long { records, stretches };
-        let pieces = long.pieces(self.spec, self.params.overlap, self.longest);
-        let mut jobs = vec![Job::Open(long)];
-        let mut samples = usize::MAX;
-        for piece in pieces {
-            let read: usize = piece.blocks.iter().map(|b| b.raw.len()).sum();
-            let n = read.max(piece.samples * self.spec.channels());
-            match jobs.last_mut() {
-                Some(Job::Pieces(with)) if samples.saturating_add(n) <= self.longest => {
-                    with.push(piece);
-                    samples += n;
-                }
-                _ => {
-                    jobs.push(Job::Pieces(vec![piece]));
-                    samples = n;
-                }
-            }
-        }
-        Ok(jobs)
-    }
-
-    /// The jobs of traces that are no [`records`]: each run of them without
-    /// a gap by itself, or all at once where there is one.
-    fn apart(&mut self, mut members: Vec<usize>) -> Result<Vec<Job>> {
-        let of = |i: &usize| self.traces[*i];
-        members.sort_by_key(|i| of(i).start);
-        let slowest = (members.iter().map(|i| of(i).sampling_rate)).fold(f64::INFINITY, f64::min);
-        let far = 1.0 + 2.0 / slowest.min(self.spec.sampling_rate);
-        let mut runs: Vec<Vec<usize>> = Vec::new();
-        let mut end = i64::MIN;
-        for i in members {
-            let t = self.traces[i];
-            match runs.last_mut() {
-                Some(run) if time::sub(t.start, end) <= far => run.push(i),
-                _ => runs.push(vec![i]),
-            }
-            end = end.max(t.end()?);
-        }
-        if runs.len() == 1 {
-            return Ok(runs.into_iter().map(Job::Whole).collect());
-        }
-        let mut jobs = Vec::new();
-        for run in runs {
-            jobs.extend(self.plan(run)?);
-        }
-        Ok(jobs)
     }
 
     /// The samples to give next; `None` at the end.
     #[allow(clippy::should_implement_trait)]
-    pub fn next(&mut self) -> Option<Vec<Read>> {
-        while let Some(Job::Open(_)) = self.jobs.front() {
-            let Some(Job::Open(long)) = self.jobs.pop_front() else {
-                unreachable!("the job at the front");
-            };
-            self.long = Some(long);
-        }
-        Some(match self.jobs.front()? {
-            Job::Whole(traces) => (traces.iter())
-                .map(|&trace| Read {
-                    trace,
-                    first: 0,
-                    count: self.traces[trace].npts,
-                })
-                .collect(),
-            Job::Compare {
-                overlaps, batch, ..
-            } => (overlaps.iter().rev().take(*batch))
-                .flat_map(|&(a, b)| [a, b])
-                .collect(),
-            Job::Pieces(pieces) => {
-                let long = self.long.as_ref().expect("the instrument of the pieces");
-                (pieces.iter().flat_map(|p| &p.blocks))
-                    .flat_map(|b| long.records[b.record].reads(b.raw.clone()))
-                    .collect()
+    pub fn next(&mut self) -> Result<Option<&[Read]>> {
+        self.asked = loop {
+            match &mut self.stage {
+                None => {
+                    let Some((long, traces)) = self.waiting.pop_front() else {
+                        return Ok(None);
+                    };
+                    self.stage = Some(if long {
+                        let of = |i: usize| Record::new(i, self.traces[i], self.dtypes[i]);
+                        let traces = traces.into_iter().map(of).collect();
+                        Stage::Records(channels(traces, self.ids)?)
+                    } else {
+                        Stage::Whole(traces)
+                    });
+                }
+                Some(Stage::Whole(traces)) => {
+                    break (traces.iter())
+                        .map(|&trace| Read {
+                            trace,
+                            first: 0,
+                            count: self.traces[trace].npts,
+                        })
+                        .collect();
+                }
+                Some(Stage::Records(channels)) => {
+                    let most = self.longest / 2 / asking(channels).max(1);
+                    let reads: Vec<Read> = (channels.iter())
+                        .filter_map(|c| c.asks(most.max(1)))
+                        .flat_map(|(held, new)| held.into_iter().chain(new))
+                        .collect();
+                    if !reads.is_empty() {
+                        break reads;
+                    }
+                    self.stage = Some(Stage::Pieces(Box::new(Long::new(
+                        records(std::mem::take(channels)),
+                        self.ids,
+                        self.spec,
+                        self.params,
+                        self.longest,
+                        &mut self.notes,
+                    )?)));
+                }
+                Some(Stage::Pieces(long)) => {
+                    if long.batch.is_empty() {
+                        long.fill(self.spec, self.params.overlap, self.longest);
+                    }
+                    if !long.batch.is_empty() {
+                        break long.reads();
+                    }
+                    self.stage = None;
+                }
             }
-            Job::Open(_) => unreachable!("opened above"),
-        })
+        };
+        Ok(Some(&self.asked))
     }
 
     /// Takes the samples that [`Picker::next`] asked for, in its order.
-    pub fn give(&mut self, samples: Vec<Samples<'_>>) -> Result<()> {
-        match self.jobs.pop_front() {
-            Some(Job::Whole(traces)) => self.whole(&traces, samples),
-            Some(Job::Compare {
-                members,
-                records,
-                mut overlaps,
-                batch,
-            }) => {
-                let equal = (samples.as_chunks().0.iter()).all(|[a, b]| a.data == b.data);
-                let jobs = if equal {
-                    overlaps.truncate(overlaps.len() - batch);
-                    self.compared(members, records, overlaps)?
-                } else {
-                    self.apart(members)?
-                };
-                for job in jobs.into_iter().rev() {
-                    self.jobs.push_front(job);
+    pub fn give(&mut self, samples: Vec<Cow<'_, [f64]>>) -> Result<()> {
+        let asked = std::mem::take(&mut self.asked);
+        if samples.len() != asked.len() {
+            return Err(MlError::input(format!(
+                "{} pieces of traces were asked for, not {}",
+                asked.len(),
+                samples.len()
+            )));
+        }
+        if let Some((s, r)) = (samples.iter().zip(&asked)).find(|(s, r)| s.len() != r.count) {
+            return Err(MlError::input(format!(
+                "{} samples of trace {} were asked for, not {}",
+                r.count,
+                r.trace,
+                s.len()
+            )));
+        }
+        match &mut self.stage {
+            Some(Stage::Whole(traces)) => {
+                let traces = std::mem::take(traces);
+                self.stage = None;
+                self.whole(&traces, samples)
+            }
+            Some(Stage::Records(channels)) => {
+                let most = (self.longest / 2 / asking(channels).max(1)).max(1);
+                let mut samples = samples.into_iter();
+                for c in channels {
+                    let Some((held, new)) = c.asks(most) else {
+                        continue;
+                    };
+                    let mut next = |reads: &[Read]| join(samples.by_ref().take(reads.len()));
+                    let (held, new) = (next(&held), next(&new));
+                    c.compared(new.len(), held == new, self.ids)?;
                 }
                 Ok(())
             }
-            Some(Job::Pieces(pieces)) => self.pieces(&pieces, samples),
-            _ => Err(MlError::input("no samples were asked for")),
+            Some(Stage::Pieces(long)) => long.annotate(
+                samples,
+                self.spec,
+                self.params,
+                self.rules,
+                self.net,
+                &mut self.found,
+            ),
+            None => Err(MlError::input("no samples were asked for")),
         }
     }
 
     /// What was found (by trace in [`Found::trace`] the position of its id),
     /// in no order, and the notes on the waveforms.
     #[must_use]
-    pub fn finish(self) -> (Vec<Found>, Notes) {
+    pub fn finish(mut self) -> (Vec<Found>, Notes) {
+        self.notes.both_horizontals.sort();
         (self.found, self.notes)
     }
 
-    fn whole(&mut self, traces: &[usize], samples: Vec<Samples<'_>>) -> Result<()> {
+    fn whole(&mut self, traces: &[usize], samples: Vec<Cow<'_, [f64]>>) -> Result<()> {
         let input = (traces.iter().zip(samples))
-            .map(|(&i, s)| Trace {
+            .map(|(&i, data)| Trace {
                 id: self.traces[i].id,
                 start: self.traces[i].start,
                 sampling_rate: self.traces[i].sampling_rate,
-                data: s.data,
-                dtype: s.dtype,
+                data,
+                dtype: self.dtypes[i],
                 calib: 1.0,
             })
             .collect();
         let out = annotate(input, self.ids, self.spec, self.params, self.net)?;
-        self.notes.add(&out.notes);
+        self.notes.add(out.notes);
         let annotations: Vec<classify::Trace<'_>> = (out.annotations.iter())
             .map(|a| classify::Trace {
                 label: a.label,
@@ -694,125 +763,147 @@ impl<'a> Picker<'a> {
         }
         Ok(())
     }
+}
 
-    fn pieces(&mut self, pieces: &[Piece], samples: Vec<Samples<'_>>) -> Result<()> {
-        let long = self.long.as_mut().expect("the instrument of the pieces");
+/// How many channels have samples to compare.
+fn asking(channels: &[Channel]) -> usize {
+    channels.iter().filter(|c| c.shares.is_some()).count()
+}
+
+/// Samples one after the other.
+fn join<'s>(mut reads: impl Iterator<Item = Cow<'s, [f64]>>) -> Cow<'s, [f64]> {
+    let mut data = reads.next().unwrap_or_default();
+    for s in reads {
+        data.to_mut().extend_from_slice(&s);
+    }
+    data
+}
+
+impl Long {
+    /// Annotates the batch with the samples of its [`Long::reads`].
+    fn annotate(
+        &mut self,
+        samples: Vec<Cow<'_, [f64]>>,
+        spec: &ModelSpec,
+        params: &AnnotateParams,
+        rules: &[Rule],
+        net: &dyn Network,
+        found: &mut Vec<Found>,
+    ) -> Result<()> {
+        let pieces = std::mem::take(&mut self.batch);
         let mut samples = samples.into_iter();
-        let mut prepared = Vec::with_capacity(pieces.len());
-        for piece in pieces {
-            let mut traces = Vec::with_capacity(piece.blocks.len());
-            for block in &piece.blocks {
-                let record = &mut long.records[block.record];
-                let reads = record.reads(block.raw.clone()).len();
-                traces.push(join(record, samples.by_ref().take(reads), self.ids)?);
+        let mut raw = |record: usize, range: Range<usize>| {
+            let (r, _) = &self.records[record];
+            let reads = r.reads(range).count();
+            Trace {
+                id: r.span.id,
+                start: r.span.start,
+                sampling_rate: r.span.sampling_rate,
+                data: join(samples.by_ref().take(reads)),
+                dtype: r.dtype,
+                calib: 1.0,
             }
-            prepared.push(traces);
-        }
-        {
-            use rayon::prelude::*;
-            let ratios = pieces
-                .iter()
-                .map(|p| p.blocks.iter().map(|b| long.records[b.record].ratio));
-            let all: Vec<_> = prepared
-                .iter_mut()
-                .flatten()
-                .zip(ratios.flatten())
-                .collect();
-            let highpass = all
-                .into_par_iter()
-                .map(|(t, ratio)| prepare(t, self.spec, self.params.zerophase_resample, ratio))
-                .collect::<Result<Vec<bool>>>()?;
-            self.notes.became_highpass |= highpass.contains(&true);
-        }
-        let arrays = pieces.iter().zip(prepared).map(|(p, traces)| {
+        };
+        let load = std::mem::take(&mut self.load);
+        let mut whole: Vec<Trace<'_>> = (load.iter())
+            .map(|&r| raw(r, 0..self.records[r].0.span.npts))
+            .collect();
+        let mut blocks: Vec<(&Block, Trace<'_>)> = (pieces.iter().flat_map(|p| &p.blocks))
+            .map(|b| (b, raw(b.record, b.raw.clone())))
+            .collect();
+        // (what they notice is known: [`Picker::new`], [`Long::new`])
+        let zerophase = params.zerophase_resample;
+        stream::preprocess(&mut whole, spec, zerophase, &mut Notes::default())?;
+        let whole = whole.into_iter().map(|t| t.data.into_owned());
+        self.kept.extend(load.into_iter().zip(whole));
+        self.kept
+            .retain(|r, _| blocks.iter().any(|(b, _)| b.record == *r));
+        blocks.par_iter_mut().try_for_each(|(b, t)| {
+            match (self.records[b.record].1, self.kept.get(&b.record)) {
+                (Some(ratio), _) => prepare(t, spec, zerophase, ratio),
+                (None, kept) => {
+                    t.data = Cow::Borrowed(kept.expect("a record read whole"));
+                    Ok(())
+                }
+            }
+        })?;
+        let mut blocks = blocks.into_iter().map(|(_, t)| t);
+        let arrays = pieces.iter().map(|p| {
             let filled = Stretch {
                 id: 0,
                 start: 0,
                 samples: p.samples,
                 parts: p.blocks.iter().map(|b| b.part).collect(),
             };
-            let data = annotate::fill(&filled, &traces, self.spec.channels());
+            let traces: Vec<Trace<'_>> = blocks.by_ref().take(p.blocks.len()).collect();
+            let data = annotate::fill(&filled, &traces, spec.channels());
             (data, p.offsets.clone())
         });
         let mut at = pieces.iter();
-        let (held, found) = (&mut self.held, &mut self.found);
-        let (rules, rate) = (self.rules, self.spec.sampling_rate);
-        annotate::run(arrays, self.spec, self.params, self.net, |stack| {
+        let (triggers, stretches) = (&mut self.triggers, &self.stretches);
+        annotate::run(arrays, spec, params, net, |stack| {
             let p = at.next().expect("a stack for each piece");
-            let stretch = &long.stretches[p.stretch];
+            let stretch = &stretches[p.stretch].0;
             if p.done.start == 0 {
-                held.of = vec![HeldClass::default(); self.net.classes()];
+                *triggers = vec![(None, Trigger::default()); rules.len()];
             }
-            let last = p.done.end == stretch.samples;
-            for (label, held) in held.of.iter_mut().enumerate() {
-                if rules.iter().all(|r| r.label != label) {
+            for (rule, (start, trigger)) in rules.iter().enumerate().zip(triggers.iter_mut()) {
+                if rule.1.label >= net.classes() {
                     continue;
                 }
-                let mut values = stack.class(label);
-                values.truncate(p.done.end - p.start);
-                values.drain(..p.done.start - p.start);
-                let of = (stretch, rate);
-                found.extend(held.push(values, p.done.start, (label, rules), of, last)?);
+                let values = stack.class(rule.1.label);
+                let mut values = &values[p.done.start - p.start..p.done.end - p.start];
+                if start.is_none() {
+                    // SeisBench's annotations start with the first prediction.
+                    let Some(b) = values.iter().position(|v| !v.is_nan()) else {
+                        continue;
+                    };
+                    values = &values[b..];
+                    let seconds = (p.done.start + b) as f64 / spec.sampling_rate;
+                    *start = Some(time::add(stretch.start, seconds)?);
+                }
+                let source = Source {
+                    trace: stretch.id,
+                    start: start.expect("set above"),
+                    sampling_rate: spec.sampling_rate,
+                };
+                trigger.push(values, rule, &source, found)?;
+                if p.done.end == stretch.samples {
+                    trigger.end(rule, &source, found)?;
+                }
             }
             Ok(())
         })
     }
 }
 
-/// The samples of `reads` of a record, one after the other.
-fn join<'s>(
-    record: &mut Record,
-    reads: impl Iterator<Item = Samples<'s>>,
-    ids: &[TraceId],
-) -> Result<Trace<'s>> {
-    let mut data: Option<Cow<'s, [f64]>> = None;
-    for s in reads {
-        if *record.dtype.get_or_insert(s.dtype) != s.dtype {
-            return Err(stream::unlike(&ids[record.span.id], "data type"));
-        }
-        match &mut data {
-            None => data = Some(s.data),
-            Some(d) => d.to_mut().extend_from_slice(&s.data),
-        }
-    }
-    Ok(Trace {
-        id: record.span.id,
-        start: 0,
-        sampling_rate: record.span.sampling_rate,
-        data: data.unwrap_or_default(),
-        dtype: FLOAT64,
-        calib: 1.0,
-    })
-}
-
 /// [`stream::preprocess`] of a block of a record, which starts at a whole
 /// number of samples out and ends at one, or with the record: Fourier
 /// resampling keeps the times of the samples only of whole numbers, so the
-/// last sample is repeated up to one. Whether the band-pass became a
-/// high-pass.
+/// last sample is repeated up to one.
 fn prepare(
     t: &mut Trace<'_>,
     spec: &ModelSpec,
     zerophase: bool,
     (i, o): (usize, usize),
-) -> Result<bool> {
+) -> Result<()> {
     let target = spec.sampling_rate;
-    let highpass = stream::bandpass(t, spec)?;
+    stream::bandpass(t, spec)?;
     if t.sampling_rate == target {
-        return Ok(highpass);
+        return Ok(());
     }
     if o == 1 && py_mod(t.sampling_rate, target) == 0.0 {
         if let Some(r) = resample::resample(&t.data, t.sampling_rate, target, zerophase)? {
             t.data = Cow::Owned(r.data);
         }
-        return Ok(highpass);
+        return Ok(());
     }
     let whole = t.data.len().next_multiple_of(i);
     let last = t.data.last().copied().unwrap_or_default();
     t.data.to_mut().resize(whole, last);
     let data = resample::fourier(&t.data, t.sampling_rate, target, whole / i * o);
     t.data = Cow::Owned(data);
-    Ok(highpass)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -925,17 +1016,29 @@ mod tests {
         params: &AnnotateParams,
         longest: usize,
     ) -> Result<(Vec<Found>, Notes, Vec<usize>)> {
-        let ids = ids();
-        let spans = given.iter().map(span).collect();
-        let mut picker = Picker::new(spans, &ids, spec, params, &RULES, &Fake, longest)?;
+        let traces: Vec<_> = (given.iter())
+            .map(|g| (span(g), g.4, g.3.as_slice()))
+            .collect();
+        run(&ids(), &traces, spec, params, &RULES, longest)
+    }
+
+    /// [`find`] of traces anywhere, with any rules.
+    fn run(
+        ids: &[TraceId],
+        traces: &[(Span, i32, &[f64])],
+        spec: &ModelSpec,
+        params: &AnnotateParams,
+        rules: &[Rule],
+        longest: usize,
+    ) -> Result<(Vec<Found>, Notes, Vec<usize>)> {
+        let spans = traces.iter().map(|t| t.0).collect();
+        let dtypes: Vec<i32> = traces.iter().map(|t| t.1).collect();
+        let mut picker = Picker::new(spans, &dtypes, ids, spec, params, rules, &Fake, longest)?;
         let mut sizes = Vec::new();
-        while let Some(reads) = picker.next() {
+        while let Some(reads) = picker.next()? {
             sizes.push(reads.iter().map(|r| r.count).sum());
             let samples = (reads.iter())
-                .map(|r| Samples {
-                    data: Cow::Borrowed(&given[r.trace].3[r.first..r.first + r.count]),
-                    dtype: given[r.trace].4,
-                })
+                .map(|r| Cow::Borrowed(&traces[r.trace].2[r.first..r.first + r.count]))
                 .collect();
             picker.give(samples)?;
         }
@@ -1020,18 +1123,14 @@ mod tests {
             assert!(read.iter().all(|&n| n <= 900), "{read:?}");
         }
         assert!(sizes.len() > 6);
-        // One that says otherwise: the whole of what it touches, as before,
-        // but not what is after a gap.
+        // One that says otherwise: both are dropped, and neither is read.
         let mut other = vec![cut(0, 1500), cut(1400, 3000), cut(3900, 6000)];
         other[1].3[50] += 1.0;
         let (got, notes, read) = find(&other, &spec, &params, 900).unwrap();
         assert!(notes.mismatching_records);
         let (want, whole, _) = find(&other, &spec, &params, LONG).unwrap();
         assert_eq!((got, notes), (want, whole));
-        assert_eq!(
-            read.iter().filter(|&&n| n > 900).collect::<Vec<_>>(),
-            [&3100]
-        );
+        assert!(read.iter().sum::<usize>() < 3000, "{read:?}");
     }
 
     #[test]
@@ -1056,6 +1155,187 @@ mod tests {
             let e = find(&mixed, &spec, &params, longest).unwrap_err();
             assert!(e.to_string().contains("differ in sampling rate"), "{e}");
         }
+    }
+
+    /// What [`run`] gives in pieces, which is what the whole gives.
+    #[track_caller]
+    fn same(
+        traces: &[(Span, i32, &[f64])],
+        (spec, params, rules): (&ModelSpec, &AnnotateParams, &[Rule]),
+        longest: usize,
+    ) -> Result<(Vec<Found>, Notes, Vec<usize>)> {
+        let ids = ids();
+        let want = run(&ids, traces, spec, params, rules, LONG);
+        let got = run(&ids, traces, spec, params, rules, longest);
+        match (&want, &got) {
+            (Ok(want), Ok(got)) => assert_eq!((&got.0, &got.1), (&want.0, &want.1)),
+            (Err(want), Err(got)) => assert_eq!(got.to_string(), want.to_string()),
+            _ => panic!("{want:?}\n{got:?}"),
+        }
+        got
+    }
+
+    /// `n` samples at `rate`, `ns` after the first of all.
+    fn at(id: usize, ns: i64, rate: f64, n: usize) -> Span {
+        Span {
+            id,
+            start: START + ns,
+            sampling_rate: rate,
+            npts: n,
+            t_offset: 0.0,
+        }
+    }
+
+    #[test]
+    fn shared_samples_align_as_in_the_whole() {
+        let x = noise(21, 16_000);
+        let (spec, params) = (spec(None), params(false, 10));
+        for early in [0, 99_000, 100_000, 100_100, 2_000_000] {
+            let start = 79_920_000_000 - early;
+            let traces = [
+                (at(0, 0, RATE, 8000), 12, &x[..8000]),
+                (at(0, start, RATE, 8008), 12, &x[7992..]),
+            ];
+            let (found, notes, _) = same(&traces, (&spec, &params, &RULES), 900).unwrap();
+            assert_eq!(found.is_empty(), notes.mismatching_records, "{early}");
+            assert_eq!(notes.mismatching_records, early >= 100_000, "{early}");
+        }
+    }
+
+    #[test]
+    fn records_that_touch_at_the_rate_of_the_model_are_one() {
+        // One sample at 200 Hz is missing between them.
+        let x = noise(22, 16_002);
+        let traces = [
+            (at(0, 0, 200.0, 8001), 12, &x[..8001]),
+            (at(0, 40_010_000_000, 200.0, 8000), 12, &x[8002..]),
+        ];
+        let (spec, params) = (spec(None), params(false, 10));
+        let of = (&spec, &params, RULES.as_slice());
+        let ids = ids();
+        let (want, notes, _) = run(&ids, &traces, of.0, of.1, of.2, LONG).unwrap();
+        let (got, n, sizes) = run(&ids, &traces, of.0, of.1, of.2, 2000).unwrap();
+        assert_eq!((n, got.len()), (notes, want.len()));
+        assert!(want.len() > 20 && compare(&want, &got).0 == 0);
+        assert!(compare(&want, &got).1 < 1e-6);
+        assert!(sizes.iter().all(|&n| n <= 2200), "{sizes:?}");
+    }
+
+    #[test]
+    fn a_trigger_that_never_ends() {
+        let x = noise(23, 9000);
+        let rules = [(0, 0.0), (1, 0.45)].map(|(label, threshold)| Rule {
+            label,
+            threshold,
+            kind: classify::Kind::Pick,
+        });
+        let (spec, params) = (spec(None), params(false, 10));
+        let traces = [(at(0, 0, RATE, 9000), 12, x.as_slice())];
+        let (found, ..) = same(&traces, (&spec, &params, &rules), 500).unwrap();
+        assert_eq!(found.len(), 1);
+        // (but for the blinding)
+        assert_eq!(found[0].end - found[0].start, 89_930_000_000);
+    }
+
+    #[test]
+    fn a_plan_of_no_size() {
+        // Two thousand million windows, none of them written down.
+        let spans = vec![at(0, 0, RATE, 2_000_000_000)];
+        let (ids, spec, params) = (ids(), spec(None), params(false, WINDOW - 1));
+        let mut picker =
+            Picker::new(spans, &[12], &ids, &spec, &params, &RULES, &Fake, 1000).unwrap();
+        for k in 0..3 {
+            let reads = picker.next().unwrap().unwrap().to_vec();
+            assert_eq!(reads, picker.next().unwrap().unwrap());
+            let [Read { first, count, .. }] = reads[..] else {
+                panic!("one read")
+            };
+            assert!(count <= 500 && first >= k * 400, "{first} {count}");
+            picker.give(vec![vec![0.0; count].into()]).unwrap();
+        }
+        assert!(picker.give(vec![Cow::Owned(vec![0.0])]).is_err());
+        let n = picker.next().unwrap().unwrap()[0].count;
+        let e = picker.give(vec![vec![0.0; n + 1].into()]).unwrap_err();
+        assert!(e.to_string().contains("samples of trace 0"), "{e}");
+    }
+
+    #[test]
+    fn what_is_not_annotated_is_checked_too() {
+        let x = noise(24, 250_000);
+        let z = (at(0, 0, RATE, 8000), 5, &x[..8000]);
+        let (plain, band) = (spec(None), spec(Some(BAND)));
+        let check = |other: (Span, i32, &[f64]), spec: &ModelSpec, strict: bool| {
+            same(&[z, other], (spec, &params(strict, 10), &RULES), 3000)
+        };
+        // Equal samples of another type within the first, or after it.
+        let error = |r: Result<_>| r.map(|_: (Vec<Found>, Notes, Vec<usize>)| ()).unwrap_err();
+        let inside = (at(0, NS, RATE, 400), 11, &x[100..500]);
+        let after = (at(0, 80 * NS, RATE, 400), 11, &x[..400]);
+        for (other, strict) in [(inside, false), (after, true)] {
+            let e = error(check(other, &plain, strict)).to_string();
+            assert!(e.contains("data type"), "{e}");
+        }
+        // Too slow for the filter, or nearly, in a record shorter than a window.
+        let e = error(check((at(1, 200 * NS, 1.0, 30), 5, &x[..30]), &band, false));
+        assert!(e.to_string().starts_with("trace 1: "), "{e}");
+        let slow = (at(1, 200 * NS, 40.0, 12), 5, &x[..12]);
+        let got = run(&ids(), &[z, slow], &band, &params(false, 10), &RULES, 3000).unwrap();
+        assert!(got.1.became_highpass);
+        let one = check((at(1, 0, 125.0, 1), 5, &x[..1]), &plain, false).unwrap();
+        assert!(one.1.one_sample);
+        // Too long once it is resampled.
+        let long = [(at(0, 0, 0.01, 250_000), 5, x.as_slice())];
+        let e = error(same(&long, (&plain, &params(true, 10), &RULES), 3000));
+        assert!(e.to_string().contains("as many"), "{e}");
+    }
+
+    #[test]
+    fn every_channel_counts_for_a_read() {
+        let x = noise(25, 4000);
+        let ids: Vec<TraceId> = ["BH", "EH", "HH", "SH"]
+            .iter()
+            .flat_map(|band| ["Z", "N", "E"].map(|c| format!("{band}{c}")))
+            .map(|channel| TraceId {
+                channel,
+                ..ids()[0].clone()
+            })
+            .collect();
+        let traces: Vec<_> = (0..12).map(|k| (at(k, 0, RATE, 4000), 12, &*x)).collect();
+        let (spec, params) = (spec(None), params(false, 10));
+        let (want, ..) = run(&ids, &traces, &spec, &params, &RULES, LONG).unwrap();
+        let (got, _, sizes) = run(&ids, &traces, &spec, &params, &RULES, 3000).unwrap();
+        assert!(!want.is_empty());
+        assert_eq!(got, want);
+        assert!(sizes.iter().all(|&n| n <= 3000), "{sizes:?}");
+    }
+
+    #[test]
+    fn components_of_records_at_odds_do_not_count() {
+        let mut ids = ids();
+        ids[0].channel = "HH1".into();
+        let x = noise(26, 5000);
+        let traces = [
+            (at(0, 0, RATE, 4000), 12, &x[..4000]),
+            (at(0, NS, RATE, 4000), 12, &x[..4000]),
+            (at(1, 0, RATE, 4000), 12, &x[1000..]),
+        ];
+        let (spec, params) = (spec(None), params(false, 10));
+        for longest in [900, LONG] {
+            let (.., notes, _) = run(&ids, &traces, &spec, &params, &RULES, longest).unwrap();
+            assert!(notes.mismatching_records && notes.both_horizontals.is_empty());
+            let (.., notes, _) = run(&ids, &traces[1..], &spec, &params, &RULES, longest).unwrap();
+            assert_eq!(notes.both_horizontals, ["XX.A."]);
+        }
+    }
+
+    #[test]
+    fn up_to_the_last_time() {
+        let x = noise(27, 8000);
+        let last = i64::MAX - 79_993_000_000 - START;
+        let traces = [0, 1].map(|id| (at(id, last, RATE, 8000), 12, x.as_slice()));
+        let (spec, params) = (spec(None), params(false, 10));
+        let found = same(&traces, (&spec, &params, &RULES), 900).unwrap().0;
+        assert!(found.len() > 10);
     }
 
     /// How many of `a` are not in `b` at the same times, and the largest
@@ -1153,10 +1433,17 @@ mod tests {
         assert_eq!(ratio(99.98, 100.0), Some((4999, 5000)));
         assert_eq!(ratio(0.001, 100.0), None);
         assert_eq!(ratio(1.0 / f64::from(0.013_f32), 100.0), None);
-        // such a rate leaves the instrument whole
-        let given = [(0, 0, 100.000_001_3, noise(1, 3000), 12)];
-        let (_, _, sizes) = find(&given, &spec(None), &params(false, 10), 500).unwrap();
-        assert_eq!(sizes, [3000]);
+        // A record of such a rate is read whole, once, and resampled whole.
+        let given = [
+            (0, 0, 100.000_001_3, noise(1, 3000), 12),
+            (1, 0, RATE, noise(2, 3000), 12),
+        ];
+        let (spec, params) = (spec(None), params(false, 10));
+        let (got, _, sizes) = find(&given, &spec, &params, 500).unwrap();
+        assert!(sizes[0] >= 3000 && sizes[1..].iter().all(|&n| n <= 500));
+        assert!(sizes.iter().sum::<usize>() < 8000, "{sizes:?}");
+        assert_eq!(got, find(&given, &spec, &params, LONG).unwrap().0);
+        assert!(got.len() > 5);
     }
 
     #[test]
@@ -1191,6 +1478,7 @@ mod tests {
         fn any_records(
             parts in proptest::collection::vec(
                 (0_usize..4, 0_i64..1500, 0_usize..900, 0_u8..6, proptest::bool::ANY), 1..9),
+            early in proptest::collection::vec(0_usize..12, 9),
             strict in proptest::bool::ANY,
             overlap in 0_usize..WINDOW,
             longest in 1_usize..3000,
@@ -1205,9 +1493,16 @@ mod tests {
                     (id, start, rate, data, 12)
                 })
                 .collect();
-            let (spec, params) = (spec(None), params(strict, overlap));
-            let want = find(&given, &spec, &params, LONG);
-            let got = find(&given, &spec, &params, longest);
+            let mut traces: Vec<_> = (given.iter())
+                .map(|g| (span(g), g.4, g.3.as_slice()))
+                .collect();
+            for (t, &k) in traces.iter_mut().zip(&early) {
+                // Most on the grid, others next to it, or beside it.
+                t.0.start -= [99_000, 100_100, 6_000_000].get(k).unwrap_or(&0);
+            }
+            let (spec, params, ids) = (spec(None), params(strict, overlap), ids());
+            let want = run(&ids, &traces, &spec, &params, &RULES, LONG);
+            let got = run(&ids, &traces, &spec, &params, &RULES, longest);
             match (want, got) {
                 (Ok((want, notes, _)), Ok((got, n, _))) => {
                     proptest::prop_assert_eq!(notes, n);

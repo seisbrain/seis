@@ -12,7 +12,7 @@ use libfuzzer_sys::fuzz_target;
 use seis_ml::annotate;
 use seis_ml::classify::{Kind, Rule};
 use seis_ml::group::Span;
-use seis_ml::pieces::{Picker, Samples};
+use seis_ml::pieces::Picker;
 use seis_ml::stream::Trace;
 
 fuzz_target!(|data: &[u8]| {
@@ -90,13 +90,12 @@ fuzz_target!(|data: &[u8]| {
                 t_offset: 0.0,
             })
             .collect();
-        let mut picker = Picker::new(spans, &ids, &spec, &params, &rules, &net, longest)?;
-        while let Some(reads) = picker.next() {
+        let dtypes: Vec<i32> = traces.iter().map(|t| t.3).collect();
+        let mut picker =
+            Picker::new(spans, &dtypes, &ids, &spec, &params, &rules, &net, longest)?;
+        while let Some(reads) = picker.next()? {
             let samples = (reads.iter())
-                .map(|r| Samples {
-                    data: Cow::Borrowed(&traces[r.trace].5[r.first..r.first + r.count]),
-                    dtype: traces[r.trace].3,
-                })
+                .map(|r| Cow::Borrowed(&traces[r.trace].5[r.first..r.first + r.count]))
                 .collect();
             picker.give(samples)?;
         }

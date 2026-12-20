@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use ndarray::{Array3, ArrayView3};
 use seis_ml::annotate::annotate;
 use seis_ml::classify::{self, Kind, Rule};
-use seis_ml::pieces::{Picker, Samples};
+use seis_ml::pieces::Picker;
 use seis_ml::spec::{AnnotateParams, Bandpass, ModelSpec, Norm, NormAxes, Stacking};
 use seis_ml::stream::{Trace, TraceId};
 use seis_ml::{Network, Result};
@@ -395,15 +395,22 @@ fn pieces_match_too() {
             parallel: true,
         };
         let spans: Vec<_> = traces(&c).iter().map(Trace::span).collect();
+        let dtypes: Vec<i32> = c.traces.iter().map(|t| t.3).collect();
         for longest in [1, 3 * spec.in_samples, usize::MAX] {
-            let mut picker =
-                Picker::new(spans.clone(), &c.ids, spec, params, &c.rules, &net, longest).unwrap();
-            while let Some(reads) = picker.next() {
+            let mut picker = Picker::new(
+                spans.clone(),
+                &dtypes,
+                &c.ids,
+                spec,
+                params,
+                &c.rules,
+                &net,
+                longest,
+            )
+            .unwrap();
+            while let Some(reads) = picker.next().unwrap() {
                 let samples = (reads.iter())
-                    .map(|r| Samples {
-                        data: Cow::Borrowed(&c.traces[r.trace].5[r.first..r.first + r.count]),
-                        dtype: c.traces[r.trace].3,
-                    })
+                    .map(|r| Cow::Borrowed(&c.traces[r.trace].5[r.first..r.first + r.count]))
                     .collect();
                 picker.give(samples).unwrap();
             }

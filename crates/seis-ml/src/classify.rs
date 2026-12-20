@@ -3,7 +3,6 @@
 //! annotation trace, the lower threshold half the upper.
 
 use rayon::prelude::*;
-use seis_pick::trigger_onset;
 use seis_waveform::time;
 
 use crate::error::{MlError, Result};
@@ -72,7 +71,7 @@ pub fn classify(traces: &[Trace<'_>], rules: &[Rule]) -> Result<Vec<Found>> {
     let per_trace: Vec<Vec<Found>> = traces
         .par_iter()
         .enumerate()
-        .map(|(ti, t)| trace_found(ti, t, 0, rules))
+        .map(|(ti, t)| trace_found(ti, t, rules))
         .collect::<Result<_>>()?;
     let mut out: Vec<Found> = per_trace.into_iter().flatten().collect();
     out.sort_by_key(|f| f.rule); // stable: then trace, then time
@@ -93,54 +92,94 @@ pub(crate) fn check_rules(rules: &[Rule]) -> Result<()> {
     }
 }
 
-impl Rule {
-    /// The lower threshold, in float32 as the upper.
-    pub(crate) fn off(&self) -> f32 {
-        (self.threshold / 2.0) as f32
+/// The trigger of a rule on one annotation trace, whose samples may come in
+/// parts: ObsPy's ``trigger_onset``, with the lower threshold half the upper.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Trigger {
+    /// The samples so far.
+    seen: usize,
+    /// While it is on: its first sample, and the first of the highest.
+    on: Option<(usize, usize, f32)>,
+}
+
+/// What a [`Trigger`] needs to know of its annotation trace.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Source {
+    /// [`Found::trace`].
+    pub(crate) trace: usize,
+    /// Start time (ns).
+    pub(crate) start: i64,
+    pub(crate) sampling_rate: f64,
+}
+
+impl Trigger {
+    /// Goes on with `values`; `rule` is number `k`.
+    pub(crate) fn push(
+        &mut self,
+        values: &[f32],
+        (k, rule): (usize, &Rule),
+        source: &Source,
+        out: &mut Vec<Found>,
+    ) -> Result<()> {
+        let (upper, lower) = (rule.threshold as f32, (rule.threshold / 2.0) as f32);
+        if upper.is_infinite() {
+            return Ok(());
+        }
+        for &v in values {
+            match &mut self.on {
+                Some((_, peak, value)) if v >= lower => {
+                    if v > *value {
+                        (*peak, *value) = (self.seen, v);
+                    }
+                }
+                Some(_) => self.end((k, rule), source, out)?,
+                None if v >= upper => self.on = Some((self.seen, self.seen, v)),
+                None => {}
+            }
+            self.seen += 1;
+        }
+        Ok(())
+    }
+
+    /// A trigger that is on is off after the samples so far.
+    pub(crate) fn end(
+        &mut self,
+        (k, rule): (usize, &Rule),
+        source: &Source,
+        out: &mut Vec<Found>,
+    ) -> Result<()> {
+        let Some((first, peak, peak_value)) = self.on.take() else {
+            return Ok(());
+        };
+        let at = |sample: usize| time::add(source.start, sample as f64 / source.sampling_rate);
+        let start = at(first)?;
+        out.push(Found {
+            trace: source.trace,
+            rule: k,
+            start,
+            end: at(self.seen - 1)?,
+            peak: match rule.kind {
+                Kind::Pick => at(peak)?,
+                Kind::Detection => start,
+            },
+            peak_value,
+        });
+        Ok(())
     }
 }
 
-/// The finds of every rule on one trace, its data widened once: those are
-/// its samples from `first` on.
-pub(crate) fn trace_found(
-    ti: usize,
-    t: &Trace<'_>,
-    first: usize,
-    rules: &[Rule],
-) -> Result<Vec<Found>> {
+/// The finds of every rule on trace `ti`.
+fn trace_found(ti: usize, t: &Trace<'_>, rules: &[Rule]) -> Result<Vec<Found>> {
+    let source = Source {
+        trace: ti,
+        start: t.start,
+        sampling_rate: t.sampling_rate,
+    };
     let mut out = Vec::new();
-    let mut cf: Option<Vec<f64>> = None;
-    for (ri, r) in rules.iter().enumerate() {
-        let on = r.threshold as f32;
-        if r.label != t.label || on.is_infinite() {
-            continue;
-        }
-        let off = f64::from(r.off());
-        let cf = cf.get_or_insert_with(|| t.data.iter().map(|&v| f64::from(v)).collect());
-        let at = |s: usize| time::add(t.start, (first + s) as f64 / t.sampling_rate);
-        for trig in trigger_onset(cf, f64::from(on), off, None, false)? {
-            let seg = &t.data[trig.on..=trig.off];
-            // np.argmax: the first maximum.
-            let (k, &peak_value) =
-                seg.iter().enumerate().fold(
-                    (0, &seg[0]),
-                    |best, (i, v)| {
-                        if *v > *best.1 { (i, v) } else { best }
-                    },
-                );
-            let start = at(trig.on)?;
-            out.push(Found {
-                trace: ti,
-                rule: ri,
-                start,
-                end: at(trig.off)?,
-                peak: match r.kind {
-                    Kind::Pick => at(trig.on + k)?,
-                    Kind::Detection => start,
-                },
-                peak_value,
-            });
-        }
+    for rule in rules.iter().enumerate().filter(|(_, r)| r.label == t.label) {
+        let mut trigger = Trigger::default();
+        trigger.push(t.data, rule, &source, &mut out)?;
+        trigger.end(rule, &source, &mut out)?;
     }
     Ok(out)
 }
@@ -148,6 +187,7 @@ pub(crate) fn trace_found(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::strategy::Strategy;
 
     const S: i64 = 1_000_000_000;
 
@@ -224,5 +264,51 @@ mod tests {
         let mut z = tr;
         z.sampling_rate = 0.0;
         assert!(classify(&[z], &rules).is_err());
+    }
+
+    proptest::proptest! {
+        /// ObsPy's triggers and numpy's maxima, in parts of any size.
+        #[test]
+        fn triggers_as_obspy(
+            data in proptest::collection::vec(
+                proptest::prop_oneof![
+                    (0_u8..6).prop_map(|v| f32::from(v) / 10.0),
+                    proptest::strategy::Just(f32::NAN),
+                ],
+                0..60,
+            ),
+            threshold in 0_u8..7,
+            size in 1_usize..20,
+        ) {
+            let rule = Rule { label: 0, threshold: f64::from(threshold) / 10.0, kind: Kind::Pick };
+            let source = Source { trace: 3, start: 0, sampling_rate: 1.0 };
+            let (mut trigger, mut got) = (Trigger::default(), Vec::new());
+            for values in data.chunks(size) {
+                trigger.push(values, (5, &rule), &source, &mut got).unwrap();
+            }
+            trigger.end((5, &rule), &source, &mut got).unwrap();
+            let cf: Vec<f64> = data.iter().map(|&v| f64::from(v)).collect();
+            let on = rule.threshold as f32;
+            let off = (rule.threshold / 2.0) as f32;
+            let want: Vec<Found> =
+                seis_pick::trigger_onset(&cf, f64::from(on), f64::from(off), None, false)
+                    .unwrap()
+                    .into_iter()
+                    .map(|t| {
+                        let of = &data[t.on..=t.off];
+                        let top = of.iter().copied().fold(f32::MIN, f32::max);
+                        let k = t.on + of.iter().position(|&v| v == top).unwrap();
+                        Found {
+                            trace: 3,
+                            rule: 5,
+                            start: t.on as i64 * S,
+                            end: t.off as i64 * S,
+                            peak: k as i64 * S,
+                            peak_value: top,
+                        }
+                    })
+                    .collect();
+            proptest::prop_assert_eq!(got, want);
+        }
     }
 }

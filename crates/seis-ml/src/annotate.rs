@@ -75,14 +75,48 @@ pub fn fill(stretch: &Stretch, traces: &[Trace<'_>], channels: usize) -> Array2<
 /// shorter than a window.
 #[must_use]
 pub fn window_offsets(n: usize, in_samples: usize, overlap: usize) -> Vec<usize> {
-    if n < in_samples || overlap >= in_samples {
-        return Vec::new();
+    let windows = Windows::new(n, in_samples, overlap);
+    (0..windows.count).map(|k| windows.start(k)).collect()
+}
+
+/// The windows of an array, counted ([`window_offsets`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Windows {
+    pub(crate) count: usize,
+    in_samples: usize,
+    step: usize,
+    last: usize,
+}
+
+impl Windows {
+    pub(crate) fn new(n: usize, in_samples: usize, overlap: usize) -> Self {
+        let (count, last, step) = if n < in_samples || overlap >= in_samples {
+            (0, 0, 1)
+        } else {
+            let (last, step) = (n - in_samples, in_samples - overlap);
+            (last.div_ceil(step) + 1, last, step)
+        };
+        Self {
+            count,
+            in_samples,
+            step,
+            last,
+        }
     }
-    let mut o: Vec<usize> = (0..=n - in_samples).step_by(in_samples - overlap).collect();
-    if o.last().is_some_and(|&last| last + in_samples < n) {
-        o.push(n - in_samples);
+
+    /// The first sample of window `k`.
+    pub(crate) fn start(&self, k: usize) -> usize {
+        (k * self.step).min(self.last)
     }
-    o
+
+    /// How many windows have all their samples before sample `end`.
+    pub(crate) fn before(&self, end: usize) -> usize {
+        match end.checked_sub(self.in_samples) {
+            None => 0,
+            Some(start) if start >= self.last => self.count,
+            Some(start) => start / self.step + 1,
+        }
+    }
 }
 
 /// ``annotate_batch_pre`` of one window ``(channels, samples)`` into
@@ -400,7 +434,9 @@ pub fn annotate(
     net: &dyn Network,
 ) -> Result<Annotated> {
     check_model(spec, params, net)?;
-    check_traces(&traces.iter().map(Trace::span).collect::<Vec<_>>(), ids)?;
+    let spans: Vec<Span> = traces.iter().map(Trace::span).collect();
+    check_traces(&spans, ids)?;
+    stream::check_bandpass(&spans, spec)?;
     let mut notes = Notes::default();
     let mut traces = stream::cleanup(traces, ids)?;
     stream::preprocess(&mut traces, spec, params.zerophase_resample, &mut notes)?;
@@ -546,6 +582,15 @@ mod tests {
         assert_eq!(window_offsets(4, 4, 0), [0]);
         assert!(window_offsets(3, 4, 0).is_empty());
         assert!(window_offsets(30, 4, 4).is_empty());
+        for (n, len, overlap) in [(10, 4, 2), (11, 4, 2), (4, 4, 0), (3, 4, 0), (29, 5, 1)] {
+            let (o, w) = (
+                window_offsets(n, len, overlap),
+                Windows::new(n, len, overlap),
+            );
+            for end in 0..n + 3 {
+                assert_eq!(w.before(end), o.iter().filter(|&o| o + len <= end).count());
+            }
+        }
     }
 
     #[test]

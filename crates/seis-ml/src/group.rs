@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use seis_waveform::time::{self, key};
+use seis_waveform::trim::Segment;
 
 use crate::error::{MlError, Result};
 use crate::npsort;
@@ -34,6 +35,16 @@ impl Span {
     /// ``stats.endtime`` (ns).
     pub fn end(&self) -> Result<i64> {
         Ok(time::endtime(self.start, self.npts, self.sampling_rate)?)
+    }
+
+    /// Its time axis.
+    #[must_use]
+    pub fn segment(&self) -> Segment {
+        Segment {
+            start: self.start,
+            npts: self.npts,
+            sampling_rate: self.sampling_rate,
+        }
     }
 }
 

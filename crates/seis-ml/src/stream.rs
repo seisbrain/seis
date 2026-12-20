@@ -14,9 +14,8 @@ use std::collections::{BinaryHeap, HashMap};
 
 use rayon::prelude::*;
 use seis_waveform::filter::{Band, Butterworth};
-use seis_waveform::merge::{Fill, MergeSpec, MergeTrace, merge};
+use seis_waveform::merge::{self, Fill, MergeSpec, MergeTrace, Step, merge};
 use seis_waveform::time::{self, py_mod};
-use seis_waveform::trim::{Segment, slice_range};
 
 use crate::error::{MlError, Result};
 use crate::group::Span;
@@ -122,12 +121,13 @@ pub struct Notes {
 }
 
 impl Notes {
-    /// Adds what `other` noticed of the waveforms (not the instruments).
-    pub(crate) fn add(&mut self, other: &Notes) {
+    /// Adds what was noticed of other instruments.
+    pub(crate) fn add(&mut self, other: Notes) {
         self.became_highpass |= other.became_highpass;
         self.one_sample |= other.one_sample;
         self.mismatching_records |= other.mismatching_records;
         self.short_fragments |= other.short_fragments;
+        self.both_horizontals.extend(other.both_horizontals);
     }
 }
 
@@ -147,8 +147,8 @@ fn ranks(ids: &[TraceId]) -> Vec<usize> {
     rank
 }
 
-/// The positions of the traces of each id, in the order of the ids, as ``Stream.sort`` orders them:
-/// by id, start and end (stable).
+/// The positions of the traces of each id, in the order of the ids, as
+/// ``Stream.sort`` orders them: by id, start and end (stable).
 pub fn by_id(traces: &[Span], ids: &[TraceId]) -> Result<Vec<Vec<usize>>> {
     let rank = ranks(ids);
     let mut order: Vec<(usize, i128, i128, usize)> = Vec::with_capacity(traces.len());
@@ -269,40 +269,17 @@ fn cleanup_mixed<'a>(traces: Vec<Trace<'a>>, ids: &[TraceId]) -> Result<Vec<Trac
     let delta = time::delta(cur.sampling_rate);
     let mut out = Vec::new();
     for mut trace in it {
-        let cur_end = cur.end()?;
-        let gap = time::sub(trace.start, time::add(cur_end, delta)?);
-        if gap <= MISALIGNMENT * delta {
-            let mis = py_mod(gap, delta);
-            if mis != 0.0 {
-                let pct = mis / delta;
-                if pct <= MISALIGNMENT || pct >= 1.0 - MISALIGNMENT {
-                    let steps = (time::sub(trace.start, cur.start) / delta).round_ties_even();
-                    trace.start = time::add(cur.start, steps * delta)?;
-                }
-            }
-        }
-        let shift = py_mod(
-            time::timestamp(trace.start) - time::timestamp(cur.start),
+        let (start, next) = merge::step(
+            &cur.span().segment(),
+            &trace.span().segment(),
             delta,
-        ) / delta;
-        let shift = shift.min(1.0 - shift);
-        let trace_end = trace.end()?;
-        let join = if time::key(trace.start) <= time::key(cur_end) && shift < MISALIGNMENT {
-            let t2 = if time::key(trace_end) < time::key(cur_end) {
-                trace_end
-            } else {
-                cur_end
-            };
-            let seg = |t: &Trace<'_>| Segment {
-                start: t.start,
-                npts: t.data.len(),
-                sampling_rate: t.sampling_rate,
-            };
-            let (_, ra) = slice_range(&seg(&cur), trace.start, t2)?;
-            let (_, rb) = slice_range(&seg(&trace), trace.start, t2)?;
-            cur.data[ra] == trace.data[rb]
-        } else {
-            time::key(trace.start) == time::key(time::add(cur_end, time::delta(cur.sampling_rate))?)
+            MISALIGNMENT,
+        )?;
+        trace.start = start;
+        let join = match next {
+            Step::Shares { held, new } => cur.data[held] == trace.data[new],
+            Step::Follows => true,
+            Step::Apart => false,
         };
         if !join {
             out.push(std::mem::replace(&mut cur, trace));
@@ -367,25 +344,43 @@ pub fn check_fourier_growth(
     Ok(())
 }
 
+/// The model's band-pass, if it has one.
+fn butterworth(spec: &ModelSpec) -> Option<Butterworth> {
+    spec.filter.map(|f| Butterworth {
+        band: Band::Bandpass(f.freqmin, f.freqmax),
+        corners: f.corners,
+        zerophase: f.zerophase,
+    })
+}
+
 /// The model's band-pass on one trace, if it has one, and whether it became
 /// a high-pass.
 pub(crate) fn bandpass(t: &mut Trace<'_>, spec: &ModelSpec) -> Result<bool> {
-    let Some(f) = spec.filter else {
+    let Some(f) = butterworth(spec) else {
         return Ok(false);
     };
     let mut x = t.data.to_vec();
-    let design = seis_waveform::filter::filter(
-        &mut x,
-        t.sampling_rate,
-        &Butterworth {
-            band: Band::Bandpass(f.freqmin, f.freqmax),
-            corners: f.corners,
-            zerophase: f.zerophase,
-        },
-    )?;
+    let design = seis_waveform::filter::filter(&mut x, t.sampling_rate, &f)?;
     t.data = Cow::Owned(x);
     t.dtype = FLOAT64;
     Ok(design.became_highpass)
+}
+
+/// Whether [`bandpass`] becomes a high-pass for one of `traces`, or fails.
+pub(crate) fn check_bandpass(traces: &[Span], spec: &ModelSpec) -> Result<bool> {
+    let Some(f) = butterworth(spec) else {
+        return Ok(false);
+    };
+    let mut highpass = false;
+    let mut rates: Vec<f64> = Vec::new();
+    for (i, t) in traces.iter().enumerate() {
+        if t.npts > 0 && !rates.contains(&t.sampling_rate) {
+            let design = seis_waveform::filter::design(&f, t.sampling_rate);
+            highpass |= design.map_err(|e| e.at(i))?.became_highpass;
+            rates.push(t.sampling_rate);
+        }
+    }
+    Ok(highpass)
 }
 
 /// SeisBench's ``annotate_stream_pre`` and the rate check of
@@ -452,6 +447,18 @@ pub fn sanitize<'a>(
     notes: &mut Notes,
 ) -> Result<Vec<Trace<'a>>> {
     let traces = cleanup(traces, ids)?;
+    let spans: Vec<Span> = traces.iter().map(Trace::span).collect();
+    let delete = mismatching(&spans)?;
+    notes.mismatching_records |= delete.contains(&true);
+    Ok(traces
+        .into_iter()
+        .zip(delete)
+        .filter_map(|(t, d)| (!d).then_some(t))
+        .collect())
+}
+
+/// Which of the traces [`sanitize`] drops.
+pub(crate) fn mismatching(traces: &[Span]) -> Result<Vec<bool>> {
     let mut by_id: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut pos: HashMap<usize, usize> = HashMap::new();
     for (i, t) in traces.iter().enumerate() {
@@ -495,14 +502,7 @@ pub fn sanitize<'a>(
             }
         }
     }
-    if delete.iter().any(|&d| d) {
-        notes.mismatching_records = true;
-    }
-    Ok(traces
-        .into_iter()
-        .zip(delete)
-        .filter_map(|(t, d)| (!d).then_some(t))
-        .collect())
+    Ok(delete)
 }
 
 #[cfg(test)]

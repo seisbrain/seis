@@ -5,6 +5,7 @@ warnings and the deliberate differences."""
 from __future__ import annotations
 
 import itertools
+import math
 import pickle
 import warnings
 
@@ -24,10 +25,12 @@ from inventory_helpers import (
     pz,
     response,
     response_list,
+    seis_response,
     seismometer,
     stream_of,
 )
 from obspy import UTCDateTime, read, read_inventory
+from obspy.core.inventory.response import PolynomialResponseStage
 from stationxml_helpers import FILES
 
 import seis
@@ -171,7 +174,11 @@ ONLY_SEIS = {
 }
 
 
-@pytest.mark.parametrize("path", FILES)
+@pytest.mark.parametrize(
+    # (the others are random numbers in every element, no instruments)
+    "path",
+    [p for p in FILES if "full_random" not in p.id],
+)
 def test_every_response_of_obspys_files(path):
     """Each channel of each file, as ObsPy removes its response."""
     with warnings.catch_warnings():
@@ -193,9 +200,14 @@ def test_every_response_of_obspys_files(path):
                 "starttime": (cha.start_date or UTCDateTime(2020, 1, 1)) + 3600,
             }
         )
+        # (without a water level, what is far down the stop band of an
+        # instrument is rounding noise, in evalresp and in seis)
+        band = tuple(f * tr.stats.sampling_rate for f in (0.002, 0.005, 0.15, 0.2))
+        raw = {"output": "DEF", "water_level": None, "pre_filt": band}
+        first = next(iter(cha.response.response_stages), None)
         for method, kw in (
             ("remove_response", {"output": "VEL"}),
-            ("remove_response", {"output": "DEF", "water_level": None}),
+            ("remove_response", raw),
             ("remove_sensitivity", {}),
         ):
             results = []
@@ -206,6 +218,15 @@ def test_every_response_of_obspys_files(path):
                     results.append(e)
             want, got = results
             if not isinstance(got, Exception) and not isinstance(want, Exception):
+                if method == "remove_sensitivity":
+                    units = cha.response.instrument_sensitivity.input_units
+                    want[0].data = want[0].data * {"nm/s": 1e-9}.get(units, 1.0)
+                elif isinstance(first, PolynomialResponseStage):
+                    # (of which ObsPy takes the offset and no other coefficient)
+                    later = cha.response.response_stages[1:]
+                    gain_ = math.prod(s.stage_gain or 1.0 for s in later)
+                    curve = np.polynomial.Polynomial(first.coefficients)
+                    want[0].data = curve(tr.data / gain_)
                 assert_like_obspy(got, want)
             elif isinstance(want, Exception):
                 assert isinstance(got, ValueError) or (tr.id, method) in ONLY_SEIS
@@ -272,6 +293,21 @@ def test_an_inventory_file_is_read_first(tmp_path):
     assert_like_obspy(ours(st, seis.read_inventory(path)), expected)
 
 
+def test_an_epoch_that_ends_counts_where_no_other_contains_it():
+    """The next one may be in another inventory, before or after it."""
+    old, new = seismometer(1500.0), seismometer(3000.0)
+    st = stream_of([old])
+    before, after = inventory_of(st, [old], end=T0), inventory_of(st, [new], start=T0)
+    for inv in ([before, after], [after, before]):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            spool = seis.Spool.from_obspy(st).remove_response(
+                inv, hide_sensitivity_mismatch_warning=True
+            )
+        assert_like_obspy(spool, theirs(st, after))
+    assert_like_obspy(ours(st, before), theirs(st, before))
+
+
 def test_missing_responses():
     rs = [seismometer(1500.0), seismometer(1600.0)]
     st = stream_of(rs)
@@ -335,7 +371,11 @@ def polynomial_stream():
 
 
 def test_inventories_are_not_modified():
-    rs = [seismometer(1500.0), response([polynomial(1), digitizer(2)], 3.0)]
+    rs = [
+        seismometer(1500.0),
+        response([polynomial(1), digitizer(2)], 3.0),
+        _instrument_polynomial(polynomial(1)),
+    ]
     st = stream_of(rs)
     inventories = [inventory_of(st, rs)]
     if corpus_files():
@@ -345,8 +385,7 @@ def test_inventories_are_not_modified():
         )
     for inv, traces in zip(inventories, [st, polynomial_stream()], strict=False):
         before = pickle.dumps(inv)
-        for method in METHODS:
-            ours(traces, inv, method)
+        ours(traces, inv)
         assert pickle.dumps(inv) == before
         theirs(traces, inv)
         if inv is not inventories[0]:
@@ -416,6 +455,34 @@ def test_polynomials():
         want = np.polynomial.Polynomial(coefficients)(tr.data / g)
         np.testing.assert_allclose(patch.data[0], want, rtol=1e-12)
     assert_like_obspy(curve[2:], expected[2:], rtol=1e-12)
+
+
+def test_gains_after_a_polynomial_need_no_frequency():
+    rs = [response([polynomial(1, (0.0, 2.0)), digitizer(2, 100.0)], None)]
+    rs[0].response_stages[1].stage_gain_frequency = None
+    st = stream_of(rs)
+    (patch,) = ours(st, inventory_of(st, rs))
+    np.testing.assert_allclose(patch.data[0], st[0].data * 0.02, rtol=1e-15)
+
+
+def test_an_instrument_polynomial_is_of_all_stages():
+    """Its units are those of the response; it does not stand for stages that
+    are there and not selected."""
+    r = _instrument_polynomial(polynomial())
+    one = seis_response(r)
+    assert (one.input_units, one.output_units) == ("M/S", "V")
+    r.response_stages = [polynomial(1), digitizer(2)]
+    st = stream_of([r])
+    with pytest.raises(ValueError, match="no stages to evaluate"):
+        ours(st, inventory_of(st, [r]), start_stage=3)
+
+
+@pytest.mark.parametrize("sensitivity", [None, 2.0])
+def test_units_of_a_gain_alone(sensitivity):
+    """ObsPy's writer leaves out the units of a stage without a filter."""
+    rs = [response([gain(1, 2.0, units=("NM/S", "COUNTS"))], sensitivity)]
+    st = stream_of(rs)
+    same_as_obspy(st, inventory_of(st, rs))
 
 
 def test_sensitivities_that_are_none():

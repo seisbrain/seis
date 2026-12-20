@@ -219,6 +219,8 @@ pub struct Response {
     pub sensitivity: Option<Sensitivity>,
     /// The coefficients of ``InstrumentPolynomial`` (empty: none).
     pub polynomial: Vec<f64>,
+    /// The units of its input and of its output.
+    pub polynomial_units: [Option<String>; 2],
     /// The stages, in document order (stages without child nodes are
     /// skipped, as ObsPy does).
     pub stages: Vec<Stage>,

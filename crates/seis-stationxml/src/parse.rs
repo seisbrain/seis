@@ -596,7 +596,11 @@ fn response(x: &mut Xml<'_>, e: &Elem<'_>) -> Result<Response> {
             let mut f = First::new();
             let mut coefficients = Vec::new();
             x.children(&c, |x, g| {
-                if !polynomial_child(x, &g, &mut f, &mut coefficients)? {
+                if f.take(&g, "InputUnits") {
+                    out.polynomial_units[0] = units(x, &g)?;
+                } else if f.take(&g, "OutputUnits") {
+                    out.polynomial_units[1] = units(x, &g)?;
+                } else if !polynomial_child(x, &g, &mut f, &mut coefficients)? {
                     x.skip(&g)?;
                 }
                 Ok(())

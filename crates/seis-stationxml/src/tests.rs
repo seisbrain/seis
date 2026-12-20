@@ -933,25 +933,38 @@ fn rates_of_digital_stages_come_from_their_neighbours() {
         compile(&r, Some(2), None).unwrap().stages[0].input_rate,
         100.0
     );
+    // Stage 0 is the whole instrument.
+    assert_eq!(
+        rates(&[gain(0, 9.0, 1), digital(1), gain(2, 50.0, 1)])[1],
+        50.0
+    );
 }
 
 #[test]
 fn polynomials_compile() {
-    let r = response(
-        "<InstrumentPolynomial><Coefficient>1</Coefficient><Coefficient>2</Coefficient></InstrumentPolynomial>",
-    );
+    let whole = "<InstrumentPolynomial><InputUnits><Name>C</Name></InputUnits><OutputUnits><Name>V</Name></OutputUnits><Coefficient>1</Coefficient><Coefficient>2</Coefficient></InstrumentPolynomial>";
+    let r = response(whole);
     assert!(!r.is_empty());
+    assert_eq!(r.polynomial_units, [Some("C".into()), Some("V".into())]);
     let c = compile(&r, None, None).unwrap();
     assert_eq!(
         (c.stages.len(), c.polynomial.as_slice()),
         (0, &[1.0, 2.0][..])
     );
-    let r = response(
-        r#"<Stage number="1"><Polynomial><Coefficient>3</Coefficient></Polynomial></Stage>"#,
-    );
+    // With stages it counts for none of them, selected or not, and the gains
+    // after a polynomial count without their frequencies.
+    let first =
+        r#"<Stage number="1"><Polynomial><Coefficient>3</Coefficient></Polynomial></Stage>"#;
+    let gain = r#"<Stage number="2"><StageGain><Value>7</Value></StageGain></Stage>"#;
+    let r = response(&[whole, first, gain].concat());
     let c = compile(&r, None, None).unwrap();
     assert_eq!(c.stages[0].kind, codes::POLYNOMIAL);
+    assert_eq!((c.stages[1].gain, c.stages[1].gain_frequency), (7.0, 0.0));
     assert!(c.polynomial.is_empty());
+    let c = compile(&r, Some(3), None).unwrap();
+    assert!(c.stages.is_empty() && c.polynomial.is_empty());
+    let c = compile(&r, Some(2), None).unwrap();
+    assert!(c.stages[0].gain.is_nan());
     assert!(response("").is_empty());
 }
 

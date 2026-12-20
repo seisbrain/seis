@@ -600,7 +600,8 @@ class Inventory(_Immutable):
 
     def _find(self, seed_ids: list[str], times=None) -> tuple[np.ndarray, np.ndarray]:
         """The channels of these ids (``times``, us: those open at the time of
-        their id): their rows, and the places of their ids, which do not
+        their id; of several those whose station and network are open too, if
+        there are any): their rows, and the places of their ids, which do not
         decrease."""
         contents, kept = self._contents, self._kept[2]
         found = contents.doc.lookup(seed_ids)
@@ -612,8 +613,11 @@ class Inventory(_Immutable):
         rows, which = rows[use], which[use]
         if times is not None:
             at = np.asarray(times, dtype=np.int64)[which]
-            is_open = self._is_open("channels", rows, at)
-            rows, which = rows[is_open], which[is_open]
+            above = zip(_KINDS, self._above(rows), strict=True)
+            network, station, channel = (self._is_open(*of, at) for of in above)
+            whole = network & station & channel
+            use = whole | (channel & ~np.isin(which, which[whole]))
+            rows, which = rows[use], which[use]
         return rows, which
 
     def _above(self, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -712,11 +716,14 @@ class Inventory(_Immutable):
 
     def _responses(
         self, seed_ids: list[str], times: list[int]
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """`_find()` of the channels with a response, at times in ns."""
-        rows, which = self._find(seed_ids, [_microseconds(t) for t in times])
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """`_find()` of the channels with a response, at times in ns, and
+        whether each ends at its time."""
+        us = np.array([_microseconds(t) for t in times], dtype=np.int64)
+        rows, which = self._find(seed_ids, us)
         has = self._contents.frames["channels"]["has_response"].to_numpy()[rows]
-        return rows[has], which[has]
+        rows, which = rows[has], which[has]
+        return rows, which, self._contents.epochs["channels"][1][rows] == us[which]
 
 
 def inventories(inventory) -> list[Inventory]:
@@ -748,6 +755,48 @@ def _parsed(text: bytes) -> Inventory:
     return Inventory._of(_Contents(stationxml.parse_document(text)))
 
 
+def _obspy_responses(inventory) -> list:
+    channels = (cha for net in inventory for sta in net for cha in sta)
+    return [cha.response for cha in channels if cha.response]
+
+
+def _writable(inventory):
+    """An ObsPy inventory as its writer needs it, a copy where that differs: the
+    writer numbers the coefficients of polynomials, and has no place for the
+    units of a first stage that is a gain alone, which without an overall
+    sensitivity nothing else tells: that becomes poles and zeros without any."""
+    from obspy.core.inventory import (
+        PolesZerosResponseStage,
+        PolynomialResponseStage,
+        ResponseStage,
+    )
+
+    def unit_gain(response) -> bool:
+        stages, overall = response.response_stages, response.instrument_sensitivity
+        if not stages or (overall and overall.input_units):
+            return False
+        return type(stages[0]) is ResponseStage and bool(stages[0].input_units)
+
+    def numbered(response) -> bool:
+        stages = response.response_stages
+        return bool(response.instrument_polynomial) or any(
+            isinstance(stage, PolynomialResponseStage) for stage in stages
+        )
+
+    if not any(unit_gain(r) or numbered(r) for r in _obspy_responses(inventory)):
+        return inventory
+    inventory = copy.deepcopy(inventory)
+    for response in filter(unit_gain, _obspy_responses(inventory)):
+        response.response_stages[0] = PolesZerosResponseStage(
+            **vars(response.response_stages[0]),
+            pz_transfer_function_type="LAPLACE (RADIANS/SECOND)",
+            normalization_frequency=1.0,
+            zeros=[],
+            poles=[],
+        )
+    return inventory
+
+
 def _obspy_text(inventory) -> bytes:
     """ObsPy's StationXML of an ObsPy inventory or network, with the gains and
     decimations of the polynomial stages (the schema allows them, and the
@@ -760,14 +809,13 @@ def _obspy_text(inventory) -> bytes:
     if isinstance(inventory, Network):
         inventory = obspy.Inventory([inventory], source="")
 
-    def polynomials():
-        responses = (cha.response for net in inventory for sta in net for cha in sta)
-        stages = (stage for r in responses if r for stage in r.response_stages)
-        return [s for s in stages if isinstance(s, PolynomialResponseStage)]
-
-    if stages := polynomials():  # (the writer numbers their coefficients)
-        inventory = copy.deepcopy(inventory)
-        stages = polynomials()
+    inventory = _writable(inventory)
+    stages = [
+        stage
+        for response in _obspy_responses(inventory)
+        for stage in response.response_stages
+        if isinstance(stage, PolynomialResponseStage)
+    ]
     buf = io.BytesIO()
     with warnings.catch_warnings():
         ignored = r"(Stage gain|Decimation) is not allowed for Polynomial"
@@ -812,7 +860,8 @@ def _time_ns(value, name: str) -> int:
 
 
 def _microseconds(ns: int) -> int:
-    return (ns + 500) // 1000
+    """The nearest microsecond, the even one of two as near (as ObsPy)."""
+    return round(ns, -3) // 1000
 
 
 def _matching(codes: pd.Series, pattern: str, name: str) -> np.ndarray:

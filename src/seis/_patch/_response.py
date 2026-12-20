@@ -188,7 +188,8 @@ def _made(patch, rows: list, kind: str, call: str):
 class _Responses:
     """The responses of channels: for each the place of its inventory in
     `inventories` (``which``) and its row there (``rows``). The first match is
-    used, of the first inventory with one; `warn()` names those with more."""
+    used, of the first inventory with one; `warn()` names those with more. An
+    epoch that ends as the channel starts counts where no other contains it."""
 
     def __init__(self, channels: list[Channel], inventory):
         from seis.inventory._diagnostics import every
@@ -196,14 +197,15 @@ class _Responses:
 
         self.channels, self.inventories = channels, inventories(inventory)
         ids, starts = [c.id for c in channels], [c.start for c in channels]
-        self.which, self.rows = np.full((2, len(channels)), -1, dtype=np.int64)
-        matches = np.zeros(len(channels), dtype=np.int64)
+        none = np.empty(0, dtype=np.int64)
+        found = [(none, none, none, none.astype(bool))]
         for k, inv in enumerate(self.inventories):
-            rows, of = inv._responses(ids, starts)
-            matches += np.bincount(of, minlength=len(ids))
-            first, at = np.unique(of, return_index=True)
-            new = self.which[first] < 0
-            self.which[first[new]], self.rows[first[new]] = k, rows[at[new]]
+            rows, of, ends = inv._responses(ids, starts)
+            found.append((np.full(len(rows), k), rows, of, ends))
+        which, rows, of, ends = map(np.concatenate, zip(*found, strict=True))
+        use = ~ends | ~np.isin(of, of[~ends])
+        which, rows, of = which[use], rows[use], of[use]
+        matches = np.bincount(of, minlength=len(ids))
         self._several = [ids[k] for k in np.flatnonzero(matches > 1)]
         # (each channel without one, at the start of its first record)
         missing: dict[str, np.datetime64] = {}
@@ -216,6 +218,8 @@ class _Responses:
                 + ": leave out such channels with select() first "
                 "(inventory.channels has the column has_response)"
             )
+        first = np.unique(of, return_index=True)[1]
+        self.which, self.rows = which[first], rows[first]
 
     def warn(self, stacklevel: int) -> None:
         from seis.inventory._diagnostics import warn

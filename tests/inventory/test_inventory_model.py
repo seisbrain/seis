@@ -469,7 +469,8 @@ def test_the_day_a_sensor_is_replaced():
 
 
 def test_epochs_of_networks_and_stations():
-    """A channel counts at a time if its station and network do, too."""
+    """Of two channels open at a time, the one counts whose station and network
+    are open, too."""
     old = network("XX", station("AAA", channel())).replace(
         'code="XX"', 'code="XX" endDate="2015-01-01T00:00:00"'
     )
@@ -484,10 +485,10 @@ def test_epochs_of_networks_and_stations():
         == want.get_coordinates(SEED, UTCDateTime(time))["latitude"]
     )
     assert inv.select(time=time).get_coordinates(SEED) == position
+    # a channel open in a network that is not counts where no other does
     closed = read_inventory(document(old))
-    for get in (closed.get_coordinates, closed.get_response):
-        with pytest.raises(ValueError, match="not in the inventory at 2020-01-01"):
-            get(SEED, time)
+    assert closed.get_coordinates(SEED, time)["latitude"] == 1.0
+    assert not closed.select(time=time)
 
 
 def test_dates_outside_int64():

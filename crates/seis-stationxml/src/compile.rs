@@ -87,17 +87,30 @@ pub fn compile(
             s.input_units.as_deref(),
         ),
     };
-    let stages = r
-        .stages
-        .iter()
-        .filter(|s| start.is_none_or(|a| s.number >= a) && end.is_none_or(|b| s.number <= b))
-        .map(|s| stage(r, s, overall_units).map_err(|e| format!("stage {}: {e}", s.number)))
+    let chosen = || {
+        r.stages
+            .iter()
+            .filter(|s| start.is_none_or(|a| s.number >= a) && end.is_none_or(|b| s.number <= b))
+    };
+    let of_samples = chosen()
+        .min_by_key(|s| s.number)
+        .is_some_and(|s| matches!(s.filter, Filter::Polynomial { .. }));
+    let stages = chosen()
+        .map(|s| {
+            stage(r, s, overall_units, of_samples).map_err(|e| format!("stage {}: {e}", s.number))
+        })
         .collect::<Result<_, _>>()?;
     Ok(CompiledResponse {
         sensitivity,
         sensitivity_frequency,
         stages,
-        polynomial: r.polynomial.clone(),
+        // (one of the whole instrument counts for a response without stages,
+        // not for one of which none are selected)
+        polynomial: if r.stages.is_empty() {
+            r.polynomial.clone()
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -107,7 +120,12 @@ pub fn compile(
 /// ``Response.get_sampling_rates``.
 fn input_rate(r: &Response, s: &Stage) -> Option<f64> {
     let rate = |s: &Stage| s.decimation.input_rate.filter(|rate| *rate != 0.0);
-    let with_rate = || r.stages.iter().filter(|t| rate(t).is_some());
+    // (stage 0 is the whole instrument)
+    let with_rate = || {
+        r.stages
+            .iter()
+            .filter(|t| t.number != 0 && rate(t).is_some())
+    };
     let before = || with_rate().filter(|t| t.number < s.number);
     let after = || with_rate().filter(|t| t.number > s.number);
     rate(s)
@@ -119,7 +137,14 @@ fn input_rate(r: &Response, s: &Stage) -> Option<f64> {
         .or_else(|| rate(after().min_by_key(|t| t.number)?))
 }
 
-fn stage(r: &Response, s: &Stage, overall_units: Option<&str>) -> Result<Compiled, String> {
+/// The columns of stage `s` of `r`. `of_samples`: the stages take the samples
+/// back to a polynomial, for which a gain needs no frequency.
+fn stage(
+    r: &Response,
+    s: &Stage,
+    overall_units: Option<&str>,
+    of_samples: bool,
+) -> Result<Compiled, String> {
     let nan = f64::NAN;
     let mut c = Compiled {
         kind: codes::GAIN,
@@ -213,7 +238,8 @@ fn stage(r: &Response, s: &Stage, overall_units: Option<&str>) -> Result<Compile
     } else if !d.absent() {
         return Err("a decimation without all of its five values".into());
     }
-    if let (Some(g), Some(f)) = (s.gain, s.gain_frequency) {
+    let at = s.gain_frequency.or(of_samples.then_some(0.0));
+    if let (Some(g), Some(f)) = (s.gain, at) {
         c.gain = g;
         c.gain_frequency = f;
     }

@@ -220,7 +220,8 @@ class TestFolder:
         spool = seis.spool(tmp_path / "in")
         os.remove(tmp_path / "in" / "A.mseed")
         with pytest.warns(sw.PatchSkippedWarning, match=r"1 patch.*: patch 0: .*A\."):
-            assert write(spool, tmp_path / "out", "{station}") == ["B", "C"]
+            spool.write(tmp_path / "out", "MSEED", name="{station}")
+        assert names(tmp_path / "out") == ["B", "C"]
 
     def test_a_function_that_reads_the_samples(self, tmp_path):
         """They are let go before the next patch is named."""
@@ -232,7 +233,7 @@ class TestFolder:
             return f"{patch.data.max():.0f}_{len(held)}"
 
         spool = seis.Spool([trace("A"), trace("B"), trace("C")]).demean()
-        spool.write(tmp_path / "out", "MSEED", name=name, round_samples=True)
+        spool.write(tmp_path / "out", "MSEED", name=name)
         assert len(names(tmp_path / "out")) == 3 and len(set(held)) == 1
 
     def test_the_home_folder(self, tmp_path, monkeypatch):

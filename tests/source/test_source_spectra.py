@@ -422,6 +422,8 @@ def test_quiet_window_troughs_are_not_flat_tops():
     assert core._flat_samples(joined, extremes=(1000.0, -1000.0)) == 24
     assert core._flat_samples(np.array([]), extremes=(1.0, 0.0)) == 0
     assert core._flat_samples(np.full(9, np.nan), extremes=(1.0, 0.0)) == 0
+    # a window of one value is dead, not clipped
+    assert core._flat_samples(np.full(50, 1.0), extremes=(1.0, 0.0)) == 0
 
     # through spectra(): S001's Z record of the first event is quiet with
     # troughs, and loud after a gap (masked, or a NaN), out of every window

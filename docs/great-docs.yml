@@ -210,16 +210,12 @@ reference:
   package: seis
   sections:
     - title: Waveforms
-      desc: ObsPy's Trace and Stream with their processing methods in Rust, cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, and velocity changes (dv/v).
+      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, and velocity changes (dv/v). The processing of each record is on Patch and Spool.
       contents:
-        - waveform.Trace
-        - waveform.Stream
-        - waveform.read
-        - waveform.from_obspy
-        - waveform.to_obspy
         - waveform.correlation_differential_times
         - waveform.correlation_differential_times_arrays
         - waveform.trim_to
+        - waveform.rotate
         - waveform.cluster
         - waveform.cluster_arrays
         - waveform.stretching
@@ -243,13 +239,15 @@ reference:
     - title: Patches
       desc: Arrays of samples with labelled dimensions, of networks and of distributed acoustic sensing (DAS), with DASCore's names, and spools of them read from files.
       contents:
-        - Patch
-        - Spool
+        - name: Patch
+          include_inherited: true
+        - name: Spool
+          include_inherited: true
         - spool
         - get_coord
         - Coord
     - title: Inventory
-      desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Patch, Trace and Stream.
+      desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Patch and Spool.
       contents:
         - inventory.read_inventory
         - inventory.Inventory
@@ -319,7 +317,7 @@ reference:
         - taup.compat.Arrival
         - taup.compat.SeismicPhase
     - title: Picking
-      desc: Characteristic functions, triggers and pickers on ObsPy streams.
+      desc: Characteristic functions, triggers and pickers on patches, spools, files and ObsPy streams.
       contents:
         - pick.characteristic
         - pick.characteristic_arrays
@@ -358,7 +356,7 @@ reference:
         - pick.weights.cache_dir
         - pick.weights.MODELS
     - subtitle: SeisBench
-      desc: Picks, detections and characteristic functions of SeisBench's deep-learning models as seis tables and streams.
+      desc: Picks, detections and characteristic functions of SeisBench's deep-learning models as seis tables and patches.
       contents:
         - pick.seisbench.pick
         - pick.seisbench.characteristic
@@ -745,6 +743,7 @@ reference:
         - warnings.ModelDataSkippedWarning
         - warnings.StationSkippedWarning
         - warnings.ChannelSkippedWarning
+        - warnings.PatchSkippedWarning
         - warnings.PhaseSkippedWarning
         - warnings.DifferentialTimeSkippedWarning
         - warnings.RatioSkippedWarning

@@ -55,7 +55,8 @@ class Coord:
     @property
     def dtype(self):
         """The dtype of `values` (a pyarrow type for text)."""
-        return self.values.type if self._raw.is_text else self.values.dtype
+        numbers = self._raw.dtype
+        return self.values.type if numbers is None else np.dtype(numbers)
 
     @property
     def units(self) -> str | None:
@@ -258,7 +259,8 @@ def get_coord(
     shape : int or tuple of int, optional
         The number of labels.
     units : str, optional
-        The units of the labels.
+        The units of the labels; those of an xarray ``DataArray`` without
+        it.
 
     Returns
     -------
@@ -282,6 +284,8 @@ def get_coord(
         if any(n < 0 for n in shape):
             raise ValueError(f"shape: {shape} has a negative number of labels")
     if data is not None:
+        if units is None:  # (as xarray keeps them)
+            units = getattr(data, "attrs", {}).get("units")
         data = _labels(data)
         if not isinstance(data, np.ndarray):
             return Coord._of(_bindings.Coord.text(data))

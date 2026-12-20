@@ -56,7 +56,7 @@ PROGRAMS = {
     "seis.pick.seisbench": {"woollam2022seisbench"},
     "seis.associate.octo": {"munchmeyer2024pyocto"},
     "seis.associate.real": {"zhang2019real"},
-    "seis.waveform": {*_bib.OBSPY, "virtanen2020"},
+    "seis.waveform": {"schaff2004", "harris2006", "snieder2002"},
     "seis.inventory": {*_bib.OBSPY},
     "seis.source": {"satriano2024sourcespec", "hutton1987"},
     "seis.source.isola": {
@@ -75,7 +75,7 @@ PROGRAMS = {
 #: For packages of several methods: the functions that carry the papers.
 FUNCTIONS = {
     "seis.pick": ["filterpicker", "trigger", "baer", "model_pick"],
-    "seis.waveform": ["Stream", "Trace", "read"],
+    "seis.waveform": ["correlation_differential_times", "cluster", "mwcs"],
     "seis.source": ["spectra", "local_magnitudes"],
     "seis.greens.hspec96": ["compute"],
 }
@@ -223,8 +223,8 @@ def test_marked_objects_pickle_and_keep_their_signatures():
     assert pickle.loads(pickle.dumps(nll.locate)) is nll.locate
     assert not hasattr(nll.locate, "__wrapped__")
     assert "solver" in inspect.signature(nll.locate).parameters
-    trace = seis.Trace()
-    assert type(pickle.loads(pickle.dumps(trace))) is seis.Trace
+    spool = seis.Spool([])
+    assert type(pickle.loads(pickle.dumps(spool))) is seis.Spool
 
 
 @pytest.mark.parametrize("keys", [(), ("",), (3,)])
@@ -234,10 +234,10 @@ def test_cite_needs_keys(keys):
 
 
 def test_class_marks_are_not_inherited():
-    class Child(seis.Stream):
+    class Child(seis.Patch):
         pass
 
-    assert _marks.marks(seis.Stream) == _bib.OBSPY
+    assert set(_marks.marks(seis.Patch)) == {*_bib.OBSPY, "virtanen2020"}
     assert _marks.marks(Child) == ()
     assert _marks.marks(property(lambda self: 1)) == ()
     assert _marks.marks(3) == ()
@@ -262,14 +262,13 @@ def test_of_a_program_function():
     assert io_keys == ["seis", "lomax2000", "lomax2014"]
 
 
-def test_of_a_method_cites_its_class_and_package():
-    # SciPy is on seis.waveform: a scan sees seis.read and seis.Stream,
-    # never the methods called on what they return
-    expected = ["seis", "virtanen2020", *_bib.OBSPY]
-    assert keys(citations.of(seis.Stream.filter)) == expected
-    assert keys(citations.of(seis.read)) == expected
-    assert set(keys(citations.of("seis.read"))) == set(expected)
-    assert set(keys(citations.of(seis.Patch.remove_response))) == set(expected)
+def test_of_a_method_cites_its_class():
+    # A scan sees seis.spool, never the methods called on what it returns
+    expected = {"seis", "virtanen2020", *_bib.OBSPY}
+    assert set(keys(citations.of("seis.spool"))) == expected
+    assert set(keys(citations.of(seis.Patch.remove_response))) == expected
+    for made in (seis.spool, seis.Patch, seis.Spool):
+        assert set(keys(citations.of(made))) == expected
 
 
 def test_of_plumbing_cites_seis_only():
@@ -283,10 +282,13 @@ def test_of_plumbing_cites_seis_only():
     ]
     assert keys(citations.of("obspy.read")) == list(_bib.OBSPY)
     # a name that is not there, and an object seis imports from ObsPy
-    assert keys(citations.of("seis.Stream.nope")) == ["seis", *_bib.OBSPY]
-    assert keys(citations.of("seis.waveform._core.AttribDict")) == [
+    assert set(keys(citations.of("seis.Patch.nope"))) == {
         "seis",
         "virtanen2020",
+        *_bib.OBSPY,
+    }
+    assert keys(citations.of("seis.inventory._compile.Response")) == [
+        "seis",
         *_bib.OBSPY,
     ]
     assert citations.of("numpy.zeros") == ()

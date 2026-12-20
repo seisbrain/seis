@@ -6,12 +6,12 @@ earthquakes, and compute focal mechanisms, source parameters and
 magnitudes, on ObsPy objects, pandas tables or numpy arrays. The
 namespaces, by task (with the alias the documentation imports them as):
 
-- ``seis.read``, ``seis.Stream``, ``seis.Trace``, ``seis.read_inventory``
-  and ``seis.Inventory``: ObsPy's entry points.
 - ``seis.Patch``, ``seis.Spool``, ``seis.spool`` and ``seis.get_coord``:
-  arrays of samples with labelled dimensions, of networks and of
-  distributed acoustic sensing (DAS), with DASCore's names.
-- `seis.waveform` (``wf``): processing, cross-correlation, alignment and
+  waveforms and their processing, as arrays of samples with labelled
+  dimensions, of networks and of distributed acoustic sensing (DAS), with
+  DASCore's names.
+- ``seis.read_inventory`` and ``seis.Inventory``: station metadata.
+- `seis.waveform` (``wf``): cross-correlation, alignment, rotation and
   velocity changes (dv/v).
 - `seis.inventory` (``inventory``): StationXML and instrument responses.
 - `seis.io` (``sio``): one reader and writer per kind of data.
@@ -50,15 +50,11 @@ if TYPE_CHECKING:  # the lazy names below, for type checkers
     from seis._patch import spool as spool
     from seis.inventory import Inventory as Inventory
     from seis.inventory import read_inventory as read_inventory
-    from seis.waveform import Stream as Stream
-    from seis.waveform import Trace as Trace
-    from seis.waveform import read as read
 
 __version__ = _version("seis")
 
-# The task namespaces, and ObsPy's entry points (seis.read, ...), are
-# imported on first access, so that ``import seis`` imports neither them
-# nor ObsPy.
+# The task namespaces and the names below are imported on first access, so
+# that ``import seis`` imports neither them nor ObsPy.
 __getattr__, __dir__ = _lazy.attributes(
     __name__,
     globals(),
@@ -85,9 +81,6 @@ __getattr__, __dir__ = _lazy.attributes(
         "Spool": "seis._patch",
         "get_coord": "seis._patch",
         "spool": "seis._patch",
-        "Stream": "seis.waveform",
-        "Trace": "seis.waveform",
-        "read": "seis.waveform",
         "Inventory": "seis.inventory",
         "read_inventory": "seis.inventory",
     },
@@ -101,11 +94,8 @@ __all__ = [
     "Inventory",
     "Patch",
     "Spool",
-    "Stream",
-    "Trace",
     "__version__",
     "get_coord",
-    "read",
     "read_inventory",
     "spool",
 ]

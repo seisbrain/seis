@@ -543,7 +543,8 @@ class TestFiles:
         assert not patch._raw.is_loaded
         part = patch.select(time=(0, 10), samples=True)
         assert part.data.shape == (2, 10)
-        assert patch.load() is patch and patch._raw.is_loaded
+        held = patch.load()
+        assert held == patch and held._raw.is_loaded
 
     def test_wrong_files(self, tmp_path):
         with pytest.raises(FileNotFoundError) as error:
@@ -552,7 +553,7 @@ class TestFiles:
         with pytest.raises(ValueError, match="is a directory"):
             seis.spool(tmp_path)
         (tmp_path / "text.txt").write_text("not a waveform")
-        with pytest.raises(se.FormatError, match=r"text\.txt.*seis\.read\(path\)"):
+        with pytest.raises(se.FormatError, match=r"text\.txt.*obspy\.read\(path\)"):
             seis.spool(tmp_path / "text.txt")
 
 

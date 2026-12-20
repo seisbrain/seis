@@ -14,13 +14,13 @@ Background, method, validation and licence: [About source parameters](../about/s
 | spectra, stations, 1D model | per-station Mw, fc, t*, M0, radius, stress drop, Er, Me | `source.fit_spectra` |
 | per-station fits | event averages with uncertainties, outliers rejected | `source.source_parameters` |
 | fits and their event averages | `Mw` and `Me` magnitudes with station magnitudes in the catalog | `source.spectral_magnitudes` |
-| records in m, m/s or m/s² | PGD, PGV or PGA per trace | `source.peak_ground_motion` |
+| records in m, m/s or m/s² | PGD, PGV or PGA per channel | `source.peak_ground_motion` |
 | two horizontal components | larger, geometric mean, vector sum, RotD50, RotD100 (median and largest over rotation angles) | `source.horizontal_peaks` |
 | velocity records | Wood-Anderson records | `source.wood_anderson` |
 | Wood-Anderson records, catalog with picks, stations | `ML` magnitudes, station magnitudes and `AML` amplitudes (QuakeML's type for local-magnitude amplitudes) in the catalog | `source.local_magnitudes` |
 | numbers | conversions | `source.moment_magnitude`, `source.seismic_moment`, `source.energy_magnitude`, `source.local_magnitude`, `source.source_spectrum`, `source.radiation_pattern` |
 
-None of them removes the instrument response, filters or reads files: do that first (see [Real data](#real-data)).
+None of them removes the instrument response or filters: do that first (see [Real data](#real-data)).
 
 ## Measure Mw, corner frequency and stress drop {#example}
 
@@ -44,7 +44,7 @@ data.truth
 Spectra of the S windows: every channel, plus per instrument a combined spectrum (channel `HHH`, the root of the summed squares of its components) that the fit uses:
 
 ```{python}
-spec = source.spectra(data.catalog, data.stream)
+spec = source.spectra(data.catalog, data.waveforms)
 spec
 ```
 
@@ -218,7 +218,7 @@ pd.DataFrame(rows).round(4)
 Simulate the Wood-Anderson seismometer, then read the peak amplitude of each horizontal channel from 1 s before the S pick for 15 s:
 
 ```{python}
-wa = source.wood_anderson(data.stream)
+wa = source.wood_anderson(data.waveforms)
 cat = source.local_magnitudes(cat, data.inventory, wa)
 for event in cat:
     ml = [m for m in event.magnitudes if m.magnitude_type == "ML"][0]
@@ -241,20 +241,18 @@ Amplitudes are simulated at a static magnification of 2080, not the nominal 2800
 
 ## Leave out clipped records {#clipped}
 
-A saturated digitizer holds its full-scale value, so a clipped record is flat-topped, and its spectra and amplitudes come out too small. `source.clipped_traces` marks records with at least `clip_samples` (10) samples on a flat top: at their largest or smallest value, or on a noisy plateau near it (a constant plus noise near the extreme for at least 5 samples, filling much of its half cycle or leaving it steeply; the `clipped_traces` docstring has the rule and its limits); `source.wood_anderson` leaves such records out, and `source.spectra` the instruments with such a signal window (a noisy plateau there counts only near the channel's extremes), with a `ClippedWarning` (`clip_samples=0` keeps them). The table has a row for each record without gaps: a trace with gaps gives one for each stretch between them. Each is judged at the extremes of all the records of its channel, so give the records of a channel in one call. Here station S000 saturates:
+A saturated digitizer holds its full-scale value, so a clipped record is flat-topped, and its spectra and amplitudes come out too small. `source.clipped_traces` marks records with at least `clip_samples` (10) samples on a flat top: at their largest or smallest value, or on a noisy plateau near it (a constant plus noise near the extreme for at least 5 samples, filling much of its half cycle or leaving it steeply; the `clipped_traces` docstring has the rule and its limits); `source.wood_anderson` leaves such records out, and `source.spectra` the instruments with such a signal window (a noisy plateau there counts only near the channel's extremes), with a `ClippedWarning` (`clip_samples=0` keeps them). The table has a row for each channel of each patch, in the order of the spool, and its column `patch` says which patch. Each is judged at the extremes of all the records of its channel, so give the records of a channel in one call. Here station S000 saturates:
 
 ```{python}
 import seis
 
-
-def saturated(tr, fraction=0.05):
-    """The trace cut at a fraction of its peak, as a saturated digitizer."""
-    limit = fraction * np.abs(tr.data).max()
-    return seis.Trace(np.clip(tr.data, -limit, limit), header=tr.stats)
-
-
-st = seis.Stream([saturated(tr) if tr.stats.station == "S000" else tr for tr in data.stream])
-table = source.clipped_traces(st)
+records = data.waveforms.select(station="S000")
+full_scale = 0.05 * max(np.abs(patch.data).max() for patch in records)
+saturated = [
+    seis.Patch(patch.data.clip(-full_scale, full_scale), patch.coords, patch.dims, patch.attrs)
+    for patch in records
+]
+table = source.clipped_traces([*saturated, *data.waveforms.select(station="S00[1-9]")])
 table[table.clipped][["station", "channel", "starttime", "flat_samples"]]
 ```
 
@@ -262,53 +260,65 @@ Removing the response bends flat tops (its high-pass), so check the raw counts b
 
 ## Real data
 
-Real records come in counts. Find the clipped ones on the counts, because removing the response hides them, then remove the response and keep the stream it returns: seis's `Stream` methods return a new stream and leave the input as it was. With ObsPy's example record:
+Real records come in counts. Find the clipped ones on the counts, because removing the response hides them, then remove the response.
 
 ```{python}
-import seis
+#| code-fold: true
+#| code-summary: "Setup: a miniSEED file of three stations, one of them saturated"
+import tempfile
+from pathlib import Path
 
-raw = seis.read()
-inv = seis.read_inventory()
+import obspy
 
-# One row per trace without gaps, in the stream's order.
-raw = raw.split()
-table = source.clipped_traces(raw)
-raw = seis.Stream([tr for tr, bad in zip(raw, table.clipped) if not bad])
-
-# A new stream: `raw` keeps its counts.
-vel = raw.remove_response(inv, output="VEL", pre_filt=(0.15, 0.3, 16, 19), water_level=60)
-wa = source.wood_anderson(vel)
-source.peak_ground_motion(wa)
+records = []
+for network, station, band in (("BW", "RJOB", "EH"), ("GR", "FUR", "HH"), ("GR", "WET", "HH")):
+    for tr in obspy.read():  # ObsPy's example record, at each station
+        tr.stats.update({"network": network, "station": station, "channel": band + tr.stats.channel[-1]})
+        tr.data = tr.data.round().astype("int32")
+        if station == "FUR":
+            tr.data = tr.data.clip(-200, 200)
+        records.append(tr)
+path = Path(tempfile.mkdtemp()) / "event.mseed"
+obspy.Stream(records).write(path, "MSEED")
 ```
 
-`local_magnitudes(catalog, inv, wa)` then gives ML from the events' picks; one `MissingWaveformWarning` lists the picked stations without a trace, and the channels of which no record holds the pick. Compare it with an agency's ML of the same origin (`magnitude.origin_id`): an event can hold magnitudes of several origins. The case study [Crandall Canyon: source size](../case_studies/13-crandall-canyon-source.qmd) does all of this for the 2007 sequence in Utah.
+```{python}
+raw = seis.spool(path)
+inv = seis.read_inventory()  # ObsPy's example inventory, with these stations
+
+# A patch can hold channels of several stations: make one for each channel.
+single = seis.Spool(
+    patch.select(channel=(k, k + 1), samples=True) for patch in raw for k in range(len(patch.data))
+)
+table = source.clipped_traces(single)  # so a row for each patch
+good = seis.Spool(patch for patch, bad in zip(single, table.clipped, strict=True) if not bad)
+
+vel = good.remove_response(inv, output="VEL", pre_filt=(0.15, 0.3, 16, 19), water_level=60)
+wa = source.wood_anderson(vel)
+source.peak_ground_motion(wa)[["station", "channel", "peak"]]
+```
+
+`local_magnitudes(catalog, inv, wa)` then gives ML from the events' picks; one `MissingWaveformWarning` lists the picked stations without a record, and the channels of which no record holds the pick. Compare it with an agency's ML of the same origin (`magnitude.origin_id`): an event can hold magnitudes of several origins. The case study [Crandall Canyon: source size](../case_studies/13-crandall-canyon-source.qmd) does all of this for the 2007 sequence in Utah.
 
 ## Peak ground motion
 
-`peak_ground_motion` gives each trace's largest absolute value (one row per contiguous segment of a trace with gaps, with its `starttime`) in the stream's units (velocity records give PGV in m/s); `horizontal_peaks` combines the two horizontal components of each instrument as gmprocess does:
+`peak_ground_motion` gives the largest absolute value of each channel of each patch, with the patch's `starttime`, in the records' units (velocity records give PGV in m/s); `horizontal_peaks` combines the two horizontal components of each instrument as gmprocess does:
 
 ```{python}
-pgv = source.peak_ground_motion(data.stream)
+pgv = source.peak_ground_motion(data.waveforms)
 print(pgv.head(3))
-source.horizontal_peaks(data.stream).head(3)
+source.horizontal_peaks(data.waveforms).head(3)
 ```
 
-For PGA, convert first and keep the result: `acc = st.remove_response(inventory, output="ACC")` or `acc = vel.differentiate()`.
+For PGA, convert first: `acc = good.remove_response(inv, output="ACC")` or `acc = vel.differentiate("time")`.
 
 ## Patches, spools and files
 
-Every function of this page that takes a stream also takes a `seis.Patch`, a `seis.Spool` or the path of a file ([Work with patches](patch.qmd)), with the same values for the same records:
-
-```{python}
-velocity = seis.spool(data.stream)
-wa = source.wood_anderson(velocity)  # a spool for a spool, a patch for a patch
-cat = source.local_magnitudes(data.catalog, data.inventory, wa)
-spec = source.spectra(data.catalog, velocity)
-```
+Every function of this page that takes waveforms takes a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or an ObsPy stream, with the same values for the same records. `wood_anderson` gives a patch for a patch and a spool for the rest.
 
 A patch that states its units (the attr `data_units`) must have those the function reads: `spectra` and `wood_anderson` refuse `m/s^2` without `motion="acceleration"`, and `local_magnitudes` anything but metres. Without stated units, as in ObsPy traces and most files, the samples are taken as they are.
 
-`peak_ground_motion` and `clipped_traces` give a row per channel of each patch. Their rows follow the patches of a file, which can be in another order than ObsPy's traces.
+The rows of `peak_ground_motion` and `clipped_traces` follow the patches of a file, which can be in another order than ObsPy's traces; their column `patch` is the place of each row's patch in the spool.
 
 ## Coming from SourceSpec
 

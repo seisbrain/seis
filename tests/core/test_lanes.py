@@ -11,21 +11,20 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from shared import in_parts_of
+from shared import in_parts_of, source_example
 
 import seis
 from seis import source
 from seis.core import _lanes
-from seis.examples import make_source
 
 START = obspy.UTCDateTime("2024-01-01T00:00:00.123456")
 NS = 10**9
 
 
-def trace(data, rate=100.0, start=START, code="XX.A..HHZ", cls=obspy.Trace):
+def trace(data, rate=100.0, start=START, code="XX.A..HHZ"):
     network, station, location, channel = code.split(".")
     header = dict(network=network, station=station, location=location, channel=channel)
-    return cls(data, header=header | dict(sampling_rate=rate, starttime=start))
+    return obspy.Trace(data, header | dict(sampling_rate=rate, starttime=start))
 
 
 def noise(n, seed=0, dtype=np.float64):
@@ -56,18 +55,17 @@ def odd_rates():
     ]
 
 
-def network(n=40, dtype=np.float64, cls=obspy.Trace):
+def network(n=40, dtype=np.float64):
     """One component of many stations over one window."""
     codes = [f"XX.S{k:03d}..HHE" for k in range(n)]
-    return [trace(noise(300, k, dtype), code=c, cls=cls) for k, c in enumerate(codes)]
+    return [trace(noise(300, k, dtype), code=c) for k, c in enumerate(codes)]
 
 
 STREAMS = {
-    "example": lambda: list(make_source(n_events=2, n_stations=4).stream),
+    "example": lambda: list(source_example(n_events=2, n_stations=4).stream),
     "counts": lambda: list(obspy.read()) + network(3, np.int32),
     "float32": lambda: network(3, np.float32),
     "big-endian": lambda: network(2, ">f4") + network(2, ">i4"),
-    "seis": lambda: network(3, cls=seis.Trace),
     "gaps": gappy,
     "overlaps": overlapping,
     "odd rates": odd_rates,
@@ -91,6 +89,14 @@ def stream(request):
     return obspy.Stream(STREAMS[request.param]())
 
 
+def same_rows(got, want, patch) -> None:
+    """The same table, each row with its place ``patch``."""
+    assert got["patch"].tolist() == list(patch)
+    pd.testing.assert_frame_equal(
+        got.assign(patch=want["patch"]), want, check_exact=True
+    )
+
+
 @pytest.mark.parametrize("name", FUNCTIONS)
 class TestSameTable:
     """A function gives one table for a stream, its spool and its patch."""
@@ -100,8 +106,8 @@ class TestSameTable:
         table = function(stream)
         # (a patch refuses masked samples; ObsPy splits them in a stream)
         spool = seis.spool(stream.split())
-        pd.testing.assert_frame_equal(function(spool), table, check_exact=True)
-        pd.testing.assert_frame_equal(function(list(spool)), table, check_exact=True)
+        same_rows(function(spool), table, range(len(spool)))
+        same_rows(function(list(spool)), table, range(len(spool)))
 
     @pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int32])
     def test_a_patch_of_many_channels(self, name, dtype):
@@ -110,14 +116,13 @@ class TestSameTable:
         patch = seis.Patch.from_obspy(stream)
         assert patch.shape == (40, 300)
         for given in (patch, patch.transpose("time", "channel")):
-            pd.testing.assert_frame_equal(function(given), table, check_exact=True)
+            same_rows(function(given), table, [0] * 40)
 
     def test_files(self, name, tmp_path):
         """The records of a file, several stations in a patch."""
         function, path = FUNCTIONS[name], tmp_path / "a.mseed"
         obspy.Stream(network(5, np.int32)).write(path, "MSEED")
-        table = function(obspy.read(path))
-        pd.testing.assert_frame_equal(function(path), table, check_exact=True)
+        same_rows(function(path), function(obspy.read(path)), [0] * 5)
 
     def test_in_parts(self, name, monkeypatch):
         function, stream = FUNCTIONS[name], network()
@@ -230,9 +235,6 @@ class TestSamples:
         for data in (lanes.take([2, 0]).data, _lanes.lanes([patch, other]).data):
             assert isinstance(data, list)
             assert all(np.shares_memory(x, block) for x in data)
-        # a seis trace's, too
-        tr = trace(noise(50), cls=seis.Trace)
-        assert np.shares_memory(_lanes.lanes(tr).data, tr.data)
 
     def test_others_are_converted(self):
         for dtype in (np.int16, np.float32):
@@ -250,9 +252,9 @@ class TestSamples:
         spool = seis.spool(path)
         lanes = _lanes.lanes(spool)
         assert len(lanes) == 5
-        assert not any(patch._raw.is_loaded for patch in spool)
+        assert not lanes._blocks
         lanes.take(lanes.by_station["XX", "S001"]).data  # noqa: B018
-        assert [patch._raw.is_loaded for patch in spool].count(True) == 1
+        assert len(lanes._blocks) == 1 and len(spool) > 1
 
 
 class TestParts:
@@ -623,6 +625,14 @@ class TestChoice:
         lanes = _lanes.lanes([z, a, b, late, fast, near, empty])
         assert [lanes.common([0, k]) for k in (1, 2, 3, 4, 6)] == [None] * 5
         assert lanes.common([0, 5]) == ([2, 0], 498)
+        # rates that differ in their last digits, and lanes on either side
+        traces = [z.copy() for _ in range(4)]
+        traces[1].stats.sampling_rate = 100.00001
+        traces[2].stats.starttime += 0.00008
+        traces[3].stats.starttime -= 0.00008
+        lanes = _lanes.lanes(traces)
+        assert lanes.common([0, 1, 2, 3]) == ([0] * 4, 500)
+        assert lanes.common([2, 3]) is None
 
     def test_common_is_the_nearest_samples(self):
         """It is ObsPy's `slice()` of each to the common span (but for a
@@ -771,16 +781,12 @@ class TestLike:
         assert _lanes.lanes(out).ids == kept.ids
 
     def test_traces(self):
-        """ObsPy's traces give seis's, with their headers."""
+        """ObsPy's traces give a spool, a patch each."""
         stream = obspy.read()
-        stream[2].stats.note = "kept"
-        lanes = _lanes.lanes(stream).take([0, 2])
-        out = lanes.like(lanes.data)
-        assert isinstance(out, seis.Stream) and len(out) == 2
-        assert out[1].stats.note == "kept"
-        np.testing.assert_array_equal(out[1].data, stream[2].data)
-        lanes = _lanes.lanes(stream[0])
-        assert isinstance(lanes.like(lanes.data), seis.Trace)
+        for given in (stream, stream[0]):
+            lanes = _lanes.lanes(given)
+            assert isinstance(out := lanes.like(lanes.data), seis.Spool)
+            assert list(out) == list(seis.spool(given))
 
     def test_a_patch_without_its_lane(self):
         """What is left of a one-dimensional patch has no samples."""

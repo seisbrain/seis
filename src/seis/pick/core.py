@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping, Sequence
 from functools import partial
 from types import MappingProxyType
@@ -13,12 +14,10 @@ import pandas as pd
 from seis._seis import pick as _pick
 from seis.citations import cite
 from seis.citations._bib import OBSPY
-from seis.core import _lanes, _warn
+from seis.core import _arrays, _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import require_columns
 from seis.core._params import Defaults, reject_unknown
-from seis.core._traces import array_rows
-from seis.core._traces import rates as _rates
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.warnings import (
@@ -99,12 +98,6 @@ def _given(section: str, params: Mapping[str, Any], function: str) -> dict[str, 
     return DEFAULTS[section].collect(params, params)
 
 
-def _array_traces(data) -> list[np.ndarray]:
-    """A 1-D array, the rows of a 2-D array, or a sequence of 1-D arrays, as
-    float64 arrays (not copied when already float64)."""
-    return [np.asarray(r, dtype=np.float64) for r in array_rows(data)]
-
-
 def _phased(stream, phases: Mapping[str, str | None] | None):
     """The lanes whose component (last letter of the channel code) is in
     the rule, with the phase hint of each ("" for a component mapped to
@@ -112,12 +105,24 @@ def _phased(stream, phases: Mapping[str, str | None] | None):
     lanes without a channel code, unless the rule has the component ""."""
     rule = DEFAULTS["phases"] if phases is None else phases
     rule = {str(k).upper(): "" if v is None else str(v) for k, v in rule.items()}
-    lanes = _lanes.lanes(stream, components={*rule, ""})
+    lanes = _lanes.lanes(_of_components(stream, {*rule, ""}))
     if "" not in rule:
         C.warn_unnamed(lanes, ', or pick them with phases={"": "P"}')
     hints = [rule.get(channel[-1:].upper()) for channel in lanes.channel]
     kept = [k for k, hint in enumerate(hints) if hint is not None]
     return lanes.take(kept), [hints[k] for k in kept]
+
+
+def _of_components(stream, components: set[str]):
+    """``stream`` without the traces of ObsPy's that are of other components:
+    they are not copied into patches, and may be ones that no patch can hold."""
+    if isinstance(stream, list | tuple):
+        return [_of_components(item, components) for item in stream]
+    obspy = sys.modules.get("obspy")  # (an object of it exists only if imported)
+    if obspy is None or not isinstance(stream, obspy.Stream | obspy.Trace):
+        return stream
+    traces = [stream] if isinstance(stream, obspy.Trace) else stream
+    return [tr for tr in traces if tr.stats.channel[-1:].upper() in components]
 
 
 # ----------------------------------------------------------------- outputs
@@ -195,14 +200,11 @@ def characteristic(stream, method: str = "recursive", **params):
 
     Returns
     -------
-    Patch, Spool, seis.Stream or seis.Trace
+    Patch or Spool
         The functions (float64) with the coordinates of the waveforms: a
-        patch for a patch, a spool for a spool or files. ObsPy's traces
-        give a `seis.Stream` with a trace for each trace, or for each part
-        between the gaps of one; a single trace gives a `seis.Trace`,
-        unless gaps divide it. All of them are held in memory: for a spool
-        that does not fit, loop over its patches. `characteristic_arrays()`
-        takes and returns numpy arrays.
+        patch for a patch, else a spool. All of them are held in memory: for
+        a spool that does not fit, loop over its patches.
+        `characteristic_arrays()` takes and returns numpy arrays.
 
     Notes
     -----
@@ -229,12 +231,14 @@ def characteristic(stream, method: str = "recursive", **params):
     Examples
     --------
     ```python
+    import obspy
+
     import seis
     from seis import pick
 
-    st = seis.read()  # ObsPy's example stream
-    cf = pick.characteristic(st, "classic", sta=0.5, lta=10.0)
-    cf_z = pick.characteristic(st.select(component="Z")[0], "classic")
+    spool = seis.spool(obspy.read())  # ObsPy's example stream
+    cf = pick.characteristic(spool, "classic", sta=0.5, lta=10.0)
+    cf_z = pick.characteristic(spool.select(seed_channel="*Z"), "classic")
     ```
     """
     try:
@@ -288,8 +292,8 @@ def characteristic_arrays(data, sampling_rate, method: str = "recursive", **para
     ```
     """
     kw = _method_params(method, params, "characteristic_arrays")
-    arrays = _array_traces(data)
-    rates = _rates(sampling_rate, len(arrays))
+    arrays = _arrays.traces(data)
+    rates = _arrays.rates(sampling_rate, len(arrays))
     if isinstance(data, np.ndarray):
         out = _pick.characteristic(arrays, rates, method, stack=True, **kw)
         return out[0] if data.ndim == 1 else out.reshape(data.shape)
@@ -356,9 +360,9 @@ def trigger_arrays(
             "trigger_arrays",
         )
     )
-    arrays = _array_traces(data)
+    arrays = _arrays.traces(data)
     r = _pick.trigger(
-        arrays, _rates(sampling_rate, len(arrays)), method, on=on, off=off, **kw
+        arrays, _arrays.rates(sampling_rate, len(arrays)), method, on=on, off=off, **kw
     )
     return _trigger_dict(r)
 
@@ -530,9 +534,9 @@ def trigger_onset_arrays(
         {"max_length": max_length, "delete_long": delete_long},
         "trigger_onset_arrays",
     )
-    arrays = _array_traces(cf)
+    arrays = _arrays.traces(cf)
     r = _pick.trigger_onset(
-        arrays, _rates(sampling_rate, len(arrays)), on=on, off=off, **kw
+        arrays, _arrays.rates(sampling_rate, len(arrays)), on=on, off=off, **kw
     )
     return _trigger_dict(r)
 
@@ -565,10 +569,10 @@ def filterpicker_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
         (trigger sample), ``uncertainty`` (s), ``polarity`` (1 up, -1 down,
         0 undecidable), ``strength``, ``band`` and ``period`` (s).
     """
-    arrays = _array_traces(data)
+    arrays = _arrays.traces(data)
     r = _pick.filterpicker(
         arrays,
-        _rates(sampling_rate, len(arrays)),
+        _arrays.rates(sampling_rate, len(arrays)),
         **_given("filterpicker", params, "filterpicker_arrays"),
     )
     return dict(r)
@@ -684,10 +688,10 @@ def baer_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
         At most one entry per trace: ``trace``, ``index``, ``polarity`` (1,
         -1, 0), ``quality`` (0 best to 4) and ``amplitude_ratio``.
     """
-    arrays = _array_traces(data)
+    arrays = _arrays.traces(data)
     r = _pick.baer(
         arrays,
-        _rates(sampling_rate, len(arrays)),
+        _arrays.rates(sampling_rate, len(arrays)),
         **_given("baer", params, "baer_arrays"),
     )
     return dict(r)
@@ -796,12 +800,12 @@ def ar_aic_arrays(z, n, e, sampling_rate, **params) -> dict[str, np.ndarray]:
         One entry per station: ``p`` and ``s`` (samples, -1 for none) and
         ``s_component`` (1 for ``n``, 2 for ``e``).
     """
-    zs, ns, es = _array_traces(z), _array_traces(n), _array_traces(e)
+    zs, ns, es = _arrays.traces(z), _arrays.traces(n), _arrays.traces(e)
     r = _pick.ar_aic(
         zs,
         ns,
         es,
-        _rates(sampling_rate, len(zs)),
+        _arrays.rates(sampling_rate, len(zs)),
         **_given("ar_aic", params, "ar_aic_arrays"),
     )
     return dict(r)
@@ -978,7 +982,7 @@ def refine_arrays(data, sampling_rate, index, *, trace=None, window=None) -> np.
     numpy.ndarray
         The new samples (int64), -1 where none is found.
     """
-    arrays = _array_traces(data)
+    arrays = _arrays.traces(data)
     index = np.ascontiguousarray(index, dtype=np.int64)
     trace = (
         np.zeros(len(index), dtype=np.int64)
@@ -986,7 +990,11 @@ def refine_arrays(data, sampling_rate, index, *, trace=None, window=None) -> np.
         else np.ascontiguousarray(trace, dtype=np.int64)
     )
     return _pick.refine(
-        arrays, _rates(sampling_rate, len(arrays)), trace, index, **_window(window)
+        arrays,
+        _arrays.rates(sampling_rate, len(arrays)),
+        trace,
+        index,
+        **_window(window),
     )
 
 
@@ -1162,7 +1170,7 @@ def polarity_arrays(
         locals(),
         ("method", "min_probability", "pick_offset", "noise_window", "window"),
     )
-    arrays = _array_traces(data)
+    arrays = _arrays.traces(data)
     index = np.ascontiguousarray(pick_index, dtype=np.float64)
     trace = (
         np.zeros(len(index), dtype=np.int64)
@@ -1175,7 +1183,7 @@ def polarity_arrays(
         uncertainty = np.full(len(index), float(u)) if u.ndim == 0 else u
     r = _pick.polarity(
         arrays,
-        _rates(sampling_rate, len(arrays)),
+        _arrays.rates(sampling_rate, len(arrays)),
         trace,
         index,
         uncertainty,
@@ -1375,10 +1383,11 @@ def polarity(
     t = np.arange(3000) / 100.0
     x = np.where(t >= 10.0, np.sin(2 * np.pi * 4 * (t - 10.0)), 0.0)
     x += 0.05 * rng.standard_normal(3000)
-    st = seis.Stream([seis.Trace(x, header={"station": "A", "channel": "HHZ",
-                                              "sampling_rate": 100.0})])
-    picks = pick.filterpicker(st)
-    picks = pick.polarity(st, picks, overwrite=True)
+    patch = seis.Patch.from_timeseries(
+        x, start="2024-01-01", step=0.01, channel="XX.A..HHZ"
+    )
+    picks = pick.filterpicker(patch)
+    picks = pick.polarity(patch, picks, overwrite=True)
     picks[["time", "polarity", "p_up", "p_down"]]
     ```
     """

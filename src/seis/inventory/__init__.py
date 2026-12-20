@@ -6,9 +6,9 @@ built when first used; see `seis.inventory._inventory`).
 
 `response_spectrum()` evaluates responses as ObsPy's
 ``Response.get_evalresp_response_for_frequencies`` (evalresp) does, many
-at once, each distinct stage once. ``seis.Trace.remove_response`` and
-``seis.Stream.remove_response`` use the same code to remove responses
-from data. Where seis deliberately differs from ObsPy (analog
+at once, each distinct stage once. `seis.Patch.remove_response()` and
+`seis.Spool.remove_response()` use the same code to remove responses
+from waveforms. Where seis deliberately differs from ObsPy (analog
 coefficient stages, response-list phase wrapping, non-motion input
 units), ``legacy_obspy=True`` runs ObsPy's code instead.
 """

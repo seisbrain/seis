@@ -256,7 +256,7 @@ class TestDetection:
             patch.correlate(distance=99.0)
         blank = {"distance": seis.get_coord(shape=3), "time": patch.coords["time"]}
         blank = seis.Patch(patch.data, blank, patch.dims)
-        with pytest.raises(ValueError, match=r"^distance: Coords must be sorted\.$"):
+        with pytest.raises(ValueError, match=r"^distance has no labels, which"):
             blank.correlate(samples=True, distance=0)
 
     def test_a_source_in_seconds(self):
@@ -300,7 +300,7 @@ class TestComplex:
         patch = make_patch().hilbert("time")
         with pytest.raises(ValueError, match="to_obspy: the samples are complex"):
             patch.to_obspy()
-        with pytest.raises(ValueError, match="patch 0: its samples are complex"):
+        with pytest.raises(ValueError, match=r"patch 0 .*: its samples are complex"):
             _lanes.lanes(patch)
 
 

@@ -485,7 +485,8 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
         ``stream``: per trace, or per channel of each patch. A trace with
         gaps (masked samples) is split at them, each stretch a record with
         a row of its own. ``network``, ``station``, ``location``, ``channel``,
-        ``starttime``, ``flat_samples`` (flat-top samples, the larger
+        ``starttime``, ``patch`` (the place of the row's patch in
+        ``seis.spool(stream)``, from 0), ``flat_samples`` (flat-top samples, the larger
         count) and ``clipped``.
 
     Notes
@@ -509,9 +510,8 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     from seis import examples, source
 
     data = examples.make_source(n_events=1, n_stations=2)
-    stream = data.stream.split()  # a trace for each row of the table
-    table = source.clipped_traces(stream)
-    keep = [tr for tr, bad in zip(stream, table.clipped) if not bad]
+    table = source.clipped_traces(data.waveforms)  # a row for each channel
+    print(table["clipped"].sum(), "of", len(table), "clipped")  # 0 of 6 clipped
     ```
     """
     n = _clip_samples(clip_samples)
@@ -521,6 +521,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
         {
             **{c: pd.array(v, dtype="str") for c, v in lanes.codes().items()},
             "starttime": pd.to_datetime(lanes.start, unit="ns"),
+            "patch": lanes.patch,
             "flat_samples": np.array(flat, dtype=np.int64),
             "clipped": np.array([n > 0 and f >= n for f in flat], dtype=bool),
         }
@@ -1080,7 +1081,7 @@ def spectra(
     the first two letters of the channel code) are combined into one
     more spectrum (the root of the summed squares, channel ``<band><instrument>H``),
     the one `fit_spectra()` fits. Select the components to combine with
-    ``stream.select()`` first (SourceSpec's default combines all three).
+    `seis.Spool.select()` first (SourceSpec's default combines all three).
     A channel of which no record holds the pick is left out with a
     `MissingWaveformWarning`, and an instrument with a flat-topped (clipped)
     signal window with a `ClippedWarning` (`clipped_traces()`; check the raw records
@@ -1092,9 +1093,9 @@ def spectra(
         Events with picks.
     stream : obspy.Stream, Patch or Spool
         Ground motion in SI units (``motion``), the instrument response
-        removed (e.g. ``vel = st.remove_response(inv, output="VEL")``): a
-        stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
-        reads).
+        removed (e.g. ``spool.remove_response(inventory, output="VEL")``): a
+        `seis.Patch` or `seis.Spool`, or anything `seis.spool()` reads, such
+        as a stream.
     phase : str, optional
         ``"S"`` (default) or ``"P"``.
     window_length : float, optional
@@ -1139,7 +1140,7 @@ def spectra(
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4)
-    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> int(spec.combined.sum())
     4
     """
@@ -1610,7 +1611,7 @@ def fit_spectra(
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4, mw=3.0)
-    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
     >>> bool(abs(fits.mw.median() - 3.0) < 0.05)
     True
@@ -1789,7 +1790,7 @@ def averaged_fits(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=6, mw=3.0)
-    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
     >>> used = source.averaged_fits(fits)
     >>> counts = source.source_parameters(fits)
@@ -2068,8 +2069,8 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     contiguous segment gets its own row, with its start time. The units
     are those of the samples: displacement (m) gives PGD, velocity
     (m/s) PGV and acceleration (m/s²) PGA. Convert first (e.g.
-    ``acc = st.remove_response(inv, output="ACC")`` or
-    ``acc = vel.differentiate()``: seis methods return a new stream);
+    ``acc = spool.remove_response(inventory, "ACC")`` or
+    ``acc = velocity.differentiate("time")``);
     gmprocess and the USGS ShakeMap report PGA in %g and PGV in cm/s.
 
     Parameters
@@ -2084,8 +2085,9 @@ def peak_ground_motion(stream) -> pd.DataFrame:
         One row per contiguous segment (per trace without gaps, or per
         channel of each patch):
         ``network``, ``station``, ``location``, ``channel``, ``starttime``
-        (of the segment, ``datetime64[ns]``), ``peak`` and ``time`` (of
-        the peak, NaT for none).
+        (of the segment, ``datetime64[ns]``), ``patch`` (the place of the
+        row's patch in ``seis.spool(stream)``, from 0), ``peak`` and ``time``
+        (of the peak, NaT for none).
 
     Examples
     --------
@@ -2103,6 +2105,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
         {
             **lanes.codes(),
             "starttime": lanes.start.view("datetime64[ns]"),
+            "patch": lanes.patch,
             "peak": out["peak"],
             "time": lanes.times(out["index"]),
         }
@@ -2234,19 +2237,17 @@ def wood_anderson(stream, *, motion=None, clip_samples=None):
 
     Returns
     -------
-    Patch, Spool or seis.Stream
+    Patch or Spool
         Wood-Anderson displacement (m) with the coordinates of the input: a
-        patch for a patch, a spool for a spool or files, a `seis.Stream` for
-        ObsPy's traces. Flat-topped (clipped) records are left out with a
-        `ClippedWarning` (`clipped_traces()`; check the raw records too,
-        as removing the response hides most clipping), so
+        patch for a patch, else a spool. Flat-topped (clipped) records are
+        left out with a `ClippedWarning` (`clipped_traces()`; check the raw
+        records too, as removing the response hides most clipping), so
         `local_magnitudes()` uses none; a patch keeps its other channels.
     """
     params = {"motion": DEFAULTS.value("motion", motion)}
     _src.check_spectra_params(**params)
     clip = _clip_samples(clip_samples)
-    # (one of ObsPy's traces gives a stream too)
-    lanes = _lanes.lanes([stream] if hasattr(stream, "stats") else stream)
+    lanes = _lanes.lanes(stream)
     _check_motion(lanes, range(len(lanes)), motion)
     if clip:
         bad = np.array(_channel_flats(lanes), dtype=np.int64) >= clip
@@ -2374,7 +2375,7 @@ def local_magnitudes(
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4)
-    >>> wa = source.wood_anderson(data.stream)
+    >>> wa = source.wood_anderson(data.waveforms)
     >>> cat = source.local_magnitudes(data.catalog, data.inventory, wa)
     >>> cat[0].preferred_magnitude().magnitude_type
     'ML'

@@ -153,25 +153,14 @@ def test_wood_anderson_matches_obspy():
         pitsasim=False,
     )
     vel = source.wood_anderson(Stream([tr]))
-    assert vel[0].stats.station == "A" and vel[0].stats.sampling_rate == 50.0
-    np.testing.assert_allclose(vel[0].data, want, atol=1e-9 * np.abs(want).max())
+    (back,) = vel.to_obspy()
+    assert back.id == tr.id and back.stats.sampling_rate == 50.0
+    np.testing.assert_allclose(back.data, want, atol=1e-9 * np.abs(want).max())
     # Displacement input is differentiated first, acceleration integrated.
     disp = source.wood_anderson(Stream([tr]), motion="displacement")
     acc = source.wood_anderson(Stream([tr]), motion="acceleration")
     assert not np.allclose(disp[0].data, vel[0].data)
     assert not np.allclose(acc[0].data, vel[0].data)
-
-
-def test_wood_anderson_returns_seis_waveforms():
-    """ObsPy input gives a seis Stream, whose methods return new objects."""
-    import seis
-
-    tr = Trace(np.ones(100), header={"sampling_rate": 50.0})
-    wa = source.wood_anderson(Stream([tr]))
-    assert type(wa) is seis.Stream and type(wa[0]) is seis.Trace
-    before = wa[0].data.copy()
-    assert wa.detrend("constant") is not wa
-    np.testing.assert_array_equal(wa[0].data, before)
 
 
 def test_local_magnitudes_of_the_synthetic_catalog():
@@ -211,7 +200,7 @@ def test_local_magnitudes_of_the_synthetic_catalog():
     a = amps.iloc[0]
     tr = next(
         t
-        for t in wa.select(station=a.station, channel=a.channel)
+        for t in wa.to_obspy().select(station=a.station, channel=a.channel)
         if t.stats.starttime.ns <= pd.Timestamp(a.reference).value
         and t.stats.endtime.ns >= pd.Timestamp(a.reference).value
     )
@@ -223,7 +212,7 @@ def test_local_magnitudes_of_the_synthetic_catalog():
 def test_local_magnitudes_options_and_failures():
     d = dataset()
     wa = source.wood_anderson(d.stream)
-    st = Stream([tr for tr in wa if tr.stats.station != "S000"])
+    st = Stream([tr for tr in wa.to_obspy() if tr.stats.station != "S000"])
     with pytest.warns(MissingWaveformWarning, match="S000"):
         cat = source.local_magnitudes(
             d.catalog,
@@ -237,7 +226,8 @@ def test_local_magnitudes_options_and_failures():
     assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
     # Without horizontal channels no event gets an ML.
     with pytest.warns(MagnitudeFailedWarning):
-        out = source.local_magnitudes(d.catalog, d.inventory, wa.select(channel="HHZ"))
+        vertical = wa.select(seed_channel="HHZ")
+        out = source.local_magnitudes(d.catalog, d.inventory, vertical)
     assert not sum(len(ev.magnitudes) for ev in out)
     # The input (a catalog or tables) is not changed.
     tables = T.to_tables(d.catalog)
@@ -293,7 +283,7 @@ def test_peak_ground_motion_of_each_segment():
     tr = Trace(data, header={"channel": "HHZ", "sampling_rate": 1.0})
     out = source.peak_ground_motion(tr)
     start = tr.stats.starttime.ns
-    assert out.peak.tolist() == [4.0, 2.0]
+    assert out.peak.tolist() == [4.0, 2.0] and out.patch.tolist() == [0, 1]
     assert out.starttime.tolist() == [
         pd.Timestamp(start),
         pd.Timestamp(start + 4_000_000_000),
@@ -308,6 +298,7 @@ def test_peak_ground_motion_of_each_segment():
         "location",
         "channel",
         "starttime",
+        "patch",
         "peak",
         "time",
     ]
@@ -465,7 +456,7 @@ def test_records_without_samples_hide_no_others():
 
     for measure, stream in (
         (spectra, d.stream),
-        (amplitudes, source.wood_anderson(d.stream)),
+        (amplitudes, source.wood_anderson(d.stream).to_obspy()),
     ):
         expected = measure(stream)
         assert np.isfinite(expected).all()

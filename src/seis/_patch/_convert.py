@@ -1,5 +1,5 @@
-"""Patches from and to DASCore, xarray and ObsPy. DASCore and ObsPy are
-imported only here, where a conversion asks for them."""
+"""Patches of arrays, and from and to DASCore, xarray and ObsPy. DASCore and
+ObsPy are imported only here, where a conversion asks for them."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import numpy as np
 
 from seis._patch._coords import Coord, _of_grid, get_coord
 from seis._seis import patch as _bindings
+from seis.warnings import ChannelSkippedWarning
 
 #: ObsPy's name of each code and the coordinate that holds it, as the
 #: readers of miniSEED and SAC name them.
@@ -19,6 +20,9 @@ CODES = {
     "location": "location",
     "channel": "seed_channel",
 }
+
+#: The units of each motion of the ground, as patches state them.
+MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
 
 #: What says where `seis.waveform.trim_to()` cut a window: the coordinates of
 #: a patch, and the entries of ``stats.window`` of a trace.
@@ -51,6 +55,12 @@ def _kept(data) -> np.ndarray:
     native = data.dtype.newbyteorder("=")
     kept = data.dtype == native and not data.flags.writeable
     return data if kept else data.astype(native)
+
+
+def _stacked(rows) -> np.ndarray:
+    """The rows as one array: masked, which a patch refuses, where one is."""
+    masked = any(np.ma.isMaskedArray(row) for row in rows)
+    return (np.ma.stack if masked else np.stack)(rows)
 
 
 def to_dascore(patch):
@@ -140,8 +150,8 @@ def from_xarray(cls, array):
 
 
 def channels(patch, what: str):
-    """The samples of a patch as one row for each channel, the codes of each
-    row by ObsPy's names, and the evenly sampled time. ``what`` asks, in
+    """The codes of each channel of a patch by ObsPy's names, and the evenly
+    sampled time; `rows()` gives the samples of each. ``what`` asks, in
     errors."""
     others = tuple(dim for dim in patch.dims if dim != "time")
     if "time" not in patch.dims or len(others) > 1:
@@ -162,18 +172,22 @@ def channels(patch, what: str):
         raise ValueError(f"{what}: the time of the patch is not evenly sampled")
     if time.step_exact <= 0:
         raise ValueError(f"{what}: the times of the patch decrease")
-    rows = np.atleast_2d(patch.transpose(..., "time").data)
-    return rows, _bindings.read_codes(patch._raw), time
+    return _bindings.read_codes(patch._raw), time
+
+
+def rows(patch) -> np.ndarray:
+    """The samples of a patch, one row for each of its `channels()`."""
+    return np.atleast_2d(patch.transpose(..., "time").data)
 
 
 def start(time):
-    """The first of these times, as ObsPy's."""
-    return import_obspy().UTCDateTime(ns=int(time.values[0].astype("i8")))
+    """The first of these times, which do not decrease, as ObsPy's."""
+    return import_obspy().UTCDateTime(ns=int(time.min().astype("i8")))
 
 
 def to_obspy(patch):
     obspy = import_obspy()
-    rows, header, time = channels(patch, "to_obspy")
+    header, time = channels(patch, "to_obspy")
     header["sampling_rate"] = float(1 / time.step_exact)
     if len(time):
         header["starttime"] = start(time)
@@ -183,7 +197,7 @@ def to_obspy(patch):
             continue
         labels = coord.values
         if dim == "distance":
-            metres = _bindings.metres(coord.units)
+            metres = _bindings.scale(coord.units, "m")
             if metres is None:
                 raise ValueError(f"to_obspy: distance is in {coord.units}, no length")
             labels = labels * metres
@@ -197,7 +211,7 @@ def to_obspy(patch):
         windows = zip(times, *labels, strict=True)
         header["window"] = [dict(zip(names, w, strict=True)) for w in windows]
     traces = []
-    for k, row in enumerate(rows):
+    for k, row in enumerate(rows(patch)):
         own = {n: v[k] if isinstance(v, list) else v for n, v in header.items()}
         traces.append(obspy.Trace(data=np.array(row), header=own))
     return obspy.Stream(traces)
@@ -224,11 +238,56 @@ def _are_times(coord: Coord) -> bool:
     return coord.dtype.kind == "M" and not np.isnat(coord.values).any()
 
 
+def patches_of(cls, stream, skipped: list[str]) -> list:
+    """A patch for each trace of a stream (or a trace), or for each stretch
+    between the gaps (masked samples) of one, at the times of the trace. The
+    ids of log channels go to ``skipped``."""
+    obspy = import_obspy()
+    patches = []
+    for trace in [stream] if isinstance(stream, obspy.Trace) else stream:
+        if trace.data.dtype.kind in "SU" or trace.stats.sampling_rate == 0:
+            skipped.append(trace.id)
+            continue
+        samples, gappy = trace.data, np.ma.isMaskedArray(trace.data)
+        if gappy:
+            stats, trace = trace.stats, obspy.Trace(samples.data)
+            trace.stats = stats  # (a copy can round the rate in its last digit)
+        try:
+            patch = cls.from_obspy(trace)
+        except ValueError as e:
+            why = str(e).removeprefix("from_obspy: ")
+            raise ValueError(f"from_obspy: {trace.id}: {why}") from None
+        if not gappy:
+            patches.append(patch)
+            continue
+        for part in np.ma.flatnotmasked_contiguous(samples):
+            patches.append(patch.select(time=(part.start, part.stop), samples=True))
+    return patches
+
+
+def warn_skipped(skipped: list[str]) -> None:
+    """One warning for what `patches_of()` left out."""
+    if skipped:
+        from seis.core import _warn  # (it imports pandas)
+
+        _warn.warn_events(
+            ChannelSkippedWarning,
+            "left out: text, or a sampling rate of 0 Hz, as log channels have",
+            skipped,
+            noun="channel(s)",
+        )
+
+
 def from_obspy(cls, obj):
     obspy = import_obspy()
     traces = [obj] if isinstance(obj, obspy.Trace) else list(obj)
     if not traces:
         raise ValueError("from_obspy: the stream is empty")
+    if any(np.ma.isMaskedArray(trace.data) for trace in traces):
+        raise ValueError(
+            "from_obspy: a trace has gaps (masked samples); seis.Spool.from_obspy() "
+            "makes a patch of each part between them"
+        )
     first = traces[0].stats
     shared = _shared(traces[0])
     for trace in traces[1:]:
@@ -241,40 +300,30 @@ def from_obspy(cls, obj):
     if len(traces) == 1:
         data = _kept(traces[0].data)[np.newaxis]
     else:
-        masked = any(np.ma.isMaskedArray(trace.data) for trace in traces)
-        # (a patch refuses masked samples; np.stack would unmask them)
-        stack = np.ma.stack if masked else np.stack
-        data = stack([trace.data for trace in traces])
+        data = _stacked([trace.data for trace in traces])
     if data.dtype == bool:  # (of no patch: a trigger's 0 and 1)
         data = data.astype(np.uint8)
     if not 0 < first.sampling_rate < np.inf:
         raise ValueError(f"from_obspy: a sampling rate of {first.sampling_rate} Hz")
-    coords = {
-        "channel": np.arange(len(traces)),
-        "time": time_grid(first.starttime.ns, first.sampling_rate, first.npts),
-    }
-    codes = [[trace.stats[code] for code in CODES] for trace in traces]
-    if ids := _bindings.source_ids(codes):
-        coords["source_id"] = ("channel", ids)
-    for code, name in CODES.items():
-        coords[name] = ("channel", [trace.stats[code] for trace in traces])
+    coords, attrs = _recorded([[trace.stats[c] for c in CODES] for trace in traces])
     windows = [_window(trace.stats) for trace in traces]
     for name in windows[0]:
         labels = np.array([window[name] for window in windows])
-        units = "s" if name == "offset" else None
-        coords[name] = ("channel", get_coord(labels, units=units))
-    # as the miniSEED reader tags a patch
-    tag = ".".join((first.network, first.location, first.channel))
-    return cls(data, coords, ("channel", "time"), {"tag": tag})
+        coords[name] = get_coord(labels, units="s" if name == "offset" else None)
+    coords = {name: ("channel", labels) for name, labels in coords.items()}
+    time = time_grid(first.starttime.ns, first.sampling_rate, data.shape[1])
+    dims = {"channel": np.arange(len(traces)), "time": time}
+    return cls(data, coords | dims, ("channel", "time"), attrs)
 
 
 def _shared(trace) -> dict:
     """What the traces of one patch have in common. (ObsPy's times compare
-    equal within a microsecond, so the start is in nanoseconds.)"""
+    equal within a microsecond, so the start is in nanoseconds; and a trace
+    made with the header of another keeps the ``npts`` of that one.)"""
     return {
         "starttime": trace.stats.starttime.ns,
         "sampling_rate": trace.stats.sampling_rate,
-        "npts": trace.stats.npts,
+        "npts": len(trace.data),
         "dtype": trace.data.dtype,
         "window": list(_window(trace.stats)),
     }
@@ -289,3 +338,79 @@ def _window(stats) -> dict:
     ns = import_obspy().UTCDateTime(window["reference_time"]).ns
     labels = {n: window[n] for n in WINDOW if window.get(n) is not None}
     return labels | {"reference_time": np.datetime64(ns, "ns")}
+
+
+def _recorded(ids: list) -> tuple[dict, dict]:
+    """The coordinates along the channels, and the attrs, that the miniSEED
+    reader gives a patch of channels of these codes."""
+    coords = dict(zip(CODES.values(), map(list, zip(*ids, strict=True)), strict=True))
+    if sources := _bindings.source_ids(ids):
+        coords["source_id"] = sources
+    network, _, location, channel = ids[0]
+    return coords, {"tag": f"{network}.{location}.{channel}"}
+
+
+def from_timeseries(cls, data, start, step, units, channel, distance, coords):
+    several = isinstance(data, list | tuple) and len(data) and np.ndim(data[0])
+    data = _stacked(data) if several else np.asanyarray(data)
+    if data.ndim not in (1, 2):
+        raise ValueError(
+            f"data: {data.ndim} dimensions, not time alone or channels and time; "
+            "give their coordinates to seis.Patch(...)"
+        )
+    data = data[np.newaxis] if data.ndim == 1 else data
+    rows, count = data.shape
+    time = get_coord(start=start, step=step, shape=count)
+    if time.dtype.kind != "M":
+        raise ValueError(f"start: {start!r} is not a time")
+    if not (time.step_exact or 0) > 0:
+        raise ValueError(f"step: {step!r} is not above 0")
+    along = dict(coords or {})
+    if "time" in along:
+        raise ValueError("coords: the times are those of `start` and `step`")
+    if taken := sorted(along.keys() & {"channel", "distance"}):
+        raise ValueError(f"coords: {taken[0]} is an argument of its own")
+    along = {"distance": distance, **along}
+    along = {name: labels for name, labels in along.items() if labels is not None}
+    attrs = {} if units is None else {"data_units": str(units)}
+    # (each channel has a distance, which then tells the channels apart)
+    apart = channel is None and distance is not None and np.ndim(distance) > 0
+    on = "distance" if apart else "channel"
+    made = {name: _along(name, labels, rows) for name, labels in along.items()}
+    if on == "channel":
+        channel = np.arange(rows) if channel is None else np.atleast_1d(channel)
+        made["channel"] = _along("channel", channel, rows)
+        if ids := _ids(made["channel"]):
+            named, recorded = _recorded(ids)
+            if twice := sorted(named.keys() & along.keys()):
+                raise ValueError(f"{twice[0]}: the ids in `channel` state it already")
+            attrs |= recorded
+            made = made | named | {"channel": np.arange(rows)}
+    made = {name: (on, labels) for name, labels in made.items()}
+    return cls(data, made | {"time": time}, (on, "time"), attrs)
+
+
+def _along(name: str, labels, rows: int) -> Coord:
+    """The coordinate of the rows that an argument gives: a label for each or
+    one for all, distances in metres where they state no units."""
+    if hasattr(labels, "as_py"):  # (one label of Arrow's, as of a patch)
+        labels = labels.as_py()
+    coord = get_coord([labels] * rows if np.ndim(labels) == 0 else labels)
+    if coord.shape != (rows,):
+        raise ValueError(
+            f"{name}: labels of shape {coord.shape} for {rows} rows of samples; a row "
+            "is a channel, and time runs along it"
+        )
+    if name != "distance" or coord.units is not None:
+        return coord
+    if (grid := coord._raw.grid) is not None:  # (its step stays exact)
+        return _of_grid(grid, coord.dtype.str, "m")
+    return get_coord(coord.values, units="m")
+
+
+def _ids(channel: Coord) -> list[list[str]]:
+    """The codes of the channels' labels, none unless all are full ids."""
+    if not channel._raw.is_text:
+        return []
+    ids = [label.split(".") for label in channel.values.to_pylist()]
+    return ids if all(len(codes) == 4 for codes in ids) else []

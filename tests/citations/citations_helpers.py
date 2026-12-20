@@ -109,12 +109,12 @@ class Decorated:
 import seis
 from seis import pick as p
 
-trace: seis.Trace
+trace: seis.Patch
 q: object = seis.pick
 q.baer(1)
 a, (b, c) = seis.pick, (seis.waveform, 3)
 a.ar_aic(1)
-b.read(1)
+b.cluster(1)
 
 
 def early(flag, r=None):
@@ -125,9 +125,9 @@ def early(flag, r=None):
 
 
 match early:
-    case seis.Stream(stats={"a": seis.Trace}):
+    case seis.Spool(stats={"a": seis.Patch}):
         p = None
-    case 3.0 | seis.waveform.Trace:
+    case 3.0 | seis.waveform.CHANNELS:
         p = None
     case _:
         p = None
@@ -156,11 +156,11 @@ class Analysis:
 
 
 def generic[seis](x: seis) -> seis:
-    return seis.Stream
+    return seis.Spool
 
 
-type Alias[seis] = seis.Stream
-type Other = seis.Stream
+type Alias[seis] = seis.Spool
+type Other = seis.Spool
 
 
 def raises():
@@ -170,7 +170,7 @@ def raises():
     except ValueError:
         return z.baer(7)
     finally:
-        seis.read
+        seis.spool
 
 
 def loops():
@@ -206,7 +206,7 @@ import seis.locate.nonlinloc
 from seis import pick
 from seis.locate.nonlinloc import locate
 from seis.source.hash import *
-from seis.waveform import read as wread
+from seis.waveform import cluster as group
 
 from . import helpers
 
@@ -216,9 +216,9 @@ grids = seis.locate.nonlinloc.travel_time_grids
 picks = pick.filterpicker(None)
 located = locate(cat)
 table = takeoff_table(None)
-st = wread("x.mseed")
-st2 = seis.read("x.mseed").filter("bandpass", freqmin=1.0, freqmax=10.0)
-empty = seis.Stream()
+st = group("x.mseed")
+st2 = seis.spool("x.mseed").pass_filter(time=(1.0, 10.0))
+empty = seis.Spool()
 raw = obspy.read()
 alias = hypo
 alias.locate(None)

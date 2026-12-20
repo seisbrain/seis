@@ -94,6 +94,8 @@ class TestData:
     def test_masked_data_are_refused(self):
         with pytest.raises(ValueError, match="masked"):
             seis.Patch(np.ma.masked_less([1.0, 2.0], 1.5), {}, ("time",))
+        with pytest.raises(ValueError, match="masked"):
+            seis.Patch([np.ma.masked_less([1.0, 2.0], 1.5)], {}, ("channel", "time"))
 
     def test_lists_are_taken(self):
         assert seis.Patch([[1.0, 2.0]], {}, ("x", "time")).shape == (1, 2)
@@ -184,6 +186,27 @@ class TestMetadata:
         assert (new.attrs["gain"], new.attrs["tag"]) == (2.0, "other")
         assert "gain" not in patch.attrs
         assert np.shares_memory(new.data, patch.data)
+        # A code is a coordinate: an attr beside it would change nothing.
+        with pytest.raises(ValueError, match="station is a coordinate of channel,"):
+            patch.update_attrs(station="ABC", gain=2.0)
+
+    def test_update(self):
+        """Other samples under the same labels."""
+        patch = make_patch().update_attrs(data_units="m", data_id="a")
+        data = np.arange(1, 201).reshape(2, 100)
+        new = patch.update(data=data)
+        assert new.dtype == data.dtype and np.shares_memory(new.data, data)
+        assert new.coords == patch.coords and new.dims == patch.dims
+        # (two patches of one `data_id` are equal without reading them)
+        assert new != patch
+        assert new.attrs["data_units"] == "m" and "data_id" not in new.attrs
+        assert patch.update(patch.data.tolist()).dtype == "f8"
+        match = r"data: shape \(2, 99\) for a patch of \(2, 100\); give .*coordinates"
+        for wrong in (data[:, 1:], data[:, 1:].tolist()):
+            with pytest.raises(ValueError, match=match):
+                patch.update(wrong)
+        with pytest.raises(ValueError, match="masked"):
+            patch.update(np.ma.masked_less(data, 5))
 
     def test_repr(self):
         text = repr(make_patch())
@@ -530,6 +553,44 @@ class TestCoord:
         with pytest.raises(TypeError, match="no labels"):
             coord.max()
         assert pickle.loads(pickle.dumps(coord)) == coord
+
+    @pytest.mark.parametrize(
+        "coord",
+        [
+            lambda: seis.get_coord([1.0, 5.0, 6.0]),
+            lambda: seis.get_coord(np.array([1, 5, 6], "i4")),
+            lambda: seis.get_coord(np.array([1.5, 5.0, 6.0], "f4")),
+            lambda: seis.get_coord(np.array([1, 5, 6], "M8[s]")),
+            lambda: seis.get_coord(np.array([1, 5, 6], "m8[us]")),
+            lambda: seis.get_coord(start=START, step=0.01, shape=5),
+            lambda: seis.get_coord(start=0, step=1, shape=5),
+            lambda: seis.get_coord(shape=(2, 3)),
+        ],
+    )
+    def test_the_dtype_is_that_of_the_labels(self, coord):
+        coord = coord()
+        assert coord.dtype == coord.values.dtype
+
+    def test_labels_are_not_made_to_tell_of_them(self):
+        """There is no memory for these."""
+        time = seis.get_coord(start=START, step=0.001, shape=10**12)
+        assert time.dtype == "M8[ns]" and time.min() == START
+        assert "1000000000000" in repr(time) and time.evenly_sampled
+
+    def test_no_label_is_found_without_labels(self):
+        time = seis.get_coord(start="2024-01-01", step=0.01, shape=50)
+        patch = seis.Patch(np.zeros((3, 50)), {"time": time}, ("channel", "time"))
+        why = "channel has no labels: give positions with samples=True"
+        spool = seis.Spool([make_patch(), patch])
+        for held, values in ((patch, (0, (0, 1), "ANMO")), (spool, (0, "ANMO"))):
+            for value in values:
+                with pytest.raises(ValueError, match=why):
+                    held.select(channel=value)
+            for samples in (False, True):
+                with pytest.raises(ValueError, match="no labels, which correlate"):
+                    held.correlate(channel=0, samples=samples)
+        assert len(spool.select(channel=(0, 1))) == 1  # (what has none in it goes)
+        assert patch.select(channel=(0, 1), samples=True).shape == (1, 50)
 
     @pytest.mark.parametrize(
         "coord",

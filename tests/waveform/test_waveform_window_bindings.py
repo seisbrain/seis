@@ -7,6 +7,7 @@ import sys
 import warnings
 
 import numpy as np
+import obspy
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -14,7 +15,6 @@ from seis._seis import xcorr as _xcorr
 from seis._seis.common import _data_address
 from shared import fresh_value_error, run_with_threads
 
-import seis
 import seis.waveform as wf
 from seis.test import assert_runs_on_seis_pool
 from seis.warnings import MissingWindowWarning
@@ -147,14 +147,14 @@ def test_fuzz_streams(offsets, rate):
     """Streams of one or more traces, empty ones included: a Dataset back
     or ValueError, and windows of one sample (empty traces left out)."""
     traces = [
-        seis.Trace(
+        obspy.Trace(
             np.sin(np.arange(int(abs(o)) % 50) * 0.3 + o),
             header={"sampling_rate": rate if k else 100.0, "station": f"S{k}"},
         )
         for k, o in enumerate(offsets)
     ]
     try:
-        ds = wf.cluster(seis.Stream(traces), max_lag=0.05)
+        ds = wf.cluster(obspy.Stream(traces), max_lag=0.05)
     except ValueError as e:
         assert "sampling rate" in str(e)
         return
@@ -162,12 +162,13 @@ def test_fuzz_streams(offsets, rate):
     assert ds.linkage.shape == (max(len(traces) - 1, 0), 4)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", MissingWindowWarning)  # empty traces
-        out = wf.trim_to(seis.Stream(traces), ds, pre=0.0, post=0.0)
+        out = wf.trim_to(obspy.Stream(traces), ds, pre=0.0, post=0.0)
     # A trace not moved keeps its first sample; one moved, the sample
     # nearest its reference time, if inside.
     kept = iter(out)
     for tr, shift in zip(traces, ds.time_shift.values, strict=True):
-        k = int(np.floor(-shift * tr.stats.sampling_rate + 0.5))
+        ns = round(shift * 1e9)  # (as times hold it: half a sample is one then)
+        k = int(np.floor(-ns * tr.stats.sampling_rate / 1e9 + 0.5))
         if 0 <= k < len(tr.data):
             w = next(kept)
             assert w.data.tolist() == [[tr.data[k]]]

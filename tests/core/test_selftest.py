@@ -16,6 +16,7 @@ import pandas as pd
 import pytest
 from seis._seis.common import _testing
 
+import seis
 import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
@@ -158,18 +159,18 @@ def test_a_failed_shared_step_fails_only_its_users():
 
 
 def test_a_check_that_mutates_its_input_harms_no_other():
-    """A processing method broken to change its input in place, then fail,
-    leaves the shared example waveforms intact for the later checks."""
+    """A processing method broken to change its input in place, which the
+    samples of a patch refuse, leaves the shared example waveforms intact
+    for the later checks."""
 
     def broken(self, *args, **kwargs):
-        for tr in self:
-            tr.data[:] = 0.0
-        raise RuntimeError("filter is broken")
+        for patch in self:
+            patch.data[:] = 0.0
 
     failing = ["cross-correlation dt", "trim_to and cluster"]
     passing = ["spectra, Mw and fc", "ML and PGV"]
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(wf.Stream, "filter", broken)
+        mp.setattr(seis.Spool, "pass_filter", broken)
         mp.setattr(_selftest, "CHECKS", only(*failing, *passing))
         result = stest.test(verbose=False).set_index("check")
     assert (result.loc[failing, "status"] == "FAILED").all()
@@ -225,12 +226,12 @@ def test_a_relocation_that_does_not_move_fails():
 
 def test_nan_results_fail():
     def nan_filter(self, *args, **kwargs):
-        return wf.Stream(
-            [wf.Trace(np.full(tr.stats.npts, np.nan), tr.stats) for tr in self]
+        return seis.Spool(
+            seis.Patch(np.full(p.shape, np.nan), p.coords, p.dims) for p in self
         )
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(wf.Stream, "filter", nan_filter)
+        mp.setattr(seis.Spool, "pass_filter", nan_filter)
         mp.setattr(_selftest, "CHECKS", only("waveform processing"))
         result = stest.test(verbose=False)
     assert result["status"].tolist() == ["FAILED"]

@@ -328,9 +328,9 @@ warnings.simplefilter("ignore")
 from seis import source
 from source_helpers import dataset
 d = dataset()
-spec = source.spectra(d.catalog, d.stream)
+spec = source.spectra(d.catalog, d.waveforms)
 fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
-wa = source.wood_anderson(d.stream)
+wa = source.wood_anderson(d.waveforms)
 cat = source.local_magnitudes(d.catalog, d.inventory, wa)
 sys.stdout.buffer.write(pickle.dumps((
     spec.signal.values, fits.drop(columns=[]).to_numpy(dtype=object),
@@ -349,9 +349,9 @@ def test_runs_on_the_seis_pool():
         "from seis import source\n"
         "from source_helpers import dataset\n"
         "d = dataset()\n"
-        "spec = source.spectra(d.catalog, d.stream)\n"
+        "spec = source.spectra(d.catalog, d.waveforms)\n"
         "source.fit_spectra(d.catalog, d.inventory, d.model, spec)\n"
-        "wa = source.wood_anderson(d.stream)\n"
+        "wa = source.wood_anderson(d.waveforms)\n"
         "source.local_magnitudes(d.catalog, d.inventory, wa)\n"
-        "source.horizontal_peaks(d.stream)\n"
+        "source.horizontal_peaks(d.waveforms)\n"
     )

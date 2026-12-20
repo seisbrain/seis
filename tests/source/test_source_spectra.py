@@ -9,7 +9,8 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from obspy import Stream
+from obspy import Stream, Trace
+from shared import restated
 from source_helpers import FC, T_STAR, dataset, s_pick, s_spectra
 
 import seis
@@ -23,7 +24,6 @@ from seis.warnings import (
     MissingWaveformWarning,
     SpectrumSkippedWarning,
 )
-from seis.waveform import Trace
 
 
 def brune_displacement(f, m0_over_c, fc, t_star):
@@ -230,6 +230,7 @@ def test_clipped_traces():
         "location",
         "channel",
         "starttime",
+        "patch",
         "flat_samples",
         "clipped",
     ]
@@ -495,7 +496,9 @@ def _clips(stream) -> list[tuple[int, bool]]:
     traces and from patches; `wood_anderson()` leaves out the clipped."""
     table = source.clipped_traces(stream)
     spool = seis.spool(Stream(stream).split())
-    pd.testing.assert_frame_equal(source.clipped_traces(spool), table)
+    of_spool = source.clipped_traces(spool)
+    assert of_spool.patch.tolist() == list(range(len(spool)))
+    pd.testing.assert_frame_equal(of_spool.assign(patch=table.patch), table)
     kept = table.starttime[~table.clipped].astype("int64").tolist()
     for given in (stream, spool):
         with warnings.catch_warnings(record=True) as caught:
@@ -522,10 +525,10 @@ def test_full_scale_belongs_to_the_channel():
         assert not any(clipped for _, clipped in _clips([gappy]))
         # alone, without codes, or of another channel, it is judged by itself
         assert _clips([quiet])[0][1]
-        other = loud.replace_stats(channel="HHN")
+        other = restated(loud, channel="HHN")
         assert [clipped for _, clipped in _clips([quiet, other])] == [True, False]
         blank = [
-            tr.replace_stats(network="", station="", channel="") for tr in (quiet, loud)
+            restated(tr, network="", station="", channel="") for tr in (quiet, loud)
         ]
         assert [clipped for _, clipped in _clips(blank)] == [True, False]
 
@@ -544,7 +547,7 @@ def test_a_gap_divides_a_flat_top():
         # in any order, and of three records the two beside the gap
         first, last = Stream([gappy]).split()
         before = Trace(x[:500], dict(network="XX", station="A", channel="HHZ"))
-        before = before.replace_stats(starttime=first.stats.starttime - 1000)
+        before = restated(before, starttime=first.stats.starttime - 1000)
         found = _clips([last, before, first])
         assert found[::2] == [(14, True), (14, True)] and not found[1][1]
         # an overlap is no gap
@@ -554,7 +557,7 @@ def test_a_gap_divides_a_flat_top():
         for span in (slice(0, 3000), slice(3045, 3056), slice(3100, 6000)):
             mask[span] = False
         held = Trace(np.ma.masked_array(y, mask=mask), gappy.stats)
-        dead = Trace(np.zeros(50), gappy.stats).replace_stats(station="B")
+        dead = restated(Trace(np.zeros(50), gappy.stats), station="B")
         assert _clips([held, dead])[1::2] == [(11, True), (0, False)]
         assert not _clips([held])[0][1] and not _clips([held])[2][1]
 
@@ -628,7 +631,7 @@ def test_wood_anderson_leaves_out_clipped_traces():
         f"smallest value: clipped?) left out: XX.S001..HHZ at {start}Z, "
     )
     kept = [tr for tr, bad in zip(st, table.clipped, strict=True) if not bad]
-    assert [(tr.id, tr.stats.starttime) for tr in wa] == [
+    assert [(tr.id, tr.stats.starttime) for tr in wa.to_obspy()] == [
         (tr.id, tr.stats.starttime) for tr in kept
     ]
     assert len(source.wood_anderson(st, clip_samples=0)) == len(d.stream)

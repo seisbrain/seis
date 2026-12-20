@@ -1,16 +1,19 @@
-"""Waveform processing: `seis.Stream` methods against ObsPy's on the same
-streams (random walks at 100 Hz). ObsPy's methods change the stream in place,
-on a fresh copy made before each repetition (not timed); seis's return a
-new stream and leave the input unchanged. ``crates/seis-waveform/benches`` times
-more methods with these generators."""
+"""Waveform processing: the methods of `seis.Spool` against ObsPy's of the
+same steps, on the same random walks at 100 Hz. ObsPy's methods change the
+stream in place, on a fresh copy made before each repetition (not timed);
+seis's return a new spool and leave the input unchanged. Two steps do not do
+the same at the edges: `seis.Spool.pass_filter()` also pads the ends before it
+filters, and at a gap `seis.Spool.chunk()` keeps the pieces apart, where
+ObsPy's ``merge()`` joins them with masked samples."""
 
 from __future__ import annotations
 
 import numpy as np
 import obspy
 
-import seis.waveform as wf
+import seis
 from seis.benchmark._harness import Case
+from seis.benchmark._programs import _data
 
 TITLE = "Waveform"
 SHORT = "ObsPy"
@@ -21,8 +24,15 @@ METHODS = {
     "taper": "taper 5% hann",
     "filter": "filter bandpass zerophase",
     "integrate": "integrate",
-    "trim": "trim with padding",
     "merge": "merge (gaps, overlaps)",
+}
+#: The steps of `METHODS` on a spool, which may be computed when its samples are read.
+STEPS = {
+    "detrend": lambda spool: spool.detrend("time"),
+    "taper": lambda spool: spool.taper(time=0.05),
+    "filter": lambda spool: spool.pass_filter(time=(1.0, 10.0)),
+    "integrate": lambda spool: spool.integrate("time"),
+    "merge": lambda spool: spool.chunk(time=None),
 }
 CASES = {
     case: Case("traces", (1, 10, 100, 500), quick=(1, 10), realistic=100, label=name)
@@ -62,7 +72,7 @@ def pieces(st: obspy.Stream) -> obspy.Stream:
 
 
 def methods(st: obspy.Stream) -> dict[str, tuple[str, tuple, dict]]:
-    """Name to ``(method, args, kwargs)`` of the timed `Stream` methods."""
+    """Name to ``(method, args, kwargs)`` of the methods timed on ObsPy's stream."""
     t = st[0].stats.starttime
     end = st[0].stats.endtime
     return {
@@ -91,18 +101,16 @@ def setup(case, size):
     method, args, kwargs = methods(base)[METHODS[case]]
     if case == "merge":
         base = pieces(base)
-    return base, wf.from_obspy(base), method, args, kwargs
+    return seis.spool(base), base, method, args, kwargs
 
 
 def prepare(case, inputs, impl):
-    obspy_stream, seis_stream, method, args, kwargs = inputs
-    stream = seis_stream if impl == "seis" else obspy_stream.copy()
-    return stream, method, args, kwargs
+    spool, stream, *call = inputs
+    return spool if impl == "seis" else (stream.copy(), *call)
 
 
 def run_seis(case, inputs, threads):
-    stream, method, args, kwargs = inputs
-    getattr(stream, method)(*args, **kwargs)
+    _data.read_samples(STEPS[case](inputs))
 
 
 def run_original(case, inputs, threads):

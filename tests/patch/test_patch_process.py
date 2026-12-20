@@ -13,7 +13,7 @@ import obspy
 import pytest
 import scipy.signal as sig
 from obspy.core.inventory import PolynomialResponseStage, Response
-from patch_helpers import START, make_patch
+from patch_helpers import START, make_patch, verticals
 
 import seis
 import seis.warnings as sw
@@ -346,6 +346,25 @@ class TestTraceNames:
         for out in (single.tr.filter("lowpass", freq=5.0), single.tr.normalize()):
             assert out.dtype == "f4"
 
+    def test_sampling_rate(self):
+        patch = noise()
+        assert patch.tr.sampling_rate == patch.to_obspy()[0].stats.sampling_rate
+        for time, rate in (
+            (seis.get_coord(start=START, step=Fraction(1, 30), shape=2000), 30.0),
+            (seis.get_coord(start=0.0, step=0.5, shape=2000), 2.0),
+        ):
+            other = seis.Patch(patch.data, {"time": time}, ("channel", "time"))
+            assert other.tr.sampling_rate == rate
+        for time, message in (
+            (seis.get_coord(start=0.0, step=10.0, shape=3, units="ms"), "in ms, not"),
+            ([0.0, 1.0, 3.0], "not evenly spaced"),
+        ):
+            other = seis.Patch(np.zeros(3), {"time": time}, "time")
+            with pytest.raises(ValueError, match=f"^sampling_rate: .* {message}"):
+                _ = other.tr.sampling_rate
+        with pytest.raises(AttributeError, match=r"spool\[0\].tr.sampling_rate"):
+            _ = seis.spool(patch).tr.sampling_rate
+
     def test_the_integral_goes_on_after_a_gap(self):
         """Where ObsPy's is missing to the end."""
         data = np.ones(1000)
@@ -387,13 +406,6 @@ class TestTraceNames:
         assert repr(tr).startswith("<seis.Patch") and repr(tr).endswith(".tr")
 
 
-def verticals(inventory):
-    """The EHZ channels of BW.RJOB in ObsPy's example inventory, one for
-    each of its epochs."""
-    found = inventory.select(network="BW", station="RJOB", channel="EHZ")
-    return [channel for network in found for station in network for channel in station]
-
-
 def louder(channel, factor, **changes):
     """A copy of a channel whose instrument is ``factor`` times as
     sensitive."""
@@ -407,16 +419,13 @@ def louder(channel, factor, **changes):
 
 class TestRemoveResponse:
     @pytest.mark.parametrize("output", ["VEL", "DISP", "ACC", "DEF", "vel"])
-    def test_is_the_streams(self, output):
+    def test_is_obspys(self, output):
         stream, inventory = obspy.read(), seis.read_inventory()
         patch = seis.Patch.from_obspy(stream)
         options = {"pre_filt": (0.05, 0.1, 30, 35), "water_level": 40}
         out = patch.remove_response(inventory, output, **options)
-        expected = seis.waveform.from_obspy(stream).remove_response(
-            inventory, output, **options
-        )
-        for row, trace in zip(out.data, expected, strict=True):
-            np.testing.assert_array_equal(row, trace.data)
+        expected = stream.remove_response(inventory, output, **options)
+        close(out, [tr.data for tr in expected])
         units = {"VEL": "m/s", "DISP": "m", "ACC": "m/s^2", "DEF": None}
         units = units[output.upper()]
         if units is None:
@@ -457,7 +466,6 @@ class TestRemoveResponse:
 
     def test_options(self):
         patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
-        stream = seis.waveform.from_obspy(obspy.read())
         for options, units in (
             ({"zero_mean": False, "taper": False}, "m/s"),
             ({"taper_fraction": 0.2, "water_level": None}, "m/s"),
@@ -465,8 +473,8 @@ class TestRemoveResponse:
             ({"end_stage": 1, "hide_sensitivity_mismatch_warning": True}, ""),
         ):
             out = patch.remove_response(inventory, **options)
-            expected = stream.remove_response(inventory, **options)
-            np.testing.assert_array_equal(out.data[2], expected[2].data)
+            expected = obspy.read().remove_response(inventory, **options)
+            close(out, [tr.data for tr in expected])
             assert out.attrs["data_units"] == units
             assert out.attrs["data_type"] == ("velocity" if units else "")
 
@@ -516,6 +524,8 @@ class TestRemoveResponse:
             ("M/S**2", None),
             ("M/(S**2)", None),
             ("NM/S**2", None),
+            ("NM/(S**2)", None),
+            ("CM/SEC**2", None),
         ],
     )
     def test_units_of_ground_motion(self, units, metres):
@@ -531,9 +541,9 @@ class TestRemoveResponse:
         if metres:
             np.testing.assert_allclose(out.data, known * metres, rtol=1e-9)
 
-    @pytest.mark.parametrize("units", ["PA", "M/M", "NM/(S**2)", "CM/SEC**2"])
+    @pytest.mark.parametrize("units", ["PA", "M/M", "C"])
     def test_units_of_other_sensors(self, units):
-        """Neither ground motion nor units ObsPy does not scale are named."""
+        """The units of what is not ground motion are not named."""
         inventory = obspy.read_inventory()
         for channel in verticals(inventory):
             stages = channel.response.response_stages

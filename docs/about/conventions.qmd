@@ -11,7 +11,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Quantity | Unit | Applies to | Example | Code |
 |---|---|---|---|---|
 | Length: distance, depth, elevation, x, y, location error | m | keywords and `DEFAULTS`, catalogs and event tables, `_tables` and `_arrays` inputs and outputs, velocity models, grids, projections, file readers' results and writers' inputs | `hash.focal_mechanisms(..., max_distance=120000.0)` | |
-| Time, duration, travel time, period | s | everywhere outside catalog and table time columns ([Time](#time)) | `pick.trigger(st, "classic", sta=0.5, lta=10.0)` | |
+| Time, duration, travel time, period | s | everywhere outside catalog and table time columns ([Time](#time)) | `pick.trigger(waveforms, "classic", sta=0.5, lta=10.0)` | |
 | Velocity | m/s | velocity models (`vp`, `vs`), keywords | `velocity.layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])` | `seis.core.velocity.layered_model` |
 | Slowness, ray parameter | s/m (a ray parameter at the model's surface: TauP's s/rad divided by its radius) | keywords and arrays, `seis.taup`'s `ray_parameter` | | `seis.taup.travel_times_arrays` |
 | Density | kg/m³ | keywords | `source.fit_spectra(..., density=2700.0)` | |
@@ -20,7 +20,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Stress | Pa | stress drop | | `seis.source.source_parameters` |
 | Frequency | Hz | keywords and arrays | `freqmin=0.5` | |
 | Force | N | point forces | | |
-| Ground motion | m, m/s, m/s² | instrument-corrected traces and peak ground motion | `st = st.remove_response(inv, output="VEL")` (m/s) | `seis.source.peak_ground_motion` |
+| Ground motion | m, m/s, m/s² | instrument-corrected waveforms (the attr `data_units` of a patch) and peak ground motion | `velocity = patch.remove_response(inv, output="VEL")` (m/s) | `seis.source.peak_ground_motion` |
 | Angle | degrees | latitude, longitude, azimuth, takeoff, strike, dip, rake, plunge | `strike=30.0` | |
 | Magnitude, ratio, weight, correlation coefficient | dimensionless | | | |
 
@@ -70,7 +70,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 | Angle | Rule | Applies to | Example | Code |
 |---|---|---|---|---|
 | Azimuth | degrees clockwise from north, from the source (or point 1) toward the receiver (or point 2); in [0, 360) where seis computes it, as given where the user gave it; `gps2dist_azimuth`'s back azimuth is in [0, 360], as ObsPy's | arrivals' `azimuth`, keywords, arrays | a station due east is at 90 | `seis.core.geo.gps2dist_azimuth` |
-| Back azimuth | the azimuth from the receiver toward the source | `rotate("NE->RT", back_azimuth=...)`, picks' `backazimuth` | | `seis.core.geo.gps2dist_azimuth` |
+| Back azimuth | the azimuth from the receiver toward the source | picks' `backazimuth`, ObsPy's `rotate` | | `seis.core.geo.gps2dist_azimuth` |
 | Takeoff angle | degrees from the downward vertical at the source: 0 straight down, 90 horizontal, 180 straight up | arrivals' `takeoff_angle`, HASH's tables and arrays, `seis.taup` | a source directly below its station: 180 | `seis.core.traveltime.first_arrival` |
 | Takeoff azimuth | the azimuth in which the ray leaves the source, where it differs from the geographic one (3D models) | arrivals' `takeoff_azimuth` | | `seis.locate.nonlinloc.locate` |
 | Incidence angle | degrees from the vertical at the receiver: 0 for a ray arriving straight up from below, as TauP's | `seis.taup`'s `incidence_angle` | a ray arriving from straight below: 0 | `seis.taup.travel_times_arrays` |
@@ -82,9 +82,10 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 
 | Rule | Applies to | Example | Code |
 |---|---|---|---|
-| ZNE: Z up, N north, E east; channel codes end in their component letter (`HHZ`) | traces and `channel` codes | `st.select(component="Z")` | |
-| ZRT as ObsPy's `rotate("NE->RT")`: R horizontal, pointing away from the source; T 90° clockwise from R seen from above | rotated traces | a source due north: R points south, T west | `seis.Stream.rotate` (ObsPy's code) |
-| First-motion polarity: up on a Z trace is compression and `"positive"`, down `"negative"`, neither `"undecidable"` | picks' `polarity` (QuakeML), polarity pickers | `pick.polarity(st, picks)` writes `"positive"` for a first motion up | `seis.core.select.POLARITY_CODES` (`"positive"` 1, `"negative"` -1, `"undecidable"` and `""` 0) |
+| ZNE: Z up, N north, E east; channel codes end in their component letter (`HHZ`) | waveforms; `channel` codes in tables, `seed_channel` in patches | `spool.select(seed_channel="*Z")` | |
+| The orientation of a channel, as StationXML's: `azimuth`, degrees clockwise from north, and `dip`, degrees down from the horizontal, of the direction that gives positive counts | inventories, channel tables, `rotate("->ZNE", inventory=...)` | up is dip −90 (any azimuth), north azimuth 0 and dip 0 | `seis.core.stations.orientation_table` |
+| ZRT as ObsPy's `rotate("NE->RT")`: R horizontal, pointing away from the source; T 90° clockwise from R seen from above | rotated and synthetic waveforms | a source due north: R points south, T west | `seis.waveform.rotate`, `seis.greens.seismograms` |
+| First-motion polarity: up on a Z channel is compression and `"positive"`, down `"negative"`, neither `"undecidable"` | picks' `polarity` (QuakeML), polarity pickers | `pick.polarity(waveforms, picks)` writes `"positive"` for a first motion up | `seis.core.select.POLARITY_CODES` (`"positive"` 1, `"negative"` -1, `"undecidable"` and `""` 0) |
 
 ## Moment tensors and forces
 
@@ -110,11 +111,11 @@ The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points so
 |---|---|---|---|
 | UTC | every absolute time | | |
 | `obspy.UTCDateTime` | ObsPy catalogs and traces (`stats.starttime`) | `pick.time` | |
-| `datetime64[ns]`, timezone-naive UTC, NaT when missing | event tables and the tables seis builds; a file reader keeps a coarser unit where the file's dates need it (GrowClust's readers: `datetime64[us]`), and a column the caller passed in comes back as given | `tables.picks["time"]` | `seis.core.tables.EventTables` |
-| float seconds from a stated reference | arrays: the docstring names the reference (the epoch, 1970-01-01T00:00:00 UTC, an origin time, a trace's start) | `epoch_seconds(times)` | `seis.core.times.epoch_seconds` |
-| A sample's time | the first sample at `stats.starttime`, sample $k$ at `starttime + k * delta` (ObsPy's) | | `seis.Trace.times` |
+| `datetime64[ns]`, timezone-naive UTC, NaT when missing | event tables, the tables seis builds and the `time` of patches; a file reader keeps a coarser unit where the file's dates need it (GrowClust's readers: `datetime64[us]`), and a column the caller passed in comes back as given | `tables.picks["time"]` | `seis.core.tables.EventTables` |
+| float seconds from a stated reference | arrays: the docstring names the reference (the epoch, 1970-01-01T00:00:00 UTC, an origin time, a record's start) | `epoch_seconds(times)` | `seis.core.times.epoch_seconds` |
+| A sample's time | sample $k$ of a patch is at its start plus $k$ steps, the step an exact fraction of a second; the label in whole nanoseconds is rounded down (in a patch of an ObsPy trace to the nearest, as ObsPy has it) | at 3 Hz the samples are at 0, 0.333333333 and 0.666666666 s | `seis.get_coord`, `seis.Coord.step_exact` |
 | Epochs of networks, stations and channels | an epoch contains a time from its start up to, not including, its end: start ≤ t < end. The end is in it too where no other epoch of the same codes contains that time, so the last epoch keeps its end | where one epoch ends at midnight and the next starts then, midnight is in the next one | `seis.core.stations.StationLookup` |
-| Durations and windows | s, relative to the time they follow from | `pick.refine(st, picks, window=(1.0, 0.5))`: 1 s before to 0.5 s after each pick | |
+| Durations and windows | s, relative to the time they follow from | `pick.refine(waveforms, picks, window=(1.0, 0.5))`: 1 s before to 0.5 s after each pick | |
 
 ## Signs of derived quantities
 
@@ -124,6 +125,7 @@ The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points so
 | Differential time | event 1 − event 2: $\mathrm{dt} = (t^1_k - t^1_0) - (t^2_k - t^2_0)$, HypoDD's `DT = T1 - T2` | differential time tables (`dt`), GrowClust, HypoDD | `seis.locate.catalog_differential_times` |
 | Origin-time correction | subtracted from `dt` once, by the program that reads the table (the table keeps `dt` as given) | the `origin_time_correction` column | GrowClust, HypoDD |
 | Cross-correlation lag | the delay of waveform 2 behind waveform 1 at the correlation peak, positive when the second arrives later: the time to add to pick 2 to align it with pick 1, so that $\mathrm{dt} = T_1 - T_2 - \mathrm{lag}$ | `lag` of the correlation functions; of `wf.cluster`, the delay of trace `other` behind trace `trace` | `seis.waveform.correlation_differential_times` |
+| Lags that label samples | zero lag is where the label is 0; a label is a time difference or a number (s), positive where the channel is later than the source | a patch of correlation functions: the `lag_time` of `patch.correlate`, or a `time` without dates | `seis.Patch.correlate`, the dv/v functions |
 | dv/v | positive for a velocity increase, the current waves arriving earlier: stretching fits $u(t) = u_\mathrm{ref}(t\,(1 + \varepsilon))$ and reports dv/v $= \varepsilon$; a time shift (MWCS's and WCC's `delay`, DTW's `shift`) is positive when the current waveform arrives later, and those methods report dv/v $= -$ the slope of the shift with lag (the same as $\varepsilon$ for small changes) | `dvv` of every dv/v method | `seis.waveform.stretching`, `seis.waveform.mwcs`, `seis.waveform.wcc`, `seis.waveform.dtw` |
 | Station delay | added to the predicted travel time (the same as subtracted from the pick time); an arrival's `time_correction` is its delay | `delays=` of `hypo.locate` and `nll.locate`; Octo's station residuals | `seis.locate.hypoinverse.locate` |
 | Moment magnitude | $M_w = \tfrac{2}{3}(\log_{10} M_0 - 9.1)$, $M_0$ in N·m (IASPEI 2013's form of Hanks & Kanamori, 1979) | every Mw | `seis.source.moment_magnitude`, `seis.source.seismic_moment` |
@@ -156,13 +158,14 @@ The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/ma
 
 | Rule | Example | Code |
 |---|---|---|
-| No function changes its input, and there is no `inplace=` | `st = st.filter(...)` | |
-| Trace data is read-only and cannot be replaced (`tr.data = x` raises); new data makes a new trace. Trace stats are immutable | `tr = tr.replace_stats(station="ABC")`; `seis.Trace(data=x, header=tr.stats)` | `seis.Trace.replace_stats`, `seis.Trace` |
+| No function changes its input, and there is no `inplace=` | `band = patch.pass_filter(time=(1.0, 10.0))` | |
 | Every ObsPy catalog seis returns is frozen: `replace(**changes)` gives a changed copy sharing the rest, `substitute(old, new)` swaps one object for another in a `Catalog` or `Event`; `core.to_obspy` gives an ordinary, editable copy | `pick = pick.replace(time=pick.time + 0.1)` | `seis.core.to_catalog`, `seis.core.to_obspy` |
 | Event tables are immutable: a table is a fresh copy on every access, so editing it with pandas (`.loc`, new columns) leaves the tables as they were, and assigning one raises; `replace(**tables)` gives new tables with the tables named replaced and checked as the constructor does, and the others kept as far as the links allow. Objects inside cells are shared, as with any pandas copy | `tables = tables.replace(picks=tables.picks.assign(polarity=""))` | `seis.core.EventTables.replace` |
-| Not frozen: inventories (ObsPy's and `seis.Inventory`) and a stream's list of traces, `st.traces`, which ObsPy's own stream methods append to. No seis function changes them | | `seis.Inventory`, `seis.Stream` |
-| A `seis.Patch` has DASCore's names and semantics. It never changes, and its data and labels are read-only. It reads the array it is given where it lies, so that array must not be changed, resized or closed while a patch made from it is in use | `patch = patch.select(time=(t1, t2))` | `seis.Patch` |
+| Not frozen: inventories (ObsPy's and `seis.Inventory`). No seis function changes them | | `seis.Inventory` |
+| A `seis.Patch` has DASCore's names and semantics. It never changes, and its data and labels are read-only. It reads the array it is given where it lies, so that array must not be changed, resized or closed while a patch made from it is in use. `update(data=x)` gives a patch of other samples with the same labels | `patch = patch.update(data=2 * patch.data)` | `seis.Patch`, `seis.Patch.update` |
 | A patch of seismic channels has the dimensions `channel` and `time`, and the codes as the text coordinates `network`, `station`, `location` and `seed_channel` along `channel`, as miniSEED files are read. Times are `datetime64[ns]` (UTC), where a sample falls between nanoseconds the one before it (in a patch of an ObsPy trace the nearest, as ObsPy has it); text comes back as pyarrow strings, units are text (`data_units` for the samples), and a number in other units than the coordinate's is a pair with them, as `(2.0, "s")` | `patch.select(station="ANMO")` | `seis.Patch.from_obspy`, `seis.spool` |
+| A function of waveforms takes whatever `seis.spool()` reads: a patch, a spool, the path of a file, ObsPy's traces and streams, DASCore's patches and spools. One that gives samples for samples gives a patch for a patch and a spool for everything else, ObsPy's streams too; `wf.trim_to`, whose patches are windows, and `pick.model_characteristic`, whose channels are the model's outputs, give a spool for a patch too | `pick.filterpicker("day.mseed")` | `seis.spool` |
+| A patch is one contiguous record: a gap separates two patches, and no sample is masked or stands for a missing one. `seis.spool()`, and so every function of waveforms, divides ObsPy's traces at their masked samples into a patch for each stretch between them; a column `patch` counts these patches. `seis.Patch.from_obspy()`, which gives one patch, refuses them. A result for each record has a row, or a patch, for each stretch between gaps | `source.peak_ground_motion(spool)` | `seis.Spool.chunk` |
 | A function's return kind never depends on a keyword: the catalog functions return the input's kind, and a different result is a different function | `nll.locate_arrays(..., keep_scatter=True)`, not `nll.locate(..., output="arrays")` | |
 | Three layers: `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames (where the natural input is a table that is not a catalog), `<verb>_arrays` numpy arrays and returns numpy arrays (a dict of them for a table) | `relocate`, `relocate_tables`, `relocate_arrays` | |
 | Keywords are flat and keyword-only; `None` takes the default in `DEFAULTS` | `hash.DEFAULTS["n_trials"]` | |

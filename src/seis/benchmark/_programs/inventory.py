@@ -19,7 +19,6 @@ import obspy
 from obspy.core.inventory import Channel, Inventory, Network, Site, Station
 
 import seis
-import seis.waveform as wf
 from seis.benchmark._harness import Case
 from seis.benchmark._programs import _data
 
@@ -161,35 +160,33 @@ def _xml(size):
 def setup(case, size):
     if case == "remove_response":
         stream = response_stream(size, NPTS)
-        return response_inventory(size), stream, wf.from_obspy(stream)
+        return response_inventory(size), seis.spool(stream), stream
     path = _data.cached(f"inventory-xml-{size}", lambda: _xml(size))
-    channel = obspy.read_inventory(path).get_contents()["channels"][0]
-    return path, channel
+    trace = _trace(obspy.read_inventory(path).get_contents()["channels"][0])
+    return path, seis.spool(trace), trace
 
 
 def prepare(case, inputs, impl):
-    if case != "remove_response":
-        return inputs
-    inventory, obspy_stream, seis_stream = inputs
-    return inventory, (seis_stream if impl == "seis" else obspy_stream.copy())
+    inventory, spool, stream = inputs  # (or the path of one)
+    return inventory, (spool if impl == "seis" else stream.copy())
 
 
-def _first_removal(read, trace_class, path, channel):
+def _trace(channel) -> obspy.Trace:
     net, sta, loc, cha = channel.split(".")
     header = {"network": net, "station": sta, "location": loc, "channel": cha}
     header.update(sampling_rate=100.0, starttime=obspy.UTCDateTime(2021, 1, 1))
-    tr = trace_class(np.random.default_rng(0).standard_normal(6000), header=header)
-    tr.remove_response(read(path), **RESPONSE)
+    return obspy.Trace(np.random.default_rng(0).standard_normal(6000), header=header)
 
 
 def run_seis(case, inputs, threads):
     if case == "remove_response":
-        inventory, stream = inputs
-        stream.remove_response(inventory, **RESPONSE)
+        inventory, spool = inputs
+        _data.read_samples(spool.remove_response(inventory, **RESPONSE))
     elif case == "read":
         seis.read_inventory(inputs[0])
     else:
-        _first_removal(seis.read_inventory, seis.Trace, *inputs)
+        path, spool = inputs
+        _data.read_samples(spool.remove_response(seis.read_inventory(path), **RESPONSE))
 
 
 def run_original(case, inputs, threads):
@@ -199,4 +196,5 @@ def run_original(case, inputs, threads):
     elif case == "read":
         obspy.read_inventory(inputs[0])
     else:
-        _first_removal(obspy.read_inventory, obspy.Trace, *inputs)
+        path, trace = inputs
+        trace.remove_response(obspy.read_inventory(path), **RESPONSE)

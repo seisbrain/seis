@@ -14,8 +14,7 @@ import pandas as pd
 import xarray as xr
 from obspy.core.event import Event
 
-from seis._patch import Patch, Spool, get_coord
-from seis._patch._patch import channel_patch
+from seis._patch import Patch, Spool
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._lanes import MOTION
@@ -700,15 +699,13 @@ def seismograms(
     codes = table[["network", "station", "location"]].to_dict("records")
     channels = [prefix + name for name in components]
     return Spool(
-        channel_patch(
+        Patch.from_timeseries(
             out["data"][g, :, :n],
-            get_coord(
-                start=reference + float(out["start"][g]), step=step, shape=int(n)
-            ),
-            codes[g] | {"seed_channel": channels},
-            data_units=MOTION[quantity],
-            data_type=quantity,
-        )
+            start=reference + float(out["start"][g]),
+            step=step,
+            units=MOTION[quantity],
+            coords={"seed_channel": channels, **codes[g]},
+        ).update_attrs(data_type=quantity)
         for g, n in enumerate(out["n"])
     )
 
@@ -1191,6 +1188,6 @@ def point_traces(
     out = _greens().interpolate(sets, corner_set, corner_node, plan.weight, dt)
     names = MOMENT_COMPONENTS + FORCE_COMPONENTS
     start = obspy.UTCDateTime(0) + float(out["t0"])
-    labels = {"channel": [names[s] for s in out["slots"]]}
-    time = get_coord(start=start, step=dt, shape=out["data"].shape[-1])
-    return channel_patch(out["data"], time, labels, data_type="displacement")
+    channels = [names[s] for s in out["slots"]]
+    patch = Patch.from_timeseries(out["data"], start=start, step=dt, channel=channels)
+    return patch.update_attrs(data_type="displacement")

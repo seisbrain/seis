@@ -31,6 +31,7 @@ use pyo3::types::{PyDict, PyString, PyTuple};
 use crate::common::{Strings, detach_serial, functions, value_error, wanted_threads};
 use lanes::{read_codes, read_lanes};
 use process::PyStep;
+use spool::of_patch;
 use values::{Scalar, epoch_ns, raised, scalar_in};
 use write::PyWriter;
 
@@ -178,6 +179,12 @@ impl PyCoord {
         }
     }
 
+    /// The dtype of the labels, which are not made for it; None for text.
+    #[getter]
+    fn dtype(&self) -> Option<String> {
+        engine::descr(&self.coord)
+    }
+
     #[getter]
     fn evenly_sampled(&self) -> bool {
         engine::evenly_sampled(&self.coord)
@@ -237,15 +244,15 @@ pub(super) struct PyPatch {
     attrs: PyOnceLock<Py<PyAny>>,
 }
 
-impl PyPatch {
-    /// The refusal of the first units of the patch that the engine does not
-    /// read, which dasrust leaves to dascore.
-    fn unknown_units(&self) -> Option<PyErr> {
-        let data = match self.patch.attrs().get("data_units") {
+/// What Python raises where a step refuses a patch. Units that the engine
+/// does not read, which dasrust leaves to dascore, are named.
+fn refusal(patch: &Patch, error: Error) -> PyErr {
+    let unknown = || {
+        let data = match patch.attrs().get("data_units") {
             Some(Value::Str(units)) => Some(("data_units", &units[..])),
             _ => None,
         };
-        let along = self.patch.coordinates();
+        let along = patch.coordinates();
         let along = along.filter_map(|c| Some((c.name(), c.units()?)));
         let mut stated = data.into_iter().chain(along);
         let (name, units) = stated.find(|(_, units)| !engine::reads(units))?;
@@ -256,7 +263,20 @@ impl PyPatch {
         Some(value_error(format!(
             "{name}: the units {units:?} are not known{remedy}"
         )))
+    };
+    match &error {
+        Error::NeedsDascore { .. } => unknown().unwrap_or_else(|| raised(error)),
+        _ => raised(error),
     }
+}
+
+/// Why none of the labels of one of these names is found: it has none.
+fn blank(patch: &Patch, names: &[String]) -> Option<String> {
+    let blank = |name: &&String| patch.coordinate(name).is_ok_and(|c| c.is_blank());
+    let name = names.iter().find(blank)?;
+    Some(format!(
+        "{name} has no labels: give positions with samples=True"
+    ))
 }
 
 impl From<Patch> for PyPatch {
@@ -376,8 +396,11 @@ impl PyPatch {
             let queries = values::sample_queries(queries)?;
             detach_serial(py, |_| self.patch.iselect(&named(&queries)))
         } else {
-            let queries = values::patch_queries(queries, kind_of)?;
-            detach_serial(py, |_| self.patch.select(&named(&queries)))
+            let names: Vec<String> = queries.keys().extract()?;
+            let refuse = |error| blank(&self.patch, &names).map_or(error, value_error);
+            let queries = values::patch_queries(queries, kind_of).map_err(refuse)?;
+            let out = detach_serial(py, |_| self.patch.select(&named(&queries)));
+            return Ok(out.map_err(|error| refuse(raised(error)))?.into());
         };
         Ok(out.map_err(raised)?.into())
     }
@@ -392,10 +415,7 @@ impl PyPatch {
     /// What a processing step makes of the patch.
     fn run(&self, py: Python<'_>, step: &PyStep) -> PyResult<PyPatch> {
         let out = detach_serial(py, |_| step.run(&self.patch));
-        let out = out.map_err(|error| match &error {
-            Error::NeedsDascore { .. } => self.unknown_units().unwrap_or_else(|| raised(error)),
-            _ => raised(error),
-        });
+        let out = out.map_err(|error| refusal(&self.patch, error));
         Ok(out?.into())
     }
 
@@ -409,9 +429,10 @@ impl PyPatch {
         Ok(self.patch.update_attrs(changes).map_err(raised)?.into())
     }
 
-    fn load(&self, py: Python<'_>) -> PyResult<()> {
-        detach_serial(py, |_| self.patch.load()).map_err(raised)?;
-        Ok(())
+    /// The patch, its samples read or computed.
+    fn load(&self, py: Python<'_>) -> PyResult<PyPatch> {
+        let patch = detach_serial(py, |_| self.patch.load());
+        Ok(patch.map_err(raised)?.into())
     }
 
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
@@ -448,14 +469,17 @@ fn simplest_fraction(x: f64) -> PyResult<(i128, i128)> {
     found.ok_or_else(|| value_error(format!("{x} is no fraction")))
 }
 
-/// What turns a number of `units` into metres, None for units of no length.
+/// What turns a number of some units into one of others, None where they
+/// measure different things; a number without units is one of the others.
 #[pyfunction]
-fn metres(units: Option<&str>) -> Option<f64> {
-    engine::scale(units, Some("m"))
+fn scale(units: Option<&str>, to: &str) -> Option<f64> {
+    engine::scale(units, Some(to))
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; source_ids, same_units, simplest_fraction, metres, read_codes, read_lanes);
+    functions!(
+        m; source_ids, same_units, simplest_fraction, scale, read_codes, read_lanes, of_patch
+    );
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;
     m.add_class::<PyStep>()?;

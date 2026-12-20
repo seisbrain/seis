@@ -125,40 +125,7 @@ def _channel_rows(stations: StationsLike) -> pd.DataFrame:
         if table is not None:
             return table
     if is_inventory(stations):
-        rows = []
-        for net in stations:
-            for sta in net:
-                if not sta.channels:
-                    rows.append(
-                        (
-                            net.code,
-                            sta.code,
-                            "",
-                            "",
-                            sta.latitude,
-                            sta.longitude,
-                            sta.elevation,
-                            0.0,
-                            sta.start_date,
-                            sta.end_date,
-                        )
-                    )
-                for cha in sta.channels:
-                    rows.append(
-                        (
-                            net.code,
-                            sta.code,
-                            cha.location_code,
-                            cha.code,
-                            cha.latitude,
-                            cha.longitude,
-                            cha.elevation,
-                            cha.depth or 0.0,
-                            cha.start_date,
-                            cha.end_date,
-                        )
-                    )
-        df = pd.DataFrame(rows, columns=CHANNEL_COLUMNS)
+        df = _obspy_rows(stations)
     elif isinstance(stations, pd.DataFrame):
         require_columns(
             stations,
@@ -200,6 +167,48 @@ def _channel_rows(stations: StationsLike) -> pd.DataFrame:
             noun="channel(s)",
         )
     return df[~repeated]
+
+
+def _obspy_rows(inventory, more: tuple[str, ...] = ()) -> pd.DataFrame:
+    """The columns of `channel_table()` of an ObsPy inventory, and ``more``
+    attributes of its channels."""
+    rows = []
+    for net in inventory:
+        for sta in net:
+            # (a station without channels has one row, without their codes)
+            for cha in sta.channels or [None]:
+                of = sta if cha is None else cha
+                rows.append(
+                    (
+                        net.code,
+                        sta.code,
+                        "" if cha is None else cha.location_code,
+                        "" if cha is None else cha.code,
+                        of.latitude,
+                        of.longitude,
+                        of.elevation,
+                        getattr(of, "depth", None) or 0.0,
+                        of.start_date,
+                        of.end_date,
+                        *(getattr(of, name, None) for name in more),
+                    )
+                )
+    return pd.DataFrame(rows, columns=[*CHANNEL_COLUMNS, *more])
+
+
+def orientation_table(stations: StationsLike) -> pd.DataFrame:
+    """`channel_table()` with the ``azimuth`` (degrees clockwise from north)
+    and ``dip`` (degrees down from horizontal) of each channel, NaN where the
+    inventory has none."""
+    angles = ("azimuth", "dip")
+    if is_inventory(stations):
+        stations = _obspy_rows(stations, angles)
+    table = getattr(stations, "channels", stations)  # (a `seis.Inventory`)
+    require_columns(table, angles, "inventory")
+    assert isinstance(table, pd.DataFrame)
+    table = table.reset_index(drop=True)
+    rows = _channel_rows(table)
+    return rows.join(table[[*angles]].astype("float64")).reset_index(drop=True)
 
 
 def _after_range(value) -> bool:

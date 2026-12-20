@@ -403,6 +403,16 @@ def at_odds(drawn):
     False,
 )
 @example([("HHZ", 0, 45, 1.0), ("ELZ", 0, 101, 1.25)], 0, False)
+@example(
+    [
+        ("HHZ", 0, 1, 0.5),
+        ("HHZ", 91, 68, 2.0),
+        ("BHZ", 0, 46, 0.5),
+        ("ELZ", 0, 112, 0.5),
+    ],
+    0,
+    False,
+)
 @given(
     hs.lists(
         hs.tuples(
@@ -462,10 +472,13 @@ def test_one_instrument_at_each_time(drawn, blind, strict):
             # the model's rate may lie up to a sample later, within the record.
             at = np.maximum(at, np.roll(at, 3))
         assert (together[code] <= at).all()
-    # What nobody is read for is the rest of a record shorter than a window.
+    # What nobody is read for is the rest of a record shorter than a window. One
+    # whose samples are not the model's loses up to one of them at either end.
     sure = np.any([alone[code] for code in sound], axis=0)
     lost = sure & ~np.any([*together.values()], axis=0)
-    assert max((b - a for a, b in runs(lost)), default=0) <= 4 * (window + 2 * blind)
+    off = [1 / r for c, _, _, r in drawn if c[:2] in sound and r not in (1, 2)]
+    longest = window + 2 * blind + 2 * max(off, default=0)
+    assert max((b - a for a, b in runs(lost)), default=0) <= 4 * longest
 
 
 def runs(mask):

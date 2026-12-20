@@ -137,7 +137,7 @@ def _spectra(**changes):
     columns |= {f"{n}_offsets": np.zeros(1, INT) for n in (*names, "polynomial")}
     frequencies = changes.pop("frequencies", ONE)
     return _response.response_spectra(
-        {**columns, "input_units": [], **changes}, frequencies
+        {**columns, "input_units": [], "output_units": [], **changes}, frequencies
     )
 
 

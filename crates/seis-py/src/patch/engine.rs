@@ -281,6 +281,15 @@ pub(super) fn column(coord: &Coord) -> Result<(Column, Option<bool>)> {
     Ok((column.clone(), None))
 }
 
+/// The dtype of the labels that `column` gives of a coordinate, as numpy
+/// spells it; None for text.
+pub(super) fn descr(coord: &Coord) -> Option<String> {
+    Some(match coord.numeric()?.dtype.dtype {
+        DType::Time(unit) => DType::ns(unit.delta).descr(false),
+        ref dtype => dtype.descr(false),
+    })
+}
+
 /// Where a column's labels lie: the address of the first, the bytes
 /// between one and the next, and the numpy dtype (its `str`) of their
 /// bytes.

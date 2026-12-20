@@ -55,7 +55,8 @@ class Coord:
     @property
     def dtype(self):
         """The dtype of `values` (a pyarrow type for text)."""
-        return self.values.type if self._raw.is_text else self.values.dtype
+        numbers = self._raw.dtype
+        return self.values.type if numbers is None else np.dtype(numbers)
 
     @property
     def units(self) -> str | None:

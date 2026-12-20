@@ -1,8 +1,6 @@
 # Porting notes: ObsPy trace processing to Rust
 
-The originals are the trace and stream methods of ObsPy 1.5.2 (`obspy/core/trace.py`, `obspy/core/stream.py`, `obspy/signal/filter.py`, `obspy/signal/detrend.py`, `obspy/signal/invsim.py`; LGPL-3.0) and the SciPy and NumPy functions they call (`scipy.signal` filter design, `sosfilt`, `detrend` and windows, `scipy.integrate.cumulative_trapezoid`, `numpy.gradient`, `numpy.polyfit`; BSD-3-Clause). There is no compiled oracle: the differential tests run ObsPy itself on a copy of the same data.
-
-`butterworth::Filter`, the Butterworth filter that programs run inside (Green's functions, ISOLA), takes its design and recursion from dasrust. From ObsPy it has the zero-phase pass (forward, then backward, each from rest) and the high-pass for a band that reaches Nyquist.
+The originals are the trace and stream methods of ObsPy 1.5.2 (`obspy/core/trace.py`, `obspy/core/stream.py`, `obspy/signal/filter.py`, `obspy/signal/detrend.py`, `obspy/signal/invsim.py`; LGPL-3.0) and the SciPy and NumPy functions they call (`scipy.signal` filter design, `sosfilt`, `detrend` and windows, `scipy.integrate.cumulative_trapezoid`, `numpy.gradient`, `numpy.polyfit`; BSD-3-Clause). There is no compiled oracle: the differential tests run ObsPy itself on a copy of the same data. `butterworth::Filter`, the Butterworth filter that programs run inside (Green's functions, ISOLA), takes its design and recursion from dasrust. From ObsPy it has the zero-phase pass (forward, then backward, each from rest) and the high-pass for a band that reaches Nyquist.
 
 `seis.Trace` and `seis.Stream` subclass ObsPy's classes. The methods below are overridden; every other method is ObsPy's.
 

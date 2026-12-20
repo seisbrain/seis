@@ -368,9 +368,26 @@ version = "0.0.1"
 source = "git+https://github.com/DASDAE/dasrust?rev=826e44503bac65f7e9cd0b8e888b07400b3a5007#826e44503bac65f7e9cd0b8e888b07400b3a5007"
 dependencies = [
  "arrow-buffer",
- "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=26965d780fd8851a6347c3f0202ba6c3c01f4175)",
+ "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=826e44503bac65f7e9cd0b8e888b07400b3a5007)",
  "ndarray",
  "num-rational",
+]
+
+[[package]]
+name = "dasrust-core"
+version = "0.0.1"
+source = "git+https://github.com/DASDAE/dasrust?rev=7257beb39b89ece93986e20f204469562aa49c62#7257beb39b89ece93986e20f204469562aa49c62"
+dependencies = [
+ "arrow-buffer",
+ "blake2",
+ "chrono",
+ "libc",
+ "ndarray",
+ "num-integer",
+ "num-rational",
+ "num-traits",
+ "realfft",
+ "rustfft",
 ]
 
 [[package]]
@@ -393,23 +410,6 @@ dependencies = [
  "rayon",
  "realfft",
  "rustc-hash",
- "rustfft",
-]
-
-[[package]]
-name = "dasrust-core"
-version = "0.0.1"
-source = "git+https://github.com/DASDAE/dasrust?rev=7257beb39b89ece93986e20f204469562aa49c62#7257beb39b89ece93986e20f204469562aa49c62"
-dependencies = [
- "arrow-buffer",
- "blake2",
- "chrono",
- "libc",
- "ndarray",
- "num-integer",
- "num-rational",
- "num-traits",
- "realfft",
  "rustfft",
 ]
 
@@ -1579,7 +1579,7 @@ dependencies = [
  "arrow-data",
  "arrow-schema",
  "dasrust",
- "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=26965d780fd8851a6347c3f0202ba6c3c01f4175)",
+ "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=826e44503bac65f7e9cd0b8e888b07400b3a5007)",
  "libc",
  "mimalloc",
  "ndarray",

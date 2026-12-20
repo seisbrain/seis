@@ -1,12 +1,13 @@
 """
 seis without ObsPy: which modules may import it at their top, and an
-interpreter where ObsPy cannot be imported that reads QuakeML, runs programs on
-event tables and writes QuakeML.
+interpreter where ObsPy cannot be imported that reads QuakeML and StationXML,
+runs programs on the tables and writes QuakeML and StationXML.
 """
 
 from __future__ import annotations
 
 import ast
+import io
 import pickle
 import re
 import subprocess
@@ -130,7 +131,7 @@ from seis import citations, core, locate, taup
 
 tmp = Path(sys.argv[1])
 model = tmp / "model.csv"
-stations = sio.read_stations(tmp / "stations.csv")
+stations = sio.read_stations(tmp / "stations.xml")
 tables = sio.read_events(tmp / "events.xml")
 assert citations.of(hypo.locate)
 assert len(taup.travel_times(tables, stations, phases=["p", "P"]))
@@ -156,7 +157,7 @@ def test_programs_and_quakeml(tmp_path):
     half_space = core.velocity.layered_model([0.0], [6000.0], [3500.0])
     ex = examples.make_synthetic(model=half_space, n_events=8)
     sio.write_events(ex.catalog, tmp_path / "events.xml")
-    sio.write_stations(core.channel_table(ex.inventory), tmp_path / "stations.csv")
+    ex.inventory.write(tmp_path / "stations.xml", format="STATIONXML")
     sio.write_velocity_model(half_space, tmp_path / "model.csv")
     _blocked(PROGRAMS, str(tmp_path))
 
@@ -244,20 +245,39 @@ def test_unknown_formats():
 STATIONS = """
 from pathlib import Path
 
-import pandas as pd
-
 import seis.io as sio
 
 folder = Path(sys.argv[1])
-table = pd.read_pickle(folder / "table.pickle")
+table = sio.read_stations(folder / "in.xml")
 sio.write_stations(table, folder / "out.xml")
+table.to_pickle(folder / "table.pickle")
+for wrong in (b"<FDSNStationXML/>", folder):
+    try:
+        sio.read_stations(wrong, format="stationxml")
+    except ValueError as e:
+        print(e)
 """
 
 
 def test_station_tables(tmp_path):
-    table = core.channel_table(examples.load().inventory)
-    table.to_pickle(tmp_path / "table.pickle")
-    _blocked(STATIONS, str(tmp_path))
+    inventory = examples.load().inventory.copy()
+    channel = inventory[0][0][0]
+    channel.start_date = obspy.UTCDateTime("2020-01-01T04:30:00")
+    channel.end_date = obspy.UTCDateTime("2021-01-01T00:00:00.123456")
+    buf = io.BytesIO()
+    inventory.write(buf, format="STATIONXML")
+    zoned = buf.getvalue().replace(
+        b"2020-01-01T04:30:00.000000Z", b"2020-01-01T10:00:00+05:30"
+    )
+    assert b"+05:30" in zoned
+    (tmp_path / "in.xml").write_bytes(zoned)
+    errors = _blocked(STATIONS, str(tmp_path)).splitlines()
+    assert "ObsPy, which is not installed" in errors[0]
+    assert errors[1].endswith("is a directory, not a file")
+    table = core.channel_table(inventory)
+    assert table["start_date"][0] == pd.Timestamp("2020-01-01T04:30:00")
+    read = pd.read_pickle(tmp_path / "table.pickle")
+    pd.testing.assert_frame_equal(read, table)
     written = obspy.read_inventory(str(tmp_path / "out.xml"))
     pd.testing.assert_frame_equal(core.channel_table(written), table)
 

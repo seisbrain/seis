@@ -56,3 +56,5 @@ The reader checks well-formedness as lxml does for everything it reads or skips:
 ## Deviations
 
 None in values: a document is read either as ObsPy reads it or not at all. The differences of the lazy inventory (when warnings and errors about parts the reader does not keep are raised) are documented in `docs/about/inventory.qmd`.
+
+`seis.io.read_stations` reads the channel table from the document without ObsPy and checks less of it: a file without `Source` or `Created`, or with dates that the table does not hold and that are no times, gives its table, where ObsPy refuses the file. Times are read by `seis.core._utc.parse_utc`, so a date with a space instead of the `T` and a time zone (`2020-01-01 12:00:00-05:00`, which the schema does not allow) is read in its zone, where ObsPy gives no date (`crates/seis-quakeml/PORTING.md`).

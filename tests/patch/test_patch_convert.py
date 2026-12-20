@@ -139,8 +139,11 @@ class TestObsPy:
     def test_refusals(self):
         with pytest.raises(ValueError, match="at most one other"):
             seis.Patch(np.zeros((2, 2)), {}, ("x", "y")).to_obspy()
+        with pytest.raises(ValueError, match="numbers, not dates"):
+            seis.Patch(np.zeros(3), {"time": [0, 1, 2]}, "time").to_obspy()
+        uneven = START + np.array([0, 1, 5], "m8[s]")
         with pytest.raises(ValueError, match="not evenly sampled"):
-            seis.Patch(np.zeros(3), {"time": [0, 1, 5]}, "time").to_obspy()
+            seis.Patch(np.zeros(3), {"time": uneven}, "time").to_obspy()
         time = seis.get_coord(start=START, step=-0.5, shape=4)
         patch = seis.Patch(np.zeros(4), {"time": time}, "time")
         with pytest.raises(ValueError, match="decrease"):

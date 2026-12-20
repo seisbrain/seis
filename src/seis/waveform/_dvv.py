@@ -1,6 +1,6 @@
 """
 Relative velocity change (dv/v) by coda wave interferometry (the Rust crate
-``seis-dvv``): stretching, MWCS, WCC and DTW, each on traces and on
+``seis-dvv``): stretching, MWCS, WCC and DTW, each on waveforms and on
 arrays.
 """
 
@@ -9,12 +9,11 @@ from __future__ import annotations
 from types import MappingProxyType
 
 import numpy as np
-import obspy
 import pandas as pd
 
 from seis._seis import dvv as _dvv
 from seis.citations import cite
-from seis.core import _warn
+from seis.core import _lanes, _warn
 from seis.core._params import Defaults
 from seis.warnings import CycleSkippingWarning, DvvFailedWarning
 
@@ -108,10 +107,7 @@ def _warn_cycle_skipping(out: dict) -> None:
 
 def _start_lag(zero_lag, npts: int, sampling_rate: float) -> float:
     """The lag of a trace's first sample, from ``zero_lag``."""
-    if not (np.isfinite(sampling_rate) and sampling_rate > 0):
-        raise ValueError(
-            f"the reference's sampling rate must be positive, not {sampling_rate}"
-        )
+    assert 0 < sampling_rate < np.inf, sampling_rate  # what a lane has
     if isinstance(zero_lag, str):
         if zero_lag != "center":
             raise ValueError(
@@ -126,35 +122,32 @@ def _start_lag(zero_lag, npts: int, sampling_rate: float) -> float:
 
 
 def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
-    """The table of ``method`` for traces (see `stretching()`)."""
-    if not isinstance(reference, obspy.Trace):
-        raise ValueError(
-            f"reference must be an obspy Trace, not {type(reference).__name__}"
-        )
+    """The table of ``method`` for waveforms (see `stretching()`)."""
     if params.get("lag_window") is not None:
         params["lag_window"] = tuple(float(v) for v in params["lag_window"])
     _dvv.check_params(method, **params)
-    traces = [current] if isinstance(current, obspy.Trace) else list(current)
-    fs, npts = reference.stats.sampling_rate, reference.stats.npts
+    if isinstance(reference, np.ndarray) or isinstance(current, np.ndarray):
+        raise TypeError(
+            f"{method}: the waveforms are arrays: {method}_arrays() takes them"
+        )
+    one, lanes = _lanes.lanes(reference), _lanes.lanes(current)
+    if len(one) != 1:
+        raise ValueError(
+            f"reference must be one channel without gaps, not {len(one)} records"
+        )
+    fs, npts = float(one.rate[0]), int(one.npts[0])
     start_lag = _start_lag(zero_lag, npts, fs)
-    match = np.array(
-        [tr.stats.sampling_rate == fs and tr.stats.npts == npts for tr in traces],
-        dtype=bool,
-    )
-    data = np.empty((int(match.sum()), npts))
-    for row, k in enumerate(np.flatnonzero(match)):
-        data[row] = _unmasked(traces[k].data)
-    out = _arrays(method, reference.data, data, fs, start_lag, params, False)
+    match = _lanes.same_rate(lanes.rate, fs) & (lanes.npts == npts)
+    data = np.reshape(lanes.take(match).data, (int(match.sum()), npts))
+    out = _arrays(method, one.data[0], data, fs, start_lag, params, False)
     table = {
-        "seed_id": pd.array([tr.id for tr in traces], dtype="str"),
-        "starttime": pd.to_datetime(
-            [tr.stats.starttime.ns for tr in traces], unit="ns"
-        ).as_unit("ns"),
+        "seed_id": pd.array(lanes.ids, dtype="str"),
+        "starttime": lanes.start.view("datetime64[ns]"),
     }
     for name in _COLUMNS[method]:
         values = out[name]
         fill = _MISMATCH if name == "status" else (0 if name == "n_windows" else np.nan)
-        column = np.full(len(traces), fill, dtype=values.dtype)
+        column = np.full(len(lanes), fill, dtype=values.dtype)
         column[match] = values
         table[name] = column
     frame = pd.DataFrame(table)
@@ -280,12 +273,15 @@ def stretching(
 
     Parameters
     ----------
-    reference : obspy.Trace
-        The reference waveform: a stack of noise correlation functions or
-        a repeating event's coda, filtered to ``freqmin``-``freqmax``.
-    current : obspy.Trace or obspy.Stream or sequence of obspy.Trace
+    reference : obspy.Trace, Patch or Spool
+        The reference waveform, one channel without gaps: a stack of noise
+        correlation functions or a repeating event's coda, filtered to
+        ``freqmin``-``freqmax``. A trace, or a `seis.Patch` or `seis.Spool`
+        (anything `seis.spool()` reads).
+    current : obspy.Stream, Patch or Spool
         The current waveforms, prepared like the reference; each must have
         its sampling rate and number of samples (others get ``status`` 6).
+        A trace with gaps is split at them.
     zero_lag : float or str, default 0
         Where zero lag is in every trace: the time after its start (s;
         0 for codas cut at their origin times), or ``"center"``, its
@@ -313,12 +309,12 @@ def stretching(
     Returns
     -------
     pandas.DataFrame
-        One row per current trace: ``seed_id``, ``starttime``
-        (``datetime64[ns]``), ``dvv`` (a fraction, positive for faster
-        waves), ``dvv_error`` (the rms error of Weaver et al., 2011, eq.
-        20, from ``cc``, the band and the lag window), ``cc`` (the
-        correlation coefficient at the best stretch) and ``status``
-        (`DVV_STATUS`); NaN where ``status`` is not 0.
+        One row per current trace (or part between gaps): ``seed_id``,
+        ``starttime`` (``datetime64[ns]``), ``dvv`` (a fraction, positive for
+        faster waves), ``dvv_error`` (the rms error of Weaver et al., 2011, eq.
+        20, from ``cc``, the band and the lag window), ``cc`` (the correlation
+        coefficient at the best stretch) and ``status`` (`DVV_STATUS`); NaN
+        where ``status`` is not 0.
 
     Warns
     -----
@@ -487,9 +483,9 @@ def mwcs(
 
     Parameters
     ----------
-    reference : obspy.Trace
+    reference : obspy.Trace, Patch or Spool
         The reference waveform (see `stretching()`).
-    current : obspy.Trace or obspy.Stream or sequence of obspy.Trace
+    current : obspy.Stream, Patch or Spool
         The current waveforms (see `stretching()`).
     zero_lag : float or str, default 0
         Where zero lag is in every trace (see `stretching()`).
@@ -520,11 +516,11 @@ def mwcs(
     Returns
     -------
     pandas.DataFrame
-        One row per current trace: ``seed_id``, ``starttime``, ``dvv``,
-        ``dvv_error`` (the standard error of the slope), ``intercept`` (s,
-        the delay at zero lag), ``coherence`` (the mean of the fitted
-        windows), ``n_windows`` (fitted) and ``status`` (`DVV_STATUS`).
-        `mwcs_arrays()` also gives each window's delay.
+        One row per current trace (or part between gaps): ``seed_id``,
+        ``starttime``, ``dvv``, ``dvv_error`` (the standard error of the
+        slope), ``intercept`` (s, the delay at zero lag), ``coherence`` (the
+        mean of the fitted windows), ``n_windows`` (fitted) and ``status``
+        (`DVV_STATUS`). `mwcs_arrays()` also gives each window's delay.
 
     Warns
     -----
@@ -695,9 +691,9 @@ def wcc(
 
     Parameters
     ----------
-    reference : obspy.Trace
+    reference : obspy.Trace, Patch or Spool
         The reference waveform (see `stretching()`).
-    current : obspy.Trace or obspy.Stream or sequence of obspy.Trace
+    current : obspy.Stream, Patch or Spool
         The current waveforms (see `stretching()`).
     zero_lag : float or str, default 0
         Where zero lag is in every trace (see `stretching()`).
@@ -722,11 +718,12 @@ def wcc(
     Returns
     -------
     pandas.DataFrame
-        One row per current trace: ``seed_id``, ``starttime``, ``dvv``,
-        ``dvv_error`` (the standard error of the slope), ``intercept`` (s),
-        ``cc`` (the mean coefficient of the fitted windows), ``n_windows``
-        (fitted) and ``status`` (`DVV_STATUS`). `wcc_arrays()` also gives
-        each window's delay, coefficient and whether it was fitted.
+        One row per current trace (or part between gaps): ``seed_id``,
+        ``starttime``, ``dvv``, ``dvv_error`` (the standard error of the
+        slope), ``intercept`` (s), ``cc`` (the mean coefficient of the fitted
+        windows), ``n_windows`` (fitted) and ``status`` (`DVV_STATUS`).
+        `wcc_arrays()` also gives each window's delay, coefficient and whether
+        it was fitted.
 
     Warns
     -----
@@ -892,9 +889,9 @@ def dtw(
 
     Parameters
     ----------
-    reference : obspy.Trace
+    reference : obspy.Trace, Patch or Spool
         The reference waveform (see `stretching()`).
-    current : obspy.Trace or obspy.Stream or sequence of obspy.Trace
+    current : obspy.Stream, Patch or Spool
         The current waveforms (see `stretching()`).
     zero_lag : float or str, default 0
         Where zero lag is in every trace (see `stretching()`).
@@ -917,11 +914,11 @@ def dtw(
     Returns
     -------
     pandas.DataFrame
-        One row per current trace: ``seed_id``, ``starttime``, ``dvv``,
-        ``dvv_error`` (the standard error of the slope, which treats every
-        sample as independent), ``intercept`` (s), ``distance`` (the summed
-        squared difference along the path) and ``status`` (`DVV_STATUS`).
-        `dtw_arrays()` also gives the warping path.
+        One row per current trace (or part between gaps): ``seed_id``,
+        ``starttime``, ``dvv``, ``dvv_error`` (the standard error of the slope,
+        which treats every sample as independent), ``intercept`` (s),
+        ``distance`` (the summed squared difference along the path) and
+        ``status`` (`DVV_STATUS`). `dtw_arrays()` also gives the warping path.
 
     Warns
     -----

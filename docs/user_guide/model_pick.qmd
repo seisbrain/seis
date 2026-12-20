@@ -8,9 +8,10 @@ The weights are downloaded on first use (1 to 2 MB each, see [Weights](#weights)
 
 ## Pick, associate and locate
 
-`pick.model_pick(st, "phasenet")` returns a pick table that goes straight to Octo and a locator. The stream is raw waveforms at any sampling rate: the model filters it where its weights define a filter, resamples it to the model's rate, and cuts it into overlapping windows.
+`pick.model_pick(st, "phasenet")` returns a pick table that goes straight to Octo and a locator. The waveforms are raw, at any sampling rate: an ObsPy stream, a `seis.Patch`, a `seis.Spool` or the path of a file, such as `"day.mseed"`. The model filters them where its weights define a filter, resamples them to its rate, and cuts them into overlapping windows.
 
 ```python
+import seis
 import seis.associate.octo as octo
 import seis.locate.hypoinverse as hypo
 from seis import examples, pick
@@ -120,7 +121,25 @@ detections[["time", "end_time", "station", "strength"]].head(3)
 
 ## Probabilities
 
-`pick.model_characteristic` returns the model's probabilities as a Stream, one trace per instrument and output, named as SeisBench names them: `PhaseNet_P`, `PhaseNet_S`, `PhaseNet_N` (noise); `EQTransformer_P`, `EQTransformer_S`, `EQTransformer_Detection`.
+`pick.model_characteristic` returns the model's probabilities, named as SeisBench names them: `PhaseNet_P`, `PhaseNet_S`, `PhaseNet_N` (noise); `EQTransformer_P`, `EQTransformer_S`, `EQTransformer_Detection`. A patch, a spool or a file gives a `seis.Spool`, with a patch for each instrument and interval whose channels are the outputs:
+
+```python
+cf = pick.model_characteristic(seis.spool(st), "phasenet")
+print(cf[0])
+p = cf.select(seed_channel="PhaseNet_P", station="S000")
+```
+
+```
+<seis.Patch (channel: 3, time: 7499) float32>
+  channel: 3: 0, 1, 2
+  time: 7499: 2024-05-01T12:00:15.139474049 to 2024-05-01T12:01:30.119474049, step 0.01 s
+  seed_channel: 3: PhaseNet_N, PhaseNet_P, PhaseNet_S
+  network: 3: XX, XX, XX
+  station: 3: S000, S000, S000
+  location: 3: , ,
+```
+
+An ObsPy stream gives a stream, with a trace for each output:
 
 ```python
 cf = pick.model_characteristic(st, "phasenet")
@@ -141,6 +160,7 @@ Gaps split a trace; overlapping traces of one channel merge where their samples 
 - `ModelDataSkippedWarning`: parts shorter than the model's window (not annotated), and overlapping traces that disagree (left out).
 - `ModelPreprocessingWarning`: a band-pass that reaches a trace's Nyquist frequency (applied as a high-pass).
 - `ModelComponentsWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
+- `ChannelSkippedWarning`: channels without a channel code, whose component is not known (left out). Give a patch the coordinate `seed_channel`.
 
 By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. Pass `strict=True` to annotate only where every component is recorded.
 

@@ -436,3 +436,37 @@ def test_kagan_angle():
     assert np.isnan(source.kagan_angle(np.nan, 1.0, 1.0, 1.0, 1.0, 1.0))
     with pytest.raises(ValueError, match="broadcast"):
         source.kagan_angle(np.zeros(2), 0.0, 0.0, np.zeros(3), 0.0, 0.0)
+
+
+def test_records_without_samples_hide_no_others():
+    """A channel whose first record is empty (a file cut at a pick) is
+    measured on the record that has samples."""
+    d = dataset()
+    times = {
+        p.waveform_id.station_code: p.time
+        for p in to_obspy(d.catalog)[0].picks
+        if p.phase_hint == "S"
+    }
+    codes = ("network", "station", "location", "channel", "sampling_rate")
+    empty = [
+        Trace(
+            np.zeros(0),
+            {c: tr.stats[c] for c in codes} | {"starttime": times[tr.stats.station]},
+        )
+        for tr in d.stream
+    ]
+
+    def spectra(stream):
+        return source.spectra(d.catalog, stream)["signal"].to_numpy()
+
+    def amplitudes(stream):
+        out = source.local_magnitudes(d.catalog, d.inventory, stream)
+        return T.to_tables(out).amplitudes["generic_amplitude"].to_numpy()
+
+    for measure, stream in (
+        (spectra, d.stream),
+        (amplitudes, source.wood_anderson(d.stream)),
+    ):
+        expected = measure(stream)
+        assert np.isfinite(expected).all()
+        np.testing.assert_array_equal(measure(Stream([*empty, *stream])), expected)

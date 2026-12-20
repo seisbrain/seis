@@ -19,6 +19,7 @@ from seis import core, examples
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
 from seis.pick import seisbench
+from seis.warnings import ChannelSkippedWarning
 
 COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(seisbench.EXTRA_COLUMNS)
 T0 = UTCDateTime(2024, 1, 1)
@@ -216,8 +217,69 @@ def test_characteristic(fake_seisbench, stream):
     assert not np.shares_memory(given[0].data, stream[0].data)
     assert isinstance(cf, seis.Stream)
     assert cf[0].stats.channel == "PhaseNet_P"
-    with pytest.raises(TypeError, match="obspy Stream, not Trace"):
-        seisbench.characteristic(model, stream[0])
+    same = seisbench.characteristic(model, stream[0])
+    assert len(same) == 1 and isinstance(same, seis.Stream)
+
+
+def test_characteristic_of_patches(fake_seisbench, stream):
+    """The outputs of one instrument and interval are the channels of a
+    patch."""
+    model = Model()
+
+    def annotate(given, **kwargs):
+        assert type(given) is obspy.Stream and given[0].data.flags.writeable
+        out = obspy.Stream()
+        for name in ("PhaseNet_P", "PhaseNet_S"):
+            out += Model.annotate(model, given)
+            out[-1].stats.channel = name
+        return out
+
+    model.annotate = annotate
+    [cf] = seisbench.characteristic(model, seis.spool(stream))
+    assert cf.shape == (2, 500)
+    assert cf.get_array("seed_channel").to_pylist() == ["PhaseNet_P", "PhaseNet_S"]
+    assert cf.get_array("station").to_pylist() == ["A", "A"]
+    np.testing.assert_array_equal(cf.data[0], np.linspace(0, 1, 500, dtype="f4"))
+    with pytest.raises(TypeError):
+        seisbench.characteristic(model, np.zeros(3))
+
+
+def test_waveforms_without_samples(fake_seisbench, stream):
+    """Nothing to give a model: an empty result, as of seis's own models."""
+    patch = seis.Patch.from_obspy(stream[:1])
+    nothing = patch.select(time=("2030-01-01", "2030-01-02"))
+    assert nothing.shape == (1, 0)
+    for given in (nothing, seis.spool([nothing]), obspy.Stream()):
+        model = Model(picks=[])
+        assert seisbench.pick(model, given).empty
+        assert not len(seisbench.characteristic(model, given))
+        assert [len(args[1]) for args in model.calls] == [0, 0]
+
+
+def test_masked_samples_split_a_trace(fake_seisbench, stream):
+    """SeisBench reads what is under a mask."""
+    tr = stream[0]
+    data = np.ma.masked_array(tr.data, np.zeros(len(tr), bool))
+    data[100:200] = np.ma.masked
+    model = Model(picks=[])
+    seisbench.pick(model, obspy.Trace(data, tr.stats))
+    [(_, given, *_)] = model.calls
+    assert [len(one) for one in given] == [100, len(tr) - 200]
+
+
+def test_channels_of_a_patch(fake_seisbench, stream):
+    """Those a model cannot tell apart are refused or left out."""
+    two = seis.Patch.from_obspy([stream[0], stream[0]])
+    bare = seis.spool(stream)[0]
+    time = {"time": bare.get_coord("time")}
+    bare = seis.Patch(bare.data, time, bare.dims)
+    for function in (seisbench.pick, seisbench.characteristic):
+        with pytest.raises(ValueError, match="several channels of a patch"):
+            function(Model(picks=[]), two)
+        model = Model(picks=[])
+        with pytest.warns(ChannelSkippedWarning, match="1 channel"):
+            function(model, bare)
+        assert len(model.calls[0][1]) == 0
 
 
 def test_pick(fake_seisbench, stream):

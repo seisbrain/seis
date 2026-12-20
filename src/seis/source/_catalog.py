@@ -1,6 +1,6 @@
 """
-Inputs of `seis.source` from event tables and streams, and its result
-rows, all in SI base units.
+Inputs of `seis.source` from event tables, and its result rows, all in SI
+base units.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy import Trace
 
 from seis.core import _warn
 from seis.core import tables as T
@@ -42,11 +41,6 @@ def checked_model(velocity_model) -> xr.Dataset:
         only_1d="use a 1D model of the source region",
     )
     return check_layered_model(model)
-
-
-def data(tr: Trace) -> np.ndarray:
-    """A trace's samples as float64 (not copied when already float64)."""
-    return np.ascontiguousarray(tr.data, dtype=np.float64)
 
 
 def origins(tables: T.EventTables) -> pd.DataFrame:
@@ -86,34 +80,6 @@ def station_picks(tables: T.EventTables) -> pd.DataFrame:
         out[f"{phase.lower()}_time"] = merged["time"].to_numpy()
         out[f"{phase.lower()}_id"] = merged["resource_id"].fillna("").to_numpy()
     return out
-
-
-def stream_index(traces: list[Trace]) -> dict[tuple[str, str], list[int]]:
-    """Positions of the traces of each (network, station)."""
-    index: dict[tuple[str, str], list[int]] = {}
-    for i, tr in enumerate(traces):
-        index.setdefault((tr.stats.network, tr.stats.station), []).append(i)
-    return index
-
-
-def bounds_ns(tr: Trace) -> tuple[int, int]:
-    """First and last sample times of a trace (ns since 1970)."""
-    return tr.stats.starttime.ns, tr.stats.endtime.ns
-
-
-def covering(traces: list[Trace], positions: list[int], t_ns: int) -> list[int]:
-    """
-    One trace per channel among ``positions``: its first segment that
-    contains ``t_ns``, else its first segment.
-    """
-    chosen: dict[str, tuple[int, bool]] = {}
-    for i in positions:
-        start, end = bounds_ns(traces[i])
-        inside = start <= t_ns <= end
-        previous = chosen.get(traces[i].id)
-        if previous is None or (inside and not previous[1]):
-            chosen[traces[i].id] = (i, inside)
-    return [i for i, _ in chosen.values()]
 
 
 def warn_missing_waveforms(missing: list[str]) -> None:

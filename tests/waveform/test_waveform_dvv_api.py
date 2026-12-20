@@ -94,16 +94,14 @@ def test_zero_lag_after_the_start():
 
 def test_mismatched_and_bad_traces_warn_and_keep_their_rows():
     reference, current = examples.make_dvv_pair(dvv=[0.002, 0.002, 0.002, 0.002])
-    masked = np.ma.masked_array(
-        current[3].data, mask=np.zeros(len(current[3].data), bool)
-    )
-    masked.mask[50] = True
+    bad = np.array(current[3].data)
+    bad[50] = np.nan
     current = wf.Stream(
         [
             current[0],
             current[1].replace_stats(sampling_rate=40.0),
             wf.Trace(current[2].data[:-1], current[2].stats),
-            wf.Trace(masked, current[3].stats),
+            wf.Trace(bad, current[3].stats),
         ]
     )
     with pytest.warns(
@@ -127,14 +125,18 @@ def test_a_single_trace_and_an_empty_stream():
 
 def test_errors():
     reference, current = examples.make_dvv_pair(dvv=0.001)
-    with pytest.raises(ValueError, match="reference must be an obspy Trace"):
-        wf.wcc(reference.data, current, lag_window=(10.0, 60.0), window_length=10.0)
+    for given in ((reference.data, current), (reference, current[0].data)):
+        with pytest.raises(TypeError, match=r"arrays: wcc_arrays\(\) takes them"):
+            wf.wcc(*given, lag_window=(10.0, 60.0), window_length=10.0)
+    for given in ([reference, reference], []):
+        with pytest.raises(ValueError, match=f"gaps, not {len(given)} records"):
+            wf.wcc(given, current, lag_window=(10.0, 60.0), window_length=10.0)
     with pytest.raises(ValueError, match="zero_lag must be"):
         _run("wcc", reference, current, zero_lag="middle")
     with pytest.raises(ValueError, match="zero_lag must be finite"):
         _run("wcc", reference, current, zero_lag=np.nan)
     still = reference.replace_stats(sampling_rate=0.0)
-    with pytest.raises(ValueError, match="sampling rate must be positive"):
+    with pytest.raises(ValueError, match=r"a sampling rate of 0\.0 Hz"):
         _run("wcc", still, current, zero_lag="center")
     with pytest.raises(ValueError, match="n_stretch must be in"):
         _run("stretching", reference, current, n_stretch=2**61)

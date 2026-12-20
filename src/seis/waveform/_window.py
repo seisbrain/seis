@@ -1,33 +1,31 @@
 """
-Clustering of a stream's traces by waveform similarity (`cluster()`, in
-the Rust crate ``seis-xcorr``) and cutting of windows around a reference
-time of each trace: a pick or a clustering (`trim_to()`).
+Clustering of waveforms by similarity (`cluster()`, in the Rust crate
+``seis-xcorr``) and cutting of windows around a reference time of each
+trace: a pick or a clustering (`trim_to()`).
 """
 
 from __future__ import annotations
 
 import math
 import numbers
-from collections.abc import Mapping
 from fractions import Fraction
 from types import MappingProxyType
 
 import numpy as np
-import obspy
 import pandas as pd
 import xarray as xr
-from obspy import UTCDateTime
-from obspy.core.util import AttribDict
 
+from seis._patch import Patch, Spool, get_coord
+from seis._patch._convert import WINDOW
+from seis._seis import patch as _patch
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import _warn
+from seis.core import _lanes, _warn
 from seis.core._checks import require_columns
 from seis.core._params import Defaults
 from seis.core.select import phase_kind, phase_picks
 from seis.core.tables import conform, to_tables
 from seis.warnings import MissingWindowWarning
-from seis.waveform._core import Stream, _derive
 from seis.waveform._xcorr import _array_traces
 
 CLUSTER_DEFAULTS = Defaults(_xcorr.CLUSTER_DEFAULTS)
@@ -57,19 +55,18 @@ def _listed(ids: list[str]) -> str:
     )
 
 
-def _trace_list(stream) -> list[obspy.Trace]:
-    if isinstance(stream, obspy.Trace):
-        return [stream]
-    return list(stream)
-
-
-def _origin_ns(tr: obspy.Trace) -> int:
-    """The time origin of a trace for `cluster()`: the reference time of
-    the window `trim_to()` cut, else the start time."""
-    window = tr.stats.get("window")
-    if isinstance(window, Mapping) and "reference_time" in window:
-        return UTCDateTime(window["reference_time"]).ns
-    return tr.stats.starttime.ns
+def _origins(lanes: _lanes.Lanes) -> np.ndarray:
+    """The time origin (ns) of each lane for `cluster()`: the
+    ``reference_time`` of the window `trim_to()` cut, else the start."""
+    times = lanes.coordinate("reference_time")
+    out = lanes.start.copy()
+    for k, time in enumerate(times):
+        if time is None:
+            continue
+        if not isinstance(time, np.datetime64) or np.isnat(time):
+            raise ValueError(f"the reference_time of {lanes.ids[k]} is no time: {time}")
+        out[k] = time.astype("datetime64[ns]").astype(np.int64)
+    return out
 
 
 @cite("harris2006", "virtanen2020", "schaff2004", "cespedes1995")
@@ -184,7 +181,7 @@ def cluster(
     min_cc: float | None = None,
 ) -> xr.Dataset:
     r"""
-    Cluster a stream's traces by waveform similarity.
+    Cluster waveforms by similarity.
 
     Every pair of traces is cross-correlated, the traces are clustered by
     their correlation (a dendrogram), and the dendrogram is walked from the
@@ -194,13 +191,16 @@ def cluster(
 
     Parameters
     ----------
-    stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
-        The traces, of one sampling rate (any lengths). Each trace's times
-        count from its origin: the reference time of the window
-        `trim_to()` cut (``stats.window.reference_time``, the pick, say),
-        else its start time; so windows of different events, cut around
-        their picks, are compared pick to pick. Measured as given: filter
-        them first.
+    stream : obspy.Stream, Patch or Spool
+        The traces, of one sampling rate (any lengths): a stream, or a
+        `seis.Patch` or `seis.Spool` (anything `seis.spool()` reads), such as
+        the windows of `trim_to()`. A trace with gaps is split at them.
+        Each trace's times count from its origin: its coordinate
+        ``reference_time`` (the pick a window was cut around, say;
+        ``stats.window.reference_time`` of an ObsPy trace), else its start
+        time; so windows of different events, cut around their
+        picks, are compared pick to pick. Measured as given: filter them
+        first.
     max_lag : float, default 1.0
         Largest lag searched between two traces, either way (s), in whole
         samples from their relative position; the refined lag, which
@@ -263,8 +263,8 @@ def cluster(
     Raises
     ------
     ValueError
-        Traces of different sampling rates, masked (gappy) or non-finite
-        samples (both name the traces), invalid parameters, or more than
+        Traces of different sampling rates or with samples that are not
+        finite (both name the traces), invalid parameters, or more than
         ``CLUSTER_LIMITS["max_traces"]`` traces.
 
     See Also
@@ -325,30 +325,21 @@ def cluster(
     """
     params = CLUSTER_DEFAULTS.collect(locals(), tuple(CLUSTER_DEFAULTS))
     _xcorr.check_cluster_params(**params)
-    traces = _trace_list(stream)
-    rates = np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64)
-    other = [tr.id for tr, r in zip(traces, rates, strict=True) if r != rates[0]]
+    lanes = _lanes.lanes(stream)
+    ids, rates, n = lanes.ids, lanes.rate, len(lanes)
+    other = [ids[k] for k in np.flatnonzero(rates != rates[:1])]
     if other:
         raise ValueError(
-            f"the traces must share one sampling rate: {traces[0].id} has "
+            f"the traces must share one sampling rate: {ids[0]} has "
             f"{rates[0]} Hz, other rates in {_listed(other)}"
         )
-    bad = [
-        tr.id
-        for tr in traces
-        if np.ma.is_masked(tr.data) or not np.isfinite(np.ma.getdata(tr.data)).all()
-    ]
+    data = lanes.data
+    bad = [ids[k] for k in range(n) if not np.isfinite(data[k]).all()]
     if bad:
         raise ValueError(
-            f"masked (gaps) or non-finite samples in {_listed(bad)}; split, fill "
-            "or remove them first"
+            f"non-finite samples in {_listed(bad)}; fill or remove them first"
         )
-    n = len(traces)
-    starts = np.array([tr.stats.starttime.ns for tr in traces], dtype=np.int64)
-    origins = np.array([_origin_ns(tr) for tr in traces], dtype=np.int64)
-    data = [
-        np.ascontiguousarray(np.ma.getdata(tr.data), dtype=np.float64) for tr in traces
-    ]
+    starts, origins = lanes.start, _origins(lanes)
     out = cluster_arrays(data, rates, (starts - origins) / _NS, **params)
     shift_ns = np.round(out["shift"] * _NS).astype(np.int64)
     used = {**CLUSTER_DEFAULTS, **params}
@@ -367,7 +358,7 @@ def cluster(
         coords={
             "trace": np.arange(n),
             "other": np.arange(n),
-            "seed_id": ("trace", np.array([tr.id for tr in traces], dtype=object)),
+            "seed_id": ("trace", np.array(ids, dtype=object)),
             "starttime": ("trace", starts.astype("datetime64[ns]")),
             "step": np.arange(len(out["linkage"])),
             "entry": list(_LINKAGE_COLUMNS),
@@ -402,9 +393,9 @@ def _pick_table(picks, phase: str) -> pd.DataFrame:
     return out
 
 
-def _match(traces: list[obspy.Trace], picks: pd.DataFrame):
-    """The pick of each trace (a row of ``picks``, or -1) and the traces
-    with picks of several events."""
+def _match(lanes: _lanes.Lanes, picks: pd.DataFrame):
+    """The pick of each lane (a row of ``picks``, or -1) and the lanes with
+    picks of several events."""
     order = picks.sort_values("time", kind="stable")
     groups = {
         key: (g["time"].to_numpy(), g["p"].to_numpy())
@@ -414,30 +405,30 @@ def _match(traces: list[obspy.Trace], picks: pd.DataFrame):
     cha = picks["channel"].to_numpy(dtype=object)
     event = picks["event_id"].to_numpy(dtype=object)
     none = (np.zeros(0, np.int64), np.zeros(0, np.int64))
-    chosen = np.full(len(traces), -1, dtype=np.int64)
+    chosen = np.full(len(lanes), -1, dtype=np.int64)
     ambiguous = []
-    for k, tr in enumerate(traces):
-        s = tr.stats
-        times, rows = groups.get((s.network, s.station), none)
-        lo = np.searchsorted(times, s.starttime.ns, side="left")
-        hi = np.searchsorted(times, s.endtime.ns, side="right")
+    codes = zip(*lanes.codes().values(), strict=True)
+    for k, (network, station, location, channel) in enumerate(codes):
+        times, rows = groups.get((network, station), none)
+        lo = np.searchsorted(times, lanes.start[k], side="left")
+        hi = np.searchsorted(times, lanes.end[k], side="right")
         # In time order (table order on ties).
         found = [
             p
             for p in rows[lo:hi]
-            if (not loc[p] or loc[p] == s.location)
-            and (len(cha[p]) < 2 or cha[p][:2] == s.channel[:2])
+            if (not loc[p] or loc[p] == location)
+            and (len(cha[p]) < 2 or cha[p][:2] == channel[:2])
         ]
         if len({event[p] or f"#{p}" for p in found}) > 1:
             ambiguous.append(k)
         elif found:
-            exact = [p for p in found if loc[p] == s.location and cha[p] == s.channel]
+            exact = [p for p in found if loc[p] == location and cha[p] == channel]
             chosen[k] = (exact or found)[0]
     return chosen, ambiguous
 
 
-def _check_clustering(traces: list[obspy.Trace], ds: xr.Dataset) -> None:
-    """``ValueError`` unless ``ds`` is a clustering of ``traces``: its
+def _check_clustering(lanes: _lanes.Lanes, ds: xr.Dataset) -> None:
+    """``ValueError`` unless ``ds`` is a clustering of these lanes: its
     per-trace variables on ``trace``, as many traces, with the same ids,
     start times and sampling rate, in the same order, and valid reference
     times and shifts."""
@@ -453,26 +444,27 @@ def _check_clustering(traces: list[obspy.Trace], ds: xr.Dataset) -> None:
             f"references is not a wf.cluster Dataset: {', '.join(wrong)} not on "
             "the dimension trace alone"
         )
-    if len(traces) != ds.sizes["trace"]:
+    if len(lanes) != ds.sizes["trace"]:
         raise ValueError(
-            f"the stream has {len(traces)} traces but the clustering "
+            f"the stream has {len(lanes)} traces but the clustering "
             f"{ds.sizes['trace']}: pass the stream that was clustered"
         )
     ids = ds["seed_id"].values
-    starts = ds["starttime"].values.astype("datetime64[ns]").astype(np.int64)
-    rate = ds.attrs.get("sampling_rate")
-    for k, tr in enumerate(traces):
-        if tr.id != ids[k] or tr.stats.starttime.ns != starts[k]:
+    starts = ds["starttime"].values.astype("datetime64[ns]")
+    rate = ds.attrs.get("sampling_rate", np.nan)
+    for k, (name, start) in enumerate(
+        zip(lanes.ids, lanes.start.view("datetime64[ns]"), strict=True)
+    ):
+        if name != ids[k] or start != starts[k]:
             raise ValueError(
-                f"trace {k} is {tr.id} starting {tr.stats.starttime}, but the "
-                f"clustering's trace {k} is {ids[k]} starting "
-                f"{UTCDateTime(ns=int(starts[k]))}: pass the stream that was "
-                "clustered"
+                f"trace {k} is {name} starting {start}, but the clustering's "
+                f"trace {k} is {ids[k]} starting {starts[k]}: pass the stream "
+                "that was clustered"
             )
-        if tr.stats.sampling_rate != rate:
+        if not _lanes.same_rate(lanes.rate[k], rate):
             raise ValueError(
-                f"trace {k} ({tr.id}) has {tr.stats.sampling_rate} Hz but the "
-                f"clustering {rate} Hz: pass the stream that was clustered"
+                f"trace {k} ({name}) has {lanes.rate[k]} Hz but the clustering "
+                f"{rate} Hz: pass the stream that was clustered"
             )
     if np.isnat(ds["reference_time"].values).any():
         raise ValueError("the clustering has reference times that are not times")
@@ -480,49 +472,52 @@ def _check_clustering(traces: list[obspy.Trace], ds: xr.Dataset) -> None:
         raise ValueError("the clustering has time shifts that are not finite")
 
 
-def _window(
-    tr: obspy.Trace, ref_ns: int, pre_ns: int, post_ns: int, info: dict
-) -> obspy.Trace | None:
-    """``tr`` cut to the samples from the one nearest ``ref - pre`` (a tie
-    to the later), as many as ``(pre + post) * rate`` rounded half up, plus
-    one; None when they are not all in the trace. Exact: times in
-    nanoseconds, positions as fractions."""
-    import seis
+#: The coordinates `trim_to()` gives a window cut at a pick, or from a
+#: clustering: a patch with others of these names has them of its own.
+_AT_PICK = frozenset(WINDOW[:4])
+_OF_CLUSTER = frozenset({*WINDOW[:2], "cluster"})
 
-    rate = Fraction(tr.stats.sampling_rate)
-    start_ns = tr.stats.starttime.ns
+
+def _window(
+    lanes: _lanes.Lanes, k: int, ref_ns: int, pre_ns: int, post_ns: int, info: dict
+) -> Patch | None:
+    """
+    Lane ``k`` cut to the samples from the one nearest ``ref - pre`` (a tie
+    to the later), as many as ``(pre + post) * rate`` rounded half up, plus
+    one; None when they are not all in the lane. Exact: times in
+    nanoseconds, positions as fractions. ``info`` becomes coordinates, with
+    ``reference_time`` and ``offset``.
+    """
+    # (the rate meant: 1/3 Hz, not the float next to it)
+    rate = Fraction(*_patch.simplest_fraction(float(lanes.rate[k])))
     count = math.floor(Fraction(pre_ns + post_ns, _NS) * rate + Fraction(1, 2)) + 1
-    x = Fraction(ref_ns - pre_ns - start_ns, _NS) * rate
+    x = Fraction(ref_ns - pre_ns - int(lanes.start[k]), _NS) * rate
     first = math.floor(x + Fraction(1, 2))
-    if first < 0 or first + count > len(tr.data):
+    if first < 0 or first + count > lanes.npts[k]:
         return None
-    begin = UTCDateTime(
-        ns=start_ns + round(first * _NS / rate), precision=tr.stats.starttime.precision
+    cut = lanes.cut(k, first, count)
+    coords = {name: (cut.coords.dim_map[name], c) for name, c in cut.coords.items()}
+    (dim,) = [d for d in cut.dims if d != "time"]
+    # (a window of a window takes new ones, as does a trace, whose labels are
+    # those of its `stats.window`; `offset` is also a name for the distance
+    # from a source, and an attr goes before a coordinate in `Spool.select()`)
+    cut_before = lanes.of_traces or any(
+        w <= coords.keys() for w in (_AT_PICK, _OF_CLUSTER)
     )
-    reference = UTCDateTime(ns=ref_ns)
-    pre, post = pre_ns / _NS, post_ns / _NS
-    window = {
-        "reference_time": reference,
-        "pre": pre,
-        "post": post,
-        "offset": float((first - x) / rate),
-        **info,
+    own = {dim, *cut.attrs} | (set() if cut_before else coords.keys())
+    if taken := sorted(own.intersection(WINDOW)):
+        raise ValueError(
+            f"stream: {lanes.ids[k]} has its own {taken[0]!r}, a name that windows "
+            "keep for where they were cut; give it another name in a new patch, "
+            "seis.Patch(patch.data, coords, patch.dims, attrs)"
+        )
+    labels = {
+        "reference_time": np.array([ref_ns], dtype="datetime64[ns]"),
+        "offset": get_coord(np.array([float((first - x) / rate)]), units="s"),
+        **{name: [value] for name, value in info.items()},
     }
-    data = tr.data[first : first + count].copy()
-    out = _derive(tr, data, starttime=begin, window=AttribDict(window))
-    arguments = sorted(
-        f"{k}='{v}'" if isinstance(v, str) else f"{k}={v!r}"
-        for k, v in {
-            "pre": pre,
-            "post": post,
-            "reference_time": str(reference),
-            **info,
-        }.items()
-    )
-    out._internal_add_processing_info(
-        f"seis {seis.__version__}: trim_to({'::'.join(arguments)})"
-    )
-    return out
+    coords |= {name: ((dim,), label) for name, label in labels.items()}
+    return Patch(cut.data, coords, cut.dims, dict(cut.attrs))
 
 
 def trim_to(
@@ -532,7 +527,7 @@ def trim_to(
     pre: float,
     post: float,
     phase: str | None = None,
-) -> Stream:
+) -> Spool:
     """
     Cut each trace to a window around its reference time.
 
@@ -544,8 +539,10 @@ def trim_to(
 
     Parameters
     ----------
-    stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
-        The traces.
+    stream : obspy.Stream, Patch or Spool
+        The traces: a stream, or a `seis.Patch` or `seis.Spool` (anything
+        `seis.spool()` reads). A trace with gaps is split at them, and each
+        part is a trace here.
     references : Catalog, EventTables, pandas.DataFrame or xarray.Dataset
         Where each trace's reference time comes from:
 
@@ -573,14 +570,19 @@ def trim_to(
 
     Returns
     -------
-    Stream
-        The windows, in input order, each of ``floor((pre + post) *
-        sampling_rate + 0.5) + 1`` samples (copies). Each trace has
-        ``stats.window``: ``reference_time``, ``pre``, ``post`` and
+    Spool
+        The windows, a patch of one channel each, in input order, of
+        ``floor((pre + post) * sampling_rate + 0.5) + 1`` samples (copies).
+        Beside the coordinates of its trace each has ``reference_time``,
         ``offset`` (s, the window's start minus ``reference - pre``: the
-        rounding to the sample grid, within half a sample), with
-        ``pick_id`` and ``event_id`` for picks or ``cluster`` and
-        ``shift`` for a clustering, and entries in ``stats.processing``.
+        rounding to the sample grid, within half a sample), and ``pick_id``
+        and ``event_id`` for picks or ``cluster`` for a clustering:
+        ``windows.select(event_id=...)`` takes those of one event,
+        ``windows.select(cluster=(0, 0))`` those of one cluster (a number is
+        chosen by a range). Windows of windows keep the labels they had,
+        with new times. `seis.Spool.to_obspy()` puts the labels in
+        ``stats.window``, where the functions of seis find them in an ObsPy
+        stream.
 
     Raises
     ------
@@ -588,9 +590,10 @@ def trim_to(
         ``phase`` with a clustering.
     ValueError
         A phase other than P or S, a pick table without the columns, a
-        clustering of other traces (or not a clustering), a sampling rate
-        that is not positive, or ``pre``/``post`` not finite or summing to
-        less than 0.
+        clustering of other traces (or not a clustering), ``pre``/``post``
+        not finite or summing to less than 0, a patch with a dimension,
+        coordinate or attr of its own under one of the names above, or
+        picks on a patch in which several channels have the pick's codes.
 
     Warns
     -----
@@ -603,7 +606,7 @@ def trim_to(
     -----
     The window starts at the sample nearest ``reference - pre`` (a tie
     goes to the later one), so its start is within half a sample of the
-    time asked for (``stats.window.offset`` is the difference) and its end
+    time asked for (``offset`` is the difference) and its end
     within a sample of ``reference + post``; every window of a call at one
     sampling rate has the same number of samples. Times are taken to the
     nanosecond (``pre`` and ``post`` too), so the rounding is exact.
@@ -642,8 +645,9 @@ def trim_to(
                       "event_id": f"e{k}",
                       "time": pd.Timestamp(start) + pd.Timedelta(seconds=at)})
     windows = wf.trim_to(st, pd.DataFrame(picks), pre=1.0, post=2.0)
-    print([len(tr) for tr in windows])  # [301, 301]
-    print(windows[1].stats.starttime)  # 2024-02-01T00:00:02.500000Z
+    print([w.shape for w in windows])  # [(1, 301), (1, 301)]
+    print(windows[1].get_array("time")[0])  # 2024-02-01T00:00:02.500000000
+    print(windows[1].get_array("reference_time"))  # ['2024-02-01T00:00:03.500...']
     ```
     """
     for name, value in (("pre", pre), ("post", post)):
@@ -653,44 +657,34 @@ def trim_to(
     if pre + post < 0:
         raise ValueError(f"pre + post must not be negative, not {pre + post}")
     pre_ns, post_ns = round(float(pre) * _NS), round(float(post) * _NS)
-    traces = _trace_list(stream)
-    bad = [
-        tr.id
-        for tr in traces
-        if not (math.isfinite(tr.stats.sampling_rate) and tr.stats.sampling_rate > 0)
-    ]
-    if bad:
-        raise ValueError(
-            f"sampling rates must be positive and finite: not in {_listed(bad)}"
-        )
+    lanes = _lanes.lanes(stream)
     reasons: list[str] = []
-    windows: list[obspy.Trace | None] = [None] * len(traces)
+    windows: list[Patch | None] = [None] * len(lanes)
     if isinstance(references, xr.Dataset):
         if phase is not None:
             raise TypeError(
                 "trim_to: phase applies to picks, not to a wf.cluster Dataset"
             )
-        _check_clustering(traces, references)
+        _check_clustering(lanes, references)
         ref = references["reference_time"].values.astype("datetime64[ns]")
-        shift = references["time_shift"].values
-        labels = references["cluster"].values
-        for k, tr in enumerate(traces):
-            info = {"cluster": int(labels[k]), "shift": float(shift[k])}
+        for k, label in enumerate(references["cluster"].values):
             ref_ns = int(ref[k].astype(np.int64))
-            windows[k] = _window(tr, ref_ns, pre_ns, post_ns, info)
+            info = {"cluster": int(label)}
+            windows[k] = _window(lanes, k, ref_ns, pre_ns, post_ns, info)
         unreferenced: set[int] = set()
     else:
         phase = "P" if phase is None else phase
         if phase not in ("P", "S"):
             raise ValueError(f"phase must be 'P' or 'S', not {phase!r}")
         table = _pick_table(references, phase)
-        chosen, ambiguous = _match(traces, table)
+        chosen, ambiguous = _match(lanes, table)
+        lanes.check_codes(np.flatnonzero(chosen >= 0))
         times = table["time"].to_numpy()
-        for k in np.flatnonzero(chosen >= 0):
-            row = table.iloc[chosen[k]]
-            info = {"pick_id": row["resource_id"], "event_id": row["event_id"]}
-            ref_ns = int(times[chosen[k]])
-            windows[k] = _window(traces[k], ref_ns, pre_ns, post_ns, info)
+        picks, events = (table[c].to_numpy() for c in ("resource_id", "event_id"))
+        for k in np.flatnonzero(chosen >= 0).tolist():
+            p = chosen[k]
+            info = {"pick_id": picks[p], "event_id": events[p]}
+            windows[k] = _window(lanes, k, int(times[p]), pre_ns, post_ns, info)
         missing = int(np.sum(chosen < 0)) - len(ambiguous)
         reasons += [
             f"{missing} without a {phase} pick in their time span",
@@ -703,11 +697,11 @@ def trim_to(
     _warn.warn_events(
         MissingWindowWarning,
         f"left out ({'; '.join(r for r in reasons if not r.startswith('0 '))})",
-        [traces[k].id for k in dropped],
+        [lanes.ids[k] for k in dropped],
         noun="trace(s)",
         count=len(dropped),
     )
-    return Stream(traces=[w for w in windows if w is not None])
+    return Spool([w for w in windows if w is not None])
 
 
 __all__ = [

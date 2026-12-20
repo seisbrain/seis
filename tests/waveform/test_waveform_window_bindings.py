@@ -170,8 +170,9 @@ def test_fuzz_streams(offsets, rate):
         k = int(np.floor(-shift * tr.stats.sampling_rate + 0.5))
         if 0 <= k < len(tr.data):
             w = next(kept)
-            assert w.data.tolist() == [tr.data[k]]
-            assert w.stats.starttime == tr.stats.starttime + k / tr.stats.sampling_rate
+            assert w.data.tolist() == [[tr.data[k]]]
+            start = tr.stats.starttime + k / tr.stats.sampling_rate
+            assert w.get_array("time").astype(np.int64).tolist() == [start.ns]
     assert next(kept, None) is None
 
 

@@ -10,14 +10,13 @@ angles in degrees). The methods follow SourceSpec (Satriano, 2024);
 from __future__ import annotations
 
 import math
-from itertools import pairwise
+from itertools import pairwise, product
 from types import MappingProxyType
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy import Trace
 
 from seis._seis import common
 from seis._seis import source as _src
@@ -26,7 +25,6 @@ from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._params import Defaults, reject_unknown
-from seis.core._traces import split_traces
 from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
@@ -36,8 +34,6 @@ from seis.warnings import (
     MagnitudeFailedWarning,
     SpectrumSkippedWarning,
 )
-from seis.waveform import Stream as SeisStream
-from seis.waveform import Trace as SeisTrace
 
 # Citations shared by the functions that use the same equations
 # (docs/about/source.qmd).
@@ -138,6 +134,12 @@ LOCAL_STATUS = MappingProxyType(dict(_src.LOCAL_STATUS))
 LIMITS = MappingProxyType(dict(_src.LIMITS))
 """Size limits of the inputs."""
 
+#: The units of each ``motion``.
+_MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
+
+#: What to do about samples that are no ground motion.
+_REMOVE = "remove the instrument response (remove_response(output=...))"
+
 _SPECTRA = ("taper_halfwidth", "smooth_width", "freqmin", "freqmax", "motion")
 _FIT = (
     "free_surface",
@@ -225,12 +227,6 @@ def _elementwise(function, *arrays):
     shape, flat = _broadcast([np.asarray(a, dtype=np.float64) for a in arrays])
     out = np.asarray(function(*flat)).reshape(shape)
     return float(out) if out.ndim == 0 else out
-
-
-def _trace_inputs(traces: list[Trace]) -> tuple[list[np.ndarray], np.ndarray]:
-    return [C.data(tr) for tr in traces], np.array(
-        [tr.stats.sampling_rate for tr in traces], dtype=np.float64
-    )
 
 
 def _clip_samples(value) -> int:
@@ -500,17 +496,15 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     The records of a quiet channel (a few counts), or of a slow one
     without noise (whose peak spans samples of one value), can also sit at
     their extreme for many samples, and a record constant but for a few
-    spikes sits at its median extreme. `spectra()` and `wood_anderson()`
-    apply the same test to the records they are given and leave the
-    flat-topped ones out with a `ClippedWarning`: `wood_anderson()` to
-    each trace by itself, `spectra()` to each signal window. In a window,
-    the 1 % and 2 % bands are of the window's range, the samples at its
-    extreme count wherever that lies, and a noisy plateau is found only
-    among the samples within 2 % of the channel's whole range (all its
-    traces in the stream) of the channel's extreme on that side: a quiet
-    window's broad noisy trough is no clip. SourceSpec detects clipping
-    from the shape of the amplitude distribution instead (About source
-    parameters).
+    spikes sits at its median extreme. `wood_anderson()` leaves the records
+    this finds clipped out, and `spectra()` applies the test to each signal
+    window, both with a `ClippedWarning`. In a window, the 1 % and 2 %
+    bands are of the window's range, the samples at its extreme count
+    wherever that lies, and a noisy plateau is found only among the samples
+    within 2 % of the channel's whole range (all its records in the stream)
+    of the channel's extreme on that side: a quiet window's broad noisy
+    trough is no clip. SourceSpec detects clipping from the shape of the
+    amplitude distribution instead (About source parameters).
 
     Examples
     --------
@@ -938,12 +932,11 @@ def _windows(phase: str, p, s, origin, window_length, pre, noise_pre):
     return start, end, noise_end - (end - start), noise_end
 
 
-def _spectra_rows(tables, traces, phase, window_length, pre, noise_pre):
+def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
     """The rows of `spectra()`: one per channel of each picked station."""
     refs = C.origins(tables)
     picks = C.station_picks(tables)
     picks = picks[picks["event_id"].isin(refs.index)]
-    index = C.stream_index(traces)
     origin_ns = refs["time"].to_numpy().astype("datetime64[ns]").view(np.int64)
     origin_of = dict(zip(refs.index, origin_ns, strict=True))
     rows, missing = [], []
@@ -957,23 +950,21 @@ def _spectra_rows(tables, traces, phase, window_length, pre, noise_pre):
         w = _windows(phase, p, s, origin_of[pk.event_id], window_length, pre, noise_pre)
         if w is None:
             continue
-        positions = index.get((pk.network, pk.station))
+        positions = lanes.by_station.get((pk.network, pk.station))
         if not positions:
             missing.append(f"{pk.network}.{pk.station}")
             continue
         pick = s if phase == "S" else p
-        for i in C.covering(traces, positions, pick):
-            st = traces[i].stats
-            key = (pk.event_id, st.network, st.station, st.location, st.channel[:-1])
-            start_ns = st.starttime.ns
+        for i in lanes.covering(positions, pick):
+            codes = lanes.codes(i)
+            *site, channel = codes.values()
+            key = (pk.event_id, *site, channel[:-1])
+            start_ns = int(lanes.start[i])
             rows.append(
                 dict(
                     event_id=pk.event_id,
-                    network=st.network,
-                    station=st.station,
-                    location=st.location,
-                    channel=st.channel,
-                    trace=i,
+                    **codes,
+                    lane=i,
                     group=groups.setdefault(key, len(groups)),
                     pick_time=pick,
                     times=w,
@@ -1099,9 +1090,11 @@ def spectra(
     ----------
     catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
         Events with picks.
-    stream : obspy.Stream
+    stream : obspy.Stream, Patch or Spool
         Ground motion in SI units (``motion``), the instrument response
-        removed (e.g. ``vel = st.remove_response(inv, output="VEL")``).
+        removed (e.g. ``vel = st.remove_response(inv, output="VEL")``): a
+        stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
+        reads).
     phase : str, optional
         ``"S"`` (default) or ``"P"``.
     window_length : float, optional
@@ -1168,16 +1161,19 @@ def spectra(
     clip = _clip_samples(clip_samples)
     T.check_input(catalog)
     tables = T.to_tables(catalog)
-    traces = split_traces(stream)
-    rows = _spectra_rows(tables, traces, phase, window_length, pre, noise_pre)
-    data, rates = _trace_inputs(traces)
+    lanes = _lanes.lanes(stream)
+    rows = _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre)
+    used = [r["lane"] for r in rows]
+    lanes.check_codes(used)
+    _check_motion(lanes, used, motion)
     if clip:
-        rows = _unclipped(rows, data, rates, [tr.id for tr in traces], clip)
+        rows = _unclipped(rows, lanes, clip)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
+    lanes, lane = lanes.used([r["lane"] for r in rows])
     out = _src.spectra(
-        data,
-        rates,
-        np.array([r["trace"] for r in rows], dtype=np.int64),
+        lanes.data,
+        lanes.rate,
+        lane,
         np.ascontiguousarray(rel[:, 0]),
         np.ascontiguousarray(rel[:, 1]),
         np.ascontiguousarray(rel[:, 2]),
@@ -1188,21 +1184,29 @@ def spectra(
     return _spectra_dataset(rows, out, phase)
 
 
-def _unclipped(rows: list[dict], data, rates, ids, clip: int) -> list[dict]:
+def _check_motion(lanes: _lanes.Lanes, used, motion: str | None) -> None:
+    """Refuse lanes in other units than those of ``motion``."""
+    motion = DEFAULTS.value("motion", motion)
+    advice = f'give the motion of the samples (now motion="{motion}"), {_REMOVE}'
+    lanes.check_units(used, (_MOTION[motion],), advice)
+
+
+def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:
     """
     The rows of `spectra()` without the instruments (groups) of which a
     channel's signal window is flat-topped, its noisy plateaus found only
-    near the extremes of the channel's whole record (``ids``: of each
-    trace in ``data``; all its traces, split at gaps or not;
-    `_flat_samples()`), with one `ClippedWarning`; the groups renumbered.
+    near the extremes of all the lanes of the channel (`_flat_samples()`),
+    with one `ClippedWarning`; the groups renumbered.
     """
-    records: dict[str, list[np.ndarray]] = {}
-    for d, name in zip(data, ids, strict=True):
-        records.setdefault(name, []).append(d)
-    extremes = {name: _extremes(of) for name, of in records.items()}
+    used, extremes = {r["lane"] for r in rows}, {}
+    channels = [c for c in lanes.by_channel if not used.isdisjoint(c)]
+    lanes.check_codes([k for channel in channels for k in channel])
+    for channel in channels:
+        both = _extremes(map(lanes.samples, channel))
+        extremes |= dict.fromkeys(channel, both)
     clipped, names = set(), []
     for r in rows:
-        d, rate = data[r["trace"]], rates[r["trace"]]
+        d, rate = lanes.samples(r["lane"]), lanes.rate[r["lane"]]
         # the window's samples as the Rust spectra plan it (spectrum.rs,
         # plan: start and length rounded half away from zero)
         s, e = r["relative"][:2]
@@ -1211,7 +1215,7 @@ def _unclipped(rows: list[dict], data, rates, ids, clip: int) -> list[dict]:
         start = int(np.copysign(np.floor(abs(s * rate) + 0.5), s * rate))
         n = int(np.floor((e - s) * rate + 0.5)) + 1
         window = d[max(start, 0) : max(start + n, 0)]
-        if _flat_samples(window, extremes=extremes[ids[r["trace"]]]) >= clip:
+        if _flat_samples(window, extremes=extremes[r["lane"]]) >= clip:
             clipped.add(r["group"])
             names.append(
                 f"{r['event_id']}:{r['network']}.{r['station']}."
@@ -2093,6 +2097,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     2.0
     """
     lanes = _lanes.lanes(stream)
+    lanes.check_units(range(len(lanes)), tuple(_MOTION.values()), _REMOVE)
     out = _src.peaks(lanes.data)
     return pd.DataFrame(
         {
@@ -2128,23 +2133,6 @@ def horizontal_peaks_arrays(first, second) -> dict[str, np.ndarray]:
     )
 
 
-def _common_span(x: Trace, y: Trace) -> tuple[np.ndarray, np.ndarray] | None:
-    """The samples of two components over their common span, or None
-    without one (other sampling rates, no overlap, or samples more than 1%
-    of an interval apart)."""
-    if x.stats.sampling_rate != y.stats.sampling_rate:
-        return None
-    start = max(x.stats.starttime, y.stats.starttime)
-    end = min(x.stats.endtime, y.stats.endtime)
-    if start > end:
-        return None
-    x, y = x.slice(start, end), y.slice(start, end)
-    if abs(x.stats.starttime - y.stats.starttime) > 0.01 * x.stats.delta:
-        return None
-    n = min(len(x.data), len(y.data))
-    return C.data(x)[:n], C.data(y)[:n]
-
-
 @cite("boore2006", "boore2010")
 def horizontal_peaks(stream) -> pd.DataFrame:
     """
@@ -2163,8 +2151,10 @@ def horizontal_peaks(stream) -> pd.DataFrame:
 
     Parameters
     ----------
-    stream : obspy.Stream
-        Traces in one ground-motion unit (see `peak_ground_motion()`).
+    stream : obspy.Stream, Patch or Spool
+        The traces, in one ground-motion unit (see `peak_ground_motion()`):
+        a stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
+        reads).
 
     Returns
     -------
@@ -2174,25 +2164,39 @@ def horizontal_peaks(stream) -> pd.DataFrame:
         codes), ``larger``, ``geometric_mean``, ``vector_sum``,
         ``rotd50`` and ``rotd100``.
     """
-    traces = split_traces(stream)
-    pairs: dict[tuple, dict[str, list[Trace]]] = {}
-    for tr in traces:
-        st = tr.stats
-        key = (st.network, st.station, st.location, st.channel[:-1])
-        pairs.setdefault(key, {}).setdefault(st.channel[-1:], []).append(tr)
+    lanes = _lanes.lanes(stream)
+    pairs = {
+        key: (found[a], found[b])
+        for key, found in lanes.by_instrument.items()
+        for a, b in (("1", "2"), ("N", "E"))  # (N and E, where both are)
+        if a in found and b in found
+    }
+    used = [k for x, y in pairs.values() for k in (*x, *y)]
+    lanes.check_codes(used)
+    lanes.check_units(used, tuple(_MOTION.values()), _REMOVE)
+    start, end, rate = (x.tolist() for x in (lanes.start, lanes.end, lanes.rate))
     keys, first, second = [], [], []
-    for key, comps in pairs.items():
-        for a, b in (("N", "E"), ("1", "2")):
-            if a in comps and b in comps:
-                spans = [_common_span(x, y) for x in comps[a] for y in comps[b]]
-                spans = [span for span in spans if span is not None]
-                if spans:
-                    # Peaks are maxima over samples: the common spans of
-                    # every pair of segments are measured together.
-                    keys.append(key)
-                    first.append(np.concatenate([x for x, _ in spans]))
-                    second.append(np.concatenate([y for _, y in spans]))
-                break
+    for key, pair in pairs.items():
+        # Peaks are maxima over samples: the common spans of every pair of
+        # segments are measured together.
+        parts = []
+        for both in product(*pair):
+            a, b = both
+            # (records more than an interval apart have no common span)
+            apart = max(start[a], start[b]) - min(end[a], end[b])
+            if apart * rate[a] > 1e9:
+                continue
+            if span := lanes.common(list(both)):
+                at, n = span
+                cut = zip(both, at, strict=True)
+                parts.append([lanes.samples(k)[i : i + n] for k, i in cut])
+        if parts:
+            keys.append(key)
+            x, y = (
+                np.concatenate(p, dtype=np.float64) for p in zip(*parts, strict=True)
+            )
+            first.append(x)
+            second.append(y)
     out = _src.horizontals(first, second)
     table = pd.DataFrame(keys, columns=["network", "station", "location", "channel"])
     for name, values in out.items():
@@ -2204,7 +2208,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
 
 
 @cite("uhrhammer1990", *OBSPY)
-def wood_anderson(stream, *, motion=None, clip_samples=None) -> SeisStream:
+def wood_anderson(stream, *, motion=None, clip_samples=None):
     """
     Simulate a Wood-Anderson seismometer: its displacement (m).
 
@@ -2216,47 +2220,43 @@ def wood_anderson(stream, *, motion=None, clip_samples=None) -> SeisStream:
 
     Parameters
     ----------
-    stream : obspy.Stream
-        Ground motion (``motion``) with the instrument response removed.
+    stream : obspy.Stream, Patch or Spool
+        Ground motion (``motion``) with the instrument response removed: a
+        stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
+        reads). A trace with gaps (masked samples) is split at them.
     motion : str, optional
         ``"displacement"`` (m), ``"velocity"`` (m/s, default) or
         ``"acceleration"`` (m/s²).
     clip_samples : int, optional
-        Flat-top samples (`clipped_traces()`) that make a trace clipped
-        (default 10; 0: no check).
+        Flat-top samples that make a record clipped, each judged with the
+        other records of its channel (`clipped_traces()`; default 10; 0: no
+        check).
 
     Returns
     -------
-    seis.Stream
-        New traces of Wood-Anderson displacement (m), the stats copied.
-        Flat-topped (clipped) traces are left out with a
+    Patch, Spool or seis.Stream
+        Wood-Anderson displacement (m) with the coordinates of the input: a
+        patch for a patch, a spool for a spool or files, a `seis.Stream` for
+        ObsPy's traces. Flat-topped (clipped) records are left out with a
         `ClippedWarning` (`clipped_traces()`; check the raw records too,
         as removing the response hides most clipping), so
-        `local_magnitudes()` uses none.
+        `local_magnitudes()` uses none; a patch keeps its other channels.
     """
     params = {"motion": DEFAULTS.value("motion", motion)}
+    _src.check_spectra_params(**params)
     clip = _clip_samples(clip_samples)
-    traces = split_traces(stream)
+    # (one of ObsPy's traces gives a stream too)
+    lanes = _lanes.lanes([stream] if hasattr(stream, "stats") else stream)
+    _check_motion(lanes, range(len(lanes)), motion)
     if clip:
-        flat = [_flat_samples(C.data(tr)) >= clip for tr in traces]
+        bad = np.array(_channel_flats(lanes), dtype=np.int64) >= clip
+        starts = lanes.start.view("datetime64[ns]")
         _warn_clipped(
-            [
-                f"{tr.id} at {tr.stats.starttime}"
-                for tr, bad in zip(traces, flat, strict=True)
-                if bad
-            ],
-            clip,
-            "",
+            [f"{lanes.ids[k]} at {starts[k]}Z" for k in np.flatnonzero(bad)], clip, ""
         )
-        traces = [tr for tr, bad in zip(traces, flat, strict=True) if not bad]
-    data, rates = _trace_inputs(traces)
-    out = _src.wood_anderson(data, rates, **params)
-    return SeisStream(
-        [
-            SeisTrace(d, header=tr.stats.copy())
-            for d, tr in zip(out, traces, strict=True)
-        ]
-    )
+        lanes = lanes.take(~bad)
+    out = _src.wood_anderson(lanes.data, lanes.rate, **params)
+    return lanes.like(out, data_units="m", data_type="displacement")
 
 
 @cite(*_CITE_LOCAL, "uhrhammer1990", *OBSPY)
@@ -2330,7 +2330,7 @@ def local_magnitudes(
         Events with picks.
     stations : obspy.Inventory or pandas.DataFrame
         Station coordinates.
-    stream : obspy.Stream
+    stream : obspy.Stream, Patch or Spool
         Wood-Anderson displacement (m), from `wood_anderson()`.
     distance_correction : str, optional
         As for `local_magnitude()` (default ``"hutton_boore_1987"``).
@@ -2393,36 +2393,35 @@ def local_magnitudes(
     refs = C.origins(tables)
     picks = C.station_picks(tables)
     picks = picks[picks["event_id"].isin(refs.index)]
-    traces = split_traces(stream)
-    index = C.stream_index(traces)
+    lanes = _lanes.lanes(stream)
     rows, missing = [], []
     for pk in picks.itertuples(index=False):
         use_s = not pd.isna(pk.s_time)
         when = pk.s_time if use_s else pk.p_time
         t_ns = int(pd.Timestamp(when).value)
-        positions = index.get((pk.network, pk.station))
+        positions = lanes.by_station.get((pk.network, pk.station))
         if not positions:
             missing.append(f"{pk.network}.{pk.station}")
             continue
-        for i in C.covering(traces, positions, t_ns):
-            st = traces[i].stats
-            if st.channel[-1:] not in ("N", "E", "1", "2"):
+        for i in lanes.covering(positions, t_ns):
+            codes = lanes.codes(i)
+            if codes["channel"][-1:] not in ("N", "E", "1", "2"):
                 continue
             begin = t_ns - round(pre * C.NS)
             rows.append(
                 dict(
                     event_id=pk.event_id,
-                    network=st.network,
-                    station=st.station,
-                    location=st.location,
-                    channel=st.channel,
-                    trace=i,
+                    **codes,
+                    lane=i,
                     pick_id=pk.s_id if use_s else pk.p_id,
                     begin=begin,
                     finish=begin + round(length * C.NS),
-                    start=(begin - st.starttime.ns) / C.NS,
+                    start=(begin - int(lanes.start[i])) / C.NS,
                 )
             )
+    used = [r["lane"] for r in rows]
+    lanes.check_codes(used)
+    lanes.check_units(used, ("m",), "give Wood-Anderson displacement (wood_anderson())")
     C.warn_missing_waveforms(missing)
     table = pd.DataFrame(
         rows,
@@ -2432,7 +2431,7 @@ def local_magnitudes(
             "station",
             "location",
             "channel",
-            "trace",
+            "lane",
             "pick_id",
             "begin",
             "finish",
@@ -2441,11 +2440,11 @@ def local_magnitudes(
     )
     geo = C.geometry(table, refs, stations)
     table = table[geo.keep].reset_index(drop=True)
-    data, rates = _trace_inputs(traces)
+    lanes, lane = lanes.used(table["lane"])
     out = _src.local_magnitudes(
-        data,
-        rates,
-        table["trace"].to_numpy(dtype=np.int64),
+        lanes.data,
+        lanes.rate,
+        lane,
         table["start"].to_numpy(dtype=np.float64),
         table["start"].to_numpy(dtype=np.float64) + length,
         geo.distance,

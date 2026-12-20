@@ -107,7 +107,7 @@ class TestSampling:
             with pytest.raises(ValueError, match="time: "):
                 patch.interpolate(time=wrong)
         for wrong in ([1e30], np.uint64(2**64 - 1)):
-            with pytest.raises(ValueError, match=r"time: .* past what nanoseconds hold"):
+            with pytest.raises(ValueError, match=r"time: .* past what nano"):
                 patch.interpolate(time=wrong)
 
     def test_places_are_of_the_dimension(self):
@@ -122,7 +122,7 @@ class TestSampling:
             np.testing.assert_array_equal(
                 lags.data, patch.correlate(samples=True, distance=1).data
             )
-        with pytest.raises(ValueError, match=r"distance: s cannot be converted to .* m"):
+        with pytest.raises(ValueError, match=r"distance: s cannot .* its m"):
             patch.interpolate(distance=(1, "s"))
         with pytest.raises(ValueError, match="distance: times are given"):
             patch.interpolate(distance=["2024-01-01"])

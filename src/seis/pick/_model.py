@@ -347,17 +347,16 @@ def _found(entry: dict, values: dict, kind: str, ann: dict) -> pd.DataFrame:
 def _seisbench_detections(model, stream, kwargs: dict) -> pd.DataFrame:
     """A SeisBench model's detections of `stream`, as a table."""
     _sb()._require_seisbench()
-    output = model.classify(_sb()._plain(stream), **kwargs)
+    output = model.classify(_sb()._plain(usable_lanes(stream)), **kwargs)
     detections = getattr(output, "detections", None)
     if detections is None:
         raise ValueError(f"{type(model).__name__} has no detection output")
     return _sb().detections_table(detections)
 
 
-def _seisbench_call(model, stream, params: Mapping[str, Any], kind: str):
-    """The waveforms as seis's engine takes them, traces split at gaps, and
-    seis's keywords, checked, under SeisBench's names, for a SeisBench model
-    object."""
+def _seisbench_keywords(model, params: Mapping[str, Any], kind: str) -> dict:
+    """seis's keywords, checked, under SeisBench's names, for a SeisBench
+    model object."""
     allowed = (
         _ANNOTATE
         + {
@@ -367,7 +366,6 @@ def _seisbench_call(model, stream, params: Mapping[str, Any], kind: str):
         }[kind]
     )
     given = _check(_keywords(f"model_{kind}", params, allowed))
-    waveforms = usable_lanes(stream).waveforms()
     kwargs = {}
     for key, value in given.items():
         if key in ("overlap", "blinding"):
@@ -378,7 +376,7 @@ def _seisbench_call(model, stream, params: Mapping[str, Any], kind: str):
                 kwargs[key] = tuple(_samples(b, rate, key) for b in value)
         else:
             kwargs[_SEISBENCH_NAMES.get(key, key)] = value
-    return waveforms, kwargs
+    return kwargs
 
 
 # ----------------------------------------------------------------- outputs
@@ -530,8 +528,8 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     ```
     """
     if _is_seisbench(model, weights):
-        waveforms, kwargs = _seisbench_call(model, stream, params, "pick")
-        return _sort(_sb().pick(model, waveforms, **kwargs))
+        kwargs = _seisbench_keywords(model, params, "pick")
+        return _sort(_sb().pick(model, stream, **kwargs))
     net, entry, values, lanes = _settings(
         model, weights, "model_pick", "pick", params, stream
     )
@@ -598,8 +596,8 @@ def model_detection(
     ```
     """
     if _is_seisbench(model, weights):
-        waveforms, kwargs = _seisbench_call(model, stream, params, "detection")
-        return _sort(_seisbench_detections(model, waveforms, kwargs))
+        kwargs = _seisbench_keywords(model, params, "detection")
+        return _sort(_seisbench_detections(model, stream, kwargs))
     net, entry, values, lanes = _settings(
         model, weights, "model_detection", "detection", params, stream
     )
@@ -664,8 +662,8 @@ def model_characteristic(
     ```
     """
     if _is_seisbench(model, weights):
-        waveforms, kwargs = _seisbench_call(model, stream, params, "characteristic")
-        return _sb().characteristic(model, waveforms, **kwargs)
+        kwargs = _seisbench_keywords(model, params, "characteristic")
+        return _sb().characteristic(model, stream, **kwargs)
     net, entry, values, lanes = _settings(
         model, weights, "model_characteristic", "characteristic", params, stream
     )

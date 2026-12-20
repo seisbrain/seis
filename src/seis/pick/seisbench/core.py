@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from seis._patch import Spool, spool
+from seis._patch import Spool
 from seis.core import _lanes
 from seis.core import tables as T
 from seis.core.select import NSLC
@@ -262,14 +262,17 @@ def annotations(stream) -> Stream:
     return from_obspy(stream)
 
 
-def _plain(stream) -> obspy.Stream:
-    """``stream`` as a plain ObsPy Stream with writable copies of the data, which
-    SeisBench changes in place."""
+def _plain(lanes: _lanes.Lanes) -> obspy.Stream:
+    """The lanes as a plain ObsPy Stream with writable copies of the samples,
+    which SeisBench changes in place."""
     import obspy
 
-    if not _lanes.are_traces(stream):
-        return spool(usable_lanes(stream).waveforms()).to_obspy()
-    traces = [stream] if isinstance(stream, obspy.Trace) else stream
+    if not len(lanes):
+        return obspy.Stream()
+    waveforms = lanes.waveforms()
+    if not lanes.of_traces:
+        return waveforms.to_obspy()
+    traces = [waveforms] if isinstance(waveforms, obspy.Trace) else waveforms
     return to_obspy(obspy.Stream(list(traces)))
 
 
@@ -287,8 +290,8 @@ def characteristic(model, stream, **params) -> Spool | Stream:
         ``seisbench.models.PhaseNet.from_pretrained("original")``.
     stream : obspy.Stream, Patch or Spool
         The raw waveforms: a stream, or a `seis.Patch` or `seis.Spool`
-        (anything `seis.spool()` reads). The model filters and resamples
-        them itself.
+        (anything `seis.spool()` reads). Traces are split at gaps (masked
+        samples). The model filters and resamples the waveforms itself.
     **params
         SeisBench's ``annotate`` arguments, passed on unchanged (such as
         ``batch_size`` or ``overlap``).
@@ -309,6 +312,14 @@ def characteristic(model, stream, **params) -> Spool | Stream:
         extra).
     TypeError
         If ``stream`` is no waveforms.
+    ValueError
+        If several channels of a patch have the same codes.
+
+    Warns
+    -----
+    ChannelSkippedWarning
+        For channels without a channel code, whose component is not known
+        (left out).
 
     Notes
     -----
@@ -328,8 +339,9 @@ def characteristic(model, stream, **params) -> Spool | Stream:
     ```
     """
     _require_seisbench()
-    found = model.annotate(_plain(stream), **params)
-    if _lanes.are_traces(stream):
+    lanes = usable_lanes(stream)
+    found = model.annotate(_plain(lanes), **params)
+    if lanes.of_traces:
         return annotations(found)
     rows = []
     for tr in found:
@@ -352,8 +364,8 @@ def pick(model, stream, **params) -> pd.DataFrame:
         ``seisbench.models.PhaseNet.from_pretrained("original")``.
     stream : obspy.Stream, Patch or Spool
         The raw waveforms: a stream, or a `seis.Patch` or `seis.Spool`
-        (anything `seis.spool()` reads). The model filters and resamples
-        them itself.
+        (anything `seis.spool()` reads). Traces are split at gaps (masked
+        samples). The model filters and resamples the waveforms itself.
     **params
         SeisBench's ``classify`` arguments, passed on unchanged (such as
         ``P_threshold``, ``S_threshold`` or ``batch_size``).
@@ -372,7 +384,13 @@ def pick(model, stream, **params) -> pd.DataFrame:
         If ``stream`` is no waveforms.
     ValueError
         If the model gives no picks (a detector, such as CRED: use
-        ``model.classify`` and `detections_table()`).
+        ``model.classify`` and `detections_table()`), or several channels
+        of a patch have the same codes.
+
+    Warns
+    -----
+    ChannelSkippedWarning
+        As `characteristic()`.
 
     Notes
     -----
@@ -390,7 +408,7 @@ def pick(model, stream, **params) -> pd.DataFrame:
     ```
     """
     _require_seisbench()
-    output = model.classify(_plain(stream), **params)
+    output = model.classify(_plain(usable_lanes(stream)), **params)
     picks = getattr(output, "picks", None)
     if picks is None:
         raise ValueError(

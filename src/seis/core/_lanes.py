@@ -349,7 +349,7 @@ class _Traces(_Patches):
         return out[0] if self.lone and len(out) == 1 else Stream(out)
 
 
-def are_traces(waveforms) -> bool:
+def _are_traces(waveforms) -> bool:
     """Whether these are ObsPy's: a trace, a stream or a list of traces."""
     obspy = sys.modules.get("obspy")  # (without it there are none)
     if obspy is None or isinstance(waveforms, obspy.Trace | obspy.Stream):
@@ -377,7 +377,7 @@ def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
     """
     if isinstance(waveforms, Iterable) and not hasattr(waveforms, "__getitem__"):
         waveforms = list(waveforms)  # an iterator, a set or a dict's values
-    traces = are_traces(waveforms)
+    traces = _are_traces(waveforms)
     source = _Traces(waveforms, components) if traces else _Patches(waveforms)
     columns = _bindings.read_lanes(source.spool._raw)
     grids = columns.pop("grids")

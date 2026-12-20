@@ -244,6 +244,29 @@ def test_characteristic_of_patches(fake_seisbench, stream):
         seisbench.characteristic(model, np.zeros(3))
 
 
+def test_waveforms_without_samples(fake_seisbench, stream):
+    """Nothing to give a model: an empty result, as of seis's own models."""
+    patch = seis.Patch.from_obspy(stream[:1])
+    nothing = patch.select(time=("2030-01-01", "2030-01-02"))
+    assert nothing.shape == (1, 0)
+    for given in (nothing, seis.spool([nothing]), obspy.Stream()):
+        model = Model(picks=[])
+        assert seisbench.pick(model, given).empty
+        assert not len(seisbench.characteristic(model, given))
+        assert [len(args[1]) for args in model.calls] == [0, 0]
+
+
+def test_masked_samples_split_a_trace(fake_seisbench, stream):
+    """SeisBench reads what is under a mask."""
+    tr = stream[0]
+    data = np.ma.masked_array(tr.data, np.zeros(len(tr), bool))
+    data[100:200] = np.ma.masked
+    model = Model(picks=[])
+    seisbench.pick(model, obspy.Trace(data, tr.stats))
+    [(_, given, *_)] = model.calls
+    assert [len(one) for one in given] == [100, len(tr) - 200]
+
+
 def test_channels_of_a_patch(fake_seisbench, stream):
     """Those a model cannot tell apart are refused or left out."""
     two = seis.Patch.from_obspy([stream[0], stream[0]])

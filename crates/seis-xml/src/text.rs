@@ -36,10 +36,10 @@ fn strip_ascii(s: &str) -> Option<&str> {
     Some(&s[start..end])
 }
 
-/// Python's ``str.strip()`` (``None`` for non-ASCII text, which Python
-/// strips with its own Unicode tables).
-pub fn py_strip(s: &str) -> Option<&str> {
-    strip_ascii(s)
+/// Python's ``str.strip()``: of the characters XML allows, Python and Rust
+/// take the same ones for white space.
+pub fn py_strip(s: &str) -> &str {
+    strip_ascii(s).unwrap_or_else(|| s.trim())
 }
 
 /// The end of a run of digits with single underscores between them
@@ -242,9 +242,9 @@ mod tests {
 
     #[test]
     fn strip_like_python() {
-        assert_eq!(py_strip(" \t a b \n"), Some("a b"));
-        assert_eq!(py_strip("  "), Some(""));
-        assert_eq!(py_strip("é"), None);
+        assert_eq!(py_strip(" \t a b \n"), "a b");
+        assert_eq!(py_strip("  "), "");
+        assert_eq!(py_strip("\u{a0} é \u{3000}\n"), "é");
         assert!(is_py_space(0x1c) && !is_py_space(b'a'));
     }
 }

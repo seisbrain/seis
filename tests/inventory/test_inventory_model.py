@@ -9,6 +9,7 @@ import copy
 import io
 import math
 import pickle
+import re
 import warnings
 
 import numpy as np
@@ -20,9 +21,10 @@ from obspy import UTCDateTime
 from stationxml_helpers import FILES, channel, document, infoset, network, read, station
 
 import seis
+import seis.io as sio
 from seis import core, examples
-from seis.inventory import _model, response_spectrum
-from seis.inventory._model import Inventory, read_inventory
+from seis.inventory import response_spectrum
+from seis.inventory._model import Inventory, Response, read_inventory
 from seis.warnings import ResponseWarning
 
 SEED = "XX.AAA.00.HHZ"
@@ -140,12 +142,54 @@ def _selections(want) -> list[dict]:
     return out
 
 
+def _at(want, time):
+    """What an ObsPy inventory has at a time: the networks, stations and
+    channels whose epochs contain it, start <= t < end, or whose end it is and
+    no other of the same codes does (see the conventions)."""
+    out = copy.deepcopy(want)
+    ended: dict[int, list] = {1: [], 2: [], 4: []}
+    inside: dict[int, set] = {1: set(), 2: set(), 4: set()}
+
+    def keep(node, *codes: str) -> bool:
+        start, end = node.start_date, node.end_date
+        if (start is not None and start > time) or (end is not None and end < time):
+            return False
+        if end is not None and end == time:
+            ended[len(codes)].append((node, codes))
+        else:
+            inside[len(codes)].add(codes)
+        return True
+
+    for net in out:
+        for sta in net:
+            for cha in sta:
+                cha.keep = keep(cha, net.code, sta.code, cha.location_code, cha.code)
+            sta.keep = keep(sta, net.code, sta.code)
+        net.keep = keep(net, net.code)
+    for n, nodes in ended.items():
+        for node, codes in nodes:
+            node.keep = codes not in inside[n]
+    for net in out:
+        for sta in net:
+            had = len(sta.channels)
+            sta.channels = [c for c in sta if c.keep]
+            sta.keep = sta.keep and (bool(sta.channels) or not had)
+        had = len(net.stations)
+        net.stations = [s for s in net if s.keep]
+        net.keep = net.keep and (bool(net.stations) or not had)
+    out.networks = [n for n in out if n.keep]
+    return out
+
+
 def test_select(pair):
     inv, want = pair
     for kwargs in _selections(want):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            kept = want.select(**kwargs)
+            if "time" in kwargs:
+                kept = _at(want, kwargs["time"])
+            else:
+                kept = want.select(**kwargs)
         got = inv.select(**kwargs)
         assert _ids(got) == _obspy_ids(kept), kwargs
         stations = [s.code for net in kept for s in net]
@@ -173,62 +217,101 @@ def test_files(pair, tmp_path):
     assert part._text() == inv.select(channel="*Z")._text()
 
 
-def test_responses(pair):
+#: Input units of ground motion, as the files of the tests name them.
+MOTION = re.compile(r"(?i)[nmc]?m(/s(ec)?(\*\*2)?|/\(s(ec)?\*\*2\)|/m)?$")
+
+
+@pytest.mark.parametrize("through_obspy", [False, True])
+def test_responses(pair, through_obspy):
     inv, want = pair
+    if through_obspy:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            inv = Inventory.from_obspy(want)
     frequencies = np.geomspace(0.01, 5.0, 7)
     channels = [cha for net in want for sta in net for cha in sta]
     for i, (seed_id, cha) in enumerate(zip(_ids(inv), channels, strict=True)):
         if cha.response is None or seed_id.count(".") != 3:
             continue
-        one = Inventory(inv._contents, tuple(_row(inv, i)))
+        one = Inventory._of(inv._contents, tuple(_row(inv, i)))
+        sens, given = cha.response.instrument_sensitivity, cha.response.response_stages
+        response = one.get_response(seed_id)
+        numbered = sorted(given, key=lambda s: s.stage_sequence_number)
+        units = (given and numbered[0].input_units) or (sens and sens.input_units)
+        assert response.input_units == (units or None)
+        out_units = (given and numbered[-1].output_units) or (
+            sens and sens.output_units
+        )
+        assert response.output_units == (out_units or None)
+        output = "VEL" if units and MOTION.match(units) else "DEF"
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            response = one.response(seed_id)
             try:
-                spectrum = response_spectrum(cha.response, frequencies)
+                spectrum = response_spectrum(cha.response, frequencies, output=output)
             except ValueError as e:
                 with pytest.raises(ValueError) as error:
-                    response.spectrum(frequencies)
+                    response.spectrum(frequencies, output=output)
                 assert str(error.value).partition(": ")[2] == str(e).partition(": ")[2]
             else:
-                np.testing.assert_array_equal(response.spectrum(frequencies), spectrum)
-        sens = cha.response.instrument_sensitivity
-        value = None if sens is None else sens.value
-        assert response.sensitivity == value
-        if value is not None:
-            assert response.sensitivity_frequency == (sens.frequency or 0.0)
-        stages, given = response.stages, cha.response.response_stages
+                got = response.spectrum(frequencies, output=output)
+                np.testing.assert_array_equal(got, spectrum)
+        if output == "DEF":
+            with pytest.raises(ValueError, match=r"no response to VEL.* output='DEF'"):
+                response.spectrum(frequencies)
+        assert response.sensitivity == (sens and sens.value)
+        assert response.sensitivity_frequency == (sens and sens.frequency)
+        stages = response.stages
         assert stages.index.tolist() == [s.stage_sequence_number for s in given]
         for (_, row), stage in zip(stages.iterrows(), given, strict=True):
-            assert row["kind"] == _kind(stage)
-            assert row["zeros"].tolist() == [complex(z) for z in _list(stage, "zeros")]
-            assert row["poles"].tolist() == [complex(p) for p in _list(stage, "poles")]
-            has_gain = None not in (stage.stage_gain, stage.stage_gain_frequency)
-            gain = stage.stage_gain if has_gain else math.nan
-            np.testing.assert_equal(row["gain"], float(gain))
+            _assert_stage(row, stage)
 
 
+#: The stages' columns that are named otherwise by ObsPy.
+NAMES = {
+    "gain": "stage_gain",
+    "gain_frequency": "stage_gain_frequency",
+    "input_sampling_rate": "decimation_input_sample_rate",
+    "coefficients": "numerator",
+    "denominators": "denominator",
+}
 KINDS = {
-    "LAPLACE (RADIANS/SECOND)": "poles and zeros, rad/s",
-    "LAPLACE (HERTZ)": "poles and zeros, Hz",
-    "DIGITAL (Z-TRANSFORM)": "poles and zeros, digital",
-    "ANALOG (RADIANS/SECOND)": "coefficients, rad/s",
-    "ANALOG (HERTZ)": "coefficients, Hz",
-    "DIGITAL": "coefficients, digital",
-    "NONE": "FIR",
-    "ODD": "FIR, odd symmetry",
-    "EVEN": "FIR, even symmetry",
-    "ResponseListResponseStage": "response list",
+    "PolesZerosResponseStage": "poles_zeros",
+    "CoefficientsTypeResponseStage": "coefficients",
+    "ResponseListResponseStage": "response_list",
+    "FIRResponseStage": "fir",
     "PolynomialResponseStage": "polynomial",
     "ResponseStage": "gain",
 }
 
 
-def _kind(stage) -> str:
-    """The kind of an ObsPy stage, as `Response.stages` names it."""
-    names = ("pz_transfer_function_type", "cf_transfer_function_type", "symmetry")
-    types = [t for t in (getattr(stage, n, None) for n in names) if t is not None]
-    return KINDS[types[0] if types else type(stage).__name__]
+def _assert_stage(row: pd.Series, stage) -> None:
+    """A row of `Response.stages` is what ObsPy has of the stage."""
+    assert row["kind"] == KINDS[type(stage).__name__]
+    for name in ("pz_transfer_function_type", "cf_transfer_function_type"):
+        if hasattr(stage, name):
+            assert row["transfer_function"] == getattr(stage, name)
+    for name in ("symmetry", "input_units", "output_units"):
+        value = getattr(stage, name, None)
+        assert row[name] == value or (value is None and pd.isna(row[name]))
+    for name in (
+        *("gain", "gain_frequency", "input_sampling_rate", "decimation_factor"),
+        *("decimation_offset", "decimation_delay", "decimation_correction"),
+        *("normalization_factor", "normalization_frequency"),
+    ):
+        value = getattr(stage, NAMES.get(name, name), None)
+        want = math.nan if value is None else float(value)
+        np.testing.assert_equal(row[name], want)
+    for name in ("zeros", "poles", "coefficients", "denominators"):
+        if row["kind"] in ("fir", "polynomial"):
+            values = _list(stage, name)
+        else:
+            values = _list(stage, NAMES.get(name, name))
+        # (a real or imaginary -0.0 is read as 0.0)
+        assert row[name].tolist() == [complex(v) for v in values]
+    elements = _list(stage, "response_list_elements")
+    for name in ("frequency", "amplitude", "phase"):
+        values = [float(getattr(e, name)) for e in elements]
+        assert row[f"list_{name}"].tolist() == values
 
 
 def _list(stage, name: str) -> list:
@@ -244,14 +327,13 @@ def _row(inv: Inventory, i: int):
     yield np.array([i])
 
 
-def test_stages():
-    stages = read_inventory(TWO).response(SEED).stages
-    assert stages.loc[1, "kind"] == "poles and zeros, rad/s"
-    assert list(KINDS.values()) == [*_model._STAGE_KINDS[1:], "gain"]
+def test_stages_are_copies():
+    response = read_inventory(TWO).get_response(SEED)
+    stages = response.stages
+    assert stages.loc[1, "kind"] == "poles_zeros"
     assert len(stages.loc[1, "coefficients"]) == 0
-    for name in ("poles", "coefficients", "list_phase"):
-        for values in stages[name]:
-            assert not values.flags.writeable
+    stages.loc[1, "poles"][:] = 0.0
+    assert response.stages.loc[1, "poles"].any()
 
 
 def test_response_with_gains_only():
@@ -262,7 +344,7 @@ def test_response_with_gains_only():
     )
     stages = gain.format(1, 4) + gain.format(2, 5)
     stages = stages.replace("</Response><Response>", "")
-    response = read_inventory(_file(channel(inner=stages))).response(SEED)
+    response = read_inventory(_file(channel(inner=stages))).get_response(SEED)
     assert response.sensitivity is None
     assert response.sensitivity_frequency is None
     assert response.input_units is None
@@ -273,12 +355,12 @@ def test_response_with_gains_only():
 
 def test_immutable():
     inv = read_inventory(TWO)
-    response = inv.response(SEED)
+    response = inv.get_response(SEED)
     for obj in (inv, response):
         with pytest.raises(AttributeError, match="immutable: cannot set 'x'"):
             obj.x = 1
         with pytest.raises(AttributeError, match="immutable: cannot delete"):
-            del obj._columns
+            del obj._parts
         assert copy.copy(obj) is obj
         assert copy.deepcopy(obj) is obj
     text = inv._text()
@@ -306,7 +388,7 @@ def test_programs_and_tables():
     pd.testing.assert_frame_equal(core.channel_table(inv), table)
     assert not inv.channels["has_response"].any()
     with pytest.raises(ValueError, match="no response in the inventory"):
-        inv.response(_ids(inv)[0])
+        inv.get_response(_ids(inv)[0])
     stations = table.drop_duplicates(["network", "station"])
     stations = stations.drop(columns=["location", "channel", "depth"])
     alone = Inventory.from_table(stations)
@@ -341,24 +423,68 @@ def test_epochs():
     assert inv.get_coordinates(SEED, "2011-01-01")["latitude"] == 1.0
     assert inv.get_coordinates(SEED, np.datetime64("2020-01-01"))["latitude"] == 11.0
     assert inv.get_coordinates(SEED, UTCDateTime(2020, 1, 1))["latitude"] == 11.0
-    with pytest.raises(ValueError, match="several positions at 2012-01-01"):
-        inv.get_coordinates(SEED, "2012-01-01")
     with pytest.raises(ValueError, match="not in the inventory at 2009-01-01"):
         inv.get_coordinates(SEED, "2009-01-01")
     with pytest.raises(ValueError, match="2 responses; give a time"):
-        inv.response(SEED)
-    assert inv.response(SEED, "2011-01-01").seed_id == SEED
-    with pytest.warns(ResponseWarning, match="more than one matching") as caught:
-        inv.response(SEED, "2012-01-01")
-    assert caught[0].filename == __file__
+        inv.get_response(SEED)
+    assert inv.get_response(SEED, "2011-01-01").seed_id == SEED
     position = {"latitude": 1.0, "longitude": 2.0, "elevation": 3.0, "depth": 0.0}
-    assert read_inventory(_file(first, second)).get_coordinates(SEED) == position
+    inv = read_inventory(_file(first, second))
+    assert inv.get_coordinates(SEED) == position
+    # within `POSITION_TOLERANCE`: one position, the first
+    near = second.replace("<Latitude>1<", "<Latitude>1.000001<")
+    assert read_inventory(_file(first, near)).get_coordinates(SEED) == position
+
+
+def test_the_end_of_an_epoch_is_the_next_ones():
+    first = channel(start="2010-01-01T00:00:00", end="2012-01-01T00:00:00")
+    second = channel(start="2012-01-01T00:00:00", end="2013-01-01T00:00:00")
+    second = second.replace("<Latitude>1<", "<Latitude>11<")
+    third = channel(start="2014-01-01T00:00:00", end="2015-01-01T00:00:00")
+    inv = read_inventory(_file(first, second, third))
+    for time, row in {
+        "2011-12-31T23:59:59.999999": 0,
+        "2012-01-01": 1,
+        "2013-01-01": 1,  # (no epoch follows at once, so it keeps its end)
+        "2014-01-01": 2,
+        "2015-01-01": 2,
+    }.items():
+        kept = inv.select(time=time)
+        assert kept._kept[2].tolist() == [row]
+        latitude = 11.0 if row == 1 else 1.0
+        assert inv.get_coordinates(SEED, time)["latitude"] == latitude
+        response = inv.get_response(SEED, time)
+        assert response._inventory._kept[2].tolist() == [row]
+    for time in ("2009-12-31T23:59:59", "2013-01-01T00:00:00.000001", "2016-01-01"):
+        assert not inv.select(time=time)
+        for get in (inv.get_coordinates, inv.get_response):
+            with pytest.raises(ValueError, match=f"not in the inventory at {time}"):
+                get(SEED, time)
+    # two epochs at a time: the first, with a warning
+    both = read_inventory(_file(first, first))
+    with pytest.warns(ResponseWarning, match="more than one matching") as caught:
+        both.get_response(SEED, "2012-01-01")
+    assert caught[0].filename == __file__
+
+
+def test_the_day_a_sensor_is_replaced():
+    """One answer from every function, that of the programs."""
+    path = next(p for p in FILES if p.id == "IU_ANMO_BH.xml").values[0]
+    inv, time = read_inventory(path), "2014-08-12T00:00:00"
+    seed_id = "IU.ANMO.10.BHZ"
+    lookup = core.stations.StationLookup(inv)
+    now = lookup.open_at(pd.Timestamp(time).value)
+    (depth,) = now.loc[now["channel"].eq("BHZ") & now["location"].eq("10"), "depth"]
+    assert inv.get_coordinates(seed_id, time)["depth"] == depth == 31.4
+    (selected,) = inv.select(location="10", channel="BHZ", time=time).channels["depth"]
+    assert selected == depth
+    later = inv.get_response(seed_id, "2014-08-12T00:00:01")
+    assert inv.get_response(seed_id, time).sensitivity == later.sensitivity
+    assert inv.get_response(seed_id, "2014-08-11").sensitivity > 10 * later.sensitivity
 
 
 def test_epochs_of_networks_and_stations():
-    """Positions are those of the networks and stations open at the time,
-    responses those of the channel's own epoch, as ``remove_response`` takes
-    them (both as ObsPy)."""
+    """A channel counts at a time if its station and network do, too."""
     old = network("XX", station("AAA", channel())).replace(
         'code="XX"', 'code="XX" endDate="2015-01-01T00:00:00"'
     )
@@ -374,11 +500,9 @@ def test_epochs_of_networks_and_stations():
     )
     assert inv.select(time=time).get_coordinates(SEED) == position
     closed = read_inventory(document(old))
-    with pytest.raises(ValueError, match="not in the inventory at 2020-01-01"):
-        closed.get_coordinates(SEED, time)
-    assert closed.response(SEED, time).sensitivity == 10000.0
-    with pytest.raises(ValueError, match="no response in the inventory at 2001"):
-        closed.response(SEED, "2001-01-01")
+    for get in (closed.get_coordinates, closed.get_response):
+        with pytest.raises(ValueError, match="not in the inventory at 2020-01-01"):
+            get(SEED, time)
 
 
 def test_dates_outside_int64():
@@ -404,6 +528,9 @@ def test_dates_outside_int64():
         ({"network": 1}, TypeError, "network: must be a str, not int"),
         ({"time": pd.NaT}, ValueError, "time: must be a time, got NaT"),
         ({"starttime": "soon"}, ValueError, "cannot read 'soon' as a time"),
+        ({"starttime": -math.inf}, ValueError, r"starttime: must be within .*-inf"),
+        ({"endtime": -(10**11)}, ValueError, r"endtime: must be within \d+ s of 1970"),
+        ({"time": math.nan}, ValueError, "time: must be a time, got nan"),
         ({"minlatitude": 91}, ValueError, "minlatitude: must be within ±90 degrees"),
         ({"maxlongitude": math.nan}, ValueError, "maxlongitude: must be within ±360"),
     ],
@@ -438,6 +565,8 @@ def test_area_over_the_date_line():
     assert kept(-170, 170) == ["FAR", "SEA"]
     assert kept(-180, 180) == list(places)
     assert kept(-180, -100) == ["WEST", "LINE", "SEA"]
+    assert kept(-100, None) == ["EAST", "LINE", "FAR", "SEA"]
+    assert kept(None, -100) == ["WEST", "LINE", "SEA"]
 
 
 def test_wrong_calls():
@@ -446,13 +575,112 @@ def test_wrong_calls():
         with pytest.raises(ValueError, match="seed_id: must be network"):
             inv.get_coordinates(seed_id)
     with pytest.raises(ValueError, match="EHZ: not in the inventory"):
-        inv.response("XX.AAA.00.EHZ")
+        inv.get_response("XX.AAA.00.EHZ")
     with pytest.raises(ValueError, match="HHZ: not in the inventory"):
         inv.select(channel="HHN").get_coordinates(SEED)
     with pytest.raises(ValueError, match="frequencies must be one-dimensional"):
-        inv.response(SEED).spectrum([[1.0]])
+        inv.get_response(SEED).spectrum([[1.0]])
     with pytest.raises(ValueError, match="output"):
-        inv.response(SEED).spectrum([1.0], output="JERK")
+        inv.get_response(SEED).spectrum([1.0], output="JERK")
+
+
+def test_made_by_functions_only():
+    for make in (Inventory, Response):
+        with pytest.raises(TypeError, match="made by"):
+            make(read_inventory(TWO)._contents)
+    with pytest.raises(TypeError, match="stations: must be a DataFrame, not Inventory"):
+        Inventory.from_table(read_inventory(TWO))
+
+
+def test_truth_and_equality():
+    inv = read_inventory(TWO)
+    assert inv
+    assert not inv.select(network="Q")
+    same = read_inventory(TWO)
+    assert inv == inv and inv == same and hash(inv) == hash(same)
+    assert inv.select(channel="HHZ") != inv
+    assert inv.select(channel="HHZ") == same.select(channel="*Z")
+    assert inv != TWO
+    bare = read_inventory(document(network("XX", station("AAA", ""))))
+    assert bare and bare.channels.empty
+
+
+def test_from_the_tables_of_an_inventory():
+    """The columns `channels` and `stations` have beside those of a channel
+    table are written, in the rows they are in."""
+    path = next(p for p in FILES if p.id == "IU_ANMO_BH.xml").values[0]
+    inv = read_inventory(path)
+    made = Inventory.from_table(inv.channels.iloc[::-1])
+    want = inv.channels.iloc[::-1].reset_index(drop=True)
+    for column in ("azimuth", "dip", "sampling_rate", "location", "start_date"):
+        pd.testing.assert_series_equal(made.channels[column], want[column])
+    stations = Inventory.from_table(inv.stations)
+    pd.testing.assert_frame_equal(stations.stations, inv.stations)
+    some = inv.channels.astype({"azimuth": object}).assign(site=None)
+    some.loc[0, "azimuth"] = None
+    made = Inventory.from_table(some)
+    assert made.channels["azimuth"].isna().tolist()[:2] == [True, False]
+    assert set(made.stations["site"]) == {""}
+    with pytest.raises(ValueError, match=r"the azimuth of IU\.ANMO.* from 0 to 360"):
+        Inventory.from_table(inv.channels.assign(azimuth=-5.0))
+
+
+def test_written_by_seis_io(tmp_path):
+    inv = read_inventory(TWO)
+    sio.write_stations(inv, tmp_path / "a.xml")
+    assert (tmp_path / "a.xml").read_bytes() == inv._text()
+    sio.write_stations(inv, tmp_path / "a.txt", format="STATIONTXT")
+    sio.write_stations(inv.to_obspy(), tmp_path / "b.txt", format="STATIONTXT")
+    assert (tmp_path / "a.txt").read_text() == (tmp_path / "b.txt").read_text()
+
+
+def test_gains_of_polynomial_stages():
+    """ObsPy's writer leaves them out; every way to the response has them."""
+    path = "Modified_IRIS_response_level_station.xml"
+    path = next(p for p in FILES if p.id == path).values[0]
+    seed_id, text = "IU.ANMO.10.VM1", path.read_text("utf-8")
+    utf_16 = re.sub(r'encoding="[^"]*"', 'encoding="UTF-16"', text, count=1)
+    assert utf_16 != text
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        for inv in (
+            read_inventory(path),
+            Inventory.from_obspy(read(path.read_bytes())),
+            Inventory.from_obspy(seis.read_inventory(path)),
+            read_inventory(utf_16.encode("utf-16")),
+        ):
+            times = inv.channels.loc[inv.channels["channel"] == "VM1", "start_date"]
+            response = inv.get_response(seed_id, times.iloc[0])
+            (value,) = response.spectrum([1.0], output="DEF")
+            assert value == pytest.approx(987650)
+    assert not [w for w in caught if "not allowed for Polynomial" in str(w.message)]
+
+
+def test_values_obspy_warns_of(tmp_path):
+    """Identifiers that are no URIs, and codes and e-mails outside ASCII."""
+    contact = (
+        "<Operator><Agency>A</Agency><Contact><Email>ä@b.de</Email></Contact>"
+        "</Operator>"
+    )
+    text = TWO.decode()
+    for old, new, code in (
+        ('code="HHZ"', 'code="HHZ" sourceID="XX_AAA_00_HHZ"', "AAA"),
+        ('code="AAA"', 'code="ÄAA"', "ÄAA"),
+        ("</Site>", f"</Site>{contact}", "AAA"),
+    ):
+        changed = text.replace(old, new, 1)
+        assert changed != text
+        path = tmp_path / "file.xml"
+        path.write_text(changed, encoding="utf-8")
+        inv = read_inventory(path)
+        assert inv._text().decode().count(new) == 1
+        assert inv.stations["station"].tolist() == [code]
+        assert sio.read_stations(path)["station"].tolist() == [code, code]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            assert Inventory.from_obspy(read(path.read_bytes())).stations.equals(
+                inv.stations
+            )
 
 
 def test_files_left_to_obspy(tmp_path, monkeypatch):
@@ -468,17 +696,39 @@ def test_files_left_to_obspy(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="not readable as SC3ML"):
         read_inventory(TWO, format="SC3ML")
     monkeypatch.setattr("seis.io._obspy.installed", lambda: False)
-    with pytest.raises(ValueError, match="seis reads StationXML, not SC3ML"):
+    with pytest.raises(ValueError, match=r"not StationXML, which .*not installed"):
         read_inventory(TWO, format="SC3ML")
-    with pytest.raises(ValueError, match="ObsPy, which is not installed"):
+    with pytest.raises(ValueError, match=r"stations.txt: not StationXML.*not inst"):
         read_inventory(tmp_path / "stations.txt")
+    with pytest.raises(ValueError, match=r"<bytes>: unsupported .*not installed"):
+        read_inventory(latin.replace(b"latin-1", b"cp1252"))
+
+
+@pytest.mark.parametrize("read_file", [read_inventory, sio.read_stations])
+def test_files_that_cannot_be_read(tmp_path, read_file):
+    """A ``ValueError`` with the file and the reason, seis's own where ObsPy
+    would not read it either."""
+    path = tmp_path / "file.xml"
+    for data, reason in (
+        (TWO[:-30], "malformed XML"),
+        (TWO.replace(b"<Latitude>1<", b"<Latitude>91<", 1), "out of bounds"),
+        (TWO.replace(b"<Latitude>1</Latitude>", b"", 1), "without Latitude"),
+        (TWO.replace(b"<Latitude>1<", b"<Latitude>N/A<", 1), "not readable as"),
+    ):
+        assert data != TWO
+        path.write_bytes(data)
+        with pytest.raises(ValueError, match=f"file.xml: .*{reason}") as error:
+            read_file(path)
+        assert "not installed" not in str(error.value)
+    with pytest.raises(ValueError, match=r"file.xml: not readable as NONE|unknown"):
+        read_file(path, format="NONE")
 
 
 def test_response_left_to_obspy(monkeypatch):
     path = next(p for p in FILES if p.id == "polynomial_response.xml").values[0]
     inv = read_inventory(path)
     (seed_id,) = _ids(inv)
-    assert inv.response(seed_id).stages["kind"].iloc[0] == "polynomial"
+    assert inv.get_response(seed_id).stages["kind"].iloc[0] == "polynomial"
     monkeypatch.setattr("seis.io._obspy.installed", lambda: False)
-    with pytest.raises(ValueError, match=f"{seed_id}: seis does not read its resp"):
-        inv.response(seed_id)
+    with pytest.raises(ValueError, match=f"{seed_id}: seis does not evaluate its"):
+        inv.get_response(seed_id).spectrum([1.0], output="DEF")

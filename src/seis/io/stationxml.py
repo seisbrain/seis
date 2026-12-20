@@ -22,7 +22,7 @@ import pandas as pd
 
 from seis._seis import stationxml as _sx
 from seis.core._keys import is_inventory
-from seis.core.stations import channel_table
+from seis.core.stations import _channel_rows, channel_table
 from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
 from seis.io._source import Source, text_arrays, write_bytes
@@ -34,15 +34,20 @@ def _document(stations) -> bytes:
     """
     The StationXML file of a station or channel table
     (`seis.core.stations.channel_table()`): networks of stations of channels
-    with the table's coordinates and epochs (a row with an empty channel code
-    is a station without channels, one station per epoch; a station's
-    coordinates are its first row's).
+    with the table's coordinates and epochs, and its sites, azimuths, dips and
+    sampling rates if it has them (a row with an empty channel code is a
+    station without channels, one station per epoch; a station's coordinates
+    and site are its first row's).
     """
     import seis
 
-    table = channel_table(stations)
+    table = _channel_rows(stations)
     codes = ["network", "station", "location", "channel"]
     table = table.assign(**{c: table[c].str.strip() for c in codes})
+    more = stations.reindex(columns=[*_CHANNEL_VALUES, "site"]).iloc[table.index]
+    for name in _CHANNEL_VALUES:
+        table[name] = pd.to_numeric(more[name]).array
+    table["site"] = more["site"].astype(object).where(more["site"].notna(), "").array
     networks: dict[str, dict[str, list]] = {}
     rows: Iterable[Any] = table.itertuples(index=False)
     for row in rows:
@@ -59,6 +64,10 @@ def _document(stations) -> bytes:
         raise ValueError(f"stations: {e}") from None
 
 
+#: The columns beside those of a channel table that `_document()` writes.
+_CHANNEL_VALUES = ("azimuth", "dip", "sampling_rate")
+
+
 def _stations(rows: dict[str, list]) -> list[tuple]:
     """The stations of a network, by code its rows of a channel table, as
     `seis._seis.stationxml.write_new` takes them."""
@@ -70,6 +79,7 @@ def _stations(rows: dict[str, list]) -> list[tuple]:
                 r.location,
                 (r.latitude, r.longitude, r.elevation, r.depth),
                 _epoch(r),
+                tuple(float(getattr(r, name)) for name in _CHANNEL_VALUES),
             )
             for r in epochs
             if r.channel
@@ -78,7 +88,7 @@ def _stations(rows: dict[str, list]) -> list[tuple]:
         for r in epochs[:1] if channels else epochs:
             position = (r.latitude, r.longitude, r.elevation)
             epoch = (None, None) if channels else _epoch(r)
-            out.append((code, position, epoch, channels))
+            out.append((code, position, epoch, str(r.site), channels))
     return out
 
 
@@ -94,10 +104,12 @@ def _epoch(row) -> tuple[int | None, int | None]:
 def _write_inventory(stations, path, format: str, **options) -> None:
     """Write ``stations`` (an Inventory or a station table) with ObsPy's
     ``format`` writer to ``path`` (atomically) or a binary file object."""
-    from seis.inventory import read_inventory
+    from seis.inventory import _model, read_inventory
     from seis.io._obspy import obspy_bytes
 
-    if not is_inventory(stations):
+    if isinstance(stations, _model.Inventory):
+        stations = stations.to_obspy()
+    elif not is_inventory(stations):
         stations = read_inventory(_document(stations))
     write_bytes(path, obspy_bytes(stations, format, "stations", options))
 
@@ -106,10 +118,12 @@ def write_stationxml(stations, path) -> None:
     """
     Write stations as FDSN StationXML.
 
-    A table gives networks, stations and channels with coordinates only. An
-    inventory `seis.read_inventory()` read from StationXML, or a selection of
-    it, is written with everything the file has for it, as the file has it
-    (see `seis.Inventory.write()`); any other inventory is written by ObsPy.
+    A table gives networks, stations and channels with coordinates, epochs and
+    what its columns ``azimuth`` and ``dip`` (degrees), ``sampling_rate`` (Hz)
+    and ``site`` hold, if it has them. An inventory `seis.read_inventory()`
+    read from StationXML, or a selection of it, is written with everything the
+    file has for it, as the file has it (see `seis.Inventory.write()`); any
+    other inventory is written by ObsPy.
 
     Parameters
     ----------
@@ -122,11 +136,15 @@ def write_stationxml(stations, path) -> None:
     Raises
     ------
     ValueError
-        For a table with coordinates StationXML does not allow (a latitude
-        outside -90 to 90 or a longitude outside -180 to 180 degrees, a value
-        that is not finite).
+        For a table with values StationXML does not allow (a latitude or dip
+        outside -90 to 90 degrees, a longitude outside -180 to 180, an azimuth
+        outside 0 to 360, a coordinate that is not finite).
     """
-    if is_inventory(stations):
+    from seis.inventory import _model
+
+    if isinstance(stations, _model.Inventory):
+        stations.write(path)
+    elif is_inventory(stations):
         _write_inventory(stations, path, "STATIONXML")
     else:
         write_bytes(path, _document(stations))
@@ -144,9 +162,9 @@ def _read_inventory(src: Source, format: str | None = None, **options):
             return read_inventory(io.BytesIO(src.data()), format, **options)
         with on_disk(src) as path:
             return read_inventory(path, format, **options)
-    except TypeError:
-        raise
     except Exception as e:  # (ObsPy's readers raise many kinds)
+        if options and isinstance(e, TypeError):
+            raise  # (a keyword the reader does not take)
         what = format or "an inventory"
         raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
 
@@ -164,17 +182,18 @@ def parse_document(data: bytes):
 
 
 def read_document(src: Source, stacklevel: int):
-    """`parse_document()` of a file, or None if ObsPy must read it (an error if
-    it is not installed). Warns ``stacklevel`` frames above the caller of the
-    channels that are not read."""
-    from seis.io._obspy import MISSING, installed
+    """`parse_document()` of a file, or None if ObsPy must read it, for what
+    the reader does not support (an error if ObsPy is not installed). Warns
+    ``stacklevel`` frames above the caller of the channels that are not read."""
+    from seis.io._obspy import require
 
     data = src.data()
     try:
         doc = parse_document(data)
     except ValueError as e:
-        if not installed():
-            raise ValueError(f"{src.name}: {e}{MISSING}") from None
+        if not str(e).startswith("unsupported StationXML"):
+            raise ValueError(f"{src.name}: {e}") from None
+        require(f"{src.name}: {e}")
         return None
     warn_dropped(doc, stacklevel + 1)
     return doc

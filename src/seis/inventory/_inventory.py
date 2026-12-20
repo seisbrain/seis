@@ -30,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import fnmatch
+import functools
 import glob
 import io
 import sys
@@ -51,9 +52,13 @@ from obspy.core.util.deprecation_helpers import ObsPyDeprecationWarning
 from obspy.geodetics import inside_geobounds
 from obspy.io.stationxml import core as _sxml
 
-from seis._seis import stationxml as _sx
 from seis.io._source import compression_of, decompress, write_bytes
-from seis.io.stationxml import document_frames, document_table, warn_dropped
+from seis.io.stationxml import (
+    document_frames,
+    document_table,
+    parse_document,
+    warn_dropped,
+)
 
 __all__ = ["Inventory", "read_inventory"]
 
@@ -63,15 +68,6 @@ _READABLE = ("1.0", "1.1", "1.2")
 
 def _ns(tag: str) -> str:
     return _NAMESPACE + tag
-
-
-def _time_ns(text: str) -> int | None:
-    """``UTCDateTime(text)._ns``, ``None`` where ObsPy's ``_attr2obj``
-    gives ``None``."""
-    try:
-        return UTCDateTime(text)._ns
-    except Exception:
-        return None
 
 
 def _utc(ns: int | None) -> UTCDateTime | None:
@@ -124,9 +120,7 @@ class _Source:
     Objects are built under ``lock``, so that threads share them."""
 
     def __init__(self, data: bytes):
-        doc = _sx.parse(data)
-        doc.resolve_times([_time_ns(t) for t in doc.time_texts()])
-        self.doc = doc
+        self.doc = parse_document(data)
         self.channels: dict[int, Channel] = {}
         self.lock = threading.RLock()
         self._rust: dict[int, RustResponse] = {}
@@ -162,6 +156,11 @@ class _Source:
         self.cha_station = cha["station"].tolist()
         self.compilable = cha["compilable"].tolist()
         self._utc: dict[str, tuple[list, list]] = {}
+
+    @functools.cached_property
+    def frames(self) -> dict[str, pd.DataFrame]:
+        """The tables of the document (see `document_frames()`)."""
+        return document_frames(self.doc)
 
     # -- pickling and copying: the bytes, not the objects ------------------
 
@@ -798,7 +797,7 @@ class Inventory(obspy.Inventory):
         view = _view(self)
         if view is None or not view.unchanged():
             return None
-        return document_table(document_frames(view.source.doc), view.kept())
+        return document_table(view.source.frames, view.kept())
 
 
 def wrap(inv: obspy.Inventory) -> Inventory:
@@ -818,6 +817,8 @@ def _from_bytes(data: bytes, detect: bool) -> Inventory:
         # their default precision.)
         raise ValueError("UTCDateTime.DEFAULT_PRECISION is not 6")
     source = _Source(data)
+    if source.doc.not_uris:
+        raise ValueError("an identifier is not a URI (ObsPy warns)")
     if detect and source.version is None:
         # (ObsPy's format detection does not take it for StationXML.)
         raise ValueError("no schemaVersion: not detected as StationXML")

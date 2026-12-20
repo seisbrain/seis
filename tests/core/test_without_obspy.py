@@ -271,7 +271,8 @@ def test_station_tables(tmp_path):
     assert b"+05:30" in zoned
     (tmp_path / "in.xml").write_bytes(zoned)
     errors = _blocked(STATIONS, str(tmp_path)).splitlines()
-    assert "ObsPy, which is not installed" in errors[0]
+    assert errors[0].startswith("<bytes>: not StationXML: the root is not ")
+    assert "ObsPy" not in errors[0]
     assert errors[1].endswith("is a directory, not a file")
     table = core.channel_table(inventory)
     assert table["start_date"][0] == pd.Timestamp("2020-01-01T04:30:00")
@@ -288,7 +289,7 @@ from seis.inventory._model import Inventory, read_inventory
 inv = read_inventory(sys.argv[1]).select(network="BW", channel="EH?")
 inv.write(sys.argv[2])
 print(Inventory.from_table(core.channel_table(inv)))
-response = inv.response("BW.RJOB..EHZ", "2008-01-01")
+response = inv.get_response("BW.RJOB..EHZ", "2008-01-01")
 print(abs(response.spectrum([1.0]))[0] / response.sensitivity)
 """
 

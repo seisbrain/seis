@@ -127,6 +127,13 @@ def installed() -> bool:
     return importlib.util.find_spec("obspy") is not None
 
 
+def require(problem: str, error: type[ValueError] = ValueError) -> None:
+    """Raise ``error`` with the ``problem`` that only ObsPy solves if it is not
+    installed."""
+    if not installed():
+        raise error(f"{problem}{MISSING}") from None
+
+
 def _plugins(group: str) -> set[str]:
     from obspy.core.util.base import ENTRY_POINTS
 

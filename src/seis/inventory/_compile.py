@@ -20,14 +20,12 @@ from obspy.core.inventory import (
 )
 
 from seis.exceptions import _Unrecognised
-from seis.inventory._diagnostics import every, warn, warn_diagnostics
+from seis.inventory._diagnostics import every
 
 __all__ = [
     "compile_any",
     "compile_responses",
     "resolve",
-    "warn",
-    "warn_diagnostics",
 ]
 
 # Stage kinds of the ``kind`` column (``codes`` in

@@ -5,25 +5,28 @@ An `Inventory` is the text of a StationXML file, parsed in Rust, and the
 networks, stations and channels of it that are kept. Its contents are tables,
 its responses are evaluated from the text, and `Inventory.write()` writes
 everything the text has. ObsPy is imported for `Inventory.to_obspy()` and
-`Inventory.from_obspy()`, for files seis's reader leaves to it, and for the few
-responses the reader does not compile (polynomial first stages, incomplete
-decimations).
+`Inventory.from_obspy()`, for files seis's reader leaves to it, and to evaluate
+the few responses the reader does not compile (polynomial first stages,
+incomplete decimations).
 """
 
 from __future__ import annotations
 
 import fnmatch
 import io
+import warnings
 from typing import Any, NoReturn
 
 import numpy as np
 import pandas as pd
 
-from seis.core.stations import CHANNEL_COLUMNS, _bounds
-from seis.core.times import _scalar_ns
+from seis.core._keys import isin, keys
+from seis.core.stations import CHANNEL_COLUMNS, _bounds, split_positions
+from seis.core.times import MAX_SECONDS, _scalar_ns
 from seis.inventory import _diagnostics
 from seis.inventory._response import as_frequencies, evaluate
 from seis.io import stationxml
+from seis.io._obspy import require
 from seis.io._source import open_source, write_bytes
 
 __all__ = ["Inventory", "Response", "read_inventory"]
@@ -38,40 +41,32 @@ _STATION_COLUMNS = [
 #: them, which hold any year; open ones are these.
 _OPEN = {"start_date": np.iinfo(np.int64).min, "end_date": np.iinfo(np.int64).max}
 
-#: The kinds of a response's stages, by the codes of `seis._seis.response`.
-_STAGE_KINDS = (
-    "gain",
-    "poles and zeros, rad/s",
-    "poles and zeros, Hz",
-    "poles and zeros, digital",
-    "coefficients, rad/s",
-    "coefficients, Hz",
-    "coefficients, digital",
-    "FIR",
-    "FIR, odd symmetry",
-    "FIR, even symmetry",
-    "response list",
-    "polynomial",
-)
-#: The columns of `Response.stages` and those of `seis._seis.response`.
-_STAGE_VALUES = {
-    "input_units": "input_units",
-    "gain": "gain",
-    "gain_frequency": "gain_frequency",
-    "input_sampling_rate": "input_rate",
-    "decimation_correction": "correction",
-    "normalization_factor": "a0",
-    "normalization_frequency": "normalization_frequency",
+#: The codes that name a row of each kind.
+_CODES = {
+    "networks": ["network"],
+    "stations": ["network", "station"],
+    "channels": ["network", "station", "location", "channel"],
 }
-#: The same of the columns with an array for each stage, and their offsets.
+
+#: The columns of `Response.stages`: text, numbers, and arrays with the type of
+#: their values.
+_STAGE_TEXT = [
+    *("kind", "transfer_function", "symmetry", "input_units", "output_units"),
+]
+_STAGE_NUMBERS = [
+    *("gain", "gain_frequency", "input_sampling_rate"),
+    *("decimation_factor", "decimation_offset"),
+    *("decimation_delay", "decimation_correction"),
+    *("normalization_factor", "normalization_frequency"),
+]
 _STAGE_ARRAYS = {
-    "zeros": ("zeros", "zero_offsets"),
-    "poles": ("poles", "pole_offsets"),
-    "coefficients": ("coefficients", "coefficient_offsets"),
-    "denominators": ("denominators", "denominator_offsets"),
-    "list_frequency": ("list_frequency", "list_offsets"),
-    "list_amplitude": ("list_amplitude", "list_offsets"),
-    "list_phase": ("list_phase", "list_offsets"),
+    "zeros": np.complex128,
+    "poles": np.complex128,
+    "coefficients": np.float64,
+    "denominators": np.float64,
+    "list_frequency": np.float64,
+    "list_amplitude": np.float64,
+    "list_phase": np.float64,
 }
 
 
@@ -121,91 +116,112 @@ class _Contents(_Immutable):
         self._set(doc=doc, frames=frames, epochs=epochs)
 
     def open_at(self, time: int, kind: str, rows: np.ndarray) -> np.ndarray:
-        """Whether the epochs of ``rows`` of ``kind`` contain ``time`` (us)."""
-        start, end = self.epochs[kind]
-        return (start[rows] <= time) & (time <= end[rows])
+        """Whether the epochs of ``rows`` of ``kind`` contain ``time`` (us): from
+        the start up to the end, and the end too where no other of the rows
+        with the same codes contains it."""
+        start, end = (bound[rows] for bound in self.epochs[kind])
+        inside = (start <= time) & (time < end)
+        closing = (start <= time) & (time == end)
+        if closing.any():
+            codes = keys(self.frames[kind].iloc[rows], *_CODES[kind])
+            closing[closing] = ~isin(codes[closing], codes[inside])
+        return inside | closing
 
 
 class Response(_Immutable):
     """
-    The instrument response of a channel (see `Inventory.response()`).
+    The instrument response of a channel, as its file gives it.
 
-    Immutable.
-
-    Parameters
-    ----------
-    seed_id : str
-        The channel's ``network.station.location.channel``.
-    columns : dict
-        The response as `seis._seis.response` reads it.
+    Immutable. Made by `Inventory.get_response()`.
     """
 
-    __slots__ = ("_columns", "seed_id")
+    __slots__ = ("_inventory", "_parts")
 
-    seed_id: str
-    _columns: dict[str, Any]
+    _inventory: Inventory
+    _parts: dict[str, Any]
 
-    def __init__(self, seed_id: str, columns: dict[str, Any]):
-        for values in columns.values():
-            if isinstance(values, np.ndarray):
-                values.setflags(write=False)
-        self._set(seed_id=seed_id, _columns=columns)
+    def __init__(self, *args, **kwargs):
+        raise TypeError("a Response is made by Inventory.get_response()")
+
+    @classmethod
+    def _of(cls, inventory: Inventory) -> Response:
+        """The response of an inventory of one channel that has one."""
+        self = object.__new__(cls)
+        parts = inventory._contents.doc.response(int(inventory._kept[2][0]))
+        self._set(_inventory=inventory, _parts=parts)
+        return self
 
     def __reduce__(self):
-        return Response, (self.seed_id, self._columns)
+        return Response._of, (self._inventory,)
 
     def __repr__(self) -> str:
-        return f"<Response of {self.seed_id}: {len(self._columns['kind'])} stages>"
+        return f"<Response of {self.seed_id}: {len(self._parts['stages'])} stages>"
+
+    @property
+    def seed_id(self) -> str:
+        """The channel's ``network.station.location.channel``."""
+        contents, kept = self._inventory._contents, self._inventory._kept
+        row = contents.frames["channels"].iloc[kept[2][0]]
+        return ".".join(row[_CODES["channels"]])
 
     @property
     def sensitivity(self) -> float | None:
-        """The overall sensitivity the file gives: output units (counts) per
+        """The overall sensitivity the file gives: `output_units` per unit of
         `input_units`, at `sensitivity_frequency`; None without one."""
-        value = float(self._columns["sensitivity"][0])
-        return None if np.isnan(value) else value
+        return self._parts["sensitivity"]
 
     @property
     def sensitivity_frequency(self) -> float | None:
-        """The frequency of `sensitivity` (Hz); None without a sensitivity."""
-        if self.sensitivity is None:
-            return None
-        return float(self._columns["sensitivity_frequency"][0])
+        """The frequency of `sensitivity` (Hz); None if the file has none."""
+        return self._parts["sensitivity_frequency"]
 
     @property
     def input_units(self) -> str | None:
-        """The units of the ground motion the first stage takes, as the file
-        names them (``"M/S"``); None if it does not."""
-        units = self._columns["input_units"]
-        return units[0] if units else None
+        """The units the first stage takes, as the file names them
+        (``"M/S"``); None if it does not."""
+        return self._parts["input_units"]
+
+    @property
+    def output_units(self) -> str | None:
+        """The units the last stage gives, as the file names them
+        (``"COUNTS"``); None if it does not."""
+        return self._parts["output_units"]
 
     @property
     def stages(self) -> pd.DataFrame:
         """
-        The stages, one row each by their sequence numbers: ``kind``,
-        ``input_units``, ``gain`` at ``gain_frequency`` (Hz),
-        ``input_sampling_rate`` (Hz), ``decimation_correction`` (s),
-        ``normalization_factor`` at ``normalization_frequency`` (Hz), and
-        arrays: ``zeros``, ``poles``, ``coefficients`` (numerators of
-        coefficients, FIR and polynomial stages), ``denominators``, and
-        ``list_frequency`` (Hz), ``list_amplitude`` and ``list_phase``
-        (degrees) of response lists. A value a stage does not have is NaN, an
-        array empty. The decimation is the one the response is evaluated with:
-        for poles and zeros, one that the file gives in part is left out, and
-        the correction is then 0.
+        The stages, one row each by their numbers, as the file gives them.
+
+        - ``kind``: ``"poles_zeros"``, ``"coefficients"``, ``"fir"``,
+          ``"response_list"``, ``"polynomial"`` or ``"gain"`` (a gain alone);
+        - ``transfer_function`` of poles and zeros and of coefficients, in the
+          words of StationXML (``"LAPLACE (RADIANS/SECOND)"``), and
+          ``symmetry`` of FIR filters (``"NONE"``, ``"ODD"``, ``"EVEN"``);
+        - ``input_units`` and ``output_units``;
+        - ``gain`` at ``gain_frequency`` (Hz);
+        - ``input_sampling_rate`` (Hz), ``decimation_factor``,
+          ``decimation_offset`` (samples), ``decimation_delay`` and
+          ``decimation_correction`` (s);
+        - ``normalization_factor`` at ``normalization_frequency`` (in the
+          units of the transfer function) of poles and zeros;
+        - arrays: ``zeros``, ``poles``, ``coefficients`` (numerators of
+          coefficients, FIR and polynomial stages), ``denominators``, and
+          ``list_frequency`` (Hz), ``list_amplitude`` and ``list_phase``
+          (degrees) of response lists.
+
+        What a stage does not have is NaN, and an empty array.
         """
-        columns = self._columns
-        kinds = [_STAGE_KINDS[k] for k in columns["kind"]]
-        table = pd.DataFrame(
-            {
-                "kind": pd.Series(kinds, dtype="str"),
-                **{name: columns[key] for name, key in _STAGE_VALUES.items()},
-            }
-        )
-        table["input_units"] = table["input_units"].astype("str")
-        for name, (key, offsets) in _STAGE_ARRAYS.items():
-            parts = np.split(columns[key], columns[offsets][1:-1]) if kinds else []
-            table[name] = pd.Series(parts, dtype=object)
-        table.index = pd.Index(columns["sequence"], name="stage")
+        stages = self._parts["stages"]
+        table = pd.DataFrame(index=pd.Index([s["stage"] for s in stages], name="stage"))
+        for name in _STAGE_TEXT:
+            table[name] = np.array([s.get(name) for s in stages], dtype=object)
+            table[name] = table[name].astype("str")
+        for name in _STAGE_NUMBERS:
+            table[name] = np.array([s.get(name) for s in stages], dtype=np.float64)
+        for name, dtype in _STAGE_ARRAYS.items():
+            empty = np.empty(0, dtype=dtype)
+            parts = [s.get(name, empty).copy() for s in stages]
+            table[name] = pd.Series(parts, index=table.index, dtype=object)
         return table
 
     def spectrum(self, frequencies, *, output: str = "VEL") -> np.ndarray:
@@ -230,7 +246,9 @@ class Response(_Immutable):
         ------
         ValueError
             If ``frequencies`` is not one-dimensional, ``output`` is unknown
-            or the response cannot be evaluated.
+            or the response cannot be evaluated; for an ``output`` other than
+            ``"DEF"`` if the response's `input_units` are not a ground motion
+            (pressure, temperature) or not known.
 
         Warns
         -----
@@ -240,7 +258,26 @@ class Response(_Immutable):
             percent.
         """
         freqs = as_frequencies(frequencies)
-        return evaluate(self._columns, freqs, [self.seed_id], output, None, None)[0]
+        motion = str(output).upper() in ("DISP", "VEL", "ACC")
+        if motion and not self._parts["motion"]:
+            units = self.input_units or "not known"
+            raise ValueError(
+                f"{self.seed_id}: no response to {output}, its input units are "
+                f"{units}; use output='DEF' for a response to these"
+            )
+        return evaluate(self._columns(), freqs, [self.seed_id], output, None, None)[0]
+
+    def _columns(self) -> dict[str, Any]:
+        """The response as `seis._seis.response` reads it, by ObsPy if the
+        document's reader does not compile it."""
+        contents, kept = self._inventory._contents, self._inventory._kept
+        if contents.frames["channels"]["compilable"].iloc[kept[2]].all():
+            return contents.doc.response_columns(kept[2])
+        require(f"{self.seed_id}: seis does not evaluate its response")
+        from seis.inventory._compile import compile_responses
+
+        channel = self._inventory.to_obspy()[0][0][0]
+        return compile_responses([channel.response], [self.seed_id])
 
 
 class Inventory(_Immutable):
@@ -251,13 +288,8 @@ class Inventory(_Immutable):
     file. Made by `read_inventory()`, `from_table()` and `from_obspy()`.
     Location and association programs take it as their ``stations``.
 
-    Parameters
-    ----------
-    contents : _Contents
-        The parsed file.
-    kept : tuple of numpy.ndarray, optional
-        The rows of its networks, stations and channels in the inventory (all
-        by default).
+    An inventory without stations is false. Two are equal if `write()` writes
+    the same file for them.
     """
 
     __slots__ = ("_contents", "_kept")
@@ -265,10 +297,32 @@ class Inventory(_Immutable):
     _contents: _Contents
     _kept: tuple[np.ndarray, ...]
 
-    def __init__(self, contents: _Contents, kept: tuple | None = None):
+    def __init__(self, *args, **kwargs):
+        raise TypeError(
+            "an Inventory is made by read_inventory(), Inventory.from_table() or "
+            "Inventory.from_obspy()"
+        )
+
+    @classmethod
+    def _of(cls, contents: _Contents, kept: tuple | None = None) -> Inventory:
+        """The networks, stations and channels ``kept`` (rows; by default all)
+        of a parsed file."""
         if kept is None:
             kept = tuple(np.arange(len(contents.frames[kind])) for kind in _KINDS)
+        self = object.__new__(cls)
         self._set(_contents=contents, _kept=kept)
+        return self
+
+    def __bool__(self) -> bool:
+        return len(self._kept[1]) > 0
+
+    def __eq__(self, other) -> bool:
+        if not isinstance(other, Inventory):
+            return NotImplemented
+        return self is other or self._text() == other._text()
+
+    def __hash__(self) -> int:
+        return hash(self._text())
 
     @classmethod
     def from_table(cls, stations: pd.DataFrame) -> Inventory:
@@ -279,14 +333,29 @@ class Inventory(_Immutable):
         ----------
         stations : pandas.DataFrame
             A table as `seis.core.channel_table()` takes it (elevations and
-            depths in m). A station has the position of its first row; its rows
-            without a channel are left out if it has channels.
+            depths in m), also with the columns ``azimuth`` and ``dip``
+            (degrees), ``sampling_rate`` (Hz) and ``site`` of `channels` and
+            `stations`; others are left out. A station has the position and the
+            site of its first row; its rows without a channel, and the epochs
+            in them, are left out if it has channels.
 
         Returns
         -------
         Inventory
             The inventory.
+
+        Raises
+        ------
+        TypeError
+            If ``stations`` is not a DataFrame.
+        ValueError
+            For a value StationXML does not allow (see
+            `seis.io.write_stations()`).
         """
+        if not isinstance(stations, pd.DataFrame):
+            raise TypeError(
+                f"stations: must be a DataFrame, not {type(stations).__name__}"
+            )
         return _parsed(stationxml._document(stations))
 
     @classmethod
@@ -294,7 +363,8 @@ class Inventory(_Immutable):
         """
         The inventory of an ObsPy inventory.
 
-        It has what ObsPy's StationXML writer writes of it.
+        It has what ObsPy's StationXML writer writes of it, and the gains and
+        decimations of polynomial stages, which that writer leaves out.
 
         Parameters
         ----------
@@ -306,9 +376,7 @@ class Inventory(_Immutable):
         Inventory
             The inventory.
         """
-        buf = io.BytesIO()
-        inventory.write(buf, format="STATIONXML")
-        return _parsed(buf.getvalue())
+        return _parsed(_obspy_text(inventory))
 
     def to_obspy(self):
         """
@@ -417,7 +485,9 @@ class Inventory(_Immutable):
         network, station, location, channel : str, optional
             Codes or patterns (``*``, ``?``, ``[]``), in any case.
         time : time, optional
-            Epochs that contain this time (UTC).
+            Epochs of networks, stations and channels that contain this time
+            (UTC): from their start up to their end, and at the end too where
+            no other epoch of the same codes contains it.
         starttime : time, optional
             Epochs that end at or after this time.
         endtime : time, optional
@@ -428,7 +498,9 @@ class Inventory(_Immutable):
             Limits of station and channel latitudes (degrees).
         minlongitude, maxlongitude : float, optional
             Limits of station and channel longitudes (degrees); a maximum
-            below the minimum is beyond the date line.
+            below the minimum is beyond the date line. One given alone has the
+            date line as the other: ``minlongitude`` reaches to 180,
+            ``maxlongitude`` from -180.
 
         Returns
         -------
@@ -446,8 +518,7 @@ class Inventory(_Immutable):
             for name, value in times.items()
             if value is not None
         }
-        latest = min((us[k] for k in ("time", "endtime") if k in us), default=None)
-        earliest = max((us[k] for k in ("time", "starttime") if k in us), default=None)
+        kept = self._open(us["time"]) if "time" in us else self._kept
         area = _area(minlatitude, maxlatitude, minlongitude, maxlongitude)
         patterns = {
             "networks": {"network": network},
@@ -459,15 +530,15 @@ class Inventory(_Immutable):
             """The rows of ``kind`` in the inventory that match themselves."""
             frame = self._contents.frames[kind]
             keep = np.zeros(len(frame), dtype=bool)
-            keep[self._kept[_KINDS.index(kind)]] = True
+            keep[kept[_KINDS.index(kind)]] = True
             for name, pattern in patterns[kind].items():
                 if pattern is not None:
                     keep &= _matching(frame[name], pattern, name)
             start, end = self._contents.epochs[kind]
-            if latest is not None:
-                keep &= start <= latest
-            if earliest is not None:
-                keep &= end >= earliest
+            if "endtime" in us:
+                keep &= start <= us["endtime"]
+            if "starttime" in us:
+                keep &= end >= us["starttime"]
             if kind != "networks" and area is not None:
                 keep &= area(frame)
             return keep
@@ -483,13 +554,20 @@ class Inventory(_Immutable):
         channels &= stations[station_row]
         stations &= _filled(len(stations), station_row, self._kept[2], channels)
         networks &= _filled(len(networks), network_row, self._kept[1], stations)
-        kept = tuple(np.flatnonzero(k) for k in (networks, stations, channels))
-        return Inventory(self._contents, kept)
+        left = tuple(np.flatnonzero(k) for k in (networks, stations, channels))
+        return Inventory._of(self._contents, left)
+
+    def _open(self, time: int) -> tuple[np.ndarray, ...]:
+        """The rows of the inventory whose own epochs contain ``time`` (us)."""
+        return tuple(
+            rows[self._contents.open_at(time, kind, rows)]
+            for kind, rows in zip(_KINDS, self._kept, strict=True)
+        )
 
     # -- one channel -----------------------------------------------------------
 
-    def _rows(self, seed_id: str) -> np.ndarray:
-        """The channels called ``seed_id``."""
+    def _rows(self, seed_id: str, time) -> np.ndarray:
+        """The channels called ``seed_id`` (at ``time``, if it is given)."""
         if not isinstance(seed_id, str) or seed_id.count(".") != 3:
             raise ValueError(
                 f"seed_id: must be network.station.location.channel, got {seed_id!r}"
@@ -498,6 +576,16 @@ class Inventory(_Immutable):
         found = found[np.isin(found, self._kept[2])]
         if not len(found):
             raise ValueError(f"{seed_id}: not in the inventory")
+        if time is None:
+            return found
+        networks, stations, channels = self._open(_microseconds(_time_ns(time, "time")))
+        frames = self._contents.frames
+        station = frames["channels"]["station_row"].to_numpy()[found]
+        network = frames["stations"]["network_row"].to_numpy()[station]
+        is_open = np.isin(found, channels) & np.isin(station, stations)
+        found = found[is_open & np.isin(network, networks)]
+        if not len(found):
+            raise ValueError(f"{seed_id}: not in the inventory at {time}")
         return found
 
     def get_coordinates(self, seed_id: str, time=None) -> dict[str, float]:
@@ -509,7 +597,8 @@ class Inventory(_Immutable):
         seed_id : str
             ``network.station.location.channel``.
         time : time, optional
-            The time (UTC); needed if the channel was moved.
+            The time (UTC), in an epoch as for `select()`; needed if the
+            channel was moved.
 
         Returns
         -------
@@ -521,26 +610,17 @@ class Inventory(_Immutable):
         ------
         ValueError
             If the inventory does not have the channel (at that time), or has
-            it at several positions.
+            it at several positions, more than
+            `seis.core.stations.POSITION_TOLERANCE` apart.
         """
-        rows, contents = self._rows(seed_id), self._contents
-        channels = contents.frames["channels"]
-        if time is not None:
-            us = _microseconds(_time_ns(time, "time"))
-            station = channels["station_row"].to_numpy()[rows]
-            network = contents.frames["stations"]["network_row"].to_numpy()[station]
-            parts = {"channels": rows, "stations": station, "networks": network}
-            is_open = [contents.open_at(us, kind, part) for kind, part in parts.items()]
-            rows = rows[np.all(is_open, axis=0)]
-            if not len(rows):
-                raise ValueError(f"{seed_id}: not in the inventory at {time}")
-        positions = channels[_POSITION].iloc[rows]
-        if len(positions.drop_duplicates()) > 1:
+        rows = self._rows(seed_id, time)
+        positions = self._contents.frames["channels"][_POSITION].iloc[rows]
+        if split_positions([seed_id] * len(rows), positions):
             hint = "; give a time" if time is None else f" at {time}"
             raise ValueError(f"{seed_id}: at several positions{hint}")
         return {name: float(positions[name].iloc[0]) for name in _POSITION}
 
-    def response(self, seed_id: str, time=None) -> Response:
+    def get_response(self, seed_id: str, time=None) -> Response:
         """
         The instrument response of a channel.
 
@@ -549,8 +629,8 @@ class Inventory(_Immutable):
         seed_id : str
             ``network.station.location.channel``.
         time : time, optional
-            The time (UTC); needed if the channel has several epochs with a
-            response.
+            The time (UTC), in an epoch as for `select()`; needed if the
+            channel has several epochs with a response.
 
         Returns
         -------
@@ -569,12 +649,8 @@ class Inventory(_Immutable):
             If several epochs with a response contain the time (the first is
             used).
         """
-        rows, contents = self._rows(seed_id), self._contents
-        if time is None:
-            rows = rows[contents.frames["channels"]["has_response"].iloc[rows]]
-        else:  # (by the channels' epochs alone, as `remove_response` finds it)
-            found = contents.doc.lookup([seed_id], [_time_ns(time, "time")])
-            rows = rows[np.isin(rows, found["channels"])]
+        rows, frames = self._rows(seed_id, time), self._contents.frames
+        rows = rows[frames["channels"]["has_response"].iloc[rows]]
         if not len(rows):
             at = "" if time is None else f" at {time}"
             raise ValueError(f"{seed_id}: no response in the inventory{at}")
@@ -582,36 +658,69 @@ class Inventory(_Immutable):
             if time is None:
                 raise ValueError(f"{seed_id}: {len(rows)} responses; give a time")
             _diagnostics.warn("several", [seed_id], stacklevel=2)
-        return Response(seed_id, self._response_columns(rows[:1], seed_id))
-
-    def _response_columns(self, row: np.ndarray, seed_id: str) -> dict:
-        """The response of channel ``row`` as `seis._seis.response` reads it,
-        by ObsPy if the document's reader does not compile it."""
-        channel = self._contents.frames["channels"].iloc[row]
-        if channel["compilable"].all():
-            return self._contents.doc.response_columns(row)
-        from seis.io._obspy import MISSING, installed
-
-        if not installed():
-            raise ValueError(f"{seed_id}: seis does not read its response{MISSING}")
-        station = channel["station_row"].to_numpy()
-        stations = self._contents.frames["stations"]
-        network = stations["network_row"].to_numpy()[station]
-        one = Inventory(self._contents, (network, station, row)).to_obspy()
-        from seis.inventory._compile import compile_responses
-
-        return compile_responses([one[0][0][0].response], [seed_id])
+        station = frames["channels"]["station_row"].to_numpy()[rows[:1]]
+        network = frames["stations"]["network_row"].to_numpy()[station]
+        return Response._of(Inventory._of(self._contents, (network, station, rows[:1])))
 
 
 def _parsed(text: bytes) -> Inventory:
     """The inventory of a StationXML file that seis's reader reads."""
-    return Inventory(_Contents(stationxml.parse_document(text)))
+    return Inventory._of(_Contents(stationxml.parse_document(text)))
+
+
+def _obspy_text(inventory) -> bytes:
+    """ObsPy's StationXML of an ObsPy inventory, with the gains and decimations
+    of the polynomial stages (the schema allows them, and the response needs
+    them), which its writer leaves out."""
+    from lxml import etree  # ty: ignore[missing-module-member]
+    from obspy.core.inventory import PolynomialResponseStage, ResponseStage
+    from obspy.io.stationxml.core import _write_response_stage
+
+    buf = io.BytesIO()
+    with warnings.catch_warnings():
+        ignored = r"(Stage gain|Decimation) is not allowed for Polynomial"
+        warnings.filterwarnings("ignore", ignored)
+        inventory.write(buf, format="STATIONXML")
+    responses = (cha.response for net in inventory for sta in net for cha in sta)
+    stages = [
+        stage
+        for response in responses
+        if response is not None
+        for stage in response.response_stages
+        if isinstance(stage, PolynomialResponseStage)
+    ]
+    if not stages:
+        return buf.getvalue()
+    root = etree.fromstring(buf.getvalue())
+    space = f"{{{root.nsmap[None]}}}"
+    written = [e.getparent() for e in root.iter(f"{space}Polynomial")]
+    for element, stage in zip(written, stages, strict=True):
+        if element.find(f"{space}StageGain") is not None:
+            continue  # (a file that seis read is written as it is)
+        # as ObsPy writes those of a stage without a filter
+        plain = {
+            name: value
+            for name, value in vars(stage).items()
+            if name.startswith(("stage_", "decimation_"))
+        }
+        box = etree.Element("box")
+        _write_response_stage(
+            box, ResponseStage(**plain, input_units=None, output_units=None)
+        )
+        for part in box[0].iter():
+            part.tag = space + part.tag
+        element.extend([part for part in box[0] if len(part)])
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
 
 
 def _time_ns(value, name: str) -> int:
     """A time of any year as ns since 1970."""
     if isinstance(value, np.datetime64):
         value = pd.Timestamp(value)  # (years that datetime64[ns] does not hold)
+    elif isinstance(value, int | float | np.number) and abs(value) >= MAX_SECONDS:
+        raise ValueError(
+            f"{name}: must be within {MAX_SECONDS:.0f} s of 1970, got {value}"
+        )
     ns = _scalar_ns(value)
     if ns is None:
         raise ValueError(f"{name}: must be a time, got {value!r}")
@@ -673,14 +782,16 @@ def read_inventory(path, *, format: str | None = None) -> Inventory:
     """
     Read an inventory.
 
-    seis reads FDSN StationXML; ObsPy, if installed, other formats and the
-    StationXML files with values seis's reader leaves to it, and the inventory
-    then has what ObsPy's StationXML writer writes.
+    seis reads FDSN StationXML; ObsPy, if installed, other formats and the few
+    StationXML files that seis's reader does not support (other encodings,
+    values that are not numbers), and the inventory then has what
+    `Inventory.from_obspy()` takes.
 
     Parameters
     ----------
     path : str, os.PathLike, bytes or file object
-        The file, also compressed (gzip, bzip2, xz or zstd).
+        One file, also compressed (gzip, bzip2, xz or zstd): no URL and no
+        pattern of file names.
     format : str, optional
         ObsPy's name of the format (``"STATIONXML"``, ``"SC3ML"``, ...);
         detected by default.
@@ -695,13 +806,17 @@ def read_inventory(path, *, format: str | None = None) -> Inventory:
     ValueError
         If the file cannot be read.
     """
-    from seis.io._obspy import MISSING, installed
-
     src = open_source(path)
-    if format is None or format.upper() == "STATIONXML":
+    if format is None and stationxml._sniff(src, None):
+        format = "STATIONXML"
+    if format is not None and format.upper() == "STATIONXML":
         doc = stationxml.read_document(src, stacklevel=2)
         if doc is not None:
-            return Inventory(_Contents(doc))
-    elif not installed():
-        raise ValueError(f"{src.name}: seis reads StationXML, not {format}{MISSING}")
-    return Inventory.from_obspy(stationxml._read_inventory(src, format))
+            return Inventory._of(_Contents(doc))
+    else:
+        require(f"{src.name}: not StationXML, which seis reads")
+    inventory = stationxml._read_inventory(src, format)
+    try:
+        return Inventory.from_obspy(inventory)
+    except ValueError as e:
+        raise ValueError(f"{src.name}: {e}") from None

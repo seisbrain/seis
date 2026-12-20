@@ -325,11 +325,11 @@ def test_dropped_channels_are_warned_of_at_the_call():
 
 
 def test_tables_of_documents_left_to_obspy(monkeypatch):
-    """Documents seis's reader refuses are read, or refused, by ObsPy if it is
+    """Documents seis's reader does not support are read by ObsPy if it is
     installed."""
     utf16 = TWO.decode().encode("utf-16")
     assert len(sio.read_stations(utf16, format="stationxml")) == 2
-    with pytest.raises(ValueError, match="not readable as STATIONXML"):
+    with pytest.raises(ValueError, match="<bytes>: malformed XML"):
         sio.read_stations(TWO[:-9])
     monkeypatch.setattr(_obspy, "installed", lambda: False)
     with pytest.raises(ValueError, match=r"UTF-16 .* not supported.*not installed"):

@@ -144,7 +144,8 @@ type Overlap = (Read, Read);
 
 /// The records of the traces `members`, as [`stream::cleanup`] joins them,
 /// and the overlaps whose samples must be equal for it (of at most `longest`
-/// samples in both); `None` when two overlap without sharing a grid, or touch without sharing a rate.
+/// samples in both); `None` when two overlap without sharing a grid, or touch
+/// without sharing a rate.
 fn records(
     traces: &[Span],
     members: &[usize],
@@ -1067,21 +1068,22 @@ mod tests {
         (lost, most)
     }
 
+    const BAND: Bandpass = Bandpass {
+        freqmin: 1.0,
+        freqmax: 45.0,
+        corners: 2,
+        zerophase: true,
+    };
+
     #[test]
     fn filters_and_rates_need_margins() {
-        let band = Bandpass {
-            freqmin: 1.0,
-            freqmax: 45.0,
-            corners: 2,
-            zerophase: true,
-        };
         // (rate, filter, tolerance, picks that differ): what the filters
         // leave beyond the margins is rounding. Fourier resampling to a
         // lower rate cuts the spectrum off, and that reaches further.
         for (rate, filter, tolerance, differ) in [
-            (100.0, Some(band), 1e-4, 0),
+            (100.0, Some(BAND), 1e-4, 0),
             (200.0, None, 1e-6, 0),
-            (500.0, Some(band), 1e-4, 0),
+            (500.0, Some(BAND), 1e-4, 0),
             (125.0, None, 2e-3, 3),
             (40.0, None, 1e-4, 0),
         ] {
@@ -1109,6 +1111,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_nan_stays_in_its_pieces() {
+        let clean = vec![(0, 0, RATE, noise(11, 20_000), 12)];
+        let mut broken = clean.clone();
+        broken[0].3[5_000] = f64::NAN;
+        let params = params(false, 10);
+        let plain = spec(None);
+        let (want, ..) = find(&broken, &plain, &params, LONG).unwrap();
+        assert_eq!(find(&broken, &plain, &params, 2_000).unwrap().0, want);
+        // A filter carries it to both ends of what it is given.
+        let spec = spec(Some(BAND));
+        assert!(find(&broken, &spec, &params, LONG).unwrap().0.is_empty());
+        let far = |found: Vec<Found>| -> Vec<Found> {
+            let at = |sample: i64| START + sample * 10_000_000;
+            (found.into_iter())
+                .filter(|f| f.end < at(2_000) || f.start > at(8_000))
+                .collect()
+        };
+        let want = far(find(&clean, &spec, &params, LONG).unwrap().0);
+        let got = far(find(&broken, &spec, &params, 2_000).unwrap().0);
+        assert!(want.len() > 20, "{}", want.len());
+        let (lost, off) = compare(&want, &got);
+        assert!(lost == 0 && got.len() == want.len() && off <= 1e-4);
     }
 
     #[test]

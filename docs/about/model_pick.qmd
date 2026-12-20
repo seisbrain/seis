@@ -42,6 +42,8 @@ MEASURED
 
 Two kinds of recording are still read whole, one instrument at a time: those in which records of one channel overlap with other samples (the two records that disagree are left out, as in SeisBench, and what is left is annotated), and those whose rate has no small whole ratio to the model's, such as 99.99999776 Hz.
 
+A NaN takes away the picks of the pieces that hold it where a filter is used. In a recording annotated whole it takes away all of them.
+
 **The length of a resampled recording.** For a rate that is not a whole multiple of the model's, SeisBench resamples with ObsPy's `Trace.resample`, whose result depends on the length of the record where the new length is not a whole number of samples: at 40 Hz one sample more or less at the end moves picks by up to 90 ms anywhere in six hours and changes one in a hundred ([#114](https://github.com/seisbrain/seis/issues/114)). Pieces are of whole ratios, where the resampling keeps its amplitudes. The picks of a long recording at such a rate can therefore differ from SeisBench's by more than the table says.
 
 ## Weights and licences

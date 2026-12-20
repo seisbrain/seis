@@ -9,6 +9,7 @@ across patches and never read patches themselves.
 
 from __future__ import annotations
 
+import math
 import re
 import sys
 from collections import Counter
@@ -62,7 +63,7 @@ class Piece(NamedTuple):
 
 
 @contextmanager
-def _named(lanes: Lanes) -> Generator[None]:
+def named(lanes: Lanes) -> Generator[None]:
     """A kernel's errors name one of ``lanes`` by its number: those raised
     here by its codes, or the row of the patch if it has none."""
     try:
@@ -161,23 +162,50 @@ class Lanes:
         the first of them: all its rows, or of a patch above `PART` those from
         the first to the last of the lanes here."""
         patch = self._source.spool[p]
-        sizes = dict(zip(patch.dims, patch.shape, strict=True))
-        time = "time" if "time" in sizes else "lag_time"
-        npts = sizes.pop(time)
-        # (one label, as that of the source of correlations, is one row)
-        dim = next((d for d, n in sizes.items() if n != 1), None)
-        first, last = 0, sizes.get(dim, 1)
-        if large := dim is not None and patch.size > PART:
+        dim = _axes(patch)[1]
+        first, last = 0, 1 if dim is None else patch.shape[patch.get_axis(dim)]
+        where = {}
+        if dim is not None and patch.size > PART:
             rows = self.row[self.patch == p]
             first, last = int(rows.min()), int(rows.max()) + 1
+            where = {dim: (first, last)}
         if self._holds(p, first, last):
             return self._blocks[p]
         self._blocks.pop(p, None)  # (before more is read)
-        if large:  # (the dimension may have the name of an argument)
-            patch = Patch._of(patch._raw.select({dim: (first, last)}, True))
-        data = np.moveaxis(patch.data, patch.get_axis(time), -1)
-        self._blocks[p] = first, data.reshape(last - first, npts)
+        self._blocks[p] = first, _rows(patch, where)
         return self._blocks[p]
+
+    def read(self, lane, first, count) -> list[np.ndarray]:
+        """``count[i]`` samples from sample ``first[i]`` on of lane
+        ``lane[i]``, as they are stored. Of a file only those are read, and
+        nothing is kept."""
+        lane = np.asarray(lane, dtype=np.int64)
+        of_patch: dict[tuple[int, int, int], list[int]] = {}
+        wanted = zip(self.patch[lane].tolist(), first, count, strict=True)
+        for i, (p, begin, n) in enumerate(wanted):
+            of_patch.setdefault((p, int(begin), int(n)), []).append(i)
+        out: list = [None] * len(lane)
+        for (p, begin, n), places in of_patch.items():
+            patch = self._source.spool[p]
+            time, dim = _axes(patch)
+            rows = self.row[lane[places]]
+            order = np.argsort(rows)
+            # (rows next to each other at once)
+            ends = np.flatnonzero(np.diff(rows[order]) != 1) + 1
+            for run in np.split(order, ends):
+                where = {time: (begin, begin + n)}
+                if dim is not None:
+                    where[dim] = int(rows[run[0]]), int(rows[run[-1]]) + 1
+                for i, samples in zip(run, _rows(patch, where), strict=True):
+                    out[places[i]] = samples
+        return out
+
+    @property
+    def dtype(self) -> np.ndarray:
+        """The number of numpy's type that the samples of each lane have."""
+        patches, of = np.unique(self.patch, return_inverse=True)
+        numbers = [self._source.spool[p].dtype.num for p in patches.tolist()]
+        return np.array(numbers, dtype=np.int64)[of]
 
     @property
     def data(self) -> np.ndarray | list[np.ndarray]:
@@ -219,7 +247,7 @@ class Lanes:
         ``trace``."""
         found = []
         for first, part in self.parts():
-            with _named(part):
+            with named(part):
                 columns = dict(kernel(part.data, part.rate))
             if "trace" in columns:
                 columns["trace"] = columns["trace"] + first
@@ -240,7 +268,7 @@ class Lanes:
             if a == b and (len(lane) or found):
                 continue
             here = order[a:b]
-            with _named(part):
+            with named(part):
                 found.append(kernel(part.data, part.rate, lane[here] - first, here))
         back = np.argsort(order)
         return {k: np.concatenate([c[k] for c in found])[back] for k in found[0]}
@@ -510,6 +538,24 @@ class Lanes:
         if np.abs([off, off + drift]).max() > most + 1.0:
             return None
         return first.tolist(), count
+
+
+def _axes(patch: Patch) -> tuple[str, str | None]:
+    """The dimension of ``patch`` along its samples, and that of its lanes, if
+    it has more than one."""
+    time = "time" if "time" in patch.dims else "lag_time"
+    # (one label, as that of the source of correlations, is one row)
+    sizes = zip(patch.dims, patch.shape, strict=True)
+    return time, next((d for d, n in sizes if d != time and n != 1), None)
+
+
+def _rows(patch: Patch, where: dict[str, tuple[int, int]]) -> np.ndarray:
+    """The samples of ``patch`` ``where`` (first and last position along some
+    dimensions) it says, a lane in each row."""
+    if where:  # (a dimension may have the name of an argument of `select()`)
+        patch = Patch._of(patch._raw.select(where, True))
+    data = np.moveaxis(patch.data, patch.get_axis(_axes(patch)[0]), -1)
+    return data.reshape(math.prod(data.shape[:-1]), data.shape[-1])
 
 
 class _Patches:

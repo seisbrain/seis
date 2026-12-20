@@ -35,6 +35,7 @@ def synthetic(mirror, monkeypatch, tmp_path):
         _registry, "URLS", ((tmp_path / "offline").as_uri() + "/", root.as_uri() + "/")
     )
     monkeypatch.setenv("SEIS_CACHE", str(tmp_path / "cache"))
-    W._network.cache_clear()
+    network = W._network  # (a test may put another in its place)
+    network.cache_clear()
     yield entries
-    W._network.cache_clear()
+    network.cache_clear()

@@ -85,9 +85,9 @@ def station_picks(tables: T.EventTables) -> pd.DataFrame:
 def warn_missing_waveforms(missing: list[str]) -> None:
     _warn.warn_events(
         MissingWaveformWarning,
-        "picked without a trace in the stream",
+        "without a record that holds the pick",
         missing,
-        noun="station(s)",
+        noun="picked station(s) or channel(s)",
     )
 
 

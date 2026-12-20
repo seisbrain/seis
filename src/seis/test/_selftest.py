@@ -70,7 +70,6 @@ class _Data:
         """A patch of three stations, 60 s of noise with an onset 30, 31 and
         32 s in, the second of negative polarity, and their true picks."""
         import seis
-        from seis._patch._patch import channel_patch
 
         rng = np.random.default_rng(0)
         t = np.arange(6000) / 100.0
@@ -78,10 +77,11 @@ class _Data:
         onset, sign = 30.0 + np.arange(3), np.array([1.0, -1.0, 1.0])
         after = np.clip(t - onset[:, np.newaxis], 0.0, None)
         waves = 20.0 * np.sin(2 * np.pi * 6.0 * after) * np.exp(-after)
-        patch = channel_patch(
+        patch = seis.Patch.from_timeseries(
             rng.normal(size=waves.shape) + sign[:, np.newaxis] * waves,
-            seis.get_coord(start=start, step=0.01, shape=t.size),
-            {"network": "XX", "station": stations, "seed_channel": "HHZ"},
+            start=start,
+            step=0.01,
+            channel=[f"XX.{station}..HHZ" for station in stations],
         )
         truth = pd.DataFrame(
             {

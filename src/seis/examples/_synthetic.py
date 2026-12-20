@@ -21,8 +21,6 @@ from obspy.core.inventory import Channel, Network, Station
 from obspy.geodetics import gps2dist_azimuth
 
 from seis._patch import Patch, Spool
-from seis._patch._convert import time_grid
-from seis._patch._patch import channel_patch
 from seis.core._frozen import freeze
 from seis.core._keys import id_string
 from seis.core._mechanism import tensor_from_planes
@@ -409,7 +407,6 @@ def make_source(
     geo = C.geometry(rows, refs, ds.inventory)
     rng = np.random.default_rng(seed)
     patches = []
-    channels = {"location": "", "seed_channel": ["HHZ", "HHN", "HHE"]}
     for k, pk in enumerate(rows.to_dict("records")):
         e = refs.index.get_loc(pk["event_id"])
         start = int(geo.origin_ns[k]) - 20 * C.NS
@@ -429,15 +426,14 @@ def make_source(
         scale = noise * max(np.abs(comps["N"]).max(), np.abs(comps["Z"]).max())
         records = np.stack(list(comps.values()))
         records += scale * rng.standard_normal(records.shape)
-        codes = {"network": pk["network"], "station": pk["station"]}
         patches.append(
-            channel_patch(
+            Patch.from_timeseries(
                 records,
-                time_grid(start, sampling_rate, n),
-                codes | channels,
-                data_units="m/s",
-                data_type="velocity",
-            )
+                start=np.datetime64(start, "ns"),
+                step=1.0 / sampling_rate,
+                units="m/s",
+                channel=[f"{pk['network']}.{pk['station']}..HH{c}" for c in comps],
+            ).update_attrs(data_type="velocity")
         )
     return SourceExample(ds.catalog, ds.inventory, ds.model, Spool(patches), truth)
 
@@ -520,12 +516,13 @@ def make_dvv_pair(
     decay = duration / 3.0
     reference = _coda(lag, freqs, amplitudes, phases, decay)
     rms = np.sqrt(np.mean(reference**2))
-    codes = {"network": "XX", "station": "DVV", "location": "", "seed_channel": "HHZ"}
 
     def patch(data, day) -> Patch:
-        start = pd.Timestamp("2020-01-01") + pd.Timedelta(days=day)
-        time = time_grid(start.value, sampling_rate, len(data))
-        return channel_patch(data[np.newaxis], time, codes)
+        start = np.datetime64("2020-01-01", "ns") + np.timedelta64(day, "D")
+        step = 1.0 / sampling_rate
+        return Patch.from_timeseries(
+            data, start=start, step=step, channel="XX.DVV..HHZ"
+        )
 
     current = []
     for k, change in enumerate(values):

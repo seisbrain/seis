@@ -6,3 +6,4 @@
 - `remove_response` applies polynomials of any order to the samples over the gains of the later stages. Before, as ObsPy does, it took them for straight lines and went by the overall sensitivity.
 - Reading StationXML checks what seis keeps of it only: an operator without an agency or an e-mail address that is none does not stop it.
 - A response without stages and one with an incomplete decimation say what is missing, with the channel.
+- `sio.write_stations` to StationXML takes none of ObsPy's options (`level`, `validate`, `nsmap`): write `inventory.to_obspy()` with ObsPy for these.

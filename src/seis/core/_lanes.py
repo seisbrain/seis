@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
@@ -106,10 +106,10 @@ class Lanes:
         arrays : numpy.ndarray or sequence of numpy.ndarray
             The samples of each lane, as many as it has. The lanes are in
             the order of the spool, each once; what `take()` left out is not
-            in the result, nor is a patch without a lane.
+            in the result, nor is a patch of a spool without a lane.
         **attrs
             What to change in the attrs of each patch, such as
-            ``data_units``.
+            ``data_units`` (None: without it).
         """
         places = list(zip(self.patch.tolist(), self.row.tolist(), strict=True))
         assert places == sorted(set(places)), "lanes in the order of the spool"
@@ -134,6 +134,18 @@ class Lanes:
     def ids(self) -> list[str]:
         """NET.STA.LOC.CHA of each lane."""
         return list(map(".".join, zip(*self.codes().values(), strict=True)))
+
+    def check_codes(self, lanes) -> None:
+        """``ValueError`` if one of ``lanes`` has the codes of another lane of
+        its patch: a pick, or a row of a result, could be of either."""
+        rows = Counter(zip(self.patch.tolist(), self.ids, strict=True))
+        for k in lanes:
+            if rows[self.patch[k], self.ids[k]] > 1:
+                raise ValueError(
+                    f"stream: several channels of a patch have the codes "
+                    f"{self.ids[k]}, which do not say which of them is meant; "
+                    "give them different codes, or select one"
+                )
 
     @cached_property
     def by_channel(self) -> list[list[int]]:
@@ -249,8 +261,12 @@ class _Patches:
 def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
     """``patch`` with other samples in these of its rows, the rest left out."""
     (dim,) = [d for d in patch.dims if d != "time"] or [None]
-    if dim is None and not len(rows):  # (its one lane left out: no samples)
-        return patch.select(time=(0, 0), samples=True).update_attrs(**attrs)
+    if not len(rows) and not patch.shape[patch.get_axis("time")]:
+        # (without samples a patch may have no lanes; none was left out)
+        rows = np.arange(1 if dim is None else patch.shape[patch.get_axis(dim)])
+        arrays = np.zeros((len(rows), 0))
+    elif dim is None and not len(rows):  # (its one lane left out: no samples)
+        return _like(patch.select(time=(0, 0), samples=True), rows, arrays, attrs)
     whole = dim is None or len(rows) == patch.shape[patch.get_axis(dim)]
     coords = {}
     for name, coord in patch.coords.items():
@@ -269,19 +285,36 @@ def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
     data = data.reshape(len(rows), patch.shape[patch.get_axis("time")])
     data = data[0] if dim is None else data if patch.dims[-1] == "time" else data.T
     # (`data_id` names the samples there were)
-    kept = {k: v for k, v in patch.attrs.items() if k != "data_id"}
-    return Patch(data, coords, patch.dims, kept | attrs)
+    attrs = {"data_id": None, **attrs}
+    kept = {name: v for name, v in patch.attrs.items() if name not in attrs}
+    given = {name: v for name, v in attrs.items() if v is not None}
+    return Patch(data, coords, patch.dims, kept | given)
 
 
 class _Traces(_Patches):
-    """ObsPy traces without gaps, until seis has none: each a patch."""
+    """ObsPy traces without gaps, until seis has none: each a patch. With
+    ``components`` only the traces of those."""
 
-    def __init__(self, given):
+    def __init__(self, given, components: Collection[str] | None):
         import obspy
 
         self.lone = isinstance(given, obspy.Trace)
-        self.traces = split_traces(given)
-        self.spool = Spool.from_obspy(self.traces)
+        # (the text records of a log channel are no waveforms)
+        self.traces = [
+            tr
+            for tr in split_traces(given)
+            if tr.data.dtype.kind not in "SU"
+            and (components is None or tr.stats.channel[-1:].upper() in components)
+        ]
+        self.spool = Spool(map(self._patch, self.traces))
+
+    @staticmethod
+    def _patch(trace) -> Patch:
+        try:
+            return Patch.from_obspy(trace)
+        except ValueError as e:
+            why = str(e).removeprefix("from_obspy: ")
+            raise ValueError(f"stream: {trace.id} cannot be used: {why}") from None
 
     def like(self, lanes: Lanes, arrays, attrs: dict):
         from seis.waveform import Stream, Trace
@@ -304,7 +337,7 @@ def _are_traces(waveforms) -> bool:
     )
 
 
-def lanes(waveforms) -> Lanes:
+def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
     """
     The lanes of waveforms.
 
@@ -315,10 +348,15 @@ def lanes(waveforms) -> Lanes:
         evenly spaced. ObsPy's traces are split at gaps (masked samples).
         The samples of files are read when `Lanes.data` or
         `Lanes.samples()` is.
+    components : collection of str, optional
+        The components (last letters of channel codes, upper case) the caller
+        takes. ObsPy's traces of others are left out before they become
+        patches; patches have their lanes whatever their component.
     """
     if isinstance(waveforms, Iterable) and not hasattr(waveforms, "__getitem__"):
         waveforms = list(waveforms)  # an iterator, a set or a dict's values
-    source = _Traces(waveforms) if _are_traces(waveforms) else _Patches(waveforms)
+    traces = _are_traces(waveforms)
+    source = _Traces(waveforms, components) if traces else _Patches(waveforms)
     columns = _bindings.read_lanes(source.spool._raw)
     grids = columns.pop("grids")
     for name in NSLC:

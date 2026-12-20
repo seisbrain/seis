@@ -71,13 +71,13 @@ def pick_labels(df: pd.DataFrame) -> list[str]:
 
 @dataclass
 class Plan:
-    """The picks to measure: rows, traces and sample positions."""
+    """The picks to measure: rows, lanes and sample positions."""
 
     #: Rows of the picks measured.
     rows: np.ndarray
-    #: The traces measured (positions in the split stream).
-    traces: list
-    #: Each measured pick's trace (position in ``traces``).
+    #: The lanes measured.
+    lanes: _lanes.Lanes
+    #: Each measured pick's lane (position in ``lanes``).
     trace: np.ndarray
     #: Each measured pick's sample position (fractional).
     index: np.ndarray
@@ -119,52 +119,56 @@ def components(picks: pd.DataFrame) -> list[str]:
     ]
 
 
-def find_traces(traces: list, picks: pd.DataFrame, rows, letters):
+def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters):
     """
-    The trace of each pick of ``rows`` (positions in ``picks``): the
-    first of its component ``letters`` (a str per row) with a trace of
-    the pick's station, location and band and instrument codes (where the
-    pick has them) that holds the pick's time (`_lanes.Lanes.find()`, as
-    `seis.waveform.correlation_differential_times()` finds them); a trace
+    The lane of each pick of ``rows`` (positions in ``picks``): the first
+    of its component ``letters`` (a str per row) with a lane of the pick's
+    station, location and band and instrument codes (where the pick has
+    them) that holds the pick's time (`Lanes.find()`, as
+    `seis.waveform.correlation_differential_times()` finds them); a lane
     of exactly the pick's location (an empty one too) before one of
     another location for a pick without one.
-    Returns the rows found, their traces (positions in ``traces``) and
-    sample positions (fractional), and the rows without one.
+    Returns the rows found, the lanes that hold them, the position among
+    those and the sample position (fractional) of each, and the rows
+    without one. Refuses lanes whose codes do not tell them apart
+    (`Lanes.check_codes()`).
     """
     times = np.atleast_1d(to_datetime64(picks["time"]))
     ns = times.view(np.int64)
     net, sta, loc, cha = (
         _text(picks, c) for c in ("network", "station", "location", "channel")
     )
-    lookup = _lanes.headers(traces)
-    found, trace, index, missing = [], [], [], []
+    found, lane, index, missing = [], [], [], []
     for i, wanted in zip(rows, letters, strict=True):
         k, x = -1, np.nan
         pick = (net[i], sta[i], loc[i], cha[i], ns[i])
-        # A trace of the pick's own location first (an empty location is a
+        # A lane of the pick's own location first (an empty location is a
         # location too), then of any location where the pick has none.
         tries = [(c, exact) for exact in (True, False) for c in wanted]
         for letter, exact in [] if np.isnat(times[i]) else tries:
-            k, x = lookup.find(pick, letter, exact_location=exact)
+            k, x = lanes.find(pick, letter, exact_location=exact)
             if k >= 0:
                 break
         if k < 0:
             missing.append(i)
             continue
         found.append(i)
-        trace.append(k)
+        lane.append(k)
         index.append(x)
+    used, at = np.unique(np.asarray(lane, dtype=np.int64), return_inverse=True)
+    lanes.check_codes(used)
     return (
         np.asarray(found, dtype=np.int64),
-        np.asarray(trace, dtype=np.int64),
+        lanes.take(used),
+        at,
         np.asarray(index, dtype=np.float64),
         missing,
     )
 
 
-def plan(traces: list, given: Rows) -> Plan:
+def plan(lanes: _lanes.Lanes, given: Rows) -> Plan:
     """
-    The P picks of ``given`` (`p_picks()`) paired with the vertical trace
+    The P picks of ``given`` (`p_picks()`) paired with the vertical lane
     that holds them; the others are left out with one
     `PickSkippedWarning` per reason.
     """
@@ -178,8 +182,8 @@ def plan(traces: list, given: Rows) -> Plan:
         noun="pick(s)",
     )
     wanted = np.flatnonzero(is_p)
-    rows, found, index, missing = find_traces(
-        traces, picks, wanted, ["Z"] * len(wanted)
+    rows, used, trace, index, missing = find_lanes(
+        lanes, picks, wanted, ["Z"] * len(wanted)
     )
     _warn.warn_events(
         PickSkippedWarning,
@@ -187,14 +191,13 @@ def plan(traces: list, given: Rows) -> Plan:
         [labels[i] for i in missing],
         noun="pick(s)",
     )
-    used, trace = np.unique(found, return_inverse=True)
     # as one standard deviation, the sigma of the "pugh" method
     sigma = pick_errors(picks)[1][rows]
     return Plan(
         rows=rows,
-        traces=[traces[k] for k in used],
-        trace=np.ascontiguousarray(trace, dtype=np.int64),
-        index=np.asarray(index, dtype=np.float64),
+        lanes=used,
+        trace=trace,
+        index=index,
         uncertainty=np.ascontiguousarray(sigma, dtype=np.float64),
     )
 

@@ -744,6 +744,7 @@ reference:
         - warnings.MissingRayWarning
         - warnings.ModelDataSkippedWarning
         - warnings.StationSkippedWarning
+        - warnings.ChannelSkippedWarning
         - warnings.PhaseSkippedWarning
         - warnings.DifferentialTimeSkippedWarning
         - warnings.RatioSkippedWarning

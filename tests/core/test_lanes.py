@@ -338,6 +338,20 @@ class TestCodes:
         for lanes in (_lanes.lanes(traces), _lanes.headers(traces)):
             assert lanes.by_channel == [[0, 2], [1, 3]]
 
+    def test_check_codes(self):
+        """Records of one channel share their codes; channels of one patch
+        must not where a pick or a result names them by codes."""
+        time = seis.get_coord(start="2024-01-01", step=0.01, shape=9)
+        coords = {"time": time, "station": (("channel",), ["A", "B", "B"])}
+        patch = seis.Patch(noise(27).reshape(3, 9), coords, ("channel", "time"))
+        lanes = _lanes.lanes([patch, patch.select(channel=(0, 1), samples=True)])
+        assert lanes.ids == [".A..", ".B..", ".B..", ".A.."]
+        lanes.check_codes([0, 3])
+        lanes.check_codes([])
+        for k in (1, 2):
+            with pytest.raises(ValueError, match=r"have the codes \.B\.\., which"):
+                lanes.check_codes([0, k])
+
     def test_groups(self):
         codes = [
             "XX.A.00.HHZ",

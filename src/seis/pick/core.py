@@ -1,34 +1,32 @@
-"""Characteristic functions, triggers and pickers on ObsPy streams and arrays."""
+"""Characteristic functions, triggers and pickers on waveforms and arrays."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from functools import partial
 from types import MappingProxyType
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from obspy import Stream, Trace
 
 from seis._seis import pick as _pick
 from seis.citations import cite
 from seis.citations._bib import OBSPY
-from seis.core import _warn
+from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import require_columns
 from seis.core._params import Defaults, reject_unknown
-from seis.core._traces import array_rows, split_traces
+from seis.core._traces import array_rows
 from seis.core._traces import rates as _rates
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.warnings import (
+    ChannelSkippedWarning,
     PickSkippedWarning,
     PickUncertaintyWarning,
     StationSkippedWarning,
 )
-from seis.waveform import Stream as SeisStream
-from seis.waveform import Trace as SeisTrace
-from seis.waveform._core import _derive
 
 DEFAULTS = Defaults(_pick.DEFAULTS)
 """
@@ -108,45 +106,35 @@ def _array_traces(data) -> list[np.ndarray]:
     return [np.asarray(r, dtype=np.float64) for r in array_rows(data)]
 
 
-def _data(tr: Trace) -> np.ndarray:
-    """A trace's samples as float64 (not copied when already float64)."""
-    return np.ascontiguousarray(tr.data, dtype=np.float64)
-
-
-def _phased(traces: list[Trace], phases: Mapping[str, str | None] | None):
-    """The traces whose component (last letter of the channel code) is in
-    the rule, with the phase hint ("" for a component mapped to None or "",
-    which is picked without a hint)."""
+def _phased(stream, phases: Mapping[str, str | None] | None):
+    """The lanes whose component (last letter of the channel code) is in
+    the rule, with the phase hint of each ("" for a component mapped to
+    None or "", which is picked without a hint). One warning counts the
+    lanes without a channel code, unless the rule has the component ""."""
     rule = DEFAULTS["phases"] if phases is None else phases
     rule = {str(k).upper(): "" if v is None else str(v) for k, v in rule.items()}
-    out = []
-    for tr in traces:
-        hint = rule.get(tr.stats.channel[-1:].upper())
-        if hint is not None:
-            out.append((tr, hint))
-    return out
+    lanes = _lanes.lanes(stream, components={*rule, ""})
+    if "" not in rule and (unnamed := int(np.sum(lanes.channel == ""))):
+        _warn.warn(
+            ChannelSkippedWarning,
+            f"{unnamed} channel(s) left out: they have no channel code, which "
+            "gives the component to pick; give the patch the coordinate "
+            'seed_channel, or pick them with phases={"": "P"}',
+        )
+    hints = [rule.get(channel[-1:].upper()) for channel in lanes.channel]
+    kept = [k for k, hint in enumerate(hints) if hint is not None]
+    return lanes.take(kept), [hints[k] for k in kept]
 
 
 # ----------------------------------------------------------------- outputs
 
 
-def _times(traces: list[Trace], trace: np.ndarray, index: np.ndarray) -> np.ndarray:
-    """``datetime64[ns]`` of samples ``index`` of traces ``trace``."""
-    start = np.array([tr.stats.starttime.ns for tr in traces], dtype=np.int64)
-    rate = np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64)
-    trace = np.asarray(trace, dtype=np.int64)
-    if not len(trace):
-        return np.array([], dtype="datetime64[ns]")
-    offset = np.round(np.asarray(index, dtype=np.float64) * (1e9 / rate[trace]))
-    return (start[trace] + offset.astype(np.int64)).astype("datetime64[ns]")
-
-
 def _table(
     method: str,
-    traces: list[Trace],
-    trace: np.ndarray,
-    index: np.ndarray,
-    phase_hint,
+    lanes: _lanes.Lanes,
+    lane,
+    index,
+    phase_hint: Sequence[str],
     *,
     uncertainty=None,
     polarity=None,
@@ -155,24 +143,15 @@ def _table(
     end_index=None,
     period=None,
 ) -> pd.DataFrame:
-    """The pick table of picks at samples ``index`` of traces ``trace``."""
-    n = len(trace)
+    """The pick table of picks at samples ``index`` of lanes ``lane``."""
+    n = len(lane)
     nan = np.full(n, np.nan)
-
-    def codes(attr: str) -> list[str]:
-        return [getattr(traces[i].stats, attr) for i in trace]
-
     df = T.new_rows(
         "picks",
         "pick",
-        time=_times(traces, trace, index),
-        network=codes("network"),
-        station=codes("station"),
-        location=codes("location"),
-        channel=codes("channel"),
-        phase_hint=list(phase_hint)
-        if not isinstance(phase_hint, str)
-        else [phase_hint] * n,
+        time=lanes.times(index, lane),
+        **lanes.codes(lane),
+        phase_hint=list(phase_hint),
         polarity=[None] * n if polarity is None else list(polarity),
         onset=[None] * n if onset is None else list(onset),
         uncertainty=nan
@@ -186,7 +165,7 @@ def _table(
     df["end_time"] = (
         np.full(n, np.datetime64("NaT", "ns"))
         if end_index is None
-        else _times(traces, trace, end_index)
+        else lanes.times(end_index, lane)
     )
     df["period"] = nan if period is None else np.asarray(period, dtype=float)
     return df.sort_values("time", kind="stable", ignore_index=True)
@@ -194,65 +173,23 @@ def _table(
 
 def empty_picks() -> pd.DataFrame:
     """An empty pick table with the columns of every pick table here."""
-    return _table("none", [], np.array([], dtype=np.int64), np.array([]), [])
+    return _table("none", _lanes.lanes([]), [], [], [])
 
 
 # --------------------------------------------------------- characteristic
 
 
-def _parts(tr: Trace) -> list[np.ndarray]:
-    """
-    The samples of a trace between its gaps (masked samples) as float64,
-    as ``Trace.split()`` cuts it; only those samples are converted, and a
-    fully masked trace gives one empty part (so that its parameters are
-    checked as those of an empty trace).
-    """
-    if not np.ma.is_masked(tr.data):
-        return [_data(tr)]
-    runs = np.ma.flatnotmasked_contiguous(tr.data) or [slice(0, 0)]
-    raw = np.ma.getdata(tr.data)
-    return [np.ascontiguousarray(raw[r], dtype=np.float64) for r in runs]
-
-
-def _functions(traces: list[Trace], method: str, kw: dict) -> list[np.ndarray]:
-    """
-    The characteristic function of each trace, computed in parallel on
-    the samples between its gaps (each part on its own, as on the traces of
-    ``Trace.split()``, at the trace's sampling rate); a trace with gaps
-    gives a masked array with the same mask, whose masked samples hold NaN
-    (below every trigger threshold).
-    """
-    parts = [_parts(tr) for tr in traces]
-    rates = [
-        tr.stats.sampling_rate for tr, p in zip(traces, parts, strict=True) for _ in p
-    ]
-    flat = [x for p in parts for x in p]
-    cfs = iter(
-        _pick.characteristic(flat, np.array(rates, dtype=np.float64), method, **kw)
-    )
-    out = []
-    for tr, p in zip(traces, parts, strict=True):
-        if not np.ma.is_masked(tr.data):
-            out.append(next(cfs))
-            continue
-        mask = np.ma.getmaskarray(tr.data).copy()
-        full = np.full(len(mask), np.nan)
-        full[~mask] = np.concatenate([next(cfs) for _ in p])
-        out.append(np.ma.masked_array(full, mask=mask))
-    return out
-
-
 @cite("allen1978", "withers1998", "johnson1995", "lomax2012", *OBSPY)
 def characteristic(stream, method: str = "recursive", **params):
     r"""
-    Characteristic functions of a stream or trace.
+    Characteristic functions of waveforms.
 
     Parameters
     ----------
-    stream : obspy.Stream or obspy.Trace
-        An ObsPy Stream or Trace. A trace with gaps (masked samples) is
-        computed on the samples between them, each part on its own, as on
-        the traces of ``Trace.split()``.
+    stream : obspy.Stream, Patch or Spool
+        The waveforms: a stream, or a `seis.Patch` or `seis.Spool` (anything
+        `seis.spool()` reads). A trace with gaps (masked samples) is split
+        at them, each part computed on its own.
     method : str, default "recursive"
         ``"classic"`` (Allen, 1978), ``"recursive"`` (Withers et al.,
         1998), ``"delayed"`` (delayed STA/LTA), ``"carl"`` (Earthworm's
@@ -264,16 +201,13 @@ def characteristic(stream, method: str = "recursive", **params):
 
     Returns
     -------
-    seis.Stream or seis.Trace
-        Of the kind of ``stream`` (a seis one for any ObsPy input): a new
-        trace for each trace, with a copy of its stats, whose data are its
-        function (float64), with the gaps of a trace with gaps kept as
-        masked samples, which hold NaN, so that `trigger_onset_arrays()`
-        of the data ends triggers there (a fully masked trace gives a fully
-        masked trace). The parts are computed at the trace's sampling rate,
-        which the traces of ``Trace.split()`` can carry rounded in the last
-        digit (93 Hz as 92.99999999999999).
-        `characteristic_arrays()` takes and returns numpy arrays.
+    Patch, Spool, seis.Stream or seis.Trace
+        The functions (float64) with the coordinates of the waveforms: a
+        patch for a patch, a spool for a spool or files. ObsPy's traces
+        give a `seis.Stream` with a trace for each trace, or for each part
+        between the gaps of one; a single trace gives a `seis.Trace`,
+        unless gaps divide it. `characteristic_arrays()` takes and returns
+        numpy arrays.
 
     Notes
     -----
@@ -306,18 +240,17 @@ def characteristic(stream, method: str = "recursive", **params):
     cf_z = pick.characteristic(st.select(component="Z")[0], "classic")
     ```
     """
-    if not isinstance(stream, Stream | Trace):
-        raise TypeError(
-            "characteristic takes an obspy Stream or Trace, not "
-            f"{type(stream).__name__}; use characteristic_arrays for numpy arrays"
-        )
+    try:
+        lanes = _lanes.lanes(stream)
+    except TypeError as e:
+        raise TypeError(f"{e}; use characteristic_arrays for numpy arrays") from None
     kw = _method_params(method, params, "characteristic")
-    traces = [stream] if isinstance(stream, Trace) else list(stream)
-    out = [
-        SeisTrace(data=cf, header=tr.stats.copy())
-        for tr, cf in zip(traces, _functions(traces, method, kw), strict=True)
-    ]
-    return out[0] if isinstance(stream, Trace) else SeisStream(out)
+    data = lanes.data
+    cfs = _pick.characteristic(
+        data, lanes.rate, method, stack=isinstance(data, np.ndarray), **kw
+    )
+    # (every function but carl's is a ratio)
+    return lanes.like(cfs, **({} if method == "carl" else {"data_units": None}))
 
 
 @cite("allen1978", "withers1998", "johnson1995", "lomax2012", *OBSPY)
@@ -464,9 +397,9 @@ def trigger(
 
     Parameters
     ----------
-    stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
-        An ObsPy Stream, Trace or sequence of traces. Gaps (masked samples)
-        split traces.
+    stream : obspy.Stream, Patch or Spool
+        The waveforms: a stream, or a `seis.Patch` or `seis.Spool` (anything
+        `seis.spool()` reads). Gaps (masked samples) split traces.
     method : str, default "recursive"
         One of `METHODS` (see `characteristic()`).
     on, off
@@ -486,7 +419,8 @@ def trigger(
         as S, though a trigger cannot tell P from S: P arrivals on the
         horizontals then come out as S too. A component mapped to ``None``
         (or ``""``) is picked with an empty ``phase_hint``, for triggers
-        that are not phases: ``{"Z": None}``.
+        that are not phases: ``{"Z": None}``. The component ``""`` is that of
+        channels without a code.
     **params
         The method's parameters (``DEFAULTS[method]``).
 
@@ -498,6 +432,12 @@ def trigger(
         are on the trace's sample grid: sample ``(time - starttime) *
         sampling_rate``. For sample indices without a table, use
         `characteristic()` and `trigger_onset_arrays()`.
+
+    Warns
+    -----
+    ChannelSkippedWarning
+        For channels without a channel code, which are left out unless
+        ``phases`` has the component ``""``.
     """
     kw = _method_params(method, params, "trigger")
     kw.update(
@@ -505,23 +445,21 @@ def trigger(
             "trigger", {"max_length": max_length, "delete_long": delete_long}, "trigger"
         )
     )
-    picked = _phased(split_traces(stream), phases)
-    traces = [tr for tr, _ in picked]
+    lanes, hints = _phased(stream, phases)
     r = _pick.trigger(
-        [_data(tr) for tr in traces],
-        np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
+        lanes.data,
+        lanes.rate,
         method,
         on=on,
         off=off,
         **kw,
     )
-    hints = [picked[i][1] for i in r["trace"]]
     return _table(
         method,
-        traces,
+        lanes,
         r["trace"],
         r["on"],
-        hints,
+        [hints[k] for k in r["trace"]],
         strength=r["strength"],
         end_index=r["off"],
     )
@@ -672,8 +610,9 @@ def filterpicker(
 
     Parameters
     ----------
-    stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
-        An ObsPy Stream, Trace or sequence of traces.
+    stream : obspy.Stream, Patch or Spool
+        The waveforms: a stream, or a `seis.Patch` or `seis.Spool` (anything
+        `seis.spool()` reads). Gaps (masked samples) split traces.
     phases : Mapping[str, str], optional
         Phase hint by component (see `trigger()`; default only vertical
         components, as P).
@@ -714,19 +653,14 @@ def filterpicker(
     params = _given("filterpicker", params, "filterpicker")
     params.pop("on", None)
     params.pop("off", None)
-    picked = _phased(split_traces(stream), phases)
-    traces = [tr for tr, _ in picked]
-    r = _pick.filterpicker(
-        [_data(tr) for tr in traces],
-        np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
-        **params,
-    )
+    lanes, hints = _phased(stream, phases)
+    r = _pick.filterpicker(lanes.data, lanes.rate, **params)
     return _table(
         "filterpicker",
-        traces,
+        lanes,
         r["trace"],
         r["index"],
-        [picked[i][1] for i in r["trace"]],
+        [hints[k] for k in r["trace"]],
         uncertainty=r["uncertainty"],
         polarity=[_POLARITY[int(p)] for p in r["polarity"]],
         strength=r["strength"],
@@ -780,8 +714,9 @@ def baer(
 
     Parameters
     ----------
-    stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
-        An ObsPy Stream, Trace or sequence of traces.
+    stream : obspy.Stream, Patch or Spool
+        The waveforms: a stream, or a `seis.Patch` or `seis.Spool` (anything
+        `seis.spool()` reads). Gaps (masked samples) split traces.
     phases : Mapping[str, str], optional
         Phase hint by component (see `trigger()`).
     **params
@@ -824,19 +759,14 @@ def baer(
     ``trigger_threshold`` (after the first two ``noise_window``) of a
     trigger that lasts ``min_up``, with no drop longer than ``max_down``.
     """
-    picked = _phased(split_traces(stream), phases)
-    traces = [tr for tr, _ in picked]
-    r = _pick.baer(
-        [_data(tr) for tr in traces],
-        np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
-        **_given("baer", params, "baer"),
-    )
+    lanes, hints = _phased(stream, phases)
+    r = _pick.baer(lanes.data, lanes.rate, **_given("baer", params, "baer"))
     return _table(
         "baer",
-        traces,
+        lanes,
         r["trace"],
         r["index"],
-        [picked[i][1] for i in r["trace"]],
+        [hints[k] for k in r["trace"]],
         polarity=[_POLARITY[int(p)] for p in r["polarity"]],
         onset=["impulsive" if q <= 1 else "emergent" for q in r["quality"]],
         strength=r["amplitude_ratio"],
@@ -890,56 +820,32 @@ def ar_aic_arrays(z, n, e, sampling_rate, **params) -> dict[str, np.ndarray]:
 _HORIZONTALS = (("N", "E"), ("1", "2"))
 
 
-def _overlap(a: Trace, b: Trace) -> float:
-    """Seconds of time span the two traces share (negative: none)."""
-    return min(a.stats.endtime, b.stats.endtime) - max(
-        a.stats.starttime, b.stats.starttime
-    )
-
-
-def _stations(traces: list[Trace]):
+def _stations(lanes: _lanes.Lanes) -> tuple[list[list[int]], list[str]]:
     """
-    Three-component groups ``(z, h1, h2)``: each vertical segment with the
-    horizontal segments of its station and band that overlap it most, and
-    the names of the groups left out, with the reason.
+    Three-component groups ``[z, h1, h2]``: each vertical lane with the
+    horizontal ones of its instrument that overlap it most, and the names
+    of the instruments left out. Refused where channels of one patch have
+    the same codes, which do not say which horizontals are a vertical's.
     """
-    groups: dict[tuple, dict[str, list[Trace]]] = {}
-    for tr in traces:
-        s = tr.stats
-        key = (s.network, s.station, s.location, s.channel[:-1])
-        groups.setdefault(key, {}).setdefault(s.channel[-1:].upper(), []).append(tr)
+
+    def overlap(a: int, b: int) -> int:  # (ns; negative: none)
+        return min(lanes.end[a], lanes.end[b]) - max(lanes.start[a], lanes.start[b])
+
     complete, skipped = [], []
-    for key, comps in groups.items():
-        name = ".".join(key[:3]) + "." + key[3] + "?"
-        pair = next((p for p in _HORIZONTALS if p[0] in comps and p[1] in comps), None)
-        if "Z" not in comps or pair is None:
+    for key, found in lanes.by_instrument.items():
+        name = ".".join(key) + "?"
+        pair = next((p for p in _HORIZONTALS if p[0] in found and p[1] in found), None)
+        if "Z" not in found or pair is None:
             skipped.append(name)
             continue
-        for z in comps["Z"]:
-            h = [max(comps[c], key=lambda tr: _overlap(z, tr)) for c in pair]
-            if any(_overlap(z, tr) <= 0 for tr in h):
+        for z in found["Z"]:
+            h = [max(found[c], key=partial(overlap, z)) for c in pair]
+            if any(overlap(z, k) <= 0 for k in h):
                 skipped.append(name)
             else:
-                complete.append((z, h[0], h[1]))
+                complete.append([z, *h])
+    lanes.check_codes(sorted({k for group in complete for k in group}))
     return complete, skipped
-
-
-def _aligned(group: tuple[Trace, Trace, Trace]) -> list[Trace] | None:
-    """The three traces trimmed to their common time span (new traces), or
-    None when they do not share one sampling rate and sample grid."""
-    if len({tr.stats.sampling_rate for tr in group}) > 1:
-        return None
-    st = SeisStream(list(group))
-    start = max(tr.stats.starttime for tr in st)
-    end = min(tr.stats.endtime for tr in st)
-    st = st.trim(start, end, nearest_sample=True)
-    # Equal sample indices must be equal times (1% of a sample).
-    tolerance = 0.01 / group[0].stats.sampling_rate
-    starts = [tr.stats.starttime for tr in st]
-    if max(starts) - min(starts) > tolerance:
-        return None
-    npts = min(tr.stats.npts for tr in st)
-    return [_derive(tr, tr.data[:npts]) for tr in st]
 
 
 @cite("leonard1999", "akazawa2004", *OBSPY)
@@ -960,8 +866,9 @@ def ar_aic(stream, **params) -> pd.DataFrame:
 
     Parameters
     ----------
-    stream : obspy.Stream or sequence of obspy.Trace
-        An ObsPy Stream or sequence of traces.
+    stream : obspy.Stream, Patch or Spool
+        The waveforms: a stream, or a `seis.Patch` or `seis.Spool` (anything
+        `seis.spool()` reads). Gaps (masked samples) split traces.
     **params
         ``low`` and ``high`` (band-pass corners, Hz), ``p_lta``, ``p_sta``,
         ``s_lta``, ``s_sta``, ``p_window``, ``s_window`` (s), ``p_order``,
@@ -973,6 +880,12 @@ def ar_aic(stream, **params) -> pd.DataFrame:
     pandas.DataFrame
         A pick table: a P pick on the vertical and an S pick on the horizontal
         with the larger amplitude, where found.
+
+    Raises
+    ------
+    ValueError
+        If several channels of one patch have the codes of a component
+        picked: the codes do not say which are of one instrument.
 
     Warns
     -----
@@ -1000,43 +913,41 @@ def ar_aic(stream, **params) -> pd.DataFrame:
     acceptance of negative $C$ only. The search windows are in the
     [About the pickers](../about/pick.qmd) note.
     """
-    found, skipped = _stations(split_traces(stream))
+    lanes = _lanes.lanes(stream)
+    found, skipped = _stations(lanes)
     _warn.warn_events(
         StationSkippedWarning,
         "left out: no vertical and two horizontals at the same time",
         skipped,
         noun="station(s)",
     )
-    aligned = [(g, _aligned(g)) for g in found]
+    spans = [(group, lanes.common(group)) for group in found]
     _warn.warn_events(
         StationSkippedWarning,
-        "left out: components of different sampling rates or sample times",
-        [g[0].id for g, a in aligned if a is None],
+        "left out: components of different sampling rates or sample times, or "
+        "no time they all share",
+        [lanes.ids[group[0]] for group, span in spans if span is None],
         noun="station(s)",
     )
-    groups = [a for _, a in aligned if a is not None]
-    rates = np.array([g[0].stats.sampling_rate for g in groups], dtype=np.float64)
+    used = [(group, *span) for group, span in spans if span is not None]
+
+    def component(c: int) -> list[np.ndarray]:
+        cut = [lanes.samples(g[c])[at[c] : at[c] + n] for g, at, n in used]
+        return [np.ascontiguousarray(x, dtype=np.float64) for x in cut]
+
     r = _pick.ar_aic(
-        [_data(g[0]) for g in groups],
-        [_data(g[1]) for g in groups],
-        [_data(g[2]) for g in groups],
-        rates,
+        *(component(c) for c in range(3)),
+        lanes.rate[[g[0] for g, *_ in used]],
         **_given("ar_aic", params, "ar_aic"),
     )
-    traces, trace, index, hint = [], [], [], []
-    for i, g in enumerate(groups):
-        for phase, k, tr in (
-            ("P", r["p"][i], g[0]),
-            ("S", r["s"][i], g[int(r["s_component"][i])]),
-        ):
+    lane, index, hint = [], [], []
+    for i, (group, first, _) in enumerate(used):
+        for phase, k, c in (("P", r["p"][i], 0), ("S", r["s"][i], r["s_component"][i])):
             if k >= 0:
-                trace.append(len(traces))
-                traces.append(tr)
-                index.append(k)
+                lane.append(group[c])
+                index.append(first[c] + k)
                 hint.append(phase)
-    return _table(
-        "ar_aic", traces, np.array(trace, dtype=np.int64), np.array(index), hint
-    )
+    return _table("ar_aic", lanes, lane, index, hint)
 
 
 # ------------------------------------------------------------------ refine
@@ -1102,8 +1013,10 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
 
     Parameters
     ----------
-    stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
-        The traces of the picks.
+    stream : obspy.Stream, Patch or Spool
+        The waveforms of the picks: a stream, or a `seis.Patch` or
+        `seis.Spool` (anything `seis.spool()` reads). Gaps (masked samples)
+        split traces.
     picks : pandas.DataFrame
         A pick table with ``network``, ``station`` and ``time`` columns
         (anything `seis.core.times.to_datetime64()` reads, numbers as
@@ -1123,7 +1036,8 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
     Raises
     ------
     ValueError
-        If ``picks`` lacks a required column.
+        If ``picks`` lacks a required column, or several channels of one
+        patch have the codes of a trace that holds a pick.
 
     Warns
     -----
@@ -1155,9 +1069,8 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
     """
     require_columns(picks, ("network", "station", "time"), "picks")
     out = picks.copy()
-    traces = split_traces(stream)
-    rows, trace, index, missing = C.find_traces(
-        traces, out, range(len(out)), C.components(out)
+    rows, lanes, lane, index, missing = C.find_lanes(
+        _lanes.lanes(stream), out, range(len(out)), C.components(out)
     )
     _warn.warn_events(
         PickSkippedWarning,
@@ -1165,16 +1078,11 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
         C.pick_labels(out.iloc[missing]),
         noun="pick(s)",
     )
-    new = _pick.refine(
-        [_data(tr) for tr in traces],
-        np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
-        trace,
-        np.round(index).astype(np.int64),
-        **_window(window),
-    )
+    at = np.round(index).astype(np.int64)
+    new = _pick.refine(lanes.data, lanes.rate, lane, at, **_window(window))
     ok = new >= 0
     times = np.atleast_1d(to_datetime64(out["time"])).copy()
-    times[rows[ok]] = _times(traces, trace[ok], new[ok])
+    times[rows[ok]] = lanes.times(new[ok], lane[ok])
     out["time"] = times
     return out
 
@@ -1340,9 +1248,10 @@ def polarity(
 
     Parameters
     ----------
-    stream : obspy.Stream, obspy.Trace or sequence of obspy.Trace
-        The waveforms, measured as given (filter them first if needed;
-        traces with gaps are split at them).
+    stream : obspy.Stream, Patch or Spool
+        The waveforms, measured as given (filter them first if needed): a
+        stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
+        reads). Gaps (masked samples) split traces.
     picks : Catalog, EventTables or pandas.DataFrame
         The picks: a catalog (anything `seis.core.tables.to_tables()`
         reads: ObsPy, pydantic, `EventTables`) or a pick table (the
@@ -1400,6 +1309,12 @@ def polarity(
         ``"seis.pick.polarity pugh: p_up=0.981234 p_down=0.018766"``
         (a ``"sign"`` polarity written over one removes it). Picks not
         measured are unchanged. ``picks`` itself is not changed.
+
+    Raises
+    ------
+    ValueError
+        If several channels of one patch have the codes of a trace that
+        holds a pick.
 
     Warns
     -----
@@ -1466,9 +1381,8 @@ def polarity(
     if not isinstance(overwrite, (bool, np.bool_)):
         raise ValueError(f"overwrite must be True or False, not {overwrite!r}")
     rows = C.read_picks(picks)
-    p = C.plan(split_traces(stream), rows)
-    data = [_data(tr) for tr in p.traces]
-    rates = np.array([tr.stats.sampling_rate for tr in p.traces], dtype=np.float64)
+    p = C.plan(_lanes.lanes(stream), rows)
+    data, rates = p.lanes.data, p.lanes.rate
     # A given pick_uncertainty replaces the picks' own (the binding fills
     # every pick with it when no per-pick values are given).
     own = None if pick_uncertainty is not None else p.uncertainty

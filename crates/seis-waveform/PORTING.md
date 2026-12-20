@@ -2,6 +2,8 @@
 
 The originals are the trace and stream methods of ObsPy 1.5.2 (`obspy/core/trace.py`, `obspy/core/stream.py`, `obspy/signal/filter.py`, `obspy/signal/detrend.py`, `obspy/signal/invsim.py`; LGPL-3.0) and the SciPy and NumPy functions they call (`scipy.signal` filter design, `sosfilt`, `detrend` and windows, `scipy.integrate.cumulative_trapezoid`, `numpy.gradient`, `numpy.polyfit`; BSD-3-Clause). There is no compiled oracle: the differential tests run ObsPy itself on a copy of the same data.
 
+`butterworth::Filter`, the Butterworth filter that programs run inside (Green's functions, ISOLA), takes its design and recursion from dasrust. From ObsPy it has the zero-phase pass (forward, then backward, each from rest) and the high-pass for a band that reaches Nyquist.
+
 `seis.Trace` and `seis.Stream` subclass ObsPy's classes. The methods below are overridden; every other method is ObsPy's.
 
 ## What is ported
@@ -16,8 +18,6 @@ The originals are the trace and stream methods of ObsPy 1.5.2 (`obspy/core/trace
 | `Trace.trim` (`_ltrim`, `_rtrim`: `nearest_sample`, `pad`, `fill_value`, float offsets), `Trace.slice`, `Stream.trim`, `Stream.slice`; `UTCDateTime` nanosecond arithmetic and comparisons | `trim::trim_plan`, `trim::slice_range`, `time` | `Trace.trim`, `Trace.slice`, `Stream.trim`, `Stream.slice` |
 | `Stream.merge` with `Stream._cleanup` (`misalignment_threshold`), `Trace.__add__` (methods -1, 0, 1; fills `None`, number, `latest`, `interpolate`; `interpolation_samples`; masked arrays), `create_empty_data_chunk` | `merge::merge` | `Stream.merge` |
 | `np.sum`/`np.mean` (pairwise summation, so `demean` is bit-identical) | `sum` | |
-
-`butterworth::Filter` is no method of `Trace`: the Butterworth filter that programs run inside (Green's functions, ISOLA), with dasrust's design and recursion, and ObsPy's zero-phase pass (forward, then backward, each from rest) and its high-pass for a band that reaches Nyquist.
 
 A stream's traces are processed by one Rust call, in parallel (`for_each`, rayon on seis's pool), with the GIL released. Merge groups traces by id and merges the groups in parallel. Results do not depend on the number of threads (`tests/waveform/test_waveform_bindings.py::test_thread_count_does_not_change_results`).
 

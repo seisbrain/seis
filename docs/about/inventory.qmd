@@ -68,7 +68,7 @@ The tests compare with ObsPy and evalresp, in CI on Linux, macOS and Windows. On
 - **Response-list phase** is unwrapped before interpolation and wrapped back. ObsPy interpolates the wrapped phase and gets spikes where it jumps by 360°.
 - **Non-motion input units** (counts, volts, pascals, unknown): `"DISP"`, `"VEL"` and `"ACC"` of `Response.spectrum` raise `ValueError`, as do `"DISP"` and `"ACC"` of `remove_response`, whose `"VEL"` (the default) then is `"DEF"`. evalresp treats such input as velocity and integrates or differentiates it.
 - **Polynomials** are applied in full. ObsPy takes them for straight lines: it divides the samples by the overall sensitivity (which it calculates, and stores in the inventory, where the file has none; by the stage's own gain if it is the only stage) and adds the first coefficient.
-- **Epochs**: at a time where one epoch ends and another of the same codes starts, only the one that starts counts; where none starts, the one that ends does. ObsPy takes the first of the two.
+- **Epochs**: at a time where one epoch ends and another of the same codes starts, only the one that starts counts; where none starts, the one that ends does. Of several channels of the same codes, those count whose station and network are open too. ObsPy takes the first of all.
 - **Spellings of units**: a length is scaled to m, and known for ground motion, however the metadata spells it (`CM/SEC**2`, `NM/(S**2)`, `um/s`). ObsPy scales the common ones (`CM/S`, `MM/S**2`, `NM/SEC`) only: it takes `CM/SEC**2` for m/s², and `um/s` for no motion.
 - **FIR taps summing to zero** are used as given; evalresp divides by their sum.
 - **Singular digital filters**: a pole on the unit circle gives 0 at that frequency where evalresp gives NaN (which ObsPy's water level spreads over the whole trace).
@@ -124,7 +124,7 @@ ObsPy is Copyright The ObsPy Development Team, LGPL-3.0; the response-list splin
 
 ## Limits
 
-- Only FDSN StationXML is read in Rust; other formats are ObsPy's.
+- seis reads FDSN StationXML only; other formats need ObsPy.
 - A response with a second polynomial stage is refused.
 
 ## References

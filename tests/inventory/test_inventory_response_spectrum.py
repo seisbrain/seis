@@ -148,7 +148,9 @@ def _compare(r, ours, freqs, outcomes, key, **kw):
         elif "no response to" in str(e) or "cannot be converted" in str(e):
             assert kw["output"] != "DEF", (key, kw, str(e))
             units = (_first(r).input_units or "").upper()
-            assert units in OTHER_UNITS, (key, kw, str(e))
+            # (two files have random text for every element)
+            random = key[0].startswith("full_random")
+            assert units in OTHER_UNITS or random, (key, kw, str(e))
             outcomes["d2_rejected"] += 1
         else:
             assert "decimation input sample rate" in str(e), (key, kw, str(e))

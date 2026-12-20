@@ -102,7 +102,6 @@ steps = st.one_of(
 
 @settings(deadline=None)
 @given(st.lists(st.tuples(steps, st.integers(61, 200)), min_size=1, max_size=5))
-@settings(deadline=None)
 def test_obspys(records):
     """Records that start where the last one ends but for ``off`` samples: the
     gaps and overlaps of ObsPy, and in time order, whatever the order given."""

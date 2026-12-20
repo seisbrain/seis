@@ -411,6 +411,28 @@ class TestChoice:
                 after = (*pick[:4], pick[4] + 2)
                 assert one.find(after, "Z")[0] == -1
 
+    def test_covering_without_samples(self):
+        """A record without samples comes after any other of its channel."""
+        empty = trace(np.zeros(0))
+        lanes = _lanes.lanes([empty, trace(noise(9)), empty, trace(noise(9))])
+        for time in (START.ns, (START + 60).ns):
+            assert lanes.covering(range(4), time) == [1]
+            assert lanes.covering([0, 2], time) == [0]
+
+    def test_covering(self):
+        """One lane per channel: its first that covers the time, else its
+        first."""
+        lanes = _lanes.lanes([*overlapping(), trace(noise(9), code="XX.A..HHN")])
+        every = range(4)
+        for seconds, chosen in (
+            (0.0, [0, 3]),
+            (4.0, [0, 3]),
+            (6.0, [1, 3]),
+            (99, [0, 3]),
+        ):
+            assert lanes.covering(every, (START + seconds).ns) == chosen
+        assert lanes.covering([2, 1], START.ns) == [2]
+
     def test_common(self):
         z = trace(noise(500), start=START)
         n = trace(noise(400), start=START + 0.5)

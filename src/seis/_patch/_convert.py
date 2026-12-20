@@ -182,7 +182,8 @@ def to_obspy(patch):
             labels = labels * metres
         header[dim] = labels.tolist()
     on = patch.coords.dim_map
-    names = [name for name in WINDOW if on.get(name) == tuple(others)]
+    others = tuple(dim for dim in patch.dims if dim != "time")
+    names = [name for name in WINDOW if on.get(name) == others]
     if "reference_time" in names and _are_times(patch.coords["reference_time"]):
         times, *labels = (patch.coords[name].values.tolist() for name in names)
         times = [obspy.UTCDateTime(ns=ns) for ns in times]

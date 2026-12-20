@@ -15,6 +15,7 @@ import obspy
 
 import seis
 from seis.benchmark._harness import Case
+from seis.benchmark._programs import _data
 
 TITLE = "Waveform"
 SHORT = "ObsPy"
@@ -27,13 +28,13 @@ METHODS = {
     "integrate": "integrate",
     "merge": "merge (gaps, overlaps)",
 }
-#: The steps of `METHODS` on a spool.
+#: The steps of `METHODS` on a spool, which may be computed when its samples are read.
 STEPS = {
     "detrend": lambda spool: spool.detrend("time"),
     "taper": lambda spool: spool.taper(time=0.05),
     "filter": lambda spool: spool.pass_filter(time=(1.0, 10.0)),
     "integrate": lambda spool: spool.integrate("time"),
-    "merge": lambda spool: [patch.data for patch in spool.chunk(time=None)],
+    "merge": lambda spool: spool.chunk(time=None),
 }
 CASES = {
     case: Case("traces", (1, 10, 100, 500), quick=(1, 10), realistic=100, label=name)
@@ -111,7 +112,7 @@ def prepare(case, inputs, impl):
 
 
 def run_seis(case, inputs, threads):
-    STEPS[case](inputs)
+    _data.read_samples(STEPS[case](inputs))
 
 
 def run_original(case, inputs, threads):

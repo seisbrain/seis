@@ -48,8 +48,7 @@ stations = core.channel_table(ex.inventory)  # as sio.read_stations returns
 model = ex.model
 ```
 
-To use your own files instead:
-
+::: {.callout-note title="To use your own files instead"}
 ```python
 import seis.io as sio
 
@@ -57,6 +56,7 @@ picks = sio.read_events("picks.xml").picks    # QuakeML; or pd.read_csv with a d
 stations = sio.read_stations("stations.xml")  # StationXML, CSV or Parquet
 model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 ```
+:::
 
 | Column | Meaning |
 |---|---|
@@ -89,13 +89,15 @@ len(tables.events)
 
 Octo's defaults need S picks; for P picks only, see [P picks only](octo.qmd#p-picks-only).
 
-Picks already grouped by `event_id`: skip association and give an events table instead. Hypoinverse then starts each event below the station with the earliest P.
+::: {.callout-note title="Picks already grouped by event_id"}
+Skip association and give an events table instead. Hypoinverse then starts each event below the station with the earliest P.
 
 ```python
 import pandas as pd
 
 tables = {"events": pd.DataFrame({"event_id": picks["event_id"].unique()}), "picks": picks}
 ```
+:::
 
 ## 2. Locate
 

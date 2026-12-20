@@ -7,6 +7,7 @@ import obspy
 import pandas as pd
 import pytest
 from pick_helpers import RATE, T0, onset_signal, three_component, trace
+from shared import in_parts_of
 
 import seis
 from seis import pick
@@ -72,20 +73,37 @@ class TestSamePicks:
         self.check(name, st, patch)
         self.check(name, st, patch.transpose("time", "channel"))
 
-    @pytest.mark.parametrize("size", [1, 13_000])
+    @pytest.mark.parametrize("size", [1, 4_000])
     def test_in_parts(self, name, size, monkeypatch):
         """The same picks however few lanes go to a kernel at once."""
         st = gappy()
         picks = pick.filterpicker(st).assign(phase_hint="P", polarity=None)
         want = PICKERS[name](st, picks)
-        monkeypatch.setattr(_lanes, "PART", size)
-        assert 1 < sum(1 for _ in _lanes.lanes(st).parts()) <= 12
+        count = in_parts_of(size, monkeypatch)
         same_table(PICKERS[name](st, picks), want)
+        # (`ar_aic()` still takes all at once)
+        assert 1 < len(count) <= 12 or name == "ar_aic"
 
     def test_files(self, name, tmp_path):
         st, path = network(), tmp_path / "a.mseed"
         st.write(path, "MSEED")
         self.check(name, st, path)
+
+
+@pytest.mark.parametrize("name", ["filterpicker", "baer", "refine"])
+@pytest.mark.parametrize("size", [_lanes.PART, 1])
+def test_errors_name_the_trace(name, size, monkeypatch):
+    """Not the pick, and the same however few lanes go to a kernel at once."""
+    data = [three_component(k)[0] for k in range(3)]
+    data[2][3000:] = np.nan
+    st = obspy.Stream(
+        trace("HHZ", x, station=code) for x, code in zip(data, "ABC", strict=True)
+    )
+    time = pd.Timestamp((T0 + 3000 / RATE).datetime)
+    picks = pick.trigger(st[:1]).iloc[[0] * 3].assign(station=list("CAB"), time=time)
+    monkeypatch.setattr(_lanes, "PART", size)
+    with pytest.raises(ValueError, match=r"^trace 2: "):
+        PICKERS[name](st, picks)
 
 
 @pytest.mark.parametrize("rate", [99.98, 66.7])

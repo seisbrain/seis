@@ -13,6 +13,7 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import contextmanager
 from functools import cached_property
 from typing import Any
 
@@ -47,6 +48,21 @@ def equal_rates(rates: np.ndarray) -> np.ndarray:
         if rate in out:  # (else a lower one took its place)
             out[(out > rate) & same_rate(out, rate)] = rate
     return out
+
+
+@contextmanager
+def _traces_from(first: int) -> Iterator[None]:
+    """Errors of a kernel on a part of the lanes name one by its number in the
+    part: those raised here by its number among all, of which that of the part
+    is ``first``."""
+    try:
+        yield
+    except ValueError as e:
+        of = re.match(r"trace (\d+)(?=: )", str(e))
+        if not (first and of):
+            raise
+        where = f"trace {first + int(of[1])}{str(e)[of.end() :]}"
+        raise ValueError(where) from None
 
 
 class Lanes:
@@ -101,10 +117,17 @@ class Lanes:
     def samples(self, lane: int) -> np.ndarray:
         """The samples of a lane as they are stored, a read-only view."""
         p, row = int(self.patch[lane]), int(self.row[lane])
-        first, block = self._blocks.get(p, (0, ()))
-        if not first <= row < first + len(block):
-            first, block = self._block(p)
+        if not self._holds(p, row, row + 1):
+            self._block(p)
+        first, block = self._blocks[p]
         return block[row - first]
+
+    def _holds(self, p: int, first: int, last: int) -> bool:
+        """Whether these rows of patch ``p`` have been read."""
+        if p not in self._blocks:
+            return False
+        start, block = self._blocks[p]
+        return start <= first and last <= start + len(block)
 
     def _block(self, p: int) -> tuple[int, np.ndarray]:
         """Samples of patch ``p``, a lane in each row, and its row that is
@@ -112,17 +135,15 @@ class Lanes:
         the first to the last of the lanes here."""
         patch = self._source.spool[p]
         dim = next((d for d in patch.dims if d != "time"), None)
-        first, last = 0, 1
+        first, last = 0, 1 if dim is None else patch.shape[patch.get_axis(dim)]
         if large := dim is not None and patch.size > PART:
             rows = self.row[self.patch == p]
             first, last = int(rows.min()), int(rows.max()) + 1
-        if p in self._blocks:
-            start, block = self._blocks[p]
-            if start <= first and last <= start + len(block):
-                return start, block
-            del self._blocks[p], block  # (before more is read)
-        if large:
-            patch = patch.select(**{dim: (first, last)}, samples=True)
+        if self._holds(p, first, last):
+            return self._blocks[p]
+        self._blocks.pop(p, None)  # (before more is read)
+        if large:  # (the dimension may have the name of an argument)
+            patch = Patch._of(patch._raw.select({dim: (first, last)}, True))
         data = patch.data if patch.dims[-1] == "time" else patch.data.T
         self._blocks[p] = first, np.atleast_2d(data)
         return self._blocks[p]
@@ -165,14 +186,8 @@ class Lanes:
         ``trace``."""
         found = []
         for first, part in self.parts():
-            try:
+            with _traces_from(first):
                 columns = dict(kernel(part.data, part.rate))
-            except ValueError as e:  # (an error names the lane in its part)
-                of = re.match(r"trace (\d+)(?=: )", str(e))
-                if not (first and of):
-                    raise
-                where = f"trace {first + int(of[1])}{str(e)[of.end() :]}"
-                raise ValueError(where) from None
             if "trace" in columns:
                 columns["trace"] = columns["trace"] + first
             found.append(columns)
@@ -187,10 +202,11 @@ class Lanes:
         picks, found = [], []
         for first, part in self.parts():
             here = np.flatnonzero((lane >= first) & (lane < first + len(part)))
-            if found and not len(here):
+            if not len(here) and (len(lane) or found):
                 continue
             picks.append(here)
-            found.append(kernel(part.data, part.rate, lane[here] - first, here))
+            with _traces_from(first):
+                found.append(kernel(part.data, part.rate, lane[here] - first, here))
         order = np.argsort(np.concatenate(picks))
         return {k: np.concatenate([c[k] for c in found])[order] for k in found[0]}
 

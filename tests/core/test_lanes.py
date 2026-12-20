@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import weakref
 from fractions import Fraction
 from functools import partial
+from types import SimpleNamespace
 
 import numpy as np
 import obspy
 import pandas as pd
 import pytest
+from shared import in_parts_of
 
 import seis
 from seis import source
@@ -119,8 +122,10 @@ class TestSameTable:
     def test_in_parts(self, name, monkeypatch):
         function, stream = FUNCTIONS[name], network()
         table = function(stream)
-        monkeypatch.setattr(_lanes, "PART", 1000)
+        count = in_parts_of(1000, monkeypatch)
         pd.testing.assert_frame_equal(function(stream), table, check_exact=True)
+        # (`clipped_traces()` still takes all at once)
+        assert len(count) > 1 or name == "clipped"
 
 
 @pytest.mark.parametrize("rate", [99.98, 33.3, 18.2])
@@ -347,6 +352,44 @@ class TestParts:
             lanes.in_parts(kernel)
         with pytest.raises(ValueError, match=r"^parameter x: no$"):
             lanes.in_parts(partial(kernel, text="parameter x: no"))
+        with pytest.raises(ValueError, match=r"^trace 4: no$"):
+            lanes.at_picks(lambda x, rates, *_: kernel(x, rates), [6, 4])
+
+    def test_parts_without_picks_are_not_read(self):
+        patch, _ = self.cable()
+        lanes, called = _lanes.lanes(patch), []
+
+        def kernel(data, rates, on, picks):
+            called.append((len(data), on.tolist(), picks.tolist()))
+            return {"lane": on}
+
+        lanes.at_picks(kernel, [4])
+        assert called == [(3, [1], [0])]
+        called.clear()
+        lanes.at_picks(kernel, [])  # (once, to check its parameters)
+        assert called == [(3, [], [])]
+
+    @pytest.mark.parametrize("dim", ["samples", "self"])
+    def test_any_name_of_a_dimension(self, dim):
+        block = noise(2100).reshape(7, 300)
+        coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=300)}
+        lanes = _lanes.lanes(seis.Patch(block, coords, (dim, "time")))
+        for first, part in lanes.parts():
+            np.testing.assert_array_equal(part.data, block[first : first + len(part)])
+
+    def test_one_block_of_a_patch_at_a_time(self, monkeypatch):
+        """What was read of a patch is let go before more of it is."""
+        lanes = _lanes.lanes(self.cable()[0])
+        held = []
+
+        def of(raw):
+            assert all(block() is None for block in held)
+            return seis.Patch._of(raw)
+
+        monkeypatch.setattr(_lanes, "Patch", SimpleNamespace(_of=of))
+        for k in (0, 5, 2):
+            lanes.take([k]).samples(0)
+            held.append(weakref.ref(lanes._blocks[0][1]))
 
 
 class TestCodes:

@@ -30,6 +30,7 @@ from inventory_helpers import (
 )
 from obspy import UTCDateTime, read, read_inventory
 
+import seis
 import seis.waveform as aw
 from seis.warnings import ResponseWarning
 from seis.waveform import _core
@@ -140,6 +141,31 @@ def test_bundled_data_like_obspy(pairs):
             assert_like_obspy(ours, ref)
             compared += 1
     assert compared > 100 and rejected > 10
+
+
+def test_patches_like_obspy(pairs):
+    """The same through `seis.Spool`."""
+    compared = 0
+    for name, (st, inv) in pairs.items():
+        spool = seis.Spool.from_obspy(st)
+        for cfg in configs(st[0].stats.sampling_rate):
+            ref = obspy_result(st, inv, **cfg)
+            if "pressure" in name and cfg["output"] in ("DISP", "ACC"):
+                with pytest.raises(ValueError, match="cannot be converted"):
+                    spool.remove_response(inv, **cfg)
+                continue
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", ResponseWarning)
+                ours = spool.remove_response(inv, **cfg)
+            for patch, tr in zip(ours, ref, strict=True):
+                rows = patch.data
+                assert rows.shape == (1, len(tr)) and patch.dtype == tr.data.dtype
+                (same,) = patch.to_obspy()
+                assert same.id == tr.id and same.stats.starttime == tr.stats.starttime
+                peak = np.abs(tr.data).max()
+                assert np.abs(rows[0] - tr.data).max() <= 1e-9 * peak, tr.id
+            compared += 1
+    assert compared > 100
 
 
 def test_trace_and_stream_agree():

@@ -279,9 +279,9 @@ def deconvolved(
     taper_fraction,
     kwargs: dict,
     stacklevel: int,
-) -> tuple[list[np.ndarray], bool]:
-    """The samples of each trace without its response, and whether all of
-    them record ground motion, in SI units. A trace is anything with the ``id``,
+) -> tuple[list[np.ndarray], list[bool]]:
+    """The samples of each trace without its response, and whether it
+    records ground motion, in SI units. A trace is anything with the ``id``,
     ``data``, ``stats.starttime`` and ``stats.delta`` of ObsPy's.
     Warnings are attributed ``stacklevel`` frames up (1: this one)."""
     (output_, wl, limits, fraction, start, end, hide) = _check(
@@ -297,7 +297,7 @@ def deconvolved(
             special[i] = f
     rest = [i for i in range(len(traces)) if i not in special]
     outs: list = [None] * len(traces)
-    motion = not special
+    motion = [False] * len(traces)
     for i, f in special.items():
         outs[i] = f(traces[i].data)
     if rest:
@@ -336,7 +336,7 @@ def deconvolved(
             _core._debug_addresses.extend(res["_input_addresses"])
         for k, i in enumerate(rest):
             outs[i] = res["arrays"][k]
-        motion = motion and bool(res["ground_motion"].all())
+            motion[i] = bool(res["ground_motion"][k])
         warn_diagnostics(res, names, hide, stacklevel)
     warn("several", several, stacklevel)
     warn("gain", no_gain, stacklevel)

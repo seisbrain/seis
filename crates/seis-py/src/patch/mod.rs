@@ -233,15 +233,15 @@ pub(super) struct PyPatch {
     attrs: PyOnceLock<Py<PyAny>>,
 }
 
-impl PyPatch {
-    /// The refusal of the first units of the patch that the engine does not
-    /// read, which dasrust leaves to dascore.
-    fn unknown_units(&self) -> Option<PyErr> {
-        let data = match self.patch.attrs().get("data_units") {
+/// What Python raises where a step refuses a patch. Units that the engine
+/// does not read, which dasrust leaves to dascore, are named.
+fn refusal(patch: &Patch, error: Error) -> PyErr {
+    let unknown = || {
+        let data = match patch.attrs().get("data_units") {
             Some(Value::Str(units)) => Some(("data_units", &units[..])),
             _ => None,
         };
-        let along = self.patch.coordinates();
+        let along = patch.coordinates();
         let along = along.filter_map(|c| Some((c.name(), c.units()?)));
         let mut stated = data.into_iter().chain(along);
         let (name, units) = stated.find(|(_, units)| !engine::reads(units))?;
@@ -252,6 +252,10 @@ impl PyPatch {
         Some(value_error(format!(
             "{name}: the units {units:?} are not known{remedy}"
         )))
+    };
+    match &error {
+        Error::NeedsDascore { .. } => unknown().unwrap_or_else(|| raised(error)),
+        _ => raised(error),
     }
 }
 
@@ -388,10 +392,7 @@ impl PyPatch {
     /// What a processing step makes of the patch.
     fn run(&self, py: Python<'_>, step: &PyStep) -> PyResult<PyPatch> {
         let out = detach_serial(py, |_| step.run(&self.patch));
-        let out = out.map_err(|error| match &error {
-            Error::NeedsDascore { .. } => self.unknown_units().unwrap_or_else(|| raised(error)),
-            _ => raised(error),
-        });
+        let out = out.map_err(|error| refusal(&self.patch, error));
         Ok(out?.into())
     }
 

@@ -379,16 +379,20 @@ def fresh_value_error(code: str) -> str:
 GREAT_DOCS = Path(__file__).resolve().parents[1] / "docs" / "great-docs.yml"
 
 
-def reference_names() -> list[str]:
-    """The entries of the API reference (``reference: ... contents:``)."""
+def _reference() -> str:
+    """The API reference of the configuration."""
     if not GREAT_DOCS.is_file():
         pytest.skip(
             f"{GREAT_DOCS} is not here (the tests run outside the repository)",
             allow_module_level=True,
         )
     text = GREAT_DOCS.read_text()
-    reference = text[text.index("\nreference:") :]
-    return re.findall(r"^\s+- ([A-Za-z_][\w.]*)\s*$", reference, re.M)
+    return text[text.index("\nreference:") :]
+
+
+def reference_names() -> list[str]:
+    """The entries of the API reference (``reference: ... contents:``)."""
+    return re.findall(r"^\s+- (?:name: )?([A-Za-z_][\w.]*)\s*$", _reference(), re.M)
 
 
 def resolve(name: str):
@@ -413,9 +417,11 @@ def is_compiled(obj) -> bool:
 
 def documented_objects() -> list[tuple[str, object]]:
     """The listed objects, and the public functions defined in each listed
-    class; a method with no docstring that overrides a base class method
-    keeps the base class documentation and is left out of the reference."""
+    class (and in its bases in seis with ``include_inherited``); a method
+    with no docstring that overrides a base class method keeps the base
+    class documentation and is left out of the reference."""
     out = []
+    whole = re.findall(r"- name: (\S+)\s+include_inherited: true", _reference())
     for name in reference_names():
         obj = resolve(name)
         if is_compiled(obj):
@@ -423,7 +429,11 @@ def documented_objects() -> list[tuple[str, object]]:
         out.append((name, obj))
         if not inspect.isclass(obj):
             continue
-        for key, value in vars(obj).items():
+        bases = [b for b in obj.__mro__[1:] if b.__module__.startswith("seis.")]
+        members = {}
+        for cls in (*reversed(bases if name in whole else []), obj):
+            members |= vars(cls)
+        for key, value in members.items():
             if key.startswith("_"):
                 continue
             func = getattr(value, "__func__", value)

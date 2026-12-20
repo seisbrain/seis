@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from itertools import chain, islice
 from types import SimpleNamespace
 
 import numpy as np
@@ -27,13 +28,41 @@ def _check(zero_mean, taper, pre_filt):
         raise ValueError(f"pre_filt: {pre_filt!r} is not four frequencies")
 
 
-def remove_response(patch, inventory, output, *, stages, **options):
+def remove_response(patches, inventory, output, *, stages, **options) -> list:
+    """Each patch without the responses of its channels."""
     from seis.waveform import _response
 
     _check(options["zero_mean"], options["taper"], options["pre_filt"])
     _response.check_inventory(inventory)
     if inventory is None:
         raise TypeError("remove_response: an inventory is needed, got None")
+    held = [_traces(patch) for patch in patches]
+    traces = list(chain.from_iterable(held))
+    try:
+        out, motion = _response.deconvolved(
+            traces, inventory, output, kwargs=stages, stacklevel=5, **options
+        )
+    except _Unrecognised:
+        raise TypeError(
+            "remove_response: water_level, pre_filt and taper_fraction are numbers, "
+            "start_stage and end_stage whole ones, and the inventory one of ObsPy's "
+            "or seis's"
+        ) from None
+    given = sorted({"output": output, **options, **stages}.items())
+    call = ",".join(f"{name}='{value}'" for name, value in given)
+    # (with stages left in, a result is in none of the units of an output)
+    whole = stages.get("end_stage") is None
+    named = _OUTPUTS.get(output.upper(), ("", "")) if whole else ("", "")
+    made, found = [], iter(zip(out, motion, strict=True))
+    for patch, own in zip(patches, held, strict=True):
+        rows, ground = zip(*islice(found, len(own)), strict=True)
+        units = named if all(ground) else ("", "")
+        made.append(_made(patch, rows, units, f"remove_response({call})"))
+    return made
+
+
+def _traces(patch) -> list:
+    """The channels of a patch, as `seis.waveform._response` takes them."""
     if not patch.size:
         raise ValueError("remove_response: the patch has no samples")
     rows, codes, time = _convert.channels(patch, "remove_response")
@@ -42,31 +71,20 @@ def remove_response(patch, inventory, output, *, stages, **options):
         starttime=_convert.start(time), delta=1.0 / float(1 / time.step_exact)
     )
     ids = map(".".join, zip(*(codes[c] for c in _convert.CODES), strict=True))
-    traces = [
+    return [
         SimpleNamespace(id=name, data=row, stats=stats)
         for name, row in zip(ids, rows, strict=True)
     ]
-    try:
-        out, motion = _response.deconvolved(
-            traces, inventory, output, kwargs=stages, stacklevel=4, **options
-        )
-    except _Unrecognised:
-        raise TypeError(
-            "remove_response: water_level, pre_filt and taper_fraction are numbers, "
-            "start_stage and end_stage whole ones, and the inventory one of ObsPy's "
-            "or seis's"
-        ) from None
-    # (with stages left in, the result is in none of these units)
-    whole = motion and stages.get("end_stage") is None
-    units, kind = _OUTPUTS.get(output.upper(), ("", "")) if whole else ("", "")
+
+
+def _made(patch, rows: tuple, named: tuple[str, str], call: str):
+    """The patch of these channels, in the units and of the type ``named``."""
     # (the samples are others: the id that names them goes)
     attrs = {name: v for name, v in patch.attrs.items() if name != "data_id"}
-    attrs |= {"data_units": units, "data_type": kind}
-    given = sorted({"output": output, **options, **stages}.items())
-    call = ",".join(f"{name}='{value}'" for name, value in given)
-    attrs["history"] = [*(attrs.get("history") or ()), f"remove_response({call})"]
+    attrs["data_units"], attrs["data_type"] = named
+    attrs["history"] = [*(attrs.get("history") or ()), call]
     axis = patch.get_axis("time")
-    data = out[0] if patch.ndim == 1 else np.stack(out, axis=1 - axis)
+    data = rows[0] if patch.ndim == 1 else np.stack(rows, axis=1 - axis)
     # (a polynomial response leaves float32 samples in float32)
     data = data.astype(np.float64, copy=False)
     return type(patch)(data, patch.coords, patch.dims, attrs)

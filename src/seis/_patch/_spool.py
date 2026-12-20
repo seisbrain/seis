@@ -6,12 +6,13 @@ import os
 import sys
 from collections.abc import Iterable, Iterator
 
-from seis._patch import _convert
+from seis._patch import _convert, _response
 from seis._patch._patch import Patch, _writer
+from seis._patch._processing import Processing
 from seis._seis import patch as _bindings
 
 
-class Spool:
+class Spool(Processing):
     """
     Patches in order, to select from, join and iterate over.
 
@@ -19,6 +20,9 @@ class Spool:
     changes: each method returns a new one. The samples of patches from
     files are read when a patch's `seis.Patch.data` is first used. Use
     `seis.spool()` to open files.
+
+    The processing methods are those of `seis.Patch`. Each is applied to
+    every patch, several at once, and the results are held in memory.
 
     Parameters
     ----------
@@ -31,7 +35,8 @@ class Spool:
     import seis
 
     spool = seis.spool(["day1.mseed", "day2.mseed"])
-    for patch in spool.select(station="ANMO").chunk(time=None):
+    anmo = spool.select(station="ANMO").chunk(time=None)
+    for patch in anmo.detrend("time").pass_filter(time=(1.0, 10.0)):
         print(patch)
     ```
     """
@@ -70,6 +75,12 @@ class Spool:
         if not 0 <= at < len(self):
             raise IndexError(f"index {index} of a spool of {len(self)} patches")
         return Patch._of(self._raw.get(at))
+
+    def _run(self, step: _bindings.Step) -> Spool:
+        return Spool._of(self._raw.run(step))
+
+    def _without_response(self, *args, **kwargs) -> Spool:
+        return Spool(_response.remove_response(list(self), *args, **kwargs))
 
     def select(self, *, samples: bool = False, **queries) -> Spool:
         """

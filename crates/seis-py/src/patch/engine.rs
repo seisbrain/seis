@@ -16,10 +16,10 @@ use dasrust_core::coords::request::{self, Data, Held, Request};
 use dasrust_core::coords::run::Run;
 use dasrust_core::error::Error;
 use dasrust_core::manager::build::{Form, Input, get_coord_manager};
-use dasrust_core::units;
 use dasrust_core::values::dtype::CoordDType;
 use dasrust_core::values::exact::{shortest_decimal, simplest_between};
 use dasrust_core::values::{Column, DType, Frac, Store};
+use dasrust_core::{pool, units};
 
 pub(super) use dasrust_core::coords::build::Step;
 
@@ -250,4 +250,9 @@ pub(super) fn memory(column: &Column) -> (*const c_void, isize, String) {
     let (buffer, start, stride) = column.layout();
     let first = buffer.bytes().as_ptr().wrapping_add(start * item);
     (first.cast(), stride * item as isize, dtype.descr(false))
+}
+
+/// `f` of each item, in order, one item a task on the engine's threads.
+pub(super) fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
+    pool::each(items.len(), |k| f(&items[k]))
 }

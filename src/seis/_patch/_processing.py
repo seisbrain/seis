@@ -1,0 +1,676 @@
+"""The processing that `seis.Patch` and `seis.Spool` share."""
+
+from __future__ import annotations
+
+import numbers
+from typing import Self
+
+from seis._patch._coords import _positions
+from seis._patch._trace import TraceMethods
+from seis._seis import patch as _bindings
+from seis.citations import cite
+from seis.citations._bib import OBSPY
+
+
+class Processing:
+    """
+    The processing steps of a patch, or of every patch of a spool.
+
+    Each method makes its step, which dasrust runs; a class says with
+    ``_run`` on what.
+    """
+
+    __slots__ = ()
+
+    def _run(self, step: _bindings.Step) -> Self:
+        raise NotImplementedError
+
+    def _without_response(self, *args, **kwargs) -> Self:
+        raise NotImplementedError
+
+    def pass_filter(self, corners: int = 4, zerophase: bool = True, **dim) -> Self:
+        """
+        Keep a band of frequencies or wavenumbers, with a Butterworth filter.
+
+        Parameters
+        ----------
+        corners : int, default 4
+            The order of the filter.
+        zerophase : bool, default True
+            Whether the filter runs forward and back, so that it shifts no
+            phase. It then applies twice.
+        **dim
+            The dimension, evenly sampled, and the band to keep as ``(low,
+            high)``, None for an open end: in Hz along ``time``, else in one
+            over the units of the coordinate. A limit with units, as ``(0.1,
+            "s")``, may be a period or a wavelength too.
+
+        Returns
+        -------
+        Patch or Spool
+            The filtered samples: float32 stays float32, integers become
+            float64.
+
+        Examples
+        --------
+        ```python
+        band = patch.pass_filter(time=(1.0, 10.0))
+        low = patch.pass_filter(time=(None, 10.0), corners=2, zerophase=False)
+        long = patch.pass_filter(distance=((50.0, "m"), None))
+        ```
+        """
+        return self._run(_bindings.Step.pass_filter(dim, corners, zerophase))
+
+    def notch_filter(self, q: float, **dims) -> Self:
+        """
+        Take one frequency or wavenumber out, such as the mains' 50 Hz.
+
+        Parameters
+        ----------
+        q : float
+            The quality factor: the frequency over the width of the band
+            that goes with it. A higher one takes out less.
+        **dims
+            Each dimension and what to take out along it: a frequency in Hz
+            along ``time``, else a wavenumber in one over the units of the
+            coordinate. With units, as ``(5.0, "m")``, it may be a period
+            or a wavelength.
+
+        Returns
+        -------
+        Patch or Spool
+            The samples, filtered forward and back.
+
+        Examples
+        --------
+        ```python
+        quiet = patch.notch_filter(q=30, time=50.0)
+        ```
+        """
+        return self._run(_bindings.Step.notch_filter(dims, q))
+
+    def detrend(self, dim: str, type: str = "linear") -> Self:
+        """
+        Take a trend out along a dimension.
+
+        Parameters
+        ----------
+        dim : str
+            The dimension.
+        type : {"linear", "constant"}
+            The least-squares line of each channel, or its mean.
+
+        Returns
+        -------
+        Patch or Spool
+            The samples without it.
+        """
+        return self._run(_bindings.Step.detrend(dim, type))
+
+    def demean(self, dim: str = "time") -> Self:
+        """
+        Take the mean out along a dimension.
+
+        Parameters
+        ----------
+        dim : str, default "time"
+            The dimension.
+
+        Returns
+        -------
+        Patch or Spool
+            The samples without it.
+        """
+        return self._run(_bindings.Step.demean(dim))
+
+    def standardize(self, dim: str) -> Self:
+        """
+        Take the mean out along a dimension and divide by the standard
+        deviation.
+
+        Parameters
+        ----------
+        dim : str
+            The dimension.
+
+        Returns
+        -------
+        Patch or Spool
+            Samples of mean zero and variance one.
+        """
+        return self._run(_bindings.Step.standardize(dim))
+
+    def normalize(
+        self, dim: str, norm: str = "l2", window=None, samples: bool = False
+    ) -> Self:
+        """
+        Divide by a norm along a dimension, of all of it or of a moving
+        window.
+
+        Parameters
+        ----------
+        dim : str
+            The dimension.
+        norm : {"l1", "l2", "max", "bit"}
+            The sum of the magnitudes, the root of the sum of the squares
+            (over a window, their means), the largest magnitude, or each
+            sample's own magnitude, which leaves its sign.
+        window : float or tuple, optional
+            The length of a window centred on each sample, whose norm
+            divides it (automatic gain control): in the units of the
+            coordinate (s along ``time``), or with its units, as ``(2.0,
+            "s")``.
+        samples : bool, default False
+            Whether `window` is a number of samples, an odd one.
+
+        Returns
+        -------
+        Patch or Spool
+            The scaled samples. Those whose norm is zero are unchanged.
+        """
+        return self._run(_bindings.Step.normalize(dim, norm, window, samples))
+
+    def taper(self, window_type: str = "hann", **dim) -> Self:
+        """
+        Scale the ends of a dimension down with the edges of a window.
+
+        Parameters
+        ----------
+        window_type : str, default "hann"
+            The window whose edges the taper takes: ``"barthann"``,
+            ``"bartlett"``, ``"blackman"``, ``"blackmanharris"``,
+            ``"bohman"``, ``"boxcar"``, ``"hamming"``, ``"hann"``,
+            ``"nuttall"``, ``"parzen"`` or ``"triang"``. Most start at zero;
+            ``"hamming"`` starts at 0.08, and ``"boxcar"`` changes nothing.
+        **dim
+            The dimension and how much of each end to taper: a fraction of
+            its length, or a length with its units, as ``(2.0, "s")``. Two
+            of them, ``(start, stop)``, taper each end by its own; None
+            leaves an end as it is.
+
+        Returns
+        -------
+        Patch or Spool
+            The tapered samples.
+
+        Examples
+        --------
+        ```python
+        both = patch.taper(time=0.05)
+        start = patch.taper(time=((2.0, "s"), None))
+        ```
+        """
+        return self._run(_bindings.Step.taper(dim, window_type))
+
+    def differentiate(self, dim, *, step: int = 1) -> Self:
+        """
+        Differentiate along dimensions with central differences.
+
+        Parameters
+        ----------
+        dim : str, sequence of str or None
+            The dimension, several to work along in turn, or None for all.
+        step : int, default 1
+            How many samples to each side the differences reach.
+
+        Returns
+        -------
+        Patch or Spool
+            The derivative, by the units of the dimension (per second along a
+            ``time`` of dates), with its units in ``data_units``.
+        """
+        return self._run(_bindings.Step.differentiate(dim, step))
+
+    def integrate(self, dim, definite: bool = False) -> Self:
+        """
+        Integrate along dimensions with the trapezoidal rule.
+
+        Parameters
+        ----------
+        dim : str, sequence of str or None
+            The dimension, several to work along in turn, or None for all.
+        definite : bool, default False
+            Whether to integrate over the whole dimension, which leaves it
+            one sample long, rather than up to each sample.
+
+        Returns
+        -------
+        Patch or Spool
+            The integral, in the units of the dimension (over seconds along a
+            ``time`` of dates), with its units in ``data_units``. Missing
+            samples (NaN) add nothing: the integral goes on after a gap.
+        """
+        return self._run(_bindings.Step.integrate(dim, definite))
+
+    def decimate(self, filter_type: str | None = "iir", **dim) -> Self:
+        """
+        Keep every nth sample along a dimension, after a filter against
+        aliasing.
+
+        Parameters
+        ----------
+        filter_type : {"iir", "fir", None}
+            A Chebyshev low pass of order 8 run forward and back, a low pass
+            of finite length, or no filter, which folds what lies above the
+            new Nyquist frequency into the band below it.
+        **dim
+            The dimension and which samples to keep, as ``time=4`` for one
+            of four.
+
+        Returns
+        -------
+        Patch or Spool
+            The samples at the lower rate, from the first one.
+
+        Examples
+        --------
+        ```python
+        slow = patch.decimate(time=4)
+        ```
+        """
+        return self._run(_bindings.Step.decimate(dim, filter_type))
+
+    def resample(self, *, samples: bool = False, **dim) -> Self:
+        """
+        Change the sampling interval along an evenly sampled dimension, in
+        the frequency domain.
+
+        Where the interval does not divide the length of the dimension, the
+        samples are then interpolated linearly, which takes up to 5 % off a
+        sinusoid of a tenth of the new rate. Use `decimate()` for a whole
+        factor.
+
+        Parameters
+        ----------
+        samples : bool, default False
+            Whether the number given is that of the samples to make.
+        **dim
+            The dimension and its new interval, in the units of the
+            coordinate (s along ``time``), or with its units: ``(50.0,
+            "Hz")`` is a rate.
+
+        Returns
+        -------
+        Patch or Spool
+            The samples from the first label on. The dimension loses its
+            units, and the coordinates along it, as in DASCore.
+
+        Examples
+        --------
+        ```python
+        slow = patch.resample(time=0.02)
+        slow = patch.resample(time=(50.0, "Hz"))
+        ```
+        """
+        return self._run(_bindings.Step.resample(dim, samples))
+
+    def interpolate(self, **dim) -> Self:
+        """
+        Sample a dimension at other positions, linearly between the samples.
+
+        Parameters
+        ----------
+        **dim
+            The dimension and its new labels, an array or a coordinate from
+            `seis.get_coord()`; None for as many as there are, evenly spaced
+            from the first to the last. Times are as in `select()`.
+
+        Returns
+        -------
+        Patch or Spool
+            The samples at those labels. Past the ends, the line through the
+            last two samples goes on. The dimension loses its units, as in
+            DASCore.
+
+        Examples
+        --------
+        ```python
+        even = patch.interpolate(time=None)
+        start = patch.get_coord("time").min()
+        time = seis.get_coord(start=start, step=0.004, shape=500)
+        shifted = patch.interpolate(time=time)
+        ```
+        """
+        at = {k: None if v is None else _positions(k, v) for k, v in dim.items()}
+        return self._run(_bindings.Step.interpolate(at))
+
+    def dft(
+        self, dim=None, *, real: str | bool | None = None, pad: bool = True
+    ) -> Self:
+        """
+        Transform dimensions to the frequency or wavenumber domain.
+
+        Parameters
+        ----------
+        dim : str or sequence of str, optional
+            The dimension, evenly sampled, or several; all of them without
+            it.
+        real : str or bool, optional
+            The dimension whose negative frequencies to leave out, since the
+            samples are real; True for the last one of `dim`.
+        pad : bool, default True
+            Whether to pad each dimension with zeros to a length that is
+            quick to transform.
+
+        Returns
+        -------
+        Patch or Spool
+            The spectrum, complex, multiplied by the sampling interval so
+            that it is that of the signal and not of the samples. Dimension
+            ``time`` becomes ``ft_time``, in Hz and in ascending order.
+
+        Examples
+        --------
+        ```python
+        spectrum = patch.dft("time", real=True)
+        amplitude = abs(spectrum.data)
+        back = spectrum.idft()
+        ```
+        """
+        return self._run(_bindings.Step.dft(dim, real, pad))
+
+    def idft(self, dim=None) -> Self:
+        """
+        Transform back what `dft()` transformed.
+
+        Parameters
+        ----------
+        dim : str or sequence of str, optional
+            The dimension, as ``"time"`` or ``"ft_time"``, or several; every
+            one transformed without it.
+
+        Returns
+        -------
+        Patch or Spool
+            The samples with their labels and units, without the padding.
+            They are complex, unless the spectrum was of real samples.
+        """
+        return self._run(_bindings.Step.idft(dim))
+
+    def stft(
+        self,
+        taper_window: str = "hann",
+        overlap=(50.0, "percent"),
+        samples: bool = False,
+        *,
+        nfft=None,
+        **dim,
+    ) -> Self:
+        """
+        Transform windows along a dimension, for a spectrogram.
+
+        Parameters
+        ----------
+        taper_window : str, default "hann"
+            What each window is multiplied by: the names are those of
+            `taper()`.
+        overlap : float or tuple, optional
+            How far each window reaches into the next, as the window is
+            given, or ``(50.0, "percent")`` of it. None for windows that do
+            not overlap.
+        samples : bool, default False
+            Whether the window and `overlap` are numbers of samples.
+        nfft : int or tuple, optional
+            The number of samples each window is padded to with zeros.
+        **dim
+            The dimension, evenly sampled, and the length of a window, in
+            the units of the coordinate (s along ``time``).
+
+        Returns
+        -------
+        Patch or Spool
+            The spectra, complex, with the frequencies where the dimension
+            was and the middles of the windows as the last one: ``(channel,
+            ft_time, time)`` of ``(channel, time)``.
+
+        Examples
+        --------
+        ```python
+        spectra = patch.stft(time=10.0)
+        power = abs(spectra.data) ** 2
+        ```
+        """
+        step = _bindings.Step.stft(dim, taper_window, overlap, samples, nfft)
+        return self._run(step)
+
+    def istft(self) -> Self:
+        """
+        Transform back what `stft()` transformed.
+
+        Returns
+        -------
+        Patch or Spool
+            The samples with their labels and units.
+        """
+        return self._run(_bindings.Step.istft())
+
+    def hilbert(self, dim: str) -> Self:
+        """
+        Compute the analytic signal along a dimension.
+
+        Parameters
+        ----------
+        dim : str
+            The dimension.
+
+        Returns
+        -------
+        Patch or Spool
+            Complex samples: the real part is the signal, the imaginary part
+            its Hilbert transform.
+        """
+        return self._run(_bindings.Step.hilbert(dim))
+
+    def envelope(self, dim: str) -> Self:
+        """
+        Compute the envelope along a dimension, the magnitude of the analytic
+        signal.
+
+        Parameters
+        ----------
+        dim : str
+            The dimension.
+
+        Returns
+        -------
+        Patch or Spool
+            The envelope of each channel.
+        """
+        return self._run(_bindings.Step.envelope(dim))
+
+    @cite("allen1978", "withers1998")
+    def stalta(self, *, samples: bool = False, **dim) -> Self:
+        """
+        Divide the mean of a short window by that of a long one, both ending
+        at each sample, to find onsets.
+
+        The means are of the samples as they are: give it an `envelope()` or
+        squares. `seis.pick` has ObsPy's triggers for traces.
+
+        Parameters
+        ----------
+        samples : bool, default False
+            Whether the windows are numbers of samples.
+        **dim
+            The dimension and the lengths of the windows as ``(short,
+            long)``, in the units of the coordinate (s along ``time``).
+
+        Returns
+        -------
+        Patch or Spool
+            The ratio, NaN until the long window is full.
+
+        Examples
+        --------
+        ```python
+        ratio = patch.envelope("time").stalta(time=(0.5, 10.0))
+        ```
+        """
+        return self._run(_bindings.Step.stalta(dim, samples))
+
+    def correlate(
+        self,
+        samples: bool = False,
+        *,
+        lag_dim: str | None = None,
+        normalize: bool = False,
+        **dim,
+    ) -> Self:
+        """
+        Correlate every channel with some of them.
+
+        Parameters
+        ----------
+        samples : bool, default False
+            Whether the sources are given by their positions along the
+            dimension and not by their labels.
+        lag_dim : str, optional
+            The dimension to correlate along; a patch of more than two has
+            to be told.
+        normalize : bool, default False
+            Whether to divide by the root of the product of the energies, so
+            that the correlation is between -1 and 1.
+        **dim
+            The dimension of the channels, and the sources to correlate with
+            along it: one label, a list of them, or None for all.
+
+        Returns
+        -------
+        Patch or Spool
+            The correlations. Dimension ``time`` becomes ``lag_time``, zero
+            in the middle and positive where the channel is later than the
+            source, and the sources are a new last one:
+            ``source_distance`` for ``distance``.
+
+        Examples
+        --------
+        ```python
+        lags = patch.correlate(distance=0.0)
+        pairs = patch.correlate(channel=None, normalize=True)
+        ```
+        """
+        sources = {k: v if _amount(v) else _positions(k, v) for k, v in dim.items()}
+        step = _bindings.Step.correlate(sources, samples, lag_dim, normalize)
+        return self._run(step)
+
+    @cite(*OBSPY, "virtanen2020")
+    def remove_response(
+        self,
+        inventory,
+        output: str = "VEL",
+        *,
+        water_level: float | None = 60.0,
+        pre_filt=None,
+        zero_mean: bool = True,
+        taper: bool = True,
+        taper_fraction: float = 0.05,
+        **stages,
+    ) -> Self:
+        """
+        Deconvolve the response of each channel's instrument.
+
+        The channels are found in the inventory by their codes (the
+        coordinates or attrs ``network``, ``station``, ``location`` and
+        ``seed_channel``) at the start of the patch. The method, its
+        equations and its arguments are those of
+        `seis.Trace.remove_response()`.
+
+        Parameters
+        ----------
+        inventory : seis.Inventory, obspy.Inventory, Network or list
+            The station metadata with the responses.
+        output : {"VEL", "DISP", "ACC", "DEF"}
+            The result: ground velocity (m/s), displacement (m) or
+            acceleration (m/s²), or the response's own units.
+        water_level : float or None, default 60
+            The water level of the inverse spectrum (dB), None for none.
+        pre_filt : sequence of float, optional
+            Four corner frequencies (Hz) of a cosine taper of the spectrum.
+        zero_mean : bool, default True
+            Whether to take the mean out first.
+        taper : bool, default True
+            Whether to taper the ends first.
+        taper_fraction : float, default 0.05
+            The fraction of the patch tapered, both ends together.
+        **stages
+            ``start_stage``, ``end_stage`` (int) and
+            ``hide_sensitivity_mismatch_warning`` (bool), as in
+            `seis.Trace.remove_response()`.
+
+        Returns
+        -------
+        Patch or Spool
+            The result in float64. Its ``data_units`` and ``data_type`` say
+            what it is where every channel records ground motion, in units
+            that are taken to SI. They are empty otherwise, for ``"DEF"``,
+            and where ``end_stage`` leaves stages in.
+
+        Raises
+        ------
+        ValueError
+            If a channel has no response in the inventory, or an argument
+            is out of its range.
+
+        Examples
+        --------
+        ```python
+        velocity = patch.remove_response(inventory, pre_filt=(0.05, 0.1, 30, 35))
+        ```
+        """
+        return self._without_response(
+            inventory,
+            output,
+            water_level=water_level,
+            pre_filt=pre_filt,
+            zero_mean=zero_mean,
+            taper=taper,
+            taper_fraction=taper_fraction,
+            stages=stages,
+        )
+
+    @property
+    def tr(self) -> TraceMethods:
+        """
+        Processing along ``time`` under the names of ObsPy's ``Trace``.
+
+        Each method works on every channel at once and returns a new patch:
+
+        - ``filter(type, freqmin=, freqmax=, freq=, corners=4)``: a
+          Butterworth filter that runs forward only, with its limits in Hz.
+          ``"bandpass"`` takes `freqmin` and `freqmax`, ``"lowpass"`` and
+          ``"highpass"`` take `freq`.
+        - ``detrend(type)``: ``"linear"`` takes out the least-squares line,
+          ``"constant"`` or ``"demean"`` the mean.
+        - ``normalize()``: divide each channel by its largest magnitude.
+        - ``integrate()``: the integral up to each sample, by the
+          trapezoidal rule.
+
+        What has other results than ObsPy's is not here, and a method of the
+        patch does it: `pass_filter()` for ``zerophase=True``,
+        `notch_filter()` for ``"bandstop"`` and `differentiate()`. The
+        methods differ from ObsPy's in this:
+
+        - Integers are computed in float64, so they do not overflow, and
+          float32 samples stay float32.
+        - Missing samples (NaN) stay missing and are left out of a mean, a
+          trend or a maximum. They add nothing to an integral, which goes on
+          after a gap, where ObsPy's is missing to the end.
+        - A filter's limit at or above the Nyquist frequency is an error;
+          ObsPy warns and filters without it.
+
+        Examples
+        --------
+        ```python
+        band = patch.tr.filter("bandpass", freqmin=1.0, freqmax=10.0)
+        level = patch.tr.detrend("demean")
+        ```
+        """
+        return TraceMethods(self)
+
+
+def _amount(value) -> bool:
+    """Whether a value is None, a number or a number and its units, not
+    labels."""
+    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[1], str):
+        return not isinstance(value[0], str)
+    return value is None or isinstance(value, numbers.Number)

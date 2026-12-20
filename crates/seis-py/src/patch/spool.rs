@@ -6,10 +6,12 @@ use dasrust::{Error, LabelKind, Patch, Spool};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use super::engine;
 use super::join::joined;
+use super::process::PyStep;
 use super::values::{self, raised, unknown};
 use super::write::PyWriter;
-use super::{PyPatch, named, size_engine};
+use super::{PyPatch, named, refusal, size_engine};
 use crate::common::{detach_serial, value_error};
 
 /// What dasrust advises where patches that follow one another differ in an
@@ -25,6 +27,11 @@ pub(super) struct PySpool(Spool);
 impl PySpool {
     fn of(patches: Vec<Patch>) -> PyResult<PySpool> {
         Ok(PySpool(Spool::new(patches).map_err(raised)?))
+    }
+
+    fn patches(&self, py: Python<'_>) -> PyResult<Vec<Patch>> {
+        let get = || self.0.iter().collect::<Result<Vec<_>, _>>();
+        detach_serial(py, |_| get()).map_err(raised)
     }
 }
 
@@ -101,6 +108,23 @@ impl PySpool {
             detach_serial(py, |_| self.0.select(&named(&queries)))
         };
         Ok(PySpool(out.map_err(raised)?))
+    }
+
+    /// The spool of what a processing step makes of each patch, several at
+    /// once on the engine's threads. Of patches it refuses, the first is
+    /// named.
+    fn run(&self, py: Python<'_>, step: &PyStep) -> PyResult<PySpool> {
+        let patches = self.patches(py)?;
+        let made = detach_serial(py, |_| engine::each(&patches, |patch| step.run(patch)));
+        let made = made.into_iter().zip(&patches).enumerate();
+        let made = made.map(|(k, (out, patch))| {
+            out.map_err(|error| {
+                let why = refusal(patch, error);
+                let text = format!("patch {k}: {}", why.value(py));
+                PyErr::from_type(why.get_type(py), text)
+            })
+        });
+        PySpool::of(made.collect::<PyResult<_>>()?)
     }
 
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {

@@ -160,7 +160,7 @@ class TestSteps:
         band = spool.detrend("time").pass_filter(time=(1.0, 10.0))
         assert len(band) == 6 and band.backend == "lazy"
         assert len(spool.chunk(time=None)) == 6
-        with pytest.raises(ValueError, match=r"2\.mseed changed .*update\(\)"):
+        with pytest.raises(ValueError, match=r"2\.mseed is gone .*update\(\)"):
             band[5].load()
         for path in away:
             path.with_suffix(".away").rename(path)

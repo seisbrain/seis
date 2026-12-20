@@ -311,7 +311,7 @@ class TestLoad:
         for station in "AB":
             os.remove(tmp_path / station)
         assert held[0].data.sum() == trace().data.sum()
-        with pytest.raises(ValueError, match=r"^patch 0: .*A changed after"):
+        with pytest.raises(ValueError, match=r"^patch 0: .*A is gone since"):
             files.load()
 
     def test_more_than_the_memory(self, tmp_path, monkeypatch):

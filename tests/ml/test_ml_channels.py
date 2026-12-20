@@ -203,15 +203,14 @@ def test_the_choice_by_the_rates_that_files_state(synthetic):
     want = {"HHZ": [(100, 400)], "BHZ": [(0, 105), (395, 600)], "HNZ": []}
     for channel, parts in spans.items():
         assert np.allclose(parts, want[channel], atol=0.05, rtol=0)
-    call = dict(weights="synthetic", p_threshold=0.05)
-    alone = silent(model_pick, seis.Spool(hh), **call)
+    [alone] = silent(model_characteristic, seis.Spool(hh), weights="synthetic")
     with pytest.warns(ChannelSkippedWarning):
-        both = model_pick(seis.Spool(bh + hh), **call)
-    first, last = (T0 + np.timedelta64(s, "s") for s in (105, 395))
-    got, want = (t[t["time"].between(first, last)] for t in (both, alone))
-    assert len(want) > 5 and got["strength"].tolist() == want["strength"].tolist()
-    apart = got["time"].to_numpy() - want["time"].to_numpy()
-    assert np.abs(apart.astype("int64")).max() <= 2  # (ns)
+        both = model_characteristic(seis.Spool(bh + hh), weights="synthetic")
+    _, among, _ = sorted(both, key=lambda p: p.get_array("time")[0])
+    assert np.array_equal(among.data, alone.data)
+    apart = among.get_array("time") - alone.get_array("time")
+    # (seis-ml takes the differences of times in whole microseconds, as ObsPy)
+    assert np.abs(apart.astype("int64")).max() <= 1000
 
 
 @pytest.mark.parametrize(

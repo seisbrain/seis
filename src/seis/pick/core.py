@@ -192,13 +192,13 @@ def characteristic(stream, method: str = "recursive", **params):
 
     Returns
     -------
-    Patch, Spool or seis.Stream
+    Patch, Spool, seis.Stream or seis.Trace
         The functions (float64) with the coordinates of the waveforms: a
         patch for a patch, a spool for a spool or files. ObsPy's traces
         give a `seis.Stream` with a trace for each trace, or for each part
-        between the gaps of one; a single trace without gaps gives a
-        `seis.Trace`. `characteristic_arrays()` takes and returns numpy
-        arrays.
+        between the gaps of one; a single trace gives a `seis.Trace`,
+        unless gaps divide it. `characteristic_arrays()` takes and returns
+        numpy arrays.
 
     Notes
     -----
@@ -900,7 +900,8 @@ def ar_aic(stream, **params) -> pd.DataFrame:
     spans = [(group, lanes.common(group)) for group in found]
     _warn.warn_events(
         StationSkippedWarning,
-        "left out: components of different sampling rates or sample times",
+        "left out: components of different sampling rates or sample times, or "
+        "no time they all share",
         [lanes.ids[group[0]] for group, span in spans if span is None],
         noun="station(s)",
     )

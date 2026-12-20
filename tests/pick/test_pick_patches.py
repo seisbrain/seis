@@ -11,6 +11,7 @@ from pick_helpers import RATE, T0, onset_signal, three_component, trace
 import seis
 from seis import pick
 from seis.core import _lanes
+from seis.warnings import StationSkippedWarning
 
 PICKERS = {
     "trigger": lambda w, picks: pick.trigger(w, phases={"Z": "P", "N": "S"}),
@@ -52,6 +53,10 @@ class TestSamePicks:
         picks = pick.filterpicker(stream).assign(phase_hint="P", polarity=None)
         want = PICKERS[name](stream, picks)
         assert len(want)
+        if name == "refine":
+            assert (want["time"] != picks["time"]).any()
+        if name == "polarity":
+            assert want["polarity"].notna().any()
         same_table(PICKERS[name](waveforms, picks), want)
 
     @pytest.mark.parametrize("make", [network, gappy])
@@ -95,6 +100,22 @@ class TestCharacteristic:
                 cf.get_coord(name).values, patch.get_coord(name).values
             )
 
+    def test_no_samples(self):
+        """The channels of a patch without samples stay."""
+        three = seis.Patch.from_obspy(network(np.int32)[:3])
+        for patch in (three, three.transpose("time", "channel")):
+            empty = patch.select(time=(0, 0), samples=True)
+            none = patch.select(time=("2000-01-01", "2000-01-02"))
+            for given in (empty, none):
+                cf = pick.characteristic(given)
+                assert cf.shape == given.shape and 0 in cf.shape
+                assert cf.data.dtype == np.float64
+                codes = cf.get_array("seed_channel").to_pylist()
+                assert codes == ["HHZ", "HHN", "HHE"]
+        time = np.array([], dtype="M8[ns]")
+        line = seis.Patch(np.array([], dtype=np.int32), {"time": time}, ("time",))
+        assert pick.characteristic(line).data.dtype == np.float64
+
     def test_units(self):
         """The functions are ratios, but carl's, which has the units of the
         samples."""
@@ -130,7 +151,49 @@ def test_components_that_start_apart():
         trace("HH" + c, x[120:-30], start=T0 + 1.2)
         for c, x in zip("ZNE", (z, n, e), strict=True)
     )
-    same_table(pick.ar_aic(late), pick.ar_aic(shared))
+    picks = pick.ar_aic(late)
+    same_table(picks, pick.ar_aic(shared))
+    cut = (x[120:-30] for x in (z, n, e))
+    want = pick.ar_aic_arrays(*cut, RATE)
+    at = [(t - (T0 + 1.2).ns) / 1e7 for t in picks["time"].astype("int64")]
+    assert picks["phase_hint"].tolist() == ["P", "S"]
+    assert at == [want["p"][0], want["s"][0]]
+    assert picks["channel"][1] == ["HHN", "HHE"][want["s_component"][0] - 1]
+
+
+def test_no_time_all_components_share():
+    z, n, e = three_component(4)
+    apart = [trace("HHZ", z), trace("HHN", n[:2000]), trace("HHE", e, start=T0 + 20)]
+    with pytest.warns(StationSkippedWarning, match="no time they all share: XX.A..HHZ"):
+        assert pick.ar_aic(apart).empty
+
+
+def test_log_records_are_left_out():
+    """The text of a log channel (RT130) has no rate and no samples."""
+    st = network()
+    log = trace("LOG", np.frombuffer(b"started", dtype="S1"), rate=0.0)
+    picks = pick.filterpicker(st).assign(phase_hint="P", polarity=None)
+    for function in PICKERS.values():
+        same_table(function([log, *st, log], picks), function(st, picks))
+
+
+def test_rows_of_the_same_codes():
+    """A pick does not say which of two channels of the same codes it is
+    on."""
+    x = onset_signal(1, at=2200)
+    time = seis.get_coord(start="2024-01-01", step=1 / RATE, shape=len(x))
+    attrs = {"station": "A", "channel": "HHZ"}
+    patch = seis.Patch([x, -x], {"time": time}, ("distance", "time"), attrs)
+    picks = pick.filterpicker(patch)
+    assert set(picks["polarity"]) == {"positive", "negative"}
+    for function in (pick.refine, pick.polarity):
+        with pytest.raises(ValueError, match=r"several channels .* codes \.A\.\.HHZ"):
+            function(patch, picks)
+        # rows that hold no pick do not matter
+        assert function(patch, picks[:0]).empty
+    one = patch.select(distance=1, samples=True)
+    got = pick.polarity(one, picks[:1], overwrite=True)
+    assert got["polarity"].tolist() == ["negative"]
 
 
 def test_parts_keep_the_rate():

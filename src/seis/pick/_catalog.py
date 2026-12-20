@@ -7,6 +7,7 @@ results written back into the kind of input; the trace of each pick, for
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
@@ -130,7 +131,8 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters):
     another location for a pick without one.
     Returns the rows found, the lanes that hold them, the position among
     those and the sample position (fractional) of each, and the rows
-    without one.
+    without one. A lane of the same codes as another of its patch is
+    refused: the pick could be on either.
     """
     times = np.atleast_1d(to_datetime64(picks["time"]))
     ns = times.view(np.int64)
@@ -155,6 +157,14 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters):
         lane.append(k)
         index.append(x)
     used, at = np.unique(np.asarray(lane, dtype=np.int64), return_inverse=True)
+    rows = Counter(zip(lanes.patch.tolist(), lanes.ids, strict=True))
+    for k in used:
+        if rows[lanes.patch[k], lanes.ids[k]] > 1:
+            raise ValueError(
+                f"stream: several channels of a patch have the codes {lanes.ids[k]}, "
+                "and a pick does not say which of them it is on; give them "
+                "different codes, or select one"
+            )
     return (
         np.asarray(found, dtype=np.int64),
         lanes.take(used),

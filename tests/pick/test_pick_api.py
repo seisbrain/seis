@@ -397,6 +397,7 @@ def test_characteristic_splits_at_gaps(kind):
     masked.mask[1000:1100] = True
     masked.mask[:3] = True
     tr = trace("HHZ", masked)
+    tr.stats.processing = ["filtered"]
     before = tr.copy()
     out = ap.characteristic(tr if kind is Trace else Stream([tr]), sta=0.1, lta=1.0)
     assert isinstance(out, Stream) and tr == before  # the input is unchanged

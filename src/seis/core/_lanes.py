@@ -106,7 +106,7 @@ class Lanes:
         arrays : numpy.ndarray or sequence of numpy.ndarray
             The samples of each lane, as many as it has. The lanes are in
             the order of the spool, each once; what `take()` left out is not
-            in the result, nor is a patch without a lane.
+            in the result, nor is a patch of a spool without a lane.
         **attrs
             What to change in the attrs of each patch, such as
             ``data_units`` (None: without it).
@@ -249,8 +249,12 @@ class _Patches:
 def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
     """``patch`` with other samples in these of its rows, the rest left out."""
     (dim,) = [d for d in patch.dims if d != "time"] or [None]
-    if dim is None and not len(rows):  # (its one lane left out: no samples)
-        return patch.select(time=(0, 0), samples=True).update_attrs(**attrs)
+    if not len(rows) and not patch.shape[patch.get_axis("time")]:
+        # (without samples a patch may have no lanes; none was left out)
+        rows = np.arange(1 if dim is None else patch.shape[patch.get_axis(dim)])
+        arrays = np.zeros((len(rows), 0))
+    elif dim is None and not len(rows):  # (its one lane left out: no samples)
+        return _like(patch.select(time=(0, 0), samples=True), rows, arrays, attrs)
     whole = dim is None or len(rows) == patch.shape[patch.get_axis(dim)]
     coords = {}
     for name, coord in patch.coords.items():
@@ -282,7 +286,9 @@ class _Traces(_Patches):
         import obspy
 
         self.lone = isinstance(given, obspy.Trace)
-        self.traces = split_traces(given)
+        # (the text records of a log channel are no waveforms)
+        traces = split_traces(given)
+        self.traces = [tr for tr in traces if tr.data.dtype.kind not in "SU"]
         self.spool = Spool.from_obspy(self.traces)
 
     def like(self, lanes: Lanes, arrays, attrs: dict):

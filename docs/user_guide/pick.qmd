@@ -87,7 +87,7 @@ pick.refine(st, picks, window=(1.0, 0.5))         # AIC onsets
 pick.characteristic(st, "classic", sta=0.5, lta=10.0)  # a Stream of functions
 ```
 
-Each takes a `seis.Patch`, a `seis.Spool` or the path of a file in place of the stream (anything `seis.spool()` reads). `characteristic` gives a patch for a patch and a spool for a spool. A trace with gaps (masked samples) is split at them, and each part is picked on its own.
+Each takes a `seis.Patch`, a `seis.Spool` or the path of a file in place of the stream (anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension). `characteristic` gives a patch for a patch and a spool for a spool. A trace with gaps (masked samples) is split at them, and each part is picked on its own.
 
 Each function has an `*_arrays` form on numpy arrays that returns a dict of arrays: sample indices, no times (`characteristic_arrays` returns the functions themselves, `refine_arrays` one sample per pick; [API reference](../reference/index.qmd#picking)).
 

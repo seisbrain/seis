@@ -287,6 +287,19 @@ class TestChoice:
             == 0
         )
 
+    def test_find_the_last_sample(self):
+        """Its time can be rounded up, past the exact time of the sample."""
+        for rate in (6.0, 1024.0, 99.98, 1 / 3):
+            stream = [trace(noise(n), rate) for n in (5, 1000)]
+            for lanes in (_lanes.lanes(stream), _lanes.headers(stream)):
+                for k in (0, 1):
+                    one, last = lanes.take([k]), lanes.npts[k] - 1
+                    pick = ("XX", "A", "", "HHZ", int(one.end[0]))
+                    lane, index = one.find(pick, "Z")
+                    assert lane == 0 and last - 1e-6 < index <= last
+                    after = (*pick[:4], pick[4] + 2)
+                    assert one.find(after, "Z")[0] == -1
+
     def test_covering(self):
         """One lane per channel: its first that covers the time, else its
         first."""

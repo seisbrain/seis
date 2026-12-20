@@ -200,6 +200,9 @@ class Lanes:
         for k in self.on_channel(pick, letter, exact_location):
             rate = self.rate[k]
             index = (time - self.start[k]) * rate / 1e9
+            if time <= self.end[k]:
+                # (the time of the last sample can be rounded up)
+                index = min(index, self.npts[k] - 1.0)
             room = min(index, self.npts[k] - 1 - index) / rate
             if room >= 0.0 and room > margin:
                 best, margin = (k, index), room

@@ -309,7 +309,7 @@ def events(catalog) -> list[_Event]:
     naming none of the event's own origins or mechanisms raises, as does an
     origin without a time, a position or a depth.
     """
-    tables = to_tables(catalog, read_picks=False)
+    tables = to_tables(catalog, need_origin=False, read_picks=False)
     position = ["time", "latitude", "longitude", "depth"]
     origins = _rows(tables.origins, *position, "origin_type")
     planes = _rows(

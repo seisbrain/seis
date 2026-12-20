@@ -28,7 +28,12 @@ from obspy.core.event import (
 from seis import core, greens, source
 from seis.core._mechanism import tensor_from_planes
 from seis.greens._source import as_sources
-from seis.warnings import CoarseStoreWarning, SeisWarning, ShortSourceWarning
+from seis.warnings import (
+    CoarseStoreWarning,
+    SeisWarning,
+    ShortSourceWarning,
+    TimeOutOfRangeWarning,
+)
 
 T = obspy.UTCDateTime(2020, 1, 1)
 
@@ -182,6 +187,13 @@ def test_the_origin_of_an_event_as_a_source():
     plain.moment_tensor.derived_origin_id = ResourceIdentifier("smi:local/nowhere")
     with pytest.raises(ValueError, match="derived_origin_id smi:local/nowhere names"):
         _source_of(ev)
+    # one of a year that tables do not hold does not take the event along
+    old = Origin(
+        latitude=0.0, longitude=0.0, depth=0.0, time=obspy.UTCDateTime(1500, 1, 1)
+    )
+    ev = Event(origins=[first, old], focal_mechanisms=[mechanism(1e15, first)])
+    with pytest.warns(TimeOutOfRangeWarning):
+        assert _source_of(ev).depth == first.depth
     # the origin needs a time: the first origin's does not stand in
     ev = Event(origins=[first, Origin(latitude=0.1, longitude=0.2, depth=5000.0)])
     with pytest.raises(ValueError, match="no origin with a time"):

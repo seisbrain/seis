@@ -4,7 +4,7 @@
 
 ### Changed
 
-- The `time` of a `seis.greens.Source` is a `datetime64[ns]` (UTC); it was an ObsPy `UTCDateTime`. `greens.source(time=...)` takes what it took. The `origin_time` of `seis.greens.basis_seismograms` is that time as text, in nanoseconds and without a `Z`. `seis.greens` and `seis.test` no longer need ObsPy.
+- The `time` of a `seis.greens.Source` is a `datetime64[ns]` (UTC); it was an ObsPy `UTCDateTime`. `greens.source(time=...)` takes a time as every other function does: text, `datetime64`, `datetime`, seconds since 1970 or a `UTCDateTime`. The `origin_time` of `seis.greens.basis_seismograms` is that time as text, in nanoseconds and without a `Z`. `seis.greens` needs no ObsPy any more, and `seis.test` loads without it.
 - `seis.greens.basis_seismograms` takes one event as its `location`; a catalog of several is refused with a `ValueError`.
 
 ### Removed

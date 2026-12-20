@@ -230,7 +230,7 @@ def results(
     The polarity label and comment of each pick of ``picks`` from the
     binding's result ``r`` for the rows of ``p`` (picks not measured are
     left unchanged with one `PickSkippedWarning` per status). A polarity
-    the pick already has is kept unless ``overwrite``.
+    the pick already has (undecidable is none) is kept unless ``overwrite``.
     """
     n = len(picks)
     labels = pick_labels(picks)
@@ -254,7 +254,7 @@ def results(
         np.asarray(r["p_down"])[ok],
         strict=True,
     ):
-        written = overwrite or not existing[row]
+        written = overwrite or existing[row] in ("", _LABELS[0])
         if written:
             polarity[row] = _LABELS[int(pol)]
         p_up[row], p_down[row] = up, down

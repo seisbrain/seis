@@ -1308,7 +1308,8 @@ def polarity(
         0.03 s).
     overwrite : bool, optional
         Replace polarities the picks already have (default False: keep
-        them; their probabilities are still added).
+        them; their probabilities are still added). ``"undecidable"`` counts
+        as none: such a pick always gets what is measured.
 
     Returns
     -------

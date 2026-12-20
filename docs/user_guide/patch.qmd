@@ -161,7 +161,7 @@ velocity
 
 ## Read files
 
-`seis.spool` opens miniSEED, SAC and the common DAS formats by their content. Samples are read when a patch's `data` is first used, and then kept. Until then, whatever is made of the patch (a selection, say) reads the file for itself, so load a patch that you use several times first: `patch = spool[0].load()`.
+`seis.spool` opens miniSEED, SAC and the common DAS formats by their content. Samples are read when a patch's `data` is first used, and then kept by that patch. Until then, whatever is made of the patch (a selection, say) reads the file for itself, so load a patch that you use several times first: `patch = spool[0].load()`.
 
 ```{python}
 #| code-fold: true

@@ -130,7 +130,7 @@ class TestWoodAnderson:
             assert wa.get_coord(name) == patch.get_coord(name)
         want = source.wood_anderson(dataset().stream[:3])
         np.testing.assert_array_equal(
-            wa.transpose("channel", "time").data, [tr.data for tr in want]
+            wa.transpose("channel", "time").data, [tr.data for tr in want.to_obspy()]
         )
 
     def test_clipped_channels(self):
@@ -310,7 +310,7 @@ def test_the_record_that_holds_the_window():
     stream = dataset().stream
     for function, records in (
         (spectra, stream),
-        (magnitudes, source.wood_anderson(stream)),
+        (magnitudes, source.wood_anderson(stream).to_obspy()),
     ):
         ends = [s_pick(dataset().catalog, tr) + 2 for tr in records[:3]]
         short = [tr.slice(None, t) for tr, t in zip(records[:3], ends, strict=True)]

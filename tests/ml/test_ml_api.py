@@ -67,7 +67,7 @@ def test_model_pick_gives_the_seisbench_table(synthetic, data):
 
 def test_a_pick_is_the_peak_of_its_characteristic(synthetic, data):
     picks = model_pick(data, "phasenet", weights="synthetic", **low())
-    cf = model_characteristic(data, "phasenet", weights="synthetic")
+    cf = model_characteristic(data, "phasenet", weights="synthetic").to_obspy()
     for row in picks.itertuples():
         t = UTCDateTime(ns=int(pd.Timestamp(row.time).value))
         found = cf.select(station=row.station, channel=f"PhaseNet_{row.phase_hint}")
@@ -93,7 +93,8 @@ def defaults_of(defaults):
 def test_overlap_and_blinding_are_seconds(synthetic, data):
     a = model_characteristic(data, "phasenet", weights="synthetic", blinding=(5, 5))
     b = model_characteristic(data, "phasenet", weights="synthetic")
-    assert a[0].stats.starttime == b[0].stats.starttime + 2.5  # default 2.5 s
+    later = a[0].get_array("time")[0] - b[0].get_array("time")[0]
+    assert later == np.timedelta64(2500, "ms")  # default 2.5 s
     # Without overlap or blinding, each 30.01 s is one window, as predicted alone.
     c = model_characteristic(
         data, "phasenet", weights="synthetic", overlap=0, blinding=(0, 0)
@@ -107,7 +108,7 @@ def test_overlap_and_blinding_are_seconds(synthetic, data):
     assert all(tr.stats.starttime == start for tr in first[:3])
     alone = model_characteristic_arrays(x, "phasenet", weights="synthetic")
     labels = alone["label"].to_pylist()
-    for tr in c.select(station="S000"):
+    for tr in c.to_obspy().select(station="S000"):
         if tr.stats.starttime == start:
             k = labels.index(tr.stats.channel.split("_")[1])
             np.testing.assert_allclose(
@@ -116,7 +117,7 @@ def test_overlap_and_blinding_are_seconds(synthetic, data):
     overlapping = model_characteristic(
         data, "phasenet", weights="synthetic", blinding=(0, 0)
     )
-    assert not np.array_equal(overlapping[0].data[:3001], c[0].data[:3001])
+    assert not np.array_equal(overlapping[0].data[:, :3001], c[0].data[:, :3001])
 
 
 def test_detections(synthetic, data):
@@ -135,31 +136,28 @@ def test_eqtransformer_picks_and_characteristic(synthetic, data):
     picks = model_pick(data, "eqtransformer", weights="synthetic", **low())
     assert list(picks.columns) == COLUMNS
     cf = model_characteristic(data, "eqtransformer", weights="synthetic")
-    assert sorted({tr.stats.channel for tr in cf}) == [
-        "EQTransformer_Detection",
-        "EQTransformer_P",
-        "EQTransformer_S",
-    ]
+    for patch in cf:
+        assert sorted(patch.get_array("seed_channel").to_pylist()) == [
+            "EQTransformer_Detection",
+            "EQTransformer_P",
+            "EQTransformer_S",
+        ]
 
 
-def test_characteristic_traces(synthetic, data):
+def test_characteristic_patches(synthetic, data):
     cf = model_characteristic(data, "phasenet", weights="synthetic")
-    assert len(cf) == 12  # 2 stations, 2 records each, 3 classes
-    assert {tr.stats.channel for tr in cf} == {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
-    for tr in cf:
-        assert tr.data.dtype == np.float32
-        assert tr.stats.sampling_rate == 100.0
-        assert not tr.data.flags.writeable
-    s000 = cf.select(station="S000")
-    for start in {tr.stats.starttime.ns for tr in s000}:
-        same = [tr.data for tr in s000 if tr.stats.starttime.ns == start]
-        assert len(same) == 3
-        np.testing.assert_allclose(sum(same), 1, atol=1e-5)  # softmax
+    assert len(cf) == 4  # 2 stations, 2 records each
+    names = {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
+    for patch in cf:
+        assert set(patch.get_array("seed_channel").to_pylist()) == names
+        assert patch.dtype == np.float32 and patch.shape[0] == 3
+        assert patch.tr.sampling_rate == 100.0
+        np.testing.assert_allclose(patch.data.sum(axis=0), 1, atol=1e-5)  # softmax
 
 
 def test_a_trace_and_gappy_streams(synthetic, data):
-    one = model_characteristic(data[0], "phasenet", weights="synthetic")
-    assert len(one) == 3  # Z only, N and E zero
+    (one,) = model_characteristic(data[0], "phasenet", weights="synthetic")
+    assert one.shape[0] == 3  # Z only, N and E zero
     gappy = data.copy()
     tr = gappy[0]
     masked = np.ma.masked_array(tr.data, mask=np.zeros(tr.stats.npts, bool))
@@ -169,7 +167,7 @@ def test_a_trace_and_gappy_streams(synthetic, data):
     whole = model_characteristic(data, "phasenet", weights="synthetic")
     assert len(cf) == len(whole)  # N and E cover the gap of Z
     # the first window, alone up to the second's start, has no gap
-    np.testing.assert_array_equal(cf[0].data[:1500], whole[0].data[:1500])
+    np.testing.assert_array_equal(cf[0].data[:, :1500], whole[0].data[:, :1500])
     with pytest.raises(TypeError):
         model_pick([1, 2], "phasenet", weights="synthetic")
 
@@ -230,7 +228,7 @@ def test_patches_and_files(synthetic, records, tmp_path, model):
         assert isinstance(cf, seis.Spool)
         assert {p.dims for p in cf} == {("channel", "time")}
         assert {p.shape[0] for p in cf} == {3}
-        pairs = (in_order(st, given) for st in (cf.to_obspy(), want))
+        pairs = (in_order(st.to_obspy(), given) for st in (cf, want))
         for one, two in zip(*pairs, strict=True):
             assert (one.id, one.stats.starttime.ns) == (two.id, two.stats.starttime.ns)
             assert one.stats.sampling_rate == two.stats.sampling_rate
@@ -242,13 +240,13 @@ def test_a_patch_of_components(synthetic, data):
     """The three components of a station as one patch, either way round."""
     st = data.select(station="S000")[:3]
     assert len({(tr.stats.starttime.ns, tr.stats.npts) for tr in st}) == 1
-    want = model_characteristic(st, "phasenet", weights="synthetic")
+    [want] = model_characteristic(st, "phasenet", weights="synthetic")
     patch = seis.Patch.from_obspy(st)
     for given in (patch, patch.transpose("time", "channel")):
         [cf] = model_characteristic(given, "phasenet", weights="synthetic")
         names = ["PhaseNet_P", "PhaseNet_S", "PhaseNet_N"]
         assert set(cf.get_array("seed_channel").to_pylist()) == set(names)
-        np.testing.assert_array_equal(cf.data, [tr.data for tr in want])
+        np.testing.assert_array_equal(cf.data, want.data)
         [p] = seis.spool(cf).select(seed_channel="PhaseNet_P")
         assert p.shape == (1, cf.shape[1])
 
@@ -279,20 +277,17 @@ def test_what_is_left_out_touches_nothing(synthetic, fake_seisbench, data):
     for given in (st, seis.spool(st)):
         with pytest.warns(ChannelSkippedWarning, match="2 channel"):
             cf = model_characteristic(given, "phasenet", weights="synthetic")
-        cf = cf.to_obspy() if isinstance(cf, seis.Spool) else cf
-        assert [tr.id for tr in cf] == [tr.id for tr in want]
-        np.testing.assert_array_equal(cf[0].data, want[0].data)
+        assert cf == want
         with pytest.warns(ChannelSkippedWarning):
             assert [tr.id for tr in model_seen(given, model_pick)] == [data[0].id]
 
 
 def test_annotations_without_samples(synthetic, data):
     """An interval that the blinding leaves nothing of."""
-    kw = {"weights": "synthetic", "blinding": (30.0, 30.0)}
-    want = model_characteristic(data, "phasenet", **kw)
-    assert len(want) and not any(len(tr) for tr in want)
-    cf = model_characteristic(seis.spool(data), "phasenet", **kw)
-    assert len(cf) == len(want) / 3 and {p.shape for p in cf} == {(3, 0)}
+    cf = model_characteristic(
+        data, "phasenet", weights="synthetic", blinding=(30.0, 30.0)
+    )
+    assert len(cf) == 4 and {p.shape for p in cf} == {(3, 0)}
 
 
 @pytest.mark.parametrize("rate", [60.0, 1 / 0.07, 99.98, 100.00000000000001])
@@ -621,7 +616,7 @@ def test_a_seisbench_object_takes_the_same_keywords(fake_seisbench, data):
     assert found["strength"].tolist() == [0.7]
     cf = model_characteristic(data, model, stacking="max")
     assert model.calls[-1] == {"stacking": "max"}
-    assert len(cf) == len(data)
+    assert sum(patch.shape[0] for patch in cf) == len(data)
 
 
 def test_a_seisbench_object_gets_the_stream_seis_annotates(fake_seisbench, data):

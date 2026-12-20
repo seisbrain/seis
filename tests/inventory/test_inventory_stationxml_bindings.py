@@ -26,8 +26,9 @@ from stationxml_helpers import (
     station,
 )
 
-from seis.inventory._inventory import _time_ns
+from seis.core.times import text_ns
 from seis.io._source import compression_of
+from seis.io.stationxml import parse_document
 from seis.test import assert_runs_on_seis_pool
 
 
@@ -42,8 +43,16 @@ def moved(a: np.ndarray) -> bool:
 
 def parsed(data: bytes, **kwargs):
     doc = sx.parse(data, **kwargs)
-    doc.resolve_times([_time_ns(t) for t in doc.time_texts()])
+    doc.resolve_times([text_ns(t) for t in doc.time_texts()])
     return doc
+
+
+def utc_ns(text: str) -> int | None:
+    """``UTCDateTime(text)._ns``, None where ObsPy's reader gives None."""
+    try:
+        return UTCDateTime(text)._ns
+    except Exception:
+        return None
 
 
 def test_the_input_is_read_in_place():
@@ -137,15 +146,10 @@ DATES = [
 
 @pytest.mark.parametrize("text", DATES)
 def test_dates_like_utcdatetime(text):
-    # Dates converted in Rust are those UTCDateTime converts to the same
-    # nanoseconds; the rest are left to UTCDateTime.
-    doc = sx.parse(document(network("A", station("S", channel(start=text)))))
-    left = doc.time_texts()
-    doc.resolve_times([_time_ns(t) for t in left])
-    got = doc.columns()["channels"]["start"][0]
-    assert got == _time_ns(text)
-    if text not in left:
-        assert got == UTCDateTime(text)._ns
+    # Dates converted in Rust, and those left to `text_ns`, are those
+    # UTCDateTime converts to the same nanoseconds.
+    doc = parse_document(document(network("A", station("S", channel(start=text)))))
+    assert doc.columns()["channels"]["start"][0] == utc_ns(text)
 
 
 # Seconds of 0001-01-01 and 9999-12-31T23:59:59.
@@ -158,10 +162,8 @@ def test_dates_like_utcdatetime(text):
 def test_generated_dates_like_utcdatetime(seconds, nanos, zulu):
     t = UTCDateTime(ns=seconds * 10**9)
     text = t.strftime("%Y-%m-%dT%H:%M:%S") + f".{nanos:09d}".rstrip("0") + "Z" * zulu
-    doc = sx.parse(document(network("A", station("S", channel(start=text)))))
-    left = doc.time_texts()
-    doc.resolve_times([_time_ns(x) for x in left])
-    assert doc.columns()["channels"]["start"][0] == _time_ns(text)
+    doc = parse_document(document(network("A", station("S", channel(start=text)))))
+    assert doc.columns()["channels"]["start"][0] == utc_ns(text)
 
 
 # --------------------------------------------------------------------------

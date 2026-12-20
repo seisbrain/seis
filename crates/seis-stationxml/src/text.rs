@@ -4,16 +4,12 @@
 pub use seis_xml::text::*;
 
 /// Whether ``re.match(r"[\w\.\-_]+@[\w\.\-_]+", s)`` matches (ObsPy's
-/// e-mail check); `None` for non-ASCII text, where Python's ``\w`` takes
-/// Unicode letters.
-pub fn py_email(s: &str) -> Option<bool> {
-    if !s.is_ascii() {
-        return None;
-    }
-    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-');
-    let b = s.as_bytes();
-    let n = b.iter().take_while(|c| word(c)).count();
-    Some(n > 0 && b.get(n) == Some(&b'@') && b.get(n + 1).is_some_and(word))
+/// e-mail check). Letters and digits are Unicode's, as for Python's
+/// ``\w``, which leaves out some of the marks that Rust counts as letters.
+pub fn py_email(s: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '-');
+    let domain = s.trim_start_matches(word).strip_prefix('@');
+    s.starts_with(word) && domain.is_some_and(|d| d.starts_with(word))
 }
 
 /// Whether ``re.match("^[0-9]+-[0-9]+$", s)`` matches (ObsPy's phone
@@ -33,12 +29,12 @@ mod tests {
 
     #[test]
     fn emails_and_phones() {
-        assert_eq!(py_email("a.b-c_d@x.org"), Some(true));
-        assert_eq!(py_email("a@b trailing"), Some(true));
-        assert_eq!(py_email("@x"), Some(false));
-        assert_eq!(py_email("a@"), Some(false));
-        assert_eq!(py_email("a b@x"), Some(false));
-        assert_eq!(py_email("é@x"), None);
+        for good in ["a.b-c_d@x.org", "a@b trailing", "é@x", "a@\u{661}", "a@b@c"] {
+            assert!(py_email(good), "{good}");
+        }
+        for bad in ["@x", "a@", "a b@x", "é", "a@ b", "", "a«@x"] {
+            assert!(!py_email(bad), "{bad}");
+        }
         assert!(py_phone("123-4567"));
         assert!(py_phone("1-2\n"));
         assert!(!py_phone("1-2\n\n"));

@@ -2097,7 +2097,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     """
     lanes = _lanes.lanes(stream)
     lanes.check_units(range(len(lanes)), tuple(_lanes.MOTION.values()), _REMOVE)
-    out = _src.peaks(lanes.data)
+    out = lanes.in_parts(lambda data, _: _src.peaks(data))
     return pd.DataFrame(
         {
             **lanes.codes(),

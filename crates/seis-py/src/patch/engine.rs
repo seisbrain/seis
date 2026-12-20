@@ -9,7 +9,9 @@
 use std::ffi::c_void;
 use std::sync::Arc;
 
-use dasrust::{Coord, CoordManager, MAX_INDEX_RUNS, Num, Ratio, Result, same_coords};
+use dasrust::{
+    Coord, CoordManager, LabelKind, MAX_INDEX_RUNS, Num, Patch, Ratio, Result, Value, same_coords,
+};
 use dasrust_core::coords::build;
 use dasrust_core::coords::request::{self, Data, Held, Request};
 use dasrust_core::coords::run::Run;
@@ -143,6 +145,103 @@ pub(super) fn grid(coord: &Coord) -> Option<Grid> {
 /// The labels per second of a grid of times, as the nearest float.
 pub(super) fn rate(grid: &ExactGrid) -> f64 {
     Frac::new(grid.den * 1_000_000_000, grid.num).to_f64()
+}
+
+/// The attr with the rate that a patch's file states (Hz).
+const STATED: &str = "sample_rate";
+
+/// How far, as a fraction, the clock of a digitizer may run from its stated
+/// rate. An attr farther off the labels is of other samples, as that of a
+/// patch made of new samples and old attrs.
+const CLOCK: f64 = 1e-2;
+
+/// Rates (Hz) this near, as a fraction, are one: a digitizer that measures
+/// its rate states it record by record, up to 2e-6 apart within a channel in
+/// the files that were looked at, and formats round it, as SAC does the
+/// sample spacing.
+pub(super) const SAME_RATE: f64 = 1e-5;
+
+/// The rate of a patch whose time is this grid (Hz), and how fast its clock
+/// ran (`rate` of the grid, as a fraction of it). The rate is what its file
+/// states, where that is the rate of its labels but for a clock that
+/// drifts; else that of the labels, with a speed of 1.
+pub(super) fn clock(patch: &Patch, grid: &ExactGrid) -> (f64, f64) {
+    let counted = rate(grid);
+    let stated = match patch.attrs().get(STATED) {
+        Some(Value::Float(rate)) => *rate,
+        Some(Value::Int(rate)) => *rate as f64,
+        _ => return (counted, 1.0),
+    };
+    let speed = counted / stated;
+    match (speed - 1.0).abs() {
+        // (the last digits are no drift)
+        off if off > 1e-12 && off <= CLOCK => (stated, speed),
+        _ => (counted, 1.0),
+    }
+}
+
+/// These rates, those that are one (`SAME_RATE` from the lowest of them) as
+/// the one that most of them have.
+pub(super) fn equal_rates(mut rates: Vec<f64>) -> Vec<f64> {
+    let mut sorted = rates.clone();
+    sorted.sort_by(f64::total_cmp);
+    let mut kept: Vec<(f64, f64, usize)> = vec![];
+    for equal in sorted.chunk_by(|a, b| a == b) {
+        let (rate, count) = (equal[0], equal.len());
+        match kept.last_mut() {
+            Some((low, most, n)) if rate - *low <= SAME_RATE * *low => {
+                if count > *n {
+                    (*most, *n) = (rate, count);
+                }
+            }
+            _ => kept.push((rate, rate, count)),
+        }
+    }
+    for rate in &mut rates {
+        let at = kept.partition_point(|(low, ..)| low <= rate);
+        *rate = kept.get(at.wrapping_sub(1)).map_or(*rate, |of| of.1);
+    }
+    rates
+}
+
+/// What a step made of `from`, stating the rate of its own samples: where
+/// it kept each k-th time, that of `from` over k, whatever the clock did.
+pub(super) fn restated(made: Patch, from: &Patch) -> Result<Patch> {
+    let grid = |patch: &Patch| {
+        let time = patch.coordinate("time").ok()?;
+        exact_grid(time.coord()).filter(|_| time.kind() == LabelKind::Time)
+    };
+    let (Some(stated), Some(old), Some(new)) = (from.attrs().get(STATED), grid(from), grid(&made))
+    else {
+        return Ok(made);
+    };
+    let times = Frac::new(new.num, new.den).checked_mul(Frac::new(old.den, old.num));
+    let rate = match (times.filter(|times| times.den == 1), stated) {
+        (Some(times), _) if times.num == 1 => return Ok(made),
+        (Some(times), Value::Float(rate)) => rate / times.num as f64,
+        _ => rate(&new),
+    };
+    made.update_attrs([(STATED, rate)])
+}
+
+/// These patches with the rate that the first of them states.
+pub(super) fn of_one_rate(patches: Vec<Patch>) -> Result<Vec<Patch>> {
+    let stated = patches.first().and_then(|patch| patch.attrs().get(STATED));
+    let Some(stated) = stated.cloned() else {
+        return Ok(patches);
+    };
+    let other = |patch: &Patch| {
+        patch
+            .attrs()
+            .get(STATED)
+            .is_some_and(|rate| *rate != stated)
+    };
+    (patches.into_iter())
+        .map(|patch| match other(&patch) {
+            true => patch.update_attrs([(STATED, stated.clone())]),
+            false => Ok(patch),
+        })
+        .collect()
 }
 
 /// The coordinate of a grid, its labels of numpy's `descr`.

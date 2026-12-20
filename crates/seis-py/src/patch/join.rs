@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use dasrust::{Error, LabelKind, Labels, Patch, Ratio, Result, Samples};
+use dasrust::{Error, LabelKind, Labels, Patch, Result, Samples};
 
 use super::engine;
 use super::lanes::{coded, codes_along};
@@ -50,23 +50,29 @@ fn cut<'a>(
 }
 
 /// What patches agree in that join along time: their dtype, and where they
-/// have codes the dimensions, the step and who they are, a channel or all
-/// of a patch's.
-type Same<C> = (String, Option<(Vec<String>, Option<Ratio<i128>>, C)>);
+/// have codes the dimensions, the rate (its bits) and who they are, a
+/// channel or all of a patch's.
+type Same<C> = (String, Option<(Vec<String>, u64, C)>);
 
 /// The patches of a spool in the groups to join along time, each in the
 /// order given. Where a patch has codes, and no two channels of it the same,
 /// the codes say what a channel is: those that go through the same patches
 /// side by side are a group, cut from patches that hold others too, so that
 /// each channel joins with its own next piece however the files group them.
-/// Other patches are groups by all their codes. The engine would join steps
-/// up to 5 % apart on one grid, seconds from where the samples were
-/// recorded, which codes do not ask for: it is left the patches without.
-/// Patches without samples are left out.
+/// Other patches are groups by all their codes. A channel has one rate,
+/// that of its files (`engine::clock`), whatever the steps that a clock
+/// which drifts gave its patches. Patches without samples are left out.
 pub(super) fn by_channel(patches: Vec<Patch>) -> Result<Vec<Vec<Patch>>> {
     let mut whole: HashMap<Same<_>, Vec<usize>> = HashMap::new();
     let mut each: HashMap<Same<_>, Vec<Part>> = HashMap::new();
     let on: Vec<Vec<String>> = patches.iter().map(coded).collect();
+    let rate = |patch: &Patch| {
+        let grid = engine::exact_grid(patch.coordinate("time").ok()?.coord())?;
+        Some(engine::clock(patch, &grid).0)
+    };
+    // (one without samples, or evenly spaced times, has none)
+    let rates = patches.iter().map(|patch| rate(patch).unwrap_or(f64::NAN));
+    let rates = engine::equal_rates(rates.collect());
     for (k, patch) in patches.iter().enumerate() {
         if patch.shape().contains(&0) {
             continue;
@@ -78,18 +84,18 @@ pub(super) fn by_channel(patches: Vec<Patch>) -> Result<Vec<Vec<Patch>>> {
             whole.entry((dtype, None)).or_default().push(k);
             continue;
         }
-        let step = engine::step_exact(patch.coordinate("time")?.coord());
+        let rate = rates[k].to_bits();
         let dims = patch.dims().to_vec();
         let id = |row: usize| codes.each_ref().map(|code| code[row].clone());
         let ids: Vec<_> = (0..codes[0].len()).map(id).collect();
         let apart = ids.iter().collect::<HashSet<_>>().len() == ids.len();
         if !apart || on[k].len() > 1 {
-            let same = (dtype, Some((dims, step, (on[k].clone(), codes))));
+            let same = (dtype, Some((dims, rate, (on[k].clone(), codes))));
             whole.entry(same).or_default().push(k);
             continue;
         }
         for (row, id) in ids.into_iter().enumerate() {
-            let same = (dtype.clone(), Some((dims.clone(), step, id)));
+            let same = (dtype.clone(), Some((dims.clone(), rate, id)));
             each.entry(same).or_default().push((k, row));
         }
     }
@@ -105,7 +111,8 @@ pub(super) fn by_channel(patches: Vec<Patch>) -> Result<Vec<Vec<Patch>>> {
         out.push(((of[0], 0), of.iter().map(|&k| patches[k].clone()).collect()));
     }
     out.sort_by_key(|(part, _)| *part);
-    Ok(out.into_iter().map(|(_, patches)| patches).collect())
+    let groups = out.into_iter().map(|(_, patches)| patches);
+    groups.map(engine::of_one_rate).collect()
 }
 
 /// The patches of one dtype together, as the engine converts none, and none

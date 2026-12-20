@@ -409,7 +409,12 @@ class Patch(Processing):
         Returns
         -------
         obspy.Stream
-            Traces with their own copies of the samples.
+            Traces with their own copies of the samples. Their sampling rate is
+            that of the times. Where the clock of a digitizer drifted in a
+            file, that is not quite the rate the file states
+            (``attrs["sample_rate"]``), so ObsPy refuses to merge the traces of
+            several such files: join the files first, with
+            ``spool.chunk(time=None)``.
         """
         return _convert.to_obspy(self)
 

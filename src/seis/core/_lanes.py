@@ -22,6 +22,7 @@ import numpy as np
 
 from seis._patch import Patch, Spool, get_coord, spool
 from seis._seis import patch as _bindings
+from seis._seis.patch import equal_rates as equal_rates
 from seis.core._traces import split_traces
 from seis.core.select import NSLC
 
@@ -39,20 +40,11 @@ LARGE_PART = 128_000_000
 
 
 def same_rate(rates: np.ndarray, rate: float) -> np.ndarray:
-    """Which of ``rates`` are ``rate``, but for their last digits (2e-6 of
-    it, 0.02 samples in 10,000): those differ from reader to reader, as
-    ObsPy rounds the sample spacing of SAC files."""
-    return np.abs(rates - rate) <= 2e-6 * rate
-
-
-def equal_rates(rates: np.ndarray) -> np.ndarray:
-    """``rates``, those that are one by `same_rate()` replaced by the lowest
-    of them."""
-    out = rates.copy()
-    for rate in np.unique(rates):
-        if rate in out:  # (else a lower one took its place)
-            out[(out > rate) & same_rate(out, rate)] = rate
-    return out
+    """Which of ``rates`` are ``rate``, to 1e-5 of it, a sample in 100,000.
+    Digitizers that measure their rate state it record by record, up to 2e-6
+    apart, and ObsPy rounds the sample spacing of SAC files. The one rule for
+    what is one sampling rate; `equal_rates()` makes such rates equal."""
+    return np.abs(rates - rate) <= _bindings.SAME_RATE * rate
 
 
 class Piece(NamedTuple):
@@ -102,9 +94,14 @@ class Lanes:
     start: np.ndarray
     end: np.ndarray
     lag: np.ndarray
-    #: Number of samples, and samples per second.
+    #: Number of samples, and samples per second as the file states them: what
+    #: a channel is told by, and what a filter or a window is made for.
     npts: np.ndarray
     rate: np.ndarray
+    #: How fast the recorder's clock ran: the samples per second of the times,
+    #: as a fraction of ``rate``; 1 for most. `step` and `since()` use it, to
+    #: turn times into samples.
+    speed: np.ndarray
     #: The patch of the spool, and the row of it.
     patch: np.ndarray
     row: np.ndarray
@@ -285,7 +282,7 @@ class Lanes:
             at = piece.timed or (piece.lane, piece.first)
             time = int(self.times([at[1]], [at[0]])[0].astype(np.int64))
             place = int(self.patch[piece.lane]), piece.first, piece.count
-            key = (*place, time, float(self.rate[at[0]]))
+            key = (*place, time, float(self.step[at[0]]))
             groups.setdefault(key, []).append(piece)
         return self._source.pieces(self, [groups[key] for key in sorted(groups)])
 
@@ -308,6 +305,25 @@ class Lanes:
         return Patch(data, coords, dims, dict(part.attrs))
 
     # -------------------------------------------------------------- times
+
+    @property
+    def step(self) -> np.ndarray:
+        """The time from a sample of each lane to the next (ns)."""
+        return 1e9 / (self.rate * self.speed)
+
+    def since(self, time: int, lane: int) -> float:
+        """The time (s) from the first sample of a lane to ``time`` (ns) as
+        the recorder counted it: the samples between, over ``rate``."""
+        return (time - int(self.start[lane])) / 1e9 * float(self.speed[lane])
+
+    def apart(self, lanes, within: float) -> float:
+        """How far, in intervals, the samples of lanes may be apart and still
+        be of one time: ``within``, and up to half an interval what the clock
+        went from its rate in one of them. The reader spreads that evenly over
+        the lane, so the times of lanes that begin or end elsewhere differ by
+        as much, though one clock timed them."""
+        went = self.npts[lanes] * np.abs(self.speed[lanes] - 1.0)
+        return max(within, min(within + float(went.max()), 0.5))
 
     def times(self, index, lanes=slice(None)) -> np.ndarray:
         """The times (``datetime64[ns]``) of sample ``index[i]`` of lane
@@ -443,7 +459,7 @@ class Lanes:
         best, margin = (-1, np.nan), -1.0
         for k in self.on_channel(pick, letter, exact_location):
             rate = self.rate[k]
-            index = (time - self.start[k]) * rate / 1e9
+            index = (time - self.start[k]) * rate / 1e9 * self.speed[k]
             if time <= self.end[k]:
                 # (the time of the last sample can be rounded up)
                 index = min(index, self.npts[k] - 1.0)
@@ -473,13 +489,13 @@ class Lanes:
         The common time span of lanes: the first sample of each in it, and
         the number of samples, each with the nearest one of the first lane.
         None without one: other sampling rates (`same_rate()`), no common
-        sample, or samples more than ``within`` of an interval from those of
-        the first lane.
+        sample, or samples farther from those of the first lane than
+        `apart()` allows.
         """
         rate = self.rate[lanes]
         if not same_rate(rate, rate[0]).all():
             return None
-        step = 1e9 / rate
+        step = self.step[lanes]
         since = self.start[lanes] - self.start[lanes][0]
         # (halves up, so that the parts of a record pair as the whole does)
         at = np.floor(since / step[0] + 0.5).astype(np.int64)
@@ -487,10 +503,11 @@ class Lanes:
         count = int((self.npts[lanes] - first).min())
         if count < 1:
             return None
-        # (rates that differ in their last digits drift apart; times are whole ns)
+        # (rates that differ slightly drift apart; times are whole ns)
         off = since + first * step - first[0] * step[0]
         drift = (count - 1) * (step - step[0])
-        if np.abs([off, off + drift]).max() > within * step[0] + 1.0:
+        most = self.apart(lanes, within) * step[0]
+        if np.abs([off, off + drift]).max() > most + 1.0:
             return None
         return first.tolist(), count
 

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use dasrust::{Error, LabelKind, Patch, Spool};
+use dasrust::{Error, LabelKind, Merge, Patch, Spool};
 use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -15,10 +15,13 @@ use super::{PyPatch, blank, engine, named, refusal, size_engine};
 use crate::common::{detach_serial, value_error};
 
 /// What dasrust advises where patches that follow one another differ in an
-/// attr, though it has no such argument yet, and what can be done.
+/// attr, an argument that `chunk` has not, and what can be done.
 const CONFLICT: &str = "Consider using the `conflict` argument to loosen this restriction.";
 const SETTLE: &str = "Select the patches that agree, or clear the attr in all of them first: \
                       patch.update_attrs(name=None).";
+
+/// The most intervals a sample is moved by where patches join in time.
+const MOVED: f64 = 1.0;
 
 /// Patches in order, read from files as they are taken.
 #[pyclass(frozen, name = "Spool", module = "seis._seis.patch")]
@@ -213,13 +216,14 @@ impl PySpool {
                 let why = format!("{dim}: patch {k} has no such dimension, only {dims}");
                 return Err(engine::refused(why));
             }
-            let groups = match dim {
-                "time" => by_channel(patches)?,
-                _ => by_dtype(patches),
+            let (groups, options) = match dim {
+                // (dasrust alone joins steps up to 5 % apart)
+                "time" => (by_channel(patches)?, Merge::default().max_drift(MOVED)),
+                _ => (by_dtype(patches), Merge::default()),
             };
             let mut joined = vec![];
             for patches in groups {
-                let merged = Spool::new(patches)?.merge(dim)?;
+                let merged = Spool::new(patches)?.merge_with(dim, &options)?;
                 joined.extend(merged.iter().collect::<Result<Vec<_>, _>>()?);
             }
             Spool::new(joined)

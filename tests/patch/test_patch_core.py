@@ -81,7 +81,7 @@ class TestData:
         patch = seis.Patch(np.ones(4, dtype), {}, ("time",))
         assert patch.dtype == np.dtype(dtype) == patch.data.dtype
 
-    @pytest.mark.parametrize("dtype", ["c8", "f2", ">f4", "?", "U3", "M8[ns]", "O"])
+    @pytest.mark.parametrize("dtype", [">c8", "f2", ">f4", "?", "U3", "M8[ns]", "O"])
     def test_other_dtypes_are_refused(self, dtype):
         with pytest.raises(ValueError, match="is not supported"):
             seis.Patch(np.zeros(4, dtype), {}, ("time",))
@@ -197,6 +197,7 @@ class TestMetadata:
         dated = repr(make_patch().update_attrs(**held))
         assert "shot_time=" in dated and "gain=0.0" in dated
         assert "tag=" not in dated and "notes=" not in dated
+        assert "attrs: " in repr(make_patch().update_attrs(**{"": "empty"}))
 
     def test_wrong_construction(self):
         data = np.zeros((2, 3))

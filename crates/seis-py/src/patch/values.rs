@@ -6,8 +6,8 @@ use std::ffi::{c_int, c_void};
 use std::sync::Arc;
 
 use dasrust::{
-    Coord, DType, Data, Element, End, Error, Kind, LabelKind, Num, Patch, Query, Range, Region,
-    Samples, Value,
+    Complex, Coord, DType, Data, Element, End, Error, Kind, LabelKind, Num, Patch, Query, Range,
+    Region, Samples, Value,
 };
 use numpy::datetime::{Datetime, Timedelta, units::Nanoseconds};
 use numpy::npyffi::{NpyTypes, PY_ARRAY_API, get_type_object};
@@ -37,7 +37,8 @@ pyo3::import_exception!(seis.exceptions, FormatError);
 macro_rules! typed {
     ($dtype:expr, $t:ident => $body:expr, else $e:expr) => {{
         let dtype: &DType = $dtype;
-        typed!(@ dtype, $t, $body, $e; f64, f32, i64, i32, i16, i8, u64, u32, u16, u8)
+        typed!(@ dtype, $t, $body, $e;
+            f64, f32, i64, i32, i16, i8, u64, u32, u16, u8, Complex<f64>, Complex<f32>)
     }};
     (@ $d:ident, $t:ident, $body:expr, $e:expr; $($x:ty),*) => {
         $( if *$d == <$x as Element>::dtype() { type $t = $x; $body } else )* { $e }
@@ -59,7 +60,7 @@ pub(super) fn raised(error: Error) -> PyErr {
         }
         Error::Select { kind, message, .. } => refused(*kind, message),
         Error::Core(e) => refused(e.kind(), &e.message()),
-        _ => value_error(error),
+        _ => refused(Kind::Value, &error.to_string()),
     }
 }
 
@@ -71,8 +72,26 @@ pub(super) fn unknown(error: impl std::fmt::Display) -> PyErr {
     ))
 }
 
+/// What dasrust advises and seis does not have, and what it has.
+const ADVICE: [(&str, &str); 4] = [
+    (
+        "Use Patch.snap_coords to put the labels on a grid.",
+        "Use interpolate with None for the labels to put the samples on a grid.",
+    ),
+    ("filter_type to False", "filter_type to None"),
+    ("; write_sac takes a path", "; give the path of a file"),
+    (
+        "the encoding Int32 holds it, as Auto finds",
+        "encoding=\"INT32\" holds it, as does no encoding",
+    ),
+];
+
 fn refused(kind: Kind, message: &str) -> PyErr {
-    let message = message.to_string();
+    let message = ADVICE
+        .into_iter()
+        .fold(message.to_string(), |text, (there, here)| {
+            text.replace(there, here)
+        });
     match kind {
         Kind::Index => PyIndexError::new_err(message),
         Kind::Type => PyTypeError::new_err(message),
@@ -232,8 +251,8 @@ pub(super) fn data_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<Data> {
     let refuse = || {
         let shown = descr.to_string();
         value_error(format!(
-            "data: dtype {shown} is not supported; use float32, float64 or an integer type in \
-             native byte order"
+            "data: dtype {shown} is not supported; use float32, float64, an integer type, \
+             complex64 or complex128 in native byte order"
         ))
     };
     match &name[..] {
@@ -247,6 +266,8 @@ pub(super) fn data_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<Data> {
         "<u4" => lying::<u32>(array),
         "<u2" => lying::<u16>(array),
         "|u1" => lying::<u8>(array),
+        "<c16" => lying::<Complex<f64>>(array),
+        "<c8" => lying::<Complex<f32>>(array),
         _ => Err(refuse()),
     }
 }

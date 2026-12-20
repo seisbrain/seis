@@ -172,7 +172,11 @@ fn lag_grid(lags: &Coordinate<'_>) -> Result<Option<ExactGrid>, String> {
         Err(e) => Err(e.to_string()),
     };
     let terms = number(lags.start())?.zip(number(lags.step())?);
-    Ok(terms.and_then(|(start, step)| engine::lag_grid(start, step, lags.len())))
+    let grid = terms.map(|(start, step)| {
+        let grid = engine::lag_grid(start, step, lags.len());
+        grid.ok_or_else(|| format!("its {} is out of range", lags.name()))
+    });
+    grid.transpose()
 }
 
 /// One entry per lane, and the grid of each patch's time.
@@ -194,9 +198,10 @@ impl Lanes {
     /// lags; the error says what is wrong with it.
     fn add(&mut self, patch: &Patch, lags: bool) -> Result<(), String> {
         let sizes = || patch.dims().iter().zip(patch.shape());
-        let correlated = lags && sizes().any(|(dim, _)| dim == LAG);
+        let has = |name: &str| patch.dims().iter().any(|dim| dim == name);
+        let correlated = lags && has(LAG) && !has("time");
         let name = if correlated { LAG } else { "time" };
-        // (beside its lags a correlation has its sources: one, for lanes)
+        // (what `Patch.correlate` gives has the sources as a dimension too)
         let source = |dim: &str, n| correlated && n == 1 && dim.starts_with("source_");
         let others = sizes().filter(|(dim, n)| *dim != name && !source(dim, **n));
         let others: Vec<String> = others.map(|(dim, _)| dim.clone()).collect();
@@ -205,7 +210,7 @@ impl Lanes {
             let dims = patch.dims().join(", ");
             return Err(if correlated {
                 format!(
-                    "correlations have one source and at most one other dimension, got ({dims})"
+                    "its correlations are of several sources and channels, got ({dims}): select one source"
                 )
             } else {
                 format!("waveforms have time and at most one other dimension, got ({dims})")

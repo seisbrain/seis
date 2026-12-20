@@ -137,7 +137,7 @@ class Lanes:
         the first to the last of the lanes here."""
         patch = self._source.spool[p]
         sizes = dict(zip(patch.dims, patch.shape, strict=True))
-        time = "lag_time" if self._source.lags and "lag_time" in sizes else "time"
+        time = "time" if "time" in sizes else "lag_time"
         npts = sizes.pop(time)
         # (one label, as that of the source of correlations, is one row)
         dim = next((d for d, n in sizes.items() if n != 1), None)
@@ -438,13 +438,9 @@ class Lanes:
 
 
 class _Patches:
-    """A spool the lanes are of, whether it was given as one patch, and
-    whether its samples may be at lags."""
+    """A spool the lanes are of, and whether it was given as one patch."""
 
-    lags = False
-
-    def __init__(self, given, lags: bool):
-        self.lags = lags
+    def __init__(self, given):
         self.lone = isinstance(given, Patch)
         self.spool = spool(given)
 
@@ -563,14 +559,14 @@ def lanes(
         takes. ObsPy's traces of others are left out before they become
         patches; patches have their lanes whatever their component.
     lags : bool, default False
-        Take patches whose samples are at lags too: the ``lag_time`` of
-        `Patch.correlate()` with one source, or a ``time`` of numbers (s) or
-        time differences.
+        Take patches whose samples are at lags too: a ``time`` of numbers (s)
+        or time differences or, in patches without it, the ``lag_time`` of
+        `Patch.correlate()` with one source.
     """
     if isinstance(waveforms, Iterable) and not hasattr(waveforms, "__getitem__"):
         waveforms = list(waveforms)  # an iterator, a set or a dict's values
     traces = _are_traces(waveforms)
-    source = _Traces(waveforms, components) if traces else _Patches(waveforms, lags)
+    source = _Traces(waveforms, components) if traces else _Patches(waveforms)
     columns = _bindings.read_lanes(source.spool._raw, lags)
     grids = columns.pop("grids")
     for name in NSLC:

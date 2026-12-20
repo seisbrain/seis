@@ -115,7 +115,11 @@ def _start_lag(zero_lag, one: _lanes.Lanes) -> float:
                 "zero_lag: the labels of the waveforms are lags, so zero lag is "
                 "where the label is 0; leave zero_lag out"
             )
-        return one.start[0] / 1e9
+        # (labels are whole nanoseconds: zero lag that is so near a sample, or
+        # the middle between two, is there)
+        zero = -one.start[0] * sampling_rate / 1e9
+        on = round(2 * zero) / 2
+        return -(on if abs(zero - on) <= sampling_rate / 1e9 else zero) / sampling_rate
     if isinstance(zero_lag, str):
         if zero_lag != "center":
             raise ValueError(

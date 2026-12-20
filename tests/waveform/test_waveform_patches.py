@@ -3,6 +3,8 @@ of the same traces in an ObsPy stream."""
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 import numpy as np
 import obspy
 import pandas as pd
@@ -15,7 +17,7 @@ from seis import examples, pick
 from seis.core import _lanes
 from seis.examples import make_source
 from seis.warnings import DvvFailedWarning, MissingWindowWarning
-from seis.waveform import _xcorr
+from seis.waveform import _dvv, _xcorr
 
 SOURCE = make_source(n_events=3, n_stations=4)
 T0 = obspy.UTCDateTime("2024-01-01")
@@ -508,6 +510,32 @@ class TestLags:
         got = wf.stretching(*later, lag_window=(10.0, 60.0), **BAND)
         np.testing.assert_allclose(got["dvv"], want["dvv"], atol=1e-9)
 
+    @pytest.mark.parametrize("half", [0.0, 0.5])
+    def test_lags_between_nanoseconds(self, half):
+        """Zero lag is at the sample, or midway between two, where the labels
+        in whole nanoseconds are up to one off it."""
+        rate = 4096.0
+        for first in (-105 - half, -3 - half, 7 + half):
+            seconds = (first + np.arange(400)) / rate
+            nanoseconds = np.floor(seconds * 1e9).astype("m8[ns]")
+            exact = seis.get_coord(
+                start=nanoseconds[0], step=Fraction(1, 4096), shape=400
+            )
+            for labels in (seconds, exact):
+                patch = seis.Patch(np.zeros(400), {"time": labels}, ("time",))
+                lanes = _lanes.lanes(patch, lags=True)
+                assert _dvv._start_lag(None, lanes) == first / rate
+
+    def test_lags_beside_times(self):
+        """With a ``time`` too, ``lag_time`` is a dimension as any other."""
+        time = seis.get_coord(start="2024-01-01", step=0.01, shape=50)
+        data = np.random.default_rng(0).normal(size=(3, 50))
+        coords = {"lag_time": [0.0, 1.0, 2.0], "time": time}
+        patch = seis.Patch(data, coords, ("lag_time", "time"))
+        lanes = _lanes.lanes(patch, lags=True)
+        assert not lanes.lag.any() and lanes.npts.tolist() == [50] * 3
+        np.testing.assert_array_equal(lanes.data, data)
+
     def test_other_first_lags(self, correlated):
         """A row whose lags begin elsewhere is not measured."""
         reference, _ = correlated
@@ -540,6 +568,7 @@ class TestLags:
         cases = {
             "its time is in ms, not in s": self.labelled(current, seconds, "ms"),
             "its lags are not evenly spaced": self.labelled(current, uneven),
+            "its time is out of range": self.labelled(current, seconds + 1e10),
             "its lags do not increase": self.labelled(current, seconds[::-1]),
             "its time holds neither times nor lags": self.labelled(
                 current, [f"{k}" for k in range(len(lags))]
@@ -562,7 +591,7 @@ class TestLags:
             ("channel", "time"),
         )
         lags = patch.correlate(channel=None)
-        with pytest.raises(ValueError, match=r"one source .*lag_time, source_channel"):
+        with pytest.raises(ValueError, match=r"several sources .*: select one"):
             self.measure(correlated[0], lags)
         one = lags.select(source_channel=(0, 1), samples=True)
         assert len(_lanes.lanes(one, lags=True)) == 3

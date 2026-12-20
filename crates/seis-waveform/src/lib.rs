@@ -1,6 +1,7 @@
 //! What seis's programs take from ObsPy's waveform processing: Butterworth
 //! filters, windows, ``Stream.merge`` and the times it compares, and
-//! resampling. Patches are processed by the crate ``dasrust`` instead.
+//! resampling; and what several of them add to a kernel of dasrust
+//! (`butterworth`, `level`). Patches are processed by the crate ``dasrust``.
 //!
 //! Ported from ObsPy 1.5.2 (``obspy.core.trace``, ``obspy.core.stream``,
 //! ``obspy.signal.filter``, ``obspy.signal.invsim.cosine_taper``,

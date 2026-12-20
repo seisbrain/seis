@@ -2,7 +2,7 @@
 
 The originals are methods of ObsPy 1.5.2's traces and streams (`obspy/core/trace.py`, `obspy/core/stream.py`, `obspy/signal/filter.py`, `obspy/signal/invsim.py`; LGPL-3.0) and the SciPy and NumPy functions they call (`scipy.signal` filter design, `sosfilt` and windows; BSD-3-Clause). `butterworth::Filter`, the Butterworth filter that programs run inside (Green's functions, ISOLA), takes its design and recursion from dasrust. From ObsPy it has the zero-phase pass (forward, then backward, each from rest) and the high-pass for a band that reaches Nyquist.
 
-Patches process with the crate `dasrust`. This crate keeps what programs need: the merge, its times, the filter, the windows and the sums (`seis-ml`), `butterworth::Filter` (`seis-greens`, `seis-isola`), the cosine taper and the FFT length (`seis-response`, `seis-source`), and the interpolation (`seis-greens`, `wf.correlation_differential_times`).
+Patches process with the crate `dasrust`. This crate keeps what programs need: the merge, its times, the filter, the windows and the sums (`seis-ml`), `butterworth::Filter` (`seis-greens`, `seis-isola`), the line taken out of a window (`level`, with dasrust's kernel; `seis-dvv`, `seis-pick`), the cosine taper and the FFT length (`seis-response`, `seis-source`), and the interpolation (`seis-greens`, `wf.correlation_differential_times`).
 
 ## What is ported
 

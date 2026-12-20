@@ -27,11 +27,11 @@ use numpy::PyUntypedArray;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyString, PyTuple};
-use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 
 use crate::common::{Strings, detach_serial, functions, value_error, wanted_threads};
 use lanes::{read_codes, read_lanes};
 use process::PyStep;
+use spool::of_patch;
 use values::{Scalar, epoch_ns, raised, scalar_in};
 use write::PyWriter;
 
@@ -442,19 +442,6 @@ impl PyPatch {
     }
 }
 
-/// The memory (bytes) that can be used before the system swaps or a
-/// container is stopped.
-#[pyfunction]
-fn free_memory() -> u64 {
-    let ram = MemoryRefreshKind::nothing().with_ram();
-    let system = System::new_with_specifics(RefreshKind::nothing().with_memory(ram));
-    let free = system.available_memory();
-    match system.cgroup_limits() {
-        Some(own) => free.min(own.total_memory.saturating_sub(own.rss)),
-        None => free,
-    }
-}
-
 /// The FDSN source id of each channel by its codes; None where one of them
 /// has none (`engine::source_id`).
 #[pyfunction]
@@ -484,7 +471,7 @@ fn metres(units: Option<&str>) -> Option<f64> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(
-        m; free_memory, source_ids, same_units, simplest_fraction, metres, read_codes, read_lanes
+        m; source_ids, same_units, simplest_fraction, metres, read_codes, read_lanes, of_patch
     );
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;

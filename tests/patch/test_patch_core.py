@@ -535,14 +535,16 @@ class TestCoord:
         time = seis.get_coord(start="2024-01-01", step=0.01, shape=50)
         patch = seis.Patch(np.zeros((3, 50)), {"time": time}, ("channel", "time"))
         why = "channel has no labels: give positions with samples=True"
-        for held in (patch, seis.Spool([make_patch(), patch])):
-            for value in (0, (0, 1), "ANMO"):
+        spool = seis.Spool([make_patch(), patch])
+        for held, values in ((patch, (0, (0, 1), "ANMO")), (spool, (0, "ANMO"))):
+            for value in values:
                 with pytest.raises(ValueError, match=why):
                     held.select(channel=value)
-            with pytest.raises(ValueError, match=why):
-                held.correlate(channel=0)
+            for samples in (False, True):
+                with pytest.raises(ValueError, match="no labels, which correlate"):
+                    held.correlate(channel=0, samples=samples)
+        assert len(spool.select(channel=(0, 1))) == 1  # (what has none in it goes)
         assert patch.select(channel=(0, 1), samples=True).shape == (1, 50)
-        assert patch.correlate(channel=0, samples=True).shape[0] == 3
 
     @pytest.mark.parametrize(
         "coord",

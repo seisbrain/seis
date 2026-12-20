@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from seis._patch import _convert
+from seis._seis import patch as _bindings
 from seis.exceptions import _Unrecognised
 
 #: What each output is, where a channel records ground motion.
@@ -50,7 +51,7 @@ def remove_response(patches, inventory, output, *, stages, **options) -> list:
             except (OSError, TypeError, ValueError) as error:
                 if isinstance(patches, list):
                     raise
-                raise type(error)(f"patch {k}: {error}") from None
+                raise _bindings.of_patch(k, error) from None
         traces = list(chain.from_iterable(held))
         out, motion = _response.deconvolved(
             traces, inventory, output, kwargs=stages, stacklevel=5, **options

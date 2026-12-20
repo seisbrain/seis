@@ -950,7 +950,9 @@ def test_patches_spools_and_files_give_the_same_tensor(tmp_path):
         np.testing.assert_array_equal(tensor, want)
         assert ids == channels
     # (the times of the file are those of its records, in microseconds)
-    np.testing.assert_array_equal(result(path)[0], result(seis.read(path))[0])
+    (tensor, ids), (want, channels) = result(path), result(seis.read(path))
+    np.testing.assert_array_equal(tensor, want)
+    assert ids == channels
 
 
 def test_records_of_a_patch():

@@ -562,6 +562,24 @@ class TestLike:
         distance = lanes.like(lanes.data).get_coord("distance")
         assert distance.units == patch.get_coord("distance").units
         assert distance.values.tolist() == [1.0, 4.0]
+        # (units without labels too)
+        coords["distance"] = seis.get_coord(shape=3, units="km")
+        patch = seis.Patch(np.zeros((3, 9)), coords, ("distance", "time"))
+        lanes = _lanes.lanes(patch).take([0, 2])
+        distance = lanes.like(lanes.data).get_coord("distance")
+        assert distance.units == "km" and len(distance) == 2
+
+    def test_used(self):
+        """Each lane once, and the place of each choice."""
+        patch = seis.Patch(
+            np.arange(12.0).reshape(3, 4),
+            {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=4)},
+            ("channel", "time"),
+        )
+        lanes, at = _lanes.lanes(patch).used([2, 0, 2])
+        assert lanes.row.tolist() == [0, 2] and at.tolist() == [1, 0, 1]
+        lanes, at = _lanes.lanes(patch).used([])
+        assert len(lanes) == len(at) == 0
 
 
 class TestRefused:

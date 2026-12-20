@@ -66,6 +66,12 @@ class Lanes:
         out._blocks = self._blocks
         return out
 
+    def used(self, chosen) -> tuple[Lanes, np.ndarray]:
+        """The lanes that are ``chosen`` (positions, some more than once), each
+        once, and the place of each choice among them."""
+        once, at = np.unique(np.asarray(chosen, dtype=np.int64), return_inverse=True)
+        return self.take(once), at
+
     # ------------------------------------------------------------ samples
 
     def samples(self, lane: int) -> np.ndarray:
@@ -95,6 +101,17 @@ class Lanes:
                 return np.ascontiguousarray(block, dtype=np.float64)
         rows = map(self.samples, range(len(self)))
         return [np.ascontiguousarray(row, dtype=np.float64) for row in rows]
+
+    @property
+    def of_traces(self) -> bool:
+        """Whether the waveforms are ObsPy's traces."""
+        return isinstance(self._source, _Traces)
+
+    @property
+    def source(self) -> Spool | list[obspy.Trace]:
+        """The waveforms the lanes are of: a spool, or ObsPy's traces without
+        gaps."""
+        return self._source.traces if self.of_traces else self._source.spool
 
     def like(self, arrays, **attrs):
         """
@@ -275,7 +292,9 @@ def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
             coords[name] = (on, coord)
         elif coord._raw.is_text:
             coords[name] = (on, coord.values.take(rows))
-        elif not coord._raw.is_blank:
+        elif coord._raw.is_blank:
+            coords[name] = (on, get_coord(shape=len(rows), units=coord.units))
+        else:
             labels = coord.values.take(rows, on.index(dim))
             # (the units of times are their dtype's)
             units = None if labels.dtype.kind in "mM" else coord.units
@@ -327,7 +346,7 @@ class _Traces(_Patches):
         return out[0] if self.lone and len(out) == 1 else Stream(out)
 
 
-def _are_traces(waveforms) -> bool:
+def are_traces(waveforms) -> bool:
     """Whether these are ObsPy's: a trace, a stream or a list of traces."""
     obspy = sys.modules.get("obspy")  # (without it there are none)
     if obspy is None or isinstance(waveforms, obspy.Trace | obspy.Stream):
@@ -355,7 +374,7 @@ def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
     """
     if isinstance(waveforms, Iterable) and not hasattr(waveforms, "__getitem__"):
         waveforms = list(waveforms)  # an iterator, a set or a dict's values
-    traces = _are_traces(waveforms)
+    traces = are_traces(waveforms)
     source = _Traces(waveforms, components) if traces else _Patches(waveforms)
     columns = _bindings.read_lanes(source.spool._raw)
     grids = columns.pop("grids")

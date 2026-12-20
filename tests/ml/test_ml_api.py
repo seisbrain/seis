@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 from obspy import UTCDateTime
 
+import seis
 import seis.waveform as wf
 from seis import examples
 from seis.pick import (
@@ -28,6 +29,7 @@ from seis.pick import (
 )
 from seis.pick import weights as W
 from seis.warnings import (
+    ChannelSkippedWarning,
     ModelComponentsWarning,
     ModelDataSkippedWarning,
     ModelPreprocessingWarning,
@@ -168,8 +170,105 @@ def test_a_trace_and_gappy_streams(synthetic, data):
     assert len(cf) == len(whole)  # N and E cover the gap of Z
     # the first window, alone up to the second's start, has no gap
     np.testing.assert_array_equal(cf[0].data[:1500], whole[0].data[:1500])
-    with pytest.raises(TypeError, match="Stream"):
+    with pytest.raises(TypeError):
         model_pick([1, 2], "phasenet", weights="synthetic")
+
+
+# ------------------------------------------------------- patches and files
+
+
+def forms(st, tmp_path):
+    """The records of a stream as other kinds of waveforms."""
+    yield seis.spool(st)
+    yield seis.Spool.from_dascore(seis.spool(st).to_dascore())
+    path = tmp_path / "records.mseed"
+    st.write(path, "MSEED")
+    yield path
+
+
+@pytest.fixture
+def records(data):
+    """Records of int32 from whole microseconds on, as miniSEED keeps them,
+    one with a gap."""
+    out = obspy.Stream()
+    for k, tr in enumerate(data):
+        x = (tr.data / np.abs(tr.data).max() * 1e6).astype(np.int32)
+        at = UTCDateTime(ns=tr.stats.starttime.ns // 1000 * 1000)
+        codes = {n: tr.stats[n] for n in ("network", "station", "channel")}
+        new = obspy.Trace(x, {**codes, "sampling_rate": 100.0, "starttime": at})
+        parts = [new.slice(at, at + 40), new.slice(at + 41)] if k == 0 else [new]
+        out += obspy.Stream(parts)
+    return out
+
+
+def in_order(st) -> list[obspy.Trace]:
+    """The traces in an order of their own: a file has another."""
+    return sorted(st, key=lambda tr: (tr.id, tr.stats.starttime.ns))
+
+
+def same_rows(one, two):
+    """The tables, but for what each call makes anew."""
+    ids = ["resource_id", "creation_time"]
+    pd.testing.assert_frame_equal(one.drop(columns=ids), two.drop(columns=ids))
+
+
+@pytest.mark.parametrize("model", ["phasenet", "eqtransformer"])
+def test_patches_and_files(synthetic, records, tmp_path, model):
+    """The results of the same records in a stream."""
+    kw = {"weights": "synthetic"}
+    want = in_order(model_characteristic(records, model, **kw))
+    picks = model_pick(records, model, **kw, **low())
+    assert len(picks)
+    for given in forms(records, tmp_path):
+        same_rows(model_pick(given, model, **kw, **low()), picks)
+        if model == "eqtransformer":
+            same_rows(
+                model_detection(given, model, **kw, detection_threshold=0.01),
+                model_detection(records, model, **kw, detection_threshold=0.01),
+            )
+        cf = model_characteristic(given, model, **kw)
+        assert isinstance(cf, seis.Spool)
+        assert {p.dims for p in cf} == {("channel", "time")}
+        assert {p.shape[0] for p in cf} == {3}
+        for one, two in zip(in_order(cf.to_obspy()), want, strict=True):
+            assert (one.id, one.stats.starttime.ns) == (two.id, two.stats.starttime.ns)
+            assert one.stats.sampling_rate == two.stats.sampling_rate
+            assert one.data.dtype == np.float32
+            np.testing.assert_array_equal(one.data, two.data)
+
+
+def test_a_patch_of_components(synthetic, data):
+    """The three components of a station as one patch, either way round."""
+    st = data.select(station="S000")[:3]
+    assert len({(tr.stats.starttime.ns, tr.stats.npts) for tr in st}) == 1
+    want = model_characteristic(st, "phasenet", weights="synthetic")
+    patch = seis.Patch.from_obspy(st)
+    for given in (patch, patch.transpose("time", "channel")):
+        [cf] = model_characteristic(given, "phasenet", weights="synthetic")
+        names = ["PhaseNet_P", "PhaseNet_S", "PhaseNet_N"]
+        assert set(cf.get_array("seed_channel").to_pylist()) == set(names)
+        np.testing.assert_array_equal(cf.data, [tr.data for tr in want])
+        [p] = seis.spool(cf).select(seed_channel="PhaseNet_P")
+        assert p.shape == (1, cf.shape[1])
+
+
+def test_channels_without_a_component(synthetic, data):
+    """A cable: no codes to take components by, or the same for all."""
+    time = seis.get_coord(start="2024-01-01", step=0.01, shape=4000)
+    coords = {"time": time, "distance": np.arange(3.0)}
+    cable = seis.Patch(np.ones((3, 4000)), coords, ("distance", "time"))
+    with pytest.warns(ChannelSkippedWarning, match=r"3 channel\(s\) left out"):
+        assert not len(model_pick(cable, "phasenet", weights="synthetic"))
+    coded = cable.update_attrs(channel="HHZ", station="A")
+    with pytest.raises(ValueError, match="several channels of a patch"):
+        model_pick(coded, "phasenet", weights="synthetic")
+
+
+def test_nothing_gives_nothing(synthetic):
+    for given, kind in ((obspy.Stream(), seis.Stream), (seis.Spool([]), seis.Spool)):
+        assert list(model_pick(given, "phasenet", weights="synthetic")) == COLUMNS
+        cf = model_characteristic(given, "phasenet", weights="synthetic")
+        assert isinstance(cf, kind) and len(cf) == 0
 
 
 def test_keywords_are_checked(synthetic, data):
@@ -254,7 +353,7 @@ def test_durations_are_seconds_within_the_window(synthetic, data, kwargs, match)
 
 def test_the_stream_is_checked_before_anything_runs(synthetic):
     W._network.cache_clear()
-    with pytest.raises(TypeError, match="expected an obspy Stream, not ndarray"):
+    with pytest.raises(TypeError, match="model_pick_arrays"):
         model_pick(np.zeros(3), "phasenet", weights="synthetic")
     assert not any(W.cache_dir().rglob("*.pt.*"))  # nothing downloaded
 
@@ -491,6 +590,30 @@ def test_a_seisbench_object_gets_the_stream_seis_annotates(fake_seisbench, data)
     model_pick(gappy, model)
     assert len(seen[-1]) == len(data) + 1  # split at the gap
     assert not any(np.ma.isMaskedArray(t.data) for t in seen[-1])
+
+
+def test_a_seisbench_object_takes_patches_and_files(
+    fake_seisbench, records, tmp_path, monkeypatch
+):
+    """It is given the same plain traces; what it returns is put together as
+    seis's own models do."""
+    seen = []
+    given = Model.annotate
+    monkeypatch.setattr(
+        Model, "annotate", lambda self, st: (seen.append(st), given(self, st))[1]
+    )
+    model_characteristic(records, Model())
+    for form in forms(records, tmp_path):
+        cf = model_characteristic(form, Model())
+        assert isinstance(cf, seis.Spool)
+        assert type(seen[-1]) is obspy.Stream
+        for one, two in zip(*map(in_order, (seen[-1], seen[0])), strict=True):
+            assert (one.id, one.stats.starttime.ns) == (two.id, two.stats.starttime.ns)
+            assert type(one) is obspy.Trace and one.data.flags.writeable
+            np.testing.assert_array_equal(one.data, two.data)
+        assert (
+            len(model_pick(form, Model())) == len(model_detection(form, Model())) == 1
+        )
 
 
 def test_a_seisbench_object_needs_no_rate_without_durations(fake_seisbench, data):

@@ -37,8 +37,6 @@ UNTIL_MIGRATED = {
     "seis.greens._synth",
     "seis.inventory._compile",
     "seis.inventory._inventory",
-    "seis.pick._model",
-    "seis.pick.seisbench.core",
     "seis.source._catalog",
     "seis.source.core",
     "seis.source.isola._catalog",

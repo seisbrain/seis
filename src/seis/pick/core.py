@@ -22,7 +22,6 @@ from seis.core._traces import rates as _rates
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.warnings import (
-    ChannelSkippedWarning,
     PickSkippedWarning,
     PickUncertaintyWarning,
     StationSkippedWarning,
@@ -114,13 +113,8 @@ def _phased(stream, phases: Mapping[str, str | None] | None):
     rule = DEFAULTS["phases"] if phases is None else phases
     rule = {str(k).upper(): "" if v is None else str(v) for k, v in rule.items()}
     lanes = _lanes.lanes(stream, components={*rule, ""})
-    if "" not in rule and (unnamed := int(np.sum(lanes.channel == ""))):
-        _warn.warn(
-            ChannelSkippedWarning,
-            f"{unnamed} channel(s) left out: they have no channel code, which "
-            "gives the component to pick; give the patch the coordinate "
-            'seed_channel, or pick them with phases={"": "P"}',
-        )
+    if "" not in rule:
+        C.warn_unnamed(lanes, ', or pick them with phases={"": "P"}')
     hints = [rule.get(channel[-1:].upper()) for channel in lanes.channel]
     kept = [k for k, hint in enumerate(hints) if hint is not None]
     return lanes.take(kept), [hints[k] for k in kept]

@@ -16,7 +16,7 @@ from seis.core import _lanes, _objects, _warn
 from seis.core import tables as T
 from seis.core.select import phase_kind, phase_picks, pick_errors
 from seis.core.times import to_datetime64
-from seis.warnings import PickSkippedWarning
+from seis.warnings import ChannelSkippedWarning, PickSkippedWarning
 from seis.waveform._xcorr import CHANNELS
 
 #: Start of the pick comment that holds the probabilities.
@@ -83,6 +83,18 @@ class Plan:
     index: np.ndarray
     #: Each measured pick's time standard deviation (s, NaN: the default).
     uncertainty: np.ndarray
+
+
+def warn_unnamed(lanes: _lanes.Lanes, otherwise: str = "") -> None:
+    """One `ChannelSkippedWarning` counting the lanes without a channel code,
+    for what picks by component; ``otherwise`` says how else."""
+    if unnamed := int(np.sum(lanes.channel == "")):
+        _warn.warn(
+            ChannelSkippedWarning,
+            f"{unnamed} channel(s) left out: they have no channel code, which "
+            "gives the component to pick; give the patch the coordinate "
+            f"seed_channel{otherwise}",
+        )
 
 
 def p_picks(rows: Rows) -> np.ndarray:
@@ -155,12 +167,10 @@ def find_lanes(lanes: _lanes.Lanes, picks: pd.DataFrame, rows, letters):
         found.append(i)
         lane.append(k)
         index.append(x)
-    used, at = np.unique(np.asarray(lane, dtype=np.int64), return_inverse=True)
-    lanes.check_codes(used)
+    lanes.check_codes(set(lane))
     return (
         np.asarray(found, dtype=np.int64),
-        lanes.take(used),
-        at,
+        *lanes.used(lane),
         np.asarray(index, dtype=np.float64),
         missing,
     )

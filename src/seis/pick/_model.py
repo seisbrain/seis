@@ -3,27 +3,31 @@ PyTorch) or by a SeisBench model object."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Iterable, Mapping
+from fractions import Fraction
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import obspy
 import pandas as pd
 import pyarrow as pa
 
+from seis._patch import Patch, Spool, get_coord
 from seis._seis import ml as _ml
+from seis._seis import patch as _patch
 from seis.citations import cite
-from seis.core import _warn
+from seis.core import _lanes, _warn
 from seis.core._params import reject_unknown
-from seis.core._traces import split_traces
+from seis.core.select import NSLC
+from seis.pick import _catalog as C
 from seis.pick import weights as W
 from seis.warnings import (
     ModelComponentsWarning,
     ModelDataSkippedWarning,
     ModelPreprocessingWarning,
 )
-from seis.waveform import Stream as SeisStream
-from seis.waveform import Trace as SeisTrace
+
+if TYPE_CHECKING:
+    import seis
 
 #: The names SeisBench gives the models' outputs (``PhaseNet_P``).
 _NAMES = {"phasenet": "PhaseNet", "eqtransformer": "EQTransformer"}
@@ -181,14 +185,14 @@ def _samples(seconds: float, rate: float, name: str) -> int:
 
 def _settings(model: str, weights, function: str, kind: str, params, stream):
     """The network, the registry entry, every keyword (with the weights'
-    defaults, durations in samples) and the traces of `stream`, all checked
+    defaults, durations in samples) and the lanes of `stream`, all checked
     before anything is downloaded."""
     _, name, entry = W._entry(model, weights)
     if kind == "detection":
         _check_detection(model, entry["labels"])
     allowed = _ANNOTATE + _thresholds(kind, entry["labels"])
     given = _check(_keywords(function, params, allowed))
-    traces = _traces(stream)
+    lanes = _waveforms(stream)
     rate, n = entry["sampling_rate"], entry["in_samples"]
     values = {k: given.get(k, entry["defaults"].get(k)) for k in allowed}
     overlap, blinding = values["overlap"], tuple(values["blinding"])
@@ -203,34 +207,35 @@ def _settings(model: str, weights, function: str, kind: str, params, stream):
             f"blinding must be at most the window's {n / rate:g} s at each end, "
             f"got {blinding[0]:g} s and {blinding[1]:g} s"
         )
-    return W._network(model, name), entry, values, traces
+    return W._network(model, name), entry, values, lanes
 
 
-def _traces(stream) -> list[obspy.Trace]:
-    if isinstance(stream, obspy.Trace):
-        stream = obspy.Stream([stream])
-    if not isinstance(stream, obspy.Stream):
-        raise TypeError(f"expected an obspy Stream, not {type(stream).__name__}")
-    return split_traces(stream)
+def _waveforms(stream) -> _lanes.Lanes:
+    """The lanes of `stream`, with a word on those the model leaves out."""
+    if isinstance(stream, np.ndarray):
+        raise TypeError(
+            "the waveforms are an array: the functions on arrays, such as "
+            "model_pick_arrays(), take windows of data"
+        )
+    lanes = _lanes.lanes(stream)
+    # (the model takes the components of an instrument by their codes)
+    C.warn_unnamed(lanes)
+    lanes.check_codes(np.flatnonzero(lanes.channel != ""))
+    return lanes
 
 
-def _annotate(net, entry: dict, values: dict, traces: list) -> dict:
-    """seis-ml's annotate on `traces`, warning about what SeisBench would
+def _annotate(net, entry: dict, values: dict, lanes: _lanes.Lanes) -> dict:
+    """seis-ml's annotate on `lanes`, warning about what SeisBench would
     warn about."""
-    columns = {
-        "trace_network": [tr.stats.network for tr in traces],
-        "trace_station": [tr.stats.station for tr in traces],
-        "trace_location": [tr.stats.location for tr in traces],
-        "trace_channel": [tr.stats.channel for tr in traces],
-    }
+    dtypes = [lanes.samples(k).dtype.num for k in range(len(lanes))]
     out = _ml.annotate(
         net,
-        [np.ascontiguousarray(tr.data, dtype=np.float64) for tr in traces],
-        np.array([tr.stats.sampling_rate for tr in traces], dtype=np.float64),
-        np.array([tr.stats.starttime.ns for tr in traces], dtype=np.int64),
-        **columns,
-        dtype=np.array([tr.data.dtype.num for tr in traces], dtype=np.int64),
-        calib=np.array([tr.stats.calib for tr in traces], dtype=np.float64),
+        lanes.data,
+        lanes.rate,
+        lanes.start,
+        **{f"trace_{name}": code.tolist() for name, code in lanes.codes().items()},
+        dtype=np.array(dtypes, dtype=np.int64),
+        calib=np.ones(len(lanes)),
         component_order=entry["component_order"],
         in_samples=entry["in_samples"],
         model_sampling_rate=entry["sampling_rate"],
@@ -339,10 +344,10 @@ def _found(entry: dict, values: dict, kind: str, ann: dict) -> pd.DataFrame:
     )
 
 
-def _seisbench_detections(model, traces, kwargs: dict) -> pd.DataFrame:
-    """A SeisBench model's detections of `traces`, as a table."""
+def _seisbench_detections(model, stream, kwargs: dict) -> pd.DataFrame:
+    """A SeisBench model's detections of `stream`, as a table."""
     _sb()._require_seisbench()
-    output = model.classify(_sb()._plain(traces), **kwargs)
+    output = model.classify(_sb()._plain(stream), **kwargs)
     detections = getattr(output, "detections", None)
     if detections is None:
         raise ValueError(f"{type(model).__name__} has no detection output")
@@ -350,8 +355,9 @@ def _seisbench_detections(model, traces, kwargs: dict) -> pd.DataFrame:
 
 
 def _seisbench_call(model, stream, params: Mapping[str, Any], kind: str):
-    """The stream as seis's engine takes it, and seis's keywords, checked,
-    under SeisBench's names, for a SeisBench model object."""
+    """The waveforms as seis's engine takes them (ObsPy's split at gaps),
+    and seis's keywords, checked, under SeisBench's names, for a SeisBench
+    model object."""
     allowed = (
         _ANNOTATE
         + {
@@ -361,7 +367,7 @@ def _seisbench_call(model, stream, params: Mapping[str, Any], kind: str):
         }[kind]
     )
     given = _check(_keywords(f"model_{kind}", params, allowed))
-    traces = obspy.Stream(_traces(stream))
+    waveforms = _waveforms(stream).source
     kwargs = {}
     for key, value in given.items():
         if key in ("overlap", "blinding"):
@@ -372,27 +378,59 @@ def _seisbench_call(model, stream, params: Mapping[str, Any], kind: str):
                 kwargs[key] = tuple(_samples(b, rate, key) for b in value)
         else:
             kwargs[_SEISBENCH_NAMES.get(key, key)] = value
-    return traces, kwargs
+    return waveforms, kwargs
 
 
 # ----------------------------------------------------------------- outputs
 
 
-def _annotation_stream(model: str, entry: dict, ann: dict) -> SeisStream:
-    name = _NAMES[model]
-    labels = entry["labels"]
+def _annotations(model: str, entry: dict, ann: dict, traces: bool):
+    """The annotations: a stream for ObsPy's `traces`, else a spool."""
+    sites = (ann[name].to_pylist() for name in NSLC[:3])
+    outputs = [f"{_NAMES[model]}_{entry['labels'][int(i)]}" for i in ann["label"]]
+    starts, rates = ann["start"].tolist(), ann["sampling_rate"].tolist()
+    rows = zip(*sites, outputs, starts, rates, ann["data"], strict=True)
+    return (_annotation_stream if traces else annotation_spool)(rows)
+
+
+def _annotation_stream(rows: Iterable[tuple]) -> seis.Stream:
+    """The rows of `annotation_spool()` as a trace each."""
+    from obspy import UTCDateTime
+
+    from seis.waveform import Stream, Trace
+
     traces = []
-    for i, data in enumerate(ann["data"]):
-        header = {
-            "network": ann["network"][i].as_py(),
-            "station": ann["station"][i].as_py(),
-            "location": ann["location"][i].as_py(),
-            "channel": f"{name}_{labels[int(ann['label'][i])]}",
-            "sampling_rate": float(ann["sampling_rate"][i]),
-            "starttime": obspy.UTCDateTime(ns=int(ann["start"][i])),
+    for *codes, start, rate, data in rows:
+        header = dict(zip(NSLC, codes, strict=True), sampling_rate=rate)
+        header["starttime"] = UTCDateTime(ns=start)
+        traces.append(Trace(data=data, header=header))
+    return Stream(traces)
+
+
+def annotation_spool(rows: Iterable[tuple]) -> Spool:
+    """Annotations (network, station, location, output of the model, start in
+    ns, sampling rate, samples) as a patch for each instrument and stretch,
+    with a channel for each output."""
+    stretches: dict[tuple, list] = {}
+    for *site, output, start, rate, data in rows:
+        of = (*site, start, rate, len(data))
+        stretches.setdefault(of, []).append((output, data))
+    patches = []
+    for (*site, start, rate, count), found in stretches.items():
+        outputs, data = zip(*found, strict=True)
+        coords = {
+            "channel": np.arange(len(outputs)),
+            "time": get_coord(
+                start=np.datetime64(start, "ns"),
+                step=1 / Fraction(*_patch.simplest_fraction(rate)),
+                shape=count,
+            ),
+            "seed_channel": ("channel", list(outputs)),
         }
-        traces.append(SeisTrace(data=data, header=header))
-    return SeisStream(traces)
+        for name, code in zip(NSLC[:3], site, strict=True):
+            coords[name] = ("channel", [code] * len(outputs))
+        patches.append(Patch(np.stack(data), coords, ("channel", "time")))
+    return Spool(patches)
 
 
 # ------------------------------------------------------------------- public
@@ -411,16 +449,17 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
 
     Parameters
     ----------
-    stream : obspy.Stream
-        Raw waveforms, an ObsPy or seis Stream (or one Trace), any rate and
-        any number of stations; each instrument (the traces of one
-        ``NET.STA.LOC``) is picked on its own. Gaps (masked samples) split
-        traces; overlaps are merged.
+    stream : obspy.Stream, Patch or Spool
+        Raw waveforms, any rate and any number of stations: a stream, or a
+        `seis.Patch` or `seis.Spool` (anything `seis.spool()` reads, such as
+        the path of a miniSEED file). Each instrument (the channels of one
+        ``NET.STA.LOC``) is picked on its own. Traces are split at gaps
+        (masked samples); overlaps are merged.
     model : str or seisbench.models.WaveformModel
         ``"phasenet"`` or ``"eqtransformer"``, run by seis without PyTorch;
         or a SeisBench model object, run by SeisBench (and PyTorch, the
-        ``seis[seisbench]`` extra) with the same keywords and the same
-        stream handling of gaps.
+        ``seis[seisbench]`` extra) with the same keywords, and traces split
+        at gaps too.
     weights : str, optional
         The pretrained weights of a named model (`seis.pick.weights.available()`;
         default ``"original"``), downloaded on first use. Not for a SeisBench
@@ -458,10 +497,11 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     Raises
     ------
     ValueError
-        For an unknown model or weights, or invalid keywords' values,
-        checked before anything is downloaded or run.
+        For an unknown model or weights, invalid keywords' values, or a
+        patch in which several channels have the same codes, checked before
+        anything is downloaded or run.
     TypeError
-        For an unknown keyword, a ``stream`` that is not a Stream, or a
+        For an unknown keyword, a ``stream`` that is no waveforms, or a
         ``model`` that is neither a name nor a SeisBench model.
     OSError
         When the weights cannot be downloaded (`seis.pick.weights.fetch()`).
@@ -478,8 +518,12 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     ModelComponentsWarning
         For stations with both 1 and N (or 2 and E) components, taken as
         one instrument.
+    ChannelSkippedWarning
+        For channels without a channel code, whose component is not known
+        (left out).
 
-    These are what SeisBench warns about, one warning per kind and call.
+    The first three are what SeisBench warns about. There is one warning per
+    kind and call.
 
     Examples
     --------
@@ -490,12 +534,12 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     ```
     """
     if _is_seisbench(model, weights):
-        traces, kwargs = _seisbench_call(model, stream, params, "pick")
-        return _sort(_sb().pick(model, traces, **kwargs))
-    net, entry, values, traces = _settings(
+        waveforms, kwargs = _seisbench_call(model, stream, params, "pick")
+        return _sort(_sb().pick(model, waveforms, **kwargs))
+    net, entry, values, lanes = _settings(
         model, weights, "model_pick", "pick", params, stream
     )
-    ann = _annotate(net, entry, values, traces)
+    ann = _annotate(net, entry, values, lanes)
     return _sort(_sb()._table(_found(entry, values, "pick", ann)))
 
 
@@ -511,7 +555,7 @@ def model_detection(
 
     Parameters
     ----------
-    stream : obspy.Stream
+    stream : obspy.Stream, Patch or Spool
         Raw waveforms, as for `model_pick()`.
     model : str or seisbench.models.WaveformModel
         ``"eqtransformer"``, or a SeisBench model object with detections.
@@ -544,7 +588,9 @@ def model_detection(
 
     Warns
     -----
-    ModelDataSkippedWarning, ModelPreprocessingWarning, ModelComponentsWarning
+    ModelDataSkippedWarning, ModelPreprocessingWarning
+        As `model_pick()`.
+    ModelComponentsWarning, ChannelSkippedWarning
         As `model_pick()`.
 
     Examples
@@ -556,25 +602,25 @@ def model_detection(
     ```
     """
     if _is_seisbench(model, weights):
-        traces, kwargs = _seisbench_call(model, stream, params, "detection")
-        return _sort(_seisbench_detections(model, traces, kwargs))
-    net, entry, values, traces = _settings(
+        waveforms, kwargs = _seisbench_call(model, stream, params, "detection")
+        return _sort(_seisbench_detections(model, waveforms, kwargs))
+    net, entry, values, lanes = _settings(
         model, weights, "model_detection", "detection", params, stream
     )
-    ann = _annotate(net, entry, values, traces)
+    ann = _annotate(net, entry, values, lanes)
     return _sort(_sb()._table(_found(entry, values, "detection", ann)))
 
 
 @cite(*_CITES)
 def model_characteristic(
     stream, model="phasenet", *, weights=None, **params
-) -> SeisStream:
+) -> Spool | seis.Stream:
     """
     The probabilities of a deep-learning model: PhaseNet or EQTransformer.
 
     Parameters
     ----------
-    stream : obspy.Stream
+    stream : obspy.Stream, Patch or Spool
         Raw waveforms, as for `model_pick()`.
     model : str or seisbench.models.WaveformModel
         As for `model_pick()`.
@@ -588,11 +634,13 @@ def model_characteristic(
 
     Returns
     -------
-    seis.waveform.Stream
-        One trace per instrument, interval and model output, at the model's
-        rate, with probabilities from 0 to 1 (float32), named as SeisBench
-        names them: channel ``PhaseNet_P``, ``PhaseNet_S``, ``PhaseNet_N``,
-        ``EQTransformer_Detection``, ...
+    Spool or seis.waveform.Stream
+        A patch per instrument and interval, at the model's rate, with
+        probabilities from 0 to 1 (float32). Its channels are the model's
+        outputs, named as SeisBench names them: ``seed_channel``
+        ``PhaseNet_P``, ``PhaseNet_S``, ``PhaseNet_N``,
+        ``EQTransformer_Detection``, ... For an ObsPy stream or trace a
+        stream, with a trace for each output.
 
     Raises
     ------
@@ -605,7 +653,9 @@ def model_characteristic(
 
     Warns
     -----
-    ModelDataSkippedWarning, ModelPreprocessingWarning, ModelComponentsWarning
+    ModelDataSkippedWarning, ModelPreprocessingWarning
+        As `model_pick()`.
+    ModelComponentsWarning, ChannelSkippedWarning
         As `model_pick()`.
 
     Examples
@@ -613,17 +663,18 @@ def model_characteristic(
     ```python
     from seis import pick
 
-    cf = pick.model_characteristic(st, "phasenet")
-    cf.select(channel="PhaseNet_P").plot()
+    cf = pick.model_characteristic("day.mseed", "phasenet")
+    cf.select(seed_channel="PhaseNet_P").to_obspy().plot()
     ```
     """
     if _is_seisbench(model, weights):
-        traces, kwargs = _seisbench_call(model, stream, params, "characteristic")
-        return _sb().characteristic(model, traces, **kwargs)
-    net, entry, values, traces = _settings(
+        waveforms, kwargs = _seisbench_call(model, stream, params, "characteristic")
+        return _sb().characteristic(model, waveforms, **kwargs)
+    net, entry, values, lanes = _settings(
         model, weights, "model_characteristic", "characteristic", params, stream
     )
-    return _annotation_stream(model, entry, _annotate(net, entry, values, traces))
+    ann = _annotate(net, entry, values, lanes)
+    return _annotations(model, entry, ann, lanes.of_traces)
 
 
 def _sort(df: pd.DataFrame) -> pd.DataFrame:

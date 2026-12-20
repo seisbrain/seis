@@ -32,7 +32,7 @@ partial = inv.select(channel="EH[ZN]")  # an inventory that lacks a channel
 
 
 def has_response(patch):
-    """Whether the inventory has a response of the patch's channel at its start."""
+    """Whether the inventory has a response of the patch's one channel at its start."""
     codes = [patch.get_array(name)[0].as_py()
              for name in ("network", "station", "location", "seed_channel")]
     start = obspy.UTCDateTime(str(patch.get_array("time")[0]))
@@ -44,6 +44,8 @@ kept = seis.Spool(patch for patch in raw if has_response(patch))
 print(f"{len(raw) - len(kept)} of {len(raw)} records left out")
 out = kept.remove_response(partial, output="VEL", water_level=60)
 ```
+
+This takes a patch for each channel, as the spool of a stream has. For a patch of several, ask for each channel, `has_response(patch.select(seed_channel="EHZ"))`, and select those that have one, `patch.select(seed_channel=["EHZ", "EHN"])`.
 
 ## Read StationXML
 
@@ -99,7 +101,8 @@ print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 | ObsPy and evalresp | seis |
 |---|---|
 | `remove_response` changes the trace | returns a new patch or spool |
-| `remove_sensitivity`; a response in `stats.response` | not on patches: `to_obspy()` gives ObsPy's traces |
+| `remove_sensitivity` | not on patches: `raw.to_obspy().remove_sensitivity(inv)` |
+| a response in `stats.response` | not kept in a patch: pass the inventory |
 | `extend`, `+=` and `+` add networks to the inventory | return a new inventory |
 | `output="DISP"` or `"ACC"` on a pressure, voltage or counts response integrates it as velocity | `ValueError`; use `output="DEF"` (`"VEL"` returns the response as it is) |
 | analog coefficient stages evaluated as digital filters; response-list phase with 360° spikes | evaluated correctly |
@@ -107,6 +110,6 @@ print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 | a warning per trace | one `seis.warnings.ResponseWarning` per kind and call |
 | changing a station's `site`, comments or equipment in a `select` result changes the inventory it came from | it does not (channels and responses are shared, as in ObsPy) |
 
-`legacy_obspy=True` runs ObsPy's own code. All differences: [About instrument responses](../about/inventory.qmd#differences-from-obspy).
+For ObsPy's own results, `raw.to_obspy().remove_response(inv)`. All differences: [About instrument responses](../about/inventory.qmd#differences-from-obspy).
 
 ## References

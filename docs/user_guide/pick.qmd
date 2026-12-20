@@ -94,12 +94,12 @@ The other classic pickers are called the same way:
 ```python
 pick.trigger(patch, "recursive", on=3.5, off=1.5)  # STA/LTA triggers
 pick.baer(patch)                                   # Baer-Kradolfer
-pick.ar_aic(patch)  # P and S; needs Z, N and E (or 1, 2) channels per station
+pick.ar_aic(spool)                                 # P and S, from Z, N and E (or 1, 2) of a station
 pick.refine(patch, picks, window=(1.0, 0.5))       # AIC onsets
 pick.characteristic(patch, "classic", sta=0.5, lta=10.0)  # a patch of functions
 ```
 
-Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch and a spool for the rest. Each patch is picked on its own, so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them.
+Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch, a stream for an ObsPy stream and a spool for the rest. Each channel of each patch is picked on its own (`ar_aic`: the three components of a station together, in one patch or three), so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them.
 
 Each function has an `*_arrays` form on numpy arrays that returns a dict of arrays: sample indices, no times (`characteristic_arrays` returns the functions themselves, `refine_arrays` one sample per pick; [API reference](../reference/index.qmd#picking)).
 

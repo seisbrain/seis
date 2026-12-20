@@ -20,7 +20,7 @@ Background, method, validation and licence: [About source parameters](../about/s
 | Wood-Anderson records, catalog with picks, stations | `ML` magnitudes, station magnitudes and `AML` amplitudes (QuakeML's type for local-magnitude amplitudes) in the catalog | `source.local_magnitudes` |
 | numbers | conversions | `source.moment_magnitude`, `source.seismic_moment`, `source.energy_magnitude`, `source.local_magnitude`, `source.source_spectrum`, `source.radiation_pattern` |
 
-None of them removes the instrument response, filters or reads files: do that first (see [Real data](#real-data)).
+None of them removes the instrument response or filters: do that first (see [Real data](#real-data)).
 
 ## Measure Mw, corner frequency and stress drop {#example}
 
@@ -246,16 +246,13 @@ A saturated digitizer holds its full-scale value, so a clipped record is flat-to
 ```{python}
 import seis
 
-
-def saturated(patch, fraction=0.05):
-    """The patch cut at a fraction of each channel's peak, as a saturated digitizer."""
-    limit = fraction * np.abs(patch.data).max(axis=1, keepdims=True)
-    samples = np.clip(patch.data, -limit, limit)
-    return seis.Patch(samples, patch.coords, patch.dims, patch.attrs)
-
-
-first, *others = data.waveforms  # S000's record of the first event
-table = source.clipped_traces([saturated(first), *others])
+records = data.waveforms.select(station="S000")
+full_scale = 0.05 * max(np.abs(patch.data).max() for patch in records)
+saturated = [
+    seis.Patch(patch.data.clip(-full_scale, full_scale), patch.coords, patch.dims, patch.attrs)
+    for patch in records
+]
+table = source.clipped_traces([*saturated, *data.waveforms.select(station="S00[1-9]")])
 table[table.clipped][["station", "channel", "starttime", "flat_samples"]]
 ```
 

@@ -48,7 +48,7 @@ print([window.shape[1] for window in windows])
 
 ## Join records that follow one another
 
-`spool.chunk(time=None)` joins the patches of one station that follow one another, such as the files of successive days. A gap keeps two patches apart, so no sample is ever made up or masked:
+`spool.chunk(time=None)` joins the patches of the same channels that follow one another, such as the files of successive days of a network. A gap keeps two patches apart, so no sample is ever made up or masked:
 
 ```{python}
 t = patch.get_array("time")
@@ -60,15 +60,16 @@ parts = seis.Spool([
 print([part.shape[1] for part in parts.chunk(time=None)])
 ```
 
-An overlap is kept once, as the earlier patch has it, even where the two disagree. Compare them first where that can happen:
+An overlap is kept once, as the earlier patch has it, even where the two disagree. Compare them first where that can happen, with half a sample more at each end, since clocks that are up to a fifth of a sample apart still join:
 
 ```{python}
 first, second = parts[0], parts[1]
-overlap = (second.get_array("time")[0], first.get_array("time")[-1])
+half = patch.get_coord("time").step / 2
+overlap = (second.get_array("time")[0] - half, first.get_array("time")[-1] + half)
 np.array_equal(first.select(time=overlap).data, second.select(time=overlap).data)
 ```
 
-Join one station at a time, `spool.select(station="ANMO").chunk(time=None)`; [Read files](patch.qmd#read-files) has the rules for files.
+[Read files](patch.qmd#read-files) has the rules for files.
 
 ## Coming from ObsPy
 
@@ -76,13 +77,13 @@ Join one station at a time, `spool.select(station="ANMO").chunk(time=None)`; [Re
 |---|---|
 | `st = obspy.read("day.mseed")` | `spool = seis.spool("day.mseed")` |
 | `select(station="ANMO", component="Z")` | `select(station="ANMO", seed_channel="*Z")` |
-| `trim(t1, t2)`, `slice(t1, t2)` | `select(time=(t1, t2))`: no padding |
+| `trim(t1, t2)`, `slice(t1, t2)` | `select(time=(t1, t2))`: the samples from `t1` to `t2`, where ObsPy starts and ends at the samples nearest to them; no padding |
 | `merge()` | `chunk(time=None)`: joins over overlaps, not over gaps |
 | `detrend("linear")`, `detrend("demean")` | `detrend("time")`, `demean("time")` |
 | `taper(0.05)` | `taper(time=0.05)` |
 | `filter("bandpass", freqmin=1, freqmax=10)` | `pass_filter(time=(1.0, 10.0), zerophase=False)` |
-| `filter("lowpass", freq=10, zerophase=True)` | `pass_filter(time=(None, 10.0))` |
-| `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")` |
+| `filter("lowpass", freq=10, zerophase=True)` | `pass_filter(time=(None, 10.0))`: pads the ends first, so the samples near them differ |
+| `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")`; the first and last samples of the derivative differ |
 | `normalize()` | `normalize("time", norm="max")` |
 | `remove_response(inv)` | the same |
 | `tr.data`, `tr.times()` | `patch.data[0]`, `patch.get_array("time")` (dates, not seconds) |
@@ -91,6 +92,6 @@ Join one station at a time, `spool.select(station="ANMO").chunk(time=None)`; [Re
 
 : {tbl-colwidths="[46,54]"}
 
-ObsPy's methods change the traces in place; seis's return new patches. `spool.tr` has `filter`, `detrend`, `normalize` and `integrate` under ObsPy's names and with its results. Every function of seis that takes waveforms also takes an ObsPy stream; `seis.spool(stream)` makes a spool of one, with a patch for each trace, or for each stretch between the gaps of a trace.
+ObsPy's methods change the traces in place; seis's return new patches. `spool.tr` has `filter`, `detrend`, `normalize` and `integrate` under ObsPy's names and with its results. Every function of seis that takes waveforms also takes an ObsPy stream, and divides its traces at gaps. `seis.spool(stream)` makes a spool of one, with a patch for each trace; it refuses a trace with a gap (masked samples), so split the stream first: `seis.spool(stream.split())`.
 
 ## References

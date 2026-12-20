@@ -594,7 +594,8 @@ def trim_to(
         clustering of other traces (or not a clustering), ``pre``/``post``
         not finite or summing to less than 0, a patch with a dimension,
         coordinate or attr of its own under one of the names above (a
-        coordinate ``reference_time`` is replaced), or picks on a patch in which several channels have the pick's codes.
+        coordinate ``reference_time`` is replaced), or picks on a patch in
+        which several channels have the pick's codes.
 
     Warns
     -----

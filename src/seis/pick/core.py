@@ -220,7 +220,8 @@ def characteristic(stream, method: str = "recursive", **params):
     $c_i = s_i/l_i$, 0 for $i < n_l$. ``"delayed"``: as ``"classic"`` with
     the long window ending at sample $i - n_s - 1$, 0 for
     $i < n_s + n_l + 50$ (ObsPy's has a sign error and gives other
-    ratios). ``"z"``: the sum of $u_j^2$ over the $n_s$ samples
+    ratios). ``lta`` must not be shorter than ``sta``, except in
+    ``"recursive"``. ``"z"``: the sum of $u_j^2$ over the $n_s$ samples
     before $i$, minus its mean over the trace and divided by its standard
     deviation. ``"carl"`` and ``"filterpicker"`` are written out, with the
     others, in the [About the pickers](../about/pick.qmd) note.

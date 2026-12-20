@@ -33,7 +33,7 @@ $$
 
 with $c_i = 0$ for $i < n_l$, while the long average builds up.
 
-**Delayed STA/LTA** [@withers1998] is the classic ratio with a long window that ends before the short one starts: the numerator as above and the denominator $\frac{1}{n_l}\sum_{j=i-n_s-n_l}^{i-n_s-1} u_j^2$, with $c_i = 0$ for $i < n_s + n_l + 50$. Each window is again summed from its own samples. ObsPy's `delayed_sta_lta` has a sign error: it adds the sample that leaves a window instead of subtracting it, and its ratio tends to $n_l/n_s$ whatever the data. seis gives the ratio defined here, not ObsPy's.
+**Delayed STA/LTA** [@withers1998] is the classic ratio with a long window that ends before the short one starts: the numerator as above and the denominator $\frac{1}{n_l}\sum_{j=i-n_s-n_l}^{i-n_s-1} u_j^2$, with $c_i = 0$ for $i < n_s + n_l + 50$. Each window is again summed from its own samples. ObsPy's `delayed_sta_lta` has a sign error: it adds the sample that leaves a window instead of subtracting it, and its ratio tends to $n_l/n_s$ on stationary noise. seis gives the ratio defined here, not ObsPy's.
 
 **Z-detector** [@withers1998], of Swindell and Snell (1977), as ObsPy's `z_detect`: the energy of the $n_s$ samples before each sample, standardized over the trace,
 

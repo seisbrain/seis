@@ -65,10 +65,11 @@ def test_ratios_are_right_after_a_strong_event(method, gap):
     x = after_an_event()
     nsta, nlta = 50, 1000
     first = {"classic": nlta - 1, "delayed": nsta + nlta + 50}[method]
-    ends = np.arange(first, len(x))
     windows = np.lib.stride_tricks.sliding_window_view
-    sta = windows(x * x, nsta)[ends - nsta + 1].mean(axis=1)
-    want = sta / windows(x * x, nlta)[ends - gap - nlta + 1].mean(axis=1)
+    # (slices, which are views: indices would copy every window)
+    sta = windows(x * x, nsta)[first - nsta + 1 :].mean(axis=1)
+    lta = windows(x[: len(x) - gap] ** 2, nlta)[first - gap - nlta + 1 :]
+    want = sta / lta.mean(axis=1)
     ours = ap.characteristic_arrays(x, RATE, method, sta=0.5, lta=10.0)
     np.testing.assert_allclose(ours[first:], want, rtol=1e-12, atol=0)
     assert not ours[:first].any()

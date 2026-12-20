@@ -95,7 +95,8 @@ pub fn classic(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(
 
 /// The ratio of the mean squares over the `nsta` samples of `short` and the
 /// `nlta` of `long` that end at each sample, two slices as long as `out`; 0
-/// before the windows are full, and where those of `long` are zero.
+/// before the windows are full, and where those of `long` are zero, or so
+/// small that the ratio overflows.
 fn mean_square_ratio(short: &[f64], long: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) {
     let windows = Stalta {
         short: nsta,
@@ -335,6 +336,11 @@ mod tests {
                 out[i]
             );
         }
+        // Data that resume after a gap of zeros: 0 while the long window is
+        // zero, not infinity.
+        let mut gap = [0.0; 53];
+        gap[52] = 1.0;
+        assert_eq!(run(|x, o| delayed(x, 1, 1, o), &gap)[52], 0.0);
         // Stationary noise gives ratios near 1 (ObsPy's sign error gives
         // nlta / nsta, see PORTING.md).
         let x = noise(20000, 4);

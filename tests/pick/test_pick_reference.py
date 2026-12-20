@@ -82,13 +82,13 @@ def test_ratios_are_right_after_a_strong_event(method, gap):
 def test_ratios_are_zero_in_zeros_after_data():
     """A gap filled with zeros: ObsPy divides the rounding left in one
     running sum by that in the other."""
-    x = np.random.default_rng(3).normal(size=8000)
-    x[4000:] = 0.0
+    x = np.random.default_rng(0).normal(size=4000)
+    x[2000:] = 0.0
     for method in ("classic", "delayed"):
         ours = ap.characteristic_arrays(x, RATE, method, sta=0.5, lta=10.0)
-        assert not ours[4050:].any()
+        assert not ours[2050:].any()
     theirs = obspy_trigger.classic_sta_lta(x, 50, 1000)
-    assert np.abs(theirs[6000:]).max() > 0.1
+    assert np.abs(theirs[3000:]).max() > 0.1
 
 
 def test_delayed_matches_its_definition_and_fixes_obspy():

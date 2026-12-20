@@ -376,6 +376,23 @@ dependencies = [
 [[package]]
 name = "dasrust-core"
 version = "0.0.1"
+source = "git+https://github.com/DASDAE/dasrust?rev=05b5474d2047e0e293bade6500f35ffbbe96b803#05b5474d2047e0e293bade6500f35ffbbe96b803"
+dependencies = [
+ "arrow-buffer",
+ "blake2",
+ "chrono",
+ "libc",
+ "ndarray",
+ "num-integer",
+ "num-rational",
+ "num-traits",
+ "realfft",
+ "rustfft",
+]
+
+[[package]]
+name = "dasrust-core"
+version = "0.0.1"
 source = "git+https://github.com/DASDAE/dasrust?rev=26965d780fd8851a6347c3f0202ba6c3c01f4175#26965d780fd8851a6347c3f0202ba6c3c01f4175"
 dependencies = [
  "arrow-array",
@@ -393,23 +410,6 @@ dependencies = [
  "rayon",
  "realfft",
  "rustc-hash",
- "rustfft",
-]
-
-[[package]]
-name = "dasrust-core"
-version = "0.0.1"
-source = "git+https://github.com/DASDAE/dasrust?rev=b37520f8e078f78545029e30bf4a5b27d0ee65c7#b37520f8e078f78545029e30bf4a5b27d0ee65c7"
-dependencies = [
- "arrow-buffer",
- "blake2",
- "chrono",
- "libc",
- "ndarray",
- "num-integer",
- "num-rational",
- "num-traits",
- "realfft",
  "rustfft",
 ]
 
@@ -1394,7 +1394,7 @@ name = "seis-dvv"
 version = "0.0.1"
 dependencies = [
  "approx",
- "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=b37520f8e078f78545029e30bf4a5b27d0ee65c7)",
+ "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=05b5474d2047e0e293bade6500f35ffbbe96b803)",
  "ndarray",
  "proptest",
  "rayon",
@@ -1563,7 +1563,7 @@ dependencies = [
 name = "seis-pick"
 version = "0.0.1"
 dependencies = [
- "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=b37520f8e078f78545029e30bf4a5b27d0ee65c7)",
+ "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=05b5474d2047e0e293bade6500f35ffbbe96b803)",
  "libm",
  "proptest",
  "rayon",
@@ -1656,7 +1656,7 @@ dependencies = [
 name = "seis-response"
 version = "0.0.1"
 dependencies = [
- "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=b37520f8e078f78545029e30bf4a5b27d0ee65c7)",
+ "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=05b5474d2047e0e293bade6500f35ffbbe96b803)",
  "proptest",
  "rayon",
  "realfft",
@@ -1698,7 +1698,7 @@ name = "seis-taup"
 version = "0.0.1"
 dependencies = [
  "approx",
- "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=b37520f8e078f78545029e30bf4a5b27d0ee65c7)",
+ "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=05b5474d2047e0e293bade6500f35ffbbe96b803)",
  "proptest",
  "rayon",
  "thiserror",
@@ -1718,7 +1718,7 @@ name = "seis-waveform"
 version = "0.0.1"
 dependencies = [
  "approx",
- "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=b37520f8e078f78545029e30bf4a5b27d0ee65c7)",
+ "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=05b5474d2047e0e293bade6500f35ffbbe96b803)",
  "ndarray",
  "proptest",
  "rayon",
@@ -1730,7 +1730,7 @@ name = "seis-xcorr"
 version = "0.0.1"
 dependencies = [
  "approx",
- "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=b37520f8e078f78545029e30bf4a5b27d0ee65c7)",
+ "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=05b5474d2047e0e293bade6500f35ffbbe96b803)",
  "ndarray",
  "proptest",
  "rayon",

@@ -10,6 +10,8 @@ from seis._patch import _convert, _response
 from seis._patch._coords import Coord, Coords, _named
 from seis._patch._trace import TraceMethods
 from seis._seis import patch as _bindings
+from seis.citations import cite
+from seis.citations._bib import OBSPY
 
 #: The attrs two patches must share to be equal, as DASCore's; one that a
 #: patch lacks is empty. The units of the samples are compared as units.
@@ -449,7 +451,7 @@ class Patch:
         """
         return self._run(_bindings.Step.taper(dim, window_type))
 
-    def differentiate(self, dim, step: int = 1) -> Patch:
+    def differentiate(self, dim, *, step: int = 1) -> Patch:
         """
         Differentiate along dimensions with central differences.
 
@@ -463,7 +465,8 @@ class Patch:
         Returns
         -------
         Patch
-            The derivative, per second along ``time``, with its units.
+            The derivative, by the units of the dimension (per second along a
+            ``time`` of dates), with its units in ``data_units``.
         """
         return self._run(_bindings.Step.differentiate(dim, step))
 
@@ -482,10 +485,13 @@ class Patch:
         Returns
         -------
         Patch
-            The integral, over seconds along ``time``, with its units.
+            The integral, in the units of the dimension (over seconds along a
+            ``time`` of dates), with its units in ``data_units``. Missing
+            samples (NaN) add nothing: the integral goes on after a gap.
         """
         return self._run(_bindings.Step.integrate(dim, definite))
 
+    @cite(*OBSPY, "virtanen2020")
     def remove_response(
         self,
         inventory,
@@ -534,8 +540,8 @@ class Patch:
         Patch
             The result in float64. Its ``data_units`` and ``data_type`` say
             what it is where every channel records ground motion, in units
-            that are taken to SI; otherwise, and for ``"DEF"``, both are
-            empty.
+            that are taken to SI. They are empty otherwise, for ``"DEF"``,
+            and where ``end_stage`` leaves stages in.
 
         Raises
         ------
@@ -563,8 +569,41 @@ class Patch:
 
     @property
     def tr(self) -> TraceMethods:
-        """Processing along time under ObsPy's names: `filter()`, `detrend()`,
-        `normalize()` and `integrate()`."""
+        """
+        Processing along ``time`` under the names of ObsPy's ``Trace``.
+
+        Each method works on every channel at once and returns a new patch:
+
+        - ``filter(type, freqmin=, freqmax=, freq=, corners=4)``: a
+          Butterworth filter that runs forward only, with its limits in Hz.
+          ``"bandpass"`` takes `freqmin` and `freqmax`, ``"lowpass"`` and
+          ``"highpass"`` take `freq`.
+        - ``detrend(type)``: ``"linear"`` takes out the least-squares line,
+          ``"constant"`` or ``"demean"`` the mean.
+        - ``normalize()``: divide each channel by its largest magnitude.
+        - ``integrate()``: the integral up to each sample, by the
+          trapezoidal rule.
+
+        What has other results than ObsPy's is not here, and a method of the
+        patch does it: `pass_filter()` for ``zerophase=True``,
+        `notch_filter()` for ``"bandstop"`` and `differentiate()`. The
+        methods differ from ObsPy's in this:
+
+        - Integers are computed in float64, so they do not overflow, and
+          float32 samples stay float32.
+        - Missing samples (NaN) stay missing and are left out of a mean, a
+          trend or a maximum. They add nothing to an integral, which goes on
+          after a gap, where ObsPy's is missing to the end.
+        - A filter's limit at or above the Nyquist frequency is an error;
+          ObsPy warns and filters without it.
+
+        Examples
+        --------
+        ```python
+        band = patch.tr.filter("bandpass", freqmin=1.0, freqmax=10.0)
+        level = patch.tr.detrend("demean")
+        ```
+        """
         return TraceMethods(self)
 
     def to_dascore(self):
@@ -729,7 +768,9 @@ class Patch:
         attrs = [
             f"{k}={v!r}"
             for k, v in self.attrs.items()
-            if k not in hidden and v not in ("", None, ())
+            if k not in hidden
+            and v is not None
+            and not (isinstance(v, str | tuple) and not v)
         ]
         if attrs:
             rows.append(f"  attrs: {', '.join(attrs)}")

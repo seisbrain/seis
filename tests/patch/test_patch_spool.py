@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pickle
+from fractions import Fraction
 
 import numpy as np
 import obspy
@@ -255,18 +256,18 @@ class TestFiles:
         (patch,) = seis.Spool(p.update_attrs(**same) for p in spool).chunk(time=None)
         np.testing.assert_array_equal(patch.data[0], trace.data)
 
-    @pytest.mark.parametrize("rate", [1 / 3, 1 / 60, 1000 / 3])
-    def test_rates_the_reader_misses(self, stream, tmp_path, rate):
-        """The file is named, and what reads it."""
-        paths = [tmp_path / "fine.mseed", tmp_path / "odd.mseed"]
-        stream[:1].write(paths[0], "MSEED")
+    @pytest.mark.parametrize("rate", [(1, 3), (1, 60), (1000, 3)])
+    def test_rates_of_no_decimal(self, stream, tmp_path, rate):
+        """The step is the fraction that the rate stands for."""
+        path, rate = tmp_path / "odd.mseed", Fraction(*rate)
         trace = stream[1].copy()
-        trace.stats.sampling_rate = rate
-        trace.write(paths[1], "MSEED")
-        with pytest.raises(se.FormatError, match=r"odd\.mseed.*seis\.read\(path\)"):
-            seis.spool(paths)
-        (patch,) = seis.spool(seis.read(paths[1]))
-        assert float(1 / patch.get_coord("time").step_exact) == rate
+        trace.stats.sampling_rate = float(rate)
+        trace.write(path, "MSEED", reclen=512)
+        (patch,) = seis.spool(path)
+        assert patch.get_coord("time").step_exact == 1 / rate
+        (back,), (expected,) = patch.to_obspy(), obspy.read(path)
+        assert abs(back.stats.endtime.ns - expected.stats.endtime.ns) <= 1000
+        np.testing.assert_array_equal(back.data, expected.data)
 
     def test_samples_are_read_when_used(self, stream, tmp_path):
         path = tmp_path / "day.mseed"
@@ -284,7 +285,7 @@ class TestFiles:
         with pytest.raises(ValueError, match="is a directory"):
             seis.spool(tmp_path)
         (tmp_path / "text.txt").write_text("not a waveform")
-        with pytest.raises(se.FormatError, match=r"text\.txt"):
+        with pytest.raises(se.FormatError, match=r"text\.txt.*seis\.read\(path\)"):
             seis.spool(tmp_path / "text.txt")
 
 

@@ -56,7 +56,9 @@ def remove_response(patch, inventory, output, *, stages, **options):
             "start_stage and end_stage whole ones, and the inventory one of ObsPy's "
             "or seis's"
         ) from None
-    units, kind = _OUTPUTS.get(output.upper(), ("", "")) if motion else ("", "")
+    # (with stages left in, the result is in none of these units)
+    whole = motion and stages.get("end_stage") is None
+    units, kind = _OUTPUTS.get(output.upper(), ("", "")) if whole else ("", "")
     # (the samples are others: the id that names them goes)
     attrs = {name: v for name, v in patch.attrs.items() if name != "data_id"}
     attrs |= {"data_units": units, "data_type": kind}

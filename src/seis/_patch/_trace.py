@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from numbers import Real
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -14,24 +16,7 @@ class TraceMethods:
     """
     Methods of ObsPy's ``Trace`` on a patch, reached as ``patch.tr``.
 
-    Each works along ``time`` on every channel at once, with ObsPy's names
-    and results. A method of which a patch has only another version is not
-    here: `Patch` has it under a name of its own. They differ from ObsPy's
-    in this:
-
-    - Integers are computed in float64, so they do not overflow, and
-      float32 samples stay float32.
-    - Missing samples (NaN) are left out of a mean, a trend or a maximum,
-      and stay missing.
-    - A filter's limit at or above the Nyquist frequency is an error;
-      ObsPy warns and filters without it.
-
-    Examples
-    --------
-    ```python
-    band = patch.tr.filter("bandpass", freqmin=1.0, freqmax=10.0)
-    level = patch.tr.detrend("demean")
-    ```
+    `Patch.tr` says what they do and how they differ from ObsPy's.
     """
 
     __slots__ = ("_patch",)
@@ -47,12 +32,10 @@ class TraceMethods:
         freqmax: float | None = None,
         freq: float | None = None,
         corners: int = 4,
+        zerophase: bool = False,
     ) -> Patch:
         """
         Filter with a Butterworth filter, which delays the signal.
-
-        A filter that does not is `Patch.pass_filter()`. It differs from
-        ObsPy's ``zerophase=True`` near the ends, which it pads.
 
         Parameters
         ----------
@@ -65,14 +48,26 @@ class TraceMethods:
             The limit of ``"lowpass"`` and ``"highpass"`` (Hz).
         corners : int, default 4
             The order of the filter.
+        zerophase : False
+            Nothing else is taken. `Patch.pass_filter()` runs forward and
+            back; it differs from ObsPy near the ends, which it pads.
 
         Returns
         -------
         Patch
             The filtered samples.
         """
+        if zerophase:
+            raise ValueError(
+                "zerophase: patch.tr.filter runs forward only; for a filter that "
+                "shifts no phase use patch.pass_filter(time=(freqmin, freqmax))"
+            )
         limits = {"freqmin": freqmin, "freqmax": freqmax, "freq": freq}
         given = {name for name, value in limits.items() if value is not None}
+        for name in sorted(given):
+            value = limits[name]
+            if not (isinstance(value, Real) and math.isfinite(value)):
+                raise ValueError(f"{name}: {value!r} is not a finite number")
         bands = {
             "bandpass": ({"freqmin", "freqmax"}, (freqmin, freqmax)),
             "lowpass": ({"freq"}, (None, freq)),
@@ -124,7 +119,7 @@ class TraceMethods:
         Returns
         -------
         Patch
-            The integral, over seconds.
+            The integral, in the units of ``time``.
         """
         return self._patch.integrate("time")
 

@@ -80,7 +80,7 @@ band.attrs["history"]
 
 Numbers are in the units of the coordinate: seconds along `time`, and Hz for a band. Give a number its units to use others, as in `pass_filter(time=((0.1, "s"), (1.0, "s")))`, a band of periods. `pass_filter` runs forward and back unless you ask for `zerophase=False`.
 
-`patch.tr` has the methods that work as ObsPy's do, under ObsPy's names: `patch.tr.filter("bandpass", freqmin=1.0, freqmax=10.0)`, and `detrend`, `normalize` and `integrate`. `detrend` has no default here, since ObsPy's, `"simple"`, is missing.
+`patch.tr` has the methods that work as ObsPy's do, under ObsPy's names: `patch.tr.filter("bandpass", freqmin=1.0, freqmax=10.0)`, and `detrend`, `normalize` and `integrate`. `detrend` has no default here, since ObsPy's, `"simple"`, is missing. They differ from ObsPy's for integers, for missing samples and at the Nyquist frequency: see `seis.Patch.tr`.
 
 ## Remove the instrument response
 
@@ -119,7 +119,7 @@ joined = spool.chunk(time=None)  # join patches that follow one another
 joined[0]
 ```
 
-A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through ObsPy, `seis.spool(seis.read(path))`, or through DASCore, where it is installed: `seis.spool(dascore.spool(path))`. MiniSEED of some sampling rates (1/3, 1/60 or 1000/3 Hz, for example) needs ObsPy for now.
+A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through ObsPy, `seis.spool(seis.read(path))`, or through DASCore, where it is installed: `seis.spool(dascore.spool(path))`.
 
 Join a file's patches before you use them: one recording can be read as several, as miniSEED stores times to the microsecond and the samples of, say, 30 Hz data fall between them. `chunk(time=None)` closes gaps of up to 1.5 samples, as DASCore's does, and puts all samples on one even grid. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; clear it first: `seis.Spool(p.update_attrs(mseed_encoding=None) for p in spool)`.
 

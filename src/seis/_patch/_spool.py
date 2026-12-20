@@ -251,8 +251,8 @@ def spool(obj) -> Spool:
     Raises
     ------
     seis.exceptions.FormatError
-        If no reader knows the format of a file, or reads its sampling
-        rate. ObsPy or DASCore may read it: ``seis.spool(seis.read(path))``,
+        If no reader knows the format of a file. ObsPy or DASCore may read
+        it: ``seis.spool(seis.read(path))``,
         ``seis.spool(dascore.spool(path))``.
     FileNotFoundError
         If there is no such file.

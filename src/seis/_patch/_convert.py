@@ -142,7 +142,9 @@ def channels(patch, what: str):
         raise ValueError(
             f"{what}: {len(time)} samples along time give no sampling rate"
         )
-    if time.step_exact is None or (len(time) and time.dtype.kind != "M"):
+    if len(time) and time.dtype.kind != "M":
+        raise ValueError(f"{what}: the times of the patch are numbers, not dates")
+    if time.step_exact is None:
         raise ValueError(f"{what}: the time of the patch is not evenly sampled")
     if time.step_exact <= 0:
         raise ValueError(f"{what}: the times of the patch decrease")

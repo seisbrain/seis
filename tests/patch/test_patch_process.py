@@ -222,6 +222,19 @@ class TestOthers:
         for step in (0, -1):
             with pytest.raises(ValueError, match=f"step: {step}"):
                 patch.differentiate("time", step=step)
+        with pytest.raises(TypeError, match="positional"):
+            patch.differentiate("time", 2)  # (DASCore's order)
+
+    @pytest.mark.parametrize("name", ["differentiate", "integrate"])
+    def test_calculus_of_unknown_units(self, name):
+        patch = noise().update_attrs(data_units="COUNTS")
+        with pytest.raises(ValueError, match=r'data_units: .*"COUNTS".*update_attrs'):
+            getattr(patch, name)("time")
+        distance = seis.get_coord([0.0, 1.0, 2.0], units="paces")
+        patch = seis.Patch(np.ones(3), {"distance": distance}, "distance")
+        patch = patch.update_attrs(data_units="m")
+        with pytest.raises(ValueError, match='distance: the units "paces"'):
+            getattr(patch, name)("distance")
 
     def test_a_lazy_patch_stays_lazy(self, tmp_path):
         make_patch().to_obspy().write(tmp_path / "a.mseed", "MSEED")
@@ -277,7 +290,7 @@ class TestTraceNames:
         [
             ("filter", ("bandpass",), {"freqmin": 1.0, "freqmax": 10.0}),
             ("filter", ("lowpass",), {"freq": 10.0, "corners": 2}),
-            ("filter", ("highpass",), {"freq": 1.0}),
+            ("filter", ("highpass",), {"freq": 1.0, "zerophase": False}),
             ("detrend", ("linear",), {}),
             ("detrend", ("constant",), {}),
             ("detrend", ("demean",), {}),
@@ -313,6 +326,18 @@ class TestTraceNames:
         for out in (single.tr.filter("lowpass", freq=5.0), single.tr.normalize()):
             assert out.dtype == "f4"
 
+    def test_the_integral_goes_on_after_a_gap(self):
+        """Where ObsPy's is missing to the end."""
+        data = np.ones(1000)
+        data[300:400] = np.nan
+        time = seis.get_coord(start=START, step=0.01, shape=1000)
+        patch = seis.Patch(data, {"time": time}, "time")
+        out = patch.tr.integrate().data
+        (trace,) = patch.to_obspy().integrate()
+        np.testing.assert_allclose(out[:300], trace.data[:300])
+        assert np.isnan(out[300:400]).all() and np.isnan(trace.data[300:]).all()
+        np.testing.assert_allclose(out[[299, 400, 999]], [2.99, 2.99, 8.98])
+
     def test_limits_are_hertz(self):
         """In a patch whose times count milliseconds too."""
         patch = noise()
@@ -334,8 +359,11 @@ class TestTraceNames:
             tr.detrend("simple")
         with pytest.raises(ValueError, match="filter bounds"):
             tr.filter("bandpass", freqmin=1.0, freqmax=60.0)
-        with pytest.raises(ValueError, match="NaN is not finite"):
-            tr.filter("bandpass", freqmin=1.0, freqmax=np.nan)
+        for wrong in (np.nan, "10"):
+            with pytest.raises(ValueError, match=f"freqmax: {wrong!r} is not a finite"):
+                tr.filter("bandpass", freqmin=1.0, freqmax=wrong)
+        with pytest.raises(ValueError, match=r"zerophase.*patch\.pass_filter"):
+            tr.filter("lowpass", freq=2.0, zerophase=True)
         assert repr(tr).startswith("<seis.Patch") and repr(tr).endswith(".tr")
 
 
@@ -400,14 +428,17 @@ class TestRemoveResponse:
     def test_options(self):
         patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
         stream = seis.waveform.from_obspy(obspy.read())
-        for options in (
-            {"zero_mean": False, "taper": False},
-            {"taper_fraction": 0.2, "water_level": None},
-            {"end_stage": 1, "hide_sensitivity_mismatch_warning": True},
+        for options, units in (
+            ({"zero_mean": False, "taper": False}, "m/s"),
+            ({"taper_fraction": 0.2, "water_level": None}, "m/s"),
+            # (counts are left in the result)
+            ({"end_stage": 1, "hide_sensitivity_mismatch_warning": True}, ""),
         ):
             out = patch.remove_response(inventory, **options)
             expected = stream.remove_response(inventory, **options)
             np.testing.assert_array_equal(out.data[2], expected[2].data)
+            assert out.attrs["data_units"] == units
+            assert out.attrs["data_type"] == ("velocity" if units else "")
 
     def test_the_caller_is_warned(self):
         patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()

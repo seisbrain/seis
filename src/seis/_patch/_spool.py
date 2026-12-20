@@ -242,10 +242,9 @@ def spool(obj) -> Spool:
     In a miniSEED file, records join into one patch where the next one
     starts within half a sample of where the last one ends, as in ObsPy.
     Files are not joined with one another; ``spool.chunk(time=None)`` does
-    that. Where the clock drifted by more than half a sample over a recording,
-    its first and last samples keep their recorded times and the step is
-    fitted between them, so the sampling rate differs a little from the one
-    the file states (the attr ``sample_rate``).
+    that. A patch has the start of its first record and the step that the
+    file states. Where the digitizer's clock drifts, later labels are off by
+    the drift: 86 ms after a day for a clock 1 ppm off.
 
     Parameters
     ----------
@@ -260,8 +259,8 @@ def spool(obj) -> Spool:
     Raises
     ------
     seis.exceptions.FormatError
-        If no reader knows the format of a file, or reads its sampling
-        rate. ObsPy or DASCore may read it: ``seis.spool(seis.read(path))``,
+        If no reader knows the format of a file. ObsPy or DASCore may read
+        it: ``seis.spool(seis.read(path))``,
         ``seis.spool(dascore.spool(path))``.
     FileNotFoundError
         If there is no such file.

@@ -14,7 +14,7 @@ raw = examples.make_source(n_events=1, n_stations=4).waveforms  # or seis.spool(
 raw[0]
 ```
 
-`channel` numbers the rows of a patch; the channel code, such as `HHZ`, is the coordinate `seed_channel`, beside `network`, `station` and `location`. (The tables that seis returns, such as picks, call the code `channel`.) The samples are in the units that `data_units` states, here m/s.
+`channel` numbers the rows of a patch; the channel code, such as `HHZ`, is the coordinate `seed_channel`, beside `network`, `station` and `location`. (The tables that seis returns, such as picks, call the code `channel`.) The samples are in the units that `data_units` states, here m/s. Downloaded records usually give a patch for each channel, since they seldom start and end at exactly the same times: the steps below work on them in the same way, and [Work with patches](patch.qmd) says how to put them into one.
 
 ## Join records that follow one another
 

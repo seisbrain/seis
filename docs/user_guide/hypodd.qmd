@@ -82,7 +82,7 @@ len(dt)
 
 ## Choose the main options
 
-`None` takes `seis.locate.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`).
+`None` takes `seis.locate.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`), except for `solver`: `None` chooses it by the number of events, as in the table, while `DEFAULTS["solver"]` is `"lsqr"` for any number.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -112,13 +112,33 @@ One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest
 
 : The columns of an iteration set {tbl-colwidths="[22,53,25]"}
 
-The default depends on the data (`DEFAULTS["iterations_ct"]`, `"iterations_cc"`, `"iterations_both"`), so give runs with and without cross-correlation times the same schedule to compare them (`filtered`: the events' waveforms, filtered as in [Cross-correlate and cluster](xcorr.qmd#cross-correlation-differential-times)):
+The default depends on the data (`DEFAULTS["iterations_ct"]`, `"iterations_cc"`, `"iterations_both"`), so give runs with and without cross-correlation times the same schedule to compare them. [Cross-correlate and cluster](xcorr.qmd#cross-correlation-differential-times) has the times measured on waveforms:
 
-```python
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: waveforms"
+# Waveforms stand in for your own: a wavelet at each pick, P on HHZ, S on HHN.
+import numpy as np
+import seis
+from seis import core
+
+x = np.arange(2000) / 100.0 - 10.0  # s from the pick
+wavelet = np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
+waveforms = seis.Spool(
+    seis.Patch.from_timeseries(
+        wavelet, start=p.time - np.timedelta64(10, "s"), step=0.01,
+        channel=f"{p.network}.{p.station}..{'HHZ' if p.phase_hint == 'P' else 'HHN'}",
+    )
+    for p in core.to_tables(ex.catalog).picks.itertuples()
+)
+```
+
+```{python}
 import pandas as pd
 
 import seis.waveform as wf
 
+filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
 cc = wf.correlation_differential_times(ex.catalog, filtered)
 schedule = hdd.DEFAULTS["iterations_both"]
 args = (ex.catalog, ex.inventory, ex.model)

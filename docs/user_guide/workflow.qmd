@@ -48,7 +48,7 @@ stations = core.channel_table(ex.inventory)  # as sio.read_stations returns
 model = ex.model
 ```
 
-To use your own files instead:
+::: {.callout-note title="Instead: your own files"}
 
 ```python
 import seis.io as sio
@@ -57,6 +57,9 @@ picks = sio.read_events("picks.xml").picks    # QuakeML; or pd.read_csv with a d
 stations = sio.read_stations("stations.xml")  # StationXML, CSV or Parquet
 model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 ```
+
+[An earthquake of your own](#download) fetches such files from a data centre.
+:::
 
 | Column | Meaning |
 |---|---|
@@ -89,13 +92,15 @@ len(tables.events)
 
 Octo's defaults need S picks; for P picks only, see [P picks only](octo.qmd#p-picks-only).
 
-Picks already grouped by `event_id`: skip association and give an events table instead. Hypoinverse then starts each event below the station with the earliest P.
+::: {.callout-note title="Instead: picks already grouped by event_id"}
+Skip association and give an events table. Hypoinverse then starts each event below the station with the earliest P.
 
 ```python
 import pandas as pd
 
 tables = {"events": pd.DataFrame({"event_id": picks["event_id"].unique()}), "picks": picks}
 ```
+:::
 
 ## 2. Locate
 
@@ -151,3 +156,50 @@ mechanisms[["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"]].round
 The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/30/90. HASH reports either plane first, so a solution near 210/30/90 in `strike_1`, `dip_1`, `rake_1` is the same mechanism. With 16 P polarities per event many planes fit, and HASH reports the average of the acceptable ones: expect it up to about 20° (rotation angle) from the truth, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty (about 20° here; [HASH](hash.qmd#find-mechanisms-for-a-catalog)). With several acceptable solutions, an event has more than one row; `preferred` marks the one to use.
 
 `core.to_catalog(result)` gives an ObsPy catalog, for example to write QuakeML. It is immutable, as every catalog seis returns: `replace` makes changed copies ([Results](basics.qmd#results)).
+
+## An earthquake of your own {#download}
+
+Data centres serve events with their picks, stations and waveforms. ObsPy's client fetches them into files; it needs ObsPy and the network, and this page only shows it. These are four earthquakes of magnitude 1.1 to 3.6 near Newport Beach, California, with the network's picks (about 15 MB in all):
+
+```python
+import obspy
+from obspy.clients.fdsn import Client
+import seis.io as sio
+from seis.core import velocity
+
+client = Client("SCEDC")  # Southern California Earthquake Data Center
+start, end = obspy.UTCDateTime("2024-06-06T23:50"), obspy.UTCDateTime("2024-06-07T02:00")
+client.get_events(
+    start, end, minlatitude=33.5, maxlatitude=33.8, minlongitude=-118.1,
+    maxlongitude=-117.7, includearrivals=True, filename="picks.xml",
+)
+client.get_stations(
+    start, end, minlatitude=32.4, maxlatitude=34.9, minlongitude=-119.3,
+    maxlongitude=-116.5, channel="HH?,EH?,BH?,HN?", level="channel",
+    filename="stations.xml",
+)
+first = obspy.UTCDateTime("2024-06-06T23:52:24")
+client.get_waveforms(
+    "CI", "DLA,LLS,SDD,STG", "*", "HH?", first - 30, first + 60, filename="event.mseed"
+)
+
+# The network's 1D model (Hutton et al., 2010): tops of the layers (m), vp (m/s).
+tops, vp = [0.0, 5500.0, 16000.0, 32000.0], [5500.0, 6300.0, 6700.0, 7800.0]
+model = velocity.layered_model(tops, vp, [v / 1.73 for v in vp])
+sio.write_velocity_model(model, "model.csv")
+```
+
+Then read the files as in [Your data](#your-data), "Instead: your own files", and go on from [step 1](#associate). It goes as with the example, but for what real data bring:
+
+- **Associate, locate:** Octo finds the four events again, and Hypoinverse puts them about 1 km from the network's own epicentres, and 0.3 to 1.7 km deeper.
+- **Relocate:** all four keep their Hypoinverse origins, since no merge of these times fits within GrowClust's `max_rms` of 0.2 s. With `max_rms=0.5` it relocates two of them, and HypoDD relocates all four.
+- **Mechanisms:** HASH finds one for the two largest. The two small events have too few polarities, as a warning says. Some of the picks are automatic (`evaluation_mode`); for mechanisms of your own, check the polarities first.
+- **Stations:** `StationPositionWarning` names the stations whose channels are not all at one position.
+
+`event.mseed` has the records of the first event at four stations, for the [pickers](model_pick.qmd) and the guides on [waveforms](waveform.qmd):
+
+```python
+import seis
+
+waveforms = seis.spool("event.mseed")
+```

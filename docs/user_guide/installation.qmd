@@ -3,7 +3,7 @@ title: "Installation"
 ---
 
 ```bash
-pip install "seis>=0.1"
+pip install "seis>=0.0.1"
 python -c "import seis; print(seis.__version__)"
 ```
 
@@ -29,6 +29,6 @@ Next: [Key concepts](basics.qmd), then the [Tutorial](workflow.qmd). seis is hig
 
 ## Troubleshooting
 
-- **pip installs seis 0.0.0** and `import seis` fails: 0.0.0 is an old placeholder; ask for `"seis>=0.1"`.
+- **pip installs seis 0.0.0** and `import seis` fails: 0.0.0 is an old placeholder; ask for `"seis>=0.0.1"`.
 - **pip starts compiling Rust**: no wheel fits your platform or Python. Use Python 3.14 on Linux, macOS or Windows, or install [rustup](https://rustup.rs) and let pip build it.
 - **Latest code**: `pip install git+https://github.com/seisbrain/seis` (needs [rustup](https://rustup.rs)).

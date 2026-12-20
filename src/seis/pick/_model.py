@@ -4,16 +4,15 @@ PyTorch) or by a SeisBench model object."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from seis._patch import Patch, Spool, get_coord
+from seis._patch import Patch, Spool
+from seis._patch._convert import time_grid
 from seis._seis import ml as _ml
-from seis._seis import patch as _patch
 from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core._params import reject_unknown
@@ -192,7 +191,7 @@ def _settings(model: str, weights, function: str, kind: str, params, stream):
         _check_detection(model, entry["labels"])
     allowed = _ANNOTATE + _thresholds(kind, entry["labels"])
     given = _check(_keywords(function, params, allowed))
-    lanes = _waveforms(stream)
+    lanes = usable_lanes(stream)
     rate, n = entry["sampling_rate"], entry["in_samples"]
     values = {k: given.get(k, entry["defaults"].get(k)) for k in allowed}
     overlap, blinding = values["overlap"], tuple(values["blinding"])
@@ -210,17 +209,18 @@ def _settings(model: str, weights, function: str, kind: str, params, stream):
     return W._network(model, name), entry, values, lanes
 
 
-def _waveforms(stream) -> _lanes.Lanes:
-    """The lanes of `stream`, with a word on those the model leaves out."""
+def usable_lanes(stream) -> _lanes.Lanes:
+    """The lanes of `stream` whose component a model can tell, with a word on
+    the others."""
     if isinstance(stream, np.ndarray):
         raise TypeError(
             "the waveforms are an array: the functions on arrays, such as "
             "model_pick_arrays(), take windows of data"
         )
     lanes = _lanes.lanes(stream)
-    # (the model takes the components of an instrument by their codes)
     C.warn_unnamed(lanes)
-    lanes.check_codes(np.flatnonzero(lanes.channel != ""))
+    lanes = lanes.take(lanes.channel != "")
+    lanes.check_codes(range(len(lanes)))
     return lanes
 
 
@@ -355,9 +355,9 @@ def _seisbench_detections(model, stream, kwargs: dict) -> pd.DataFrame:
 
 
 def _seisbench_call(model, stream, params: Mapping[str, Any], kind: str):
-    """The waveforms as seis's engine takes them (ObsPy's split at gaps),
-    and seis's keywords, checked, under SeisBench's names, for a SeisBench
-    model object."""
+    """The waveforms as seis's engine takes them, traces split at gaps, and
+    seis's keywords, checked, under SeisBench's names, for a SeisBench model
+    object."""
     allowed = (
         _ANNOTATE
         + {
@@ -367,7 +367,7 @@ def _seisbench_call(model, stream, params: Mapping[str, Any], kind: str):
         }[kind]
     )
     given = _check(_keywords(f"model_{kind}", params, allowed))
-    waveforms = _waveforms(stream).source
+    waveforms = usable_lanes(stream).waveforms()
     kwargs = {}
     for key, value in given.items():
         if key in ("overlap", "blinding"):
@@ -420,11 +420,7 @@ def annotation_spool(rows: Iterable[tuple]) -> Spool:
         outputs, data = zip(*found, strict=True)
         coords = {
             "channel": np.arange(len(outputs)),
-            "time": get_coord(
-                start=np.datetime64(start, "ns"),
-                step=1 / Fraction(*_patch.simplest_fraction(rate)),
-                shape=count,
-            ),
+            "time": time_grid(start, rate, count),
             "seed_channel": ("channel", list(outputs)),
         }
         for name, code in zip(NSLC[:3], site, strict=True):

@@ -107,12 +107,6 @@ class Lanes:
         """Whether the waveforms are ObsPy's traces."""
         return isinstance(self._source, _Traces)
 
-    @property
-    def source(self) -> Spool | list[obspy.Trace]:
-        """The waveforms the lanes are of: a spool, or ObsPy's traces without
-        gaps."""
-        return self._source.traces if self.of_traces else self._source.spool
-
     def like(self, arrays, **attrs):
         """
         New samples in the kind of input: a patch for a patch, else a spool
@@ -131,6 +125,11 @@ class Lanes:
         places = list(zip(self.patch.tolist(), self.row.tolist(), strict=True))
         assert places == sorted(set(places)), "lanes in the order of the spool"
         return self._source.like(self, arrays, attrs)
+
+    def waveforms(self):
+        """The lanes as waveforms, in the kind of input (`like()`): without
+        what `take()` left out, and traces split at gaps."""
+        return self.like([self.samples(k) for k in range(len(self))])
 
     # -------------------------------------------------------------- times
 
@@ -293,7 +292,11 @@ def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
         elif coord._raw.is_text:
             coords[name] = (on, coord.values.take(rows))
         elif coord._raw.is_blank:
-            coords[name] = (on, get_coord(shape=len(rows), units=coord.units))
+            shape = [
+                len(rows) if d == dim else n
+                for d, n in zip(on, coord.shape, strict=True)
+            ]
+            coords[name] = (on, get_coord(shape=tuple(shape), units=coord.units))
         else:
             labels = coord.values.take(rows, on.index(dim))
             # (the units of times are their dtype's)

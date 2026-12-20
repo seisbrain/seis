@@ -136,7 +136,7 @@ p = cf.select(seed_channel="PhaseNet_P", station="S000")
   seed_channel: 3: PhaseNet_N, PhaseNet_P, PhaseNet_S
   network: 3: XX, XX, XX
   station: 3: S000, S000, S000
-  location: 3: , , 
+  location: 3: , ,
 ```
 
 An ObsPy stream gives a stream, with a trace for each output:

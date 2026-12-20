@@ -564,10 +564,13 @@ class TestLike:
         assert distance.values.tolist() == [1.0, 4.0]
         # (units without labels too)
         coords["distance"] = seis.get_coord(shape=3, units="km")
-        patch = seis.Patch(np.zeros((3, 9)), coords, ("distance", "time"))
-        lanes = _lanes.lanes(patch).take([0, 2])
-        distance = lanes.like(lanes.data).get_coord("distance")
-        assert distance.units == "km" and len(distance) == 2
+        both = ("distance", "time")
+        coords["of both"] = (both, seis.get_coord(shape=(3, 9), units="m"))
+        patch = seis.Patch(np.zeros((3, 9)), coords, both)
+        out = _lanes.lanes(patch).take([0, 2]).waveforms()
+        assert out.get_coord("distance").units == "km"
+        assert out.get_coord("of both").units == "m"
+        assert out.get_coord("of both").shape == out.shape == (2, 9)
 
     def test_used(self):
         """Each lane once, and the place of each choice."""

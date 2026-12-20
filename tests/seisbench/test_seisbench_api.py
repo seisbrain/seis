@@ -19,6 +19,7 @@ from seis import core, examples
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
 from seis.pick import seisbench
+from seis.warnings import ChannelSkippedWarning
 
 COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(seisbench.EXTRA_COLUMNS)
 T0 = UTCDateTime(2024, 1, 1)
@@ -241,6 +242,21 @@ def test_characteristic_of_patches(fake_seisbench, stream):
     np.testing.assert_array_equal(cf.data[0], np.linspace(0, 1, 500, dtype="f4"))
     with pytest.raises(TypeError):
         seisbench.characteristic(model, np.zeros(3))
+
+
+def test_channels_of_a_patch(fake_seisbench, stream):
+    """Those a model cannot tell apart are refused or left out."""
+    two = seis.Patch.from_obspy([stream[0], stream[0]])
+    bare = seis.spool(stream)[0]
+    time = {"time": bare.get_coord("time")}
+    bare = seis.Patch(bare.data, time, bare.dims)
+    for function in (seisbench.pick, seisbench.characteristic):
+        with pytest.raises(ValueError, match="several channels of a patch"):
+            function(Model(picks=[]), two)
+        model = Model(picks=[])
+        with pytest.warns(ChannelSkippedWarning, match="1 channel"):
+            function(model, bare)
+        assert len(model.calls[0][1]) == 0
 
 
 def test_pick(fake_seisbench, stream):

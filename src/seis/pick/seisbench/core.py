@@ -14,7 +14,7 @@ from seis.core import _lanes
 from seis.core import tables as T
 from seis.core.select import NSLC
 from seis.core.times import to_datetime64
-from seis.pick._model import annotation_spool
+from seis.pick._model import annotation_spool, usable_lanes
 from seis.waveform import Stream, from_obspy, to_obspy
 
 if TYPE_CHECKING:
@@ -268,7 +268,7 @@ def _plain(stream) -> obspy.Stream:
     import obspy
 
     if not _lanes.are_traces(stream):
-        return spool(stream).to_obspy()
+        return spool(usable_lanes(stream).waveforms()).to_obspy()
     traces = [stream] if isinstance(stream, obspy.Trace) else stream
     return to_obspy(obspy.Stream(list(traces)))
 

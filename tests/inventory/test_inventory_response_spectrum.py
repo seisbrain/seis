@@ -88,7 +88,7 @@ def _listed_band(stages: list, freqs: np.ndarray) -> np.ndarray | None:
 
 
 #: Units of no ground motion in ObsPy's files.
-OTHER_UNITS = {"PA", "KPA", "V", "C", "K", "COUNTS", "T", "RAD/S", ""}
+OTHER_UNITS = {"PA", "KPA", "V", "C", "K", "COUNTS", "T", "RAD/S", "M/M", ""}
 
 #: Units of length evalresp does not know, and their size (m).
 SCALED: dict[str, float] = {}

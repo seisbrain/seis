@@ -368,8 +368,11 @@ impl Document {
         });
         let output = named(last.and_then(|s| s.output_units.as_ref()))
             .or_else(|| named(sens.and_then(|s| s.output_units.as_ref())));
-        let [input, output] = [(input, 0), (output, 1)]
-            .map(|(own, k)| own.or_else(|| named(r.polynomial_units[k].as_ref())));
+        // (an overall polynomial counts for a response without stages only)
+        let [input, output] = [(input, 0), (output, 1)].map(|(own, k)| {
+            let whole = r.stages.is_empty().then(|| r.polynomial_units[k].as_ref());
+            named(whole.flatten()).or(own)
+        });
         let out = PyDict::new(py);
         out.set_item("sensitivity", sens.and_then(|s| s.value))?;
         out.set_item("sensitivity_frequency", sens.and_then(|s| s.frequency))?;

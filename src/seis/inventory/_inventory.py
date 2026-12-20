@@ -763,9 +763,10 @@ def _obspy_responses(inventory) -> list:
 
 def _writable(inventory):
     """An ObsPy inventory as its writer needs it, a copy where that differs: the
-    writer numbers the coefficients of polynomials, and has no place for the
-    units of a first stage that is a gain alone, which without an overall
-    sensitivity nothing else tells: that becomes poles and zeros without any."""
+    writer numbers the coefficients of polynomials, writes "None" for units of
+    the overall response that are not given, and has no place for the units of a
+    first stage that is a gain alone, which without an overall sensitivity
+    nothing else tells: that becomes poles and zeros without any."""
     from obspy.core.inventory import (
         PolesZerosResponseStage,
         PolynomialResponseStage,
@@ -784,9 +785,24 @@ def _writable(inventory):
             isinstance(stage, PolynomialResponseStage) for stage in stages
         )
 
-    if not any(unit_gain(r) or numbered(r) for r in _obspy_responses(inventory)):
+    def unnamed(response) -> list[tuple]:
+        return [
+            (part, name)
+            for part in (
+                response.instrument_sensitivity,
+                response.instrument_polynomial,
+            )
+            for name in ("input_units", "output_units")
+            if part and getattr(part, name) is None
+        ]
+
+    differs = (unit_gain, numbered, unnamed)
+    if not any(f(r) for r in _obspy_responses(inventory) for f in differs):
         return inventory
     inventory = copy.deepcopy(inventory)
+    for response in _obspy_responses(inventory):
+        for part, name in unnamed(response):
+            setattr(part, name, "")
     for response in filter(unit_gain, _obspy_responses(inventory)):
         response.response_stages[0] = PolesZerosResponseStage(
             **vars(response.response_stages[0]),

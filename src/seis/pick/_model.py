@@ -517,7 +517,8 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     phase's probability exceeds its threshold.
 
     Recordings may be of any length and number: files are read as they are
-    needed, about 4 million samples at a time, and let go.
+    needed, about 4 million samples at a time, and let go (but see `Notes` on
+    sampling rates such as 99.9991 Hz).
 
     Parameters
     ----------
@@ -605,8 +606,10 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     samples at that rate, so that its picks do not depend on its last sample
     as SeisBench's do, see
     [the note on the pickers](../about/model_pick.qmd#differences-from-seisbench).
-    The rate of a clock that drifts (99.99998 Hz) is taken as the whole one;
-    the times are those of the clock.
+    The rate of a clock that drifts (99.99998 Hz) is taken as the whole one,
+    and the times of the picks are put right for it. A clock that is off by
+    more than 2e-6 is another rate: its records are read whole, about 2 GB for
+    a day of three channels.
 
     Examples
     --------

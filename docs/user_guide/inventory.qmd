@@ -101,7 +101,7 @@ print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 | ObsPy and evalresp | seis |
 |---|---|
 | `remove_response` changes the trace | returns a new patch or spool |
-| `remove_sensitivity` | not on patches: `raw.to_obspy().remove_sensitivity(inv)` |
+| `remove_sensitivity` | the same; ground motion comes out in SI units, also where the sensitivity is for nm/s |
 | a response in `stats.response` | not kept in a patch: pass the inventory |
 | `extend`, `+=` and `+` add networks to the inventory | return a new inventory |
 | `output="DISP"` or `"ACC"` on a pressure, voltage or counts response integrates it as velocity | `ValueError`; use `output="DEF"` (`"VEL"` returns the response as it is) |

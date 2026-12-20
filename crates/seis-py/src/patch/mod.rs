@@ -469,15 +469,16 @@ fn simplest_fraction(x: f64) -> PyResult<(i128, i128)> {
     found.ok_or_else(|| value_error(format!("{x} is no fraction")))
 }
 
-/// What turns a number of `units` into metres, None for units of no length.
+/// What turns a number of some units into one of others, None where they
+/// measure different things; a number without units is one of the others.
 #[pyfunction]
-fn metres(units: Option<&str>) -> Option<f64> {
-    engine::scale(units, Some("m"))
+fn scale(units: Option<&str>, to: &str) -> Option<f64> {
+    engine::scale(units, Some(to))
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(
-        m; source_ids, same_units, simplest_fraction, metres, read_codes, read_lanes, of_patch
+        m; source_ids, same_units, simplest_fraction, scale, read_codes, read_lanes, of_patch
     );
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;

@@ -30,7 +30,7 @@ def _read(stream, components: Iterable[str] | None = None) -> _lanes.Lanes:
             "the waveforms are an array: the functions on arrays, such as "
             "model_pick_arrays(), take windows of data"
         )
-    lanes = _lanes.lanes(stream, None if components is None else {*components, ""})
+    lanes = _lanes.lanes(stream)
     C.warn_unnamed(lanes)
     lanes = lanes.take(lanes.channel != "")
     return lanes if components is None else lanes.take(_of(lanes, components))

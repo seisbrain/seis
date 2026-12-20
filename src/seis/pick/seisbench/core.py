@@ -1,4 +1,4 @@
-"""SeisBench's picks, detections and annotations as seis tables and streams."""
+"""SeisBench's picks, detections and annotations as seis tables and spools."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from seis.core.select import NSLC
 from seis.core.times import to_datetime64
 from seis.pick._channels import lanes_for_seisbench
 from seis.pick._model import annotation_spool
-from seis.waveform import Stream, from_obspy, to_obspy
 
 if TYPE_CHECKING:
     import obspy
@@ -224,23 +223,23 @@ def detections_table(detections) -> pd.DataFrame:
     return _table(_pick_frame(detections))
 
 
-def annotations(stream) -> Stream:
+def annotations(stream) -> Spool:
     """
-    SeisBench's annotations (``model.annotate(stream)``) as a seis Stream.
+    SeisBench's annotations (``model.annotate(stream)``) as a spool.
 
     Parameters
     ----------
     stream : obspy.Stream
         The stream ``model.annotate()`` returns: one trace per instrument
-        and model output, with the output named in the channel code
-        (``PhaseNet_P``, ``PhaseNet_S``, ``PhaseNet_N``,
-        ``EQTransformer_Detection``, ...).
+        and model output, with the output named in the channel code.
 
     Returns
     -------
-    seis.waveform.Stream
-        The same traces as seis traces, sharing their data (no copy), with
-        SeisBench's channel codes kept.
+    Spool
+        Probabilities between 0 and 1, as `seis.pick.model_characteristic()`
+        gives them: a patch per instrument and interval whose channels are
+        the model's outputs (``seed_channel`` ``PhaseNet_P``, ``PhaseNet_S``,
+        ``PhaseNet_N``, ``EQTransformer_Detection``, ...).
 
     Raises
     ------
@@ -253,14 +252,18 @@ def annotations(stream) -> Stream:
     from seis.pick import seisbench
 
     cf = seisbench.annotations(model.annotate(st))
-    cf.select(channel="PhaseNet_P")
+    cf.select(seed_channel="PhaseNet_P")
     ```
     """
     import obspy
 
     if not isinstance(stream, obspy.Stream):
         raise TypeError(f"expected an obspy Stream, not {type(stream).__name__}")
-    return from_obspy(stream)
+    rows = []
+    for tr in stream:
+        codes = (tr.stats[name] for name in NSLC)
+        rows.append((*codes, tr.stats.starttime.ns, tr.stats.sampling_rate, tr.data))
+    return annotation_spool(rows)
 
 
 def _plain(lanes: _lanes.Lanes) -> obspy.Stream:
@@ -268,21 +271,15 @@ def _plain(lanes: _lanes.Lanes) -> obspy.Stream:
     which SeisBench changes in place."""
     import obspy
 
-    if not len(lanes):
-        return obspy.Stream()
-    waveforms = lanes.waveforms()
-    if not lanes.of_traces:
-        return waveforms.to_obspy()
-    traces = [waveforms] if isinstance(waveforms, obspy.Trace) else waveforms
-    return to_obspy(obspy.Stream(list(traces)))
+    return lanes.waveforms().to_obspy() if len(lanes) else obspy.Stream()
 
 
-def characteristic(model, stream, **params) -> Spool | Stream:
+def characteristic(model, stream, **params) -> Spool:
     """
     Characteristic functions of waveforms from a SeisBench model.
 
-    Calls ``model.annotate()`` with the waveforms and returns its result in
-    the kind they are.
+    Calls ``model.annotate()`` with the waveforms and converts its result
+    with `annotations()`.
 
     Parameters
     ----------
@@ -299,12 +296,8 @@ def characteristic(model, stream, **params) -> Spool | Stream:
 
     Returns
     -------
-    Spool or seis.waveform.Stream
-        Probabilities between 0 and 1, as `seis.pick.model_characteristic()`
-        gives them: a patch per instrument and interval whose channels are
-        the model's outputs (``seed_channel`` ``PhaseNet_P``, ``PhaseNet_S``,
-        and so on). For an ObsPy stream or trace a stream, with a trace for
-        each output.
+    Spool
+        Probabilities between 0 and 1, as `annotations()` gives them.
 
     Raises
     ------
@@ -330,7 +323,7 @@ def characteristic(model, stream, **params) -> Spool | Stream:
     -----
     SeisBench preprocesses in place with ObsPy's methods, so it is given a
     plain ObsPy Stream with writable copies of the samples
-    (`seis.waveform.to_obspy()`, `seis.Spool.to_obspy()`).
+    (`seis.Spool.to_obspy()`).
 
     Examples
     --------
@@ -345,14 +338,7 @@ def characteristic(model, stream, **params) -> Spool | Stream:
     """
     _require_seisbench()
     lanes = lanes_for_seisbench(model, params, stream)
-    found = model.annotate(_plain(lanes), **params)
-    if lanes.of_traces:
-        return annotations(found)
-    rows = []
-    for tr in found:
-        codes = (tr.stats[name] for name in NSLC)
-        rows.append((*codes, tr.stats.starttime.ns, tr.stats.sampling_rate, tr.data))
-    return annotation_spool(rows)
+    return annotations(model.annotate(_plain(lanes), **params))
 
 
 def pick(model, stream, **params) -> pd.DataFrame:

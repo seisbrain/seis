@@ -210,13 +210,8 @@ reference:
   package: seis
   sections:
     - title: Waveforms
-      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, velocity changes (dv/v), and ObsPy's Trace and Stream with their processing methods in Rust.
+      desc: Cross-correlation differential times, windows cut at picks or lined up by clustering similar waveforms, rotation of components, and velocity changes (dv/v). The processing of each record is on Patch and Spool.
       contents:
-        - waveform.Trace
-        - waveform.Stream
-        - waveform.read
-        - waveform.from_obspy
-        - waveform.to_obspy
         - waveform.correlation_differential_times
         - waveform.correlation_differential_times_arrays
         - waveform.trim_to

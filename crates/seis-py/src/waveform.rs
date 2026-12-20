@@ -2,15 +2,13 @@
 //!
 //! Every function takes a list of trace data arrays and processes them in
 //! parallel in one call with the GIL released; results do not depend on
-//! the number of threads. ``seis.waveform`` gathers the arrays from
-//! ``Trace``/``Stream`` objects and builds the results.
+//! the number of threads.
 //!
 //! * Element-wise methods (detrend, taper, filter, differentiate,
 //!   integrate, normalize) accept float64, float32, int64, int32 and int16
-//!   arrays (native byte order) and never write to them (seis's trace data
-//!   is read-only): each output is a new float64 array (float32 again for a
-//!   float32 input when ``keep_float32``), moved into numpy without a
-//!   further copy.
+//!   arrays (native byte order) and never write to them: each output is a
+//!   new float64 array (float32 again for a float32 input when
+//!   ``keep_float32``), moved into numpy without a further copy.
 //! * Trim and merge keep the data type: trim copies samples as unsigned
 //!   integers of the item size (pass ``data.view(np.uintN)``), merge works
 //!   on float64, float32, int64, int32 and int16.

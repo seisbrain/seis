@@ -266,7 +266,7 @@ def test_instruments_are_never_in_one_window(synthetic, tmp_path, kind):
 def rows_of(found):
     """The samples of annotations by their first time (ns) and output."""
     rows = {}
-    for p in found if isinstance(found, seis.Spool) else seis.spool(found):
+    for p in found:
         start = int(p.get_array("time")[0].astype("int64"))
         names = p.get_array("seed_channel").to_pylist()
         of = {(start, name): row for name, row in zip(names, p.data, strict=True)}

@@ -11,23 +11,18 @@ from __future__ import annotations
 
 import math
 import re
-import sys
 from collections import Counter
-from collections.abc import Callable, Collection, Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from functools import cached_property
-from itertools import chain
 from typing import Any, NamedTuple
 
 import numpy as np
 
 from seis._patch import Patch, Spool, get_coord, spool
+from seis._patch._convert import MOTION as MOTION
 from seis._seis import patch as _bindings
-from seis.core._traces import split_traces
 from seis.core.select import NSLC
-
-#: The units of each motion of the ground, as patches state them.
-MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
 
 #: The samples that `Lanes.parts()` hands on at once (256 MB as float64), and
 #: those up to which a patch is read whole.
@@ -110,13 +105,14 @@ class Lanes:
     patch: np.ndarray
     row: np.ndarray
 
-    def __init__(self, columns: dict, grids: Any, source: Any):
+    def __init__(self, columns: dict, grids: Any, of: Spool, lone: bool):
         vars(self).update(columns)
         self._columns = tuple(columns)
-        #: The exact times of each patch, and what the lanes are of
-        #: (`_Patches`).
+        #: The exact times of each patch, the patches, and whether they were
+        #: given as one patch.
         self._grids = grids
-        self._source = source
+        self._spool = of
+        self._lone = lone
         #: The samples read of each patch, and its row that is their first.
         self._blocks: dict[int, tuple[int, np.ndarray]] = {}
 
@@ -126,16 +122,9 @@ class Lanes:
     def take(self, lanes) -> Lanes:
         """These lanes (positions or a mask), in this order."""
         columns = {name: getattr(self, name)[lanes] for name in self._columns}
-        out = Lanes(columns, self._grids, self._source)
+        out = Lanes(columns, self._grids, self._spool, self._lone)
         out._blocks = self._blocks
         return out
-
-    @property
-    def place(self) -> np.ndarray:
-        """The place of the patch of each lane in the waveforms given (a patch
-        given twice is there once); of a part of a trace with gaps, that of
-        the trace."""
-        return self._source.places[self.patch]
 
     def used(self, chosen) -> tuple[Lanes, np.ndarray]:
         """The lanes that are ``chosen`` (positions, some more than once), each
@@ -164,7 +153,7 @@ class Lanes:
         """Samples of patch ``p``, a lane in each row, and its row that is
         the first of them: all its rows, or of a patch above `PART` those from
         the first to the last of the lanes here."""
-        patch = self._source.spool[p]
+        patch = self._spool[p]
         dim = _axes(patch)[1]
         first, last = 0, 1 if dim is None else patch.shape[patch.get_axis(dim)]
         where = {}
@@ -189,7 +178,7 @@ class Lanes:
             of_patch.setdefault((p, int(begin), int(n)), []).append(i)
         out: list = [None] * len(lane)
         for (p, begin, n), places in of_patch.items():
-            patch = self._source.spool[p]
+            patch = self._spool[p]
             time, dim = _axes(patch)
             rows = self.row[lane[places]]
             order = np.argsort(rows)
@@ -207,7 +196,7 @@ class Lanes:
     def dtype(self) -> np.ndarray:
         """The number of numpy's type that the samples of each lane have."""
         patches, of = np.unique(self.patch, return_inverse=True)
-        numbers = [self._source.spool[p].dtype.num for p in patches.tolist()]
+        numbers = [self._spool[p].dtype.num for p in patches.tolist()]
         return np.array(numbers, dtype=np.int64)[of]
 
     @property
@@ -276,15 +265,9 @@ class Lanes:
         back = np.argsort(order)
         return {k: np.concatenate([c[k] for c in found])[back] for k in found[0]}
 
-    @property
-    def of_traces(self) -> bool:
-        """Whether the waveforms are ObsPy's traces."""
-        return isinstance(self._source, _Traces)
-
-    def like(self, arrays, **attrs):
+    def like(self, arrays, **attrs) -> Patch | Spool:
         """
-        New samples in the kind of input: a patch for a patch, else a spool
-        (ObsPy's traces, until seis has none, for traces).
+        New samples in the kind of input: a patch for a patch, else a spool.
 
         Parameters
         ----------
@@ -298,14 +281,20 @@ class Lanes:
         """
         places = list(zip(self.patch.tolist(), self.row.tolist(), strict=True))
         assert places == sorted(set(places)), "lanes in the order of the spool"
-        return self._source.like(self, arrays, attrs)
+        kept = [0] if self._lone else np.unique(self.patch).tolist()
+        first, last = (np.searchsorted(self.patch, kept, s) for s in ("left", "right"))
+        patches = [
+            _like(self._spool[p], self.row[a:b], arrays[a:b], attrs)
+            for p, a, b in zip(kept, first, last, strict=True)
+        ]
+        return patches[0] if self._lone else Spool(patches)
 
-    def waveforms(self):
+    def waveforms(self) -> Patch | Spool:
         """The lanes as waveforms, in the kind of input (`like()`): without
-        what `take()` left out, and traces split at gaps."""
+        what `take()` left out."""
         return self.like([self.samples(k) for k in range(len(self))])
 
-    def pieces(self, pieces: Iterable[Piece]):
+    def pieces(self, pieces: Iterable[Piece]) -> Patch | Spool:
         """Stretches of the lanes in the kind of input (`like()`): for each
         patch one with those of its lanes that have the same times."""
         groups: dict[tuple, list[Piece]] = {}
@@ -315,13 +304,50 @@ class Lanes:
             place = int(self.patch[piece.lane]), piece.first, piece.count
             key = (*place, time, float(self.rate[at[0]]))
             groups.setdefault(key, []).append(piece)
-        return self._source.pieces(self, [groups[key] for key in sorted(groups)])
+        out = [self._piece(groups[key]) for key in sorted(groups)]
+        if not self._lone:
+            return Spool(out)
+        # (the lanes of one patch have its times, so there is one)
+        return out[0] if out else _like(self._spool[0], np.arange(0), [], {})
+
+    def _piece(self, pieces: list[Piece]) -> Patch:
+        """These stretches, of the same times, of one patch."""
+        of, rows = [x.lane for x in pieces], self.row[[x.lane for x in pieces]]
+        first, count = pieces[0].first, pieces[0].count
+        patch = whole = self._spool[int(self.patch[of[0]])]
+        if count < self.npts[of[0]]:
+            patch = patch.select(time=(first, first + count), samples=True)
+        if all(x.samples is None for x in pieces) and (np.diff(rows) == 1).all():
+            if len(rows) < _lane_count(whole):  # (the name may be that of an argument)
+                dim = next(d for d in patch.dims if d != "time")
+                span = int(rows[0]), int(rows[-1]) + 1
+                patch = Patch._of(patch._raw.select({dim: span}, True))
+            return patch
+        arrays = [
+            self.samples(x.lane)[first : first + count]
+            if x.samples is None
+            else x.samples
+            for x in pieces
+        ]
+        out = _like(patch, rows, arrays, {})
+        codes = self.codes(of)
+        codes["channel"] = np.array(
+            [x.channel or self.channel[x.lane] for x in pieces], dtype=object
+        )
+        coords = {n: (out.coords.dim_map[n], c) for n, c in out.coords.items()}
+        if timed := pieces[0].timed:
+            lane, at = timed
+            other = self._spool[int(self.patch[lane])]
+            other = other.select(time=(at, at + count), samples=True)
+            coords["time"] = ("time",), other.get_coord("time")
+        attrs = _recoded(coords, dict(out.attrs), codes)
+        return Patch(out.data, coords, out.dims, attrs)
 
     def cut(self, lane: int, first: int, count: int) -> Patch:
         """``count`` samples of a lane from sample ``first`` on, copied, as a
         patch of one channel: its labels are those of the lane along the
         dimension of the channels (``channel`` in a patch of time alone)."""
-        patch, row = self._source.spool[int(self.patch[lane])], int(self.row[lane])
+        patch, row = self._spool[int(self.patch[lane])], int(self.row[lane])
         (dim,) = [d for d in patch.dims if d != "time"] or ["channel"]
         where = {dim: (row, row + 1)} if dim in patch.dims else {}
         part = patch.select(time=(first, first + count), **where, samples=True)
@@ -363,7 +389,7 @@ class Lanes:
         out = []
         for p, row in zip(self.patch.tolist(), self.row.tolist(), strict=True):
             if p not in values:
-                patch = self._source.spool[p]
+                patch = self._spool[p]
                 on = patch.coords.dim_map.get(name, ("time",))
                 found = [] if "time" in on else patch.coords[name].values
                 found = np.atleast_1d(np.asarray(found))
@@ -389,7 +415,7 @@ class Lanes:
     def units(self, lanes) -> list[str]:
         """The units (``data_units``) that the patch of each of ``lanes``
         states, "" without."""
-        patches = (self._source.spool[p] for p in self.patch[lanes].tolist())
+        patches = (self._spool[p] for p in self.patch[lanes].tolist())
         return [str(patch.attrs.get("data_units") or "") for patch in patches]
 
     def check_units(self, lanes, units: tuple[str, ...], advice: str) -> None:
@@ -397,7 +423,7 @@ class Lanes:
         samples (``data_units``) that are none of ``units``; ``advice`` says
         what to do. A patch that states none passes."""
         for p, k in dict(zip(self.patch[lanes].tolist(), lanes, strict=True)).items():
-            stated = self._source.spool[p].attrs.get("data_units")
+            stated = self._spool[p].attrs.get("data_units")
             if stated and not any(_bindings.same_units(str(stated), u) for u in units):
                 raise ValueError(
                     f"stream: {self.ids[k]} is in {stated}, not in "
@@ -541,65 +567,6 @@ def _rows(patch: Patch, where: dict[str, tuple[int, int]]) -> np.ndarray:
     return data.reshape(math.prod(data.shape[:-1]), data.shape[-1])
 
 
-class _Patches:
-    """A spool the lanes are of, and whether it was given as one patch."""
-
-    def __init__(self, given):
-        self.lone = isinstance(given, Patch)
-        self.spool = spool(given)
-        #: The place of each patch in what was given.
-        self.places = np.arange(len(self.spool))
-
-    def like(self, lanes: Lanes, arrays, attrs: dict):
-        kept = [0] if self.lone else np.unique(lanes.patch).tolist()
-        first, last = (np.searchsorted(lanes.patch, kept, s) for s in ("left", "right"))
-        patches = [
-            _like(self.spool[p], lanes.row[a:b], arrays[a:b], attrs)
-            for p, a, b in zip(kept, first, last, strict=True)
-        ]
-        return patches[0] if self.lone else Spool(patches)
-
-    def pieces(self, lanes: Lanes, groups: list[list[Piece]]):
-        out = [self._piece(lanes, group) for group in groups]
-        if not self.lone:
-            return Spool(out)
-        # (the lanes of one patch have its times, so there is one)
-        return out[0] if out else _like(self.spool[0], np.arange(0), [], {})
-
-    def _piece(self, lanes: Lanes, pieces: list[Piece]) -> Patch:
-        """These stretches, of the same times, of one patch."""
-        of, rows = [x.lane for x in pieces], lanes.row[[x.lane for x in pieces]]
-        first, count = pieces[0].first, pieces[0].count
-        patch = whole = self.spool[int(lanes.patch[of[0]])]
-        if count < lanes.npts[of[0]]:
-            patch = patch.select(time=(first, first + count), samples=True)
-        if all(x.samples is None for x in pieces) and (np.diff(rows) == 1).all():
-            if len(rows) < _lane_count(whole):  # (the name may be that of an argument)
-                dim = next(d for d in patch.dims if d != "time")
-                span = int(rows[0]), int(rows[-1]) + 1
-                patch = Patch._of(patch._raw.select({dim: span}, True))
-            return patch
-        arrays = [
-            lanes.samples(x.lane)[first : first + count]
-            if x.samples is None
-            else x.samples
-            for x in pieces
-        ]
-        out = _like(patch, rows, arrays, {})
-        codes = lanes.codes(of)
-        codes["channel"] = np.array(
-            [x.channel or lanes.channel[x.lane] for x in pieces], dtype=object
-        )
-        coords = {n: (out.coords.dim_map[n], c) for n, c in out.coords.items()}
-        if timed := pieces[0].timed:
-            lane, at = timed
-            other = self.spool[int(lanes.patch[lane])]
-            other = other.select(time=(at, at + count), samples=True)
-            coords["time"] = ("time",), other.get_coord("time")
-        attrs = _recoded(coords, dict(out.attrs), codes)
-        return Patch(out.data, coords, out.dims, attrs)
-
-
 def _lane_count(patch: Patch) -> int:
     """The number of lanes of a patch."""
     return patch.size // max(patch.shape[patch.get_axis("time")], 1)
@@ -667,80 +634,7 @@ def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
     return Patch(data, coords, patch.dims, kept | given)
 
 
-class _Traces(_Patches):
-    """ObsPy traces without gaps, until seis has none: each a patch. With
-    ``components`` only the traces of those."""
-
-    def __init__(self, given, components: Collection[str] | None):
-        import obspy
-
-        self.lone = isinstance(given, obspy.Trace)
-        # (the text records of a log channel are no waveforms)
-        kept = [
-            (place, tr)
-            for place, whole in enumerate([given] if self.lone else given)
-            for tr in split_traces(whole)
-            if tr.data.dtype.kind not in "SU"
-            and (components is None or tr.stats.channel[-1:].upper() in components)
-        ]
-        self.traces = [tr for _, tr in kept]
-        self.spool = Spool(map(self._patch, self.traces))
-        self.places = np.array([place for place, _ in kept], dtype=np.int64)
-
-    @staticmethod
-    def _patch(trace) -> Patch:
-        try:
-            if trace.data.dtype.kind == "c":
-                raise ValueError(f"dtype {trace.data.dtype} is not supported")
-            return Patch.from_obspy(trace)
-        except ValueError as e:
-            why = str(e).removeprefix("from_obspy: ")
-            raise ValueError(f"stream: {trace.id} cannot be used: {why}") from None
-
-    def like(self, lanes: Lanes, arrays, attrs: dict):
-        from seis.waveform import Stream, Trace
-
-        kept = (self.traces[p] for p in lanes.patch)
-        out = [
-            Trace(data=x, header=tr.stats.copy())
-            for x, tr in zip(arrays, kept, strict=True)
-        ]
-        return out[0] if self.lone and len(out) == 1 else Stream(out)
-
-    def pieces(self, lanes: Lanes, groups: list[list[Piece]]):
-        from obspy import UTCDateTime
-
-        from seis.waveform import Stream, Trace
-
-        out = []
-        for lane, first, count, samples, channel, timed in chain(*groups):
-            of, at = timed or (lane, first)
-            if samples is None:
-                samples = lanes.samples(lane)[first : first + count]
-            header = self.traces[lanes.patch[lane]].stats
-            out.append(
-                Trace(data=samples, header=header).replace_stats(
-                    starttime=UTCDateTime(ns=int(lanes.times([at], [of])[0])),
-                    sampling_rate=float(lanes.rate[of]),
-                    channel=channel or header.channel,
-                )
-            )
-        return out[0] if self.lone and len(out) == 1 else Stream(out)
-
-
-def _are_traces(waveforms) -> bool:
-    """Whether these are ObsPy's: a trace, a stream or a list of traces."""
-    obspy = sys.modules.get("obspy")  # (without it there are none)
-    if obspy is None or isinstance(waveforms, obspy.Trace | obspy.Stream):
-        return obspy is not None
-    return isinstance(waveforms, list | tuple) and all(
-        isinstance(trace, obspy.Trace) for trace in waveforms
-    )
-
-
-def lanes(
-    waveforms, components: Collection[str] | None = None, *, lags: bool = False
-) -> Lanes:
+def lanes(waveforms, *, lags: bool = False) -> Lanes:
     """
     The lanes of waveforms.
 
@@ -748,24 +642,16 @@ def lanes(
     ----------
     waveforms : Patch, Spool or anything `seis.spool()` reads
         Patches of ``time`` and at most one other dimension, their times
-        evenly spaced. ObsPy's traces are split at gaps (masked samples).
-        The samples of files are read when `Lanes.data` or
+        evenly spaced. The samples of files are read when `Lanes.data` or
         `Lanes.samples()` is.
-    components : collection of str, optional
-        The components (last letters of channel codes, upper case) the caller
-        takes. ObsPy's traces of others are left out before they become
-        patches; patches have their lanes whatever their component.
     lags : bool, default False
         Take patches whose samples are at lags too: a ``time`` of numbers (s)
         or time differences or, in patches without it, the ``lag_time`` of
         `Patch.correlate()` with one source.
     """
-    if isinstance(waveforms, Iterable) and not hasattr(waveforms, "__getitem__"):
-        waveforms = list(waveforms)  # an iterator, a set or a dict's values
-    traces = _are_traces(waveforms)
-    source = _Traces(waveforms, components) if traces else _Patches(waveforms)
-    columns = _bindings.read_lanes(source.spool._raw, lags)
+    of = spool(waveforms)
+    columns = _bindings.read_lanes(of._raw, lags)
     grids = columns.pop("grids")
     for name in NSLC:
         columns[name] = columns[name].to_numpy(zero_copy_only=False)
-    return Lanes(columns, grids, source)
+    return Lanes(columns, grids, of, isinstance(waveforms, Patch))

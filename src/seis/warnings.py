@@ -104,7 +104,7 @@ class MissingRayWarning(SkippedWarning):
 
 class ModelDataSkippedWarning(SkippedWarning):
     """
-    Parts of a stream that a picking model (`seis.pick.model_pick()`) does
+    Parts of the waveforms that a picking model (`seis.pick.model_pick()`) does
     not annotate: fragments shorter than its window or misaligned, and
     overlapping traces of one channel that disagree.
     """
@@ -124,8 +124,10 @@ class ChannelSkippedWarning(SkippedWarning):
     `filterpicker()`, `baer()` and `model_pick()`, which pick by component, the
     last letter of the code; by `model_pick()` also those sampled at 2 Hz or
     less, and all but one instrument where a station has several at the same
-    time; and by `seis.waveform.rotate()` those without the other components at
-    the same times, or without an orientation.
+    time; by `seis.waveform.rotate()` those without the other components at
+    the same times, or without an orientation; and by `seis.spool()`, so by
+    every function of an ObsPy stream, log channels (text, or a sampling rate
+    of 0 Hz).
     """
 
 

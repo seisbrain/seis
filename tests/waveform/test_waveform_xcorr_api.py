@@ -17,7 +17,6 @@ from obspy.signal.cross_correlation import (
 )
 from waveform_helpers import RATE, dataset_with_waveforms, shifted_pair
 
-import seis
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.waveform as wf
@@ -48,7 +47,7 @@ def arrays(a, b, i1=300.0, i2=300.0, **kw):
 
 def bandpass(x, freqmin=1.0, freqmax=15.0):
     """``x`` (at `RATE`) through a zero-phase Butterworth bandpass."""
-    tr = seis.Trace(x, header={"sampling_rate": RATE})
+    tr = obspy.Trace(x, header={"sampling_rate": RATE})
     return tr.filter("bandpass", freqmin=freqmin, freqmax=freqmax, zerophase=True).data
 
 
@@ -127,9 +126,7 @@ def test_synthetic_catalog_dt_is_the_true_travel_time_difference():
 def test_synthetic_catalog_with_noise_and_filters():
     noisy, st, exact, _ = dataset_with_waveforms(noise=0.05)
     truth = catalog_differential_times(exact)
-    filtered = wf.from_obspy(st).filter(
-        "bandpass", freqmin=1.0, freqmax=10.0, zerophase=True
-    )
+    filtered = st.copy().filter("bandpass", freqmin=1.0, freqmax=10.0, zerophase=True)
     for stream, kw in ((st, {}), (filtered, {}), (st, {"combine": "best"})):
         out = wf.correlation_differential_times(noisy, stream, **kw)
         m = out.merge(truth, on=KEYS, suffixes=("", "_true"))

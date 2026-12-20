@@ -6,6 +6,7 @@ use std::path::Path;
 use dasrust::{Mseed, MseedEncoding, Patch, Result, Sac, Spool};
 use pyo3::prelude::*;
 
+use super::lanes::codes;
 use super::process::{choice, count};
 use crate::common::value_error;
 
@@ -19,6 +20,32 @@ enum Format {
 }
 
 impl PyWriter {
+    /// What dasrust lets pass, or says in the names of its own functions: a
+    /// SAC file holds one channel, and no channel code need be stated.
+    pub(super) fn check(&self, patch: &Patch, path: &Path) -> PyResult<()> {
+        if let Format::Mseed(_) = self.0 {
+            return Ok(());
+        }
+        let [.., channels] = codes(patch).map_err(value_error)?;
+        if channels.len() > 1 && !path.is_dir() {
+            return Err(value_error(format!(
+                "path: a SAC file holds one channel and the patch has {}; give a folder \
+                 that exists, for a file each",
+                channels.len()
+            )));
+        }
+        let name = "seed_channel";
+        let named =
+            patch.coordinates().any(|c| c.name() == name) || patch.attrs().get(name).is_some();
+        if !named && channels.iter().any(|code| !code.is_empty()) {
+            return Err(value_error(
+                "seed_channel: the file would lose the channel codes; give them this name, as \
+                 a coordinate along channel or an attr",
+            ));
+        }
+        Ok(())
+    }
+
     /// One file; or for SAC in a folder, a file for each channel.
     pub(super) fn patch(&self, patch: &Patch, path: &Path) -> Result<()> {
         match &self.0 {

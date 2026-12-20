@@ -111,7 +111,7 @@ pub(super) fn nanoseconds(seconds: f64) -> Option<i64> {
 pub(super) fn time_ns(seconds: f64) -> Result<i64> {
     let past = || {
         Error::coord(format!(
-            "{seconds} s lies outside the times that nanoseconds hold."
+            "{seconds:?} s lies outside the times that nanoseconds hold."
         ))
         .into()
     };

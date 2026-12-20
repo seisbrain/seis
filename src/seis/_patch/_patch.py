@@ -641,7 +641,7 @@ class Patch:
     def stft(
         self,
         taper_window: str = "hann",
-        overlap=(50.0, "percent"),
+        overlap=(50, "percent"),
         samples: bool = False,
         *,
         nfft=None,
@@ -774,7 +774,8 @@ class Patch:
         ----------
         samples : bool, default False
             Whether the sources are given by their positions along the
-            dimension and not by their labels.
+            dimension and not by their labels. The result then has the
+            positions for labels.
         lag_dim : str, optional
             The dimension to correlate along; a patch of more than two has
             to be told.
@@ -783,7 +784,9 @@ class Patch:
             that the correlation is between -1 and 1.
         **dim
             The dimension of the channels, and the sources to correlate with
-            along it: one label, a list of them, or None for all.
+            along it: one label, a list of them, or None for all. Give
+            labels that the dimension has: for another one the next channel
+            is taken, as in DASCore, and the result keeps the label given.
 
         Returns
         -------
@@ -1116,12 +1119,17 @@ class Patch:
             f"{d}: {n}" for d, n in zip(self.dims, self.shape, strict=True)
         )
         rows = [f"<seis.Patch ({shape}) {self.dtype}>"]
-        rows += [f"  {name}: {coord._summary()}" for name, coord in self.coords.items()]
+        rows += [
+            f"  {name}: {coord._summary()}"
+            for name, coord in self.coords.items()
+            if name[0] != "_"
+        ]
         hidden = ("history", "origin_id", "data_id")
         attrs = [
             f"{k}={v!r}"
             for k, v in self.attrs.items()
             if k not in hidden
+            and k[0] != "_"
             and v is not None
             and not (isinstance(v, str | tuple) and not v)
         ]
@@ -1146,4 +1154,8 @@ def _writer(file_format: str, file_version, options: dict) -> _bindings.Writer:
         raise ValueError(
             f"file_format: {file_format!r} is not one of {', '.join(formats)}"
         )
-    return make(None if file_version is None else int(file_version), **options)
+    if file_version is not None:
+        if not str(file_version).isdecimal():
+            raise ValueError(f"file_version: {file_version!r} is no version")
+        file_version = int(file_version)
+    return make(file_version, **options)

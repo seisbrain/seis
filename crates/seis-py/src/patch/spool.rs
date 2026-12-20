@@ -105,8 +105,8 @@ impl PySpool {
 
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
         let written = detach_serial(py, |_| writer.spool(&self.0, &path));
-        let one = "file_format: a SAC file holds one channel; write each patch to a folder, as \
-                   patch.write(\"folder\", \"SAC\")";
+        let one = "file_format: a SAC file holds one channel; write each patch to a folder of \
+                   its own, as patch.write(\"folder\", \"SAC\")";
         written.ok_or_else(|| value_error(one))?.map_err(raised)
     }
 

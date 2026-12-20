@@ -24,7 +24,7 @@ const CODES: [(&str, &str); 4] = [
 /// text or an integer: labels along the channels (a coordinate of the name,
 /// or `channel` where it holds text: its numbers are positions), one label
 /// along no dimension, or an attr, for every channel. "" without one.
-fn codes(patch: &Patch) -> Result<[Vec<String>; 4], String> {
+pub(super) fn codes(patch: &Patch) -> Result<[Vec<String>; 4], String> {
     let others = || {
         patch
             .dims()

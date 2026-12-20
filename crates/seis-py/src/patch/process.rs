@@ -318,6 +318,13 @@ impl PyStep {
     #[staticmethod]
     fn resample(dims: &Bound<'_, PyDict>, samples: bool) -> PyResult<PyStep> {
         let (dim, to) = only("resample", "time=0.02", dims)?;
+        let number = pair(&to).map_or_else(|| to.clone(), |(number, _)| number);
+        if matches!(
+            scalar_in(&number)?,
+            Some(Scalar::Float(0.0) | Scalar::Int(0))
+        ) {
+            return Err(value_error(format!("{dim}: there is no sampling of 0")));
+        }
         let to = amount(&dim, &to)?;
         let options = Resample::default().samples(samples);
         Ok(PyStep::new(move |p| p.resample(&dim, to.clone(), &options)))

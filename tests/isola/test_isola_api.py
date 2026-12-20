@@ -944,7 +944,7 @@ def test_patches_spools_and_files_give_the_same_tensor(tmp_path):
     want, channels = result(stream)
     assert np.linalg.norm(want - TRUTH) < 0.02 * np.linalg.norm(TRUTH)
     assert channels == [tr.id for tr in stream]
-    other = {"another event": stream, event.resource_id.id: patches}
+    other = {"another event": stream[:0], event.resource_id.id: patches}
     for given in (seis.spool(stream), patches, other):
         tensor, ids = result(given)
         np.testing.assert_array_equal(tensor, want)

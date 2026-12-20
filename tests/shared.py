@@ -28,6 +28,7 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.event import Catalog
 
+from seis.core import _lanes
 from seis.test.reference._programs import PROGRAMS, available_programs
 from seis.test.reference.pyocto import VERSION as PYOCTO_VERSION
 
@@ -610,3 +611,18 @@ def check_carried_arrivals(before, after, inventory) -> int:
             assert a.azimuth == pytest.approx(az)
             assert a.takeoff_angle is None and a.time_residual is None
     return relocated
+
+
+def in_parts_of(size: int, monkeypatch) -> list[int]:
+    """Makes `Lanes.parts()` give parts of this size, and returns a list that
+    gets the first lane of each."""
+    parts, count = _lanes.Lanes.parts, []
+
+    def counted(self):
+        for first, part in parts(self):
+            count.append(first)
+            yield first, part
+
+    monkeypatch.setattr(_lanes, "PART", size)
+    monkeypatch.setattr(_lanes.Lanes, "parts", counted)
+    return count

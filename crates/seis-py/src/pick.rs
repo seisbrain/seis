@@ -818,19 +818,26 @@ fn refine<'py>(
     }
     let Refine { before, after } = w;
     let rates = t.rates(&mut a)?;
+    let refined = |k: usize, i: usize| {
+        let r = seis_pick::error::rate(rates[i])?;
+        let (b, a) = (
+            samples("before", before, r, 0)?,
+            samples("after", after, r, 0)?,
+        );
+        let Ok(at) = usize::try_from(ix[k]) else {
+            return Ok(-1);
+        };
+        Ok(seis_pick::refine(&data[i], at, b, a)?.map_or(-1, |v| v as i64))
+    };
     let out = detach(py, || {
-        par_traces(n, |k| {
-            let i = tr[k] as usize;
-            let r = seis_pick::error::rate(rates[i])?;
-            let (b, a) = (
-                samples("before", before, r, 0)?,
-                samples("after", after, r, 0)?,
-            );
-            let Ok(at) = usize::try_from(ix[k]) else {
-                return Ok(-1);
-            };
-            Ok(seis_pick::refine(&data[i], at, b, a)?.map_or(-1, |v| v as i64))
-        })
+        let out: Vec<Result<i64, PickError>> = (0..n)
+            .into_par_iter()
+            .map(|k| {
+                let i = tr[k] as usize;
+                refined(k, i).map_err(|e| e.in_trace(i))
+            })
+            .collect();
+        out.into_iter().collect::<Result<Vec<i64>, _>>()
     })?
     .map_err(value_error)?;
     Ok(out.into_pyarray(py))

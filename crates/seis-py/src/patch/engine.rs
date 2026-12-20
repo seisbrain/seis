@@ -4,7 +4,7 @@
 //! several dimensions, their labels in place and their equality, and the
 //! number of the engine's threads (DASDAE/dasrust#35). The engine's API is
 //! not stable, so nothing outside this file names it, and both crates are
-//! pinned to one release.
+//! pinned to one revision.
 
 use std::ffi::c_void;
 use std::sync::Arc;

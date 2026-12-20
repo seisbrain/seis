@@ -238,6 +238,14 @@ def spool(obj) -> Spool:
     ObsPy or DASCore: miniSEED, SAC and the common DAS formats. Their
     samples are read when first used.
 
+    In a miniSEED file, records join into one patch where the next one
+    starts within half a sample of where the last one ends, as in ObsPy.
+    Files are not joined with one another; ``spool.chunk(time=None)`` does
+    that. Where the clock drifted by half a sample or more over a recording,
+    its first and last samples keep their recorded times and the step is
+    fitted between them, so the sampling rate differs a little from the one
+    the file states (the attr ``sample_rate``).
+
     Parameters
     ----------
     obj : path, Patch, obspy.Stream, obspy.Trace, dascore.Patch or dascore.BaseSpool

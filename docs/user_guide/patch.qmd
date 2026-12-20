@@ -87,7 +87,11 @@ joined[0]
 
 A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through ObsPy, `seis.spool(seis.read(path))`, or through DASCore, where it is installed: `seis.spool(dascore.spool(path))`. MiniSEED of some sampling rates (1/3, 1/60 or 1000/3 Hz, for example) needs ObsPy for now.
 
-Join a file's patches before you use them: one recording can be read as several, as miniSEED stores times to the microsecond and the samples of, say, 30 Hz data fall between them. `chunk(time=None)` closes gaps of up to 1.5 samples, as DASCore's does, and puts all samples on one even grid. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; clear it first: `seis.Spool(p.update_attrs(mseed_encoding=None) for p in spool)`.
+A continuous recording in a miniSEED file is one patch, as it is one trace in ObsPy: records join where the next one starts within half a sample of where the last one ends. A gap or a longer overlap starts a new patch. Where `mseed_encoding` or `mseed_record_length` changes within a recording, the patch has no such attr.
+
+The step between samples is that of the file, unless the digitizer's clock drifted by half a sample or more over the recording. The first and last samples then keep their recorded times and the step is fitted between them, so the sampling rate differs a little from the file's (`patch.attrs["sample_rate"]`): a clock that gains 1 ms every 100 samples at 100 Hz gives 100.1 Hz. ObsPy keeps the rate, and its last samples are late or early by the drift.
+
+Files are not joined with one another; `chunk(time=None)` does that. It closes gaps of up to 1.5 samples, as DASCore's does, and puts all samples on one even grid. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; clear it first: `seis.Spool(p.update_attrs(mseed_encoding=None) for p in spool)`.
 
 Join one station at a time (`spool.select(station="ANMO").chunk(time=None)`): the patches of different stations with one channel code do not join.
 

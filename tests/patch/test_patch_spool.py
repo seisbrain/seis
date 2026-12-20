@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import pickle
 
 import numpy as np
@@ -30,6 +31,59 @@ def stream():
         trace.stats.station = "FUR"
         trace.data = trace.data * 2
     return st + other
+
+
+def write_records(
+    path, starts, counts, rate=99.98, station="ABC", first=0, dtype="i4", **kwargs
+):
+    """
+    Add records to a miniSEED file, each with its own start (nanoseconds).
+
+    The samples count on from `first`.
+    """
+    with open(path, "ab") as file:
+        for start, count in zip(starts, counts, strict=True):
+            record = io.BytesIO()
+            header = {
+                "network": "XX",
+                "station": station,
+                "channel": "HHZ",
+                "sampling_rate": rate,
+                "starttime": obspy.UTCDateTime(ns=int(start)),
+            }
+            data = np.arange(first, first + count, dtype=dtype)
+            obspy.Trace(data, header).write(
+                record, "MSEED", **{"reclen": 512, "encoding": "STEIM2"} | kwargs
+            )
+            file.write(record.getvalue())
+            first += count
+
+
+def record_starts(counts, rate=99.98, first=1_700_000_000_123_456_000):
+    """The starts of the records of one recording, whole microseconds."""
+    at = np.cumsum([0, *counts[:-1]])
+    return [(first + round(int(k) * 1e9 / rate)) // 1000 * 1000 for k in at]
+
+
+def assert_reads_as_obspy(path, within=1000):
+    """
+    Each channel has ObsPy's traces: as many, and their times and samples.
+
+    The last sample's time may differ by `within` nanoseconds. Returns the
+    spool.
+    """
+    spool = seis.spool(path)
+
+    def order(trace):
+        return trace.id, trace.stats.starttime, trace.stats.npts
+
+    found = sorted(spool.to_obspy(), key=order)
+    for a, b in zip(found, sorted(obspy.read(path), key=order), strict=True):
+        assert a.id == b.id
+        assert a.stats.starttime == b.stats.starttime
+        assert abs(a.stats.endtime.ns - b.stats.endtime.ns) <= within
+        np.testing.assert_array_equal(a.data, b.data)
+    return spool
 
 
 class TestContainer:
@@ -286,6 +340,133 @@ class TestFiles:
         (tmp_path / "text.txt").write_text("not a waveform")
         with pytest.raises(se.FormatError, match=r"text\.txt"):
             seis.spool(tmp_path / "text.txt")
+
+
+class TestRecords:
+    """The records of one recording are one patch, as ObsPy joins them."""
+
+    @pytest.mark.parametrize("rate", [99.98, 33.3, 18.2, 1024, 30, 100])
+    @pytest.mark.parametrize("length", [512, 4096])
+    def test_one_recording_is_one_patch(self, tmp_path, rate, length):
+        path = tmp_path / "day.mseed"
+        counts = [50, 97, 120, 101, 64, 88, 93] * 5
+        write_records(path, record_starts(counts, rate), counts, rate, reclen=length)
+        (patch,) = assert_reads_as_obspy(path)
+        assert patch.shape == (1, sum(counts))
+        assert patch.to_obspy()[0].stats.sampling_rate == rate
+        assert not seis.spool(path)[0]._raw.is_loaded
+
+    @pytest.mark.parametrize(("early", "rate"), [(90, 100.0), (1000, 100.098)])
+    def test_a_clock_that_drifts(self, tmp_path, early, rate):
+        """
+        Each record starts some microseconds early.
+
+        The step stays that of the file until the drift is half a sample.
+        Beyond it is fitted between the first and last samples, which keep
+        their recorded times, where ObsPy's last sample is late by the drift.
+        """
+        path = tmp_path / "day.mseed"
+        counts = [100] * 50
+        starts = record_starts(counts, 100)
+        starts = [t - 1000 * early * k for k, t in enumerate(starts)]
+        write_records(path, starts, counts, 100)
+        fitted = rate != 100
+        drift = 49 * early * 1000 if fitted else 0
+        (patch,) = assert_reads_as_obspy(path, within=drift)
+        times = patch.get_coord("time").values.astype("i8")
+        assert times[0] == starts[0]
+        assert (times[-1] == starts[-1] + 99 * 10_000_000) == fitted
+        assert patch.to_obspy()[0].stats.sampling_rate == pytest.approx(rate, abs=1e-4)
+        assert patch.attrs["sample_rate"] == 100
+
+    @pytest.mark.parametrize("off", [-0.49, -0.1, 0.1, 0.49])
+    def test_less_than_half_a_sample_joins(self, tmp_path, off):
+        path = tmp_path / "day.mseed"
+        starts = np.array(record_starts([100] * 4, 100))
+        starts[2:] += round(off * 1e7)
+        write_records(path, starts, [100] * 4, 100)
+        assert len(assert_reads_as_obspy(path, within=5_000_000)) == 1
+
+    @pytest.mark.parametrize("off", [-150, -3, -1, -0.51, 0.51, 1, 1.4, 20])
+    def test_gaps_and_overlaps_stay(self, tmp_path, off):
+        """With every sample, where `chunk` keeps those of an overlap once."""
+        path = tmp_path / "day.mseed"
+        starts = np.array(record_starts([100] * 4, 100))
+        starts[2:] += round(off * 1e7)
+        write_records(path, starts, [100] * 4, 100)
+        spool = assert_reads_as_obspy(path)
+        assert [p.shape for p in spool] == [(1, 200)] * 2
+
+    def test_stations(self, tmp_path):
+        """Those whose records go side by side share a patch, others not."""
+        path = tmp_path / "day.mseed"
+        counts = [100, 70, 90] * 4
+        for station, late in (("ABC", 0), ("DEF", 0), ("GHI", 3_000)):
+            starts = [t + late for t in record_starts(counts)]
+            write_records(path, starts, counts, station=station)
+        spool = assert_reads_as_obspy(path)
+        stations = [p.get_array("station").to_pylist() for p in spool]
+        assert stations == [["ABC", "DEF"], ["GHI"]]
+
+    def test_a_station_that_stops(self, tmp_path):
+        """The other one goes on through the patch the two share."""
+        path = tmp_path / "day.mseed"
+        counts = [100] * 6
+        starts = record_starts(counts)
+        write_records(path, starts, counts, station="ABC")
+        write_records(path, starts[:2], counts[:2], station="DEFGH")
+        write_records(path, starts[4:], counts[4:], station="DEFGH")
+        spool = assert_reads_as_obspy(path)
+        assert sorted(p.shape for p in spool) == [(1, 200), (1, 200), (1, 600)]
+
+    def test_records_out_of_order(self, tmp_path):
+        """One patch, in order of time, where ObsPy has a trace for each run."""
+        path = tmp_path / "day.mseed"
+        counts = [100] * 6
+        starts = record_starts(counts)
+        order = [3, 4, 5, 0, 1, 2]
+        write_records(path, [starts[k] for k in order], counts)
+        assert len(obspy.read(path)) == 2
+        (patch,) = seis.spool(path)
+        np.testing.assert_array_equal(
+            patch.data[0], np.r_[np.arange(300, 600), np.arange(300)]
+        )
+
+    @pytest.mark.parametrize(
+        ("attr", "changed"),
+        [
+            ("mseed_encoding", {"encoding": "STEIM1"}),
+            ("mseed_record_length", {"reclen": 4096}),
+        ],
+    )
+    def test_a_digitizer_set_anew(self, tmp_path, attr, changed):
+        """Joined, without the attr that changed."""
+        path = tmp_path / "day.mseed"
+        counts = [100] * 6
+        starts = record_starts(counts)
+        write_records(path, starts[:3], counts[:3])
+        write_records(path, starts[3:], counts[3:], first=300, **changed)
+        (patch,) = assert_reads_as_obspy(path)
+        np.testing.assert_array_equal(patch.data[0], np.arange(600))
+        assert {"mseed_encoding", "mseed_record_length"} - set(patch.attrs) == {attr}
+        assert patch.get_array("station").to_pylist() == ["ABC"]
+
+    def test_samples_of_another_dtype_stay_apart(self, tmp_path):
+        path = tmp_path / "day.mseed"
+        counts = [100] * 6
+        starts = record_starts(counts)
+        write_records(path, starts[:3], counts[:3])
+        write_records(path, starts[3:], counts[3:], dtype="f4", encoding="FLOAT32")
+        spool = assert_reads_as_obspy(path)
+        assert [p.dtype for p in spool] == ["i4", "f4"]
+
+    def test_files_stay_apart(self, tmp_path):
+        paths = [tmp_path / "a.mseed", tmp_path / "b.mseed"]
+        counts = [100] * 6
+        starts = record_starts(counts)
+        write_records(paths[0], starts[:3], counts[:3])
+        write_records(paths[1], starts[3:], counts[3:])
+        assert [p.shape for p in seis.spool(paths)] == [(1, 300)] * 2
 
 
 class TestSpoolOf:

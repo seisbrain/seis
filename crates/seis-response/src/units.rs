@@ -166,7 +166,7 @@ mod tests {
             Some(Motion::Displacement)
         );
         assert_eq!(Unit::parse(Some("Pa")).kind, UnitKind::Other);
-        assert_eq!(Unit::parse(Some("counts")).kind, UnitKind::Other);
+        assert_eq!(Unit::parse(Some("counts")).kind, UnitKind::Counts);
         assert_eq!(Unit::parse(Some("furlong")).kind, UnitKind::Unknown);
         assert_eq!(Unit::parse(None), Unit::default());
         assert_eq!(Unit::parse(Some("V")).motion(), None);

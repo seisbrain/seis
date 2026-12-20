@@ -1473,7 +1473,7 @@ class TestOctoAssociator:
         ours = seis.Inventory.from_obspy(theirs)
         pd.testing.assert_frame_equal(assoc.inventory_to_df(ours), df)
         part = assoc.inventory_to_df(ours.select(channel="BHZ"))
-        assert part["id"].tolist() == ["XX.BBB."]
+        assert part["id"].tolist() == ["XX.AAA.", "XX.BBB."]  # (AAA had none)
 
     @pytest.mark.parametrize("form", ["dataset", "frame", "file", "pair"])
     def test_models_are_pyoctos(self, case, form, tmp_path):

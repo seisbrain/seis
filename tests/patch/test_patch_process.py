@@ -425,6 +425,16 @@ class TestRemoveResponse:
         assert one.dims == ("time",)
         np.testing.assert_array_equal(one.data, out.data[1])
 
+    def test_codes_are_found_as_functions_find_them(self):
+        """In `channel` where it holds text, and in a label of no dimension."""
+        patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
+        codes = {"channel": ["EHZ", "EHN", "EHE"], "station": ((), np.array(["RJOB"]))}
+        coords = {"time": patch.get_coord("time"), **codes}
+        other = seis.Patch(patch.data, coords, patch.dims, {"network": "BW"})
+        np.testing.assert_array_equal(
+            other.remove_response(inventory).data, patch.remove_response(inventory).data
+        )
+
     def test_options(self):
         patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
         stream = seis.waveform.from_obspy(obspy.read())

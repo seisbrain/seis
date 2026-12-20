@@ -6,11 +6,13 @@ from __future__ import annotations
 import warnings
 
 import numpy as np
+import pandas as pd
 import pytest
 import xarray as xr
 from obspy import Stream
 from source_helpers import FC, T_STAR, dataset, s_spectra
 
+import seis
 from seis import source
 from seis.core import tables as T
 from seis.core import to_obspy
@@ -237,14 +239,16 @@ def test_clipped_traces():
     nan = Trace(np.full(100, np.nan), d.stream[0].stats)
     table = source.clipped_traces(Stream([dead, nan]))
     assert table.flat_samples.tolist() == [0, 0] and not table.clipped.any()
-    # one row per trace, in order, a gappy trace's samples outside its gaps
+    # one row per stretch, in order: a gappy trace is split at its gaps
     gappy = _clipped(d.stream, "S001")[3]
     mask = np.zeros(len(gappy.data), dtype=bool)
-    mask[:5] = True
+    mask[5:9] = True
     gappy = Trace(np.ma.masked_array(gappy.data, mask=mask), gappy.stats)
     table = source.clipped_traces(Stream([gappy, d.stream[0]]))
-    assert table.station.tolist() == ["S001", d.stream[0].stats.station]
-    assert table.clipped.tolist() == [True, False]
+    assert table.station.tolist() == ["S001", "S001", d.stream[0].stats.station]
+    assert table.clipped.tolist() == [False, True, False]
+    later = (table.starttime[1] - table.starttime[0]).total_seconds()
+    assert later == pytest.approx(9 * gappy.stats.delta)
     with pytest.raises(ValueError, match="clip_samples"):
         source.clipped_traces(d.stream, clip_samples=-3)
 
@@ -453,24 +457,91 @@ def test_quiet_window_troughs_are_not_flat_tops():
 
 
 def test_gaps_end_plateaus():
-    """A run never crosses a gap, masked or NaN: a noisy plateau split
-    by one is judged in pieces, where its samples closed up (the gap
-    compressed away) would be one plateau again."""
+    """A run never crosses a gap (NaN): a noisy plateau split by one is
+    judged in pieces, where its samples closed up (the gap compressed
+    away) would be one plateau again."""
     plateau = np.tile([1000.0, 998, 999, 1001, 1000], 2)
     x = np.r_[np.arange(30.0), plateau, np.arange(29.0, -1.0, -1.0)]
     assert core._flat_samples(x) == 10
     gap = np.arange(x.size) == 35
     assert core._flat_samples(np.where(gap, np.nan, x)) == 2  # the two 1001s
-    assert core._flat_samples(x, gap) == 2
     assert core._flat_samples(x[~gap]) == 9
     trace = Trace(np.ma.masked_array(x, mask=gap), header=dict(sampling_rate=100.0))
-    assert source.clipped_traces(trace, clip_samples=3).flat_samples.iloc[0] == 2
+    table = source.clipped_traces(trace, clip_samples=3)
+    assert table.flat_samples.tolist() == [1, 1]  # a 1001 on each side
     # the plateaus of a clipped record with a gap now and then still count
     rng = np.random.default_rng(2)
     hard = np.clip(4000 * np.sin(2 * np.pi * np.arange(600) / 100.0), -1000, 1000)
     noisy = np.round(hard + rng.normal(0, 5, hard.size))
-    gappy = np.ma.masked_array(noisy, mask=np.arange(600) % 50 == 0)
-    assert core._flat_samples(gappy.data, gappy.mask) > 10
+    gappy = np.where(np.arange(600) % 50 == 0, np.nan, noisy)
+    assert core._flat_samples(gappy) > 10
+
+
+def _gap(x, start: int, stop: int) -> Trace:
+    mask = np.zeros(len(x), dtype=bool)
+    mask[start:stop] = True
+    header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0)
+    return Trace(np.ma.masked_array(x, mask=mask), header=header)
+
+
+def _clips(stream) -> list[tuple[int, bool]]:
+    """The flat samples and the verdict of each record, the same from ObsPy's
+    traces and from patches."""
+    table = source.clipped_traces(stream)
+    spool = seis.spool(Stream(stream).split())
+    pd.testing.assert_frame_equal(source.clipped_traces(spool), table)
+    return list(zip(table.flat_samples, table.clipped, strict=True))
+
+
+def test_full_scale_belongs_to_the_channel():
+    """A stretch is judged at the extremes of all the records of its
+    channel."""
+    t = np.arange(6000) / 100.0
+    event = 5e4 * np.sin(2 * np.pi * 3 * (t - 30)) * np.exp(-(t - 30) / 5) * (t >= 30)
+    for sd in (0.4, 0.7, 1.0):
+        # quiet noise before a gap sits at its own extreme for many samples
+        noise = np.random.default_rng(2).normal(0, sd, 6000)
+        gappy = _gap(np.round(event + noise), 2800, 2900)
+        quiet, loud = Stream([gappy]).split()
+        assert core._flat_samples(quiet.data) >= 10
+        assert not any(clipped for _, clipped in _clips([gappy]))
+        # alone, without codes, or of another channel, it is judged by itself
+        assert _clips([quiet])[0][1]
+        other = loud.replace_stats(channel="HHN")
+        assert [clipped for _, clipped in _clips([quiet, other])] == [True, False]
+        blank = [
+            tr.replace_stats(network="", station="", channel="") for tr in (quiet, loud)
+        ]
+        assert [clipped for _, clipped in _clips(blank)] == [True, False]
+
+
+def test_a_gap_divides_a_flat_top():
+    """The samples at full scale on both sides of a gap count in both
+    records."""
+    t = np.arange(6000) / 100.0
+    x = np.round(5e4 * np.sin(2 * np.pi * 0.5 * t) * np.exp(-(((t - 30) / 8) ** 2)))
+    x += np.random.default_rng(3).integers(-3, 4, 6000)
+    for sign in (1, -1):
+        y = sign * x
+        y[3040:3067] = sign * 8388607.0
+        gappy = _gap(y, 3047, 3060)  # seven samples on each side
+        assert _clips([gappy]) == [(14, True), (14, True)]
+        # in any order, and of three records the two beside the gap
+        first, last = Stream([gappy]).split()
+        before = Trace(x[:500], dict(network="XX", station="A", channel="HHZ"))
+        before = before.replace_stats(starttime=first.stats.starttime - 1000)
+        found = _clips([last, before, first])
+        assert found[::2] == [(14, True), (14, True)] and not found[1][1]
+        # an overlap is no gap
+        assert _clips([first, first.copy()]) == [(7, False), (7, False)]
+        # a record at full scale throughout is clipped, a dead one is not
+        mask = np.ones(len(y), dtype=bool)
+        for span in (slice(0, 3000), slice(3045, 3056), slice(3100, 6000)):
+            mask[span] = False
+        held = Trace(np.ma.masked_array(y, mask=mask), gappy.stats)
+        dead = Trace(np.zeros(50), gappy.stats).replace_stats(station="B")
+        assert _clips([held, dead])[1::2] == [(11, True), (0, False)]
+        assert not _clips([held])[0][1] and not _clips([held])[2][1]
 
 
 def test_half_cycle_searches_are_bounded(monkeypatch):

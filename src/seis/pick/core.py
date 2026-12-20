@@ -22,6 +22,7 @@ from seis.core._traces import rates as _rates
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.warnings import (
+    ChannelSkippedWarning,
     PickSkippedWarning,
     PickUncertaintyWarning,
     StationSkippedWarning,
@@ -108,10 +109,18 @@ def _array_traces(data) -> list[np.ndarray]:
 def _phased(stream, phases: Mapping[str, str | None] | None):
     """The lanes whose component (last letter of the channel code) is in
     the rule, with the phase hint of each ("" for a component mapped to
-    None or "", which is picked without a hint)."""
+    None or "", which is picked without a hint). One warning counts the
+    lanes without a channel code, unless the rule has the component ""."""
     rule = DEFAULTS["phases"] if phases is None else phases
     rule = {str(k).upper(): "" if v is None else str(v) for k, v in rule.items()}
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(stream, components={*rule, ""})
+    if "" not in rule and (unnamed := int(np.sum(lanes.channel == ""))):
+        _warn.warn(
+            ChannelSkippedWarning,
+            f"{unnamed} channel(s) left out: they have no channel code, which "
+            "gives the component to pick; give the patch the coordinate "
+            'seed_channel, or pick them with phases={"": "P"}',
+        )
     hints = [rule.get(channel[-1:].upper()) for channel in lanes.channel]
     kept = [k for k, hint in enumerate(hints) if hint is not None]
     return lanes.take(kept), [hints[k] for k in kept]
@@ -410,7 +419,8 @@ def trigger(
         as S, though a trigger cannot tell P from S: P arrivals on the
         horizontals then come out as S too. A component mapped to ``None``
         (or ``""``) is picked with an empty ``phase_hint``, for triggers
-        that are not phases: ``{"Z": None}``.
+        that are not phases: ``{"Z": None}``. The component ``""`` is that of
+        channels without a code.
     **params
         The method's parameters (``DEFAULTS[method]``).
 
@@ -422,6 +432,12 @@ def trigger(
         are on the trace's sample grid: sample ``(time - starttime) *
         sampling_rate``. For sample indices without a table, use
         `characteristic()` and `trigger_onset_arrays()`.
+
+    Warns
+    -----
+    ChannelSkippedWarning
+        For channels without a channel code, which are left out unless
+        ``phases`` has the component ``""``.
     """
     kw = _method_params(method, params, "trigger")
     kw.update(
@@ -808,7 +824,8 @@ def _stations(lanes: _lanes.Lanes) -> tuple[list[list[int]], list[str]]:
     """
     Three-component groups ``[z, h1, h2]``: each vertical lane with the
     horizontal ones of its instrument that overlap it most, and the names
-    of the instruments left out.
+    of the instruments left out. Refused where channels of one patch have
+    the same codes, which do not say which horizontals are a vertical's.
     """
 
     def overlap(a: int, b: int) -> int:  # (ns; negative: none)
@@ -827,6 +844,7 @@ def _stations(lanes: _lanes.Lanes) -> tuple[list[list[int]], list[str]]:
                 skipped.append(name)
             else:
                 complete.append([z, *h])
+    lanes.check_codes(sorted({k for group in complete for k in group}))
     return complete, skipped
 
 
@@ -862,6 +880,12 @@ def ar_aic(stream, **params) -> pd.DataFrame:
     pandas.DataFrame
         A pick table: a P pick on the vertical and an S pick on the horizontal
         with the larger amplitude, where found.
+
+    Raises
+    ------
+    ValueError
+        If several channels of one patch have the codes of a component
+        picked: the codes do not say which are of one instrument.
 
     Warns
     -----
@@ -1012,7 +1036,8 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
     Raises
     ------
     ValueError
-        If ``picks`` lacks a required column.
+        If ``picks`` lacks a required column, or several channels of one
+        patch have the codes of a trace that holds a pick.
 
     Warns
     -----
@@ -1284,6 +1309,12 @@ def polarity(
         ``"seis.pick.polarity pugh: p_up=0.981234 p_down=0.018766"``
         (a ``"sign"`` polarity written over one removes it). Picks not
         measured are unchanged. ``picks`` itself is not changed.
+
+    Raises
+    ------
+    ValueError
+        If several channels of one patch have the codes of a trace that
+        holds a pick.
 
     Warns
     -----

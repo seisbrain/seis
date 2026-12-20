@@ -21,7 +21,14 @@ SOURCE = make_source(n_events=3, n_stations=4)
 T0 = obspy.UTCDateTime("2024-01-01")
 T0_NS = np.datetime64(T0.ns, "ns")
 LAGS = {"lag_window": (10.0, 60.0), "zero_lag": "center"}
+SIDES = {"lag_window": (10.0, 60.0), "side": "both"}
 BAND = {"freqmin": 0.5, "freqmax": 2.0}
+DVV = [
+    ("stretching", BAND),
+    ("mwcs", {"window_length": 10.0, **BAND}),
+    ("wcc", {"window_length": 10.0}),
+    ("dtw", {"b": 10, "max_dvv": 0.02}),
+]
 
 
 def trace(data, code="XX.A..HHZ", rate=100.0, start=T0) -> obspy.Trace:
@@ -137,15 +144,7 @@ def test_a_patch_of_channels(name):
         same(function(given), want)
 
 
-@pytest.mark.parametrize(
-    ("method", "params"),
-    [
-        ("stretching", BAND),
-        ("mwcs", {"window_length": 10.0, **BAND}),
-        ("wcc", {"window_length": 10.0}),
-        ("dtw", {"b": 10, "max_dvv": 0.02}),
-    ],
-)
+@pytest.mark.parametrize(("method", "params"), DVV)
 def test_dvv(method, params):
     reference, current = examples.make_dvv_pair(
         dvv=[0.002, -0.001, 0.0], correlation=True, noise=0.1
@@ -399,13 +398,6 @@ class TestLags:
     """Patches whose samples are at lags: zero lag is where the label is 0."""
 
     TRUTH = (0.002, -0.001, 0.003)
-    WINDOW = {"lag_window": (10.0, 60.0), "side": "both"}
-    METHODS = (
-        ("stretching", BAND),
-        ("mwcs", {"window_length": 10.0, **BAND}),
-        ("wcc", {"window_length": 10.0}),
-        ("dtw", {"b": 10, "max_dvv": 0.02}),
-    )
 
     @pytest.fixture(scope="class")
     def correlated(self) -> tuple[seis.Patch, seis.Patch]:
@@ -449,14 +441,14 @@ class TestLags:
         return seis.Patch(patch.data[..., 0], {"time": coord}, dims)
 
     def measure(self, reference, current, **params):
-        return wf.stretching(reference, current, **self.WINDOW, **BAND, **params)
+        return wf.stretching(reference, current, **SIDES, **BAND, **params)
 
-    @pytest.mark.parametrize(("method", "params"), METHODS)
+    @pytest.mark.parametrize(("method", "params"), DVV)
     def test_correlate(self, correlated, method, params):
         """Straight from `Patch.correlate()`, and what the same samples give at
         times, with zero lag given."""
         function = getattr(wf, method)
-        got = function(*correlated, **self.WINDOW, **params)
+        got = function(*correlated, **SIDES, **params)
         np.testing.assert_allclose(got["dvv"], self.TRUTH, atol=6e-4)
         assert got["seed_id"].tolist() == ["XX.B..", "XX.C..", "XX.D.."]
         assert got["starttime"].dtype == "datetime64[ns]"
@@ -465,7 +457,7 @@ class TestLags:
         labels = correlated[0].get_coord("lag_time").values
         zero = -labels[0] / np.timedelta64(1, "s")
         times = map(self.at_times, correlated)
-        want = function(*times, zero_lag=zero, **self.WINDOW, **params)
+        want = function(*times, zero_lag=zero, **SIDES, **params)
         same(got.drop(columns="starttime"), want.drop(columns="starttime"))
 
     def test_kinds_of_labels(self, correlated):
@@ -514,7 +506,7 @@ class TestLags:
 
     def test_other_first_lags(self, correlated):
         """A row whose lags begin elsewhere is not measured."""
-        reference, current = correlated
+        reference, _ = correlated
         seconds = reference.get_coord("lag_time").values / np.timedelta64(1, "s")
         first = self.labelled(reference, seconds)
         given = [self.labelled(reference, seconds + by) for by in (0.0, 1e-5, 0.05)]

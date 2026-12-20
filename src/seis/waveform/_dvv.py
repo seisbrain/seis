@@ -301,14 +301,13 @@ def stretching(
         lag is where the label is 0.
     current : obspy.Stream, Patch or Spool
         The current waveforms, prepared like the reference; each must have
-        its sampling rate, number of samples and, of lags, first lag (others
-        get ``status`` 6).
-        A trace with gaps is split at them.
+        its sampling rate, number of samples and, at lags, first lag (others
+        get ``status`` 6). A trace with gaps is split at them.
     zero_lag : float or str, default 0
         Where zero lag is in every trace: the time after its start (s;
         0 for codas cut at their origin times), or ``"center"``, its
-        middle sample (a correlation function of symmetric lags). Not for
-        patches of lags, whose labels say it.
+        middle sample (a correlation function of symmetric lags). Refused
+        for patches at lags, whose labels say it.
     lag_window : tuple of float
         ``(min_lag, max_lag)``, the lags measured (s, ``0 <= min_lag <
         max_lag``), required: the coda after the direct waves, before the
@@ -333,11 +332,11 @@ def stretching(
     -------
     pandas.DataFrame
         One row per current trace (or part between gaps): ``seed_id``,
-        ``starttime`` (``datetime64[ns]``; NaT for lags), ``dvv`` (a fraction, positive for
-        faster waves), ``dvv_error`` (the rms error of Weaver et al., 2011, eq.
-        20, from ``cc``, the band and the lag window), ``cc`` (the correlation
-        coefficient at the best stretch) and ``status`` (`DVV_STATUS`); NaN
-        where ``status`` is not 0.
+        ``starttime`` (``datetime64[ns]``, NaT at lags), ``dvv`` (a fraction,
+        positive for faster waves), ``dvv_error`` (the rms error of Weaver et
+        al., 2011, eq. 20, from ``cc``, the band and the lag window), ``cc``
+        (the correlation coefficient at the best stretch) and ``status``
+        (`DVV_STATUS`); NaN where ``status`` is not 0.
 
     Warns
     -----

@@ -159,7 +159,10 @@ fn lag_grid(lags: &Coordinate<'_>) -> Result<Option<ExactGrid>, String> {
     if lags.kind() == LabelKind::Duration {
         return Ok(engine::exact_grid(lags.coord()));
     }
-    if let Some(units) = lags.units().filter(|u| !engine::same_units(Some(u), Some("s"))) {
+    if let Some(units) = lags
+        .units()
+        .filter(|u| !engine::same_units(Some(u), Some("s")))
+    {
         return Err(format!("its {} is in {units}, not in s", lags.name()));
     }
     let number = |label: dasrust::Result<Option<Label>>| match label {
@@ -201,7 +204,9 @@ impl Lanes {
         let (Some(npts), true) = (npts, others.len() < 2) else {
             let dims = patch.dims().join(", ");
             return Err(if correlated {
-                format!("correlations have one source and at most one other dimension, got ({dims})")
+                format!(
+                    "correlations have one source and at most one other dimension, got ({dims})"
+                )
             } else {
                 format!("waveforms have time and at most one other dimension, got ({dims})")
             });

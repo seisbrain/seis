@@ -33,6 +33,7 @@ from seis.warnings import (
     MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
+    SearchEdgeWarning,
     StationPositionWarning,
 )
 
@@ -610,6 +611,12 @@ def moment_tensors(
     IllConditionedWarning, PoorFitWarning
         For solutions above ``max_condition_number`` or below
         ``min_variance_reduction``; the solutions are kept.
+    SearchEdgeWarning
+        For solutions whose best trial source or time shift is at an end
+        of the search: the shallowest or deepest trial depth, the edge of
+        the grid (the farthest north, south, east or west of
+        ``trial_sources``), or the first or last time shift. The
+        solutions are kept.
 
     Notes
     -----
@@ -1054,8 +1061,8 @@ def _invert(
 
 def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
     """The new origin, magnitude and focal mechanism rows of one event's
-    solution, and its notes for an `IllConditionedWarning` and a
-    `PoorFitWarning` (None if not)."""
+    solution, and its notes for an `IllConditionedWarning`, a
+    `PoorFitWarning` and a `SearchEdgeWarning` (None if not)."""
     from seis import source
 
     p, s = out["best_point"], out["best_shift"]
@@ -1146,13 +1153,31 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         ),
         "comments": (text,),
     }
-    return origin_row, magnitude_row, mechanism_row, ill, poor
+    ends = _search_ends(points, p, out["shifts"], s)
+    bound = f"{origin.event_id} ({', '.join(ends)})" if ends else None
+    return origin_row, magnitude_row, mechanism_row, ill, poor, bound
+
+
+def _search_ends(points: pd.DataFrame, p: int, shifts, s: int) -> list[str]:
+    """The ends of the search that trial source ``p`` and time shift ``s``
+    are at; a search of one value has none."""
+    depth = points["depth"].to_numpy()
+    ends = []
+    if len(shifts) > 1 and s in (0, len(shifts) - 1):
+        ends.append(f"time shift {shifts[s]:g} s")
+    if depth.min() < depth.max() and depth[p] in (depth.min(), depth.max()):
+        ends.append(f"depth {depth[p]:g} m")
+    if points["edge"][p]:
+        ends.append("edge of the trial sources")
+    return ends
 
 
 def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
     `_event_rows()`."""
-    origin_rows, magnitude_rows, mechanism_rows, ill, poor = zip(*events, strict=True)
+    origin_rows, magnitude_rows, mechanism_rows, ill, poor, bound = zip(
+        *events, strict=True
+    )
     _warn.warn_events(
         IllConditionedWarning,
         f"with a condition number above {opts['max_condition_number']:g}",
@@ -1162,6 +1187,13 @@ def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
         PoorFitWarning,
         f"with a variance reduction below {opts['min_variance_reduction']:g}",
         [x for x in poor if x is not None],
+    )
+    _warn.warn_events(
+        SearchEdgeWarning,
+        "with the best solution at an end of the search, which bounds it: widen "
+        "the search (time_shift_min, time_shift_max, depths, horizontal_extent "
+        "or trial_sources)",
+        [x for x in bound if x is not None],
     )
     return {
         "origins": _new("origins", list(origin_rows)),

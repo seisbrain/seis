@@ -4,6 +4,7 @@ source, computed with a seis.greens store."""
 from __future__ import annotations
 
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import obspy
@@ -38,6 +39,7 @@ from seis.warnings import (
     MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
+    SearchEdgeWarning,
 )
 
 
@@ -363,6 +365,47 @@ def test_trial_grids_and_mapping_streams():
     out = run(catalog(), STATIONS, d.stream, trial_sources=points, n_samples=0)
     o = out[0].preferred_focal_mechanism().moment_tensor.derived_origin_id
     assert o.get_referred_object().depth == TRUE_DEPTH
+
+
+def test_best_solution_at_an_end_of_the_search():
+    """A `SearchEdgeWarning` names each end of the search that the best
+    solution is at: the true depth as the shallowest trial depth, the
+    true shift as the last one, the epicentre as the southernmost trial
+    source. A search of one value has no ends, and the true source inside
+    of all of them gives no warning."""
+
+    def edges(**kw) -> list[str]:
+        kw = dict(n_samples=0, n_bootstrap=0) | kw
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            run(catalog(), STATIONS, dataset().stream, **kw)
+        return [str(w.message) for w in caught if w.category is SearchEdgeWarning]
+
+    (message,) = edges(depths=DEPTHS[2:])
+    assert message.endswith("smi:local/isola-test/0 (depth 8000 m)")
+    (message,) = edges(time_shift_max=TRUE_SHIFT)
+    assert message.endswith("(time shift 1 s)")
+    north = pd.DataFrame(
+        {"latitude": [0.0, 0.005, 0.01], "longitude": 0.0, "depth": TRUE_DEPTH}
+    )
+    (message,) = edges(trial_sources=north)
+    assert message.endswith("(edge of the trial sources)")
+    (message,) = edges(depths=DEPTHS[:3], time_shift_min=TRUE_SHIFT)
+    assert message.endswith("(time shift 1 s, depth 8000 m)")
+    assert edges() == []
+    one = dict(time_shift_min=TRUE_SHIFT, time_shift_max=TRUE_SHIFT)
+    assert edges(depths=[TRUE_DEPTH], **one) == []
+    around = pd.concat([north, north.assign(latitude=-0.005)])
+    assert edges(trial_sources=around) == []
+    # the edge of a grid, and of sources on both sides of 180 degrees
+    grid = isola._catalog.trial_sources(
+        SimpleNamespace(latitude=60.0, longitude=20.0), None, [1e3, 2e3], 1e3, 2e3
+    )
+    edge = grid["edge"].to_numpy().reshape(5, 5, 2)
+    assert not edge[1:-1, 1:-1].any() and edge.sum() == 2 * 16
+    lon = pd.DataFrame({"latitude": 0.0, "longitude": [179.0, -180.0, -179.0]})
+    table = isola._catalog.check_trial_sources(lon.assign(depth=1e3))
+    assert table["edge"].tolist() == [True, False, True]
 
 
 def test_store_from_the_velocity_model():

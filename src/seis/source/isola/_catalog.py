@@ -123,7 +123,8 @@ def trial_sources(
     level; the origin's depth plus `DEPTH_OFFSETS` if None) under every
     node of a square of half-width ``extent`` and spacing ``spacing`` (m)
     centred on the epicentre, the nodes ordered south to north, then
-    west to east, each with its depths in increasing order.
+    west to east, each with its depths in increasing order. ``edge`` is
+    whether a node is on the edge of the square (none of a single node).
     """
     if trial is not None:
         return trial
@@ -137,11 +138,13 @@ def trial_sources(
     lat, lon = proj.to_latlon(x.ravel(), y.ravel())
     lat[(x.ravel() == 0) & (y.ravel() == 0)] = origin.latitude
     lon[(x.ravel() == 0) & (y.ravel() == 0)] = origin.longitude
+    edge = (n > 0) & (np.maximum(abs(x), abs(y)) == axis[-1]).ravel()
     return pd.DataFrame(
         {
             "latitude": np.repeat(lat, len(depths)),
             "longitude": np.repeat(lon, len(depths)),
             "depth": np.tile(depths, len(lat)),
+            "edge": np.repeat(edge, len(depths)),
         }
     )
 
@@ -151,8 +154,9 @@ DEPTH_OFFSETS = 1000.0 * np.arange(-5.0, 6.0)
 
 
 def check_trial_sources(trial) -> pd.DataFrame | None:
-    """``trial_sources`` as float columns latitude, longitude, depth, or
-    None; ``ValueError`` for a bad table."""
+    """``trial_sources`` as float columns latitude, longitude, depth and
+    ``edge``, whether a source is the farthest north, south, east or west
+    of several, or None; ``ValueError`` for a bad table."""
     if trial is None:
         return None
     if not isinstance(trial, pd.DataFrame):
@@ -170,6 +174,12 @@ def check_trial_sources(trial) -> pd.DataFrame | None:
     )
     if not len(out) or not np.isfinite(out.to_numpy()).all():
         raise ValueError("trial_sources must have rows of finite values")
+    lon = out["longitude"]
+    # (the longitudes around the first one, for sources across 180 degrees)
+    at = out[["latitude"]].assign(longitude=(lon - lon[0] + 180.0) % 360.0)
+    out["edge"] = (((at == at.min()) | (at == at.max())) & (at.min() < at.max())).any(
+        axis=1
+    )
     return out
 
 

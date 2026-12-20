@@ -299,8 +299,10 @@ class QualityWarning(SeisWarning):
 
 class SearchEdgeWarning(QualityWarning):
     """
-    Events whose maximum-likelihood hypocentre is on an edge of NonLinLoc's
-    search grid, the top especially: the grid, not the data, bounds them.
+    Events whose best solution is at an end of the search, which bounds it
+    instead of the data: NonLinLoc's maximum-likelihood hypocentre on an
+    edge of the search grid, the top especially, or ISOLA's best trial
+    source or time shift.
     """
 
 

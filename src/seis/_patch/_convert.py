@@ -12,7 +12,7 @@ from seis._seis import patch as _bindings
 
 #: ObsPy's name of each code and the coordinate that holds it, as the
 #: readers of miniSEED and SAC name them.
-_CODES = {
+CODES = {
     "network": "network",
     "station": "station",
     "location": "location",
@@ -129,31 +129,45 @@ def from_xarray(cls, array):
     return cls(_kept(array.values), coords, array.dims, attrs)
 
 
-def to_obspy(patch):
-    obspy = import_obspy()
-    others = [dim for dim in patch.dims if dim != "time"]
+def channels(patch, what: str):
+    """The samples of a patch as one row for each channel, the codes of each
+    row by ObsPy's names, and the evenly sampled time. ``what`` asks, in
+    errors."""
+    others = tuple(dim for dim in patch.dims if dim != "time")
     if "time" not in patch.dims or len(others) > 1:
         raise ValueError(
-            f"to_obspy: the patch has dimensions {patch.dims}; a stream has time and "
-            "at most one other"
+            f"{what}: the patch has dimensions {patch.dims}, not time and at most "
+            "one other"
         )
     time = patch.get_coord("time")
     if time.step_exact is None and len(time) < 2:
         raise ValueError(
-            f"to_obspy: {len(time)} samples along time give no sampling rate"
+            f"{what}: {len(time)} samples along time give no sampling rate"
         )
-    if time.step_exact is None or (len(time) and time.dtype.kind != "M"):
-        raise ValueError("to_obspy: the time of the patch is not evenly sampled")
+    if len(time) and time.dtype.kind != "M":
+        raise ValueError(f"{what}: the times of the patch are numbers, not dates")
+    if time.step_exact is None:
+        raise ValueError(f"{what}: the time of the patch is not evenly sampled")
     if time.step_exact <= 0:
-        raise ValueError("to_obspy: the times of the patch decrease")
-    header = {"sampling_rate": float(1 / time.step_exact)}
-    if len(time):
-        header["starttime"] = obspy.UTCDateTime(ns=int(time.values[0].astype("i8")))
+        raise ValueError(f"{what}: the times of the patch decrease")
     rows = np.atleast_2d(patch.transpose(..., "time").data)
-    header |= _bindings.read_codes(patch._raw)
-    for dim in others:  # what tells the traces apart where no code does
+    return rows, _bindings.read_codes(patch._raw), time
+
+
+def start(time):
+    """The first of these times, as ObsPy's."""
+    return import_obspy().UTCDateTime(ns=int(time.values[0].astype("i8")))
+
+
+def to_obspy(patch):
+    obspy = import_obspy()
+    rows, header, time = channels(patch, "to_obspy")
+    header["sampling_rate"] = float(1 / time.step_exact)
+    if len(time):
+        header["starttime"] = start(time)
+    for dim in patch.dims:  # what tells the traces apart where no code does
         coord = patch.coords[dim]
-        if dim in header or coord._raw.is_blank:
+        if dim == "time" or dim in header or coord._raw.is_blank:
             continue
         labels = coord.values
         if dim == "distance":
@@ -210,7 +224,7 @@ def from_obspy(cls, obj):
         "time": _of_grid(time, "<M8[ns]", None),
         "source_id": ("channel", [_source_id(trace.stats) for trace in traces]),
     }
-    for code, name in _CODES.items():
+    for code, name in CODES.items():
         coords[name] = ("channel", [trace.stats[code] for trace in traces])
     # as the miniSEED reader tags a patch
     tag = ".".join((first.network, first.location, first.channel))

@@ -92,7 +92,7 @@ class Spool:
             (``NET.STA.LOC.CHA``), ``network``, ``station``, ``location``,
             ``channel``, ``sampling_rate`` (Hz), ``starttime`` (of its first
             sample, ``datetime64[ns]``), ``endtime`` (of its last),
-            ``channels`` (how many the row stands for: 1 with codes of its
+            ``n_channels`` (how many the row stands for: 1 with codes of its
             own), ``n_records`` (the patches it is in) and ``n_samples`` (in
             all, of each channel).
 

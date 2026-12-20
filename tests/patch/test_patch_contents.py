@@ -14,7 +14,7 @@ import seis
 
 T0 = obspy.UTCDateTime("2024-01-01T00:00:00.25")
 CODES = ["seed_id", "network", "station", "location", "channel", "sampling_rate"]
-COUNTS = ["channels", "n_records", "n_samples"]
+COUNTS = ["n_channels", "n_records", "n_samples"]
 
 
 def trace(n, start=0.0, code="XX.A..HHZ", rate=100.0) -> obspy.Trace:

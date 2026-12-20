@@ -59,19 +59,38 @@ class TestMseed:
         assert (stats.encoding, stats.record_length) == (encoding, length)
 
     def test_version_3(self, tmp_path):
-        """Holds nanoseconds, which version 2 refuses unless rounded."""
+        """Holds nanoseconds, where version 2 holds microseconds."""
         path = tmp_path / "a.mseed"
         patch = whole(start=START + np.timedelta64(1, "ns"))
-        with pytest.raises(ValueError, match="microsecond"):
-            patch.write(path, "MSEED")
-        assert not path.exists()
         for version in (3, "3"):
             patch.write(path, "MSEED", version, publication_version=4)
             (back,) = seis.spool(path)
             assert back.coords["time"] == patch.coords["time"]
             assert back.attrs["mseed_publication_version"] == 4
-        patch.write(path, "MSEED", round_times=True)
+        patch.write(path, "MSEED")
         assert seis.spool(path)[0].coords["time"] == whole().coords["time"]
+
+    def test_a_clock_that_drifted(self, tmp_path):
+        """30 parts in a million slow: a fifth of a sample after a minute."""
+        path, patch = tmp_path / "a.mseed", whole(n=40_000, step=0.0100003)
+        times = patch.get_array("time")
+        for version, off in ((2, 0.2), (3, 0.0)):
+            patch.write(path, "MSEED", version)
+            (back,) = seis.spool(path)
+            np.testing.assert_array_equal(back.data, patch.data)
+            late = np.abs(back.get_array("time") - times).max()
+            assert late <= off * np.timedelta64(10, "ms")
+
+    def test_records_that_touch_late(self, tmp_path):
+        """A tenth of a sample: read back, the later one would be early."""
+        path = tmp_path / "a.mseed"
+        late = START + np.timedelta64(1_001, "ms")
+        spool = seis.Spool([whole(), whole(start=late)])
+        with pytest.raises(ValueError, match="round_times"):
+            spool.write(path, "MSEED")
+        assert not path.exists()
+        spool.write(path, "MSEED", round_times=True)
+        assert [patch.shape for patch in seis.spool(path)] == [(2, 200)]
 
     def test_blank_codes(self, tmp_path):
         """Read back by seis as by ObsPy."""

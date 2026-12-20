@@ -295,10 +295,14 @@ class Patch(Processing):
 
         The file holds the samples, the times and the codes of the channels
         (``network``, ``station``, ``location``, ``seed_channel``), from the
-        coordinates or the attrs of these names, and no other. What the
-        format cannot hold as it is raises an error that says so, unless an
-        option rounds it. A file that is there is replaced, only once the new
-        one is complete.
+        coordinates or the attrs of these names, and no other. A sample is
+        written within a hundredth of a sampling interval of its time, or a
+        microsecond where that is more. What the format cannot hold so raises
+        an error that says so, unless an option rounds it. A file that is
+        there is replaced, only once the new one is complete.
+
+        The times of a clock that drifted are exact in version 3 of miniSEED;
+        read back from version 2, they can be up to a fifth of a sample off.
 
         Parameters
         ----------
@@ -319,8 +323,7 @@ class Patch(Processing):
             4096 by default) and ``publication_version``. For SAC
             ``round_samples=True``, to round to float32 what it does not
             hold. For both
-            ``round_times=True``, to round times that the version does not
-            hold.
+            ``round_times=True``, to write times up to half a sample off.
 
         Examples
         --------

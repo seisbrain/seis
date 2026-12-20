@@ -19,6 +19,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+from seis._patch import Patch
+
 CONVENTIONS = "seis-greens-1"
 """The conventions a store follows (`Store.manifest`)."""
 
@@ -704,7 +706,7 @@ class Store:
         receiver_depth: float | None = None,
         interpolation: str = "nearest",
         sampling_rate: float | None = None,
-    ):
+    ) -> Patch:
         """
         Return the basis traces at one point of a layered store.
 
@@ -722,10 +724,13 @@ class Store:
 
         Returns
         -------
-        seis.Stream
-            One trace per basis component the nodes all have (channel the
-            component name, e.g. ``ZSS``), displacement for a step source at
-            the origin time 1970-01-01, starting at the interpolated ``t0``.
+        seis.Patch
+            A ``(channel, time)`` patch with a channel per basis component
+            the nodes all have, labelled by its name (``ZSS``):
+            ``patch.select(channel="ZSS")``. The displacement for a step
+            source at the origin time 1970-01-01 (m per N·m for a moment
+            tensor's components, m per N for a force's), from the
+            interpolated ``t0``.
 
         Raises
         ------

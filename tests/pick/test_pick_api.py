@@ -313,8 +313,8 @@ def test_refine_arrays():
 
 
 def test_characteristic_kinds():
-    """A Stream gives a Stream, a Trace a Trace; arrays go through
-    characteristic_arrays, in the form they come."""
+    """A Stream gives a Stream, a Trace without gaps a Trace; arrays go
+    through characteristic_arrays, in the form they come."""
     x = onset_signal(5, n=2000, at=1500)
     st = Stream([trace("HHZ", x), trace("HHN", x * 2)])
     cf = ap.characteristic(st, "classic", sta=0.1, lta=1.0)
@@ -354,16 +354,15 @@ def test_characteristic_returns_seis_waveforms():
 
 def test_characteristic_errors():
     x = np.zeros(100)
-    for data in (x, [trace("HHZ", x)], None):
+    for data in (x, [x], None, 5):
         with pytest.raises(TypeError, match="characteristic_arrays"):
             ap.characteristic(data)
     # the former array call names its replacement
     with pytest.raises(TypeError, match="use characteristic_arrays"):
         ap.characteristic(x, "classic", sampling_rate=RATE)
-    # a fully masked trace checks its parameters as an empty trace does
-    for data in (np.zeros(0), np.ma.masked_all(10)):
-        with pytest.raises(ValueError, match="sta"):
-            ap.characteristic(trace("HHZ", data), "classic", sta=-2.0)
+    # windows are checked at the rate of a trace, an empty one too
+    with pytest.raises(ValueError, match="sta"):
+        ap.characteristic(trace("HHZ", np.zeros(0)), "classic", sta=-2.0)
     with pytest.raises(TypeError, match="sampling_rate"):
         ap.characteristic(Stream(), sampling_rate=1.0)
     with pytest.raises(ValueError, match="1-D or 2-D"):
@@ -390,44 +389,28 @@ def test_gaps_split_traces():
 
 
 @pytest.mark.parametrize("kind", [Trace, Stream])
-def test_characteristic_keeps_gaps(kind):
-    """A trace with gaps gives one masked trace with the same mask, its
-    parts computed on their own as those of Trace.split()."""
+def test_characteristic_splits_at_gaps(kind):
+    """A trace with gaps gives a trace for each part between them, each
+    computed on its own as those of Trace.split()."""
     x = onset_signal(6)
     masked = np.ma.masked_array(x, mask=np.zeros(len(x), bool))
     masked.mask[1000:1100] = True
     masked.mask[:3] = True
     tr = trace("HHZ", masked)
+    tr.stats.processing = ["filtered"]
     before = tr.copy()
     out = ap.characteristic(tr if kind is Trace else Stream([tr]), sta=0.1, lta=1.0)
-    assert isinstance(out, kind)
-    got = out if kind is Trace else out[0]
-    assert len(got.data) == len(x) and got.stats == tr.stats
-    np.testing.assert_array_equal(got.data.mask, masked.mask)
-    assert tr == before  # the input is unchanged
-    parts = ap.characteristic(Stream([tr]).split(), sta=0.1, lta=1.0)
-    assert len(parts) == 2
-    for part in parts:
-        start = round((part.stats.starttime - tr.stats.starttime) * RATE)
-        np.testing.assert_array_equal(
-            got.data.data[start : start + len(part.data)], part.data
-        )
-    # a fully masked trace gives a fully masked trace, a trace without
-    # masked samples a plain one
+    assert isinstance(out, Stream) and tr == before  # the input is unchanged
+    starts = [round((part.stats.starttime - T0) * RATE) for part in out]
+    assert starts == [3, 1100] and [len(part) for part in out] == [997, 4900]
+    for part, at in zip(out, starts, strict=True):
+        want = ap.characteristic_arrays(x[at : at + len(part)], RATE, sta=0.1, lta=1.0)
+        np.testing.assert_array_equal(part.data, want)
+    # a fully masked trace gives none, one without masked samples a trace
     blank = trace("HHZ", np.ma.masked_all(len(x)))
-    empty = ap.characteristic(blank)
-    assert isinstance(empty, Trace) and len(empty.data) == len(x)
-    assert np.ma.getmaskarray(empty.data).all()
+    assert len(ap.characteristic(blank)) == 0
     plain = ap.characteristic(trace("HHZ", np.ma.masked_array(x)))
-    assert not np.ma.isMaskedArray(plain.data)
-    # masked samples hold NaN: a trigger on the data ends at a gap, as
-    # trigger() on the split traces does, even with a threshold below 0
-    assert np.isnan(got.data.data[got.data.mask]).all()
-    on = ap.trigger_onset_arrays(got.data, RATE, on=2.0, off=-1.0)
-    whole = ap.trigger_onset_arrays(got.data.filled(0.0), RATE, on=2.0, off=-1.0)
-    assert np.all((on["end_index"] < 1000) | (on["index"] >= 1100))
-    assert np.any((whole["index"] < 1000) & (whole["end_index"] >= 1000))
-    assert not len(ap.trigger_onset_arrays(empty.data, RATE, on=0.0, off=0.0)["index"])
+    assert isinstance(plain, Trace) and not np.ma.isMaskedArray(plain.data)
     # only the samples between the gaps are converted: masked storage may
     # hold anything
     odd = np.ma.masked_array(x.astype(np.float32), mask=masked.mask.copy())
@@ -436,10 +419,8 @@ def test_characteristic_keeps_gaps(kind):
     want = ap.characteristic(trace("HHZ", masked.astype(np.float32)), sta=0.1, lta=1.0)
     with np.errstate(all="raise"):
         cf = ap.characteristic(trace("HHZ", odd), sta=0.1, lta=1.0)
-    np.testing.assert_array_equal(cf.data, want.data)
-    mixed = ap.characteristic(Stream([tr, blank, trace("HHE", x)]), sta=0.1, lta=1.0)
-    np.testing.assert_array_equal(mixed[0].data, got.data)
-    assert mixed[1].data.mask.all() and not np.ma.isMaskedArray(mixed[2].data)
+    for part, other in zip(cf, want, strict=True):
+        np.testing.assert_array_equal(part.data, other.data)
 
 
 def test_empty_inputs():

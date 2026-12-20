@@ -12,6 +12,8 @@ import obspy
 import pandas as pd
 from obspy.core.event import Catalog, Event, Origin, ResourceIdentifier
 
+import seis
+
 #: A three-layer crust over a half-space, with density and Q.
 MODEL = pd.DataFrame(
     {
@@ -94,9 +96,10 @@ def records(
     )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        st = greens.seismograms(
+        spool = greens.seismograms(
             store(), src, stations, quantity="velocity", sampling_rate=RATE, datum=0.0
         )
+    st = seis.Stream(spool.to_obspy())
     return st.trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
 
 

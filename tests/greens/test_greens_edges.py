@@ -81,9 +81,9 @@ def test_rate_runs_do_not_interleave():
     store = small_store(distances=[1000.0, 2000.0, 3000.0], sampling_rate=rates)
     assert len(store) == 3
     assert list(store.index["distance_min"]) == [1000.0, 2000.0, 3000.0]
-    st = store.traces(source_depth=3000.0, distance=2000.0, sampling_rate=25.0)
+    at = store.traces(source_depth=3000.0, distance=2000.0, sampling_rate=25.0)
     node = store.blocks()[1].sel(source_depth=3000.0, distance=2000.0)
-    np.testing.assert_array_equal(st[0].data, node.isel(receiver_depth=0, component=0))
+    np.testing.assert_array_equal(at.data, node.isel(receiver_depth=0))
 
 
 def test_stores_cannot_be_changed_through_their_parts():

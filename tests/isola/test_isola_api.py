@@ -6,6 +6,7 @@ from __future__ import annotations
 import warnings
 
 import numpy as np
+import obspy
 import pandas as pd
 import pytest
 from isola_helpers import (
@@ -27,6 +28,7 @@ from shared import slow
 import seis
 import seis.source.isola as isola
 from seis.core import tables as T
+from seis.core._lanes import lanes
 from seis.core.stations import channel_table
 from seis.warnings import (
     CoarseStoreWarning,
@@ -158,14 +160,17 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
         data = records(dc, source_time_function=shape, duration=duration)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            model = seis.greens.seismograms(
+            spool = seis.greens.seismograms(
                 dataset().store,
                 out[0],
                 STATIONS,
                 quantity="velocity",
                 sampling_rate=RATE,
                 datum=0.0,
-            ).trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
+            )
+        model = seis.Stream(spool.to_obspy()).trim(
+            T0 - 20, T0 + 200, pad=True, fill_value=0.0
+        )
         for a, b in zip(model, data, strict=True):
             assert a.stats.starttime == b.stats.starttime
             scale = np.abs(b.data).max()
@@ -483,9 +488,10 @@ def test_store_of_a_station_near_the_epicentre():
         duration=150.0,
     )
     src = greens.source(0.0, 0.0, TRUE_DEPTH, T0 + TRUE_SHIFT, moment_tensor=TRUTH)
-    stream = greens.seismograms(
+    spool = greens.seismograms(
         exact, src, stations, quantity="velocity", sampling_rate=2.0, datum=0.0
-    ).trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
+    )
+    stream = spool.to_obspy().trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
     kw = QUICK | dict(
         horizontal_spacing=1500.0,
         horizontal_extent=3000.0,
@@ -739,15 +745,12 @@ def test_records_need_one_rate_and_aligned_components():
 
 
 def test_catalog_helpers():
-    """A single trace is a stream; the default depths are the origin's
-    and 1 to 5 km above and below."""
+    """The default depths are the origin's and 1 to 5 km above and
+    below."""
     from types import SimpleNamespace
 
     from seis.source.isola import _catalog as C
 
-    tr = dataset().stream[0]
-    assert C.stream_for(tr, "x") == [tr]
-    assert C.stream_for({"y": tr}, "x") == []
     origin = SimpleNamespace(latitude=0.0, longitude=0.0, depth=8000.0)
     points = C.trial_sources(origin, None, None, 1000.0, 0.0)
     np.testing.assert_array_equal(points["depth"], 8000.0 + 1000.0 * np.arange(-5, 6))
@@ -761,7 +764,7 @@ def _records(traces, inventory, missing, split=None, **kw):
 
     return C.records(
         "x",
-        list(traces),
+        lanes(traces),
         StationLookup(inventory),
         None,
         T0.ns,
@@ -776,7 +779,7 @@ def _records(traces, inventory, missing, split=None, **kw):
         split_stations=[] if split is None else split,
         missing_noise=missing,
         short_noise=[],
-        **({"noise": False, "noise_duration": None} | kw),
+        **({"noise": False, "noise_duration": None, "motion": "velocity"} | kw),
     )
 
 
@@ -784,8 +787,6 @@ def test_noise_records():
     """The noise before the window: ``noise_duration``, else as much as
     the components and stations all have, from one to four windows; the
     last samples before each window, aligned."""
-    import obspy
-
     from seis.core.stations import StationLookup
     from seis.source.isola import _catalog as C
 
@@ -821,7 +822,7 @@ def test_noise_records():
         ]
         rec = C.records(
             "x",
-            traces,
+            lanes(traces),
             StationLookup(STATIONS.iloc[:3]),
             None,
             T0.ns,
@@ -833,6 +834,7 @@ def test_noise_records():
             noise_duration=noise_duration,
             datum=0.0,
             receiver_depth=None,
+            motion="velocity",
             missing_waveforms=[],
             missing_stations=[],
             split_stations=[],
@@ -922,6 +924,112 @@ def test_records_take_aligned_traces_at_one_position():
     assert (missing, split) == ([], ["XX.A (x)"])
     rows["latitude"] = inventory["latitude"].iloc[0]
     assert _records([z, n, e], rows, missing, split) is not None
+
+
+def test_patches_spools_and_files_give_the_same_tensor(tmp_path):
+    """A spool of single channels, patches of three, a mapping of event ids
+    to them and a miniSEED file, as the stream of the same records."""
+    stream = dataset().stream
+    stations = [stream.select(station=name) for name in STATIONS["station"]]
+    patches = seis.Spool([seis.Patch.from_obspy(st) for st in stations])
+    (event,) = cat = catalog()
+    path = tmp_path / "event.mseed"
+    stream.write(path, "MSEED")
+
+    def result(records):
+        out = run(cat, STATIONS, records, mode="deviatoric", n_samples=0)
+        fm = out[0].preferred_focal_mechanism()
+        return tensor_of(fm), [w.get_seed_string() for w in fm.waveform_id]
+
+    want, channels = result(stream)
+    assert np.linalg.norm(want - TRUTH) < 0.02 * np.linalg.norm(TRUTH)
+    assert channels == [tr.id for tr in stream]
+    other = {"another event": stream[:0], event.resource_id.id: patches}
+    # a log channel as obspy.read() gives it, and one of numbers: not read
+    stats = dict(network="XX", station="A", channel="LOG", sampling_rate=0.0)
+    logs = [obspy.Trace(np.array(x), stats) for x in ([b"a", b"b"], [1, 2])]
+    for given in (seis.spool(stream), patches, other, [*logs, *stream]):
+        tensor, ids = result(given)
+        np.testing.assert_array_equal(tensor, want)
+        assert ids == channels
+    # (the times of the file are those of its records, in microseconds)
+    (tensor, ids), (want, channels) = result(path), result(seis.read(path))
+    np.testing.assert_array_equal(tensor, want)
+    assert ids == channels
+
+
+def test_records_of_a_patch():
+    """The samples of each component, as float64 whatever the patch holds,
+    and where they start; a patch of one station's channels in any order."""
+    k = np.arange(420, dtype=np.int32)
+    step = np.timedelta64(500, "ms")
+    labels = {
+        "channel": [0, 1, 2],
+        "time": seis.get_coord(
+            start=np.datetime64(T0.ns, "ns") - 9 * step - np.timedelta64(200, "ms"),
+            step=step,
+            shape=len(k),
+        ),
+        **{
+            name: ("channel", [code] * 3)
+            for name, code in (("network", "XX"), ("station", "A"), ("location", ""))
+        },
+        "seed_channel": ("channel", ["HHE", "HHZ", "HHN"]),
+    }
+    patch = seis.Patch([k, 1000 + k, 2000 + k], labels, ("channel", "time"))
+    missing: list[str] = []
+    rec = _records(patch, STATIONS.iloc[:1], missing)
+    assert not missing
+    assert rec.channels == [("XX", "A", "", f"HH{c}") for c in "ZNE"]
+    assert rec.data.dtype == np.float64 and rec.sampling_rate == 2.0
+    # the first sample at or after the origin time, the tenth, 0.3 s after it
+    np.testing.assert_allclose(rec.start, [0.3], atol=1e-12)
+    first = np.array([1000.0, 2000.0, 0.0]) + 10
+    np.testing.assert_array_equal(rec.data[0], first[:, None] + np.arange(200))
+    # (of the units a patch states, and of codes that name one channel)
+    stated = patch.update_attrs(data_units="m/s")
+    assert _records(stated, STATIONS.iloc[:1], missing) is not None
+    for units, right, motion in (
+        ("m/s", "m", "displacement"),
+        ("m", "m/s", "velocity"),
+    ):
+        with pytest.raises(ValueError, match=rf"not in {right}: .*{motion}"):
+            _records(
+                patch.update_attrs(data_units=units),
+                STATIONS.iloc[:1],
+                missing,
+                motion=motion,
+            )
+    labels["seed_channel"] = ("channel", ["HHE", "HHZ", "HHZ"])
+    twice = seis.Patch(patch.data, labels, ("channel", "time"))
+    north = patch.select(seed_channel="HHN")
+    with pytest.raises(ValueError, match=r"codes XX\.A\.\.HHZ"):
+        _records([twice, north], STATIONS.iloc[:1], missing)
+
+
+def test_gaps_and_the_first_instrument():
+    """A gap (masked samples) ends a record: one in the window leaves the
+    station out, one before it does not; of two instruments, the one whose
+    Z, N or E comes first."""
+    inventory = STATIONS.iloc[:1]
+    z, n, e = dataset().stream.select(station="A")
+    origin = round((T0 - z.stats.starttime) * RATE)
+
+    def holed(tr, at):
+        data = np.ma.array(tr.data, mask=False)
+        data[at : at + 3] = np.ma.masked
+        return seis.Trace(data=data, header=tr.stats)
+
+    missing: list[str] = []
+    assert _records([holed(z, origin + 20), n, e], inventory, missing) is None
+    assert missing == ["XX.A (x)"]
+    missing.clear()
+    rec = _records([holed(z, origin - 20), n, e], inventory, missing)
+    assert not missing
+    np.testing.assert_array_equal(rec.data, _records([z, n, e], inventory, []).data)
+    codes = ["BH1", "HHZ", "HHN", "HHE", "BHZ", "BHN", "BHE"]
+    two = [z.replace_stats(channel=code) for code in codes]
+    assert [c for *_, c in _records(two, inventory, []).channels] == codes[1:4]
 
 
 def test_components_at_different_positions():

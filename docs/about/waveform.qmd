@@ -248,7 +248,7 @@ print(f"median error: catalog {(both.dt_ct - both.dt).abs().median() * 1e3:.1f} 
 | Walk | from the leaves, each merge within a cluster moves the cluster not holding the pair's first trace so that the most correlated measured pair across the two, `p` and `q`, ends with `time_shift[q] - time_shift[p]` equal to minus the delay of `q` behind `p` (its `lag`; Detex's `_updateLags`, after @harris2006, appendix B); the first pair in trace order on ties. It reads the stored pair lags: nothing is correlated twice |
 | Shifts | `time_shift`, between samples; each cluster's shifts average zero. `reference_time` is the origin less the shift |
 | `stack_cc` | each trace's correlation with the mean of the other traces of its cluster, lined up, each demeaned, at unit root mean square and at its nearest whole sample |
-| Windows | `trim_to` cuts from the sample nearest the reference time less `pre` (a tie to the later; `stats.window.offset` is the difference, within half a sample), `floor((pre + post) * rate + 0.5) + 1` samples, keeping the true times; times are exact to the nanosecond |
+| Windows | `trim_to` cuts from the sample nearest the reference time less `pre` (a tie to the later; the coordinate `offset` is the difference, within half a sample), `floor((pre + post) * rate + 0.5) + 1` samples, keeping the true times; times are exact to the nanosecond |
 
 Detex rounds its lags to whole samples, breaks ties between equal coefficients at random, pads whole traces with zeros, aligns a station's channels together and trims the aligned waveforms to a common length; the full list of differences, with tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-xcorr/PORTING.md). Detex itself was read, not run (it is Python 2-era code); the dendrogram is checked against SciPy and the pair lags against ObsPy (see Validation).
 
@@ -294,22 +294,19 @@ picks = pd.DataFrame(rows)  # a pick table; a Catalog works too
 ```
 
 ```{python}
-windows = wf.trim_to(st, picks, pre=2.0, post=6.0)
-filtered = windows.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
-clusters = wf.cluster(filtered, max_lag=0.2)
-pick_err = np.array([tr.stats.window.reference_time - at  # pick - true arrival
-                 for tr, at in zip(windows, arrival_times)])
-reference = np.array([obspy.UTCDateTime(ns=int(r)) - at
-                      for r, at in zip(clusters.reference_time.values.astype(np.int64),
-                                       arrival_times)])
+filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+windows = wf.trim_to(filtered, picks, pre=2.0, post=6.0)
+clusters = wf.cluster(windows, max_lag=0.2)
+arrived = np.array([at.ns for at in arrival_times], dtype="datetime64[ns]")
+at_picks = np.concatenate([w.get_array("reference_time") for w in windows])
+pick_err = (at_picks - arrived) / np.timedelta64(1, "s")
+reference = (clusters.reference_time.values - arrived) / np.timedelta64(1, "s")
 for c in np.unique(clusters.cluster):
     k = clusters.cluster.values == c
     print(f"cluster {c}: arrivals spread {(pick_err[k] - pick_err[k].mean()).std() * 1e3:.0f} ms "
           f"from the picks, {(reference[k] - reference[k].mean()).std() * 1e3:.2f} ms "
           "from the reference times")
 ```
-
-`wf.trim_to` with picks needs no numerics beyond nanosecond times and is pure Python; its windows are cut by the Rust `trim`.
 
 ### Velocity changes (dv/v)
 

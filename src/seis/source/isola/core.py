@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import math
 import warnings
+from collections.abc import Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import Any
 
@@ -16,7 +18,7 @@ import pandas as pd
 
 from seis._seis import isola as _isola
 from seis.citations import cite
-from seis.core import _warn
+from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._params import Defaults
 from seis.core._uncertainty import ONE_SIGMA
@@ -493,11 +495,12 @@ def moment_tensors(
         source apart, interpolated; if hspec96 refuses that store as too
         large, `DISTANCE_SPACING` apart whatever the depth, with a
         `seis.warnings.CoarseStoreWarning`.
-    stream : Stream or mapping
+    stream : obspy.Stream, Patch, Spool or mapping
         The records, corrected for the instrument response to ground
         ``motion`` (m/s or m) and sampled at one rate, a few times
-        ``freqmax`` (``Stream.resample()``): one stream for all events,
-        or a mapping of event ids to streams.
+        ``freqmax``: a stream, or a `seis.Patch` or `seis.Spool` (anything
+        `seis.spool()` reads), for all events, or a mapping of event ids
+        to them. A gap (masked samples) ends a record.
     freqmin, freqmax : float
         The band (Hz) of every station, unless ``station_settings`` gives
         its own. Required: the band a 1D model can fit depends on the
@@ -648,14 +651,14 @@ def moment_tensors(
     t0 = obspy.UTCDateTime(2024, 1, 1)
     store = greens.hspec96.compute(model, source_depths=[7000.0, 8000.0, 9000.0],
                                    distances=np.arange(30e3, 50e3, 1e3),
-                                   sampling_rate=2.0, duration=120.0)
+                                   sampling_rate=2.0, duration=120.0,
+                                   lead=10.0)  # start before the origin time
     truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
     src = greens.source(0.0, 0.0, 8000.0, t0, moment_tensor=truth)
-    st = greens.seismograms(store, src, stations, quantity="velocity")
-    st = st.trim(t0 - 10, t0 + 120, pad=True, fill_value=0.0)
+    spool = greens.seismograms(store, src, stations, quantity="velocity")
     event = Event(origins=[Origin(latitude=0, longitude=0, depth=8000, time=t0)])
     out = isola.moment_tensors(
-        Catalog([event]), stations, None, st, store=store, freqmin=0.02,
+        Catalog([event]), stations, None, spool, store=store, freqmin=0.02,
         freqmax=0.1, depths=[7000.0, 8000.0, 9000.0], window_length=100.0,
         mode="deviatoric", n_bootstrap=0,
     )
@@ -700,10 +703,12 @@ def moment_tensors(
     skipped: list[str] = []
     mode = DEFAULTS.value("mode", engine.get("mode"))
     events = []
+    lanes_of = partial(_lanes.lanes, components=C.COMPONENTS)
+    shared = None if isinstance(stream, Mapping) else lanes_of(stream)
     for origin in C.rows_of(refs):
         rec = C.records(
             origin.event_id,
-            C.stream_for(stream, origin.event_id),
+            lanes_of(stream.get(origin.event_id, [])) if shared is None else shared,
             lookup,
             settings,
             int(origin.time.value),
@@ -715,6 +720,7 @@ def moment_tensors(
             noise_duration=opts["noise_duration"],
             datum=datum,
             receiver_depth=receiver_depth,
+            motion=motion_name,
             missing_waveforms=missing_waveforms,
             missing_stations=missing_stations,
             split_stations=split_stations,

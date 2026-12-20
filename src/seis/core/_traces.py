@@ -38,8 +38,11 @@ def split_traces(stream) -> list[obspy.Trace]:
     out = []
     for tr in stream:
         if np.ma.isMaskedArray(tr.data):
-            # (a copy: ObsPy's split adds a processing entry to its input)
-            out.extend(tr.copy().split())
+            # (of a new header: ObsPy's split adds a processing entry to its
+            # input's, and can round the rate of the parts in its last digit)
+            for part in obspy.Trace(tr.data, tr.stats.copy()).split():
+                part.stats.sampling_rate = tr.stats.sampling_rate
+                out.append(part)
         else:
             out.append(tr)
     return out

@@ -1,22 +1,22 @@
 """
 Inputs of `seis.source.isola.moment_tensors()` from event tables, stations
-and streams, and its result rows, all in SI base units.
+and waveforms, and its result rows, all in SI base units.
 """
 
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import obspy
 import pandas as pd
 
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._keys import pydantic_schema
+from seis.core._lanes import MOTION, Lanes
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
@@ -114,16 +114,6 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
     return out.reset_index(drop=True)
 
 
-def stream_for(stream, event_id: str) -> list[obspy.Trace]:
-    """The traces of an event: all of ``stream``, or its entry for the
-    event in a mapping of event ids to streams."""
-    if isinstance(stream, Mapping):
-        stream = stream.get(event_id, [])
-    if isinstance(stream, obspy.Trace):
-        return [stream]
-    return list(stream)
-
-
 def trial_sources(
     origin, trial: pd.DataFrame | None, depths, spacing: float, extent: float
 ) -> pd.DataFrame:
@@ -204,23 +194,22 @@ class Records:
     sampling_rate: float
 
 
-def _components(
-    traces: list[obspy.Trace],
-) -> dict[tuple[str, str], dict[str, list[obspy.Trace]]]:
-    """The traces of a station by instrument (location and the first two
-    letters of the channel) and component letter (Z, N, E), in their
-    order; instruments with all three components."""
-    out: dict[tuple[str, str], dict[str, list[obspy.Trace]]] = {}
-    for tr in traces:
-        c = tr.stats.channel[-1:].upper()
-        if c in COMPONENTS:
-            key = (tr.stats.location, tr.stats.channel[:-1])
-            out.setdefault(key, {}).setdefault(c, []).append(tr)
-    return {k: v for k, v in out.items() if len(v) == 3}
+def _instruments(lanes: Lanes) -> dict[tuple[str, str], list[dict[str, list[int]]]]:
+    """The instruments of each (network, station) with lanes of all three
+    components (Z, N and E), in the order of the first such lane of each:
+    the lanes of each component."""
+    out: dict[tuple[str, str], list[dict[str, list[int]]]] = {}
+    for (network, station, *_), comps in lanes.by_instrument.items():
+        if comps.keys() >= set(COMPONENTS):
+            out.setdefault((network, station), []).append(comps)
+    for instruments in out.values():
+        instruments.sort(key=lambda comps: min(comps[c][0] for c in COMPONENTS))
+    return out
 
 
 def _select(
-    comps: dict[str, list[obspy.Trace]],
+    lanes: Lanes,
+    comps: dict[str, list[int]],
     rate: float | None,
     origin_ns: int,
     window_samples: int,
@@ -229,18 +218,15 @@ def _select(
     noise_duration: float | None,
 ):
     """
-    One instrument's window: the first three traces, one per component
+    One instrument's window: the first three lanes, one per component
     in their order, at the sampling rate (``rate``, else the first
-    vertical trace's that works) that cover it (with ``noise``, and the
+    vertical lane's that works) that cover it (with ``noise``, and the
     noise of `records()` before it) and align within `ALIGNMENT`
-    samples. The rate, the window's samples, the windows of `_window()`
-    and the traces, or None. Segments are not joined.
+    samples. The rate, the window's samples, the most samples to take
+    before it, and the lanes with the sample and time each starts at
+    (`_window()`), or None. Lanes are not joined.
     """
-    rates = (
-        [rate]
-        if rate is not None
-        else [float(tr.stats.sampling_rate) for tr in comps["Z"]]
-    )
+    rates = [rate] if rate is not None else lanes.rate[comps["Z"]].tolist()
     for r in dict.fromkeys(rates):
         n = window_samples if window_length is None else round(window_length * r)
         before, more = 0, 0
@@ -250,35 +236,34 @@ def _select(
             before, more = n, (NOISE_WINDOWS - 1) * n
         covering = [
             [
-                (w, tr)
-                for tr in comps[c]
-                if float(tr.stats.sampling_rate) == r
-                and (w := _window(tr, origin_ns, r, n, before, more)) is not None
+                (k, *w)
+                for k in comps[c]
+                if lanes.rate[k] == r
+                and (w := _window(lanes, k, origin_ns, n, before)) is not None
             ]
             for c in COMPONENTS
         ]
         for trio in itertools.product(*covering):
-            starts = [w[1] for w, _ in trio]
+            starts = [start for *_, start in trio]
             if max(starts) - min(starts) <= ALIGNMENT / r:
-                return r, n, [w for w, _ in trio], [tr for _, tr in trio]
+                return r, n, before + more, trio
     return None
 
 
 def _window(
-    tr: obspy.Trace, origin_ns: int, rate: float, n: int, before: int, more: int = 0
-):
+    lanes: Lanes, k: int, origin_ns: int, n: int, before: int
+) -> tuple[int, float] | None:
     """
-    The ``n`` samples of ``tr`` from its first sample at or after the
-    origin time (and ``before`` more before them, and up to ``more``
-    before those as far as the trace goes), and that sample's time after
-    the origin (s); None if the trace does not cover them.
+    The first sample of lane ``k`` at or after the origin time, and its
+    time after the origin (s); None if the lane does not have ``n`` samples
+    from it and ``before`` more before it.
     """
-    offset = (origin_ns - tr.stats.starttime.ns) / NS * rate
+    rate = float(lanes.rate[k])
+    offset = (origin_ns - int(lanes.start[k])) / NS * rate
     first = int(np.ceil(offset - 1e-6))
-    if first - before < 0 or first + n > tr.stats.npts:
+    if first - before < 0 or first + n > lanes.npts[k]:
         return None
-    data = np.asarray(tr.data, dtype=np.float64)
-    return data[max(first - before - more, 0) : first + n], (first - offset) / rate
+    return first, (first - offset) / rate
 
 
 def _last_common(rows: list[list[np.ndarray]]) -> np.ndarray:
@@ -290,7 +275,7 @@ def _last_common(rows: list[list[np.ndarray]]) -> np.ndarray:
 
 def records(
     event_id: str,
-    traces: list[obspy.Trace],
+    lanes: Lanes,
     lookup: StationLookup,
     settings: pd.DataFrame | None,
     origin_ns: int,
@@ -303,6 +288,7 @@ def records(
     noise_duration: float | None,
     datum: float | None,
     receiver_depth: float | None,
+    motion: str,
     missing_waveforms: list,
     missing_stations: list,
     split_stations: list,
@@ -310,7 +296,7 @@ def records(
     short_noise: list,
 ) -> Records | None:
     """
-    The usable records of an event: every station of ``traces`` (or of
+    The usable records of an event: every station of ``lanes`` (or of
     ``settings``) with coordinates and three components at one sampling
     rate covering the window, the window's length ``window_length`` (s)
     or ``window_samples``, and with ``noise`` the ``noise_duration`` (s)
@@ -324,15 +310,15 @@ def records(
     whose window is covered but not the noise before it, to
     ``missing_noise``. Without a ``noise_duration``, the station that
     cuts the others' noise to less than they have is added to
-    ``short_noise``.
+    ``short_noise``. Patches that state other units than those of
+    ``motion`` are refused, as are used channels of one patch with the same
+    codes.
     """
-    by_station: dict[tuple[str, str], list[obspy.Trace]] = {}
-    for tr in traces:
-        by_station.setdefault((tr.stats.network, tr.stats.station), []).append(tr)
     if settings is not None:
         wanted = list(zip(settings["network"], settings["station"], strict=True))
     else:
-        wanted = list(by_station)
+        wanted = list(lanes.by_station)
+    instruments = _instruments(lanes)
     live = lookup.open_at(origin_ns)
     live_stations = set(zip(live["network"], live["station"], strict=True))
     rate = None
@@ -342,19 +328,20 @@ def records(
         if key not in live_stations:
             missing_stations.append(f"{name} ({event_id})")
             continue
-        instruments = list(_components(by_station.get(key, [])).values())
+        own = instruments.get(key, [])
         args = (rate, origin_ns, window_samples, window_length)
         found = next(
             (
                 f
-                for comps in instruments
-                if (f := _select(comps, *args, noise, noise_duration)) is not None
+                for comps in own
+                if (f := _select(lanes, comps, *args, noise, noise_duration))
+                is not None
             ),
             None,
         )
         if found is None:
             lacking = noise and any(
-                _select(comps, *args, False, None) is not None for comps in instruments
+                _select(lanes, comps, *args, False, None) is not None for comps in own
             )
             (missing_noise if lacking else missing_waveforms).append(
                 f"{name} ({event_id})"
@@ -370,14 +357,11 @@ def records(
             f"noise_duration={noise_duration} s is {round(noise_duration * rate)} "
             f"sample(s) at {rate} Hz: the noise covariance needs 2 or more"
         )
-    ids = pd.DataFrame(
-        [
-            (*key, tr.stats.location, tr.stats.channel)
-            for key, found in chosen
-            for tr in found[3]
-        ],
-        columns=["network", "station", "location", "channel"],
-    )
+    taken = [k for _, (*_, trio) in chosen for k, *_ in trio]
+    lanes.check_codes(taken)
+    advice = f'give the motion of the records (now motion="{motion}")'
+    lanes.check_units(taken, (MOTION[motion],), advice)
+    ids = pd.DataFrame(lanes.codes(taken))
     at = np.full(len(ids), origin_ns, dtype="datetime64[ns]")
     receivers = lookup.resolve(ids, at).reshape(-1, 3)
     # the three components must be at one position too
@@ -388,18 +372,24 @@ def records(
     )
     split_stations.extend(f"{name} ({event_id})" for name in split)
     rows, data, noise_rows, start, used = [], [], [], [], []
-    for (key, (_, n, parts, traces)), rx in zip(chosen, receivers, strict=True):
+    for (key, (_, n, before, trio)), rx in zip(chosen, receivers, strict=True):
         if ".".join(key) in split:
             continue
         if (rx < 0).any():
             missing_stations.append(f"{'.'.join(key)} ({event_id})")
             continue
         rows.append(rx[0])
-        data.append(np.stack([p[0][-n:] for p in parts]))
+        parts = [
+            np.asarray(
+                lanes.samples(k)[max(first - before, 0) : first + n], dtype=np.float64
+            )
+            for k, first, _ in trio
+        ]
+        data.append(np.stack([p[-n:] for p in parts]))
         if noise:
-            noise_rows.append([p[0][:-n] for p in parts])
-        start.append(parts[0][1])
-        used.extend((*key, tr.stats.location, tr.stats.channel) for tr in traces)
+            noise_rows.append([p[:-n] for p in parts])
+        start.append(trio[0][2])
+        used.extend(k for k, *_ in trio)
     if not rows:
         return None
     if noise and noise_duration is None:
@@ -461,7 +451,7 @@ def records(
         freqmin=np.ascontiguousarray(fmin, dtype=np.float64),
         freqmax=np.ascontiguousarray(fmax, dtype=np.float64),
         start=np.asarray(start, dtype=np.float64),
-        channels=used,
+        channels=list(zip(*lanes.codes(used).values(), strict=True)),
         sampling_rate=float(rate),
     )
 
@@ -551,7 +541,6 @@ __all__ = [
     "origins",
     "records",
     "rows_of",
-    "stream_for",
     "trial_sources",
     "waveform_ids",
 ]

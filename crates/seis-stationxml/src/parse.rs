@@ -842,12 +842,13 @@ struct StationOut {
     times: Vec<String>,
 }
 
-/// Coordinates and their bounds (``Latitude``, ``Longitude``, ``Distance``).
-const COORDINATES: [(&str, f64); 4] = [
-    ("Latitude", 90.0),
-    ("Longitude", 180.0),
-    ("Elevation", f64::INFINITY),
-    ("Depth", f64::INFINITY),
+/// The coordinates of a station (the first three) and a channel: element,
+/// unit and bound (``Latitude``, ``Longitude``, ``Distance``).
+pub const COORDINATES: [(&str, &str, f64); 4] = [
+    ("Latitude", "DEGREES", 90.0),
+    ("Longitude", "DEGREES", 180.0),
+    ("Elevation", "METERS", f64::INFINITY),
+    ("Depth", "METERS", f64::INFINITY),
 ];
 
 /// The equipment elements ObsPy reads with ``find`` (first only) and
@@ -878,7 +879,7 @@ fn channel(
     let mut avail = false;
     let mut times = Vec::new();
     let (end, _) = x.children(e, |x, c| {
-        for (k, (name, bound)) in COORDINATES.into_iter().enumerate() {
+        for (k, (name, _, bound)) in COORDINATES.into_iter().enumerate() {
             if first.take(&c, name) {
                 coords[k] = Some(floattype_in(x, &c, -bound, bound)?);
                 return Ok(());
@@ -968,7 +969,7 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> 
     let mut avail = false;
     let mut times = Vec::new();
     let (end, _) = x.children(e, |x, c| {
-        for (k, (name, bound)) in COORDINATES[..3].iter().copied().enumerate() {
+        for (k, (name, _, bound)) in COORDINATES[..3].iter().copied().enumerate() {
             if first.take(&c, name) {
                 coords[k] = Some(floattype_in(x, &c, -bound, bound)?);
                 return Ok(());
@@ -1106,7 +1107,7 @@ pub fn parse(text: &str, parallel: bool) -> Result<Document> {
 }
 
 fn parse_with(text: &str, parallel: bool) -> Result<Document> {
-    let mut x = Xml::new(text, 0, Vec::new());
+    let mut x = Xml::new(text);
     // Raw white space between `at` and the reader's position.
     let blank = |x: &Xml<'_>, at: usize| {
         text.as_bytes()[at..x.position()]
@@ -1182,7 +1183,7 @@ fn parse_with(text: &str, parallel: bool) -> Result<Document> {
         match slot {
             Slot::Done(s) => Ok(*s),
             Slot::Later { span, bindings } => {
-                let mut y = Xml::new(&text[span.clone()], span.start, bindings.to_vec());
+                let mut y = Xml::part(&text[span.clone()], span.start, bindings.to_vec(), 2);
                 let Tok::Start(e) = y.token()? else {
                     unreachable!("a station starts its range");
                 };

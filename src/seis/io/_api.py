@@ -51,6 +51,8 @@ def _read(kind: str, function: str, source, format, text, options: dict):
             if kind not in _OBSPY_KINDS:
                 raise
             reject_unknown(function, options)
+            if not _obspy.installed():
+                raise FormatError(f"{e}{_obspy.MISSING}") from None
             try:
                 return _obspy.detected(src, kind)
             except (TypeError, ValueError) as obspy_error:

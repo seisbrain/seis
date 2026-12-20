@@ -25,7 +25,7 @@ from obspy.core.util import AttribDict
 from shared import as_kind, assert_frozen
 
 import seis
-from seis.core import _objects
+from seis.core import _objects, _obspy
 from seis.core import _pydantic as sc
 from seis.core import _schema as schema
 from seis.core import tables as T
@@ -2493,7 +2493,7 @@ class TestPlanCache:
         # A call for Arrival's plan made while Arrival's plan is being worked
         # out (as a second thread would make it) gets the full plan, never
         # a placeholder: the cache holds only complete plans.
-        T._PLANS.clear()
+        _obspy._PLANS.clear()
         seen = []
         calls = []
 
@@ -2501,14 +2501,14 @@ class TestPlanCache:
             def __iter__(self):
                 if not calls:
                     calls.append(1)
-                    seen.append(T._plan(ev.Arrival))
+                    seen.append(_obspy._plan(ev.Arrival))
                 return super().__iter__()
 
         monkeypatch.setattr(ev.Arrival, "_properties", Hook(ev.Arrival._properties))
-        plan = T._plan(ev.Arrival)
+        plan = _obspy._plan(ev.Arrival)
         assert "pick_id" in plan[0]
         assert seen == [plan]
-        T._PLANS.clear()
+        _obspy._PLANS.clear()
 
     def test_threads(self):
         # The real race, best effort (it shows rarely without the fix).
@@ -2521,7 +2521,7 @@ class TestPlanCache:
         sys.setswitchinterval(1e-6)
         try:
             for _ in range(20):
-                T._PLANS.clear()
+                _obspy._PLANS.clear()
                 outs = [None, None]
                 barrier = threading.Barrier(2)
 

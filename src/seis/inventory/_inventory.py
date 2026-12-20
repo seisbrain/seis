@@ -4,19 +4,20 @@
 `Inventory` (an ``obspy.Inventory`` subclass) that holds the parsed
 document instead of ObsPy objects. ObsPy's objects are built, with ObsPy's
 own reader functions on the XML of each part, when they are first needed:
-any use of ``networks`` (iterating, indexing, ``write``, ``plot``,
-comparing, ...). Until then ``len``, ``str``, ``get_contents``,
-``select``, ``get_response``, ``get_channel_metadata`` (and
-``get_coordinates``/``get_orientation``), ``copy``, ``deepcopy`` and
-pickling work on the document, and ``remove_response`` evaluates the
-responses directly from it.
+any use of ``networks`` (iterating, indexing, ``plot``, comparing, ...).
+Until then ``len``, ``str``, ``get_contents``, ``select``,
+``get_response``, ``get_channel_metadata`` (and
+``get_coordinates``/``get_orientation``), ``seis.core.channel_table``,
+``write``, ``copy``, ``deepcopy`` and pickling work on the document, and
+``remove_response`` evaluates the responses directly from it.
 
 Mutation: once an inventory has built its networks, they are the truth,
 as in ObsPy. Before, the only ObsPy objects handed out are channels and
 their responses (``get_response``), which are shared by every selection
 of the same document, as ObsPy's ``select`` shares channels; lookups and
 selections use those channel objects as they are, so changes to them are
-seen. Network and station objects are built per inventory (``select``
+seen (and ObsPy writes the inventory, as they may have been changed).
+Network and station objects are built per inventory (``select``
 makes new ones, as ObsPy's ``select`` makes shallow copies).
 
 Documents the reader does not read exactly as ObsPy would (other formats,
@@ -41,6 +42,7 @@ from typing import Any
 
 import numpy as np
 import obspy
+import pandas as pd
 from lxml import etree  # ty: ignore[missing-module-member]
 from obspy import UTCDateTime
 from obspy.core.inventory import Channel, Network, Station
@@ -50,6 +52,8 @@ from obspy.geodetics import inside_geobounds
 from obspy.io.stationxml import core as _sxml
 
 from seis._seis import stationxml as _sx
+from seis.io._source import compression_of, decompress, write_bytes
+from seis.io.stationxml import document_table, warn_dropped
 
 __all__ = ["Inventory", "read_inventory"]
 
@@ -72,6 +76,12 @@ def _time_ns(text: str) -> int | None:
 
 def _utc(ns: int | None) -> UTCDateTime | None:
     return None if ns is None else UTCDateTime(ns=ns)
+
+
+def _exact(time) -> tuple:
+    """What ``str`` of a date is made of (``UTCDateTime`` compares rounded);
+    of anything else, nothing."""
+    return getattr(time, "_ns", None), getattr(time, "precision", None)
 
 
 class _Epoch:
@@ -144,6 +154,10 @@ class _Source:
         self.cha_location = cha["location"].to_pylist()
         self.cha_time = (cha["start"], cha["end"])
         self.cha_position = (cha["latitude"].tolist(), cha["longitude"].tolist())
+        self.cha_numbers = {
+            k: cha[k]
+            for k in ("latitude", "longitude", "elevation", "depth", "azimuth", "dip")
+        }
         self.cha_rate = cha["sample_rate"].tolist()
         self.cha_station = cha["station"].tolist()
         self.compilable = cha["compilable"].tolist()
@@ -224,6 +238,22 @@ class _Source:
                         )
                     self.channels[index] = cha
         return cha
+
+    def numbers(self, index: int) -> Any:
+        """Channel ``index`` as ObsPy's ``get_channel_metadata`` reads it:
+        its object if it was handed out, else its codes, dates and numbers
+        (no ObsPy object is made, which could be changed)."""
+        if index in self.channels:
+            return self.channels[index]
+        start, end = self.utc("cha")
+        values = {k: float(v[index]) for k, v in self.cha_numbers.items()}
+        return _Node(
+            code=self.cha_code[index],
+            location_code=self.cha_location[index],
+            start_date=start[index],
+            end_date=end[index],
+            **{k: None if np.isnan(v) else v for k, v in values.items()},
+        )
 
     def header(self) -> dict:
         """The attributes ObsPy's reader gives the inventory itself."""
@@ -342,12 +372,33 @@ class _View:
             self.networks = networks
         return self.networks
 
+    # -- the parts of the document -------------------------------------------
+
+    def unchanged(self) -> bool:
+        """Whether no channel of the view was handed out (and so may have
+        been changed)."""
+        members, handed = self.members(), self.source.channels
+        return not handed or (members is not None and members.isdisjoint(handed))
+
+    def kept(self) -> tuple[np.ndarray, ...]:
+        """The indices of the networks, stations and channels of the view,
+        as the Rust document takes them."""
+        tree = self.tree()
+        kept = (
+            [n for n, _ in tree],
+            [s for _, stations in tree for s, _ in stations],
+            [c for _, stations in tree for _, channels in stations for c in channels],
+        )
+        return tuple(np.array(k, dtype=np.int64) for k in kept)
+
     # -- lookups -------------------------------------------------------------
 
-    def candidates(self, net: str, sta: str, loc: str, cha: str) -> list:
-        """The channel objects with these codes, in inventory order, inside
-        the networks and stations ObsPy's lookups read (``_Node``)."""
+    def candidates(self, seed_id: str, channel) -> Any:
+        """What ObsPy's lookups read of an inventory to find the channels with
+        the SEED id ``seed_id``, in inventory order: ``channel(c)`` for
+        channel ``c``, inside its networks and stations (``_Node``)."""
         src = self.source
+        net, sta, loc, cha = seed_id.split(".")
         wanted = self._with_codes((net, sta, loc, cha))
         net_start, net_end = src.utc("net")
         sta_start, sta_end = src.utc("sta")
@@ -359,7 +410,7 @@ class _View:
             for s, channels in stations:
                 if src.sta_code[s] != sta:
                     continue
-                found = [src.channel(c) for c in channels if c in wanted]
+                found = [channel(c) for c in channels if c in wanted]
                 station = _Node(code=sta, start_date=sta_start[s],
                                 end_date=sta_end[s], channels=found)  # fmt: skip
                 kept.append(station)
@@ -371,7 +422,7 @@ class _View:
                     stations=kept,
                 )
             )
-        return networks
+        return types.SimpleNamespace(networks=networks)
 
     def finder(self, traces: list):
         """``find(i, key, t)``: the responses matching trace ``i`` (SEED id
@@ -669,23 +720,85 @@ class Inventory(obspy.Inventory):
         inv.__dict__["_lazy"] = _View(src, tuple(networks))
         return inv
 
+    def write(self, path_or_file_object, format, **kwargs):
+        """
+        Write the inventory to a file.
+
+        An inventory read from StationXML by `seis.read_inventory()`, or a
+        selection of it, is written as StationXML with everything the file
+        has for its networks, stations and channels, as the file has it (the
+        schema version included), with elements out of the schema's order put
+        into it.
+
+        ObsPy writes every other format, with options, and once the
+        inventory's ObsPy objects were used, because they may have been
+        changed: after iterating over the inventory, indexing, comparing or
+        plotting it, or taking a response with ``get_response``. ObsPy's
+        StationXML leaves out some of what a file has: gains and decimations
+        of polynomial stages, elements of other namespaces inside sites,
+        equipment, comments and stages, elements ObsPy does not read, and XML
+        comments; its schema version is 1.2. To keep them, write before using
+        the objects, or write a newly read inventory. Coordinates
+        (``get_coordinates``, ``get_channel_metadata``,
+        `seis.core.channel_table()`), selections and ``remove_response`` do
+        not use the objects.
+
+        Parameters
+        ----------
+        path_or_file_object : str, os.PathLike or file object
+            A path or a binary file object. StationXML is written to a path
+            atomically, and compressed by a ``.gz``, ``.bz2``, ``.xz`` or
+            ``.zst`` suffix.
+        format : str
+            As in `obspy.core.inventory.inventory.Inventory.write()`
+            (``"STATIONXML"``, ...).
+        **kwargs
+            Passed on to ObsPy's writer of the format.
+        """
+        if str(format).upper() != "STATIONXML":
+            return super().write(path_or_file_object, format, **kwargs)
+        data = None if kwargs else self._document()
+        if data is None:
+            buf = io.BytesIO()
+            super().write(buf, format, **kwargs)
+            data = buf.getvalue()
+        write_bytes(path_or_file_object, data)
+
+    def _document(self) -> bytes | None:
+        """The StationXML file of the inventory, from the document it was read
+        from; None if it was not read by seis, or if it, or a channel of it,
+        may have been changed since."""
+        view = _view(self)
+        if view is None or not view.unchanged():
+            return None
+        src = view.source
+        own = {k: v for k, v in self.__dict__.items() if k != "_lazy"}
+        read = src.header()
+        if own != read or _exact(own["created"]) != _exact(read["created"]):
+            return None
+        return src.doc.write(*view.kept())
+
     def get_response(self, seed_id, datetime):
         view = _view(self)
         if view is None or not isinstance(seed_id, str) or seed_id.count(".") != 3:
             return super().get_response(seed_id, datetime)
-        partial: Any = types.SimpleNamespace(
-            networks=view.candidates(*seed_id.split("."))
-        )
+        partial = view.candidates(seed_id, view.source.channel)
         return obspy.Inventory.get_response(partial, seed_id, datetime)
 
     def get_channel_metadata(self, seed_id, datetime=None):
         view = _view(self)
         if view is None or not isinstance(seed_id, str) or seed_id.count(".") != 3:
             return super().get_channel_metadata(seed_id, datetime)
-        partial: Any = types.SimpleNamespace(
-            networks=view.candidates(*seed_id.split("."))
-        )
+        partial = view.candidates(seed_id, view.source.numbers)
         return obspy.Inventory.get_channel_metadata(partial, seed_id, datetime)
+
+    def _channel_table(self) -> pd.DataFrame | None:
+        """`seis.core.channel_table()` of the inventory from the document, or
+        None if its ObsPy objects are to be used."""
+        view = _view(self)
+        if view is None or not view.unchanged():
+            return None
+        return document_table(view.source.doc, view.kept())
 
 
 def wrap(inv: obspy.Inventory) -> Inventory:
@@ -717,14 +830,7 @@ def _from_bytes(data: bytes, detect: bool) -> Inventory:
             f"versions ({', '.join(_READABLE)}). Proceed with caution.",
             stacklevel=3,
         )
-    for loc, code, sta in source.doc.dropped():
-        warnings.warn(
-            f"Channel {loc}.{code} of station {sta} does not have a complete set "
-            "of coordinates (latitude, longitude), elevation and depth and thus "
-            "it cannot be read. It will not be part of the final inventory object.",
-            UserWarning,
-            stacklevel=3,
-        )
+    warn_dropped(source.doc, 3)
     inv = Inventory.__new__(Inventory)
     inv.__dict__["_lazy"] = _View(source)
     inv.__dict__.update(state)
@@ -732,8 +838,22 @@ def _from_bytes(data: bytes, detect: bool) -> Inventory:
 
 
 def _input(obj) -> tuple[bytes | None, Any]:
-    """The bytes of ``obj`` if seis reads it, and what to give ObsPy
-    otherwise."""
+    """The (decompressed) bytes of ``obj`` if seis reads it, and what to give
+    ObsPy otherwise."""
+    data, fallback = _raw(obj)
+    compression = None if data is None else compression_of(data)
+    if data is None or compression is None:
+        return data, fallback
+    name = obj if isinstance(obj, str | PurePath) else f"<{type(obj).__name__}>"
+    data = decompress(data, compression, str(name))
+    if compression in ("gzip", "bz2") and isinstance(fallback, str):
+        return data, fallback  # (ObsPy decompresses these, archives included)
+    return data, io.BytesIO(data)
+
+
+def _raw(obj) -> tuple[bytes | None, Any]:
+    """The bytes of ``obj``, None if ObsPy must read it, and what to give
+    ObsPy."""
     if isinstance(obj, PurePath):
         obj = str(obj)
     if isinstance(obj, str):
@@ -748,7 +868,8 @@ def _input(obj) -> tuple[bytes | None, Any]:
         except OSError:
             return None, obj
     if isinstance(obj, bytes):
-        return (obj, obj) if obj.strip().startswith(b"<") else (None, obj)
+        xml = obj.strip().startswith(b"<") or compression_of(obj) is not None
+        return (obj, obj) if xml else (None, obj)
     try:
         position = obj.tell()
         # (lxml reads a file object with ``getvalue`` at its start, such as
@@ -771,13 +892,14 @@ def read_inventory(
     Read an inventory as ``obspy.read_inventory`` does, as a seis `Inventory`.
 
     FDSN StationXML (1.0 to 1.2, at the default ``level="response"``)
-    from a file name, path, ``bytes`` or binary file object is read by
-    seis's Rust reader into a lazy inventory: ObsPy's objects are built
-    when first used, and ``remove_response`` evaluates responses without
-    them. Everything else (other formats and levels, URLs, several files,
-    compressed files, and the documents the Rust reader leaves to ObsPy)
-    is read by ObsPy. The result equals ``obspy.read_inventory``'s; see
-    the inventory guide for the few differences.
+    from a file name, path, ``bytes`` or binary file object, also compressed
+    (gzip, bzip2, xz or zstd), is read by seis's Rust reader into a lazy
+    inventory: ObsPy's objects are built when first used, and
+    ``remove_response`` evaluates responses without them. Everything else
+    (other formats and levels, URLs, several files, archives, and the
+    documents the Rust reader leaves to ObsPy) is read by ObsPy. The result
+    equals ``obspy.read_inventory``'s; see the inventory guide for the few
+    differences.
 
     Parameters
     ----------

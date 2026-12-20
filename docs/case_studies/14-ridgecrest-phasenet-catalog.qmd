@@ -13,7 +13,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/14-ridgecrest-phasenet-catalog/">
 <p class="seis-study-summary">One hour of raw records at 16 stations, picked with SeisBench’s PhaseNet, associated with Octo and located with Hypoinverse, scored against the SCSN analysts and the published GaMMA catalog.</p>
-<p class="seis-study-meta">Ridgecrest, California, USA · PhaseNet (SeisBench), Octo, Hypoinverse · seis 0.1.0 (bbe14a0), run 2026-12-17 · <a href="https://seisbrain.github.io/seis_studies/studies/14-ridgecrest-phasenet-catalog/">View on its own</a></p>
+<p class="seis-study-meta">Ridgecrest, California, USA · PhaseNet (SeisBench), Octo, PyOcto, Hypoinverse · seis 0.1.0 (12fec0c), run 2026-12-19 · <a href="https://seisbrain.github.io/seis_studies/studies/14-ridgecrest-phasenet-catalog/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/14-ridgecrest-phasenet-catalog/" title="Ridgecrest: a PhaseNet catalog"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

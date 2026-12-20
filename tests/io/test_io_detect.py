@@ -273,6 +273,16 @@ def test_obspy_inventory_formats(tmp_path, synthetic):
         sio.read_stations(b"<seiscomp><broken", format="scml")
 
 
+def test_errors_without_obspy(monkeypatch, tmp_path):
+    """(`tests/core/test_without_obspy.py` runs these with ObsPy blocked.)"""
+    monkeypatch.setattr(_registry._obspy, "installed", lambda: False)
+    more = r"ObsPy, which is not installed, reads and writes more"
+    with pytest.raises(FormatError, match=f"csv.*{more}"):
+        sio.read_stations(b"no station file")
+    with pytest.raises(FormatError, match=f"unknown format 'zmap'.*{more}"):
+        sio.write_events(None, tmp_path / "x", format="zmap")
+
+
 def test_obspy_names_of_other_kinds_are_unknown():
     assert _registry._obspy.fallback("ZMAP", None, "read") is None
     assert _registry._obspy.fallback("ZMAP", "grid", "read") is None

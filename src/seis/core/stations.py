@@ -35,17 +35,19 @@ program uses.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, NamedTuple, TypeGuard, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeGuard, cast
 
 import numpy as np
 import pandas as pd
-from obspy import Inventory, UTCDateTime
 
 from seis.core import _warn
 from seis.core._checks import require_columns
-from seis.core._keys import keys
-from seis.core.times import _checked_ns
+from seis.core._keys import is_inventory, keys
+from seis.core.times import _checked_ns, _scalar_ns
 from seis.warnings import StationPositionWarning
+
+if TYPE_CHECKING:
+    from obspy import Inventory
 
 #: Columns of a channel table. Elevation and depth are in meters; depth is
 #: the burial depth of the sensor below the surface, as in StationXML.
@@ -68,7 +70,7 @@ CHANNEL_COLUMNS = [
 #: elevation) are at one position.
 POSITION_TOLERANCE = 1.0
 
-StationsLike = Inventory | pd.DataFrame
+type StationsLike = Inventory | pd.DataFrame
 
 _CODES = ["network", "station", "location", "channel"]
 _EPOCH = ["start_date", "end_date"]
@@ -111,7 +113,12 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
     """
     if is_channel_table(stations):
         return stations
-    if isinstance(stations, Inventory):
+    from_document = getattr(stations, "_channel_table", None)
+    if from_document is not None:  # (a `seis.Inventory`)
+        table = from_document()
+        if table is not None:
+            return table
+    if is_inventory(stations):
         rows = []
         for net in stations:
             for sta in net:
@@ -191,10 +198,13 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
 
 def _after_range(value) -> bool:
     """Whether a time outside ``datetime64[ns]`` is after it."""
-    try:
-        return UTCDateTime(value).timestamp > 0
-    except Exception:  # (anything UTCDateTime cannot read: a number)
+    if isinstance(value, np.datetime64):
+        return bool(value > np.datetime64(0, "s"))
+    if isinstance(value, float | int | np.number):
         return float(value) > 0
+    ns = _scalar_ns(value)
+    assert ns is not None  # (a missing time is not out of range)
+    return ns > 0
 
 
 def _bounds(values: pd.Series) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

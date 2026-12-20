@@ -1,4 +1,4 @@
-//! Bindings of the StationXML reader (``seis._seis.stationxml``).
+//! Bindings of the StationXML reader and writer (``seis._seis.stationxml``).
 //!
 //! [`parse`] reads a document into a [`Document`], which keeps the input
 //! bytes (for pickling) and the decoded text (for the fragments ObsPy's
@@ -17,7 +17,8 @@ use seis_stationxml::compile::{CompiledResponse, compilable, compile};
 use seis_stationxml::index::Index;
 use seis_stationxml::model::Document as Model;
 use seis_stationxml::time::Time;
-use seis_stationxml::{Part, fragment, read};
+use seis_stationxml::write::{Epoch, Header, Kept, NewChannel, NewNetwork, NewStation};
+use seis_stationxml::{Part, fragment, read, write, write_new as new_document};
 
 use crate::common::{self, Columns, value_error};
 use crate::waveform::pool_threads;
@@ -80,6 +81,22 @@ fn times<'py, 'a>(
 ) -> PyResult<Bound<'py, PyList>> {
     let items = ts.map(|t| time(py, t)).collect::<PyResult<Vec<_>>>()?;
     PyList::new(py, items)
+}
+
+/// Indices of a document's parts, each below `len` and ascending.
+fn kept(indices: &PyReadonlyArray1<'_, i64>, len: usize, what: &str) -> PyResult<Vec<usize>> {
+    let out = indices
+        .as_array()
+        .iter()
+        .map(|&i| index_of(i, len, what))
+        .collect::<PyResult<Vec<_>>>()?;
+    if out.is_sorted_by(|a, b| a < b) {
+        Ok(out)
+    } else {
+        Err(PyValueError::new_err(format!(
+            "{what} indices are not ascending"
+        )))
+    }
 }
 
 fn index_of(i: i64, len: usize, what: &str) -> PyResult<usize> {
@@ -304,6 +321,36 @@ impl Document {
         Ok(PyBytes::new(py, &fragment(self.text(py), m, part)))
     }
 
+    /// The StationXML file of the networks, stations and channels with
+    /// these (ascending) indices, or of all of them: the document's own
+    /// text, with elements out of the schema's order put into it.
+    #[pyo3(signature = (networks=None, stations=None, channels=None))]
+    fn write<'py>(
+        &self,
+        py: Python<'py>,
+        networks: Option<PyReadonlyArray1<'_, i64>>,
+        stations: Option<PyReadonlyArray1<'_, i64>>,
+        channels: Option<PyReadonlyArray1<'_, i64>>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let m = &self.model;
+        let indices = |given: Option<PyReadonlyArray1<'_, i64>>, len: usize, what: &str| {
+            given.map_or_else(|| Ok((0..len).collect()), |g| kept(&g, len, what))
+        };
+        let networks = indices(networks, m.networks.len(), "network")?;
+        let stations = indices(stations, m.stations.len(), "station")?;
+        let channels = indices(channels, m.channels.len(), "channel")?;
+        let text = std::str::from_utf8(self.text(py)).expect("the text that was read");
+        let out = py.detach(|| {
+            let kept = Kept {
+                networks: &networks,
+                stations: &stations,
+                channels: &channels,
+            };
+            write(text, m, Some(kept))
+        });
+        Ok(PyBytes::new(py, out.as_bytes()))
+    }
+
     /// The channels with each SEED id (``ns`` is ``None``) or, with
     /// ``ns``, those with a response whose epoch contains the time given
     /// for the id (nanoseconds; ObsPy's comparison at microsecond
@@ -480,8 +527,61 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
     })
 }
 
+/// A channel: its code, location code, position (latitude, longitude,
+/// elevation, depth) and epoch.
+type ChannelRow = (String, String, [f64; 4], Epoch);
+/// A station: its code, position (latitude, longitude, elevation), epoch
+/// and channels.
+type StationRow = (String, [f64; 3], Epoch, Vec<ChannelRow>);
+
+/// A StationXML 1.2 file of ``networks``: ``(code, stations)`` each, a
+/// station ``(code, (latitude, longitude, elevation), (start, end),
+/// channels)`` and a channel ``(code, location code, (latitude, longitude,
+/// elevation, depth), (start, end))``, dates in nanoseconds since 1970
+/// (``None``: open), as ``created``.
+#[pyfunction]
+fn write_new<'py>(
+    py: Python<'py>,
+    networks: Vec<(String, Vec<StationRow>)>,
+    source: &str,
+    module: &str,
+    module_uri: &str,
+    created: i64,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let channel = |(code, location, position, epoch): ChannelRow| NewChannel {
+        code,
+        location,
+        position,
+        epoch,
+    };
+    let station = |(code, position, epoch, channels): StationRow| NewStation {
+        code,
+        position,
+        epoch,
+        channels: channels.into_iter().map(channel).collect(),
+    };
+    let header = Header {
+        source,
+        module,
+        module_uri,
+        created,
+    };
+    let out = py.detach(|| {
+        let networks: Vec<NewNetwork> = networks
+            .into_iter()
+            .map(|(code, stations)| NewNetwork {
+                code,
+                stations: stations.into_iter().map(station).collect(),
+            })
+            .collect();
+        new_document(&networks, header)
+    });
+    Ok(PyBytes::new(py, out.map_err(value_error)?.as_bytes()))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Document>()?;
+    m.add_function(wrap_pyfunction!(write_new, m)?)?;
     m.add_function(wrap_pyfunction!(parse, m)?)?;
     Ok(())
 }

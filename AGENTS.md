@@ -61,7 +61,7 @@ The programs:
 - `crates/seis-<prog>`: the pure-Rust rewrite of one program. No Python types here.
 - `crates/seis-py/src/<prog>.rs`: pyo3 bindings for one program, registered as `seis._seis.<prog>`. `common/mod.rs` is the reference example of the binding pattern.
 - `src/seis/<task>/<prog>/` (`<task>` is `pick`, `associate`, `locate` or `source`): the ObsPy-level Python API of one program (ObsPy or pydantic catalogs, event tables or arrays in; the same kind out) calling `seis._seis.<prog>`. `src/seis/<task>/__init__.py` holds the code its programs share.
-- `src/seis/core/`: shared Python: public modules users import (`tables`, `stations`, `select`, `velocity`, `traveltime`, `grid`, `proj`, `geo`, `times`) and private plumbing (`_params`, `_checks`, `_warn`, `_schema`, `_relative`, ...).
+- `src/seis/core/`: shared Python: public modules users import (`tables`, `stations`, `select`, `velocity`, `traveltime`, `grid`, `proj`, `geo`, `times`) and private plumbing (`_params`, `_checks`, `_warn`, `_schema`, `_relative`, ...). Everything about ObsPy's event objects is in two of them: `_obspy` makes ordinary and frozen objects, `_frozen` holds the frozen classes.
 - `src/seis/examples/`: every example dataset: `load(name)` for the named ones, `make_synthetic`, `make_source` and `make_dvv_pair` for new ones.
 - `src/seis/_patch/`: `seis.Patch`, `seis.Spool` and their conversions, over `crates/seis-py/src/patch/`. What dasrust lacks is added there (DASDAE/dasrust), not here; calls into its unstable engine (`dasrust-core`) stay in `patch/engine.rs`.
 - `src/seis/test/`: the self-test `test()` (`_selftest.py`: one check per program that needs no download, a few seconds in all, through the public API on the example data, against known truth; a new program adds its check) and test helpers (`assert_strings_moved`, `assert_runs_on_seis_pool`); no datasets.
@@ -94,6 +94,15 @@ git worktree remove worktrees/<name>                    # from the main checkout
 - No coverage exclusions (`# pragma: no cover`, `#[coverage(off)]`). Use `assert!`/`debug_assert!` for internal invariants that cannot be reached.
 - Every command-line tool is a subcommand of `seis`; no other console scripts and no `python -m` entry points besides `python -m seis` (the same command line).
 - Docstrings are numpydoc with Markdown: a one-line summary, then `Parameters`, `Returns` and the other numpydoc sections, code in backticks and examples in ```` ```python ```` fences. No reST field lists (`:param x:`), Sphinx roles (`:func:`), directives or `::` blocks: great-docs prints them as raw text. A code span naming a documented object (`` `seis.core.velocity.layered_model()` ``) links to it. `tests/core/test_docstrings.py` checks the API reference.
+
+## ObsPy at the boundary
+
+seis handles events and stations without ObsPy: reading and writing QuakeML and tables, and every location, association and HASH program on event tables. ObsPy is imported only where an ObsPy object comes in or goes out.
+
+- No module imports ObsPy at its top, except the boundary modules `seis.core._frozen` and `seis.core._obspy`, and those that still do until the migration to patches and spools ends. `tests/core/test_without_obspy.py` names them all; only take names off its list.
+- A function that makes ObsPy objects imports ObsPy, `_obspy` or `_frozen` inside itself. Names for annotations are imported under `if TYPE_CHECKING:`.
+- Ask whether a value is ObsPy's with `seis.core._keys.is_obspy(obj, "Catalog")`, `is_event` or `is_inventory`, which import nothing, never with `isinstance` of an imported class.
+- Inside seis, times are `datetime64`, integer nanoseconds or `seis.core.times.ExactTime`, not `UTCDateTime`.
 
 ## Program API conventions
 

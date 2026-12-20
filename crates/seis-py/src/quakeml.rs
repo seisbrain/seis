@@ -82,6 +82,17 @@ fn schema(py: Python<'_>) -> PyResult<Bound<'_, PyList>> {
     PyList::new(py, classes)
 }
 
+/// The values of each enumeration of the schema, by ObsPy's name of it.
+fn enumerations(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+    let d = PyDict::new(py);
+    for field in Cls::ALL.iter().flat_map(|c| c.def().fields) {
+        if let Kind::Enum(e) = field.kind {
+            d.set_item(e.name, e.values)?;
+        }
+    }
+    Ok(d)
+}
+
 /// A numeric column as ``(values, missing, deferred)``: a numpy array
 /// (`fill` where a value is missing or deferred), a boolean array of the
 /// missing rows, and None or a dict of the deferred rows (text for Python
@@ -433,6 +444,7 @@ fn event_type(text: Option<&str>) -> PyResult<Option<&'static str>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SCHEMA", schema(m.py())?)?;
+    m.add("ENUMERATIONS", enumerations(m.py())?)?;
     m.add_function(wrap_pyfunction!(read, m)?)?;
     m.add_function(wrap_pyfunction!(write, m)?)?;
     m.add_function(wrap_pyfunction!(event_type, m)?)?;

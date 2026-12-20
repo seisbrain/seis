@@ -55,10 +55,10 @@ Picks of 4 hours of six stations of the La Habra sequence (weights `original`). 
 
 | Continuous | Records of `HH*` | PhaseNet: all as one | one at a time | EQTransformer: all as one | one at a time |
 |---|---|---|---|---|---|
-| `BH*`, 40 Hz | 30 s | 1,681 | 1,388 | 783 | 923 |
-| `BH*`, 40 Hz | 180 s | 1,710 | 1,612 | 918 | 899 |
-| `EHZ` alone | 30 s | 1,232 | 617 | 703 | 891 |
-| `EHZ` alone | 180 s | 1,504 | 1,420 | 921 | 900 |
+| `BH*`, 40 Hz | 25 s | 1,663 | 1,388 | 800 | 923 |
+| `BH*`, 40 Hz | 180 s | 1,710 | 1,612 | 918 | 900 |
+| `EHZ` alone | 25 s | 1,191 | 617 | 699 | 891 |
+| `EHZ` alone | 180 s | 1,504 | 1,420 | 921 | 902 |
 
 Picks also change where only the windows begin elsewhere: with the whole `HH*` from 4 to 11 s later on, 7 % of PhaseNet's picks and 13 to 17 % of EQTransformer's are not found again.
 

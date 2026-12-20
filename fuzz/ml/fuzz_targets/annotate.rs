@@ -12,7 +12,7 @@ use libfuzzer_sys::fuzz_target;
 use seis_ml::annotate;
 use seis_ml::classify::{Kind, Rule};
 use seis_ml::group::Span;
-use seis_ml::pieces::Picker;
+use seis_ml::pieces::{Picker, stretches};
 use seis_ml::stream::Trace;
 
 fuzz_target!(|data: &[u8]| {
@@ -80,19 +80,22 @@ fuzz_target!(|data: &[u8]| {
         classes,
         parallel: true,
     };
+    let spans: Vec<Span> = (traces.iter())
+        .map(|(id, start, sampling_rate, .., d)| Span {
+            id: *id,
+            start: *start,
+            sampling_rate: *sampling_rate,
+            npts: d.len(),
+            t_offset: 0.0,
+        })
+        .collect();
+    let dtypes: Vec<i32> = traces.iter().map(|t| t.3).collect();
+    for (one, _, samples) in stretches(&spans, &dtypes, &ids, &spec, &params).unwrap_or_default() {
+        assert!(one < traces.len() && samples >= spec.in_samples);
+    }
     let find = |longest: usize| -> seis_ml::Result<Vec<(usize, i64, i64, i64, u32)>> {
-        let spans = (traces.iter())
-            .map(|(id, start, sampling_rate, .., d)| Span {
-                id: *id,
-                start: *start,
-                sampling_rate: *sampling_rate,
-                npts: d.len(),
-                t_offset: 0.0,
-            })
-            .collect();
-        let dtypes: Vec<i32> = traces.iter().map(|t| t.3).collect();
-        let mut picker =
-            Picker::new(spans, &dtypes, &ids, &spec, &params, &rules, &net, longest)?;
+        let spans = spans.clone();
+        let mut picker = Picker::new(spans, &dtypes, &ids, &spec, &params, &rules, &net, longest)?;
         while let Some(reads) = picker.next()? {
             let samples = (reads.iter())
                 .map(|r| Cow::Borrowed(&traces[r.trace].5[r.first..r.first + r.count]))

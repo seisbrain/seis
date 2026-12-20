@@ -373,6 +373,37 @@ def test_pick_asks_for_its_samples():
     assert out["short_fragments"] is False and out["both_horizontals"] == []
 
 
+def test_stretches_are_where_it_annotates():
+    """Two records of a station 30 samples apart, and one too short."""
+    start = T0 + np.array([0, 40_300, 0]) * 10**7
+    args = dict(
+        sampling_rate=np.full(3, 100.0),
+        start=np.array(start, dtype=np.int64),
+        trace_network=["XX"] * 3,
+        trace_station=["A", "A", "B"],
+        trace_location=[""] * 3,
+        trace_channel=["HHZ", "HHN", "HHZ"],
+        dtype=np.full(3, 12, dtype=np.int64),
+    )
+    npts = np.array([40_270, 3001, 3000])
+    found = _ml.stretches(npts=npts, **args, **SPEC)
+    assert found["trace"].tolist() == [0, 0]
+    assert found["npts"].tolist() == [40_270, 3001]
+    assert found["start"].tolist() == start[:2].tolist()
+    traces = [np.random.default_rng(k).standard_normal(n) for k, n in enumerate(npts)]
+    spec = SPEC | {"blinding": (0, 0)}
+    out = _ml.annotate(NET, traces, calib=np.ones(3), **args, **spec)
+    assert {len(x) for x in out["data"]} == {40_270, 3001}
+    for changes, match in [
+        (dict(npts=npts[:2]), "npts"),
+        (dict(npts=-npts), r"npts\[0\]"),
+        (dict(in_samples=0), "in_samples"),
+        (dict(sampling_rate=np.full(3, np.nan)), "sampling rate"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            _ml.stretches(**{"npts": npts, **args, **SPEC, **changes})
+
+
 def test_pick_checks_what_is_read():
     x = np.zeros(20_000)
     for read, match in [

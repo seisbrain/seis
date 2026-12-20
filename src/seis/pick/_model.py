@@ -19,7 +19,12 @@ from seis.core import _lanes, _warn
 from seis.core._params import reject_unknown
 from seis.core.select import NSLC
 from seis.pick import weights as W
-from seis.pick._channels import lanes_for, lanes_for_seisbench
+from seis.pick._channels import (
+    lanes_for,
+    lanes_for_seisbench,
+    one_at_a_time,
+    trace_codes,
+)
 from seis.warnings import (
     ModelComponentsWarning,
     ModelDataSkippedWarning,
@@ -216,6 +221,8 @@ def _settings(model: str, weights, function: str, kind: str, params, stream):
             f"got {blinding[0]:g} s and {blinding[1]:g} s"
         )
     lanes = lanes_for(entry, values, stream)
+    clocks = _Clocks(lanes, rate)
+    lanes = one_at_a_time(lanes, clocks.rates, clocks.start, _pipeline(entry, values))
     return W._network(model, name), entry, values, lanes
 
 
@@ -229,10 +236,6 @@ def _pipeline(entry: dict, values: dict) -> dict:
         "model_sampling_rate": entry["sampling_rate"],
         "overlap": float(values["overlap"]),
     }
-
-
-def _codes(lanes: _lanes.Lanes) -> dict:
-    return {f"trace_{name}": code.tolist() for name, code in lanes.codes().items()}
 
 
 def _sites(codes: Mapping) -> dict[Hashable, np.ndarray]:
@@ -312,7 +315,7 @@ def _annotate(net, entry: dict, values: dict, lanes: _lanes.Lanes) -> dict:
             lanes.data,
             clocks.rates,
             clocks.start,
-            **_codes(lanes),
+            **trace_codes(lanes),
             dtype=lanes.dtype,
             calib=np.ones(len(lanes)),
             **_pipeline(entry, values),
@@ -399,7 +402,7 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
             clocks.rates,
             clocks.start,
             lanes.npts,
-            **_codes(lanes),
+            **trace_codes(lanes),
             dtype=lanes.dtype,
             rules=rules,
             longest=PIECE,
@@ -429,7 +432,8 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
 def _seisbench_detections(model, stream, kwargs: dict) -> pd.DataFrame:
     """A SeisBench model's detections of `stream`, as a table."""
     _sb()._require_seisbench()
-    output = model.classify(_sb()._plain(lanes_for_seisbench(model, stream)), **kwargs)
+    lanes = lanes_for_seisbench(model, kwargs, stream)
+    output = model.classify(_sb()._plain(lanes), **kwargs)
     detections = getattr(output, "detections", None)
     if detections is None:
         raise ValueError(f"{type(model).__name__} has no detection output")

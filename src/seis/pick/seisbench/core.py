@@ -344,7 +344,7 @@ def characteristic(model, stream, **params) -> Spool | Stream:
     ```
     """
     _require_seisbench()
-    lanes = lanes_for_seisbench(model, stream)
+    lanes = lanes_for_seisbench(model, params, stream)
     found = model.annotate(_plain(lanes), **params)
     if lanes.of_traces:
         return annotations(found)
@@ -413,7 +413,8 @@ def pick(model, stream, **params) -> pd.DataFrame:
     ```
     """
     _require_seisbench()
-    output = model.classify(_plain(lanes_for_seisbench(model, stream)), **params)
+    lanes = lanes_for_seisbench(model, params, stream)
+    output = model.classify(_plain(lanes), **params)
     picks = getattr(output, "picks", None)
     if picks is None:
         raise ValueError(

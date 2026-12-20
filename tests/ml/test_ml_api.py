@@ -622,7 +622,9 @@ def test_errors_name_the_channel(synthetic):
     two.data = two.data.astype("f8")
     for find in (model_pick, model_characteristic):
         with pytest.raises(ValueError, match=r"XX\.A\.\.HHE"):
-            find(obspy.Stream([*st[:2], one, two]), "eqtransformer", weights="synthetic")
+            find(
+                obspy.Stream([*st[:2], one, two]), "eqtransformer", weights="synthetic"
+            )
 
 
 def test_a_patch_of_components(synthetic, data):

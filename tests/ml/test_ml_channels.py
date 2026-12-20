@@ -4,24 +4,25 @@ time."""
 
 from __future__ import annotations
 
-import itertools
 import sys
 import types
 import warnings
 
 import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as hs
 
 import seis
 from seis.core import _lanes
 from seis.pick import (
     _channels,
+    _model,
     model_characteristic,
     model_detection,
     model_pick,
     seisbench,
+    weights,
 )
 from seis.warnings import (
     ChannelSkippedWarning,
@@ -111,26 +112,20 @@ def test_channels_that_are_not_read_change_nothing(synthetic, model, others):
             assert same(got, want)
 
 
-def read_of(*patches, model="phasenet", **values):
+def read_of(*patches, model="phasenet", **keywords):
     """What a model reads: channel, first and last second, in order; and the
     warnings."""
-    entry, settings = entry_of(model)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        lanes = _channels.lanes_for(entry, settings | values, seis.Spool(patches))
+    given = model, "original", "model_pick", "pick", keywords, seis.Spool(patches)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(weights, "_network", lambda *_: None)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            *_, lanes = _model._settings(*given)
     assert {w.category for w in caught} <= {ChannelSkippedWarning}
     t0 = T0.astype("int64")
     spans = zip(lanes.channel, lanes.start, lanes.end, strict=True)
     read = sorted((c, (a - t0) / S, (b - t0) / S) for c, a, b in spans)
     return read, [str(w.message) for w in caught]
-
-
-def entry_of(model):
-    from seis.pick import weights as W
-
-    entry = W._entry(model, "original")[2]
-    blinding = tuple(round(b * 100) for b in entry["defaults"]["blinding"])
-    return entry, entry["defaults"] | {"blinding": blinding}
 
 
 @pytest.mark.parametrize("model", ["phasenet", "eqtransformer"])
@@ -157,7 +152,9 @@ ORDER = {
     "1 and N are one": (BH, 40.0, ("HHN", "HH1", "HHE"), 100.0),
     "faster": (HH, 100.0, BH, 40.0),
     "high gain, as fast for the model": (BH, 100.0, ("CLZ", "CLN", "CLE"), 250.0),
-    "by code": (("EHZ", "EHN", "EHE"), 125.0, HH, 100.0),
+    "a little faster": (("HHZ",), 40.4, ("BHZ",), 40.0),
+    "as fast, on a clock that drifts": (("BHZ",), 99.9999, ("DHZ",), 100.0),
+    "by code": (("EHZ", "EHN", "EHE"), 125.0, ("ELZ", "ELN", "ELE"), 100.0),
 }
 
 
@@ -194,16 +191,15 @@ def test_the_other_instrument_is_read_where_the_first_has_no_record():
     ("model", "window"), [("phasenet", 30.01), ("eqtransformer", 60)]
 )
 def test_records_shorter_than_a_window_take_over_nothing(model, window):
-    """A triggered record that the model cannot pick."""
+    """Triggered records that the model cannot pick: the other is read there."""
     bh = records(BH, rate=40.0)
-    for length, taken in ((window - 0.1, False), (window + 0.1, True)):
+    alone = [r for r in read_of(*bh)[0] if r[0] == "BHZ"]
+    for length, taken in ((window - 0.01, False), (window, True)):
         hh = records(HH, 120, 120 + length)
         read, said = read_of(*bh, *hh, model=model)
-        assert {c[:2] for c, *_ in read} == ({"BH", "HH"} if taken else {"BH"})
-        assert len(said) == 1
-        # Alone there it is read, so that the warning on it comes.
-        read, said = read_of(*records(BH, 0, 100, 40.0), *hh, model=model)
-        assert {c[:2] for c, *_ in read} == {"BH", "HH"} and not said
+        assert ([r for r in read if r[0] == "BHZ"] == alone) is not taken
+        # (it is given too, so that the warning on it comes)
+        assert {c for c, *_ in read} == {*BH, *HH} and len(said) == taken
 
 
 def test_files_that_follow_each_other_are_one_record():
@@ -273,59 +269,133 @@ def rows_of(found):
     for p in found if isinstance(found, seis.Spool) else seis.spool(found):
         start = int(p.get_array("time")[0].astype("int64"))
         names = p.get_array("seed_channel").to_pylist()
-        rows |= {(start, name): row for name, row in zip(names, p.data, strict=True)}
+        of = {(start, name): row for name, row in zip(names, p.data, strict=True)}
+        assert len(of) == len(names) and not of.keys() & rows.keys()
+        rows |= of
     return rows
+
+
+#: Who is annotated when (s), from records (first the other instrument, then the
+#: one that comes first) and keywords.
+ANNOTATED = {
+    "both shorter than a window, but for resampling": (
+        records(BH, 0, 60, 40.0) + records(HH, 2, 57),
+        dict(model="eqtransformer"),
+        [(5, 54.99)],
+    ),
+    "shorter than a window once resampled": (
+        [record("BHZ", 0, 100, 40.0), record("HHZ", 30, 30 + 3753 / 125, 125.0)],
+        {},
+        [(2.5, 97.49)],
+    ),
+    "strict, and horizontals that end": (
+        [*records(BH, 0, 120, 40.0), record("HHZ", 0, 120), *records(HH[1:], 0, 20)],
+        dict(strict=True),
+        [(2.5, 117.49)],
+    ),
+    "files that do not follow each other": (
+        [record("BHZ", 0, 120, 40.0)]
+        + [record("HHZ", 20.003 * k, 20.003 * k + 20) for k in range(6)],
+        {},
+        [(2.5, 117.49)],
+    ),
+    "wide blinding": (
+        records(("HNZ", "HNN", "HNE"), 0, 31) + records(HH, 0, 31),
+        dict(blinding=(8, 8)),
+        [(8, 22.99)],
+    ),
+    "wide blinding in a long record": (
+        [record("HNZ"), record("HHZ", 100, 131)],
+        dict(blinding=(8, 8)),
+        [(8, 107.49), (108, 122.99), (123.52, 291.99)],
+    ),
+    **{
+        f"from {rate:g} Hz on to 100 Hz": (
+            [record("HNZ", 0, 155), *records(HH, 0, 60, rate)],
+            {},
+            [(2.5, 57.49), (57.5, 152.49)],
+        )
+        for rate in (10.0, 20.0, 40.0, 200.0)
+    },
+    "not on the grid of 1970": (
+        [record("HNZ"), record("HHZ", 100.02, 200.02)],
+        {},
+        [(2.5, 102.51), (102.52, 197.51), (197.52, 297.49)],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ANNOTATED.values(), ids=ANNOTATED)
+def test_each_time_is_annotated_once(synthetic, case):
+    """As the model sees the records: at its rate, with its windows."""
+    patches, keywords, want = case
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        call = dict(model="phasenet", weights="synthetic") | keywords
+        found = model_characteristic(seis.Spool(patches), **call)
+    rows, spans = rows_of(found), []
+    for start, name in sorted(rows):
+        if name.endswith("_P"):
+            first = (start - int(T0.astype("int64"))) / S
+            spans.append((first, first + (len(rows[start, name]) - 1) / 100))
+    assert np.array(spans).round(3).tolist() == [list(x) for x in want]
 
 
 @given(
     hs.lists(
         hs.tuples(
-            hs.sampled_from(["HHZ", "BHZ", "ELZ"]),
-            hs.integers(0, 60),
-            hs.integers(1, 30),
+            hs.sampled_from(["HHZ", "HHN", "BHZ", "ELZ"]),
+            hs.integers(0, 600),
+            hs.integers(1, 300),
+            hs.sampled_from([0.5, 1.0, 1.0, 1.25, 2.0]),
         ),
         min_size=1,
         max_size=12,
-    )
+    ),
+    hs.integers(0, 20),
+    hs.booleans(),
 )
-def test_one_instrument_at_each_time(drawn):
-    """Any records (start and length in units of 10 s)."""
-    patches = [record(c, 10 * a, 10 * (a + n), 1.0) for c, a, n in drawn]
-    lanes = _lanes.lanes(seis.Spool(patches))
-    window, blind = 45, 8
-    _, parts = _channels._one_at_a_time(lanes, 1.0, window, blind)
-    assert (parts[:, 1] >= 0).all() and (parts[:, 2] > 0).all()
-    assert (parts[:, 1] + parts[:, 2] <= lanes.npts[parts[:, 0]]).all()
-    at = {c: np.zeros(1000, dtype=bool) for c in ("ELZ", "HHZ", "BHZ")}
-    given_at = {c: x.copy() for c, x in at.items()}
-    t0 = T0.astype("int64")
-    for lane, first, count in parts.tolist():
-        k = (lanes.start[lane] - t0) // S + first
-        at[lanes.channel[lane]][k : k + count] = True
-    for c, a, n in drawn:
-        given_at[c][10 * a : 10 * (a + n)] = True
-    for c, read in at.items():
-        assert (read <= given_at[c]).all()
-    # (as fast all three: high gain comes first, then by code)
-    long = {c: stretches(at[c], window) for c in ("BHZ", "HHZ", "ELZ")}
-    assert (at["BHZ"] >= stretches(given_at["BHZ"], window)).all()
-    for one, two in itertools.combinations(long.values(), 2):
-        assert max((b - a for a, b in runs(one & two)), default=0) <= blind
-    # What nobody reads is too short for the model.
-    lost = np.any([*given_at.values()], axis=0) & ~np.any([*at.values()], axis=0)
-    assert max((b - a for a, b in runs(lost)), default=0) < window
+def test_one_instrument_at_each_time(drawn, blind, strict):
+    """Any records (start and length in s), for a model at 1 Hz."""
+    window = 45
+    _, _, entry = weights._entry("phasenet", "original")
+    entry = entry | dict(in_samples=window, sampling_rate=1.0, component_order="ZN")
+    values = entry["defaults"] | dict(overlap=0, blinding=(blind, blind), strict=strict)
+    pipeline = _model._pipeline(entry, values)
+    lanes = _lanes.lanes(
+        seis.Spool([record(c, a, a + max(n, 2 / r), r) for c, a, n, r in drawn])
+    )
+
+    def annotated(lanes):
+        """When each instrument is (from the start of a sample to its end)."""
+        out = {c: np.zeros(1000 * 4) for c in ("HH", "BH", "EL")}
+        for code, at in out.items():
+            of = lanes.take(np.array([c[:2] == code for c in lanes.channel], bool))
+            given = of, of.rate, of.start, of.npts
+            found = np.stack(_channels._stretches(*given, pipeline), axis=1)
+            for a, b in (found - T0.astype("int64")) / S:
+                at[round(4 * (a + blind)) : round(4 * (b - blind))] += 1
+        return out
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            alone = annotated(lanes)
+            read = _channels.one_at_a_time(lanes, lanes.rate, lanes.start, pipeline)
+        except ValueError:  # (records of one channel that follow at another rate)
+            assume(False)
+    together = annotated(read)
+    assert np.sum([*together.values()], axis=0).max() <= 1
+    for code, at in together.items():
+        assert (at <= alone[code]).all()
+    # What nobody is read for is the rest of a record shorter than a window.
+    lost = np.any([*alone.values()], axis=0) & ~np.any([*together.values()], axis=0)
+    assert max((b - a for a, b in runs(lost)), default=0) <= 4 * (window + 2 * blind)
 
 
 def runs(mask):
     edges = np.flatnonzero(np.diff(np.concatenate([[0], mask, [0]])))
     return list(zip(edges[::2], edges[1::2], strict=True))
-
-
-def stretches(mask, window):
-    out = np.zeros_like(mask)
-    for a, b in runs(mask):
-        out[a:b] = b - a > window
-    return out
 
 
 # ------------------------------------------------------------ SeisBench models

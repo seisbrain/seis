@@ -19,19 +19,21 @@ use std::collections::HashMap;
 use numpy::ndarray::{Array3, Ix1, Ix3, IxDyn};
 use numpy::{IntoPyArray, PyReadonlyArray, PyUntypedArrayMethods};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyDict, PyList, PyTuple};
 use seis_ml::annotate::{Annotated, normalise};
 use seis_ml::classify::{self, Kind, Rule};
+use seis_ml::group::Span;
 use seis_ml::network::run_windows;
+use seis_ml::pieces::{Picker, Read};
 use seis_ml::spec::{AnnotateParams, Bandpass, ModelSpec, Norm, NormAxes, Stacking};
-use seis_ml::stream::{Trace, TraceId};
+use seis_ml::stream::{Notes, Trace, TraceId};
 use seis_ml::template::{self, Weight};
 use seis_ml::{Network as _, TractNetwork};
 
 use crate::common::traces::Traces;
 use crate::common::{
     Addresses, Columns, MAX_ROWS, Strings, Text, Unlocked, array_arg, count, detach, detach_with,
-    functions, limit, value_error, view,
+    functions, limit, same_len, slice, value_error, view,
 };
 
 /// A sequence of numpy arrays of one dtype and dimension.
@@ -273,6 +275,57 @@ fn model_spec(
     Ok(spec)
 }
 
+/// The model and how to annotate, from the keywords of [`annotate`] and
+/// [`pick`].
+#[allow(clippy::type_complexity)]
+fn model(
+    (component_order, in_samples, model_sampling_rate, norm, norm_axes, taper, filter): (
+        String,
+        i64,
+        f64,
+        &str,
+        &str,
+        bool,
+        Option<(f64, f64, i64, bool)>,
+    ),
+    (overlap, blinding, stacking, strict, flexible, zerophase_resample, batch_size): (
+        f64,
+        (i64, i64),
+        &str,
+        bool,
+        bool,
+        bool,
+        i64,
+    ),
+) -> PyResult<(ModelSpec, AnnotateParams)> {
+    let in_samples = count("in_samples", in_samples)?;
+    let blinding = (
+        count("blinding", blinding.0)?,
+        count("blinding", blinding.1)?,
+    );
+    let batch_size = count("batch_size", batch_size)?;
+    let spec = model_spec(
+        component_order,
+        in_samples,
+        model_sampling_rate,
+        norm,
+        norm_axes,
+        taper,
+        filter,
+    )?;
+    let params = AnnotateParams {
+        overlap: AnnotateParams::overlap_samples(overlap, in_samples).map_err(value_error)?,
+        blinding,
+        stacking: Stacking::from_name(stacking).map_err(value_error)?,
+        strict,
+        flexible_horizontal_components: flexible,
+        zerophase_resample,
+        batch_size,
+    };
+    params.validate(in_samples).map_err(value_error)?;
+    Ok((spec, params))
+}
+
 /// SeisBench's ``annotate`` with the network `network`: a dict of the
 /// annotation traces (``network``, ``station``, ``location`` as pyarrow
 /// strings; ``label``, ``start`` in ns, ``sampling_rate``; ``data``, a
@@ -315,31 +368,26 @@ fn annotate<'py>(
     batch_size: i64,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let in_samples = count("in_samples", in_samples)?;
-    let blinding = (
-        count("blinding", blinding.0)?,
-        count("blinding", blinding.1)?,
-    );
-    let batch_size = count("batch_size", batch_size)?;
-    let spec = model_spec(
-        component_order,
-        in_samples,
-        model_sampling_rate,
-        norm,
-        norm_axes,
-        taper,
-        filter,
+    let (spec, params) = model(
+        (
+            component_order,
+            in_samples,
+            model_sampling_rate,
+            norm,
+            norm_axes,
+            taper,
+            filter,
+        ),
+        (
+            overlap,
+            blinding,
+            stacking,
+            strict,
+            flexible_horizontal_components,
+            zerophase_resample,
+            batch_size,
+        ),
     )?;
-    let params = AnnotateParams {
-        overlap: AnnotateParams::overlap_samples(overlap, in_samples).map_err(value_error)?,
-        blinding,
-        stacking: Stacking::from_name(stacking).map_err(value_error)?,
-        strict,
-        flexible_horizontal_components,
-        zerophase_resample,
-        batch_size,
-    };
-    params.validate(in_samples).map_err(value_error)?;
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let n = t.arrays.len();
     let mut a = Addresses::new(_debug_input_addresses);
@@ -384,10 +432,8 @@ fn annotate<'py>(
                 start: starts[i],
                 sampling_rate: rates[i],
                 data: Cow::Borrowed(d.as_ref()),
-                dtype: i32::try_from(dtypes[i])
-                    .map_err(|_| format!("dtype[{i}] is not a numpy type number"))?,
+                dtype: i32::try_from(dtypes[i]).map_err(|_| not_a_type(i))?,
                 calib: calibs[i],
-                t_offset: 0.0,
             });
         }
         let out = seis_ml::annotate(input, &ids, &spec, &params, net).map_err(|e| e.to_string())?;
@@ -405,15 +451,210 @@ fn annotate<'py>(
         "data",
         PyList::new(py, out.data.into_iter().map(|x| x.into_pyarray(py)))?,
     )?;
-    let notes = out.notes;
+    put_notes(&c, out.notes)?;
+    let d = c.into_dict();
+    a.attach(&d)?;
+    Ok(d)
+}
+
+fn not_a_type(i: usize) -> String {
+    format!("dtype[{i}] is not a numpy type number")
+}
+
+/// The picks and detections of `rules` (as of [`classify_annotations`]) in
+/// traces whose samples are read as they are needed, about `longest` at a
+/// time: ``read(trace, first, count)`` gets three int64 arrays and returns
+/// the float64 array of ``count[i]`` samples from ``first[i]`` on of each
+/// ``trace[i]`` (``dtype`` is that of the stored ones). A dict of
+/// ``network``, ``station`` and ``location`` (pyarrow strings), ``rule``
+/// (index), ``start``, ``end``, ``peak`` (ns) and ``peak_value``, in no
+/// order, and what [`annotate`] notes.
+#[pyfunction]
+#[pyo3(signature = (
+    network, read, sampling_rate, start, npts, trace_network, trace_station, trace_location,
+    trace_channel, dtype, *, rules, longest, component_order, in_samples, model_sampling_rate, norm,
+    norm_axes, taper, filter, overlap, blinding, stacking, strict, flexible_horizontal_components,
+    zerophase_resample, batch_size
+))]
+#[allow(clippy::too_many_arguments)]
+fn pick<'py>(
+    py: Python<'py>,
+    network: &PyNetwork,
+    read: &Bound<'py, PyAny>,
+    sampling_rate: &Bound<'py, PyAny>,
+    start: &Bound<'py, PyAny>,
+    npts: &Bound<'py, PyAny>,
+    trace_network: &Bound<'py, PyAny>,
+    trace_station: &Bound<'py, PyAny>,
+    trace_location: &Bound<'py, PyAny>,
+    trace_channel: &Bound<'py, PyAny>,
+    dtype: &Bound<'py, PyAny>,
+    rules: Vec<(i64, f64, String)>,
+    longest: i64,
+    component_order: String,
+    in_samples: i64,
+    model_sampling_rate: f64,
+    norm: &str,
+    norm_axes: &str,
+    taper: bool,
+    filter: Option<(f64, f64, i64, bool)>,
+    overlap: f64,
+    blinding: (i64, i64),
+    stacking: &str,
+    strict: bool,
+    flexible_horizontal_components: bool,
+    zerophase_resample: bool,
+    batch_size: i64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (spec, params) = model(
+        (
+            component_order,
+            in_samples,
+            model_sampling_rate,
+            norm,
+            norm_axes,
+            taper,
+            filter,
+        ),
+        (
+            overlap,
+            blinding,
+            stacking,
+            strict,
+            flexible_horizontal_components,
+            zerophase_resample,
+            batch_size,
+        ),
+    )?;
+    let rules = class_rules(rules)?;
+    let longest = count("longest", longest)?;
+    let rates = array_arg::<f64, Ix1>(sampling_rate, "sampling_rate")?;
+    let starts = array_arg::<i64, Ix1>(start, "start")?;
+    let npts = array_arg::<i64, Ix1>(npts, "npts")?;
+    let dtypes = array_arg::<i64, Ix1>(dtype, "dtype")?;
+    let (rates, starts, npts, dtypes) = (
+        view(&rates, "sampling_rate")?,
+        view(&starts, "start")?,
+        view(&npts, "npts")?,
+        view(&dtypes, "dtype")?,
+    );
+    let n = same_len(
+        &[
+            ("sampling_rate", rates.len()),
+            ("start", starts.len()),
+            ("npts", npts.len()),
+            ("dtype", dtypes.len()),
+        ],
+        MAX_ROWS,
+    )?;
+    let cols = id_columns(
+        &mut Addresses::new(false),
+        [
+            (trace_network, "trace_network"),
+            (trace_station, "trace_station"),
+            (trace_location, "trace_location"),
+            (trace_channel, "trace_channel"),
+        ],
+        n,
+    )?;
+    let (ids, index) = detach(py, || trace_ids(&cols))?;
+    let spans = (0..n)
+        .map(|i| {
+            Ok(Span {
+                id: index[i],
+                start: starts[i],
+                sampling_rate: rates[i],
+                npts: count(&format!("npts[{i}]"), npts[i])?,
+                t_offset: 0.0,
+            })
+        })
+        .collect::<PyResult<Vec<Span>>>()?;
+    let dtypes = (dtypes.iter().enumerate())
+        .map(|(i, &d)| i32::try_from(d).map_err(|_| value_error(not_a_type(i))))
+        .collect::<PyResult<Vec<i32>>>()?;
+    let net = &network.0;
+    let mut picker = detach(py, || {
+        Picker::new(spans, &dtypes, &ids, &spec, &params, &rules, net, longest)
+    })?
+    .map_err(value_error)?;
+    while let Some(wanted) = detach(py, || picker.next())?.map_err(value_error)? {
+        py.check_signals()?;
+        let column =
+            |of: fn(&Read) -> usize| -> Vec<i64> { wanted.iter().map(|r| of(r) as i64).collect() };
+        let columns = [
+            column(|r| r.trace),
+            column(|r| r.first),
+            column(|r| r.count),
+        ]
+        .map(|c| c.into_pyarray(py));
+        let arrays = array_list::<f64, Ix1>(&read.call1(PyTuple::new(py, columns)?)?, "samples")?;
+        let samples = (arrays.iter())
+            .map(|a| slice(view(a, "samples")?, "samples"))
+            .collect::<PyResult<Vec<_>>>()?;
+        detach(py, || picker.give(samples))?.map_err(value_error)?;
+    }
+    let (found, notes) = picker.finish();
+    let (text, times, peak_value) = detach_with(py, |u| {
+        let text = |f: fn(&TraceId) -> &str| u.text(found.iter().map(|x| f(&ids[x.trace])));
+        let col = |f: fn(&classify::Found) -> i64| found.iter().map(f).collect::<Vec<_>>();
+        (
+            [
+                text(|i| &i.network),
+                text(|i| &i.station),
+                text(|i| &i.location),
+            ],
+            [
+                col(|f| f.rule as i64),
+                col(|f| f.start),
+                col(|f| f.end),
+                col(|f| f.peak),
+            ],
+            found.iter().map(|f| f.peak_value).collect::<Vec<f32>>(),
+        )
+    })?;
+    let c = Columns::new(py);
+    for (name, column) in ["network", "station", "location"].into_iter().zip(text) {
+        c.put_text(name, column)?;
+    }
+    for (name, column) in ["rule", "start", "end", "peak"].into_iter().zip(times) {
+        c.put(name, column)?;
+    }
+    c.put("peak_value", peak_value)?;
+    put_notes(&c, notes)?;
+    Ok(c.into_dict())
+}
+
+/// What the pipeline noticed, as columns of a result.
+fn put_notes(c: &Columns<'_>, notes: Notes) -> PyResult<()> {
     c.put_value("short_fragments", notes.short_fragments)?;
     c.put_value("mismatching_records", notes.mismatching_records)?;
     c.put_value("became_highpass", notes.became_highpass)?;
     c.put_value("one_sample", notes.one_sample)?;
     c.put_value("both_horizontals", notes.both_horizontals)?;
-    let d = c.into_dict();
-    a.attach(&d)?;
-    Ok(d)
+    Ok(())
+}
+
+/// Rules from their (label, threshold, kind).
+fn class_rules(rules: Vec<(i64, f64, String)>) -> PyResult<Vec<Rule>> {
+    rules
+        .into_iter()
+        .map(|(label, threshold, kind)| {
+            let kind = match kind.as_str() {
+                "pick" => Kind::Pick,
+                "detection" => Kind::Detection,
+                _ => {
+                    return Err(value_error(format!(
+                        "a rule's kind must be \"pick\" or \"detection\", got {kind:?}"
+                    )));
+                }
+            };
+            Ok(Rule {
+                label: count("a rule's label", label)?,
+                threshold,
+                kind,
+            })
+        })
+        .collect()
 }
 
 /// The annotations as columns, built without the GIL.
@@ -425,7 +666,7 @@ struct AnnotationColumns {
     start: Vec<i64>,
     sampling_rate: Vec<f64>,
     data: Vec<Vec<f32>>,
-    notes: seis_ml::stream::Notes,
+    notes: Notes,
 }
 
 impl AnnotationColumns {
@@ -505,25 +746,7 @@ fn classify_annotations<'py>(
             usize::try_from(l).map_err(|_| value_error(format!("label[{i}] must not be negative")))
         })
         .collect::<PyResult<_>>()?;
-    let rules: Vec<Rule> = rules
-        .into_iter()
-        .map(|(label, threshold, kind)| {
-            let kind = match kind.as_str() {
-                "pick" => Kind::Pick,
-                "detection" => Kind::Detection,
-                _ => {
-                    return Err(value_error(format!(
-                        "a rule's kind must be \"pick\" or \"detection\", got {kind:?}"
-                    )));
-                }
-            };
-            Ok(Rule {
-                label: count("a rule's label", label)?,
-                threshold,
-                kind,
-            })
-        })
-        .collect::<PyResult<_>>()?;
+    let rules = class_rules(rules)?;
     let found = detach(py, || {
         // Strided arrays are copied.
         let data: Vec<Cow<'_, [f32]>> = views
@@ -639,6 +862,6 @@ fn predict<'py>(
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyNetwork>()?;
-    functions!(m; templates, template_slots, annotate, classify_annotations, predict);
+    functions!(m; templates, template_slots, annotate, classify_annotations, pick, predict);
     Ok(())
 }

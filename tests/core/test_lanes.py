@@ -473,6 +473,8 @@ def test_coordinate():
         "along": (("channel",), [1.0, 2.0]),
         "text": (("channel",), ["a", "b"]),
         "one": ((), 5.0),
+        "also_one": ((), ["a"]),
+        "two": ((), [1.0, 2.0]),
         "in_time": (("time",), np.arange(9.0)),
     }
     data, dims = noise(18).reshape(2, 9), ("channel", "time")
@@ -480,8 +482,11 @@ def test_coordinate():
     lanes = _lanes.lanes([patch, seis.Patch(data, {"time": time}, dims)])
     assert lanes.coordinate("along") == [1.0, 2.0, None, None]
     assert lanes.coordinate("text") == ["a", "b", None, None]
-    assert lanes.coordinate("one") == [5.0, 5.0, None, None]
-    assert lanes.coordinate("in_time") == lanes.coordinate("none") == [None] * 4
+    one = lanes.coordinate("one")
+    assert one == [5.0, 5.0, None, None] and np.ndim(one[0]) == 0
+    assert lanes.coordinate("also_one") == ["a", "a", None, None]
+    for name in ("in_time", "none", "two"):
+        assert lanes.coordinate(name) == [None] * 4
     later = lanes.take(np.array([False, True, False, True]))
     assert later.coordinate("along") == [2.0, None]
 

@@ -15,7 +15,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from seis._patch import Patch, Spool
+from seis._patch import Patch, Spool, get_coord
+from seis._seis import patch as _patch
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
 from seis.core import _lanes, _warn
@@ -260,8 +261,8 @@ def cluster(
     Raises
     ------
     ValueError
-        Traces of different sampling rates, masked (gappy) or non-finite
-        samples (both name the traces), invalid parameters, or more than
+        Traces of different sampling rates or with samples that are not
+        finite (both name the traces), invalid parameters, or more than
         ``CLUSTER_LIMITS["max_traces"]`` traces.
 
     See Also
@@ -469,6 +470,10 @@ def _check_clustering(lanes: _lanes.Lanes, ds: xr.Dataset) -> None:
         raise ValueError("the clustering has time shifts that are not finite")
 
 
+#: The coordinates `trim_to()` gives a window.
+_LABELS = frozenset({"reference_time", "offset", "event_id", "pick_id", "cluster"})
+
+
 def _window(
     lanes: _lanes.Lanes, k: int, ref_ns: int, pre_ns: int, post_ns: int, info: dict
 ) -> Patch | None:
@@ -479,29 +484,31 @@ def _window(
     nanoseconds, positions as fractions. ``info`` becomes coordinates, with
     ``reference_time`` and ``offset``.
     """
-    rate = Fraction(float(lanes.rate[k]))
+    # (the rate meant: 1/3 Hz, not the float next to it)
+    rate = Fraction(*_patch.simplest_fraction(float(lanes.rate[k])))
     count = math.floor(Fraction(pre_ns + post_ns, _NS) * rate + Fraction(1, 2)) + 1
     x = Fraction(ref_ns - pre_ns - int(lanes.start[k]), _NS) * rate
     first = math.floor(x + Fraction(1, 2))
     if first < 0 or first + count > lanes.npts[k]:
         return None
-    labels = {
-        "reference_time": np.datetime64(ref_ns, "ns"),
-        "offset": float((first - x) / rate),
-        **info,
-    }
     cut = lanes.cut(k, first, count)
     coords = {name: (cut.coords.dim_map[name], c) for name, c in cut.coords.items()}
     (dim,) = [d for d in cut.dims if d != "time"]
-    # (a window of a window takes new ones; `offset` can also be a
-    # dimension, or the distance from a source)
-    own = {dim} if "reference_time" in coords else {dim, *coords}
-    if taken := own & labels.keys():
+    # (a window of a window takes new ones; `offset` is also a name for the
+    # distance from a source, and an attr goes before a coordinate in
+    # `Spool.select()`)
+    own = {dim, *cut.attrs} | (set() if "reference_time" in coords else coords.keys())
+    if taken := own & _LABELS:
         raise ValueError(
-            f"stream: {lanes.ids[k]} has a coordinate {sorted(taken)[0]} of its "
-            "own, and a window keeps another thing under that name; rename it first"
+            f"stream: {lanes.ids[k]} has its own {sorted(taken)[0]!r}, a name that "
+            "windows keep for where they were cut; rename it first"
         )
-    coords |= {name: ((dim,), np.array([v])) for name, v in labels.items()}
+    labels = {
+        "reference_time": np.array([ref_ns], dtype="datetime64[ns]"),
+        "offset": get_coord(np.array([float((first - x) / rate)]), units="s"),
+        **{name: [value] for name, value in info.items()},
+    }
+    coords |= {name: ((dim,), label) for name, label in labels.items()}
     return Patch(cut.data, coords, cut.dims, dict(cut.attrs))
 
 
@@ -572,8 +579,8 @@ def trim_to(
     ValueError
         A phase other than P or S, a pick table without the columns, a
         clustering of other traces (or not a clustering), ``pre``/``post``
-        not finite or summing to less than 0, or waveforms with a
-        coordinate of one of the names above that `trim_to()` did not set.
+        not finite or summing to less than 0, or a patch with a dimension,
+        coordinate or attr of its own under one of the names above.
 
     Warns
     -----

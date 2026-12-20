@@ -116,15 +116,19 @@ class Lanes:
         """``count`` samples of a lane from sample ``first`` on, copied, as a
         patch of one channel: its labels are those of the lane along the
         dimension of the channels (``channel`` in a patch of time alone)."""
-        patch = self._source.spool[int(self.patch[lane])]
-        patch = patch.select(time=(first, first + count), samples=True)
+        patch, row = self._source.spool[int(self.patch[lane])], int(self.row[lane])
+        (dim,) = [d for d in patch.dims if d != "time"] or ["channel"]
+        where = {dim: (row, row + 1)} if dim in patch.dims else {}
+        part = patch.select(time=(first, first + count), **where, samples=True)
+        coords = {n: (part.coords.dim_map[n], c) for n, c in part.coords.items()}
+        dims = part.dims
+        if dim not in dims:
+            dims = (dim, "time")
+            if dim in coords:  # (the code of the one channel)
+                coords[dim] = ((dim,), np.atleast_1d(coords[dim][1].values).tolist())
         samples = self.samples(lane)[first : first + count].copy()
-        out = _like(patch, self.row[lane : lane + 1], [samples], {})
-        if out.dims != ("time",):
-            return out
-        coords = {name: (out.coords.dim_map[name], c) for name, c in out.coords.items()}
-        dims = ("channel", "time")
-        return Patch(samples[np.newaxis], coords, dims, dict(out.attrs))
+        data = np.expand_dims(samples, dims.index(dim))
+        return Patch(data, coords, dims, dict(part.attrs))
 
     # -------------------------------------------------------------- times
 
@@ -147,18 +151,22 @@ class Lanes:
         return list(map(".".join, zip(*self.codes().values(), strict=True)))
 
     def coordinate(self, name: str) -> list:
-        """The value of a coordinate of the channels for each lane; None for
-        the lanes of a patch without it, or with it along ``time``."""
-        values: dict[int, np.ndarray | None] = {}
+        """The value of a coordinate for each lane: that of its channel, or
+        the one along no dimension; None for the lanes of a patch without
+        either."""
+        values: dict[int, np.ndarray] = {}
         out = []
         for p, row in zip(self.patch.tolist(), self.row.tolist(), strict=True):
             if p not in values:
-                coords = self._source.spool[p].coords
-                on = coords.dim_map.get(name, ("time",))
-                array = None if "time" in on else np.asarray(coords[name].values)
-                values[p] = array
-            found = values[p]
-            out.append(found if found is None or not found.ndim else found[row])
+                patch = self._source.spool[p]
+                on = patch.coords.dim_map.get(name, ("time",))
+                found = [] if "time" in on else patch.coords[name].values
+                found = np.atleast_1d(np.asarray(found))
+                if not on:  # (several along no dimension are of no channel)
+                    lanes = patch.size // max(len(patch.get_coord("time")), 1)
+                    found = np.repeat(found, lanes if len(found) == 1 else 0)
+                values[p] = found
+            out.append(values[p][row] if len(values[p]) else None)
         return out
 
     def check_codes(self, lanes) -> None:

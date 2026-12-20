@@ -434,7 +434,7 @@ def correlation_differential_times(
     used = np.unique(np.concatenate([links.pick_1, links.pick_2]))
     letters = [rule[str(picks["phase"].iat[p])] for p in used]
     width = max((len(w) for w in letters), default=1) or 1
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(stream, components=set("".join(rule.values())))
     nslc = zip(
         *(_text(picks[c].to_numpy()[used]) for c in ("network", "station")),
         *(_text(picks[c].to_numpy()[used]) for c in ("location", "channel")),

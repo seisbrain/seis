@@ -74,10 +74,12 @@ def same(a, b):
     else:
         assert len(a) == len(b) > 0
         for x, y in zip(a, b, strict=True):
+            assert x.dtype == y.dtype
             np.testing.assert_array_equal(np.ravel(x.data), np.ravel(y.data))
+            own = {"event_id", "pick_id", "cluster"} & set(x.coords)
+            assert own and own == {"event_id", "pick_id", "cluster"} & set(y.coords)
             names = ["time", "reference_time", "offset", "station", "seed_channel"]
-            names += [name for name in ("pick_id", "cluster") if name in x.coords]
-            for name in names:
+            for name in (*names, *own):
                 assert list(x.get_array(name)) == list(y.get_array(name))
 
 
@@ -180,6 +182,19 @@ def test_cluster_parts_of_a_trace_with_a_gap():
     assert ds.status.values[0, 1] == 0
 
 
+def test_a_trace_that_cannot_be_used():
+    """It matters only where its component is picked."""
+    st = event_stream()
+    call = ON_EVENTS["dt"]
+    for code in ("XX.A..LOG", "XX.A..HHZ"):
+        bad = trace(np.ones(9), code, rate=0.0)
+        if code.endswith("G"):
+            same(call([bad, *st]), call(st))
+        else:
+            with pytest.raises(ValueError, match=r"XX\.A\.\.HHZ cannot be used"):
+                call([bad, *st])
+
+
 def test_only_the_lanes_of_picks_are_read(tmp_path):
     """Files without a pick's channel are not opened for their samples."""
     paths = []
@@ -236,12 +251,64 @@ class TestPatches:
         assert str(w.get_array("event_id")[0]) == "e"
         assert w.attrs["station"] == "A"
 
-    @pytest.mark.parametrize("dim", ["offset", "distance"])
-    def test_a_coordinate_of_the_same_name(self, dim):
+    def test_time_alone_with_its_code(self):
+        """A `channel` along no dimension is the code of the one channel."""
+        coords = {"time": self.patch().get_coord("time"), "channel": ((), ["HHZ"])}
+        line = seis.Patch(self.X, coords, ("time",), {"station": "A"})
+        [w] = wf.trim_to(line, self.PICKS, pre=1.0, post=2.0)
+        assert w.dims == ("channel", "time")
+        assert w.get_array("channel").to_pylist() == ["HHZ"]
+        assert wf.cluster(w).seed_id.values.tolist() == [".A..HHZ"]
+
+    @pytest.mark.parametrize(
+        "patch",
+        [
+            {"dim": "offset"},
+            {"offset": (("distance",), [10.0, 20.0])},
+            {"cluster": (("distance",), [3, 4])},
+            {"attrs": {"event_id": "mine"}},
+        ],
+        ids=["dimension", "coordinate", "of the other kind", "attr"],
+    )
+    def test_names_of_its_own(self, patch):
         """`offset` is often the distance from the source."""
-        offset = {} if dim == "offset" else {"offset": ((dim,), [10.0, 20.0])}
-        with pytest.raises(ValueError, match=r"\.A\.\.HHZ has a coordinate offset of"):
-            wf.trim_to(self.patch(dim=dim, **offset), self.PICKS, pre=1, post=2)
+        given = {name: v for name, v in patch.items() if name != "attrs"}
+        patch = self.patch(**given).update_attrs(**patch.get("attrs", {}))
+        with pytest.raises(ValueError, match=r"\.A\.\.HHZ has its own '(off|clu|eve)"):
+            wf.trim_to(patch, self.PICKS, pre=1, post=2)
+
+    def test_coordinates_without_labels(self):
+        blank = seis.get_coord(shape=2, units="m")
+        patch = self.patch(distance=blank, other=(("distance",), blank))
+        for w in wf.trim_to(patch, self.PICKS, pre=1, post=2):
+            assert w.get_coord("distance").units == w.get_coord("other").units == "m"
+            assert w.get_coord("offset").units == "s"
+
+    def test_one_reference_time_of_a_patch(self):
+        """For all its channels, along no dimension."""
+        at = np.datetime64("2024-01-01T00:00:02", "ns")
+        shifted = seis.Patch.from_obspy(cable(2))
+        for value in (at, np.array([at])):
+            patch = self.patch(reference_time=((), value))
+            lag = wf.cluster([patch, shifted], max_lag=2.5).lag.values
+            # the same wavelet, 2 s after the one origin and 4 s after the other
+            # (refined between samples, 10 ms apart, by a parabola)
+            np.testing.assert_allclose(lag[:2, 2], 2.0, atol=1e-4)
+            assert lag[0, 1] == pytest.approx(0.0, abs=1e-4)
+
+    def test_ties(self):
+        """To the later sample, where a float of the rate is a little less."""
+        for step, at, want in ((3.0, 1.5, [1, 2]), (10 / 333, 5.0, [167])):
+            time = seis.get_coord(start="2024-01-01", step=step, shape=400)
+            patch = seis.Patch(
+                np.arange(400), {"time": time}, ("time",), {"station": "A"}
+            )
+            picks = self.PICKS.assign(
+                time=pd.Timestamp("2024-01-01") + pd.Timedelta(seconds=at)
+            )
+            [w] = wf.trim_to(patch, picks, pre=0.0, post=1.5 if step == 3.0 else 0.0)
+            assert w.data.tolist() == [want]
+            assert w.get_array("offset")[0] == pytest.approx(step / 2, abs=1e-9)
 
     def test_rows_of_the_same_codes(self):
         """A pick does not say which of two channels of the same codes it

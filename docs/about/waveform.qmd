@@ -308,8 +308,6 @@ for c in np.unique(clusters.cluster):
           "from the reference times")
 ```
 
-`wf.trim_to` with picks needs no numerics beyond nanosecond times and is pure Python.
-
 ### Velocity changes (dv/v)
 
 The dv/v methods were written in Rust from the papers. SeisDvv.jl fixed what the papers leave open (window placement, tapers, spectral smoothing, the MWCS weights and errors, the DTW boundary rules) and serves as the oracle; its code was not translated. Current traces are measured in parallel, each with its own reused buffers; results do not depend on the number of threads.

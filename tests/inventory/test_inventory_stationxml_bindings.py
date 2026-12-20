@@ -80,7 +80,7 @@ def test_columns_and_results_are_moved_out_of_rust():
         for k, v in part.items()
         if isinstance(v, np.ndarray)
     ]
-    assert len(numeric) == 17 and all(moved(a) for a in numeric)
+    assert len(numeric) == 13 and all(moved(a) for a in numeric)
     res = doc.lookup(["XX.AAA.00.HHZ"])
     assert all(moved(a) for a in res.values())
     resp = doc.response_columns(np.array([0, 1]))

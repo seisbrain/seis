@@ -72,8 +72,7 @@ def _left(root: Path) -> Iterator[int]:
 
 def _windows() -> int | None:
     """The free physical memory, as Windows states it."""
-    if sys.platform != "win32":  # (for the type checker)
-        return None
+    assert sys.platform == "win32"  # (which tells the type checker)
     import ctypes
 
     class Status(ctypes.Structure):

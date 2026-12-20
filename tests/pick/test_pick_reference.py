@@ -67,9 +67,7 @@ def test_classic_is_right_after_a_strong_event():
     theirs = obspy_trigger.classic_sta_lta(x, nsta, nlta)[nlta - 1 :]
     assert np.abs(theirs - want).max() > 1  # 2.8
     # (ObsPy's picks of the two arrivals were 3 and 2 samples late.)
-    picks = ap.trigger_arrays(
-        x, RATE, "classic", sta=0.5, lta=10.0, on=3.5, off=1.5
-    )
+    picks = ap.trigger_arrays(x, RATE, "classic", sta=0.5, lta=10.0, on=3.5, off=1.5)
     np.testing.assert_array_equal(picks["index"], [60_001, 150_004, 250_004])
 
 

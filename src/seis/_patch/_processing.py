@@ -725,8 +725,8 @@ class Processing(ABC):
         Raises
         ------
         ValueError
-            If a channel has no response in the inventory, or one without a
-            sensitivity.
+            If a channel has no response in the inventory, or one whose
+            sensitivity is missing, zero or not finite.
         TypeError
             For the path of an inventory, which `seis.read_inventory()` reads.
 

@@ -72,8 +72,21 @@ pub(super) fn unknown(error: impl std::fmt::Display) -> PyErr {
     ))
 }
 
+/// What dasrust advises and seis does not have, and what it has.
+const ADVICE: [(&str, &str); 2] = [
+    (
+        "Use Patch.snap_coords to put the labels on a grid.",
+        "Use interpolate with None for the labels to put the samples on a grid.",
+    ),
+    ("filter_type to False", "filter_type to None"),
+];
+
 fn refused(kind: Kind, message: &str) -> PyErr {
-    let message = message.to_string();
+    let message = ADVICE
+        .into_iter()
+        .fold(message.to_string(), |text, (there, here)| {
+            text.replace(there, here)
+        });
     match kind {
         Kind::Index => PyIndexError::new_err(message),
         Kind::Type => PyTypeError::new_err(message),

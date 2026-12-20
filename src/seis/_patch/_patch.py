@@ -301,13 +301,14 @@ class Patch(Processing):
             The format.
         file_version : int, optional
             2 (the default) or 3 for miniSEED, 6 (the default) or 7 for SAC.
-            ObsPy reads the defaults only.
+            ObsPy reads the defaults only, `seis.spool()` all.
         **options
             For miniSEED ``encoding`` of integers (``"STEIM1"``,
-            ``"STEIM2"``, ``"INT32"``; the smallest that holds them without
-            it), ``record_length`` (bytes, 4096 by default) and
-            ``publication_version``. For SAC ``round_samples=True``, to
-            round to float32 what it does not hold. For both
+            ``"STEIM2"``, ``"INT32"``; without it STEIM2, or INT32 where the
+            samples differ by too much for that), ``record_length`` (bytes,
+            4096 by default) and ``publication_version``. For SAC
+            ``round_samples=True``, to round to float32 what it does not
+            hold. For both
             ``round_times=True``, to round times that the version does not
             hold.
 
@@ -359,7 +360,9 @@ class Patch(Processing):
             in the attribute ``units`` of the array and of each coordinate,
             ``data_units`` included. A coordinate there is its labels alone:
             back in seis, the step of times is found again from them, as
-            closely as their nanoseconds tell.
+            closely as their nanoseconds tell. Labels that lie along no
+            dimension, such as what `idft()` and `istft()` need, have no
+            place there and are left out.
         """
         return _convert.to_xarray(self)
 
@@ -480,14 +483,14 @@ class Patch(Processing):
         rows += [
             f"  {name}: {coord._summary()}"
             for name, coord in self.coords.items()
-            if name[0] != "_"
+            if not name.startswith("_")
         ]
         hidden = ("history", "origin_id", "data_id")
         attrs = [
             f"{k}={v!r}"
             for k, v in self.attrs.items()
             if k not in hidden
-            and k[0] != "_"
+            and not k.startswith("_")
             and v is not None
             and not (isinstance(v, str | tuple) and not v)
         ]

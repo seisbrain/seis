@@ -73,6 +73,16 @@ class TestMseed:
         patch.write(path, "MSEED", round_times=True)
         assert seis.spool(path)[0].coords["time"] == whole().coords["time"]
 
+    def test_blank_codes(self, tmp_path):
+        """Read back by seis as by ObsPy."""
+        patch = make_patch(stations=["ANMO"])
+        coords = {name: patch.coords[name] for name in ("channel", "time")}
+        bare = seis.Patch(patch.data, coords, patch.dims, {"seed_channel": "BHZ"})
+        bare.write(tmp_path / "a.mseed", "MSEED")
+        assert_holds(tmp_path / "a.mseed", bare)
+        (back,) = seis.spool(tmp_path / "a.mseed")
+        np.testing.assert_array_equal(back.data, patch.data)
+
     def test_a_spool(self, tmp_path):
         first, later = whole(), whole(start=START + np.timedelta64(1, "h"))
         seis.Spool([first, later]).write(tmp_path / "a.mseed", "MSEED")
@@ -153,6 +163,11 @@ class TestRefusals:
         for file_format in ("SAC", "MSEED"):
             with pytest.raises(ValueError, match="seed_channel"):
                 patch.write(tmp_path / "a", file_format)
+        for attrs in ({"channel": "EHZ"}, {"channel": "EHZ", "seed_channel": ""}):
+            with pytest.raises(ValueError, match="seed_channel"):
+                seis.Patch(data[0], {"time": time}, "time", attrs).write(
+                    tmp_path / "a", "SAC"
+                )
         seis.Patch(data[0], {"time": time}, "time").write(tmp_path / "a", "SAC")
         (tmp_path / "a").unlink()
         with pytest.raises(FileNotFoundError):

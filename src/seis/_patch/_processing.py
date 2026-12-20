@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import numbers
 from typing import Self
 
-from seis._patch._coords import _positions
+from seis._patch._coords import _places
 from seis._patch._trace import TraceMethods
 from seis._seis import patch as _bindings
 from seis.citations import cite
@@ -292,8 +291,9 @@ class Processing:
         Returns
         -------
         Patch or Spool
-            The samples from the first label on. The dimension loses its
-            units, and the coordinates along it, as in DASCore.
+            The samples from the first label on. The other coordinates along
+            the dimension are left out, and so are the units of its labels
+            where they are numbers, as in DASCore.
 
         Examples
         --------
@@ -311,16 +311,18 @@ class Processing:
         Parameters
         ----------
         **dim
-            The dimension and its new labels, an array or a coordinate from
-            `seis.get_coord()`; None for as many as there are, evenly spaced
-            from the first to the last. Times are as in `select()`.
+            The dimension and its new labels: a list, an array or a
+            coordinate from `seis.get_coord()`, whose units are converted to
+            those of the dimension. None for as many labels as there are,
+            evenly spaced from the first to the last. Times are as in
+            `select()`.
 
         Returns
         -------
         Patch or Spool
             The samples at those labels. Past the ends, the line through the
-            last two samples goes on. The dimension loses its units, as in
-            DASCore.
+            last two samples goes on. Labels that are numbers lose their
+            units, as in DASCore.
 
         Examples
         --------
@@ -331,7 +333,7 @@ class Processing:
         shifted = patch.interpolate(time=time)
         ```
         """
-        at = {k: None if v is None else _positions(k, v) for k, v in dim.items()}
+        at = {name: _places(name, values) for name, values in dim.items()}
         return self._run(_bindings.Step.interpolate(at))
 
     def dft(
@@ -357,7 +359,8 @@ class Processing:
         Patch or Spool
             The spectrum, complex, multiplied by the sampling interval so
             that it is that of the signal and not of the samples. Dimension
-            ``time`` becomes ``ft_time``, in Hz and in ascending order.
+            ``time`` becomes ``ft_time`` in ascending order: in Hz for dates,
+            else in one over the units of ``time``.
 
         Examples
         --------
@@ -383,7 +386,8 @@ class Processing:
         -------
         Patch or Spool
             The samples with their labels and units, without the padding.
-            They are complex, unless the spectrum was of real samples.
+            They are complex, unless the negative frequencies were left out
+            (``real`` of `dft()`).
         """
         return self._run(_bindings.Step.idft(dim))
 
@@ -552,7 +556,7 @@ class Processing:
         pairs = patch.correlate(channel=None, normalize=True)
         ```
         """
-        sources = {k: v if _amount(v) else _positions(k, v) for k, v in dim.items()}
+        sources = {name: _places(name, values) for name, values in dim.items()}
         step = _bindings.Step.correlate(sources, samples, lag_dim, normalize)
         return self._run(step)
 
@@ -669,11 +673,3 @@ class Processing:
         ```
         """
         return TraceMethods(self)
-
-
-def _amount(value) -> bool:
-    """Whether a value is None, a number or a number and its units, not
-    labels."""
-    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[1], str):
-        return not isinstance(value[0], str)
-    return value is None or isinstance(value, numbers.Number)

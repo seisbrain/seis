@@ -17,6 +17,7 @@ patch = seis.Patch(
     coords={
         "channel": [0, 1, 2],
         "time": seis.get_coord(start="2024-01-01", step=0.01, shape=n),
+        "network": ("channel", ["IU", "IU", "IU"]),
         "station": ("channel", ["ANMO", "COLA", "ANTO"]),
         "seed_channel": ("channel", ["BHZ", "BHZ", "BHZ"]),
     },

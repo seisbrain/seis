@@ -104,13 +104,18 @@ def to_xarray(patch):
     for name, coord in patch.coords.items():
         if coord._raw.is_blank:
             continue
+        on = patch.coords.dim_map[name]
+        if not on and len(coord) != 1:
+            continue
         values = coord.values
         if coord._raw.is_text:
             values = np.array(values.to_pylist(), dtype=str)
+        if not on:
+            values = values.reshape(())
         # (a time's units are its dtype's)
         timed = values.dtype.kind in "mM"
         units = {} if coord.units is None or timed else {"units": coord.units}
-        coords[name] = (patch.coords.dim_map[name], values, units)
+        coords[name] = (on, values, units)
     return xr.DataArray(patch.data, coords=coords, dims=patch.dims, attrs=attrs)
 
 

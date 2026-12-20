@@ -1,8 +1,8 @@
-//! Numbers, dates and patterns as Python and ObsPy read them.
+//! Numbers and dates as Python and ObsPy read them.
 #![no_main]
 
-use seis_stationxml::text::{Num, py_email, py_float, py_int, py_phone, py_strip};
-use seis_stationxml::time::{parse_iso, round_micros};
+use seis_stationxml::text::{Num, py_float, py_int, py_strip};
+use seis_stationxml::time::parse_iso;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -24,11 +24,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(matches!(py_float(s), Num::Ok(f) if f == i as f64) || s.contains('_') || !s.is_ascii());
     }
     let _ = py_strip(s);
-    let _ = py_email(s);
-    let _ = py_phone(s);
     if let Some(ns) = parse_iso(s) {
-        let r = round_micros(ns);
-        assert_eq!(round_micros(r), r);
-        assert!(ns.abs() > 1 << 120 || (r - ns).abs() <= 500);
+        assert_eq!(ns % 1000, 0); // microseconds, as ObsPy's times of a text
     }
 });

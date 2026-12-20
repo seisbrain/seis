@@ -14,6 +14,119 @@ from patch_helpers import START, make_patch
 import seis
 
 
+class TestTimeseries:
+    IDS = ("IU.ANMO.00.BHZ", "IU.COLA..BHN")
+
+    def make(self, data=None, **kwargs) -> seis.Patch:
+        data = np.arange(20.0).reshape(2, 10) if data is None else data
+        kwargs = {"start": "2024-01-01", "step": 0.01} | kwargs
+        return seis.Patch.from_timeseries(data, **kwargs)
+
+    def test_ids_make_the_patch_of_a_file(self):
+        """The one of ObsPy's traces, which is the reader's."""
+        data = np.arange(20, dtype="i4").reshape(2, 10)
+        header = {"sampling_rate": 100.0, "starttime": obspy.UTCDateTime(2024, 1, 1)}
+        stream = obspy.Stream(obspy.Trace(row, header) for row in data)
+        for trace, name in zip(stream, self.IDS, strict=True):
+            trace.id = name
+        patch = self.make(data, channel=self.IDS)
+        there = seis.Patch.from_obspy(stream)
+        assert patch == there and patch.attrs == there.attrs
+        assert dict(patch.coords) == dict(there.coords)
+        one = self.make(data[0], channel=self.IDS[0], units="m/s")
+        assert one.shape == (1, 10) and one.attrs["data_units"] == "m/s"
+        assert one.to_obspy()[0].id == self.IDS[0]
+
+    def test_other_names_label_the_channels(self):
+        assert self.make().get_array("channel").tolist() == [0, 1]
+        patch = self.make(channel=["BHZ", "IU.ANMO.00.BHZ"])  # (not all are ids)
+        assert patch.get_array("channel").to_pylist() == ["BHZ", "IU.ANMO.00.BHZ"]
+        assert set(patch.coords) == {"channel", "time"}
+        assert self.make(channel=[7, 9]).get_array("channel").tolist() == [7, 9]
+
+    def test_coordinates_along_the_channels(self):
+        patch = self.make(
+            coords={
+                "network": "XX",
+                "station": ["A", "B"],
+                "depth": [10.0, 250.0],
+                "location": None,  # (not given)
+            }
+        )
+        assert set(patch.coords) == {"channel", "time", "network", "station", "depth"}
+        assert patch.dims == ("channel", "time")
+        assert patch.get_array("network").to_pylist() == ["XX", "XX"]
+        assert patch.select(station="B").get_array("depth").tolist() == [250.0]
+        # a label of another patch stands for all
+        other = self.make(coords={"station": patch.get_array("station")[0]})
+        assert other.get_array("station").to_pylist() == ["A", "A"]
+
+    def test_distance(self):
+        """In metres; the dimension where it alone tells the channels apart."""
+        patch = self.make(distance=[0, 5], coords={"station": "A"})
+        assert patch.dims == ("distance", "time")
+        assert patch.get_coord("distance").units == "m"
+        assert patch.coords.dim_map["station"] == ("distance",)
+        coord = seis.get_coord([0.0, 1.0], units="km")
+        patch = self.make(distance=coord, channel=self.IDS)
+        assert patch.dims == ("channel", "time")
+        assert patch.get_coord("distance").units == "km"
+        assert self.make(distance=3.0).dims == ("channel", "time")
+        coord = seis.get_coord(start=0, step=Fraction(3, 2), shape=2)
+        patch = self.make(distance=coord)
+        assert patch.get_coord("distance").step_exact == Fraction(3, 2)
+        coord = xr.DataArray([0.0, 1.0], attrs={"units": "km"})
+        assert self.make(distance=coord).get_coord("distance").units == "km"
+
+    @pytest.mark.parametrize("step", [Fraction(1, 3), np.timedelta64(10, "ms"), 2])
+    @pytest.mark.parametrize("count", [0, 1, 4])
+    def test_times(self, step, count):
+        patch = self.make(np.ones((1, count)), start=START, step=step)
+        seconds = step / np.timedelta64(1, "s") if hasattr(step, "dtype") else step
+        assert patch.get_coord("time").step_exact == Fraction(
+            seconds
+        ).limit_denominator(100)
+        assert patch.get_array("time").dtype == "M8[ns]"
+
+    def test_samples_are_viewed(self):
+        data = np.zeros((2, 5))
+        assert np.shares_memory(self.make(data).data, data)
+        assert np.shares_memory(self.make(data[0]).data, data)
+
+    @pytest.mark.parametrize(
+        ("kwargs", "error", "match"),
+        [
+            ({"data": np.zeros((1, 2, 3))}, ValueError, "data: 3 dimensions"),
+            ({"data": 1.0}, ValueError, "data: 0 dimensions"),
+            ({"data": np.ma.masked_all((1, 3))}, ValueError, "masked"),
+            ({"data": [np.zeros(3), np.ma.masked_all(3)]}, ValueError, "masked"),
+            ({"channel": [["A"], ["B"]]}, ValueError, "text labels lie along one"),
+            ({"channel": [b"IU.A..BHZ", b"IU.B..BHZ"]}, ValueError, "channel|dtype"),
+            ({"start": 0.0}, ValueError, "start: 0.0 is not a time"),
+            ({"step": 0}, ValueError, "step: 0 is not above 0"),
+            ({"step": -1.0}, ValueError, "step: -1.0 is not above 0"),
+            ({"channel": [1, 2, 3]}, ValueError, r"channel: labels .* 2 rows"),
+            ({"channel": "IU.ANMO.00.BHZ"}, ValueError, "channel: labels"),
+            (
+                {"coords": {"station": ["A"]}},
+                ValueError,
+                "station: labels .* time runs along it",
+            ),
+            (
+                {"channel": IDS, "coords": {"station": "A"}},
+                ValueError,
+                "station: the ids",
+            ),
+            ({"coords": {"time": [1, 2]}}, ValueError, "coords: the times are those"),
+            ({"coords": {"distance": 1}}, ValueError, "distance is an argument"),
+            ({"data_units": "mm/s"}, TypeError, "data_units"),
+        ],
+    )
+    def test_wrong_use(self, kwargs, error, match):
+        with pytest.raises(error, match=match):
+            self.make(**kwargs)
+
+
 class TestObsPy:
     def test_round_trip_of_a_stream(self):
         stream = obspy.read()

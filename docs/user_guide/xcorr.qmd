@@ -2,7 +2,7 @@
 title: "Cross-correlate and cluster"
 ---
 
-Measure differential times by cross-correlation, cut windows at picks and line up similar waveforms, on seis streams ([Process waveforms](waveform.qmd)). Background, validation and licence: [About waveform processing](../about/waveform.qmd).
+Measure differential times by cross-correlation, cut windows at picks and line up similar waveforms. The functions here take a stream ([Process waveforms](waveform.qmd)), a `seis.Patch`, a `seis.Spool` or the path of a file (anything `seis.spool()` reads; [Patches and spools](patch.qmd)), and split traces at their gaps. Background, validation and licence: [About waveform processing](../about/waveform.qmd).
 
 ## Cross-correlation differential times
 
@@ -163,7 +163,7 @@ hdd.io.write_dt_cc(numbered.assign(weight=numbered.cc), "xcordata.txt")  # GrowC
 
 ## Window traces
 
-`wf.trim_to` cuts each trace to a window around a reference time: its pick, or the time where its waveform lines up with similar ones, from `wf.cluster`. Times stay true: windows keep the real UTC times of their samples.
+`wf.trim_to` cuts each trace to a window around a reference time: its pick, or the time where its waveform lines up with similar ones, from `wf.cluster`. Times stay true: windows keep the real UTC times of their samples. The windows are a `seis.Spool`, one patch each.
 
 ```{python}
 #| code-fold: true
@@ -210,18 +210,18 @@ Picks come from a catalog or a pick table, matched to the traces by station (and
 import seis.waveform as wf
 
 windows = wf.trim_to(st, picks, pre=2.0, post=6.0)
-print(windows[0].stats.starttime, windows[0].stats.window.reference_time)
+windows[0]
 ```
 
-A window starts at the sample nearest `pick - pre`, so its times are within half a sample of those asked for; `stats.window.offset` is the difference. Traces without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWindowWarning`.
+Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. A window starts at the sample nearest `pick - pre`, so its times are within half a sample of those asked for; `offset` is the difference (s). Traces without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWindowWarning`.
 
 ### Cluster similar waveforms
 
-`wf.cluster` correlates every pair of traces, builds the dendrogram of their similarity (the tree in which the most similar traces and groups join first) and finds the shift that lines each trace up with the others of its cluster. Filter first (zero phase keeps the arrivals in place). Windows cut by `trim_to` are compared from their picks, so traces of different events can be clustered:
+`wf.cluster` correlates every pair of traces, builds the dendrogram of their similarity (the tree in which the most similar traces and groups join first) and finds the shift that lines each trace up with the others of its cluster. Filter first, before cutting, so that the ends of the windows are not those of the filter (zero phase keeps the arrivals in place). Windows cut by `trim_to` are compared from their picks, so traces of different events can be clustered:
 
 ```{python}
-filtered = windows.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
-clusters = wf.cluster(filtered, max_lag=0.2)
+filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+clusters = wf.cluster(wf.trim_to(filtered, picks, pre=2.0, post=6.0), max_lag=0.2)
 print(clusters[["cluster", "time_shift", "stack_cc"]].to_dataframe().head(3))
 ```
 
@@ -240,29 +240,31 @@ plt.show()
 
 ### Cut lined-up windows
 
-With a clustering, each trace's reference time is its pick less its shift (`clusters.reference_time = origin - time_shift`, the origin being the pick the window was cut at, or the start time of a trace not cut by `trim_to`), so a cluster's windows hold the same part of the waveform. The clustering may be of filtered traces and the windows cut from unfiltered ones, as long as they are the same traces, with the same start times:
+With a clustering, each trace's reference time is its pick less its shift (`clusters.reference_time = origin - time_shift`, the origin being the pick the window was cut at, or the start time of a trace not cut by `trim_to`), so a cluster's windows hold the same part of the waveform. The clustering here is of filtered windows and the new windows are cut from unfiltered ones, which works as long as they are the same traces, with the same start times:
 
 ```{python}
 lined_up = wf.trim_to(windows, clusters, pre=0.5, post=1.5)
 
 
-def from_reference(tr):
+def from_reference(window):
     """The times of a window, from its reference time (s)."""
-    return tr.times() + (tr.stats.starttime - tr.stats.window.reference_time)
+    times = window.get_array("time") - window.get_array("reference_time")
+    return times / np.timedelta64(1, "s")
 
 
 fig, axes = plt.subplots(1, 2, figsize=(7, 4), sharey=True, layout="constrained")
-for ax, stream, title in ((axes[0], windows, "At the picks"),
-                          (axes[1], lined_up, "Lined up")):
-    for k, tr in enumerate(stream):
+for ax, spool, title in ((axes[0], windows, "At the picks"),
+                         (axes[1], lined_up, "Lined up")):
+    for k, window in enumerate(spool):
+        x = window.data[0]
         color = f"C{int(clusters.cluster[k])}"
-        ax.plot(from_reference(tr), tr.data / abs(tr.data).max() - k, lw=0.8, color=color)
+        ax.plot(from_reference(window), x / abs(x).max() - k, lw=0.8, color=color)
     ax.set(xlim=(-0.5, 1.5), title=title, xlabel="Time from the reference (s)")
 axes[0].set_yticks([])
 plt.show()
 ```
 
-Windows hold whole samples: each starts at the sample nearest the reference time less `pre` (within half a sample; `stats.window.offset` is the difference), with `floor((pre + post) * sampling_rate + 0.5) + 1` samples. For the lags between samples, use `clusters.time_shift` (and each pair's `lag`), or `wf.correlation_differential_times` for the differential times of pick pairs.
+Windows hold whole samples: each starts at the sample nearest the reference time less `pre` (within half a sample; `offset` is the difference), with `floor((pre + post) * sampling_rate + 0.5) + 1` samples. For the lags between samples, use `clusters.time_shift` (and each pair's `lag`), or `wf.correlation_differential_times` for the differential times of pick pairs.
 
 | Keyword | Default | Use |
 |---|---|---|

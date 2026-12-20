@@ -280,11 +280,11 @@ def _check_cluster(data: _Data) -> str:
 
     src = data.source
     vertical = src.stream.copy().select(channel="HHZ")
+    filtered = vertical.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
     late = _late_picks(src.catalog, 0.05)
-    windows = wf.trim_to(vertical, late, pre=0.5, post=1.5)
+    windows = wf.trim_to(filtered, late, pre=0.5, post=1.5)
     _expect(len(windows) == len(vertical), f"{len(windows)} of {len(vertical)} cut")
-    filtered = windows.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
-    clusters = wf.cluster(filtered, max_lag=0.2)
+    clusters = wf.cluster(windows, max_lag=0.2)
     _expect(clusters.sizes["trace"] == len(windows), "a window is missing")
     n = len(set(clusters["cluster"].values.tolist()))
     _expect(n == 1, f"{n} clusters of one waveform shape")

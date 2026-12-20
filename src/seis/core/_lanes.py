@@ -13,7 +13,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterable
 from functools import cached_property
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 
@@ -21,9 +21,6 @@ from seis._patch import Patch, Spool, get_coord, spool
 from seis._seis import patch as _bindings
 from seis.core._traces import split_traces
 from seis.core.select import NSLC
-
-if TYPE_CHECKING:
-    import obspy
 
 
 class Lanes:
@@ -47,11 +44,11 @@ class Lanes:
     patch: np.ndarray
     row: np.ndarray
 
-    def __init__(self, columns: dict, grids: Any = None, source: Any = None):
+    def __init__(self, columns: dict, grids: Any, source: Any):
         vars(self).update(columns)
         self._columns = tuple(columns)
         #: The exact times of each patch, and what the lanes are of
-        #: (`_Patches`); none for `headers()`.
+        #: (`_Patches`).
         self._grids = grids
         self._source = source
         self._blocks: dict[int, np.ndarray] = {}
@@ -115,6 +112,20 @@ class Lanes:
         assert places == sorted(set(places)), "lanes in the order of the spool"
         return self._source.like(self, arrays, attrs)
 
+    def cut(self, lane: int, first: int, count: int) -> Patch:
+        """``count`` samples of a lane from sample ``first`` on, copied, as a
+        patch of one channel: its labels are those of the lane along the
+        dimension of the channels (``channel`` in a patch of time alone)."""
+        patch = self._source.spool[int(self.patch[lane])]
+        patch = patch.select(time=(first, first + count), samples=True)
+        samples = self.samples(lane)[first : first + count].copy()
+        out = _like(patch, self.row[lane : lane + 1], [samples], {})
+        if out.dims != ("time",):
+            return out
+        coords = {name: (out.coords.dim_map[name], c) for name, c in out.coords.items()}
+        dims = ("channel", "time")
+        return Patch(samples[np.newaxis], coords, dims, dict(out.attrs))
+
     # -------------------------------------------------------------- times
 
     def times(self, index, lanes=slice(None)) -> np.ndarray:
@@ -134,6 +145,21 @@ class Lanes:
     def ids(self) -> list[str]:
         """NET.STA.LOC.CHA of each lane."""
         return list(map(".".join, zip(*self.codes().values(), strict=True)))
+
+    def coordinate(self, name: str) -> list:
+        """The value of a coordinate of the channels for each lane; None for
+        the lanes of a patch without it, or with it along ``time``."""
+        values: dict[int, np.ndarray | None] = {}
+        out = []
+        for p, row in zip(self.patch.tolist(), self.row.tolist(), strict=True):
+            if p not in values:
+                coords = self._source.spool[p].coords
+                on = coords.dim_map.get(name, ("time",))
+                array = None if "time" in on else np.asarray(coords[name].values)
+                values[p] = array
+            found = values[p]
+            out.append(found if found is None or not found.ndim else found[row])
+        return out
 
     def check_codes(self, lanes) -> None:
         """``ValueError`` if one of ``lanes`` has the codes of another lane of
@@ -344,20 +370,3 @@ def lanes(waveforms) -> Lanes:
     for name in NSLC:
         columns[name] = columns[name].to_numpy(zero_copy_only=False)
     return Lanes(columns, grids, source)
-
-
-def headers(traces: list[obspy.Trace]) -> Lanes:
-    """The lanes of ObsPy traces, one each, without their samples and exact
-    times: for what looks picks up in traces it reads itself, until those
-    functions take lanes."""
-    stats = [trace.stats for trace in traces]
-    columns = {c: np.array([s[c] for s in stats], dtype=object) for c in NSLC}
-    for name, values in {
-        "start": [s.starttime.ns for s in stats],
-        "end": [s.endtime.ns for s in stats],
-        "npts": [s.npts for s in stats],
-    }.items():
-        columns[name] = np.array(values, dtype=np.int64)
-    columns["rate"] = np.array([s.sampling_rate for s in stats], dtype=np.float64)
-    columns["patch"] = np.arange(len(traces))
-    return Lanes(columns)

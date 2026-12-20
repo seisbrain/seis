@@ -542,10 +542,14 @@ def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
     a record whose length is not a whole number of new samples.
     """
     time = get_coord(start=0.0, step=1.0 / rate, shape=len(data))
-    patch = Patch(np.asarray(data, np.float64), {"time": time}, ("time",))
+    # Without its mean: a constant record stays one to the last digit, and the
+    # interpolation, which takes zeros beyond the record, does not ring there.
+    mean = data.mean(dtype=np.float64)
+    patch = Patch(data - mean, {"time": time}, ("time",))
     smooth = patch.pass_filter(corners=8, time=(None, 0.45 * new_rate)).data
     n = int(np.floor((len(data) - 1) * new_rate / rate + 1e-9)) + 1
-    return _waveform.lanczos_resample(smooth, (1.0 / new_rate) / (1.0 / rate), n)
+    step = (1.0 / new_rate) / (1.0 / rate)
+    return _waveform.lanczos_resample(smooth, step, n) + mean
 
 
 def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> None:

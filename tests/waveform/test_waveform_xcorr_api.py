@@ -265,6 +265,35 @@ def test_pairs_at_different_rates_are_measured_at_the_slower_rate():
     assert (m.loc[mixed_rows, "cc"] > 0.9).all()
 
 
+def test_a_dead_channel_at_a_faster_rate_gives_no_measurement():
+    """A constant record stays constant when it is resampled: what rounding
+    would leave of it has no correlation with noise."""
+    start = obspy.UTCDateTime(2024, 1, 1)
+    records = [
+        (np.full(11_000, 4_661_104, dtype=np.int32), 1000.0, 1.0),
+        (np.random.default_rng(0).standard_normal(31), 1.0, 9.0),
+    ]
+    events, traces = [], []
+    for k, (data, rate, at) in enumerate(records):
+        header = {"network": "XX", "station": "A", "channel": "HHZ"}
+        header |= {"sampling_rate": rate, "starttime": start + 3600 * k}
+        traces.append(obspy.Trace(data, header))
+        origin = obspy.core.event.Origin(
+            time=start + 3600 * k, latitude=0.0, longitude=0.0, depth=0.0
+        )
+        wave = obspy.core.event.WaveformStreamID(seed_string="XX.A..HHZ")
+        p = obspy.core.event.Pick(
+            time=start + 3600 * k + at, waveform_id=wave, phase_hint="P"
+        )
+        arrival = obspy.core.event.Arrival(pick_id=p.resource_id, phase="P")
+        origin.arrivals = [arrival]
+        events.append(obspy.core.event.Event(origins=[origin], picks=[p]))
+    out = wf.correlation_differential_times(
+        obspy.Catalog(events), obspy.Stream(traces), pre=1.0, post=1.0, max_lag=2.0
+    )
+    assert len(out) == 0
+
+
 def test_missing_stations_are_counted_apart_from_missing_event_traces():
     """A station with no trace in the stream (not downloaded) and a station
     without the traces of one event: two counts in one warning, the first

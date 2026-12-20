@@ -326,7 +326,7 @@ def cluster(
     params = CLUSTER_DEFAULTS.collect(locals(), tuple(CLUSTER_DEFAULTS))
     _xcorr.check_cluster_params(**params)
     lanes = _lanes.lanes(stream)
-    ids, rates, n = lanes.ids, lanes.rate, len(lanes)
+    ids, rates, n = lanes.ids, _lanes.equal_rates(lanes.rate), len(lanes)
     other = [ids[k] for k in np.flatnonzero(rates != rates[:1])]
     if other:
         raise ValueError(
@@ -492,6 +492,7 @@ def _window(
     # (the rate meant: 1/3 Hz, not the float next to it)
     rate = Fraction(*_patch.simplest_fraction(float(lanes.rate[k])))
     count = math.floor(Fraction(pre_ns + post_ns, _NS) * rate + Fraction(1, 2)) + 1
+    rate *= Fraction(float(lanes.speed[k]))
     x = Fraction(ref_ns - pre_ns - int(lanes.start[k]), _NS) * rate
     first = math.floor(x + Fraction(1, 2))
     if first < 0 or first + count > lanes.npts[k]:

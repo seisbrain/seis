@@ -254,42 +254,46 @@ def _sites(codes: Mapping) -> dict[Hashable, np.ndarray]:
     return pd.DataFrame(columns).groupby(names).indices
 
 
-def _without_drift(r: float, rate: float) -> float:
-    """The rate of samples at `r` Hz, for a model at `rate`, on a clock that
-    does not drift: `rate`, a round one, or a ratio of whole numbers to `rate`,
-    whichever is near, else `r`."""
-    if abs(r - rate) <= DRIFT * rate:
-        return rate
-    ratio = rate * float(Fraction(r / rate).limit_denominator(10_000))
-    if abs(r - ratio) <= 1e-13 * r:  # (but for rounding)
-        return r
+def _without_drift(r: float, rate: float | None) -> float:
+    """The rate of samples at `r` Hz, for a model at `rate` (None for any), on
+    a clock that does not drift: `rate`, a round one, or a ratio of whole
+    numbers to `rate`, whichever is near, else `r`."""
+    ratio = r
+    if rate is not None:
+        if abs(r - rate) <= DRIFT * rate:
+            return rate
+        ratio = rate * float(Fraction(r / rate).limit_denominator(10_000))
+        if abs(r - ratio) <= 1e-13 * r:  # (but for rounding)
+            return r
     rates = (round(r), round(r, 1), round(r, 2), ratio, r)
     return next(near for near in rates if _lanes.same_rate(np.array(r), near))
 
 
-class _Clocks:
+class Clocks:
     """
-    Lanes for a model at `rate`, on the time that their recorders counted.
+    Lanes for a model at `rate` (None where it takes any), on the time that
+    their recorders counted.
 
-    A clock that drifts gives rates such as 99.99998 Hz: what it takes for
-    10 ms is 10.000002 ms. That is taken as 100 Hz (`_without_drift()`), and
-    the starts are moved to the time of that clock: nothing is resampled for
-    it, and samples that follow each other, or are in two files, still do and
-    are. `true()` puts times back.
+    A clock that drifts gives labels such as of 99.99998 Hz: what it takes
+    for 10 ms is 10.000002 ms. That is taken as the rate that the file states,
+    or as 100 Hz where none is stated (`_without_drift()`), and the starts are
+    moved to the time of that clock: nothing is resampled for it, and samples
+    that follow each other, or are in two files, still do and are. `true()`
+    puts times back, and `stretches()` those of evenly spaced samples.
     """
 
-    def __init__(self, lanes: _lanes.Lanes, rate: float):
+    def __init__(self, lanes: _lanes.Lanes, rate: float | None):
         rates, of_lane = np.unique(lanes.rate, return_inverse=True)
         near = np.array([_without_drift(r, rate) for r in rates.tolist()])
         self.rates, self.start = near[of_lane], lanes.start.copy()
-        ahead = lanes.rate / self.rates - 1.0
+        ahead = lanes.rate / self.rates * lanes.speed - 1.0
         #: By site its first start, and at some times after it (ns) how far
         #: its clock is ahead: straight lines between these.
         self._ahead: dict[Hashable, tuple[int, np.ndarray, np.ndarray]] = {}
         for site, of in _sites(lanes.codes()).items() if ahead.any() else ():
             first = int(lanes.start[of].min())
             start = lanes.start[of] - first
-            lasts = lanes.npts[of] * 1e9 / lanes.rate[of]
+            lasts = lanes.npts[of] * lanes.step[of]
             end = start + np.rint(lasts).astype(np.int64)
             at = np.unique(np.concatenate([start, end]))
             # At each time the clock runs as the longest record there says (a
@@ -313,11 +317,17 @@ class _Clocks:
             out[of] -= np.rint(ahead).astype(np.int64)
         return out
 
+    def stretches(self, codes: Mapping, start, rate, npts) -> tuple:
+        """The starts (ns) and rates of stretches of samples, as they were."""
+        end = start + np.rint(npts * 1e9 / rate).astype(np.int64)
+        first = self.true(codes, start)
+        return first, rate * ((end - start) / (self.true(codes, end) - first))
+
 
 def _annotate(net, entry: dict, values: dict, lanes: _lanes.Lanes) -> dict:
     """seis-ml's annotate on `lanes`, warning about what SeisBench would
     warn about."""
-    clocks = _Clocks(lanes, entry["sampling_rate"])
+    clocks = Clocks(lanes, entry["sampling_rate"])
     with _lanes.named(lanes):
         out = _ml.annotate(
             net,
@@ -329,12 +339,9 @@ def _annotate(net, entry: dict, values: dict, lanes: _lanes.Lanes) -> dict:
             calib=np.ones(len(lanes)),
             **_pipeline(entry, values),
         )
-    start = out["start"]
     npts = np.array([max(len(x), 1) for x in out["data"]], dtype=np.int64)
-    end = start + np.rint(npts * 1e9 / out["sampling_rate"]).astype(np.int64)
-    out["start"] = clocks.true(out, start)
-    lasted = clocks.true(out, end) - out["start"]
-    out["sampling_rate"] = out["sampling_rate"] * ((end - start) / lasted)
+    of = out["start"], out["sampling_rate"], npts
+    out["start"], out["sampling_rate"] = clocks.stretches(out, *of)
     _warn_input(out)
     return out
 
@@ -403,7 +410,7 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
         return [np.ascontiguousarray(x, dtype=np.float64) for x in parts]
 
     labels, rules = entry["labels"], _rules(entry["labels"], values, kind)
-    clocks = _Clocks(lanes, entry["sampling_rate"])
+    clocks = Clocks(lanes, entry["sampling_rate"])
     with _lanes.named(lanes):
         found = _ml.pick(
             net,
@@ -441,11 +448,12 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
 def _seisbench_detections(model, stream, kwargs: dict) -> pd.DataFrame:
     """A SeisBench model's detections of `stream`, as a table."""
     _sb()._require_seisbench()
-    output = model.classify(_sb()._plain(usable_lanes(stream)), **kwargs)
+    plain, clocks = _sb()._plain(usable_lanes(stream), model)
+    output = model.classify(plain, **kwargs)
     detections = getattr(output, "detections", None)
     if detections is None:
         raise ValueError(f"{type(model).__name__} has no detection output")
-    return _sb().detections_table(detections)
+    return _sb()._recorded(detections, clocks)
 
 
 def _seisbench_keywords(model, params: Mapping[str, Any], kind: str) -> dict:
@@ -604,7 +612,7 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     A rate less than 1e-4 off the model's (99.9991 Hz) is taken as a clock
     that drifts: nothing is resampled, and the times of the picks are put
     right for it. Records at another rate on a clock that is off by more than
-    2e-6, such as 200.002 Hz, are read whole, which takes 2.6 GB for 6 hours
+    1e-5, such as 200.01 Hz, are read whole, which takes 2.6 GB for 6 hours
     of three channels, so pick some hours at a time. Files that state 100 Hz
     but start by a clock that drifts are not joined: pass
     ``seis.spool(stream).chunk(time=None)``.

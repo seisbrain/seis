@@ -6,6 +6,7 @@ use dasrust::{Error, LabelKind, Patch, Spool};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use super::join::joined;
 use super::values::{self, raised, unknown};
 use super::{PyPatch, named, size_engine};
 use crate::common::{detach_serial, value_error};
@@ -18,7 +19,7 @@ const SETTLE: &str = "Select the patches that agree, or clear the attr in all of
 
 /// Patches in order, read from files as they are taken.
 #[pyclass(frozen, name = "Spool", module = "seis._seis.patch")]
-pub(super) struct PySpool(Spool);
+pub(super) struct PySpool(pub(super) Spool);
 
 impl PySpool {
     fn of(patches: Vec<Patch>) -> PyResult<PySpool> {
@@ -33,12 +34,13 @@ impl PySpool {
         PySpool::of(patches.iter().map(|p| p.patch.clone()).collect())
     }
 
-    /// The patches of these files, their data read when they are taken.
+    /// The patches of these files, one for each recording without a gap,
+    /// their data read when they are taken.
     #[staticmethod]
     fn read(py: Python<'_>, paths: Vec<PathBuf>) -> PyResult<PySpool> {
         size_engine();
         let read = || {
-            let patches = paths.iter().map(dasrust::read);
+            let patches = paths.iter().map(|path| joined(dasrust::read(path)?));
             let patches = patches.collect::<Result<Vec<_>, _>>().map_err(raised)?;
             Spool::new(patches.concat()).map_err(|error| {
                 // which file it is (a patch may have a step that no spool holds)

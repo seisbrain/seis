@@ -92,12 +92,16 @@ print([window.shape[1] for window in windows])
 | `trim(t1, t2)`, `slice(t1, t2)` | `select(time=(t1, t2))`: the samples from `t1` to `t2`, where ObsPy starts and ends at the samples nearest to them; no padding |
 | `merge()` | `chunk(time=None)`: joins over overlaps, not over gaps |
 | `detrend("linear")`, `detrend("demean")` | `detrend("time")`, `demean("time")` |
-| `taper(0.05)` | `taper(time=0.05)` |
-| `filter("bandpass", freqmin=1, freqmax=10)` | `pass_filter(time=(1.0, 10.0), zerophase=False)` |
+| `taper(0.05)` | `taper(time=0.05)`: the same shape, at most one sample longer at each end |
+| `filter("bandpass", freqmin=1, freqmax=10)` | `pass_filter(time=(1.0, 10.0), zerophase=False)`. A band that reaches the Nyquist frequency is refused, where ObsPy makes a high-pass: write `time=(1.0, None)` |
 | `filter("bandpass", freqmin=2, freqmax=12, zerophase=True)` | `pass_filter(time=(2.0, 12.0))`: pads the ends first, and has no form without. In this band the samples within 3 s of an end can differ by more than the record's peak, the others by less than 1e-5 of it; a lower band reaches further in |
 | `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")`; the first and last samples of the derivative differ |
+| `resample(50.0)` | `resample(time=1 / 50)`, the sampling interval: without the window that ObsPy applies to the spectrum by default (`window="hann"`), so higher frequencies keep their amplitude |
+| `decimate(4)` | `decimate(time=4)`: filters without a delay, where ObsPy's low-pass delays the signal |
+| `interpolate(50.0)` | `interpolate(time=times)`: linear, at the times you give; ObsPy's other methods are not there |
 | `normalize()` | `normalize("time", norm="max")` |
 | `remove_response(inv)` | the same |
+| `trigger("recstalta", sta=1, lta=10)` | [`pick.characteristic(spool, "recursive", sta=1.0, lta=10.0)`](pick.qmd#classic-pickers) |
 | `for tr in st` | [go through the channels](patch.qmd#go-through-the-channels) of every patch: a patch can hold several stations |
 | `tr.data`, `tr.times()` | `patch.data`, a row for each channel; `patch.get_array("time")` (dates, not seconds) |
 | `tr.stats.station`, `tr.stats.channel` | `patch.get_array("station")`, `patch.get_array("seed_channel")`, one for each channel |

@@ -1217,16 +1217,21 @@ class OctoAssociator:
         if isinstance(inventory, Inventory):
             table = inventory.stations
             names = table["network"] + "." + table["station"]
-            found = zip(names, table.itertuples(), inventory._locations(), strict=True)
+            place = table[["longitude", "latitude", "elevation"]].to_numpy().tolist()
+            found = zip(names, place, inventory._locations(), strict=True)
         else:
             found = (
-                (f"{net.code}.{sta.code}", sta, [c.location_code for c in sta])
+                (
+                    f"{net.code}.{sta.code}",
+                    [sta.longitude, sta.latitude, sta.elevation],
+                    [c.location_code for c in sta],
+                )
                 for net in inventory
                 for sta in net
             )
         rows = [
-            (f"{name}.{loc}", of.longitude, of.latitude, of.elevation)
-            for name, of, locations in found
+            (f"{name}.{loc}", *place)
+            for name, place, locations in found
             for loc in dict.fromkeys([*locations, ""])
         ]
         df = pd.DataFrame(rows, columns=["id", "longitude", "latitude", "elevation"])

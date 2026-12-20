@@ -959,7 +959,6 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
             codes = lanes.codes(i)
             *site, channel = codes.values()
             key = (pk.event_id, *site, channel[:-1])
-            start_ns = int(lanes.start[i])
             rows.append(
                 dict(
                     event_id=pk.event_id,
@@ -968,7 +967,7 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
                     group=groups.setdefault(key, len(groups)),
                     pick_time=pick,
                     times=w,
-                    relative=[(t - start_ns) / C.NS for t in w],
+                    relative=[lanes.since(t, i) for t in w],
                 )
             )
     C.warn_missing_waveforms(missing)
@@ -2177,7 +2176,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
     used = [k for x, y in pairs.values() for k in (*x, *y)]
     lanes.check_codes(used)
     lanes.check_units(used, tuple(_lanes.MOTION.values()), _REMOVE)
-    start, end, rate = (x.tolist() for x in (lanes.start, lanes.end, lanes.rate))
+    start, end, step = (x.tolist() for x in (lanes.start, lanes.end, lanes.step))
     keys, first, second = [], [], []
     for key, pair in pairs.items():
         # Peaks are maxima over samples: the common spans of every pair of
@@ -2187,7 +2186,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
             a, b = both
             # (records more than an interval apart have no common span)
             apart = max(start[a], start[b]) - min(end[a], end[b])
-            if apart * rate[a] > 1e9:
+            if apart > step[a]:
                 continue
             if span := lanes.common(list(both)):
                 at, n = span
@@ -2421,7 +2420,7 @@ def local_magnitudes(
                     pick_id=pk.s_id if use_s else pk.p_id,
                     begin=begin,
                     finish=finish,
-                    start=(begin - int(lanes.start[i])) / C.NS,
+                    start=lanes.since(begin, i),
                 )
             )
     used = [r["lane"] for r in rows]

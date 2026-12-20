@@ -29,7 +29,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyString, PyTuple};
 
 use crate::common::{Strings, detach_serial, functions, value_error, wanted_threads};
-use lanes::{read_codes, read_lanes};
+use lanes::{equal_rates, read_codes, read_lanes};
 use process::PyStep;
 use spool::of_patch;
 use values::{Scalar, epoch_ns, raised, scalar_in};
@@ -478,8 +478,10 @@ fn scale(units: Option<&str>, to: &str) -> Option<f64> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(
-        m; source_ids, same_units, simplest_fraction, scale, read_codes, read_lanes, of_patch
+        m; source_ids, same_units, simplest_fraction, scale, read_codes, read_lanes, equal_rates,
+        of_patch
     );
+    m.add("SAME_RATE", engine::SAME_RATE)?;
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;
     m.add_class::<PyStep>()?;

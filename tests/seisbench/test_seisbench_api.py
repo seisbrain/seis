@@ -18,7 +18,7 @@ import seis.associate.octo as octo
 from seis import core, examples
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
-from seis.pick import seisbench
+from seis.pick import model_detection, seisbench
 from seis.warnings import ChannelSkippedWarning
 
 COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(seisbench.EXTRA_COLUMNS)
@@ -288,6 +288,50 @@ def test_pick(fake_seisbench, stream):
     assert type(given) is obspy.Stream
     expected = seisbench.picks_table(sample_picks())
     pd.testing.assert_frame_equal(picks.drop(columns=NEW), expected.drop(columns=NEW))
+
+
+@pytest.mark.parametrize("rate", [100.0, None])
+def test_a_clock_that_drifts(fake_seisbench, rate):
+    """Two files whose steps were fitted to their records, 20 and 30 parts in
+    a million slow: SeisBench gets the 100 Hz that they state and one time
+    along both, and the results have the recorded times."""
+    patches = []
+    start = np.datetime64("2024-01-01T00:00:00", "ns")
+    for k, step in enumerate((10_000_200, 10_000_300)):
+        patch = seis.Patch.from_timeseries(
+            np.arange(20_000.0) + k,
+            start=start,
+            step=np.timedelta64(step, "ns"),
+            channel=["XX.A..HHZ"],
+        ).update_attrs(sample_rate=100.0)
+        patches.append(patch)
+        start = patch.get_array("time")[-1] + np.timedelta64(step, "ns")
+    model = Model(picks=[])
+    model.sampling_rate = rate
+    seisbench.pick(model, seis.Spool(patches))
+    given = model.calls[0][1]
+    assert [tr.stats.sampling_rate for tr in given] == [100.0, 100.0]
+    assert given[1].stats.starttime.ns - given[0].stats.starttime.ns == 200 * 10**9
+    at = 12_345
+    for trace, patch in zip(given, patches, strict=True):
+        peak, true = trace.times("utcdatetime")[at], patch.get_array("time")[at]
+        assert abs(peak.ns - int(true.astype(np.int64))) > 10**6
+        # (one without a time keeps none)
+        picks = [Pick("XX.A.", peak, peak, peak, 0.9, "P"), Pick("XX.A.", phase="S")]
+        model.outputs["picks"] = picks
+        model.outputs["detections"] = [Detection("XX.A.", peak, peak)]
+        table = seisbench.pick(model, seis.Spool(patches))
+        timed = table["phase_hint"] == "P"
+        assert timed.sum() == 1 and table.loc[~timed, "time"].isna().all()
+        found = model_detection(seis.Spool(patches), model)
+        for name in ("time", "start_time", "end_time"):
+            for times in (table.loc[timed, name], found[name]):
+                off = times.to_numpy() - true
+                assert len(off) == 1 and abs(off[0]) <= np.timedelta64(2, "ns")
+    found = seisbench.characteristic(model, seis.Spool(patches))
+    for patch, want in zip(found, patches, strict=True):
+        off = patch.get_array("time") - want.get_array("time")
+        assert np.abs(off).max() <= np.timedelta64(5, "ns")
 
 
 def test_pick_without_picks(fake_seisbench, stream):

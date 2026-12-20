@@ -1,9 +1,10 @@
 """ObsPy responses as the columns of `seis._seis.response`, the
-lookup of each trace's response."""
+lookup of each channel's response."""
 
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -19,12 +20,12 @@ from obspy.core.inventory import (
     ResponseListResponseStage,
 )
 
-from seis.exceptions import _Unrecognised
 from seis.inventory._diagnostics import every
 
 __all__ = [
     "compile_any",
     "compile_responses",
+    "inventories",
     "resolve",
 ]
 
@@ -287,25 +288,28 @@ def compile_any(
 
 
 # --------------------------------------------------------------------------
-# finding each trace's response
+# finding each channel's response
 # --------------------------------------------------------------------------
 
 
-def _inventories(inventory: Any) -> list:
+def inventories(inventory: Any) -> list:
+    """The inventories and networks of the argument ``inventory``: one, or a
+    list of them. ``TypeError`` for anything else."""
+    if isinstance(inventory, str | bytes | os.PathLike):
+        raise TypeError(
+            f"inventory: {inventory!r} is a path: read it first with "
+            "seis.read_inventory(path)"
+        )
     if isinstance(inventory, Inventory | Network):
         return [inventory]
-    try:
-        items = list(inventory)
-    except TypeError:
-        raise _Unrecognised from None
-    out = []
+    items = list(inventory) if isinstance(inventory, Iterable) else [inventory]
     for item in items:
-        if isinstance(item, Inventory | Network):
-            out.append(item)
-        elif hasattr(item, "get_response"):
-            raise _Unrecognised
-        # ObsPy skips anything else (its get_response fails).
-    return out
+        if not isinstance(item, Inventory | Network):
+            raise TypeError(
+                f"inventory: {type(item).__name__} is neither an inventory nor a "
+                "network, of seis's or ObsPy's"
+            )
+    return items
 
 
 def _index(inv: Any, wanted: set) -> dict:
@@ -326,8 +330,8 @@ def _index(inv: Any, wanted: set) -> dict:
     return index
 
 
-def _finder(inv: Any, wanted: set, traces: Sequence[Any]):
-    """``find(i, key, t)``: the responses of ``inv`` matching trace ``i``
+def _finder(inv: Any, wanted: set, channels: Sequence[Any]):
+    """``find(i, key, t)``: the responses of ``inv`` matching channel ``i``
     (SEED id ``key``, start ``t``) in order (a lazy seis inventory looks
     them up in its document)."""
     from seis.inventory._inventory import Inventory as Lazy
@@ -335,7 +339,7 @@ def _finder(inv: Any, wanted: set, traces: Sequence[Any]):
 
     view = _view(inv) if isinstance(inv, Lazy) else None
     if view is not None:
-        return view.finder(list(traces))
+        return view.finder(channels)
     index = _index(inv, wanted)
 
     def find(i: int, key: tuple, t: Any) -> list:
@@ -348,13 +352,14 @@ def _finder(inv: Any, wanted: set, traces: Sequence[Any]):
     return find
 
 
-def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str]]:
-    """Each trace's response as ObsPy's ``Trace._get_response`` finds it:
-    the distinct ``Response`` objects, the index of each trace's, and the
-    ids of traces with several matches (the first wins). ``ValueError``
-    names every channel without one (at its first trace's start);
-    ``TypeError`` for an attached ``stats.response`` of another type;
-    `_Unrecognised` for an inventory argument seis does not handle."""
+def resolve(
+    channels: Sequence[Any], inventories: Sequence[Any]
+) -> tuple[list, list, list[str]]:
+    """The response of each channel (its ``id`` and ``start``) as ObsPy's
+    ``Trace._get_response`` finds it: the distinct ``Response`` objects, the
+    index of each channel's, and the ids of channels with several matches (the
+    first wins). ``ValueError`` names every channel without one (at the start
+    of its first record)."""
     responses: list = []
     seen: dict[int, int] = {}
     which: list[int] = []
@@ -367,36 +372,17 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
             responses.append(r)
         which.append(k)
 
-    if inventory is None:
-        missing = [tr.id for tr in traces if "response" not in tr.stats]
-        if missing:
-            raise ValueError(
-                f"{every(missing)}: No response information found. Use "
-                "`inventory` parameter to specify an inventory with response "
-                "information."
-            )
-        for tr in traces:
-            r = tr.stats.response
-            if not isinstance(r, Response):
-                raise TypeError(
-                    "Response attached to Trace.stats must be of type "
-                    "obspy.core.inventory.response.Response "
-                    f"(but is of type {type(r)})."
-                )
-            add(r)
-        return responses, which, several
-    keys = [tuple(tr.id.split(".")) for tr in traces]
+    keys = [tuple(one.id.split(".")) for one in channels]
     wanted = {k for k in keys if len(k) == 4}
-    finders = [_finder(inv, wanted, traces) for inv in _inventories(inventory)]
+    finders = [_finder(inv, wanted, channels) for inv in inventories]
     missing: dict[str, Any] = {}
-    for i, (tr, key) in enumerate(zip(traces, keys, strict=True)):
-        t = tr.stats.starttime
-        matches = [r for find in finders for r in find(i, key, t)]
+    for i, (one, key) in enumerate(zip(channels, keys, strict=True)):
+        matches = [r for find in finders for r in find(i, key, one.start)]
         if not matches:
-            missing.setdefault(tr.id, t)
+            missing.setdefault(one.id, one.start)
             continue
         if len(matches) > 1:
-            several.append(tr.id)
+            several.append(one.id)
         add(matches[0])
     if missing:
         raise ValueError(
@@ -406,9 +392,9 @@ def resolve(traces: Sequence[Any], inventory: Any) -> tuple[list, list, list[str
             + (
                 ""
                 if len(missing) == 1
-                else " Leave out the traces without one first: keep those "
-                "whose channel inventory.select(...) finds at their start "
-                "with a response."
+                else " Leave out the channels without one first: keep those "
+                "that inventory.select(...) finds at their start with a "
+                "response."
             )
         )
     return responses, which, several

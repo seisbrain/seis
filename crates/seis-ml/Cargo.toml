@@ -12,10 +12,10 @@ ndarray.workspace = true
 prost = "0.14"
 rayon.workspace = true
 realfft.workspace = true
-seis-pick = { path = "../seis-pick" }
 seis-waveform = { path = "../seis-waveform" }
 thiserror.workspace = true
 tract-onnx = { version = "0.23.11", default-features = false }
 
 [dev-dependencies]
 proptest.workspace = true
+seis-pick = { path = "../seis-pick" }

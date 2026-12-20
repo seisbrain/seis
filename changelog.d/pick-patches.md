@@ -5,9 +5,9 @@
 
 ### Changed
 
-- `seis.pick.characteristic` gives waveforms of the kind it is given: a patch for a patch and a spool for a spool. A trace with gaps gives a trace for each part between them, not one trace with masked samples, so a single `Trace` that gaps divide gives a `Stream` (an empty one if every sample is masked).
+- `seis.pick.characteristic` gives a patch for a patch and a spool for the rest. A trace with gaps gives a patch for each part between them, not one trace with masked samples.
 - The times of picks are the sample times of their record. At rates whose sample spacing is not a whole number of nanoseconds (1024 or 33.3 Hz, for example) some differ by 1 ns from before.
-- A trace that cannot be used (complex samples, a rate of 0 Hz) is named in the error. `trigger`, `filterpicker` and `baer` read only the traces of the components they pick.
+- `trigger`, `filterpicker` and `baer` read only the samples of the components they pick, of files and of ObsPy's streams.
 
 ### Fixed
 

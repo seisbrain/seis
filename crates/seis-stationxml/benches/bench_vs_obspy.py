@@ -17,7 +17,7 @@ as a Markdown table:
 
 - ``read``: ``read_inventory(file)``;
 - ``first removal``: reading and then ``remove_response`` of one minute
-  of one channel (ObsPy's ``Trace``, or ``seis.Trace``);
+  of one channel (ObsPy's ``Trace``, or a ``seis.Patch``);
 - ``select``: ``select(station="S00*")`` and ``get_contents()`` of it;
 - ``100 get_response``: one lookup for each of 100 channels;
 - ``pickle``: ``pickle.loads(pickle.dumps(inv))`` (and its size, MB);
@@ -70,9 +70,9 @@ def worker(kind: str, path: str, repeat: int) -> dict:
 
     warnings.simplefilter("ignore")
     if kind == "obspy":
-        read, trace_class = obspy.read_inventory, obspy.Trace
+        read, recorded = obspy.read_inventory, obspy.Trace.copy
     else:
-        read, trace_class = seis.read_inventory, seis.Trace
+        read, recorded = seis.read_inventory, seis.Patch.from_obspy
     before = peak_rss_mb() if sys.platform != "win32" else float("nan")
     inv = read(path)
     after = peak_rss_mb() if sys.platform != "win32" else float("nan")
@@ -86,11 +86,11 @@ def worker(kind: str, path: str, repeat: int) -> dict:
     t = obspy.UTCDateTime(2021, 1, 1)
 
     def first_removal():
-        tr = trace_class(np.random.default_rng(0).standard_normal(6000))
+        tr = obspy.Trace(np.random.default_rng(0).standard_normal(6000))
         net, sta, loc, cha = ids[0].split(".")
         header = {"network": net, "station": sta, "location": loc, "channel": cha}
         tr.stats.update({**header, "sampling_rate": 100.0, "starttime": t})
-        tr.remove_response(read(path), output="VEL", water_level=60)
+        recorded(tr).remove_response(read(path), output="VEL", water_level=60)
 
     out["first removal"] = best(first_removal, repeat)
     fresh = read(path)

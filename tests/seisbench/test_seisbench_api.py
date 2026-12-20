@@ -94,7 +94,7 @@ def fake_seisbench(monkeypatch):
 def stream():
     header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0)
     header["starttime"] = T0
-    return seis.Stream([seis.Trace(np.zeros(500), header=header)])
+    return obspy.Stream([obspy.Trace(np.zeros(500), header=header)])
 
 
 def sample_picks():
@@ -199,9 +199,8 @@ def test_annotations(stream):
     plain = obspy.Stream([obspy.Trace(np.ones(10, dtype="f4"))])
     plain[0].stats.channel = "PhaseNet_P"
     cf = seisbench.annotations(plain)
-    assert isinstance(cf, seis.Stream) and isinstance(cf[0], seis.Trace)
-    assert cf[0].stats.channel == "PhaseNet_P"
-    assert np.shares_memory(cf[0].data, plain[0].data)
+    assert isinstance(cf, seis.Spool)
+    assert cf[0].get_array("seed_channel").to_pylist() == ["PhaseNet_P"]
     with pytest.raises(TypeError, match="obspy Stream"):
         seisbench.annotations(plain[0])
 
@@ -215,10 +214,9 @@ def test_characteristic(fake_seisbench, stream):
     assert type(given) is obspy.Stream and type(given[0]) is obspy.Trace
     assert given[0].data.flags.writeable
     assert not np.shares_memory(given[0].data, stream[0].data)
-    assert isinstance(cf, seis.Stream)
-    assert cf[0].stats.channel == "PhaseNet_P"
-    same = seisbench.characteristic(model, stream[0])
-    assert len(same) == 1 and isinstance(same, seis.Stream)
+    assert isinstance(cf, seis.Spool)
+    assert cf[0].get_array("seed_channel").to_pylist() == ["PhaseNet_P"]
+    assert list(seisbench.characteristic(model, stream[0])) == list(cf)
 
 
 def test_characteristic_of_patches(fake_seisbench, stream):

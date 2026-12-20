@@ -90,8 +90,7 @@ def test_horizontals_are_obspys(back_azimuth):
     patch = seis.Patch.from_obspy(traces)
     for given_ in (patch, seis.Spool([patch]), seis.Spool.from_obspy(traces), traces):
         found = wf.rotate(given_, "NE->RT", back_azimuth=back_azimuth)
-        kind = given_ if isinstance(given_, seis.Patch | seis.Spool) else wf.Stream()
-        assert type(found) is type(kind)
+        assert type(found) is (seis.Patch if given_ is patch else seis.Spool)
         same(found, expected)
         same(wf.rotate(found, "RT->NE", back_azimuth=back_azimuth), traces)
 
@@ -310,7 +309,7 @@ class TestOrientations:
         level = found.select(component="[NE]")
         assert not level.get_gaps()
         expected = wf.rotate(whole, "->ZNE", inventory=inv)
-        same(level.merge(), expected.select(component="[NE]"))
+        same(level.merge(), expected.to_obspy().select(component="[NE]"))
 
     def test_epochs(self):
         """The orientation is that of the record's time; a record over a
@@ -332,7 +331,7 @@ class TestOrientations:
         early = traces.slice(T0, change - 0.01)
         same(
             wf.rotate(early, "->ZNE", inventory=epochs(TILTED)),
-            expected.slice(T0, change - 0.01),
+            expected.to_obspy().slice(T0, change - 0.01),
         )
 
     @pytest.mark.parametrize("n", [1, 2, 400])
@@ -379,7 +378,7 @@ class TestOrientations:
             found = wf.rotate(
                 station(letters="Z12"), "->ZNE", inventory=inventory(("A", of))
             )
-        assert [tr.id for tr in found] == ["XX.A..HHZ"]
+        assert [tr.id for tr in found.to_obspy()] == ["XX.A..HHZ"]
 
     def test_a_station_whose_codes_change(self):
         """Z12 up to a day, ZNE after it: both are rotated."""
@@ -389,8 +388,10 @@ class TestOrientations:
         inv = inventory(("A", turned | new))
         found = wf.rotate(obspy.Stream(traces), "->ZNE", inventory=inv)
         for start, part in ((T0, traces[:3]), (T0 + 10.0, traces[3:])):
-            own = wf.Stream([tr for tr in found if tr.stats.starttime == start])
-            same(own, wf.rotate(obspy.Stream(part), "->ZNE", inventory=inv))
+            own = [tr for tr in found.to_obspy() if tr.stats.starttime == start]
+            same(
+                obspy.Stream(own), wf.rotate(obspy.Stream(part), "->ZNE", inventory=inv)
+            )
 
     def test_codes_that_change_beside_one_vertical(self):
         """The vertical goes with the old horizontals, then with the new."""
@@ -401,9 +402,9 @@ class TestOrientations:
         found = wf.rotate(obspy.Stream([z, *old, *late]), "->ZNE", inventory=inv)
         assert len(found) == 6
         for start, horizontals in ((T0, old), (T0 + 4.0, late)):
-            own = wf.Stream([tr for tr in found if tr.stats.starttime == start])
+            own = [tr for tr in found.to_obspy() if tr.stats.starttime == start]
             part = obspy.Stream([z.slice(start, start + 3.99), *horizontals])
-            same(own, wf.rotate(part, "->ZNE", inventory=inv))
+            same(obspy.Stream(own), wf.rotate(part, "->ZNE", inventory=inv))
 
     @pytest.mark.parametrize("seconds", [2.0, -2.0])
     def test_an_epoch_of_part_of_a_record(self, seconds):
@@ -465,6 +466,7 @@ class TestTimes:
         masked[0].data = np.ma.masked_array(masked[0].data, mask)
         found = wf.rotate(masked, "NE->RT", back_azimuth=40.0)
         whole = traces.rotate("NE->RT", 40.0)
+        found = found.to_obspy()
         assert sorted(len(tr) for tr in found) == [100, 100, 250, 250]
         for tr in found:
             first = round((tr.stats.starttime - T0) * 100)
@@ -480,8 +482,7 @@ class TestTimes:
         traces = [trace("XX.A..HHN"), trace("XX.A..HHE", start=0.0049)]
         stream = obspy.Stream(traces)
         given_ = seis.Spool.from_obspy(stream) if kind == "spool" else stream
-        found = wf.rotate(given_, "NE->RT", back_azimuth=40.0)
-        found = found.to_obspy() if kind == "spool" else found
+        found = wf.rotate(given_, "NE->RT", back_azimuth=40.0).to_obspy()
         assert all(tr.stats.starttime == T0 for tr in found)
         traces[1].stats.starttime = T0
         same(found, stream.rotate("NE->RT", 40.0))
@@ -496,7 +497,7 @@ class TestTimes:
             for rest in ([east], cut)
         )
         assert len(parts) == 4
-        same(obspy.Stream(parts).merge(), whole)
+        same(parts.to_obspy().merge(), whole)
 
     def test_horizontals_on_both_sides(self):
         """Of the vertical's samples, each less than half a sample away."""
@@ -505,6 +506,7 @@ class TestTimes:
         traces[1].stats.starttime += 0.004
         traces[2].stats.starttime -= 0.004
         found = wf.rotate(traces, "->ZNE", inventory=inventory(("A", TILTED)))
+        found = found.to_obspy()
         assert all(tr.stats.starttime == T0 for tr in found)
         same(found, expected)
 
@@ -521,7 +523,7 @@ class TestTimes:
                 "NE->RT",
                 back_azimuth=40.0,
             )
-        found = seis.spool(found).to_obspy()
+        found = found.to_obspy()
         assert sorted(len(tr) for tr in found) == [500, 500, 500, 500]
         assert not found.get_gaps()
         east = early.copy()
@@ -533,6 +535,7 @@ class TestTimes:
         """Rates that differ in their last digits are one, other ones not."""
         near = [trace("XX.A..HHN"), trace("XX.A..HHE", rate=100.00001)]
         found = wf.rotate(obspy.Stream(near), "NE->RT", back_azimuth=40.0)
+        found = found.to_obspy()
         assert {tr.id[-1] for tr in found} == set("RT")
         assert {tr.stats.sampling_rate for tr in found} == {100.0}
         other = [trace("XX.A..HHN"), trace("XX.A..HHE", rate=50.0)]
@@ -553,7 +556,7 @@ class TestTimes:
         with pytest.warns(ChannelSkippedWarning) as caught:
             found = wf.rotate(obspy.Stream(traces), "NE->RT", back_azimuth=40.0)
         assert len(caught) == 1 and "XX.B..HHN" in str(caught[0].message)
-        assert sorted(tr.id for tr in found) == [
+        assert sorted(tr.id for tr in found.to_obspy()) == [
             "XX.A..HHR",
             "XX.A..HHT",
             "XX.A..HHZ",

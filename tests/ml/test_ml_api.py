@@ -12,11 +12,13 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
+from ml_helpers import random_state, sharpen
 from obspy import UTCDateTime
+from seis._seis import ml as _ml
 from shared import source_example
 
 import seis
-import seis.waveform as wf
+from seis.core import _lanes
 from seis.pick import (
     _model,
     _registry,
@@ -68,7 +70,7 @@ def test_model_pick_gives_the_seisbench_table(synthetic, data):
 
 def test_a_pick_is_the_peak_of_its_characteristic(synthetic, data):
     picks = model_pick(data, "phasenet", weights="synthetic", **low())
-    cf = model_characteristic(data, "phasenet", weights="synthetic")
+    cf = model_characteristic(data, "phasenet", weights="synthetic").to_obspy()
     for row in picks.itertuples():
         t = UTCDateTime(ns=int(pd.Timestamp(row.time).value))
         found = cf.select(station=row.station, channel=f"PhaseNet_{row.phase_hint}")
@@ -94,13 +96,14 @@ def defaults_of(defaults):
 def test_overlap_and_blinding_are_seconds(synthetic, data):
     a = model_characteristic(data, "phasenet", weights="synthetic", blinding=(5, 5))
     b = model_characteristic(data, "phasenet", weights="synthetic")
-    assert a[0].stats.starttime == b[0].stats.starttime + 2.5  # default 2.5 s
+    later = a[0].get_array("time")[0] - b[0].get_array("time")[0]
+    assert later == np.timedelta64(2500, "ms")  # default 2.5 s
     # Without overlap or blinding, each 30.01 s is one window, as predicted alone.
     c = model_characteristic(
         data, "phasenet", weights="synthetic", overlap=0, blinding=(0, 0)
     )
     order = W.info("phasenet", "synthetic")["component_order"]
-    first = wf.to_obspy(data).select(station="S000")
+    first = data.select(station="S000")
     start = min(tr.stats.starttime for tr in first)
     x = np.stack(
         [first.select(component=k)[0].data[:3001] for k in order]
@@ -108,7 +111,7 @@ def test_overlap_and_blinding_are_seconds(synthetic, data):
     assert all(tr.stats.starttime == start for tr in first[:3])
     alone = model_characteristic_arrays(x, "phasenet", weights="synthetic")
     labels = alone["label"].to_pylist()
-    for tr in c.select(station="S000"):
+    for tr in c.to_obspy().select(station="S000"):
         if tr.stats.starttime == start:
             k = labels.index(tr.stats.channel.split("_")[1])
             np.testing.assert_allclose(
@@ -117,7 +120,7 @@ def test_overlap_and_blinding_are_seconds(synthetic, data):
     overlapping = model_characteristic(
         data, "phasenet", weights="synthetic", blinding=(0, 0)
     )
-    assert not np.array_equal(overlapping[0].data[:3001], c[0].data[:3001])
+    assert not np.array_equal(overlapping[0].data[:, :3001], c[0].data[:, :3001])
 
 
 def test_detections(synthetic, data):
@@ -136,32 +139,29 @@ def test_eqtransformer_picks_and_characteristic(synthetic, data):
     picks = model_pick(data, "eqtransformer", weights="synthetic", **low())
     assert list(picks.columns) == COLUMNS
     cf = model_characteristic(data, "eqtransformer", weights="synthetic")
-    assert sorted({tr.stats.channel for tr in cf}) == [
-        "EQTransformer_Detection",
-        "EQTransformer_P",
-        "EQTransformer_S",
-    ]
+    for patch in cf:
+        assert sorted(patch.get_array("seed_channel").to_pylist()) == [
+            "EQTransformer_Detection",
+            "EQTransformer_P",
+            "EQTransformer_S",
+        ]
 
 
-def test_characteristic_traces(synthetic, data):
+def test_characteristic_patches(synthetic, data):
     cf = model_characteristic(data, "phasenet", weights="synthetic")
-    assert len(cf) == 12  # 2 stations, 2 records each, 3 classes
-    assert {tr.stats.channel for tr in cf} == {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
-    for tr in cf:
-        assert tr.data.dtype == np.float32
-        assert tr.stats.sampling_rate == 100.0
-        assert not tr.data.flags.writeable
-    s000 = cf.select(station="S000")
-    for start in {tr.stats.starttime.ns for tr in s000}:
-        same = [tr.data for tr in s000 if tr.stats.starttime.ns == start]
-        assert len(same) == 3
-        np.testing.assert_allclose(sum(same), 1, atol=1e-5)  # softmax
+    assert len(cf) == 4  # 2 stations, 2 records each
+    names = {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
+    for patch in cf:
+        assert set(patch.get_array("seed_channel").to_pylist()) == names
+        assert patch.dtype == np.float32 and patch.shape[0] == 3
+        assert patch.tr.sampling_rate == 100.0
+        np.testing.assert_allclose(patch.data.sum(axis=0), 1, atol=1e-5)  # softmax
 
 
 def test_a_trace_and_gappy_streams(synthetic, data):
-    one = model_characteristic(data[0], "phasenet", weights="synthetic")
-    assert len(one) == 3  # Z only, N and E zero
-    gappy = wf.to_obspy(data)
+    (one,) = model_characteristic(data[0], "phasenet", weights="synthetic")
+    assert one.shape[0] == 3  # Z only, N and E zero
+    gappy = data.copy()
     tr = gappy[0]
     masked = np.ma.masked_array(tr.data, mask=np.zeros(tr.stats.npts, bool))
     masked.mask[4000:4100] = True
@@ -170,7 +170,7 @@ def test_a_trace_and_gappy_streams(synthetic, data):
     whole = model_characteristic(data, "phasenet", weights="synthetic")
     assert len(cf) == len(whole)  # N and E cover the gap of Z
     # the first window, alone up to the second's start, has no gap
-    np.testing.assert_array_equal(cf[0].data[:1500], whole[0].data[:1500])
+    np.testing.assert_array_equal(cf[0].data[:, :1500], whole[0].data[:, :1500])
     with pytest.raises(TypeError):
         model_pick([1, 2], "phasenet", weights="synthetic")
 
@@ -231,7 +231,7 @@ def test_patches_and_files(synthetic, records, tmp_path, model):
         assert isinstance(cf, seis.Spool)
         assert {p.dims for p in cf} == {("channel", "time")}
         assert {p.shape[0] for p in cf} == {3}
-        pairs = (in_order(st, given) for st in (cf.to_obspy(), want))
+        pairs = (in_order(st.to_obspy(), given) for st in (cf, want))
         for one, two in zip(*pairs, strict=True):
             assert (one.id, one.stats.starttime.ns) == (two.id, two.stats.starttime.ns)
             assert one.stats.sampling_rate == two.stats.sampling_rate
@@ -239,17 +239,398 @@ def test_patches_and_files(synthetic, records, tmp_path, model):
             np.testing.assert_array_equal(one.data, two.data)
 
 
+@pytest.fixture
+def reads(monkeypatch):
+    """The first sample and the number of samples of each lane that
+    `model_pick()` reads, by what it reads at once."""
+    read, out = _lanes.Lanes.read, []
+
+    def spied(self, lane, first, count):
+        out.append((np.array(first), np.array(count)))
+        return read(self, lane, first, count)
+
+    monkeypatch.setattr(_lanes.Lanes, "read", spied)
+    return out
+
+
+def recording(seconds: int, rate: float = 100.0) -> obspy.Stream:
+    """One station, int32: noise with bursts, as miniSEED keeps it."""
+    rng = np.random.default_rng(4)
+    n = int(seconds * rate)
+    size = 1 + 40 * np.maximum(0, np.sin(np.arange(n) / rate * 2 * np.pi / 17)) ** 30
+    return obspy.Stream(
+        obspy.Trace(
+            (100 * size * rng.standard_normal(n)).astype(np.int32),
+            dict(
+                network="XX", station="A", channel=c, sampling_rate=rate, starttime=T0
+            ),
+        )
+        for c in ("HHZ", "HHN", "HHE")
+    )
+
+
+@pytest.fixture
+def switching(synthetic, monkeypatch):
+    """The random weights, with probabilities that go up and down."""
+    networks = {}
+
+    def build(model, weights):
+        if model in networks:
+            return networks[model]
+        entry = synthetic[model, "synthetic"]
+        st = recording(120)
+
+        def network(state):
+            names = [k for k in state if not k.endswith("num_batches_tracked")]
+            return _ml.Network(entry["template"], names, [state[k] for k in names])
+
+        def annotate(state):
+            networks[model] = network(state)
+            cf = model_characteristic(st, model, weights="synthetic")
+            return np.concatenate([patch.data for patch in cf])
+
+        state = random_state(entry["template"], seed=1)
+        networks[model] = network(sharpen(entry["template"], state, annotate))
+        return networks[model]
+
+    monkeypatch.setattr(W, "_network", build)
+    for model in ("phasenet", "eqtransformer"):
+        # (what is so small would hardly be the same after a filter)
+        monkeypatch.setitem(synthetic[model, "synthetic"], "filter", None)
+        build(model, "synthetic")
+
+
+class TestLongRecordings:
+    """The picks of a recording of more samples than are read at a time."""
+
+    PIECE = 60_000
+
+    @pytest.mark.parametrize("model", ["phasenet", "eqtransformer"])
+    def test_as_the_whole(self, switching, reads, monkeypatch, tmp_path, model):
+        """Equal rows, with picks on seams, a gap inside a piece and a channel
+        that ends soon after one."""
+        functions = [(model_pick, dict(p_threshold=0.5, s_threshold=0.5))]
+        if model == "eqtransformer":
+            functions += [(model_detection, dict(detection_threshold=0.5))]
+
+        def find(given, **kw):
+            return pd.concat(
+                f(given, model, weights="synthetic", **thresholds, **kw)
+                for f, thresholds in functions
+            )
+
+        st = recording(900)
+        want = find(st)
+        assert len(reads) == len(functions) and len(want) > 100
+        reads.clear()
+        monkeypatch.setattr(_model, "PIECE", self.PIECE)
+        same_rows(find(st), want)
+        assert len(reads) > 4 * len(functions)
+        assert max(count.sum() for _, count in reads) <= self.PIECE
+        # What a read completes ends where the first window of the next but
+        # one starts, or before: a pick is on there for one of the two.
+        after = np.unique([first[0] for first, _ in reads])
+        start, end = (
+            (want[name] - pd.Timestamp(T0.datetime)).dt.total_seconds() * 100
+            for name in ("start_time", "end_time")
+        )
+        assert any(((start < at) & (at <= end)).any() for at in after)
+
+        n = int(after[2])
+        z, gappy, e = st
+        st = obspy.Stream([z, e.slice(T0, T0 + (n + 30) / 100)])
+        st += obspy.Stream(
+            [gappy.slice(T0, T0 + n / 100 + 10), gappy.slice(T0 + n / 100 + 15)]
+        )
+        day = tmp_path / "day.mseed"
+        st.write(day, "MSEED")
+        for given in (st, day):
+            for strict in (False, True):
+                got = find(given, strict=strict)
+                with monkeypatch.context() as whole:
+                    whole.setattr(_model, "PIECE", 10**9)
+                    same_rows(got, find(given, strict=strict))
+
+    def test_day_files(self, switching, reads, monkeypatch, tmp_path):
+        """Files that follow each other, or share a sample or more, are one
+        recording, of which only what is needed is read."""
+        st = recording(900)
+        kw = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+        want = model_pick(st, "phasenet", **kw)
+        assert len(want) > 100
+        monkeypatch.setattr(_model, "PIECE", self.PIECE)
+        for name, shared in (("next", -1), ("same", 0), ("more", 250)):
+            folder = tmp_path / name
+            folder.mkdir()
+            for k, tr in enumerate(st):
+                for day in range(3):
+                    part = tr.slice(T0 + 300 * day, T0 + 300 * (day + 1) + shared / 100)
+                    part.write(folder / f"{k}{day}.mseed", "MSEED")
+            files = seis.spool(sorted(folder.iterdir()))
+            reads.clear()
+            same_rows(model_pick(files, "phasenet", **kw), want)
+            assert len(reads) > 4
+            assert max(count.sum() for _, count in reads) <= self.PIECE
+
+
+@pytest.mark.parametrize("piece", [60_000, 10**9])
+@pytest.mark.parametrize(("rate", "whole"), [(40.0, 2), (125.0, 5)])
+def test_the_last_samples_change_nothing(switching, monkeypatch, piece, rate, whole):
+    """A record is resampled without the samples that make no whole one at
+    the rate of the model (seis issue #114)."""
+    monkeypatch.setattr(_model, "PIECE", piece)
+    st = recording(600, rate)
+    n = len(st[0])
+    assert n % whole == 0
+
+    def cut(npts):
+        return obspy.Stream(
+            obspy.Trace(tr.data[:npts], dict(tr.stats, npts=npts)) for tr in st
+        )
+
+    def find(npts):
+        given, kw = cut(npts), dict(weights="synthetic")
+        both = dict(p_threshold=0.5, s_threshold=0.5)
+        return (
+            model_pick(given, "phasenet", **kw, **both),
+            model_detection(given, "eqtransformer", **kw, detection_threshold=0.5),
+            model_characteristic(given, "phasenet", **kw),
+        )
+
+    picks, detections, cf = find(n - whole)
+    assert len(picks) > 100 and len(detections)
+    for patch in cf:  # (2.5 s at each end are blinded)
+        assert patch.shape == (3, round((n - whole) * 100 / rate) - 500)
+    for more in range(1, whole):
+        others = find(n - whole + more)
+        same_rows(others[0], picks)
+        same_rows(others[1], detections)
+        for one, two in zip(others[2], cf, strict=True):
+            np.testing.assert_array_equal(one.data, two.data)
+    # A whole number more: the same but for rounding (which these weights make
+    # larger, see `switching`), up to the last window.
+    times = ["start_time", "end_time", "time"]
+    end = pd.Timestamp(T0.datetime) + pd.Timedelta(seconds=560)
+    others = find(n)
+    one, two = (p[p["end_time"] < end] for p in (others[0], picks))
+    both = one.merge(two, on=["phase_hint", *times])
+    assert len(both) > 0.999 * max(len(one), len(two))
+    strengths = both["strength_x"], both["strength_y"]
+    np.testing.assert_allclose(*strengths, rtol=0, atol=2e-3)
+    for one, two in zip(others[2], cf, strict=True):
+        np.testing.assert_allclose(
+            one.data[:, :56_000], two.data[:, :56_000], rtol=0, atol=2e-3
+        )
+
+
+class Clock:
+    """A clock at ``T0`` that takes ``steps`` (ns) for 10 ms, each of them for
+    five minutes."""
+
+    def __init__(self, *steps: int):
+        self.steps = steps
+
+    def time(self, sample) -> np.ndarray:
+        """When it counts a sample at 100 Hz (ns)."""
+        counted = 30_000 * np.arange(len(self.steps) + 1)
+        since = np.interp(sample, counted, 30_000 * np.cumsum([0, *self.steps]))
+        return T0.ns + np.rint(since).astype(np.int64)
+
+    def patch(self, tr: obspy.Trace, first: int, last: int) -> seis.Patch:
+        """These samples of a trace, with the interval of the first of them."""
+        p = seis.Patch.from_obspy(tr)
+        samples = p.data[..., first:last]
+        coords = {name: (p.coords.dim_map[name], c) for name, c in p.coords.items()}
+        coords["time"] = seis.get_coord(
+            start=np.datetime64(int(self.time(first)), "ns"),
+            step=np.timedelta64(self.steps[first // 30_000], "ns"),
+            shape=samples.shape[-1],
+        )
+        return seis.Patch(samples, coords, p.dims, dict(p.attrs))
+
+    def spool(self, st: obspy.Stream, *parts) -> seis.Spool:
+        """Parts (first and last sample) of each trace, or the same of all."""
+        parts = parts if len(parts) == len(st) else parts * len(st)
+        return seis.Spool(
+            self.patch(tr, *part)
+            for tr, of in zip(st, parts, strict=True)
+            for part in of
+        )
+
+
+EXACT = Clock(*[10_000_000] * 3)
+SLOW, FAST = Clock(*[10_000_015] * 3), Clock(*[9_999_985] * 3)
+ALL = [(0, 90_000)]
+PARTS = {
+    "whole": [ALL],
+    "files": [[(0, 30_000), (30_000, 60_000), (60_000, 90_000)]],
+    "files that share samples": [[(0, 30_250), (30_000, 60_250), (60_000, 90_000)]],
+    "a gap in one component": [ALL, [(0, 30_000), (45_000, 90_000)], ALL],
+}
+
+
+def same_but_for_the_clock(got, want, clock):
+    """The picks of an exact clock, at the times of another one."""
+    for name in ("time", "start_time", "end_time"):
+        sample = (want[name].astype("int64") - T0.ns) / 1e7
+        off = got[name].astype("int64") - clock.time(sample)
+        # (picks of an exact clock are at whole samples to the microsecond)
+        assert off.abs().max() <= 1100
+        got, want = got.drop(columns=name), want.drop(columns=name)
+    same_rows(got, want)
+
+
+@pytest.mark.parametrize("piece", [60_000, 10**9])
+@pytest.mark.parametrize(
+    ("clock", "parts"),
+    [(clock, name) for clock in (SLOW, FAST) for name in PARTS]
+    # (the rate of each file is fitted to its own time stamps)
+    + [(Clock(10_000_015, 10_000_012, 10_000_016), name) for name in list(PARTS)[1:3]],
+)
+def test_clocks_that_drift(switching, monkeypatch, piece, clock, parts):
+    """99.99985 Hz is 100 Hz on another clock: the picks of an exact one, at
+    the times of that clock. The station beside it is on time."""
+    monkeypatch.setattr(_model, "PIECE", piece)
+    st = recording(900)
+    beside = st.copy()
+    for tr in beside:
+        tr.stats.station = "B"
+    kw = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+
+    def find(clock):
+        given = [*clock.spool(st, *PARTS[parts]), *EXACT.spool(beside, ALL)]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ModelDataSkippedWarning)
+            found = model_pick(seis.Spool(given), "phasenet", **kw)
+        return (found[found["station"] == s].reset_index(drop=True) for s in "AB")
+
+    (got, other), (want, same) = find(clock), find(EXACT)
+    assert len(want) > 100 and len(same) > 100
+    same_rows(other, same)
+    same_but_for_the_clock(got, want, clock)
+
+
+@pytest.mark.parametrize("piece", [60_000, 10**9])
+@pytest.mark.parametrize("front", ["one file only", "1 Hz", "years before"])
+def test_the_clock_is_not_the_first_channels(switching, monkeypatch, piece, front):
+    """The first channel of a station may have fewer records than the others,
+    none that the model reads, or one from before the recorder's clock was
+    set: the clock is that of the longest records."""
+    monkeypatch.setattr(_model, "PIECE", piece)
+    st = recording(900)
+    files = PARTS["files that share samples"][0]
+    kw = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+
+    def find(clock):
+        if front == "one file only":
+            given = [*clock.spool(st, files[:1], files, files)]
+        else:
+            n, start, rate = {
+                "1 Hz": (900, T0 - 0.4, 1.0),
+                "years before": (10, UTCDateTime(1980, 1, 1), 100.0),
+            }[front]
+            header = {name: st[0].stats[name] for name in ("network", "station")}
+            header |= {"channel": "LDO", "starttime": start, "sampling_rate": rate}
+            other = obspy.Trace(np.arange(n, dtype=np.int32), header)
+            given = [seis.Patch.from_obspy(other), *clock.spool(st, files)]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ModelDataSkippedWarning)
+            return model_pick(seis.Spool(given), "phasenet", **kw)
+
+    clock = Clock(10_000_015, 10_000_012, 10_000_016)
+    got, want = find(clock), find(EXACT)
+    assert len(want) > 50
+    same_but_for_the_clock(got, want, clock)
+
+
+def test_rates_without_the_drift():
+    """Round rates before ratios of large numbers, and those before none."""
+    near = _model._without_drift
+    for rate in (200.0, 66.67, 99.98, 40.96, 51.2, 125.0, 0.01):
+        for off in (0.0, 1e-8, -5e-8, 1.9e-6, -1.9e-6):
+            assert near(rate * (1 + off), 100.0) == rate
+    assert near(200 / 3 * (1 + 1e-6), 100.0) == pytest.approx(200 / 3, rel=1e-13)
+    assert near(99.991, 100.0) == near(100.009, 100.0) == 100.0
+    for rate in (99.95, 200.002, 100 / 3):
+        assert near(rate, 100.0) == rate
+
+
+def test_a_fitted_rate_finds_the_same_picks(switching):
+    """Files that state 100 Hz are read at the rate that fits their time
+    stamps, here 2 and 20 ppm slow: the same samples, so the same picks, later
+    by the drift."""
+    st = recording(900)
+    kw = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+    want = model_pick(EXACT.spool(st, ALL), "phasenet", **kw)
+    assert len(want) > 100
+    for rate in (99.9998, 99.998):
+        clock = Clock(*[round(1e9 / rate)] * 3)
+        got = model_pick(clock.spool(st, ALL), "phasenet", **kw)
+        same_but_for_the_clock(got, want, clock)
+
+
+@pytest.mark.parametrize("clock", [SLOW, FAST])
+def test_the_characteristic_of_a_clock_that_drifts(synthetic, clock):
+    st = recording(120)
+    drifts = clock.spool(st, [(0, 12_000)])
+    one_does_not = seis.Spool([drifts[0], seis.Patch.from_obspy(st[1]), drifts[2]])
+    [want] = model_characteristic(seis.spool(st), "phasenet", weights="synthetic")
+    for given in (drifts, one_does_not):
+        [cf] = model_characteristic(given, "phasenet", weights="synthetic")
+        times = cf.get_coord("time")
+        assert times.step == np.timedelta64(clock.steps[0], "ns")
+        # (its first sample is the 250th: those before are blinded)
+        assert times.min() == np.datetime64(int(clock.time(250)), "ns")
+        np.testing.assert_array_equal(cf.data, want.data)
+
+
+@pytest.mark.parametrize(("step", "drifts"), [(10_000_900, True), (10_005_000, False)])
+def test_how_far_a_clock_may_drift(synthetic, step, drifts):
+    """99.991 Hz is a clock at 100 Hz, with its probabilities; 99.95 Hz is
+    another rate, and is resampled."""
+    st = recording(120)
+    given = Clock(*[step] * 3).spool(st, [(0, 12_000)])
+    [cf] = model_characteristic(given, "phasenet", weights="synthetic")
+    [want] = model_characteristic(seis.spool(st), "phasenet", weights="synthetic")
+    expected = step if drifts else 10_000_000
+    assert cf.get_coord("time").step == np.timedelta64(expected, "ns")
+    assert np.array_equal(cf.data, want.data) == drifts
+
+
+def test_nothing_found_on_a_clock_that_drifts(synthetic):
+    """No rows, as on an exact clock, of noise and of less than a window."""
+    for seconds in (120, 10):
+        given = SLOW.spool(recording(seconds), [(0, 100 * seconds)])
+        kw = dict(weights="synthetic")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ModelDataSkippedWarning)
+            picks = model_pick(given, "phasenet", **kw, p_threshold=1, s_threshold=1)
+            both = [picks, model_detection(given, **kw, detection_threshold=1)]
+            cf = model_characteristic(given, "phasenet", **kw)
+        assert [list(table.columns) for table in both] == [COLUMNS, COLUMNS]
+        assert [len(table) for table in both] == [0, 0]
+        assert len(cf) == (seconds > 30)
+
+
+def test_errors_name_the_channel(synthetic):
+    st = recording(60)
+    slow = st[2].copy().decimate(100, no_filter=True)
+    for find in (model_pick, model_characteristic):
+        with pytest.raises(ValueError, match=r"trace XX\.A\.\.HHE: .*Nyquist"):
+            find(obspy.Stream([*st[:2], slow]), "eqtransformer", weights="synthetic")
+
+
 def test_a_patch_of_components(synthetic, data):
     """The three components of a station as one patch, either way round."""
     st = data.select(station="S000")[:3]
     assert len({(tr.stats.starttime.ns, tr.stats.npts) for tr in st}) == 1
-    want = model_characteristic(st, "phasenet", weights="synthetic")
+    [want] = model_characteristic(st, "phasenet", weights="synthetic")
     patch = seis.Patch.from_obspy(st)
     for given in (patch, patch.transpose("time", "channel")):
         [cf] = model_characteristic(given, "phasenet", weights="synthetic")
         names = ["PhaseNet_P", "PhaseNet_S", "PhaseNet_N"]
         assert set(cf.get_array("seed_channel").to_pylist()) == set(names)
-        np.testing.assert_array_equal(cf.data, [tr.data for tr in want])
+        np.testing.assert_array_equal(cf.data, want.data)
         [p] = seis.spool(cf).select(seed_channel="PhaseNet_P")
         assert p.shape == (1, cf.shape[1])
 
@@ -280,20 +661,17 @@ def test_what_is_left_out_touches_nothing(synthetic, fake_seisbench, data):
     for given in (st, seis.spool(st)):
         with pytest.warns(ChannelSkippedWarning, match="2 channel"):
             cf = model_characteristic(given, "phasenet", weights="synthetic")
-        cf = cf.to_obspy() if isinstance(cf, seis.Spool) else cf
-        assert [tr.id for tr in cf] == [tr.id for tr in want]
-        np.testing.assert_array_equal(cf[0].data, want[0].data)
+        assert cf == want
         with pytest.warns(ChannelSkippedWarning):
             assert [tr.id for tr in model_seen(given, model_pick)] == [data[0].id]
 
 
 def test_annotations_without_samples(synthetic, data):
     """An interval that the blinding leaves nothing of."""
-    kw = {"weights": "synthetic", "blinding": (30.0, 30.0)}
-    want = model_characteristic(data, "phasenet", **kw)
-    assert len(want) and not any(len(tr) for tr in want)
-    cf = model_characteristic(seis.spool(data), "phasenet", **kw)
-    assert len(cf) == len(want) / 3 and {p.shape for p in cf} == {(3, 0)}
+    cf = model_characteristic(
+        data, "phasenet", weights="synthetic", blinding=(30.0, 30.0)
+    )
+    assert len(cf) == 4 and {p.shape for p in cf} == {(3, 0)}
 
 
 @pytest.mark.parametrize("rate", [60.0, 1 / 0.07, 99.98, 100.00000000000001])
@@ -306,10 +684,10 @@ def test_times_of_annotations(rate):
 
 
 def test_nothing_gives_nothing(synthetic):
-    for given, kind in ((obspy.Stream(), seis.Stream), (seis.Spool([]), seis.Spool)):
+    for given in (obspy.Stream(), seis.Spool([])):
         assert list(model_pick(given, "phasenet", weights="synthetic")) == COLUMNS
         cf = model_characteristic(given, "phasenet", weights="synthetic")
-        assert isinstance(cf, kind) and len(cf) == 0
+        assert isinstance(cf, seis.Spool) and len(cf) == 0
 
 
 def test_keywords_are_checked(synthetic, data):
@@ -622,7 +1000,7 @@ def test_a_seisbench_object_takes_the_same_keywords(fake_seisbench, data):
     assert found["strength"].tolist() == [0.7]
     cf = model_characteristic(data, model, stacking="max")
     assert model.calls[-1] == {"stacking": "max"}
-    assert len(cf) == len(data)
+    assert sum(patch.shape[0] for patch in cf) == len(data)
 
 
 def test_a_seisbench_object_gets_the_stream_seis_annotates(fake_seisbench, data):
@@ -634,7 +1012,7 @@ def test_a_seisbench_object_gets_the_stream_seis_annotates(fake_seisbench, data)
     )[1]
     model_pick(data[0], model)
     assert len(seen[-1]) == 1  # a Trace
-    gappy = wf.to_obspy(data)
+    gappy = data.copy()
     tr = gappy[0]
     masked = np.ma.masked_array(tr.data, mask=np.zeros(tr.stats.npts, bool))
     masked.mask[4000:4100] = True

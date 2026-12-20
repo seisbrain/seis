@@ -115,7 +115,7 @@ def walk(name: str) -> list:
 def keys_of(name: str) -> tuple[str, ...]:
     """
     The citations of the dotted name ``name`` (``"seis.locate.nonlinloc"``,
-    ``"seis.read"``): the marks of each module and object along it and, when
+    ``"seis.spool"``): the marks of each module and object along it and, when
     seis has the whole name, of the modules that define its object. Names
     outside seis give the citations of `EXTERNAL`.
     """

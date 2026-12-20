@@ -78,11 +78,6 @@ def test_inputs_reach_rust_without_copies(dtype):
     assert out["_input_addresses"] == [address(x) for x in xs]
     for a in out["arrays"]:
         assert moved(a) and a.dtype == np.float64
-    out = rs.divide_arrays(xs, np.full(len(xs), 3.0), _debug_input_addresses=True)
-    assert out["_input_addresses"] == [address(x) for x in xs]
-    for a in out["arrays"]:
-        assert moved(a)
-        assert a.dtype == (np.float32 if dtype == "float32" else np.float64)
 
 
 def test_spectra_read_the_frequencies_in_place():
@@ -112,28 +107,11 @@ def test_inputs_are_read_only_and_never_written():
         before = [x.copy() for x in xs]
         for x in xs:
             x.flags.writeable = False
-        outs = [
-            remove(xs)["arrays"],
-            rs.divide_arrays(xs, np.full(3, 4.0))["arrays"],
-        ]
-        for out in outs:
-            for x, b, a in zip(xs, before, out, strict=True):
-                np.testing.assert_array_equal(x, b)
-                assert moved(a) and not np.shares_memory(a, x)
-    for call in (
-        lambda: remove(xs, inplace=True),
-        lambda: rs.divide_arrays(xs, np.ones(3), inplace=True),
-    ):
-        with pytest.raises(TypeError, match="inplace"):
-            call()
-
-
-def test_float32_division_rounds_like_numpy():
-    x = (np.random.default_rng(3).standard_normal(10_000) * 1e5).astype(np.float32)
-    for d in (3.0, 1e-7, 1234.5678, 1 / 3):
-        out = rs.divide_arrays([x], np.array([d]))["arrays"][0]
-        np.testing.assert_array_equal(out, x / d)
-        assert out.dtype == np.float32
+        for x, b, a in zip(xs, before, remove(xs)["arrays"], strict=True):
+            np.testing.assert_array_equal(x, b)
+            assert moved(a) and not np.shares_memory(a, x)
+    with pytest.raises(TypeError, match="inplace"):
+        remove(xs, inplace=True)
 
 
 def test_results_are_ordered_like_the_inputs():
@@ -241,8 +219,6 @@ def test_bad_traces():
             call(**kw)
     with pytest.raises(ValueError, match=r"^S1\.HHZ: .*sample interval"):
         call(delta=np.array([0.01, -1.0]), names=["S0.HHZ", "S1.HHZ"])
-    with pytest.raises(ValueError, match="divisors has 1 values"):
-        rs.divide_arrays(xs, np.ones(1))
     # (A view of one value: nothing is allocated before the check.)
     with pytest.raises(ValueError, match="exceed"):
         rs.response_spectra(columns(3), np.broadcast_to(1.0, 2**29))
@@ -491,11 +467,10 @@ def test_runs_on_the_seis_pool():
         f"import sys\nsys.path[:0] = [{os.path.dirname(here)!r}, {here!r}]\n"
         "import numpy as np\n"
         "from inventory_helpers import seismometer, stream_like\n"
-        "import seis.waveform\n"
+        "import seis\n"
         "from seis.inventory import response_spectrum, evalresp_frequencies\n"
         "response_spectrum([seismometer()] * 8, evalresp_frequencies(0.005, 100000))\n"
         "st, inv = stream_like(40)\n"
-        "seis.waveform.from_obspy(st).remove_response(inv)\n"
-        "seis.waveform.from_obspy(st).remove_sensitivity(inv)\n",
+        "seis.spool(st).remove_response(inv)\n",
         threads=3,
     )

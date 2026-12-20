@@ -207,16 +207,13 @@ def test_griffe_parses_without_warnings(caplog):
     assert not [r.getMessage() for r in caplog.records]
 
 
-#: A call of a Trace or Stream method that changes its object in ObsPy, as a
-#: statement or a code span of its own, its result unused
-#: (``st.differentiate()``).
+#: A call of a method of a patch or spool as a statement, its result unused
+#: (``patch.differentiate("time")``).
 DISCARDED = re.compile(
-    r"(?:^\s*(?:>>> )?|``?)(?:[a-z_]\w*(?:\[\d+\])?\."
-    r"(?:(?:remove_response|remove_sensitivity|differentiate|integrate|detrend"
-    r"|taper|normalize|trim|slice|merge|resample|decimate|interpolate|simulate"
-    r"|rotate|attach_response|cutout)\(|filter\([\"'])"
-    # List methods only on names of streams: other lists keep them.
-    r"|(?:st|stream)\d*\.(?:sort|append|extend|insert|reverse)\()"
+    r"^\s*(?:>>> )?[a-z_]\w*(?:\[\d+\])?\."
+    r"(?:remove_response|remove_sensitivity|differentiate|integrate|detrend|demean"
+    r"|taper|normalize|standardize|pass_filter|notch_filter|resample|decimate"
+    r"|interpolate|chunk)\("
 )
 
 
@@ -231,8 +228,8 @@ def discarded_calls(text: str) -> list[str]:
     return bad
 
 
-def test_examples_keep_the_new_stream():
-    """seis's Trace and Stream methods return a new object: the API
+def test_examples_keep_the_new_patch():
+    """The methods of patches and spools return a new object: the API
     reference, the guides and the README assign it, never call them for an
     effect in place."""
     root = GREAT_DOCS.parents[1]

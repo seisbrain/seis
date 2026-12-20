@@ -7,9 +7,8 @@ The public namespaces, by task:
 | Namespace | What it holds |
 |---|---|
 | `seis.read_inventory`, `seis.Inventory` | station metadata |
-| `seis.read`, `seis.Stream`, `seis.Trace` | ObsPy's traces, backed by Rust; docs and examples use patches |
 | `seis.Patch`, `seis.Spool`, `seis.spool`, `seis.get_coord`, `seis.Coord` | n-D arrays with labelled dimensions and spools of them (networks, DAS), thin classes (`src/seis/_patch`) over the Rust crate `dasrust` with DASCore's names and semantics; DASCore is optional |
-| `seis.waveform` | cross-correlation, windows, clustering, dv/v |
+| `seis.waveform` | cross-correlation, windows, clustering, rotation of components, dv/v |
 | `seis.inventory` | StationXML and instrument responses |
 | `seis.io` | one reader and writer per kind of data |
 | `seis.taup` | travel times, ray parameters and angles of any seismic phase in spherical 1D models (TauP), and the tables and grids of first arrivals other programs take |
@@ -42,7 +41,7 @@ The programs:
 | PhaseNet and EQTransformer (SeisBench 0.13.0's inference without PyTorch: `model_pick`, `model_detection`, `model_characteristic`, `weights`) | `crates/seis-ml` | `seis.pick` | not vendored: PyPI `seisbench==0.13.0` (GPL-3.0) with CPU torch, installed locally for tests; the weights are downloaded, never vendored |
 | Octo (port of PyOcto 0.2.2) | `crates/seis-octo` | `seis.associate.octo` | not vendored; the PyPI package `pyocto==0.2.2` (MIT), installed locally for tests |
 | REAL (GitHub master 6435ace) | `crates/seis-real` | `seis.associate.real` | `vendor/real` (C, MIT); demo picks fetched by `scripts/build_reference.sh` |
-| Waveform processing (ObsPy `Trace`/`Stream` methods) | `crates/seis-waveform` | `seis.waveform` | not vendored: ObsPy 1.5.2 (LGPL-3.0) and SciPy (BSD-3-Clause), run from Python as the oracle |
+| Waveform processing (the kernels of ObsPy's `Trace` and `Stream` methods: filters, windows, merging, resampling; patches process with dasrust) | `crates/seis-waveform` | `seis.waveform` | not vendored: ObsPy 1.5.2 (LGPL-3.0) and SciPy (BSD-3-Clause), run from Python as the oracle |
 | StationXML and instrument responses | `crates/seis-stationxml`, `crates/seis-response` | `seis.inventory` | not vendored: ObsPy 1.5.2 (LGPL-3.0), run from Python as the oracle |
 | Cross-correlation differential times and clustering (Detex's method) | `crates/seis-xcorr` | `seis.waveform` | not vendored: ObsPy 1.5.2 and SciPy, run from Python as the oracle |
 | dv/v measurements (stretching, MWCS, WCC, DTW) | `crates/seis-dvv` | `seis.waveform` | not vendored: SeisDvv.jl (MIT), run through Julia for the oracle tests (`SEIS_SEISDVV_PROJECT`) |
@@ -115,7 +114,7 @@ Every program package has the same shape and the same names. A new program copie
 |---|---|---|
 | Files | `__init__.py` re-exports only; `_catalog.py` (private) collects inputs from event tables and builds result rows; `core.py` holds the public functions, `DEFAULTS`, `STATUS` and `LIMITS`; `io.py` reads and writes the original's files, exposed as the package's `io` (its readers and writers are not re-exported) | `seis.locate.hypodd.io` |
 | Layers | `<verb>` takes anything `seis.core.tables.to_tables` reads (ObsPy, pydantic, `EventTables`) and returns the input's kind (a non-catalog input, such as PyOcto's pick table, gives `EventTables`); `seis.core.tables.to_catalog`, `to_pydantic` and `to_tables` convert between kinds (`to_obspy` gives an ordinary, mutable ObsPy copy); `<verb>_tables` takes and returns DataFrames, only where the natural input is a table that is not a catalog (differential times, a pick table); `<verb>_arrays` takes numpy arrays and returns a dict of arrays, no pandas: numbers as numpy arrays, text as pyarrow string arrays (the docstring says how to convert them) | `focal_mechanisms` / `focal_mechanisms_arrays`; `relocate` / `relocate_tables` / `relocate_arrays`; `associate` / `associate_tables` / `associate_arrays`; `filterpicker` / `filterpicker_arrays` |
-| Immutability | new APIs return new objects; object arrays are read-only. No function changes its input (catalogs, tables, DataFrames, arrays, Datasets, inventories, traces) and there is no `inplace=`; `Trace.data` is a read-only view that cannot be assigned (new data makes a new trace: `Trace(data=x, header=tr.stats)`, `npts` from `x`) and `Trace.stats` immutable (`tr.replace_stats(...)`, `st.replace_stats(...)` for every trace). Every ObsPy catalog seis returns is frozen (`seis.core._frozen`): build outputs with `replace(**changes)` and `substitute(old, new)`, share unchanged objects, never copy them to edit | `band = patch.pass_filter(time=(1.0, 10.0))`; `tr = seis.Trace(data=tr.data * 2, header=tr.stats)`; `tr = tr.replace_stats(station="ABC")`; `pick.replace(time=t)`; `cat.substitute(old, new)` |
+| Immutability | new APIs return new objects; object arrays are read-only. No function changes its input (catalogs, tables, DataFrames, arrays, Datasets, inventories, traces) and there is no `inplace=`; a patch never changes (`patch.update(data=x)` gives one of other samples, `patch.update_attrs(data_units=...)` of other attrs; codes and times are coordinates, not attrs). Every ObsPy catalog seis returns is frozen (`seis.core._frozen`): build outputs with `replace(**changes)` and `substitute(old, new)`, share unchanged objects, never copy them to edit | `band = patch.pass_filter(time=(1.0, 10.0))`; `patch = patch.update(data=2 * patch.data)`; `pick.replace(time=t)`; `cat.substitute(old, new)` |
 | Raw results | only `<verb>_arrays` returns raw arrays (diagnostics, pdf or bootstrap samples); no keyword changes a function's return type (no `output=`, no `return_arrays=`): a different result is a different function | `seis.locate.nonlinloc.locate_arrays(..., keep_scatter=True)` |
 | Keywords | flat, keyword-only, default `None` (the binding fills the Rust default, exported read-only as `DEFAULTS`); the catch-all is `**params`; no `config=` dicts | `n_trials=None`, `DEFAULTS["n_trials"]` |
 | Gathering keywords | `DEFAULTS.collect(locals(), names)` (`seis.core._params`), not hand-written dicts | |
@@ -154,7 +153,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 
 | Module | Import |
 |---|---|
-| top-level names (`read`, `Stream`, `Trace`, `read_inventory`, `Inventory`, `Patch`, `Spool`, `spool`, `get_coord`) | `import seis`, then `seis.spool(...)` |
+| top-level names (`read_inventory`, `Inventory`, `Patch`, `Spool`, `spool`, `get_coord`) | `import seis`, then `seis.spool(...)` |
 | `seis.locate.hypoinverse` | `import seis.locate.hypoinverse as hypo` |
 | `seis.locate.nonlinloc` | `import seis.locate.nonlinloc as nll` |
 | `seis.locate.growclust` | `import seis.locate.growclust as grow` |

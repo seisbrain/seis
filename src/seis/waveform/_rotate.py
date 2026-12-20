@@ -76,8 +76,8 @@ def rotate(
 
     Returns
     -------
-    Patch, Spool or Stream
-        A patch for a patch, a stream for a stream, else a spool. The patches
+    Patch or Spool
+        A patch for a patch, else a spool. The patches
         are those given, with the rotated samples in the place of the old ones
         (R in that of N, T of E, and Z, N and E in the order of the components
         above) and their channel codes (``HHR``), cut to the stretch that was

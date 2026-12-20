@@ -14,10 +14,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
+use dasrust_core::kernels::sum::pairwise;
 use rayon::prelude::*;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use seis_waveform::nfft::npts_to_nfft;
-use seis_waveform::sum::mean;
 use seis_waveform::window::cosine_taper_apply;
 
 use crate::error::{ResponseError, Result};
@@ -516,7 +516,7 @@ impl Removal {
         self.permits.acquire();
         let inv = self.inverse(k);
         if self.opts.zero_mean {
-            let m = mean(data);
+            let m = pairwise(data) / n as f64;
             data.iter_mut().for_each(|x| *x -= m);
         }
         if self.opts.taper {
@@ -651,7 +651,7 @@ mod tests {
         let n = x.len();
         let mut y = x.to_vec();
         if o.zero_mean {
-            let m = mean(&y);
+            let m = pairwise(&y) / n as f64;
             y.iter_mut().for_each(|v| *v -= m);
         }
         if o.taper {

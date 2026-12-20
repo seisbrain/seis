@@ -6,7 +6,7 @@ use ndarray::{
     Array2, Array3, ArrayView1, ArrayView2, ArrayView3, ArrayView4, ArrayView5, Axis, s,
 };
 use rayon::prelude::*;
-use seis_waveform::filter::Sos;
+use seis_waveform::butterworth::Filter;
 
 use crate::basis::{double_couple, tensor, tensor_covariance};
 use crate::covariance::dot as dotv;
@@ -599,7 +599,7 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
             "the bootstrap would keep {kept} solutions, more than {MAX_KEPT}"
         )));
     }
-    let filters: Vec<Option<Sos>> = (0..ns)
+    let filters: Vec<Option<Filter>> = (0..ns)
         .map(|s| station_filter(inp.freq_min[s], inp.freq_max[s], inp.sampling_rate, n))
         .collect::<Result<_>>()?;
     let weights: Vec<[f64; 3]> = (0..ns)

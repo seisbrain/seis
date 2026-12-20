@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 
-use seis_waveform::sum::sum;
+use dasrust_core::kernels::sum::pairwise;
 
 use crate::error::{Result, tau_err};
 use crate::phase::PathPoint;
@@ -257,8 +257,9 @@ impl TauBranch {
                 dists.push(td.dist);
             }
             if !times.is_empty() {
-                new_time = sum(&times);
-                new_dist = sum(&dists);
+                // numpy sums from 0.0, so never to -0.0
+                new_time = 0.0 + pairwise(&times);
+                new_dist = 0.0 + pairwise(&dists);
             }
         }
         let new_tau = new_time - p * new_dist;

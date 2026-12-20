@@ -76,14 +76,15 @@ fn chains(parts: Vec<(Grid, Part)>, patches: &[Patch]) -> Vec<Chain> {
         // (what was due a step or more before this part ends for good)
         let late = |c: &mut Chain| label(c.grid, c.grid.3 + 1) <= label(grid, 0);
         ended.extend(open.extract_if(.., late));
-        // the recording whose next sample is due nearest, the later one of two
-        // that are as near
+        // the recording whose next sample is due nearest; the first of two as
+        // near, which keeps two windows whose records start together apart, as
+        // the parts of one start come in the file's order too
         let near = |c: &Chain| {
             let off = off(c.grid, grid)?.abs();
             let (last, _) = c.parts[c.parts.len() - 1];
             (off * 2 <= grid.1 && alike(&patches[last], &patches[part.0])).then_some(off)
         };
-        let next = (open.iter_mut().rev())
+        let next = (open.iter_mut())
             .filter_map(|c| Some((near(c)?, c)))
             .min_by_key(|(off, _)| *off);
         match next {

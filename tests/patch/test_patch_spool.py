@@ -397,17 +397,24 @@ class TestRecords:
         spool = assert_reads_as_obspy(path)
         assert [p.shape for p in spool] == [(1, 200)] * 2
 
-    @pytest.mark.parametrize("late", [0, 4_000_000])
-    def test_the_nearest_of_two_recordings_goes_on(self, tmp_path, late):
-        """The later one in the file, where both are as near."""
+    def test_the_nearest_of_two_recordings_goes_on(self, tmp_path):
         path = tmp_path / "day.mseed"
         starts = np.array(record_starts([100] * 2, 100))
         write_records(path, starts[:1], [100], 100)
-        write_records(
-            path, starts + np.array([late, late + 10_000]), [100] * 2, 100, first=100
-        )
+        starts += [4_000_000, 4_010_000]
+        write_records(path, starts, [100] * 2, 100, first=100)
         spool = assert_reads_as_obspy(path)
-        assert sorted(p.shape[1] for p in spool) == [100, 200]
+        assert [p.shape[1] for p in spool] == [100, 200]
+
+    def test_windows_that_overlap(self, tmp_path):
+        """Two whose records start together keep their own samples."""
+        path = tmp_path / "day.mseed"
+        counts = [100] * 9
+        starts = record_starts(counts)
+        write_records(path, starts[:6], counts[:6])
+        write_records(path, starts[3:], counts[3:], first=10_000)
+        spool = assert_reads_as_obspy(path)
+        assert [p.shape[1] for p in spool] == [600, 600]
 
     def test_stations(self, tmp_path):
         """Those whose records go side by side share a patch, others not."""

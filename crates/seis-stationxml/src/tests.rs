@@ -955,8 +955,10 @@ fn polynomials_compile() {
     // after a polynomial count without their frequencies.
     let first =
         r#"<Stage number="1"><Polynomial><Coefficient>3</Coefficient></Polynomial></Stage>"#;
-    let gain = r#"<Stage number="2"><StageGain><Value>7</Value></StageGain></Stage>"#;
-    let r = response(&[whole, first, gain].concat());
+    let gain = format!(
+        r#"<Stage number="2"><Coefficients>{UNITS}<CfTransferFunctionType>DIGITAL</CfTransferFunctionType></Coefficients><StageGain><Value>7</Value></StageGain></Stage>"#
+    );
+    let r = response(&[whole, first, &gain].concat());
     let c = compile(&r, None, None).unwrap();
     assert_eq!(c.stages[0].kind, codes::POLYNOMIAL);
     assert_eq!((c.stages[1].gain, c.stages[1].gain_frequency), (7.0, 0.0));

@@ -4,7 +4,10 @@
 use std::borrow::Cow;
 
 use crate::reader::xml_decl;
-use crate::{Binding, Elem, Format, Tok, Xml, XmlError, check_document, decode, xml_char};
+use crate::{
+    Binding, Elem, Format, MAX_DEPTH, NONE, Tok, Writer, Xml, XmlError, check_document, decode,
+    xml_char,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
@@ -31,7 +34,7 @@ type Result<T> = crate::Result<T, Kind>;
 
 /// The first element of `text` and its reader.
 fn open(text: &str) -> (Xml<'_, Kind>, Elem<'_, Kind>) {
-    let mut x = Xml::new(text, 0, Vec::new());
+    let mut x = Xml::new(text);
     match x.token() {
         Ok(Tok::Start(e)) => (x, e),
         other => panic!("{other:?}"),
@@ -40,7 +43,7 @@ fn open(text: &str) -> (Xml<'_, Kind>, Elem<'_, Kind>) {
 
 /// Read every token of `text`.
 fn drain(text: &str) -> Result<()> {
-    let mut x = Xml::<Kind>::new(text, 0, Vec::new());
+    let mut x = Xml::<Kind>::new(text);
     while !matches!(x.token()?, Tok::Eof) {}
     Ok(())
 }
@@ -83,7 +86,7 @@ fn elements_have_names_namespaces_and_attributes() {
     ];
     assert_eq!(seen, want);
     // Part of a document, at its offset and with the bindings around it.
-    let mut part = Xml::<Kind>::new("<p:c/>", 53, bindings.to_vec());
+    let mut part = Xml::<Kind>::part("<p:c/>", 53, bindings.to_vec(), 1);
     let Tok::Start(c) = part.token().unwrap() else {
         panic!("a start tag")
     };
@@ -242,4 +245,52 @@ fn documents_are_decoded_by_their_declaration() {
     assert_eq!(kind(b"<?xml encoding='ascii'?>\xe9"), Kind::Unsupported);
     assert_eq!(kind(b"\xef\xbb\xbf\xef\xbb\xbf<a/>"), Kind::Malformed);
     assert_eq!(text(b"ab\xe9").unwrap_err().position, 2);
+}
+
+#[test]
+fn elements_nest_as_deep_as_lxml_reads() {
+    let nested = |n| format!("{}{}", "<a>".repeat(n), "</a>".repeat(n));
+    assert!(drain(&nested(MAX_DEPTH)).is_ok());
+    let deep = nested(MAX_DEPTH + 1);
+    let e = drain(&deep).expect_err("too deep");
+    assert_eq!((e.kind, e.position), (Kind::Malformed, 3 * MAX_DEPTH));
+    // A part of a document counts the elements around it.
+    let mut x = Xml::<Kind>::part("<a><b/></a>", 10, Vec::new(), MAX_DEPTH - 1);
+    assert!(matches!(x.token(), Ok(Tok::Start(_))));
+    assert_eq!(x.token().expect_err("too deep").position, 13);
+}
+
+#[test]
+fn writes_indented_elements() {
+    let mut w = Writer::new("<?xml?>\n");
+    w.start("a", &[("x", "1\"\n"), ("y", "")]).expect("text");
+    w.start("gone", &NONE).expect("text");
+    w.end_unless_empty();
+    w.start("b", &NONE).expect("text");
+    w.leaf("c", Some("<&>")).expect("text");
+    w.leaf("c", Some("")).expect("text");
+    w.leaf_with("c", &[("z", "2")], None).expect("text");
+    assert_eq!(w.depth(), 2);
+    w.end_unless_empty();
+    w.start("d", &NONE).expect("text");
+    w.end();
+    w.end();
+    let want = "<?xml?>\n<a x=\"1&quot;&#10;\" y=\"\">\n  <b>\n    <c>&lt;&amp;&gt;</c>\n    \
+                <c></c>\n    <c z=\"2\"/>\n  </b>\n  <d/>\n</a>\n";
+    assert_eq!(w.finish(), want);
+    // Nothing left in an element: as if nothing was started in it.
+    let mut w = Writer::new("");
+    w.start("a", &NONE).expect("text");
+    w.start("gone", &NONE).expect("text");
+    w.end_unless_empty();
+    w.end();
+    assert_eq!(w.finish(), "<a/>\n");
+    let mut w = Writer::new("");
+    let e = w.leaf("a", Some("\u{1}")).expect_err("a control character");
+    assert_eq!(
+        e.to_string(),
+        "a: character '\\u{1}' cannot be written in XML"
+    );
+    let e = w.start("a", &[("b", "\0")]).expect_err("NUL");
+    assert_eq!((&*e.name, e.character), ("b", '\0'));
 }

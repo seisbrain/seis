@@ -15,19 +15,21 @@ reading event tables never imports pydantic.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import uuid4
 
-import obspy.core.event as _ev
-from obspy import UTCDateTime
+import numpy as np
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
-    PlainValidator,
     model_validator,
 )
+
+from seis.core._utc import parse_utc
+from seis.core.times import _MAX_NS, _scalar_ns, pydatetime
 
 # ----- Type Literals (enum like)
 
@@ -137,12 +139,25 @@ PickPolarity = Literal["positive", "negative", "undecidable"]
 SourceTimeFunctionType = Literal["box car", "triangle", "trapezoid", "unknown"]
 
 
-def _to_datetime(dt: datetime | UTCDateTime) -> datetime:
-    """A naive UTC datetime of ``dt``."""
-    return UTCDateTime(dt).datetime
+def _to_datetime(value) -> datetime:
+    """The naive UTC datetime of a time of any year: a ``datetime``, a ``date``,
+    an ObsPy ``UTCDateTime``, a ``datetime64``, text as ``UTCDateTime`` reads it
+    or seconds since 1970."""
+    if isinstance(value, str):
+        return parse_utc(value)
+    if isinstance(value, float | int | np.number):
+        return datetime(1970, 1, 1) + timedelta(seconds=float(value))
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return datetime(value.year, value.month, value.day)
+    ns = _scalar_ns(value)
+    if ns is None:
+        raise ValueError("a time is missing")
+    if ns == _MAX_NS + 1:  # (its mark of a datetime64 out of range)
+        raise ValueError(f"{value!r} is outside the range of datetime64[ns]")
+    return pydatetime(ns)
 
 
-UTCDateTimeFormat = Annotated[UTCDateTime, PlainValidator(_to_datetime)]
+UTCDateTimeFormat = Annotated[datetime, BeforeValidator(_to_datetime)]
 
 # ----- Type Models
 
@@ -164,7 +179,9 @@ class _ObsPyModel(BaseModel):
 
     def to_obspy(self):
         """The ObsPy object of the same class name."""
-        cls = getattr(_ev, type(self).__name__)
+        from obspy.core import event
+
+        cls = getattr(event, type(self).__name__)
         # (Not model_dump, which is recursive.)
         out = {}
         for i in type(self).model_fields:

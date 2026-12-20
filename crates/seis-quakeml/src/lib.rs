@@ -28,7 +28,6 @@
 
 pub mod dom;
 pub mod error;
-pub mod pyfmt;
 pub mod read;
 pub mod schema;
 pub mod store;

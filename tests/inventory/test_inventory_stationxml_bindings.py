@@ -27,6 +27,7 @@ from stationxml_helpers import (
 )
 
 from seis.inventory._inventory import _time_ns
+from seis.io._source import compression_of
 from seis.test import assert_runs_on_seis_pool
 
 
@@ -222,7 +223,9 @@ def test_fuzz_read_inventory(data):
     # without warnings.
     a, wa, b, wb = read_both(io.BytesIO(data))
     assert wa == wb
-    if isinstance(a, Exception):
+    if compression_of(data) is not None:
+        assert "stream" in str(b)  # (ObsPy does not unpack what it is given)
+    elif isinstance(a, Exception):
         assert type(b) is type(a)
     else:
         with warnings.catch_warnings(record=True) as w:

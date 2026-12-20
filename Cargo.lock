@@ -1668,9 +1668,11 @@ version = "0.0.1"
 dependencies = [
  "proptest",
  "rayon",
+ "seis-check",
  "seis-core",
  "seis-response",
  "seis-xml",
+ "thiserror",
 ]
 
 [[package]]

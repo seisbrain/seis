@@ -187,11 +187,11 @@ class TestResourceIds:
     def test_seis_binds_them(self):
         # (ObsPy's own binding, which seis uses for ids it cannot make
         # directly.)
-        from seis.core import _objects
+        from seis.core import _obspy
 
-        (rid,) = _objects.frozen_rids([_objects.obspy_rid("smi:local/frozen/x")])
+        (rid,) = _obspy.frozen_rids([_obspy.obspy_rid("smi:local/frozen/x")])
         pick = _frozen.Pick()
-        _objects._slow_bind(rid, pick)
+        _obspy._slow_bind(rid, pick)
         assert rid.get_referred_object() is pick
 
     def test_an_ordinary_event_of_frozen_objects(self, located):

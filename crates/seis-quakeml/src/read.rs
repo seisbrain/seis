@@ -55,7 +55,7 @@ pub fn read(bytes: &[u8], parallel: bool) -> Result<Store> {
     let read_batch = |spans: &[Range<usize>]| -> Result<Store> {
         let mut out = Store::new();
         for span in spans {
-            let mut x = Xml::new(&text[span.clone()], span.start, doc.bindings.clone());
+            let mut x = Xml::part(&text[span.clone()], span.start, doc.bindings.clone(), 2);
             let Tok::Start(e) = x.token()? else {
                 unreachable!("an event's range starts with its start tag")
             };
@@ -129,7 +129,7 @@ fn skip<'a>(x: &mut Xml<'a>, e: Elem<'a>) -> Result<()> {
 }
 
 fn scan(text: &str) -> Result<Scanned> {
-    let mut x = Xml::new(text, 0, Vec::new());
+    let mut x = Xml::new(text);
     let root = loop {
         match x.token()? {
             Tok::Start(e) => break e,
@@ -257,7 +257,7 @@ fn scan(text: &str) -> Result<Scanned> {
         catalog_root.ok_or_else(|| not_quakeml(root.start, "no eventParameters element"))?;
     let bindings = bindings.unwrap_or_default();
     for (k, (span, at)) in also_extra.into_iter().enumerate() {
-        let mut x = Xml::new(&text[span.clone()], span.start, bindings.clone());
+        let mut x = Xml::part(&text[span.clone()], span.start, bindings.clone(), 2);
         let Tok::Start(e) = x.token()? else {
             unreachable!("an event's range starts with its start tag")
         };

@@ -302,6 +302,8 @@ def _set(new, name: str, value) -> None:
             raise TypeError(f"{name} must be a list, not {type(value).__name__}")
         d[name] = freeze(list(value))
         return
+    from seis.core import _obspy  # (which imports this module)
+
     types = getattr(base, "_property_dict", {})
     if base is _ev.Catalog:
         if name == "resource_id" and isinstance(value, Mapping):
@@ -320,11 +322,11 @@ def _set(new, name: str, value) -> None:
             d[name] = None
         else:
             rid = value if isinstance(value, _RID) else _RID(value)
-            d[name] = _objects.rid_for(new, rid.id)
-            _objects.obspy_bind(d[name], new)
+            d[name] = _obspy.rid_for(new, rid.id)
+            _obspy.obspy_bind(d[name], new)
         return
     if isinstance(value, _RID):
-        value = _objects.rid_for(new, value.id)  # (a reference of its own)
+        value = _obspy.rid_for(new, value.id)  # (a reference of its own)
     elif isinstance(value, UTCDateTime):
         value = _copied_time(value)
     d[name] = freeze(value)
@@ -587,12 +589,12 @@ def _relinked_event(event):
     ids, ...) are bound to the event's own objects where they resolve to
     others (the objects it replaced), on copies of the objects holding
     them."""
-    from seis.core import tables
+    from seis.core import _obspy, tables  # (which import this module)
 
     updates: dict = {}
-    tables._relink(event, updates, force=True)
+    _obspy.relink(event, updates, force=True)
     lookup = {
-        name: tables._first_by_id(
+        name: _obspy.first_by_id(
             o for o in updates.get(name, getattr(event, name)) if o.resource_id
         )
         for name in tables.PREFERRED
@@ -603,8 +605,8 @@ def _relinked_event(event):
             rid = getattr(event, column)
             target = None if rid is None else lookup[name].get(rid.id)
             if target is not None and rid.get_referred_object() is not target:
-                updates[column] = _objects.rid_for(event, rid.id)
-                _objects.obspy_bind(updates[column], target)
+                updates[column] = _obspy.rid_for(event, rid.id)
+                _obspy.obspy_bind(updates[column], target)
     if not updates:
         return event
     return _objects.updated(event, updates)
@@ -629,6 +631,9 @@ class _Walk:
         self.refs: list = []  # (new resource id, the source's)
         self.shared = False  # (a frozen object met in the event walked)
         self.relink: list = []  # (new events holding frozen objects met)
+        from seis.core import _obspy  # (which imports this module)
+
+        self.makers = _obspy
 
     def root(self, obj, into=None):
         out = self.value(obj, into)
@@ -637,7 +642,7 @@ class _Walk:
 
     def rid(self, rid: str):
         """A new resource id (frozen, for a frozen copy)."""
-        out = _objects.obspy_rid(rid)
+        out = self.makers.obspy_rid(rid)
         if self.frozen:
             out.__class__ = ResourceIdentifier
         return out
@@ -712,7 +717,7 @@ class _Walk:
             warnings.simplefilter("ignore")  # (ObsPy's "object no longer exists")
             targets = [old.get_referred_object() for _, old in self.refs]
         for rid, obj in self.own:
-            _objects.obspy_bind(rid, obj)
+            self.makers.obspy_bind(rid, obj)
         for (rid, _), target in zip(self.refs, targets, strict=True):
             if target is None:
                 continue
@@ -720,7 +725,7 @@ class _Walk:
             if new is None and self.frozen and type(target) in _FROZEN:
                 new = target
             if new is not None:
-                _objects.obspy_bind(rid, new)
+                self.makers.obspy_bind(rid, new)
         for event in self.relink:
             # A new event holding frozen objects of another event: their
             # references are bound to its own objects (on copies of the
@@ -730,7 +735,7 @@ class _Walk:
                 d = event.__dict__
                 d.update(out.__dict__)
                 if d["resource_id"] is not None:
-                    _objects.obspy_bind(d["resource_id"], event)
+                    self.makers.obspy_bind(d["resource_id"], event)
 
 
 _IN_DICT: dict[type, bool] = {}

@@ -125,7 +125,10 @@ pub struct Xml<'a, K> {
     src: &'a str,
     reader: Reader<&'a [u8]>,
     base: usize,
+    /// The elements around `src`.
+    depth: usize,
     bindings: Vec<Binding>,
+    /// Where the bindings of each open element start.
     marks: Vec<usize>,
     /// Whether the element just returned by `token` is empty (its scope is
     /// popped by the next call).
@@ -307,10 +310,21 @@ pub fn xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
 }
 
+/// How deep elements may nest: libxml2's limit (``XML_PARSE_HUGE`` unset),
+/// which lxml and so ObsPy apply. (It also bounds what recursion over a
+/// document needs of the stack.)
+pub const MAX_DEPTH: usize = 256;
+
 impl<'a, K: Format> Xml<'a, K> {
-    /// A reader of `src`, which starts at byte `base` of the document, with
-    /// the namespace bindings `bindings` in scope.
-    pub fn new(src: &'a str, base: usize, bindings: Vec<Binding>) -> Self {
+    /// A reader of the document `src`.
+    pub fn new(src: &'a str) -> Self {
+        Self::part(src, 0, Vec::new(), 0)
+    }
+
+    /// A reader of `src`, a part of a document that starts at byte `base`
+    /// of it, inside `depth` elements, with the namespace bindings
+    /// `bindings` in scope.
+    pub fn part(src: &'a str, base: usize, bindings: Vec<Binding>, depth: usize) -> Self {
         let mut reader = Reader::from_str(src);
         let config = reader.config_mut();
         config.check_end_names = true;
@@ -319,6 +333,7 @@ impl<'a, K: Format> Xml<'a, K> {
             src,
             reader,
             base,
+            depth,
             bindings,
             marks: Vec::new(),
             pending_pop: false,
@@ -475,6 +490,10 @@ impl<'a, K: Format> Xml<'a, K> {
 
     fn open(&mut self, tag: BytesStart<'a>, start: usize, empty: bool) -> Result<Elem<'a, K>, K> {
         self.marks.push(self.bindings.len());
+        if self.depth + self.marks.len() > MAX_DEPTH {
+            let message = format!("elements nested deeper than {MAX_DEPTH}");
+            return Err(malformed(start, message));
+        }
         if !tag.attributes_raw().trim_ascii().is_empty() {
             self.declare(&tag, start)?;
             self.check_attributes(&tag, start)?;

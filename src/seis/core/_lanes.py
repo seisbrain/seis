@@ -76,9 +76,11 @@ class Lanes:
     station: np.ndarray
     location: np.ndarray
     channel: np.ndarray
-    #: First and last sample (ns since 1970; the same without samples).
+    #: First and last sample (ns since 1970; the same without samples), and
+    #: whether they are lags (ns after zero lag; `lanes()`).
     start: np.ndarray
     end: np.ndarray
+    lag: np.ndarray
     #: Number of samples, and samples per second.
     npts: np.ndarray
     rate: np.ndarray
@@ -134,8 +136,12 @@ class Lanes:
         the first of them: all its rows, or of a patch above `PART` those from
         the first to the last of the lanes here."""
         patch = self._source.spool[p]
-        dim = next((d for d in patch.dims if d != "time"), None)
-        first, last = 0, 1 if dim is None else patch.shape[patch.get_axis(dim)]
+        sizes = dict(zip(patch.dims, patch.shape, strict=True))
+        time = "lag_time" if self._source.lags and "lag_time" in sizes else "time"
+        npts = sizes.pop(time)
+        # (one label, as that of the source of correlations, is one row)
+        dim = next((d for d, n in sizes.items() if n != 1), None)
+        first, last = 0, sizes.get(dim, 1)
         if large := dim is not None and patch.size > PART:
             rows = self.row[self.patch == p]
             first, last = int(rows.min()), int(rows.max()) + 1
@@ -144,8 +150,8 @@ class Lanes:
         self._blocks.pop(p, None)  # (before more is read)
         if large:  # (the dimension may have the name of an argument)
             patch = Patch._of(patch._raw.select({dim: (first, last)}, True))
-        data = patch.data if patch.dims[-1] == "time" else patch.data.T
-        self._blocks[p] = first, np.atleast_2d(data)
+        data = np.moveaxis(patch.data, patch.get_axis(time), -1)
+        self._blocks[p] = first, data.reshape(last - first, npts)
         return self._blocks[p]
 
     @property
@@ -432,9 +438,13 @@ class Lanes:
 
 
 class _Patches:
-    """A spool the lanes are of, and whether it was given as one patch."""
+    """A spool the lanes are of, whether it was given as one patch, and
+    whether its samples may be at lags."""
 
-    def __init__(self, given):
+    lags = False
+
+    def __init__(self, given, lags: bool):
+        self.lags = lags
         self.lone = isinstance(given, Patch)
         self.spool = spool(given)
 
@@ -535,7 +545,9 @@ def _are_traces(waveforms) -> bool:
     )
 
 
-def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
+def lanes(
+    waveforms, components: Collection[str] | None = None, *, lags: bool = False
+) -> Lanes:
     """
     The lanes of waveforms.
 
@@ -550,12 +562,16 @@ def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
         The components (last letters of channel codes, upper case) the caller
         takes. ObsPy's traces of others are left out before they become
         patches; patches have their lanes whatever their component.
+    lags : bool, default False
+        Take patches whose samples are at lags too: the ``lag_time`` of
+        `Patch.correlate()` with one source, or a ``time`` of numbers (s) or
+        time differences.
     """
     if isinstance(waveforms, Iterable) and not hasattr(waveforms, "__getitem__"):
         waveforms = list(waveforms)  # an iterator, a set or a dict's values
     traces = _are_traces(waveforms)
-    source = _Traces(waveforms, components) if traces else _Patches(waveforms)
-    columns = _bindings.read_lanes(source.spool._raw)
+    source = _Traces(waveforms, components) if traces else _Patches(waveforms, lags)
+    columns = _bindings.read_lanes(source.spool._raw, lags)
     grids = columns.pop("grids")
     for name in NSLC:
         columns[name] = columns[name].to_numpy(zero_copy_only=False)

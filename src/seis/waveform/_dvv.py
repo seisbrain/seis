@@ -41,7 +41,7 @@ stretching grid.
 """
 
 #: The status `seis.waveform` gives a trace that does not match the
-#: reference (sampling rate or number of samples).
+#: reference (sampling rate, number of samples or first lag).
 _MISMATCH = 6
 
 #: The per-trace columns of each method's table, after ``seed_id`` and
@@ -105,9 +105,17 @@ def _warn_cycle_skipping(out: dict) -> None:
     )
 
 
-def _start_lag(zero_lag, npts: int, sampling_rate: float) -> float:
-    """The lag of a trace's first sample, from ``zero_lag``."""
+def _start_lag(zero_lag, one: _lanes.Lanes) -> float:
+    """The lag of the first sample of a lane, from its label or ``zero_lag``."""
+    npts, sampling_rate = int(one.npts[0]), float(one.rate[0])
     assert 0 < sampling_rate < np.inf, sampling_rate  # what a lane has
+    if one.lag[0]:
+        if zero_lag is not None:
+            raise ValueError(
+                "zero_lag: the labels of the waveforms are lags, so zero lag is "
+                "where the label is 0; leave zero_lag out"
+            )
+        return one.start[0] / 1e9
     if isinstance(zero_lag, str):
         if zero_lag != "center":
             raise ValueError(
@@ -115,7 +123,7 @@ def _start_lag(zero_lag, npts: int, sampling_rate: float) -> float:
                 f"not {zero_lag!r}"
             )
         return -(npts - 1) / (2.0 * sampling_rate)
-    value = float(zero_lag)
+    value = 0.0 if zero_lag is None else float(zero_lag)
     if not np.isfinite(value):
         raise ValueError(f"zero_lag must be finite, not {zero_lag!r}")
     return -value
@@ -130,19 +138,29 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
         raise TypeError(
             f"{method}: the waveforms are arrays: {method}_arrays() takes them"
         )
-    one, lanes = _lanes.lanes(reference), _lanes.lanes(current)
+    one, lanes = (_lanes.lanes(given, lags=True) for given in (reference, current))
     if len(one) != 1:
         raise ValueError(
             f"reference must be one channel without gaps, not {len(one)} records"
         )
     fs, npts = float(one.rate[0]), int(one.npts[0])
-    start_lag = _start_lag(zero_lag, npts, fs)
+    if (lanes.lag != one.lag[0]).any():
+        raise ValueError(
+            "the samples of reference and current are at lags in one and at times "
+            "in the other: give both at lags, as Patch.correlate returns them, or "
+            "both at times"
+        )
+    start_lag = _start_lag(zero_lag, one)
     match = _lanes.same_rate(lanes.rate, fs) & (lanes.npts == npts)
+    # (lags must begin together, to 1 % of a sample)
+    match &= ~lanes.lag | (np.abs(lanes.start - one.start[0]) * fs <= 1e7)
     data = np.reshape(lanes.take(match).data, (int(match.sum()), npts))
     out = _arrays(method, one.data[0], data, fs, start_lag, params, False)
     table = {
         "seed_id": pd.array(lanes.ids, dtype="str"),
-        "starttime": lanes.start.view("datetime64[ns]"),
+        "starttime": np.where(
+            lanes.lag, np.datetime64("NaT"), lanes.start.view("datetime64[ns]")
+        ),
     }
     for name in _COLUMNS[method]:
         values = out[name]
@@ -250,7 +268,7 @@ def stretching(
     reference,
     current,
     *,
-    zero_lag: float | str = 0.0,
+    zero_lag: float | str | None = None,
     lag_window: tuple[float, float] | None = None,
     side: str | None = None,
     max_dvv: float | None = None,
@@ -277,15 +295,20 @@ def stretching(
         The reference waveform, one channel without gaps: a stack of noise
         correlation functions or a repeating event's coda, filtered to
         ``freqmin``-``freqmax``. A trace, or a `seis.Patch` or `seis.Spool`
-        (anything `seis.spool()` reads).
+        (anything `seis.spool()` reads). The samples of a patch are at
+        times or at lags: the ``lag_time`` of `seis.Patch.correlate()` with
+        one source, or a ``time`` of numbers (s) or time differences. Zero
+        lag is where the label is 0.
     current : obspy.Stream, Patch or Spool
         The current waveforms, prepared like the reference; each must have
-        its sampling rate and number of samples (others get ``status`` 6).
+        its sampling rate, number of samples and, of lags, first lag (others
+        get ``status`` 6).
         A trace with gaps is split at them.
     zero_lag : float or str, default 0
         Where zero lag is in every trace: the time after its start (s;
         0 for codas cut at their origin times), or ``"center"``, its
-        middle sample (a correlation function of symmetric lags).
+        middle sample (a correlation function of symmetric lags). Not for
+        patches of lags, whose labels say it.
     lag_window : tuple of float
         ``(min_lag, max_lag)``, the lags measured (s, ``0 <= min_lag <
         max_lag``), required: the coda after the direct waves, before the
@@ -310,7 +333,7 @@ def stretching(
     -------
     pandas.DataFrame
         One row per current trace (or part between gaps): ``seed_id``,
-        ``starttime`` (``datetime64[ns]``), ``dvv`` (a fraction, positive for
+        ``starttime`` (``datetime64[ns]``; NaT for lags), ``dvv`` (a fraction, positive for
         faster waves), ``dvv_error`` (the rms error of Weaver et al., 2011, eq.
         20, from ``cc``, the band and the lag window), ``cc`` (the correlation
         coefficient at the best stretch) and ``status`` (`DVV_STATUS`); NaN
@@ -456,7 +479,7 @@ def mwcs(
     reference,
     current,
     *,
-    zero_lag: float | str = 0.0,
+    zero_lag: float | str | None = None,
     lag_window: tuple[float, float] | None = None,
     side: str | None = None,
     window_length: float | None = None,
@@ -670,7 +693,7 @@ def wcc(
     reference,
     current,
     *,
-    zero_lag: float | str = 0.0,
+    zero_lag: float | str | None = None,
     lag_window: tuple[float, float] | None = None,
     side: str | None = None,
     window_length: float | None = None,
@@ -871,7 +894,7 @@ def dtw(
     reference,
     current,
     *,
-    zero_lag: float | str = 0.0,
+    zero_lag: float | str | None = None,
     lag_window: tuple[float, float] | None = None,
     side: str | None = None,
     max_dvv: float | None = None,

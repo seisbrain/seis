@@ -40,16 +40,18 @@ pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth)
 
 | Keyword | Meaning |
 |---|---|
-| `zero_lag` | where zero lag is in each trace: seconds after its start (default 0, a coda cut at its origin time), or `"center"` for a correlation function |
+| `zero_lag` | where zero lag is in each trace: seconds after its start (default 0, a coda cut at its origin time), or `"center"` for a correlation function. Not for a patch of lags, whose labels say it |
 | `lag_window` | `(min_lag, max_lag)` in seconds: the coda after the direct waves and before the noise |
 | `side` | `"causal"` (default), `"acausal"`, or `"both"` sides of a correlation function |
 | `max_dvv` | the largest change you expect (default 0.1; WCC: from the data, below): the stretching search; MWCS's and WCC's per-window delays, within `max_dvv` times each window's lag; DTW's shifts, within `max_dvv` times the largest lag |
 
 : Lag keywords {tbl-colwidths="[18,82]"}
 
-The reference and the current traces must have the same sampling rate and number of samples. A trace that does not keeps its row with NaN and a `status` (`wf.DVV_STATUS`), and one `DvvFailedWarning` counts them. A trace with gaps is split at them and has a row for each part, so fill its gaps or leave it out where the rows have to match the traces.
+The reference and the current traces must have the same sampling rate and number of samples (and patches of lags the same first lag). A trace that does not keeps its row with NaN and a `status` (`wf.DVV_STATUS`), and one `DvvFailedWarning` counts them. A trace with gaps is split at them and has a row for each part, so fill its gaps or leave it out where the rows have to match the traces.
 
 The reference and the current traces can also be a `seis.Patch`, a `seis.Spool` or the path of a file, such as a miniSEED file. The rows are in the order of the spool, and of the channels in each patch; channels without codes have the `seed_id` `...` and are told apart by their place.
+
+Correlation functions that `patch.correlate` made go straight in, without `zero_lag`: zero lag is where the label of `lag_time` is 0. Correlate with one source, or select one (`lags.select(source_channel=(0, 0))`). A patch with a `time` of seconds or time differences instead of dates is read the same way. The `starttime` of these rows is NaT, so keep the dates of your patches yourself: the rows are in the order of the spool.
 
 ## Choose a method
 

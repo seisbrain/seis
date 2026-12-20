@@ -47,7 +47,6 @@ import pandas as pd
 import pytest
 from shared import requires_reference
 
-import seis.waveform as wf
 from seis import examples
 from seis.core import _lanes
 from seis.pick import (
@@ -82,7 +81,7 @@ def messy():
     data = examples.make_source(
         n_events=3, n_stations=6, noise=0.03, fc=3.0, t_star=0.08
     )
-    st = wf.to_obspy(data.stream)  # writable ObsPy traces
+    st = data.waveforms.to_obspy()  # writable ObsPy traces
     out = type(st)()
     for tr in st:
         sta, comp = tr.stats.station, tr.stats.channel[-1]
@@ -358,7 +357,7 @@ def test_cut_records_match_seisbench(stream, model, rate):
     """Records whose length makes no whole number of samples at the model's
     rate: SeisBench finds in the ones cut to such a length what seis finds in
     all of their samples (PORTING.md, 11)."""
-    st = wf.to_obspy(stream.select(station="S000"))
+    st = stream.select(station="S000").copy()
     st.resample(rate)
     whole = 2 if rate == 40 else 5
     cut = st.copy()

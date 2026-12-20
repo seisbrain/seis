@@ -2,13 +2,13 @@
 title: "Cross-correlate and cluster"
 ---
 
-Measure differential times by cross-correlation, cut windows at picks and line up similar waveforms. The functions here take a stream ([Process waveforms](waveform.qmd)), a `seis.Patch`, a `seis.Spool` or the path of a file (anything `seis.spool()` reads; [Patches and spools](patch.qmd)), and split traces at their gaps. Background, validation and licence: [About waveform processing](../about/waveform.qmd).
+Measure differential times by cross-correlation, cut windows at picks and line up similar waveforms. The functions here take a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or anything else `seis.spool()` reads, such as an ObsPy stream. Background, validation and licence: [About waveform processing](../about/waveform.qmd).
 
 ## Cross-correlation differential times
 
-`wf.correlation_differential_times(catalog, stream)` measures, for every pick pair that `locate.catalog_differential_times` makes, the delay that best aligns the two events' waveforms [@schaff2004]. It returns the differential-time table that [GrowClust](growclust.qmd) and [HypoDD](hypodd.qmd) take, with `kind` `"cc"`.
+`wf.correlation_differential_times(catalog, waveforms)` measures, for every pick pair that `locate.catalog_differential_times` makes, the delay that best aligns the two events' waveforms [@schaff2004]. It returns the differential-time table that [GrowClust](growclust.qmd) and [HypoDD](hypodd.qmd) take, with `kind` `"cc"`.
 
-Filter first, with `zerophase=True` so that arrivals stay near their picks, and split a stream with gaps (`st.split()`), as filters refuse masked data.
+Filter first. `pass_filter` runs forward and back, so arrivals stay near their picks.
 
 ```{python}
 #| code-fold: true
@@ -28,7 +28,7 @@ def wavelet(t, freq):
     return np.exp(-((t * freq / 0.6) ** 2)) * np.cos(2 * np.pi * freq * t)
 
 
-st = seis.Stream()
+records = []  # a patch of three channels for each event and station
 for event in ex.catalog:
     start = event.preferred_origin().time - 5.0
     t = np.arange(4000) / 100.0
@@ -38,15 +38,14 @@ for event in ex.catalog:
             p.time - start
         )
     for sta, arrival in arrivals.items():
-        for comp, phase, freq in (("Z", "P", 5.0), ("N", "S", 3.0), ("E", "S", 3.0)):
-            x = 0.05 * rng.standard_normal(t.size)
+        data = 0.05 * rng.standard_normal((3, t.size))
+        for x, phase, freq in zip(data, "PSS", (5.0, 3.0, 3.0)):
             if phase in arrival:
                 x += wavelet(t - arrival[phase], freq)
-            header = dict(
-                network="XX", station=sta, channel=f"HH{comp}",
-                sampling_rate=100.0, starttime=start,
-            )
-            st += seis.Trace(x, header=header)
+        records.append(seis.Patch.from_timeseries(
+            data, start=start, step=0.01, channel=[f"XX.{sta}..HH{c}" for c in "ZNE"]
+        ))
+waveforms = seis.spool(records)
 catalog = ex.catalog.replace(events=[  # picks with 30 ms of noise
     e.replace(picks=[p.replace(time=p.time + rng.normal(0.0, 0.03)) for p in e.picks])
     for e in ex.catalog
@@ -59,7 +58,7 @@ import seis.waveform as wf
 import pandas as pd
 from seis import locate
 
-filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
 cc = wf.correlation_differential_times(catalog, filtered)
 ct = locate.catalog_differential_times(catalog)
 relocated = grow.relocate(
@@ -80,19 +79,20 @@ cc[["event_id_2", "station", "phase", "dt", "cc", "weight", "lag"]].head(3)
 
 : Measurement choices {tbl-colwidths="[16,60,24]"}
 
-A trace belongs to a pick if it matches its network, station and component letter and holds the pick time (and its location and band, when the pick has them). How the delay is refined to a fraction of a sample: [About waveform processing](../about/waveform.qmd#cross-correlation).
+A channel belongs to a pick if it matches its network, station and component letter and its patch holds the pick time (and its location and band, when the pick has them). How the delay is refined to a fraction of a sample: [About waveform processing](../about/waveform.qmd#cross-correlation).
 
 ### Find the pairs left out
 
-The table holds only the pairs measured. One `MissingWaveformWarning` counts the pairs without usable waveforms (picks on channels with no trace in the stream at all, counted apart with their stations, as for stations you did not fetch; no trace of the channels at one or both events; a window that leaves a trace or crosses a gap); pairs whose correlation failed (most often a peak at `max_lag`) are left out without a warning. `wf.CORRELATION_STATUS` lists the reasons, and `wf.correlation_differential_times_arrays` returns each row's status. Two records of a pair at different sampling rates are compared at the slower rate (the faster one resampled to it). Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
+The table holds only the pairs measured. One `MissingWaveformWarning` counts the pairs without usable waveforms (picks on channels with no record at all, counted apart with their stations, as for stations you did not fetch; no record of the channels at one or both events; a window that leaves its patch, as at a gap); pairs whose correlation failed (most often a peak at `max_lag`) are left out without a warning. `wf.CORRELATION_STATUS` lists the reasons, and `wf.correlation_differential_times_arrays` returns each row's status. Two records of a pair at different sampling rates are compared at the slower rate (the faster one resampled to it). Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
 
 ```{python}
 import warnings
 
 import seis.warnings as sw
 
-partial = seis.Stream([tr for tr in filtered
-                        if tr.stats.station != "S003" or tr.stats.channel == "HHZ"])
+others = filtered.select(station=["S00[!3]", "S01*"])  # every station but S003
+vertical = filtered.select(station="S003", seed_channel="HHZ")
+partial = seis.Spool([*others, *vertical])
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always", sw.MissingWaveformWarning)
     narrow = wf.correlation_differential_times(catalog, partial, max_lag=0.05)
@@ -161,19 +161,18 @@ hdd.io.write_dt_cc(numbered, "dt.cc")                                    # HypoD
 hdd.io.write_dt_cc(numbered.assign(weight=numbered.cc), "xcordata.txt")  # GrowClust, tdif_fmt 12
 ```
 
-## Window traces
+## Cut windows
 
-`wf.trim_to` cuts each trace to a window around a reference time: its pick, or the time where its waveform lines up with similar ones, from `wf.cluster`. Times stay true: windows keep the real UTC times of their samples. The windows are a `seis.Spool`, one patch each.
+`wf.trim_to` cuts each channel to a window around a reference time: its pick, or the time where its waveform lines up with similar ones, from `wf.cluster`. Times stay true: windows keep the real UTC times of their samples. The windows are a `seis.Spool`, one patch each.
 
 ```{python}
 #| code-fold: true
-#| code-summary: "Setup: twelve event traces at one station, with noisy P picks"
-# Synthetic traces stand in for your own: two families of events (eight
-# and four), each P arrival 4 to 8 s into its trace, and P picks off by
+#| code-summary: "Setup: twelve event records at one station, with noisy P picks"
+# Synthetic records stand in for your own: two families of events (eight
+# and four), each P arrival 4 to 8 s into its record, and P picks off by
 # 40 ms (standard deviation).
 import seis
 import numpy as np
-import obspy
 import pandas as pd
 
 rng = np.random.default_rng(1)
@@ -186,46 +185,46 @@ def event(x, freq, sign):
     return pulse + 0.4 * coda
 
 
-st = seis.Stream()
-rows = []
+records, rows = [], []
 for k in range(12):
-    start = obspy.UTCDateTime(2024, 1, 1) + 3600 * k
-    arrival = rng.uniform(4.0, 8.0)  # true P arrival, s after the trace start
+    start = pd.Timestamp("2024-01-01") + pd.Timedelta(hours=k)
+    arrival = rng.uniform(4.0, 8.0)  # true P arrival, s after the start
     freq, sign = (4.0, 1.0) if k < 8 else (7.0, -1.0)
     data = event(t - arrival, freq, sign) + 0.05 * rng.standard_normal(t.size)
-    header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0,
-                  starttime=start)
-    st += seis.Trace(data, header=header)
+    records.append(
+        seis.Patch.from_timeseries(data, start=start, step=0.01, channel="XX.A..HHZ")
+    )
     rows.append(dict(event_id=f"ev{k}", network="XX", station="A", channel="HHZ",
                      phase_hint="P",
-                     time=pd.Timestamp((start + arrival + rng.normal(0, 0.04)).datetime)))
+                     time=start + pd.Timedelta(seconds=arrival + rng.normal(0, 0.04))))
+waveforms = seis.spool(records)
 picks = pd.DataFrame(rows)  # a pick table; a Catalog works too
 ```
 
 ### Cut windows at picks
 
-Picks come from a catalog or a pick table, matched to the traces by station (and location and channel where the pick has them) and by the time span of the trace. `pre` and `post` are seconds before and after the pick:
+Picks come from a catalog or a pick table, matched to the records by station (and location and channel where the pick has them) and by time. `pre` and `post` are seconds before and after the pick:
 
 ```{python}
 import seis.waveform as wf
 
-windows = wf.trim_to(st, picks, pre=2.0, post=6.0)
+windows = wf.trim_to(waveforms, picks, pre=2.0, post=6.0)
 windows[0]
 ```
 
-Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. ObsPy's traces have them in `stats.window` (`windows.to_obspy()`). A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Traces without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWindowWarning`.
+Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. `windows.to_obspy()` puts them in the traces' `stats.window`. A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Records without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWindowWarning`.
 
 ### Cluster similar waveforms
 
-`wf.cluster` correlates every pair of traces, builds the dendrogram of their similarity (the tree in which the most similar traces and groups join first) and finds the shift that lines each trace up with the others of its cluster. Filter first, before cutting, so that the ends of the windows are not those of the filter (zero phase keeps the arrivals in place). Windows cut by `trim_to` are compared from their picks, so traces of different events can be clustered:
+`wf.cluster` correlates every pair of waveforms, builds the dendrogram of their similarity (the tree in which the most similar waveforms and groups join first) and finds the shift that lines each one up with the others of its cluster. Filter first, before cutting, so that the ends of the windows are not those of the filter. Windows cut by `trim_to` are compared from their picks, so waveforms of different events can be clustered:
 
 ```{python}
-filtered = st.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
 clusters = wf.cluster(wf.trim_to(filtered, picks, pre=2.0, post=6.0), max_lag=0.2)
 print(clusters[["cluster", "time_shift", "stack_cc"]].to_dataframe().head(3))
 ```
 
-`cluster` numbers the groups of similar traces: groups whose correlation stays below `min_cc` (0.5) are not lined up with each other. `stack_cc` is a trace's correlation with the others of its group, lined up; a low one flags a trace that does not belong. The result is an `xarray.Dataset`, with each pair's `cc` and `lag` and the dendrogram as a SciPy linkage matrix:
+`cluster` numbers the groups of similar waveforms: groups whose correlation stays below `min_cc` (0.5) are not lined up with each other. `stack_cc` is a waveform's correlation with the others of its group, lined up; a low one flags one that does not belong. The result is an `xarray.Dataset`, with each pair's `cc` and `lag` and the dendrogram as a SciPy linkage matrix:
 
 ```{python}
 import matplotlib.pyplot as plt
@@ -240,7 +239,7 @@ plt.show()
 
 ### Cut lined-up windows
 
-With a clustering, each trace's reference time is its pick less its shift (`clusters.reference_time = origin - time_shift`, the origin being the pick the window was cut at, or the start time of a trace not cut by `trim_to`), so a cluster's windows hold the same part of the waveform. The clustering here is of filtered windows and the new windows are cut from unfiltered ones, which works as long as they are the same traces, with the same start times:
+With a clustering, each waveform's reference time is its pick less its shift (`clusters.reference_time = origin - time_shift`, the origin being the pick the window was cut at, or the start time of a record not cut by `trim_to`), so a cluster's windows hold the same part of the waveform. The clustering here is of filtered windows and the new windows are cut from unfiltered ones, which works as long as they are the same records, with the same start times:
 
 ```{python}
 lined_up = wf.trim_to(windows, clusters, pre=0.5, post=1.5)
@@ -271,7 +270,7 @@ Windows hold whole samples: each starts at the sample nearest the reference time
 |---|---|---|
 | `pre`, `post` | required | Seconds before and after the reference time, to the nanosecond (`trim_to`) |
 | `phase` | `"P"` | The picks to cut at, `"P"` or `"S"` (`trim_to` with picks only) |
-| `max_lag` | 1.0 s | Largest lag searched between two traces (`cluster`). Traces must overlap by more than twice it |
+| `max_lag` | 1.0 s | Largest lag searched between two waveforms (`cluster`). They must overlap by more than twice it |
 | `min_cc` | 0.5 | Groups join, and are lined up, only at a correlation of at least this (`cluster`) |
 | `linkage` | `"single"` | How groups join: by their most similar pair; `"average"`, `"complete"` or `"weighted"` as in SciPy (`cluster`) |
 

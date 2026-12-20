@@ -7,10 +7,10 @@ from functools import cache
 
 import pandas as pd
 from obspy import UTCDateTime
+from shared import source_example
 
 from seis import source
 from seis.core import tables as T
-from seis.examples import make_source
 
 #: True parameters of the default dataset's two events.
 MW = (2.5, 3.5)
@@ -21,7 +21,7 @@ T_STAR = 0.02
 @cache
 def dataset():
     """Two events at eight stations, Brune pulses of known Mw, fc and t*."""
-    return make_source(n_events=2, n_stations=8, mw=MW, fc=FC, t_star=T_STAR)
+    return source_example(n_events=2, n_stations=8, mw=MW, fc=FC, t_star=T_STAR)
 
 
 @cache

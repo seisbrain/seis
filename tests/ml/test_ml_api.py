@@ -15,10 +15,10 @@ import pytest
 from ml_helpers import random_state, sharpen
 from obspy import UTCDateTime
 from seis._seis import ml as _ml
+from shared import source_example
 
 import seis
 import seis.waveform as wf
-from seis import examples
 from seis.core import _lanes
 from seis.pick import (
     _model,
@@ -46,7 +46,7 @@ T0 = UTCDateTime(2024, 1, 1)
 
 @pytest.fixture(scope="module")
 def data():
-    return examples.make_source(n_events=2, n_stations=2, noise=0.03).stream
+    return source_example(n_events=2, n_stations=2, noise=0.03).stream
 
 
 def low(**extra):

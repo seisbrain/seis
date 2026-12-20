@@ -493,8 +493,9 @@ def annotation_spool(rows: Iterable[tuple]) -> Spool:
     patches = []
     for (*site, start, rate, count), found in stretches.items():
         outputs, data = zip(*found, strict=True)
-        codes = zip(NSLC[:3], site, strict=True)
-        coords = {name: ("channel", [code] * len(data)) for name, code in codes}
+        coords = {"channel": np.arange(len(data))}
+        for name, code in zip(NSLC[:3], site, strict=True):
+            coords[name] = ("channel", [code] * len(data))
         coords["seed_channel"] = ("channel", list(outputs))
         # (rounded as the times of ObsPy's traces are)
         time = {"time": time_grid(start, rate, count)}

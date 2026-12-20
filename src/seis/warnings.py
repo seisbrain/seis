@@ -72,8 +72,8 @@ class MissingStationWarning(SkippedWarning):
 
 class MissingWaveformWarning(SkippedWarning):
     """
-    Data left out for lack of usable waveforms: no trace of a station or
-    channel, a window outside its trace, missing components, traces of
+    Data left out for lack of usable waveforms: no record of a station or
+    channel, a window outside its record, missing components, records of
     different sampling rates, or samples that are not finite.
     """
 

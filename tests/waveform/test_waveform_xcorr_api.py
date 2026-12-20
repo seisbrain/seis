@@ -146,7 +146,7 @@ def test_pair_selection_and_channels():
         warnings.simplefilter("error")
         p_only = wf.correlation_differential_times(noisy, st, channels={"S": ""})
     assert set(p_only["phase"]) == {"P"}
-    with pytest.warns(MissingWaveformWarning, match="without a trace"):
+    with pytest.warns(MissingWaveformWarning, match="without a record"):
         no_p = wf.correlation_differential_times(noisy, st, channels={"P": "X"})
     assert set(no_p["phase"]) == {"S"}
     best = wf.correlation_differential_times(noisy, st, combine="best")
@@ -189,7 +189,7 @@ def test_traces_are_matched_by_location_band_and_time():
     for ev in located:
         for pick in ev.picks:
             pick.waveform_id.location_code = "00"
-    with pytest.warns(MissingWaveformWarning, match="without a trace"):
+    with pytest.warns(MissingWaveformWarning, match="without a record"):
         assert len(wf.correlation_differential_times(located, st)) == 0
     for tr in st:
         tr.stats.location = "00"
@@ -215,7 +215,7 @@ def test_a_fragment_at_a_faster_rate_is_counted():
             tr = tr.slice(p.time - 0.05, p.time + 0.046)
             assert len(tr) <= 20 and tr.stats.starttime < p.time
         cut += tr
-    with pytest.warns(MissingWaveformWarning, match="window outside its trace"):
+    with pytest.warns(MissingWaveformWarning, match="window outside its record"):
         out = wf.correlation_differential_times(noisy, cut)
     first = (full[["event_id_1", "event_id_2"]] == str(noisy[0].resource_id)).any(
         axis=1
@@ -316,7 +316,7 @@ def test_a_dead_channel_at_a_faster_rate_gives_no_measurement():
 
 
 def test_missing_stations_are_counted_apart_from_missing_event_traces():
-    """A station with no trace in the stream (not downloaded) and a station
+    """A station with no record in the waveforms (not downloaded) and a station
     without the traces of one event: two counts in one warning, the first
     naming the missing station."""
     noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
@@ -345,10 +345,10 @@ def test_missing_stations_are_counted_apart_from_missing_event_traces():
     )
     assert n_lost and n_gap
     assert f"{n_lost + n_gap} of {len(full)} pick pair(s) not measured" in message
-    assert f"{n_gap} without a trace of the channels at one or both events" in message
+    assert f"{n_gap} without a record of the channels at one or both events" in message
     assert (
-        f"{n_lost} with a pick at 1 station(s) without a trace of the picked "
-        f"channel in the stream: XX.{lost}"
+        f"{n_lost} with a pick at 1 station(s) without a record of the picked "
+        f"channel in the waveforms: XX.{lost}"
     ) in message
     assert len(out) == len(full) - n_lost - n_gap
 

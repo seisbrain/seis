@@ -6,8 +6,8 @@ from __future__ import annotations
 def add(commands) -> None:
     sub = commands.add_parser(
         "test",
-        help="check the installation: a small case through every program",
-        description="Run a small case through every program in a few seconds "
+        help="check the installation: short checks of most programs",
+        description="Run short checks of most programs in a few seconds "
         "and print a table of the results (seis.test.test()). Exits with "
         "status 1 if a check failed.",
     )

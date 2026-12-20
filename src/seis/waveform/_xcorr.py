@@ -45,11 +45,11 @@ CORRELATION_LIMITS = MappingProxyType(dict(_xcorr.LIMITS))
 _KEYWORDS = tuple(_xcorr.DEFAULTS)
 
 #: Statuses that mean the waveforms did not cover a pair (status 1 of a
-#: pick whose channel has no trace in the stream at all is counted apart).
+#: pick whose channel has no record in the waveforms is counted apart).
 _MISSING = {
-    1: "without a trace of the channels at one or both events",
-    2: "with a window outside its trace",
-    3: "with traces of different sampling rates",
+    1: "without a record of the channels at one or both events",
+    2: "with a window outside its record",
+    3: "with records of different sampling rates",
     4: "with non-finite samples",
 }
 
@@ -301,12 +301,11 @@ def correlation_differential_times(
     -----
     MissingWaveformWarning
         Pairs not measured for lack of usable waveforms, counted by
-        reason: a pick on a channel with no trace in the stream at all
+        reason: a pick on a channel with no record in the waveforms
         (counted apart and its stations named: expected for the stations
-        whose waveforms were not fetched), no trace of the channels at one
-        or both events, a window outside its trace, non-finite samples.
-        Pairs
-        whose correlation has no peak inside ``max_lag``, or no positive
+        whose waveforms were not fetched), no record of the channels at
+        one or both events, a window outside its record, non-finite
+        samples. Pairs whose correlation has no peak inside ``max_lag``, or no positive
         one, and pairs of picks on one trace so close that the search
         reaches the first window's own samples, are left out without a
         warning.
@@ -428,7 +427,7 @@ def correlation_differential_times(
     )
     trace = np.full((len(used), width), -1, np.int64)
     index = np.full((len(used), width), np.nan)
-    # Picks on channels with no trace in the stream at all (stations not
+    # Picks on channels with no record in the waveforms (stations not
     # downloaded), counted apart in the warning.
     absent = np.zeros(len(used), dtype=bool)
     for row, (pick, components) in enumerate(zip(nslc, letters, strict=True)):
@@ -544,7 +543,7 @@ def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
 def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> None:
     """One `MissingWaveformWarning` counting the pairs not measured for
     lack of waveforms, by reason: the pairs with a pick on a channel with
-    no trace in the stream at all (``absent``, at ``stations``, NET.STA)
+    no record in the waveforms (``absent``, at ``stations``, NET.STA)
     apart from the other pairs of status 1."""
     counts = {code: int((status == code).sum()) for code in _MISSING}
     n_absent = int(np.count_nonzero(absent))
@@ -556,7 +555,7 @@ def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> Non
     if n_absent:
         # Last: the station list ends the message.
         where = _warn.warning_message(
-            "without a trace of the picked channel in the stream",
+            "without a record of the picked channel in the waveforms",
             stations,
             noun="station(s)",
         )

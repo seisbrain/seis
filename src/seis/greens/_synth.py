@@ -704,8 +704,7 @@ def seismograms(
             start=reference + float(out["start"][g]),
             step=step,
             units=MOTION[quantity],
-            seed_channel=channels,
-            **codes[g],
+            coords={"seed_channel": channels, **codes[g]},
         ).update_attrs(data_type=quantity)
         for g, n in enumerate(out["n"])
     )

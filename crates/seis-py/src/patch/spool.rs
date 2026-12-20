@@ -1,5 +1,6 @@
 //! The class under `seis.Spool`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use dasrust::{Error, LabelKind, Patch, Spool};
@@ -7,6 +8,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use super::join::joined;
+use super::lanes::codes;
 use super::values::{self, raised, unknown};
 use super::write::PyWriter;
 use super::{PyPatch, named, size_engine};
@@ -110,22 +112,28 @@ impl PySpool {
         written.ok_or_else(|| value_error(one))?.map_err(raised)
     }
 
-    /// Patches of one dtype that follow one another along `dim` joined.
+    /// Patches of one dtype that follow one another along `dim` joined;
+    /// along time, those of the same channels by their codes, which dasrust
+    /// would take for overlapping pieces of one recording (dasrust #41).
     /// What cannot be joined is refused here, not when it is taken.
     fn merge(&self, py: Python<'_>, dim: &str) -> PyResult<PySpool> {
         let merge = || {
-            // the engine does not convert dtypes
             let mut alike: Vec<Vec<Patch>> = vec![];
+            let mut groups = HashMap::new();
             for patch in self.0.iter() {
                 let patch = patch?;
                 if patch.shape().contains(&0) {
                     continue;
                 }
-                let mut held = alike.iter_mut();
-                match held.find(|p| p[0].dtype() == patch.dtype()) {
-                    Some(patches) => patches.push(patch),
-                    None => alike.push(vec![patch]),
-                }
+                let named = (dim == "time").then(|| codes(&patch).ok()).flatten();
+                let named = named.filter(|codes| codes.iter().flatten().any(|c| !c.is_empty()));
+                // (nor does the engine convert dtypes)
+                let group = groups.entry((patch.dtype().name(), named));
+                let group = *group.or_insert_with(|| {
+                    alike.push(vec![]);
+                    alike.len() - 1
+                });
+                alike[group].push(patch);
             }
             let mut joined = vec![];
             for patches in alike {

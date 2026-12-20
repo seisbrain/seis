@@ -147,7 +147,7 @@ The patch has the start of the first record and the step between samples that th
 
 Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, and keeps samples that overlap once. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; clear it first: `seis.Spool(p.update_attrs(mseed_encoding=None) for p in spool)`.
 
-Join one station at a time (`spool.select(station="ANMO").chunk(time=None)`): the patches of different stations with one channel code do not join.
+Files of many stations join in one call: only patches of the same channels, by their network, station, location and channel codes, join with one another. A patch of several channels joins with the next one of the same channels in the same order.
 
 ## Write files
 

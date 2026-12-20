@@ -108,7 +108,10 @@ class Spool:
         Join the patches that follow one another along a dimension.
 
         Patches join where the next one starts within a fifth of a step of
-        where the last one ends, as DASCore's do. The joined patch has one
+        where the last one ends, as DASCore's do. Along ``time`` only those
+        of the same channels join: where patches have station codes (network,
+        station, location and channel), those of all channels agree, in
+        order. The joined patch has one
         evenly spaced coordinate from its first label, so labels after a
         small gap or overlap can move by that much.
 
@@ -122,9 +125,9 @@ class Spool:
         Returns
         -------
         Spool
-            One patch for each stretch without gaps. Overlapping samples
-            are kept once. Patches of different dtypes stay apart, and
-            patches without samples are left out.
+            One patch for each stretch without gaps. Samples of one channel
+            that overlap are kept once. Patches of different dtypes stay
+            apart, and patches without samples are left out.
 
         Raises
         ------

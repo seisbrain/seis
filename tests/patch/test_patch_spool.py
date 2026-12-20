@@ -211,6 +211,59 @@ class TestChunk:
         assert joined.shape == (2, 200)
         assert joined.get_coord("time").max() == START + np.timedelta64(1990, "ms")
 
+    def test_stations_stay_apart(self):
+        """Each whole, though dasrust takes them for pieces of one recording
+        where they start together and refuses them where they do not."""
+        stations = ["A", "B", "C"]
+        parts = []
+        for k, name in enumerate(stations):
+            for hour in (0, 1):
+                header = {"network": "XX", "station": name, "channel": "HHZ"}
+                start = obspy.UTCDateTime(2024, 1, 1, hour) + (0, 0.004, 0.5)[k]
+                header |= {"sampling_rate": 100.0, "starttime": start}
+                data = np.arange(360_000 if hour == 0 else 1000) + k
+                parts.append(obspy.Trace(data, header))
+        stream = obspy.Stream(parts)
+        for traces in (stream[1::2], stream):
+            joined = seis.spool(traces).chunk(time=None)
+            assert [p.get_array("station")[0].as_py() for p in joined] == stations
+            for patch, name in zip(joined, stations, strict=True):
+                (expected,) = traces.select(station=name).copy().merge()
+                np.testing.assert_array_equal(patch.data[0], expected.data)
+                (back,) = patch.to_obspy()
+                assert back.stats.starttime == expected.stats.starttime
+
+    @pytest.mark.parametrize("held", ["coordinate", "attr", "none"])
+    def test_codes_decide_what_joins(self, held):
+        """Those of all channels; patches without codes join as DASCore's."""
+
+        def patch(station, start):
+            like = make_patch(start=START + np.timedelta64(start, "s"))
+            coords, attrs = {"time": like.coords["time"]}, {}
+            if held == "coordinate":
+                coords["station"] = ("channel", station)
+            if held == "attr":
+                attrs["station"] = station[0]
+            return seis.Patch(like.data, coords, like.dims, attrs)
+
+        first, then = ["ANMO", "COLA"], ["COLA", "ANMO"]
+        joined = seis.Spool([patch(first, 0), patch(first, 1)]).chunk(time=None)
+        assert [p.shape for p in joined] == [(2, 200)]
+        joined = seis.Spool([patch(first, 0), patch(then, 1)]).chunk(time=None)
+        apart = [(2, 100), (2, 100)]
+        assert [p.shape for p in joined] == ([(2, 200)] if held == "none" else apart)
+
+    def test_stations_join_along_the_channels(self):
+        """Codes are compared along time only."""
+        parts = []
+        for k, name in enumerate(["ANMO", "COLA"]):
+            coords = {"distance": [10.0 * k, 10.0 * k + 5]}
+            coords["station"] = ("distance", [name, name])
+            coords["time"] = make_patch().coords["time"]
+            parts.append(seis.Patch(np.full((2, 100), k), coords, ("distance", "time")))
+        (joined,) = seis.Spool(parts).chunk(distance=None)
+        assert joined.get_array("station").to_pylist() == ["ANMO"] * 2 + ["COLA"] * 2
+
     def test_gaps_stay(self):
         spool = seis.Spool(hours(0, 100, 250)).chunk(time=...)
         assert [p.shape for p in spool] == [(2, 200), (2, 100)]

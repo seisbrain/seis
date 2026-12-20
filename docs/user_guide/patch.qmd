@@ -97,10 +97,10 @@ patch.select(time=("2024-01-01T00:00:10", "2024-01-01T00:00:20"), station="AN*")
 |---|---|
 | a range of times or numbers, both ends kept | `time=(t1, t2)`, `distance=(100, None)` |
 | one label, or those a pattern matches | `station="ANMO"`, `station="AN*"` |
-| several labels | `station=["ANMO", "COLA"]` |
+| several labels of text | `station=["ANMO", "COLA"]` |
 | samples by position, as a Python slice | `time=(0, 100), samples=True` |
 
-Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, and `patch.update_attrs(data_units="m")` returns a patch with other attrs.
+Two numbers are always the ends of a range, as a list too: `channel=[3, 7]` keeps channels 3 to 7, not those two, as in DASCore. Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, and `patch.update_attrs(data_units="m")` returns a patch with other attrs.
 
 ## Process
 

@@ -1,0 +1,342 @@
+"""Resampling, spectra, envelopes and correlations of `seis.Patch`: each
+argument arrives, the results are NumPy's, SciPy's and DASCore's, and complex
+samples go where others go."""
+
+from __future__ import annotations
+
+import pickle
+
+import numpy as np
+import pytest
+import scipy.signal as sig
+from patch_helpers import START, make_patch
+from seis._seis import patch as _bindings
+
+import seis
+from seis import citations
+from seis.core import _lanes
+
+RATE = 100.0
+SECOND = np.timedelta64(1, "s")
+
+
+def waves(n=2000, dtype="f8") -> seis.Patch:
+    """Three channels of noise at 100 Hz, 25 m apart."""
+    coords = {
+        "distance": seis.get_coord([0.0, 25.0, 50.0], units="m"),
+        "time": seis.get_coord(start=START, step=0.01, shape=n),
+    }
+    data = np.random.default_rng(5).normal(size=(3, n)) * 100
+    dims = ("distance", "time")
+    return seis.Patch(data.astype(dtype), coords, dims, {"data_units": "m/s"})
+
+
+def seconds(patch, name="time"):
+    """The labels from the first one, in seconds."""
+    labels = patch.get_array(name)
+    return (labels - labels[0]) / SECOND if labels.dtype.kind in "mM" else labels
+
+
+class TestSampling:
+    def test_decimate(self):
+        patch = waves()
+        out = patch.decimate(time=4)
+        assert out.shape == (3, 500)
+        assert out.get_coord("time").step == np.timedelta64(40, "ms")
+        expected = sig.decimate(patch.data, 4, axis=1, ftype="iir")
+        np.testing.assert_allclose(out.data, expected, atol=1e-6)
+        fir = patch.decimate("fir", time=4).data
+        np.testing.assert_allclose(fir, sig.decimate(patch.data, 4, ftype="fir"))
+        bare = patch.decimate(None, time=4)
+        np.testing.assert_array_equal(bare.data, patch.data[:, ::4])
+        for wrong in (0, 2.5, "4", True):
+            with pytest.raises(ValueError, match=f"time: {wrong}"):
+                patch.decimate(time=wrong)
+        with pytest.raises(ValueError, match="filter_type"):
+            patch.decimate("fft", time=4)
+        with pytest.raises(ValueError, match="name one dimension"):
+            patch.decimate(time=4, distance=2)
+
+    def test_resample(self):
+        n = 2000
+        wave = np.sin(2 * np.pi * 5 * np.arange(n) / RATE)
+        time = seis.get_coord(start=START, step=0.01, shape=n)
+        patch = seis.Patch(wave, {"time": time}, "time")
+        out = patch.resample(time=0.02)
+        np.testing.assert_allclose(out.data, wave[::2], atol=1e-9)
+        assert out.get_coord("time").step == np.timedelta64(20, "ms")
+        assert patch.resample(time=(50.0, "Hz")) == out
+        assert patch.resample(time=1000, samples=True) == out
+        for wrong in (0, -0.01, (0, "Hz"), np.timedelta64(-1, "s")):
+            with pytest.raises(ValueError, match=r"time: .* is not above 0"):
+                patch.resample(time=wrong)
+        uneven = seis.Patch(np.ones(3), {"time": START + np.array([0, 1, 3])}, "time")
+        with pytest.raises(ValueError, match="Use interpolate with None"):
+            uneven.resample(time=0.1)
+
+    @pytest.mark.parametrize(
+        "ask",
+        [
+            lambda times: times,
+            lambda times: list(times),
+            lambda times: [str(t) for t in times],
+            lambda times: times.astype("M8[ms]").astype("i8") / 1e3,
+            lambda times: seis.get_coord(times),
+        ],
+    )
+    def test_interpolate(self, ask):
+        """At times in any form that `select` takes."""
+        patch = waves()
+        times = START + np.array([0, 250, 500, 1500], "m8[ms]") * 5
+        out = patch.interpolate(time=ask(times))
+        np.testing.assert_array_equal(out.get_array("time"), times)
+        np.testing.assert_allclose(out.data, patch.data[:, [0, 125, 250, 750]])
+
+    def test_interpolate_between(self):
+        patch = waves()
+        distance = np.array([0, 10, 50])
+        out = patch.interpolate(distance=distance).data
+        a, b, c = patch.data
+        np.testing.assert_allclose(out, [a, a * 0.6 + b * 0.4, c])
+        times = START + np.array([0, 1, 3, 4], "m8[s]")
+        uneven = seis.Patch(np.array([0.0, 1, 3, 4]), {"time": times}, "time")
+        np.testing.assert_allclose(
+            uneven.interpolate(time=None).data, np.linspace(0, 4, 4)
+        )
+        for wrong in ([np.nan], [[1.0]], [True], np.datetime64("NaT", "ns"), "soon"):
+            with pytest.raises(ValueError, match="time: "):
+                patch.interpolate(time=wrong)
+        for wrong in ([1e30], np.uint64(2**64 - 1)):
+            with pytest.raises(ValueError, match=r"time: .* past what nano"):
+                patch.interpolate(time=wrong)
+
+    def test_places_are_of_the_dimension(self):
+        """In its units, and times only where its labels are."""
+        patch = waves()
+        for at in ((2500, "cm"), seis.get_coord([2500], units="cm"), [25], 25.0):
+            out = patch.interpolate(distance=at)
+            assert out.get_array("distance").tolist() == [25]
+            np.testing.assert_allclose(out.data[0], patch.data[1])
+            lags = patch.correlate(distance=at)
+            assert lags.get_array("source_distance").tolist() == [25]
+            np.testing.assert_array_equal(
+                lags.data, patch.correlate(samples=True, distance=1).data
+            )
+        with pytest.raises(ValueError, match=r"distance: s cannot .* its m"):
+            patch.interpolate(distance=(1, "s"))
+        with pytest.raises(ValueError, match="distance: times are given"):
+            patch.interpolate(distance=["2024-01-01"])
+        coords = {"channel": ["A", "B", "C"], "time": patch.coords["time"]}
+        named = seis.Patch(patch.data, coords, ("channel", "time"))
+        with pytest.raises(ValueError, match=r"channel: .*'A'"):
+            named.correlate(channel="A")
+        with pytest.raises(ValueError, match="channel: its labels are text"):
+            named.correlate(channel=1)
+        assert named.correlate(samples=True, channel=1).shape[-1] == 1
+
+    def test_lags_take_seconds(self):
+        lags = waves().correlate(distance=0.0)
+        out = lags.interpolate(lag_time=[-1, 0, 1]).data
+        middle = lags.shape[1] // 2
+        np.testing.assert_allclose(out, lags.data[:, middle + np.array([-100, 0, 100])])
+
+
+class TestSpectra:
+    def test_dft(self):
+        patch = waves(n=1999)
+        out = patch.dft("time", real=True, pad=False)
+        assert out.dims == ("distance", "ft_time") and out.dtype == "c16"
+        np.testing.assert_allclose(
+            out.get_array("ft_time"), np.fft.rfftfreq(1999, 0.01)
+        )
+        np.testing.assert_allclose(out.data, np.fft.rfft(patch.data) * 0.01)
+        assert _bindings.same_units(out.attrs["data_units"], "m")
+        assert out == patch.dft("time", real="time", pad=False)
+        both = patch.dft("time", pad=False)
+        assert both == patch.dft("time", real=False, pad=False)
+        assert both.shape == (3, 1999) and patch.dft("time").shape == (3, 2000)
+        assert patch.dft().dims == ("ft_distance", "ft_time")
+        with pytest.raises(TypeError, match="real: 3"):
+            patch.dft("time", real=3)
+        for dim in ("time", ["time"]):
+            with pytest.raises(ValueError, match='real: "distance" is not one'):
+                patch.dft(dim, real="distance")
+        assert patch.dft(real="distance").shape[0] == 2
+
+    def test_there_and_back(self):
+        patch = waves(n=1999)
+        for spectrum in (patch.dft("time", real=True), patch.dft(real="time")):
+            back = spectrum.idft()
+            assert back.dims == patch.dims and back.dtype == "f8"
+            np.testing.assert_allclose(back.data, patch.data, atol=1e-9)
+            assert back.coords["time"] == patch.coords["time"]
+            assert back.attrs["data_units"] == "Hz * m"
+        back = patch.dft("time").idft("ft_time")
+        assert back.dtype == "c16"
+        np.testing.assert_allclose(back.data, patch.data, atol=1e-9)
+
+    def test_stft(self):
+        patch = waves()
+        out = patch.stft(time=2.0)
+        assert out.dims == ("distance", "ft_time", "time")
+        steps = np.diff(out.get_array("time"))
+        assert (steps == SECOND).all()
+        assert out.get_array("ft_time")[-1] == 50
+        assert out == patch.stft("hann", (1.0, "s"), time=(2.0, "s"))
+        # what the inverse needs is kept, and not shown
+        assert "_tile_source_time" in out.coords
+        for shown in (repr(out), repr(out.coords)):
+            assert "ft_time" in shown
+            assert "_tile" not in shown and "_stft" not in shown
+        assert out == patch.stft("hann", 100, True, time=200)
+        assert patch.stft(time=2.0, nfft=500).shape[1] == 251
+        apart = patch.stft("boxcar", None, time=2.0)
+        assert (np.diff(apart.get_array("time")) == 2 * SECOND).all()
+        for spectra in (out, apart):
+            back = spectra.istft()
+            np.testing.assert_allclose(back.data, patch.data, atol=1e-9)
+            assert back.coords["time"] == patch.coords["time"]
+        with pytest.raises(ValueError, match="taper_window"):
+            patch.stft("cosine", time=2.0)
+        with pytest.raises(ValueError, match="overlap"):
+            patch.stft(overlap="half", time=2.0)
+
+    def test_analytic_signal(self):
+        patch = waves()
+        signal = patch.hilbert("time")
+        np.testing.assert_allclose(signal.data, sig.hilbert(patch.data))
+        np.testing.assert_allclose(patch.envelope("time").data, abs(signal.data))
+
+
+class TestDetection:
+    def test_stalta(self):
+        data = np.r_[np.ones(500), np.full(500, 4.0)]
+        patch = seis.Patch(data, {"time": waves(1000).coords["time"]}, "time")
+        out = patch.stalta(time=(0.1, 1.0))
+        assert np.isnan(out.data[:99]).all()
+        np.testing.assert_allclose(out.data[[99, 499, 999]], 1)
+        np.testing.assert_allclose(out.data[509], 4 / 1.3)
+        np.testing.assert_array_equal(
+            out.data, patch.stalta(samples=True, time=(10, 100)).data
+        )
+        for wrong in (1.0, (1.0, None), (1.0, "s")):
+            with pytest.raises(ValueError, match="short and a long window"):
+                patch.stalta(time=wrong)
+        with pytest.raises(ValueError, match="long-term window must exceed"):
+            patch.stalta(time=(1.0, 0.1))
+        keys = {reference.key for reference in citations.of(seis.Patch.stalta)}
+        assert {"allen1978", "withers1998"} <= keys
+
+    def test_correlate(self):
+        """Positive where the channel is later than the source."""
+        pulse = np.zeros((3, 400))
+        pulse[[0, 1, 2], [100, 110, 95]] = [1, 2, 3]
+        patch = seis.Patch(pulse, waves(400).coords, ("distance", "time"))
+        out = patch.correlate(distance=0.0)
+        assert out.dims == ("distance", "lag_time", "source_distance")
+        lags = out.get_array("lag_time") / SECOND
+        np.testing.assert_allclose(
+            lags[out.data[..., 0].argmax(axis=1)], [0, 0.1, -0.05]
+        )
+        np.testing.assert_allclose(out.data.max(axis=1)[:, 0], [1, 2, 3])
+        for wrong in (1.9, [0.0], (1, "m"), START):
+            with pytest.raises(ValueError, match=r"distance: .* is a whole number"):
+                patch.correlate(samples=True, distance=wrong)
+        unit = patch.correlate(distance=None, normalize=True)
+        assert unit == patch.correlate(True, distance=None, normalize=True)
+        assert unit.shape[-1] == 3
+        np.testing.assert_allclose(unit.data.max(axis=1), 1)
+        some = patch.correlate(distance=[0.0, 50.0])
+        assert (some.get_array("source_distance") == [0, 50]).all()
+        same = patch.correlate(True, lag_dim="time", distance=[0, 2])
+        np.testing.assert_array_equal(same.data, some.data)
+        with pytest.raises(ValueError, match="lag_dim"):
+            patch.correlate(distance=0.0, lag_dim="depth")
+        with pytest.raises(ValueError, match=r"^distance: .*99.* for its labels"):
+            patch.correlate(distance=99.0)
+        blank = {"distance": seis.get_coord(shape=3), "time": patch.coords["time"]}
+        blank = seis.Patch(patch.data, blank, patch.dims)
+        with pytest.raises(ValueError, match=r"^distance: Coords must be sorted\.$"):
+            blank.correlate(samples=True, distance=0)
+
+    def test_a_source_in_seconds(self):
+        """The sample of that time, not the one after it."""
+        patch = make_patch()
+        out = patch.correlate(time=1704067200.13)
+        assert out == patch.correlate(time=START + np.timedelta64(130, "ms"))
+        np.testing.assert_array_equal(
+            out.data, patch.correlate(samples=True, time=13).data
+        )
+
+
+class TestComplex:
+    """Complex samples are samples."""
+
+    @pytest.mark.parametrize("dtype", ["c8", "c16"])
+    def test_made_and_held(self, dtype):
+        data = (np.arange(6.0) + 1j).astype(dtype).reshape(2, 3)
+        patch = seis.Patch(data, {}, ("x", "y"))
+        assert patch.dtype == dtype and np.shares_memory(patch.data, data)
+        assert not patch.data.flags.writeable
+        assert pickle.loads(pickle.dumps(patch)) == patch
+        assert patch.transpose().data[2, 1] == data[1, 2]
+        assert patch != seis.Patch(data.conj(), {}, ("x", "y"))
+        assert seis.Patch.from_xarray(patch.to_xarray()) == patch
+        assert np.dtype(dtype).name in repr(patch)
+        # what the inverse needs lies along no dimension, so xarray has no place
+        for spectrum in (waves().dft("time"), waves().stft(time=2.0)):
+            there = spectrum.to_xarray()
+            np.testing.assert_array_equal(there.data, spectrum.data)
+            assert set(there.dims) == set(spectrum.dims) and "ft_time" in there.coords
+        one = {"x": [1.0, 2.0], "depth": ((), np.array([5.0]))}
+        one = seis.Patch(np.ones(2), one, "x").to_xarray()
+        assert one.coords["depth"].item() == 5 and one.coords["depth"].dims == ()
+
+    def test_single_stays_single(self):
+        assert waves(dtype="f4").dft("time").dtype == "c8"
+
+    def test_no_waveforms(self):
+        """Refused, not stripped of their imaginary part."""
+        patch = make_patch().hilbert("time")
+        with pytest.raises(ValueError, match="to_obspy: the samples are complex"):
+            patch.to_obspy()
+        with pytest.raises(ValueError, match="patch 0: its samples are complex"):
+            _lanes.lanes(patch)
+
+
+class TestDascore:
+    """DASCore's data, attrs and coordinates, where it is installed."""
+
+    @pytest.mark.parametrize(
+        ("name", "args", "kwargs"),
+        [
+            ("decimate", (), {"time": 4}),
+            ("decimate", ("fir",), {"time": 4}),
+            ("resample", (), {"time": 0.02}),
+            ("resample", (), {"time": 500, "samples": True}),
+            ("interpolate", (), {"distance": np.array([0.0, 10.0])}),
+            ("dft", ("time",), {"real": True}),
+            ("dft", ("time",), {"pad": False}),
+            ("stft", (), {"time": 2.0}),
+            ("stft", ("hamming",), {"time": 2.0, "overlap": None}),
+            ("hilbert", ("time",), {}),
+            ("envelope", ("time",), {}),
+            ("stalta", (), {"time": (0.5, 5.0)}),
+            ("correlate", (), {"distance": 0.0}),
+            ("correlate", (True,), {"distance": 1, "normalize": True}),
+        ],
+    )
+    def test_agrees(self, name, args, kwargs):
+        pytest.importorskip("dascore")
+        patch = waves()
+        there = getattr(patch.to_dascore(), name)(*args, **kwargs)
+        out = getattr(patch, name)(*args, **kwargs)
+        np.testing.assert_allclose(
+            out.data, there.data, rtol=0, atol=1e-9 * np.nanmax(abs(there.data))
+        )
+        back = seis.Patch.from_dascore(there)
+        assert out.dims == back.dims and out.coords.keys() == back.coords.keys()
+        assert all(out.coords[c] == back.coords[c] for c in out.coords)
+        assert out.attrs["history"] == back.attrs["history"]
+        units = [p.attrs.get("data_units") for p in (out, back)]
+        assert _bindings.same_units(*units)

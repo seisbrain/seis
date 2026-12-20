@@ -196,6 +196,14 @@ class TestSelect:
             seis.Spool(hours(0)).select(depth=(0, 1))
 
 
+def renumbered(patch, numbers):
+    """The patch with other numbers of its channels."""
+    on = patch.coords.dim_map
+    coords = {name: (on[name], patch.coords[name]) for name in patch.coords}
+    coords["channel"] = numbers
+    return seis.Patch(patch.data, coords, patch.dims, patch.attrs)
+
+
 class TestChunk:
     def test_adjacent_patches_join(self):
         whole = make_patch(n=300)
@@ -211,6 +219,199 @@ class TestChunk:
         assert joined.shape == (2, 200)
         assert joined.get_coord("time").max() == START + np.timedelta64(1990, "ms")
 
+    def test_stations_stay_apart(self):
+        """Each whole, though dasrust takes them for pieces of one recording
+        where they start together and refuses them where they do not."""
+        stations = ["A", "B", "C"]
+        parts = []
+        for k, name in enumerate(stations):
+            for hour in (0, 1):
+                header = {"network": "XX", "station": name, "channel": "HHZ"}
+                start = obspy.UTCDateTime(2024, 1, 1, hour) + (0, 0.004, 0.5)[k]
+                header |= {"sampling_rate": 100.0, "starttime": start}
+                data = np.arange(360_000 if hour == 0 else 1000) + k
+                parts.append(obspy.Trace(data, header))
+        stream = obspy.Stream(parts)
+        for traces in (stream[1::2], stream):
+            joined = seis.spool(traces).chunk(time=None)
+            assert [p.get_array("station")[0].as_py() for p in joined] == stations
+            for patch, name in zip(joined, stations, strict=True):
+                (expected,) = traces.select(station=name).copy().merge()
+                np.testing.assert_array_equal(patch.data[0], expected.data)
+                (back,) = patch.to_obspy()
+                assert back.stats.starttime == expected.stats.starttime
+
+    @pytest.mark.parametrize("held", ["coordinate", "attr", "none"])
+    def test_codes_decide_what_joins(self, held):
+        """Those of all channels; patches without codes join as DASCore's."""
+
+        def patch(station, start):
+            like = make_patch(start=START + np.timedelta64(start, "s"))
+            coords, attrs = {"time": like.coords["time"]}, {}
+            if held == "coordinate":
+                coords["station"] = ("channel", station)
+            if held == "attr":
+                attrs["station"] = station[0]
+            return seis.Patch(like.data, coords, like.dims, attrs)
+
+        first, then = ["ANMO", "COLA"], ["COLA", "ANMO"]
+        joined = seis.Spool([patch(first, 0), patch(first, 1)]).chunk(time=None)
+        assert [p.shape for p in joined] == [(2, 200)]
+        joined = seis.Spool([patch(first, 0), patch(then, 1)]).chunk(time=None)
+        # each channel with its own; an attr names them all alike
+        shapes = {"coordinate": [(1, 200)] * 2, "attr": [(2, 100)] * 2}
+        assert [p.shape for p in joined] == shapes.get(held, [(2, 200)])
+
+    @pytest.mark.parametrize("seed", range(12))
+    def test_files_that_group_their_channels_differently(self, tmp_path, seed):
+        """Each channel has the stretches of ObsPy's merge, whatever the
+        other channels of its files do."""
+        rng = np.random.default_rng(seed)
+        stations = ["A", "B", "C", "D"][: rng.integers(2, 5)]
+        paths, stream = [], obspy.Stream()
+        for day in range(4):
+            traces = []
+            for station in stations:
+                # what the station recorded of the 1000 samples of a day, and
+                # in some files a little of the day before too
+                cuts = rng.choice(np.arange(1, 1000), 2 * rng.integers(0, 3), False)
+                first = -50 if day and rng.random() < 0.2 else 0
+                for start, stop in np.r_[first, np.sort(cuts), 1000].reshape(-1, 2):
+                    numbers = np.arange(start, stop, dtype=np.int32) + 1000 * day
+                    start = obspy.UTCDateTime(2024, 1, 1) + numbers[0] / 100
+                    header = {"network": "XX", "station": station, "channel": "HHZ"}
+                    header |= {"starttime": start, "sampling_rate": 100.0}
+                    traces.append(obspy.Trace(numbers, header))
+            if rng.random() < 0.3:  # (a file without one of them)
+                gone = rng.choice(stations)
+                traces = [tr for tr in traces if tr.stats.station != gone]
+            paths.append(tmp_path / f"{day}.mseed")
+            obspy.Stream(traces).write(paths[-1], "MSEED")
+            stream += obspy.Stream(traces)
+
+        def stretches(stream):
+            return sorted(
+                (tr.id, tr.stats.starttime.ns, tr.data.tolist()) for tr in stream
+            )
+
+        expected = stretches(stream.merge(1).split())
+        files = seis.spool([paths[k] for k in rng.permutation(4)])
+        assert stretches(files.chunk(time=None).to_obspy()) == expected
+        for station in stations:
+            one = files.select(station=station).chunk(time=None).to_obspy()
+            own = [part for part in expected if f".{station}." in part[0]]
+            assert stretches(one) == own
+
+    def test_channels_that_go_on_together_stay_together(self):
+        """A patch is cut where a channel has another next piece, and only
+        there. No samples are copied for it."""
+
+        def patch(stations, start):
+            start = START + np.timedelta64(start, "s")
+            whole = make_patch(1000, stations, start=start)
+            return seis.Patch(whole.data, whole.coords, whole.dims)
+
+        late = [patch("A", 500), patch("AB", 900)]
+        parts = [patch("ABC", 0), patch("AB", 10), patch("C", 12), *late]
+        joined = seis.Spool(parts).chunk(time=None)
+        assert [(p.get_array("station").to_pylist(), p.shape[1]) for p in joined] == [
+            (["A", "B"], 2000),
+            (["C"], 1000),
+            (["C"], 1000),
+            (["A"], 1000),
+            (["A", "B"], 1000),
+        ]
+        assert np.shares_memory(joined[1].data, parts[0].data)
+
+    def test_the_numbers_of_channels_only_count(self):
+        """B is the second channel of one file and the first of the next."""
+        whole = make_patch(n=200, stations="AB")
+        first = whole.select(time=(0, 100), samples=True)
+        then = whole.select(time=(100, 200), samples=True).select(station="B")
+        then = renumbered(then, [0])
+        spool = seis.Spool([first, then]).chunk(time=None)
+        assert [p.get_array("channel").tolist() for p in spool] == [[0], [1]]
+        np.testing.assert_array_equal(spool[1].data, whole.data[1:])
+
+    def test_single_samples(self):
+        """A patch of one knows its step, so it joins both its neighbours."""
+        whole = make_patch(n=1006)
+        ends = [(0, 1000), (1000, 1001), (1001, 1006)]
+        parts = [whole.select(time=range, samples=True) for range in ends]
+        (joined,) = seis.Spool(parts).chunk(time=None)
+        np.testing.assert_array_equal(joined.data, whole.data)
+        assert joined.coords["time"] == whole.coords["time"]
+        (joined,) = seis.Spool(parts[1:]).chunk(time=None)
+        assert joined.shape == (2, 6)
+
+    def test_channels_of_one_code_go_by_their_numbers(self):
+        """A cable's code is its recorder's, so other numbers are others."""
+
+        def patch(first, start):
+            start = START + np.timedelta64(start, "s")
+            like = make_patch(100, ["DAS"] * 3, start=start)
+            return renumbered(like, np.arange(first, first + 3))
+
+        joined = seis.Spool([patch(0, 0), patch(0, 1)]).chunk(time=None)
+        assert [p.shape for p in joined] == [(3, 200)]
+        joined = seis.Spool([patch(0, 0), patch(1, 1)]).chunk(time=None)
+        assert [p.shape for p in joined] == [(3, 100)] * 2
+
+    def test_spectra_join_by_their_codes(self):
+        """The codes lie along one of two dimensions. (dasrust compares only
+        the first and the last station.)"""
+        spectra = []
+        for stations in ("ABD", "ACD"):
+            patch = make_patch(400, stations).stft("boxcar", None, time=1.0)
+            spectra.append(patch)
+        for spool in (spectra, spectra[::-1]):
+            joined = seis.Spool(spool).chunk(time=None)
+            held = [s for p in joined for s in p.get_array("station").to_pylist()]
+            assert sorted(held) == ["A", "B", "C", "D"]
+            assert all(p.shape[1:] == spectra[0].shape[1:] for p in joined)
+
+    def test_codes_that_cannot_be_read(self):
+        time = make_patch().coords["time"]
+        station = ("time", ["A"] * 100)
+        odd = seis.Patch(np.zeros(100), {"time": time, "station": station}, "time")
+        with pytest.raises(ValueError, match="patch 1: its station lies along time"):
+            seis.Spool([make_patch(), odd]).chunk(time=None)
+
+    @pytest.mark.parametrize("rate", [99.0, 99.99])
+    def test_other_rates_stay_apart(self, rate):
+        """DASCore puts both on one grid, seconds from where the samples were
+        recorded, and so are patches without codes."""
+        header = {"station": "A", "channel": "HHZ", "sampling_rate": 100.0}
+        start = obspy.UTCDateTime(2024, 1, 1)
+        first = obspy.Trace(np.zeros(1000), header | {"starttime": start})
+        then = header | {"starttime": start + 10, "sampling_rate": rate}
+        spool = seis.spool([first, obspy.Trace(np.ones(1000), then)])
+        joined = spool.chunk(time=None)
+        assert [p.shape for p in joined] == [(1, 1000)] * 2
+        assert joined[1].get_coord("time").min() == np.datetime64("2024-01-01T00:00:10")
+        bare = [seis.Patch(p.data, {"time": p.coords["time"]}, p.dims) for p in spool]
+        assert [p.shape for p in seis.Spool(bare).chunk(time=None)] == [(1, 2000)]
+
+    def test_joining_in_turns(self):
+        """As in one call, also where the starts are off the grid."""
+        starts = START + np.array([0, 1001, 1999]).astype("m8[ms]")
+        parts = [make_patch(start=start) for start in starts]
+        whole = seis.Spool(parts).chunk(time=None)
+        two = seis.Spool(parts[:2]).chunk(time=None)
+        assert seis.Spool([*two, parts[2]]).chunk(time=None) == whole
+        assert [p.shape for p in whole] == [(2, 300)]
+
+    def test_stations_join_along_the_channels(self):
+        """Codes are compared along time only."""
+        parts = []
+        for k, name in enumerate(["ANMO", "COLA"]):
+            coords = {"distance": [10.0 * k, 10.0 * k + 5]}
+            coords["station"] = ("distance", [name, name])
+            coords["time"] = make_patch().coords["time"]
+            parts.append(seis.Patch(np.full((2, 100), k), coords, ("distance", "time")))
+        (joined,) = seis.Spool(parts).chunk(distance=None)
+        assert joined.get_array("station").to_pylist() == ["ANMO"] * 2 + ["COLA"] * 2
+
     def test_gaps_stay(self):
         spool = seis.Spool(hours(0, 100, 250)).chunk(time=...)
         assert [p.shape for p in spool] == [(2, 200), (2, 100)]
@@ -219,7 +420,7 @@ class TestChunk:
         (first, then) = hours(0, 100)
         counts = seis.Patch(then.data.astype("i4"), then.coords, then.dims, then.attrs)
         spool = seis.Spool([first, counts, *hours(200)]).chunk(time=None)
-        assert [p.dtype for p in spool] == ["f4", "f4", "i4"]
+        assert [p.dtype for p in spool] == ["f4", "i4", "f4"]
         assert pickle.loads(pickle.dumps(spool)) == spool
         assert len(spool.to_obspy()) == 6
 
@@ -256,8 +457,12 @@ class TestChunk:
             spool.chunk()
         with pytest.raises(NotImplementedError, match="to_dascore"):
             spool.chunk(time=10)
-        with pytest.raises(ValueError, match="depth"):
+        with pytest.raises(ValueError, match="depth: patch 0 has no such"):
             spool.chunk(depth=None)
+        (spectrum,) = hours(0)
+        spool = seis.Spool([*hours(0), spectrum.dft("time")])
+        with pytest.raises(ValueError, match="time: patch 1 has no such"):
+            spool.chunk(time=None)
 
 
 class TestFiles:

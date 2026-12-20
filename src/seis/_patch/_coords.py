@@ -230,6 +230,7 @@ class Coords(Mapping):
         rows = [
             f"  {name} ({', '.join(self._dim_map[name])}) {coord._summary()}"
             for name, coord in self.items()
+            if not name.startswith("_")  # (what an inverse transform needs)
         ]
         return "\n".join(["<coordinates>", *rows])
 
@@ -323,6 +324,43 @@ def _labels(data):
 
         return to_datetime64(array)
     return array.astype("m8[ns]") if array.dtype.kind == "m" else array
+
+
+def _places(name: str, values) -> tuple[np.ndarray, str | None, bool] | None:
+    """
+    Places along dimension `name` as the bindings take them: int64, float64
+    or times of nanoseconds, the units of numbers, and whether `values` is
+    one and not a list. None for None.
+    """
+    units = None
+    if values is None:
+        return None
+    if isinstance(values, Coord):
+        values, units = values.values, values.units
+    elif (
+        isinstance(values, tuple)
+        and list(map(type, values[1:])) == [str]
+        and isinstance(values[0], numbers.Number)
+    ):  # (2.0, "km")
+        values, units = values
+    alone = np.ndim(values) == 0
+    labels = _labels([values] if alone else values)
+    if not isinstance(labels, np.ndarray):
+        from seis.core.times import to_datetime64
+
+        try:
+            labels = to_datetime64(labels)
+        except ValueError as e:
+            raise ValueError(f"{name}: {e}") from None
+    kind = labels.dtype.kind
+    if labels.ndim != 1 or kind not in "iufmM":
+        raise ValueError(f"{name}: {values!r} is not a list of numbers or times")
+    if kind != "i" and not np.isfinite(labels).all():
+        raise ValueError(f"{name}: a label is missing or not finite")
+    if kind in "mM":  # (their units are their dtype's)
+        return labels, None, alone
+    whole = np.can_cast(labels.dtype, np.int64)
+    return labels.astype(np.int64 if whole else np.float64), units, alone
 
 
 def _named(coords, dims: tuple[str, ...], shape: tuple[int, ...]) -> list:

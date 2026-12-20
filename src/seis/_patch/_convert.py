@@ -109,13 +109,18 @@ def to_xarray(patch):
     for name, coord in patch.coords.items():
         if coord._raw.is_blank:
             continue
+        on = patch.coords.dim_map[name]
+        if not on and len(coord) != 1:
+            continue
         values = coord.values
         if coord._raw.is_text:
             values = np.array(values.to_pylist(), dtype=str)
+        if not on:
+            values = values.reshape(())
         # (a time's units are its dtype's)
         timed = values.dtype.kind in "mM"
         units = {} if coord.units is None or timed else {"units": coord.units}
-        coords[name] = (patch.coords.dim_map[name], values, units)
+        coords[name] = (on, values, units)
     return xr.DataArray(patch.data, coords=coords, dims=patch.dims, attrs=attrs)
 
 
@@ -144,6 +149,8 @@ def channels(patch, what: str):
             f"{what}: the patch has dimensions {patch.dims}, not time and at most "
             "one other"
         )
+    if patch.dtype.kind == "c":
+        raise ValueError(f"{what}: the samples are complex")
     time = patch.get_coord("time")
     if time.step_exact is None and len(time) < 2:
         raise ValueError(
@@ -245,8 +252,10 @@ def from_obspy(cls, obj):
     coords = {
         "channel": np.arange(len(traces)),
         "time": time_grid(first.starttime.ns, first.sampling_rate, first.npts),
-        "source_id": ("channel", [_source_id(trace.stats) for trace in traces]),
     }
+    codes = [[trace.stats[code] for code in CODES] for trace in traces]
+    if ids := _bindings.source_ids(codes):
+        coords["source_id"] = ("channel", ids)
     for code, name in CODES.items():
         coords[name] = ("channel", [trace.stats[code] for trace in traces])
     windows = [_window(trace.stats) for trace in traces]
@@ -280,13 +289,3 @@ def _window(stats) -> dict:
     ns = import_obspy().UTCDateTime(window["reference_time"]).ns
     labels = {n: window[n] for n in WINDOW if window.get(n) is not None}
     return labels | {"reference_time": np.datetime64(ns, "ns")}
-
-
-def _source_id(stats) -> str:
-    """The FDSN source identifier of a trace's codes."""
-    channel = stats.channel
-    if len(channel) == 3:  # band, source and subsource
-        channel = "_".join(channel)
-    elif not channel:
-        channel = "__"
-    return f"FDSN:{stats.network}_{stats.station}_{stats.location}_{channel}"

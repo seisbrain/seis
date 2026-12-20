@@ -6,9 +6,10 @@ use dasrust::{Error, LabelKind, Patch, Spool};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use super::join::joined;
+use super::join::{by_channel, by_dtype, joined};
 use super::values::{self, raised, unknown};
-use super::{PyPatch, named, size_engine};
+use super::write::PyWriter;
+use super::{PyPatch, engine, named, size_engine};
 use crate::common::{detach_serial, value_error};
 
 /// What dasrust advises where patches that follow one another differ in an
@@ -102,25 +103,32 @@ impl PySpool {
         Ok(PySpool(out.map_err(raised)?))
     }
 
-    /// Patches of one dtype that follow one another along `dim` joined.
-    /// What cannot be joined is refused here, not when it is taken.
+    fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
+        let written = detach_serial(py, |_| writer.spool(&self.0, &path));
+        let one = "file_format: a SAC file holds one channel; write each patch to a folder of \
+                   its own, as patch.write(\"folder\", \"SAC\")";
+        written.ok_or_else(|| value_error(one))?.map_err(raised)
+    }
+
+    /// Patches of one dtype that follow one another along `dim` joined;
+    /// along time channel by channel, as dasrust would take the records of
+    /// several stations for overlapping pieces of one recording (dasrust
+    /// #41). What cannot be joined is refused here, not when it is taken.
     fn merge(&self, py: Python<'_>, dim: &str) -> PyResult<PySpool> {
         let merge = || {
-            // the engine does not convert dtypes
-            let mut alike: Vec<Vec<Patch>> = vec![];
-            for patch in self.0.iter() {
-                let patch = patch?;
-                if patch.shape().contains(&0) {
-                    continue;
-                }
-                let mut held = alike.iter_mut();
-                match held.find(|p| p[0].dtype() == patch.dtype()) {
-                    Some(patches) => patches.push(patch),
-                    None => alike.push(vec![patch]),
-                }
+            let patches = self.0.iter().collect::<Result<Vec<_>, _>>()?;
+            let without = |patch: &Patch| !patch.dims().iter().any(|held| held == dim);
+            if let Some(k) = patches.iter().position(without) {
+                let dims = patches[k].dims().join(", ");
+                let why = format!("{dim}: patch {k} has no such dimension, only {dims}");
+                return Err(engine::refused(why));
             }
+            let groups = match dim {
+                "time" => by_channel(patches)?,
+                _ => by_dtype(patches),
+            };
             let mut joined = vec![];
-            for patches in alike {
+            for patches in groups {
                 let merged = Spool::new(patches)?.merge(dim)?;
                 joined.extend(merged.iter().collect::<Result<Vec<_>, _>>()?);
             }

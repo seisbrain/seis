@@ -1,0 +1,600 @@
+"""`seis.core._lanes`: waveforms as the bindings take them."""
+
+from __future__ import annotations
+
+from fractions import Fraction
+
+import numpy as np
+import obspy
+import pandas as pd
+import pytest
+
+import seis
+from seis import source
+from seis.core import _lanes
+from seis.examples import make_source
+
+START = obspy.UTCDateTime("2024-01-01T00:00:00.123456")
+NS = 10**9
+
+
+def trace(data, rate=100.0, start=START, code="XX.A..HHZ", cls=obspy.Trace):
+    network, station, location, channel = code.split(".")
+    header = dict(network=network, station=station, location=location, channel=channel)
+    return cls(data, header=header | dict(sampling_rate=rate, starttime=start))
+
+
+def noise(n, seed=0, dtype=np.float64):
+    return (np.random.default_rng(seed).normal(size=n) * 1000).astype(dtype)
+
+
+def gappy():
+    """A record with two gaps, one whose mask hides nothing, and one whose
+    samples are all masked."""
+    mask = np.zeros(900, dtype=bool)
+    mask[200:250] = mask[600:601] = True
+    return [
+        trace(np.ma.masked_array(noise(900), mask=mask)),
+        trace(np.ma.masked_array(noise(50), mask=False), code="XX.B..HHZ"),
+        trace(np.ma.masked_array(noise(20), mask=True), code="XX.C..HHZ"),
+    ]
+
+
+def overlapping():
+    return [trace(noise(500, k), start=START + 3.003 * k) for k in range(3)]
+
+
+def odd_rates():
+    rates = (99.98, 33.3, 1 / 3, 1024.0, 93.0, 250.0000001, 18.2)
+    return [
+        trace(noise(5000, k), rate, START + k * 1e-3, f"XX.R{k}.10.BHN")
+        for k, rate in enumerate(rates)
+    ]
+
+
+def network(n=40, dtype=np.float64, cls=obspy.Trace):
+    """One component of many stations over one window."""
+    codes = [f"XX.S{k:03d}..HHE" for k in range(n)]
+    return [trace(noise(300, k, dtype), code=c, cls=cls) for k, c in enumerate(codes)]
+
+
+STREAMS = {
+    "example": lambda: list(make_source(n_events=2, n_stations=4).stream),
+    "counts": lambda: list(obspy.read()) + network(3, np.int32),
+    "float32": lambda: network(3, np.float32),
+    "big-endian": lambda: network(2, ">f4") + network(2, ">i4"),
+    "seis": lambda: network(3, cls=seis.Trace),
+    "gaps": gappy,
+    "overlaps": overlapping,
+    "odd rates": odd_rates,
+    "before 1970": lambda: [trace(noise(99), 33.3, obspy.UTCDateTime(1957, 3, 9))],
+    "ends": lambda: [
+        trace(np.zeros(0)),
+        trace(np.array([5.0])),
+        trace(np.array([1.0, np.nan])),
+    ],
+    "none": list,
+}
+
+FUNCTIONS = {
+    "peaks": source.peak_ground_motion,
+    "clipped": lambda st: source.clipped_traces(st, clip_samples=2),
+}
+
+
+@pytest.fixture(params=STREAMS)
+def stream(request):
+    return obspy.Stream(STREAMS[request.param]())
+
+
+@pytest.mark.parametrize("name", FUNCTIONS)
+class TestSameTable:
+    """A function gives one table for a stream, its spool and its patch."""
+
+    def test_stream_and_spool(self, stream, name):
+        function = FUNCTIONS[name]
+        table = function(stream)
+        # (a patch refuses masked samples; ObsPy splits them in a stream)
+        spool = seis.spool(stream.split())
+        pd.testing.assert_frame_equal(function(spool), table, check_exact=True)
+        pd.testing.assert_frame_equal(function(list(spool)), table, check_exact=True)
+
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int32])
+    def test_a_patch_of_many_channels(self, name, dtype):
+        function, stream = FUNCTIONS[name], obspy.Stream(network(dtype=dtype))
+        table = function(stream)
+        patch = seis.Patch.from_obspy(stream)
+        assert patch.shape == (40, 300)
+        for given in (patch, patch.transpose("time", "channel")):
+            pd.testing.assert_frame_equal(function(given), table, check_exact=True)
+
+    def test_files(self, name, tmp_path):
+        """The records of a file, several stations in a patch."""
+        function, path = FUNCTIONS[name], tmp_path / "a.mseed"
+        obspy.Stream(network(5, np.int32)).write(path, "MSEED")
+        table = function(obspy.read(path))
+        pd.testing.assert_frame_equal(function(path), table, check_exact=True)
+
+
+@pytest.mark.parametrize("rate", [99.98, 33.3, 18.2])
+def test_a_recording_in_a_file_is_one_lane(rate, tmp_path):
+    """Records whose starts are written to the microsecond join, as they do
+    in ObsPy, so a flat top is not cut into records of few samples."""
+    x = noise(20_000, dtype=np.int32)
+    x[9_990:10_030] = 8388607
+    path = tmp_path / "a.mseed"
+    obspy.Stream([trace(x, rate)]).write(path, "MSEED", reclen=512)
+    table = source.clipped_traces(path)
+    assert table[["flat_samples", "clipped"]].to_numpy().tolist() == [[40, True]]
+    for function in FUNCTIONS.values():
+        (got,), (want,) = (
+            function(w).to_dict("records") for w in (path, obspy.read(path))
+        )
+        # (the file's times are whole microseconds, and ObsPy's rate is rounded)
+        times = {
+            name for name, value in want.items() if isinstance(value, pd.Timestamp)
+        }
+        assert all(abs(got[n] - want[n]) < pd.Timedelta("1us") for n in times)
+        assert all(got[n] == want[n] for n in want.keys() - times)
+
+
+def test_columns(stream):
+    """Starts, rates, lengths and codes are those of the traces."""
+    traces = list(stream.split())
+    lanes = _lanes.lanes(stream)
+    assert len(lanes) == len(traces)
+    assert lanes.ids == [tr.id for tr in traces]
+    assert lanes.start.tolist() == [tr.stats.starttime.ns for tr in traces]
+    assert lanes.rate.tolist() == [tr.stats.sampling_rate for tr in traces]
+    assert lanes.npts.tolist() == [tr.stats.npts for tr in traces]
+    ends = np.array([tr.stats.endtime.ns for tr in traces], dtype=np.int64)
+    assert (np.abs(lanes.end - ends) <= 1).all()  # (ObsPy's is a rounded float)
+    for k, tr in enumerate(traces):
+        np.testing.assert_array_equal(lanes.samples(k), tr.data)
+        np.testing.assert_array_equal(lanes.data[k], tr.data)
+    # the headers alone
+    headers = _lanes.headers(traces)
+    for name in ("network", "station", "location", "channel", "start", "rate", "npts"):
+        np.testing.assert_array_equal(getattr(headers, name), getattr(lanes, name))
+
+
+def test_the_stream_stays_as_it_was():
+    """ObsPy's `split()` writes to the history of what it splits."""
+    stream = obspy.Stream([*gappy(), trace(noise(9))])
+    _lanes.lanes(stream)
+    assert not any("processing" in tr.stats for tr in stream)
+    assert all(np.ma.isMaskedArray(tr.data) for tr in stream[:3])
+
+
+def test_iterators():
+    """Traces that come one by one, or as the values of a dict, are split
+    too."""
+    for given in (iter(gappy()), dict(enumerate(gappy())).values()):
+        assert _lanes.lanes(given).npts.tolist() == [200, 350, 299, 50]
+    patches = iter(seis.spool(network(2)))
+    assert _lanes.lanes(patches).station.tolist() == ["S000", "S001"]
+
+
+def test_bools():
+    """A trigger's samples are 0 and 1."""
+    on = noise(50) > 0.5
+    for given in (trace(on), [trace(on), trace(on[:20])]):
+        np.testing.assert_array_equal(_lanes.lanes(given).samples(0), on)
+    patch = seis.Patch.from_obspy(obspy.Stream([trace(on), trace(~on)]))
+    np.testing.assert_array_equal(patch.data, [on, ~on])
+
+
+def test_random_rates_come_back():
+    rng = np.random.default_rng(5)
+    rates = np.concatenate(
+        [10 ** rng.uniform(-3, 5, 300), 1 / rng.integers(1, 999, 99)]
+    )
+    traces = [trace(np.zeros(3), rate) for rate in rates.tolist()]
+    lanes = _lanes.lanes(traces)
+    assert lanes.rate.tolist() == [tr.stats.sampling_rate for tr in traces]
+
+
+def test_times():
+    """Times are the labels of the patch, also far into a record."""
+    coord = seis.get_coord(start="2024-01-01", step=Fraction(50, 4999), shape=10**7)
+    data = np.broadcast_to(np.zeros(1), (1, 10**7))
+    patch = seis.Patch(data, {"time": coord}, ("channel", "time"))
+    lanes = _lanes.lanes([patch, patch.update_attrs(tag="another")])
+    index = np.array([0, 1, 4999, 8_765_432, 10**7 - 1])
+    labels = patch.get_array("time")
+    np.testing.assert_array_equal(lanes.times(index, np.ones(5, int)), labels[index])
+    assert lanes.end[0] == labels[-1].astype(np.int64)
+    out = lanes.times([3, -1])
+    assert out[0] == labels[3] and np.isnat(out[1])
+
+
+class TestSamples:
+    def test_no_copy(self):
+        """C-contiguous float64 samples are read where they lie."""
+        block = noise(1200).reshape(4, 300)
+        coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=300)}
+        patch = seis.Patch(block, coords, ("channel", "time"))
+        other = patch.update_attrs(tag="another")
+        lanes = _lanes.lanes(patch)
+        assert lanes.data.shape == (4, 300) and np.shares_memory(lanes.data, block)
+        assert np.shares_memory(lanes.samples(2), block[2])
+        assert not lanes.samples(2).flags.writeable
+        for data in (lanes.take([2, 0]).data, _lanes.lanes([patch, other]).data):
+            assert isinstance(data, list)
+            assert all(np.shares_memory(x, block) for x in data)
+        # a seis trace's, too
+        tr = trace(noise(50), cls=seis.Trace)
+        assert np.shares_memory(_lanes.lanes(tr).data, tr.data)
+
+    def test_others_are_converted(self):
+        for dtype in (np.int16, np.float32):
+            data = _lanes.lanes(network(2, dtype)).data
+            assert [x.dtype for x in data] == [np.float64] * 2
+        patch = seis.Patch.from_obspy(obspy.Stream(network(3)))
+        turned = _lanes.lanes(patch.transpose("time", "channel"))
+        assert turned.data.flags.c_contiguous
+        np.testing.assert_array_equal(turned.data, patch.data)
+        assert np.shares_memory(turned.samples(1), patch.data)
+
+    def test_files_are_read_when_samples_are(self, tmp_path):
+        path = tmp_path / "a.mseed"
+        obspy.Stream(network(2, np.int32) + overlapping()).write(path, "MSEED")
+        spool = seis.spool(path)
+        lanes = _lanes.lanes(spool)
+        assert len(lanes) == 5
+        assert not any(patch._raw.is_loaded for patch in spool)
+        lanes.take(lanes.by_station["XX", "S001"]).data  # noqa: B018
+        assert [patch._raw.is_loaded for patch in spool].count(True) == 1
+
+
+class TestCodes:
+    def test_other_patches(self):
+        """Codes are coordinates along the other dimension, else attrs, as
+        `Patch.to_obspy()` reads them."""
+        coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=9)}
+        attrs = {"station": "A", "channel": "HHZ", "network": 7, "location": 0}
+        one = seis.Patch(np.zeros(9), coords, ("time",), attrs)
+        cable = seis.Patch(np.zeros((9, 2)), coords, ("time", "distance"))
+        lanes = _lanes.lanes([one, cable])
+        assert lanes.ids == ["7.A.0.HHZ", "...", "..."]
+        assert lanes.ids == [tr.id for tr in seis.Spool([one, cable]).to_obspy()]
+        assert lanes.patch.tolist() == [0, 1, 1] and lanes.row.tolist() == [0, 0, 1]
+
+    def patch(self, rows=3, **more):
+        """A patch of channels with other coordinates and attrs."""
+        time = seis.get_coord(start="2024-01-01", step=0.01, shape=9)
+        coords = {"time": time} | {k: v for k, v in more.items() if k != "attrs"}
+        dims, shape = ("channel", "time"), (rows, 9)
+        if not rows:
+            dims, shape = dims[1:], shape[1:]
+        return seis.Patch(np.zeros(shape), coords, dims, more.get("attrs"))
+
+    def ids(self, patch) -> list[str]:
+        ids = _lanes.lanes(patch).ids
+        assert ids == [tr.id for tr in patch.to_obspy()]
+        return ids
+
+    @pytest.mark.parametrize("rows", [0, 3])
+    @pytest.mark.parametrize("labels", [[], ["A"], ["A", "B"]])
+    def test_codes_along_no_dimension(self, labels, rows):
+        """One is the code of every channel, others name none."""
+        patch = self.patch(rows, station=((), np.array(labels, dtype="U1")))
+        code = "A" if len(labels) == 1 else ""
+        assert self.ids(patch) == [f".{code}.."] * max(rows, 1)
+
+    def test_numbered_stations(self):
+        for dtype in (np.int64, np.int32, np.uint8):
+            labels = ("channel", np.array([1, 2, 30], dtype=dtype))
+            assert self.ids(self.patch(station=labels)) == [".1..", ".2..", ".30.."]
+        one = self.patch(1, station=("channel", np.array([7])))
+        assert self.ids(one) == [".7.."]
+        # before an attr, which is for every channel
+        patch = self.patch(
+            station=("channel", [1, 2, 3]), attrs={"station": "A", "network": 4}
+        )
+        assert self.ids(patch) == ["4.1..", "4.2..", "4.3.."]
+
+    def test_the_channel_dimension(self):
+        """Its text labels are channel codes, its numbers positions."""
+        codes = ["HHZ", "HHN", "HHE"]
+        assert self.ids(self.patch(channel=codes)) == ["...HHZ", "...HHN", "...HHE"]
+        assert self.ids(self.patch(channel=[0, 1, 2])) == ["..."] * 3
+        seed = ("channel", ["BHZ", "BHN", "BHE"])
+        patch = self.patch(channel=codes, seed_channel=seed)
+        assert self.ids(patch) == ["...BHZ", "...BHN", "...BHE"]
+
+    @pytest.mark.parametrize(
+        "more",
+        [
+            {"station": ("channel", [1.0, 2.0, 3.0])},
+            {"station": ("channel", [True, False, True])},
+            {"station": ((), np.array([1.5]))},
+            {"attrs": {"station": 10.0}},
+            {"attrs": {"station": True}},
+        ],
+    )
+    def test_no_codes(self, more):
+        """What is no code is refused by name, not left out."""
+        patch = self.patch(**more)
+        for call in (patch.to_obspy, lambda: _lanes.lanes(patch)):
+            with pytest.raises(ValueError, match="station is neither text nor an int"):
+                call()
+
+    def test_codes_along_time(self):
+        patch = self.patch(station=("time", list("ABCDEFGHI")))
+        for call in (patch.to_obspy, lambda: _lanes.lanes(patch)):
+            with pytest.raises(ValueError, match="its station lies along time"):
+                call()
+
+    def test_by_channel(self):
+        """The lanes of the same codes, but not two rows of one patch; those
+        without codes alone."""
+        station = ("channel", ["A", "A", "B"])
+        twice = self.patch(station=station, attrs={"channel": "HHZ"})
+        later = twice.update_attrs(tag="later")  # (a spool drops a double)
+        lanes = _lanes.lanes([twice, self.patch(2), later, self.patch(2)])
+        assert lanes.by_channel == [[0, 5], [1, 6], [2, 7], [3], [4], [8], [9]]
+        traces = [trace(noise(9), code=c) for c in ("XX.A..HHZ", "XX.A..HHN")] * 2
+        for lanes in (_lanes.lanes(traces), _lanes.headers(traces)):
+            assert lanes.by_channel == [[0, 2], [1, 3]]
+
+    def test_groups(self):
+        codes = [
+            "XX.A.00.HHZ",
+            "XX.B..HHZ",
+            "XX.A.00.HHn",
+            "XX.A.10.HHZ",
+            "XX.A.00.HHZ",
+        ]
+        lanes = _lanes.lanes([trace(noise(9), code=code) for code in codes])
+        assert lanes.by_station == {("XX", "A"): [0, 2, 3, 4], ("XX", "B"): [1]}
+        assert lanes.by_instrument == {
+            ("XX", "A", "00", "HH"): {"Z": [0, 4], "N": [2]},
+            ("XX", "B", "", "HH"): {"Z": [1]},
+            ("XX", "A", "10", "HH"): {"Z": [3]},
+        }
+        rows = lanes.codes([3, 3])
+        assert list(rows) == ["network", "station", "location", "channel"]
+        assert rows["location"].tolist() == ["10", "10"]
+
+
+class TestChoice:
+    def test_find(self):
+        """The lane a pick is in farthest from its ends."""
+        at = lambda s: (START + s).ns  # noqa: E731
+        lanes = _lanes.lanes(
+            [*overlapping(), trace(noise(500), code="XX.A.10.HHZ", start=START - 9)]
+        )
+        for seconds, best in ((1.0, 0), (3.5, 0), (4.9, 1), (10.9, 2)):
+            lane, index = lanes.find(("XX", "A", "", "HH", at(seconds)), "Z")
+            assert lane == best
+            first = (lanes.start[best] - START.ns) / NS
+            assert index == pytest.approx((seconds - first) * 100, abs=1e-6)
+        for pick in [
+            ("XX", "A", "", "HHZ", at(20.0)),  # after every lane
+            ("XX", "A", "", "BHZ", at(1.0)),  # another band
+            ("XX", "B", "", "HHZ", at(1.0)),  # another station
+            ("XX", "A", "20", "HHZ", at(1.0)),  # another location
+        ]:
+            lane, index = lanes.find(pick, "Z")
+            assert lane == -1 and np.isnan(index)
+        # a pick without a location may be on any, unless it must be empty
+        early = ("XX", "A", "", "", at(-8.0))
+        assert lanes.find(early, "Z")[0] == 3
+        assert lanes.find(early, "Z", exact_location=True)[0] == -1
+        assert lanes.find(early, "N")[0] == -1
+        # the first of equals
+        assert (
+            _lanes.lanes([trace(noise(9))] * 2).find(("XX", "A", "", "", at(0)), "Z")[0]
+            == 0
+        )
+
+    def test_find_the_last_sample(self):
+        """Its time can be rounded up, past the exact time of the sample."""
+        for rate in (6.0, 1024.0, 99.98, 1 / 3):
+            stream = [trace(noise(n), rate) for n in (5, 1000)]
+            for lanes in (_lanes.lanes(stream), _lanes.headers(stream)):
+                for k in (0, 1):
+                    one, last = lanes.take([k]), lanes.npts[k] - 1
+                    pick = ("XX", "A", "", "HHZ", int(one.end[0]))
+                    lane, index = one.find(pick, "Z")
+                    assert lane == 0 and last - 1e-6 < index <= last
+                    after = (*pick[:4], pick[4] + 2)
+                    assert one.find(after, "Z")[0] == -1
+
+    def test_common(self):
+        z = trace(noise(500), start=START)
+        n = trace(noise(400), start=START + 0.5)
+        e = trace(noise(450), start=START + 0.25)
+        lanes = _lanes.lanes([z, n, e])
+        assert lanes.common([0, 1, 2]) == ([50, 0, 25], 400)
+        assert lanes.common([0, 2]) == ([25, 0], 450)
+        a, b = z.copy(), z.copy()
+        a.stats.starttime += 0.0202  # 2 % of a sample off the grid
+        b.stats.starttime += 0.00505  # about halfway
+        late, fast = trace(noise(9), start=START + 60), trace(noise(900), 200.0)
+        near = trace(noise(500), start=START + 0.02005)  # within 1 %
+        empty = trace(np.zeros(0))
+        lanes = _lanes.lanes([z, a, b, late, fast, near, empty])
+        assert [lanes.common([0, k]) for k in (1, 2, 3, 4, 6)] == [None] * 5
+        assert lanes.common([0, 5]) == ([2, 0], 498)
+
+    def test_common_is_the_nearest_samples(self):
+        """It is ObsPy's `slice()` of each to the common span (but for a
+        single sample in common: ObsPy may find none, or one a nanosecond
+        past the end)."""
+        rng = np.random.default_rng(8)
+        found = 0
+        for rate in (100.0, 99.98, 33.3, 1 / 3, 1e4):
+            for _ in range(100):
+                off = rng.integers(-60, 60, 2) + rng.choice([0, 0.004, 0.02, 0.3], 2)
+                group = [
+                    trace(noise(n), rate, START + shift / rate)
+                    for n, shift in zip(rng.integers(1, 99, 2), off, strict=True)
+                ]
+                out = _lanes.lanes(group).common([0, 1])
+                start = max(tr.stats.starttime for tr in group)
+                end = min(tr.stats.endtime for tr in group)
+                count = 0
+                if start <= end:
+                    cut = [tr.slice(start, end) for tr in group]
+                    late, early = (tr.stats.starttime for tr in cut)
+                    if abs(late - early) <= 0.01 / rate:
+                        count = min(len(tr.data) for tr in cut)
+                if count < 2:
+                    assert out is None or out[1] == 1
+                    continue
+                found += 1
+                assert out[1] == count
+                for tr, like, k in zip(group, cut, out[0], strict=True):
+                    np.testing.assert_array_equal(
+                        tr.data[k : k + count], like.data[:count]
+                    )
+        assert found > 50
+
+
+class TestLike:
+    def test_patch(self):
+        """A patch gives a patch: its coordinates, and the attrs changed."""
+        patch = seis.Patch.from_obspy(obspy.Stream(network(3, np.float32)))
+        patch = patch.update_attrs(data_units="m/s")
+        lanes = _lanes.lanes(patch)
+        new = [2 * x for x in lanes.data]
+        out = lanes.like(new, data_units="m")
+        assert isinstance(out, seis.Patch) and out.dims == patch.dims
+        assert out.attrs["data_units"] == "m" and out.attrs["tag"] == patch.attrs["tag"]
+        assert out._raw.same_coords(patch._raw)
+        np.testing.assert_array_equal(out.data, new)
+        # the samples of one array are not copied
+        block = np.zeros((3, 300))
+        assert np.shares_memory(lanes.like(block).data, block)
+        turned = patch.transpose("time", "channel")
+        out = _lanes.lanes(turned).like(new)
+        assert out.dims == turned.dims and out._raw.same_coords(turned._raw)
+        np.testing.assert_array_equal(out.data.T, new)
+
+    def test_records_of_files(self, tmp_path):
+        """The attrs of the file stay, but for the id of its samples."""
+        path = tmp_path / "a.mseed"
+        obspy.Stream(network(2, np.int32)).write(path, "MSEED")
+        lanes = _lanes.lanes(path)
+        (out,), (patch,) = lanes.like(lanes.data), seis.spool(path)
+        assert "data_id" in patch.attrs and "data_id" not in out.attrs
+        assert out.attrs["origin_id"] == patch.attrs["origin_id"]
+        np.testing.assert_array_equal(out.data, patch.data)
+
+    def test_fewer_channels(self):
+        patch = seis.Patch.from_obspy(obspy.Stream(network(4)))
+        lanes = _lanes.lanes(patch).take(np.array([False, True, False, True]))
+        out = lanes.like(lanes.data)
+        assert out.get_array("station").to_pylist() == ["S001", "S003"]
+        assert out.get_array("channel").tolist() == [1, 3]
+        np.testing.assert_array_equal(out.data, patch.data[[1, 3]])
+        none = lanes.take([])
+        out = none.like(none.data)
+        assert out.shape == (0, 300)
+        assert out.get_coord("time") == patch.get_coord("time")
+
+    def test_spool(self):
+        """A spool leaves out patches without a lane."""
+        coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=300)}
+        single = seis.Patch(noise(300), coords, ("time",))
+        spool = seis.Spool(
+            [
+                single,
+                *seis.spool(network(2)),
+                seis.Patch.from_obspy(obspy.Stream(network(3))),
+            ]
+        )
+        lanes = _lanes.lanes(spool)
+        out = lanes.like(lanes.data)
+        assert isinstance(out, seis.Spool) and list(out) == list(spool)
+        kept = lanes.take([0, 2, 4])
+        out = kept.like(kept.data)
+        assert [patch.shape for patch in out] == [(300,), (1, 300), (1, 300)]
+        assert _lanes.lanes(out).ids == kept.ids
+
+    def test_traces(self):
+        """ObsPy's traces give seis's, with their headers."""
+        stream = obspy.read()
+        stream[2].stats.note = "kept"
+        lanes = _lanes.lanes(stream).take([0, 2])
+        out = lanes.like(lanes.data)
+        assert isinstance(out, seis.Stream) and len(out) == 2
+        assert out[1].stats.note == "kept"
+        np.testing.assert_array_equal(out[1].data, stream[2].data)
+        lanes = _lanes.lanes(stream[0])
+        assert isinstance(lanes.like(lanes.data), seis.Trace)
+
+    def test_a_patch_without_its_lane(self):
+        """What is left of a one-dimensional patch has no samples."""
+        coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=9)}
+        patch = seis.Patch(noise(9), coords, ("time",), {"station": "A"})
+        lanes = _lanes.lanes(patch).take([])
+        out = lanes.like(lanes.data, data_units="m")
+        assert out.shape == (0,) and out.attrs["data_units"] == "m"
+        assert out.attrs["station"] == "A"
+        again = _lanes.lanes(out)
+        assert len(again) == 0 and again.like([]).shape == (0,)
+
+    def test_units_of_the_channels(self):
+        """Lanes left out change no position."""
+        coords = {
+            "time": seis.get_coord(start="2024-01-01", step=0.01, shape=9),
+            "distance": seis.get_coord([1.0, 2.0, 4.0], units="km"),
+        }
+        patch = seis.Patch(np.zeros((3, 9)), coords, ("distance", "time"))
+        lanes = _lanes.lanes(patch).take([0, 2])
+        distance = lanes.like(lanes.data).get_coord("distance")
+        assert distance.units == patch.get_coord("distance").units
+        assert distance.values.tolist() == [1.0, 4.0]
+
+
+class TestRefused:
+    def test_patches(self):
+        time = seis.get_coord(start="2024-01-01", step=0.01, shape=4)
+        cases = {
+            r"patch 1: waveforms have time and .* got \(channel, x, time\)": (
+                (1, 1, 4),
+                {"time": time},
+                ("channel", "x", "time"),
+            ),
+            r"other dimension, got \(channel\)": ((4,), {}, ("channel",)),
+            "time has no labels": ((4,), {}, ("time",)),
+            "numbers, not times": ((4,), {"time": np.arange(4)}, ("time",)),
+            "not evenly spaced": (
+                (4,),
+                {"time": np.array([0, 1, 5, 6], "M8[s]")},
+                ("time",),
+            ),
+            "do not increase": (
+                (4,),
+                {"time": np.array([3, 2, 1, 0], "M8[s]")},
+                ("time",),
+            ),
+            "one sample gives no sampling rate": (
+                (1,),
+                {"time": np.array(["2024-01-01"], "M8[ns]")},
+                ("time",),
+            ),
+        }
+        good = seis.Patch(np.zeros(4), {"time": time}, ("time",))
+        for match, (shape, coords, dims) in cases.items():
+            bad = seis.Patch(np.zeros(shape), coords, dims)
+            with pytest.raises(ValueError, match=match):
+                _lanes.lanes([good, bad])
+
+    def test_a_patch_without_samples(self):
+        """One cut to no samples has no lanes; a trace of none keeps its
+        row."""
+        patch = seis.Patch.from_obspy(trace(noise(9)))
+        none = patch.select(time=("1990-01-01", "1991-01-01"))
+        assert none.shape == (1, 0)
+        assert _lanes.lanes([none, patch]).patch.tolist() == [1]
+        assert len(source.peak_ground_motion(none)) == 0
+
+    def test_others(self):
+        with pytest.raises(TypeError, match="cannot make a spool of int"):
+            source.peak_ground_motion(3)
+        with pytest.raises(FileNotFoundError):
+            source.clipped_traces("nowhere.mseed")

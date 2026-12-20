@@ -48,7 +48,6 @@ UNTIL_MIGRATED = {
     "seis.waveform._dvv",
     "seis.waveform._response",
     "seis.waveform._window",
-    "seis.waveform._xcorr",
 }
 #: Tools that compare seis with the original programs, ObsPy among them.
 COMPARISONS = ("seis.benchmark", "seis.test.reference")

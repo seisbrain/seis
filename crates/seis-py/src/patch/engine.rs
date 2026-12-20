@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use dasrust::{Coord, CoordManager, MAX_INDEX_RUNS, Num, Ratio, Result, same_coords};
 use dasrust_core::coords::build;
-use dasrust_core::coords::exact_grid::ExactGrid;
 use dasrust_core::coords::request::{self, Data, Held, Request};
 use dasrust_core::coords::run::Run;
 use dasrust_core::error::Error;
@@ -22,6 +21,7 @@ use dasrust_core::values::exact::{shortest_decimal, simplest_between};
 use dasrust_core::values::{Column, DType, Frac, Store};
 
 pub(super) use dasrust_core::coords::build::Step;
+pub(super) use dasrust_core::coords::exact_grid::ExactGrid;
 
 /// What `coord` makes a coordinate of.
 #[derive(Default)]
@@ -111,13 +111,23 @@ pub(super) fn nanoseconds(seconds: f64) -> Option<i64> {
 /// `origin + (phase + k * num) // den`.
 pub(super) type Grid = (i128, i128, i128, i64, i128);
 
-/// The exact grid of evenly spaced times or integers: origin, numerator
-/// and denominator of the step, count and phase.
-pub(super) fn grid(coord: &Coord) -> Option<Grid> {
+/// The exact grid of evenly spaced times or integers.
+pub(super) fn exact_grid(coord: &Coord) -> Option<ExactGrid> {
     match coord.numeric()?.runs() {
-        [Run::Exact(g)] => Some((g.origin, g.num, g.den, g.count, g.phase)),
+        [Run::Exact(grid)] => Some(*grid),
         _ => None,
     }
+}
+
+/// Its terms: origin, numerator and denominator of the step, count and
+/// phase.
+pub(super) fn grid(coord: &Coord) -> Option<Grid> {
+    exact_grid(coord).map(|g| (g.origin, g.num, g.den, g.count, g.phase))
+}
+
+/// The labels per second of a grid of times, as the nearest float.
+pub(super) fn rate(grid: &ExactGrid) -> f64 {
+    Frac::new(grid.den * 1_000_000_000, grid.num).to_f64()
 }
 
 /// The coordinate of a grid, its labels of numpy's `descr`.

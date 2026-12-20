@@ -81,10 +81,6 @@ class _SelfTestFailed(_Signal):
     """A check of `seis.test.test()` whose result is not the expected one."""
 
 
-class _Unrecognised(_Signal):
-    """An ``inventory`` argument seis does not handle (ObsPy's code runs)."""
-
-
 class _ControlFilesWritten(_Signal):
     """The control files are written; the original is not run."""
 

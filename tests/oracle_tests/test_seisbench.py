@@ -21,7 +21,6 @@ import pytest
 from shared import requires_reference, source_example
 
 import seis.associate.octo as octo
-import seis.waveform as wf
 from seis import core
 from seis.pick import seisbench
 
@@ -52,15 +51,11 @@ def assert_same_streams(a, b):
 
 
 def test_pick(phasenet, data):
-    plain = wf.to_obspy(data.stream)  # what SeisBench is written for
-    picks = seisbench.pick(phasenet, plain, **THRESHOLDS)
-    direct = seisbench.picks_table(phasenet.classify(plain, **THRESHOLDS).picks)
-    pd.testing.assert_frame_equal(picks.drop(columns=NEW), direct.drop(columns=NEW))
-    # A seis Stream gives the same picks.
-    seis_picks = seisbench.pick(phasenet, data.stream, **THRESHOLDS)
-    pd.testing.assert_frame_equal(
-        seis_picks.drop(columns=NEW), direct.drop(columns=NEW)
-    )
+    found = phasenet.classify(data.stream.copy(), **THRESHOLDS).picks
+    direct = seisbench.picks_table(found).drop(columns=NEW)
+    for waveforms in (data.waveforms, data.stream):
+        picks = seisbench.pick(phasenet, waveforms, **THRESHOLDS)
+        pd.testing.assert_frame_equal(picks.drop(columns=NEW), direct)
 
 
 def test_picks_match_known_arrivals(phasenet, data):
@@ -84,25 +79,24 @@ def test_picks_match_known_arrivals(phasenet, data):
 
 def test_characteristic(phasenet, data):
     cf = seisbench.characteristic(phasenet, data.stream, overlap=1500)
-    assert isinstance(cf, wf.Stream)
-    assert {tr.stats.channel for tr in cf} == {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
-    expected = phasenet.annotate(wf.to_obspy(data.stream), overlap=1500)
-    assert_same_streams(cf, expected)
+    expected = phasenet.annotate(data.stream.copy(), overlap=1500)
+    assert_same_streams(cf.to_obspy(), expected)
+    names = {tr.stats.channel for tr in expected}
+    assert names == {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
 
 
-def test_seis_stream_is_converted(phasenet):
-    """At 200 Hz PhaseNet low-pass filters and resamples in place, which an
-    seis Stream given to SeisBench directly would not do (SeisBench then
-    finds the old rate): characteristic() gives SeisBench a plain ObsPy
-    Stream."""
-    st = source_example(
+def test_the_stream_is_not_changed(phasenet):
+    """At 200 Hz PhaseNet low-pass filters and resamples the stream that it is
+    given, in place: characteristic() gives it a copy."""
+    data = source_example(
         n_events=1, n_stations=3, noise=0.03, fc=3.0, t_star=0.08, sampling_rate=200.0
-    ).stream
-    assert isinstance(st, wf.Stream)
-    expected = phasenet.annotate(wf.to_obspy(st))
-    assert_same_streams(seisbench.characteristic(phasenet, st), expected)
-    with pytest.raises(ValueError, match="sampling rate"):
-        phasenet.annotate(st)
+    )
+    before = data.stream.copy()
+    expected = phasenet.annotate(data.stream.copy())
+    for waveforms in (data.waveforms, data.stream):
+        cf = seisbench.characteristic(phasenet, waveforms)
+        assert_same_streams(cf.to_obspy(), expected)
+    assert data.stream == before
 
 
 def test_picks_associate(phasenet, data):
@@ -121,7 +115,7 @@ def test_detections():
     st = source_example(
         n_events=1, n_stations=3, noise=0.03, fc=3.0, t_star=0.08
     ).stream
-    output = eqt.classify(wf.to_obspy(st), detection_threshold=0.1)
+    output = eqt.classify(st, detection_threshold=0.1)
     assert len(output.detections) > 0
     detections = seisbench.detections_table(output.detections)
     expected = sorted(output.detections, key=lambda d: d.start_time)

@@ -300,7 +300,7 @@ class TestComplex:
         patch = make_patch().hilbert("time")
         with pytest.raises(ValueError, match="to_obspy: the samples are complex"):
             patch.to_obspy()
-        with pytest.raises(ValueError, match="patch 0: its samples are complex"):
+        with pytest.raises(ValueError, match=r"patch 0 .*: its samples are complex"):
             _lanes.lanes(patch)
 
 

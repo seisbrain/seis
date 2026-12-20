@@ -258,24 +258,25 @@ class Draws:
         return float(self.rng.uniform(lo, hi))
 
 
-def as_stream(waveforms):
-    """A patch or a spool as a stream of seis's traces."""
-    from seis.waveform import from_obspy
-
-    return from_obspy(waveforms.to_obspy())
+def restated(traces, **changes):
+    """A copy of an ObsPy trace or stream with these changes of its headers."""
+    out = traces.copy()
+    for tr in [out] if hasattr(out, "stats") else out:
+        tr.stats.update(changes)
+    return out
 
 
 def source_example(*args, **kwargs):
     """`seis.examples.make_source()`, with its records as a ``stream`` too."""
     data = examples.make_source(*args, **kwargs)
-    data.stream = as_stream(data.waveforms)
+    data.stream = data.waveforms.to_obspy()
     return data
 
 
 def dvv_traces(*args, **kwargs):
     """`seis.examples.make_dvv_pair()` as a trace and a stream."""
     reference, current = examples.make_dvv_pair(*args, **kwargs)
-    return as_stream(reference)[0], as_stream(current)
+    return reference.to_obspy()[0], current.to_obspy()
 
 
 def seeded_cases(build, n: int, seed: int = SAMPLE_SEED, draws=Draws) -> list:

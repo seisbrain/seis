@@ -15,10 +15,9 @@ from seis._patch import Patch, get_coord
 from seis._seis import waveform as _waveform
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
-from seis.core import _lanes, _warn
+from seis.core import _arrays, _lanes, _warn
 from seis.core._params import Defaults
 from seis.core._relative import dt_table, pick_pairs
-from seis.core._traces import array_rows, rates
 from seis.warnings import MissingWaveformWarning
 
 CHANNELS = MappingProxyType({"P": "Z", "S": "NE12"})
@@ -53,18 +52,6 @@ _MISSING = {
     3: "with traces of different sampling rates",
     4: "with non-finite samples",
 }
-
-
-def _array_traces(data) -> list[np.ndarray]:
-    """A 1-D array, the rows of a 2-D array, or a sequence of 1-D arrays, as
-    float64 arrays (not copied when already float64 and not masked; masked
-    samples become NaN)."""
-    return [
-        np.ma.filled(r.astype(np.float64), np.nan)
-        if np.ma.isMaskedArray(r)
-        else np.asarray(r, dtype=np.float64)
-        for r in array_rows(data)
-    ]
 
 
 @cite("schaff2004", "cespedes1995")
@@ -185,10 +172,10 @@ def correlation_differential_times_arrays(
     ```
     """
     params = DEFAULTS.collect(locals(), _KEYWORDS)
-    arrays = _array_traces(data)
+    arrays = _arrays.traces(data)
     return _xcorr.measure(
         arrays,
-        rates(sampling_rate, len(arrays)),
+        _arrays.rates(sampling_rate, len(arrays)),
         np.asarray(trace_1, dtype=np.int64),
         np.asarray(index_1, dtype=np.float64),
         np.asarray(trace_2, dtype=np.int64),
@@ -377,13 +364,11 @@ def correlation_differential_times(
     threshold is applied to ``cc``: select on it afterwards. See
     [About waveform processing](../about/waveform.qmd#method).
 
-    The traces are measured as given, so filter the stream first
-    (``filtered = stream.filter(..., zerophase=True)``; a stream with gaps
-    needs ``stream.split()`` before, as filters refuse masked data). A
-    zero-phase filter adds no phase delay, so the arrivals stay near their
-    picks; a causal one delays each frequency by its own amount, which
-    moves arrivals later in their windows and shifts events with different
-    spectra differently.
+    The traces are measured as given, so filter them first
+    (``spool.pass_filter(time=(1.0, 10.0))``). A zero-phase filter adds no
+    phase delay, so the arrivals stay near their picks; a causal one delays
+    each frequency by its own amount, which moves arrivals later in their
+    windows and shifts events with different spectra differently.
 
     The weight ``cc**2`` is HypoDD's a-priori weight of the observation;
     GrowClust reads ``cc`` itself (its ``min_cc`` selects on it). The
@@ -406,18 +391,17 @@ def correlation_differential_times(
     from seis import examples
 
     catalog = examples.load().catalog[:2]
-    st = seis.Stream()
+    records = []
     for event in catalog:
         start = event.preferred_origin().time - 5.0
         for p in event.picks:
             if p.phase_hint == "P":
                 x = np.arange(3000) / 100.0 - (p.time - start)
                 data = np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
-                header = {"network": "XX", "station": p.waveform_id.station_code,
-                          "channel": "HHZ", "sampling_rate": 100.0,
-                          "starttime": start}
-                st += seis.Trace(data, header=header)
-    cc = wf.correlation_differential_times(catalog, st, channels={"S": ""})
+                records.append(seis.Patch.from_timeseries(
+                    data, start=start.datetime, step=0.01,
+                    channel=f"XX.{p.waveform_id.station_code}..HHZ"))
+    cc = wf.correlation_differential_times(catalog, records, channels={"S": ""})
     print(len(cc), "delays, median cc", round(cc["cc"].median(), 3))  # 16 ... 1.0
     ```
 
@@ -435,7 +419,7 @@ def correlation_differential_times(
     used = np.unique(np.concatenate([links.pick_1, links.pick_2]))
     letters = [rule[str(picks["phase"].iat[p])] for p in used]
     width = max((len(w) for w in letters), default=1) or 1
-    lanes = _lanes.lanes(stream, components=set("".join(rule.values())))
+    lanes = _lanes.lanes(stream)
     nslc = zip(
         *(_text(picks[c].to_numpy()[used]) for c in ("network", "station")),
         *(_text(picks[c].to_numpy()[used]) for c in ("location", "channel")),

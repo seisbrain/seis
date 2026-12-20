@@ -162,8 +162,8 @@ def quiet(f, *args, **kwargs):
         return f(*args, **kwargs)
 
 
-def by_key(st):
-    return {(tr.id, tr.stats.starttime.ns): tr for tr in st}
+def by_key(cf):
+    return {(tr.id, tr.stats.starttime.ns): tr for tr in cf.to_obspy()}
 
 
 def assert_same_annotations(ours, theirs, tol):
@@ -188,7 +188,7 @@ class Explainer:
     within the tolerance of a trigger level, or two tied peaks."""
 
     def __init__(self, cf, names: dict, thresholds: dict, tol: float):
-        self.traces = list(cf)
+        self.traces = list(cf.to_obspy())
         self.names, self.thresholds, self.tol = names, thresholds, tol
 
     def annotation(self, row) -> tuple[np.ndarray, int, float]:
@@ -422,7 +422,7 @@ def test_keywords_reach_seisbench_alike(stream, key):
         "strict": True,
         "batch_size": 7,
     }
-    plain = sb.to_obspy(stream.split())
+    plain = stream.copy().split()
     theirs_cf = sb.annotations(quiet(m.annotate, plain.copy(), **direct))
     ours_cf = quiet(model_characteristic, stream, model, weights=weights, **annotate)
     assert_same_annotations(ours_cf, theirs_cf, TOLS.get(key, TOL))
@@ -432,7 +432,7 @@ def test_keywords_reach_seisbench_alike(stream, key):
             0.5
             * max(
                 np.nanmax(tr.data)
-                for tr in theirs_cf
+                for tr in theirs_cf.to_obspy()
                 if tr.stats.channel.endswith("_" + p)
             ),
             4,
@@ -514,7 +514,7 @@ def test_both_engines_warn_about_the_same(stream):
     logger = logging.getLogger("seisbench")
     logger.addHandler(handler)
     try:
-        quiet(m.annotate, sb.to_obspy(st.split()))
+        quiet(m.annotate, st.copy().split())
     finally:
         logger.removeHandler(handler)
     theirs = {k for k in KINDS if any(k in r.getMessage() for r in records)}

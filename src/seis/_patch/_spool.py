@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING
 
-from seis._patch import _convert, _response, _write
+from seis._patch import _convert, _write
 from seis._patch._patch import Patch, _writer
 from seis._patch._processing import Processing
 from seis._seis import patch as _bindings
@@ -86,8 +86,8 @@ class Spool(Processing):
     def _run(self, step: _bindings.Step) -> Spool:
         return Spool._of(self._raw.run(step))
 
-    def _without_response(self, *args, **kwargs) -> Spool:
-        return Spool(_response.remove_response(self, *args, **kwargs))
+    def _of_channels(self, step: Callable, *args, **kwargs) -> Spool:
+        return Spool(step(self, *args, **kwargs))
 
     def get_channels(self) -> pd.DataFrame:
         """
@@ -409,15 +409,30 @@ class Spool(Processing):
 
         Parameters
         ----------
-        stream : obspy.Stream
+        stream : obspy.Stream or obspy.Trace
             The stream.
 
         Returns
         -------
         Spool
-            One patch for each trace (`seis.Patch.from_obspy()`).
+            One patch for each trace (`seis.Patch.from_obspy()`), or for each
+            part between the gaps (masked samples) of one.
+
+        Raises
+        ------
+        ValueError
+            For a trace that no patch can hold, by its codes.
+
+        Warns
+        -----
+        ChannelSkippedWarning
+            For log channels, which are left out: traces of text, or with a
+            sampling rate of 0 Hz.
         """
-        return cls(Patch.from_obspy(trace) for trace in stream)
+        skipped: list[str] = []
+        out = cls(_convert.patches_of(Patch, stream, skipped))
+        _convert.warn_skipped(skipped)
+        return out
 
     def __eq__(self, other) -> bool:
         """Whether the two hold equal patches in the same order, as DASCore
@@ -459,6 +474,9 @@ def spool(obj) -> Spool:
     ``sample_rate`` stays the rate that the file states, and is what tells a
     channel and what filters, windows and pickers go by.
 
+    A trace of ObsPy's with gaps (masked samples) becomes a patch for each part
+    between them.
+
     Parameters
     ----------
     obj : path, Patch, obspy.Stream, obspy.Trace, dascore.Patch or dascore.BaseSpool
@@ -473,10 +491,16 @@ def spool(obj) -> Spool:
     ------
     seis.exceptions.FormatError
         If no reader knows the format of a file. ObsPy or DASCore may read
-        it: ``seis.spool(seis.read(path))``,
+        it: ``seis.spool(obspy.read(path))``,
         ``seis.spool(dascore.spool(path))``.
     FileNotFoundError
         If there is no such file.
+
+    Warns
+    -----
+    ChannelSkippedWarning
+        For ObsPy's traces of log channels, which are left out
+        (`Spool.from_obspy()`).
 
     Examples
     --------
@@ -487,6 +511,15 @@ def spool(obj) -> Spool:
     patch = spool[0]
     ```
     """
+    skipped: list[str] = []
+    out = _spool(obj, skipped)
+    _convert.warn_skipped(skipped)
+    return out
+
+
+def _spool(obj, skipped: list[str]) -> Spool:
+    """The spool of ``obj``; the ids of the log channels left out go to
+    ``skipped``."""
     if isinstance(obj, Spool):
         return obj
     if isinstance(obj, Patch):
@@ -494,8 +527,11 @@ def spool(obj) -> Spool:
     if isinstance(obj, str | os.PathLike):
         return _read([obj])
     for module, names, make in (
-        ("obspy", ("Stream",), Spool.from_obspy),
-        ("obspy", ("Trace",), lambda trace: Spool([Patch.from_obspy(trace)])),
+        (
+            "obspy",
+            ("Stream", "Trace"),
+            lambda st: Spool(_convert.patches_of(Patch, st, skipped)),
+        ),
         ("dascore", ("BaseSpool",), Spool.from_dascore),
         ("dascore", ("Patch",), lambda patch: Spool([Patch.from_dascore(patch)])),
     ):
@@ -511,7 +547,7 @@ def spool(obj) -> Spool:
     items = list(obj)
     if items and all(isinstance(item, str | os.PathLike) for item in items):
         return _read(items)
-    return Spool(patch for item in items for patch in spool(item))
+    return Spool(patch for item in items for patch in _spool(item, skipped))
 
 
 def _read(paths: list) -> Spool:

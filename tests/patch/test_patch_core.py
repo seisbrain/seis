@@ -531,6 +531,29 @@ class TestCoord:
             coord.max()
         assert pickle.loads(pickle.dumps(coord)) == coord
 
+    @pytest.mark.parametrize(
+        "coord",
+        [
+            lambda: seis.get_coord([1.0, 5.0, 6.0]),
+            lambda: seis.get_coord(np.array([1, 5, 6], "i4")),
+            lambda: seis.get_coord(np.array([1.5, 5.0, 6.0], "f4")),
+            lambda: seis.get_coord(np.array([1, 5, 6], "M8[s]")),
+            lambda: seis.get_coord(np.array([1, 5, 6], "m8[us]")),
+            lambda: seis.get_coord(start=START, step=0.01, shape=5),
+            lambda: seis.get_coord(start=0, step=1, shape=5),
+            lambda: seis.get_coord(shape=(2, 3)),
+        ],
+    )
+    def test_the_dtype_is_that_of_the_labels(self, coord):
+        coord = coord()
+        assert coord.dtype == coord.values.dtype
+
+    def test_labels_are_not_made_to_tell_of_them(self):
+        """There is no memory for these."""
+        time = seis.get_coord(start=START, step=0.001, shape=10**12)
+        assert time.dtype == "M8[ns]" and time.min() == START
+        assert "1000000000000" in repr(time) and time.evenly_sampled
+
     def test_no_label_is_found_without_labels(self):
         time = seis.get_coord(start="2024-01-01", step=0.01, shape=50)
         patch = seis.Patch(np.zeros((3, 50)), {"time": time}, ("channel", "time"))

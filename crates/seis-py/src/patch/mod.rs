@@ -179,6 +179,12 @@ impl PyCoord {
         }
     }
 
+    /// The dtype of the labels, which are not made for it; None for text.
+    #[getter]
+    fn dtype(&self) -> Option<String> {
+        engine::descr(&self.coord)
+    }
+
     #[getter]
     fn evenly_sampled(&self) -> bool {
         engine::evenly_sampled(&self.coord)

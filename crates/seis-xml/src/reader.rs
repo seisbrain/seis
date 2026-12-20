@@ -629,10 +629,6 @@ impl<'a, K: Format> Xml<'a, K> {
     }
 
     /// Consume the rest of `elem` (after its start tag).
-    ///
-    /// ObsPy's ``_read_extra`` fails on a comment, a processing
-    /// instruction or an element without a namespace inside an element of
-    /// another namespace than the format's, so those are left to it.
     pub fn skip(&mut self, elem: &Elem<'_, K>) -> Result<(), K> {
         if std::mem::take(&mut self.pending_pop) {
             self.close();
@@ -640,21 +636,9 @@ impl<'a, K: Format> Xml<'a, K> {
         if elem.empty {
             return Ok(());
         }
-        let extension = !elem.own;
-        let unsupported = |at| {
-            XmlError::new(
-                K::UNSUPPORTED,
-                at,
-                "a comment, processing instruction or element without a namespace in an extension",
-            )
-        };
         let mut depth = 0usize;
         loop {
             match self.token()? {
-                Tok::Start(e) if extension && self.namespace(&e)?.is_empty() => {
-                    return Err(unsupported(e.start));
-                }
-                Tok::Node if extension => return Err(unsupported(elem.start)),
                 Tok::Start(e) if !e.empty => depth += 1,
                 Tok::End(_) if depth == 0 => return Ok(()),
                 Tok::End(_) => depth -= 1,

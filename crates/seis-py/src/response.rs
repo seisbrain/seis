@@ -1,10 +1,10 @@
 //! Bindings of instrument response evaluation and removal
 //! (``seis._seis.response``).
 //!
-//! Responses arrive as columns (see [`parse_responses`]), built by
-//! ``seis.inventory`` from ObsPy ``Response`` objects; trace data arrive
-//! as a list of arrays. Every call checks all its inputs before it computes
-//! anything. Results do not depend on the number of threads.
+//! Responses arrive as columns (see [`parse_responses`]), made by
+//! ``Document.response_columns`` of ``seis._seis.stationxml``; trace data
+//! arrive as a list of arrays. Every call checks all its inputs before it
+//! computes anything. Results do not depend on the number of threads.
 
 use numpy::ndarray::{Array2, ArrayView1, Ix1, s};
 use numpy::{
@@ -66,12 +66,13 @@ fn part<T: Copy>(values: ArrayView1<'_, T>, offs: ArrayView1<'_, i64>, s: usize)
 /// * per response: ``response_offsets`` (int64, stages of response ``i``
 ///   are ``response_offsets[i]:response_offsets[i + 1]``),
 ///   ``sensitivity`` and ``sensitivity_frequency`` (float64, NaN
-///   sensitivity: none);
+///   sensitivity: none), ``polynomial`` (the coefficients of the instrument
+///   polynomials) split by ``polynomial_offsets``;
 /// * per stage: ``kind`` (int64, see the constants), ``sequence`` (int64),
 ///   ``gain`` and ``gain_frequency`` (NaN gain: none), ``a0`` and
 ///   ``normalization_frequency`` (poles and zeros), ``input_rate`` (NaN:
-///   no decimation) and ``correction``, ``input_units`` (a sequence of
-///   ``str`` or ``None``);
+///   no decimation) and ``correction``, ``input_units`` and
+///   ``output_units`` (sequences of ``str`` or ``None``);
 /// * values: ``coefficients`` (FIR, numerators, polynomial) split by
 ///   ``coefficient_offsets``, ``denominators`` by ``denominator_offsets``,
 ///   ``zeros`` and ``poles`` (complex128) by ``zero_offsets`` and
@@ -99,15 +100,23 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
     let response_offsets = view(&response_offsets, "response_offsets")?;
     let n = offsets("response_offsets", response_offsets, n_stages)?;
     floats!(sensitivity, sensitivity_frequency; n);
+    borrow!(polynomial: f64);
+    borrow!(polynomial_offsets: i64);
+    let len = limit("the length of polynomial", polynomial.len(), MAX_ROWS)?;
+    offsets("polynomial_offsets", polynomial_offsets, len)?;
+    check_len("polynomial_offsets", polynomial_offsets.len(), n + 1)?;
     borrow!(sequence: i64);
     check_len("sequence", sequence.len(), n_stages)?;
     floats!(gain, gain_frequency, a0, normalization_frequency, input_rate, correction; n_stages);
-    let units_obj = d
-        .get_item("input_units")?
-        .ok_or_else(|| PyValueError::new_err("responses lacks the column \"input_units\""))?;
-    let units = Strings::extract(&units_obj, "input_units")?;
-    check_len("input_units", units.len(), n_stages)?;
-    let units: Vec<Unit> = units.iter().map(Unit::parse).collect();
+    let units = |name: &str| -> PyResult<Vec<Unit>> {
+        let given = d.get_item(name)?.ok_or_else(|| {
+            PyValueError::new_err(format!("responses lacks the column \"{name}\""))
+        })?;
+        let given = Strings::extract(&given, name)?;
+        check_len(name, given.len(), n_stages)?;
+        Ok(given.iter().map(Unit::parse).collect())
+    };
+    let (input_units, output_units) = (units("input_units")?, units("output_units")?);
     // Values split per stage by an offsets column.
     macro_rules! split {
         ($values:ident: $t:ty, $offs:ident) => {
@@ -182,7 +191,9 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
                 )));
             }
         };
-        let mut stage = Stage::new(sequence[s], filter).with_input_units(units[s]);
+        let mut stage = Stage::new(sequence[s], filter)
+            .with_input_units(input_units[s])
+            .with_output_units(output_units[s]);
         if !gain[s].is_nan() {
             stage = stage.with_gain(gain[s], gain_frequency[s]);
         }
@@ -201,6 +212,7 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
                 value: sensitivity[i],
                 frequency: sensitivity_frequency[i],
             }),
+            polynomial: part(polynomial, polynomial_offsets, i),
         });
     }
     Ok(out)
@@ -352,7 +364,8 @@ samples!(F64: f64, F32: f32, I64: i64, I32: i32, I16: i16);
 /// the parameters as ObsPy's (``water_level`` ``None`` for none,
 /// ``pre_filt`` four corner frequencies). Arrays are float64, float32,
 /// int64, int32 or int16, never written to; the results are new float64
-/// arrays. Returns
+/// arrays. A response whose first stage is a polynomial, or that has only
+/// that of the instrument, is evaluated on the samples as they are. Returns
 /// ``{"arrays": [...], "sensitivity_mismatch", "list_extrapolated",
 /// "polynomial_offset", "ground_motion": bool per array}``; ``names`` (one
 /// per array) name the trace in error messages.

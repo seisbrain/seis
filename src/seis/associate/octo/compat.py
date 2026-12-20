@@ -58,6 +58,7 @@ from seis.core._checks import require_columns
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
 from seis.core.select import PHASE_CODES
+from seis.inventory import Inventory
 from seis.warnings import CompatWarning, MissingStationWarning, PickSkippedWarning
 
 #: Metres per km: PyOcto's arguments are in km and km/s.
@@ -1194,11 +1195,11 @@ class OctoAssociator:
 
     def inventory_to_df(self, inventory) -> pd.DataFrame:
         """
-        The stations of an ObsPy inventory as a PyOcto station table.
+        The stations of an inventory as a PyOcto station table.
 
         Parameters
         ----------
-        inventory : obspy.Inventory
+        inventory : seis.Inventory or obspy.Inventory
             The inventory.
 
         Returns
@@ -1213,19 +1214,26 @@ class OctoAssociator:
         ValueError
             If ``crs`` is not set.
         """
-        rows = []
-        for network in inventory:
-            for station in network:
-                locs = dict.fromkeys([c.location_code for c in station] + [""])
-                rows.extend(
-                    {
-                        "id": f"{network.code}.{station.code}.{loc}",
-                        "longitude": station.longitude,
-                        "latitude": station.latitude,
-                        "elevation": station.elevation,
-                    }
-                    for loc in locs
+        if isinstance(inventory, Inventory):
+            table = inventory.stations
+            names = table["network"] + "." + table["station"]
+            place = table[["longitude", "latitude", "elevation"]].to_numpy().tolist()
+            found = zip(names, place, inventory._locations(), strict=True)
+        else:
+            found = (
+                (
+                    f"{net.code}.{sta.code}",
+                    [sta.longitude, sta.latitude, sta.elevation],
+                    [c.location_code for c in sta],
                 )
+                for net in inventory
+                for sta in net
+            )
+        rows = [
+            (f"{name}.{loc}", *place)
+            for name, place, locations in found
+            for loc in dict.fromkeys([*locations, ""])
+        ]
         df = pd.DataFrame(rows, columns=["id", "longitude", "latitude", "elevation"])
         return self.transform_stations(df)
 

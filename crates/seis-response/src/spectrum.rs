@@ -234,6 +234,7 @@ mod tests {
                 value: gain,
                 frequency: 1.0,
             }),
+            polynomial: vec![],
         }
     }
 
@@ -333,6 +334,7 @@ mod tests {
                 .with_gain(1.0, 1.0),
             ],
             sensitivity: None,
+            polynomial: vec![],
         };
         let opts = Options {
             output: Output::Default,

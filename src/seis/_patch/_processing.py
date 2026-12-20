@@ -614,11 +614,14 @@ class Processing(ABC):
         Parameters
         ----------
         inventory : seis.Inventory, obspy.Inventory, Network or list
-            The station metadata with the responses.
+            The station metadata with the responses. ObsPy's is converted on
+            each call, as far as the channels need it: before a loop, convert
+            it once with `seis.Inventory.from_obspy()`.
         output : {"VEL", "DISP", "ACC", "DEF"}
             The result: ground velocity (m/s), displacement (m) or
             acceleration (m/s²), or the response's own units. For a sensor of
-            something else, such as pressure, ``"VEL"`` is ``"DEF"``.
+            something else, such as pressure, ``"VEL"`` is ``"DEF"``. A
+            polynomial response gives the units it is for.
         water_level : float or None, default 60
             The water level of the inverse spectrum (dB), None for none.
         pre_filt : sequence of float, optional
@@ -682,7 +685,8 @@ class Processing(ABC):
         giving $\tilde H(f)$. The spectrum of the result is
         $V(f) = T(f)\,U(f)/\tilde H(f)$, with the taper $T(f)$ of `pre_filt`.
         Where $H(f) = 0$ its inverse is 0 with a water level; without one only
-        that of 0 Hz is. See
+        that of 0 Hz is. A sensor described by a polynomial has no spectrum:
+        its polynomial is applied to the samples as they are. See
         [About instrument responses](../about/inventory.qmd#method).
 
         Examples

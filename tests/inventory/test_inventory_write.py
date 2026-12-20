@@ -19,24 +19,18 @@ import pytest
 from lxml import etree
 from obspy.io.stationxml.core import validate_stationxml
 from seis._seis import stationxml as _sx
-from stationxml_helpers import FILES, infoset, read
+from stationxml_helpers import FILES, infoset, read, written
 
 import seis
 import seis.io as sio
-from seis.inventory._inventory import _view
 from seis.io import _obspy
 
 
-def _written(inv, **kwargs) -> bytes:
+def _by_obspy(inv) -> bytes:
+    """The file ObsPy's writer writes."""
     buf = io.BytesIO()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        inv.write(buf, format="STATIONXML", **kwargs)
+    inv.write(buf, format="STATIONXML")
     return buf.getvalue()
-
-
-def _lazy(inv) -> bool:
-    return _view(inv) is not None
 
 
 def _valid(data: bytes) -> bool:
@@ -69,39 +63,32 @@ class TestObsPyFiles:
 
     def test_whole(self, path):
         data = path.read_bytes()
-        inv = read(data, seis.read_inventory)
-        if not _lazy(inv):
-            pytest.skip("read by ObsPy")
-        ours = _written(inv)
-        assert _lazy(inv)
+        ours = written(read(data, seis.read_inventory))
         # ObsPy reads the same inventory as from the file.
         _assert_same(read(ours), read(data))
         # A valid file stays valid.
         if _valid(data):
             assert _valid(ours)
         # Written again, the same file.
-        assert _written(read(ours, seis.read_inventory)) == ours
+        assert written(read(ours, seis.read_inventory)) == ours
 
     def test_selections(self, path):
         data = path.read_bytes()
-        inv = read(data, seis.read_inventory)
-        if not _lazy(inv):
-            pytest.skip("read by ObsPy")
-        original = read(data)
+        inv, original = read(data, seis.read_inventory), read(data)
         for choice in (
             {"channel": "*Z"},
             {"station": "[A-M]*"},
             {"network": "no such"},
-            {"starttime": obspy.UTCDateTime(2010, 1, 1), "keep_empty": True},
+            {"starttime": obspy.UTCDateTime(2010, 1, 1)},
         ):
+            part = inv.select(**choice)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                part = inv.select(**choice)
                 want = original.select(**choice)
-            table = seis.core.channel_table(part)
-            pd.testing.assert_frame_equal(table, seis.core.channel_table(want))
-            _assert_same(read(_written(part)), want)
-            assert _lazy(part)
+            pd.testing.assert_frame_equal(
+                seis.core.channel_table(part), seis.core.channel_table(want)
+            )
+            _assert_same(read(written(part)), want)
 
 
 def test_keeps_what_obspy_has_no_place_for():
@@ -121,7 +108,7 @@ def test_keeps_what_obspy_has_no_place_for():
     </Station>
   </Network>
 </FDSNStationXML>"""
-    ours = _written(seis.read_inventory(data))
+    ours = written(seis.read_inventory(data))
     assert "<Source>J\xf6rg</Source>".encode() in ours
     for text in (b"stylesheet", b"exported", b"1.50", b'x:flag="1"', b"kept <x:b/>"):
         assert text in ours
@@ -147,60 +134,11 @@ def test_orders_elements_as_the_schema(version):
         if root.get("schemaVersion") != version or not _valid(data):
             continue
         _shuffle(root, random.Random(checked))
-        shuffled = etree.tostring(root)
-        inv = read(shuffled, seis.read_inventory)
-        if not _lazy(inv):
-            continue
-        ours = _written(inv)
+        ours = written(read(etree.tostring(root), seis.read_inventory))
         assert _valid(ours)
         _assert_same(read(ours), read(data))
         checked += 1
     assert checked >= 2
-
-
-def test_reading_does_not_change_the_file():
-    """Coordinates, the channel table and selections are taken from the
-    document: no ObsPy object is made that would leave the file to ObsPy."""
-    inv = seis.read_inventory(TWO)
-    time = obspy.UTCDateTime(2020, 1, 1)
-    assert inv.get_coordinates("N.A.00.HHZ", time)["elevation"] == 3.0
-    assert inv.get_orientation("N.A.00.HHZ", time) == {"azimuth": None, "dip": None}
-    assert inv.get_channel_metadata("N.A.00.HHN")["local_depth"] == 0.0
-    assert len(seis.core.channel_table(inv)) == 2
-    assert len(seis.core.station_table(inv.select(channel="HHN"))) == 1
-    assert _written(inv) == _written(seis.read_inventory(TWO))
-    assert b"kept" in _written(inv)
-
-
-def test_changed_inventories_are_written_by_obspy():
-    inv = seis.read_inventory(TWO)
-    inv.source = "me"
-    assert read(_written(inv)).source == "me"
-    inv = seis.read_inventory(TWO)
-    inv[0].code = "QQ"
-    assert read(_written(inv))[0].code == "QQ"
-    # (Equal to the date in the file, at its precision.)
-    for created in (obspy.UTCDateTime(2020, 1, 1, precision=0), "2020-01-01"):
-        inv = seis.read_inventory(TWO.replace(b"00:00:00", b"00:00:00.1234"))
-        inv.created = created
-        assert f"<Created>{created}</Created>".encode() in _written(inv)
-    # A channel handed out, in the inventory and in selections with it only.
-    inv = seis.read_inventory(TWO)
-    response = inv.get_response("N.A.00.HHZ", obspy.UTCDateTime(2020, 1, 1))
-    response.instrument_sensitivity.value = 7.0
-    assert b"kept" in _written(inv.select(channel="HHN"))
-    for changed in (inv.select(channel="HHZ"), inv):
-        out = read(_written(changed))
-        assert out[0][0][0].response.instrument_sensitivity.value == 7.0
-    # (Lookups and tables read that object.)
-    changed[0][0][0].latitude = 5.0
-    assert inv.get_coordinates("N.A.00.HHZ")["latitude"] == 5.0
-    assert seis.core.channel_table(inv)["latitude"].tolist() == [5.0, 1.0]
-    # Options are ObsPy's.
-    inv = seis.read_inventory(TWO)
-    assert b"<Channel" not in _written(inv, level="station")
-    with pytest.raises(TypeError, match="not int"):
-        seis.read_inventory(TWO).write(7, format="stationxml")
 
 
 def _channel(code: str) -> str:
@@ -225,21 +163,25 @@ TWO = (
 
 def test_files(tmp_path):
     inv = seis.read_inventory(TWO)
-    by_obspy = seis.read_inventory(TWO)
-    assert len(by_obspy.networks) == 1  # (its ObsPy objects are built)
-    for which in (inv, by_obspy):
-        for name in ("a.xml", "a.xml.gz", "a.xml.bz2", "a.xml.xz", "a.xml.zst"):
-            path = tmp_path / name
-            which.write(path, format="stationxml")
-            assert path.read_bytes().startswith(b"<?xml") == (name == "a.xml")
-            packed = path.read_bytes()
-            for source in (path, str(path), packed, io.BytesIO(packed)):
-                got = seis.read_inventory(source, _strict=True)
-                assert got == seis.read_inventory(TWO)
+    for name in ("a.xml", "a.xml.gz", "a.xml.bz2", "a.xml.xz", "a.xml.zst"):
+        path = tmp_path / name
+        inv.write(path)
+        packed = path.read_bytes()
+        assert packed.startswith(b"<?xml") == (name == "a.xml")
+        for source in (path, str(path), packed, io.BytesIO(packed)):
+            assert seis.read_inventory(source) == inv
     sio.write_stations(inv.select(channel="HHN"), tmp_path / "b.xml")
     assert (tmp_path / "b.xml").read_bytes().count(b"kept") == 1
-    copy = pickle.loads(pickle.dumps(inv))
-    assert _written(copy) == _written(seis.read_inventory(TWO))
+    assert written(pickle.loads(pickle.dumps(inv))) == written(inv)
+    with pytest.raises(TypeError, match="not int"):
+        inv.write(7)
+
+
+def test_inventories_of_obspys(tmp_path):
+    """Written by ObsPy."""
+    inv = read(TWO)
+    sio.write_stations(inv, tmp_path / "a.xml")
+    assert (tmp_path / "a.xml").read_bytes() == _by_obspy(inv)
 
 
 def _table() -> pd.DataFrame:
@@ -272,7 +214,7 @@ def test_tables_as_obspy_writes_them():
     assert _valid(ours)
     inv = read(ours)
     assert inv.module == f"seis {seis.__version__}" and inv.source == "seis"
-    assert _written(inv) == ours
+    assert _by_obspy(inv) == ours
     assert [n.code for n in inv] == ["XX", "YY", "Y&"]
     assert [len(s) for n in inv for s in n] == [3, 0, 1]
     at = [(s.latitude, s.longitude, s.elevation) for n in inv for s in n]

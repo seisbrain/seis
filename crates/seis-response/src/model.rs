@@ -168,6 +168,8 @@ pub struct Stage {
     pub decimation: Option<Decimation>,
     /// The unit of the stage's input.
     pub input_units: Unit,
+    /// The unit of the stage's output.
+    pub output_units: Unit,
 }
 
 /// An instrument response: its stages and overall sensitivity.
@@ -177,6 +179,10 @@ pub struct Response {
     pub stages: Vec<Stage>,
     /// The overall sensitivity, if given.
     pub sensitivity: Option<Sensitivity>,
+    /// The coefficients of the polynomial of the whole instrument (StationXML
+    /// ``InstrumentPolynomial``), in ascending order; empty without one. Used
+    /// where there are no stages.
+    pub polynomial: Vec<f64>,
 }
 
 impl Stage {
@@ -190,6 +196,7 @@ impl Stage {
             gain: None,
             decimation: None,
             input_units: Unit::default(),
+            output_units: Unit::default(),
         }
     }
 
@@ -215,6 +222,13 @@ impl Stage {
     #[must_use]
     pub fn with_input_units(mut self, unit: Unit) -> Self {
         self.input_units = unit;
+        self
+    }
+
+    /// This stage with output unit `unit`.
+    #[must_use]
+    pub fn with_output_units(mut self, unit: Unit) -> Self {
+        self.output_units = unit;
         self
     }
 }

@@ -119,7 +119,7 @@ def test_readers_take_any_bytes(kind, data, choice):
     formats = _formats_of(kind)
     fmt = formats[choice % len(formats)]
     if fmt in ("stationxml",) and not data.lstrip().startswith(b"<"):
-        fmt = None  # (seis.read_inventory hands non-XML to ObsPy's detection)
+        fmt = None  # (any of ObsPy's formats)
     _call(READERS[kind], data, fmt)
 
 

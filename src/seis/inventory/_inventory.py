@@ -1,940 +1,1031 @@
-"""A lazy ObsPy ``Inventory`` read by seis's StationXML reader (Rust).
+"""
+Inventories.
 
-`read_inventory()` reads FDSN StationXML in Rust and returns an
-`Inventory` (an ``obspy.Inventory`` subclass) that holds the parsed
-document instead of ObsPy objects. ObsPy's objects are built, with ObsPy's
-own reader functions on the XML of each part, when they are first needed:
-any use of ``networks`` (iterating, indexing, ``plot``, comparing, ...).
-Until then ``len``, ``str``, ``get_contents``, ``select``,
-``get_response``, ``get_channel_metadata`` (and
-``get_coordinates``/``get_orientation``), ``seis.core.channel_table``,
-``write``, ``copy``, ``deepcopy`` and pickling work on the document, and
-``remove_response`` evaluates the responses directly from it.
-
-Mutation: once an inventory has built its networks, they are the truth,
-as in ObsPy. Before, the only ObsPy objects handed out are channels and
-their responses (``get_response``), which are shared by every selection
-of the same document, as ObsPy's ``select`` shares channels; lookups and
-selections use those channel objects as they are, so changes to them are
-seen (and ObsPy writes the inventory, as they may have been changed).
-Network and station objects are built per inventory (``select``
-makes new ones, as ObsPy's ``select`` makes shallow copies).
-
-Documents the reader does not read exactly as ObsPy would (other formats,
-encodings, values ObsPy warns about, see ``crates/seis-stationxml``) are
-read by ObsPy, whose result is returned as a seis `Inventory`.
+An `Inventory` is the text of a StationXML file, parsed in Rust, and the
+networks, stations and channels of it that are kept. Its contents are tables,
+its responses are evaluated from the text, and `Inventory.write()` writes
+everything the text has. ObsPy is imported for `Inventory.to_obspy()` and
+`Inventory.from_obspy()`, and for files seis's reader leaves to it.
 """
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import fnmatch
-import functools
-import glob
 import io
-import sys
-import threading
-import types
+import os
 import warnings
-from collections.abc import Generator, Sequence
-from pathlib import PurePath
-from typing import Any
+from collections.abc import Iterable
+from typing import Any, NoReturn
 
 import numpy as np
-import obspy
 import pandas as pd
-from lxml import etree  # ty: ignore[missing-module-member]
-from obspy import UTCDateTime
-from obspy.core.inventory import Channel, Network, Station
-from obspy.core.inventory.util import BaseNode
-from obspy.core.util.deprecation_helpers import ObsPyDeprecationWarning
-from obspy.geodetics import inside_geobounds
-from obspy.io.stationxml import core as _sxml
 
-from seis.io._source import compression_of, decompress, write_bytes
-from seis.io.stationxml import (
-    document_frames,
-    document_table,
-    parse_document,
-    warn_dropped,
+from seis._seis import response as _rs
+from seis.citations import cite
+from seis.core._keys import is_inventory, keys
+from seis.core.stations import CHANNEL_COLUMNS, _bounds, split_positions
+from seis.core.times import MAX_SECONDS, _scalar_ns
+from seis.inventory import _diagnostics
+from seis.io import stationxml
+from seis.io._obspy import require
+from seis.io._source import open_source, write_bytes
+
+__all__ = ["Inventory", "Response", "inventories", "read_inventory"]
+
+_KINDS = ("networks", "stations", "channels")
+_POSITION = ["latitude", "longitude", "elevation", "depth"]
+_STATION_COLUMNS = [
+    *("network", "station", "site", "latitude", "longitude", "elevation"),
+    *("start_date", "end_date"),
+]
+#: Dates are compared in whole microseconds since 1970, as ObsPy compares
+#: them, which hold any year; open ones are these.
+_OPEN = {"start_date": np.iinfo(np.int64).min, "end_date": np.iinfo(np.int64).max}
+
+#: The codes that name a row of each kind.
+_CODES = {
+    "networks": ["network"],
+    "stations": ["network", "station"],
+    "channels": ["network", "station", "location", "channel"],
+}
+
+#: What ObsPy's inventories have and seis's do not, for an error that helps.
+_OBSPY_NAMES = frozenset(
+    {"networks", "get_contents", "plot", "plot_response", "extend", "remove", "copy"}
+)
+_INSTEAD = (
+    ": its tables are inventory.stations and inventory.channels, and "
+    "inventory.to_obspy() gives ObsPy's object"
 )
 
-__all__ = ["Inventory", "read_inventory"]
-
-_NAMESPACE = "{http://www.fdsn.org/xml/station/1}"
-_READABLE = ("1.0", "1.1", "1.2")
-
-
-def _ns(tag: str) -> str:
-    return _NAMESPACE + tag
-
-
-def _utc(ns: int | None) -> UTCDateTime | None:
-    return None if ns is None else UTCDateTime(ns=ns)
-
-
-def _exact(time) -> tuple:
-    """What ``str`` of a date is made of (``UTCDateTime`` compares rounded);
-    of anything else, nothing."""
-    return getattr(time, "_ns", None), getattr(time, "precision", None)
-
-
-class _Epoch:
-    """A network, station or channel as ObsPy's ``select`` reads it
-    (``is_active``, ``inside_geobounds``, codes and sampling rate)."""
-
-    def __init__(self, start, end, latitude=None, longitude=None):
-        self.start_date = start
-        self.end_date = end
-        self.latitude = latitude
-        self.longitude = longitude
-        self.location_code = ""
-        self.code = ""
-        self.sample_rate: float | None = None
-
-    def is_active(self, **kwargs) -> bool:
-        node: Any = self
-        return BaseNode.is_active(node, **kwargs)
+#: The columns of `Response.stages`: text, numbers, and arrays with the type of
+#: their values.
+_STAGE_TEXT = [
+    *("kind", "transfer_function", "symmetry", "input_units", "output_units"),
+]
+_STAGE_NUMBERS = [
+    *("gain", "gain_frequency", "input_sampling_rate"),
+    *("decimation_factor", "decimation_offset"),
+    *("decimation_delay", "decimation_correction"),
+    *("normalization_factor", "normalization_frequency"),
+]
+_STAGE_ARRAYS = {
+    "zeros": np.complex128,
+    "poles": np.complex128,
+    "coefficients": np.float64,
+    "denominators": np.float64,
+    "list_frequency": np.float64,
+    "list_amplitude": np.float64,
+    "list_phase": np.float64,
+}
 
 
-class RustResponse:
-    """The response of channel ``index`` of ``source``, evaluated from the
-    document (``remove_response``); only for responses the reader compiles
-    exactly as seis compiles ObsPy's (see ``compile.rs``)."""
+class _Immutable:
+    """Objects whose attributes are set once, by `_set()`."""
 
-    __slots__ = ("index", "source")
+    __slots__ = ()
 
-    def __init__(self, source: _Source, index: int):
-        self.source = source
-        self.index = index
+    def _set(self, **values) -> None:
+        for name, value in values.items():
+            object.__setattr__(self, name, value)
 
-    def sensitivity(self) -> tuple[float | None, str | None]:
-        """The overall sensitivity and its input units (each ``None`` where
-        the file gives none)."""
-        return self.source.doc.sensitivity(self.index)
-
-
-class _Source:
-    """A parsed document: the Rust ``Document``, its columns, and the
-    channel objects handed out (shared by every view of the document).
-    Objects are built under ``lock``, so that threads share them."""
-
-    def __init__(self, data: bytes):
-        self.doc = parse_document(data)
-        self.channels: dict[int, Channel] = {}
-        self.lock = threading.RLock()
-        self._rust: dict[int, RustResponse] = {}
-        self._stations: dict[tuple, list[int]] | None = None
-        self._columns()
-
-    def _columns(self) -> None:
-        cols = self.doc.columns()
-        net, sta, cha = cols["networks"], cols["stations"], cols["channels"]
-        self.version = self.doc.version
-        self.net_code = net["code"].to_pylist()
-        self.net_time = (net["start"], net["end"])
-        self.net_stations = list(
-            zip(net["station_start"].tolist(), net["station_end"].tolist(), strict=True)
+    def __setattr__(self, name: str, value: object) -> NoReturn:
+        raise AttributeError(
+            f"{type(self).__name__} objects are immutable: cannot set {name!r}"
         )
-        self.sta_code = sta["code"].to_pylist()
-        self.sta_site = sta["site_name"]
-        self.sta_time = (sta["start"], sta["end"])
-        self.sta_position = (sta["latitude"].tolist(), sta["longitude"].tolist())
-        self.sta_network = sta["network"].tolist()
-        self.sta_channels = list(
-            zip(sta["channel_start"].tolist(), sta["channel_end"].tolist(), strict=True)
+
+    def __delattr__(self, name: str) -> NoReturn:
+        raise AttributeError(
+            f"{type(self).__name__} objects are immutable: cannot delete {name!r}"
         )
-        self.cha_code = cha["code"].to_pylist()
-        self.cha_location = cha["location"].to_pylist()
-        self.cha_time = (cha["start"], cha["end"])
-        self.cha_position = (cha["latitude"].tolist(), cha["longitude"].tolist())
-        self.cha_numbers = {
-            k: cha[k]
-            for k in ("latitude", "longitude", "elevation", "depth", "azimuth", "dip")
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo: dict):
+        return self
+
+
+class _Contents(_Immutable):
+    """A parsed file and its tables, shared by every selection of it."""
+
+    __slots__ = ("doc", "epochs", "frames")
+
+    def __init__(self, doc):
+        frames = stationxml.document_frames(doc)
+        epochs = {
+            kind: tuple(
+                np.array(
+                    [always if t is None else _microseconds(t.ns) for t in frame[name]],
+                    dtype=np.int64,
+                )
+                for name, always in _OPEN.items()
+            )
+            for kind, frame in frames.items()
         }
-        self.cha_rate = cha["sample_rate"].tolist()
-        self.cha_station = cha["station"].tolist()
-        self.compilable = cha["compilable"].tolist()
-        self._utc: dict[str, tuple[list, list]] = {}
-
-    @functools.cached_property
-    def frames(self) -> dict[str, pd.DataFrame]:
-        """The tables of the document (see `document_frames()`)."""
-        return document_frames(self.doc)
-
-    # -- pickling and copying: the bytes, not the objects ------------------
-
-    def __getstate__(self) -> dict:
-        return {"data": self.doc.data, "channels": self.channels}
-
-    def __setstate__(self, state: dict) -> None:
-        self.__init__(state["data"])
-        self.channels = state["channels"]
-
-    def __deepcopy__(self, memo: dict) -> _Source:
-        new = object.__new__(_Source)
-        new.__dict__.update(self.__dict__)
-        memo[id(self)] = new
-        # (The document is not changed after reading: it is shared.)
-        new.lock = threading.RLock()
-        new._rust = {}
-        with self.lock:
-            new.channels = copy.deepcopy(self.channels, memo)
-        return new
-
-    # -- dates as UTCDateTime ----------------------------------------------
-
-    def utc(self, kind: str) -> tuple[list, list]:
-        """Start and end dates of ``kind`` (``"net"``, ``"sta"``,
-        ``"cha"``) as ``UTCDateTime`` (or ``None``), built once."""
-        if kind not in self._utc:
-            start, end = getattr(self, kind + "_time")
-            self._utc[kind] = ([_utc(t) for t in start], [_utc(t) for t in end])
-        return self._utc[kind]
-
-    # -- ObsPy objects -----------------------------------------------------
-
-    @contextlib.contextmanager
-    def reading(self) -> Generator[None]:
-        """ObsPy's warning filter of ``_read_stationxml``."""
-        with warnings.catch_warnings():
-            if self.version == "1.0":
-                warnings.filterwarnings(
-                    "ignore",
-                    "Setting Numerator/Denominator with a unit is deprecated.",
-                    ObsPyDeprecationWarning,
-                )
-            yield
-
-    def element(self, kind: str, index: int):
-        """The lxml element of part ``index`` of ``kind``, inside its
-        ancestors' start tags (for their namespace declarations)."""
-        el = etree.fromstring(self.doc.fragment(kind, index))
-        for _ in range({"root": 0, "network": 1, "station": 2, "channel": 3}[kind]):
-            el = el[0]
-        return el
-
-    def network(self, index: int) -> Network:
-        """A new ``Network`` object of network ``index`` (no stations)."""
-        with self.reading():
-            return _sxml._read_network(self.element("network", index), _ns, "network")
-
-    def station(self, index: int) -> Station:
-        """A new ``Station`` object of station ``index`` (no channels)."""
-        with self.reading():
-            return _sxml._read_station(self.element("station", index), _ns, "station")
-
-    def channel(self, index: int) -> Channel:
-        """The ``Channel`` object of channel ``index``, built once."""
-        cha = self.channels.get(index)
-        if cha is None:
-            with self.lock:
-                cha = self.channels.get(index)
-                if cha is None:
-                    with self.reading():
-                        cha = _sxml._read_channel(
-                            self.element("channel", index), _ns, "response"
-                        )
-                    self.channels[index] = cha
-        return cha
-
-    def numbers(self, index: int) -> Any:
-        """Channel ``index`` as ObsPy's ``get_channel_metadata`` reads it:
-        its object if it was handed out, else its codes, dates and numbers
-        (no ObsPy object is made, which could be changed)."""
-        if index in self.channels:
-            return self.channels[index]
-        start, end = self.utc("cha")
-        values = {k: float(v[index]) for k, v in self.cha_numbers.items()}
-        return _Node(
-            code=self.cha_code[index],
-            location_code=self.cha_location[index],
-            start_date=start[index],
-            end_date=end[index],
-            **{k: None if np.isnan(v) else v for k, v in values.items()},
-        )
-
-    def header(self) -> dict:
-        """The attributes ObsPy's reader gives the inventory itself."""
-        root = self.element("root", 0)
-        inv = obspy.Inventory(
-            networks=[],
-            source=root.find(_ns("Source")).text,
-            sender=_sxml._tag2obj(root, _ns("Sender"), str),
-            created=UTCDateTime(root.find(_ns("Created")).text),
-            module=_sxml._tag2obj(root, _ns("Module"), str),
-            module_uri=_sxml._tag2obj(root, _ns("ModuleURI"), str),
-        )
-        _sxml._read_extra(root, inv)
-        state = dict(inv.__dict__)
-        del state["_networks"]
-        return state
-
-    # -- channels as lookups see them --------------------------------------
-
-    def codes(self, c: int) -> tuple[str, str, str, str]:
-        """The SEED id of channel ``c`` (a handed-out channel's own codes)."""
-        s = self.cha_station[c]
-        cha = self.channels.get(c)
-        loc, code = (
-            (cha.location_code, cha.code)
-            if cha is not None
-            else (self.cha_location[c], self.cha_code[c])
-        )
-        return (self.net_code[self.sta_network[s]], self.sta_code[s], loc, code)
-
-    def handed_with(self, key: tuple) -> list[int]:
-        """The handed-out channels with the SEED id ``key`` (by their
-        objects' codes), in document order."""
-        if self._stations is None:
-            stations: dict[tuple, list[int]] = {}
-            for s, code in enumerate(self.sta_code):
-                net = self.net_code[self.sta_network[s]]
-                stations.setdefault((net, code), []).append(s)
-            self._stations = stations
-        net, sta, loc, code = key
-        return [
-            c
-            for s in self._stations.get((net, sta), ())
-            for c in range(*self.sta_channels[s])
-            if (cha := self.channels.get(c)) is not None
-            and cha.code == code
-            and cha.location_code == loc
-        ]
-
-    def response(self, c: int) -> Any:
-        """What ``remove_response`` evaluates for channel ``c``: the
-        handed-out channel's response, the document's, or ObsPy's."""
-        cha = self.channels.get(c)
-        if cha is not None:
-            return cha.response
-        if self.compilable[c]:
-            # (One object per channel, so that a stream of one channel
-            # compiles it once.)
-            if c not in self._rust:
-                self._rust[c] = RustResponse(self, c)
-            return self._rust[c]
-        return self.channel(c).response
+        self._set(doc=doc, frames=frames, epochs=epochs)
 
 
-class _View:
-    """The networks, stations and channels of an inventory: ``tree`` is
-    ``((network, ((station, (channel, ...)), ...)), ...)`` (indices into
-    the document), or ``None`` for the whole document."""
-
-    def __init__(self, source: _Source, tree: tuple | None = None):
-        self.source = source
-        self._tree = tree
-        self._members: set | None = None
-        self.networks: list | None = None
-
-    def tree(self) -> tuple:
-        if self._tree is None:
-            src = self.source
-            self._tree = tuple(
-                (
-                    n,
-                    tuple(
-                        (s, tuple(range(*src.sta_channels[s])))
-                        for s in range(*src.net_stations[n])
-                    ),
-                )
-                for n in range(len(src.net_code))
-            )
-            self._members = None
-        return self._tree
-
-    def members(self) -> set | None:
-        """The channels of the view (``None``: all of the document)."""
-        if self._members is None and self._tree is not None:
-            self._members = {c for _, sts in self._tree for _, cs in sts for c in cs}
-        return self._members
-
-    def materialize(self) -> list:
-        """The ObsPy networks, built once (shared by shallow copies)."""
-        with self.source.lock:
-            return self._materialize()
-
-    def _materialize(self) -> list:
-        if self.networks is None:
-            src = self.source
-            networks = []
-            for n, stations in self.tree():
-                net = src.network(n)
-                built = []
-                for s, channels in stations:
-                    sta = src.station(s)
-                    sta.channels = [src.channel(c) for c in channels]
-                    built.append(sta)
-                net.stations = built
-                networks.append(net)
-            self.networks = networks
-        return self.networks
-
-    # -- the parts of the document -------------------------------------------
-
-    def unchanged(self) -> bool:
-        """Whether no channel of the view was handed out (and so may have
-        been changed)."""
-        members, handed = self.members(), self.source.channels
-        return not handed or (members is not None and members.isdisjoint(handed))
-
-    def kept(self) -> tuple[np.ndarray, ...]:
-        """The indices of the networks, stations and channels of the view,
-        as the Rust document takes them."""
-        tree = self.tree()
-        kept = (
-            [n for n, _ in tree],
-            [s for _, stations in tree for s, _ in stations],
-            [c for _, stations in tree for _, channels in stations for c in channels],
-        )
-        return tuple(np.array(k, dtype=np.int64) for k in kept)
-
-    # -- lookups -------------------------------------------------------------
-
-    def candidates(self, seed_id: str, channel) -> Any:
-        """What ObsPy's lookups read of an inventory to find the channels with
-        the SEED id ``seed_id``, in inventory order: ``channel(c)`` for
-        channel ``c``, inside its networks and stations (``_Node``)."""
-        src = self.source
-        net, sta, loc, cha = seed_id.split(".")
-        wanted = self._with_codes((net, sta, loc, cha))
-        net_start, net_end = src.utc("net")
-        sta_start, sta_end = src.utc("sta")
-        networks = []
-        for n, stations in self.tree():
-            if src.net_code[n] != net:
-                continue
-            kept = []
-            for s, channels in stations:
-                if src.sta_code[s] != sta:
-                    continue
-                found = [channel(c) for c in channels if c in wanted]
-                station = _Node(code=sta, start_date=sta_start[s],
-                                end_date=sta_end[s], channels=found)  # fmt: skip
-                kept.append(station)
-            networks.append(
-                _Node(
-                    code=net,
-                    start_date=net_start[n],
-                    end_date=net_end[n],
-                    stations=kept,
-                )
-            )
-        return types.SimpleNamespace(networks=networks)
-
-    def finder(self, channels: Sequence[Any]):
-        """``find(i, key, t)``: the responses matching channel ``i`` (SEED id
-        ``key``, start ``t``) in inventory order, as ``resolve`` in
-        ``seis.inventory._compile`` matches them."""
-        src = self.source
-        coded = [i for i, one in enumerate(channels) if one.id.count(".") == 3]
-        res = src.doc.lookup(
-            [channels[i].id for i in coded], [channels[i].start._ns for i in coded]
-        )
-        flat, offsets = res["channels"].tolist(), res["offsets"].tolist()
-        members = self.members()
-        rows = {
-            i: [
-                c
-                for c in flat[offsets[k] : offsets[k + 1]]
-                if (members is None or c in members) and c not in src.channels
-            ]
-            for k, i in enumerate(coded)
-        }
-
-        def matches(cha, t) -> bool:
-            return cha.response is not None and (
-                (cha.start_date is None or cha.start_date <= t)
-                and (cha.end_date is None or cha.end_date >= t)
-            )
-
-        def find(i: int, key: tuple, t) -> list:
-            if i not in rows:  # (a code with a dot in it)
-                return []
-            # (Channels handed out since are matched by their objects.)
-            handed = [
-                c
-                for c in src.handed_with(key)
-                if (members is None or c in members) and matches(src.channels[c], t)
-            ]
-            found = sorted({c for c in rows[i] if c not in src.channels} | {*handed})
-            return [src.response(c) for c in found]
-
-        return find
-
-    def _with_codes(self, key: tuple) -> set:
-        """The channels of the view with the SEED id ``key`` (a handed-out
-        channel by its object's codes)."""
-        src = self.source
-        rust = src.doc.lookup([".".join(key)])["channels"].tolist()
-        found = {c for c in rust if c not in src.channels}
-        found.update(src.handed_with(key))
-        members = self.members()
-        return found if members is None else found & members
-
-
-class _Node(types.SimpleNamespace):
-    """A network or station as ObsPy's ``Network.get_response`` and
-    ``get_channel_metadata`` read it (codes, dates and children; a
-    channel's coordinates cannot be ``None``, so the station's are not
-    read)."""
-
-    get_response = Network.get_response
-    get_channel_metadata = Network.get_channel_metadata
-
-
-def _view(inv: Inventory) -> _View | None:
-    """The inventory's document view, or ``None`` once it has networks
-    (built by it or by a shallow copy sharing the view, whose networks it
-    then shares, as shallow copies of ObsPy's inventories share theirs)."""
-    d = inv.__dict__
-    view = d.get("_lazy")
-    if view is not None and view.networks is not None:
-        d["_networks"] = view.networks
-        d.pop("_lazy", None)
-        return None
-    return view
-
-
-def _obspy_caller() -> bool:
-    """Whether the method calling this was called from ObsPy's own code,
-    which expects ObsPy's change in place."""
-    name = sys._getframe(2).f_globals.get("__name__", "")
-    return name == "obspy" or name.startswith("obspy.")
-
-
-class Inventory(obspy.Inventory):
+class Response(_Immutable):
     """
-    An `obspy.Inventory` whose networks may not be built yet.
+    The instrument response of a channel, as its file gives it.
 
-    See `read_inventory()`. It is an `obspy.Inventory` in every respect; built
-    from networks, it is an ordinary one, and it takes the constructor
-    arguments of `obspy.Inventory`.
+    Immutable. Made by `Inventory.get_response()`.
     """
+
+    __slots__ = ("_inventory", "_parts")
+
+    _inventory: Inventory
+    _parts: dict[str, Any]
+
+    def __init__(self, *_args, **_kwargs):
+        raise TypeError("a Response is made by Inventory.get_response()")
+
+    @classmethod
+    def _of(cls, inventory: Inventory) -> Response:
+        """The response of an inventory of one channel that has one."""
+        self = object.__new__(cls)
+        parts = inventory._contents.doc.response(int(inventory._kept[2][0]))
+        self._set(_inventory=inventory, _parts=parts)
+        return self
+
+    def __reduce__(self):
+        return Response._of, (self._inventory,)
+
+    def __repr__(self) -> str:
+        return f"<Response of {self.seed_id}: {len(self._parts['stages'])} stages>"
 
     @property
-    def networks(self) -> list:
-        d = self.__dict__
-        if "_networks" not in d:
-            # (The view stays until its networks are built, for other
-            # threads and if building them fails.)
-            d["_networks"] = d["_lazy"].materialize()
-            d.pop("_lazy", None)
-        return d["_networks"]
+    def seed_id(self) -> str:
+        """The channel's ``network.station.location.channel``."""
+        contents, kept = self._inventory._contents, self._inventory._kept
+        row = contents.frames["channels"].iloc[kept[2][0]]
+        return ".".join(row[_CODES["channels"]])
 
-    @networks.setter
-    def networks(self, value) -> None:
-        obspy.Inventory.networks.fset(self, value)
-        self.__dict__.pop("_lazy", None)
+    @property
+    def sensitivity(self) -> float | None:
+        """The overall sensitivity the file gives: `output_units` per unit of
+        `input_units`, at `sensitivity_frequency`; None without one."""
+        return self._parts["sensitivity"]
 
-    def __len__(self) -> int:
-        view = _view(self)
-        return super().__len__() if view is None else len(view.tree())
+    @property
+    def sensitivity_frequency(self) -> float | None:
+        """The frequency of `sensitivity` (Hz); None if the file has none."""
+        return self._parts["sensitivity_frequency"]
 
-    # ObsPy's methods that add networks to the inventory return a new one,
-    # as seis objects are immutable (ObsPy's own code still gets its change
-    # in place).
+    @property
+    def input_units(self) -> str | None:
+        """The units the first stage takes, as the file names them
+        (``"M/S"``); None if it does not."""
+        return self._parts["input_units"]
 
-    def _new(self) -> Inventory:
-        """A copy of this inventory with its own list of networks (the
-        networks themselves shared)."""
-        new = copy.copy(self)
-        new.networks = list(self.networks)
-        return new
+    @property
+    def output_units(self) -> str | None:
+        """The units the last stage gives, as the file names them
+        (``"COUNTS"``); None if it does not."""
+        return self._parts["output_units"]
 
-    def __iadd__(self, other):
-        if _obspy_caller():
-            return super().__iadd__(other)
-        return obspy.Inventory.__iadd__(self._new(), other)
-
-    def __add__(self, other):
-        return obspy.Inventory.__iadd__(self._new(), other)
-
-    def extend(self, network_list):
+    @property
+    def stages(self) -> pd.DataFrame:
         """
-        Return a new inventory with more networks.
+        The stages, one row each by their numbers, as the file gives them.
 
-        Unlike ObsPy's, it does not change this inventory. See
-        `obspy.core.inventory.inventory.Inventory.extend()`.
+        - ``kind``: ``"poles_zeros"``, ``"coefficients"``, ``"fir"``,
+          ``"response_list"``, ``"polynomial"`` or ``"gain"`` (a gain alone);
+        - ``transfer_function`` of poles and zeros and of coefficients, in the
+          words of StationXML (``"LAPLACE (RADIANS/SECOND)"``), and
+          ``symmetry`` of FIR filters (``"NONE"``, ``"ODD"``, ``"EVEN"``);
+        - ``input_units`` and ``output_units``;
+        - ``gain`` at ``gain_frequency`` (Hz);
+        - ``input_sampling_rate`` (Hz), ``decimation_factor``,
+          ``decimation_offset`` (samples), ``decimation_delay`` and
+          ``decimation_correction`` (s);
+        - ``normalization_factor`` at ``normalization_frequency`` (in the
+          units of the transfer function) of poles and zeros;
+        - arrays: ``zeros``, ``poles``, ``coefficients`` (numerators of
+          coefficients, FIR and polynomial stages), ``denominators``, and
+          ``list_frequency`` (Hz), ``list_amplitude`` and ``list_phase``
+          (degrees) of response lists.
+
+        What a stage does not have is NaN, and an empty array.
+        """
+        stages = self._parts["stages"]
+        table = pd.DataFrame(index=pd.Index([s["stage"] for s in stages], name="stage"))
+        for name in _STAGE_TEXT:
+            table[name] = np.array([s.get(name) for s in stages], dtype=object)
+            table[name] = table[name].astype("str")
+        for name in _STAGE_NUMBERS:
+            table[name] = np.array([s.get(name) for s in stages], dtype=np.float64)
+        for name, dtype in _STAGE_ARRAYS.items():
+            empty = np.empty(0, dtype=dtype)
+            parts = [s.get(name, empty).copy() for s in stages]
+            table[name] = pd.Series(parts, index=table.index, dtype=object)
+        return table
+
+    @cite("beyreuther2010", "megies2011", "krischer2015")
+    def spectrum(
+        self,
+        frequencies,
+        *,
+        output: str = "VEL",
+        start_stage: int | None = None,
+        end_stage: int | None = None,
+    ) -> np.ndarray:
+        """
+        The complex response at given frequencies.
 
         Parameters
         ----------
-        network_list : obspy.Inventory or list of obspy.core.inventory.Network
-            The networks to add.
+        frequencies : array_like
+            The frequencies (Hz), one-dimensional.
+        output : str, default "VEL"
+            The ground motion: ``"DISP"`` (m), ``"VEL"`` (m/s), ``"ACC"``
+            (m/s²) or ``"DEF"`` (the units the first stage used takes).
+        start_stage, end_stage : int, optional
+            The numbers of the first and of the last stage used (by default
+            all are).
+
+        Returns
+        -------
+        numpy.ndarray
+            The complex128 response: output units (counts) per unit of
+            ``output``.
+
+        Raises
+        ------
+        ValueError
+            If ``frequencies`` is not one-dimensional, ``output`` is unknown
+            or the response cannot be evaluated; for an ``output`` other than
+            ``"DEF"`` if the input units are not a ground motion (pressure,
+            temperature, volts) or not known.
+
+        Warns
+        -----
+        ResponseWarning
+            If a response list is extrapolated, a polynomial has an offset, or
+            `sensitivity` differs from that of the stages by more than 5
+            percent.
+        """
+        freqs = np.ascontiguousarray(frequencies, dtype=np.float64)
+        if freqs.ndim != 1:
+            raise ValueError("frequencies: must be one-dimensional")
+        doc, rows = self._inventory._contents.doc, self._inventory._kept[2]
+        stages = {"start_stage": start_stage, "end_stage": end_stage}
+        res = _rs.response_spectra(
+            doc.response_columns(rows, **stages),
+            freqs,
+            output=output,
+            names=[self.seed_id],
+            **stages,
+        )
+        if output.upper() != "DEF" and not res["ground_motion"][0]:
+            raise ValueError(
+                f"{self.seed_id}: no response to {output}: the first stage used does "
+                "not take ground motion; use output='DEF' for its own input units"
+            )
+        _diagnostics.warn_diagnostics(res, [self.seed_id], False, stacklevel=2)
+        return res["spectra"][0]
+
+
+class Inventory(_Immutable):
+    """
+    Networks, stations and channels with their instrument responses.
+
+    Immutable: `select()` gives a new inventory, which shares the text of the
+    file. Made by `read_inventory()`, `from_table()` and `from_obspy()`.
+    Location and association programs take it as their ``stations``.
+
+    An inventory without stations is false. Two are equal if `write()` writes
+    the same file for them.
+    """
+
+    __slots__ = ("_contents", "_kept", "_until")
+
+    _contents: _Contents
+    _kept: tuple[np.ndarray, ...]
+    _until: dict[str, np.ndarray]  # (of the kinds asked for, see `_ends()`)
+
+    def __init__(self, *_args, **_kwargs):
+        raise TypeError(
+            "an Inventory is made by read_inventory(), Inventory.from_table() or "
+            "Inventory.from_obspy()"
+        )
+
+    @classmethod
+    def _of(cls, contents: _Contents, kept: tuple | None = None) -> Inventory:
+        """The networks, stations and channels ``kept`` (rows; by default all)
+        of a parsed file."""
+        if kept is None:
+            kept = tuple(np.arange(len(contents.frames[kind])) for kind in _KINDS)
+        self = object.__new__(cls)
+        self._set(_contents=contents, _kept=kept, _until={})
+        return self
+
+    def __getattr__(self, name: str) -> NoReturn:
+        if name in _OBSPY_NAMES:
+            raise AttributeError(f"an Inventory has no {name!r}{_INSTEAD}")
+        raise AttributeError(
+            f"{type(self).__name__!r} object has no attribute {name!r}"
+        )
+
+    def __getitem__(self, key) -> NoReturn:
+        # (a loop over the inventory arrives here too)
+        raise TypeError(f"an Inventory is neither a list nor a mapping{_INSTEAD}")
+
+    def __bool__(self) -> bool:
+        return len(self._kept[1]) > 0
+
+    def __eq__(self, other) -> bool:
+        if not isinstance(other, Inventory):
+            return NotImplemented
+        return self is other or self._text() == other._text()
+
+    def __hash__(self) -> int:
+        return hash(self._text())
+
+    @classmethod
+    def from_table(cls, stations: pd.DataFrame) -> Inventory:
+        """
+        An inventory of a station or channel table, without responses.
+
+        Parameters
+        ----------
+        stations : pandas.DataFrame
+            A table as `seis.core.channel_table()` takes it (elevations and
+            depths in m), also with the columns ``azimuth`` and ``dip``
+            (degrees), ``sampling_rate`` (Hz) and ``site`` of `channels` and
+            `stations`; others are left out. A station has the position and the
+            site of its first row; its rows without a channel, and the epochs
+            in them, are left out if it has channels.
 
         Returns
         -------
         Inventory
-            A new inventory; this one is unchanged.
+            The inventory.
+
+        Raises
+        ------
+        TypeError
+            If ``stations`` is not a DataFrame.
+        ValueError
+            For a value StationXML does not allow (see
+            `seis.io.write_stations()`).
         """
-        if _obspy_caller():
-            super().extend(network_list)
-            return self
-        new = self._new()
-        obspy.Inventory.extend(new, network_list)
-        return new
-
-    def get_contents(self) -> dict:
-        view = _view(self)
-        if view is None:
-            return super().get_contents()
-        src = view.source
-        out: dict[str, list] = {"networks": [], "stations": [], "channels": []}
-        for n, stations in view.tree():
-            net = src.net_code[n]
-            out["networks"].append(net)
-            for s, channels in stations:
-                site = src.sta_site[s]
-                out["stations"].append(f"{net}.{src.sta_code[s]} ({site or ''})")
-                out["channels"].extend(".".join(src.codes(c)) for c in channels)
-        for v in out.values():
-            v.sort()
-        return out
-
-    def select(
-        self,
-        network=None,
-        station=None,
-        location=None,
-        channel=None,
-        time=None,
-        starttime=None,
-        endtime=None,
-        sampling_rate=None,
-        keep_empty=False,
-        minlatitude=None,
-        maxlatitude=None,
-        minlongitude=None,
-        maxlongitude=None,
-        latitude=None,
-        longitude=None,
-        minradius=None,
-        maxradius=None,
-    ) -> Inventory:
-        view = _view(self)
-        if view is None:
-            return super().select(
-                network, station, location, channel, time, starttime, endtime,
-                sampling_rate, keep_empty, minlatitude, maxlatitude, minlongitude,
-                maxlongitude, latitude, longitude, minradius, maxradius,
-            )  # fmt: skip
-        src = view.source
-        times = any(t is not None for t in (time, starttime, endtime))
-        geo: dict[str, Any] = dict(
-            minlatitude=minlatitude, maxlatitude=maxlatitude,
-            minlongitude=minlongitude, maxlongitude=maxlongitude,
-            latitude=latitude, longitude=longitude, minradius=minradius,
-            maxradius=maxradius,
-        )  # fmt: skip
-        geo_filter = any(v is not None for v in geo.values())
-        matched: dict[tuple, bool] = {}
-
-        def match(code: str, pattern) -> bool:
-            # (ObsPy's test, once per distinct code and pattern.)
-            key = (code, pattern)
-            if key not in matched:
-                matched[key] = fnmatch.fnmatch(code.upper(), pattern.upper())
-            return matched[key]
-
-        def active(kind: str, i: int) -> bool:
-            start, end = src.utc(kind)
-            return _Epoch(start[i], end[i]).is_active(
-                time=time, starttime=starttime, endtime=endtime
+        if not isinstance(stations, pd.DataFrame):
+            raise TypeError(
+                f"stations: must be a DataFrame, not {type(stations).__name__}"
             )
+        return _parsed(stationxml._document(stations))
 
-        def keep_channel(c: int) -> bool:
-            cha: Any = src.channels.get(c)
-            if cha is None:
-                start, end = src.utc("cha") if times else (None, None)
-                rate = src.cha_rate[c]
-                cha = _Epoch(
-                    start and start[c],
-                    end and end[c],
-                    src.cha_position[0][c],
-                    src.cha_position[1][c],
-                )
-                cha.location_code = src.cha_location[c]
-                cha.code = src.cha_code[c]
-                cha.sample_rate = None if np.isnan(rate) else rate
-            if location is not None and not match(cha.location_code, location):
-                return False
-            if channel is not None and not match(cha.code, channel):
-                return False
-            if sampling_rate is not None:
-                if cha.sample_rate is None:
-                    warnings.warn(
-                        "Omitting channel that has no sampling rate specified.",
-                        stacklevel=3,
-                    )
-                    return False
-                if not np.allclose(
-                    float(sampling_rate), cha.sample_rate, rtol=1e-5, atol=1e-8
-                ):
-                    return False
-            if times and not cha.is_active(
-                time=time, starttime=starttime, endtime=endtime
-            ):
-                return False
-            return not geo_filter or inside_geobounds(cha, **geo)
-
-        networks = []
-        for n, stations in view.tree():
-            if network is not None and not match(src.net_code[n], network):
-                continue
-            if times and not active("net", n):
-                continue
-            kept_stations = []
-            for s, channels in stations:
-                if station is not None and not match(src.sta_code[s], station):
-                    continue
-                if times and not active("sta", s):
-                    continue
-                if geo_filter and not inside_geobounds(
-                    _Epoch(None, None, src.sta_position[0][s], src.sta_position[1][s]),
-                    **geo,
-                ):
-                    continue
-                kept = tuple(c for c in channels if keep_channel(c))
-                if channels and not keep_empty and not kept:
-                    continue
-                kept_stations.append((s, kept))
-            if stations and not keep_empty and not kept_stations:
-                continue
-            networks.append((n, tuple(kept_stations)))
-        inv = copy.copy(self)
-        inv.__dict__["_lazy"] = _View(src, tuple(networks))
-        return inv
-
-    def write(self, path_or_file_object, format, **kwargs):
+    @classmethod
+    def from_obspy(cls, inventory) -> Inventory:
         """
-        Write the inventory to a file.
+        The inventory of an ObsPy inventory.
 
-        An inventory read from StationXML by `seis.read_inventory()`, or a
-        selection of it, is written as StationXML with everything the file
-        has for its networks, stations and channels, as the file has it (the
-        schema version included), with elements out of the schema's order put
-        into it.
-
-        ObsPy writes every other format, with options, and once the
-        inventory's ObsPy objects were used, because they may have been
-        changed: after iterating over the inventory, indexing, comparing or
-        plotting it, or taking a response with ``get_response``. ObsPy's
-        StationXML leaves out some of what a file has: gains and decimations
-        of polynomial stages, elements of other namespaces inside sites,
-        equipment, comments and stages, elements ObsPy does not read, and XML
-        comments; its schema version is 1.2. To keep them, write before using
-        the objects, or write a newly read inventory. Coordinates
-        (``get_coordinates``, ``get_channel_metadata``,
-        `seis.core.channel_table()`), selections and ``remove_response`` do
-        not use the objects.
+        It has what ObsPy's StationXML writer writes of it, and the gains and
+        decimations of polynomial stages, which that writer leaves out.
 
         Parameters
         ----------
-        path_or_file_object : str, os.PathLike or file object
-            A path or a binary file object. StationXML is written to a path
-            atomically, and compressed by a ``.gz``, ``.bz2``, ``.xz`` or
-            ``.zst`` suffix.
-        format : str
-            As in `obspy.core.inventory.inventory.Inventory.write()`
-            (``"STATIONXML"``, ...).
-        **kwargs
-            Passed on to ObsPy's writer of the format.
+        inventory : obspy.Inventory or Network
+            The ObsPy inventory or network, not changed.
+
+        Returns
+        -------
+        Inventory
+            The inventory.
         """
-        if str(format).upper() != "STATIONXML":
-            return super().write(path_or_file_object, format, **kwargs)
-        data = None if kwargs else self._document()
-        if data is None:
-            buf = io.BytesIO()
-            super().write(buf, format, **kwargs)
-            data = buf.getvalue()
-        write_bytes(path_or_file_object, data)
+        return _parsed(_obspy_text(inventory))
 
-    def _document(self) -> bytes | None:
-        """The StationXML file of the inventory, from the document it was read
-        from; None if it was not read by seis, or if it, or a channel of it,
-        may have been changed since."""
-        view = _view(self)
-        if view is None or not view.unchanged():
-            return None
-        src = view.source
-        own = {k: v for k, v in self.__dict__.items() if k != "_lazy"}
-        read = src.header()
-        if own != read or _exact(own["created"]) != _exact(read["created"]):
-            return None
-        return src.doc.write(*view.kept())
+    def to_obspy(self):
+        """
+        A new, ordinary ``obspy.Inventory`` with everything ObsPy reads of
+        the file.
 
-    def get_response(self, seed_id, datetime):
-        view = _view(self)
-        if view is None or not isinstance(seed_id, str) or seed_id.count(".") != 3:
-            return super().get_response(seed_id, datetime)
-        partial = view.candidates(seed_id, view.source.channel)
-        return obspy.Inventory.get_response(partial, seed_id, datetime)
+        Returns
+        -------
+        obspy.Inventory
+            The ObsPy inventory.
+        """
+        import obspy
 
-    def get_channel_metadata(self, seed_id, datetime=None):
-        view = _view(self)
-        if view is None or not isinstance(seed_id, str) or seed_id.count(".") != 3:
-            return super().get_channel_metadata(seed_id, datetime)
-        partial = view.candidates(seed_id, view.source.numbers)
-        return obspy.Inventory.get_channel_metadata(partial, seed_id, datetime)
+        return obspy.read_inventory(io.BytesIO(self._text()), format="STATIONXML")
 
-    def _channel_table(self) -> pd.DataFrame | None:
-        """`seis.core.channel_table()` of the inventory from the document, or
-        None if its ObsPy objects are to be used."""
-        view = _view(self)
-        if view is None or not view.unchanged():
-            return None
-        return document_table(view.source.frames, view.kept())
+    def write(self, path) -> None:
+        """
+        Write the inventory as StationXML.
 
+        The file has everything the file that was read has for the networks,
+        stations and channels of the inventory.
 
-def wrap(inv: obspy.Inventory) -> Inventory:
-    """``inv`` as a seis `Inventory` (sharing its networks)."""
-    if isinstance(inv, Inventory):
-        return inv
-    new = Inventory.__new__(Inventory)
-    new.__dict__.update(inv.__dict__)
-    return new
+        Parameters
+        ----------
+        path : str, os.PathLike or file object
+            A path, written atomically and compressed by a ``.gz``, ``.bz2``,
+            ``.xz`` or ``.zst`` suffix, or a binary file object.
+        """
+        write_bytes(path, self._text())
 
+    def _text(self) -> bytes:
+        return self._contents.doc.write(*self._kept)
 
-def _from_bytes(data: bytes, detect: bool) -> Inventory:
-    """The lazy inventory of the StationXML document ``data`` (an
-    exception where ObsPy must read it; ``ValueError`` names the reason)."""
-    if UTCDateTime.DEFAULT_PRECISION != 6:
-        # (Lookups compare dates at microseconds, as ObsPy's objects do at
-        # their default precision.)
-        raise ValueError("UTCDateTime.DEFAULT_PRECISION is not 6")
-    source = _Source(data)
-    if source.doc.not_uris:
-        raise ValueError("an identifier is not a URI (ObsPy warns)")
-    if detect and source.version is None:
-        # (ObsPy's format detection does not take it for StationXML.)
-        raise ValueError("no schemaVersion: not detected as StationXML")
-    for text in source.doc.checked_times():
-        UTCDateTime(text)
-    state = source.header()
-    if detect and source.version not in _READABLE:
-        warnings.warn(
-            f"The StationXML file has version {source.version}, ObsPy can read "
-            f"versions ({', '.join(_READABLE)}). Proceed with caution.",
-            stacklevel=3,
+    def __reduce__(self):
+        return _parsed, (self._text(),)
+
+    def __repr__(self) -> str:
+        counts = [
+            f"{len(kept)} {kind if len(kept) != 1 else kind[:-1]}"
+            for kind, kept in zip(_KINDS, self._kept, strict=True)
+        ]
+        return f"<Inventory: {', '.join(counts)}>"
+
+    # -- tables ------------------------------------------------------------
+
+    def _table(self, kind: str, columns: list[str]) -> pd.DataFrame:
+        rows = self._kept[_KINDS.index(kind)]
+        table = self._contents.frames[kind].iloc[rows][columns].reset_index(drop=True)
+        for name in ("start_date", "end_date"):
+            ns = _bounds(table[name])[0]
+            table[name] = ns.view("datetime64[ns]")
+        return table
+
+    @property
+    def stations(self) -> pd.DataFrame:
+        """
+        The stations, one row per station epoch: ``network``, ``station``,
+        ``site`` (the name of the site), ``latitude``, ``longitude``,
+        ``elevation`` (m), ``start_date`` and ``end_date`` (``datetime64[ns]``,
+        NaT where open or outside its range). A new table: changing it does not
+        change the inventory.
+        """
+        return self._table("stations", _STATION_COLUMNS)
+
+    @property
+    def channels(self) -> pd.DataFrame:
+        """
+        The channels, one row per channel epoch: the columns of
+        `seis.core.channel_table()`, ``azimuth`` (degrees clockwise from
+        north), ``dip`` (degrees down from horizontal), ``sampling_rate`` (Hz)
+        and ``has_response``. A new table, as `stations`.
+        """
+        more = ["azimuth", "dip", "sampling_rate", "has_response"]
+        return self._table("channels", [*CHANNEL_COLUMNS, *more])
+
+    def _channel_table(self) -> pd.DataFrame:
+        """`seis.core.channel_table()` of the inventory."""
+        return stationxml.document_table(self._contents.frames, self._kept)
+
+    # -- selecting -----------------------------------------------------------
+
+    def select(
+        self,
+        *,
+        network: str | None = None,
+        station: str | None = None,
+        location: str | None = None,
+        channel: str | None = None,
+        time=None,
+        starttime=None,
+        endtime=None,
+        sampling_rate: float | None = None,
+        minlatitude: float | None = None,
+        maxlatitude: float | None = None,
+        minlongitude: float | None = None,
+        maxlongitude: float | None = None,
+    ) -> Inventory:
+        """
+        The inventory of the channels that match every condition given.
+
+        Stations and networks left without channels or stations are left out,
+        those that had none are kept if they match themselves.
+
+        Parameters
+        ----------
+        network, station, location, channel : str, optional
+            Codes or patterns (``*``, ``?``, ``[]``), in any case.
+        time : time, optional
+            Epochs of networks, stations and channels that contain this time
+            (``datetime64``, ``UTCDateTime`` or text, in UTC): from their
+            start up to their end, and at the end too where no other epoch of
+            the same codes contains it.
+        starttime : time, optional
+            Epochs that end at or after this time.
+        endtime : time, optional
+            Epochs that start at or before this time.
+        sampling_rate : float, optional
+            The sampling rate (Hz), within 0.001 percent.
+        minlatitude, maxlatitude : float, optional
+            Limits of station and channel latitudes (degrees).
+        minlongitude, maxlongitude : float, optional
+            Limits of station and channel longitudes (degrees); a maximum
+            below the minimum is beyond the date line. One given alone has the
+            date line as the other: ``minlongitude`` reaches to 180,
+            ``maxlongitude`` from -180.
+
+        Returns
+        -------
+        Inventory
+            A new inventory, with no channels if none match.
+
+        Raises
+        ------
+        ValueError
+            For a time, latitude or longitude that is not one.
+        """
+        times = {"time": time, "starttime": starttime, "endtime": endtime}
+        us = {
+            name: _microseconds(_time_ns(value, name))
+            for name, value in times.items()
+            if value is not None
+        }
+        kept = self._open(us["time"]) if "time" in us else self._kept
+        area = _area(minlatitude, maxlatitude, minlongitude, maxlongitude)
+        patterns = {
+            "networks": {"network": network},
+            "stations": {"station": station},
+            "channels": {"location": location, "channel": channel},
+        }
+
+        def matches(kind: str) -> np.ndarray:
+            """The rows of ``kind`` in the inventory that match themselves."""
+            frame = self._contents.frames[kind]
+            keep = np.zeros(len(frame), dtype=bool)
+            keep[kept[_KINDS.index(kind)]] = True
+            for name, pattern in patterns[kind].items():
+                if pattern is not None:
+                    keep &= _matching(frame[name], pattern, name)
+            start, end = self._contents.epochs[kind]
+            if "endtime" in us:
+                keep &= start <= us["endtime"]
+            if "starttime" in us:
+                keep &= end >= us["starttime"]
+            if kind != "networks" and area is not None:
+                keep &= area(frame)
+            return keep
+
+        frames = self._contents.frames
+        networks, stations, channels = (matches(kind) for kind in _KINDS)
+        if sampling_rate is not None:
+            rates = frames["channels"]["sampling_rate"].to_numpy()
+            channels &= np.isclose(float(sampling_rate), rates, rtol=1e-5, atol=1e-8)
+        network_row = frames["stations"]["network_row"].to_numpy()
+        station_row = frames["channels"]["station_row"].to_numpy()
+        stations &= networks[network_row]
+        channels &= stations[station_row]
+        stations &= _filled(len(stations), station_row, self._kept[2], channels)
+        networks &= _filled(len(networks), network_row, self._kept[1], stations)
+        left = tuple(np.flatnonzero(k) for k in (networks, stations, channels))
+        return Inventory._of(self._contents, left)
+
+    def _open(self, time: int) -> tuple[np.ndarray, ...]:
+        """The rows of the inventory whose own epochs contain ``time`` (us)."""
+        return tuple(
+            rows[self._is_open(kind, rows, time)]
+            for kind, rows in zip(_KINDS, self._kept, strict=True)
         )
-    warn_dropped(source.doc, 3)
-    inv = Inventory.__new__(Inventory)
-    inv.__dict__["_lazy"] = _View(source)
-    inv.__dict__.update(state)
-    return inv
+
+    def _is_open(self, kind: str, rows: np.ndarray, time) -> np.ndarray:
+        """Whether the epochs of ``rows`` of ``kind`` contain ``time`` (us; one,
+        or one for each): from the start up to the end, and the end too where
+        no other epoch of the same codes in the inventory contains it."""
+        start = self._contents.epochs[kind][0][rows]
+        return (start <= time) & (time < self._ends(kind)[rows])
+
+    def _ends(self, kind: str) -> np.ndarray:
+        """The first time (us) that is no more in the epoch of each row of
+        ``kind``; only those of the rows in the inventory hold."""
+        if kind not in self._until:
+            rows = self._kept[_KINDS.index(kind)]
+            start, end = (bound[rows] for bound in self._contents.epochs[kind])
+            names = keys(self._contents.frames[kind].iloc[rows], *_CODES[kind])
+            code = pd.factorize(names)[0]
+            # How many epochs of its codes contain each end: those that have
+            # started by then less those that have ended. One number orders
+            # the times within the codes.
+            rank = np.unique(np.concatenate([start, end]), return_inverse=True)[1]
+            starts, ends = (rank + np.tile(code, 2) * len(rank)).reshape(2, -1)
+            real = start <= end
+            started, ended = (
+                np.searchsorted(np.sort(of[real]), ends, side="right")
+                for of in (starts, ends)
+            )
+            alone = (started == ended) & (end < _OPEN["end_date"])
+            until = np.zeros(len(self._contents.frames[kind]), dtype=np.int64)
+            until[rows] = end + alone
+            self._until[kind] = until
+        return self._until[kind]
+
+    # -- one channel -----------------------------------------------------------
+
+    def _find(self, seed_ids: list[str], times=None) -> tuple[np.ndarray, ...]:
+        """The channels of these ids (``times``, us: those open at the time of
+        their id; of several those whose station and network are open too, if
+        there are any): their rows, the places of their ids, which do not
+        decrease, and whether station and network are open too."""
+        contents, kept = self._contents, self._kept[2]
+        found = contents.doc.lookup(seed_ids)
+        rows = found["channels"]
+        which = np.repeat(np.arange(len(seed_ids)), np.diff(found["offsets"]))
+        place = np.searchsorted(kept, rows)
+        use = place < len(kept)
+        use[use] = kept[place[use]] == rows[use]
+        rows, which = rows[use], which[use]
+        whole = np.ones(len(rows), dtype=bool)
+        if times is not None:
+            at = np.asarray(times, dtype=np.int64)[which]
+            above = zip(_KINDS, self._above(rows), strict=True)
+            network, station, channel = (self._is_open(*of, at) for of in above)
+            whole = network & station & channel
+            use = whole | (channel & ~np.isin(which, which[whole]))
+            rows, which, whole = rows[use], which[use], whole[use]
+        return rows, which, whole
+
+    def _above(self, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The networks and the stations of these channels, and they."""
+        frames = self._contents.frames
+        stations = frames["channels"]["station_row"].to_numpy()[rows]
+        return frames["stations"]["network_row"].to_numpy()[stations], stations, rows
+
+    def _rows(self, seed_id: str, time) -> np.ndarray:
+        """The channels called ``seed_id`` (at ``time``, if it is given)."""
+        if not isinstance(seed_id, str) or seed_id.count(".") != 3:
+            raise ValueError(
+                f"seed_id: must be network.station.location.channel, got {seed_id!r}"
+            )
+        rows = self._find([seed_id])[0]
+        if not len(rows):
+            raise ValueError(f"{seed_id}: not in the inventory")
+        if time is None:
+            return rows
+        rows = self._find([seed_id], [_microseconds(_time_ns(time, "time"))])[0]
+        if not len(rows):
+            raise ValueError(f"{seed_id}: not in the inventory at {time}")
+        return rows
+
+    def get_coordinates(self, seed_id: str, time=None) -> dict[str, float]:
+        """
+        The position of a channel.
+
+        Parameters
+        ----------
+        seed_id : str
+            ``network.station.location.channel``.
+        time : time, optional
+            A time (UTC) in the channel's epoch, as for `select()`; needed if
+            the channel was moved. Of several epochs that contain it, those
+            whose station and network are open too count, if there are any.
+
+        Returns
+        -------
+        dict
+            ``latitude`` and ``longitude`` (degrees), ``elevation`` (m above
+            sea level) and ``depth`` (m, of the sensor below the surface).
+
+        Raises
+        ------
+        ValueError
+            If the inventory does not have the channel (at that time), or has
+            it at several positions, more than
+            `seis.core.stations.POSITION_TOLERANCE` apart.
+        """
+        rows = self._rows(seed_id, time)
+        positions = self._contents.frames["channels"][_POSITION].iloc[rows]
+        if split_positions([seed_id] * len(rows), positions):
+            hint = "; give a time" if time is None else f" at {time}"
+            raise ValueError(f"{seed_id}: at several positions{hint}")
+        return {name: float(positions[name].iloc[0]) for name in _POSITION}
+
+    def get_response(self, seed_id: str, time=None) -> Response:
+        """
+        The instrument response of a channel.
+
+        Parameters
+        ----------
+        seed_id : str
+            ``network.station.location.channel``.
+        time : time, optional
+            A time (UTC) in the channel's epoch, as for `get_coordinates()`;
+            needed if the channel has several epochs with a response.
+
+        Returns
+        -------
+        Response
+            The response.
+
+        Raises
+        ------
+        ValueError
+            If the inventory does not have the channel or its response (at
+            that time), or has several and no time is given.
+
+        Warns
+        -----
+        ResponseWarning
+            If several epochs with a response contain the time (the first is
+            used).
+        """
+        rows, frames = self._rows(seed_id, time), self._contents.frames
+        rows = rows[frames["channels"]["has_response"].iloc[rows]]
+        if not len(rows):
+            at = "" if time is None else f" at {time}"
+            raise ValueError(f"{seed_id}: no response in the inventory{at}")
+        if len(rows) > 1:
+            if time is None:
+                raise ValueError(f"{seed_id}: {len(rows)} responses; give a time")
+            _diagnostics.warn("several", [seed_id], stacklevel=2)
+        return Response._of(Inventory._of(self._contents, self._above(rows[:1])))
+
+    def _responses(
+        self, seed_ids: list[str], times: list[int]
+    ) -> tuple[np.ndarray, ...]:
+        """`_find()` of the channels with a response, at times in ns, and
+        whether each ends at its time."""
+        us = np.array([_microseconds(t) for t in times], dtype=np.int64)
+        found = self._find(seed_ids, us)
+        has = self._contents.frames["channels"]["has_response"].to_numpy()[found[0]]
+        rows, which, whole = (of[has] for of in found)
+        ends = self._contents.epochs["channels"][1][rows] == us[which]
+        return rows, which, whole, ends
+
+    def _locations(self) -> list[list[str]]:
+        """The location codes of the channels of each station of `stations`."""
+        channels = self._contents.frames["channels"].iloc[self._kept[2]]
+        found: list[list[str]] = [[] for _ in self._kept[1]]
+        stations = np.searchsorted(self._kept[1], channels["station_row"])
+        for station, code in zip(stations, channels["location"], strict=True):
+            found[station].append(code)
+        return found
 
 
-def _input(obj) -> tuple[bytes | None, Any]:
-    """The (decompressed) bytes of ``obj`` if seis reads it, and what to give
-    ObsPy otherwise."""
-    data, fallback = _raw(obj)
-    compression = None if data is None else compression_of(data)
-    if data is None or compression is None:
-        return data, fallback
-    name = obj if isinstance(obj, str | PurePath) else f"<{type(obj).__name__}>"
-    data = decompress(data, compression, str(name))
-    if compression in ("gzip", "bz2") and isinstance(fallback, str):
-        return data, fallback  # (ObsPy decompresses these, archives included)
-    return data, io.BytesIO(data)
-
-
-def _raw(obj) -> tuple[bytes | None, Any]:
-    """The bytes of ``obj``, None if ObsPy must read it, and what to give
-    ObsPy."""
-    if isinstance(obj, PurePath):
-        obj = str(obj)
-    if isinstance(obj, str):
-        if "://" in obj[:10]:
-            return None, obj
-        paths = sorted(glob.glob(obj))
-        if len(paths) != 1:
-            return None, obj
-        try:
-            with open(paths[0], "rb") as f:
-                return f.read(), obj
-        except OSError:
-            return None, obj
-    if isinstance(obj, bytes):
-        xml = obj.strip().startswith(b"<") or compression_of(obj) is not None
-        return (obj, obj) if xml else (None, obj)
-    try:
-        position = obj.tell()
-        # (lxml reads a file object with ``getvalue`` at its start, such as
-        # ``BytesIO``, without moving it.)
-        data = (
-            obj.getvalue() if position == 0 and hasattr(obj, "getvalue") else obj.read()
+def inventories(inventory, seed_ids: list[str]) -> list[Inventory]:
+    """The inventories of the argument ``inventory`` of `remove_response()`:
+    one or a list, seis's or ObsPy's inventories or networks, of which only
+    what has the codes of these ids is converted."""
+    if isinstance(inventory, str | bytes | os.PathLike):
+        raise TypeError(
+            f"inventory: {inventory!r} is a path: read it first with "
+            "seis.read_inventory(path)"
         )
-    except Exception:
-        return None, obj
-    if not isinstance(data, bytes):
-        obj.seek(position)
-        return None, obj
-    return data, io.BytesIO(data)
+    if isinstance(inventory, pd.DataFrame):
+        raise TypeError(
+            "inventory: a DataFrame has no responses: give the inventory itself"
+        )
+    obspys = "Inventory", "Network"
+    if isinstance(inventory, Inventory) or is_inventory(inventory, *obspys):
+        inventory = [inventory]
+    out = []
+    for one in inventory if isinstance(inventory, Iterable) else [inventory]:
+        if not isinstance(one, Inventory):
+            if not is_inventory(one, *obspys):
+                raise TypeError(
+                    f"inventory: {type(one).__name__} is neither an inventory nor a "
+                    "network, of seis's or ObsPy's"
+                )
+            one = Inventory.from_obspy(_of_codes(one, seed_ids))
+        out.append(one)
+    return out
 
 
-def read_inventory(
-    path_or_file_object=None, format=None, level="response", *args, **kwargs
-) -> Inventory:
+def _of_codes(inventory, seed_ids: list[str]):
+    """The part of an ObsPy inventory or network that has the codes of these
+    ids, made of its own channels."""
+    import obspy
+
+    codes = {tuple(one.split(".")) for one in seed_ids}
+    of_network = {code[0] for code in codes}
+    of_station = {code[:2] for code in codes}
+    found = []
+    for net in [inventory] if is_inventory(inventory, "Network") else inventory:
+        if net.code not in of_network:
+            continue
+        part = copy.copy(net)
+        part.stations = []
+        for sta in net:
+            if (net.code, sta.code) not in of_station:
+                continue
+            # (a station without such channels stays: its epoch counts)
+            own = copy.copy(sta)
+            own.channels = [
+                cha
+                for cha in sta
+                if (net.code, sta.code, cha.location_code, cha.code) in codes
+            ]
+            part.stations.append(own)
+        found.append(part)
+    return obspy.Inventory(found, source="")
+
+
+def _parsed(text: bytes) -> Inventory:
+    """The inventory of a StationXML file that seis's reader reads."""
+    return Inventory._of(_Contents(stationxml.parse_document(text)))
+
+
+def _obspy_responses(inventory) -> list:
+    channels = (cha for net in inventory for sta in net for cha in sta)
+    return [cha.response for cha in channels if cha.response]
+
+
+def _writable(inventory):
+    """An ObsPy inventory as its writer needs it, a copy where that differs: the
+    writer numbers the coefficients of polynomials, writes "None" for units of
+    the overall response that are not given, and has no place for the units of a
+    first stage that is a gain alone, which without an overall sensitivity
+    nothing else tells: that becomes poles and zeros without any."""
+    from obspy.core.inventory import (
+        PolesZerosResponseStage,
+        PolynomialResponseStage,
+        ResponseStage,
+    )
+
+    def unit_gain(response) -> bool:
+        stages, overall = response.response_stages, response.instrument_sensitivity
+        if not stages or (overall and overall.input_units):
+            return False
+        return type(stages[0]) is ResponseStage and bool(stages[0].input_units)
+
+    def numbered(response) -> bool:
+        stages = response.response_stages
+        return bool(response.instrument_polynomial) or any(
+            isinstance(stage, PolynomialResponseStage) for stage in stages
+        )
+
+    def unnamed(response) -> list[tuple]:
+        return [
+            (part, name)
+            for part in (
+                response.instrument_sensitivity,
+                response.instrument_polynomial,
+            )
+            for name in ("input_units", "output_units")
+            if part and getattr(part, name) is None
+        ]
+
+    differs = (unit_gain, numbered, unnamed)
+    if not any(f(r) for r in _obspy_responses(inventory) for f in differs):
+        return inventory
+    inventory = copy.deepcopy(inventory)
+    for response in _obspy_responses(inventory):
+        for part, name in unnamed(response):
+            setattr(part, name, "")
+    for response in filter(unit_gain, _obspy_responses(inventory)):
+        response.response_stages[0] = PolesZerosResponseStage(
+            **vars(response.response_stages[0]),
+            pz_transfer_function_type="LAPLACE (RADIANS/SECOND)",
+            normalization_frequency=1.0,
+            zeros=[],
+            poles=[],
+        )
+    return inventory
+
+
+def _obspy_text(inventory) -> bytes:
+    """ObsPy's StationXML of an ObsPy inventory or network, with the gains and
+    decimations of the polynomial stages (the schema allows them, and the
+    response needs them), which its writer leaves out."""
+    import obspy
+    from lxml import etree  # ty: ignore[missing-module-member]
+    from obspy.core.inventory import Network, PolynomialResponseStage, ResponseStage
+    from obspy.io.stationxml.core import _write_response_stage
+
+    if isinstance(inventory, Network):
+        inventory = obspy.Inventory([inventory], source="")
+
+    inventory = _writable(inventory)
+    stages = [
+        stage
+        for response in _obspy_responses(inventory)
+        for stage in response.response_stages
+        if isinstance(stage, PolynomialResponseStage)
+    ]
+    buf = io.BytesIO()
+    with warnings.catch_warnings():
+        ignored = r"(Stage gain|Decimation) is not allowed for Polynomial"
+        warnings.filterwarnings("ignore", ignored)
+        inventory.write(buf, format="STATIONXML")
+    if not stages:
+        return buf.getvalue()
+    root = etree.fromstring(buf.getvalue())
+    space = f"{{{root.nsmap[None]}}}"
+    written = [e.getparent() for e in root.iter(f"{space}Polynomial")]
+    for element, stage in zip(written, stages, strict=True):
+        # as ObsPy writes those of a stage without a filter
+        plain = {
+            name: value
+            for name, value in vars(stage).items()
+            if name.startswith(("stage_", "decimation_"))
+        }
+        box = etree.Element("box")
+        _write_response_stage(
+            box, ResponseStage(**plain, input_units=None, output_units=None)
+        )
+        for part in box[0].iter():
+            part.tag = space + part.tag
+        element.extend([part for part in box[0] if len(part)])
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+
+def _time_ns(value, name: str) -> int:
+    """A time of any year as ns since 1970."""
+    if isinstance(value, np.datetime64):
+        value = pd.Timestamp(value)  # (years that datetime64[ns] does not hold)
+    elif isinstance(value, int | float | np.number) and abs(value) >= MAX_SECONDS:
+        raise ValueError(
+            f"{name}: must be within {MAX_SECONDS:.0f} s of 1970, got {value}"
+        )
+    ns = _scalar_ns(value)
+    if ns is None:
+        raise ValueError(f"{name}: must be a time, got {value!r}")
+    return ns
+
+
+def _microseconds(ns: int) -> int:
+    """The nearest microsecond, the even one of two as near (as ObsPy)."""
+    return round(ns, -3) // 1000
+
+
+def _matching(codes: pd.Series, pattern: str, name: str) -> np.ndarray:
+    """Whether each code matches ``pattern``, in any case."""
+    if not isinstance(pattern, str):
+        raise TypeError(f"{name}: must be a str, not {type(pattern).__name__}")
+    upper = pattern.upper()
+    found = [c for c in codes.unique() if fnmatch.fnmatchcase(c.upper(), upper)]
+    return codes.isin(found).to_numpy()
+
+
+def _filled(n: int, parent: np.ndarray, before, after: np.ndarray) -> np.ndarray:
+    """Whether each of ``n`` parents has children ``after`` (a mask) a
+    selection, or had none ``before`` it (rows)."""
+    had = np.zeros(n, dtype=bool)
+    had[parent[before]] = True
+    has = np.zeros(n, dtype=bool)
+    has[parent[after]] = True
+    return has | ~had
+
+
+def _area(minlatitude, maxlatitude, minlongitude, maxlongitude):
+    """Whether rows with ``latitude`` and ``longitude`` are in an area, as a
+    function of the rows; None without limits."""
+    limits = {
+        "minlatitude": minlatitude,
+        "maxlatitude": maxlatitude,
+        "minlongitude": minlongitude,
+        "maxlongitude": maxlongitude,
+    }
+    given = {name: float(v) for name, v in limits.items() if v is not None}
+    for name, value in given.items():
+        bound = 90.0 if name.endswith("latitude") else 360.0
+        if not abs(value) <= bound:
+            raise ValueError(f"{name}: must be within ±{bound:g} degrees, got {value}")
+    if not given:
+        return None
+    south, north = given.get("minlatitude", -90.0), given.get("maxlatitude", 90.0)
+    west, east = given.get("minlongitude", -180.0), given.get("maxlongitude", 180.0)
+    width = 360.0 if east - west >= 360.0 else (east - west) % 360.0
+
+    def inside(rows: pd.DataFrame) -> np.ndarray:
+        latitude, longitude = rows["latitude"], rows["longitude"]
+        inside = latitude.between(south, north) & ((longitude - west) % 360.0 <= width)
+        return inside.to_numpy()
+
+    return inside
+
+
+def read_inventory(path, *, format: str | None = None) -> Inventory:
     """
-    Read an inventory as ``obspy.read_inventory`` does, as a seis `Inventory`.
+    Read an inventory.
 
-    FDSN StationXML (1.0 to 1.2, at the default ``level="response"``)
-    from a file name, path, ``bytes`` or binary file object, also compressed
-    (gzip, bzip2, xz or zstd), is read by seis's Rust reader into a lazy
-    inventory: ObsPy's objects are built when first used, and
-    ``remove_response`` evaluates responses without them. Everything else
-    (other formats and levels, URLs, several files, archives, and the
-    documents the Rust reader leaves to ObsPy) is read by ObsPy. The result
-    equals ``obspy.read_inventory``'s; see the inventory guide for the few
-    differences.
+    seis reads FDSN StationXML; ObsPy, if installed, other formats and the few
+    StationXML files that seis's reader does not support (other encodings,
+    values that are not numbers), and the inventory then has what
+    `Inventory.from_obspy()` takes.
 
     Parameters
     ----------
-    path_or_file_object : str, pathlib.Path, bytes or file-like object, optional
-        A file name or URL (wildcards allowed), a path, ``bytes`` or an open
-        file object. Without it ObsPy's example inventory is returned.
+    path : str, os.PathLike, bytes or file object
+        One file, also compressed (gzip, bzip2, xz or zstd): no URL and no
+        pattern of file names.
     format : str, optional
-        Format of the file (e.g. ``"STATIONXML"``); detected when not given.
-    level : str, default "response"
-        Level of detail to read: ``"response"``, ``"channel"``, ``"station"``
-        or ``"network"``. Lower levels can be much faster to read for some
-        formats (they are read by ObsPy).
-    *args
-        Passed on to ``obspy.read_inventory`` (the input is then read by
-        ObsPy).
-    **kwargs
-        Passed on to ``obspy.read_inventory`` and its format plugins (the
-        input is then read by ObsPy).
+        ObsPy's name of the format (``"STATIONXML"``, ``"SC3ML"``, ...);
+        detected by default.
 
     Returns
     -------
     Inventory
         The inventory.
+
+    Raises
+    ------
+    ValueError
+        If the file cannot be read.
     """
-    strict = kwargs.pop("_strict", False)
-    data = fallback = None
-    if (
-        not args
-        and not kwargs
-        and level == "response"
-        and (
-            format is None
-            or (isinstance(format, str) and format.upper() == "STATIONXML")
-        )
-        and path_or_file_object is not None
-    ):
-        data, fallback = _input(path_or_file_object)
-    if data is not None:
-        try:
-            return _from_bytes(data, detect=format is None)
-        except Exception:
-            if strict:
-                raise
-        path_or_file_object = fallback
-    elif strict:
-        raise ValueError("not read by seis's StationXML reader")
-    return wrap(
-        obspy.read_inventory(path_or_file_object, format, level, *args, **kwargs)
-    )
+    src = open_source(path)
+    if format is None and stationxml._sniff(src, None):
+        format = "STATIONXML"
+    if format is not None and format.upper() == "STATIONXML":
+        doc = stationxml.read_document(src, stacklevel=2)
+        if doc is not None:
+            return Inventory._of(_Contents(doc))
+    else:
+        require(f"{src.name}: not StationXML, which seis reads")
+    return Inventory.from_obspy(stationxml._read_inventory(src, format))

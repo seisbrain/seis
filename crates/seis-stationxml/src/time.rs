@@ -40,21 +40,6 @@ impl Time {
     }
 }
 
-/// Python's ``round(ns, -3)`` (to microseconds, halves to even): how
-/// ``UTCDateTime`` compares times of its default precision. Saturates at
-/// the ends of `i128` (far beyond any date).
-#[must_use]
-pub fn round_micros(ns: i128) -> i128 {
-    let q = ns.div_euclid(1000);
-    let r = ns.rem_euclid(1000);
-    let q = match (2 * r).cmp(&1000) {
-        std::cmp::Ordering::Greater => q + 1,
-        std::cmp::Ordering::Less => q,
-        std::cmp::Ordering::Equal => q + (q & 1),
-    };
-    q.saturating_mul(1000)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,19 +91,5 @@ mod tests {
         }
         assert_eq!(Time::of(None), Time::None);
         assert_eq!(Time::None.ns(), None);
-    }
-
-    #[test]
-    fn rounding_like_python() {
-        assert_eq!(round_micros(1500), 2000);
-        assert_eq!(round_micros(2500), 2000);
-        assert_eq!(round_micros(2501), 3000);
-        assert_eq!(round_micros(2499), 2000);
-        assert_eq!(round_micros(-1500), -2000);
-        assert_eq!(round_micros(-2500), -2000);
-        assert_eq!(round_micros(-2501), -3000);
-        assert_eq!(round_micros(7000), 7000);
-        assert_eq!(round_micros(i128::MAX), i128::MAX);
-        assert_eq!(round_micros(i128::MIN), i128::MIN);
     }
 }

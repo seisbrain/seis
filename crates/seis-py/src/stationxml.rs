@@ -1,8 +1,8 @@
 //! Bindings of the StationXML reader and writer (``seis._seis.stationxml``).
 //!
 //! [`parse`] reads a document into a [`Document`], which keeps the input
-//! bytes (for pickling) and the decoded text (for the fragments ObsPy's
-//! reader builds objects from). Python resolves the dates the reader left
+//! bytes (for pickling) and the decoded text (which [`Document::write`]
+//! writes). Python resolves the dates the reader left
 //! as text (``Document.time_texts``/``resolve_times``) with ObsPy's
 //! ``UTCDateTime``. Columns come back as numpy arrays moved out of Rust,
 //! codes as pyarrow strings, dates as lists of nanosecond integers (which
@@ -13,13 +13,12 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 use seis_response::model::C;
-use seis_response::units::Unit;
-use seis_stationxml::compile::{CompiledResponse, compilable, compile};
+use seis_stationxml::compile::{CompiledResponse, compile};
 use seis_stationxml::index::Index;
-use seis_stationxml::model::{Document as Model, Filter, Stage};
+use seis_stationxml::model::{Channel, Document as Model, Filter, Stage};
 use seis_stationxml::time::Time;
 use seis_stationxml::write::{Epoch, Header, Kept, NewChannel, NewNetwork, NewStation};
-use seis_stationxml::{Part, fragment, read, write, write_new as new_document};
+use seis_stationxml::{read, write, write_new as new_document};
 
 use crate::common::{self, Columns, value_error};
 
@@ -120,8 +119,8 @@ impl Document {
             .ok_or_else(|| PyValueError::new_err("the dates of the document are not resolved"))
     }
 
-    /// The channels `channels` (checked indices) that have a compilable
-    /// response.
+    /// The responses of `channels` (indices); an error names the channel
+    /// whose is not one.
     fn compiled(
         &self,
         channels: numpy::ndarray::ArrayView1<'_, i64>,
@@ -131,13 +130,11 @@ impl Document {
         channels
             .iter()
             .map(|&i| {
-                let c = &self.model.channels[index_of(i, self.model.channels.len(), "channel")?];
-                match c.response.map(|r| &self.model.responses[r]) {
-                    Some(r) if compilable(r) => Ok(compile(r, start, end)),
-                    _ => Err(PyValueError::new_err(format!(
-                        "channel {i} has no response seis compiles"
-                    ))),
-                }
+                let m = &self.model;
+                let c = &m.channels[index_of(i, m.channels.len(), "channel")?];
+                let found = c.response.ok_or_else(|| "no response".to_owned());
+                let compiled = found.and_then(|r| compile(&m.responses[r], start, end));
+                compiled.map_err(|e| value_error(format!("{}: {e}", m.seed_id(c))))
             })
             .collect()
     }
@@ -149,18 +146,6 @@ impl Document {
     /// after a byte order mark, unless the input was converted).
     fn _debug_text_address(&self, py: Python<'_>) -> usize {
         self.text(py).as_ptr() as usize
-    }
-
-    /// The input bytes.
-    #[getter]
-    fn data(&self, py: Python<'_>) -> Py<PyBytes> {
-        self.data.clone_ref(py)
-    }
-
-    /// The ``schemaVersion`` attribute of the root.
-    #[getter]
-    fn version(&self) -> Option<String> {
-        self.model.version.clone()
     }
 
     /// The date attributes the reader left as text, in the order
@@ -184,19 +169,6 @@ impl Document {
         Ok(())
     }
 
-    /// Dates ObsPy converts with ``UTCDateTime`` (which raises on what is
-    /// not a date) in elements the reader does not keep.
-    fn checked_times(&self) -> Vec<String> {
-        self.model.checked_times.clone()
-    }
-
-    /// Whether an ``Identifier`` or ``sourceID`` is not a URI, which ObsPy
-    /// warns of.
-    #[getter]
-    fn not_uris(&self) -> bool {
-        self.model.not_uris
-    }
-
     /// The channels ObsPy drops for incomplete coordinates, with the
     /// warning it issues: ``(locationCode, code, station code)`` as written
     /// (``None`` when absent).
@@ -215,17 +187,6 @@ impl Document {
         let codes = &self.codes;
         let net = Columns::new(py);
         net.put_text("code", codes.network.clone())?;
-        net.put(
-            "station_start",
-            m.networks
-                .iter()
-                .map(|n| as_i64(n.stations.start))
-                .collect(),
-        )?
-        .put(
-            "station_end",
-            m.networks.iter().map(|n| as_i64(n.stations.end)).collect(),
-        )?;
         let net = net.into_dict();
         net.set_item("start", times(py, m.networks.iter().map(|n| &n.start))?)?;
         net.set_item("end", times(py, m.networks.iter().map(|n| &n.end))?)?;
@@ -243,17 +204,6 @@ impl Document {
             .put(
                 "network",
                 m.stations.iter().map(|s| as_i64(s.network)).collect(),
-            )?
-            .put(
-                "channel_start",
-                m.stations
-                    .iter()
-                    .map(|s| as_i64(s.channels.start))
-                    .collect(),
-            )?
-            .put(
-                "channel_end",
-                m.stations.iter().map(|s| as_i64(s.channels.end)).collect(),
             )?;
         let sta = sta.into_dict();
         sta.set_item(
@@ -263,7 +213,7 @@ impl Document {
         sta.set_item("start", times(py, m.stations.iter().map(|s| &s.start))?)?;
         sta.set_item("end", times(py, m.stations.iter().map(|s| &s.end))?)?;
         let cha = Columns::new(py);
-        let resp = |c: &seis_stationxml::model::Channel| c.response.map(|r| &m.responses[r]);
+        let has_response = |c: &Channel| c.response.is_some_and(|r| !m.responses[r].is_empty());
         cha.put_text("code", codes.channel.clone())?
             .put_text("location", codes.location.clone())?;
         cha.put("latitude", m.channels.iter().map(|c| c.latitude).collect())?
@@ -288,14 +238,7 @@ impl Document {
             )?
             .put(
                 "has_response",
-                m.channels.iter().map(|c| c.response.is_some()).collect(),
-            )?
-            .put(
-                "compilable",
-                m.channels
-                    .iter()
-                    .map(|c| resp(c).is_some_and(compilable))
-                    .collect(),
+                m.channels.iter().map(has_response).collect(),
             )?;
         let cha = cha.into_dict();
         cha.set_item("start", times(py, m.channels.iter().map(|c| &c.start))?)?;
@@ -305,27 +248,6 @@ impl Document {
         out.set_item("stations", sta)?;
         out.set_item("channels", cha)?;
         Ok(out)
-    }
-
-    /// A document holding one part, to be read by ObsPy: ``kind`` is
-    /// ``"root"`` (the root without networks; ``index`` is ignored),
-    /// ``"network"`` (without stations), ``"station"`` (without channels)
-    /// or ``"channel"``.
-    fn fragment<'py>(
-        &self,
-        py: Python<'py>,
-        kind: &str,
-        index: i64,
-    ) -> PyResult<Bound<'py, PyBytes>> {
-        let m = &self.model;
-        let part = match kind {
-            "root" => Part::Root,
-            "network" => Part::Network(index_of(index, m.networks.len(), kind)?),
-            "station" => Part::Station(index_of(index, m.stations.len(), kind)?),
-            "channel" => Part::Channel(index_of(index, m.channels.len(), kind)?),
-            _ => return Err(PyValueError::new_err(format!("unknown part {kind:?}"))),
-        };
-        Ok(PyBytes::new(py, &fragment(self.text(py), m, part)))
     }
 
     /// The StationXML file of the networks, stations and channels with
@@ -358,35 +280,14 @@ impl Document {
         Ok(PyBytes::new(py, out.as_bytes()))
     }
 
-    /// The channels with each SEED id (``ns`` is ``None``) or, with
-    /// ``ns``, those with a response whose epoch contains the time given
-    /// for the id (nanoseconds; ObsPy's comparison at microsecond
-    /// precision), in document order: a flat array of channel indices
-    /// (``"channels"``) and ``"offsets"``.
-    #[pyo3(signature = (ids, ns=None))]
-    fn lookup<'py>(
-        &self,
-        py: Python<'py>,
-        ids: Vec<String>,
-        ns: Option<Vec<i128>>,
-    ) -> PyResult<Bound<'py, PyDict>> {
-        if let Some(ns) = &ns
-            && ids.len() != ns.len()
-        {
-            return Err(PyValueError::new_err(format!(
-                "{} ids for {} times",
-                ids.len(),
-                ns.len()
-            )));
-        }
+    /// The channels with each SEED id, in document order: a flat array of
+    /// channel indices (``"channels"``) and ``"offsets"``.
+    fn lookup<'py>(&self, py: Python<'py>, ids: Vec<String>) -> PyResult<Bound<'py, PyDict>> {
         let index = self.index()?;
         let mut flat: Vec<i64> = Vec::new();
         let mut offsets = vec![0i64];
-        for (k, id) in ids.iter().enumerate() {
-            match &ns {
-                Some(ns) => flat.extend(index.matches(&self.model, id, ns[k]).map(|i| i as i64)),
-                None => flat.extend(index.channels(id).iter().map(|&i| i as i64)),
-            }
+        for id in &ids {
+            flat.extend(index.channels(id).iter().map(|&i| i as i64));
             offsets.push(flat.len() as i64);
         }
         let out = Columns::new(py);
@@ -408,9 +309,8 @@ impl Document {
 
     /// The response of ``channel``, as the file gives it: ``sensitivity``,
     /// ``sensitivity_frequency``, ``input_units`` and ``output_units``
-    /// (``None``: not given), whether the input units are of ground
-    /// ``motion``, and ``stages``, a dict each with what it has. ``None``
-    /// without a response.
+    /// (``None``: not given), and ``stages``, a dict each with what it has.
+    /// ``None`` without a response.
     fn response<'py>(&self, py: Python<'py>, channel: i64) -> PyResult<Option<Bound<'py, PyDict>>> {
         let m = &self.model;
         let c = &m.channels[index_of(channel, m.channels.len(), "channel")?];
@@ -431,10 +331,14 @@ impl Document {
         });
         let output = named(last.and_then(|s| s.output_units.as_ref()))
             .or_else(|| named(sens.and_then(|s| s.output_units.as_ref())));
+        // (an overall polynomial counts for a response without stages only)
+        let [input, output] = [(input, 0), (output, 1)].map(|(own, k)| {
+            let whole = r.stages.is_empty().then(|| r.polynomial_units[k].as_ref());
+            named(whole.flatten()).or(own)
+        });
         let out = PyDict::new(py);
         out.set_item("sensitivity", sens.and_then(|s| s.value))?;
         out.set_item("sensitivity_frequency", sens.and_then(|s| s.frequency))?;
-        out.set_item("motion", Unit::parse(input.as_deref()).motion().is_some())?;
         out.set_item("input_units", input)?;
         out.set_item("output_units", output)?;
         let stages: PyResult<Vec<_>> = r.stages.iter().map(|s| stage(py, s)).collect();
@@ -442,9 +346,9 @@ impl Document {
         Ok(Some(out))
     }
 
-    /// The responses of ``channels`` (each compilable) with the stages
-    /// from ``start_stage`` to ``end_stage`` as the columns of
-    /// ``seis._seis.response``.
+    /// The responses of ``channels`` with the stages from ``start_stage`` to
+    /// ``end_stage`` as the columns of ``seis._seis.response``;
+    /// ``ValueError`` names a channel whose response lacks what they need.
     #[pyo3(signature = (channels, start_stage=None, end_stage=None))]
     fn response_columns<'py>(
         &self,
@@ -532,9 +436,10 @@ fn columns<'py>(py: Python<'py>, responses: &[CompiledResponse]) -> PyResult<Bou
     let mut sensitivity = Vec::new();
     let mut sensitivity_frequency = Vec::new();
     let mut response_offsets = vec![0i64];
+    let (mut polynomial, mut polynomial_offsets) = (Vec::<f64>::new(), vec![0i64]);
     let (mut kind, mut sequence, mut gain, mut gain_frequency) = (vec![], vec![], vec![], vec![]);
     let (mut a0, mut nf, mut rate, mut correction) = (vec![], vec![], vec![], vec![]);
-    let mut units: Vec<Option<String>> = Vec::new();
+    let (mut input_units, mut output_units) = (Vec::new(), Vec::new());
     let (mut coefficients, mut denominators) = (Vec::<f64>::new(), Vec::<f64>::new());
     let (mut zeros, mut poles) = (Vec::<C>::new(), Vec::<C>::new());
     let (mut lf, mut la, mut lp) = (Vec::<f64>::new(), Vec::<f64>::new(), Vec::<f64>::new());
@@ -551,7 +456,8 @@ fn columns<'py>(py: Python<'py>, responses: &[CompiledResponse]) -> PyResult<Bou
             nf.push(s.normalization_frequency);
             rate.push(s.input_rate);
             correction.push(s.correction);
-            units.push(s.input_units.clone());
+            input_units.push(s.input_units.as_deref());
+            output_units.push(s.output_units.as_deref());
             coefficients.extend(&s.coefficients);
             denominators.extend(&s.denominators);
             zeros.extend(&s.zeros);
@@ -570,6 +476,8 @@ fn columns<'py>(py: Python<'py>, responses: &[CompiledResponse]) -> PyResult<Bou
             }
         }
         response_offsets.push(kind.len() as i64);
+        polynomial.extend(&r.polynomial);
+        polynomial_offsets.push(polynomial.len() as i64);
     }
     let out = Columns::new(py);
     let [co, de, zo, po, lo] = offs;
@@ -591,13 +499,16 @@ fn columns<'py>(py: Python<'py>, responses: &[CompiledResponse]) -> PyResult<Bou
         .put("list_amplitude", la)?
         .put("list_phase", lp)?
         .put("response_offsets", response_offsets)?
+        .put("polynomial", polynomial)?
+        .put("polynomial_offsets", polynomial_offsets)?
         .put("coefficient_offsets", co)?
         .put("denominator_offsets", de)?
         .put("zero_offsets", zo)?
         .put("pole_offsets", po)?
         .put("list_offsets", lo)?;
     let out = out.into_dict();
-    out.set_item("input_units", PyList::new(py, units)?)?;
+    out.set_item("input_units", PyList::new(py, input_units)?)?;
+    out.set_item("output_units", PyList::new(py, output_units)?)?;
     Ok(out)
 }
 

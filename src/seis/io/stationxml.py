@@ -1,18 +1,15 @@
 """
-FDSN StationXML: `write_stationxml()` (a Rust writer, ObsPy's for
-inventories made of ObsPy objects); inventories are read by
-``seis.read_inventory`` (a Rust reader into a lazy ObsPy-compatible
-inventory, ObsPy for everything else).
+FDSN StationXML: `write_stationxml()` (a Rust writer, ObsPy's for its own
+inventories); inventories are read by ``seis.read_inventory``.
 
 `seis.io.read_stations()` reads StationXML into a channel table
 (`seis.core.stations.channel_table()`); ObsPy's other inventory formats
-(``SC3ML``, ``STATIONTXT``, ``RESP``, ...) are read when named with
+(``SC3ML``, ``STATIONTXT``, ``RESP``, ...) are read by ObsPy when named with
 ``format=``.
 """
 
 from __future__ import annotations
 
-import io
 import time
 import warnings
 from collections.abc import Iterable
@@ -104,13 +101,13 @@ def _epoch(row) -> tuple[int | None, int | None]:
 def _write_inventory(stations, path, format: str, **options) -> None:
     """Write ``stations`` (an Inventory or a station table) with ObsPy's
     ``format`` writer to ``path`` (atomically) or a binary file object."""
-    from seis.inventory import _model, read_inventory
+    from seis.inventory import Inventory
     from seis.io._obspy import obspy_bytes
 
-    if isinstance(stations, _model.Inventory):
+    if not is_inventory(stations):
+        if not isinstance(stations, Inventory):
+            stations = Inventory.from_table(stations)
         stations = stations.to_obspy()
-    elif not is_inventory(stations):
-        stations = read_inventory(_document(stations))
     write_bytes(path, obspy_bytes(stations, format, "stations", options))
 
 
@@ -120,15 +117,14 @@ def write_stationxml(stations, path) -> None:
 
     A table gives networks, stations and channels with coordinates, epochs and
     what its columns ``azimuth`` and ``dip`` (degrees), ``sampling_rate`` (Hz)
-    and ``site`` hold, if it has them. An inventory `seis.read_inventory()`
-    read from StationXML, or a selection of it, is written with everything the
-    file has for it, as the file has it (see `seis.Inventory.write()`); any
-    other inventory is written by ObsPy.
+    and ``site`` hold, if it has them. A `seis.Inventory` is written with
+    everything its file has for it, as the file has it (see
+    `seis.Inventory.write()`), an ObsPy inventory by ObsPy.
 
     Parameters
     ----------
     stations : Inventory or DataFrame
-        An ObsPy or seis Inventory, or a station or channel table.
+        A `seis.Inventory`, an ObsPy Inventory, or a station or channel table.
     path : str, os.PathLike or file object
         A path, written atomically and compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix, or a binary file object.
@@ -140,9 +136,9 @@ def write_stationxml(stations, path) -> None:
         outside -90 to 90 degrees, a longitude outside -180 to 180, an azimuth
         outside 0 to 360, a coordinate that is not finite).
     """
-    from seis.inventory import _model
+    from seis.inventory import Inventory
 
-    if isinstance(stations, _model.Inventory):
+    if isinstance(stations, Inventory):
         stations.write(path)
     elif is_inventory(stations):
         _write_inventory(stations, path, "STATIONXML")
@@ -151,17 +147,15 @@ def write_stationxml(stations, path) -> None:
 
 
 def _read_inventory(src: Source, format: str | None = None, **options):
-    """The inventory of a file read by `seis.read_inventory()` (``format``
-    None: StationXML or detected by ObsPy)."""
-    from seis.inventory import read_inventory
+    """The ``obspy.Inventory`` of a file read by ObsPy (``format`` None:
+    detected)."""
+    import obspy
+
     from seis.io._obspy import on_disk
 
     try:
-        if format is None or format.upper() == "STATIONXML":
-            # (seis's Rust reader, from memory)
-            return read_inventory(io.BytesIO(src.data()), format, **options)
         with on_disk(src) as path:
-            return read_inventory(path, format, **options)
+            return obspy.read_inventory(path, format, **options)
     except Exception as e:  # (ObsPy's readers raise many kinds)
         what = format or "an inventory"
         raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
@@ -240,7 +234,6 @@ def document_frames(doc) -> dict[str, pd.DataFrame]:
         dip="dip",
         sampling_rate="sample_rate",
         has_response="has_response",
-        compilable="compilable",
     )
 
     def inside(rows: pd.DataFrame, outer: pd.DataFrame, which: str, *names: str):

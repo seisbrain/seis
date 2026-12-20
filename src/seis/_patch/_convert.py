@@ -180,9 +180,9 @@ def rows(patch) -> np.ndarray:
     return np.atleast_2d(patch.transpose(..., "time").data)
 
 
-def start(time):
-    """The first of these times, which do not decrease, as ObsPy's."""
-    return import_obspy().UTCDateTime(ns=int(time.min().astype("i8")))
+def start(time) -> int:
+    """The first of these times, which do not decrease (ns since 1970)."""
+    return int(time.min().astype("i8"))
 
 
 def to_obspy(patch):
@@ -190,7 +190,7 @@ def to_obspy(patch):
     header, time = channels(patch, "to_obspy")
     header["sampling_rate"] = float(1 / time.step_exact)
     if len(time):
-        header["starttime"] = start(time)
+        header["starttime"] = obspy.UTCDateTime(ns=start(time))
     for dim in patch.dims:  # what tells the traces apart where no code does
         coord = patch.coords[dim]
         if dim == "time" or dim in header or coord._raw.is_blank:

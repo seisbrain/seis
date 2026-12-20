@@ -168,7 +168,8 @@ def relocate(
     catalog : Catalog, Event, EventTables or Mapping
         An ObsPy or pydantic catalog or event, or event tables.
     stations : Inventory or pandas.DataFrame
-        An ObsPy Inventory, or a station or channel table (elevations in m).
+        An Inventory (seis's or ObsPy's), or a station or channel table
+        (elevations in m).
     velocity_model : xarray.Dataset, str or PathLike, optional
         1D model (`seis.core.velocity.layered_model()`, depths in m
         below sea level), or the path of a 1D model file, read with

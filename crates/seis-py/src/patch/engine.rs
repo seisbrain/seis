@@ -132,6 +132,11 @@ pub(super) fn of_grid(grid: Grid, descr: &str, units: Option<String>) -> Result<
     Ok(Coord::Numeric(Arc::new(coord)))
 }
 
+/// Whether the engine reads `text` as units.
+pub(super) fn reads(text: &str) -> bool {
+    units::encoded(text, &mut Default::default()).is_some()
+}
+
 /// What turns a number of `units` into metres; None for units of no
 /// length. A number without units is one of metres.
 pub(super) fn metres(units: Option<&str>) -> Option<f64> {

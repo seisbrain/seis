@@ -18,17 +18,28 @@ _OUTPUTS = {
 }
 
 
+def _check(zero_mean, taper, pre_filt):
+    """Refuse by name what a trace's method gives to ObsPy's code."""
+    for name, value in (("zero_mean", zero_mean), ("taper", taper)):
+        if not isinstance(value, bool | np.bool_):
+            raise TypeError(f"{name}: {value!r} is neither True nor False")
+    if pre_filt is not None and np.shape(pre_filt) != (4,):
+        raise ValueError(f"pre_filt: {pre_filt!r} is not four frequencies")
+
+
 def remove_response(patch, inventory, output, *, stages, **options):
     from seis.waveform import _response
 
+    _check(options["zero_mean"], options["taper"], options["pre_filt"])
     _response.check_inventory(inventory)
     if inventory is None:
         raise TypeError("remove_response: an inventory is needed, got None")
     if not patch.size:
         raise ValueError("remove_response: the patch has no samples")
     rows, codes, time = _convert.channels(patch, "remove_response")
+    # (the interval of a trace of this patch, to the bit)
     stats = SimpleNamespace(
-        starttime=_convert.start(time), delta=float(time.step_exact)
+        starttime=_convert.start(time), delta=1.0 / float(1 / time.step_exact)
     )
     ids = map(".".join, zip(*(codes[c] for c in _convert.CODES), strict=True))
     traces = [
@@ -41,8 +52,9 @@ def remove_response(patch, inventory, output, *, stages, **options):
         )
     except _Unrecognised:
         raise TypeError(
-            "remove_response: the inventory, water_level, pre_filt, taper_fraction "
-            "or a stage is of a type it does not take"
+            "remove_response: water_level, pre_filt and taper_fraction are numbers, "
+            "start_stage and end_stage whole ones, and the inventory one of ObsPy's "
+            "or seis's"
         ) from None
     units, kind = _OUTPUTS.get(output.upper(), ("", "")) if motion else ("", "")
     # (the samples are others: the id that names them goes)
@@ -53,4 +65,6 @@ def remove_response(patch, inventory, output, *, stages, **options):
     attrs["history"] = [*(attrs.get("history") or ()), f"remove_response({call})"]
     axis = patch.get_axis("time")
     data = out[0] if patch.ndim == 1 else np.stack(out, axis=1 - axis)
+    # (a polynomial response leaves float32 samples in float32)
+    data = data.astype(np.float64, copy=False)
     return type(patch)(data, patch.coords, patch.dims, attrs)

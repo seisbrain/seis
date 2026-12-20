@@ -146,7 +146,7 @@ def channels(patch, what: str):
         raise ValueError(f"{what}: the time of the patch is not evenly sampled")
     if time.step_exact <= 0:
         raise ValueError(f"{what}: the times of the patch decrease")
-    rows = np.atleast_2d(np.moveaxis(patch.data, patch.get_axis("time"), -1))
+    rows = np.atleast_2d(patch.transpose(..., "time").data)
     codes = {}
     for code, name in CODES.items():
         along = patch.coords.dim_map.get(name)

@@ -30,13 +30,6 @@ _EVALRESP_KWARGS = frozenset(
     ("start_stage", "end_stage", "hide_sensitivity_mismatch_warning")
 )
 _OUTPUTS = ("DISP", "VEL", "ACC", "DEF")
-#: The input units of sensors of ground motion, as ``seis-response`` reads
-#: them (its ``Motion`` units but those of strain).
-_GROUND = {
-    length + per
-    for length in ("M", "CM", "MM", "NM")
-    for per in ("", "/S", "/SEC", "/S**2", "/(S**2)", "/SEC**2", "/(SEC**2)")
-} | {"M/S/S"}
 
 
 def _real(data: np.ndarray) -> bool:
@@ -291,8 +284,8 @@ def deconvolved(
     kwargs: dict,
     stacklevel: int,
 ) -> tuple[list[np.ndarray], bool]:
-    """The samples of each trace without its response, and whether every
-    one records ground motion. A trace is anything with the ``id``,
+    """The samples of each trace without its response, and whether all of
+    them record ground motion, in SI units. A trace is anything with the ``id``,
     ``data``, ``stats.starttime`` and ``stats.delta`` of ObsPy's.
     Warnings are attributed ``stacklevel`` frames up (1: this one)."""
     (output_, wl, limits, fraction, start, end, hide) = _check(
@@ -325,12 +318,11 @@ def deconvolved(
             if data.dtype not in _core._KERNEL_DTYPES:
                 data = data.astype(np.float64)
             arrays.append(data)
-        compiled = compile_any(
-            [responses[k] for k in used], [first[k] for k in used], start, end
-        )
         res = _rs.remove_response_arrays(
             arrays,
-            compiled,
+            compile_any(
+                [responses[k] for k in used], [first[k] for k in used], start, end
+            ),
             np.array([position[which[i]] for i in rest], dtype=np.int64),
             np.array([float(traces[i].stats.delta) for i in rest], dtype=np.float64),
             output=output_,
@@ -348,9 +340,7 @@ def deconvolved(
             _core._debug_addresses.extend(res["_input_addresses"])
         for k, i in enumerate(rest):
             outs[i] = res["arrays"][k]
-        firsts = compiled["response_offsets"][:-1]
-        units = [compiled["input_units"][int(k)] for k in firsts]
-        motion = motion and all((u or "").upper() in _GROUND for u in units)
+        motion = motion and bool(res["ground_motion"].all())
         warn_diagnostics(res, names, hide, stacklevel)
     warn("several", several, stacklevel)
     warn("gain", no_gain, stacklevel)

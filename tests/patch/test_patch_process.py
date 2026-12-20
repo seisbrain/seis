@@ -4,12 +4,14 @@ each argument has to arrive, and the results to be SciPy's and ObsPy's."""
 
 from __future__ import annotations
 
+import copy
 import warnings
 
 import numpy as np
 import obspy
 import pytest
 import scipy.signal as sig
+from obspy.core.inventory import PolynomialResponseStage, Response
 from patch_helpers import START, make_patch
 
 import seis
@@ -93,7 +95,7 @@ class TestPassFilter:
             ({"time": ("1", None)}, "neither a number"),
             ({"time": ((1.0, 2.0), None)}, "neither a number"),
             ({"time": (START, None)}, "neither a number"),
-            ({"time": (1.0, 10.0), "corners": -1}, "corners: -1 is negative"),
+            ({"time": (1.0, 10.0), "corners": -1}, "corners: -1 is less than 1"),
             ({"time": (1.0, 60.0)}, "60.0"),
             ({"depth": (1.0, 10.0)}, "depth"),
         ],
@@ -118,6 +120,28 @@ class TestOthers:
             patch.notch_filter(q=30, time=(1.0, 2.0))
         with pytest.raises(ValueError):
             patch.notch_filter(q=30)
+        for q in (0, -30, np.nan, np.inf):
+            with pytest.raises(ValueError, match=r"q: .* is not above zero"):
+                patch.notch_filter(q, time=10.0)
+
+    def test_wrong_amounts(self):
+        patch = noise()
+        for wrong in (np.nan, np.inf, (np.nan, "Hz")):
+            with pytest.raises(ValueError, match=r"time: .* is not finite"):
+                patch.notch_filter(30, time=wrong)
+            with pytest.raises(ValueError, match=r"time: .* is not finite"):
+                patch.pass_filter(time=(1.0, wrong))
+        with pytest.raises(ValueError, match='time: the units "bogus" are not known'):
+            patch.pass_filter(time=((1.0, "bogus"), None))
+        with pytest.raises(ValueError, match=r"window: 3\.4 is not a number"):
+            patch.normalize("time", window=3.4, samples=True)
+        with pytest.raises(ValueError, match="corners: 0"):
+            patch.pass_filter(corners=0, time=(1.0, None))
+        for wrong in (["time", 1], 3):
+            with pytest.raises(TypeError, match="dim: "):
+                patch.integrate(wrong)
+            with pytest.raises(TypeError, match="dim: "):
+                patch.differentiate(wrong)
 
     def test_trends(self):
         patch = noise()
@@ -194,8 +218,9 @@ class TestOthers:
         both = patch.integrate(["channel", "time"])
         assert both == patch.integrate(None)
         assert both == patch.integrate("channel").integrate("time")
-        with pytest.raises(ValueError, match="step: -1"):
-            patch.differentiate("time", step=-1)
+        for step in (0, -1):
+            with pytest.raises(ValueError, match=f"step: {step}"):
+                patch.differentiate("time", step=step)
 
     def test_a_lazy_patch_stays_lazy(self, tmp_path):
         make_patch().to_obspy().write(tmp_path / "a.mseed", "MSEED")
@@ -266,6 +291,28 @@ class TestTraceNames:
         out = getattr(patch.tr, name)(*args, **kwargs)
         close(out, np.stack([trace.data for trace in stream]))
 
+    def test_numbers_as_documented(self):
+        """Integers do not overflow, and float32 stays float32."""
+        loud = seis.Patch(np.full(3, 20000, "i2"), {"time": [0.0, 1.0, 2.0]}, "time")
+        np.testing.assert_array_equal(loud.tr.integrate().data, [0, 20000, 40000])
+        low = np.array([-32768, 1, 2], "i2")
+        low = seis.Patch(low, loud.coords, "time").tr.normalize()
+        np.testing.assert_allclose(low.data, [-1, 1 / 32768, 2 / 32768])
+        single = noise(dtype="f4")
+        for out in (single.tr.filter("lowpass", freq=5.0), single.tr.normalize()):
+            assert out.dtype == "f4"
+
+    def test_limits_are_hertz(self):
+        """In a patch whose times count milliseconds too."""
+        patch = noise()
+        band = {"freqmin": 1.0, "freqmax": 10.0}
+        expected = patch.tr.filter("bandpass", **band).data
+        times = seis.get_coord(start=0.0, step=10.0, shape=2000, units="ms")
+        bare = seis.get_coord(start=0.0, step=0.01, shape=2000)
+        for time in (times, bare):
+            other = seis.Patch(patch.data, {"time": time}, ("channel", "time"))
+            close(other.tr.filter("bandpass", **band), expected)
+
     def test_refusals(self):
         tr = noise().tr
         with pytest.raises(ValueError, match="'bandstop' is not one of bandpass"):
@@ -274,16 +321,29 @@ class TestTraceNames:
             tr.filter("lowpass", freqmax=2.0)
         with pytest.raises(ValueError, match="'simple' is not one of linear"):
             tr.detrend("simple")
+        with pytest.raises(ValueError, match="filter bounds"):
+            tr.filter("bandpass", freqmin=1.0, freqmax=60.0)
+        with pytest.raises(ValueError, match="NaN is not finite"):
+            tr.filter("bandpass", freqmin=1.0, freqmax=np.nan)
         assert repr(tr).startswith("<seis.Patch") and repr(tr).endswith(".tr")
 
 
-def inventory_of(units):
-    """ObsPy's example inventory, its EHZ channels recording ``units``."""
-    inventory = obspy.read_inventory().select(network="BW", channel="EHZ")
-    for network in inventory:
-        for channel in (c for station in network for c in station):
-            channel.response.response_stages[0].input_units = units
-    return inventory
+def verticals(inventory):
+    """The EHZ channels of BW.RJOB in ObsPy's example inventory, one for
+    each of its epochs."""
+    found = inventory.select(network="BW", station="RJOB", channel="EHZ")
+    return [channel for network in found for station in network for channel in station]
+
+
+def louder(channel, factor, **changes):
+    """A copy of a channel whose instrument is ``factor`` times as
+    sensitive."""
+    channel = copy.deepcopy(channel)
+    channel.response.response_stages[0].stage_gain *= factor
+    channel.response.instrument_sensitivity.value *= factor
+    for name, value in changes.items():
+        setattr(channel, name, value)
+    return channel
 
 
 class TestRemoveResponse:
@@ -344,24 +404,93 @@ class TestRemoveResponse:
             patch.remove_response(inventory, end_stage=1)
         assert caught[0].filename == __file__
 
-    def test_units_of_other_sensors(self):
-        stream = obspy.read()[:1]
-        patch = seis.Patch.from_obspy(stream)
-        for units, known in (("PA", False), ("M/M", False), ("NM/S", True)):
-            inventory = inventory_of(units)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", sw.ResponseWarning)
-                out = patch.remove_response(inventory)
-            assert bool(out.attrs["data_units"]) == known, units
+    def test_each_channel_has_its_own_response(self):
+        """The same samples under responses of other codes and epochs."""
+        inventory = obspy.read_inventory().select(network="BW", station="RJOB")
+        (*_, vertical), turn = verticals(inventory), obspy.UTCDateTime(2020, 1, 1)
+        (network,) = inventory
+        del network.stations[1:]
+        network.stations[0].end_date = None
+        network.stations[0].channels = [
+            louder(vertical, 1, start_date=turn, end_date=None),
+            louder(vertical, 2, start_date=None, end_date=turn),
+            louder(vertical, 4, start_date=None, end_date=None, code="EHN"),
+            louder(vertical, 8, start_date=None, end_date=None, location_code="10"),
+        ]
+        codes = {
+            "network": ("channel", ["BW"] * 3),
+            "station": ("channel", ["RJOB"] * 3),
+            "location": ("channel", ["10", "", ""]),
+            "seed_channel": ("channel", ["EHZ", "EHN", "EHZ"]),
+        }
+        row = noise().data[0]
+        for year, last in (("2019", 2), ("2021", 1)):
+            time = seis.get_coord(start=f"{year}-06-01", step=0.01, shape=len(row))
+            patch = seis.Patch(
+                np.stack([row] * 3), codes | {"time": time}, ("channel", "time")
+            )
+            out = patch.remove_response(inventory).data
+            assert np.abs(out[0]).max() > 0
+            np.testing.assert_allclose(out[0] * 8, out[1] * 4, rtol=1e-9)
+            np.testing.assert_allclose(out[0] * 8, out[2] * last, rtol=1e-9)
 
-    def test_the_ground_units_are_the_engines(self):
-        """Only a response to ground motion gives displacement."""
-        from seis.waveform._response import _GROUND
-
+    @pytest.mark.parametrize(
+        ("units", "metres"),
+        [
+            ("M/S", 1.0),
+            ("m/s", 1.0),
+            ("NM/S", 1e-9),
+            ("CM/SEC", 1e-2),
+            ("M/S**2", None),
+            ("M/(S**2)", None),
+            ("NM/S**2", None),
+        ],
+    )
+    def test_units_of_ground_motion(self, units, metres):
+        """The label holds for the samples: a response per nanometre is one
+        per metre times 1e9."""
         patch = seis.Patch.from_obspy(obspy.read()[:1])
-        for units in sorted(_GROUND):
-            out = patch.remove_response(inventory_of(units), "DISP")
-            assert out.attrs["data_units"] == "m"
+        inventory = obspy.read_inventory()
+        known = patch.remove_response(inventory).data
+        for channel in verticals(inventory):
+            channel.response.response_stages[0].input_units = units
+        out = patch.remove_response(inventory)
+        assert out == out.update_attrs(data_units="m/s", data_type="velocity")
+        if metres:
+            np.testing.assert_allclose(out.data, known * metres, rtol=1e-9)
+
+    @pytest.mark.parametrize("units", ["PA", "M/M", "NM/(S**2)", "CM/SEC**2"])
+    def test_units_of_other_sensors(self, units):
+        """Neither ground motion nor units ObsPy does not scale are named."""
+        inventory = obspy.read_inventory()
+        for channel in verticals(inventory):
+            stages = channel.response.response_stages
+            stages[0].input_units = units
+            # (stored in any order: the first is the one numbered so)
+            stages[0], stages[1] = stages[1], stages[0]
+            stages[0].input_units = "M/S"
+        patch = seis.Patch.from_obspy(obspy.read())
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", sw.ResponseWarning)
+            out = patch.remove_response(inventory)
+        assert not out.attrs["data_units"] and not out.attrs["data_type"]
+
+    def test_a_polynomial_response(self):
+        """In float64 too, where a trace keeps float32."""
+        inventory = obspy.read_inventory()
+        for channel in verticals(inventory):
+            stage = PolynomialResponseStage(
+                *(1, None, None, "M/S", "V", 0.0, 100.0, 0.0, 1.0, 0.0, [1.0, 2.0])
+            )
+            channel.response = Response(response_stages=[stage])
+        trace = obspy.read()[0]
+        trace.data = trace.data.astype("f4")
+        with pytest.warns(sw.ResponseWarning, match="no gain"):
+            out = seis.Patch.from_obspy(trace).remove_response(inventory)
+        assert out.dtype == "f8" and not out.attrs["data_units"]
+        with pytest.warns(UserWarning, match="gain not defined"):
+            expected = trace.copy().remove_response(inventory).data
+        np.testing.assert_allclose(out.data[0], expected, rtol=1e-6)
 
     def test_refusals(self):
         patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
@@ -382,3 +511,9 @@ class TestRemoveResponse:
             patch.remove_response(inventory, water_level="60")
         with pytest.raises(TypeError, match="unexpected keyword"):
             patch.remove_response(inventory, waterlevel=60)
+        for name in ("zero_mean", "taper"):
+            with pytest.raises(TypeError, match=f"{name}: 'False' is neither"):
+                patch.remove_response(inventory, **{name: "False"})
+        for wrong in (1.0, (1.0, 2.0), "abcd"):
+            with pytest.raises(ValueError, match="pre_filt"):
+                patch.remove_response(inventory, pre_filt=wrong)

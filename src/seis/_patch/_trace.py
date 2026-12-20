@@ -15,8 +15,17 @@ class TraceMethods:
     Methods of ObsPy's ``Trace`` on a patch, reached as ``patch.tr``.
 
     Each works along ``time`` on every channel at once, with ObsPy's names
-    and results. What ObsPy does otherwise than a patch is not here: the
-    methods of `Patch` have names of their own for it.
+    and results. A method of which a patch has only another version is not
+    here: `Patch` has it under a name of its own. They differ from ObsPy's
+    in this:
+
+    - Integers are computed in float64, so they do not overflow, and
+      float32 samples stay float32.
+    - Missing samples (NaN) are left out of a mean, a trend or a maximum,
+      and stay missing.
+    - The sampling interval is that of the patch to the nanosecond.
+    - A filter's limit at or above the Nyquist frequency is an error;
+      ObsPy warns and filters without it.
 
     Examples
     --------
@@ -75,17 +84,19 @@ class TraceMethods:
         needed, band = bands[type]
         if given != needed:
             raise TypeError(f"filter: {type!r} takes {' and '.join(sorted(needed))}")
+        if self._patch.get_coord("time").units:
+            band = tuple(None if x is None else (x, "Hz") for x in band)
         return self._patch.pass_filter(corners, False, time=band)
 
-    def detrend(self, type: str = "linear") -> Patch:
+    def detrend(self, type: str) -> Patch:
         """
         Take a trend out of each channel.
 
         Parameters
         ----------
         type : {"linear", "constant", "demean"}
-            The least-squares line, or the mean (under either name). ObsPy's
-            default, ``"simple"``, is not here.
+            The least-squares line, or the mean (under either name). There
+            is no default: ObsPy's, ``"simple"``, is not here.
 
         Returns
         -------

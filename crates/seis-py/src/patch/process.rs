@@ -6,9 +6,11 @@ use dasrust::{
     Amount, Band, Detrend, Differentiate, Dims, Edges, Integrate, Norm, Normalize, PassFilter,
     Patch, Result, Taper, Trend, Window,
 };
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyEllipsis, PyString};
 
+use super::engine;
 use super::values::{Scalar, scalar_in};
 use crate::common::value_error;
 
@@ -50,7 +52,15 @@ fn amount(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Amount> {
         ),
         None => (value.clone(), None),
     };
+    if let Some(units) = units.as_deref().filter(|units| !engine::reads(units)) {
+        return Err(value_error(format!(
+            "{name}: the units {units:?} are not known"
+        )));
+    }
     Ok(match (scalar_in(&number)?.ok_or_else(refuse)?, &units) {
+        (Scalar::Float(x), _) if !x.is_finite() => {
+            return Err(value_error(format!("{name}: {x} is not finite")));
+        }
         (Scalar::Int(n), None) => n.into(),
         (Scalar::Float(x), None) => x.into(),
         (Scalar::Int(n), Some(units)) => (n, &units[..]).into(),
@@ -90,9 +100,10 @@ fn only<'py>(
     }
 }
 
-/// A count, refused as a wrong value where it is negative.
+/// A count of one or more.
 fn count(name: &str, value: i64) -> PyResult<usize> {
-    usize::try_from(value).map_err(|_| value_error(format!("{name}: {value} is negative")))
+    let count = usize::try_from(value).ok().filter(|&n| n > 0);
+    count.ok_or_else(|| value_error(format!("{name}: {value} is less than 1")))
 }
 
 /// What `name` names among `choices`.
@@ -108,18 +119,13 @@ fn choice<T: Copy>(what: &str, name: &str, choices: &[(&str, T)]) -> PyResult<T>
 }
 
 /// One dimension, several, or None for all of them.
-#[derive(FromPyObject)]
-enum Along {
-    One(String),
-    Each(Vec<String>),
-}
-
-fn along(dims: Option<Along>) -> Dims {
-    match dims {
-        None => Dims::All,
-        Some(Along::One(dim)) => Dims::One(dim),
-        Some(Along::Each(dims)) => Dims::Each(dims),
+fn along(dims: &Bound<'_, PyAny>) -> PyResult<Dims> {
+    if dims.is_none() {
+        return Ok(Dims::All);
     }
+    let one = dims.extract().map(Dims::One);
+    one.or_else(|_| dims.extract().map(Dims::Each))
+        .map_err(|_| PyTypeError::new_err(format!("dim: {dims} is no name, names or None")))
 }
 
 #[pymethods]
@@ -148,6 +154,9 @@ impl PyStep {
 
     #[staticmethod]
     fn notch_filter(dims: &Bound<'_, PyDict>, q: f64) -> PyResult<PyStep> {
+        if !(q.is_finite() && q > 0.0) {
+            return Err(value_error(format!("q: {q} is not above zero")));
+        }
         let notches: Vec<(String, Amount)> = dims
             .iter()
             .map(|(dim, value)| {
@@ -196,6 +205,11 @@ impl PyStep {
             .norm(choice("norm", norm, &norms)?)
             .samples(samples);
         if let Some(window) = window {
+            if samples && !window.extract::<f64>().is_ok_and(|n| n.fract() == 0.0) {
+                return Err(value_error(format!(
+                    "window: {window} is not a number of samples"
+                )));
+            }
             options = options.window(amount("window", window)?);
         }
         Ok(PyStep::new(move |p| p.normalize(&dim, &options)))
@@ -219,8 +233,8 @@ impl PyStep {
     }
 
     #[staticmethod]
-    fn differentiate(dims: Option<Along>, step: i64) -> PyResult<PyStep> {
-        let dims = along(dims);
+    fn differentiate(dims: &Bound<'_, PyAny>, step: i64) -> PyResult<PyStep> {
+        let dims = along(dims)?;
         let options = Differentiate::default().step(count("step", step)?);
         Ok(PyStep::new(move |p| {
             p.differentiate(dims.clone(), &options)
@@ -228,9 +242,9 @@ impl PyStep {
     }
 
     #[staticmethod]
-    fn integrate(dims: Option<Along>, definite: bool) -> PyStep {
-        let dims = along(dims);
+    fn integrate(dims: &Bound<'_, PyAny>, definite: bool) -> PyResult<PyStep> {
+        let dims = along(dims)?;
         let options = Integrate::default().definite(definite);
-        PyStep::new(move |p| p.integrate(dims.clone(), &options))
+        Ok(PyStep::new(move |p| p.integrate(dims.clone(), &options)))
     }
 }

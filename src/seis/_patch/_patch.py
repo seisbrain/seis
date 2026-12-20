@@ -419,7 +419,7 @@ class Patch:
 
     def taper(self, window_type: str = "hann", **dim) -> Patch:
         """
-        Scale the ends of a dimension down to zero.
+        Scale the ends of a dimension down with the edges of a window.
 
         Parameters
         ----------
@@ -427,7 +427,8 @@ class Patch:
             The window whose edges the taper takes: ``"barthann"``,
             ``"bartlett"``, ``"blackman"``, ``"blackmanharris"``,
             ``"bohman"``, ``"boxcar"``, ``"hamming"``, ``"hann"``,
-            ``"nuttall"``, ``"parzen"`` or ``"triang"``.
+            ``"nuttall"``, ``"parzen"`` or ``"triang"``. Most start at zero;
+            ``"hamming"`` starts at 0.08, and ``"boxcar"`` changes nothing.
         **dim
             The dimension and how much of each end to taper: a fraction of
             its length, or a length with its units, as ``(2.0, "s")``. Two
@@ -532,8 +533,9 @@ class Patch:
         -------
         Patch
             The result in float64. Its ``data_units`` and ``data_type`` say
-            what it is where every channel records ground motion; otherwise
-            both are empty.
+            what it is where every channel records ground motion, in units
+            that are taken to SI; otherwise, and for ``"DEF"``, both are
+            empty.
 
         Raises
         ------

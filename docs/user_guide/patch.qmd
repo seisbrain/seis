@@ -80,7 +80,7 @@ band.attrs["history"]
 
 Numbers are in the units of the coordinate: seconds along `time`, and Hz for a band. Give a number its units to use others, as in `pass_filter(time=((0.1, "s"), (1.0, "s")))`, a band of periods. `pass_filter` runs forward and back unless you ask for `zerophase=False`.
 
-`patch.tr` has the methods of ObsPy that give the same result here, under ObsPy's names: `patch.tr.filter("bandpass", freqmin=1.0, freqmax=10.0)`, and `detrend`, `normalize` and `integrate`.
+`patch.tr` has the methods that work as ObsPy's do, under ObsPy's names: `patch.tr.filter("bandpass", freqmin=1.0, freqmax=10.0)`, and `detrend`, `normalize` and `integrate`. `detrend` has no default here, since ObsPy's, `"simple"`, is missing.
 
 ## Remove the instrument response
 

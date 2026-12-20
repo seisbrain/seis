@@ -306,6 +306,8 @@ cat = source.local_magnitudes(data.catalog, data.inventory, wa)
 spec = source.spectra(data.catalog, velocity)
 ```
 
+A patch that states its units (the attr `data_units`) must have those the function reads: `spectra` and `wood_anderson` refuse `m/s^2` without `motion="acceleration"`, and `local_magnitudes` anything but metres. Without stated units, as in ObsPy traces and most files, the samples are taken as they are.
+
 `peak_ground_motion` and `clipped_traces` give a row per channel of each patch. Their rows follow the patches of a file, which can be in another order than ObsPy's traces.
 
 ## Coming from SourceSpec

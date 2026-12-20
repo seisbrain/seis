@@ -147,6 +147,19 @@ class Lanes:
                     "give them different codes, or select one"
                 )
 
+    def check_units(self, lanes, units: tuple[str, ...], advice: str) -> None:
+        """``ValueError`` if the patch of one of ``lanes`` states units of its
+        samples (``data_units``) that are none of ``units``; ``advice`` says
+        what to do. A patch that states none passes."""
+        for p, k in dict(zip(self.patch[lanes].tolist(), lanes, strict=True)).items():
+            stated = self._source.spool[p].attrs.get("data_units")
+            if stated and not any(_bindings.same_units(str(stated), u) for u in units):
+                raise ValueError(
+                    f"stream: {self.ids[k]} is in {stated}, not in "
+                    f"{' or '.join(units)}: {advice}, or correct the units with "
+                    "patch.update_attrs(data_units=...)"
+                )
+
     @cached_property
     def by_channel(self) -> list[list[int]]:
         """The lanes of each channel: those of the same codes. Rows of one

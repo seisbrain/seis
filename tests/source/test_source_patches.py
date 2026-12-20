@@ -188,6 +188,89 @@ def test_rows_of_the_same_codes():
         assert len(FUNCTIONS[name](two))
 
 
+@pytest.mark.parametrize(
+    ("units", "accepts"),
+    [
+        (None, FUNCTIONS),
+        ("m/s", ("spectra", "horizontal_peaks", "wood_anderson")),
+        ("m*s^-2", ("horizontal_peaks",)),
+        ("m", ("horizontal_peaks", "local_magnitudes")),
+        ("um/s", ()),
+        ("counts", ()),
+    ],
+)
+def test_units_a_patch_states(units, accepts):
+    """Samples that a patch states to be in other units are refused."""
+    given = [p.update_attrs(data_units=units) for p in three_rows()]
+    for name, function in FUNCTIONS.items():
+        if name in accepts:
+            function(given)
+            continue
+        with pytest.raises(ValueError, match=r"^stream: XX\.S000\.\.HH. is in .* not"):
+            function(given)
+    if units in ("um/s", "counts"):
+        with pytest.raises(ValueError, match=r"not in m or m/s or m/s\^2: remove"):
+            source.peak_ground_motion(given)
+    else:
+        source.peak_ground_motion(given)
+
+
+def test_units_of_the_motion():
+    d, patches = dataset(), three_rows()
+    acc = [p.update_attrs(data_units="m/s^2") for p in patches]
+    source.spectra(d.catalog, acc, motion="acceleration")
+    wa = source.wood_anderson(acc, motion="acceleration")
+    with pytest.raises(ValueError, match=r'is in m, .* \(now motion="velocity"\)'):
+        source.wood_anderson(wa)
+    # patches that are not asked for do not matter
+    far = [tr.replace_stats(station="FAR") for tr in d.stream[:3]]
+    other = seis.Patch.from_obspy(obspy.Stream(far)).update_attrs(data_units="degC")
+    assert spectra([other, *patches]).identical(spectra(patches))
+
+
+def test_north_and_east_before_one_and_two():
+    """An instrument with both pairs is measured on N and E."""
+    ne = obspy.Stream(dataset().stream[1:3])
+    names = {"HHN": "HH1", "HHE": "HH2"}
+    half = obspy.Stream(
+        obspy.Trace(tr.data / 2, dict(tr.stats, channel=names[tr.stats.channel]))
+        for tr in ne
+    )
+    expected = source.horizontal_peaks(ne)
+    for both in (ne + half, half + ne):
+        pd.testing.assert_frame_equal(source.horizontal_peaks(both), expected)
+
+
+def test_peaks_of_components_in_pieces():
+    """Pairs of pieces are measured where they meet: alike to a sample, and
+    not where the one begins after the other ends."""
+    rng = np.random.default_rng(5)
+    north, east = rng.normal(size=(2, 400))
+    north[299] = 9.0  # (where one sample is common)
+    t0 = obspy.UTCDateTime(2024, 1, 1)
+
+    def pieces(data, channel, *cuts, late=0.0) -> list[obspy.Trace]:
+        return [
+            obspy.Trace(
+                data[a:b],
+                dict(station="A", channel=channel, sampling_rate=50.0)
+                | dict(starttime=t0 + a / 50 + late),
+            )
+            for a, b in cuts
+        ]
+
+    # common: 100 to 120, 150 to 200 and the sample 299 (50 µs apart)
+    stream = pieces(north, "HHN", (0, 120), (150, 200))
+    stream += pieces(north, "HHN", (299, 400), late=5e-5)
+    stream += pieces(east, "HHE", (100, 200), (200, 300))
+    at = np.r_[100:120, 150:200, 299]
+    out = source.horizontal_peaks(obspy.Stream(stream)).iloc[0]
+    peaks = np.abs(north[at]).max(), np.abs(east[at]).max()
+    assert out["larger"] == max(peaks)
+    assert out["geometric_mean"] == pytest.approx(np.sqrt(np.prod(peaks)))
+    assert out["vector_sum"] == pytest.approx(np.hypot(north[at], east[at]).max())
+
+
 def long_records() -> obspy.Stream:
     """A record of both events for each channel, after one of no picked
     station, with the records of S001 twice as long as the others'."""

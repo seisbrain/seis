@@ -134,6 +134,12 @@ LOCAL_STATUS = MappingProxyType(dict(_src.LOCAL_STATUS))
 LIMITS = MappingProxyType(dict(_src.LIMITS))
 """Size limits of the inputs."""
 
+#: The units of each ``motion``.
+_MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
+
+#: What to do about samples that are no ground motion.
+_REMOVE = "remove the instrument response (remove_response(output=...))"
+
 _SPECTRA = ("taper_halfwidth", "smooth_width", "freqmin", "freqmax", "motion")
 _FIT = (
     "free_surface",
@@ -1157,7 +1163,9 @@ def spectra(
     tables = T.to_tables(catalog)
     lanes = _lanes.lanes(stream)
     rows = _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre)
-    lanes.check_codes([r["lane"] for r in rows])
+    used = [r["lane"] for r in rows]
+    lanes.check_codes(used)
+    _check_motion(lanes, used, motion)
     if clip:
         rows = _unclipped(rows, lanes, clip)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
@@ -1174,6 +1182,13 @@ def spectra(
         **params,
     )
     return _spectra_dataset(rows, out, phase)
+
+
+def _check_motion(lanes: _lanes.Lanes, used, motion: str | None) -> None:
+    """Refuse lanes in other units than those of ``motion``."""
+    motion = DEFAULTS.value("motion", motion)
+    advice = f'give the motion of the samples (now motion="{motion}"), {_REMOVE}'
+    lanes.check_units(used, (_MOTION[motion],), advice)
 
 
 def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:
@@ -2082,6 +2097,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     2.0
     """
     lanes = _lanes.lanes(stream)
+    lanes.check_units(range(len(lanes)), tuple(_MOTION.values()), _REMOVE)
     out = _src.peaks(lanes.data)
     return pd.DataFrame(
         {
@@ -2155,13 +2171,21 @@ def horizontal_peaks(stream) -> pd.DataFrame:
         for a, b in (("1", "2"), ("N", "E"))  # (N and E, where both are)
         if a in found and b in found
     }
-    lanes.check_codes([k for x, y in pairs.values() for k in (*x, *y)])
+    used = [k for x, y in pairs.values() for k in (*x, *y)]
+    lanes.check_codes(used)
+    lanes.check_units(used, tuple(_MOTION.values()), _REMOVE)
+    start, end, rate = (x.tolist() for x in (lanes.start, lanes.end, lanes.rate))
     keys, first, second = [], [], []
     for key, pair in pairs.items():
         # Peaks are maxima over samples: the common spans of every pair of
         # segments are measured together.
         parts = []
         for both in product(*pair):
+            a, b = both
+            # (records more than an interval apart have no common span)
+            apart = max(start[a], start[b]) - min(end[a], end[b])
+            if apart * rate[a] > 1e9:
+                continue
             if span := lanes.common(list(both)):
                 at, n = span
                 cut = zip(both, at, strict=True)
@@ -2219,9 +2243,11 @@ def wood_anderson(stream, *, motion=None, clip_samples=None):
         `local_magnitudes()` uses none; a patch keeps its other channels.
     """
     params = {"motion": DEFAULTS.value("motion", motion)}
+    _src.check_spectra_params(**params)
     clip = _clip_samples(clip_samples)
     # (one of ObsPy's traces gives a stream too)
     lanes = _lanes.lanes([stream] if hasattr(stream, "stats") else stream)
+    _check_motion(lanes, range(len(lanes)), motion)
     if clip:
         bad = np.array(_channel_flats(lanes), dtype=np.int64) >= clip
         starts = lanes.start.view("datetime64[ns]")
@@ -2393,7 +2419,9 @@ def local_magnitudes(
                     start=(begin - int(lanes.start[i])) / C.NS,
                 )
             )
-    lanes.check_codes([r["lane"] for r in rows])
+    used = [r["lane"] for r in rows]
+    lanes.check_codes(used)
+    lanes.check_units(used, ("m",), "give Wood-Anderson displacement (wood_anderson())")
     C.warn_missing_waveforms(missing)
     table = pd.DataFrame(
         rows,

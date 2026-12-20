@@ -412,26 +412,25 @@ class TestChoice:
                 assert one.find(after, "Z")[0] == -1
 
     def test_covering_without_samples(self):
-        """A record without samples comes after any other of its channel."""
+        """A record without samples contains no time."""
         empty = trace(np.zeros(0))
         lanes = _lanes.lanes([empty, trace(noise(9)), empty, trace(noise(9))])
-        for time in (START.ns, (START + 60).ns):
-            assert lanes.covering(range(4), time) == [1]
-            assert lanes.covering([0, 2], time) == [0]
+        assert lanes.covering(range(4), START.ns) == ([1], [])
+        assert lanes.covering([0, 2], START.ns) == ([], [empty.id])
 
     def test_covering(self):
-        """One lane per channel: its first that covers the time, else its
-        first."""
+        """One lane per channel, its first that contains the time, and the
+        channels without one."""
         lanes = _lanes.lanes([*overlapping(), trace(noise(9), code="XX.A..HHN")])
-        every = range(4)
+        z, n = lanes.ids[0], lanes.ids[3]
         for seconds, chosen in (
-            (0.0, [0, 3]),
-            (4.0, [0, 3]),
-            (6.0, [1, 3]),
-            (99, [0, 3]),
+            (0.0, ([0, 3], [])),
+            (4.0, ([0], [n])),
+            (6.0, ([1], [n])),
+            (99, ([], [z, n])),
         ):
-            assert lanes.covering(every, (START + seconds).ns) == chosen
-        assert lanes.covering([2, 1], START.ns) == [2]
+            assert lanes.covering(range(4), (START + seconds).ns) == chosen
+        assert lanes.covering([2, 1], START.ns) == ([], [z])
 
     def test_common(self):
         z = trace(noise(500), start=START)

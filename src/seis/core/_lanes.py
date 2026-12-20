@@ -305,16 +305,15 @@ class Lanes:
                 best, margin = (k, index), room
         return best
 
-    def covering(self, lanes, time: int) -> list[int]:
-        """One lane per channel among ``lanes``: its first that contains
-        ``time`` (ns), else its first with samples, else its first."""
-        chosen: dict[str, tuple[int, int]] = {}
+    def covering(self, lanes, time: int) -> tuple[list[int], list[str]]:
+        """The first lane of each channel among ``lanes`` that contains
+        ``time`` (ns), and the ids of the channels without one."""
+        chosen: dict[str, int] = {}
         for k in lanes:
-            inside = bool(self.start[k] <= time <= self.end[k])
-            rank = 1 + inside if self.npts[k] else 0
-            if rank > chosen.get(self.ids[k], (k, -1))[1]:
-                chosen[self.ids[k]] = (k, rank)
-        return [k for k, _ in chosen.values()]
+            if self.npts[k] and self.start[k] <= time <= self.end[k]:
+                chosen.setdefault(self.ids[k], k)
+        ids = dict.fromkeys(self.ids[k] for k in lanes)
+        return list(chosen.values()), [i for i in ids if i not in chosen]
 
     def common(self, lanes) -> tuple[list[int], int] | None:
         """

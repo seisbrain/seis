@@ -348,7 +348,7 @@ def test_missing_stations_are_counted_apart_from_missing_event_traces():
     assert f"{n_gap} without a trace of the channels at one or both events" in message
     assert (
         f"{n_lost} with a pick at 1 station(s) without a trace of the picked "
-        f"channel in the stream: XX.{lost}"
+        f"channel in the waveforms: XX.{lost}"
     ) in message
     assert len(out) == len(full) - n_lost - n_gap
 

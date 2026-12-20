@@ -82,7 +82,7 @@ len(dt)
 
 ## Choose the main options
 
-`None` takes `seis.locate.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`).
+`None` takes `seis.locate.hypodd.DEFAULTS` (ph2dt's in `DEFAULTS["ph2dt"]`), with one exception: `DEFAULTS["solver"]` is `"lsqr"`, while `None` takes SVD up to 50 events, as the table below says.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -119,6 +119,7 @@ import pandas as pd
 
 import seis.waveform as wf
 
+filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz; waveforms: measured as on the cross-correlation page
 cc = wf.correlation_differential_times(ex.catalog, filtered)
 schedule = hdd.DEFAULTS["iterations_both"]
 args = (ex.catalog, ex.inventory, ex.model)

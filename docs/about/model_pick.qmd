@@ -50,14 +50,16 @@ A filter needs samples before and after a piece. seis reads as many as its respo
 
 | Recording | Picks | Differences | Memory in pieces | Memory whole |
 |---|---|---|---|---|
-| PhaseNet, 100 Hz, 24 h | 5,170 | none | 140 MB | 647 MB |
-| PhaseNet, 200 Hz (every second sample), 24 h | 4,920 | none | 191 MB | 1,067 MB |
-| PhaseNet, 500 Hz (every fifth sample), 6 h | 1,175 | none | 105 MB | 600 MB |
-| EQTransformer (with its filter), 100 Hz, 24 h | 3,669 | none | 253 MB | 671 MB |
-| PhaseNet, 50 Hz (Fourier), 24 h | 4,705 | probabilities within 4.2e-7 | 506 MB | 1,454 MB |
-| PhaseNet, 40 Hz (Fourier), 24 h | 4,667 | probabilities within 3.6e-5 | 970 MB | 1,200 MB |
-| PhaseNet, 125 Hz (Fourier), 24 h | 4,849 | probabilities within 1.3e-3, times within 10 ms (one sample) | 427 MB | 2,181 MB |
-| EQTransformer, 125 Hz (Fourier), 6 h | 905 | probabilities within 3.1e-4 | 586 MB | 611 MB |
+| PhaseNet, 100 Hz, 24 h | 5,170 | none | 111 MB | 603 MB |
+| PhaseNet, 200 Hz (every second sample), 24 h | 4,974 | none | 90 MB | 1,040 MB |
+| PhaseNet, 500 Hz (every fifth sample), 6 h | 1,190 | none | 129 MB | 603 MB |
+| EQTransformer (with its filter), 100 Hz, 24 h | 3,669 | none | 162 MB | 726 MB |
+| PhaseNet, 50 Hz (Fourier), 24 h | 4,665 | probabilities within 6.9e-7 | 374 MB | 1,354 MB |
+| PhaseNet, 40 Hz (Fourier), 24 h | 4,713 | probabilities within 4.9e-6 | 276 MB | 1,220 MB |
+| PhaseNet, 125 Hz (Fourier), 24 h | 4,830 | probabilities within 1.8e-3 | 445 MB | 2,436 MB |
+| PhaseNet, 99.98 Hz (Fourier), 24 h | 4,775 | probabilities within 7.2e-7 | 536 MB | 2,156 MB |
+| PhaseNet, 40.96 Hz (Fourier), 24 h | 4,726 | probabilities within 8.3e-7 | 218 MB | 1,199 MB |
+| EQTransformer, 125 Hz (Fourier), 6 h | 896 | probabilities within 2.4e-4 | 375 MB | 628 MB |
 
 Every pick of one is in the other. That does not hold where zeros fill the gaps of a recording that is resampled by Fourier transform (40, 50 or 125 Hz): what the transform leaves of its surroundings in the zeros is normalised to the size of a signal, and gives picks that differ between the pieces and the whole. SeisBench gives picks of the same kind there. Leave gaps as gaps instead of filling them: then nothing is picked in them.
 

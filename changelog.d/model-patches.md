@@ -1,6 +1,6 @@
 ### Added
 
-- `seis.pick.model_pick`, `model_detection`, `model_characteristic`, `seis.pick.seisbench.pick` and `seis.pick.seisbench.characteristic` take a `seis.Patch`, a `seis.Spool` or anything `seis.spool()` reads, such as the path of a miniSEED file, as well as ObsPy streams, with the same picks and probabilities for the same records. The picks of a file can differ where ObsPy rounds its sampling rate (SAC files, and miniSEED at rates such as 142.857 Hz). For these, `model_characteristic` and `seis.pick.seisbench.characteristic` give a `seis.Spool`: a patch for each instrument and interval, whose channels are the outputs of the model (`seed_channel` `PhaseNet_P`, ...).
+- `seis.pick.model_pick`, `model_detection`, `model_characteristic`, `seis.pick.seisbench.pick` and `seis.pick.seisbench.characteristic` take a `seis.Patch`, a `seis.Spool` or anything `seis.spool()` reads, such as the path of a miniSEED file, as well as ObsPy streams, with the same picks and probabilities for the same records. The picks of a file can differ where ObsPy rounds its sampling rate (SAC files, and miniSEED at rates such as 142.857 Hz). For a patch, a spool or a file, `model_characteristic` and `seis.pick.seisbench.characteristic` give a `seis.Spool`: a patch for each instrument and interval, whose channels are the outputs of the model (`seed_channel` `PhaseNet_P`, ...).
 
 ### Changed
 

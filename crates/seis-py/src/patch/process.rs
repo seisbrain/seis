@@ -73,6 +73,16 @@ fn amount(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Amount> {
     })
 }
 
+/// The band between two ends, None where neither is given.
+fn band_of(ends: [Option<Amount>; 2]) -> Option<Band> {
+    Some(match ends {
+        [Some(low), Some(high)] => Band::from((low, high)),
+        [Some(low), None] => Band::above(low),
+        [None, Some(high)] => Band::below(high),
+        [None, None] => return None,
+    })
+}
+
 /// The two ends of `(low, high)`, None or `...` an open one; None where the
 /// value is one amount.
 fn ends(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Option<[Option<Amount>; 2]>> {
@@ -176,21 +186,34 @@ impl PyStep {
     fn pass_filter(dims: &Bound<'_, PyDict>, corners: i64, zerophase: bool) -> PyResult<PyStep> {
         let example = "time=(1.0, 10.0)";
         let (dim, value) = only("pass_filter", example, dims)?;
-        let band = match ends(&dim, &value)? {
-            Some([Some(low), Some(high)]) => Band::from((low, high)),
-            Some([Some(low), None]) => Band::above(low),
-            Some([None, Some(high)]) => Band::below(high),
-            _ => {
-                return Err(value_error(format!(
-                    "{dim}: {value} is not a band, as {example} or {dim}=(1.0, None)"
-                )));
-            }
-        };
+        let band = ends(&dim, &value)?.and_then(band_of).ok_or_else(|| {
+            value_error(format!(
+                "{dim}: {value} is not a band, as {example} or {dim}=(1.0, None)"
+            ))
+        })?;
         let options = PassFilter::default()
             .corners(count("corners", corners)?)
             .zerophase(zerophase);
         Ok(PyStep::new(move |p| {
             p.pass_filter(&dim, band.clone(), &options)
+        }))
+    }
+
+    /// A Butterworth filter along time that runs forward only, with limits
+    /// in Hz whatever the units of time (none where it has none).
+    #[staticmethod]
+    fn filter(low: Option<f64>, high: Option<f64>, corners: i64) -> PyResult<PyStep> {
+        let options = PassFilter::default()
+            .corners(count("corners", corners)?)
+            .zerophase(false);
+        Ok(PyStep::new(move |p| {
+            let units = p.coordinate("time")?.units().filter(|u| !u.is_empty());
+            let hertz = |limit: f64| match units {
+                Some(_) => Amount::from((limit, "Hz")),
+                None => limit.into(),
+            };
+            let band = band_of([low, high].map(|limit| limit.map(hertz)));
+            p.pass_filter("time", band.expect("a filter has a limit"), &options)
         }))
     }
 

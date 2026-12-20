@@ -632,7 +632,7 @@ class Processing:
         )
 
     @property
-    def tr(self) -> TraceMethods:
+    def tr(self) -> TraceMethods[Self]:
         """
         Processing along ``time`` under the names of ObsPy's ``Trace``.
 

@@ -71,6 +71,22 @@ class TestIndex:
         assert (archive / INDEX).exists()
         assert len(seis.spool(str(archive))) == 6
 
+    def test_a_folder_that_cannot_be_written(self, archive, tmp_path, monkeypatch):
+        """Its index is kept in the user's cache."""
+        for name in ("HOME", "XDG_CACHE_HOME"):
+            monkeypatch.setenv(name, str(tmp_path / "home"))
+        expected = seis.spool(sorted(archive.glob("*/*.mseed"))).load()
+        archive.chmod(0o555)
+        try:
+            if os.access(archive, os.W_OK):
+                pytest.skip("this system or user writes it all the same")
+            assert seis.spool(archive).load() == expected
+            assert not (archive / INDEX).exists()
+            gone(archive)
+            assert len(seis.spool(archive)) == 6
+        finally:
+            archive.chmod(0o755)
+
     def test_a_selection_opens_no_file(self, archive):
         seis.spool(archive)
         gone(archive)

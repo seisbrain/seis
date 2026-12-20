@@ -200,14 +200,18 @@ class Patch(Processing):
         Parameters
         ----------
         samples : bool, default False
-            Whether `queries` count samples (an int, or a ``(start, stop)``
-            as a Python slice counts them) rather than labels.
+            Whether `queries` count samples rather than labels: an int, a
+            ``(start, stop)`` as a Python slice counts them, or an array of
+            ints.
         **queries
             What to keep of each coordinate by name. Numbers and times: a
             ``(start, stop)`` range with both ends kept, None for an open
             end; times as ``datetime64``, ``datetime``, ``UTCDateTime``,
             text or seconds since 1970. Text: a label, a pattern with
-            ``*``, ``?`` or ``[...]``, or a list of them.
+            ``*``, ``?`` or ``[...]``, or a list of them. Any of them: an
+            array of labels, which keeps those that it holds, in the order
+            of the patch, or a mask with a bool for each label. A list of
+            two numbers is a range: give labels as an array.
 
         Returns
         -------
@@ -219,6 +223,8 @@ class Patch(Processing):
         ```python
         patch.select(time=("2024-01-01T00:00:02", "2024-01-01T00:00:04"))
         patch.select(station="AN*", channel=(0, 10))
+        patch.select(channel=np.array([0, 3, 7]))
+        patch.select(distance=patch.get_array("distance") % 100 == 0)
         patch.select(time=(0, 100), samples=True)
         ```
         """

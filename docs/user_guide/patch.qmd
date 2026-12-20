@@ -79,7 +79,8 @@ patch.select(time=("2024-01-01T00:00:10", "2024-01-01T00:00:20"), station="AN*")
 | a range of times or numbers, both ends kept | `time=(t1, t2)`, `distance=(100, None)` |
 | one label, or those a pattern matches | `station="ANMO"`, `station="AN*"` |
 | several labels | `station=["ANMO", "COLA"]` |
-| samples by position, as a Python slice | `time=(0, 100), samples=True` |
+| several numbers, or every label where a condition holds | `channel=np.array([0, 3])`, `distance=d > 50.0` (an array of bools) |
+| samples by position, as a Python slice or an array | `time=(0, 100), samples=True` |
 
 Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, and `patch.update_attrs(data_units="m")` returns a patch with other attrs.
 

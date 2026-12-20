@@ -162,14 +162,19 @@ class TestSelect:
         )
         assert len(spool.select(tag="x")) == 1
         assert len(spool.select(tag=["x", "y"])) == 2
+        assert len(spool.select(tag=np.array(["x", "*"]))) == 1
+        assert len(spool.select(gain=np.array([2, 3]))) == 1
         assert len(spool.select(gain=2)) == 1
         assert len(spool.select(gain=(0, 5))) == 2
         assert len(spool.select(gain=None)) == 2
         assert len(spool.select(station="B")) == 1
         assert len(spool.select(station="[AB]")) == 2
         assert len(spool.select(station="C")) == 0
+        assert len(spool.select(station=np.array(["B", "*"]))) == 1
         with pytest.raises(ValueError, match="text is selected by"):
             spool.select(station=("A", "B"))
+        with pytest.raises(ValueError, match="channel"):
+            spool.select(channel=np.array([0]))
 
     def test_numbers_are_times_wherever_the_times_are(self):
         strain = seis.Patch(np.zeros(3), {"distance": [0.0, 1.0, 2.0]}, "distance")

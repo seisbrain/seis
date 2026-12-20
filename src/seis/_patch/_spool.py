@@ -193,8 +193,9 @@ class Spool(Processing):
             labels.
         **queries
             What to keep of each attr or coordinate by name: for a
-            coordinate as in `seis.Patch.select()`; for an attr its value,
-            a pattern or a list of values. A name that some patch holds as
+            coordinate a range, and for one of text a label, a pattern, or
+            a list or array of labels; for an attr its value, a pattern, or
+            a list or array of values. A name that some patch holds as
             an attr is looked up among the attrs of every patch. One that
             no patch holds is an error, unless the spool is empty.
 

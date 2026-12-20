@@ -6,13 +6,13 @@ use std::ffi::{c_int, c_void};
 use std::sync::Arc;
 
 use dasrust::{
-    Attrs, Complex, Coord, DType, Data, Element, End, Error, Kind, LabelKind, Num, Patch, Query,
-    Range, Region, Samples, Value,
+    Attrs, Complex, Coord, DType, Data, Element, End, Error, Kind, LabelKind, Labels, Num, Patch,
+    Query, Range, Region, Samples, Value,
 };
 use numpy::datetime::{Datetime, Timedelta, units::Nanoseconds};
 use numpy::npyffi::{NpyTypes, PY_ARRAY_API, get_type_object};
 use numpy::{
-    PyArrayDescr, PyArrayDescrMethods, PyArrayDyn, PyArrayMethods, PyUntypedArray,
+    PyArray1, PyArrayDescr, PyArrayDescrMethods, PyArrayDyn, PyArrayMethods, PyUntypedArray,
     PyUntypedArrayMethods,
 };
 use pyo3::exceptions::{
@@ -519,23 +519,68 @@ fn ends<'py>(
     }
     if value.is_instance_of::<PyTuple>() || (lists && value.is_instance_of::<PyList>()) {
         if value.len()? != 2 {
-            return Err(value_error("a range has a start and a stop"));
+            return Err(value_error(
+                "a range has a start and a stop; labels are listed in an array, np.array([...])",
+            ));
         }
         return Ok(Some((value.get_item(0)?, value.get_item(1)?)));
     }
     Ok(None)
 }
 
-/// The labels `value` lists, where it is a list, a set or an array of text.
-fn texts(value: &Bound<'_, PyAny>) -> PyResult<Option<Vec<String>>> {
-    let set = value.is_instance_of::<PySet>() || value.is_instance_of::<PyFrozenSet>();
-    if !set && !value.is_instance_of::<PyList>() && !value.hasattr("__array__")? {
+/// The labels or the mask of an array, its text as it stands; None where
+/// `value` is no array.
+fn array_in(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Option<Labels>> {
+    if !value.hasattr("__array__")? || !value.hasattr("__len__")? {
         return Ok(None);
     }
-    let listed = value.call_method0("tolist").or_else(|_| {
-        let py = value.py();
-        py.get_type::<PyList>().call1((value,))
-    })?;
+    let array = value
+        .py()
+        .import("numpy")?
+        .call_method1("asarray", (value,))?;
+    let dtype = array.getattr("dtype")?;
+    if array.getattr("ndim")?.extract::<usize>()? != 1 {
+        return Err(value_error(format!(
+            "{name}: an array of labels, or a mask, has one dimension"
+        )));
+    }
+    let cast = |to: &str| {
+        (array.call_method1("astype", (to,)))
+            .map_err(|_| value_error(format!("{name}: labels of dtype {dtype} out of range")))
+    };
+    let times = |to: &str| cast(to)?.call_method1("astype", ("int64",));
+    Ok(Some(match dtype.getattr("kind")?.extract::<char>()? {
+        'b' => Labels::Bool(column(&array)?),
+        'i' => Labels::Int(column(&cast("int64")?)?),
+        'u' => Labels::Int((array.try_iter()?.map(|label| int(&label?))).collect::<PyResult<_>>()?),
+        'f' => Labels::Float(column(&cast("float64")?)?),
+        'M' => Labels::Time(column(&times("datetime64[ns]")?)?),
+        'm' => Labels::Duration(column(&times("timedelta64[ns]")?)?),
+        _ => {
+            let texts = array.call_method0("tolist")?.extract();
+            Labels::Text(texts.map_err(|_| {
+                value_error(format!(
+                    "{name}: an array of labels holds numbers, times or text, or is a mask, not \
+                     {dtype}"
+                ))
+            })?)
+        }
+    }))
+}
+
+/// The values of an array of one dimension and of this type.
+fn column<T: numpy::Element + Copy>(array: &Bound<'_, PyAny>) -> PyResult<Vec<T>> {
+    let array = array.cast::<PyArray1<T>>()?.try_readonly()?;
+    Ok(array.as_array().iter().copied().collect())
+}
+
+/// The labels `value` lists, where it is a list or a set of text.
+fn texts(value: &Bound<'_, PyAny>) -> PyResult<Option<Vec<String>>> {
+    let set = value.is_instance_of::<PySet>() || value.is_instance_of::<PyFrozenSet>();
+    if !set && !value.is_instance_of::<PyList>() {
+        return Ok(None);
+    }
+    let listed = value.py().get_type::<PyList>().call1((value,))?;
     let mut labels: Vec<String> = match listed.extract() {
         Ok(labels) => labels,
         Err(_) => return Ok(None),
@@ -562,7 +607,8 @@ fn labels_query(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Query> {
     }
     texts(value)?.map(Query::In).ok_or_else(|| {
         value_error(format!(
-            "{name}: text is selected by a label, a pattern or a list of them"
+            "{name}: text is selected by a label, a pattern or a list of them, or by an array of \
+             labels or a mask"
         ))
     })
 }
@@ -573,7 +619,7 @@ fn whole(value: &Bound<'_, PyAny>) -> bool {
 
 /// The queries of a select of one patch (`kind_of` gives the kind of a
 /// coordinate's labels): a (start, stop) range, text a label or a pattern,
-/// a list of labels. None and `...` ask nothing.
+/// a list of them, an array of labels or a mask. None and `...` ask nothing.
 pub(super) fn patch_queries(
     queries: &Bound<'_, PyDict>,
     kind_of: impl Fn(&str) -> PyResult<LabelKind>,
@@ -585,18 +631,16 @@ pub(super) fn patch_queries(
         if whole(&value) {
             continue;
         }
-        let query = if kind == LabelKind::Text {
+        let query = if let Some(labels) = array_in(&name, &value)? {
+            Query::Labels(labels)
+        } else if kind == LabelKind::Text {
             labels_query(&name, &value)?
         } else if let Some((start, stop)) = ends(&value, true)? {
             Range::new(end_in(&start, Some(kind))?, end_in(&stop, Some(kind))?).into()
-        } else if value.hasattr("__array__")? && value.hasattr("__len__")? {
-            return Err(PyNotImplementedError::new_err(format!(
-                "{name}: selecting by an array of values or a mask is not supported yet; use \
-                 patch.to_dascore().select(...)"
-            )));
         } else {
             return Err(value_error(format!(
-                "{name}: a range of values is a (start, stop) tuple or a slice"
+                "{name}: values are selected by a range, (start, stop) or a slice, or by an array \
+                 of labels or a mask"
             )));
         };
         out.push((name, query));
@@ -620,6 +664,8 @@ pub(super) fn spool_queries(
                 Some(_) => Range::new(End::Open, End::Open).into(),
                 None => Query::Value(Value::Null),
             }
+        } else if let Some(labels) = array_in(&name, &value)? {
+            Query::Labels(labels)
         } else if kind == Some(LabelKind::Text) {
             labels_query(&name, &value)?
         } else if let Ok(text) = value.cast::<PyString>() {
@@ -637,7 +683,7 @@ pub(super) fn spool_queries(
 }
 
 /// The queries of a select by samples: an int one sample, a (start, stop)
-/// range counted as Python counts a slice.
+/// range counted as Python counts a slice, an array the samples at its ints.
 pub(super) fn sample_queries(queries: &Bound<'_, PyDict>) -> PyResult<Vec<(String, Samples)>> {
     let end = |v: &Bound<'_, PyAny>| -> PyResult<Option<i64>> {
         if whole(v) { Ok(None) } else { int(v).map(Some) }
@@ -651,9 +697,11 @@ pub(super) fn sample_queries(queries: &Bound<'_, PyDict>) -> PyResult<Vec<(Strin
             Samples::Range(end(&start)?, end(&stop)?)
         } else if let Ok(index) = value.extract::<i64>() {
             Samples::At(index)
+        } else if let Some(Labels::Int(positions)) = array_in(&name, &value)? {
+            Samples::Positions(positions)
         } else {
             return Err(value_error(format!(
-                "{name}: samples are an int or a (start, stop) tuple of ints"
+                "{name}: samples are an int, a (start, stop) tuple of ints or an array of ints"
             )));
         };
         out.push((name, samples));

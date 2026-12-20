@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from functools import cached_property
 from typing import Any
 
@@ -318,16 +318,29 @@ def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
 
 
 class _Traces(_Patches):
-    """ObsPy traces without gaps, until seis has none: each a patch."""
+    """ObsPy traces without gaps, until seis has none: each a patch. With
+    ``components`` only the traces of those."""
 
-    def __init__(self, given):
+    def __init__(self, given, components: Collection[str] | None):
         import obspy
 
         self.lone = isinstance(given, obspy.Trace)
         # (the text records of a log channel are no waveforms)
-        traces = split_traces(given)
-        self.traces = [tr for tr in traces if tr.data.dtype.kind not in "SU"]
-        self.spool = Spool.from_obspy(self.traces)
+        self.traces = [
+            tr
+            for tr in split_traces(given)
+            if tr.data.dtype.kind not in "SU"
+            and (components is None or tr.stats.channel[-1:].upper() in components)
+        ]
+        self.spool = Spool(map(self._patch, self.traces))
+
+    @staticmethod
+    def _patch(trace) -> Patch:
+        try:
+            return Patch.from_obspy(trace)
+        except ValueError as e:
+            why = str(e).removeprefix("from_obspy: ")
+            raise ValueError(f"stream: {trace.id} cannot be used: {why}") from None
 
     def like(self, lanes: Lanes, arrays, attrs: dict):
         from seis.waveform import Stream, Trace
@@ -350,7 +363,7 @@ def _are_traces(waveforms) -> bool:
     )
 
 
-def lanes(waveforms) -> Lanes:
+def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
     """
     The lanes of waveforms.
 
@@ -361,10 +374,15 @@ def lanes(waveforms) -> Lanes:
         evenly spaced. ObsPy's traces are split at gaps (masked samples).
         The samples of files are read when `Lanes.data` or
         `Lanes.samples()` is.
+    components : collection of str, optional
+        The components (last letters of channel codes, upper case) the caller
+        takes. ObsPy's traces of others are left out before they become
+        patches; patches have their lanes whatever their component.
     """
     if isinstance(waveforms, Iterable) and not hasattr(waveforms, "__getitem__"):
         waveforms = list(waveforms)  # an iterator, a set or a dict's values
-    source = _Traces(waveforms) if _are_traces(waveforms) else _Patches(waveforms)
+    traces = _are_traces(waveforms)
+    source = _Traces(waveforms, components) if traces else _Patches(waveforms)
     columns = _bindings.read_lanes(source.spool._raw)
     grids = columns.pop("grids")
     for name in NSLC:

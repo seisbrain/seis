@@ -237,8 +237,6 @@ impl Response {
 /// A parsed StationXML document.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Document {
-    /// The root's ``schemaVersion`` attribute.
-    pub version: Option<String>,
     /// The networks, in document order.
     pub networks: Vec<Network>,
     /// The stations of all networks, in document order.

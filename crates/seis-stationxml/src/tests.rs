@@ -84,7 +84,6 @@ fn reads_codes_dates_coordinates() {
         <Channel code="BHZ" locationCode=""><Latitude>1</Latitude><Longitude>2</Longitude><Elevation>3</Elevation><Depth>4</Depth></Channel>
         </Station></Network>"#,
     ));
-    assert_eq!(d.version.as_deref(), Some("1.2"));
     let n = &d.networks[0];
     assert_eq!(n.code, "N1");
     assert_eq!(n.start, Time::Ns(1_262_304_000_000_000_000));

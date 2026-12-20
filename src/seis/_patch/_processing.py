@@ -614,7 +614,9 @@ class Processing(ABC):
         Parameters
         ----------
         inventory : seis.Inventory, obspy.Inventory, Network or list
-            The station metadata with the responses.
+            The station metadata with the responses. ObsPy's is converted on
+            each call, as far as the channels need it: before a loop, convert
+            it once with `seis.Inventory.from_obspy()`.
         output : {"VEL", "DISP", "ACC", "DEF"}
             The result: ground velocity (m/s), displacement (m) or
             acceleration (m/s²), or the response's own units. For a sensor of

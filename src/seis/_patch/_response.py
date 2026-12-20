@@ -189,21 +189,24 @@ class _Responses:
     """The responses of channels: for each the place of its inventory in
     `inventories` (``which``) and its row there (``rows``). The first match is
     used, of the first inventory with one; `warn()` names those with more. An
-    epoch that ends as the channel starts counts where no other contains it."""
+    epoch that ends as the channel starts counts where no other contains it,
+    and one whose station or network is closed where no other is open in full."""
 
     def __init__(self, channels: list[Channel], inventory):
         from seis.inventory._diagnostics import every
         from seis.inventory._inventory import inventories
 
-        self.channels, self.inventories = channels, inventories(inventory)
         ids, starts = [c.id for c in channels], [c.start for c in channels]
+        self.channels, self.inventories = channels, inventories(inventory, ids)
         none = np.empty(0, dtype=np.int64)
-        found = [(none, none, none, none.astype(bool))]
+        found = [(none, none, none, none.astype(bool), none.astype(bool))]
         for k, inv in enumerate(self.inventories):
-            rows, of, ends = inv._responses(ids, starts)
-            found.append((np.full(len(rows), k), rows, of, ends))
-        which, rows, of, ends = map(np.concatenate, zip(*found, strict=True))
-        use = ~ends | ~np.isin(of, of[~ends])
+            rows, of, whole, ends = inv._responses(ids, starts)
+            found.append((np.full(len(rows), k), rows, of, ~ends, whole))
+        which, rows, of, *rules = map(np.concatenate, zip(*found, strict=True))
+        use = np.ones(len(of), dtype=bool)
+        for rule in rules:
+            use &= rule | ~np.isin(of, of[use & rule])
         which, rows, of = which[use], rows[use], of[use]
         matches = np.bincount(of, minlength=len(ids))
         self._several = [ids[k] for k in np.flatnonzero(matches > 1)]

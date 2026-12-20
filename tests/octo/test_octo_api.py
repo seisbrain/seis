@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from obspy import Catalog, UTCDateTime
+from obspy.core.inventory import Channel, Inventory, Network, Station
 from octo_helpers import (
     SMALL,
     VP,
@@ -24,6 +25,7 @@ from octo_helpers import (
     synthetic_picks,
 )
 
+import seis
 import seis.associate.octo as po
 from seis.associate.octo import compat
 from seis.associate.octo import core as core_module
@@ -1449,6 +1451,29 @@ class TestOctoAssociator:
         # as PyOcto 0.2.2, which projects through transform_stations
         with pytest.raises(ValueError, match="CRS is not set"):
             _assoc().inventory_to_df(dataset.inventory)
+
+    def test_inventory_to_df_of_both_kinds(self):
+        """The same rows of seis's inventory and of ObsPy's, of a station
+        without channels, too."""
+
+        def channel(code, location):
+            return Channel(code, location, 40.0, -120.0, 10.0, 0.0)
+
+        channels = [channel("HHZ", "00"), channel("HHZ", "10"), channel("HHN", "00")]
+        stations = [
+            Station("BBB", 40.0, -120.0, 10.0, channels=channels),
+            Station("AAA", 40.1, -120.1, 20.0),
+            Station("BBB", 40.2, -120.2, 30.0, channels=[channel("BHZ", "")]),
+        ]
+        theirs = Inventory([Network("XX", stations=stations)], source="")
+        assoc = _assoc(crs="+proj=tmerc +lat_0=40 +lon_0=-120 +units=km")
+        df = assoc.inventory_to_df(theirs)
+        ids = ["XX.BBB.00", "XX.BBB.10", "XX.BBB.", "XX.AAA.", "XX.BBB."]
+        assert df["id"].tolist() == ids
+        ours = seis.Inventory.from_obspy(theirs)
+        pd.testing.assert_frame_equal(assoc.inventory_to_df(ours), df)
+        part = assoc.inventory_to_df(ours.select(channel="BHZ"))
+        assert part["id"].tolist() == ["XX.BBB."]
 
     @pytest.mark.parametrize("form", ["dataset", "frame", "file", "pair"])
     def test_models_are_pyoctos(self, case, form, tmp_path):

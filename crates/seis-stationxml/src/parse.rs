@@ -893,10 +893,7 @@ fn parse_with(text: &str, parallel: bool) -> Result<Document> {
     if !root.own {
         return Err(unsupported(root.start, format!("namespace {uri:?}")));
     }
-    let mut doc = Document {
-        version: root.attr("schemaVersion")?,
-        ..Document::default()
-    };
+    let mut doc = Document::default();
     let mut slots = Vec::new();
     let mut networks = Vec::new();
     x.children(&root, |x, c| {

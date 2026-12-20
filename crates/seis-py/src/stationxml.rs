@@ -13,7 +13,6 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 use seis_response::model::C;
-use seis_response::units::Unit;
 use seis_stationxml::compile::{CompiledResponse, compile};
 use seis_stationxml::index::Index;
 use seis_stationxml::model::{Channel, Document as Model, Filter, Stage};
@@ -150,18 +149,6 @@ impl Document {
         self.text(py).as_ptr() as usize
     }
 
-    /// The input bytes.
-    #[getter]
-    fn data(&self, py: Python<'_>) -> Py<PyBytes> {
-        self.data.clone_ref(py)
-    }
-
-    /// The ``schemaVersion`` attribute of the root.
-    #[getter]
-    fn version(&self) -> Option<String> {
-        self.model.version.clone()
-    }
-
     /// The date attributes the reader left as text, in the order
     /// ``resolve_times`` takes their values.
     fn time_texts(&mut self) -> Vec<String> {
@@ -201,17 +188,6 @@ impl Document {
         let codes = &self.codes;
         let net = Columns::new(py);
         net.put_text("code", codes.network.clone())?;
-        net.put(
-            "station_start",
-            m.networks
-                .iter()
-                .map(|n| as_i64(n.stations.start))
-                .collect(),
-        )?
-        .put(
-            "station_end",
-            m.networks.iter().map(|n| as_i64(n.stations.end)).collect(),
-        )?;
         let net = net.into_dict();
         net.set_item("start", times(py, m.networks.iter().map(|n| &n.start))?)?;
         net.set_item("end", times(py, m.networks.iter().map(|n| &n.end))?)?;
@@ -229,17 +205,6 @@ impl Document {
             .put(
                 "network",
                 m.stations.iter().map(|s| as_i64(s.network)).collect(),
-            )?
-            .put(
-                "channel_start",
-                m.stations
-                    .iter()
-                    .map(|s| as_i64(s.channels.start))
-                    .collect(),
-            )?
-            .put(
-                "channel_end",
-                m.stations.iter().map(|s| as_i64(s.channels.end)).collect(),
             )?;
         let sta = sta.into_dict();
         sta.set_item(
@@ -345,9 +310,8 @@ impl Document {
 
     /// The response of ``channel``, as the file gives it: ``sensitivity``,
     /// ``sensitivity_frequency``, ``input_units`` and ``output_units``
-    /// (``None``: not given), whether the input units are of ground
-    /// ``motion``, and ``stages``, a dict each with what it has. ``None``
-    /// without a response.
+    /// (``None``: not given), and ``stages``, a dict each with what it has.
+    /// ``None`` without a response.
     fn response<'py>(&self, py: Python<'py>, channel: i64) -> PyResult<Option<Bound<'py, PyDict>>> {
         let m = &self.model;
         let c = &m.channels[index_of(channel, m.channels.len(), "channel")?];
@@ -376,7 +340,6 @@ impl Document {
         let out = PyDict::new(py);
         out.set_item("sensitivity", sens.and_then(|s| s.value))?;
         out.set_item("sensitivity_frequency", sens.and_then(|s| s.frequency))?;
-        out.set_item("motion", Unit::parse(input.as_deref()).motion().is_some())?;
         out.set_item("input_units", input)?;
         out.set_item("output_units", output)?;
         let stages: PyResult<Vec<_>> = r.stages.iter().map(|s| stage(py, s)).collect();
@@ -477,7 +440,7 @@ fn columns<'py>(py: Python<'py>, responses: &[CompiledResponse]) -> PyResult<Bou
     let (mut polynomial, mut polynomial_offsets) = (Vec::<f64>::new(), vec![0i64]);
     let (mut kind, mut sequence, mut gain, mut gain_frequency) = (vec![], vec![], vec![], vec![]);
     let (mut a0, mut nf, mut rate, mut correction) = (vec![], vec![], vec![], vec![]);
-    let mut units: Vec<Option<String>> = Vec::new();
+    let (mut input_units, mut output_units) = (Vec::new(), Vec::new());
     let (mut coefficients, mut denominators) = (Vec::<f64>::new(), Vec::<f64>::new());
     let (mut zeros, mut poles) = (Vec::<C>::new(), Vec::<C>::new());
     let (mut lf, mut la, mut lp) = (Vec::<f64>::new(), Vec::<f64>::new(), Vec::<f64>::new());
@@ -494,7 +457,8 @@ fn columns<'py>(py: Python<'py>, responses: &[CompiledResponse]) -> PyResult<Bou
             nf.push(s.normalization_frequency);
             rate.push(s.input_rate);
             correction.push(s.correction);
-            units.push(s.input_units.clone());
+            input_units.push(s.input_units.as_deref());
+            output_units.push(s.output_units.as_deref());
             coefficients.extend(&s.coefficients);
             denominators.extend(&s.denominators);
             zeros.extend(&s.zeros);
@@ -544,7 +508,8 @@ fn columns<'py>(py: Python<'py>, responses: &[CompiledResponse]) -> PyResult<Bou
         .put("pole_offsets", po)?
         .put("list_offsets", lo)?;
     let out = out.into_dict();
-    out.set_item("input_units", PyList::new(py, units)?)?;
+    out.set_item("input_units", PyList::new(py, input_units)?)?;
+    out.set_item("output_units", PyList::new(py, output_units)?)?;
     Ok(out)
 }
 

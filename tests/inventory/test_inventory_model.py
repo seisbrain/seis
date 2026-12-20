@@ -491,6 +491,22 @@ def test_epochs_of_networks_and_stations():
     assert not closed.select(time=time)
 
 
+def test_what_obspys_inventories_have_points_to_the_tables():
+    inv = read_inventory(document(network("XX", station("AAA", channel()))))
+    way = r"inventory\.stations and inventory\.channels, and inventory\.to_obspy\(\)"
+    for name in ("networks", "plot", "get_contents"):
+        with pytest.raises(AttributeError, match=f"no '{name}': .*{way}"):
+            getattr(inv, name)
+        assert not hasattr(inv, name)
+    with pytest.raises(AttributeError, match="'Inventory' object has no attribute 'x'"):
+        inv.x  # noqa: B018
+    with pytest.raises(TypeError, match=way):
+        inv[0]
+    with pytest.raises(TypeError, match=way):
+        list(inv)
+    assert copy.copy(inv) == copy.deepcopy(inv) == pickle.loads(pickle.dumps(inv))
+
+
 def test_dates_outside_int64():
     """Epochs to 2599 or 9999 are open in the tables, those that end before
     1677 match no time."""

@@ -68,8 +68,8 @@ fn part<T: Copy>(values: ArrayView1<'_, T>, offs: ArrayView1<'_, i64>, s: usize)
 /// * per stage: ``kind`` (int64, see the constants), ``sequence`` (int64),
 ///   ``gain`` and ``gain_frequency`` (NaN gain: none), ``a0`` and
 ///   ``normalization_frequency`` (poles and zeros), ``input_rate`` (NaN:
-///   no decimation) and ``correction``, ``input_units`` (a sequence of
-///   ``str`` or ``None``);
+///   no decimation) and ``correction``, ``input_units`` and
+///   ``output_units`` (sequences of ``str`` or ``None``);
 /// * values: ``coefficients`` (FIR, numerators, polynomial) split by
 ///   ``coefficient_offsets``, ``denominators`` by ``denominator_offsets``,
 ///   ``zeros`` and ``poles`` (complex128) by ``zero_offsets`` and
@@ -105,12 +105,15 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
     borrow!(sequence: i64);
     check_len("sequence", sequence.len(), n_stages)?;
     floats!(gain, gain_frequency, a0, normalization_frequency, input_rate, correction; n_stages);
-    let units_obj = d
-        .get_item("input_units")?
-        .ok_or_else(|| PyValueError::new_err("responses lacks the column \"input_units\""))?;
-    let units = Strings::extract(&units_obj, "input_units")?;
-    check_len("input_units", units.len(), n_stages)?;
-    let units: Vec<Unit> = units.iter().map(Unit::parse).collect();
+    let units = |name: &str| -> PyResult<Vec<Unit>> {
+        let given = d.get_item(name)?.ok_or_else(|| {
+            PyValueError::new_err(format!("responses lacks the column \"{name}\""))
+        })?;
+        let given = Strings::extract(&given, name)?;
+        check_len(name, given.len(), n_stages)?;
+        Ok(given.iter().map(Unit::parse).collect())
+    };
+    let (input_units, output_units) = (units("input_units")?, units("output_units")?);
     // Values split per stage by an offsets column.
     macro_rules! split {
         ($values:ident: $t:ty, $offs:ident) => {
@@ -185,7 +188,9 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
                 )));
             }
         };
-        let mut stage = Stage::new(sequence[s], filter).with_input_units(units[s]);
+        let mut stage = Stage::new(sequence[s], filter)
+            .with_input_units(input_units[s])
+            .with_output_units(output_units[s]);
         if !gain[s].is_nan() {
             stage = stage.with_gain(gain[s], gain_frequency[s]);
         }

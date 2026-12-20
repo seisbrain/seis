@@ -332,8 +332,11 @@ impl Removal {
             let p = match way_of[spec.response].clone().expect("planned above") {
                 Way::Plan(p) => p,
                 Way::Polynomial(polynomial) => {
+                    diagnostics.push(Diagnostics {
+                        sensitivity_mismatch: polynomial.sensitivity_mismatch,
+                        ..Diagnostics::default()
+                    });
                     work.push(Work::Polynomial(polynomial));
-                    diagnostics.push(Diagnostics::default());
                     continue;
                 }
             };

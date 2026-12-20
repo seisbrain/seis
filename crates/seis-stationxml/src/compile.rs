@@ -29,6 +29,8 @@ pub struct Compiled {
     pub correction: f64,
     /// Input units.
     pub input_units: Option<String>,
+    /// Output units.
+    pub output_units: Option<String>,
     /// FIR, numerator or polynomial coefficients.
     pub coefficients: Vec<f64>,
     /// Denominator coefficients.
@@ -156,6 +158,7 @@ fn stage(
         input_rate: nan,
         correction: nan,
         input_units: None,
+        output_units: s.output_units.clone(),
         coefficients: Vec::new(),
         denominators: Vec::new(),
         zeros: Vec::new(),

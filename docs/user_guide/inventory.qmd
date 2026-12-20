@@ -48,6 +48,39 @@ A time also selects by `starttime` and `endtime`, a place by `minlatitude`, `max
 part.get_coordinates("BW.RJOB..EHZ")
 ```
 
+## Which picks have a response, and which stations ran?
+
+`channels` has a row for each epoch of a channel, so one merge with a table of picks answers for all of them at once, without a loop over `select` or `get_response`:
+
+```{python}
+import pandas as pd
+
+picks = pd.DataFrame({
+    "pick": [0, 1, 2],
+    "network": ["BW", "GR", "GR"], "station": ["RJOB", "FUR", "WET"],
+    "location": "", "channel": ["EHZ", "HHZ", "HHN"],
+    "time": pd.to_datetime(["2009-08-24T00:20:08", "2004-12-26T01:10:02", "2009-08-24T00:20:31"]),
+})
+
+
+def running(epochs):
+    """The rows of `epochs` whose channel ran at their time."""
+    began = epochs["start_date"].isna() | (epochs["start_date"] <= epochs["time"])
+    return epochs[began & ~(epochs["end_date"] <= epochs["time"])]
+
+
+picked = running(picks.merge(inv.channels, on=["network", "station", "location", "channel"]))
+picks["has_response"] = picks["pick"].isin(picked.loc[picked["has_response"], "pick"])
+picks
+```
+
+The station of the second pick did not run yet. Merged with every channel instead, the table names the stations that ran at the time of each pick:
+
+```{python}
+everywhere = running(picks[["pick", "time"]].merge(inv.channels, how="cross"))
+everywhere.groupby("pick")["station"].unique()
+```
+
 ## Remove the instrument response
 
 ```{python}
@@ -119,14 +152,12 @@ inv.select(station="A*").write("part.xml.gz")
 ## Inventories from tables and from ObsPy
 
 ```{python}
-import pandas as pd
-
 table = pd.DataFrame({"network": "XX", "station": ["A", "B"], "latitude": [47.1, 47.2],
                       "longitude": 11.5, "elevation": [900.0, 1200.0]})
 seis.Inventory.from_table(table)
 ```
 
-`seis.Inventory.from_obspy(obspy_inventory)` takes ObsPy's, and `inv.to_obspy()` gives one, for `plot` and whatever else ObsPy has. `remove_response` and the programs also take ObsPy's inventories as they are.
+`seis.Inventory.from_obspy(obspy_inventory)` takes ObsPy's, and `inv.to_obspy()` gives one, for `plot` and whatever else ObsPy has. `remove_response` and the programs also take ObsPy's inventories as they are. Each call of `remove_response` then converts the channels it needs: before a loop over many patches, convert the inventory once with `from_obspy`.
 
 ## Coming from ObsPy
 

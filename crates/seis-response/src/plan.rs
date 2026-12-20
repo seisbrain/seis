@@ -334,6 +334,12 @@ fn fir(
     Ok((scalar, Some(shape), false))
 }
 
+/// Whether the sensitivity of the stages differs from the reported one by more
+/// than 5%.
+fn mismatch(of_stages: f64, reported: f64) -> bool {
+    (of_stages - reported).abs() > 0.05 * reported.abs()
+}
+
 /// The stages of `response` that `opts` selects, by sequence number.
 fn selected<'a>(response: &'a Response, opts: &Options) -> Vec<&'a Stage> {
     let mut stages: Vec<&Stage> = response
@@ -353,12 +359,17 @@ fn selected<'a>(response: &'a Response, opts: &Options) -> Vec<&'a Stage> {
 pub struct Polynomial {
     gain: f64,
     coefficients: Vec<f64>,
+    /// See [`Plan::sensitivity_mismatch`]; false unless there are two
+    /// coefficients.
+    pub sensitivity_mismatch: bool,
 }
 
 impl Polynomial {
     /// The polynomial of `response`, if its first selected stage is one: of
     /// what that stage gives, the samples over the gains of the later stages.
-    /// Without stages, the polynomial of the whole instrument, of the samples.
+    /// One that gives counts has the digitizer in it: then only the stages
+    /// that take counts follow it. Without stages, the polynomial of the
+    /// whole instrument, of the samples.
     pub fn of(response: &Response, opts: &Options) -> Result<Option<Self>> {
         let stages = selected(response, opts);
         let (gain, coefficients) = match stages.split_first() {
@@ -376,7 +387,11 @@ impl Polynomial {
                         s.sequence
                     )));
                 }
-                let gains = later.iter().filter_map(|s| s.gain.map(|g| g.value));
+                let counts = first.output_units.kind == UnitKind::Counts;
+                let gains = later
+                    .iter()
+                    .filter(|s| !counts || s.input_units.kind == UnitKind::Counts)
+                    .filter_map(|s| s.gain.map(|g| g.value));
                 (gains.product(), coefficients)
             }
             None => return Ok(None),
@@ -390,9 +405,14 @@ impl Polynomial {
                 "the polynomial does not depend on its input",
             ));
         }
+        let line = match coefficients[..] {
+            [_, c1] => response.sensitivity.map(|s| (gain / c1, s.value)),
+            _ => None,
+        };
         Ok(Some(Self {
             gain,
             coefficients: coefficients.clone(),
+            sensitivity_mismatch: line.is_some_and(|(of_stages, s)| mismatch(of_stages, s)),
         }))
     }
 
@@ -490,8 +510,7 @@ pub fn plan(response: &Response, opts: &Options) -> Result<Plan> {
         shapes.extend(shape);
         polynomial_offset |= offset;
     }
-    let sensitivity_mismatch =
-        sens.is_some_and(|s| (nominal - s.value).abs() > 0.05 * s.value.abs());
+    let sensitivity_mismatch = sens.is_some_and(|s| mismatch(nominal, s.value));
     let power = match (opts.output.motion(), unit.kind) {
         (None, _) => 0,
         (Some(out), UnitKind::Motion(m)) => m.order() - out.order(),
@@ -500,10 +519,10 @@ pub fn plan(response: &Response, opts: &Options) -> Result<Plan> {
             return Err(ResponseError::invalid(format!(
                 "the response's input unit is {} and cannot be converted to {}; use \
                  output='DEF'",
-                if kind == UnitKind::Other {
-                    "not a motion"
-                } else {
+                if kind == UnitKind::Unknown {
                     "unknown"
+                } else {
+                    "not a motion"
                 },
                 if opts.output == Output::Displacement {
                     "displacement"
@@ -992,6 +1011,33 @@ mod tests {
 
     fn gain(sequence: i64, value: f64) -> Stage {
         Stage::new(sequence, Filter::Gain).with_gain(value, 0.0)
+    }
+
+    #[test]
+    fn a_polynomial_that_gives_counts_has_the_digitizer_in_it() {
+        let named = |s: Stage, from, to| {
+            s.with_input_units(Unit::parse(Some(from)))
+                .with_output_units(Unit::parse(Some(to)))
+        };
+        let of = |to, c: &[f64], reported| {
+            let stages = vec![
+                named(polynomial(1, c), "PA", to),
+                named(gain(2, 1000.0), "V", "COUNTS"),
+                named(gain(3, 2.0), "counts", "COUNTS"),
+            ];
+            let r = response(stages, reported);
+            let p = Polynomial::of(&r, &Options::default()).unwrap().unwrap();
+            (p.gain, p.sensitivity_mismatch)
+        };
+        let line = [800.0, 0.5];
+        for (to, gain) in [("COUNTS", 2.0), ("count", 2.0), ("V", 2000.0), ("", 2000.0)] {
+            assert_eq!(of(to, &line, None), (gain, false));
+            // (the sensitivity of the stages is the gain over 0.5)
+            for (reported, far) in [(2.0, false), (2.09, false), (2.11, true), (-2.0, true)] {
+                assert_eq!(of(to, &line, Some((gain * reported, 0.0))), (gain, far));
+            }
+        }
+        assert_eq!(of("V", &[1.0, 2.0, 3.0], Some((1.0, 0.0))), (2000.0, false));
     }
 
     #[test]

@@ -42,7 +42,7 @@ $$
 
 with its value at the Nyquist frequency replaced by its modulus, and its inverse FFT, cut to the first $n$ samples, is the trace in the units of `output`: m, m/s or m/s² for a motion sensor, or the response's input units for `"DEF"` (cm, mm and nm scaled to m). Where seis's evaluation of $H(f)$ differs from evalresp's is listed under Differences from ObsPy below.
 
-**Polynomials.** A sensor that measures air pressure, temperature or the position of its mass is often described by a polynomial instead of a transfer function. Its first stage gives $\sum_i c_i v^i$ of the voltage $v$, and $v = x / g$ of the samples $x$, where $g$ is the product of the gains of the later stages (a digitizer). The result is in the units the first stage takes. There is no spectrum to divide by, so nothing is demeaned, tapered or filtered, and `output` does not matter. A response without stages that has a polynomial for the whole instrument applies that one to the samples.
+**Polynomials.** A sensor that measures air pressure, temperature or the position of its mass is often described by a polynomial instead of a transfer function. Its first stage gives $\sum_i c_i v^i$ of the voltage $v$, and $v = x / g$ of the samples $x$, where $g$ is the product of the gains of the later stages (a digitizer). Where the polynomial is of counts, $v$ is in counts, and only later stages that take counts are in $g$. The result is in the units the first stage takes. There is no spectrum to divide by, so nothing is demeaned, tapered or filtered, and `output` does not matter. A response without stages that has a polynomial for the whole instrument applies that one to the samples.
 
 ## How it was made
 

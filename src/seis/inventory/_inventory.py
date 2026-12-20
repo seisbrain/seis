@@ -50,6 +50,15 @@ _CODES = {
     "channels": ["network", "station", "location", "channel"],
 }
 
+#: What ObsPy's inventories have and seis's do not, for an error that helps.
+_OBSPY_NAMES = frozenset(
+    {"networks", "get_contents", "plot", "plot_response", "extend", "remove", "copy"}
+)
+_INSTEAD = (
+    ": its tables are inventory.stations and inventory.channels, and "
+    "inventory.to_obspy() gives ObsPy's object"
+)
+
 #: The columns of `Response.stages`: text, numbers, and arrays with the type of
 #: their values.
 _STAGE_TEXT = [
@@ -312,6 +321,17 @@ class Inventory(_Immutable):
         self = object.__new__(cls)
         self._set(_contents=contents, _kept=kept, _until={})
         return self
+
+    def __getattr__(self, name: str) -> NoReturn:
+        if name in _OBSPY_NAMES:
+            raise AttributeError(f"an Inventory has no {name!r}{_INSTEAD}")
+        raise AttributeError(
+            f"{type(self).__name__!r} object has no attribute {name!r}"
+        )
+
+    def __getitem__(self, key) -> NoReturn:
+        # (a loop over the inventory arrives here too)
+        raise TypeError(f"an Inventory is neither a list nor a mapping{_INSTEAD}")
 
     def __bool__(self) -> bool:
         return len(self._kept[1]) > 0
@@ -598,11 +618,11 @@ class Inventory(_Immutable):
 
     # -- one channel -----------------------------------------------------------
 
-    def _find(self, seed_ids: list[str], times=None) -> tuple[np.ndarray, np.ndarray]:
+    def _find(self, seed_ids: list[str], times=None) -> tuple[np.ndarray, ...]:
         """The channels of these ids (``times``, us: those open at the time of
         their id; of several those whose station and network are open too, if
-        there are any): their rows, and the places of their ids, which do not
-        decrease."""
+        there are any): their rows, the places of their ids, which do not
+        decrease, and whether station and network are open too."""
         contents, kept = self._contents, self._kept[2]
         found = contents.doc.lookup(seed_ids)
         rows = found["channels"]
@@ -611,14 +631,15 @@ class Inventory(_Immutable):
         use = place < len(kept)
         use[use] = kept[place[use]] == rows[use]
         rows, which = rows[use], which[use]
+        whole = np.ones(len(rows), dtype=bool)
         if times is not None:
             at = np.asarray(times, dtype=np.int64)[which]
             above = zip(_KINDS, self._above(rows), strict=True)
             network, station, channel = (self._is_open(*of, at) for of in above)
             whole = network & station & channel
             use = whole | (channel & ~np.isin(which, which[whole]))
-            rows, which = rows[use], which[use]
-        return rows, which
+            rows, which, whole = rows[use], which[use], whole[use]
+        return rows, which, whole
 
     def _above(self, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The networks and the stations of these channels, and they."""
@@ -717,23 +738,38 @@ class Inventory(_Immutable):
 
     def _responses(
         self, seed_ids: list[str], times: list[int]
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, ...]:
         """`_find()` of the channels with a response, at times in ns, and
         whether each ends at its time."""
         us = np.array([_microseconds(t) for t in times], dtype=np.int64)
-        rows, which = self._find(seed_ids, us)
-        has = self._contents.frames["channels"]["has_response"].to_numpy()[rows]
-        rows, which = rows[has], which[has]
-        return rows, which, self._contents.epochs["channels"][1][rows] == us[which]
+        found = self._find(seed_ids, us)
+        has = self._contents.frames["channels"]["has_response"].to_numpy()[found[0]]
+        rows, which, whole = (of[has] for of in found)
+        ends = self._contents.epochs["channels"][1][rows] == us[which]
+        return rows, which, whole, ends
+
+    def _locations(self) -> list[list[str]]:
+        """The location codes of the channels of each station of `stations`."""
+        channels = self._contents.frames["channels"].iloc[self._kept[2]]
+        found: list[list[str]] = [[] for _ in self._kept[1]]
+        stations = np.searchsorted(self._kept[1], channels["station_row"])
+        for station, code in zip(stations, channels["location"], strict=True):
+            found[station].append(code)
+        return found
 
 
-def inventories(inventory) -> list[Inventory]:
+def inventories(inventory, seed_ids: list[str]) -> list[Inventory]:
     """The inventories of the argument ``inventory`` of `remove_response()`:
-    one or a list, seis's or ObsPy's inventories or networks."""
+    one or a list, seis's or ObsPy's inventories or networks, of which only
+    what has the codes of these ids is converted."""
     if isinstance(inventory, str | bytes | os.PathLike):
         raise TypeError(
             f"inventory: {inventory!r} is a path: read it first with "
             "seis.read_inventory(path)"
+        )
+    if isinstance(inventory, pd.DataFrame):
+        raise TypeError(
+            "inventory: a DataFrame has no responses: give the inventory itself"
         )
     obspys = "Inventory", "Network"
     if isinstance(inventory, Inventory) or is_inventory(inventory, *obspys):
@@ -746,9 +782,38 @@ def inventories(inventory) -> list[Inventory]:
                     f"inventory: {type(one).__name__} is neither an inventory nor a "
                     "network, of seis's or ObsPy's"
                 )
-            one = Inventory.from_obspy(one)
+            one = Inventory.from_obspy(_of_codes(one, seed_ids))
         out.append(one)
     return out
+
+
+def _of_codes(inventory, seed_ids: list[str]):
+    """The part of an ObsPy inventory or network that has the codes of these
+    ids, made of its own channels."""
+    import obspy
+
+    codes = {tuple(one.split(".")) for one in seed_ids}
+    of_network = {code[0] for code in codes}
+    of_station = {code[:2] for code in codes}
+    found = []
+    for net in [inventory] if is_inventory(inventory, "Network") else inventory:
+        if net.code not in of_network:
+            continue
+        part = copy.copy(net)
+        part.stations = []
+        for sta in net:
+            if (net.code, sta.code) not in of_station:
+                continue
+            # (a station without such channels stays: its epoch counts)
+            own = copy.copy(sta)
+            own.channels = [
+                cha
+                for cha in sta
+                if (net.code, sta.code, cha.location_code, cha.code) in codes
+            ]
+            part.stations.append(own)
+        found.append(part)
+    return obspy.Inventory(found, source="")
 
 
 def _parsed(text: bytes) -> Inventory:
@@ -844,8 +909,6 @@ def _obspy_text(inventory) -> bytes:
     space = f"{{{root.nsmap[None]}}}"
     written = [e.getparent() for e in root.iter(f"{space}Polynomial")]
     for element, stage in zip(written, stages, strict=True):
-        if element.find(f"{space}StageGain") is not None:
-            continue  # (a file that seis read is written as it is)
         # as ObsPy writes those of a stage without a filter
         plain = {
             name: value

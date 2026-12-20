@@ -59,7 +59,6 @@ def utc_ns(text: str) -> int | None:
 def test_the_input_is_read_in_place():
     data = example()
     doc = sx.parse(data)
-    assert doc.data is data
     assert doc._debug_text_address() == address(data)
     bom = b"\xef\xbb\xbf" + data
     assert sx.parse(bom)._debug_text_address() == address(bom) + 3

@@ -163,8 +163,6 @@ def _read_inventory(src: Source, format: str | None = None, **options):
         with on_disk(src) as path:
             return read_inventory(path, format, **options)
     except Exception as e:  # (ObsPy's readers raise many kinds)
-        if options and isinstance(e, TypeError):
-            raise  # (a keyword the reader does not take)
         what = format or "an inventory"
         raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
 

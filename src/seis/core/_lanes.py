@@ -109,7 +109,7 @@ class Lanes:
             in the result, nor is a patch without a lane.
         **attrs
             What to change in the attrs of each patch, such as
-            ``data_units``.
+            ``data_units`` (None: without it).
         """
         places = list(zip(self.patch.tolist(), self.row.tolist(), strict=True))
         assert places == sorted(set(places)), "lanes in the order of the spool"
@@ -269,8 +269,10 @@ def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
     data = data.reshape(len(rows), patch.shape[patch.get_axis("time")])
     data = data[0] if dim is None else data if patch.dims[-1] == "time" else data.T
     # (`data_id` names the samples there were)
-    kept = {k: v for k, v in patch.attrs.items() if k != "data_id"}
-    return Patch(data, coords, patch.dims, kept | attrs)
+    attrs = {"data_id": None, **attrs}
+    kept = {name: v for name, v in patch.attrs.items() if name not in attrs}
+    given = {name: v for name, v in attrs.items() if v is not None}
+    return Patch(data, coords, patch.dims, kept | given)
 
 
 class _Traces(_Patches):

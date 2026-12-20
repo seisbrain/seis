@@ -2,7 +2,7 @@
 title: "Phase picking"
 ---
 
-`seis.pick` picks P and S arrivals on ObsPy streams. Start with the deep-learning pickers: PhaseNet [@zhu2019phasenet] and EQTransformer [@mousavi2020eqtransformer] tell P from S, and they run in seis, without PyTorch. There are also classic pickers, which need no weights: STA/LTA triggers, FilterPicker [@lomax2012], the Baer–Kradolfer [@baer1987] and AR-AIC [@leonard1999; @akazawa2004] pickers, and an AIC onset refinement [@maeda1985]. For picks you already have, from any picker, `pick.polarity` finds the [first-motion polarities](#polarities) [@pugh2016].
+`seis.pick` picks P and S arrivals on ObsPy streams, and the classic pickers also on `seis.Patch` and `seis.Spool`. Start with the deep-learning pickers: PhaseNet [@zhu2019phasenet] and EQTransformer [@mousavi2020eqtransformer] tell P from S, and they run in seis, without PyTorch. There are also classic pickers, which need no weights: STA/LTA triggers, FilterPicker [@lomax2012], the Baer–Kradolfer [@baer1987] and AR-AIC [@leonard1999; @akazawa2004] pickers, and an AIC onset refinement [@maeda1985]. For picks you already have, from any picker, `pick.polarity` finds the [first-motion polarities](#polarities) [@pugh2016].
 
 Background, validation and licences: [About the deep-learning pickers](../about/model_pick.qmd) and [About the pickers](../about/pick.qmd).
 
@@ -86,6 +86,8 @@ pick.ar_aic(st)    # P and S; needs Z, N and E (or 1, 2) traces per station
 pick.refine(st, picks, window=(1.0, 0.5))         # AIC onsets
 pick.characteristic(st, "classic", sta=0.5, lta=10.0)  # a Stream of functions
 ```
+
+Each takes a `seis.Patch`, a `seis.Spool` or the path of a file in place of the stream (anything `seis.spool()` reads). `characteristic` gives a patch for a patch and a spool for a spool. A trace with gaps (masked samples) is split at them, and each part is picked on its own.
 
 Each function has an `*_arrays` form on numpy arrays that returns a dict of arrays: sample indices, no times (`characteristic_arrays` returns the functions themselves, `refine_arrays` one sample per pick; [API reference](../reference/index.qmd#picking)).
 

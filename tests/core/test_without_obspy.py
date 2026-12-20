@@ -38,7 +38,6 @@ UNTIL_MIGRATED = {
     "seis.inventory._compile",
     "seis.inventory._inventory",
     "seis.pick._model",
-    "seis.pick.core",
     "seis.pick.seisbench.core",
     "seis.source._catalog",
     "seis.source.core",

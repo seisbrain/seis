@@ -652,7 +652,8 @@ class Inventory(_Immutable):
             ``network.station.location.channel``.
         time : time, optional
             A time (UTC) in the channel's epoch, as for `select()`; needed if
-            the channel was moved.
+            the channel was moved. Of several epochs that contain it, those
+            whose station and network are open too count, if there are any.
 
         Returns
         -------
@@ -683,8 +684,8 @@ class Inventory(_Immutable):
         seed_id : str
             ``network.station.location.channel``.
         time : time, optional
-            A time (UTC) in the channel's epoch, as for `select()`; needed if
-            the channel has several epochs with a response.
+            A time (UTC) in the channel's epoch, as for `get_coordinates()`;
+            needed if the channel has several epochs with a response.
 
         Returns
         -------

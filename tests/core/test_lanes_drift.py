@@ -236,12 +236,13 @@ class TestSource:
     def events(self, tmp_path_factory):
         """The spool and the catalog, on time and late."""
         data = examples.make_source(n_events=1, n_stations=3, seed=3)
+        traces = data.waveforms.to_obspy()
         folder = tmp_path_factory.mktemp("source")
-        zero = data.stream[0].stats.starttime
+        zero = traces[0].stats.starttime
         out = []
         for drift in (0.0, 5e-4):
             path = folder / f"{drift}.mseed"
-            for trace in data.stream:
+            for trace in traces:
                 samples = trace.data.astype("f4")
                 late = lambda second, drift=drift: drift * second  # noqa: E731
                 record(path, samples, late, code=trace.id, zero=zero)

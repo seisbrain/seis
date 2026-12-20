@@ -274,25 +274,26 @@ class _Clocks:
     """
     Lanes for a model at `rate`, on the time that their recorders counted.
 
-    A clock that drifts gives rates such as 99.99998 Hz: what it takes for
-    10 ms is 10.000002 ms. That is taken as 100 Hz (`_without_drift()`), and
-    the starts are moved to the time of that clock: nothing is resampled for
-    it, and samples that follow each other, or are in two files, still do and
-    are. `true()` puts times back.
+    A clock that drifts gives labels such as of 99.99998 Hz: what it takes
+    for 10 ms is 10.000002 ms. That is taken as the rate that the file states,
+    or as 100 Hz where none is stated (`_without_drift()`), and the starts are
+    moved to the time of that clock: nothing is resampled for it, and samples
+    that follow each other, or are in two files, still do and are. `true()`
+    puts times back.
     """
 
     def __init__(self, lanes: _lanes.Lanes, rate: float):
         rates, of_lane = np.unique(lanes.rate, return_inverse=True)
         near = np.array([_without_drift(r, rate) for r in rates.tolist()])
         self.rates, self.start = near[of_lane], lanes.start.copy()
-        ahead = lanes.rate / self.rates - 1.0
+        ahead = lanes.rate / self.rates * lanes.speed - 1.0
         #: By site its first start, and at some times after it (ns) how far
         #: its clock is ahead: straight lines between these.
         self._ahead: dict[Hashable, tuple[int, np.ndarray, np.ndarray]] = {}
         for site, of in _sites(lanes.codes()).items() if ahead.any() else ():
             first = int(lanes.start[of].min())
             start = lanes.start[of] - first
-            lasts = lanes.npts[of] * 1e9 / lanes.rate[of]
+            lasts = lanes.npts[of] * lanes.step[of]
             end = start + np.rint(lasts).astype(np.int64)
             at = np.unique(np.concatenate([start, end]))
             # At each time the clock runs as the longest record there says (a

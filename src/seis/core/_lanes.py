@@ -40,7 +40,7 @@ PART_LANES = 8
 LARGE_PART = 128_000_000
 
 
-def same_rate(rates: np.ndarray, rate: float) -> np.ndarray:
+def same_rate(rates: np.ndarray, rate: float | np.ndarray) -> np.ndarray:
     """Which of ``rates`` are ``rate``, to 1e-5 of it, a sample in 100,000.
     Digitizers that measure their rate state it record by record, up to 2e-6
     apart, and ObsPy rounds the sample spacing of SAC files. The one rule for

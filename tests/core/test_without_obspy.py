@@ -39,8 +39,6 @@ UNTIL_MIGRATED = {
     "seis.inventory._inventory",
     "seis.pick._model",
     "seis.pick.seisbench.core",
-    "seis.source._catalog",
-    "seis.source.core",
     "seis.source.isola._catalog",
     "seis.test",
     "seis.waveform._core",

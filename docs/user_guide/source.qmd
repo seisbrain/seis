@@ -241,7 +241,7 @@ Amplitudes are simulated at a static magnification of 2080, not the nominal 2800
 
 ## Leave out clipped records {#clipped}
 
-A saturated digitizer holds its full-scale value, so a clipped record is flat-topped, and its spectra and amplitudes come out too small. `source.clipped_traces` marks records with at least `clip_samples` (10) samples on a flat top: at their largest or smallest value, or on a noisy plateau near it (a constant plus noise near the extreme for at least 5 samples, filling much of its half cycle or leaving it steeply; the `clipped_traces` docstring has the rule and its limits); `source.wood_anderson` applies the same test to each trace and `source.spectra` to each signal window (a noisy plateau there only near the channel's extremes), and they leave such records out with a `ClippedWarning` (`clip_samples=0` keeps them). The table has a row for each record without gaps: a trace with gaps gives one for each stretch between them. Each is judged at the extremes of all the records of its channel, so give the records of a channel in one call. Here station S000 saturates:
+A saturated digitizer holds its full-scale value, so a clipped record is flat-topped, and its spectra and amplitudes come out too small. `source.clipped_traces` marks records with at least `clip_samples` (10) samples on a flat top: at their largest or smallest value, or on a noisy plateau near it (a constant plus noise near the extreme for at least 5 samples, filling much of its half cycle or leaving it steeply; the `clipped_traces` docstring has the rule and its limits); `source.wood_anderson` leaves such records out, and `source.spectra` the instruments with such a signal window (a noisy plateau there counts only near the channel's extremes), with a `ClippedWarning` (`clip_samples=0` keeps them). The table has a row for each record without gaps: a trace with gaps gives one for each stretch between them. Each is judged at the extremes of all the records of its channel, so give the records of a channel in one call. Here station S000 saturates:
 
 ```{python}
 import seis
@@ -293,9 +293,20 @@ print(pgv.head(3))
 source.horizontal_peaks(data.stream).head(3)
 ```
 
-`peak_ground_motion` and `clipped_traces` also take a `seis.Patch`, a `seis.Spool` or the path of a file ([Work with patches](patch.qmd)), with a row per channel of each patch: `source.peak_ground_motion("velocity.mseed")`. The rows follow the patches of the file, which can be in another order than ObsPy's traces.
-
 For PGA, convert first and keep the result: `acc = st.remove_response(inventory, output="ACC")` or `acc = vel.differentiate()`.
+
+## Patches, spools and files
+
+Every function of this page that takes a stream also takes a `seis.Patch`, a `seis.Spool` or the path of a file ([Work with patches](patch.qmd)), with the same values for the same records:
+
+```{python}
+velocity = seis.spool(data.stream)
+wa = source.wood_anderson(velocity)  # a spool for a spool, a patch for a patch
+cat = source.local_magnitudes(data.catalog, data.inventory, wa)
+spec = source.spectra(data.catalog, velocity)
+```
+
+`peak_ground_motion` and `clipped_traces` give a row per channel of each patch. Their rows follow the patches of a file, which can be in another order than ObsPy's traces.
 
 ## Coming from SourceSpec
 

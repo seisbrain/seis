@@ -222,6 +222,17 @@ class Lanes:
                 best, margin = (k, index), room
         return best
 
+    def covering(self, lanes, time: int) -> list[int]:
+        """One lane per channel among ``lanes``: its first that contains
+        ``time`` (ns), else its first with samples, else its first."""
+        chosen: dict[str, tuple[int, int]] = {}
+        for k in lanes:
+            inside = bool(self.start[k] <= time <= self.end[k])
+            rank = 1 + inside if self.npts[k] else 0
+            if rank > chosen.get(self.ids[k], (k, -1))[1]:
+                chosen[self.ids[k]] = (k, rank)
+        return [k for k, _ in chosen.values()]
+
     def common(self, lanes) -> tuple[list[int], int] | None:
         """
         The common time span of lanes: the first sample of each in it, and

@@ -14,8 +14,8 @@ from source_helpers import FC, T_STAR, dataset, s_spectra
 
 import seis
 from seis import source
+from seis.core import _lanes, to_obspy
 from seis.core import tables as T
-from seis.core import to_obspy
 from seis.source import core
 from seis.warnings import (
     ClippedWarning,
@@ -486,10 +486,19 @@ def _gap(x, start: int, stop: int) -> Trace:
 
 def _clips(stream) -> list[tuple[int, bool]]:
     """The flat samples and the verdict of each record, the same from ObsPy's
-    traces and from patches."""
+    traces and from patches; `wood_anderson()` leaves out the clipped."""
     table = source.clipped_traces(stream)
     spool = seis.spool(Stream(stream).split())
     pd.testing.assert_frame_equal(source.clipped_traces(spool), table)
+    kept = table.starttime[~table.clipped].astype("int64").tolist()
+    for given in (stream, spool):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            wa = source.wood_anderson(given)
+        assert _lanes.lanes(wa).start.tolist() == kept
+        assert [w.category for w in caught] == [ClippedWarning] * int(
+            table.clipped.any()
+        )
     return list(zip(table.flat_samples, table.clipped, strict=True))
 
 
@@ -601,16 +610,21 @@ def test_spectra_leave_out_clipped_instruments():
 def test_wood_anderson_leaves_out_clipped_traces():
     d = dataset()
     st = _clipped(d.stream, "S001")
-    with pytest.warns(ClippedWarning, match="6 record") as caught:
+    # (of two records of a channel that saturate at different levels, the
+    # louder)
+    table = source.clipped_traces(st)
+    assert table.station[table.clipped].tolist() == ["S001"] * 3
+    with pytest.warns(ClippedWarning, match="3 record") as caught:
         wa = source.wood_anderson(st)
-    assert "XX.S001..HHZ" in str(caught[0].message)
+    start = table.starttime[table.clipped].iloc[0].to_datetime64()
     assert str(caught[0].message).startswith(
-        "6 record(s) flat-topped (at least 10 samples at or near their largest or "
-        "smallest value: clipped?) left out: "
+        "3 record(s) flat-topped (at least 10 samples at or near their largest or "
+        f"smallest value: clipped?) left out: XX.S001..HHZ at {start}Z, "
     )
-    assert {tr.stats.station for tr in wa} == {tr.stats.station for tr in d.stream} - {
-        "S001"
-    }
+    kept = [tr for tr, bad in zip(st, table.clipped, strict=True) if not bad]
+    assert [(tr.id, tr.stats.starttime) for tr in wa] == [
+        (tr.id, tr.stats.starttime) for tr in kept
+    ]
     assert len(source.wood_anderson(st, clip_samples=0)) == len(d.stream)
 
 
@@ -638,8 +652,9 @@ def test_clipping_reads_the_window_the_spectrum_uses():
     a window from 2.5 to 12.4 samples is samples 3 to 13."""
     data = np.linspace(0.0, 0.5, 20)
     data[4:14] = 1.0  # ten flat samples, the last at 13
+    lanes = _lanes.lanes(Trace(data))
     row = {
-        "trace": 0,
+        "lane": 0,
         "relative": (2.5, 12.4, np.nan, np.nan),
         "group": 0,
         "event_id": "e",
@@ -649,8 +664,6 @@ def test_clipping_reads_the_window_the_spectrum_uses():
         "channel": "HHZ",
     }
     with pytest.warns(ClippedWarning, match="e:XX.A..HHZ"):
-        assert core._unclipped([row], [data], [1.0], ["XX.A..HHZ"], 10) == []
+        assert core._unclipped([row], lanes, 10) == []
     # no window: left to the spectrum's status
-    assert core._unclipped(
-        [dict(row, relative=(np.nan,) * 4)], [data], [1.0], ["XX.A..HHZ"], 10
-    )
+    assert core._unclipped([dict(row, relative=(np.nan,) * 4)], lanes, 10)

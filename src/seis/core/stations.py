@@ -124,41 +124,26 @@ def _channel_rows(stations: StationsLike) -> pd.DataFrame:
         table = from_document()
         if table is not None:
             return table
+    df = _all_rows(stations)
+    repeated = df.duplicated([*_CODES, "start_date"]).to_numpy()
+    if repeated.any():
+        epoch = pd.MultiIndex.from_arrays(
+            [keys(df, *_CODES), df["start_date"].to_numpy().view(np.int64)]
+        )
+        moved = _off_first(df, pd.factorize(epoch)[0])
+        _warn.warn_events(
+            StationPositionWarning,
+            "listed twice for one epoch at different positions; the first listed kept",
+            _seed_ids(df[moved & repeated]),
+            noun="channel(s)",
+        )
+    return df[~repeated]
+
+
+def _all_rows(stations: StationsLike) -> pd.DataFrame:
+    """`_channel_rows()` with those of a channel and start listed again."""
     if is_inventory(stations):
-        rows = []
-        for net in stations:
-            for sta in net:
-                if not sta.channels:
-                    rows.append(
-                        (
-                            net.code,
-                            sta.code,
-                            "",
-                            "",
-                            sta.latitude,
-                            sta.longitude,
-                            sta.elevation,
-                            0.0,
-                            sta.start_date,
-                            sta.end_date,
-                        )
-                    )
-                for cha in sta.channels:
-                    rows.append(
-                        (
-                            net.code,
-                            sta.code,
-                            cha.location_code,
-                            cha.code,
-                            cha.latitude,
-                            cha.longitude,
-                            cha.elevation,
-                            cha.depth or 0.0,
-                            cha.start_date,
-                            cha.end_date,
-                        )
-                    )
-        df = pd.DataFrame(rows, columns=CHANNEL_COLUMNS)
+        df = _obspy_rows(stations)
     elif isinstance(stations, pd.DataFrame):
         require_columns(
             stations,
@@ -186,20 +171,57 @@ def _channel_rows(stations: StationsLike) -> pd.DataFrame:
     # 3000 for "open") is open; an epoch wholly outside it is left out
     df["start_date"] = np.where(early_start, _NAT, start).view("datetime64[ns]")
     df["end_date"] = np.where(late_end, _NAT, end).view("datetime64[ns]")
-    df = df[~(late_start | early_end)]
-    repeated = df.duplicated([*_CODES, "start_date"]).to_numpy()
-    if repeated.any():
-        epoch = pd.MultiIndex.from_arrays(
-            [keys(df, *_CODES), df["start_date"].to_numpy().view(np.int64)]
+    return df[~(late_start | early_end)]
+
+
+def _obspy_rows(inventory, more: tuple[str, ...] = ()) -> pd.DataFrame:
+    """The columns of `channel_table()` of an ObsPy inventory, and ``more``
+    attributes of its channels."""
+    rows = []
+    for net in inventory:
+        for sta in net:
+            # (a station without channels has one row, without their codes)
+            for cha in sta.channels or [None]:
+                of = sta if cha is None else cha
+                rows.append(
+                    (
+                        net.code,
+                        sta.code,
+                        "" if cha is None else cha.location_code,
+                        "" if cha is None else cha.code,
+                        of.latitude,
+                        of.longitude,
+                        of.elevation,
+                        getattr(of, "depth", None) or 0.0,
+                        of.start_date,
+                        of.end_date,
+                        *(getattr(of, name, None) for name in more),
+                    )
+                )
+    return pd.DataFrame(rows, columns=[*CHANNEL_COLUMNS, *more])
+
+
+def orientation_table(inventory) -> pd.DataFrame:
+    """`channel_table()` with the ``azimuth`` (degrees clockwise from north)
+    and ``dip`` (degrees down from horizontal) of each channel, NaN where the
+    inventory has none, or several for one epoch."""
+    angles = ["azimuth", "dip"]
+    if is_inventory(inventory):
+        inventory = _obspy_rows(inventory, tuple(angles))
+    table = getattr(inventory, "channels", inventory)  # (a `seis.Inventory`)
+    if not isinstance(table, pd.DataFrame):
+        raise TypeError(
+            "inventory must be an Inventory or a DataFrame of channels, not "
+            f"{inventory!r:.60}; read a file first, with seis.read_inventory(path)"
         )
-        moved = _off_first(df, pd.factorize(epoch)[0])
-        _warn.warn_events(
-            StationPositionWarning,
-            "listed twice for one epoch at different positions; the first listed kept",
-            _seed_ids(df[moved & repeated]),
-            noun="channel(s)",
-        )
-    return df[~repeated]
+    require_columns(table, angles, "inventory")
+    table = table.reset_index(drop=True)
+    rows = _all_rows(table).join(table[angles].astype("float64"))
+    epoch = [*_CODES, "start_date"]
+    of = rows.groupby(epoch, dropna=False)[angles]
+    several = (of.transform("min") != of.transform("max")).any(axis=1)
+    rows.loc[several, angles] = np.nan
+    return rows.drop_duplicates(epoch).reset_index(drop=True)
 
 
 def _after_range(value) -> bool:

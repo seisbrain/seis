@@ -524,6 +524,8 @@ class TestRemoveResponse:
             ("M/S**2", None),
             ("M/(S**2)", None),
             ("NM/S**2", None),
+            ("NM/(S**2)", None),
+            ("CM/SEC**2", None),
         ],
     )
     def test_units_of_ground_motion(self, units, metres):
@@ -539,9 +541,9 @@ class TestRemoveResponse:
         if metres:
             np.testing.assert_allclose(out.data, known * metres, rtol=1e-9)
 
-    @pytest.mark.parametrize("units", ["PA", "M/M", "NM/(S**2)", "CM/SEC**2"])
+    @pytest.mark.parametrize("units", ["PA", "M/M", "C"])
     def test_units_of_other_sensors(self, units):
-        """Neither ground motion nor units ObsPy does not scale are named."""
+        """The units of what is not ground motion are not named."""
         inventory = obspy.read_inventory()
         for channel in verticals(inventory):
             stages = channel.response.response_stages

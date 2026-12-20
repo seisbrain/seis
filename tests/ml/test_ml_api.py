@@ -287,7 +287,7 @@ def switching(synthetic, monkeypatch):
         def annotate(state):
             networks[model] = network(state)
             cf = model_characteristic(st, model, weights="synthetic")
-            return np.stack([tr.data for tr in cf])
+            return np.concatenate([patch.data for patch in cf])
 
         state = random_state(entry["template"], seed=1)
         networks[model] = network(sharpen(entry["template"], state, annotate))
@@ -399,8 +399,8 @@ def test_the_last_samples_change_nothing(switching, monkeypatch, piece, rate, wh
 
     picks, detections, cf = find(n - whole)
     assert len(picks) > 100 and len(detections)
-    for tr in cf:  # (2.5 s at each end are blinded)
-        assert tr.stats.npts == round((n - whole) * 100 / rate) - 500
+    for patch in cf:  # (2.5 s at each end are blinded)
+        assert patch.shape == (3, round((n - whole) * 100 / rate) - 500)
     for more in range(1, whole):
         others = find(n - whole + more)
         same_rows(others[0], picks)
@@ -419,7 +419,7 @@ def test_the_last_samples_change_nothing(switching, monkeypatch, piece, rate, wh
     np.testing.assert_allclose(*strengths, rtol=0, atol=2e-3)
     for one, two in zip(others[2], cf, strict=True):
         np.testing.assert_allclose(
-            one.data[:56_000], two.data[:56_000], rtol=0, atol=2e-3
+            one.data[:, :56_000], two.data[:, :56_000], rtol=0, atol=2e-3
         )
 
 

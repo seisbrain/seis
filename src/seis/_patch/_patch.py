@@ -353,8 +353,8 @@ class Patch(Processing):
         an error that says so, unless an option rounds it. A file that is
         there is replaced, only once the new one is complete.
 
-        The times of a clock that drifted are exact in version 3 of miniSEED;
-        read back from version 2, they can be up to a fifth of a sample off.
+        The times of a clock that drifted are read back within a fifth of a
+        sample from miniSEED 2, and closer from version 3.
 
         Parameters
         ----------

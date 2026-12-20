@@ -50,18 +50,27 @@ fn cut<'a>(
 }
 
 /// What patches agree in that join along time: their dtype, and where they
-/// have codes the dimensions, the rate (its bits) and who they are, a
-/// channel or all of a patch's.
-type Same<C> = (String, Option<(Vec<String>, u64, C)>);
+/// have codes the dimensions and who they are, a channel or all of a patch's.
+type Same<C> = (String, Option<(Vec<String>, C)>);
+
+/// The records of one channel, apart by their rates (`engine::equal_rates`).
+fn of_rates<T>(records: Vec<T>, rate: impl Fn(&T) -> f64) -> Vec<Vec<T>> {
+    let rates = engine::equal_rates(records.iter().map(rate).collect());
+    let mut out: HashMap<u64, Vec<T>> = HashMap::new();
+    for (record, rate) in records.into_iter().zip(rates) {
+        out.entry(rate.to_bits()).or_default().push(record);
+    }
+    out.into_values().collect()
+}
 
 /// The patches of a spool in the groups to join along time, each in the
 /// order given. Where a patch has codes, and no two channels of it the same,
 /// the codes say what a channel is: those that go through the same patches
 /// side by side are a group, cut from patches that hold others too, so that
 /// each channel joins with its own next piece however the files group them.
-/// Other patches are groups by all their codes. A channel has one rate,
-/// that of its files (`engine::clock`), whatever the steps that a clock
-/// which drifts gave its patches. Patches without samples are left out.
+/// Other patches are groups by all their codes. The records of a channel join
+/// where their files state one rate (`engine::clock`), whatever the steps that
+/// a clock which drifts gave them. Patches without samples are left out.
 pub(super) fn by_channel(patches: Vec<Patch>) -> Result<Vec<Vec<Patch>>> {
     let mut whole: HashMap<Same<_>, Vec<usize>> = HashMap::new();
     let mut each: HashMap<Same<_>, Vec<Part>> = HashMap::new();
@@ -72,7 +81,7 @@ pub(super) fn by_channel(patches: Vec<Patch>) -> Result<Vec<Vec<Patch>>> {
     };
     // (one without samples, or evenly spaced times, has none)
     let rates = patches.iter().map(|patch| rate(patch).unwrap_or(f64::NAN));
-    let rates = engine::equal_rates(rates.collect());
+    let rates: Vec<f64> = rates.collect();
     for (k, patch) in patches.iter().enumerate() {
         if patch.shape().contains(&0) {
             continue;
@@ -84,30 +93,35 @@ pub(super) fn by_channel(patches: Vec<Patch>) -> Result<Vec<Vec<Patch>>> {
             whole.entry((dtype, None)).or_default().push(k);
             continue;
         }
-        let rate = rates[k].to_bits();
         let dims = patch.dims().to_vec();
         let id = |row: usize| codes.each_ref().map(|code| code[row].clone());
         let ids: Vec<_> = (0..codes[0].len()).map(id).collect();
         let apart = ids.iter().collect::<HashSet<_>>().len() == ids.len();
         if !apart || on[k].len() > 1 {
-            let same = (dtype, Some((dims, rate, (on[k].clone(), codes))));
+            let same = (dtype, Some((dims, (on[k].clone(), codes))));
             whole.entry(same).or_default().push(k);
             continue;
         }
         for (row, id) in ids.into_iter().enumerate() {
-            let same = (dtype.clone(), Some((dims.clone(), rate, id)));
+            let same = (dtype.clone(), Some((dims.clone(), id)));
             each.entry(same).or_default().push((k, row));
         }
     }
     let spans: Vec<_> = patches.iter().map(span).collect::<Result<_>>()?;
-    let runs = each.into_values().flat_map(|parts| near(parts, &spans));
+    let each = each.into_values();
+    let each = each.flat_map(|parts| of_rates(parts, |&(k, _)| rates[k]));
+    let runs = each.flat_map(|parts| near(parts, &spans));
     let dim = |k: usize| on[k].first().map_or("", |dim| &dim[..]);
     let mut out: Vec<(Part, Vec<Patch>)> = vec![];
     for (parts, rows) in blocks(runs.collect()) {
         let members = cut(&patches, dim, &parts, rows)?;
         out.push((parts[0], onto_first(&members)?));
     }
-    for of in whole.into_values() {
+    let whole = whole.into_iter().flat_map(|((_, who), of)| match who {
+        Some(_) => of_rates(of, |&k| rates[k]),
+        None => vec![of],
+    });
+    for of in whole {
         out.push(((of[0], 0), of.iter().map(|&k| patches[k].clone()).collect()));
     }
     out.sort_by_key(|(part, _)| *part);

@@ -326,8 +326,8 @@ def cluster(
     params = CLUSTER_DEFAULTS.collect(locals(), tuple(CLUSTER_DEFAULTS))
     _xcorr.check_cluster_params(**params)
     lanes = _lanes.lanes(stream)
-    ids, rates, n = lanes.ids, lanes.rate, len(lanes)
-    other = [ids[k] for k in np.flatnonzero(~_lanes.same_rate(rates, rates[:1]))]
+    ids, rates, n = lanes.ids, _lanes.equal_rates(lanes.rate), len(lanes)
+    other = [ids[k] for k in np.flatnonzero(rates != rates[:1])]
     if other:
         raise ValueError(
             f"the traces must share one sampling rate: {ids[0]} has "
@@ -340,7 +340,6 @@ def cluster(
             f"non-finite samples in {_listed(bad)}; fill or remove them first"
         )
     starts, origins = lanes.start, _origins(lanes)
-    rates = np.repeat(rates[:1], n)
     out = cluster_arrays(data, rates, (starts - origins) / _NS, **params)
     shift_ns = np.round(out["shift"] * _NS).astype(np.int64)
     used = {**CLUSTER_DEFAULTS, **params}

@@ -155,6 +155,10 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
     match &= ~lanes.lag | (np.abs(zero - first) <= 1e7)
     data = np.reshape(lanes.take(match).data, (int(match.sum()), npts))
     out = _measured(method, one.data[0], data, fs, start_lag, params, False)
+    # Samples that a slow clock took farther apart look like slower waves
+    # (exactly 0 for clocks that ran alike).
+    clock = (one.step / lanes.step)[match] - 1.0
+    out["dvv"] = out["dvv"] + (1.0 + out["dvv"]) * clock
     table = {
         "seed_id": pd.array(lanes.ids, dtype="str"),
         "starttime": np.where(
@@ -351,7 +355,8 @@ def stretching(
     vary with lag or frequency, see `mwcs()`, `wcc()` and `dtw()`. The
     traces are measured as given: filter, and for noise, correlate and
     stack, before. Current traces run in parallel in Rust; the results do
-    not depend on the number of threads.
+    not depend on the number of threads. Where the times of the samples show
+    that a clock drifted, dv/v is that of the waves without the drift.
 
     With $r_i$ the reference at the lags $t_i$ (s) of the lag window and
     $v_i(\varepsilon) = u_{\mathrm{cur}}(t_i / (1 + \varepsilon))$ the

@@ -4,6 +4,7 @@ conventions, statuses and warnings."""
 from __future__ import annotations
 
 import warnings
+from fractions import Fraction
 
 import numpy as np
 import obspy
@@ -11,7 +12,9 @@ import pandas as pd
 import pytest
 from shared import dvv_traces, restated
 
+import seis
 import seis.waveform as wf
+from seis import examples
 from seis.warnings import CycleSkippingWarning, DvvFailedWarning
 
 TRUTH = [0.004, -0.002, 0.0]
@@ -61,6 +64,27 @@ def test_correlation_functions_on_each_side(method, side):
     reference, current = dvv_traces(dvv=TRUTH[:2], correlation=True, seed=6)
     table = _run(method, reference, current, zero_lag="center", side=side)
     np.testing.assert_allclose(table["dvv"], TRUTH[:2], atol=CALLS[method][1])
+
+
+@pytest.mark.parametrize("slow", [114e-6, -114e-6])
+@pytest.mark.parametrize("method", METHODS)
+def test_a_clock_that_drifts(method, slow):
+    """The same waves recorded by a clock that ran ``slow``, which the times
+    of the samples show: without the drift, dv/v is 0."""
+    reference, current = examples.make_dvv_pair(dvv=slow, seed=4)
+    (same,) = current
+    time = same.get_coord("time")
+    step = time.step_exact * (1 + Fraction(str(slow)))
+    late = seis.get_coord(start=time.min(), step=step, shape=len(time))
+    coords = {n: (same.coords.dim_map[n], c) for n, c in same.coords.items()}
+    coords["time"] = late
+    drifted = seis.Patch(same.data, coords, same.dims, {"sample_rate": 20.0})
+    (seen,), (true,) = (
+        _run(method, reference, patch)["dvv"] for patch in (same, drifted)
+    )
+    assert seen == pytest.approx(slow, abs=3e-5)
+    assert true == pytest.approx(0.0, abs=3e-5)
+    assert true == pytest.approx((1 + seen) / (1 + slow) - 1, abs=1e-8)
 
 
 def test_zero_lag_after_the_start():

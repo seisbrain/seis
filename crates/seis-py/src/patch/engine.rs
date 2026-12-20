@@ -6,6 +6,7 @@
 //! nothing outside this file names it, and both crates are pinned to one
 //! revision.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -161,16 +162,23 @@ const CLOCK: f64 = 1e-2;
 /// sample spacing.
 pub(super) const SAME_RATE: f64 = 1e-5;
 
+/// The rate that the attrs of a patch state.
+fn stated(patch: &Patch) -> Option<f64> {
+    match patch.attrs().get(STATED) {
+        Some(Value::Float(rate)) => Some(*rate),
+        Some(Value::Int(rate)) => Some(*rate as f64),
+        _ => None,
+    }
+}
+
 /// The rate of a patch whose time is this grid (Hz), and how fast its clock
 /// ran (`rate` of the grid, as a fraction of it). The rate is what its file
 /// states, where that is the rate of its labels but for a clock that
 /// drifts; else that of the labels, with a speed of 1.
 pub(super) fn clock(patch: &Patch, grid: &ExactGrid) -> (f64, f64) {
     let counted = rate(grid);
-    let stated = match patch.attrs().get(STATED) {
-        Some(Value::Float(rate)) => *rate,
-        Some(Value::Int(rate)) => *rate as f64,
-        _ => return (counted, 1.0),
+    let Some(stated) = stated(patch) else {
+        return (counted, 1.0);
     };
     let speed = counted / stated;
     match (speed - 1.0).abs() {
@@ -224,24 +232,25 @@ pub(super) fn restated(made: Patch, from: &Patch) -> Result<Patch> {
     made.update_attrs([(STATED, rate)])
 }
 
-/// These patches with the rate that the first of them states.
+/// These patches, those that state one rate (`equal_rates`) with that of the
+/// first of them.
 pub(super) fn of_one_rate(patches: Vec<Patch>) -> Result<Vec<Patch>> {
-    let stated = patches.first().and_then(|patch| patch.attrs().get(STATED));
-    let Some(stated) = stated.cloned() else {
-        return Ok(patches);
+    let rates = patches
+        .iter()
+        .map(|patch| stated(patch).unwrap_or(f64::NAN));
+    let rates = equal_rates(rates.collect());
+    let mut firsts: HashMap<u64, Value> = HashMap::new();
+    let restate = |(patch, rate): (Patch, f64)| {
+        let Some(own) = patch.attrs().get(STATED).filter(|_| !rate.is_nan()) else {
+            return Ok(patch);
+        };
+        let first = firsts.entry(rate.to_bits()).or_insert_with(|| own.clone());
+        match own == &*first {
+            true => Ok(patch),
+            false => patch.update_attrs([(STATED, first.clone())]),
+        }
     };
-    let other = |patch: &Patch| {
-        patch
-            .attrs()
-            .get(STATED)
-            .is_some_and(|rate| *rate != stated)
-    };
-    (patches.into_iter())
-        .map(|patch| match other(&patch) {
-            true => patch.update_attrs([(STATED, stated.clone())]),
-            false => Ok(patch),
-        })
-        .collect()
+    patches.into_iter().zip(rates).map(restate).collect()
 }
 
 /// The coordinate of a grid, its labels of numpy's `descr`.

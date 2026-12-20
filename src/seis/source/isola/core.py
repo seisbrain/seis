@@ -15,6 +15,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from seis._patch._convert import warn_skipped
+from seis._patch._spool import _spool
 from seis._seis import isola as _isola
 from seis.citations import cite
 from seis.core import _lanes, _warn
@@ -699,13 +701,17 @@ def moment_tensors(
     short_noise: list[str] = []
     coarse: list[str] = []
     skipped: list[str] = []
+    logs: list[str] = []
     mode = DEFAULTS.value("mode", engine.get("mode"))
     events = []
     shared = None if isinstance(stream, Mapping) else _lanes.lanes(stream)
     for origin in C.rows_of(refs):
+        lanes = shared
+        if lanes is None:
+            lanes = _lanes.lanes(_spool(stream.get(origin.event_id, []), logs))
         rec = C.records(
             origin.event_id,
-            _lanes.lanes(stream.get(origin.event_id, [])) if shared is None else shared,
+            lanes,
             lookup,
             settings,
             int(origin.time.value),
@@ -757,6 +763,7 @@ def moment_tensors(
             continue
         # rows now: the records and grids of each event are not kept
         events.append(_event_rows(origin, rec, points, out, opts, mode))
+    warn_skipped(list(dict.fromkeys(logs)))
     _warn.warn_events(
         MissingStationWarning,
         "without coordinates",

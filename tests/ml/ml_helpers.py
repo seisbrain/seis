@@ -133,6 +133,32 @@ def random_state(template: str, seed: int = 0) -> dict[str, np.ndarray]:
     return state
 
 
+def sharpen(template: str, state: dict, annotate) -> dict:
+    """The random weights `state`, whose probabilities hardly change, with
+    other output layers: each probability swings about its median.
+    `annotate` gives the probabilities of a state, a row for each output."""
+    p = annotate(state)
+    p = p[:, ~np.isnan(p).any(axis=0)].astype(np.float64)
+    state = dict(state)
+    if template == "phasenet":  # softmax, against the first
+        z = np.log(p / p[0])
+        outputs = [("out", np.full(len(z), 3 / z[1].std()), np.median(z, axis=1))]
+    else:
+        z = np.log(p / (1 - p))
+        outputs = [
+            (layer, 3 / x.std(), np.median(x))
+            for layer, x in zip(
+                ("conv_d", "pick_convs.0", "pick_convs.1"), z, strict=True
+            )
+        ]
+    for layer, gain, middle in outputs:
+        weight, bias = state[f"{layer}.weight"], state[f"{layer}.bias"]
+        gain = np.broadcast_to(gain, bias.shape)
+        state[f"{layer}.weight"] = (weight.T * gain).T.astype(np.float32)
+        state[f"{layer}.bias"] = ((bias - middle) * gain).astype(np.float32)
+    return state
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

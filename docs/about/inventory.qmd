@@ -22,7 +22,7 @@ $$
 H_{\mathrm{out}}(f) = H(f)\,(2\pi i f)^{p},
 $$
 
-where $H(f)$ is the response from the input units of its first stage to counts, with input units in cm, mm or nm (and their rates) scaled to m as ObsPy does (a factor $10^2$, $10^3$ or $10^9$, also for `"DEF"`), and $p$ the number of time derivatives in the input units less that in the output's: for a velocity sensor (input m/s), $p = 1$ for `"DISP"` (m), $0$ for `"VEL"` (m/s) and $-1$ for `"ACC"` (m/s²). `"DEF"` keeps $p = 0$, as does `"VEL"` for inputs that are not motion (for which `"DISP"` and `"ACC"` are refused). The water level $w$ (`water_level`, dB) raises the amplitude of the response to at least a floor below its largest value on the grid, keeping its phase, before it is inverted:
+where $H(f)$ is the response from the input units of its first stage to counts, with input units in cm, mm, µm or nm (and their rates) scaled to m (a factor $10^2$, $10^3$, $10^6$ or $10^9$, also for `"DEF"`), and $p$ the number of time derivatives in the input units less that in the output's: for a velocity sensor (input m/s), $p = 1$ for `"DISP"` (m), $0$ for `"VEL"` (m/s) and $-1$ for `"ACC"` (m/s²). `"DEF"` keeps $p = 0$, as does `"VEL"` for inputs that are not motion (for which `"DISP"` and `"ACC"` are refused). The water level $w$ (`water_level`, dB) raises the amplitude of the response to at least a floor below its largest value on the grid, keeping its phase, before it is inverted:
 
 $$
 h_w = 10^{-w/20} \max_m |H_{\mathrm{out}}(f_m)|, \qquad \tilde H(f) = \begin{cases} H_{\mathrm{out}}(f)\,\dfrac{h_w}{|H_{\mathrm{out}}(f)|} & \text{if } 0 < |H_{\mathrm{out}}(f)| < h_w, \\ H_{\mathrm{out}}(f) & \text{otherwise,} \end{cases}
@@ -69,6 +69,7 @@ The tests compare with ObsPy and evalresp, in CI on Linux, macOS and Windows. On
 - **Analog coefficient stages** are evaluated as `N(s)/D(s)`. evalresp evaluates them as digital filters, and ObsPy refuses those without a denominator.
 - **Response-list phase** is unwrapped before interpolation and wrapped back. ObsPy interpolates the wrapped phase and gets spikes where it jumps by 360°.
 - **Non-motion input units** (counts, volts, pascals, unknown): `output="VEL"` returns the response as it is (like `"DEF"`, and the same numbers as ObsPy), while `"DISP"` and `"ACC"` raise `ValueError`. evalresp treats such input as velocity and integrates or differentiates it.
+- **Spellings of units**: a length is scaled to m, and known for ground motion, however the metadata spells it (`CM/SEC**2`, `NM/(S**2)`, `um/s`). ObsPy scales the common ones (`CM/S`, `MM/S**2`, `NM/SEC`) only: it takes `CM/SEC**2` for m/s², and `um/s` for no motion.
 - **FIR taps summing to zero** are used as given; evalresp divides by their sum.
 - **Singular digital filters**: a pole on the unit circle gives 0 at that frequency where evalresp gives NaN (which ObsPy's water level spreads over the whole trace).
 - **Lenient**: responses whose stage units do not chain, whose stage numbers have gaps, or with a FIR stage without a gain are evaluated; evalresp refuses them. A digital stage with a zero or negative sample rate raises `ValueError`.

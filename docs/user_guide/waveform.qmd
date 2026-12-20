@@ -110,6 +110,7 @@ print([window.shape[1] for window in windows])
 | `tr.stats.sampling_rate` (Hz) | `patch.tr.sampling_rate` |
 | `tr.stats.starttime` | `patch.get_coord("time").min()`, a `datetime64` |
 | `tr.data = x` | `patch = patch.update(data=x)` |
+| `tr.stats.station = "ABC"`, `tr.stats.starttime += 1` | the same, in ObsPy: `st = spool.to_obspy()`, change `st[0].stats`, then `spool = seis.spool(st)` |
 | `plot()`, and methods seis does not have | `spool.to_obspy().plot()` |
 
 : {tbl-colwidths="[46,54]"}

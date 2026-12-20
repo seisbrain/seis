@@ -7,7 +7,7 @@
 
 - `seis.pick.characteristic` gives a patch for a patch and a spool for the rest. A trace with gaps gives a patch for each part between them, not one trace with masked samples.
 - The times of picks are the sample times of their record. At rates whose sample spacing is not a whole number of nanoseconds (1024 or 33.3 Hz, for example) some differ by 1 ns from before.
-- `trigger`, `filterpicker` and `baer` read only the samples of the components they pick.
+- `trigger`, `filterpicker` and `baer` read only the samples of the components they pick, of files and of ObsPy's streams.
 
 ### Fixed
 

@@ -258,7 +258,21 @@ class Patch(Processing):
         -------
         Patch
             The patch with the new attrs, over the same samples.
+
+        Raises
+        ------
+        ValueError
+            For the name of a coordinate, such as ``station``, whose labels an
+            attr does not change.
         """
+        for name in attrs:
+            if name in self.coords:
+                on = ", ".join(self.coords.dim_map[name]) or "the patch"
+                raise ValueError(
+                    f"update_attrs: {name} is a coordinate of {on}, not an attr: "
+                    "make a new patch, seis.Patch(data, coords, dims, attrs), or "
+                    "change it in the ObsPy stream of patch.to_obspy()"
+                )
         return Patch._of(self._raw.update_attrs(attrs))
 
     def update(self, data) -> Patch:

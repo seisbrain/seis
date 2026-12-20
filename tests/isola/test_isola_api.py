@@ -31,6 +31,7 @@ from seis.core import tables as T
 from seis.core._lanes import lanes
 from seis.core.stations import channel_table
 from seis.warnings import (
+    ChannelSkippedWarning,
     CoarseStoreWarning,
     EventSkippedWarning,
     IllConditionedWarning,
@@ -949,6 +950,26 @@ def test_patches_spools_and_files_give_the_same_tensor(tmp_path):
     (tensor, ids), (want, channels) = result(path), result(obspy.read(path))
     np.testing.assert_array_equal(tensor, want)
     assert ids == channels
+
+
+def test_a_log_channel_of_every_event():
+    """One warning for the call names it once."""
+    cat, stream = catalog(3), dataset().stream
+    log = obspy.Trace(np.ones(9), {"station": "A", "channel": "LOG"})
+    log.stats.sampling_rate = 0.0
+    given = {event.resource_id.id: [*stream, log] for event in cat}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = run(cat, STATIONS, given, mode="deviatoric", n_samples=0)
+    said = [w for w in caught if w.category is ChannelSkippedWarning]
+    (message,) = (str(w.message) for w in said)
+    assert message.count(".A..LOG") == 1
+    want = run(catalog(), STATIONS, stream, mode="deviatoric", n_samples=0)[0]
+    for event in out:
+        fm = event.preferred_focal_mechanism()
+        assert tensor_of(fm) == pytest.approx(
+            tensor_of(want.preferred_focal_mechanism())
+        )
 
 
 def test_records_of_a_patch():

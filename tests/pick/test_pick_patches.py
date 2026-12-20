@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from functools import partial
 
 import numpy as np
@@ -24,6 +25,8 @@ PICKERS = {
     "refine": pick.refine,
     "polarity": pick.polarity,
 }
+#: those that take the channels of some components only
+BY_COMPONENT = ("trigger", "filterpicker", "baer")
 
 
 def network(dtype=np.float32) -> obspy.Stream:
@@ -234,16 +237,18 @@ def test_no_time_all_components_share():
 
 @pytest.mark.parametrize("data", [np.frombuffer(b"on", "S1"), np.ones(9)])
 def test_log_channels_are_left_out(data):
-    """They have no rate, as that of an RT130; one warning names them."""
+    """They have no rate, as that of an RT130; one warning names them, but
+    where a component is picked that they are not of."""
     st = network()
     logs = [trace(channel, data, rate=0.0) for channel in ("LOG", "LOG", "ACE")]
     picks = pick.filterpicker(st).assign(phase_hint="P", polarity=None)
-    for function in PICKERS.values():
-        with pytest.warns(ChannelSkippedWarning) as caught:
+    for name, function in PICKERS.items():
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
             got = function([logs[0], *st, *logs[1:]], picks)
-        assert [str(w.message).split(": ")[-1] for w in caught] == [
-            "XX.A..LOG, XX.A..ACE"
-        ]
+        said = [] if name in BY_COMPONENT else ["XX.A..LOG, XX.A..ACE"]
+        assert [w.category for w in caught] == len(said) * [ChannelSkippedWarning]
+        assert [str(w.message).split(": ")[-1] for w in caught] == said
         same_table(got, function(st, picks))
 
 
@@ -311,20 +316,27 @@ def test_two_instruments_of_the_same_codes(order):
     ("change", "why"),
     [
         ({"rate": -1.0}, r"^from_obspy: XX\.A\.\.LDO: a sampling rate of -1\.0 Hz"),
-        ({"dtype": complex}, "^patch 0: its samples are complex"),
+        ({"dtype": complex}, r"^patch 0 \(XX\.A\.\.LDO\): its samples are complex"),
         (
             {"start": obspy.UTCDateTime(1600, 1, 1)},
             r"^from_obspy: XX\.A\.\.LDO: .* exceeds the datetime64",
         ),
     ],
 )
-@pytest.mark.parametrize("name", ["trigger", "ar_aic"])
-def test_a_trace_that_cannot_be_used(name, change, why):
-    """It is named, whatever its component."""
-    change = dict(change)
-    data = np.ones(500, change.pop("dtype", np.float64))
+def test_a_trace_that_cannot_be_used(change, why):
+    """It is named, and does not stop what picks another component."""
+    change, st = dict(change), network()
+    broken = trace("LDO", np.ones(500, change.pop("dtype", np.float64)), **change)
     with pytest.raises(ValueError, match=why):
-        PICKERS[name]([trace("LDO", data, **change), *network()], None)
+        pick.ar_aic([broken, *st])
+    for name in BY_COMPONENT:
+        picks = PICKERS[name](st, None)
+        assert len(picks)
+        for given in ([broken, *st], obspy.Stream([broken, *st])):
+            same_table(PICKERS[name](given, None), picks)
+    assert pick.trigger(broken).empty
+    with pytest.raises(ValueError, match=why):
+        pick.trigger(broken, phases={"O": "P"})
 
 
 @pytest.mark.parametrize("picker", [pick.trigger, pick.filterpicker, pick.baer])

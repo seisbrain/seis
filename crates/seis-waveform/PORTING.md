@@ -30,4 +30,4 @@ Arrays are processed by one Rust call, in parallel (`for_each`, rayon on seis's 
 
 ## Tolerances
 
-The filter sections equal SciPy's to 4e-15 and the windows to 1e-13 (`tests/waveform/test_waveform_bindings.py`). The comparison of every method with ObsPy's is in the history, at commit eff1333f (`tests/waveform/test_waveform_reference.py`).
+The filter sections equal SciPy's to 4e-15 and the windows to 1e-13 (`tests/waveform/test_waveform_bindings.py`). The comparison of every method with ObsPy's, and the tests of deviations 1 to 5, are in the history, at commit 00faaa93 (`tests/waveform/test_waveform_reference.py`): the methods went from Python with `seis.Stream`.

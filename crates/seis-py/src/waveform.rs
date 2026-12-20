@@ -1330,8 +1330,16 @@ fn lanczos_resample<'py>(
     Ok(out.into_pyarray(py))
 }
 
+/// North and east as radial and transverse, radial pointing to `direction`
+/// (degrees clockwise from north).
+#[pyfunction]
+fn ne_to_rt(north: f64, east: f64, direction: f64) -> (f64, f64) {
+    seis_greens::basis::ne_to_rt(north, east, direction)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detrend_arrays, m)?)?;
+    m.add_function(wrap_pyfunction!(ne_to_rt, m)?)?;
     m.add_function(wrap_pyfunction!(taper_arrays, m)?)?;
     m.add_function(wrap_pyfunction!(filter_arrays, m)?)?;
     m.add_function(wrap_pyfunction!(butterworth_sos, m)?)?;

@@ -83,7 +83,8 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 | Rule | Applies to | Example | Code |
 |---|---|---|---|
 | ZNE: Z up, N north, E east; channel codes end in their component letter (`HHZ`) | waveforms; `channel` codes in tables, `seed_channel` in patches | `spool.select(seed_channel="*Z")` | |
-| ZRT as ObsPy's `rotate("NE->RT")`: R horizontal, pointing away from the source; T 90° clockwise from R seen from above | rotated and synthetic waveforms | a source due north: R points south, T west | `seis.greens.seismograms` |
+| The orientation of a channel, as StationXML's: `azimuth`, degrees clockwise from north, and `dip`, degrees down from the horizontal, of the direction that gives positive counts | inventories, channel tables, `rotate("->ZNE", inventory=...)` | up is dip −90 (any azimuth), north azimuth 0 and dip 0 | `seis.core.stations.orientation_table` |
+| ZRT as ObsPy's `rotate("NE->RT")`: R horizontal, pointing away from the source; T 90° clockwise from R seen from above | rotated and synthetic waveforms | a source due north: R points south, T west | `seis.waveform.rotate`, `seis.greens.seismograms` |
 | First-motion polarity: up on a Z channel is compression and `"positive"`, down `"negative"`, neither `"undecidable"` | picks' `polarity` (QuakeML), polarity pickers | `pick.polarity(waveforms, picks)` writes `"positive"` for a first motion up | `seis.core.select.POLARITY_CODES` (`"positive"` 1, `"negative"` -1, `"undecidable"` and `""` 0) |
 
 ## Moment tensors and forces

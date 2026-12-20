@@ -1,5 +1,5 @@
-"""Patches from and to DASCore, xarray and ObsPy. DASCore and ObsPy are
-imported only here, where a conversion asks for them."""
+"""Patches of arrays, and from and to DASCore, xarray and ObsPy. DASCore and
+ObsPy are imported only here, where a conversion asks for them."""
 
 from __future__ import annotations
 
@@ -242,21 +242,15 @@ def from_obspy(cls, obj):
         data = data.astype(np.uint8)
     if not 0 < first.sampling_rate < np.inf:
         raise ValueError(f"from_obspy: a sampling rate of {first.sampling_rate} Hz")
-    coords = {
-        "channel": np.arange(len(traces)),
-        "time": time_grid(first.starttime.ns, first.sampling_rate, first.npts),
-        "source_id": ("channel", [_source_id(trace.stats) for trace in traces]),
-    }
-    for code, name in CODES.items():
-        coords[name] = ("channel", [trace.stats[code] for trace in traces])
+    coords, attrs = _recorded([[trace.stats[c] for c in CODES] for trace in traces])
     windows = [_window(trace.stats) for trace in traces]
     for name in windows[0]:
         labels = np.array([window[name] for window in windows])
-        units = "s" if name == "offset" else None
-        coords[name] = ("channel", get_coord(labels, units=units))
-    # as the miniSEED reader tags a patch
-    tag = ".".join((first.network, first.location, first.channel))
-    return cls(data, coords, ("channel", "time"), {"tag": tag})
+        coords[name] = get_coord(labels, units="s" if name == "offset" else None)
+    coords = {name: ("channel", labels) for name, labels in coords.items()}
+    coords["channel"] = np.arange(len(traces))
+    coords["time"] = time_grid(first.starttime.ns, first.sampling_rate, first.npts)
+    return cls(data, coords, ("channel", "time"), attrs)
 
 
 def _shared(trace) -> dict:
@@ -282,11 +276,62 @@ def _window(stats) -> dict:
     return labels | {"reference_time": np.datetime64(ns, "ns")}
 
 
-def _source_id(stats) -> str:
-    """The FDSN source identifier of a trace's codes."""
-    channel = stats.channel
+def _recorded(ids: list) -> tuple[dict, dict]:
+    """The coordinates along the channels, and the attrs, that the miniSEED
+    reader gives a patch of channels of these codes."""
+    coords = dict(zip(CODES.values(), map(list, zip(*ids, strict=True)), strict=True))
+    coords["source_id"] = [_source_id(*codes) for codes in ids]
+    network, _, location, channel = ids[0]
+    return coords, {"tag": f"{network}.{location}.{channel}"}
+
+
+def _source_id(network: str, station: str, location: str, channel: str) -> str:
+    """The FDSN source identifier of these codes."""
     if len(channel) == 3:  # band, source and subsource
         channel = "_".join(channel)
     elif not channel:
         channel = "__"
-    return f"FDSN:{stats.network}_{stats.station}_{stats.location}_{channel}"
+    return f"FDSN:{network}_{station}_{location}_{channel}"
+
+
+def from_timeseries(cls, data, start, step, units, channel, along: dict):
+    data = np.atleast_2d(data)
+    if data.ndim != 2:
+        raise ValueError(
+            f"data: {data.ndim} dimensions, not time alone or channels and time; "
+            "give their coordinates to seis.Patch(...)"
+        )
+    rows, count = data.shape
+    time = get_coord(start=start, step=step, shape=count)
+    if time.dtype.kind != "M":
+        raise ValueError(f"start: {start!r} is not a time")
+    if not (time.step_exact or 0) > 0:
+        raise ValueError(f"step: {step!r} is not above 0")
+    if "time" in along:
+        raise TypeError("time: the times are those of `start` and `step`")
+    attrs = {} if units is None else {"data_units": str(units)}
+    on = "channel"
+    if channel is None and np.ndim(along.get("distance")):  # (a label for each)
+        on = "distance"
+    elif channel is None:
+        along["channel"] = np.arange(rows)
+    else:
+        along["channel"] = channel = [channel] if np.ndim(channel) == 0 else channel
+        ids = [str(label).split(".") for label in channel]
+        if ids and all(len(codes) == 4 for codes in ids):
+            named, recorded = _recorded(ids)
+            if twice := sorted(named.keys() & along.keys()):
+                raise ValueError(f"{twice[0]}: the ids in `channel` state it already")
+            attrs |= recorded
+            along |= named | {"channel": np.arange(len(ids))}
+    coords = {"time": time}
+    for name, labels in along.items():
+        coord = get_coord([labels] * rows if np.ndim(labels) == 0 else labels)
+        if coord.shape != (rows,):
+            raise ValueError(
+                f"{name}: labels of shape {coord.shape} for {rows} rows of samples"
+            )
+        if name == "distance" and coord.units is None:
+            coord = get_coord(coord.values, units="m")
+        coords[name] = (on, coord)
+    return cls(data, coords, (on, "time"), attrs)

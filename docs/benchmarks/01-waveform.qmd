@@ -15,7 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-`seis.Stream` methods against ObsPy 1.5.2's on streams of 100,000-sample traces at 100 Hz: ObsPy's in place on fresh copies, seis's returning new streams.
+Processing methods of seis against ObsPy 1.5.2's on 100,000-sample traces at 100 Hz: ObsPy's in place on fresh copies, seis's returning new objects.
 
 seis also fixes 2 bugs of ObsPy's waveform processing; see [Differences from ObsPy](../about/waveform.qmd#differences-from-obspy).
 
@@ -61,15 +61,6 @@ bp.show(bp.case_figure, "waveform", "filter")
 #| renderings: [light, dark]
 #| classes: bench-figure
 bp.show(bp.case_figure, "waveform", "integrate")
-```
-
-## Trim with padding
-
-```{python}
-#| echo: false
-#| renderings: [light, dark]
-#| classes: bench-figure
-bp.show(bp.case_figure, "waveform", "trim")
 ```
 
 ## Merge (gaps, overlaps)

@@ -1,10 +1,12 @@
 """Waveform processing: the methods of `seis.Spool` against ObsPy's of the
 same steps, on the same random walks at 100 Hz. ObsPy's methods change the
 stream in place, on a fresh copy made before each repetition (not timed);
-seis's return a new spool and leave the input unchanged. At a gap ObsPy's
-``merge()`` joins the pieces with masked samples, and `seis.Spool.chunk()`
-keeps them apart. ``crates/seis-waveform/benches`` times more of ObsPy's
-methods with these generators."""
+seis's return a new spool and leave the input unchanged. Two steps do not do
+the same at the edges: `seis.Spool.pass_filter()` also pads the ends before it
+filters, and at a gap `seis.Spool.chunk()` keeps the pieces apart, where
+ObsPy's ``merge()`` joins them with masked samples.
+``crates/seis-waveform/benches`` times more of ObsPy's methods with these
+generators."""
 
 from __future__ import annotations
 

@@ -510,7 +510,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
 
     data = examples.make_source(n_events=1, n_stations=2)
     table = source.clipped_traces(data.waveforms)  # a row for each channel
-    table[table.clipped]
+    print(table["clipped"].sum(), "of", len(table), "clipped")  # 0 of 6 clipped
     ```
     """
     n = _clip_samples(clip_samples)

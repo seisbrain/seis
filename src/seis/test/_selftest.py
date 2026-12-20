@@ -173,11 +173,11 @@ def _check_examples(data: _Data) -> str:
     _expect(len(ex.catalog) == len(ex.truth) == 12, f"{len(ex.catalog)} events")
     _expect(len(stations) == 16, f"{len(stations)} stations, not 16")
     _expect(picks == 2 * 12 * 16, f"{picks} picks, not {2 * 12 * 16}")
-    records = len(src.waveforms)
-    _expect(records == 2 * 4, f"{records} records, not {2 * 4}")
+    channels = [len(patch.data) for patch in src.waveforms]
+    _expect(channels == [3] * 2 * 4, f"records of {channels} channels, not 8 of 3")
     return (
         f"{len(ex.catalog)} events, {len(stations)} stations, {picks} picks; "
-        f"{records} three-component records"
+        f"{len(channels)} three-component records"
     )
 
 

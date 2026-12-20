@@ -359,7 +359,7 @@ impl Long {
             ));
         }
         // [`stream::sanitize`]. Records that share samples here were at odds
-        // before, and their filtered samples are too.
+        // before, so they are taken to be so still.
         let mut channels = channels(resampled, ids)?;
         for c in &mut channels {
             while c.shares.is_some() {
@@ -1496,9 +1496,13 @@ mod tests {
             let mut traces: Vec<_> = (given.iter())
                 .map(|g| (span(g), g.4, g.3.as_slice()))
                 .collect();
+            // Most on the grid, others beside it, or next to it: that only at one
+            // rate, the first of which says what is aligned (PORTING.md, 10).
+            let one_rate = traces.iter().all(|t| t.0.sampling_rate == RATE);
+            let shifts = [6_000_000, 99_000, 100_100];
+            let shifts = &shifts[..if one_rate { 3 } else { 1 }];
             for (t, &k) in traces.iter_mut().zip(&early) {
-                // Most on the grid, others next to it, or beside it.
-                t.0.start -= [99_000, 100_100, 6_000_000].get(k).unwrap_or(&0);
+                t.0.start -= shifts.get(k).unwrap_or(&0);
             }
             let (spec, params, ids) = (spec(None), params(strict, overlap), ids());
             let want = run(&ids, &traces, &spec, &params, &RULES, LONG);

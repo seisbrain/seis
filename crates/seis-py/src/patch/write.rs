@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use dasrust::{Mseed, MseedEncoding, Patch, Result, Sac, Spool};
+use dasrust::{Mseed, MseedEncoding, Patch, Result, Sac, Spool, Value};
 use pyo3::prelude::*;
 
 use super::lanes::codes;
@@ -35,8 +35,9 @@ impl PyWriter {
             )));
         }
         let name = "seed_channel";
-        let named =
-            patch.coordinates().any(|c| c.name() == name) || patch.attrs().get(name).is_some();
+        let attr = patch.attrs().get(name);
+        let named = patch.coordinates().any(|c| c.name() == name)
+            || attr.is_some_and(|code| !matches!(code, Value::Null) && *code != "".into());
         if !named && channels.iter().any(|code| !code.is_empty()) {
             return Err(value_error(
                 "seed_channel: the file would lose the channel codes; give them this name, as \

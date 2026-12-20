@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import numbers
 from collections.abc import Mapping
 
 import numpy as np
 
 from seis._patch import _convert, _response
-from seis._patch._coords import Coord, Coords, _named, _positions
+from seis._patch._coords import Coord, Coords, _named, _places
 from seis._patch._trace import TraceMethods
 from seis._seis import patch as _bindings
 from seis.citations import cite
@@ -543,8 +542,9 @@ class Patch:
         Returns
         -------
         Patch
-            The samples from the first label on. The dimension loses its
-            units, and the coordinates along it, as in DASCore.
+            The samples from the first label on. The other coordinates along
+            the dimension are left out, and so are the units of its labels
+            where they are numbers, as in DASCore.
 
         Examples
         --------
@@ -562,16 +562,18 @@ class Patch:
         Parameters
         ----------
         **dim
-            The dimension and its new labels, an array or a coordinate from
-            `seis.get_coord()`; None for as many as there are, evenly spaced
-            from the first to the last. Times are as in `select()`.
+            The dimension and its new labels: a list, an array or a
+            coordinate from `seis.get_coord()`, whose units are converted to
+            those of the dimension. None for as many labels as there are,
+            evenly spaced from the first to the last. Times are as in
+            `select()`.
 
         Returns
         -------
         Patch
             The samples at those labels. Past the ends, the line through the
-            last two samples goes on. The dimension loses its units, as in
-            DASCore.
+            last two samples goes on. Labels that are numbers lose their
+            units, as in DASCore.
 
         Examples
         --------
@@ -582,7 +584,7 @@ class Patch:
         shifted = patch.interpolate(time=time)
         ```
         """
-        at = {k: None if v is None else _positions(k, v) for k, v in dim.items()}
+        at = {name: _places(name, values) for name, values in dim.items()}
         return self._run(_bindings.Step.interpolate(at))
 
     def dft(
@@ -608,7 +610,8 @@ class Patch:
         Patch
             The spectrum, complex, multiplied by the sampling interval so
             that it is that of the signal and not of the samples. Dimension
-            ``time`` becomes ``ft_time``, in Hz and in ascending order.
+            ``time`` becomes ``ft_time`` in ascending order: in Hz for dates,
+            else in one over the units of ``time``.
 
         Examples
         --------
@@ -634,7 +637,8 @@ class Patch:
         -------
         Patch
             The samples with their labels and units, without the padding.
-            They are complex, unless the spectrum was of real samples.
+            They are complex, unless the negative frequencies were left out
+            (``real`` of `dft()`).
         """
         return self._run(_bindings.Step.idft(dim))
 
@@ -803,7 +807,7 @@ class Patch:
         pairs = patch.correlate(channel=None, normalize=True)
         ```
         """
-        sources = {k: v if _amount(v) else _positions(k, v) for k, v in dim.items()}
+        sources = {name: _places(name, values) for name, values in dim.items()}
         step = _bindings.Step.correlate(sources, samples, lag_dim, normalize)
         return self._run(step)
 
@@ -943,13 +947,14 @@ class Patch:
             The format.
         file_version : int, optional
             2 (the default) or 3 for miniSEED, 6 (the default) or 7 for SAC.
-            ObsPy reads the defaults only.
+            ObsPy reads the defaults only, `seis.spool()` all.
         **options
             For miniSEED ``encoding`` of integers (``"STEIM1"``,
-            ``"STEIM2"``, ``"INT32"``; the smallest that holds them without
-            it), ``record_length`` (bytes, 4096 by default) and
-            ``publication_version``. For SAC ``round_samples=True``, to
-            round to float32 what it does not hold. For both
+            ``"STEIM2"``, ``"INT32"``; without it STEIM2, or INT32 where the
+            samples differ by too much for that), ``record_length`` (bytes,
+            4096 by default) and ``publication_version``. For SAC
+            ``round_samples=True``, to round to float32 what it does not
+            hold. For both
             ``round_times=True``, to round times that the version does not
             hold.
 
@@ -1001,7 +1006,9 @@ class Patch:
             in the attribute ``units`` of the array and of each coordinate,
             ``data_units`` included. A coordinate there is its labels alone:
             back in seis, the step of times is found again from them, as
-            closely as their nanoseconds tell.
+            closely as their nanoseconds tell. Labels that lie along no
+            dimension, such as what `idft()` and `istft()` need, have no
+            place there and are left out.
         """
         return _convert.to_xarray(self)
 
@@ -1122,28 +1129,20 @@ class Patch:
         rows += [
             f"  {name}: {coord._summary()}"
             for name, coord in self.coords.items()
-            if name[0] != "_"
+            if not name.startswith("_")
         ]
         hidden = ("history", "origin_id", "data_id")
         attrs = [
             f"{k}={v!r}"
             for k, v in self.attrs.items()
             if k not in hidden
-            and k[0] != "_"
+            and not k.startswith("_")
             and v is not None
             and not (isinstance(v, str | tuple) and not v)
         ]
         if attrs:
             rows.append(f"  attrs: {', '.join(attrs)}")
         return "\n".join(rows)
-
-
-def _amount(value) -> bool:
-    """Whether a value is None, a number or a number and its units, not
-    labels."""
-    if isinstance(value, tuple) and len(value) == 2 and isinstance(value[1], str):
-        return not isinstance(value[0], str)
-    return value is None or isinstance(value, numbers.Number)
 
 
 def _writer(file_format: str, file_version, options: dict) -> _bindings.Writer:

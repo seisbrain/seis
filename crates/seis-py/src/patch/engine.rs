@@ -107,15 +107,9 @@ pub(super) fn nanoseconds(seconds: f64) -> Option<i64> {
     i64::try_from(ns.round()).ok()
 }
 
-/// As `nanoseconds`, refusing what is past them.
-pub(super) fn time_ns(seconds: f64) -> Result<i64> {
-    let past = || {
-        Error::coord(format!(
-            "{seconds:?} s lies outside the times that nanoseconds hold."
-        ))
-        .into()
-    };
-    nanoseconds(seconds).ok_or_else(past)
+/// What labels or a coordinate are refused for.
+pub(super) fn refused(why: String) -> dasrust::Error {
+    Error::coord(why).into()
 }
 
 /// The terms of a grid in ticks (nanoseconds, for times): label k is
@@ -158,10 +152,10 @@ pub(super) fn reads(text: &str) -> bool {
     units::encoded(text, &mut Default::default()).is_some()
 }
 
-/// What turns a number of `units` into metres; None for units of no
-/// length. A number without units is one of metres.
-pub(super) fn metres(units: Option<&str>) -> Option<f64> {
-    match units::factors(units, Some("m"), &mut Default::default())? {
+/// What turns a number of some units into one of others; None where they
+/// measure different things. A number without units is one of the others.
+pub(super) fn scale(from: Option<&str>, to: Option<&str>) -> Option<f64> {
+    match units::factors(from, to, &mut Default::default())? {
         None => Some(1.0),
         Some([first, add, second]) => (add.float() == 0.0).then(|| first.float() * second.float()),
     }

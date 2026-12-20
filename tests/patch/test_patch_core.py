@@ -197,6 +197,7 @@ class TestMetadata:
         dated = repr(make_patch().update_attrs(**held))
         assert "shot_time=" in dated and "gain=0.0" in dated
         assert "tag=" not in dated and "notes=" not in dated
+        assert "attrs: " in repr(make_patch().update_attrs(**{"": "empty"}))
 
     def test_wrong_construction(self):
         data = np.zeros((2, 3))

@@ -444,7 +444,7 @@ fn simplest_fraction(x: f64) -> PyResult<(i128, i128)> {
 /// What turns a number of `units` into metres, None for units of no length.
 #[pyfunction]
 fn metres(units: Option<&str>) -> Option<f64> {
-    engine::metres(units)
+    engine::scale(units, Some("m"))
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

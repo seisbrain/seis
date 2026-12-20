@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 from obspy import Stream, Trace, UTCDateTime
 from obspy.signal.invsim import WOODANDERSON, estimate_magnitude, simulate_seismometer
+from shared import rotation
 from source_helpers import MW, dataset
 
 from seis import source
@@ -378,33 +379,6 @@ def test_horizontal_peaks_measure_every_segment():
     assert out.larger[0] == np.abs(ys).max()
 
 
-def _frame(strike, dip, rake):
-    """(normal, slip, null) columns of a double couple (Aki & Richards)."""
-    st, dp, rk = np.radians([strike, dip, rake])
-    n = np.array([-np.sin(dp) * np.sin(st), np.sin(dp) * np.cos(st), -np.cos(dp)])
-    s = np.array(
-        [
-            np.cos(rk) * np.cos(st) + np.cos(dp) * np.sin(rk) * np.sin(st),
-            np.cos(rk) * np.sin(st) - np.cos(dp) * np.sin(rk) * np.cos(st),
-            -np.sin(rk) * np.sin(dp),
-        ]
-    )
-    return n, s
-
-
-def _kagan(a, b) -> float:
-    """The smallest rotation between the frames (an independent oracle)."""
-    n1, s1 = _frame(*a)
-    n2, s2 = _frame(*b)
-    f1 = np.column_stack([n1, s1, np.cross(n1, s1)])
-    best = 180.0
-    for n, s in ((n2, s2), (s2, n2), (-n2, -s2), (-s2, -n2)):
-        f2 = np.column_stack([n, s, np.cross(n, s)])
-        c = np.clip((np.trace(f2 @ f1.T) - 1.0) / 2.0, -1.0, 1.0)
-        best = min(best, float(np.degrees(np.arccos(c))))
-    return best
-
-
 def test_kagan_angle():
     rng = np.random.default_rng(3)
     a = np.column_stack(
@@ -414,7 +388,7 @@ def test_kagan_angle():
         [rng.uniform(0, 360, 200), rng.uniform(0, 90, 200), rng.uniform(-180, 180, 200)]
     )
     got = source.kagan_angle(*a.T, *b.T)
-    want = [_kagan(x, y) for x, y in zip(a, b, strict=True)]
+    want = [rotation(x, y) for x, y in zip(a, b, strict=True)]
     np.testing.assert_allclose(got, want, atol=1e-6)
     assert got.max() <= 120.0 + 1e-9 and got.max() > 90.0
     # Either plane of a mechanism; scalars give a float, broadcasting works.

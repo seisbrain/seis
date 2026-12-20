@@ -896,7 +896,6 @@ def test_bindings_never_crash(data, origin, spacing, source, x, mode, with_angle
     result or ValueError."""
     calls = [
         lambda: _common.grid_interpolate(data, origin, spacing, x, x, x),
-        lambda: _common.grid_contains(list(data.shape), origin, spacing, x, x, x),
         lambda: _common.grid_travel_times(
             data, origin, spacing, source, x, x, x, mode=mode,
             angles=data.astype(np.float32) if with_angles else None,

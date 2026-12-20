@@ -13,13 +13,12 @@ import pytest
 from hash_helpers import (
     add_arrivals,
     preferred,
-    rotation,
     shifted,
     sp_ratios,
     true_origins,
 )
 from obspy.core.event import OriginUncertainty
-from shared import requires_reference
+from shared import requires_reference, rotation
 
 from seis.core import to_obspy
 from seis.core._params import Defaults

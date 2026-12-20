@@ -3,15 +3,17 @@
 //!
 //! Responses arrive as columns (see [`parse_responses`]), built by
 //! ``seis.inventory`` from ObsPy ``Response`` objects; trace data arrive
-//! as a list of arrays as in ``seis._seis.waveform``. Every call checks
-//! all its inputs before it computes anything. Results do not depend on the
-//! number of threads.
+//! as a list of arrays. Every call checks all its inputs before it computes
+//! anything. Results do not depend on the number of threads.
 
 use numpy::ndarray::{Array2, ArrayView1, Ix1, s};
-use numpy::{IntoPyArray, PyReadonlyArray1, PyUntypedArrayMethods};
+use numpy::{
+    IntoPyArray, PyArrayDescrMethods, PyReadonlyArray1, PyUntypedArray, PyUntypedArrayMethods,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::PyDict;
+use rayon::prelude::*;
 use seis_response::ResponseError;
 use seis_response::deconvolve::{Removal, RemoveOptions, TraceSpec};
 use seis_response::grid::Grid;
@@ -23,8 +25,9 @@ use seis_response::plan::{Options, Output};
 use seis_response::spectrum::{Diagnostics, check_size, spectra};
 use seis_response::units::{Motion, Unit};
 
-use crate::common::{MAX_ROWS, Strings, array_arg, limit, slice, value_error, view};
-use crate::waveform::{Opts, Work, detach_if, parallel, result, run, untyped};
+use crate::common::{
+    MAX_ROWS, Strings, array_arg, detach_if, limit, parallel, slice, value_error, view,
+};
 
 fn column<'py, T: numpy::Element>(
     d: &Bound<'py, PyDict>,
@@ -277,6 +280,73 @@ fn response_spectra<'py>(
     Ok(out)
 }
 
+macro_rules! samples {
+    ($($kind:ident: $t:ty),+) => {
+        /// The samples of a trace as they are given, borrowed.
+        enum Samples<'py> {
+            $($kind(PyReadonlyArray1<'py, $t>)),+
+        }
+
+        /// A view of [`Samples`].
+        enum SamplesView<'a> {
+            $($kind(ArrayView1<'a, $t>)),+
+        }
+
+        impl<'py> Samples<'py> {
+            fn extract(obj: &Bound<'py, PyAny>, name: &str) -> PyResult<Self> {
+                let a = obj
+                    .cast::<PyUntypedArray>()
+                    .map_err(|_| PyValueError::new_err(format!("{name} must be a numpy array")))?;
+                if a.ndim() != 1 {
+                    return Err(PyValueError::new_err(format!(
+                        "{name} must be one-dimensional, not {}-dimensional",
+                        a.ndim()
+                    )));
+                }
+                let dtype = a.dtype();
+                $(if dtype.is_equiv_to(&numpy::dtype::<$t>(obj.py())) {
+                    return Ok(Self::$kind(obj.extract()?));
+                })+
+                Err(PyValueError::new_err(format!(
+                    "{name} has dtype {dtype}; expected float64, float32, int64, int32 or int16 \
+                     in native byte order"
+                )))
+            }
+
+            fn view(&self, name: &str) -> PyResult<SamplesView<'_>> {
+                Ok(match self {
+                    $(Self::$kind(a) => SamplesView::$kind(view(a, name)?)),+
+                })
+            }
+        }
+
+        impl SamplesView<'_> {
+            fn len(&self) -> usize {
+                match self {
+                    $(Self::$kind(v) => v.len()),+
+                }
+            }
+
+            fn address(&self) -> usize {
+                match self {
+                    $(Self::$kind(v) => v.as_ptr() as usize),+
+                }
+            }
+
+            /// A float64 copy (int64 beyond 2^53 rounds, as numpy's astype).
+            fn to_f64(&self) -> Vec<f64> {
+                match self {
+                    $(Self::$kind(v) => match v.to_slice() {
+                        Some(s) => s.iter().map(|&x| x as f64).collect(),
+                        None => v.iter().map(|&x| x as f64).collect(),
+                    }),+
+                }
+            }
+        }
+    };
+}
+samples!(F64: f64, F32: f32, I64: i64, I32: i32, I16: i16);
+
 /// ``Trace.remove_response`` of each array with response
 /// ``responses[response_index[i]]`` and sample interval ``delta[i]``;
 /// the parameters as ObsPy's (``water_level`` ``None`` for none,
@@ -324,65 +394,51 @@ fn remove_response_arrays<'py>(
     let n = arrays.len();
     check_len("response_index", index.len(), n)?;
     check_len("delta", delta.len(), n)?;
-    let mut specs = Vec::with_capacity(n);
-    let mut samples = 0usize;
+    let name = |i: usize| format!("arrays[{i}]");
+    let mut given = Vec::with_capacity(n);
     for (i, a) in arrays.iter().enumerate() {
-        let npts = untyped(a, &format!("arrays[{i}]"))?.len();
-        samples = samples.saturating_add(npts);
-        let response = usize::try_from(index[i]).unwrap_or(usize::MAX);
+        given.push(Samples::extract(a, &name(i))?);
+    }
+    let mut data = Vec::with_capacity(n);
+    let mut specs = Vec::with_capacity(n);
+    for (i, a) in given.iter().enumerate() {
+        let x = a.view(&name(i))?;
         specs.push(TraceSpec {
-            response,
-            npts,
+            response: usize::try_from(index[i]).unwrap_or(usize::MAX),
+            npts: x.len(),
             delta: delta[i],
         });
+        data.push(x);
     }
+    let samples = specs.iter().fold(0, |n: usize, t| n.saturating_add(t.npts));
     let par = parallel(py, samples)?;
-    let removal = detach_if(py, par, || {
+    let (removed, diagnostics) = detach_if(py, par, || {
         let mut removal = Removal::new(&parsed, &specs, &opts)?;
         removal.precompute(par);
-        Ok::<_, ResponseError>(removal)
+        let one = |&t: &usize| {
+            let mut x = data[t].to_f64();
+            removal.process(t, &mut x);
+            (t, x)
+        };
+        // (in the order of `Removal::order`)
+        let order = removal.order();
+        let mut removed: Vec<(usize, Vec<f64>)> = if par {
+            order.par_iter().map(one).collect()
+        } else {
+            order.iter().map(one).collect()
+        };
+        removed.sort_unstable_by_key(|&(t, _)| t);
+        Ok::<_, ResponseError>((removed, removal.diagnostics().to_vec()))
     })?
     .map_err(|e| named(e, names.as_ref()))?;
-    // Process in key order (see `Removal::order`), mapping back afterwards.
-    let order = removal.order();
-    let ordered: Vec<Bound<'py, PyAny>> = order.iter().map(|&t| arrays[t].clone()).collect();
-    let (list, _, seen) = run(
-        py,
-        &ordered,
-        Opts {
-            keep_float32: false,
-            addresses: _debug_input_addresses,
-            splits: false,
-        },
-        // (The GIL was released: an array may have been resized since.)
-        |i, len| {
-            if len == specs[order[i]].npts {
-                Ok(())
-            } else {
-                Err(seis_waveform::error::WaveformError::invalid(
-                    "the array changed length during the call",
-                ))
-            }
-        },
-        |i, w: &mut Work<'_>| {
-            removal.process(order[i], w.data());
-            Ok(())
-        },
-    )?;
-    let mut outs: Vec<Option<Bound<'py, PyAny>>> = vec![None; n];
-    for (i, item) in list.iter().enumerate() {
-        outs[order[i]] = Some(item);
+    let out = PyDict::new(py);
+    let removed = removed.into_iter().map(|(_, x)| x.into_pyarray(py));
+    out.set_item("arrays", removed.collect::<Vec<_>>())?;
+    if _debug_input_addresses {
+        let addresses: Vec<usize> = data.iter().map(SamplesView::address).collect();
+        out.set_item("_input_addresses", addresses)?;
     }
-    let seen = seen.map(|seen| {
-        let mut back = vec![0usize; n];
-        for (i, a) in seen.into_iter().enumerate() {
-            back[order[i]] = a;
-        }
-        back
-    });
-    let list = PyList::new(py, outs.into_iter().map(|o| o.expect("each trace once")))?;
-    let out = result(py, list, seen)?;
-    put_diagnostics(&out, removal.diagnostics())?;
+    put_diagnostics(&out, &diagnostics)?;
     Ok(out)
 }
 

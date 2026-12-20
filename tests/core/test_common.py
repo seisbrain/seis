@@ -58,18 +58,12 @@ def test_helpers_selftest():
         testing._helpers_selftest(np.zeros(2, dtype=np.int64))
 
 
-def test_outputs_are_moved_not_copied():
-    n, s = common.sdr_to_vectors(np.array([30.0]), np.array([60.0]), np.array([90.0]))
-    for arr in (n, s):
-        assert arr.flags.owndata is False
-        assert arr.base is not None
-    np.testing.assert_allclose(np.einsum("ij,ij->i", n, s), 0.0, atol=1e-12)
-
-
 def test_auxiliary_plane():
     s, d, r = common.auxiliary_plane(
         np.array([30.0]), np.array([60.0]), np.array([90.0])
     )
+    for arr in (s, d, r):  # (moved, not copied)
+        assert arr.flags.owndata is False and arr.base is not None
     np.testing.assert_allclose([s[0], d[0], r[0]], [210.0, 30.0, 90.0], atol=1e-9)
     # A vertical plane with rake -90: the auxiliary plane is horizontal with
     # a downward normal, the same double couple as (210, 0, -90).
@@ -117,8 +111,8 @@ if one_cpu:  # (the halving alone, without the address-space cap)
     sys.exit()
 n = _testing._pool_threads()
 z = np.zeros(1000)
-normal, slip = common.sdr_to_vectors(z, np.full(1000, 45.0), z)
-print(n, normal.shape[0])
+strike, *_ = common.auxiliary_plane(z, np.full(1000, 45.0), z)
+print(n, strike.shape[0])
 """
 
 
@@ -165,10 +159,10 @@ class TestPool:
             "import os, numpy as np\n"
             "from seis._seis import common\n"
             "z = np.zeros(1000)\n"
-            "common.sdr_to_vectors(z, z + 45.0, z)\n"
+            "common.auxiliary_plane(z, z + 45.0, z)\n"
             "pid = os.fork()\n"
             "if pid == 0:\n"
-            "    common.sdr_to_vectors(z, z + 45.0, z)\n"
+            "    common.auxiliary_plane(z, z + 45.0, z)\n"
             "    os._exit(0)\n"
             "_, status = os.waitpid(pid, 0)\n"
             "print(os.waitstatus_to_exitcode(status))\n"
@@ -303,8 +297,8 @@ resource.setrlimit(resource.RLIMIT_AS, (before + 1100 * 2**20,) * 2)
 from seis._seis import common
 from seis._seis.common import _testing
 z = np.zeros(1000)
-normal, _ = common.sdr_to_vectors(z, np.full(1000, 45.0), z)
-print(_testing._pool_threads(), normal.shape[0], (size() - before) >> 20)
+strike, *_ = common.auxiliary_plane(z, np.full(1000, 45.0), z)
+print(_testing._pool_threads(), strike.shape[0], (size() - before) >> 20)
 """
         env = {k: v for k, v in os.environ.items() if "NUM_THREADS" not in k}
         proc = subprocess.run(
@@ -347,11 +341,11 @@ from concurrent.futures import ThreadPoolExecutor
 def work(k):
     z = np.zeros(10_000)
     for _ in range(20):
-        normal, _ = common.sdr_to_vectors(z, z + k, z)
+        strike, *_ = common.auxiliary_plane(z, z + k, z)
         text = pa.array([str(i % 300) for i in range(1000)])
         uniques = common._testing._factorize_strings(text)["uniques"]
         table = pa.table({"x": np.arange(300.0) + k, "s": uniques})
-    return float(normal.sum()) + table.num_rows
+    return float(strike.sum()) + table.num_rows
 with ThreadPoolExecutor(4) as pool:
     print(len(list(pool.map(work, range(8)))))
 """
@@ -1142,7 +1136,7 @@ class TestThreadCensus:
             "import numpy as np\n"
             "from seis._seis import common\n"
             "z = np.zeros(1000)\n"
-            "common.sdr_to_vectors(z, z + 45.0, z)\n"
+            "common.auxiliary_plane(z, z + 45.0, z)\n"
         )
         assert assert_runs_on_seis_pool(code, threads=3)["seis"] == 3
 

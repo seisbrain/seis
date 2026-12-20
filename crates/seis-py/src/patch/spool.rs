@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use dasrust::{Error, LabelKind, Patch, Spool};
+use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -10,7 +11,7 @@ use super::join::{by_channel, by_dtype, joined};
 use super::process::PyStep;
 use super::values::{self, raised, unknown};
 use super::write::PyWriter;
-use super::{PyPatch, engine, named, refusal, size_engine};
+use super::{PyPatch, blank, engine, named, refusal, size_engine};
 use crate::common::{detach_serial, value_error};
 
 /// What dasrust advises where patches that follow one another differ in an
@@ -42,9 +43,10 @@ fn first_refused(made: Vec<Result<Patch, Error>>) -> Result<Vec<Patch>, (usize, 
         .collect()
 }
 
-/// An error of one patch of a spool, which it names.
-fn named_patch(py: Python<'_>, k: usize, why: PyErr) -> PyErr {
-    PyErr::from_type(why.get_type(py), format!("patch {k}: {}", why.value(py)))
+/// An exception of one patch of a spool, which it names.
+#[pyfunction]
+pub(super) fn of_patch(k: usize, why: &Bound<'_, PyBaseException>) -> PyErr {
+    PyErr::from_type(why.get_type(), format!("patch {k}: {why}"))
 }
 
 #[pymethods]
@@ -131,8 +133,16 @@ impl PySpool {
                         .find_map(|patch| Some(patch.coordinate(name).ok()?.kind()))
                 })
             };
-            let queries = values::spool_queries(queries, kind_of)?;
-            detach_serial(py, |_| self.0.select(&named(&queries)))
+            let names: Vec<String> = queries.keys().extract()?;
+            let refuse = |error| match self.patches(py) {
+                Ok(patches) => (patches.iter())
+                    .find_map(|patch| blank(patch, &names))
+                    .map_or(error, value_error),
+                Err(_) => error,
+            };
+            let queries = values::spool_queries(queries, kind_of).map_err(refuse)?;
+            let out = detach_serial(py, |_| self.0.select(&named(&queries)));
+            return Ok(PySpool(out.map_err(|error| refuse(raised(error)))?));
         };
         Ok(PySpool(out.map_err(raised)?))
     }
@@ -150,7 +160,7 @@ impl PySpool {
             })
         };
         let spool = detach_serial(py, |_| run())
-            .map_err(|(k, error)| named_patch(py, k, refusal(&patches[k], error)))?;
+            .map_err(|(k, error)| of_patch(k, refusal(&patches[k], error).value(py)))?;
         Ok(PySpool(spool))
     }
 
@@ -168,7 +178,7 @@ impl PySpool {
             first_refused(held)
         };
         let held = detach_serial(py, |_| load());
-        let held = held.map_err(|(k, error)| named_patch(py, k, raised(error)))?;
+        let held = held.map_err(|(k, error)| of_patch(k, raised(error).value(py)))?;
         PySpool::of(held)
     }
 
@@ -182,7 +192,11 @@ impl PySpool {
         writer: &PyWriter,
     ) -> PyResult<Vec<Option<PyErr>>> {
         let write = |(k, paths): &(usize, Vec<PathBuf>)| writer.files(self.0.get(*k), paths);
-        let written = detach_serial(py, |_| engine::each(&jobs, write));
+        let written = detach_serial(py, |_| {
+            let written = engine::each(&jobs, write);
+            crate::give_back_memory();
+            written
+        });
         written.into_iter().collect()
     }
 

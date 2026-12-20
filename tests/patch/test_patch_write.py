@@ -85,12 +85,15 @@ class TestMseed:
 
     @pytest.mark.parametrize("channel", ["Z", "HZ"])
     def test_short_channel_codes(self, tmp_path, channel):
-        """The dasrust pinned here does not write them (its #70 does)."""
         trace = obspy.Trace(np.arange(100, dtype="i4"), {"channel": channel})
         patch = seis.Patch.from_obspy(trace)
         for version in (2, 3):
-            with pytest.raises(ValueError, match=f'its seed_channel "{channel}" is'):
-                patch.write(tmp_path / "a.mseed", "MSEED", version)
+            patch.write(tmp_path / "a.mseed", "MSEED", version)
+            (back,) = seis.spool(tmp_path / "a.mseed")
+            assert back.get_array("seed_channel").to_pylist() == [channel]
+            if version == 2:  # (ObsPy reads no other)
+                (trace,) = obspy.read(tmp_path / "a.mseed")
+                assert trace.stats.channel == channel
 
     def test_the_home_folder(self, tmp_path, monkeypatch):
         """`~` is it, as for `seis.spool`."""

@@ -20,6 +20,7 @@ class Processing:
     """
 
     __slots__ = ()
+    _raw: _bindings.Patch | _bindings.Spool
 
     def _run(self, step: _bindings.Step) -> Self:
         raise NotImplementedError

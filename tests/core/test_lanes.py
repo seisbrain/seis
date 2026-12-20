@@ -256,9 +256,9 @@ class TestSamples:
         spool = seis.spool(path)
         lanes = _lanes.lanes(spool)
         assert len(lanes) == 5
-        assert not any(patch._raw.is_loaded for patch in spool)
+        assert not lanes._blocks
         lanes.take(lanes.by_station["XX", "S001"]).data  # noqa: B018
-        assert [patch._raw.is_loaded for patch in spool].count(True) == 1
+        assert len(lanes._blocks) == 1 and len(spool) > 1
 
 
 class TestParts:

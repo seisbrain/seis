@@ -173,8 +173,8 @@ def channels(patch, what: str):
 
 
 def start(time):
-    """The first of these times, as ObsPy's."""
-    return import_obspy().UTCDateTime(ns=int(time.values[0].astype("i8")))
+    """The first of these times, which do not decrease, as ObsPy's."""
+    return import_obspy().UTCDateTime(ns=int(time.min().astype("i8")))
 
 
 def to_obspy(patch):

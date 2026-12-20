@@ -1,11 +1,13 @@
 //! Patches written to files: a format of dasrust's with its options, read
 //! from Python.
 
-use std::fs::File;
-use std::io::ErrorKind;
+use std::io;
 use std::path::{Path, PathBuf};
 
-use dasrust::{Error, Mseed, MseedEncoding, Patch, Result, Sac, Samples, Spool, Value};
+use dasrust::{
+    Attrs, Data, Error, Mseed, MseedEncoding, Patch, Ratio, Result, Sac, Samples, Spool, Value,
+    exact_time, manager,
+};
 use pyo3::exceptions::PyFileExistsError;
 use pyo3::prelude::*;
 
@@ -99,18 +101,13 @@ impl PyWriter {
             if let Err(refused) = self.check(&channel, path) {
                 return Ok(Some(refused));
             }
-            // made before it is written, which fails where another call or
-            // program has made it meanwhile
-            match File::create_new(path) {
-                Ok(_) => own.push(path),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                    let text = format!("{} is there; nothing is written over it", path.display());
-                    return Err(PyFileExistsError::new_err(text));
-                }
-                Err(e) => return Err(raised(e.into())),
+            // (by another call or program, since the names were made)
+            if path.symlink_metadata().is_ok() {
+                let text = format!("{} is there; nothing is written over it", path.display());
+                return Err(PyFileExistsError::new_err(text));
             }
             match self.patch(&channel, path) {
-                Ok(()) => (),
+                Ok(()) => own.push(path),
                 Err(disk @ Error::Io(_)) => return Err(raised(disk)),
                 Err(refused) => return Ok(Some(raised(refused))),
             }
@@ -125,6 +122,31 @@ impl PyWriter {
         };
         Some(spool.write_mseed(path, options))
     }
+}
+
+/// The writer of a format, its options refused where no file can have
+/// them: where a patch that every file holds is not written.
+fn writer(format: Format) -> PyResult<PyWriter> {
+    let least = || {
+        let time = exact_time(0, Ratio::from(1_000_000_000), 1)?;
+        let coords = manager(&["time"], vec![("time", None, time)])?;
+        let codes = [
+            ("network", "XX"),
+            ("station", "XX"),
+            ("seed_channel", "BHZ"),
+        ];
+        let attrs: Attrs = codes
+            .map(|(name, code)| (name, Value::from(code)))
+            .into_iter()
+            .collect();
+        let patch = Patch::new(Data::from_vec(vec![0i32], vec![1])?, coords, attrs)?;
+        match &format {
+            Format::Mseed(options) => patch.write_mseed_to(io::sink(), options),
+            Format::Sac(options) => patch.write_sac_to(io::sink(), options),
+        }
+    };
+    least().map_err(raised)?;
+    Ok(PyWriter(format))
 }
 
 /// A number that a byte holds.
@@ -179,7 +201,7 @@ impl PyWriter {
         if let Some(publication) = publication_version {
             options = options.publication_version(byte("publication_version", publication)?);
         }
-        Ok(PyWriter(Format::Mseed(options)))
+        writer(Format::Mseed(options))
     }
 
     #[staticmethod]
@@ -191,6 +213,6 @@ impl PyWriter {
         if let Some(version) = version {
             options = options.version(byte("file_version", version)?);
         }
-        Ok(PyWriter(Format::Sac(options)))
+        writer(Format::Sac(options))
     }
 }

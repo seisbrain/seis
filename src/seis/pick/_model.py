@@ -267,7 +267,7 @@ def _without_drift(r: float, rate: float) -> float:
     if abs(r - ratio) <= 1e-13 * r:  # (but for rounding)
         return r
     rates = (round(r), round(r, 1), round(r, 2), ratio, r)
-    return next(near for near in rates if _lanes.same_rate(r, near))
+    return next(near for near in rates if _lanes.same_rate(np.array(r), near))
 
 
 class _Clocks:

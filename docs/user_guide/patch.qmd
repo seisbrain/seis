@@ -159,7 +159,7 @@ band = spool.chunk(time=None).detrend("time").pass_filter(time=(1.0, 10.0))
 print(band)
 ```
 
-Join files that follow one another first, as here: otherwise each file is detrended and filtered alone, with the effects of its own ends. Where the files are more than the memory holds, work on one patch at a time: `for patch in spool:`.
+Join files that follow one another first, as here: otherwise each file is detrended and filtered alone, with the effects of its own ends.
 
 ## Write files
 

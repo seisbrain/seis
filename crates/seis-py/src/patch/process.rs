@@ -521,7 +521,10 @@ impl PyStep {
             };
             let labels = match samples {
                 true => given.labels.clone(),
-                false => given.along(&p.coordinate(&dim)?)?,
+                false => match super::blank(p, std::slice::from_ref(&dim)) {
+                    Some(why) => return Err(engine::refused(why)),
+                    None => given.along(&p.coordinate(&dim)?)?,
+                },
             };
             let sources = match &labels {
                 Labels::Int(held) if given.alone => Sources::One(held[0].into()),

@@ -10,7 +10,7 @@ use super::join::{by_channel, by_dtype, joined};
 use super::process::PyStep;
 use super::values::{self, raised, unknown};
 use super::write::PyWriter;
-use super::{PyPatch, engine, named, refusal, size_engine};
+use super::{PyPatch, blank, engine, named, refusal, size_engine};
 use crate::common::{detach_serial, value_error};
 
 /// What dasrust advises where patches that follow one another differ in an
@@ -131,8 +131,16 @@ impl PySpool {
                         .find_map(|patch| Some(patch.coordinate(name).ok()?.kind()))
                 })
             };
-            let queries = values::spool_queries(queries, kind_of)?;
-            detach_serial(py, |_| self.0.select(&named(&queries)))
+            let names: Vec<String> = queries.keys().extract()?;
+            let refuse = |error| match self.patches(py) {
+                Ok(patches) => (patches.iter())
+                    .find_map(|patch| blank(patch, &names))
+                    .map_or(error, value_error),
+                Err(_) => error,
+            };
+            let queries = values::spool_queries(queries, kind_of).map_err(refuse)?;
+            let out = detach_serial(py, |_| self.0.select(&named(&queries)));
+            return Ok(PySpool(out.map_err(|error| refuse(raised(error)))?));
         };
         Ok(PySpool(out.map_err(raised)?))
     }

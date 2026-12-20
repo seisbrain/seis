@@ -264,6 +264,15 @@ fn refusal(patch: &Patch, error: Error) -> PyErr {
     }
 }
 
+/// Why none of the labels of one of these names is found: it has none.
+fn blank(patch: &Patch, names: &[String]) -> Option<String> {
+    let blank = |name: &&String| patch.coordinate(name).is_ok_and(|c| c.is_blank());
+    let name = names.iter().find(blank)?;
+    Some(format!(
+        "{name} has no labels: give positions with samples=True"
+    ))
+}
+
 impl From<Patch> for PyPatch {
     fn from(patch: Patch) -> PyPatch {
         PyPatch {
@@ -381,8 +390,11 @@ impl PyPatch {
             let queries = values::sample_queries(queries)?;
             detach_serial(py, |_| self.patch.iselect(&named(&queries)))
         } else {
-            let queries = values::patch_queries(queries, kind_of)?;
-            detach_serial(py, |_| self.patch.select(&named(&queries)))
+            let names: Vec<String> = queries.keys().extract()?;
+            let refuse = |error| blank(&self.patch, &names).map_or(error, value_error);
+            let queries = values::patch_queries(queries, kind_of).map_err(refuse)?;
+            let out = detach_serial(py, |_| self.patch.select(&named(&queries)));
+            return Ok(out.map_err(|error| refuse(raised(error)))?.into());
         };
         Ok(out.map_err(raised)?.into())
     }

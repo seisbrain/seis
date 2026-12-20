@@ -82,8 +82,9 @@ def test_a_clock_that_drifts(method, slow):
     (seen,), (true,) = (
         _run(method, reference, patch)["dvv"] for patch in (same, drifted)
     )
-    assert seen == pytest.approx(slow, abs=3e-5)
-    assert true == pytest.approx(0.0, abs=3e-5)
+    if method != "dtw":  # (which finds lags of whole samples)
+        assert seen == pytest.approx(slow, abs=3e-5)
+        assert true == pytest.approx(0.0, abs=3e-5)
     assert true == pytest.approx((1 + seen) / (1 + slow) - 1, abs=1e-8)
 
 

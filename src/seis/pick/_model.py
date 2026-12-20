@@ -448,11 +448,12 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
 def _seisbench_detections(model, stream, kwargs: dict) -> pd.DataFrame:
     """A SeisBench model's detections of `stream`, as a table."""
     _sb()._require_seisbench()
-    output = model.classify(_sb()._plain(usable_lanes(stream)), **kwargs)
+    plain, clocks = _sb()._plain(usable_lanes(stream), model)
+    output = model.classify(plain, **kwargs)
     detections = getattr(output, "detections", None)
     if detections is None:
         raise ValueError(f"{type(model).__name__} has no detection output")
-    return _sb().detections_table(detections)
+    return _sb()._recorded(detections, clocks)
 
 
 def _seisbench_keywords(model, params: Mapping[str, Any], kind: str) -> dict:

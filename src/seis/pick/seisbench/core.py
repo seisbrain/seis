@@ -297,6 +297,18 @@ def _plain(lanes: _lanes.Lanes, model) -> tuple[obspy.Stream, Clocks]:
     return obspy.Stream(traces), clocks
 
 
+def _recorded(found, clocks: Clocks) -> pd.DataFrame:
+    """The table of SeisBench's picks or detections in the waveforms that
+    `_plain()` gave with `clocks`, at the times recorded."""
+    frame = _pick_frame(found)
+    codes = dict(zip(NSLC, _codes(frame["trace_id"]), strict=True))
+    for name in ("time", "start_time", "end_time"):
+        time = frame[name].to_numpy("datetime64[ns]")
+        true = clocks.true(codes, time.astype(np.int64)).astype("datetime64[ns]")
+        frame[name] = np.where(np.isnat(time), time, true)
+    return _table(frame)
+
+
 def characteristic(model, stream, **params) -> Spool:
     """
     Characteristic functions of waveforms from a SeisBench model.
@@ -428,9 +440,4 @@ def pick(model, stream, **params) -> pd.DataFrame:
             f"{type(model).__name__} gives no picks; for detections use "
             "detections_table(model.classify(stream).detections)"
         )
-    frame = _pick_frame(picks)
-    codes = dict(zip(NSLC, _codes(frame["trace_id"]), strict=True))
-    for name in ("time", "start_time", "end_time"):
-        time = frame[name].to_numpy("datetime64[ns]").astype(np.int64)
-        frame[name] = clocks.true(codes, time).astype("datetime64[ns]")
-    return _table(frame)
+    return _recorded(picks, clocks)

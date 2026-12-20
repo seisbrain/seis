@@ -18,7 +18,7 @@ import seis.associate.octo as octo
 from seis import core, examples
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
-from seis.pick import seisbench
+from seis.pick import model_detection, seisbench
 from seis.warnings import ChannelSkippedWarning
 
 COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"] + list(seisbench.EXTRA_COLUMNS)
@@ -316,13 +316,18 @@ def test_a_clock_that_drifts(fake_seisbench, rate):
     for trace, patch in zip(given, patches, strict=True):
         peak, true = trace.times("utcdatetime")[at], patch.get_array("time")[at]
         assert abs(peak.ns - int(true.astype(np.int64))) > 10**6
+        # (one without a time keeps none)
         picks = [Pick("XX.A.", peak, peak, peak, 0.9, "P"), Pick("XX.A.", phase="S")]
         model.outputs["picks"] = picks
+        model.outputs["detections"] = [Detection("XX.A.", peak, peak)]
         table = seisbench.pick(model, seis.Spool(patches))
-        assert np.isnat(table["time"].to_numpy()[-1])
+        timed = table["phase_hint"] == "P"
+        assert timed.sum() == 1 and table.loc[~timed, "time"].isna().all()
+        found = model_detection(seis.Spool(patches), model)
         for name in ("time", "start_time", "end_time"):
-            off = table[name].to_numpy()[0] - true
-            assert abs(off) <= np.timedelta64(2, "ns")
+            for times in (table.loc[timed, name], found[name]):
+                off = times.to_numpy() - true
+                assert len(off) == 1 and abs(off[0]) <= np.timedelta64(2, "ns")
     found = seisbench.characteristic(model, seis.Spool(patches))
     for patch, want in zip(found, patches, strict=True):
         off = patch.get_array("time") - want.get_array("time")

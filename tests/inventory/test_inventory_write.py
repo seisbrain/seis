@@ -11,7 +11,6 @@ import io
 import pickle
 import random
 import warnings
-from pathlib import Path
 
 import numpy as np
 import obspy
@@ -20,27 +19,12 @@ import pytest
 from lxml import etree
 from obspy.io.stationxml.core import validate_stationxml
 from seis._seis import stationxml as _sx
+from stationxml_helpers import FILES, infoset, read
 
 import seis
 import seis.io as sio
 from seis.inventory._inventory import _view
 from seis.io import _obspy
-
-
-def _files():
-    for path in sorted(Path(obspy.__path__[0]).rglob("*.xml")):
-        data = path.read_bytes()
-        if b"FDSNStationXML" in data[:2000] and len(data) < 3_000_000:
-            yield pytest.param(path, id=path.name)
-
-
-FILES = list(_files())
-
-
-def _read(data, reader=obspy.read_inventory):
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        return reader(io.BytesIO(data), format="STATIONXML")
 
 
 def _written(inv, **kwargs) -> bytes:
@@ -60,19 +44,6 @@ def _valid(data: bytes) -> bool:
     if etree.fromstring(data).get("schemaVersion") not in ("1.0", "1.1", "1.2"):
         return False
     return validate_stationxml(io.BytesIO(data))[0]
-
-
-def _infoset(node) -> tuple:
-    """An element, comment or instruction without the white space between
-    elements."""
-    text = node.text if len(node) == 0 else (node.text or "").strip()
-    return (
-        node.tag,
-        dict(node.attrib),
-        text,
-        (node.tail or "").strip(),
-        [_infoset(e) for e in node],
-    )
 
 
 def _assert_same(got, want) -> None:
@@ -98,25 +69,25 @@ class TestObsPyFiles:
 
     def test_whole(self, path):
         data = path.read_bytes()
-        inv = _read(data, seis.read_inventory)
+        inv = read(data, seis.read_inventory)
         if not _lazy(inv):
             pytest.skip("read by ObsPy")
         ours = _written(inv)
         assert _lazy(inv)
         # ObsPy reads the same inventory as from the file.
-        _assert_same(_read(ours), _read(data))
+        _assert_same(read(ours), read(data))
         # A valid file stays valid.
         if _valid(data):
             assert _valid(ours)
         # Written again, the same file.
-        assert _written(_read(ours, seis.read_inventory)) == ours
+        assert _written(read(ours, seis.read_inventory)) == ours
 
     def test_selections(self, path):
         data = path.read_bytes()
-        inv = _read(data, seis.read_inventory)
+        inv = read(data, seis.read_inventory)
         if not _lazy(inv):
             pytest.skip("read by ObsPy")
-        original = _read(data)
+        original = read(data)
         for choice in (
             {"channel": "*Z"},
             {"station": "[A-M]*"},
@@ -129,7 +100,7 @@ class TestObsPyFiles:
                 want = original.select(**choice)
             table = seis.core.channel_table(part)
             pd.testing.assert_frame_equal(table, seis.core.channel_table(want))
-            _assert_same(_read(_written(part)), want)
+            _assert_same(read(_written(part)), want)
             assert _lazy(part)
 
 
@@ -154,7 +125,7 @@ def test_keeps_what_obspy_has_no_place_for():
     assert "<Source>J\xf6rg</Source>".encode() in ours
     for text in (b"stylesheet", b"exported", b"1.50", b'x:flag="1"', b"kept <x:b/>"):
         assert text in ours
-    assert _infoset(etree.fromstring(ours)) == _infoset(etree.fromstring(data))
+    assert infoset(etree.fromstring(ours)) == infoset(etree.fromstring(data))
 
 
 def _shuffle(element, rng) -> None:
@@ -177,12 +148,12 @@ def test_orders_elements_as_the_schema(version):
             continue
         _shuffle(root, random.Random(checked))
         shuffled = etree.tostring(root)
-        inv = _read(shuffled, seis.read_inventory)
+        inv = read(shuffled, seis.read_inventory)
         if not _lazy(inv):
             continue
         ours = _written(inv)
         assert _valid(ours)
-        _assert_same(_read(ours), _read(data))
+        _assert_same(read(ours), read(data))
         checked += 1
     assert checked >= 2
 
@@ -204,10 +175,10 @@ def test_reading_does_not_change_the_file():
 def test_changed_inventories_are_written_by_obspy():
     inv = seis.read_inventory(TWO)
     inv.source = "me"
-    assert _read(_written(inv)).source == "me"
+    assert read(_written(inv)).source == "me"
     inv = seis.read_inventory(TWO)
     inv[0].code = "QQ"
-    assert _read(_written(inv))[0].code == "QQ"
+    assert read(_written(inv))[0].code == "QQ"
     # (Equal to the date in the file, at its precision.)
     for created in (obspy.UTCDateTime(2020, 1, 1, precision=0), "2020-01-01"):
         inv = seis.read_inventory(TWO.replace(b"00:00:00", b"00:00:00.1234"))
@@ -219,7 +190,7 @@ def test_changed_inventories_are_written_by_obspy():
     response.instrument_sensitivity.value = 7.0
     assert b"kept" in _written(inv.select(channel="HHN"))
     for changed in (inv.select(channel="HHZ"), inv):
-        out = _read(_written(changed))
+        out = read(_written(changed))
         assert out[0][0][0].response.instrument_sensitivity.value == 7.0
     # (Lookups and tables read that object.)
     changed[0][0][0].latitude = 5.0
@@ -299,7 +270,7 @@ def test_tables_as_obspy_writes_them():
     sio.write_stations(_table(), buf, format="stationxml")
     ours = buf.getvalue()
     assert _valid(ours)
-    inv = _read(ours)
+    inv = read(ours)
     assert inv.module == f"seis {seis.__version__}" and inv.source == "seis"
     assert _written(inv) == ours
     assert [n.code for n in inv] == ["XX", "YY", "Y&"]
@@ -354,11 +325,11 @@ def test_dropped_channels_are_warned_of_at_the_call():
 
 
 def test_tables_of_documents_left_to_obspy(monkeypatch):
-    """Documents seis's reader refuses are read, or refused, by ObsPy if it is
+    """Documents seis's reader does not support are read by ObsPy if it is
     installed."""
     utf16 = TWO.decode().encode("utf-16")
     assert len(sio.read_stations(utf16, format="stationxml")) == 2
-    with pytest.raises(ValueError, match="not readable as STATIONXML"):
+    with pytest.raises(ValueError, match="<bytes>: malformed XML"):
         sio.read_stations(TWO[:-9])
     monkeypatch.setattr(_obspy, "installed", lambda: False)
     with pytest.raises(ValueError, match=r"UTF-16 .* not supported.*not installed"):

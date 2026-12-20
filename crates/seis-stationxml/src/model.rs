@@ -120,6 +120,8 @@ pub struct Sensitivity {
     pub frequency: Option<f64>,
     /// ``InputUnits/Name``.
     pub input_units: Option<String>,
+    /// ``OutputUnits/Name``.
+    pub output_units: Option<String>,
 }
 
 /// The decimation of a stage, as ObsPy reads it (each `None` when missing).
@@ -259,6 +261,9 @@ pub struct Document {
     /// Texts that ObsPy converts with ``UTCDateTime`` and fails on if they
     /// are not times (equipment calibration dates, data availability).
     pub checked_times: Vec<String>,
+    /// Whether an ``Identifier`` or ``sourceID`` is not a URI, which ObsPy
+    /// warns of when it reads it.
+    pub not_uris: bool,
 }
 
 impl Document {

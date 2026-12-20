@@ -409,12 +409,14 @@ proptest! {
             code: code.clone(),
             stations: stations.iter().map(|s| NewStation {
                 code: s.code.clone(),
+                site: s.code.clone(),
                 position: [s.lat, 0.5, 1e-7],
                 epoch: (None, Some(1_234_567_891_000)),
                 channels: s.channels.iter().map(|c| NewChannel {
                     code: c.code.clone(),
                     location: c.location.clone(),
                     position: c.coords,
+                    values: [Some(s.lat.abs()), None, Some(c.coords[0])],
                     epoch: (c.start.and_then(|t| t.checked_mul(1_000_000_000)), None),
                 }).collect(),
             }).collect(),
@@ -436,6 +438,8 @@ proptest! {
                     let got = c.next().expect("a channel");
                     prop_assert_eq!((&got.code, &got.location), (&cha.code, &cha.location));
                     prop_assert_eq!([got.latitude, got.longitude, got.elevation, got.depth], cha.position);
+                    prop_assert_eq!([Some(got.azimuth), Some(got.sample_rate)], [cha.values[0], cha.values[2]]);
+                    prop_assert!(got.dip.is_nan());
                     prop_assert_eq!(got.start.ns(), cha.epoch.0.map(i128::from));
                 }
             }

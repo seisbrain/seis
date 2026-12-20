@@ -113,6 +113,12 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
     """
     if is_channel_table(stations):
         return stations
+    return _channel_rows(stations).reset_index(drop=True)
+
+
+def _channel_rows(stations: StationsLike) -> pd.DataFrame:
+    """The rows of `channel_table()`; of a DataFrame, indexed by the positions
+    of its rows."""
     from_document = getattr(stations, "_channel_table", None)
     if from_document is not None:  # (a `seis.Inventory`)
         table = from_document()
@@ -159,7 +165,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
             ("network", "station", "latitude", "longitude", "elevation"),
             "stations",
         )
-        df = stations.copy()
+        df = stations.reset_index(drop=True)
         for col, default in (("location", ""), ("channel", ""), ("depth", 0.0)):
             if col not in df.columns:
                 df[col] = default
@@ -193,7 +199,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
             _seed_ids(df[moved & repeated]),
             noun="channel(s)",
         )
-    return df[~repeated].reset_index(drop=True)
+    return df[~repeated]
 
 
 def _after_range(value) -> bool:

@@ -374,7 +374,7 @@ def test_stationxml_errors(tmp_path):
     bad = stations().assign(station="A\x01")
     with pytest.raises(ValueError, match="cannot be written in XML"):
         sio.write_stations(bad, tmp_path / "s.xml")
-    with pytest.raises(ValueError, match="not readable as STATIONXML"):
+    with pytest.raises(ValueError, match="<bytes>: not StationXML: "):
         sio.read_stations(b"<FDSNStationXML><broken", format="stationxml")
     assert not list(tmp_path.iterdir())
 

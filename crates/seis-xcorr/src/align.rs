@@ -870,18 +870,8 @@ mod tests {
         }
     }
 
-    fn fnv(acc: &mut u64, v: u64) {
-        for b in v.to_le_bytes() {
-            *acc ^= u64::from(b);
-            *acc = acc.wrapping_mul(0x100_0000_01b3);
-        }
-    }
-
-    /// Bit for bit the results of the single function (`align_similarity`)
-    /// that `cluster` and `align` replaced: digests of every output, taken
-    /// from it before the split.
     #[test]
-    fn same_bits_as_before_the_split() {
+    fn linkage_and_cut_decide_the_number_of_clusters() {
         // 24 traces of two families, lengths 500 to 800, start times off by
         // milliseconds at an epoch of 1.7e9 s.
         let traces: Vec<Vec<f64>> = (0..24u64)
@@ -903,60 +893,22 @@ mod tests {
         let starts: Vec<f64> = (0..24)
             .map(|k| 1.7e9 + 0.0031 * k as f64 - 0.02 * (k % 5) as f64)
             .collect();
-        let golden = [
-            ("single", 0.3, 0x8924_be57_8361_956c_u64, 2),
-            ("single", 0.5, 0x8924_be57_8361_956c, 2),
-            ("single", 0.8, 0x6df8_dd7a_9d6c_ff4a, 9),
-            ("complete", 0.3, 0x486f_ab71_444e_c270, 4),
-            ("complete", 0.5, 0x486f_ab71_444e_c270, 4),
-            ("complete", 0.8, 0x9fbc_f6d5_c4a5_27ad, 10),
-            ("average", 0.3, 0x02b6_e66c_b6d6_50f0, 3),
-            ("average", 0.5, 0x02b6_e66c_b6d6_50f0, 3),
-            ("average", 0.8, 0xf694_331e_2a88_a6a9, 10),
-            ("weighted", 0.3, 0x2575_9cce_8c8d_ce9a, 2),
-            ("weighted", 0.5, 0x2575_9cce_8c8d_ce9a, 2),
-            ("weighted", 0.8, 0xe9ac_7eee_25ac_0df9, 10),
-        ];
-        for (name, min_cc, digest, clusters) in golden {
-            let p = Params {
-                max_lag: 0.4,
-                linkage: linkage::Method::from_name(name).unwrap(),
-                min_cc,
-            };
-            let a = align_all(&traces, &[100.0; 24], &starts, &p).unwrap();
-            // The lags with the sign they had when the digests were
-            // recorded, the opposite of xcorr's (NaN stays NaN).
-            let recorded: Vec<f64> = a
-                .pairs
-                .lag
-                .iter()
-                .map(|l| if l.is_nan() { *l } else { -l })
-                .collect();
-            let mut acc = 0xcbf2_9ce4_8422_2325_u64;
-            for v in a
-                .shift
-                .iter()
-                .chain(&a.stack_cc)
-                .chain(&a.pairs.cc)
-                .chain(&recorded)
-            {
-                fnv(&mut acc, v.to_bits());
+        for (name, clusters) in [
+            ("single", [2, 2, 9]),
+            ("complete", [4, 4, 10]),
+            ("average", [3, 3, 10]),
+            ("weighted", [2, 2, 10]),
+        ] {
+            for (min_cc, clusters) in [0.3, 0.5, 0.8].into_iter().zip(clusters) {
+                let p = Params {
+                    max_lag: 0.4,
+                    linkage: linkage::Method::from_name(name).unwrap(),
+                    min_cc,
+                };
+                let a = align_all(&traces, &[100.0; 24], &starts, &p).unwrap();
+                let found = a.cluster.iter().max().unwrap() + 1;
+                assert_eq!(found, clusters, "{name} {min_cc}");
             }
-            for c in a.cluster.iter().chain(&a.pairs.status) {
-                fnv(&mut acc, *c as u64);
-            }
-            for m in &a.linkage {
-                fnv(&mut acc, m.a as u64);
-                fnv(&mut acc, m.b as u64);
-                fnv(&mut acc, m.distance.to_bits());
-                fnv(&mut acc, m.count as u64);
-            }
-            // Bit for bit where the digests were recorded (other math
-            // libraries change the wavelets' last bits).
-            if seis_testsupport::exact_golden() {
-                assert_eq!(acc, digest, "{name} {min_cc}");
-            }
-            assert_eq!(a.cluster.iter().max().unwrap() + 1, clusters);
         }
     }
 

@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use dasrust_core::kernels::spectral::transform_length;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
@@ -72,12 +73,12 @@ pub struct Plans(HashMap<usize, Plan>);
 
 impl Plans {
     /// Plans for segments of the lengths `lengths` (each planned once, at
-    /// its [`fft_len`]).
+    /// its [`transform_length`]).
     pub fn new(lengths: impl IntoIterator<Item = usize>) -> Self {
         let mut planner = RealFftPlanner::<f64>::new();
         let mut plans = HashMap::new();
         for len in lengths {
-            let size = fft_len(len);
+            let size = transform_length(len);
             plans.entry(size).or_insert_with(|| Plan {
                 forward: planner.plan_fft_forward(size),
                 inverse: planner.plan_fft_inverse(size),
@@ -90,7 +91,7 @@ impl Plans {
     /// whose lengths are known only as it goes, with one `Plans` per
     /// thread).
     pub fn insert(&mut self, len: usize) {
-        let size = fft_len(len);
+        let size = transform_length(len);
         self.0.entry(size).or_insert_with(|| {
             let mut planner = RealFftPlanner::<f64>::new();
             Plan {
@@ -104,26 +105,6 @@ impl Plans {
         // Every length reaching the FFT was planned (an internal invariant).
         &self.0[&size]
     }
-}
-
-/// The smallest `2^a 3^b 5^c` at or above `len` (at least 2).
-#[must_use]
-pub fn fft_len(len: usize) -> usize {
-    let mut best = len.max(2).next_power_of_two();
-    let mut p5 = 1usize;
-    while p5 < best {
-        let mut p35 = p5;
-        while p35 < best {
-            let mut n = p35;
-            while n < len {
-                n *= 2;
-            }
-            best = best.min(n.max(2));
-            p35 *= 3;
-        }
-        p5 *= 5;
-    }
-    best
 }
 
 /// Buffers of one thread, reused from call to call.
@@ -283,7 +264,7 @@ fn prefix(x: &[f64], out: &mut Vec<f64>, f: impl Fn(f64) -> f64) {
 /// at least `s.len()` long.
 fn numerator_fft(plans: &Plans, ws: &mut Workspace) {
     let (t, s) = (&ws.template, &ws.segment);
-    let size = fft_len(s.len());
+    let size = transform_length(s.len());
     let plan = plans.get(size);
     let half = size / 2 + 1;
     let scratch = plan
@@ -305,11 +286,10 @@ fn numerator_fft(plans: &Plans, ws: &mut Workspace) {
     for (a, b) in ws.spectrum_s.iter_mut().zip(&ws.spectrum_t) {
         *a *= b.conj();
     }
-    // Real by symmetry at DC and Nyquist; rounding must not say otherwise.
+    // Real by symmetry at DC and Nyquist (the length is even); rounding must
+    // not say otherwise.
     ws.spectrum_s[0].im = 0.0;
-    if size.is_multiple_of(2) {
-        ws.spectrum_s[half - 1].im = 0.0;
-    }
+    ws.spectrum_s[half - 1].im = 0.0;
     ws.real.resize(size, 0.0);
     let r = plan
         .inverse
@@ -491,35 +471,6 @@ mod tests {
             }
             assert_relative_eq!(cc[30], 1.0, epsilon = 1e-12);
             assert_eq!(peak(&cc, false).index, 30);
-        }
-    }
-
-    #[test]
-    fn fft_lengths_are_smooth_and_long_enough() {
-        assert_eq!(fft_len(0), 2);
-        assert_eq!(fft_len(1), 2);
-        assert_eq!(fft_len(7), 8);
-        assert_eq!(fft_len(11), 12);
-        assert_eq!(fft_len(97), 100);
-        assert_eq!(fft_len(1025), 1080);
-        for len in 1..3000 {
-            let n = fft_len(len);
-            assert!(n >= len);
-            let mut m = n;
-            for p in [2, 3, 5] {
-                while m.is_multiple_of(p) {
-                    m /= p;
-                }
-            }
-            assert_eq!(m, 1, "{n}");
-        }
-        // An odd FFT length (no Nyquist bin) gives the same coefficients.
-        let s = wiggle(75, 9);
-        let t = s[10..20].to_vec();
-        assert_eq!(fft_len(75), 75);
-        let (d, f) = (run(&t, &s, Method::Direct), run(&t, &s, Method::Fft));
-        for (a, b) in d.unwrap().iter().zip(f.unwrap()) {
-            assert_relative_eq!(*a, b, epsilon = 1e-12);
         }
     }
 

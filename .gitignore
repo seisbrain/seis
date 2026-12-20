@@ -109,6 +109,7 @@ prof/
 src/seis/bin/
 /target/
 /build/
+/fuzz/*/Cargo.lock
 /fuzz/*/target/
 /fuzz/*/corpus/
 /fuzz/*/artifacts/

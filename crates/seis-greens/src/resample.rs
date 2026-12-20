@@ -7,7 +7,7 @@
 //! cross-correlation does) and interpolates with a Lanczos kernel
 //! (a = 20); upsampling and shifts interpolate only.
 
-use seis_waveform::filter::{Band, Butterworth, apply, design};
+use seis_waveform::butterworth::Filter;
 pub use seis_waveform::resample::LANCZOS_A;
 use seis_waveform::resample::interpolate;
 
@@ -120,19 +120,13 @@ pub fn resample(data: &[f64], last: f64, dt_in: f64, dt_out: f64, lead: usize) -
         return Ok((0..n + lead).map(|m| x.interpolate(at(m))).collect());
     }
     // Downsampling: pad with the extension, filter, interpolate.
-    let spec = Butterworth {
-        band: Band::Lowpass(ANTI_ALIAS / dt_out),
-        corners: ORDER,
-        zerophase: true,
-    };
-    let sos = design(&spec, 1.0 / dt_in)
-        .map_err(|e| invalid(format!("anti-alias filter: {e}")))?
-        .sos;
+    let filter = Filter::new((0.0, ANTI_ALIAS / dt_out), ORDER, true, 1.0 / dt_in)
+        .map_err(|e| invalid(format!("anti-alias filter: {e}")))?;
     let pad = (40.0 * ratio).ceil() as usize + 2 * LANCZOS_A + 2 * lead * ratio.ceil() as usize;
     let mut padded = vec![0.0; pad];
     padded.extend_from_slice(data);
     padded.extend(std::iter::repeat_n(last, pad));
-    apply(&sos, &mut padded, true);
+    filter.run(&mut padded);
     let x = Extended {
         data: &padded,
         last,

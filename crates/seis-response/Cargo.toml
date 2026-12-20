@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 seis-waveform = { path = "../seis-waveform" }
+dasrust-core.workspace = true
 rayon.workspace = true
 realfft.workspace = true
 rustfft.workspace = true

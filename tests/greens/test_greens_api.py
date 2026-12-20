@@ -10,6 +10,7 @@ from fractions import Fraction
 import numpy as np
 import obspy
 import pytest
+import xarray as xr
 from greens_helpers import MEDIUM, small_store, stations
 from obspy.core.event import (
     Event,
@@ -24,12 +25,27 @@ from obspy.core.event import (
     Tensor,
 )
 
-from seis import greens, source
+from seis import core, greens, source
 from seis.core._mechanism import tensor_from_planes
-from seis.greens._source import event_origin, event_source
-from seis.warnings import CoarseStoreWarning, SeisWarning, ShortSourceWarning
+from seis.greens._source import as_sources
+from seis.warnings import (
+    CoarseStoreWarning,
+    SeisWarning,
+    ShortSourceWarning,
+    TimeOutOfRangeWarning,
+)
 
 T = obspy.UTCDateTime(2020, 1, 1)
+
+
+def _source_of(event) -> greens.Source:
+    (found,) = as_sources(event)
+    return found
+
+
+def _after(time) -> float:
+    """Seconds since `T` of a time that seis gives."""
+    return obspy.UTCDateTime(str(time)) - T
 
 
 def _rows(store=None, **kw):
@@ -50,13 +66,17 @@ def _rows(store=None, **kw):
 
 def test_source_checks():
     s = greens.source(1.0, 2.0, 3000.0, "2020-01-01", force=[1.0, 2.0, 3.0])
-    assert s.time == T
+    assert s.time == np.datetime64("2020-01-01")
+    assert s.time.dtype == "datetime64[ns]"
     assert not s.force.flags.writeable
     assert s.stf_duration() == 0.0
     bad = [
         ({"latitude": 91.0}, "latitude"),
         ({"longitude": "x"}, "number"),
         ({"depth": np.inf}, "finite"),
+        ({"time": None}, "time must be one time"),
+        ({"time": ["2020-01-01"]}, "time must be one time"),
+        ({"time": "noon"}, "noon"),
         ({"moment_tensor": None, "force": None}, "moment_tensor, a force"),
         ({"moment_tensor": [1.0] * 5}, "shape"),
         ({"moment_tensor": [np.nan] * 6}, "finite"),
@@ -132,45 +152,52 @@ def test_the_origin_of_an_event_as_a_source():
         mechanism(2e15, middle),
     )
     ev = Event(origins=origins, focal_mechanisms=[plain])
-    assert event_origin(ev) is last
+    assert _source_of(ev).depth == last.depth
     ev.preferred_origin_id = first.resource_id
-    assert event_origin(ev) is first
+    assert _source_of(ev).depth == first.depth
     ev.focal_mechanisms = [of_last, of_middle]
-    assert event_origin(ev) is last  # the first mechanism's tensor's origin
+    assert _source_of(ev).depth == last.depth  # the first mechanism's tensor's origin
     ev.preferred_focal_mechanism_id = of_middle.resource_id
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        s = event_source(ev)
+        s = _source_of(ev)
         sta = stations([0.1], [0.21])  # 1.1 km from the middle origin
         g = greens.basis_seismograms(small_store(), ev, sta, elements=["Mrr"])
     assert s.moment_tensor[0] == 2e15
-    assert (s.latitude, s.longitude, s.depth, s.time) == (0.1, 0.2, 4000.0, T + 1)
-    assert obspy.UTCDateTime(g.attrs["origin_time"]) == T + 1
+    assert (s.latitude, s.longitude, s.depth) == (0.1, 0.2, 4000.0)
+    assert _after(s.time) == _after(g.attrs["origin_time"]) == 1.0
     # a changed copy of the preferred mechanism, keeping its id: ObsPy's
     # registry still resolves the old one, the event holds the new one
     new = copy.deepcopy(of_middle)
     new.moment_tensor.derived_origin_id = first.resource_id
     ev.focal_mechanisms = [of_last, new]
     assert ev.preferred_focal_mechanism() is not new
-    assert event_origin(ev) is first
+    assert _source_of(ev).depth == first.depth
     # an origin of another event is not the event's, though ObsPy resolves it
     elsewhere = Event(origins=[Origin(latitude=1.0, longitude=1.0, depth=0.0, time=T)])
     ev.focal_mechanisms, ev.preferred_focal_mechanism_id = [plain], None
     ev.preferred_origin_id = elsewhere.origins[0].resource_id
     assert ev.preferred_origin() is elsewhere.origins[0]
     with pytest.raises(ValueError, match=r"preferred_origin_id .* names none of its"):
-        event_source(ev)
+        _source_of(ev)
     ev.preferred_focal_mechanism_id = ResourceIdentifier("smi:local/nowhere")
     with pytest.raises(ValueError, match="focal_mechanism_id smi:local/nowhere names"):
-        event_origin(ev)
+        _source_of(ev)
     ev.preferred_focal_mechanism_id = None
     plain.moment_tensor.derived_origin_id = ResourceIdentifier("smi:local/nowhere")
     with pytest.raises(ValueError, match="derived_origin_id smi:local/nowhere names"):
-        event_origin(ev)
+        _source_of(ev)
+    # one of a year that tables do not hold does not take the event along
+    old = Origin(
+        latitude=0.0, longitude=0.0, depth=0.0, time=obspy.UTCDateTime(1500, 1, 1)
+    )
+    ev = Event(origins=[first, old], focal_mechanisms=[mechanism(1e15, first)])
+    with pytest.warns(TimeOutOfRangeWarning):
+        assert _source_of(ev).depth == first.depth
     # the origin needs a time: the first origin's does not stand in
     ev = Event(origins=[first, Origin(latitude=0.1, longitude=0.2, depth=5000.0)])
     with pytest.raises(ValueError, match="no origin with a time"):
-        event_source(ev)
+        _source_of(ev)
 
 
 def test_a_centroid_time_is_the_middle_of_the_source_time_function():
@@ -187,7 +214,7 @@ def test_a_centroid_time_is_the_middle_of_the_source_time_function():
         ev = Event(
             origins=[origin], focal_mechanisms=[FocalMechanism(moment_tensor=mt)]
         )
-        return event_source(ev).time - T
+        return _after(_source_of(ev).time)
 
     triangle = SourceTimeFunction(type="triangle", duration=1.5)
     box = SourceTimeFunction(type="box car", duration=2.0)
@@ -215,10 +242,10 @@ def test_a_gcmt_event_starts_half_its_duration_before_its_centroid():
     assert centroid.origin_type == "centroid" and ev.preferred_origin() is centroid
     for preferred in (centroid, hypocentre):
         ev.preferred_origin_id = preferred.resource_id
-        s = event_source(ev)
+        s = _source_of(ev)
         assert (s.latitude, s.longitude, s.depth) == (-20.46, -70.73, 39000.0)
         assert (s.source_time_function, s.duration) == ("triangle", 3.6)
-        assert s.time == centroid.time - 1.8
+        assert _after(s.time) == centroid.time - 1.8 - T
 
 
 def test_a_centroid_events_basis_has_the_same_timing():
@@ -252,7 +279,7 @@ def test_a_centroid_events_basis_has_the_same_timing():
 
         def start(**kw):
             g = greens.basis_seismograms(store, ev, sta, elements=["Mrr"], **kw)
-            return obspy.UTCDateTime(g.attrs["origin_time"]) - T
+            return _after(g.attrs["origin_time"])
 
         assert start() == 0.0
         assert start(source_time_function="boxcar", duration=2.0) == -1.0
@@ -262,7 +289,7 @@ def test_a_centroid_events_basis_has_the_same_timing():
         assert start(source_time_function=[1.0, 3.0], stf_sampling_rate=4.0) == -0.3125
         centroid.origin_type = "hypocenter"
         assert start(source_time_function="triangle", duration=1.0) == 0.0
-    assert obspy.UTCDateTime(g.attrs["origin_time"]) == T - 0.5
+    assert _after(g.attrs["origin_time"]) == -0.5
     syn = (g * g["element"].copy(data=m)).sum("element")
     start = T - 0.5 + float(g["t0"][0])
     assert abs(int(st.get_array("time")[0].astype("i8")) - start.ns) < 1000
@@ -283,7 +310,7 @@ def test_event_sources():
             )
         ]
     )
-    s = event_source(ev)
+    s = _source_of(ev)
     np.testing.assert_array_equal(s.moment_tensor, mt)
     assert (s.source_time_function, s.duration) == ("triangle", 2.0)
     box = SourceTimeFunction(type="box car", duration=1.0)
@@ -294,7 +321,7 @@ def test_event_sources():
             )
         ]
     )
-    assert event_source(ev).source_time_function == "boxcar"
+    assert _source_of(ev).source_time_function == "boxcar"
     planes = NodalPlanes(nodal_plane_1=NodalPlane(strike=30.0, dip=60.0, rake=90.0))
     ml, mw = (
         Magnitude(mag=4.0, magnitude_type="ML"),
@@ -305,7 +332,7 @@ def test_event_sources():
         magnitudes=[Magnitude(), ml, mw],
         preferred_magnitude_id=ml.resource_id,
     )
-    s = event_source(ev)
+    s = _source_of(ev)
     m0 = source.seismic_moment(5.0)  # Mw 5, as seis.source computes it
     np.testing.assert_array_equal(
         s.moment_tensor, tensor_from_planes(30.0, 60.0, 90.0, m0)
@@ -318,7 +345,7 @@ def test_event_sources():
         ]
     )
     np.testing.assert_allclose(
-        event_source(ev).moment_tensor, tensor_from_planes(30.0, 60.0, 90.0, 1e16)
+        _source_of(ev).moment_tensor, tensor_from_planes(30.0, 60.0, 90.0, 1e16)
     )
     for bad, message in [
         (Event(), "no origin"),
@@ -329,9 +356,15 @@ def test_event_sources():
         ),
     ]:
         with pytest.raises(ValueError, match=message):
-            event_source(bad)
+            _source_of(bad)
     with pytest.raises(TypeError, match="Event"):
         greens.seismograms(small_store(), [1], stations([0.0], [0.0]))
+    with pytest.raises(ValueError, match="one event, not 2"):
+        greens.basis_seismograms(
+            small_store(), obspy.Catalog([ev, ev.copy()]), stations([0.0], [0.0])
+        )
+    with pytest.raises(ValueError, match="latitude, longitude, depth"):
+        greens.basis_seismograms(small_store(), (0.0, 0.0), stations([0.0], [0.0]))
     with pytest.raises(ValueError, match="no sources"):
         greens.seismograms(small_store(), [], stations([0.0], [0.0]))
 
@@ -350,7 +383,9 @@ def test_double_couple_tensor():
     )
 
 
-def test_event_seismograms_equal_source_seismograms():
+@pytest.mark.parametrize("kind", [obspy.Catalog, core.to_tables, core.to_pydantic])
+def test_event_seismograms_equal_source_seismograms(kind):
+    """Events of each kind that programs take, alone and in a list."""
     tensor = Tensor(m_rr=1e15, m_tt=-1e15, m_pp=0.0, m_rt=0.0, m_rp=0.0, m_tp=0.0)
     ev = _event(
         focal_mechanisms=[FocalMechanism(moment_tensor=MomentTensor(tensor=tensor))]
@@ -359,10 +394,18 @@ def test_event_seismograms_equal_source_seismograms():
     sta = stations([0.01], [0.0])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", CoarseStoreWarning)
-        a = greens.seismograms(small_store(), obspy.Catalog([ev]), sta)
+        events = kind(obspy.Catalog([ev]))
+        a = greens.seismograms(small_store(), events, sta)
         b = greens.seismograms(small_store(), src, sta)
+        twice = greens.seismograms(small_store(), [src, events], sta)
+        basis = [
+            greens.basis_seismograms(small_store(), where, sta)
+            for where in (events, src)
+        ]
     assert len(a) == 1 and a == b
     np.testing.assert_array_equal(a[0].data, b[0].data)
+    np.testing.assert_allclose(twice[0].data, 2 * b[0].data, rtol=1e-12)
+    xr.testing.assert_identical(*basis)
 
 
 def test_seismograms_are_a_patch_per_station():

@@ -220,6 +220,7 @@ reference:
         - waveform.correlation_differential_times
         - waveform.correlation_differential_times_arrays
         - waveform.trim_to
+        - waveform.rotate
         - waveform.cluster
         - waveform.cluster_arrays
         - waveform.stretching

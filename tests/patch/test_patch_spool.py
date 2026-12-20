@@ -425,6 +425,25 @@ class TestChunk:
         assert pickle.loads(pickle.dumps(spool)) == spool
         assert len(spool.to_obspy()) == 6
 
+    def test_patches_that_do_not_join_change_nothing(self):
+        """Patches join by steps within 5 % of one another, and those of
+        another dtype are not among them, nor is their other unit."""
+
+        def patch(start, step, dtype="f4", units="m"):
+            time = np.datetime64(START, "ns") + np.arange(10) * step + start
+            distance = seis.get_coord([0.0, 10.0], units=units)
+            coords = {"distance": distance, "time": time}
+            return seis.Patch(np.ones((2, 10), dtype), coords, ("distance", "time"))
+
+        ms = np.timedelta64(1_000_000, "ns")
+        near = [patch(0 * ms, 100 * ms), patch(1000 * ms, 104 * ms)]
+        (joined,) = seis.Spool(near).chunk(time=None)
+        other = patch(5000 * ms, 98 * ms, "i4", "km")
+        spool = seis.Spool([*near, other]).chunk(time=None)
+        assert spool == seis.Spool([joined, other])
+        spool = seis.Spool([near[0], other]).chunk(distance=None)
+        assert [p.shape for p in spool] == [(2, 10)] * 2
+
     def test_what_cannot_join_is_refused_at_once(self):
         """Not when the patch is taken from the spool."""
         near, far = (
@@ -442,22 +461,54 @@ class TestChunk:
         late = spool.select(time=(500, 600), samples=True)
         assert [p.shape for p in late.chunk(time=None)] == [(2, 100)]
 
+    def test_lengths(self):
+        """Of each channel, across patches, from the first sample on and again
+        after a gap."""
+        whole = make_patch(n=1000)
+        parts = [whole.select(time=k, samples=True) for k in ((0, 330), (330, 450))]
+        parts.append(whole.select(time=(700, 1000), samples=True))
+        spool = seis.Spool(parts)
+        (joined, after) = spool.chunk(time=None)
+
+        def cut(patch, *places):
+            return [patch.select(time=at, samples=True) for at in places]
+
+        def same(chunks, expected):
+            assert len(chunks) == len(expected)
+            for one, other in zip(chunks, expected, strict=True):
+                np.testing.assert_array_equal(one.data, other.data)
+                assert one.coords["time"] == other.coords["time"]
+
+        twos = [*cut(joined, (0, 200), (200, 400)), *cut(after, (0, 200))]
+        same(spool.chunk(time=2), twos)
+        same(spool.chunk(time=(2000, "ms")), twos)
+        same(spool.chunk(time=np.timedelta64(2, "s")), twos)
+        ends = [*twos[:2], *cut(joined, (400, 450)), twos[2], *cut(after, (200, 300))]
+        same(spool.chunk(time=2, keep_partial=True), ends)
+        lapped = [*cut(joined, (0, 200), (150, 350)), *cut(after, (0, 200))]
+        same(spool.chunk(time=2, overlap=0.5), lapped)
+        assert len(spool.chunk(time=60)) == 0
+
     def test_conflicts(self):
         first, then = hours(0, 100)
         spool = seis.Spool([first.update_attrs(gain=1), then.update_attrs(gain=2)])
-        with pytest.raises(ValueError, match=r"gain .*update_attrs\(name=None\)"):
+        with pytest.raises(ValueError, match=r"gain .*`conflict`"):
             spool.chunk(time=None)
-        (joined,) = seis.Spool(p.update_attrs(gain=None) for p in spool).chunk(
-            time=None
-        )
-        assert joined.attrs.get("gain") is None and joined.shape == (2, 200)
+        for conflict, kept in (("drop", None), ("keep_first", 1)):
+            (joined,) = spool.chunk(time=None, conflict=conflict)
+            assert joined.attrs.get("gain") == kept and joined.shape == (2, 200)
+        with pytest.raises(ValueError, match="conflict: 'keep' is not one of"):
+            spool.chunk(time=None, conflict="keep")
 
     def test_wrong_use(self):
         spool = seis.Spool(hours(0))
         with pytest.raises(TypeError, match="one dimension"):
             spool.chunk()
-        with pytest.raises(NotImplementedError, match="to_dascore"):
-            spool.chunk(time=10)
+        for wrong in ({"time": "long"}, {"time": (1, "grams")}, {"time": -1.0}):
+            with pytest.raises(ValueError, match="time"):
+                spool.chunk(**wrong)
+        with pytest.raises(ValueError, match="overlap"):
+            spool.chunk(time=1.0, overlap=(1, "grams"))
         with pytest.raises(ValueError, match="depth: patch 0 has no such"):
             spool.chunk(depth=None)
         (spectrum,) = hours(0)
@@ -596,10 +647,7 @@ class TestRecords:
         assert abs(firsts - starts).max() <= (abs(early) * 1000 if seen else 2_000_000)
 
     def test_components_that_drift_stay_together(self, tmp_path):
-        """
-        One clock, and records of other lengths in each component, whose
-        steps then differ in the last digits.
-        """
+        """One clock gives one step, whatever the lengths of the records."""
         path = tmp_path / "day.mseed"
         for channel, length in (("HHZ", 60), ("HHN", 75), ("HHE", 100)):
             counts = [length] * (6000 // length)
@@ -608,7 +656,8 @@ class TestRecords:
             starts = [t - (t - starts[0]) // 10_000_000 * 1000 for t in starts]
             write_records(path, starts, counts, 100, channel=channel)
         spool = seis.spool(path)
-        assert len({p.coords["time"].step_exact for p in spool}) == 3
+        assert len(spool) == 3
+        assert len({p.coords["time"].step_exact for p in spool}) == 1
         rates = [trace.stats.sampling_rate for trace in spool.to_obspy()]
         # (the last record's own drift, of a second in 60, is not seen)
         np.testing.assert_allclose(rates, 100.01, rtol=0, atol=0.01 / 60)

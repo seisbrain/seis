@@ -131,6 +131,14 @@ pub(super) fn float64() -> CoordDType {
     CoordDType::native(DType::named("float64").expect("a dtype of numpy's"))
 }
 
+/// `count` lags from `start` on, `step` apart (s), as a grid of nanoseconds,
+/// read as the times of `coord` are.
+pub(super) fn lag_grid(start: f64, step: f64, count: usize) -> Option<ExactGrid> {
+    let step = simplest(step, 4)?.checked_mul(Frac::int(1_000_000_000))?;
+    let count = i64::try_from(count).ok()?;
+    ExactGrid::new(nanoseconds(start)?.into(), step.num, step.den, count, 0, 0).ok()
+}
+
 /// What labels or a coordinate are refused for.
 pub(super) fn refused(why: String) -> dasrust::Error {
     Error::coord(why).into()

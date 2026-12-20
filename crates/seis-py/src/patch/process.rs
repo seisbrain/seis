@@ -45,7 +45,7 @@ fn pair<'py>(value: &Bound<'py, PyAny>) -> Option<(Bound<'py, PyAny>, Bound<'py,
 }
 
 /// A number, a number of units as `(2.0, "s")`, or a duration.
-fn amount(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Amount> {
+pub(super) fn amount(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Amount> {
     let refuse = || {
         value_error(format!(
             "{name}: {value} is neither a number nor a number and its units, as (2.0, \"s\")"

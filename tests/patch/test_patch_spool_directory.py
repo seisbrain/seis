@@ -74,10 +74,9 @@ class TestIndex:
         gone(archive)
         spool = seis.spool(archive)
         assert len(spool) == 6
-        some = spool.select(station="ANMO", time=(hour(1), None))
-        assert len(some) == 2
-        with pytest.raises(FileNotFoundError, match=r"1\.mseed"):
-            some[0]
+        assert len(spool.select(station="ANMO", time=(hour(1), None))) == 2
+        with pytest.raises(FileNotFoundError, match=r"0\.mseed"):
+            spool[0]
 
     def test_update(self, archive):
         """New, changed and removed files are seen then, not before."""
@@ -115,15 +114,30 @@ class TestIndex:
 
 
 class TestSteps:
-    def test_only_the_first_file_is_opened(self, archive):
+    def test_files_are_opened_for_their_samples(self, archive):
+        """Two tell what the index leaves out of the others, which are away."""
         spool = seis.spool(archive)
-        for path in sorted(archive.glob("*/*.mseed")):
-            if path.name != "0.mseed":
-                os.remove(path)
+        first = [archive / station / "0.mseed" for station in ("ANMO", "COLA")]
+        away = [p for p in sorted(archive.glob("*/*.mseed")) if p not in first]
+        for path in away:
+            path.rename(path.with_suffix(".away"))
         band = spool.detrend("time").pass_filter(time=(1.0, 10.0))
         assert len(band) == 6 and band.backend == "lazy"
-        with pytest.raises(FileNotFoundError):
-            band[5]
+        assert len(spool.chunk(time=None)) == 6
+        with pytest.raises(OSError, match=r"2\.mseed"):
+            band[5].load()
+        for path in away:
+            path.with_suffix(".away").rename(path)
+        assert band.load() == seis.spool(first + away).detrend("time").pass_filter(
+            time=(1.0, 10.0)
+        )
+
+    def test_a_file_changed_since(self, archive):
+        spool = seis.spool(archive).demean()
+        write(archive / "ANMO" / "2.mseed", "ANMO", 7)
+        with pytest.raises(OSError, match=r"update\(\)"):
+            spool.load()
+        assert len(seis.spool(archive).update().demean().load()) == 6
 
     def test_steps_give_what_they_give_of_files(self, archive):
         files = seis.spool(sorted(archive.glob("*/*.mseed")))
@@ -157,7 +171,7 @@ class TestSteps:
             np.testing.assert_array_equal(back[2].data, want[2].data)
 
     def test_refusals(self, archive):
-        """At the call, by the first patch."""
+        """At the call, where the index tells."""
         spool = seis.spool(archive)
         with pytest.raises(ValueError, match=r"^patch 0: .*filter bounds"):
             spool.pass_filter(time=(1.0, 1e6))
@@ -166,19 +180,12 @@ class TestSteps:
         with pytest.raises(ValueError, match="chunk the spool first"):
             spool.demean().chunk(time=None)
 
-    def test_a_later_refusal_names_its_patch(self, archive):
-        """Which the call could not know of without opening every file."""
+    def test_a_refusal_names_its_patch(self, archive):
         slow = make_patch(400, ["ZZZ"], start=hour(9), step=0.5)
         data = np.ones((1, 400), np.float32)
         seis.Patch(data, whole(slow), slow.dims).write(archive / "z.mseed", "MSEED")
-        band = seis.spool(archive).pass_filter(time=(None, 10.0))
-        assert band[5].data.any()
         with pytest.raises(ValueError, match=r"^patch 6: .*filter bounds"):
-            band[6]
-        with pytest.raises(ValueError, match=r"^patch 6: .*filter bounds"):
-            band.load()
-        with pytest.warns(sw.PatchSkippedWarning, match=r"patch 6 \(.*filter bounds"):
-            band.write(archive.parent / "out", "MSEED", name="{index}.mseed")
+            seis.spool(archive).pass_filter(time=(None, 10.0))
 
     def test_chunk(self, archive):
         """Files that follow one another join."""

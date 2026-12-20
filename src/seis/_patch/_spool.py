@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Iterable, Iterator
+from typing import TYPE_CHECKING
 
 from seis._patch import _convert, _response, _write
 from seis._patch._patch import Patch, _writer
@@ -12,6 +13,9 @@ from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
 from seis.core import _warn
 from seis.warnings import FileSkippedWarning
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 class Spool(Processing):
@@ -22,7 +26,7 @@ class Spool(Processing):
     changes: each method returns a new one. Use `seis.spool()` to open files.
 
     The processing methods are those of `seis.Patch`, for every patch. They
-    check their arguments and return at once; no file is read for them. What
+    check their arguments and return at once; no samples are read. What
     uses the samples of a patch reads and computes them then: its
     `seis.Patch.data`, a picker or another function of seis that takes the
     spool, `write()` and `load()`. The spool does not keep them, so a loop
@@ -92,6 +96,90 @@ class Spool(Processing):
         patches = _response.remove_response(self, *args, **kwargs)
         return Spool._of(self._raw.holding([patch._raw for patch in patches]))
 
+    def get_channels(self) -> pd.DataFrame:
+        """
+        List the channels, without reading samples.
+
+        A channel is told by its codes and its sampling rate (rates that
+        differ in their last digits are one, the lowest). The channels of a
+        patch that have the same codes, or none, as a cable's, have one row
+        together. Two cables are told apart as by `chunk()`, by the labels of
+        their channels, such as their distances.
+
+        Returns
+        -------
+        pandas.DataFrame
+            A row for each channel, in the order of the spool: ``seed_id``
+            (``NET.STA.LOC.CHA``), ``network``, ``station``, ``location``,
+            ``channel``, ``sampling_rate`` (Hz), ``starttime`` (of its first
+            sample, ``datetime64[ns]``), ``endtime`` (of its last),
+            ``n_channels`` (how many the row stands for: 1 with codes of its
+            own), ``n_records`` (the patches it is in) and ``n_samples`` (in
+            all, of each channel).
+
+        Raises
+        ------
+        ValueError
+            If a patch is no waveform: it has no ``time`` of evenly spaced
+            times, or several dimensions beside it.
+
+        See Also
+        --------
+        get_gaps : The gaps between the records of each channel.
+
+        Examples
+        --------
+        ```python
+        channels = seis.spool("day.mseed").get_channels()
+        channels[channels["station"] == "ANMO"]
+        ```
+        """
+        from seis.core import _contents
+
+        return _contents.channels(self)
+
+    def get_gaps(self) -> pd.DataFrame:
+        """
+        List the gaps and overlaps between the records of each channel,
+        without reading samples.
+
+        Two records go on from one another where the next one starts within a
+        fifth of a sample of where the last one ends. `chunk()` joins them
+        where their steps and dtypes are the same too. Channels are told apart
+        as in `get_channels()`, and a cable has one row for each gap.
+
+        Returns
+        -------
+        pandas.DataFrame
+            A row for each gap or overlap, by channel and time: ``seed_id``,
+            ``network``, ``station``, ``location``, ``channel``,
+            ``sampling_rate`` (Hz), ``starttime`` (the last sample before,
+            ``datetime64[ns]``), ``endtime`` (the first one after) and
+            ``duration`` (s), the time without samples: 0.03 where 3 samples
+            are missing at 100 Hz, and negative for an overlap: -0.03 where
+            3 samples are there twice.
+
+        Raises
+        ------
+        ValueError
+            As `get_channels()`.
+
+        Notes
+        -----
+        A record is compared with the latest end of those before it, so one
+        that lies within another is an overlap and starts no gap.
+
+        Examples
+        --------
+        ```python
+        gaps = seis.spool("day.mseed").get_gaps()
+        gaps[gaps["duration"] > 60.0]  # s
+        ```
+        """
+        from seis.core import _contents
+
+        return _contents.gaps(self)
+
     def select(self, *, samples: bool = False, **queries) -> Spool:
         """
         Select patches by attrs and coordinates.
@@ -125,9 +213,11 @@ class Spool(Processing):
         """
         return Spool._of(self._raw.select(queries, samples))
 
-    def chunk(self, **dims) -> Spool:
+    def chunk(
+        self, *, overlap=None, keep_partial=False, conflict="raise", **dims
+    ) -> Spool:
         """
-        Join the patches that follow one another along a dimension.
+        Join the patches that follow one another, or cut them to a length.
 
         Patches join where the next one starts within a fifth of a step of
         where the last one ends, as DASCore's do. The joined patch has one
@@ -154,45 +244,52 @@ class Spool(Processing):
         Parameters
         ----------
         **dims
-            The dimension and None: ``time=None`` joins all patches without
-            a gap between them. Chunks of a given length are not supported
-            yet.
+            The dimension and the length of the new patches, in seconds along
+            time and in the units of the coordinate along others, or with its
+            units, as ``time=(1, "h")``. ``time=None`` gives one patch for
+            each stretch without gaps. Lengths count from the first sample of
+            each stretch, not from midnight.
+        overlap : float or tuple, optional
+            How far each patch reaches into the one before it, as the length
+            is given. A negative one leaves samples out between them.
+        keep_partial : bool
+            Whether to keep the end of a stretch that does not fill a patch,
+            as a shorter one. The default leaves it out.
+        conflict : {"raise", "drop", "keep_first"}
+            What to do with an attr in which the parts differ: refuse, leave
+            it out, or keep that of the first part.
 
         Returns
         -------
         Spool
-            One patch for each stretch without gaps. Samples of one channel
-            that overlap are kept once. Patches of different dtypes or
+            The new patches, channel by channel. Samples of one channel that
+            overlap in the parts are kept once. Patches of different dtypes or
             dimensions stay apart, as do those whose channels differ in
-            another coordinate, such as ``distance``. Patches without samples
-            are left out.
+            another coordinate, such as ``distance``, or whose attrs say that
+            they are of another kind (such as ``tag`` and
+            ``data_category``). Patches without samples are left out.
 
         Raises
         ------
         ValueError
             If a processing step waits, or if patches that follow one another
-            differ in an attr. The parts of one recording can differ in
-            ``mseed_encoding`` or ``mseed_record_length``, where the
-            digitizer's settings were changed; clear it first, as in the
-            example.
+            differ in another attr and `conflict` is ``"raise"``. The parts of
+            one recording can differ in ``mseed_encoding`` or
+            ``mseed_record_length``, where the digitizer's settings were
+            changed.
 
         Examples
         --------
         ```python
-        joined = spool.chunk(time=None)
-        patches = [patch.update_attrs(mseed_encoding=None) for patch in spool]
-        joined = seis.Spool(patches).chunk(time=None)
+        joined = spool.chunk(time=None, conflict="drop")
+        hours = spool.chunk(time=3600, overlap=60, keep_partial=True)
         ```
         """
         if len(dims) != 1:
             raise TypeError("chunk takes one dimension, as chunk(time=None)")
         ((dim, length),) = dims.items()
-        if length is not None and length is not ...:
-            raise NotImplementedError(
-                f"chunks of a given length ({dim}={length!r}) are not supported "
-                f"yet; use spool.to_dascore().chunk({dim}={length!r})"
-            )
-        return Spool._of(self._raw.merge(dim))
+        length = None if length is ... else length
+        return Spool._of(self._raw.merge(dim, length, overlap, keep_partial, conflict))
 
     def update(self) -> Spool:
         """
@@ -400,7 +497,11 @@ def spool(obj) -> Spool:
     dasrust keeps), or in the user's cache folder where the directory cannot
     be written. Later calls read the index alone, so they are fast however
     many files there are, and do not see what has changed since:
-    `seis.Spool.update()` does. Files that are no waveforms are left out.
+    `seis.Spool.update()` does. The patches are made from the index too: a
+    file is opened when its samples are used, and before that only the first
+    of each distinct set of channels (and one more where files hold a single
+    patch). A file that has changed since it was indexed is refused when its
+    samples are used. Files that are no waveforms are left out.
 
     In a miniSEED file, records join into one patch where the next one
     starts within half a sample of where the last one ends, as in ObsPy.

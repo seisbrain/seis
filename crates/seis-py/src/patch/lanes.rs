@@ -1,7 +1,7 @@
 //! The lanes of a spool, read in one call: each channel of each patch, as
 //! `seis.core._lanes` gives it to the functions on waveforms.
 
-use dasrust::{Coordinate, LabelKind, Labels, Patch, Value};
+use dasrust::{Coordinate, Label, LabelKind, Labels, Patch, Value};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -10,6 +10,9 @@ use super::PyPatch;
 use super::engine::{self, ExactGrid};
 use super::spool::PySpool;
 use crate::common::{Columns, detach_serial, value_error};
+
+/// The dimension of the lags of `Patch.correlate`.
+const LAG: &str = "lag_time";
 
 /// Each column of codes, and the coordinate that holds them.
 const CODES: [(&str, &str); 4] = [
@@ -149,6 +152,32 @@ fn label(grid: &ExactGrid, k: i64) -> Result<i64, String> {
     i64::try_from(grid.tick(k.into())).map_err(|_| "its times are out of range".into())
 }
 
+/// The grid (ns) of lags: of time differences, or of numbers (s). None where
+/// they are not evenly spaced.
+fn lag_grid(lags: &Coordinate<'_>) -> Result<Option<ExactGrid>, String> {
+    if lags.kind() == LabelKind::Duration {
+        return Ok(engine::exact_grid(lags.coord()));
+    }
+    if let Some(units) = lags
+        .units()
+        .filter(|u| !engine::same_units(Some(u), Some("s")))
+    {
+        return Err(format!("its {} is in {units}, not in s", lags.name()));
+    }
+    let number = |label: dasrust::Result<Option<Label>>| match label {
+        Ok(Some(Label::Float(x))) => Ok(Some(x)),
+        Ok(Some(Label::Int(k))) => Ok(Some(k as f64)),
+        Ok(_) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    };
+    let terms = number(lags.start())?.zip(number(lags.step())?);
+    let grid = terms.map(|(start, step)| {
+        let grid = engine::lag_grid(start, step, lags.len());
+        grid.ok_or_else(|| format!("its {} is out of range", lags.name()))
+    });
+    grid.transpose()
+}
+
 /// One entry per lane, and the grid of each patch's time.
 #[derive(Default)]
 struct Lanes {
@@ -158,43 +187,66 @@ struct Lanes {
     end: Vec<i64>,
     npts: Vec<i64>,
     rate: Vec<f64>,
+    lag: Vec<bool>,
     codes: [Vec<String>; 4],
     grids: Vec<Option<ExactGrid>>,
 }
 
 impl Lanes {
-    /// Add those of the next patch; the error says what is wrong with it.
-    fn add(&mut self, patch: &Patch) -> Result<(), String> {
+    /// Add those of the next patch, with `lags` also one whose samples are at
+    /// lags; the error says what is wrong with it.
+    fn add(&mut self, patch: &Patch, lags: bool) -> Result<(), String> {
         let sizes = || patch.dims().iter().zip(patch.shape());
-        let others: Vec<_> = sizes().filter(|(dim, _)| *dim != "time").collect();
-        let npts = sizes().find(|(dim, _)| *dim == "time").map(|(_, n)| *n);
+        let has = |name: &str| patch.dims().iter().any(|dim| dim == name);
+        let correlated = lags && has(LAG) && !has("time");
+        let name = if correlated { LAG } else { "time" };
+        // (what `Patch.correlate` gives has the sources as a dimension too)
+        let source = |dim: &str, n| correlated && n == 1 && dim.starts_with("source_");
+        let others = sizes().filter(|(dim, n)| *dim != name && !source(dim, **n));
+        let others: Vec<String> = others.map(|(dim, _)| dim.clone()).collect();
+        let npts = sizes().find(|(dim, _)| *dim == name).map(|(_, n)| *n);
         let (Some(npts), true) = (npts, others.len() < 2) else {
             let dims = patch.dims().join(", ");
-            return Err(format!(
-                "waveforms have time and at most one other dimension, got ({dims})"
-            ));
+            return Err(if correlated {
+                format!(
+                    "its correlations are of several sources and channels, got ({dims}): select one source"
+                )
+            } else {
+                format!("waveforms have time and at most one other dimension, got ({dims})")
+            });
         };
         if patch.dtype().name().starts_with("complex") {
             return Err("its samples are complex".into());
         }
-        let time = patch.coordinate("time").map_err(|e| e.to_string())?;
-        let grid = engine::exact_grid(time.coord()).filter(|_| time.kind() == LabelKind::Time);
+        let time = patch.coordinate(name).map_err(|e| e.to_string())?;
+        let (what, grid) = match time.kind() {
+            LabelKind::Time => ("times", engine::exact_grid(time.coord())),
+            LabelKind::Duration | LabelKind::Float | LabelKind::Int if lags => {
+                ("lags", lag_grid(&time)?)
+            }
+            _ => ("", None),
+        };
         self.grids.push(grid);
         let Some(grid) = grid else {
-            return match time.kind() {
+            return match what {
                 _ if npts == 0 => Ok(()), // nothing to place
-                _ if time.is_blank() => Err("its time has no labels".into()),
-                LabelKind::Time if npts == 1 => Err("one sample gives no sampling rate".into()),
-                LabelKind::Time => Err("its times are not evenly spaced".into()),
-                _ => Err("its time holds numbers, not times".into()),
+                _ if time.is_blank() => Err(format!("its {name} has no labels")),
+                "" if lags => Err(format!("its {name} holds neither times nor lags")),
+                "" => Err("its time holds numbers, not times".into()),
+                _ if npts == 1 => Err("one sample gives no sampling rate".into()),
+                // (seconds made of whole nanoseconds are uneven at high rates)
+                "lags" if time.kind() != LabelKind::Duration => {
+                    Err("its lags are not evenly spaced: give them as time differences".into())
+                }
+                _ => Err(format!("its {what} are not evenly spaced")),
             };
         };
         if grid.num <= 0 {
-            return Err("its times do not increase".into());
+            return Err(format!("its {what} do not increase"));
         }
         let last = npts.saturating_sub(1) as i64;
         let (start, end) = (label(&grid, 0)?, label(&grid, last)?);
-        let codes = codes(patch)?;
+        let codes = codes_along(patch, &others)?;
         let rows = codes[0].len();
         let (patches, count) = (self.grids.len(), self.patch.len() + rows);
         self.row.extend(0..rows as i64);
@@ -203,6 +255,7 @@ impl Lanes {
         self.end.resize(count, end);
         self.npts.resize(count, npts as i64);
         self.rate.resize(count, engine::rate(&grid));
+        self.lag.resize(count, what == "lags");
         for (held, codes) in self.codes.iter_mut().zip(codes) {
             held.extend(codes);
         }
@@ -212,15 +265,21 @@ impl Lanes {
 
 /// The lanes of a spool in order. Columns with one entry per lane:
 /// ``patch`` and ``row`` (where it is), ``start`` and ``end`` (its first
-/// and last time, ns), ``npts``, ``rate`` (Hz) and the codes ``network``,
+/// and last time, ns), ``npts``, ``rate`` (Hz), ``lag`` (whether its times
+/// are lags, which only ``lags`` allows) and the codes ``network``,
 /// ``station``, ``location`` and ``channel``. And ``grids`` (`Grids`), the
 /// exact times of each patch.
 #[pyfunction]
-pub(super) fn read_lanes<'py>(py: Python<'py>, spool: &PySpool) -> PyResult<Bound<'py, PyDict>> {
+#[pyo3(signature = (spool, lags=false))]
+pub(super) fn read_lanes<'py>(
+    py: Python<'py>,
+    spool: &PySpool,
+    lags: bool,
+) -> PyResult<Bound<'py, PyDict>> {
     let (found, codes) = detach_serial(py, |unlocked| {
         let mut found = Lanes::default();
         for (k, patch) in spool.patches()?.iter().enumerate() {
-            let added = found.add(patch);
+            let added = found.add(patch, lags);
             added.map_err(|what| value_error(format!("patch {k}: {what}")))?;
         }
         let codes = std::mem::take(&mut found.codes).map(|codes| unlocked.text(codes));
@@ -233,6 +292,7 @@ pub(super) fn read_lanes<'py>(py: Python<'py>, spool: &PySpool) -> PyResult<Boun
         .put("end", found.end)?
         .put("npts", found.npts)?
         .put("rate", found.rate)?
+        .put("lag", found.lag)?
         .put_value("grids", Grids(found.grids))?;
     for ((column, _), text) in CODES.into_iter().zip(codes) {
         out.put_text(column, text)?;

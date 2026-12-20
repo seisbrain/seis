@@ -3,9 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use dasrust::{
-    Attrs, Error, KINDS, LabelKind, Labels, Merge, Patch, Ratio, Result, Samples, Spool, Value,
-};
+use dasrust::{Error, LabelKind, Labels, Patch, Ratio, Result, Samples};
 
 use super::engine;
 use super::lanes::{coded, codes_along};
@@ -190,49 +188,4 @@ fn onto_first(members: &[Patch]) -> Result<Vec<Patch>> {
         Patch::new(member.data().clone(), coords, member.attrs().clone())
     };
     members.iter().map(onto).collect()
-}
-
-/// These groups of patches joined along `dim`, each by itself, in their
-/// order. It is one merge, where an attr that no patch has tells the groups
-/// apart, which the joined patches do not have.
-pub(super) fn merged(groups: Vec<Vec<Patch>>, dim: &str) -> Result<Vec<Patch>> {
-    if groups.is_empty() {
-        return Ok(vec![]);
-    }
-    let patches = || groups.iter().flatten();
-    let mut tag = String::from("group");
-    while patches().any(|patch| patch.attrs().get(&tag).is_some()) {
-        tag.push('_');
-    }
-    // (an attr that is empty everywhere is none to dasrust)
-    let stated = |name: &&str| {
-        let empty = |value: &Value| matches!(value, Value::Null) || *value == Value::from("");
-        patches().any(|patch| patch.attrs().get(name).is_some_and(|value| !empty(value)))
-    };
-    let kinds = KINDS.into_iter().filter(stated);
-    let options = Merge::default().group(kinds.chain([&tag[..]]));
-    let with =
-        |patch: &Patch, attrs| Patch::new(patch.data().clone(), patch.coords().clone(), attrs);
-    let mut members = vec![];
-    for (k, group) in groups.iter().enumerate() {
-        for patch in group {
-            let mut attrs = patch.attrs().clone();
-            attrs.insert(&tag, k as i64);
-            members.push(with(patch, attrs)?);
-        }
-    }
-    let mut joined = vec![];
-    for patch in Spool::new(members)?.merge_with(dim, &options)?.iter() {
-        let (patch, mut attrs, mut of) = (patch?, Attrs::new(), 0);
-        for (name, value) in patch.attrs().iter() {
-            match (name == tag, value) {
-                (true, Value::Int(k)) => of = *k,
-                (true, _) => {}
-                (false, value) => attrs.insert(name, value.clone()),
-            }
-        }
-        joined.push((of, with(&patch, attrs)?));
-    }
-    joined.sort_by_key(|(of, _)| *of);
-    Ok(joined.into_iter().map(|(_, patch)| patch).collect())
 }

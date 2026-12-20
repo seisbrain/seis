@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from typing import Self
 
 from seis._patch._coords import _places
@@ -16,7 +17,7 @@ def _restored(cls: type[Processing], args: tuple, backend: str) -> Processing:
     return cls(*args).set_backend(backend)
 
 
-class Processing:
+class Processing(ABC):
     """
     The processing steps of a patch, or of every patch of a spool.
 
@@ -27,8 +28,9 @@ class Processing:
     __slots__ = ()
     _raw: _bindings.Patch | _bindings.Spool
 
+    @abstractmethod
     def _run(self, step: _bindings.Step) -> Self:
-        raise NotImplementedError
+        """What the step makes of this."""
 
     @classmethod
     def _of(cls, raw) -> Self:
@@ -83,8 +85,9 @@ class Processing:
                     f"the {type(self).__name__.lower()} ({', '.join(dims)})"
                 )
 
+    @abstractmethod
     def _without_response(self, *args, **kwargs) -> Self:
-        raise NotImplementedError
+        """This without the instrument's response (`remove_response()`)."""
 
     def pass_filter(self, corners: int = 4, zerophase: bool = True, **dim) -> Self:
         """

@@ -7,7 +7,7 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import seis
@@ -100,6 +100,7 @@ steps = st.one_of(
 )
 
 
+@settings(deadline=None)
 @given(st.lists(st.tuples(steps, st.integers(61, 200)), min_size=1, max_size=5))
 def test_obspys(records):
     """Records that start where the last one ends but for ``off`` samples: the

@@ -13,6 +13,7 @@ from patch_helpers import START, make_patch
 
 import seis
 from seis import citations
+from seis.core import _lanes
 
 RATE = 100.0
 SECOND = np.timedelta64(1, "s")
@@ -229,16 +230,18 @@ class TestComplex:
         assert patch.transpose().data[2, 1] == data[1, 2]
         assert patch != seis.Patch(data.conj(), {}, ("x", "y"))
         assert seis.Patch.from_xarray(patch.to_xarray()) == patch
-        assert dtype.replace("c8", "complex64").replace("c16", "complex128") in repr(
-            patch
-        )
+        assert np.dtype(dtype).name in repr(patch)
 
     def test_single_stays_single(self):
         assert waves(dtype="f4").dft("time").dtype == "c8"
 
-    def test_no_traces(self):
+    def test_no_waveforms(self):
+        """Refused, not stripped of their imaginary part."""
+        patch = make_patch().hilbert("time")
         with pytest.raises(ValueError, match="to_obspy: the samples are complex"):
-            make_patch().hilbert("time").to_obspy()
+            patch.to_obspy()
+        with pytest.raises(ValueError, match="patch 0: its samples are complex"):
+            _lanes.lanes(patch)
 
 
 class TestDascore:

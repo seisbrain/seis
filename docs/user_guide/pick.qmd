@@ -49,16 +49,8 @@ rng = np.random.default_rng(0)
 t = np.arange(6000) / 100.0
 after = np.clip(t - 30.0, 0, None)
 data = rng.normal(size=t.size) + 20 * np.sin(2 * np.pi * 6 * after) * np.exp(-after)
-patch = seis.Patch(
-    data[np.newaxis],  # one channel
-    coords={
-        "channel": [0],
-        "time": seis.get_coord(start="2024-01-01", step=0.01, shape=t.size),
-        "network": ("channel", ["XX"]),
-        "station": ("channel", ["A"]),
-        "seed_channel": ("channel", ["HHZ"]),
-    },
-    dims=("channel", "time"),
+patch = seis.Patch.from_timeseries(
+    data, start="2024-01-01", step=0.01, channel="XX.A..HHZ"
 )
 ```
 
@@ -245,13 +237,9 @@ for event, origin in zip(ex.catalog, ex.truth.itertuples()):
         amp, _ = examples.radiation(tensor, az, takeoff)  # signed P radiation
         after = np.clip(np.arange(2000) / 100.0 - 10.0, 0, None)
         x = 100 * amp * np.sin(2 * np.pi * 6 * after) * np.exp(-after)
-        time = seis.get_coord(start=p.time - 10.0, step=0.01, shape=x.size)
-        records.append(seis.Patch(
-            (x + rng.normal(size=x.size))[np.newaxis],
-            coords={"channel": [0], "time": time, "network": ("channel", ["XX"]),
-                    "station": ("channel", [sta.code]),
-                    "seed_channel": ("channel", ["HHZ"])},
-            dims=("channel", "time"),
+        records.append(seis.Patch.from_timeseries(
+            x + rng.normal(size=x.size), start=p.time - 10.0, step=0.01,
+            channel=f"XX.{sta.code}..HHZ",
         ))
 waveforms = seis.spool(records)
 catalog = ex.catalog.replace(events=[  # without the polarities

@@ -3,7 +3,7 @@ PyTorch) or by a SeisBench model object."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Hashable, Iterable, Mapping
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
@@ -245,7 +245,7 @@ def _codes(lanes: _lanes.Lanes) -> dict:
     return {f"trace_{name}": code.tolist() for name, code in lanes.codes().items()}
 
 
-def _sites(codes: Mapping) -> dict[tuple[str, str, str], np.ndarray]:
+def _sites(codes: Mapping) -> dict[Hashable, np.ndarray]:
     """The rows of each network, station and location of columns of codes."""
     names = list(NSLC[:3])
     columns = {name: np.asarray(codes[name], dtype=object) for name in names}
@@ -272,7 +272,7 @@ class _Clocks:
         speed = lanes.rate / self.rates
         #: By site the start of the first lane, and the time after it (ns) as
         #: it was and as it was counted: straight lines between these.
-        self._counted: dict[tuple, tuple[int, np.ndarray, np.ndarray]] = {}
+        self._counted: dict[Hashable, tuple[int, np.ndarray, np.ndarray]] = {}
         drifts = (speed != 1.0).any()
         for site, of in _sites(lanes.codes()).items() if drifts else ():
             of = of[np.argsort(lanes.start[of], kind="stable")]

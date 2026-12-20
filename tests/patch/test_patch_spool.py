@@ -196,7 +196,7 @@ class TestChunk:
         np.testing.assert_array_equal(joined.data, whole.data)
 
     def test_a_gap_below_the_tolerance_closes(self):
-        """As DASCore: the labels after it move onto one even grid."""
+        """As DASCore, a fifth of a step: later labels move onto one grid."""
         late = make_patch(start=START + np.timedelta64(1002, "ms"))
         (joined,) = seis.Spool([make_patch(), late]).chunk(time=None)
         assert joined.shape == (2, 200)
@@ -379,8 +379,8 @@ class TestRecords:
         assert patch.to_obspy()[0].stats.sampling_rate == pytest.approx(rate)
         assert patch.attrs["sample_rate"] == 100
 
-    @pytest.mark.parametrize("off", [-0.49, -0.1, 0.1, 0.49])
-    def test_less_than_half_a_sample_joins(self, tmp_path, off):
+    @pytest.mark.parametrize("off", [-0.5, -0.49, -0.1, 0.1, 0.49, 0.5])
+    def test_up_to_half_a_sample_joins(self, tmp_path, off):
         path = tmp_path / "day.mseed"
         starts = np.array(record_starts([100] * 4, 100))
         starts[2:] += round(off * 1e7)
@@ -396,6 +396,18 @@ class TestRecords:
         write_records(path, starts, [100] * 4, 100)
         spool = assert_reads_as_obspy(path)
         assert [p.shape for p in spool] == [(1, 200)] * 2
+
+    @pytest.mark.parametrize("late", [0, 4_000_000])
+    def test_the_nearest_of_two_recordings_goes_on(self, tmp_path, late):
+        """The later one in the file, where both are as near."""
+        path = tmp_path / "day.mseed"
+        starts = np.array(record_starts([100] * 2, 100))
+        write_records(path, starts[:1], [100], 100)
+        write_records(
+            path, starts + np.array([late, late + 10_000]), [100] * 2, 100, first=100
+        )
+        spool = assert_reads_as_obspy(path)
+        assert sorted(p.shape[1] for p in spool) == [100, 200]
 
     def test_stations(self, tmp_path):
         """Those whose records go side by side share a patch, others not."""

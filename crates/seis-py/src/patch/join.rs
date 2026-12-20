@@ -1,7 +1,7 @@
-//! One patch for one continuous recording. A miniSEED record states its
-//! start to the microsecond at best, so dasrust starts a patch wherever a
-//! record is off the grid of those before it (DASDAE/dasrust#45), and one
-//! recording is many patches. Here the patches of a file that go on where
+//! One patch for one continuous recording. A miniSEED 2 record states its
+//! start to the microsecond, and clocks jitter, so dasrust starts a patch
+//! wherever a record is off the grid of those before it (DASDAE/dasrust#45),
+//! and one recording is many patches. Here the patches of a file that go on where
 //! another ends are joined, by the rule of ObsPy's reader.
 
 use std::collections::HashMap;
@@ -10,11 +10,9 @@ use dasrust::{Conflict, Labels, Merge, Patch, Result, Samples, Spool, Value};
 
 use super::engine::{self, Grid};
 
-/// How far from its place after the last sample a record may start, in
-/// thousandths of a step: less than half a step, as in ObsPy's reader.
-const NEAR: i128 = 499;
-/// The same for dasrust, a little more, so that it joins what is found here.
-const MAX_SHIFT: f64 = 0.4999;
+/// How far dasrust may move a label, in steps: half a step, as far as it is
+/// told to go, so that it joins what is found here.
+const MAX_SHIFT: f64 = 0.5f64.next_down();
 /// The attrs that name a patch or say how it was made.
 const OWN: [&str; 3] = ["data_id", "origin_id", "history"];
 /// How a record is written, which says nothing of its samples: where these
@@ -78,12 +76,18 @@ fn chains(parts: Vec<(Grid, Part)>, patches: &[Patch]) -> Vec<Chain> {
         // (what was due a step or more before this part ends for good)
         let late = |c: &mut Chain| label(c.grid, c.grid.3 + 1) <= label(grid, 0);
         ended.extend(open.extract_if(.., late));
-        let next = open.iter_mut().find(|c| {
-            let near = off(c.grid, grid).is_some_and(|off| off.abs() * 1000 <= NEAR * grid.1);
-            near && alike(&patches[c.parts[c.parts.len() - 1].0], &patches[part.0])
-        });
+        // the recording whose next sample is due nearest, the later one of two
+        // that are as near
+        let near = |c: &Chain| {
+            let off = off(c.grid, grid)?.abs();
+            let (last, _) = c.parts[c.parts.len() - 1];
+            (off * 2 <= grid.1 && alike(&patches[last], &patches[part.0])).then_some(off)
+        };
+        let next = (open.iter_mut().rev())
+            .filter_map(|c| Some((near(c)?, c)))
+            .min_by_key(|(off, _)| *off);
         match next {
-            Some(chain) => {
+            Some((_, chain)) => {
                 chain.parts.push(part);
                 chain.grid = grid;
             }
@@ -191,7 +195,7 @@ fn alike_labelled(members: &[Patch]) -> Result<Vec<Patch>> {
 }
 
 /// The members as one patch, or as they are where dasrust does not make one
-/// of them (a step that no spool holds, say).
+/// of them, or one of uneven times (where the step is under 100 ns).
 fn one(members: Vec<Patch>) -> Vec<Patch> {
     if members.len() == 1 {
         return members;
@@ -208,7 +212,7 @@ fn one(members: Vec<Patch>) -> Vec<Patch> {
         .and_then(|spool| spool.merge_with("time", &options))
         .and_then(|spool| spool.iter().collect::<Result<Vec<_>>>());
     match merged {
-        Ok(merged) if merged.len() == 1 => merged,
+        Ok(merged) if merged.len() == 1 && channels(&merged[0]).is_some() => merged,
         _ => members,
     }
 }

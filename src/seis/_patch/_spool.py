@@ -107,9 +107,10 @@ class Spool:
         """
         Join the patches that follow one another along a dimension.
 
-        Patches join across a gap of up to 1.5 steps, as DASCore's do. The
-        joined patch has one evenly spaced coordinate from its first label,
-        so labels after a small gap or overlap can move by part of a step.
+        Patches join where the next one starts within a fifth of a step of
+        where the last one ends, as DASCore's do. The joined patch has one
+        evenly spaced coordinate from its first label, so labels after a
+        small gap or overlap can move by that much.
 
         Parameters
         ----------
@@ -241,7 +242,7 @@ def spool(obj) -> Spool:
     In a miniSEED file, records join into one patch where the next one
     starts within half a sample of where the last one ends, as in ObsPy.
     Files are not joined with one another; ``spool.chunk(time=None)`` does
-    that. Where the clock drifted by half a sample or more over a recording,
+    that. Where the clock drifted by more than half a sample over a recording,
     its first and last samples keep their recorded times and the step is
     fitted between them, so the sampling rate differs a little from the one
     the file states (the attr ``sample_rate``).

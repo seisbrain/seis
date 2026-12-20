@@ -38,10 +38,11 @@ The picks go straight to an associator and a locator. [Deep-learning pickers](mo
 Every classic picker returns a pick table: the columns of the picks table of [`seis.core.EventTables`](../reference/core.EventTables.qmd) without `event_id`, plus `strength`, `end_time` and `period`.
 
 ```{python}
+#| code-fold: true
+#| code-summary: "Setup: one minute of noise with a P arrival"
 import numpy as np
 
 import seis
-from seis import pick
 
 # 60 s of noise at 100 Hz with a P arrival at 30 s.
 rng = np.random.default_rng(0)
@@ -59,6 +60,10 @@ patch = seis.Patch(
     },
     dims=("channel", "time"),
 )
+```
+
+```{python}
+from seis import pick
 
 picks = pick.filterpicker(patch)
 picks[["time", "channel", "phase_hint", "polarity", "uncertainty", "strength"]]

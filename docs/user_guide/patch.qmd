@@ -152,14 +152,25 @@ Files of many stations join in one call: each channel, told by its network, stat
 
 ### Process every patch
 
-A spool has the processing methods of a patch, `tr` and `remove_response` among them. Each is applied to every patch by itself, several at once:
+A spool has the processing methods of a patch, `tr` and `remove_response` among them. Each applies to every patch by itself:
 
 ```{python}
 band = spool.chunk(time=None).detrend("time").pass_filter(time=(1.0, 10.0))
 print(band)
 ```
 
-Join files that follow one another first, as here: otherwise each file is detrended and filtered alone, with the effects of its own ends. Where the files are more than the memory holds, work on one patch at a time: `for patch in spool:`.
+A step on a spool checks its arguments and returns at once; no file is read for it. The samples of a patch are read and computed when something uses them, so a spool can hold more files than the memory does:
+
+| To compute | Write |
+|---|---|
+| one patch after the other | `for patch in band:` and `patch.data` |
+| files, a few at a time as the memory allows | `band.write("filtered", "MSEED")` |
+| picks, spectra and other results of seis, which hold all samples while they run | `pick.trigger(band)` |
+| every patch, kept in memory | `band.load()` |
+
+The spool does not keep the samples: a second loop computes them again, so `load()` a spool that you use several times and that fits in memory. To compute each step when it is called instead, as on a patch that you make yourself, set `spool.set_backend("numpy")`.
+
+Join files that follow one another first, as here: otherwise each file is detrended and filtered alone, with the effects of its own ends. `chunk` refuses a spool with steps that wait.
 
 ## Write files
 

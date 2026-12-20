@@ -6,8 +6,8 @@ use std::ffi::{c_int, c_void};
 use std::sync::Arc;
 
 use dasrust::{
-    Complex, Coord, DType, Data, Element, End, Error, Kind, LabelKind, Num, Patch, Query, Range,
-    Region, Samples, Value,
+    Attrs, Complex, Coord, DType, Data, Element, End, Error, Kind, LabelKind, Num, Patch, Query,
+    Range, Region, Samples, Value,
 };
 use numpy::datetime::{Datetime, Timedelta, units::Nanoseconds};
 use numpy::npyffi::{NpyTypes, PY_ARRAY_API, get_type_object};
@@ -45,8 +45,20 @@ macro_rules! typed {
     };
 }
 
-/// A dasrust refusal as Python raises it.
+/// An exception of the class of `why`, with another text made of its own.
+pub(super) fn retold(why: PyErr, text: impl FnOnce(String) -> String) -> PyErr {
+    Python::attach(|py| {
+        let own = why.value(py).to_string();
+        PyErr::from_type(why.get_type(py), text(own))
+    })
+}
+
+/// A dasrust refusal as Python raises it, with the step that met it where it
+/// waited.
 pub(super) fn raised(error: Error) -> PyErr {
+    if let Error::Step { step, why, .. } = error {
+        return retold(raised(*why), |why| format!("{step}: {why}"));
+    }
     match &error {
         Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound => {
             PyFileNotFoundError::new_err(e.to_string())
@@ -59,9 +71,19 @@ pub(super) fn raised(error: Error) -> PyErr {
             PyNotImplementedError::new_err(error.to_string())
         }
         Error::Select { kind, message, .. } => refused(*kind, message),
-        Error::Core(e) => refused(e.kind(), &e.message()),
+        Error::Core(e) => engine::carried(e).unwrap_or_else(|| refused(e.kind(), &e.message())),
         _ => refused(Kind::Value, &error.to_string()),
     }
+}
+
+/// Attrs by name.
+pub(super) fn attrs_in(attrs: &Bound<'_, PyDict>) -> PyResult<Attrs> {
+    let mut held = Attrs::new();
+    for (name, value) in attrs {
+        let name: String = name.extract()?;
+        held.insert(&name, value_in(&name, &value)?);
+    }
+    Ok(held)
 }
 
 /// What dasrust's readers refuse of a file.
@@ -150,33 +172,33 @@ pub(super) fn viewed<'py>(array: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAn
     array.call_method0("view")
 }
 
-/// A patch's samples as a read-only numpy array over the patch's memory,
-/// read first (without the GIL) where they are lazy.
-pub(super) fn data_out<'py>(py: Python<'py>, patch: &Patch) -> PyResult<Bound<'py, PyAny>> {
+/// Samples as a read-only numpy array over the memory they lie in, read or
+/// computed first (without the GIL) where they are not there yet.
+pub(super) fn data_out<'py>(py: Python<'py>, data: &Data) -> PyResult<Bound<'py, PyAny>> {
     fn over<'py, T: Element + numpy::Element>(
         py: Python<'py>,
-        patch: &Patch,
+        data: &Data,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let view = patch.view::<T>().map_err(raised)?;
+        let view = data.view::<T>().map_err(raised)?;
         let strides: Vec<isize> = (view.strides().iter())
             .map(|s| s * size_of::<T>() as isize)
             .collect();
-        // SAFETY: the patch holds the samples of its view until it drops.
+        // SAFETY: the data hold the samples of their view until they drop.
         unsafe {
             array_over(
                 numpy::dtype::<T>(py),
                 view.shape(),
                 &strides,
                 view.as_ptr().cast(),
-                patch.clone(),
+                data.clone(),
             )
         }
     }
-    if !patch.is_loaded() {
-        detach_serial(py, |_| patch.load()).map_err(raised)?;
+    if !data.is_loaded() {
+        detach_serial(py, |_| data.load()).map_err(raised)?;
     }
-    typed!(&patch.dtype().dtype, T => over::<T>(py, patch), else {
-        let held = patch.dtype().name();
+    typed!(&data.dtype().dtype, T => over::<T>(py, data), else {
+        let held = data.dtype().name();
         Err(PyNotImplementedError::new_err(format!("data of dtype {held} are not supported")))
     })
 }

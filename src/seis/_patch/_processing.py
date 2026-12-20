@@ -11,6 +11,11 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 
 
+def _restored(cls: type[Processing], args: tuple, backend: str) -> Processing:
+    """A pickled patch or spool."""
+    return cls(*args).set_backend(backend)
+
+
 class Processing:
     """
     The processing steps of a patch, or of every patch of a spool.
@@ -20,9 +25,52 @@ class Processing:
     """
 
     __slots__ = ()
+    _raw: _bindings.Patch | _bindings.Spool
 
     def _run(self, step: _bindings.Step) -> Self:
         raise NotImplementedError
+
+    @classmethod
+    def _of(cls, raw) -> Self:
+        raise NotImplementedError
+
+    @property
+    def backend(self) -> str:
+        """
+        When the processing steps compute: ``"lazy"`` or ``"numpy"``.
+
+        ``"numpy"`` computes a step when it is called. On ``"lazy"`` the call
+        checks its arguments and returns at once, with the coordinates, attrs,
+        shape and dtype of the result; the samples are computed when they are
+        first used. A spool is lazy and so are its patches; a patch made in
+        another way, such as by `seis.Patch()`, is not. `set_backend()`
+        changes it.
+        """
+        return self._raw.backend
+
+    def set_backend(self, backend: str) -> Self:
+        """
+        Choose when the next processing steps compute.
+
+        Parameters
+        ----------
+        backend : {"lazy", "numpy"}
+            When the samples are first used, or at the call (`backend`).
+
+        Returns
+        -------
+        Patch or Spool
+            The same samples. What waits already goes on waiting; `load()`
+            computes it.
+
+        Examples
+        --------
+        ```python
+        waits = patch.set_backend("lazy").pass_filter(time=(1.0, 10.0))
+        made = waits.load()
+        ```
+        """
+        return self._of(self._raw.set_backend(backend))
 
     def _along(self, method: str, names) -> None:
         """Refuse a keyword that is no dimension, as an argument of DASCore's

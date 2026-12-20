@@ -13,7 +13,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use seis_response::ResponseError;
-use seis_response::deconvolve::{Removal, RemoveOptions, TraceSpec};
+use seis_response::deconvolve::{KEPT_BYTES, Removal, RemoveOptions, TraceSpec};
 use seis_response::grid::Grid;
 use seis_response::model::codes::*;
 use seis_response::model::{
@@ -278,6 +278,111 @@ fn response_spectra<'py>(
     Ok(out)
 }
 
+/// ``remove_response_arrays`` for arrays that come later: what can fail
+/// without a sample has, and the spectra last used stay for the next call.
+#[pyclass(frozen, name = "Removal", module = "seis._seis.response")]
+struct PyRemoval {
+    removal: Removal,
+    npts: Vec<usize>,
+    /// What [`put_diagnostics`] tells of the responses.
+    #[pyo3(get)]
+    report: Py<PyDict>,
+}
+
+#[pymethods]
+impl PyRemoval {
+    /// For arrays of `npts` samples each; the rest as
+    /// ``remove_response_arrays`` takes it.
+    #[new]
+    #[pyo3(signature = (npts, responses, response_index, delta, *, output="VEL",
+        water_level=Some(60.0), pre_filt=None, zero_mean=true, taper=true, taper_fraction=0.05,
+        start_stage=None, end_stage=None, names=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        py: Python<'_>,
+        npts: Vec<usize>,
+        responses: &Bound<'_, PyDict>,
+        response_index: &Bound<'_, PyAny>,
+        delta: &Bound<'_, PyAny>,
+        output: &str,
+        water_level: Option<f64>,
+        pre_filt: Option<[f64; 4]>,
+        zero_mean: bool,
+        taper: bool,
+        taper_fraction: f64,
+        start_stage: Option<i64>,
+        end_stage: Option<i64>,
+        names: Option<Vec<String>>,
+    ) -> PyResult<PyRemoval> {
+        let opts = RemoveOptions {
+            eval: options(output, start_stage, end_stage)?,
+            water_level,
+            pre_filt,
+            zero_mean,
+            taper,
+            taper_fraction,
+        };
+        let parsed = parse_responses(responses)?;
+        let specs = trace_specs(&npts, response_index, delta)?;
+        let removal = detach_if(py, false, || Removal::new(&parsed, &specs, &opts))?
+            .map_err(|e| named(e, names.as_ref()))?
+            .keeping(KEPT_BYTES);
+        let report = PyDict::new(py);
+        put_diagnostics(&report, removal.diagnostics())?;
+        Ok(PyRemoval {
+            removal,
+            npts,
+            report: report.unbind(),
+        })
+    }
+
+    /// The arrays from place `first` on without their responses.
+    fn process<'py>(
+        &self,
+        py: Python<'py>,
+        first: usize,
+        arrays: Vec<Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let opts = Opts {
+            keep_float32: false,
+            addresses: false,
+            splits: false,
+        };
+        let npts = self.npts.get(first..).unwrap_or_default();
+        let check = |i: usize, len: usize| match npts.get(i) == Some(&len) {
+            true => Ok(()),
+            false => Err(seis_waveform::error::WaveformError::invalid(
+                "the array has another length than was stated",
+            )),
+        };
+        let process = |i: usize, w: &mut Work<'_>| {
+            self.removal.process(first + i, w.data());
+            Ok(())
+        };
+        Ok(run(py, &arrays, opts, check, process)?.0)
+    }
+}
+
+/// The response and the sampling of each trace, of so many samples each.
+fn trace_specs(
+    npts: &[usize],
+    response_index: &Bound<'_, PyAny>,
+    delta: &Bound<'_, PyAny>,
+) -> PyResult<Vec<TraceSpec>> {
+    let index = array_arg::<i64, Ix1>(response_index, "response_index")?;
+    let index = view(&index, "response_index")?;
+    let delta = array_arg::<f64, Ix1>(delta, "delta")?;
+    let delta = view(&delta, "delta")?;
+    check_len("response_index", index.len(), npts.len())?;
+    check_len("delta", delta.len(), npts.len())?;
+    let spec = |(i, &npts)| TraceSpec {
+        response: usize::try_from(index[i]).unwrap_or(usize::MAX),
+        npts,
+        delta: delta[i],
+    };
+    Ok(npts.iter().enumerate().map(spec).collect())
+}
+
 /// ``Trace.remove_response`` of each array with response
 /// ``responses[response_index[i]]`` and sample interval ``delta[i]``;
 /// the parameters as ObsPy's (``water_level`` ``None`` for none,
@@ -318,26 +423,11 @@ fn remove_response_arrays<'py>(
         taper_fraction,
     };
     let parsed = parse_responses(responses)?;
-    let index = array_arg::<i64, Ix1>(response_index, "response_index")?;
-    let index = view(&index, "response_index")?;
-    let delta = array_arg::<f64, Ix1>(delta, "delta")?;
-    let delta = view(&delta, "delta")?;
+    let length = |(i, a)| Ok(untyped(a, &format!("arrays[{i}]"))?.len());
+    let npts = (arrays.iter().enumerate().map(length)).collect::<PyResult<Vec<usize>>>()?;
+    let specs = trace_specs(&npts, response_index, delta)?;
     let n = arrays.len();
-    check_len("response_index", index.len(), n)?;
-    check_len("delta", delta.len(), n)?;
-    let mut specs = Vec::with_capacity(n);
-    let mut samples = 0usize;
-    for (i, a) in arrays.iter().enumerate() {
-        let npts = untyped(a, &format!("arrays[{i}]"))?.len();
-        samples = samples.saturating_add(npts);
-        let response = usize::try_from(index[i]).unwrap_or(usize::MAX);
-        specs.push(TraceSpec {
-            response,
-            npts,
-            delta: delta[i],
-        });
-    }
-    let par = parallel(py, samples)?;
+    let par = parallel(py, npts.iter().fold(0, |sum, &n| sum.saturating_add(n)))?;
     let removal = detach_if(py, par, || {
         let mut removal = Removal::new(&parsed, &specs, &opts)?;
         removal.precompute(par);
@@ -430,5 +520,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(response_spectra, m)?)?;
     m.add_function(wrap_pyfunction!(remove_response_arrays, m)?)?;
     m.add_function(wrap_pyfunction!(divide_arrays, m)?)?;
+    m.add_class::<PyRemoval>()?;
     Ok(())
 }

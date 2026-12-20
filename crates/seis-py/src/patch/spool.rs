@@ -2,15 +2,15 @@
 
 use std::path::PathBuf;
 
-use dasrust::{Error, LabelKind, Patch, Spool};
+use dasrust::{Backend, Error, LabelKind, Patch, Spool};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use super::join::{by_channel, by_dtype, joined};
 use super::process::PyStep;
-use super::values::{self, raised, unknown};
+use super::values::{self, raised, retold, unknown};
 use super::write::PyWriter;
-use super::{PyPatch, engine, named, refusal, size_engine};
+use super::{PyPatch, backend_in, backend_name, engine, named, refusal, size_engine};
 use crate::common::{detach_serial, value_error};
 
 /// What dasrust advises where patches that follow one another differ in an
@@ -19,13 +19,25 @@ const CONFLICT: &str = "Consider using the `conflict` argument to loosen this re
 const SETTLE: &str = "Select the patches that agree, or clear the attr in all of them first: \
                       patch.update_attrs(name=None).";
 
-/// Patches in order, read from files as they are taken.
+/// Patches in order, read from files as they are taken. A backend is always
+/// set: the lazy one, unless the caller chose another.
 #[pyclass(frozen, name = "Spool", module = "seis._seis.patch")]
 pub(super) struct PySpool(pub(super) Spool);
 
 impl PySpool {
-    fn of(patches: Vec<Patch>) -> PyResult<PySpool> {
-        Ok(PySpool(Spool::new(patches).map_err(raised)?))
+    /// A new spool, on the lazy backend.
+    fn lazy(spool: Spool) -> PySpool {
+        PySpool(spool.set_backend(Backend::Lazy))
+    }
+
+    fn on(&self) -> Backend {
+        self.0.backend().expect("a spool's backend is set")
+    }
+
+    /// A spool of other patches, on the backend of this one.
+    fn of(&self, patches: Vec<Patch>) -> PyResult<PySpool> {
+        let spool = Spool::new(patches).map_err(raised)?;
+        Ok(PySpool(spool.set_backend(self.on())))
     }
 
     fn patches(&self, py: Python<'_>) -> PyResult<Vec<Patch>> {
@@ -43,15 +55,30 @@ fn first_refused(made: Vec<Result<Patch, Error>>) -> Result<Vec<Patch>, (usize, 
 }
 
 /// An error of one patch of a spool, which it names.
-fn named_patch(py: Python<'_>, k: usize, why: PyErr) -> PyErr {
-    PyErr::from_type(why.get_type(py), format!("patch {k}: {}", why.value(py)))
+fn named_patch(k: usize, why: PyErr) -> PyErr {
+    retold(why, |why| format!("patch {k}: {why}"))
 }
 
 #[pymethods]
 impl PySpool {
     #[staticmethod]
     fn make(patches: Vec<PyRef<'_, PyPatch>>) -> PyResult<PySpool> {
-        PySpool::of(patches.iter().map(|p| p.patch.clone()).collect())
+        let patches = patches.iter().map(|p| p.patch.clone());
+        Ok(PySpool::lazy(Spool::new(patches).map_err(raised)?))
+    }
+
+    #[getter]
+    fn backend(&self) -> &'static str {
+        backend_name(self.on())
+    }
+
+    fn set_backend(&self, backend: &str) -> PyResult<PySpool> {
+        Ok(PySpool(self.0.set_backend(backend_in(backend)?)))
+    }
+
+    /// A spool of these patches, on the backend of this one.
+    fn holding(&self, patches: Vec<PyRef<'_, PyPatch>>) -> PyResult<PySpool> {
+        self.of(patches.iter().map(|p| p.patch.clone()).collect())
     }
 
     /// The patches of these files, one for each recording without a gap,
@@ -72,7 +99,7 @@ impl PySpool {
                 )
             })
         };
-        Ok(PySpool(detach_serial(py, |_| read())?))
+        Ok(PySpool::lazy(detach_serial(py, |_| read())?))
     }
 
     fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
@@ -105,7 +132,7 @@ impl PySpool {
                 .map(|&k| self.0.get(k))
                 .collect::<Result<Vec<_>, _>>()
         };
-        PySpool::of(detach_serial(py, |_| get()).map_err(raised)?)
+        self.of(detach_serial(py, |_| get()).map_err(raised)?)
     }
 
     #[pyo3(signature = (queries, samples))]
@@ -116,7 +143,7 @@ impl PySpool {
         samples: bool,
     ) -> PyResult<PySpool> {
         if self.0.is_empty().map_err(raised)? {
-            return PySpool::of(vec![]); // (as DASCore it would miss the names, dasrust #66)
+            return self.of(vec![]); // (as DASCore it would miss the names, dasrust #66)
         }
         let out = if samples {
             let queries = values::sample_queries(queries)?;
@@ -137,9 +164,10 @@ impl PySpool {
         Ok(PySpool(out.map_err(raised)?))
     }
 
-    /// The spool of what a processing step makes of each patch, several at
-    /// once on the engine's threads. Of patches it refuses, or whose result
-    /// no spool holds (a step of many digits), the first is named.
+    /// The spool of what a processing step makes of each patch: on the lazy
+    /// backend the steps wait, else they run, several at once on the engine's
+    /// threads. Of patches it refuses, or whose result no spool holds (a step
+    /// of many digits), the first is named.
     fn run(&self, py: Python<'_>, step: &PyStep) -> PyResult<PySpool> {
         let patches = self.patches(py)?;
         let run = || {
@@ -150,8 +178,8 @@ impl PySpool {
             })
         };
         let spool = detach_serial(py, |_| run())
-            .map_err(|(k, error)| named_patch(py, k, refusal(&patches[k], error)))?;
-        Ok(PySpool(spool))
+            .map_err(|(k, error)| named_patch(k, refusal(&patches[k], error)))?;
+        Ok(PySpool(spool.set_backend(self.on())))
     }
 
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
@@ -168,8 +196,8 @@ impl PySpool {
             first_refused(held)
         };
         let held = detach_serial(py, |_| load());
-        let held = held.map_err(|(k, error)| named_patch(py, k, raised(error)))?;
-        PySpool::of(held)
+        let held = held.map_err(|(k, error)| named_patch(k, raised(error)))?;
+        self.of(held)
     }
 
     /// Patches, by their places, each to the files given
@@ -199,6 +227,13 @@ impl PySpool {
                 let why = format!("{dim}: patch {k} has no such dimension, only {dims}");
                 return Err(engine::refused(why));
             }
+            if let Some(k) = patches.iter().position(Patch::is_pending) {
+                let why = format!(
+                    "chunk: patch {k} waits for a processing step, which the join would change; \
+                     chunk the spool first and process it then, or load() it"
+                );
+                return Err(engine::refused(why));
+            }
             let groups = match dim {
                 "time" => by_channel(patches)?,
                 _ => by_dtype(patches),
@@ -208,7 +243,7 @@ impl PySpool {
                 let merged = Spool::new(patches)?.merge(dim)?;
                 joined.extend(merged.iter().collect::<Result<Vec<_>, _>>()?);
             }
-            Spool::new(joined)
+            Ok(Spool::new(joined)?.set_backend(self.on()))
         };
         Ok(PySpool(detach_serial(py, |_| merge()).map_err(
             |error| match &error {

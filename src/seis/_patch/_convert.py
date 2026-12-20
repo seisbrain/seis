@@ -140,9 +140,8 @@ def from_xarray(cls, array):
 
 
 def channels(patch, what: str):
-    """The samples of a patch as one row for each channel, the codes of each
-    row by ObsPy's names, and the evenly sampled time. ``what`` asks, in
-    errors."""
+    """The codes of each channel of a patch by ObsPy's names, and the evenly
+    sampled time. ``what`` asks, in errors."""
     others = tuple(dim for dim in patch.dims if dim != "time")
     if "time" not in patch.dims or len(others) > 1:
         raise ValueError(
@@ -162,8 +161,7 @@ def channels(patch, what: str):
         raise ValueError(f"{what}: the time of the patch is not evenly sampled")
     if time.step_exact <= 0:
         raise ValueError(f"{what}: the times of the patch decrease")
-    rows = np.atleast_2d(patch.transpose(..., "time").data)
-    return rows, _bindings.read_codes(patch._raw), time
+    return _bindings.read_codes(patch._raw), time
 
 
 def start(time):
@@ -173,7 +171,8 @@ def start(time):
 
 def to_obspy(patch):
     obspy = import_obspy()
-    rows, header, time = channels(patch, "to_obspy")
+    header, time = channels(patch, "to_obspy")
+    rows = np.atleast_2d(patch.transpose(..., "time").data)
     header["sampling_rate"] = float(1 / time.step_exact)
     if len(time):
         header["starttime"] = start(time)

@@ -236,7 +236,7 @@ def remove_response(
     if not all(_real(tr.data) for tr in traces):
         return None
     try:
-        outs, _ = deconvolved(
+        outs = _deconvolved(
             traces,
             inventory,
             output,
@@ -267,80 +267,151 @@ def remove_response(
     return [_attach(tr, data, info) for tr, data in zip(traces, outs, strict=True)]
 
 
-def deconvolved(
-    traces: Sequence,
-    inventory,
-    output,
-    *,
-    water_level,
-    pre_filt,
-    zero_mean,
-    taper,
-    taper_fraction,
-    kwargs: dict,
-    stacklevel: int,
-) -> tuple[list[np.ndarray], list[bool]]:
-    """The samples of each trace without its response, and whether it
-    records ground motion, in SI units. A trace is anything with the ``id``,
-    ``data``, ``stats.starttime`` and ``stats.delta`` of ObsPy's.
-    Warnings are attributed ``stacklevel`` frames up (1: this one)."""
-    (output_, wl, limits, fraction, start, end, hide) = _check(
-        output, water_level, pre_filt, taper, taper_fraction, kwargs
-    )
-    responses, which, several = resolve(traces, inventory)
-    # Everything that can fail is checked before any data changes.
-    no_gain: list[str] = []
-    special = {}
-    for i, tr in enumerate(traces):
-        f = _polynomial(responses[which[i]], tr, no_gain)
-        if f is not None:
-            special[i] = f
-    rest = [i for i in range(len(traces)) if i not in special]
-    outs: list = [None] * len(traces)
-    motion = [False] * len(traces)
-    for i, f in special.items():
-        outs[i] = f(traces[i].data)
-    if rest:
-        used = sorted({which[i] for i in rest})
-        position = {k: j for j, k in enumerate(used)}
-        names = [traces[i].id for i in rest]
+class _Plan:
+    """What takes the response out of each of some traces, checked before any
+    data change. A trace is anything with the ``id``, ``data`` (or only
+    ``stats.npts``), ``stats.starttime`` and ``stats.delta`` of ObsPy's.
+
+    Attributes
+    ----------
+    polynomials : dict
+        The functions of the traces (by position) with a polynomial response.
+    rest : list of int
+        The others, which the bindings take.
+    given, options : tuple, dict
+        The arguments of the bindings for these, after the samples.
+    """
+
+    def __init__(
+        self,
+        traces: Sequence,
+        inventory,
+        output,
+        *,
+        water_level,
+        pre_filt,
+        zero_mean,
+        taper,
+        taper_fraction,
+        kwargs: dict,
+    ):
+        (output_, wl, limits, fraction, start, end, self._hide) = _check(
+            output, water_level, pre_filt, taper, taper_fraction, kwargs
+        )
+        responses, which, self._several = resolve(traces, inventory)
+        self._no_gain: list[str] = []
+        self._count = len(traces)
+        self.polynomials = {}
+        for i, tr in enumerate(traces):
+            f = _polynomial(responses[which[i]], tr, self._no_gain)
+            if f is not None:
+                self.polynomials[i] = f
+        self.rest = [i for i in range(len(traces)) if i not in self.polynomials]
+        if not self.rest:
+            return
+        self._names = [traces[i].id for i in self.rest]
+        used = sorted({which[i] for i in self.rest})
         # Each response is named after the first trace that uses it.
         first: dict[int, str] = {}
-        for i in rest:
-            first.setdefault(which[i], traces[i].id)
-        arrays = []
-        for i in rest:
-            data = traces[i].data
-            if data.dtype not in _core._KERNEL_DTYPES:
-                data = data.astype(np.float64)
-            arrays.append(data)
-        res = _rs.remove_response_arrays(
-            arrays,
+        for i, name in zip(self.rest, self._names, strict=True):
+            first.setdefault(which[i], name)
+        self.given = (
             compile_any(
                 [responses[k] for k in used], [first[k] for k in used], start, end
             ),
-            np.array([position[which[i]] for i in rest], dtype=np.int64),
-            np.array([float(traces[i].stats.delta) for i in rest], dtype=np.float64),
-            output=output_,
-            water_level=wl,
-            pre_filt=limits,
-            zero_mean=bool(zero_mean),
-            taper=bool(taper),
-            taper_fraction=fraction,
-            start_stage=start,
-            end_stage=end,
-            names=names,
+            np.searchsorted(used, [which[i] for i in self.rest]).astype(np.int64),
+            np.array([float(traces[i].stats.delta) for i in self.rest]),
+        )
+        self.options = {
+            "output": output_,
+            "water_level": wl,
+            "pre_filt": limits,
+            "zero_mean": bool(zero_mean),
+            "taper": bool(taper),
+            "taper_fraction": fraction,
+            "start_stage": start,
+            "end_stage": end,
+            "names": self._names,
+        }
+
+    def warned(self, report: dict | None, stacklevel: int) -> list[bool]:
+        """Warns of what the bindings found (``report``) and the rest, and
+        gives whether each trace records ground motion, in SI units.
+        Warnings are attributed ``stacklevel`` frames up (1: this one)."""
+        motion = [False] * self._count
+        if report is not None:
+            for i, moves in zip(self.rest, report["ground_motion"], strict=True):
+                motion[i] = bool(moves)
+            warn_diagnostics(report, self._names, self._hide, stacklevel)
+        warn("several", self._several, stacklevel)
+        warn("gain", self._no_gain, stacklevel)
+        return motion
+
+
+def _deconvolved(traces: Sequence, *args, stacklevel: int, **options) -> list:
+    """The samples of each trace without its response (`_Plan`)."""
+    plan = _Plan(traces, *args, **options)
+    outs: list = [None] * len(traces)
+    for i, f in plan.polynomials.items():
+        outs[i] = f(traces[i].data)
+    res = None
+    if plan.rest:
+        res = _rs.remove_response_arrays(
+            [_numbers(traces[i].data) for i in plan.rest],
+            *plan.given,
+            **plan.options,
             _debug_input_addresses=_core._debug_addresses is not None,
         )
         if _core._debug_addresses is not None:
             _core._debug_addresses.extend(res["_input_addresses"])
-        for k, i in enumerate(rest):
-            outs[i] = res["arrays"][k]
-            motion[i] = bool(res["ground_motion"][k])
-        warn_diagnostics(res, names, hide, stacklevel)
-    warn("several", several, stacklevel)
-    warn("gain", no_gain, stacklevel)
-    return outs, motion
+        for i, out in zip(plan.rest, res["arrays"], strict=True):
+            outs[i] = out
+    plan.warned(res, stacklevel + 1)
+    return outs
+
+
+def _numbers(data: np.ndarray) -> np.ndarray:
+    """The samples in a type that the bindings take."""
+    return data if data.dtype in _core._KERNEL_DTYPES else data.astype(np.float64)
+
+
+class Removal:
+    """
+    The removal of the responses of traces (`_Plan`) whose samples come later,
+    some at a time and as often as needed.
+
+    Attributes
+    ----------
+    motion : list of bool
+        Whether each trace records ground motion, in SI units.
+    """
+
+    def __init__(self, traces: Sequence, *args, stacklevel: int, **options):
+        self._plan = _Plan(traces, *args, **options)
+        self._place = {i: k for k, i in enumerate(self._plan.rest)}
+        self._removal = None
+        if self._place:
+            npts = [int(traces[i].stats.npts) for i in self._place]
+            self._removal = _rs.Removal(npts, *self._plan.given, **self._plan.options)
+        report = self._removal.report if self._removal else None
+        self.motion = self._plan.warned(report, stacklevel + 1)
+
+    def __call__(self, first: int, samples: Sequence[np.ndarray]) -> list[np.ndarray]:
+        """The samples of the traces from position ``first`` on without
+        their responses."""
+        outs: list = [None] * len(samples)
+        rest = []
+        for k, data in enumerate(samples):
+            if (f := self._plan.polynomials.get(first + k)) is not None:
+                outs[k] = f(data)
+            else:
+                rest.append(k)
+        if self._removal and rest:
+            arrays = [_numbers(samples[k]) for k in rest]
+            made = self._removal.process(self._place[first + rest[0]], arrays)
+            for k, out in zip(rest, made, strict=True):
+                outs[k] = out
+        return outs
 
 
 def remove_sensitivity(traces: Sequence[obspy.Trace], inventory) -> list | None:

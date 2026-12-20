@@ -248,6 +248,41 @@ def test_bad_traces():
         rs.response_spectra(columns(3), np.broadcast_to(1.0, 2**29))
 
 
+def test_a_kept_removal():
+    """The same results in any order, again and again, the same errors before
+    any sample, and the same diagnostics."""
+    cols = compile_responses([seismometer(), response([pz(1)], 1.0)])
+    index, delta = np.array([0, 1, 1], np.int64), np.full(3, 0.005)
+    xs = data(3)
+    npts = [len(x) for x in xs]
+    for kw in ({}, {"output": "DEF"}, {"end_stage": 1, "pre_filt": [1.0, 2, 30, 40]}):
+        done = rs.remove_response_arrays(xs, cols, index, delta, **kw)
+        kept = rs.Removal(npts, cols, index, delta, **kw)
+        assert kept.report.keys() == done.keys() - {"arrays"}
+        for name, values in kept.report.items():
+            np.testing.assert_array_equal(values, done[name])
+        for first, stop in ((2, 3), (0, 3), (1, 3), (0, 1), (1, 1)):
+            made = kept.process(first, xs[first:stop])
+            for a, b in zip(made, done["arrays"][first:stop], strict=True):
+                assert a.tobytes() == b.tobytes()
+        for first, arrays in ((0, [xs[0][1:]]), (3, xs[:1]), (2, xs[1:]), (9, xs)):
+            with pytest.raises(ValueError, match="another length than was stated"):
+                kept.process(first, arrays)
+    for wrong, kw in (
+        ((npts, cols, index[:1], delta), {}),
+        ((npts, cols, index, np.zeros(3)), {"names": ["a", "b", "c"]}),
+        (([5, 0, 5], cols, index, delta), {}),
+        ((npts, cols, index, delta), {"start_stage": 2}),
+        ((npts, cols, index, delta), {"taper_fraction": 2.0}),
+    ):
+        arrays = [np.zeros(n) for n in wrong[0]]
+        with pytest.raises(ValueError) as done:
+            rs.remove_response_arrays(arrays, *wrong[1:], **kw)
+        with pytest.raises(ValueError) as found:
+            rs.Removal(*wrong, **kw)
+        assert str(found.value) == str(done.value)
+
+
 def test_errors_name_the_response():
     cols = compile_responses([seismometer(), response([pz(1)], 1.0)])
     with pytest.raises(ValueError, match=r"^second: no stages"):

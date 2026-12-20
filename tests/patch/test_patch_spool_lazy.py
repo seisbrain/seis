@@ -1,0 +1,191 @@
+"""When the steps of a spool compute, and what starts them."""
+
+from __future__ import annotations
+
+import pickle
+import warnings
+
+import numpy as np
+import obspy
+import pytest
+from patch_helpers import START, make_patch
+
+import seis
+import seis.warnings as sw
+from seis import pick
+from seis._patch import _response
+
+
+def whole(patch) -> dict:
+    """The coordinates of a patch, as `seis.Patch` takes them."""
+    return {name: (patch.coords.dim_map[name], c) for name, c in patch.coords.items()}
+
+
+@pytest.fixture
+def folder(tmp_path):
+    """A miniSEED file of each of three hours."""
+    for k in range(3):
+        patch = make_patch(2000, ["ANMO"], start=START + np.timedelta64(k, "h"))
+        data = np.random.default_rng(k).normal(size=(1, 2000)).astype(np.float32)
+        data[:, 1000:1100] *= 20.0
+        patch = seis.Patch(data, whole(patch), patch.dims)
+        patch.write(tmp_path / f"{k}.mseed", "MSEED")
+    return tmp_path
+
+
+def files(folder) -> seis.Spool:
+    return seis.spool(sorted(folder.glob("*.mseed")))
+
+
+def waits(patch) -> bool:
+    return patch._raw.is_pending and not patch._raw.is_loaded
+
+
+class TestBackend:
+    def test_a_spool_is_lazy_and_a_patch_is_not(self, folder):
+        patch = make_patch()
+        assert patch.backend == "numpy"
+        for spool in (files(folder), seis.Spool([patch]), seis.spool(patch)):
+            made = (spool, spool[:1], spool.select(network="*"), spool.demean())
+            for each in (*made, spool.load(), spool.chunk(time=None)):
+                assert each.backend == "lazy" and each[0].backend == "lazy"
+        assert waits(seis.Spool([patch]).demean()[0])
+        assert not waits(patch.demean())
+
+    def test_numpy_computes_at_the_call(self, folder):
+        spool = files(folder).set_backend("numpy")
+        inventory = seis.read_inventory()
+        response = seis.Spool([seis.Patch.from_obspy(obspy.read())])
+        for made in (
+            spool.demean(),
+            spool[1:].demean(),
+            spool.select(network="*").demean(),
+            spool.chunk(time=None).demean(),
+            response.set_backend("numpy").remove_response(inventory),
+        ):
+            assert made.backend == made[0].backend == "numpy"
+            assert made[0]._raw.is_loaded
+        assert [p.demean() for p in spool] == list(files(folder).demean())
+
+    def test_a_patch_takes_either(self):
+        patch = make_patch(n=500)
+        lazy = patch.set_backend("lazy").pass_filter(time=(1.0, 10.0))
+        assert waits(lazy) and lazy.backend == "lazy"
+        now = lazy.set_backend("numpy")  # (what waits goes on waiting)
+        assert waits(now) and not waits(now.demean())
+        assert lazy == patch.pass_filter(time=(1.0, 10.0))
+        loaded = lazy.load()
+        assert loaded.backend == "numpy" and not waits(loaded)
+        for each in (patch, seis.Spool([patch])):
+            with pytest.raises(ValueError, match='backend: "dask" is not one of'):
+                each.set_backend("dask")
+
+    def test_pickles_keep_it(self):
+        patch = make_patch(n=500)
+        for spool in (seis.Spool([patch]), seis.Spool([patch]).set_backend("numpy")):
+            for made in (spool, spool[0], spool.demean()[0]):
+                again = pickle.loads(pickle.dumps(made))
+                assert again == made and again.backend == made.backend
+
+
+class TestWaiting:
+    def test_no_file_is_read_for_a_step(self, folder):
+        """Shape, dtype, coordinates and attrs are there without."""
+        band = files(folder).detrend("time").pass_filter(time=(1.0, 10.0))
+        half = band.decimate(time=2, filter_type=None)
+        (folder / "1.mseed").unlink()
+        assert [p.shape[1] for p in half] == [1000] * 3
+        assert {p.dtype for p in half} == {np.dtype("float32")}
+        assert len(half[1].attrs["history"]) == 3
+        assert half[2].data.any()
+        with pytest.raises((OSError, ValueError), match=r"^detrend: .*1\.mseed") as e:
+            half[1].data  # noqa: B018
+        # (far from the call that made the step, so the patch is named)
+        assert "(patch IU.ANMO.00.BHZ from 2024-01-01T01:00:00" in str(e.value)
+        with pytest.raises((OSError, ValueError), match=r"^patch 1: detrend: "):
+            half.load()
+
+    def test_a_loop_keeps_no_samples(self, folder):
+        band = files(folder).pass_filter(time=(1.0, 10.0))
+        for patch in band:
+            assert patch.data.any() and patch._raw.is_loaded
+        band.write(folder / "out", "MSEED", name="{index}.mseed")
+        pick.trigger(band, "classic", sta=0.1, lta=1.0)
+        assert all(waits(patch) for patch in band)
+        loaded = band.load()
+        assert loaded == band and not any(waits(patch) for patch in loaded)
+
+    def test_arguments_are_refused_at_the_call(self, folder):
+        spool = files(folder)
+        with pytest.raises(ValueError, match=r"^patch 0: .*filter bounds"):
+            spool.pass_filter(time=(1.0, 1000.0))
+        with pytest.raises(ValueError, match=r"^patch 0: "):
+            spool.demean("distance")
+
+    def test_chunk_comes_first(self, folder):
+        band = files(folder).demean()
+        with pytest.raises(ValueError, match="chunk the spool first"):
+            band.chunk(time=None)
+        assert len(band.load().chunk(time=None)) == 3
+        mixed = seis.Spool([files(folder)[0], band[1]])
+        with pytest.raises(ValueError, match="patch 1 waits"):
+            mixed.chunk(time=None)
+
+    def test_functions_of_seis_compute(self, folder):
+        """The same picks as of patches in memory."""
+        band = files(folder).pass_filter(time=(1.0, 10.0))
+        options = {"sta": 0.1, "lta": 2.0, "on": 1.5, "off": 0.5}
+        made = ["resource_id", "creation_time"]
+        lazy, held = (
+            pick.trigger(spool, "recursive", **options).drop(columns=made)
+            for spool in (band, band.load())
+        )
+        assert len(lazy) and lazy.equals(held)
+
+
+class TestResponse:
+    def test_it_waits(self):
+        """The responses are found at the call, where the warnings are."""
+        spool = seis.Spool(seis.Patch.from_obspy(trace) for trace in obspy.read())
+        with pytest.warns(sw.ResponseWarning):
+            out = spool.remove_response(seis.read_inventory(), end_stage=1)
+        assert all(waits(patch) for patch in out)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            held = out.demean().load()
+        assert [p.data.dtype for p in held] == [np.float64] * 3
+
+    def test_its_error_names_the_patch(self, monkeypatch):
+        spool = seis.Spool([seis.Patch.from_obspy(obspy.read())])
+        out = spool.remove_response(seis.read_inventory()).demean()
+
+        def fails(*args, **kwargs):
+            raise MemoryError("no room")
+
+        monkeypatch.setattr(_response.np, "stack", fails)
+        with pytest.raises(
+            MemoryError, match=r"no room \(patch BW\.RJOB\.\.EHZ and 2 more "
+        ) as e:
+            out[0].data  # noqa: B018
+        assert str(e.value).startswith("remove_response: no room")
+        with pytest.raises(MemoryError, match=r"^patch 0: .*no room$"):
+            out.load()
+        now = spool.set_backend("numpy")
+        with pytest.raises(MemoryError, match=r"^no room$"):
+            now.remove_response(seis.read_inventory())
+
+    def test_many_at_once(self):
+        """Long enough for the threads, of the spool and of the channels."""
+        like = seis.Patch.from_obspy(obspy.read())
+        rng = np.random.default_rng(0)
+        n = 60_000
+        time = seis.get_coord(start=START, step=0.01, shape=n)
+        coords = whole(like) | {"time": time}
+        patches = [
+            seis.Patch(rng.normal(size=(3, n)), coords, like.dims) for _ in range(40)
+        ]
+        inventory = seis.read_inventory()
+        held = seis.Spool(patches).remove_response(inventory).load()
+        for a, b in zip(held, patches, strict=True):
+            alone = b.remove_response(inventory)
+            assert a.data.tobytes() == alone.data.tobytes()

@@ -8,7 +8,7 @@ from collections.abc import Iterable, Iterator
 
 from seis._patch import _convert, _response, _write
 from seis._patch._patch import Patch, _writer
-from seis._patch._processing import Processing
+from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
 
 
@@ -17,12 +17,19 @@ class Spool(Processing):
     Patches in order, to select from, join and iterate over.
 
     It has the names and the semantics of DASCore's spool. A spool never
-    changes: each method returns a new one. The samples of patches from
-    files are read when a patch's `seis.Patch.data` is first used. Use
-    `seis.spool()` to open files.
+    changes: each method returns a new one. Use `seis.spool()` to open files.
 
-    The processing methods are those of `seis.Patch`, for every patch. An
-    error says which patch it is about.
+    The processing methods are those of `seis.Patch`, for every patch. They
+    check their arguments and return at once; no file is read for them. What
+    uses the samples of a patch reads and computes them then: its
+    `seis.Patch.data`, a picker or another function of seis that takes the
+    spool, `write()` and `load()`. The spool does not keep them, so a loop
+    holds one patch at a time and a second loop computes them again;
+    `load()` holds them all. On ``spool.set_backend("numpy")`` each step
+    computes when it is called.
+
+    An error says which patch it is about. What depends on the samples, such
+    as a file that cannot be read, is met when they are used.
 
     Parameters
     ----------
@@ -37,7 +44,7 @@ class Spool(Processing):
     spool = seis.spool(["day1.mseed", "day2.mseed"])
     anmo = spool.select(station="ANMO").chunk(time=None)
     for patch in anmo.detrend("time").pass_filter(time=(1.0, 10.0)):
-        print(patch)
+        print(abs(patch.data).max())
     ```
     """
 
@@ -80,7 +87,8 @@ class Spool(Processing):
         return Spool._of(self._raw.run(step))
 
     def _without_response(self, *args, **kwargs) -> Spool:
-        return Spool(_response.remove_response(self, *args, **kwargs))
+        patches = _response.remove_response(self, *args, **kwargs)
+        return Spool._of(self._raw.holding([patch._raw for patch in patches]))
 
     def select(self, *, samples: bool = False, **queries) -> Spool:
         """
@@ -138,6 +146,9 @@ class Spool(Processing):
         can be off by many steps. Select those of one step first where this
         matters.
 
+        Chunk before processing, so that filters see no seams: patches with a
+        processing step that waits are refused.
+
         Parameters
         ----------
         **dims
@@ -157,10 +168,11 @@ class Spool(Processing):
         Raises
         ------
         ValueError
-            If patches that follow one another differ in an attr. The parts
-            of one recording can differ in ``mseed_encoding`` or
-            ``mseed_record_length``, where the digitizer's settings were
-            changed; clear it first, as in the example.
+            If a processing step waits, or if patches that follow one another
+            differ in an attr. The parts of one recording can differ in
+            ``mseed_encoding`` or ``mseed_record_length``, where the
+            digitizer's settings were changed; clear it first, as in the
+            example.
 
         Examples
         --------
@@ -187,7 +199,7 @@ class Spool(Processing):
         Returns
         -------
         Spool
-            The same patches in memory.
+            The same patches in memory, on the same `backend`.
 
         Raises
         ------
@@ -275,7 +287,7 @@ class Spool(Processing):
         Returns
         -------
         dascore.BaseSpool
-            The spool of the patches, all read into memory.
+            The spool of the patches, all read and computed into memory.
         """
         return _convert.import_dascore().spool([p.to_dascore() for p in self])
 
@@ -340,7 +352,7 @@ class Spool(Processing):
     __hash__ = None  # holds patches
 
     def __reduce__(self):
-        return Spool, (list(self),)
+        return _restored, (Spool, (list(self),), self.backend)
 
     def __repr__(self) -> str:
         n = len(self)

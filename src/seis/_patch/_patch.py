@@ -9,7 +9,7 @@ import numpy as np
 
 from seis._patch import _convert, _response, _write
 from seis._patch._coords import Coord, Coords, _named
-from seis._patch._processing import Processing
+from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
 
 #: The attrs two patches must share to be equal, as DASCore's; one that a
@@ -97,8 +97,9 @@ class Patch(Processing):
 
     @property
     def data(self) -> np.ndarray:
-        """The samples: a read-only numpy array over the patch's memory,
-        read from the file where they were not yet."""
+        """The samples: a read-only numpy array over the patch's memory.
+        Where they were not there yet, they are read from the file, or
+        computed by the steps that waited, and then kept."""
         return self._raw.data
 
     @property
@@ -259,17 +260,18 @@ class Patch(Processing):
 
     def load(self) -> Patch:
         """
-        Read the samples now and keep them, where the patch came from a
-        file and has not read them yet.
+        Read and compute the samples now, where they are not there yet.
 
-        What is made of a patch that is not loaded (`select()`,
-        `transpose()`) reads the file for itself and leaves the patch as it
-        is. Load a patch first to use it several times.
+        What is made of a patch that is not loaded (by `select()`, say, or a
+        processing step that waits) reads the file and computes for itself
+        and leaves the patch as it is. Load a patch first to use it several
+        times.
 
         Returns
         -------
         Patch
-            The patch, with its samples in memory.
+            The patch, with its samples in memory. Its next steps compute at
+            the call (`backend` is ``"numpy"``).
 
         Raises
         ------
@@ -485,7 +487,8 @@ class Patch(Processing):
             name: (self.coords.dim_map[name], coord)
             for name, coord in self.coords.items()
         }
-        return Patch, (np.array(self.data), coords, self.dims, dict(self.attrs))
+        args = (np.array(self.data), coords, self.dims, dict(self.attrs))
+        return _restored, (Patch, args, self.backend)
 
     def __repr__(self) -> str:
         shape = ", ".join(

@@ -201,9 +201,12 @@ const PARALLEL_MIN_SAMPLES: usize = 1 << 16;
 
 /// Whether work of `samples` samples in all goes to the pool: when it is
 /// large enough and the pool has more than one thread (a one-thread pool
-/// would only move the work, and the data, to another core).
+/// would only move the work, and the data, to another core). Not from a
+/// thread of a pool, which has a patch of a spool in work: waiting for
+/// another pool it would take up the next patch, and the next within that.
 pub(crate) fn parallel(py: Python<'_>, samples: usize) -> PyResult<bool> {
-    Ok(samples >= PARALLEL_MIN_SAMPLES && pool_threads(py)? > 1)
+    let alone = rayon::current_thread_index().is_none();
+    Ok(samples >= PARALLEL_MIN_SAMPLES && alone && pool_threads(py)? > 1)
 }
 
 /// The number of threads of seis's pool, asked once per process (a forked

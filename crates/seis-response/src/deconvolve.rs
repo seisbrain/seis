@@ -9,7 +9,8 @@
 //! level scales with the response, so this equals inverting the whole
 //! response (to rounding). Traces run in key order and an inverse spectrum
 //! is dropped after its last trace, so memory stays near one spectrum per
-//! thread however many distinct responses there are.
+//! thread however many distinct responses there are. A removal that is kept
+//! for traces to come ([`Removal::keeping`]) holds those last used instead.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -29,6 +30,11 @@ use crate::spectrum::{Diagnostics, Plans, product, span};
 
 /// Bytes of stage spectra kept for sharing between distinct responses.
 pub const SHAPE_CACHE_BYTES: usize = 1 << 30;
+
+/// Bytes of inverse spectra, with their transforms, that a removal holds
+/// between its traces ([`Removal::keeping`]): three channels of a day at
+/// 100 Hz, or some hundreds of an hour.
+pub const KEPT_BYTES: usize = 1 << 29;
 
 /// The FFT buffers of the traces processed at the same time take at most
 /// about this many bytes (but at least two traces run at once). Long FFTs
@@ -178,6 +184,14 @@ struct Workspace {
 type Forward = Arc<dyn RealToComplex<f64>>;
 type Inverse = Arc<dyn ComplexToReal<f64>>;
 
+/// The inverse spectra held for traces to come.
+struct Kept {
+    /// Bytes they may take; the last one used stays whatever it takes.
+    budget: usize,
+    /// Their keys, the last used at the end.
+    keys: Vec<usize>,
+}
+
 /// A prepared ``remove_response`` of many traces.
 pub struct Removal {
     opts: RemoveOptions,
@@ -189,7 +203,11 @@ pub struct Removal {
     slots: Vec<Mutex<Slot>>,
     /// Shared stage spectra, by (shape, grid).
     cached: HashMap<(usize, usize), Arc<Vec<C>>>,
-    ffts: HashMap<usize, (Forward, Inverse)>,
+    /// The transforms of each length in use, planned for its first trace.
+    ffts: Mutex<HashMap<usize, (Forward, Inverse)>>,
+    /// None: each trace is processed once, and a spectrum dropped after its
+    /// last one.
+    kept: Option<Mutex<Kept>>,
     diagnostics: Vec<Diagnostics>,
     /// Idle workspaces (at most one per thread that processed a trace).
     workspaces: Mutex<Vec<Workspace>>,
@@ -346,16 +364,6 @@ impl Removal {
         }
         let largest = grids.iter().map(|(_, nfft)| *nfft).max().unwrap_or(0);
         let concurrent = (CONCURRENT_FFT_BYTES / fft_bytes(largest).max(1)).max(2);
-        let mut planner = RealFftPlanner::<f64>::new();
-        let mut ffts = HashMap::new();
-        for (_, nfft) in &grids {
-            ffts.entry(*nfft).or_insert_with(|| {
-                (
-                    planner.plan_fft_forward(*nfft),
-                    planner.plan_fft_inverse(*nfft),
-                )
-            });
-        }
         Ok(Self {
             opts: *opts,
             plans,
@@ -365,11 +373,21 @@ impl Removal {
             multiplier,
             slots,
             cached: HashMap::new(),
-            ffts,
+            ffts: Mutex::default(),
+            kept: None,
             diagnostics,
             workspaces: Mutex::default(),
             permits: Permits::new(concurrent),
         })
+    }
+
+    /// The removal of traces that come in any order, each as often as it is
+    /// asked for: the inverse spectra last used stay, up to `budget` bytes.
+    #[must_use]
+    pub fn keeping(mut self, budget: usize) -> Self {
+        let keys = vec![];
+        self.kept = Some(Mutex::new(Kept { budget, keys }));
+        self
     }
 
     /// The order to process traces in (by inverse spectrum), so that each
@@ -463,12 +481,49 @@ impl Removal {
         inv
     }
 
-    /// Releases trace's use of key `k`; the last use drops the spectrum.
+    /// The transforms of `nfft` points.
+    fn transforms(&self, nfft: usize) -> (Forward, Inverse) {
+        let mut ffts = lock(&self.ffts);
+        let planned = ffts.entry(nfft).or_insert_with(|| {
+            let mut planner = RealFftPlanner::<f64>::new();
+            let forward = planner.plan_fft_forward(nfft);
+            (forward, planner.plan_fft_inverse(nfft))
+        });
+        planned.clone()
+    }
+
+    /// Ends a trace's use of key `k`: its last use drops the spectrum, or
+    /// those used the longest ago go, past what is kept.
     fn release(&self, k: usize) {
+        if let Some(kept) = &self.kept {
+            return self.make_room(&mut lock(kept), k);
+        }
         let mut slot = lock(&self.slots[k]);
         slot.remaining = slot.remaining.saturating_sub(1);
         if slot.remaining == 0 {
             slot.inverse = None;
+        }
+    }
+
+    /// Drops what is held past the budget, with `k` the last used.
+    fn make_room(&self, kept: &mut Kept, k: usize) {
+        kept.keys.retain(|&other| other != k);
+        kept.keys.push(k);
+        let length = |k: usize| self.grids[self.keys[k].grid].1;
+        // (a spectrum, and about as much for the transforms)
+        let bytes = |k: &usize| 2 * size_of::<C>() * (length(*k) / 2 + 1);
+        let mut held: usize = kept.keys.iter().map(bytes).sum();
+        let mut gone = 0;
+        while held > kept.budget && gone + 1 < kept.keys.len() {
+            let oldest = kept.keys[gone];
+            held -= bytes(&oldest);
+            lock(&self.slots[oldest]).inverse = None;
+            gone += 1;
+        }
+        if gone > 0 {
+            kept.keys.drain(..gone);
+            let in_use = |nfft: &usize| kept.keys.iter().any(|&k| length(k) == *nfft);
+            lock(&self.ffts).retain(|nfft, _| in_use(nfft));
         }
     }
 
@@ -493,7 +548,7 @@ impl Removal {
         if self.opts.taper {
             cosine_taper_apply(data, self.opts.taper_fraction, false, true);
         }
-        let (forward, backward) = &self.ffts[nfft];
+        let (forward, backward) = self.transforms(*nfft);
         let mut ws = lock(&self.workspaces).pop().unwrap_or_default();
         let Workspace { buf, spec, scratch } = &mut ws;
         buf.clear();
@@ -825,6 +880,50 @@ mod tests {
         r.precompute(false);
         r.process(1, &mut b);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_kept_removal_holds_the_spectra_last_used() {
+        let responses = vec![
+            response(1500.0, 1.0),
+            response(800.0, 0.2),
+            response(700.0, 0.1),
+        ];
+        let traces: Vec<TraceSpec> = [0, 1, 2, 0]
+            .iter()
+            .zip([100, 100, 300, 300])
+            .map(|(&response, npts)| TraceSpec {
+                response,
+                npts,
+                delta: 0.01,
+            })
+            .collect();
+        let o = RemoveOptions::default();
+        let base: Vec<Vec<f64>> = (traces.iter().zip(0..))
+            .map(|(s, seed)| data(s.npts, seed))
+            .collect();
+        let mut once = base.clone();
+        remove_response(&responses, &traces, &mut once, &o, false).unwrap();
+        let held = |r: &Removal| -> Vec<bool> {
+            let each = r.slots.iter().map(|s| lock(s).inverse.is_some());
+            each.collect()
+        };
+        // what the two spectra of 100 samples take, or one of 300
+        for (budget, left) in [(0, 1), (2 * 2 * 16 * 101, 2), (1 << 20, 4)] {
+            let kept = Removal::new(&responses, &traces, &o)
+                .unwrap()
+                .keeping(budget);
+            for t in [2, 3, 0, 1, 1, 3, 2, 0, 1] {
+                let mut d = base[t].clone();
+                kept.process(t, &mut d);
+                assert_eq!(d, once[t], "trace {t}, {budget} bytes");
+                assert!(held(&kept)[kept.trace_key[t]]);
+            }
+            let spectra = held(&kept).into_iter().filter(|&held| held).count();
+            assert_eq!(spectra, left, "{budget} bytes");
+            let lengths = lock(&kept.ffts).len();
+            assert_eq!(lengths, if left == 4 { 2 } else { 1 });
+        }
     }
 
     #[test]

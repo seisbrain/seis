@@ -82,7 +82,7 @@ np.array_equal(first.select(time=overlap).data, second.select(time=overlap).data
 | `detrend("linear")`, `detrend("demean")` | `detrend("time")`, `demean("time")` |
 | `taper(0.05)` | `taper(time=0.05)` |
 | `filter("bandpass", freqmin=1, freqmax=10)` | `pass_filter(time=(1.0, 10.0), zerophase=False)` |
-| `filter("lowpass", freq=10, zerophase=True)` | `pass_filter(time=(None, 10.0))`: pads the ends first, so the samples near them differ |
+| `filter("bandpass", freqmin=2, freqmax=12, zerophase=True)` | `pass_filter(time=(2.0, 12.0))`: pads the ends first, and has no form without. In this band the samples within 3 s of an end can differ by more than the record's peak, the others by less than 1e-5 of it; a lower band reaches further in |
 | `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")`; the first and last samples of the derivative differ |
 | `normalize()` | `normalize("time", norm="max")` |
 | `remove_response(inv)` | the same |

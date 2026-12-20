@@ -509,9 +509,8 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     from seis import examples, source
 
     data = examples.make_source(n_events=1, n_stations=2)
-    stream = data.stream.split()  # a trace for each row of the table
-    table = source.clipped_traces(stream)
-    keep = [tr for tr, bad in zip(stream, table.clipped) if not bad]
+    table = source.clipped_traces(data.waveforms)  # a row for each channel
+    table[table.clipped]
     ```
     """
     n = _clip_samples(clip_samples)
@@ -1139,7 +1138,7 @@ def spectra(
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4)
-    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> int(spec.combined.sum())
     4
     """
@@ -1610,7 +1609,7 @@ def fit_spectra(
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4, mw=3.0)
-    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
     >>> bool(abs(fits.mw.median() - 3.0) < 0.05)
     True
@@ -1789,7 +1788,7 @@ def averaged_fits(fits: pd.DataFrame, *, n_iqr=None) -> pd.DataFrame:
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=6, mw=3.0)
-    >>> spec = source.spectra(data.catalog, data.stream)
+    >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
     >>> used = source.averaged_fits(fits)
     >>> counts = source.source_parameters(fits)
@@ -2374,7 +2373,7 @@ def local_magnitudes(
     >>> from seis import source
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4)
-    >>> wa = source.wood_anderson(data.stream)
+    >>> wa = source.wood_anderson(data.waveforms)
     >>> cat = source.local_magnitudes(data.catalog, data.inventory, wa)
     >>> cat[0].preferred_magnitude().magnitude_type
     'ML'

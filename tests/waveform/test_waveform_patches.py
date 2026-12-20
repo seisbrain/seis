@@ -8,16 +8,15 @@ import obspy
 import pandas as pd
 import pytest
 import xarray as xr
+from shared import dvv_traces, source_example
 
 import seis
 import seis.waveform as wf
-from seis import examples
 from seis.core import _lanes
-from seis.examples import make_source
 from seis.warnings import DvvFailedWarning, MissingWindowWarning
 from seis.waveform import _xcorr
 
-SOURCE = make_source(n_events=3, n_stations=4)
+SOURCE = source_example(n_events=3, n_stations=4)
 T0 = obspy.UTCDateTime("2024-01-01")
 T0_NS = np.datetime64(T0.ns, "ns")
 LAGS = {"lag_window": (10.0, 60.0), "zero_lag": "center"}
@@ -147,7 +146,7 @@ def test_a_patch_of_channels(name):
     ],
 )
 def test_dvv(method, params):
-    reference, current = examples.make_dvv_pair(
+    reference, current = dvv_traces(
         dvv=[0.002, -0.001, 0.0], correlation=True, noise=0.1
     )
     current = [trace(tr.data, f"XX.S{k}..HHZ", 20.0) for k, tr in enumerate(current)]
@@ -165,7 +164,7 @@ def test_dvv(method, params):
 
 def test_dvv_of_a_trace_with_a_gap():
     """Each part has a row; neither is as long as the reference."""
-    reference, current = examples.make_dvv_pair(dvv=[0.002, 0.002], correlation=True)
+    reference, current = dvv_traces(dvv=[0.002, 0.002], correlation=True)
     mask = np.arange(len(reference)) == 700
     split = trace(np.ma.masked_array(current[1].data, mask=mask), rate=20.0)
     with pytest.warns(seis.warnings.DvvFailedWarning, match="2 of 3"):
@@ -402,7 +401,7 @@ class TestRates:
     RATES = (33.3000333, 33.30000003)
 
     def test_dvv(self):
-        reference, [tr] = examples.make_dvv_pair(dvv=[0.002])
+        reference, [tr] = dvv_traces(dvv=[0.002])
         reference = trace(reference.data, rate=self.RATES[0])
         current = [trace(tr.data, rate=rate) for rate in (*self.RATES, 33.301)]
         with pytest.warns(DvvFailedWarning, match="1 of 3"):

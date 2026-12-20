@@ -44,7 +44,7 @@ data.truth
 Spectra of the S windows: every channel, plus per instrument a combined spectrum (channel `HHH`, the root of the summed squares of its components) that the fit uses:
 
 ```{python}
-spec = source.spectra(data.catalog, data.stream)
+spec = source.spectra(data.catalog, data.waveforms)
 spec
 ```
 
@@ -218,7 +218,7 @@ pd.DataFrame(rows).round(4)
 Simulate the Wood-Anderson seismometer, then read the peak amplitude of each horizontal channel from 1 s before the S pick for 15 s:
 
 ```{python}
-wa = source.wood_anderson(data.stream)
+wa = source.wood_anderson(data.waveforms)
 cat = source.local_magnitudes(cat, data.inventory, wa)
 for event in cat:
     ml = [m for m in event.magnitudes if m.magnitude_type == "ML"][0]
@@ -247,14 +247,15 @@ A saturated digitizer holds its full-scale value, so a clipped record is flat-to
 import seis
 
 
-def saturated(tr, fraction=0.05):
-    """The trace cut at a fraction of its peak, as a saturated digitizer."""
-    limit = fraction * np.abs(tr.data).max()
-    return seis.Trace(np.clip(tr.data, -limit, limit), header=tr.stats)
+def saturated(patch, fraction=0.05):
+    """The patch cut at a fraction of each channel's peak, as a saturated digitizer."""
+    limit = fraction * np.abs(patch.data).max(axis=1, keepdims=True)
+    samples = np.clip(patch.data, -limit, limit)
+    return seis.Patch(samples, patch.coords, patch.dims, patch.attrs)
 
 
-st = seis.Stream([saturated(tr) if tr.stats.station == "S000" else tr for tr in data.stream])
-table = source.clipped_traces(st)
+first, *others = data.waveforms  # S000's record of the first event
+table = source.clipped_traces([saturated(first), *others])
 table[table.clipped][["station", "channel", "starttime", "flat_samples"]]
 ```
 
@@ -288,9 +289,9 @@ source.peak_ground_motion(wa)
 `peak_ground_motion` gives each trace's largest absolute value (one row per contiguous segment of a trace with gaps, with its `starttime`) in the stream's units (velocity records give PGV in m/s); `horizontal_peaks` combines the two horizontal components of each instrument as gmprocess does:
 
 ```{python}
-pgv = source.peak_ground_motion(data.stream)
+pgv = source.peak_ground_motion(data.waveforms)
 print(pgv.head(3))
-source.horizontal_peaks(data.stream).head(3)
+source.horizontal_peaks(data.waveforms).head(3)
 ```
 
 For PGA, convert first and keep the result: `acc = st.remove_response(inventory, output="ACC")` or `acc = vel.differentiate()`.
@@ -300,10 +301,9 @@ For PGA, convert first and keep the result: `acc = st.remove_response(inventory,
 Every function of this page that takes a stream also takes a `seis.Patch`, a `seis.Spool` or the path of a file ([Work with patches](patch.qmd)), with the same values for the same records:
 
 ```{python}
-velocity = seis.spool(data.stream)
-wa = source.wood_anderson(velocity)  # a spool for a spool, a patch for a patch
+wa = source.wood_anderson(data.waveforms)  # a spool for a spool, a patch for a patch
 cat = source.local_magnitudes(data.catalog, data.inventory, wa)
-spec = source.spectra(data.catalog, velocity)
+spec = source.spectra(data.catalog, data.waveforms)
 ```
 
 A patch that states its units (the attr `data_units`) must have those the function reads: `spectra` and `wood_anderson` refuse `m/s^2` without `motion="acceleration"`, and `local_magnitudes` anything but metres. Without stated units, as in ObsPy traces and most files, the samples are taken as they are.

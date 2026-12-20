@@ -71,9 +71,10 @@ The `*_arrays` functions take numpy arrays and also return the per-window delays
 ```{python}
 import numpy as np
 
-data = np.array([tr.data for tr in current])
-rate = reference.stats.sampling_rate  # Hz
-out = wf.mwcs_arrays(reference.data, data, rate, start_lag=-80.0, window_length=10.0,
+first = reference.data[0]  # its one channel
+data = np.concatenate([patch.data for patch in current])  # a row for each
+rate = 20.0  # Hz
+out = wf.mwcs_arrays(first, data, rate, start_lag=-80.0, window_length=10.0,
                      freqmin=0.5, freqmax=2.0, lag_window=(10.0, 60.0), side="both")
 pd.DataFrame({"lag": out["window_lag"], "delay": out["delay"][0],
               "used": out["used"][0]}).round(4).head()
@@ -84,7 +85,7 @@ WCC takes each window's correlation peak within `max_dvv` times its lag. Too wid
 Before stacking dv/v over days or station pairs, check each trace's windows: how many were fitted, their lowest coefficient, and how far the farthest lies off the fitted line (a skipped cycle puts a window about a period off):
 
 ```{python}
-out = wf.wcc_arrays(reference.data, data, rate, start_lag=-80.0, window_length=10.0,
+out = wf.wcc_arrays(first, data, rate, start_lag=-80.0, window_length=10.0,
                     lag_window=(10.0, 60.0), side="both")
 print(f"max_dvv {out['max_dvv']:.4f}")
 line = out["intercept"][:, None] - out["dvv"][:, None] * out["window_lag"]

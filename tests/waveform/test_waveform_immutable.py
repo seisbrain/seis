@@ -248,7 +248,6 @@ def test_overrides_are_documented():
 def test_waveform_producers_return_immutable_seis_objects():
     # Audit finding 18: functions that make waveforms return seis objects
     # (read-only data, methods that return new objects), not ObsPy's.
-    import seis.examples as ex
     import seis.pick as pick
     import seis.source as src
 
@@ -257,11 +256,7 @@ def test_waveform_producers_return_immutable_seis_objects():
     outs = {
         "characteristic": pick.characteristic(st, "classic", sta=0.5, lta=5.0),
         "wood_anderson": src.wood_anderson(st, motion="velocity"),
-        "make_source": ex.make_source(1, 2).stream,
     }
-    reference, current = ex.make_dvv_pair()
-    assert type(reference) is Trace and not reference.data.flags.writeable
-    outs["make_dvv_pair"] = current
     assert snapshot(st) == before
     for name, out in outs.items():
         assert type(out) is Stream and len(out), name

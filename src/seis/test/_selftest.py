@@ -67,39 +67,34 @@ class _Data:
 
     @cached_property
     def onsets(self):
-        """Three 60 s traces of noise with an onset 30, 31 and 32 s in,
-        the second of negative polarity, and their true picks."""
-        import obspy
-
+        """A patch of three stations, 60 s of noise with an onset 30, 31 and
+        32 s in, the second of negative polarity, and their true picks."""
         import seis
+        from seis._patch._patch import channel_patch
 
         rng = np.random.default_rng(0)
         t = np.arange(6000) / 100.0
-        start = obspy.UTCDateTime(2024, 1, 1)
-        traces, rows = [], []
-        for k, sign in enumerate((1.0, -1.0, 1.0)):
-            after = np.clip(t - 30.0 - k, 0.0, None)
-            onset = sign * 20.0 * np.sin(2 * np.pi * 6.0 * after) * np.exp(-after)
-            header = dict(
-                network="XX",
-                station=f"ON{k}",
-                channel="HHZ",
-                sampling_rate=100.0,
-                starttime=start,
-            )
-            traces.append(seis.Trace(rng.normal(size=t.size) + onset, header=header))
-            rows.append(
-                dict(
-                    network="XX",
-                    station=f"ON{k}",
-                    location="",
-                    channel="HHZ",
-                    phase_hint="P",
-                    time=pd.Timestamp((start + 30.0 + k).datetime),
-                    polarity="positive" if sign > 0 else "negative",
-                )
-            )
-        return seis.Stream(traces), pd.DataFrame(rows)
+        start, stations = np.datetime64("2024-01-01", "ns"), ["ON0", "ON1", "ON2"]
+        onset, sign = 30.0 + np.arange(3), np.array([1.0, -1.0, 1.0])
+        after = np.clip(t - onset[:, np.newaxis], 0.0, None)
+        waves = 20.0 * np.sin(2 * np.pi * 6.0 * after) * np.exp(-after)
+        patch = channel_patch(
+            rng.normal(size=waves.shape) + sign[:, np.newaxis] * waves,
+            seis.get_coord(start=start, step=0.01, shape=t.size),
+            {"network": "XX", "station": stations, "seed_channel": "HHZ"},
+        )
+        truth = pd.DataFrame(
+            {
+                "network": "XX",
+                "station": stations,
+                "location": "",
+                "channel": "HHZ",
+                "phase_hint": "P",
+                "time": pd.Timestamp(start) + pd.to_timedelta(onset, unit="s"),
+                "polarity": np.where(sign > 0, "positive", "negative"),
+            }
+        )
+        return patch, truth
 
 
 def _preferred(result) -> pd.DataFrame:
@@ -145,8 +140,8 @@ def _perturbed(located):
 
 
 def _relative_difference(out, ref) -> float:
-    """The largest difference between the traces of two streams, relative
-    to each reference trace's peak; their data must be finite."""
+    """The largest difference between the traces of two ObsPy streams,
+    relative to each reference trace's peak; their data must be finite."""
     _expect(len(out) == len(ref), f"{len(out)} traces, not {len(ref)}")
     diffs = []
     for a, b in zip(out, ref, strict=True):
@@ -178,10 +173,11 @@ def _check_examples(data: _Data) -> str:
     _expect(len(ex.catalog) == len(ex.truth) == 12, f"{len(ex.catalog)} events")
     _expect(len(stations) == 16, f"{len(stations)} stations, not 16")
     _expect(picks == 2 * 12 * 16, f"{picks} picks, not {2 * 12 * 16}")
-    _expect(len(src.stream) == 3 * 2 * 4, f"{len(src.stream)} traces, not 24")
+    records = len(src.waveforms)
+    _expect(records == 2 * 4, f"{records} records, not {2 * 4}")
     return (
         f"{len(ex.catalog)} events, {len(stations)} stations, {picks} picks; "
-        f"{len(src.stream)} source traces"
+        f"{records} three-component records"
     )
 
 
@@ -190,24 +186,26 @@ def _check_processing(data: _Data) -> str:
 
     import seis
 
-    st = seis.read()  # ObsPy's example waveforms
+    stream = obspy.read()  # three channels of one station
     out = (
-        st.detrend("linear")
-        .taper(0.05)
-        .filter("bandpass", freqmin=1.0, freqmax=10.0)
-        .resample(50.0)
+        seis.spool(stream)
+        .detrend("time")
+        .pass_filter(time=(1.0, 10.0), zerophase=False)
+        .integrate("time")
+        .normalize("time", norm="max")
     )
     ref = (
-        obspy.read()
-        .detrend("linear")
-        .taper(0.05)
+        stream.detrend("linear")
         .filter("bandpass", freqmin=1.0, freqmax=10.0)
-        .resample(50.0)
+        .integrate()
+        .normalize()
     )
-    _expect(st[0].stats.sampling_rate == 100.0, "the input stream was changed")
-    diff = _relative_difference(out, ref)
+    diff = _relative_difference(out.to_obspy(), ref)
     _expect(diff < 1e-9, f"differs from ObsPy by {diff:.1e} (relative)")
-    return f"detrend, taper, filter, resample {len(out)} traces: ObsPy's to {diff:.0e}"
+    return (
+        f"detrend, filter, integrate, normalize {len(out)} channels: "
+        f"ObsPy's to {diff:.0e}"
+    )
 
 
 def _check_patches(data: _Data) -> str:
@@ -234,12 +232,13 @@ def _check_response(data: _Data) -> str:
     import seis
 
     inv = obspy.read_inventory()  # the inventory of ObsPy's example waveforms
-    out = seis.read().remove_response(inv, output="VEL", water_level=60)
-    ref = obspy.read().remove_response(inv, output="VEL", water_level=60)
-    diff = _relative_difference(out, ref)
+    options = dict(output="VEL", water_level=60)
+    out = seis.spool(obspy.read()).remove_response(inv, **options)
+    ref = obspy.read().remove_response(inv, **options)
+    diff = _relative_difference(out.to_obspy(), ref)
     _expect(diff < 1e-9, f"differs from ObsPy by {diff:.1e} (relative)")
-    peak = max(np.abs(tr.data).max() for tr in out)
-    return f"{len(out)} traces to m/s (peak {peak:.2g} m/s): ObsPy's to {diff:.0e}"
+    peak = max(np.abs(patch.data).max() for patch in out)
+    return f"{len(out)} channels to m/s (peak {peak:.2g} m/s): ObsPy's to {diff:.0e}"
 
 
 def _late_picks(catalog, seconds: float):
@@ -255,13 +254,11 @@ def _check_correlation(data: _Data) -> str:
     from seis import locate
 
     src = data.source
-    stream = src.stream.copy().filter(
-        "bandpass", freqmin=1.0, freqmax=15.0, zerophase=True
-    )
+    band = src.waveforms.pass_filter(time=(1.0, 15.0))
     # the second event's picks 50 ms late: the lags must take them back to
     # the true differential times (the example's events are tens of km apart)
     late = _late_picks(src.catalog, 0.05)
-    cc = wf.correlation_differential_times(late, stream, max_separation=100000.0)
+    cc = wf.correlation_differential_times(late, band, max_separation=100000.0)
     ct = locate.catalog_differential_times(src.catalog, max_separation=100000.0)
     key = ["event_id_1", "event_id_2", "network", "station", "phase"]
     both = cc.merge(ct, on=key, suffixes=("", "_true"))
@@ -279,10 +276,11 @@ def _check_cluster(data: _Data) -> str:
     import seis.waveform as wf
 
     src = data.source
-    vertical = src.stream.copy().select(channel="HHZ")
-    filtered = vertical.filter("bandpass", freqmin=1.0, freqmax=15.0, zerophase=True)
+    vertical = src.waveforms.select(seed_channel="HHZ")
     late = _late_picks(src.catalog, 0.05)
-    windows = wf.trim_to(filtered, late, pre=0.5, post=1.5)
+    windows = wf.trim_to(
+        vertical.pass_filter(time=(1.0, 15.0)), late, pre=0.5, post=1.5
+    )
     _expect(len(windows) == len(vertical), f"{len(windows)} of {len(vertical)} cut")
     clusters = wf.cluster(windows, max_lag=0.2)
     _expect(clusters.sizes["trace"] == len(windows), "a window is missing")
@@ -360,9 +358,9 @@ def _check_io(data: _Data) -> str:
 def _check_classic(data: _Data) -> str:
     from seis import pick
 
-    st, truth = data.onsets
-    trig = _pick_errors(pick.trigger(st, "recursive", on=3.5, off=1.5), truth)
-    baer = _pick_errors(pick.baer(st), truth)
+    patch, truth = data.onsets
+    trig = _pick_errors(pick.trigger(patch, "recursive", on=3.5, off=1.5), truth)
+    baer = _pick_errors(pick.baer(patch), truth)
     worst = max(trig.max(), baer.max())
     _expect(worst <= 0.05, f"a pick {worst:.2f} s from its onset")
     return f"STA/LTA and Baer: {len(truth)} onsets each, within {worst * 1000:.0f} ms"
@@ -371,8 +369,8 @@ def _check_classic(data: _Data) -> str:
 def _check_filterpicker(data: _Data) -> str:
     from seis import pick
 
-    st, truth = data.onsets
-    errors = _pick_errors(pick.filterpicker(st), truth)
+    patch, truth = data.onsets
+    errors = _pick_errors(pick.filterpicker(patch), truth)
     _expect(errors.max() <= 0.05, f"a pick {errors.max():.2f} s from its onset")
     return f"{len(truth)} onsets picked within {errors.max() * 1000:.0f} ms"
 
@@ -380,8 +378,8 @@ def _check_filterpicker(data: _Data) -> str:
 def _check_polarity(data: _Data) -> str:
     from seis import pick
 
-    st, truth = data.onsets
-    out = pick.polarity(st, truth.assign(polarity=None))
+    patch, truth = data.onsets
+    out = pick.polarity(patch, truth.assign(polarity=None))
     found = out.set_index("station").loc[truth["station"], "polarity"].tolist()
     _expect(
         found == truth["polarity"].tolist(),
@@ -672,7 +670,7 @@ def _check_spectra(data: _Data) -> str:
     from seis import source
 
     src = data.source
-    spec = source.spectra(src.catalog, src.stream)
+    spec = source.spectra(src.catalog, src.waveforms)
     fits = source.fit_spectra(src.catalog, src.inventory, src.model, spec)
     params = source.source_parameters(fits).set_index("event_id")
     truth = src.truth.set_index("event_id")
@@ -689,7 +687,7 @@ def _check_magnitudes(data: _Data) -> str:
     from seis import source
 
     src = data.source
-    wa = source.wood_anderson(src.stream)
+    wa = source.wood_anderson(src.waveforms)
     cat = source.local_magnitudes(src.catalog, src.inventory, wa)
     found = {
         str(e.resource_id): m.mag
@@ -705,8 +703,8 @@ def _check_magnitudes(data: _Data) -> str:
     step = float(np.diff(ml)[0])
     _expect(off < 1.0, f"ML {off:.2f} from Mw")
     _expect(0.5 < step < 2.0, f"ML grows by {step:.2f} for 1 unit of Mw")
-    peaks = source.peak_ground_motion(src.stream)["peak"].to_numpy()
-    true = np.array([np.abs(tr.data).max() for tr in src.stream])
+    peaks = source.peak_ground_motion(src.waveforms)["peak"].to_numpy()
+    true = np.concatenate([np.abs(p.data).max(axis=1) for p in src.waveforms])
     _expect(np.array_equal(peaks, true), "PGV is not the largest sample")
     d = ml - mw
     return (

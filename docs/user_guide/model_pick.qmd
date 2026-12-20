@@ -18,7 +18,7 @@ from seis import examples, pick
 
 # Synthetic 3-component records of 4 events at 10 stations, with known arrivals.
 data = examples.make_source(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
-st = data.stream
+st = data.waveforms.to_obspy()
 
 picks = pick.model_pick(st, "phasenet", p_threshold=0.1, s_threshold=0.1)
 picks[["time", "station", "phase_hint", "strength"]].head()

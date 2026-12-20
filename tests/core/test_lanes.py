@@ -8,11 +8,11 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
+from shared import source_example
 
 import seis
 from seis import source
 from seis.core import _lanes
-from seis.examples import make_source
 
 START = obspy.UTCDateTime("2024-01-01T00:00:00.123456")
 NS = 10**9
@@ -59,7 +59,7 @@ def network(n=40, dtype=np.float64, cls=obspy.Trace):
 
 
 STREAMS = {
-    "example": lambda: list(make_source(n_events=2, n_stations=4).stream),
+    "example": lambda: list(source_example(n_events=2, n_stations=4).stream),
     "counts": lambda: list(obspy.read()) + network(3, np.int32),
     "float32": lambda: network(3, np.float32),
     "big-endian": lambda: network(2, ">f4") + network(2, ">i4"),

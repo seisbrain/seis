@@ -28,7 +28,7 @@ from seis import examples
 
 # Synthetic 3-component records of 4 events at 10 stations, with known arrivals.
 data = examples.make_source(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
-st = data.stream
+st = data.waveforms.to_obspy()
 
 model = sbm.PhaseNet.from_pretrained("original")  # downloaded once
 picks = seisbench.pick(model, st, P_threshold=0.1, S_threshold=0.1)

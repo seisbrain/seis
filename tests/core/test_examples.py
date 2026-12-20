@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+import seis
 import seis.locate.growclust
 import seis.locate.hypodd
 import seis.locate.hypoinverse
@@ -10,6 +11,7 @@ import seis.locate.nonlinloc
 import seis.source.hash
 from seis import examples, source
 from seis.core import grid as G
+from seis.core import to_tables
 from seis.core.velocity import check_velocity_grid
 
 
@@ -126,14 +128,42 @@ def test_synthetic3d_has_a_laterally_varying_model():
     assert set(ex.differential_times["phase"]) == {"P", "S"}
 
 
-def test_example_waveforms_are_seis_waveforms():
-    """The example streams are seis's, whose methods return new objects."""
-    import seis
+def test_source_waveforms_are_a_patch_per_record():
+    """Three channels, labelled, in m/s, of every event at every station."""
+    rate = 99.98
+    data = examples.make_source(n_events=2, n_stations=3, sampling_rate=rate)
+    assert type(data.waveforms) is seis.Spool and len(data.waveforms) == 2 * 3
+    picks = to_tables(data.catalog).picks
+    origins = to_tables(data.catalog).origins.set_index("event_id")["time"]
+    for patch in data.waveforms:
+        assert patch.dims == ("channel", "time") and patch.shape == (3, int(80 * rate))
+        assert patch.attrs["data_units"] == "m/s"
+        assert patch.get_array("seed_channel").to_pylist() == ["HHZ", "HHN", "HHE"]
+        assert not patch.data.flags.writeable
+        (station,) = set(patch.get_array("station").to_pylist())
+        time = patch.get_array("time")
+        (event,) = origins.index[(origins >= time[0]) & (origins <= time[-1])]
+        assert time[0] == origins[event].to_datetime64() - np.timedelta64(20, "s")
+        assert float(1 / patch.get_coord("time").step_exact) == pytest.approx(rate)
+        of = picks[(picks["station"] == station) & (picks["event_id"] == event)]
+        s = of.set_index("phase_hint")["time"]["S"].to_datetime64()
+        # the S pulse is on the horizontals, at the S pick
+        _, n, e = np.abs(patch.data)
+        for horizontal in (n, e):
+            assert abs(time[horizontal.argmax()] - s) < np.timedelta64(300, "ms")
+            before = horizontal[time < s - np.timedelta64(100, "ms")]
+            assert before.max() < 0.1 * horizontal.max()
 
-    st = examples.make_source(n_events=1, n_stations=1).stream
-    ref, current = examples.make_dvv_pair(np.array([0.0]))
-    assert type(st) is seis.Stream and {type(tr) for tr in st} == {seis.Trace}
-    assert type(ref) is seis.Trace and type(current) is seis.Stream
-    before = st[0].data.copy()
-    assert st.detrend("constant") is not st
-    np.testing.assert_array_equal(st[0].data, before)
+
+def test_dvv_waveforms_are_patches_a_day_apart():
+    reference, current = examples.make_dvv_pair([0.0, 0.01], duration=10.0)
+    assert type(reference) is seis.Patch and type(current) is seis.Spool
+    same, faster = current
+    np.testing.assert_array_equal(same.data, reference.data)
+    assert not np.allclose(faster.data, reference.data)
+    for day, patch in enumerate((reference, same, faster)):
+        assert patch.shape == (1, 201)
+        time = patch.get_array("time")
+        assert time[0] == np.datetime64("2020-01-01") + np.timedelta64(day, "D")
+        assert time[-1] - time[0] == np.timedelta64(10, "s")
+        assert patch.to_obspy()[0].id == "XX.DVV..HHZ"

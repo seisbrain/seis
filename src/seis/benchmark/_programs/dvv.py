@@ -67,7 +67,7 @@ def setup(case, size):
     ref, cur = examples.make_dvv_pair(
         dvv=np.linspace(-0.01, 0.01, size), noise=0.2, duration=199.95, seed=1
     )
-    return ref.data, np.array([t.data for t in cur]), PARAMS[case]
+    return ref.data[0], np.concatenate([p.data for p in cur]), PARAMS[case]
 
 
 def run_seis(case, inputs, threads):

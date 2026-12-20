@@ -365,8 +365,7 @@ dependencies = [
 [[package]]
 name = "dasrust"
 version = "0.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ab999f4697edd929662d86305ae2b0453c46eab3b8003ab2ecc3b3deadbbe97"
+source = "git+https://github.com/DASDAE/dasrust?rev=3599c5b05756d60d22a350f8ea365d46e498f772#3599c5b05756d60d22a350f8ea365d46e498f772"
 dependencies = [
  "arrow-buffer",
  "dasrust-core",
@@ -377,8 +376,7 @@ dependencies = [
 [[package]]
 name = "dasrust-core"
 version = "0.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cf4f59b32ad00aeb3b2edf2f212c2056d714e2c59ac3ea3711730701a64893c"
+source = "git+https://github.com/DASDAE/dasrust?rev=3599c5b05756d60d22a350f8ea365d46e498f772#3599c5b05756d60d22a350f8ea365d46e498f772"
 dependencies = [
  "arrow-array",
  "arrow-buffer",

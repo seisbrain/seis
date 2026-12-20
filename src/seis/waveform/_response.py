@@ -17,12 +17,8 @@ from obspy.core.inventory import PolynomialResponseStage, Response
 
 from seis._seis import response as _rs
 from seis.exceptions import _Unrecognised
-from seis.inventory._compile import (
-    compile_any,
-    resolve,
-    warn,
-    warn_diagnostics,
-)
+from seis.inventory._compile import compile_any, resolve
+from seis.inventory._diagnostics import warn, warn_diagnostics
 from seis.inventory._inventory import RustResponse
 from seis.waveform import _core
 

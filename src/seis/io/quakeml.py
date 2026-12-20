@@ -27,8 +27,7 @@ from seis._seis import quakeml as _q
 from seis.core import _objects
 from seis.core._keys import is_event, is_obspy
 from seis.core._objects import kit, paused_gc
-from seis.core._utc import parse_utc
-from seis.core.times import ExactTime, _scalar_ns
+from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
 from seis.io._source import Source, open_source, write_bytes
 
@@ -86,12 +85,10 @@ def _plane(text: str):
 
 
 def _time(text: str) -> ExactTime | None:
-    try:
-        ns = _scalar_ns(parse_utc(text))
-    except ValueError:
+    ns = text_ns(text)
+    if ns is None:
         _not_converted(text, "<class 'obspy.core.utcdatetime.UTCDateTime'>")
         return None
-    assert ns is not None
     return ExactTime(ns)
 
 

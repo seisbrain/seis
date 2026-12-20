@@ -78,6 +78,25 @@ class TestSamePicks:
         self.check(name, st, path)
 
 
+@pytest.mark.parametrize("rate", [99.98, 66.7])
+def test_a_recording_in_a_file(rate, tmp_path):
+    """Its records, whose starts are written to the microsecond, are one
+    recording: a picker does not start anew at each."""
+    st = obspy.Stream(
+        trace("HH" + c, (x * 1000).astype(np.int32), rate=rate)
+        for c, x in zip("ZNE", three_component(3), strict=True)
+    )
+    path = tmp_path / "a.mseed"
+    st.write(path, "MSEED", reclen=512)
+    read = obspy.read(path)
+    picks = pick.trigger(read).assign(phase_hint="P", polarity=None)
+    for function in PICKERS.values():
+        got, want = function(path, picks), function(read, picks)
+        assert len(got) == len(want) > 0
+        assert ((got["time"] - want["time"]).abs() <= pd.Timedelta("2us")).all()
+        same_table(got.assign(time=0, end_time=0), want.assign(time=0, end_time=0))
+
+
 class TestCharacteristic:
     X = np.stack([onset_signal(1, n=2000, at=1500), onset_signal(2, n=2000, at=900)])
 

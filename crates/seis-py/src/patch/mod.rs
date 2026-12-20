@@ -10,9 +10,12 @@
 //! number of threads seis's would have.
 
 mod engine;
-mod lanes;
+mod join;
 mod spool;
 mod values;
+
+// What functions take waveforms as (`seis.core._lanes`).
+mod lanes;
 
 use std::sync::Once;
 

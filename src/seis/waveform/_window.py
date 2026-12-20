@@ -16,6 +16,7 @@ import pandas as pd
 import xarray as xr
 
 from seis._patch import Patch, Spool, get_coord
+from seis._patch._convert import WINDOW
 from seis._seis import patch as _patch
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
@@ -195,8 +196,9 @@ def cluster(
         `seis.Patch` or `seis.Spool` (anything `seis.spool()` reads), such as
         the windows of `trim_to()`. A trace with gaps is split at them.
         Each trace's times count from its origin: its coordinate
-        ``reference_time`` (the pick a window was cut around, say), else
-        its start time; so windows of different events, cut around their
+        ``reference_time`` (the pick a window was cut around, say;
+        ``stats.window.reference_time`` of an ObsPy trace), else its start
+        time; so windows of different events, cut around their
         picks, are compared pick to pick. Measured as given: filter them
         first.
     max_lag : float, default 1.0
@@ -449,7 +451,7 @@ def _check_clustering(lanes: _lanes.Lanes, ds: xr.Dataset) -> None:
         )
     ids = ds["seed_id"].values
     starts = ds["starttime"].values.astype("datetime64[ns]")
-    rate = ds.attrs.get("sampling_rate")
+    rate = ds.attrs.get("sampling_rate", np.nan)
     for k, (name, start) in enumerate(
         zip(lanes.ids, lanes.start.view("datetime64[ns]"), strict=True)
     ):
@@ -459,7 +461,7 @@ def _check_clustering(lanes: _lanes.Lanes, ds: xr.Dataset) -> None:
                 f"trace {k} is {ids[k]} starting {starts[k]}: pass the stream "
                 "that was clustered"
             )
-        if lanes.rate[k] != rate:
+        if not _lanes.same_rate(lanes.rate[k], rate):
             raise ValueError(
                 f"trace {k} ({name}) has {lanes.rate[k]} Hz but the clustering "
                 f"{rate} Hz: pass the stream that was clustered"
@@ -470,8 +472,10 @@ def _check_clustering(lanes: _lanes.Lanes, ds: xr.Dataset) -> None:
         raise ValueError("the clustering has time shifts that are not finite")
 
 
-#: The coordinates `trim_to()` gives a window.
-_LABELS = frozenset({"reference_time", "offset", "event_id", "pick_id", "cluster"})
+#: The coordinates `trim_to()` gives a window cut at a pick, or from a
+#: clustering: a patch with others of these names has them of its own.
+_AT_PICK = frozenset(WINDOW[:4])
+_OF_CLUSTER = frozenset({*WINDOW[:2], "cluster"})
 
 
 def _window(
@@ -494,14 +498,18 @@ def _window(
     cut = lanes.cut(k, first, count)
     coords = {name: (cut.coords.dim_map[name], c) for name, c in cut.coords.items()}
     (dim,) = [d for d in cut.dims if d != "time"]
-    # (a window of a window takes new ones; `offset` is also a name for the
-    # distance from a source, and an attr goes before a coordinate in
-    # `Spool.select()`)
-    own = {dim, *cut.attrs} | (set() if "reference_time" in coords else coords.keys())
-    if taken := own & _LABELS:
+    # (a window of a window takes new ones, as does a trace, whose labels are
+    # those of its `stats.window`; `offset` is also a name for the distance
+    # from a source, and an attr goes before a coordinate in `Spool.select()`)
+    cut_before = lanes.of_traces or any(
+        w <= coords.keys() for w in (_AT_PICK, _OF_CLUSTER)
+    )
+    own = {dim, *cut.attrs} | (set() if cut_before else coords.keys())
+    if taken := sorted(own.intersection(WINDOW)):
         raise ValueError(
-            f"stream: {lanes.ids[k]} has its own {sorted(taken)[0]!r}, a name that "
-            "windows keep for where they were cut; rename it first"
+            f"stream: {lanes.ids[k]} has its own {taken[0]!r}, a name that windows "
+            "keep for where they were cut; give it another name in a new patch, "
+            "seis.Patch(patch.data, coords, patch.dims, attrs)"
         )
     labels = {
         "reference_time": np.array([ref_ns], dtype="datetime64[ns]"),
@@ -569,8 +577,12 @@ def trim_to(
         ``offset`` (s, the window's start minus ``reference - pre``: the
         rounding to the sample grid, within half a sample), and ``pick_id``
         and ``event_id`` for picks or ``cluster`` for a clustering:
-        ``windows.select(event_id=...)`` takes those of one event. Windows
-        of windows keep the labels they had, with new times.
+        ``windows.select(event_id=...)`` takes those of one event,
+        ``windows.select(cluster=(0, 0))`` those of one cluster (a number is
+        chosen by a range). Windows of windows keep the labels they had,
+        with new times. `seis.Spool.to_obspy()` puts the labels in
+        ``stats.window``, where the functions of seis find them in an ObsPy
+        stream.
 
     Raises
     ------
@@ -579,8 +591,9 @@ def trim_to(
     ValueError
         A phase other than P or S, a pick table without the columns, a
         clustering of other traces (or not a clustering), ``pre``/``post``
-        not finite or summing to less than 0, or a patch with a dimension,
-        coordinate or attr of its own under one of the names above.
+        not finite or summing to less than 0, a patch with a dimension,
+        coordinate or attr of its own under one of the names above, or
+        picks on a patch in which several channels have the pick's codes.
 
     Warns
     -----
@@ -665,6 +678,7 @@ def trim_to(
             raise ValueError(f"phase must be 'P' or 'S', not {phase!r}")
         table = _pick_table(references, phase)
         chosen, ambiguous = _match(lanes, table)
+        lanes.check_codes(np.flatnonzero(chosen >= 0))
         times = table["time"].to_numpy()
         picks, events = (table[c].to_numpy() for c in ("resource_id", "event_id"))
         for k in np.flatnonzero(chosen >= 0).tolist():

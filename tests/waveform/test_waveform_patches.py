@@ -12,11 +12,14 @@ import xarray as xr
 import seis
 import seis.waveform as wf
 from seis import examples
+from seis.core import _lanes
 from seis.examples import make_source
-from seis.warnings import MissingWindowWarning
+from seis.warnings import DvvFailedWarning, MissingWindowWarning
+from seis.waveform import _xcorr
 
 SOURCE = make_source(n_events=3, n_stations=4)
 T0 = obspy.UTCDateTime("2024-01-01")
+T0_NS = np.datetime64(T0.ns, "ns")
 LAGS = {"lag_window": (10.0, 60.0), "zero_lag": "center"}
 BAND = {"freqmin": 0.5, "freqmax": 2.0}
 
@@ -227,7 +230,9 @@ class TestPatches:
     def patch(self, rows=2, dim="distance", **coords):
         time = seis.get_coord(start="2024-01-01", step=0.01, shape=800)
         attrs = {"station": "A", "channel": "HHZ", "data_units": "m/s"}
-        coords = {"time": time, dim: np.arange(float(rows)), **coords}
+        site = ((dim,), [f"{k:02d}" for k in range(rows)])
+        ruler = np.arange(float(rows))
+        coords = {"time": time, dim: ruler, "location": site, **coords}
         return seis.Patch(np.stack([self.X] * rows), coords, (dim, "time"), attrs)
 
     def test_windows_of_a_cable(self):
@@ -267,14 +272,18 @@ class TestPatches:
             {"offset": (("distance",), [10.0, 20.0])},
             {"cluster": (("distance",), [3, 4])},
             {"attrs": {"event_id": "mine"}},
+            {
+                "reference_time": (("distance",), np.zeros(2, "M8[ns]")),
+                "event_id": (("distance",), ["mine", "yours"]),
+            },
         ],
-        ids=["dimension", "coordinate", "of the other kind", "attr"],
+        ids=["dimension", "coordinate", "of the other kind", "attr", "two of them"],
     )
     def test_names_of_its_own(self, patch):
         """`offset` is often the distance from the source."""
         given = {name: v for name, v in patch.items() if name != "attrs"}
         patch = self.patch(**given).update_attrs(**patch.get("attrs", {}))
-        with pytest.raises(ValueError, match=r"\.A\.\.HHZ has its own '(off|clu|eve)"):
+        with pytest.raises(ValueError, match=r"\.00\.HHZ has its own '(off|clu|eve)"):
             wf.trim_to(patch, self.PICKS, pre=1, post=2)
 
     def test_coordinates_without_labels(self):
@@ -322,6 +331,105 @@ class TestPatches:
         patch = seis.Patch(np.ones((2, stats.npts)), coords, ("channel", "time"), attrs)
         with pytest.raises(ValueError, match="several channels of a patch"):
             wf.correlation_differential_times(catalog, patch, max_separation=1e6)
+        patch = self.patch(location=(("distance",), ["", ""]))
+        with pytest.raises(ValueError, match="several channels of a patch"):
+            wf.trim_to(patch, self.PICKS, pre=1, post=2)
+        # (a clustering says which)
+        assert len(wf.trim_to(patch, wf.cluster(patch), pre=0, post=2)) == 2
+
+
+LABELS = ("reference_time", "offset", "event_id", "pick_id", "cluster")
+
+
+class TestThroughObsPy:
+    """Windows keep where they were cut in ``stats.window``."""
+
+    def windows(self) -> tuple[seis.Spool, obspy.Stream]:
+        windows = wf.trim_to(SOURCE.stream, SOURCE.catalog, pre=1.0, post=2.0)
+        return windows, windows.to_obspy()
+
+    def test_there_and_back(self):
+        windows, _ = self.windows()
+        windows = wf.trim_to(windows, wf.cluster(windows), pre=0.5, post=1.5)
+        back = seis.Spool.from_obspy(windows.to_obspy())
+        for one, two in zip(windows, back, strict=True):
+            for name in LABELS:
+                assert one.get_coord(name) == two.get_coord(name), name
+        both = windows[0].to_obspy() + windows[1].to_obspy()
+        both[1].stats.starttime = both[0].stats.starttime
+        times = seis.Patch.from_obspy(both).get_array("reference_time")
+        want = [w.get_array("reference_time")[0] for w in windows[:2]]
+        assert times.tolist() == [t.astype("int64") for t in want]
+        del both[1].stats.window
+        with pytest.raises(ValueError, match="differ in window"):
+            seis.Patch.from_obspy(both)
+
+    def test_filtered_windows_count_from_their_picks(self):
+        windows, st = self.windows()
+        st.filter("bandpass", freqmin=1.0, freqmax=20.0, zerophase=True)
+        clusters = wf.cluster(st, max_lag=0.3)
+        picks = [w.get_array("reference_time")[0] for w in windows]
+        moved = clusters.reference_time.values - np.array(picks)
+        assert (np.abs(moved) <= np.timedelta64(300, "ms")).all()
+        # seis's own traces, and windows of windows
+        again = wf.trim_to(seis.Stream(st), clusters, pre=0.5, post=1.5)
+        assert len(again) == len(windows)
+
+    @pytest.mark.parametrize("window", ["hann", {"pre": 1.0}, None])
+    def test_other_windows(self, window):
+        tr = cable(1)[0]
+        tr.stats.window = window
+        assert wf.cluster(tr).reference_time.values[0] == T0_NS
+
+    def test_a_reference_time_of_the_user(self):
+        tr = cable(1)[0]
+        tr.stats.window = {"reference_time": str(T0 + 2), "event_id": None, "note": 1}
+        out = wf.cluster(tr)
+        assert out.reference_time.values[0] == T0_NS + np.timedelta64(2, "s")
+        [w] = wf.trim_to(tr, out, pre=1.0, post=2.0)
+        assert w.get_array("time")[0] == T0_NS + np.timedelta64(1, "s")
+
+    def test_reference_times_that_are_none(self):
+        for times in (np.array(["2024", "NaT"], "M8[ns]"), np.array([1.0, 2.0])):
+            patch = TestPatches().patch(reference_time=(("distance",), times))
+            assert "window" not in patch.to_obspy()[1].stats
+
+
+class TestRates:
+    """Rates that differ in their last digits are one rate."""
+
+    #: 33.3 Hz of SAC's spacing, as two readers give it.
+    RATES = (33.3000333, 33.30000003)
+
+    def test_dvv(self):
+        reference, [tr] = examples.make_dvv_pair(dvv=[0.002])
+        reference = trace(reference.data, rate=self.RATES[0])
+        current = [trace(tr.data, rate=rate) for rate in (*self.RATES, 33.301)]
+        with pytest.warns(DvvFailedWarning, match="1 of 3"):
+            table = wf.stretching(reference, current, lag_window=(5.0, 20.0), **BAND)
+        assert table["status"].tolist() == [0, 0, 6]
+        assert table["dvv"][0] == table["dvv"][1]
+
+    def test_differential_times(self, monkeypatch):
+        """Nothing is resampled."""
+        monkeypatch.setattr(_xcorr, "_at_rate", None)
+        near = obspy.Stream(
+            trace(tr.data, tr.id, 100.0 * (1 + 1e-9 * (k % 3)), tr.stats.starttime)
+            for k, tr in enumerate(SOURCE.stream)
+        )
+        want, got = (
+            wf.correlation_differential_times(SOURCE.catalog, st, max_separation=1e6)
+            for st in (SOURCE.stream, near)
+        )
+        assert len(want) == len(got) > 0
+        np.testing.assert_allclose(got["lag"], want["lag"], atol=1e-5)
+
+    def test_equal_rates(self):
+        """Each the lowest of those within the tolerance of it."""
+        rates = np.array([50.00005, 100.0, 50.0, 50.00012, 33.3])
+        want = [50.0, 100.0, 50.0, 50.00012, 33.3]
+        assert _lanes.equal_rates(rates).tolist() == want
+        assert _lanes.equal_rates(np.zeros(0)).size == 0
 
 
 def test_nothing_is_left():

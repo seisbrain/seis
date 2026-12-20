@@ -23,6 +23,23 @@ from seis.core._traces import split_traces
 from seis.core.select import NSLC
 
 
+def same_rate(rates: np.ndarray, rate: float) -> np.ndarray:
+    """Which of ``rates`` are ``rate``, but for their last digits (2e-6 of
+    it, 0.02 samples in 10,000): those differ from reader to reader, as
+    ObsPy rounds the sample spacing of SAC files."""
+    return np.abs(rates - rate) <= 2e-6 * rate
+
+
+def equal_rates(rates: np.ndarray) -> np.ndarray:
+    """``rates``, those that are one by `same_rate()` replaced by the lowest
+    of them."""
+    out = rates.copy()
+    for rate in np.unique(rates):
+        if rate in out:  # (else a lower one took its place)
+            out[(out > rate) & same_rate(out, rate)] = rate
+    return out
+
+
 class Lanes:
     """
     Lanes in the order of the spool, by position. Each column is a numpy
@@ -92,6 +109,11 @@ class Lanes:
                 return np.ascontiguousarray(block, dtype=np.float64)
         rows = map(self.samples, range(len(self)))
         return [np.ascontiguousarray(row, dtype=np.float64) for row in rows]
+
+    @property
+    def of_traces(self) -> bool:
+        """Whether the waveforms are ObsPy's traces."""
+        return isinstance(self._source, _Traces)
 
     def like(self, arrays, **attrs):
         """

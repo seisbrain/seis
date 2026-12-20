@@ -342,7 +342,9 @@ class Patch:
         dimension. The codes are read from the coordinates ``network``,
         ``station``, ``location`` and ``seed_channel`` along that
         dimension, else from the attrs of those names. The labels of a
-        ``distance`` dimension become ``stats.distance``, in metres.
+        ``distance`` dimension become ``stats.distance``, in metres. What
+        `seis.waveform.trim_to()` gave a window (``reference_time`` and the
+        labels with it) becomes ``stats.window``.
 
         Returns
         -------
@@ -372,6 +374,8 @@ class Patch:
             ``station``, ``location``, ``seed_channel`` and ``source_id``.
             Times are rounded to the nanosecond as ObsPy's are; those of
             files and of `seis.get_coord()` are rounded down, as DASCore's.
+            The labels of a window (``stats.window`` with a
+            ``reference_time``, as `to_obspy()` writes) are coordinates too.
             Other header fields are not kept, nor is the start of a trace
             without samples.
         """

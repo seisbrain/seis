@@ -140,7 +140,7 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
         )
     fs, npts = float(one.rate[0]), int(one.npts[0])
     start_lag = _start_lag(zero_lag, npts, fs)
-    match = (lanes.rate == fs) & (lanes.npts == npts)
+    match = _lanes.same_rate(lanes.rate, fs) & (lanes.npts == npts)
     data = np.reshape(lanes.take(match).data, (int(match.sum()), npts))
     out = _arrays(method, one.data[0], data, fs, start_lag, params, False)
     table = {

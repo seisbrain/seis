@@ -213,7 +213,7 @@ windows = wf.trim_to(st, picks, pre=2.0, post=6.0)
 windows[0]
 ```
 
-Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Traces without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWindowWarning`.
+Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. ObsPy's traces have them in `stats.window` (`windows.to_obspy()`). A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Traces without a pick in their time span, with picks of more than one event, or whose window reaches beyond their data are left out with one `MissingWindowWarning`.
 
 ### Cluster similar waveforms
 
@@ -244,6 +244,7 @@ With a clustering, each trace's reference time is its pick less its shift (`clus
 
 ```{python}
 lined_up = wf.trim_to(windows, clusters, pre=0.5, post=1.5)
+first = lined_up.select(cluster=(0, 0))  # those of cluster 0: a range of numbers
 
 
 def from_reference(window):

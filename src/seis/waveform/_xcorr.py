@@ -500,13 +500,13 @@ def _common_rates(lanes: _lanes.Lanes, times: np.ndarray, pairs: tuple):
     lanes at one sampling rate. ``pairs`` is ``(trace_1, index_1,
     trace_2, index_2, pick_1, pick_2)``: the lanes and the picks' sample
     positions (one column per component) and the picks (rows of
-    ``times``, ns). Where a pair's two rates differ, the faster lane is
-    resampled to the slower rate (`_at_rate()`) and the pick's sample
-    found again in it; the resampled samples follow those of the lanes in
-    the data returned.
+    ``times``, ns). Where a pair's two rates differ, by more than their last
+    digits (`_lanes.same_rate()`), the faster lane is resampled to the slower
+    rate (`_at_rate()`) and the pick's sample found again in it; the resampled
+    samples follow those of the lanes in the data returned.
     """
     data = list(lanes.data)
-    rates = lanes.rate.tolist()
+    rates = _lanes.equal_rates(lanes.rate).tolist()
     starts = lanes.start.tolist()
     trace_1, index_1, trace_2, index_2, pick_1, pick_2 = pairs
     trace_1, index_1, trace_2, index_2 = (

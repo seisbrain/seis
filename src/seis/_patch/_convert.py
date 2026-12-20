@@ -3,6 +3,7 @@ imported only here, where a conversion asks for them."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from fractions import Fraction
 
 import numpy as np
@@ -18,6 +19,10 @@ _CODES = {
     "location": "location",
     "channel": "seed_channel",
 }
+
+#: What says where `seis.waveform.trim_to()` cut a window: the coordinates of
+#: a patch, and the entries of ``stats.window`` of a trace.
+WINDOW = ("reference_time", "offset", "event_id", "pick_id", "cluster")
 
 
 def import_dascore():
@@ -162,11 +167,23 @@ def to_obspy(patch):
                 raise ValueError(f"to_obspy: distance is in {coord.units}, no length")
             labels = labels * metres
         header[dim] = labels.tolist()
+    on = patch.coords.dim_map
+    names = [name for name in WINDOW if on.get(name) == tuple(others)]
+    if "reference_time" in names and _are_times(patch.coords["reference_time"]):
+        times, *labels = (patch.coords[name].values.tolist() for name in names)
+        times = [obspy.UTCDateTime(ns=ns) for ns in times]
+        windows = zip(times, *labels, strict=True)
+        header["window"] = [dict(zip(names, w, strict=True)) for w in windows]
     traces = []
     for k, row in enumerate(rows):
         own = {n: v[k] if isinstance(v, list) else v for n, v in header.items()}
         traces.append(obspy.Trace(data=np.array(row), header=own))
     return obspy.Stream(traces)
+
+
+def _are_times(coord: Coord) -> bool:
+    """Whether every label is a time."""
+    return coord.dtype.kind == "M" and not np.isnat(coord.values).any()
 
 
 def from_obspy(cls, obj):
@@ -212,6 +229,11 @@ def from_obspy(cls, obj):
     }
     for code, name in _CODES.items():
         coords[name] = ("channel", [trace.stats[code] for trace in traces])
+    windows = [_window(trace.stats) for trace in traces]
+    for name in windows[0]:
+        labels = np.array([window[name] for window in windows])
+        units = "s" if name == "offset" else None
+        coords[name] = ("channel", get_coord(labels, units=units))
     # as the miniSEED reader tags a patch
     tag = ".".join((first.network, first.location, first.channel))
     return cls(data, coords, ("channel", "time"), {"tag": tag})
@@ -225,7 +247,19 @@ def _shared(trace) -> dict:
         "sampling_rate": trace.stats.sampling_rate,
         "npts": trace.stats.npts,
         "dtype": trace.data.dtype,
+        "window": list(_window(trace.stats)),
     }
+
+
+def _window(stats) -> dict:
+    """The labels of a window `to_obspy()` (or the user) put in
+    ``stats.window``; of another trace none."""
+    window = stats.get("window")
+    if not isinstance(window, Mapping) or "reference_time" not in window:
+        return {}
+    ns = import_obspy().UTCDateTime(window["reference_time"]).ns
+    labels = {n: window[n] for n in WINDOW if window.get(n) is not None}
+    return labels | {"reference_time": np.datetime64(ns, "ns")}
 
 
 def _source_id(stats) -> str:

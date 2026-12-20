@@ -101,5 +101,5 @@ full = greens.qseis.compute(
     model, source_depths=[8000.0], distances=np.arange(250.0, 10001.0, 250.0),
     sampling_rate=10.0, duration=15.0,
 )
-greens.seismograms(full, event, stations, quantity="velocity")
+greens.seismograms(full, event, stations, quantity="velocity")[0]
 ```

@@ -14,6 +14,7 @@ import pandas as pd
 import xarray as xr
 from obspy.core.event import Event
 
+from seis._patch import Patch, Spool, get_coord
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._params import Defaults
@@ -41,7 +42,8 @@ DEFAULTS = Defaults(
 """The defaults of `seismograms` and `seismograms_arrays` keywords left None."""
 
 _SLOTS = {name: i for i, name in enumerate(MOMENT_COMPONENTS + FORCE_COMPONENTS)}
-_QUANTITIES = ("displacement", "velocity", "acceleration")
+#: The quantities, and the units of each.
+_QUANTITIES = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
 _ELEMENTS = TENSOR_ELEMENTS + FORCE_ELEMENTS
 
 
@@ -54,10 +56,10 @@ def _greens():
     return greens
 
 
-def _option(name: str, value, allowed: tuple) -> str:
+def _option(name: str, value, allowed) -> str:
     value = DEFAULTS[name] if value is None else value
     if value not in allowed:
-        raise ValueError(f"{name} must be one of {allowed}, not {value!r}")
+        raise ValueError(f"{name} must be one of {tuple(allowed)}, not {value!r}")
     return value
 
 
@@ -557,7 +559,7 @@ def seismograms(
     receiver_depth: float | None = None,
     datum: float | None = None,
     channel_prefix: str | None = None,
-):
+) -> Spool:
     """
     Compute synthetic seismograms from a layered store.
 
@@ -614,9 +616,14 @@ def seismograms(
 
     Returns
     -------
-    seis.Stream
-        Three traces per station, from the earliest first sample of the
-        contributions; after the window the static value holds.
+    seis.Spool
+        A ``(channel, time)`` patch per station, its channels the three
+        components, from the earliest first sample of the contributions;
+        after the window the static value holds. The codes are the
+        coordinates ``network``, ``station``, ``location`` and
+        ``seed_channel`` (``spool.select(station="A",
+        seed_channel="*Z")``), and the quantity and its units the attrs
+        ``data_type`` and ``data_units``.
 
     Raises
     ------
@@ -652,11 +659,9 @@ def seismograms(
         {"network": ["XX"], "station": ["A"], "latitude": [0.05],
          "longitude": [0.0], "elevation": [0.0]}
     )
-    st = greens.seismograms(store, src, stations, quantity="velocity")
+    spool = greens.seismograms(store, src, stations, quantity="velocity")
     ```
     """
-    from seis.waveform import Stream, Trace
-
     quantity = _option("quantity", quantity, _QUANTITIES)
     components = _option("components", components, ("ZNE", "ZRT"))
     interpolation = _option("interpolation", interpolation, ("linear", "nearest"))
@@ -691,22 +696,31 @@ def seismograms(
         sampling_rate=sampling_rate,
         interpolation=interpolation,
     )
-    traces = []
-    for g in range(nr):
-        row = table.iloc[g]
-        start = reference + float(out["start"][g])
-        for c, name in enumerate(components):
-            data = np.ascontiguousarray(out["data"][g, c, : out["n"][g]])
-            header = {
-                "network": row["network"],
-                "station": row["station"],
-                "location": row["location"],
-                "channel": f"{prefix}{name}",
-                "starttime": start,
-                "sampling_rate": out["sampling_rate"],
-            }
-            traces.append(Trace(data=data, header=header))
-    return Stream(traces)
+    attrs = {"data_units": _QUANTITIES[quantity], "data_type": quantity}
+    codes = table[["network", "station", "location"]].to_dict("records")
+    channels = [prefix + name for name in components]
+    return Spool(
+        _channels(
+            out["data"][g, :, :n],
+            reference + float(out["start"][g]),
+            1.0 / out["sampling_rate"],
+            {name: [code] * len(channels) for name, code in codes[g].items()}
+            | {"seed_channel": channels},
+            attrs,
+        )
+        for g, n in enumerate(out["n"])
+    )
+
+
+def _channels(data: np.ndarray, start, dt: float, labels: dict, attrs: dict) -> Patch:
+    """A patch of channels, the rows of ``data``, sampled every ``dt`` s from
+    the time ``start``; ``labels``: the coordinates along them."""
+    coords = {
+        "channel": np.arange(len(data)),
+        "time": get_coord(start=start, step=dt, shape=data.shape[-1]),
+        **{name: ("channel", values) for name, values in labels.items()},
+    }
+    return Patch(data, coords, ("channel", "time"), attrs)
 
 
 def _array(value, name: str, n: int | None = None) -> np.ndarray:
@@ -1170,10 +1184,8 @@ def point_traces(
     receiver_depth,
     interpolation,
     sampling_rate,
-):
+) -> Patch:
     """`Store.traces()`."""
-    from seis.waveform import Stream, Trace
-
     method = _option("interpolation", interpolation, ("linear", "nearest"))
     if receiver_depth is None:
         depths = np.unique(store._index[["receiver_depth_min", "receiver_depth_max"]])
@@ -1189,12 +1201,5 @@ def point_traces(
     out = _greens().interpolate(sets, corner_set, corner_node, plan.weight, dt)
     names = MOMENT_COMPONENTS + FORCE_COMPONENTS
     start = obspy.UTCDateTime(0) + float(out["t0"])
-    return Stream(
-        [
-            Trace(
-                data=np.ascontiguousarray(out["data"][i]),
-                header={"channel": names[s], "starttime": start, "delta": dt},
-            )
-            for i, s in enumerate(out["slots"])
-        ]
-    )
+    labels = {"channel": [names[s] for s in out["slots"]]}
+    return _channels(out["data"], start, dt, labels, {"data_type": "displacement"})

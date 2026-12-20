@@ -7,7 +7,7 @@ import sys
 from collections.abc import Iterable, Iterator
 
 from seis._patch import _convert
-from seis._patch._patch import Patch
+from seis._patch._patch import Patch, _writer
 from seis._seis import patch as _bindings
 
 
@@ -151,6 +151,33 @@ class Spool:
                 f"yet; use spool.to_dascore().chunk({dim}={length!r})"
             )
         return Spool._of(self._raw.merge(dim))
+
+    def write(self, path, file_format: str, file_version=None, **options) -> None:
+        """
+        Write every patch to one miniSEED file, in order.
+
+        Each patch is read when it is written. A file that is there is
+        replaced, only once the new one is complete. SAC holds one channel a
+        file: see `seis.Patch.write()`.
+
+        Parameters
+        ----------
+        path : str or path
+            The file.
+        file_format : {"MSEED"}
+            The format.
+        file_version : int, optional
+            2 (the default) or 3.
+        **options
+            Those of `seis.Patch.write()`.
+
+        Examples
+        --------
+        ```python
+        spool.write("days.mseed", "MSEED")
+        ```
+        """
+        self._raw.write(path, _writer(file_format, file_version, options))
 
     def to_dascore(self):
         """

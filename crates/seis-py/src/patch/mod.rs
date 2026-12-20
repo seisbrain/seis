@@ -14,7 +14,9 @@ mod join;
 mod process;
 mod spool;
 mod values;
+mod write;
 
+use std::path::PathBuf;
 use std::sync::Once;
 
 use dasrust::{Attrs, Coord, Error, Patch, Value, coordinate};
@@ -26,6 +28,7 @@ use pyo3::types::{PyDict, PyString, PyTuple};
 use crate::common::{Strings, detach_serial, functions, value_error, wanted_threads};
 use process::PyStep;
 use values::{Scalar, epoch_ns, raised, scalar_in};
+use write::PyWriter;
 
 /// Coordinates of a patch: each name, the dimensions it lies along (None:
 /// it is a dimension) and its labels.
@@ -407,6 +410,10 @@ impl PyPatch {
         Ok(())
     }
 
+    fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
+        detach_serial(py, |_| writer.patch(&self.patch, &path)).map_err(raised)
+    }
+
     /// Whether the coordinates of the two are equal, as dascore compares
     /// them.
     fn same_coords(&self, py: Python<'_>, other: &PyPatch) -> PyResult<bool> {
@@ -440,6 +447,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;
     m.add_class::<PyStep>()?;
+    m.add_class::<PyWriter>()?;
     m.add_class::<spool::PySpool>()?;
     Ok(())
 }

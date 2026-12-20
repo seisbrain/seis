@@ -137,6 +137,8 @@ def channels(patch, what: str):
             f"{what}: the patch has dimensions {patch.dims}, not time and at most "
             "one other"
         )
+    if patch.dtype.kind == "c":
+        raise ValueError(f"{what}: the samples are complex")
     time = patch.get_coord("time")
     if time.step_exact is None and len(time) < 2:
         raise ValueError(

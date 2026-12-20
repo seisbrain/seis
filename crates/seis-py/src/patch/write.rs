@@ -1,0 +1,91 @@
+//! Patches written to files: a format of dasrust's with its options, read
+//! from Python.
+
+use std::path::Path;
+
+use dasrust::{Mseed, MseedEncoding, Patch, Result, Sac, Spool};
+use pyo3::prelude::*;
+
+use super::process::{choice, count};
+use crate::common::value_error;
+
+/// A format to write, and how.
+#[pyclass(frozen, name = "Writer", module = "seis._seis.patch")]
+pub(super) enum PyWriter {
+    Mseed(Mseed),
+    Sac(Sac),
+}
+
+impl PyWriter {
+    /// One file; or for SAC in a folder, a file for each channel.
+    pub(super) fn patch(&self, patch: &Patch, path: &Path) -> Result<()> {
+        match self {
+            PyWriter::Mseed(options) => patch.write_mseed(path, options),
+            PyWriter::Sac(options) if path.is_dir() => {
+                patch.write_sac_files(path, options).map(drop)
+            }
+            PyWriter::Sac(options) => patch.write_sac(path, options),
+        }
+    }
+
+    /// One file of every patch; None where the format holds one channel.
+    pub(super) fn spool(&self, spool: &Spool, path: &Path) -> Option<Result<()>> {
+        match self {
+            PyWriter::Mseed(options) => Some(spool.write_mseed(path, options)),
+            PyWriter::Sac(_) => None,
+        }
+    }
+}
+
+/// A number that a byte holds.
+fn byte(name: &str, value: i64) -> PyResult<u8> {
+    u8::try_from(value).map_err(|_| value_error(format!("{name}: {value} is not 0 to 255")))
+}
+
+#[pymethods]
+impl PyWriter {
+    #[staticmethod]
+    #[pyo3(signature = (
+        version=None, *, encoding=None, record_length=None, publication_version=None,
+        round_times=false
+    ))]
+    fn mseed(
+        version: Option<i64>,
+        encoding: Option<&str>,
+        record_length: Option<i64>,
+        publication_version: Option<i64>,
+        round_times: bool,
+    ) -> PyResult<PyWriter> {
+        let mut options = Mseed::default().round_times(round_times);
+        if let Some(version) = version {
+            options = options.version(byte("file_version", version)?);
+        }
+        if let Some(encoding) = encoding {
+            let encodings = [
+                ("STEIM1", MseedEncoding::Steim1),
+                ("STEIM2", MseedEncoding::Steim2),
+                ("INT32", MseedEncoding::Int32),
+            ];
+            options = options.encoding(choice("encoding", encoding, &encodings)?);
+        }
+        if let Some(bytes) = record_length {
+            options = options.record_length(count("record_length", bytes)?);
+        }
+        if let Some(publication) = publication_version {
+            options = options.publication_version(byte("publication_version", publication)?);
+        }
+        Ok(PyWriter::Mseed(options))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (version=None, *, round_times=false, round_samples=false))]
+    fn sac(version: Option<i64>, round_times: bool, round_samples: bool) -> PyResult<PyWriter> {
+        let mut options = Sac::default()
+            .round_times(round_times)
+            .round_samples(round_samples);
+        if let Some(version) = version {
+            options = options.version(byte("file_version", version)?);
+        }
+        Ok(PyWriter::Sac(options))
+    }
+}

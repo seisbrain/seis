@@ -6,8 +6,8 @@ use std::ffi::{c_int, c_void};
 use std::sync::Arc;
 
 use dasrust::{
-    Coord, DType, Data, Element, End, Error, Kind, LabelKind, Num, Patch, Query, Range, Region,
-    Samples, Value,
+    Complex, Coord, DType, Data, Element, End, Error, Kind, LabelKind, Num, Patch, Query, Range,
+    Region, Samples, Value,
 };
 use numpy::datetime::{Datetime, Timedelta, units::Nanoseconds};
 use numpy::npyffi::{NpyTypes, PY_ARRAY_API, get_type_object};
@@ -37,7 +37,8 @@ pyo3::import_exception!(seis.exceptions, FormatError);
 macro_rules! typed {
     ($dtype:expr, $t:ident => $body:expr, else $e:expr) => {{
         let dtype: &DType = $dtype;
-        typed!(@ dtype, $t, $body, $e; f64, f32, i64, i32, i16, i8, u64, u32, u16, u8)
+        typed!(@ dtype, $t, $body, $e;
+            f64, f32, i64, i32, i16, i8, u64, u32, u16, u8, Complex<f64>, Complex<f32>)
     }};
     (@ $d:ident, $t:ident, $body:expr, $e:expr; $($x:ty),*) => {
         $( if *$d == <$x as Element>::dtype() { type $t = $x; $body } else )* { $e }
@@ -232,8 +233,8 @@ pub(super) fn data_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<Data> {
     let refuse = || {
         let shown = descr.to_string();
         value_error(format!(
-            "data: dtype {shown} is not supported; use float32, float64 or an integer type in \
-             native byte order"
+            "data: dtype {shown} is not supported; use float32, float64, an integer type, \
+             complex64 or complex128 in native byte order"
         ))
     };
     match &name[..] {
@@ -247,6 +248,8 @@ pub(super) fn data_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<Data> {
         "<u4" => lying::<u32>(array),
         "<u2" => lying::<u16>(array),
         "|u1" => lying::<u8>(array),
+        "<c16" => lying::<Complex<f64>>(array),
+        "<c8" => lying::<Complex<f32>>(array),
         _ => Err(refuse()),
     }
 }

@@ -325,6 +325,28 @@ def _labels(data):
     return array.astype("m8[ns]") if array.dtype.kind == "m" else array
 
 
+def _positions(name: str, values) -> np.ndarray:
+    """
+    Positions along dimension `name` as the bindings take them: int64 or
+    float64, which are seconds along times, or times of nanoseconds.
+    """
+    if isinstance(values, Coord):
+        values = values.values
+    if np.ndim(values) == 0:
+        values = [values]
+    labels = _labels(values)
+    if not isinstance(labels, np.ndarray):
+        from seis.core.times import to_datetime64
+
+        labels = to_datetime64(labels)
+    kind = labels.dtype.kind
+    if labels.ndim != 1 or kind not in "iufmM":
+        raise ValueError(f"{name}: the positions are not a list of numbers or times")
+    if kind != "i" and not np.isfinite(labels).all():
+        raise ValueError(f"{name}: a position is missing or not finite")
+    return labels if kind in "mM" else labels.astype("f8" if kind == "f" else "i8")
+
+
 def _named(coords, dims: tuple[str, ...], shape: tuple[int, ...]) -> list:
     """
     The coordinates ``coords`` gives as the bindings take them: each name,

@@ -3,9 +3,12 @@
 //! one can run on many patches, on the engine's threads.
 
 use dasrust::{
-    Amount, Band, Detrend, Differentiate, Dims, Edges, Integrate, Norm, Normalize, PassFilter,
-    Patch, Result, Taper, Trend, Window,
+    Amount, Antialias, Band, Correlate, Decimate, Detrend, Dft, Differentiate, Dims, Edges,
+    Integrate, LabelKind, Labels, Norm, Normalize, PassFilter, Patch, Resample, Result, Sources,
+    Stalta, Stft, Taper, Trend, Window,
 };
+use numpy::PyReadonlyArray1;
+use numpy::datetime::{Datetime, Timedelta, units::Nanoseconds};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyEllipsis, PyString};
@@ -101,13 +104,13 @@ fn only<'py>(
 }
 
 /// A count of one or more.
-fn count(name: &str, value: i64) -> PyResult<usize> {
+pub(super) fn count(name: &str, value: i64) -> PyResult<usize> {
     let count = usize::try_from(value).ok().filter(|&n| n > 0);
     count.ok_or_else(|| value_error(format!("{name}: {value} is less than 1")))
 }
 
 /// What `name` names among `choices`.
-fn choice<T: Copy>(what: &str, name: &str, choices: &[(&str, T)]) -> PyResult<T> {
+pub(super) fn choice<T: Copy>(what: &str, name: &str, choices: &[(&str, T)]) -> PyResult<T> {
     let found = choices.iter().find(|(known, _)| *known == name);
     found.map(|(_, value)| *value).ok_or_else(|| {
         let known: Vec<String> = choices.iter().map(|(k, _)| format!("{k:?}")).collect();
@@ -126,6 +129,45 @@ fn along(dims: &Bound<'_, PyAny>) -> PyResult<Dims> {
     let one = dims.extract().map(Dims::One);
     one.or_else(|_| dims.extract().map(Dims::Each))
         .map_err(|_| PyTypeError::new_err(format!("dim: {dims} is no name, names or None")))
+}
+
+/// The positions of a numpy array of int64, float64 or times of nanoseconds,
+/// which is what Python gives; None for anything else.
+fn positions(values: &Bound<'_, PyAny>) -> Option<Labels> {
+    type Times<'py> = PyReadonlyArray1<'py, Datetime<Nanoseconds>>;
+    type Durations<'py> = PyReadonlyArray1<'py, Timedelta<Nanoseconds>>;
+    if let Ok(held) = values.extract::<PyReadonlyArray1<'_, f64>>() {
+        Some(Labels::Float(held.as_array().to_vec()))
+    } else if let Ok(held) = values.extract::<PyReadonlyArray1<'_, i64>>() {
+        Some(Labels::Int(held.as_array().to_vec()))
+    } else if let Ok(held) = values.extract::<Times<'_>>() {
+        let ns = held.as_array().mapv(i64::from).to_vec();
+        Some(Labels::Time(ns))
+    } else {
+        let held = values.extract::<Durations<'_>>().ok()?;
+        let ns = held.as_array().mapv(i64::from).to_vec();
+        Some(Labels::Duration(ns))
+    }
+}
+
+/// Positions along labels of this kind: seconds where those are times.
+fn along_times(labels: &Labels, kind: LabelKind) -> Result<Option<Labels>> {
+    let seconds: Vec<f64> = match labels {
+        Labels::Float(values) => values.clone(),
+        Labels::Int(values) => values.iter().map(|&n| n as f64).collect(),
+        _ => return Ok(None),
+    };
+    let ns = || {
+        seconds
+            .iter()
+            .map(|&x| engine::time_ns(x))
+            .collect::<Result<_>>()
+    };
+    Ok(match kind {
+        LabelKind::Time => Some(Labels::Time(ns()?)),
+        LabelKind::Duration => Some(Labels::Duration(ns()?)),
+        _ => None,
+    })
 }
 
 #[pymethods]
@@ -246,5 +288,135 @@ impl PyStep {
         let dims = along(dims)?;
         let options = Integrate::default().definite(definite);
         Ok(PyStep::new(move |p| p.integrate(dims.clone(), &options)))
+    }
+
+    #[staticmethod]
+    fn decimate(dims: &Bound<'_, PyDict>, filter: Option<&str>) -> PyResult<PyStep> {
+        let (dim, factor) = only("decimate", "time=4", dims)?;
+        let filters = [("iir", Antialias::Iir), ("fir", Antialias::Fir)];
+        let filter = filter.map(|name| choice("filter_type", name, &filters));
+        let options = Decimate::default().filter(filter.transpose()?);
+        let whole = (factor.extract())
+            .map_err(|_| value_error(format!("{dim}: {factor} is not a whole number")))?;
+        let factor = count(&dim, whole)?;
+        Ok(PyStep::new(move |p| p.decimate(&dim, factor, &options)))
+    }
+
+    #[staticmethod]
+    fn interpolate(dims: &Bound<'_, PyDict>) -> PyResult<PyStep> {
+        let (dim, at) = only("interpolate", "time=times", dims)?;
+        let at = positions(&at);
+        Ok(PyStep::new(move |p| {
+            let Some(at) = &at else {
+                return p.interpolate(&dim, None);
+            };
+            let times = along_times(at, p.coordinate(&dim)?.kind())?;
+            p.interpolate(&dim, Some(times.as_ref().unwrap_or(at)))
+        }))
+    }
+
+    #[staticmethod]
+    fn resample(dims: &Bound<'_, PyDict>, samples: bool) -> PyResult<PyStep> {
+        let (dim, to) = only("resample", "time=0.02", dims)?;
+        let to = amount(&dim, &to)?;
+        let options = Resample::default().samples(samples);
+        Ok(PyStep::new(move |p| p.resample(&dim, to.clone(), &options)))
+    }
+
+    #[staticmethod]
+    fn hilbert(dim: String) -> PyStep {
+        PyStep::new(move |p| p.hilbert(&dim))
+    }
+
+    #[staticmethod]
+    fn envelope(dim: String) -> PyStep {
+        PyStep::new(move |p| p.envelope(&dim))
+    }
+
+    #[staticmethod]
+    fn stalta(dims: &Bound<'_, PyDict>, samples: bool) -> PyResult<PyStep> {
+        let example = "time=(0.5, 10.0)";
+        let (dim, value) = only("stalta", example, dims)?;
+        let Some([Some(short), Some(long)]) = ends(&dim, &value)? else {
+            return Err(value_error(format!(
+                "{dim}: {value} is not a short and a long window, as {example}"
+            )));
+        };
+        let options = Stalta::default().samples(samples);
+        Ok(PyStep::new(move |p| {
+            p.stalta(&dim, (short.clone(), long.clone()), &options)
+        }))
+    }
+
+    #[staticmethod]
+    fn dft(dims: &Bound<'_, PyAny>, real: &Bound<'_, PyAny>, pad: bool) -> PyResult<PyStep> {
+        let dims = along(dims)?;
+        let options = Dft::default().pad(pad);
+        let options = match real.extract::<Option<bool>>() {
+            Ok(real) if real.unwrap_or(false) => options.real(),
+            Ok(_) => options,
+            Err(_) => options.real_along(&real.extract::<String>().map_err(|_| {
+                PyTypeError::new_err(format!("real: {real} is no dimension, True or False"))
+            })?),
+        };
+        Ok(PyStep::new(move |p| p.dft(dims.clone(), &options)))
+    }
+
+    #[staticmethod]
+    fn idft(dims: &Bound<'_, PyAny>) -> PyResult<PyStep> {
+        let dims = along(dims)?;
+        Ok(PyStep::new(move |p| p.idft(dims.clone())))
+    }
+
+    #[staticmethod]
+    fn stft(
+        dims: &Bound<'_, PyDict>,
+        taper: &str,
+        overlap: Option<&Bound<'_, PyAny>>,
+        samples: bool,
+        nfft: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<PyStep> {
+        let (dim, window) = only("stft", "time=10.0", dims)?;
+        let window = amount(&dim, &window)?;
+        let mut options = Stft::default()
+            .taper_window(choice("taper_window", taper, &Window::NAMED)?)
+            .samples(samples);
+        options = match overlap {
+            Some(overlap) => options.overlap(amount("overlap", overlap)?),
+            None => options.no_overlap(),
+        };
+        if let Some(nfft) = nfft {
+            options = options.nfft(amount("nfft", nfft)?);
+        }
+        Ok(PyStep::new(move |p| p.stft(&dim, window.clone(), &options)))
+    }
+
+    #[staticmethod]
+    fn istft() -> PyStep {
+        PyStep::new(|p| p.istft())
+    }
+
+    #[staticmethod]
+    fn correlate(
+        dims: &Bound<'_, PyDict>,
+        samples: bool,
+        lag_dim: Option<&str>,
+        normalize: bool,
+    ) -> PyResult<PyStep> {
+        let (dim, sources) = only("correlate", "distance=0.0", dims)?;
+        let sources = if sources.is_none() {
+            Sources::All
+        } else if let Some(labels) = positions(&sources) {
+            Sources::Each(labels)
+        } else {
+            Sources::One(amount(&dim, &sources)?)
+        };
+        let mut options = Correlate::default().samples(samples).normalize(normalize);
+        if let Some(lag_dim) = lag_dim {
+            options = options.lag_dim(lag_dim);
+        }
+        Ok(PyStep::new(move |p| {
+            p.correlate(&dim, sources.clone(), &options)
+        }))
     }
 }

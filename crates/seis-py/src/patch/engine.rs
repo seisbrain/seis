@@ -107,6 +107,17 @@ pub(super) fn nanoseconds(seconds: f64) -> Option<i64> {
     i64::try_from(ns.round()).ok()
 }
 
+/// As `nanoseconds`, refusing what is past them.
+pub(super) fn time_ns(seconds: f64) -> Result<i64> {
+    let past = || {
+        Error::coord(format!(
+            "{seconds} s lies outside the times that nanoseconds hold."
+        ))
+        .into()
+    };
+    nanoseconds(seconds).ok_or_else(past)
+}
+
 /// The terms of a grid in ticks (nanoseconds, for times): label k is
 /// `origin + (phase + k * num) // den`.
 pub(super) type Grid = (i128, i128, i128, i64, i128);

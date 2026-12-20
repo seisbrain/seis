@@ -8,6 +8,7 @@ use pyo3::types::PyDict;
 
 use super::join::joined;
 use super::values::{self, raised, unknown};
+use super::write::PyWriter;
 use super::{PyPatch, named, size_engine};
 use crate::common::{detach_serial, value_error};
 
@@ -100,6 +101,13 @@ impl PySpool {
             detach_serial(py, |_| self.0.select(&named(&queries)))
         };
         Ok(PySpool(out.map_err(raised)?))
+    }
+
+    fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
+        let written = detach_serial(py, |_| writer.spool(&self.0, &path));
+        let one = "file_format: a SAC file holds one channel; write each patch to a folder, as \
+                   patch.write(\"folder\", \"SAC\")";
+        written.ok_or_else(|| value_error(one))?.map_err(raised)
     }
 
     /// Patches of one dtype that follow one another along `dim` joined.

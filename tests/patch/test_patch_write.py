@@ -1,0 +1,151 @@
+"""Patches and spools written to miniSEED and SAC files."""
+
+from __future__ import annotations
+
+import numpy as np
+import obspy
+import pytest
+from patch_helpers import START, make_patch
+
+import seis
+
+CODES = ("network", "station", "location", "seed_channel")
+
+
+def whole(**kwargs) -> seis.Patch:
+    """Two stations of whole numbers, as int32."""
+    patch = make_patch(**kwargs)
+    return seis.Patch(
+        patch.data.astype("i4"), dict(patch.coords), patch.dims, dict(patch.attrs)
+    )
+
+
+def assert_holds(path, patch):
+    """ObsPy finds the samples, times and codes of the patch."""
+    expected = patch.to_obspy().sort()
+    found = obspy.read(path).sort()
+    assert len(found) == len(expected)
+    for a, b in zip(found, expected, strict=True):
+        assert a.id == b.id and a.stats.starttime == b.stats.starttime
+        assert a.stats.sampling_rate == b.stats.sampling_rate
+        np.testing.assert_array_equal(a.data, b.data)
+
+
+class TestMseed:
+    @pytest.mark.parametrize("make", [make_patch, whole])
+    def test_there_and_back(self, tmp_path, make):
+        path, patch = tmp_path / "a.mseed", make()
+        assert patch.write(path, "MSEED") is None
+        assert_holds(path, patch)
+        (back,) = seis.spool(path)
+        np.testing.assert_array_equal(back.data, patch.data)
+        assert back.dtype == patch.dtype
+        for name in ("time", *CODES):
+            assert back.coords[name] == patch.coords[name]
+
+    @pytest.mark.parametrize(
+        ("options", "encoding", "length"),
+        [
+            ({}, "STEIM2", 4096),
+            ({"encoding": "STEIM1", "record_length": 512}, "STEIM1", 512),
+            ({"encoding": "INT32"}, "INT32", 4096),
+        ],
+    )
+    def test_options(self, tmp_path, options, encoding, length):
+        path, patch = tmp_path / "a.mseed", whole()
+        patch.write(str(path), "mseed", **options)
+        assert_holds(path, patch)
+        stats = obspy.read(path)[0].stats.mseed
+        assert (stats.encoding, stats.record_length) == (encoding, length)
+
+    def test_version_3(self, tmp_path):
+        """Holds nanoseconds, which version 2 refuses unless rounded."""
+        path = tmp_path / "a.mseed"
+        patch = whole(start=START + np.timedelta64(1, "ns"))
+        with pytest.raises(ValueError, match="microsecond"):
+            patch.write(path, "MSEED")
+        assert not path.exists()
+        for version in (3, "3"):
+            patch.write(path, "MSEED", version, publication_version=4)
+            (back,) = seis.spool(path)
+            assert back.coords["time"] == patch.coords["time"]
+            assert back.attrs["mseed_publication_version"] == 4
+        patch.write(path, "MSEED", round_times=True)
+        assert seis.spool(path)[0].coords["time"] == whole().coords["time"]
+
+    def test_a_spool(self, tmp_path):
+        first, later = whole(), whole(start=START + np.timedelta64(1, "h"))
+        seis.Spool([first, later]).write(tmp_path / "a.mseed", "MSEED")
+        spool = seis.spool(tmp_path / "a.mseed")
+        assert [p.coords["time"] for p in spool] == [
+            p.coords["time"] for p in (first, later)
+        ]
+        # over the file it reads
+        spool.select(station="ANMO").write(tmp_path / "a.mseed", "MSEED")
+        back = seis.spool(tmp_path / "a.mseed")
+        assert [p.shape for p in back] == [(1, 100)] * 2
+        np.testing.assert_array_equal(back[1].data, later.data[:1])
+
+
+class TestSac:
+    def test_there_and_back(self, tmp_path):
+        path, patch = tmp_path / "a.sac", make_patch(stations=["ANMO"])
+        patch.write(path, "SAC")
+        assert_holds(path, patch)
+        (back,) = seis.spool(path)
+        np.testing.assert_array_equal(back.data.squeeze(), patch.data[0])
+
+    def test_a_folder(self, tmp_path):
+        """A file for each channel."""
+        patch = make_patch()
+        patch.write(tmp_path, "SAC")
+        names = [f"IU.{station}.00.BHZ.sac" for station in ("ANMO", "COLA")]
+        assert sorted(path.name for path in tmp_path.iterdir()) == names
+        assert_holds(tmp_path / "*.sac", patch)
+
+    def test_rounding(self, tmp_path):
+        path, patch = tmp_path / "a.sac", make_patch(stations=["ANMO"])
+        patch = patch.pass_filter(time=(1.0, 10.0))
+        double = seis.Patch(
+            patch.data.astype("f8") / 3, dict(patch.coords), patch.dims, {}
+        )
+        with pytest.raises(ValueError, match="float32"):
+            double.write(path, "SAC")
+        double.write(path, "SAC", 7, round_samples=True)
+        (back,) = seis.spool(path)
+        np.testing.assert_allclose(back.data.squeeze(), double.data[0], rtol=1e-6)
+
+
+class TestRefusals:
+    def test_formats_and_options(self, tmp_path):
+        path, patch = tmp_path / "a.mseed", whole()
+        with pytest.raises(ValueError, match="file_format: 'SEGY' is not one of MSEED"):
+            patch.write(path, "SEGY")
+        with pytest.raises(TypeError, match="reclen"):
+            patch.write(path, "MSEED", reclen=512)
+        with pytest.raises(TypeError, match="encoding"):
+            patch.write(path, "SAC", encoding="STEIM1")
+        for wrong in (
+            {"encoding": "STEIM3"},
+            {"record_length": 500},
+            {"record_length": -1},
+            {"publication_version": 256},
+            {"file_version": 4},
+            {"file_version": 300},
+        ):
+            with pytest.raises(
+                ValueError, match="|".join([*wrong, "version", "record"])
+            ):
+                patch.write(path, "MSEED", **wrong)
+        assert not path.exists()
+
+    def test_what_a_file_does_not_hold(self, tmp_path):
+        with pytest.raises(ValueError, match="one channel"):
+            make_patch().write(tmp_path / "a.sac", "SAC")
+        with pytest.raises(ValueError, match="write each patch to a folder"):
+            seis.Spool([make_patch()]).write(tmp_path, "SAC")
+        with pytest.raises(ValueError, match="long"):
+            make_patch(stations=["TOOLONG"]).write(tmp_path / "a.mseed", "MSEED")
+        with pytest.raises(FileNotFoundError):
+            make_patch().write(tmp_path / "missing" / "a.mseed", "MSEED")
+        assert not list(tmp_path.iterdir())

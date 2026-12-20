@@ -2,7 +2,7 @@
 title: "Inventories and instrument responses"
 ---
 
-`seis.read_inventory` reads FDSN StationXML fast into an ObsPy `Inventory`. `remove_response` and `remove_sensitivity` on `seis.Trace` and `seis.Stream`, and `seis.inventory.response_spectrum`, evaluate ObsPy `Response` objects [@krischer2015] fast, in parallel over a stream's traces. Background, validation and licence: [About instrument responses](../about/inventory.qmd).
+`seis.read_inventory` reads FDSN StationXML fast into an ObsPy `Inventory`. `remove_response` of `seis.Patch` and `seis.Spool`, and `seis.inventory.response_spectrum`, evaluate ObsPy `Response` objects [@krischer2015] fast, in parallel over the channels. Background, validation and licence: [About instrument responses](../about/inventory.qmd).
 
 ## Remove the instrument response
 
@@ -11,44 +11,40 @@ import obspy
 
 import seis
 
-st = seis.read()                 # ObsPy's example stream, as a seis Stream
+raw = seis.spool(obspy.read())    # ObsPy's example record, a patch for each trace
 inv = obspy.read_inventory()      # and its inventory
-out = st.remove_response(inv, output="VEL", water_level=60)
-print(type(out).__name__, out[0].data.dtype, f"peak {abs(out[0].data).max():.3g} m/s")
-print("input unchanged:", st[0].stats.get("processing") is None)
+out = raw.remove_response(inv, output="VEL", water_level=60)
+for patch in out:
+    print(patch.get_array("seed_channel")[0], f"peak {abs(patch.data).max():.3g}",
+          patch.attrs["data_units"])
 ```
 
-The arguments are ObsPy's. The result is a new stream with read-only data; the input and the inventory are never modified.
+The arguments are ObsPy's. A patch gives a patch and a spool a spool; the input and the inventory are never modified. `inventory` is an `Inventory`, a `Network` or a list of them; read a file first, with `seis.read_inventory(path)`.
 
-| `inventory` | |
-|---|---|
-| `Inventory`, `Network`, or a list of them | as in ObsPy |
-| `None` | each trace's `stats.response` |
-| a file name | `TypeError`: read it first with `seis.read_inventory(path)` |
+Every channel is checked before any is changed: channels without a matching response raise one `ValueError` that names them all.
 
-Every trace is checked before any is changed: traces without a matching response raise one `ValueError` naming every such channel.
+### Leave out records without a response
 
-### Leave out traces without a response
-
-A stream from a data centre often has channels the inventory lacks, or traces outside a channel's epoch. There is no option to skip them: select the traces first, so that what is left out is visible in your code.
+Data from a data centre often has channels the inventory lacks, or records outside a channel's epoch. There is no option to skip them: select the records first, so that what is left out is visible in your code.
 
 ```{python}
-extra = st[0].replace_stats(station="XYZ")  # a station the inventory lacks
-mixed = st + seis.Stream([extra])
+partial = inv.select(channel="EH[ZN]")  # an inventory that lacks a channel
 
 
-def has_response(tr):
-    """Whether the inventory has a response of the trace's channel at its start."""
-    s = tr.stats
-    found = inv.select(network=s.network, station=s.station, location=s.location,
-                       channel=s.channel, time=s.starttime)
+def has_response(patch):
+    """Whether the inventory has a response of the one channel of `patch` at its start."""
+    codes = [patch.get_array(name)[0].as_py()
+             for name in ("network", "station", "location", "seed_channel")]
+    start = obspy.UTCDateTime(str(patch.get_array("time")[0]))
+    found = partial.select(*codes, time=start)
     return any(cha.response is not None for net in found for sta in net for cha in sta)
 
 
-kept = seis.Stream([tr for tr in mixed if has_response(tr)])
-print(f"{len(mixed) - len(kept)} trace(s) left out:",
-      [tr.id for tr in mixed if not has_response(tr)])
-out = kept.remove_response(inv, output="VEL", water_level=60)
+# A patch of a file can hold several channels: one patch for each
+single = [patch.select(channel=(k, k)) for patch in raw for k in patch.get_array("channel")]
+kept = seis.Spool(patch for patch in single if has_response(patch))
+print(f"{len(single) - len(kept)} of {len(single)} records left out")
+out = kept.remove_response(partial, output="VEL", water_level=60)
 ```
 
 ## Read StationXML
@@ -104,7 +100,9 @@ print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 
 | ObsPy and evalresp | seis |
 |---|---|
-| `remove_response` changes the trace | returns a new one |
+| `remove_response` changes the trace | returns a new patch or spool |
+| `remove_sensitivity` | not on patches: `raw.to_obspy().remove_sensitivity(inv)` |
+| a response in `stats.response` | not kept in a patch: pass the inventory |
 | `extend`, `+=` and `+` add networks to the inventory | return a new inventory |
 | `output="DISP"` or `"ACC"` on a pressure, voltage or counts response integrates it as velocity | `ValueError`; use `output="DEF"` (`"VEL"` returns the response as it is) |
 | analog coefficient stages evaluated as digital filters; response-list phase with 360° spikes | evaluated correctly |
@@ -112,6 +110,6 @@ print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 | a warning per trace | one `seis.warnings.ResponseWarning` per kind and call |
 | changing a station's `site`, comments or equipment in a `select` result changes the inventory it came from | it does not (channels and responses are shared, as in ObsPy) |
 
-`legacy_obspy=True` runs ObsPy's own code. All differences: [About instrument responses](../about/inventory.qmd#differences-from-obspy).
+For ObsPy's own results, `raw.to_obspy().remove_response(inv)`. All differences: [About instrument responses](../about/inventory.qmd#differences-from-obspy).
 
 ## References

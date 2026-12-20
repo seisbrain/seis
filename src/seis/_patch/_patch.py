@@ -11,12 +11,15 @@ from seis._patch import _convert, _response, _write
 from seis._patch._coords import Coord, Coords, _named
 from seis._patch._processing import Processing
 from seis._seis import patch as _bindings
+from seis.citations import cite
+from seis.citations._bib import OBSPY
 
 #: The attrs two patches must share to be equal, as DASCore's; one that a
 #: patch lacks is empty. The units of the samples are compared as units.
 _COMPARED = ("data_type", "data_category", "acquisition_key", "tag")
 
 
+@cite(*OBSPY, "virtanen2020")
 class Patch(Processing):
     """
     An array of samples with the coordinates that label its dimensions.

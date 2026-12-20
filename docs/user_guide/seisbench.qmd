@@ -2,7 +2,7 @@
 title: "SeisBench's pickers"
 ---
 
-`seis.pick.seisbench` turns the picks, detections and probability traces of SeisBench's pretrained models [@woollam2022seisbench], such as PhaseNet [@zhu2019phasenet] and EQTransformer, into seis tables and streams: picks ready for association. SeisBench runs the models; seis only converts. PhaseNet and EQTransformer also run without SeisBench and PyTorch, with the same results: [Deep-learning pickers](model_pick.qmd). Background and licences: [About SeisBench](../about/seisbench.qmd).
+`seis.pick.seisbench` turns the picks, detections and probability traces of SeisBench's pretrained models [@woollam2022seisbench], such as PhaseNet [@zhu2019phasenet] and EQTransformer, into seis tables and patches: picks ready for association. SeisBench runs the models; seis only converts. PhaseNet and EQTransformer also run without SeisBench and PyTorch, with the same results: [Deep-learning pickers](model_pick.qmd). Background and licences: [About SeisBench](../about/seisbench.qmd).
 
 ## Install
 
@@ -14,7 +14,7 @@ The extra installs SeisBench and PyTorch. For a CPU-only PyTorch, install it fir
 
 ## Pick, associate and locate
 
-`pick(model, st)` runs `model.classify(st)` and returns a pick table, which goes straight to Octo and a locator. `st` is an ObsPy stream, a `seis.Patch`, a `seis.Spool` or the path of a file. Keywords go to SeisBench unchanged (here its pick thresholds). SeisBench resamples the stream to the model's `sampling_rate` and filters it only where the weights define a filter (`model.filter_args` and `model.filter_kwargs`, `None` for none), so check those before you decide whether to filter it yourself ([Instruments and missing components](#instruments)).
+`pick(model, waveforms)` runs `model.classify` and returns a pick table, which goes straight to Octo and a locator. The waveforms are a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or an ObsPy stream. Keywords go to SeisBench unchanged (here its pick thresholds). SeisBench resamples them to the model's `sampling_rate` and filters it only where the weights define a filter (`model.filter_args` and `model.filter_kwargs`, `None` for none), so check those before you decide whether to filter them yourself ([Instruments and missing components](#instruments)).
 
 The examples on this page need SeisBench and a model download, so the docs show the output of a run rather than run them.
 
@@ -28,10 +28,9 @@ from seis import examples
 
 # Synthetic 3-component records of 4 events at 10 stations, with known arrivals.
 data = examples.make_source(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
-st = data.stream
 
 model = sbm.PhaseNet.from_pretrained("original")  # downloaded once
-picks = seisbench.pick(model, st, P_threshold=0.1, S_threshold=0.1)
+picks = seisbench.pick(model, data.waveforms, P_threshold=0.1, S_threshold=0.1)
 picks[["time", "station", "phase_hint", "strength"]].head()
 ```
 
@@ -67,44 +66,49 @@ The table has the columns of the shared pick schema, as `seis.pick`'s tables do,
 
 ## Instruments and missing components {#instruments}
 
-SeisBench picks per instrument, the traces of one network, station and location code: a pick has no channel, and two location codes at one station (a borehole and a surface sensor, say) are two instruments, each with its own picks. By default (`strict=False`) a missing component is filled with zeros, so a vertical-only station (`EHZ`) still gets S picks, from its vertical record alone. Find those instruments, and pass `strict=True` to pick only where every component is recorded:
+SeisBench picks per instrument, the channels of one network, station and location code: a pick has no channel, and two location codes at one station (a borehole and a surface sensor, say) are two instruments, each with its own picks. By default (`strict=False`) a missing component is filled with zeros, so a vertical-only station (`EHZ`) still gets S picks, from its vertical record alone. Find those instruments, and pass `strict=True` to pick only where every component is recorded:
 
 ```python
 from collections import defaultdict
 
 components = defaultdict(set)
-for tr in st:
-    components[tr.stats.network, tr.stats.station, tr.stats.location].add(tr.stats.channel[-1])
+codes = ("network", "station", "location", "seed_channel")
+for patch in data.waveforms:
+    for *instrument, channel in zip(*(patch.get_array(c).to_pylist() for c in codes)):
+        components[tuple(instrument)].add(channel[-1])
 partial = {key for key, found in components.items() if len(found) < 3}
 
-picks = seisbench.pick(model, st, strict=True, P_threshold=0.1, S_threshold=0.1)
+picks = seisbench.pick(model, data.waveforms, strict=True, P_threshold=0.1, S_threshold=0.1)
 ```
 
 ## Plot the characteristic functions
 
-`characteristic(model, st)` runs `model.annotate(st)` and returns the model's probabilities: for a stream a seis Stream, one trace per instrument and output, else a `seis.Spool`, one patch per instrument and interval with a channel for each output (`seed_channel`). The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
+`characteristic(model, waveforms)` runs `model.annotate` and returns the model's probabilities: a `seis.Spool` with a patch for each instrument and interval and a channel for each output (`seed_channel`). An ObsPy stream gives a stream instead, with a trace for each output. The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
 
 ```python
-cf = seisbench.characteristic(model, st)
-print(cf.select(station="S000")[:3])
+cf = seisbench.characteristic(model, data.waveforms)
+print(cf.select(station="S000")[0])
 ```
 
 ```
-3 Trace(s) in Stream:
-XX.S000..PhaseNet_N | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z | 100.0 Hz, 7499 samples
-XX.S000..PhaseNet_P | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z | 100.0 Hz, 7499 samples
-XX.S000..PhaseNet_S | 2024-05-01T12:00:15.139474Z - 2024-05-01T12:01:30.119474Z | 100.0 Hz, 7499 samples
+<seis.Patch (channel: 3, time: 7499) float32>
+  channel: 3: 0, 1, 2
+  network: 3: XX, XX, XX
+  station: 3: S000, S000, S000
+  location: 3: , ,
+  seed_channel: 3: PhaseNet_N, PhaseNet_P, PhaseNet_S
+  time: 7499: 2024-05-01T12:00:15.139474049 to 2024-05-01T12:01:30.119474049, step 0.01 s
 ```
 
 ```python
 import matplotlib.pyplot as plt
 
-z = st.select(station="S003", channel="HHZ")[0]
+z = data.waveforms.select(station="S003", seed_channel="HHZ")[0]
 fig, (a, b) = plt.subplots(2, 1, sharex=True, figsize=(7, 3.5))
-a.plot(z.times(), z.data, lw=0.5, color="k")
+a.plot(z.get_array("time"), z.data[0], lw=0.5, color="k")
 for phase, color in (("P", "C0"), ("S", "C3")):
-    tr = cf.select(station="S003", channel=f"PhaseNet_{phase}")[0]
-    b.plot(tr.times() + (tr.stats.starttime - z.stats.starttime), tr.data, color=color, label=phase)
+    p = cf.select(station="S003", seed_channel=f"PhaseNet_{phase}")[0]
+    b.plot(p.get_array("time"), p.data[0], color=color, label=phase)
 # (axis labels, limits and the pick lines left out)
 ```
 
@@ -115,9 +119,7 @@ for phase, color in (("P", "C0"), ("S", "C3")):
 To keep SeisBench's own output, call the model and convert:
 
 ```python
-import seis.waveform as wf
-
-plain = wf.to_obspy(st)  # a seis Stream as ObsPy's, writable copies; SeisBench needs one
+plain = data.waveforms.to_obspy()  # SeisBench takes ObsPy's streams
 output = model.classify(plain)
 picks = seisbench.picks_table(output.picks)
 cf = seisbench.annotations(model.annotate(plain))

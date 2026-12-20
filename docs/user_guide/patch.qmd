@@ -148,6 +148,17 @@ Files are not joined with one another; `chunk(time=None)` does that. It joins pa
 
 Join one station at a time (`spool.select(station="ANMO").chunk(time=None)`): the patches of different stations with one channel code do not join.
 
+### Process every patch
+
+A spool has the processing methods of a patch, `tr` and `remove_response` among them. Each is applied to every patch by itself, several at once:
+
+```{python}
+band = spool.chunk(time=None).detrend("time").pass_filter(time=(1.0, 10.0))
+print(band)
+```
+
+Join files that follow one another first, as here: otherwise each file is detrended and filtered alone, with the effects of its own ends. The results are held in memory, so for more files than fit, work on one patch at a time: `for patch in spool:`.
+
 ## Write files
 
 ```{python}

@@ -365,6 +365,9 @@ def test_catalogs(kind):
     assert [len(c) for c in again["comments"]] == [2, 2]
     down = float(again["comments"][0][-1].split("p_down=")[1])
     assert down == pytest.approx(up, abs=1e-6)
+    # (so does the pick table of event tables, taken on its own)
+    table = pick.polarity(flipped, T.to_tables(noted).picks, overwrite=True)
+    assert table["comments"].tolist() == again["comments"].tolist()
     # The sign method writes no comment, and removes one under a polarity
     # it replaces.
     signed = T.to_tables(pick.polarity(st_, given, method="sign")).picks

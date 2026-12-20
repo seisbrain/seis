@@ -177,14 +177,67 @@ def test_rows_of_the_same_codes():
             ValueError, match=r"several channels .* codes XX\.S000\.\.HHN"
         ):
             FUNCTIONS[name](two)
+    # nor whose record gives the extremes that a window is judged by
+    far = [tr.replace_stats(starttime=tr.stats.starttime - 9000) for tr in (n, n)]
+    far = seis.Patch.from_obspy(obspy.Stream([far[0], far[1].normalize()]))
+    with pytest.raises(ValueError, match=r"several channels .* codes XX\.S000\.\.HHN"):
+        spectra([far, *seis.spool(dataset().stream)])
     # channels that are not asked for do not matter
     two = waveforms(z, n.replace_stats(channel="HHZ"), e)
     for name in ("horizontal_peaks", "local_magnitudes"):
         assert len(FUNCTIONS[name](two))
 
 
+def long_records() -> obspy.Stream:
+    """A record of both events for each channel, after one of no picked
+    station, with the records of S001 twice as long as the others'."""
+    d, out = dataset(), obspy.Stream()
+    for code in dict.fromkeys(tr.id for tr in d.stream):
+        first, second = (tr for tr in d.stream if tr.id == code)
+        rate = first.stats.sampling_rate
+        gap = round((second.stats.starttime - first.stats.starttime) * rate)
+        data = np.zeros(gap + second.stats.npts * (2 if ".S001." in code else 1))
+        data[: first.stats.npts] = first.data
+        data[gap : gap + second.stats.npts] = second.data
+        out += obspy.Trace(data, dict(first.stats, npts=len(data)))
+    other = out[0].copy()
+    other.stats.station = "FAR"
+    return obspy.Stream([other, *out])
+
+
+@pytest.mark.filterwarnings("ignore::seis.warnings.MissingWaveformWarning")
+def test_each_row_is_of_its_channel():
+    """What is measured on a channel does not depend on the others, and a
+    record that holds several events is measured for each."""
+    stream = long_records()
+    patches = [seis.Patch.from_obspy(stream[i : i + 3]) for i in range(1, 25, 3)]
+    given = seis.Spool([seis.Patch.from_obspy(stream[0]), *patches])
+    spec = spectra(given)
+    assert spec.sizes["spectrum"] == 2 * 8 * 4
+    amplitudes = magnitudes(given)
+    assert len(amplitudes) == 2 * 8 * 2
+    for tr in stream[1:]:
+        codes = dict(station=tr.stats.station, channel=tr.stats.channel)
+        alone = spectra(tr)
+        both = (spec.station == codes["station"]) & (spec.channel == codes["channel"])
+        assert both.sum() == 2
+        for name in ("signal", "noise", "weight", "snr"):
+            np.testing.assert_array_equal(
+                spec[name][both], alone[name][~alone.combined]
+            )
+        rows = amplitudes.query("station == @codes['station']")
+        rows = rows[rows["channel"] == codes["channel"]]
+        assert len(rows) == (0 if tr.stats.channel == "HHZ" else 2)
+        for when, value in zip(
+            rows["reference"], rows["generic_amplitude"], strict=True
+        ):
+            start = obspy.UTCDateTime(ns=when.value) - 1.0
+            window = tr.slice(start, start + 15.0)
+            assert value == pytest.approx(np.abs(window.data).max(), rel=1e-12)
+
+
 def test_only_the_records_used_are_read(tmp_path):
-    """The samples of a file are read for the channels of picked stations."""
+    """Of a file, the patches with a channel of a picked station are read."""
     d, path = dataset(), tmp_path / "a.mseed"
     other = [tr.replace_stats(station="FAR") for tr in d.stream]
     obspy.Stream([*d.stream, *other]).write(path, "MSEED")

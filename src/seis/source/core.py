@@ -1184,10 +1184,11 @@ def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:
     with one `ClippedWarning`; the groups renumbered.
     """
     used, extremes = {r["lane"] for r in rows}, {}
-    for channel in lanes.by_channel:
-        if not used.isdisjoint(channel):
-            both = _extremes(map(lanes.samples, channel))
-            extremes |= dict.fromkeys(channel, both)
+    channels = [c for c in lanes.by_channel if not used.isdisjoint(c)]
+    lanes.check_codes([k for channel in channels for k in channel])
+    for channel in channels:
+        both = _extremes(map(lanes.samples, channel))
+        extremes |= dict.fromkeys(channel, both)
     clipped, names = set(), []
     for r in rows:
         d, rate = lanes.samples(r["lane"]), lanes.rate[r["lane"]]

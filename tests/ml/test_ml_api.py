@@ -402,23 +402,27 @@ def test_the_last_samples_change_nothing(switching, monkeypatch, piece, rate, wh
 
     picks, detections, cf = find(n - whole)
     assert len(picks) > 100 and len(detections)
-    for tr in cf:
-        assert tr.stats.npts == round((n - whole) * 100 / rate)
+    for tr in cf:  # (2.5 s at each end are blinded)
+        assert tr.stats.npts == round((n - whole) * 100 / rate) - 500
     for more in range(1, whole):
         others = find(n - whole + more)
         same_rows(others[0], picks)
         same_rows(others[1], detections)
         for one, two in zip(others[2], cf, strict=True):
             np.testing.assert_array_equal(one.data, two.data)
-    # A whole number more: the same but for rounding, up to the last window.
-    others = find(n)
+    # A whole number more: the same but for rounding (which these weights make
+    # larger, see `switching`), up to the last window.
+    times = ["start_time", "end_time", "time"]
     end = pd.Timestamp(T0.datetime) + pd.Timedelta(seconds=560)
+    others = find(n)
     one, two = (p[p["end_time"] < end] for p in (others[0], picks))
-    same_rows(one.drop(columns="strength"), two.drop(columns="strength"))
-    np.testing.assert_allclose(one["strength"], two["strength"], rtol=0, atol=1e-5)
+    both = one.merge(two, on=["phase_hint", *times])
+    assert len(both) > 0.999 * max(len(one), len(two))
+    strengths = both["strength_x"], both["strength_y"]
+    np.testing.assert_allclose(*strengths, rtol=0, atol=2e-3)
     for one, two in zip(others[2], cf, strict=True):
         np.testing.assert_allclose(
-            one.data[:56_000], two.data[:56_000], rtol=0, atol=1e-5
+            one.data[:56_000], two.data[:56_000], rtol=0, atol=2e-3
         )
 
 
@@ -472,11 +476,12 @@ def test_clocks_that_drift(switching, monkeypatch, step, piece):
         got = model_pick(seis.Spool(files), "phasenet", **kw)
     assert len(got) > 0.9 * len(want)
     cf = model_characteristic(seis.Spool(all_drift), "phasenet", weights="synthetic")
-    whole = model_characteristic(seis.Spool(st), "phasenet", weights="synthetic")
+    whole = model_characteristic(seis.spool(st), "phasenet", weights="synthetic")
     [cf], [whole] = cf, whole
     assert cf.get_coord("time").step == np.timedelta64(step, "ns")
     late = cf.get_coord("time").min() - whole.get_coord("time").min()
-    assert abs(late) <= np.timedelta64(1, "us")
+    # (its first sample is the 250th: those before are blinded)
+    assert late == np.timedelta64(250 * (step - 10_000_000), "ns")
     np.testing.assert_array_equal(cf.data[:, :86_000], whole.data[:, :86_000])
 
 

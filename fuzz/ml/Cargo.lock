@@ -760,7 +760,6 @@ dependencies = [
  "prost",
  "rayon",
  "realfft",
- "seis-pick",
  "seis-waveform",
  "thiserror",
  "tract-onnx",
@@ -773,15 +772,6 @@ dependencies = [
  "libfuzzer-sys",
  "ndarray",
  "seis-ml",
-]
-
-[[package]]
-name = "seis-pick"
-version = "0.0.1"
-dependencies = [
- "libm",
- "rayon",
- "thiserror",
 ]
 
 [[package]]

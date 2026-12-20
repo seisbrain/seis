@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
 import io
 import os
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -44,6 +46,15 @@ class TestFolder:
         ]
         back = seis.spool(tmp_path / "IU.B.00.BHZ__2024-01-01T02-00-00.mseed")
         np.testing.assert_array_equal(back[0].data, patches[1].data)
+
+    def test_a_patch_of_times_alone(self, tmp_path):
+        """One channel, whose codes are attrs."""
+        patch = trace()
+        attrs = {"station": "A", "seed_channel": "BHZ"}
+        one = seis.Patch(patch.data[0], {"time": patch.coords["time"]}, "time", attrs)
+        (name,) = write([one], tmp_path, file_format="SAC")
+        (back,) = seis.spool(tmp_path / name)
+        np.testing.assert_array_equal(back.data.ravel(), one.data)
 
     def test_a_code_not_shared_is_left_out(self, tmp_path):
         patch = make_patch()  # (three stations)
@@ -318,6 +329,15 @@ class TestFreeMemory:
             )
         assert self.made(tmp_path, monkeypatch, "0::/user/job", files) == free
 
+    def test_a_group_out_of_sight(self, tmp_path, monkeypatch):
+        """Beside what a container shows, whose root is its own group."""
+        files = {
+            "sys/fs/cgroup/memory.max": 500,
+            "sys/fs/cgroup/memory.current": 100,
+            "sys/fs/cgroup/memory.stat": "anon 100",
+        }
+        assert self.made(tmp_path, monkeypatch, "0::/../job", files) == 400
+
     def test_groups_of_version_1(self, tmp_path, monkeypatch):
         folder = "sys/fs/cgroup/memory/slurm/job_5"
         files = {
@@ -329,6 +349,20 @@ class TestFreeMemory:
         }
         groups = "9:cpu,cpuacct:/slurm\n5:memory:/slurm/job_5\n0::/"
         assert self.made(tmp_path, monkeypatch, groups, files) == 400
+
+    @pytest.mark.parametrize(("answer", "free"), [(1, 12_345), (0, None)])
+    def test_windows(self, monkeypatch, answer, free):
+        """What its kernel states, and nothing where it refuses."""
+
+        def stated(status):
+            status._obj.free_physical = 12_345
+            return answer
+
+        kernel = SimpleNamespace(GlobalMemoryStatusEx=stated)
+        windows = SimpleNamespace(kernel32=kernel)
+        monkeypatch.setattr(_memory.sys, "platform", "win32")
+        monkeypatch.setattr(ctypes, "windll", windows, raising=False)
+        assert _memory.free_memory() == free
 
     def test_elsewhere(self, tmp_path, monkeypatch):
         """The memory of the machine, or nothing known."""

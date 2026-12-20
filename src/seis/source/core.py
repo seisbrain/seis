@@ -952,7 +952,9 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
             missing.append(f"{pk.network}.{pk.station}")
             continue
         pick = s if phase == "S" else p
-        for i in lanes.covering(positions, pick):
+        found, without = lanes.covering(positions, pick, (min(w), max(w)))
+        missing += [f"{code} ({pk.event_id})" for code in without]
+        for i in found:
             codes = lanes.codes(i)
             *site, channel = codes.values()
             key = (pk.event_id, *site, channel[:-1])
@@ -1079,8 +1081,9 @@ def spectra(
     more spectrum (the root of the summed squares, channel ``<band><instrument>H``),
     the one `fit_spectra()` fits. Select the components to combine with
     ``stream.select()`` first (SourceSpec's default combines all three).
-    An instrument with a flat-topped (clipped) signal window is left out
-    with a `ClippedWarning` (`clipped_traces()`; check the raw records
+    A channel of which no record holds the pick is left out with a
+    `MissingWaveformWarning`, and an instrument with a flat-topped (clipped)
+    signal window with a `ClippedWarning` (`clipped_traces()`; check the raw records
     too, as removing the response hides most clipping).
 
     Parameters
@@ -2315,10 +2318,11 @@ def local_magnitudes(
     For each event's reference origin and each station with a pick, the
     peak absolute Wood-Anderson displacement of each horizontal channel
     (ending in N, E, 1 or 2) is read from ``signal_pre_time`` before the
-    S pick (else the P pick) for ``ml_window_length``. A channel's ML is
-    `local_magnitude()` at the hypocentral distance; a station's the mean
-    of its channels; the event's the mean of its stations after
-    rejecting outliers beyond ``n_iqr`` interquartile ranges, with the
+    S pick (else the P pick) for ``ml_window_length``; a channel of which
+    no record holds that pick is left out with a `MissingWaveformWarning`.
+    A channel's ML is `local_magnitude()` at the hypocentral distance; a
+    station's the mean of its channels; the event's the mean of its stations
+    after rejecting outliers beyond ``n_iqr`` interquartile ranges, with the
     standard deviation as its uncertainty (see Notes).
 
     Parameters
@@ -2400,11 +2404,14 @@ def local_magnitudes(
         if not positions:
             missing.append(f"{pk.network}.{pk.station}")
             continue
-        for i in lanes.covering(positions, t_ns):
+        ends = ("N", "E", "1", "2")
+        horizontal = [k for k in positions if lanes.channel[k][-1:] in ends]
+        begin = t_ns - round(pre * C.NS)
+        finish = begin + round(length * C.NS)
+        found, without = lanes.covering(horizontal, t_ns, (begin, finish))
+        missing += [f"{code} ({pk.event_id})" for code in without]
+        for i in found:
             codes = lanes.codes(i)
-            if codes["channel"][-1:] not in ("N", "E", "1", "2"):
-                continue
-            begin = t_ns - round(pre * C.NS)
             rows.append(
                 dict(
                     event_id=pk.event_id,
@@ -2412,7 +2419,7 @@ def local_magnitudes(
                     lane=i,
                     pick_id=pk.s_id if use_s else pk.p_id,
                     begin=begin,
-                    finish=begin + round(length * C.NS),
+                    finish=finish,
                     start=(begin - int(lanes.start[i])) / C.NS,
                 )
             )

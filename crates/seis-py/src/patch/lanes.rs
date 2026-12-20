@@ -1,7 +1,7 @@
 //! The lanes of a spool, read in one call: each channel of each patch, as
 //! `seis.core._lanes` gives it to the functions on waveforms.
 
-use dasrust::{LabelKind, Labels, Patch, Value};
+use dasrust::{Coordinate, LabelKind, Labels, Patch, Value};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -24,15 +24,33 @@ const CODES: [(&str, &str); 4] = [
 /// text or an integer: labels along the channels (a coordinate of the name,
 /// or `channel` where it holds text: its numbers are positions), one label
 /// along no dimension, or an attr, for every channel. "" without one.
-fn codes(patch: &Patch) -> Result<[Vec<String>; 4], String> {
-    let others = || {
-        patch
-            .dims()
+pub(super) fn codes(patch: &Patch) -> Result<[Vec<String>; 4], String> {
+    let others = patch.dims().iter().filter(|dim| *dim != "time");
+    codes_along(patch, &others.cloned().collect::<Vec<_>>())
+}
+
+/// The dimensions the codes of a patch lie along: of spectra, the channels
+/// and not the frequencies beside them. All but time, where each code is
+/// one for the patch.
+pub(super) fn coded(patch: &Patch) -> Vec<String> {
+    let named = |c: &Coordinate<'_>| {
+        let text = c.kind() == LabelKind::Text;
+        let mut names = CODES
             .iter()
-            .zip(patch.shape())
-            .filter(|(dim, _)| *dim != "time")
+            .flat_map(|(column, name)| [(column, text), (name, true)]);
+        let along = !c.dims().is_empty() && !c.dims().iter().any(|dim| dim == "time");
+        along && names.any(|(name, counts)| counts && *name == c.name())
     };
-    let rows = others().map(|(_, n)| *n).product::<usize>();
+    let others = || patch.dims().iter().filter(|dim| *dim != "time");
+    let found = patch.coordinates().find(named);
+    found.map_or_else(|| others().cloned().collect(), |c| c.dims().to_vec())
+}
+
+/// `codes`, one of each for each label of these dimensions.
+pub(super) fn codes_along(patch: &Patch, on: &[String]) -> Result<[Vec<String>; 4], String> {
+    let sizes = patch.dims().iter().zip(patch.shape());
+    let rows = sizes.filter(|(dim, _)| on.contains(dim)).map(|(_, n)| *n);
+    let rows = rows.product::<usize>();
     let mut out: [Vec<String>; 4] = Default::default();
     for (held, (column, name)) in out.iter_mut().zip(CODES) {
         let neither = || format!("its {name} is neither text nor an integer");
@@ -47,7 +65,7 @@ fn codes(patch: &Patch) -> Result<[Vec<String>; 4], String> {
             // (several along no dimension, as a mean over the channels may
             // leave them, name none)
             Some(c) if c.dims().is_empty() && c.len() != 1 => Vec::new(),
-            Some(c) if c.dims().is_empty() || c.dims().iter().eq(others().map(|(dim, _)| dim)) => {
+            Some(c) if c.dims().is_empty() || c.dims() == on => {
                 match c.labels().map_err(|_| neither())? {
                     Some(Labels::Text(text)) => text,
                     Some(Labels::Int(numbers)) => numbers.iter().map(i64::to_string).collect(),
@@ -157,6 +175,9 @@ impl Lanes {
                 "waveforms have time and at most one other dimension, got ({dims})"
             ));
         };
+        if patch.dtype().name().starts_with("complex") {
+            return Err("its samples are complex".into());
+        }
         let time = patch.coordinate("time").map_err(|e| e.to_string())?;
         let grid = engine::exact_grid(time.coord()).filter(|_| time.kind() == LabelKind::Time);
         self.grids.push(grid);

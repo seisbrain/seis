@@ -115,13 +115,18 @@ def to_xarray(patch):
     for name, coord in patch.coords.items():
         if coord._raw.is_blank:
             continue
+        on = patch.coords.dim_map[name]
+        if not on and len(coord) != 1:
+            continue
         values = coord.values
         if coord._raw.is_text:
             values = np.array(values.to_pylist(), dtype=str)
+        if not on:
+            values = values.reshape(())
         # (a time's units are its dtype's)
         timed = values.dtype.kind in "mM"
         units = {} if coord.units is None or timed else {"units": coord.units}
-        coords[name] = (patch.coords.dim_map[name], values, units)
+        coords[name] = (on, values, units)
     return xr.DataArray(patch.data, coords=coords, dims=patch.dims, attrs=attrs)
 
 
@@ -150,6 +155,8 @@ def channels(patch, what: str):
             f"{what}: the patch has dimensions {patch.dims}, not time and at most "
             "one other"
         )
+    if patch.dtype.kind == "c":
+        raise ValueError(f"{what}: the samples are complex")
     time = patch.get_coord("time")
     if time.step_exact is None and len(time) < 2:
         raise ValueError(
@@ -283,18 +290,10 @@ def _recorded(ids: list) -> tuple[dict, dict]:
     """The coordinates along the channels, and the attrs, that the miniSEED
     reader gives a patch of channels of these codes."""
     coords = dict(zip(CODES.values(), map(list, zip(*ids, strict=True)), strict=True))
-    coords["source_id"] = [_source_id(*codes) for codes in ids]
+    if sources := _bindings.source_ids(ids):
+        coords["source_id"] = sources
     network, _, location, channel = ids[0]
     return coords, {"tag": f"{network}.{location}.{channel}"}
-
-
-def _source_id(network: str, station: str, location: str, channel: str) -> str:
-    """The FDSN source identifier of these codes."""
-    if len(channel) == 3:  # band, source and subsource
-        channel = "_".join(channel)
-    elif not channel:
-        channel = "__"
-    return f"FDSN:{network}_{station}_{location}_{channel}"
 
 
 def from_timeseries(cls, data, start, step, units, channel, along: dict):

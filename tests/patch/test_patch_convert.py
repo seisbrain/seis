@@ -185,10 +185,12 @@ class TestObsPy:
         assert set(apart.astype("i8")) == {0, 1}  # rounded, and rounded down
 
     def test_other_channel_codes(self):
-        for channel, source in (("XY12", "XY12"), ("", "__")):
+        """They have no source id, which would not tell them."""
+        for channel in ("XY12", "HZ", "Z", ""):
             trace = obspy.Trace(np.zeros(3), {"channel": channel, "station": "A"})
             patch = seis.Patch.from_obspy(trace)
-            assert patch.get_array("source_id")[0].as_py() == f"FDSN:_A__{source}"
+            assert "source_id" not in patch.coords
+            assert patch.to_obspy()[0].id == trace.id
 
     def test_empty_trace(self):
         patch = seis.Patch.from_obspy(obspy.Trace(header={"sampling_rate": 40}))

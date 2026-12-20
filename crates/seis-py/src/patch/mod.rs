@@ -14,10 +14,12 @@ mod join;
 mod process;
 mod spool;
 mod values;
+mod write;
 
 // What functions take waveforms as (`seis.core._lanes`).
 mod lanes;
 
+use std::path::PathBuf;
 use std::sync::Once;
 
 use dasrust::{Attrs, Coord, Error, Patch, Value, coordinate};
@@ -30,6 +32,7 @@ use crate::common::{Strings, detach_serial, functions, value_error, wanted_threa
 use lanes::{read_codes, read_lanes};
 use process::PyStep;
 use values::{Scalar, epoch_ns, raised, scalar_in};
+use write::PyWriter;
 
 /// Coordinates of a patch: each name, the dimensions it lies along (None:
 /// it is a dimension) and its labels.
@@ -411,12 +414,24 @@ impl PyPatch {
         Ok(())
     }
 
+    fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
+        writer.check(&self.patch, &path)?;
+        detach_serial(py, |_| writer.patch(&self.patch, &path)).map_err(raised)
+    }
+
     /// Whether the coordinates of the two are equal, as dascore compares
     /// them.
     fn same_coords(&self, py: Python<'_>, other: &PyPatch) -> PyResult<bool> {
         let (a, b) = (self.patch.coords(), other.patch.coords());
         detach_serial(py, |_| dasrust::same_coords(a, b)).map_err(raised)
     }
+}
+
+/// The FDSN source id of each channel by its codes; None where one of them
+/// has none (`engine::source_id`).
+#[pyfunction]
+fn source_ids(codes: Vec<[String; 4]>) -> Option<Vec<String>> {
+    codes.into_iter().map(engine::source_id).collect()
 }
 
 /// Whether two texts name the same units (`"m/s"` and `"m / s"`).
@@ -436,14 +451,15 @@ fn simplest_fraction(x: f64) -> PyResult<(i128, i128)> {
 /// What turns a number of `units` into metres, None for units of no length.
 #[pyfunction]
 fn metres(units: Option<&str>) -> Option<f64> {
-    engine::metres(units)
+    engine::scale(units, Some("m"))
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; same_units, simplest_fraction, metres, read_codes, read_lanes);
+    functions!(m; source_ids, same_units, simplest_fraction, metres, read_codes, read_lanes);
     m.add_class::<PyCoord>()?;
     m.add_class::<PyPatch>()?;
     m.add_class::<PyStep>()?;
+    m.add_class::<PyWriter>()?;
     m.add_class::<spool::PySpool>()?;
     Ok(())
 }

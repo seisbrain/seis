@@ -14,6 +14,8 @@ use dasrust_core::coords::build;
 use dasrust_core::coords::request::{self, Data, Held, Request};
 use dasrust_core::coords::run::Run;
 use dasrust_core::error::Error;
+use dasrust_core::io::kernels::mseed;
+use dasrust_core::io::write::Codes;
 use dasrust_core::manager::build::{Form, Input, get_coord_manager};
 use dasrust_core::units;
 use dasrust_core::values::dtype::CoordDType;
@@ -107,6 +109,11 @@ pub(super) fn nanoseconds(seconds: f64) -> Option<i64> {
     i64::try_from(ns.round()).ok()
 }
 
+/// What labels or a coordinate are refused for.
+pub(super) fn refused(why: String) -> dasrust::Error {
+    Error::coord(why).into()
+}
+
 /// The terms of a grid in ticks (nanoseconds, for times): label k is
 /// `origin + (phase + k * num) // den`.
 pub(super) type Grid = (i128, i128, i128, i64, i128);
@@ -147,13 +154,25 @@ pub(super) fn reads(text: &str) -> bool {
     units::encoded(text, &mut Default::default()).is_some()
 }
 
-/// What turns a number of `units` into metres; None for units of no
-/// length. A number without units is one of metres.
-pub(super) fn metres(units: Option<&str>) -> Option<f64> {
-    match units::factors(units, Some("m"), &mut Default::default())? {
+/// What turns a number of some units into one of others; None where they
+/// measure different things. A number without units is one of the others.
+pub(super) fn scale(from: Option<&str>, to: Option<&str>) -> Option<f64> {
+    match units::factors(from, to, &mut Default::default())? {
         None => Some(1.0),
         Some([first, add, second]) => (add.float() == 0.0).then(|| first.float() * second.float()),
     }
+}
+
+/// The FDSN source id of a network, station, location and channel code, as
+/// miniSEED 3 is written under; None for a channel of other than three
+/// letters, or where the codes would not be read back from it.
+pub(super) fn source_id(codes: [String; 4]) -> Option<String> {
+    let seed = codes[3].chars().count() == 3;
+    let codes = Codes {
+        source_id: None,
+        codes: codes.map(Some),
+    };
+    seed.then(|| mseed::write::source_id(&codes, 3).ok())?
 }
 
 /// The manager of these coordinates, each on the dimensions named, or a

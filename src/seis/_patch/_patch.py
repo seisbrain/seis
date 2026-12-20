@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 
 import numpy as np
 
 from seis._patch import _convert, _response
-from seis._patch._coords import Coord, Coords, _named
+from seis._patch._coords import Coord, Coords, _named, _places
 from seis._patch._trace import TraceMethods
 from seis._seis import patch as _bindings
 from seis.citations import cite
@@ -31,9 +32,10 @@ class Patch:
     Parameters
     ----------
     data : array_like
-        The samples: float32, float64 or an integer type. A numpy array is
-        read where it lies, without a copy and without changing its flags.
-        The patch therefore sees every later change to the array. Do not
+        The samples: float32, float64, an integer type, complex64 or
+        complex128. A numpy array is read where it lies, without a copy and
+        without changing its flags. The patch therefore sees every later
+        change to the array. Do not
         change or resize it, or close the file or the shared memory it maps,
         while the patch or anything made from it is in use: what is then
         read may be wrong, or crash Python. Else give a copy
@@ -274,6 +276,16 @@ class Patch:
         self._raw.load()
         return self
 
+    def _along(self, method: str, names) -> None:
+        """Refuse a keyword that is no dimension, as an argument of DASCore's
+        that seis does not have."""
+        for name in names:
+            if name not in self.dims:
+                raise TypeError(
+                    f"{method}: {name!r} is neither an argument nor a dimension of "
+                    f"the patch ({', '.join(self.dims)})"
+                )
+
     def _run(self, step: _bindings.Step) -> Patch:
         return Patch._of(self._raw.run(step))
 
@@ -308,6 +320,7 @@ class Patch:
         long = patch.pass_filter(distance=((50.0, "m"), None))
         ```
         """
+        self._along("pass_filter", dim)
         return self._run(_bindings.Step.pass_filter(dim, corners, zerophase))
 
     def notch_filter(self, q: float, **dims) -> Patch:
@@ -336,6 +349,7 @@ class Patch:
         quiet = patch.notch_filter(q=30, time=50.0)
         ```
         """
+        self._along("notch_filter", dims)
         return self._run(_bindings.Step.notch_filter(dims, q))
 
     def detrend(self, dim: str, type: str = "linear") -> Patch:
@@ -449,6 +463,7 @@ class Patch:
         start = patch.taper(time=((2.0, "s"), None))
         ```
         """
+        self._along("taper", dim)
         return self._run(_bindings.Step.taper(dim, window_type))
 
     def differentiate(self, dim, *, step: int = 1) -> Patch:
@@ -490,6 +505,333 @@ class Patch:
             samples (NaN) add nothing: the integral goes on after a gap.
         """
         return self._run(_bindings.Step.integrate(dim, definite))
+
+    def decimate(self, filter_type: str | None = "iir", **dim) -> Patch:
+        """
+        Keep every nth sample along a dimension, after a filter against
+        aliasing.
+
+        Parameters
+        ----------
+        filter_type : {"iir", "fir", None}
+            A Chebyshev low pass of order 8 run forward and back, a low pass
+            of finite length, or no filter, which folds what lies above the
+            new Nyquist frequency into the band below it.
+        **dim
+            The dimension and which samples to keep, as ``time=4`` for one
+            of four.
+
+        Returns
+        -------
+        Patch
+            The samples at the lower rate, from the first one.
+
+        Examples
+        --------
+        ```python
+        slow = patch.decimate(time=4)
+        ```
+        """
+        self._along("decimate", dim)
+        return self._run(_bindings.Step.decimate(dim, filter_type))
+
+    def resample(self, *, samples: bool = False, **dim) -> Patch:
+        """
+        Change the sampling interval along an evenly sampled dimension, in
+        the frequency domain.
+
+        Where the new interval does not divide the length of the dimension,
+        the samples are then interpolated linearly, which takes up to 5 % off
+        a sinusoid of a tenth of the new rate and up to 19 % off one of a
+        fifth. One sample too many is enough: a minute that `select()` cuts
+        has both its ends, so 6001 samples at 100 Hz and not 6000. Use
+        `decimate()` for a whole factor, which keeps the band.
+
+        Parameters
+        ----------
+        samples : bool, default False
+            Whether the number given is that of the samples to make.
+        **dim
+            The dimension and its new interval, in the units of the
+            coordinate (s along ``time``), or with its units: ``(50.0,
+            "Hz")`` is a rate.
+
+        Returns
+        -------
+        Patch
+            The samples from the first label on. The other coordinates along
+            the dimension are left out, and so are the units of its labels
+            where they are numbers, as in DASCore.
+
+        Examples
+        --------
+        ```python
+        slow = patch.resample(time=0.02)
+        slow = patch.resample(time=(50.0, "Hz"))
+        ```
+        """
+        self._along("resample", dim)
+        return self._run(_bindings.Step.resample(dim, samples))
+
+    def interpolate(self, **dim) -> Patch:
+        """
+        Sample a dimension at other positions, linearly between the samples.
+
+        Parameters
+        ----------
+        **dim
+            The dimension and its new labels: a list, an array or a
+            coordinate from `seis.get_coord()`, whose units are converted to
+            those of the dimension. None for as many labels as there are,
+            evenly spaced from the first to the last. Times are as in
+            `select()`.
+
+        Returns
+        -------
+        Patch
+            The samples at those labels. Past the ends, the line through the
+            last two samples goes on. Labels that are numbers lose their
+            units, as in DASCore.
+
+        Examples
+        --------
+        ```python
+        even = patch.interpolate(time=None)
+        start = patch.get_coord("time").min()
+        time = seis.get_coord(start=start, step=0.004, shape=500)
+        shifted = patch.interpolate(time=time)
+        ```
+        """
+        self._along("interpolate", dim)
+        at = {name: _places(name, values) for name, values in dim.items()}
+        return self._run(_bindings.Step.interpolate(at))
+
+    def dft(
+        self, dim=None, *, real: str | bool | None = None, pad: bool = True
+    ) -> Patch:
+        """
+        Transform dimensions to the frequency or wavenumber domain.
+
+        Parameters
+        ----------
+        dim : str or sequence of str, optional
+            The dimension, evenly sampled, or several; all of them without
+            it.
+        real : str or bool, optional
+            The dimension whose negative frequencies to leave out, since the
+            samples are real; True for the last one of `dim`.
+        pad : bool, default True
+            Whether to pad each dimension with zeros to a length that is
+            quick to transform.
+
+        Returns
+        -------
+        Patch
+            The spectrum, complex, multiplied by the sampling interval so
+            that it is that of the signal and not of the samples. Dimension
+            ``time`` becomes ``ft_time`` in ascending order: in Hz for dates,
+            else in one over the units of ``time``.
+
+        Examples
+        --------
+        ```python
+        spectrum = patch.dft("time", real=True)
+        amplitude = abs(spectrum.data)
+        back = spectrum.idft()
+        ```
+        """
+        return self._run(_bindings.Step.dft(dim, real, pad))
+
+    def idft(self, dim=None) -> Patch:
+        """
+        Transform back what `dft()` transformed.
+
+        Parameters
+        ----------
+        dim : str or sequence of str, optional
+            The dimension, as ``"time"`` or ``"ft_time"``, or several; every
+            one transformed without it.
+
+        Returns
+        -------
+        Patch
+            The samples with their labels and units, without the padding.
+            They are complex, unless the negative frequencies were left out
+            (``real`` of `dft()`).
+        """
+        return self._run(_bindings.Step.idft(dim))
+
+    def stft(
+        self,
+        taper_window: str = "hann",
+        overlap=(50, "percent"),
+        samples: bool = False,
+        *,
+        nfft=None,
+        **dim,
+    ) -> Patch:
+        """
+        Transform windows along a dimension, for a spectrogram.
+
+        Parameters
+        ----------
+        taper_window : str, default "hann"
+            What each window is multiplied by: the names are those of
+            `taper()`.
+        overlap : float or tuple, optional
+            How far each window reaches into the next, as the window is
+            given, or ``(50.0, "percent")`` of it. None for windows that do
+            not overlap.
+        samples : bool, default False
+            Whether the window and `overlap` are numbers of samples.
+        nfft : int or tuple, optional
+            The number of samples each window is padded to with zeros.
+        **dim
+            The dimension, evenly sampled, and the length of a window, in
+            the units of the coordinate (s along ``time``).
+
+        Returns
+        -------
+        Patch
+            The spectra, complex, with the frequencies where the dimension
+            was and the middles of the windows as the last one: ``(channel,
+            ft_time, time)`` of ``(channel, time)``.
+
+        Examples
+        --------
+        ```python
+        spectra = patch.stft(time=10.0)
+        power = abs(spectra.data) ** 2
+        ```
+        """
+        self._along("stft", dim)
+        step = _bindings.Step.stft(dim, taper_window, overlap, samples, nfft)
+        return self._run(step)
+
+    def istft(self) -> Patch:
+        """
+        Transform back what `stft()` transformed.
+
+        Returns
+        -------
+        Patch
+            The samples with their labels and units.
+        """
+        return self._run(_bindings.Step.istft())
+
+    def hilbert(self, dim: str) -> Patch:
+        """
+        Compute the analytic signal along a dimension.
+
+        Parameters
+        ----------
+        dim : str
+            The dimension.
+
+        Returns
+        -------
+        Patch
+            Complex samples: the real part is the signal, the imaginary part
+            its Hilbert transform.
+        """
+        return self._run(_bindings.Step.hilbert(dim))
+
+    def envelope(self, dim: str) -> Patch:
+        """
+        Compute the envelope along a dimension, the magnitude of the analytic
+        signal.
+
+        Parameters
+        ----------
+        dim : str
+            The dimension.
+
+        Returns
+        -------
+        Patch
+            The envelope of each channel.
+        """
+        return self._run(_bindings.Step.envelope(dim))
+
+    @cite("allen1978", "withers1998")
+    def stalta(self, *, samples: bool = False, **dim) -> Patch:
+        """
+        Divide the mean of a short window by that of a long one, both ending
+        at each sample, to find onsets.
+
+        The means are of the samples as they are: give it an `envelope()` or
+        squares. `seis.pick` has ObsPy's triggers for traces.
+
+        Parameters
+        ----------
+        samples : bool, default False
+            Whether the windows are numbers of samples.
+        **dim
+            The dimension and the lengths of the windows as ``(short,
+            long)``, in the units of the coordinate (s along ``time``).
+
+        Returns
+        -------
+        Patch
+            The ratio, NaN until the long window is full.
+
+        Examples
+        --------
+        ```python
+        ratio = patch.envelope("time").stalta(time=(0.5, 10.0))
+        ```
+        """
+        self._along("stalta", dim)
+        return self._run(_bindings.Step.stalta(dim, samples))
+
+    def correlate(
+        self,
+        samples: bool = False,
+        *,
+        lag_dim: str | None = None,
+        normalize: bool = False,
+        **dim,
+    ) -> Patch:
+        """
+        Correlate every channel with some of them.
+
+        Parameters
+        ----------
+        samples : bool, default False
+            Whether the sources are given by their positions along the
+            dimension and not by their labels. The result then has the
+            positions for labels.
+        lag_dim : str, optional
+            The dimension to correlate along; a patch of more than two has
+            to be told.
+        normalize : bool, default False
+            Whether to divide by the root of the product of the energies, so
+            that the correlation is between -1 and 1.
+        **dim
+            The dimension of the channels, and the sources to correlate with
+            along it: one label, a list of them, or None for all. Give
+            labels that the dimension has: for another one the next channel
+            is taken, as in DASCore, and the result keeps the label given.
+
+        Returns
+        -------
+        Patch
+            The correlations. Dimension ``time`` becomes ``lag_time``, zero
+            in the middle and positive where the channel is later than the
+            source, and the sources are a new last one:
+            ``source_distance`` for ``distance``.
+
+        Examples
+        --------
+        ```python
+        lags = patch.correlate(distance=0.0)
+        pairs = patch.correlate(channel=None, normalize=True)
+        ```
+        """
+        self._along("correlate", dim)
+        sources = {name: _places(name, values) for name, values in dim.items()}
+        step = _bindings.Step.correlate(sources, samples, lag_dim, normalize)
+        return self._run(step)
 
     @cite(*OBSPY, "virtanen2020")
     def remove_response(
@@ -606,6 +948,49 @@ class Patch:
         """
         return TraceMethods(self)
 
+    def write(self, path, file_format: str, file_version=None, **options) -> None:
+        """
+        Write the patch to a miniSEED or SAC file.
+
+        The file holds the samples, the times and the codes of the channels
+        (``network``, ``station``, ``location``, ``seed_channel``), from the
+        coordinates or the attrs of these names, and no other. What the
+        format cannot hold as it is raises an error that says so, unless an
+        option rounds it. A file that is there is replaced, only once the new
+        one is complete.
+
+        Parameters
+        ----------
+        path : str or path
+            The file. For SAC, which holds one channel, also a folder: each
+            channel goes to a file there named by its codes,
+            ``NET.STA.LOC.CHA.sac``. Such a folder holds one record for each
+            channel: the next record of one replaces it.
+        file_format : {"MSEED", "SAC"}
+            The format.
+        file_version : int, optional
+            2 (the default) or 3 for miniSEED, 6 (the default) or 7 for SAC.
+            ObsPy reads the defaults only, `seis.spool()` all.
+        **options
+            For miniSEED ``encoding`` of integers (``"STEIM1"``,
+            ``"STEIM2"``, ``"INT32"``; without it STEIM2, or INT32 where the
+            samples differ by too much for that), ``record_length`` (bytes,
+            4096 by default) and ``publication_version``. For SAC
+            ``round_samples=True``, to round to float32 what it does not
+            hold. For both
+            ``round_times=True``, to round times that the version does not
+            hold.
+
+        Examples
+        --------
+        ```python
+        patch.write("day.mseed", "MSEED", record_length=512)
+        patch.write("folder", "SAC")
+        ```
+        """
+        writer = _writer(file_format, file_version, options)
+        self._raw.write(os.path.expanduser(path), writer)
+
     def to_dascore(self):
         """
         Convert to a DASCore patch, which needs DASCore installed.
@@ -645,7 +1030,9 @@ class Patch:
             in the attribute ``units`` of the array and of each coordinate,
             ``data_units`` included. A coordinate there is its labels alone:
             back in seis, the step of times is found again from them, as
-            closely as their nanoseconds tell.
+            closely as their nanoseconds tell. Labels that lie along no
+            dimension, such as what `idft()` and `istft()` need, have no
+            place there and are left out.
         """
         return _convert.to_xarray(self)
 
@@ -829,15 +1216,35 @@ class Patch:
             f"{d}: {n}" for d, n in zip(self.dims, self.shape, strict=True)
         )
         rows = [f"<seis.Patch ({shape}) {self.dtype}>"]
-        rows += [f"  {name}: {coord._summary()}" for name, coord in self.coords.items()]
+        rows += [
+            f"  {name}: {coord._summary()}"
+            for name, coord in self.coords.items()
+            if not name.startswith("_")
+        ]
         hidden = ("history", "origin_id", "data_id")
         attrs = [
             f"{k}={v!r}"
             for k, v in self.attrs.items()
             if k not in hidden
+            and not k.startswith("_")
             and v is not None
             and not (isinstance(v, str | tuple) and not v)
         ]
         if attrs:
             rows.append(f"  attrs: {', '.join(attrs)}")
         return "\n".join(rows)
+
+
+def _writer(file_format: str, file_version, options: dict) -> _bindings.Writer:
+    """The format to write and how."""
+    formats = {"MSEED": _bindings.Writer.mseed, "SAC": _bindings.Writer.sac}
+    make = formats.get(str(file_format).upper())
+    if make is None:
+        raise ValueError(
+            f"file_format: {file_format!r} is not one of {', '.join(formats)}"
+        )
+    if file_version is not None:
+        if not str(file_version).isdecimal():
+            raise ValueError(f"file_version: {file_version!r} is no version")
+        file_version = int(file_version)
+    return make(file_version, **options)

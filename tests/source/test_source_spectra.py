@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from obspy import Stream
-from source_helpers import FC, T_STAR, dataset, s_spectra
+from source_helpers import FC, T_STAR, dataset, s_pick, s_spectra
 
 import seis
 from seis import source
@@ -112,19 +112,25 @@ def test_missing_and_short_traces_warn():
     d = dataset()
     st = Stream(
         [
-            # S001 ends before the S window
-            Trace(tr.data[:2000], tr.stats) if tr.stats.station == "S001" else tr
+            # S001 ends before the S pick, and S002 in the S window
+            tr.slice(endtime=tr.stats.starttime + 20)
+            if tr.stats.station == "S001"
+            else tr.slice(endtime=s_pick(d.catalog, tr) + 2)
+            if tr.stats.station == "S002"
+            else tr
             for tr in d.stream
             if tr.stats.station != "S000"
         ]
     )
     with (
-        pytest.warns(MissingWaveformWarning, match="S000"),
-        pytest.warns(SpectrumSkippedWarning, match="S001"),
+        pytest.warns(MissingWaveformWarning, match=r"S000, XX\.S001\.\.HHZ") as missing,
+        pytest.warns(SpectrumSkippedWarning, match="S002") as skipped,
     ):
         spec = source.spectra(d.catalog, st)
-    assert "S000" not in spec.station.values
-    assert "S001" not in spec.station.values
+    assert not {"S000", "S001", "S002"} & set(spec.station.values)
+    texts = [str(w.message) for w in (*missing, *skipped)]
+    assert not any("S002" in t and "record" in t for t in texts)
+    assert not any("S001" in t and "window" in t for t in texts)
 
 
 def test_gappy_traces_are_split_and_the_covering_segment_used():
@@ -149,11 +155,9 @@ def test_gappy_traces_are_split_and_the_covering_segment_used():
 def test_single_trace_input():
     d = dataset()
     tr = d.stream.select(station="S003", channel="HHE")[0]
-    with (
-        pytest.warns(MissingWaveformWarning),
-        pytest.warns(SpectrumSkippedWarning, match="status 1"),
-    ):
+    with pytest.warns(MissingWaveformWarning, match=r"S000, .*XX\.S003\.\.HHE \(") as w:
         spec = source.spectra(d.catalog, tr)
+    assert {x.category for x in w} == {MissingWaveformWarning}
     assert set(spec.channel.values) == {"HHE", "HHH"}
 
 

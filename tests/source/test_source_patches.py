@@ -9,13 +9,13 @@ import obspy
 import pandas as pd
 import pytest
 import xarray as xr
-from source_helpers import dataset
+from source_helpers import dataset, s_pick
 
 import seis
 from seis import source
 from seis.core import _lanes
 from seis.core import tables as T
-from seis.warnings import ClippedWarning
+from seis.warnings import ClippedWarning, MissingWaveformWarning
 
 NEW = ["resource_id", "creation_time", "amplitude_id", "magnitude_id"]
 
@@ -269,6 +269,56 @@ def test_peaks_of_components_in_pieces():
     assert out["larger"] == max(peaks)
     assert out["geometric_mean"] == pytest.approx(np.sqrt(np.prod(peaks)))
     assert out["vector_sum"] == pytest.approx(np.hypot(north[at], east[at]).max())
+
+
+def test_records_of_another_time_are_not_measured():
+    """A channel of which no record holds the pick is left out: neither the
+    coda after a clipped record gives its ML, nor the record of another
+    event, at another rate, the length of the instrument's windows."""
+    stream = dataset().stream
+    first = [tr for tr in stream[:24] if tr.stats.station == "S000"]
+    others = obspy.Stream(tr for tr in stream if tr not in first)
+    coda = [
+        tr.slice(s_pick(dataset().catalog, tr) + 2.5)
+        for tr in source.wood_anderson(obspy.Stream(first))
+    ]
+    rest = source.wood_anderson(others)
+    left_out = r"pick: XX\.S000\.\.HHN \(.*event/0\), XX\.S000\.\.HHE \(.*event/0\)$"
+    with pytest.warns(MissingWaveformWarning, match=left_out):
+        got = magnitudes(obspy.Stream([*coda, *rest]))
+    with pytest.warns(MissingWaveformWarning, match=left_out):
+        pd.testing.assert_frame_equal(got, magnitudes(rest))
+
+    n = first[1]
+    slow = next(tr for tr in others if tr.id == n.id)
+    codes = {name: slow.stats[name] for name in ("network", "station", "channel")}
+    start = slow.stats.starttime
+    slow = obspy.Trace(slow.data[::2], dict(codes, starttime=start, sampling_rate=50.0))
+    without = obspy.Stream(tr for tr in stream if tr.id != n.id)
+    spec = spectra(without)
+    with pytest.warns(MissingWaveformWarning, match=r"HHN \(.*event/0\)$"):
+        both = spectra(without + slow)
+    event = both.event_id == both.event_id[0]
+    expected = spec.isel(spectrum=spec.event_id == spec.event_id[0])
+    assert both.isel(spectrum=event).identical(expected)
+
+
+def test_the_record_that_holds_the_window():
+    """Of two records of a channel that hold the pick, the one that holds
+    more of the window is measured, whichever comes first."""
+    stream = dataset().stream
+    for function, records in (
+        (spectra, stream),
+        (magnitudes, source.wood_anderson(stream)),
+    ):
+        ends = [s_pick(dataset().catalog, tr) + 2 for tr in records[:3]]
+        short = [tr.slice(None, t) for tr, t in zip(records[:3], ends, strict=True)]
+        got = function(obspy.Stream([*short, *records]))
+        expected = function(records)
+        if function is spectra:
+            assert got.identical(expected)
+        else:
+            pd.testing.assert_frame_equal(got, expected)
 
 
 def long_records() -> obspy.Stream:

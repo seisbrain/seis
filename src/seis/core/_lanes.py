@@ -305,16 +305,21 @@ class Lanes:
                 best, margin = (k, index), room
         return best
 
-    def covering(self, lanes, time: int) -> list[int]:
-        """One lane per channel among ``lanes``: its first that contains
-        ``time`` (ns), else its first with samples, else its first."""
-        chosen: dict[str, tuple[int, int]] = {}
+    def covering(
+        self, lanes, time: int, window: tuple[int, int]
+    ) -> tuple[list[int], list[str]]:
+        """The lane of each channel among ``lanes`` that contains ``time``
+        and the most of ``window`` (its start and end; all in ns), the first
+        of equals; and the ids of the channels without one."""
+        chosen: dict[str, tuple[float, int]] = {}
         for k in lanes:
-            inside = bool(self.start[k] <= time <= self.end[k])
-            rank = 1 + inside if self.npts[k] else 0
-            if rank > chosen.get(self.ids[k], (k, -1))[1]:
-                chosen[self.ids[k]] = (k, rank)
-        return [k for k, _ in chosen.values()]
+            most, _ = chosen.setdefault(self.ids[k], (-np.inf, -1))
+            if self.npts[k] and self.start[k] <= time <= self.end[k]:
+                held = min(self.end[k], window[1]) - max(self.start[k], window[0])
+                if held > most:
+                    chosen[self.ids[k]] = (held, k)
+        without = [code for code, (_, k) in chosen.items() if k < 0]
+        return [k for _, k in chosen.values() if k >= 0], without
 
     def common(self, lanes) -> tuple[list[int], int] | None:
         """
@@ -411,6 +416,8 @@ class _Traces(_Patches):
     @staticmethod
     def _patch(trace) -> Patch:
         try:
+            if trace.data.dtype.kind == "c":
+                raise ValueError(f"dtype {trace.data.dtype} is not supported")
             return Patch.from_obspy(trace)
         except ValueError as e:
             why = str(e).removeprefix("from_obspy: ")

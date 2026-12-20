@@ -10,6 +10,7 @@ everything the text has. ObsPy is imported for `Inventory.to_obspy()` and
 
 from __future__ import annotations
 
+import copy
 import fnmatch
 import io
 import os
@@ -757,19 +758,20 @@ def _obspy_text(inventory) -> bytes:
 
     if isinstance(inventory, Network):
         inventory = obspy.Inventory([inventory], source="")
+
+    def polynomials():
+        responses = (cha.response for net in inventory for sta in net for cha in sta)
+        stages = (stage for r in responses if r for stage in r.response_stages)
+        return [s for s in stages if isinstance(s, PolynomialResponseStage)]
+
+    if stages := polynomials():  # (the writer numbers their coefficients)
+        inventory = copy.deepcopy(inventory)
+        stages = polynomials()
     buf = io.BytesIO()
     with warnings.catch_warnings():
         ignored = r"(Stage gain|Decimation) is not allowed for Polynomial"
         warnings.filterwarnings("ignore", ignored)
         inventory.write(buf, format="STATIONXML")
-    responses = (cha.response for net in inventory for sta in net for cha in sta)
-    stages = [
-        stage
-        for response in responses
-        if response is not None
-        for stage in response.response_stages
-        if isinstance(stage, PolynomialResponseStage)
-    ]
     if not stages:
         return buf.getvalue()
     root = etree.fromstring(buf.getvalue())

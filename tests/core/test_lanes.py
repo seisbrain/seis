@@ -21,10 +21,10 @@ START = obspy.UTCDateTime("2024-01-01T00:00:00.123456")
 NS = 10**9
 
 
-def trace(data, rate=100.0, start=START, code="XX.A..HHZ", cls=obspy.Trace):
+def trace(data, rate=100.0, start=START, code="XX.A..HHZ"):
     network, station, location, channel = code.split(".")
     header = dict(network=network, station=station, location=location, channel=channel)
-    return cls(data, header=header | dict(sampling_rate=rate, starttime=start))
+    return obspy.Trace(data, header | dict(sampling_rate=rate, starttime=start))
 
 
 def noise(n, seed=0, dtype=np.float64):
@@ -55,10 +55,10 @@ def odd_rates():
     ]
 
 
-def network(n=40, dtype=np.float64, cls=obspy.Trace):
+def network(n=40, dtype=np.float64):
     """One component of many stations over one window."""
     codes = [f"XX.S{k:03d}..HHE" for k in range(n)]
-    return [trace(noise(300, k, dtype), code=c, cls=cls) for k, c in enumerate(codes)]
+    return [trace(noise(300, k, dtype), code=c) for k, c in enumerate(codes)]
 
 
 STREAMS = {

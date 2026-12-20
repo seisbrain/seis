@@ -192,7 +192,7 @@ class TestCharacteristic:
         st = gappy()
         cf = pick.characteristic(seis.spool(st.split()))
         assert isinstance(cf, seis.Spool)
-        want, got = pick.characteristic(st), _lanes.lanes(cf)
+        want, got = pick.characteristic(st).to_obspy(), _lanes.lanes(cf)
         assert len(want) == 2 * len(st)
         assert got.ids == [tr.id for tr in want]
         assert got.start.tolist() == [tr.stats.starttime.ns for tr in want]
@@ -343,4 +343,4 @@ def test_parts_keep_the_rate():
     x = np.ma.masked_array(onset_signal(6), mask=np.zeros(6000, bool))
     x[1000:1100] = np.ma.masked
     cf = pick.characteristic(trace("HHZ", x, rate=93.0))
-    assert [tr.stats.sampling_rate for tr in cf] == [93.0, 93.0]
+    assert [patch.tr.sampling_rate for patch in cf] == [93.0, 93.0]

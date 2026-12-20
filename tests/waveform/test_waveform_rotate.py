@@ -389,7 +389,9 @@ class TestOrientations:
         found = wf.rotate(obspy.Stream(traces), "->ZNE", inventory=inv)
         for start, part in ((T0, traces[:3]), (T0 + 10.0, traces[3:])):
             own = [tr for tr in found.to_obspy() if tr.stats.starttime == start]
-            same(obspy.Stream(own), wf.rotate(obspy.Stream(part), "->ZNE", inventory=inv))
+            same(
+                obspy.Stream(own), wf.rotate(obspy.Stream(part), "->ZNE", inventory=inv)
+            )
 
     def test_codes_that_change_beside_one_vertical(self):
         """The vertical goes with the old horizontals, then with the new."""

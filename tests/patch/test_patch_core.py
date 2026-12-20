@@ -185,6 +185,24 @@ class TestMetadata:
         assert "gain" not in patch.attrs
         assert np.shares_memory(new.data, patch.data)
 
+    def test_update(self):
+        """Other samples under the same labels."""
+        patch = make_patch().update_attrs(data_units="m", data_id="a")
+        data = np.arange(200).reshape(2, 100)
+        new = patch.update(data=data)
+        assert new.dtype == data.dtype and np.shares_memory(new.data, data)
+        assert new.coords == patch.coords and new.dims == patch.dims
+        # (two patches of one `data_id` are equal without reading them)
+        assert new != patch
+        assert new.attrs["data_units"] == "m" and "data_id" not in new.attrs
+        assert patch.update(patch.data.tolist()).dtype == "f8"
+        match = r"data: shape \(2, 99\) for a patch of \(2, 100\); give .*coordinates"
+        for wrong in (data[:, 1:], data[:, 1:].tolist()):
+            with pytest.raises(ValueError, match=match):
+                patch.update(wrong)
+        with pytest.raises(ValueError, match="masked"):
+            patch.update(np.ma.masked_less(data, 5))
+
     def test_repr(self):
         text = repr(make_patch())
         assert text.splitlines()[0] == "<seis.Patch (channel: 2, time: 100) float32>"

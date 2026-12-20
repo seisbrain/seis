@@ -178,7 +178,7 @@ def test_windows_start_at_the_nearest_sample(pick, pre, post, first, count):
 def test_windows_at_high_rates_are_exact():
     """2 MHz: sample times finer than a microsecond."""
     rate = 2e6
-    tr = trace(np.arange(5000.0), T0).replace_stats(sampling_rate=rate)
+    tr = restated(trace(np.arange(5000.0), T0), sampling_rate=rate)
     picks = pd.DataFrame([pick_row(UTCDateTime(ns=T0.ns + 1_000_250))])  # sample 2000.5
     [w] = cut(tr, picks, pre=0.0005, post=0.0005)
     assert w.data[0] == 1001.0 and len(w.data) == 2001

@@ -631,7 +631,7 @@ def test_wood_anderson_leaves_out_clipped_traces():
         f"smallest value: clipped?) left out: XX.S001..HHZ at {start}Z, "
     )
     kept = [tr for tr, bad in zip(st, table.clipped, strict=True) if not bad]
-    assert [(tr.id, tr.stats.starttime) for tr in wa] == [
+    assert [(tr.id, tr.stats.starttime) for tr in wa.to_obspy()] == [
         (tr.id, tr.stats.starttime) for tr in kept
     ]
     assert len(source.wood_anderson(st, clip_samples=0)) == len(d.stream)

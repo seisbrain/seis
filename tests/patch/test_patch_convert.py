@@ -141,6 +141,38 @@ class TestObsPy:
         spool[0].to_obspy()[0].data[:] = -1  # the trace's own samples
         np.testing.assert_array_equal(spool[0].data, before)
 
+    @pytest.mark.parametrize("make", [seis.spool, seis.Spool.from_obspy])
+    def test_gaps_divide_a_trace(self, make):
+        stream = obspy.read()[:2]
+        whole = stream[0].data.copy()
+        data = np.ma.masked_array(whole, np.zeros(len(whole), bool))
+        data.mask[100:200] = True
+        stream[0].data = data
+        stats = stream[0].stats.copy()
+        spool = make(stream)
+        assert [patch.shape[1] for patch in spool] == [100, 2800, 3000]
+        np.testing.assert_array_equal(spool[1].data[0], whole[200:])
+        first, second = (patch.get_array("time")[0] for patch in spool[:2])
+        assert second - first == np.timedelta64(2, "s")
+        # (splitting a trace writes to its header in ObsPy)
+        assert stream[0].stats == stats and np.ma.isMaskedArray(stream[0].data)
+        assert [patch.shape for patch in make(stream[0])] == [(1, 100), (1, 2800)]
+        data.mask[:] = True
+        assert len(make(stream[0])) == 0
+
+    def test_text_is_left_out(self):
+        log = obspy.Trace(np.frombuffer(b"clock set", "S1"), {"channel": "LOG"})
+        stream = obspy.Stream([log, obspy.read()[0]])
+        assert [patch.shape for patch in seis.spool(stream)] == [(1, 3000)]
+        assert len(seis.spool(log)) == 0
+
+    def test_a_trace_that_cannot_be_taken_is_named(self):
+        stream = obspy.read()
+        stream[1].stats.sampling_rate = 0
+        match = r"^from_obspy: BW\.RJOB\.\.EHN: .*sampling rate of 0"
+        with pytest.raises(ValueError, match=match):
+            seis.Spool.from_obspy(stream)
+
     def test_aligned_traces_make_one_patch(self):
         stream = obspy.read()
         patch = seis.Patch.from_obspy(stream)

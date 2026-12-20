@@ -4,8 +4,8 @@
 //! Responses arrive as columns (see [`parse_responses`]), built by
 //! ``seis.inventory`` from ObsPy ``Response`` objects; trace data arrive
 //! as a list of arrays as in ``seis._seis.waveform``. Every call checks
-//! all its inputs before it computes anything, so a failing call changes
-//! no array, even in place. Results do not depend on the number of threads.
+//! all its inputs before it computes anything. Results do not depend on the
+//! number of threads.
 
 use numpy::ndarray::{Array2, ArrayView1, Ix1, s};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyUntypedArrayMethods};
@@ -22,7 +22,6 @@ use seis_response::model::{
 use seis_response::plan::{Options, Output};
 use seis_response::spectrum::{Diagnostics, check_size, spectra};
 use seis_response::units::Unit;
-use seis_waveform::par::pieces_mut;
 
 use crate::common::{MAX_ROWS, Strings, array_arg, limit, slice, value_error, view};
 use crate::waveform::{Opts, Work, detach_if, parallel, result, run, untyped};

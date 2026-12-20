@@ -102,7 +102,7 @@ patch.select(time=("2024-01-01T00:00:10", "2024-01-01T00:00:20"), station="AN*")
 | several labels of text | `station=["ANMO", "COLA"]` |
 | samples by position, as a Python slice | `time=(0, 100), samples=True` |
 
-Two numbers are always the ends of a range, as a list too: `channel=[3, 7]` keeps channels 3 to 7, not those two, as in DASCore. For those two, select each: `seis.Spool(patch.select(channel=(k, k)) for k in (3, 7))`. Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, and `patch.update_attrs(data_units="m")` returns a patch with other attrs.
+Two numbers are always the ends of a range, as a list too: `channel=[3, 7]` keeps channels 3 to 7, not those two, as in DASCore. For those two, select each: `seis.Spool(patch.select(channel=(k, k)) for k in (3, 7))`. Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, `patch.update_attrs(data_units="m")` returns a patch with other attrs, and `patch.update(data=x)` one with other samples of the same shape, such as `patch.update(data=np.abs(patch.data))`.
 
 ## Process
 

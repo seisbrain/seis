@@ -10,8 +10,7 @@ import math
 from collections.abc import Callable
 from itertools import chain
 from numbers import Real
-from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -81,10 +80,19 @@ def _options(
     }
 
 
-def _channels(patches, method: str) -> list[list]:
-    """The channels of each patch as traces of ObsPy are: their ``id``,
-    ``data``, ``stats.starttime`` and ``stats.delta``. What cannot be taken
-    of a `Spool` names its patch; a list has one."""
+class Channel(NamedTuple):
+    """A channel of a patch: its codes, samples, start (a ``UTCDateTime``) and
+    sampling interval (s)."""
+
+    id: str
+    data: np.ndarray
+    start: Any
+    delta: float
+
+
+def _channels(patches, method: str) -> list[list[Channel]]:
+    """The channels of each patch. What cannot be taken of a `Spool` names its
+    patch; a list has one."""
     found = []
     for k, patch in enumerate(patches):
         try:
@@ -92,15 +100,10 @@ def _channels(patches, method: str) -> list[list]:
                 raise ValueError(f"{method}: the patch has no samples")
             rows, codes, time = _convert.channels(patch, method)
             # (the interval of a trace of this patch, to the bit)
-            stats = SimpleNamespace(
-                starttime=_convert.start(time), delta=1.0 / float(1 / time.step_exact)
-            )
+            times = _convert.start(time), 1.0 / float(1 / time.step_exact)
             ids = map(".".join, zip(*(codes[c] for c in _convert.CODES), strict=True))
             found.append(
-                [
-                    SimpleNamespace(id=name, data=row, stats=stats)
-                    for name, row in zip(ids, rows, strict=True)
-                ]
+                [Channel(name, x, *times) for name, x in zip(ids, rows, strict=True)]
             )
         except (OSError, TypeError, ValueError) as error:
             if isinstance(patches, list):
@@ -146,15 +149,14 @@ def remove_sensitivity(patches, inventory) -> list:
 
     given = inventories(inventory)
     held = _channels(patches, "remove_sensitivity")
-    traces = list(chain(*held))
-    responses, which, several = resolve(traces, given)
+    responses, which, several = resolve(list(chain(*held)), given)
     made, first = [], 0
     for patch, own in zip(patches, held, strict=True):
         rows, kinds = [], set()
-        for k, tr in zip(which[first : first + len(own)], own, strict=True):
-            value, units = _sensitivity(responses[k], tr.id)
+        for k, one in zip(which[first : first + len(own)], own, strict=True):
+            value, units = _sensitivity(responses[k], one.id)
             si, kind = _motion(units)
-            rows.append(tr.data / (value / si))
+            rows.append(one.data / (value / si))
             kinds.add(kind)
         kind = kinds.pop() if len(kinds) == 1 else ""
         made.append(_made(patch, rows, kind, "remove_sensitivity()"))
@@ -179,45 +181,45 @@ def _made(patch, rows: list, kind: str, call: str):
 
 
 def _deconvolved(
-    traces: list, inventories: list, options: dict, hide_mismatch: bool
+    channels: list[Channel], inventories: list, options: dict, hide_mismatch: bool
 ) -> tuple[list[np.ndarray], list[bool]]:
-    """The samples of each trace without its response, and whether it
+    """The samples of each channel without its response, and whether it
     records ground motion, in SI units. Warnings are attributed to the caller
     of the method of the patch or spool."""
     from seis.inventory._compile import compile_any, resolve
     from seis.inventory._diagnostics import warn, warn_diagnostics
 
-    responses, which, several = resolve(traces, inventories)
+    responses, which, several = resolve(channels, inventories)
     # Everything that can fail is checked before any samples are computed.
     no_gain: list[str] = []
     special = {}
-    for i, tr in enumerate(traces):
-        if apply := _polynomial(responses[which[i]], tr.id, no_gain):
+    for i, one in enumerate(channels):
+        if apply := _polynomial(responses[which[i]], one.id, no_gain):
             special[i] = apply
-    rest = [i for i in range(len(traces)) if i not in special]
-    outs: list = [None] * len(traces)
-    motion = [False] * len(traces)
+    rest = [i for i in range(len(channels)) if i not in special]
+    outs: list = [None] * len(channels)
+    motion = [False] * len(channels)
     for i, apply in special.items():
-        outs[i] = apply(traces[i].data)
+        outs[i] = apply(channels[i].data)
     if rest:
         used = sorted({which[i] for i in rest})
         position = {k: j for j, k in enumerate(used)}
-        names = [traces[i].id for i in rest]
-        # Each response is named after the first trace that uses it.
+        names = [channels[i].id for i in rest]
+        # Each response is named after the first channel that uses it.
         first: dict[int, str] = {}
         for i in rest:
-            first.setdefault(which[i], traces[i].id)
+            first.setdefault(which[i], channels[i].id)
         stages = options["start_stage"], options["end_stage"]
         res = _rs.remove_response_arrays(
             [
-                x if (x := traces[i].data).dtype in _READ else x.astype(np.float64)
+                x if (x := channels[i].data).dtype in _READ else x.astype(np.float64)
                 for i in rest
             ],
             compile_any(
                 [responses[k] for k in used], [first[k] for k in used], *stages
             ),
             np.array([position[which[i]] for i in rest], dtype=np.int64),
-            np.array([traces[i].stats.delta for i in rest], dtype=np.float64),
+            np.array([channels[i].delta for i in rest], dtype=np.float64),
             names=names,
             **options,
         )

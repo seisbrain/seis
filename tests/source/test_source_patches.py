@@ -156,7 +156,7 @@ class TestWoodAnderson:
         assert isinstance(source.wood_anderson(three_rows()), seis.Spool)
 
     def test_one_trace(self):
-        """One of ObsPy's traces gives a stream of one."""
+        """One of ObsPy's traces gives a spool of one."""
         tr = dataset().stream[0]
         wa = source.wood_anderson(tr)
         assert type(wa) is seis.Spool
@@ -281,9 +281,9 @@ def test_records_of_another_time_are_not_measured():
     others = obspy.Stream(tr for tr in stream if tr not in first)
     coda = [
         tr.slice(s_pick(dataset().catalog, tr) + 2.5)
-        for tr in source.wood_anderson(obspy.Stream(first))
+        for tr in source.wood_anderson(obspy.Stream(first)).to_obspy()
     ]
-    rest = source.wood_anderson(others)
+    rest = source.wood_anderson(others).to_obspy()
     left_out = r"pick: XX\.S000\.\.HHN \(.*event/0\), XX\.S000\.\.HHE \(.*event/0\)$"
     with pytest.warns(MissingWaveformWarning, match=left_out):
         got = magnitudes(obspy.Stream([*coda, *rest]))

@@ -37,7 +37,7 @@ import sys
 import threading
 import types
 import warnings
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from pathlib import PurePath
 from typing import Any
 
@@ -424,18 +424,18 @@ class _View:
             )
         return types.SimpleNamespace(networks=networks)
 
-    def finder(self, traces: list):
-        """``find(i, key, t)``: the responses matching trace ``i`` (SEED id
+    def finder(self, channels: Sequence[Any]):
+        """``find(i, key, t)``: the responses matching channel ``i`` (SEED id
         ``key``, start ``t``) in inventory order, as ``resolve`` in
         ``seis.inventory._compile`` matches them."""
         src = self.source
         fast = [
             i
-            for i, tr in enumerate(traces)
-            if tr.stats.starttime.precision == 6 and tr.id.count(".") == 3
+            for i, one in enumerate(channels)
+            if one.start.precision == 6 and one.id.count(".") == 3
         ]
         res = src.doc.lookup(
-            [traces[i].id for i in fast], [traces[i].stats.starttime._ns for i in fast]
+            [channels[i].id for i in fast], [channels[i].start._ns for i in fast]
         )
         flat, offsets = res["channels"].tolist(), res["offsets"].tolist()
         members = self.members()

@@ -80,15 +80,15 @@ fn margin(spec: &ModelSpec, rate: f64) -> f64 {
 }
 
 /// `rate / target` as a ratio of whole numbers (samples in, samples out),
-/// if there is one of at most 10,000 samples out.
+/// if there is one of at most 10,000 samples out and a million in.
 fn ratio(rate: f64, target: f64) -> Option<(usize, usize)> {
     let r = rate / target;
     if py_mod(rate, target) == 0.0 {
-        return Some((r as usize, 1));
+        return (r <= 1e6).then_some((r as usize, 1));
     }
     // The convergents of the continued fraction.
     let (mut x, mut p, mut q) = (r, (1.0, r.floor()), (0.0, 1.0));
-    while q.1 <= 1e4 && p.1 <= 1e9 {
+    while q.1 <= 1e4 && p.1 <= 1e6 {
         if (r - p.1 / q.1).abs() <= 1e-13 * r {
             return (p.1 >= 1.0).then_some((p.1 as usize, q.1 as usize));
         }
@@ -273,7 +273,7 @@ impl Long {
             let (mut a, mut b, mut done) = (0, 0, 0);
             while b < offsets.len() {
                 let start = offsets[a];
-                b = (b + 1).max(offsets.partition_point(|&o| o + n <= start + most));
+                b = (b + 1).max(offsets.partition_point(|&o| o + n <= start.saturating_add(most)));
                 let end = offsets.get(b).copied().unwrap_or(s.samples);
                 let samples = offsets[b - 1] + n - start;
                 out.push(Piece {
@@ -306,10 +306,14 @@ impl Long {
             let beyond = (margin(spec, rate) * rate).ceil() as usize;
             // Whole numbers of samples out start at multiples of `i`.
             let from = (first / o * i).saturating_sub(beyond) / i * i;
-            let to = (last.div_ceil(o) * i + beyond).next_multiple_of(i);
+            let npts = r.span.npts;
+            let to = match (last.div_ceil(o) * i).saturating_add(beyond) {
+                to if to < npts => to.next_multiple_of(i).min(npts),
+                _ => npts,
+            };
             out.push(Block {
                 record: p.trace,
-                raw: from..to.min(r.span.npts),
+                raw: from..to,
                 part: Part {
                     trace: out.len(),
                     first: first - from / i * o,

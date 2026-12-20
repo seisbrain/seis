@@ -17,6 +17,7 @@ from obspy import UTCDateTime
 import seis
 import seis.waveform as wf
 from seis import examples
+from seis.core import _lanes
 from seis.pick import (
     _model,
     _registry,
@@ -237,6 +238,130 @@ def test_patches_and_files(synthetic, records, tmp_path, model):
             assert one.stats.sampling_rate == two.stats.sampling_rate
             assert one.data.dtype == np.float32
             np.testing.assert_array_equal(one.data, two.data)
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """The first sample and the number of samples of each lane that
+    `model_pick()` reads, by what it reads at once."""
+    read, out = _lanes.Lanes.read, []
+
+    def spied(self, lane, first, count):
+        out.append((np.array(first), np.array(count)))
+        return read(self, lane, first, count)
+
+    monkeypatch.setattr(_lanes.Lanes, "read", spied)
+    return out
+
+
+def recording(seconds: int, rate: float = 100.0) -> obspy.Stream:
+    """One station, int32: noise with bursts, as miniSEED keeps it."""
+    rng = np.random.default_rng(4)
+    n = int(seconds * rate)
+    size = 1 + 40 * np.maximum(0, np.sin(np.arange(n) / rate * 2 * np.pi / 17)) ** 30
+    return obspy.Stream(
+        obspy.Trace(
+            (100 * size * rng.standard_normal(n)).astype(np.int32),
+            dict(
+                network="XX", station="A", channel=c, sampling_rate=rate, starttime=T0
+            ),
+        )
+        for c in ("HHZ", "HHN", "HHE")
+    )
+
+
+def off_and_on(st, model) -> dict:
+    """Thresholds at which the random weights' probabilities switch."""
+    out = {}
+    for phase in "PS":
+        [p] = model_characteristic(st, model, weights="synthetic").select(
+            channel=f"*_{phase}"
+        )
+        # (off at half of it)
+        out[f"{phase.lower()}_threshold"] = float(2 * np.nanpercentile(p.data, 60))
+    return out
+
+
+class TestLongRecordings:
+    """The picks of a recording of more samples than are read at a time."""
+
+    PIECE = 60_000
+
+    @pytest.mark.parametrize("model", ["phasenet", "eqtransformer"])
+    def test_as_the_whole(self, synthetic, reads, monkeypatch, tmp_path, model):
+        """Equal rows, with a pick on a seam, a gap inside a piece and a
+        channel that ends soon after one."""
+        monkeypatch.setitem(synthetic[model, "synthetic"], "filter", None)
+        st = recording(900)
+        on = off_and_on(st, model)
+        want = model_pick(st, model, weights="synthetic", **on)
+        assert len(reads) == 1 and len(want) > 20
+        monkeypatch.setattr(_model, "PIECE", self.PIECE)
+        reads.clear()
+        same_rows(model_pick(st, model, weights="synthetic", **on), want)
+        assert len(reads) > 4
+        assert max(count.sum() for _, count in reads) <= self.PIECE
+        entry = synthetic[model, "synthetic"]
+        overlap = round(entry["defaults"]["overlap"] * 100)
+        seams = [first[0] + count[0] - overlap for first, count in reads[:-1]]
+        start, end = (
+            (want[name] - pd.Timestamp(T0.datetime)).dt.total_seconds() * 100
+            for name in ("start_time", "end_time")
+        )
+        assert any(((start < at) & (at <= end)).any() for at in seams)
+
+        n = int(seams[1])
+        z, gappy, e = st
+        st = obspy.Stream([z, e.slice(T0, T0 + (n + 30) / 100)])
+        st += [gappy.slice(T0, T0 + (n - 4000) / 100), gappy.slice(T0 + n / 100 - 35)]
+        day = tmp_path / "day.mseed"
+        st.write(day, "MSEED")
+        for given in (st, day):
+            for strict in (False, True):
+                kw = dict(weights="synthetic", strict=strict, **on)
+                got = model_pick(given, model, **kw)
+                monkeypatch.setattr(_model, "PIECE", 10**9)
+                want = model_pick(given, model, **kw)
+                monkeypatch.setattr(_model, "PIECE", self.PIECE)
+                same_rows(got, want)
+
+    def test_day_files(self, synthetic, reads, monkeypatch, tmp_path):
+        """Files that follow each other, or share a sample or more, are one
+        recording, of which only what is needed is read."""
+        st = recording(900)
+        on = off_and_on(st, "phasenet")
+        kw = dict(weights="synthetic", **on)
+        want = model_pick(st, "phasenet", **kw)
+        monkeypatch.setattr(_model, "PIECE", self.PIECE)
+        for name, shared in (("next", -1), ("same", 0), ("more", 250)):
+            folder = tmp_path / name
+            folder.mkdir()
+            for k, tr in enumerate(st):
+                for day in range(3):
+                    part = tr.slice(T0 + 300 * day, T0 + 300 * (day + 1) + shared / 100)
+                    part.write(folder / f"{k}{day}.mseed", "MSEED")
+            reads.clear()
+            same_rows(model_pick(seis.spool(folder), "phasenet", **kw), want)
+            assert max(count.sum() for _, count in reads) <= self.PIECE
+
+    def test_detections(self, synthetic, reads, monkeypatch):
+        """With the filter of the model, whose margins leave rounding."""
+        st = recording(900)
+        cf = model_characteristic(st, "eqtransformer", weights="synthetic")
+        [p] = cf.select(channel="*_Detection")
+        kw = dict(
+            weights="synthetic",
+            detection_threshold=float(2 * np.nanpercentile(p.data, 60)),
+        )
+        want = model_detection(st, "eqtransformer", **kw)
+        monkeypatch.setattr(_model, "PIECE", self.PIECE)
+        reads.clear()
+        got = model_detection(st, "eqtransformer", **kw)
+        assert len(reads) > 4 and len(want) > 5
+        ids = ["resource_id", "creation_time"]
+        pd.testing.assert_frame_equal(
+            got.drop(columns=ids), want.drop(columns=ids), rtol=1e-4
+        )
 
 
 def test_a_patch_of_components(synthetic, data):

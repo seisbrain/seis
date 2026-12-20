@@ -45,6 +45,8 @@ print(len(located.events), "events,", len(located.picks), "picks")
 
 The table has the columns of `seis.pick.seisbench.picks_table()`: the shared pick schema, plus `strength` (the model's probability at the pick) and `start_time` and `end_time` (where the probability rose above the threshold and fell below half of it). The model picks an instrument's components together, so `channel` is empty; the associator and locators take the station's coordinates.
 
+A path or a spool may hold more than fits in memory, such as a year of one station in day files: the pickers read about 4 million samples at a time. Only a SeisBench model object takes all of its waveforms at once.
+
 ## Keywords
 
 Every keyword has the default of the weights, as SeisBench sets it:

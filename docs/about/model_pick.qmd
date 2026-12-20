@@ -32,6 +32,18 @@ A weight's file is SeisBench's own, downloaded from its host (or its mirror) on 
 
 The differences from SeisBench that seis chose (typed errors where SeisBench fails, limits, the order of the picks before seis sorts them) are listed with their tests in the crate's `PORTING.md`.
 
+## Long recordings
+
+`model_pick` and `model_detection` read about 4 million samples at a time (three channels at 100 Hz for almost four hours) and let them go. Instruments with fewer samples are annotated whole, as SeisBench does, several at once. A longer recording is cut between windows: each piece starts with the first window that reaches past the samples the last piece completed, so every sample gets the sum of the same windows in the same order, and a pick that is still on at the end of a piece is finished by the next. The probabilities are those of the whole recording, bit for bit, for a model that neither filters nor resamples its data.
+
+A filter needs samples before and after a piece. seis reads as many as its response takes to fall by 1e-20, 10 s for EQTransformer's band-pass from 1 Hz. A Fourier resampling gets 10 s. Against one call on the whole recording (24 h, three components, the weights `original`):
+
+MEASURED
+
+Two kinds of recording are still read whole, one instrument at a time: those in which records of one channel overlap with other samples (the two records that disagree are left out, as in SeisBench, and what is left is annotated), and those whose rate has no small whole ratio to the model's, such as 99.99999776 Hz.
+
+**The length of a resampled recording.** For a rate that is not a whole multiple of the model's, SeisBench resamples with ObsPy's `Trace.resample`, whose result depends on the length of the record where the new length is not a whole number of samples: at 40 Hz one sample more or less at the end moves picks by up to 90 ms anywhere in six hours and changes one in a hundred ([#114](https://github.com/seisbrain/seis/issues/114)). Pieces are of whole ratios, where the resampling keeps its amplitudes. The picks of a long recording at such a rate can therefore differ from SeisBench's by more than the table says.
+
 ## Weights and licences
 
 The two original models are MIT-licensed by their authors and were converted to SeisBench by SeisBench's developers. `phasenet_sn` is in its authors' archive under CC BY 4.0 [@suzuki2025snet]. For the other weights, trained by SeisBench's developers and others, SeisBench's metadata states no licence. seis downloads every weight from SeisBench and redistributes none. Each weight's licence, training data and citations are in `seis.pick.weights.info()`:

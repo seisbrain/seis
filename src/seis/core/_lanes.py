@@ -136,17 +136,41 @@ class Lanes:
         patch = self._source.spool[p]
         dim = next((d for d in patch.dims if d != "time"), None)
         first, last = 0, 1 if dim is None else patch.shape[patch.get_axis(dim)]
-        if large := dim is not None and patch.size > PART:
+        where = {}
+        if dim is not None and patch.size > PART:
             rows = self.row[self.patch == p]
             first, last = int(rows.min()), int(rows.max()) + 1
+            where = {dim: (first, last)}
         if self._holds(p, first, last):
             return self._blocks[p]
         self._blocks.pop(p, None)  # (before more is read)
-        if large:  # (the dimension may have the name of an argument)
-            patch = Patch._of(patch._raw.select({dim: (first, last)}, True))
-        data = patch.data if patch.dims[-1] == "time" else patch.data.T
-        self._blocks[p] = first, np.atleast_2d(data)
+        self._blocks[p] = first, _rows(patch, where)
         return self._blocks[p]
+
+    def read(self, lane, first, count) -> list[np.ndarray]:
+        """``count[i]`` samples from sample ``first[i]`` on of lane
+        ``lane[i]``, as they are stored. Of a file only those are read, and
+        nothing is kept."""
+        lane = np.asarray(lane, dtype=np.int64)
+        of_patch: dict[tuple[int, int, int], list[int]] = {}
+        wanted = zip(self.patch[lane].tolist(), first, count, strict=True)
+        for i, (p, begin, n) in enumerate(wanted):
+            of_patch.setdefault((p, int(begin), int(n)), []).append(i)
+        out: list = [None] * len(lane)
+        for (p, begin, n), places in of_patch.items():
+            patch = self._source.spool[p]
+            dim = next((d for d in patch.dims if d != "time"), None)
+            rows = self.row[lane[places]]
+            order = np.argsort(rows)
+            # (rows next to each other at once)
+            ends = np.flatnonzero(np.diff(rows[order]) != 1) + 1
+            for run in np.split(order, ends):
+                where = {"time": (begin, begin + n)}
+                if dim is not None:
+                    where[dim] = int(rows[run[0]]), int(rows[run[-1]]) + 1
+                for i, samples in zip(run, _rows(patch, where), strict=True):
+                    out[places[i]] = samples
+        return out
 
     @property
     def data(self) -> np.ndarray | list[np.ndarray]:
@@ -429,6 +453,14 @@ class Lanes:
         last = np.rint((end.min() - begin) / step).astype(np.int64)
         count = np.minimum(last + 1, self.npts[lanes] - first).min()
         return (first.tolist(), int(count)) if count > 0 else None
+
+
+def _rows(patch: Patch, where: dict[str, tuple[int, int]]) -> np.ndarray:
+    """The samples of ``patch`` ``where`` (first and last position along some
+    dimensions) it says, a lane in each row."""
+    if where:  # (a dimension may have the name of an argument of `select()`)
+        patch = Patch._of(patch._raw.select(where, True))
+    return np.atleast_2d(patch.data if patch.dims[-1] == "time" else patch.data.T)
 
 
 class _Patches:

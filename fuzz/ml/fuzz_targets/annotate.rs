@@ -10,6 +10,9 @@ use std::borrow::Cow;
 use common::{Bytes, Fake};
 use libfuzzer_sys::fuzz_target;
 use seis_ml::annotate;
+use seis_ml::classify::{Kind, Rule};
+use seis_ml::group::Span;
+use seis_ml::pieces::{Picker, Samples};
 use seis_ml::stream::Trace;
 
 fuzz_target!(|data: &[u8]| {
@@ -29,6 +32,7 @@ fuzz_target!(|data: &[u8]| {
     let spec = b.spec();
     let params = b.params(spec.in_samples);
     let classes = 1 + b.below(3);
+    let size = b.u8();
     let run = |parallel: bool| {
         let input: Vec<Trace<'_>> = traces
             .iter()
@@ -60,4 +64,52 @@ fuzz_target!(|data: &[u8]| {
     }
     let b = run(false);
     assert_eq!(format!("{a:?}"), format!("{b:?}"));
+
+    // The picks in pieces of any size: those of the whole where no filter or
+    // rate is involved.
+    let rules: Vec<Rule> = (0..classes)
+        .map(|label| Rule {
+            label,
+            threshold: 0.4,
+            kind: Kind::Pick,
+        })
+        .collect();
+    let net = Fake {
+        channels: spec.channels().max(1),
+        samples: spec.in_samples,
+        classes,
+        parallel: true,
+    };
+    let find = |longest: usize| -> seis_ml::Result<Vec<(usize, i64, i64, i64, u32)>> {
+        let spans = (traces.iter())
+            .map(|(id, start, sampling_rate, .., d)| Span {
+                id: *id,
+                start: *start,
+                sampling_rate: *sampling_rate,
+                npts: d.len(),
+                t_offset: 0.0,
+            })
+            .collect();
+        let mut picker = Picker::new(spans, &ids, &spec, &params, &rules, &net, longest)?;
+        while let Some(reads) = picker.next() {
+            let samples = (reads.iter())
+                .map(|r| Samples {
+                    data: Cow::Borrowed(&traces[r.trace].5[r.first..r.first + r.count]),
+                    dtype: traces[r.trace].3,
+                })
+                .collect();
+            picker.give(samples)?;
+        }
+        let mut out: Vec<_> = (picker.finish().0.iter())
+            .map(|f| (f.rule, f.start, f.end, f.peak, f.peak_value.to_bits()))
+            .collect();
+        out.sort_unstable();
+        Ok(out)
+    };
+    let whole = find(usize::MAX);
+    let pieces = find(1 + usize::from(size));
+    let plain = spec.filter.is_none() && traces.iter().all(|t| t.2 == spec.sampling_rate);
+    if let (true, Ok(whole), Ok(pieces)) = (plain, whole, pieces) {
+        assert_eq!(whole, pieces);
+    }
 });

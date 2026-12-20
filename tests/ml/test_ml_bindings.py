@@ -340,6 +340,63 @@ def test_classify_and_predict_check_their_input(call, match):
         call()
 
 
+def pick(read=None, **changes):
+    """`_ml.pick()` of `stream()`, with the arguments of the reads."""
+    args = {**stream(n=20_000), **SPEC, "longest": 30_000, **changes}
+    data, dtype = args.pop("traces"), args.pop("dtype")
+    del args["calib"]
+    asked = []
+
+    def plain(trace, first, count):
+        asked.append((trace, first, count))
+        parts = zip(trace, first, count, strict=True)
+        return [data[k][a : a + n] for k, a, n in parts], dtype[trace].tolist()
+
+    args.setdefault("rules", [(0, 0.2, "pick"), (1, 0.2, "detection")])
+    args.setdefault("npts", np.array([len(x) for x in data]))
+    return _ml.pick(NET, read or plain, **args), asked
+
+
+def test_pick_asks_for_its_samples():
+    out, asked = pick()
+    assert len(asked) > 2
+    for columns in asked:
+        assert all(c.dtype == np.int64 and len(c) == 3 for c in columns)
+        assert columns[2].sum() <= 30_000
+    whole, once = pick(longest=10**9)
+    assert len(once) == 1
+    order = [np.lexsort((x["start"], x["rule"])) for x in (out, whole)]
+    assert len(out["rule"])
+    for name in ("rule", "start", "end", "peak", "peak_value"):
+        np.testing.assert_array_equal(out[name][order[0]], whole[name][order[1]])
+    assert out["station"].to_pylist() == ["A"] * len(out["rule"])
+    assert out["short_fragments"] is False and out["both_horizontals"] == []
+
+
+def test_pick_checks_what_is_read():
+    x = np.zeros(20_000)
+    for read, match in [
+        (lambda k, a, n: ([x], [12]), "1 arrays and 1 types for 3"),
+        (lambda k, a, n: ([x[: n[0] - 1]] * 3, [12] * 3), "samples of trace 0, not"),
+        (lambda k, a, n: ([x[: n[0]].astype("f4")] * 3, [12] * 3), "float64"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            pick(read)
+    with pytest.raises(ZeroDivisionError):  # (as any error of the reader)
+        pick(lambda k, a, n: 1 / 0)
+    for changes, match in [
+        (dict(longest=-1), "longest"),
+        (dict(rules=[(0, -0.2, "pick")]), "threshold"),
+        (dict(rules=[(0, 0.2, "peak")]), "kind"),
+        (dict(npts=np.array([1, 2])), "npts"),
+        (dict(npts=np.array([1, -2, 3])), r"npts\[1\]"),
+        (dict(trace_station=["A", "A"]), "trace_station has 2"),
+        (dict(sampling_rate=np.array([100.0, 0.0, 100.0])), "sampling rate"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            pick(**changes)
+
+
 FUZZ = settings(
     max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow]
 )

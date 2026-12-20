@@ -754,7 +754,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "seis-ml"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "ndarray",
  "prost",
@@ -777,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "seis-pick"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "libm",
  "rayon",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "seis-waveform"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "rayon",
  "thiserror",

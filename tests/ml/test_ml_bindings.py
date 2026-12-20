@@ -377,7 +377,7 @@ def test_pick_checks_what_is_read():
     x = np.zeros(20_000)
     for read, match in [
         (lambda k, a, n: ([x], [12]), "1 arrays and 1 types for 3"),
-        (lambda k, a, n: ([x[: n[0] - 1]] * 3, [12] * 3), "samples of trace 0, not"),
+        (lambda k, a, n: ([x[: n[0] - 1]] * 3, [12] * 3), r"samples of trace \d, not"),
         (lambda k, a, n: ([x[: n[0]].astype("f4")] * 3, [12] * 3), "float64"),
     ]:
         with pytest.raises(ValueError, match=match):

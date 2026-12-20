@@ -130,7 +130,8 @@ def table(inv) -> pd.DataFrame:
     for name in ("start_date", "end_date"):
         times = [date(getattr(cha, name)) for *_, cha in rows]
         columns[name] = pd.Series(times, dtype="datetime64[ns]")
-    columns["has_response"] = [has_response(cha.response) for *_, cha in rows]
+    has = [has_response(cha.response) for *_, cha in rows]
+    columns["has_response"] = pd.Series(has, dtype=bool)
     return pd.DataFrame(columns)
 
 

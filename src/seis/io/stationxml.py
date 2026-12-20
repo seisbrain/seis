@@ -234,7 +234,6 @@ def document_frames(doc) -> dict[str, pd.DataFrame]:
         dip="dip",
         sampling_rate="sample_rate",
         has_response="has_response",
-        compilable="compilable",
     )
 
     def inside(rows: pd.DataFrame, outer: pd.DataFrame, which: str, *names: str):

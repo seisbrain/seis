@@ -1,4 +1,4 @@
-"""Time ``seis.read_inventory`` and its lazy inventory against ObsPy.
+"""Time ``seis.read_inventory`` and ``seis.Inventory`` against ObsPy.
 
 Usage::
 
@@ -18,10 +18,10 @@ as a Markdown table:
 - ``read``: ``read_inventory(file)``;
 - ``first removal``: reading and then ``remove_response`` of one minute
   of one channel (ObsPy's ``Trace``, or a ``seis.Patch``);
-- ``select``: ``select(station="S00*")`` and ``get_contents()`` of it;
+- ``select``: ``select(station="S00*")`` and its ``get_contents()`` (ObsPy)
+  or ``channels`` (seis);
 - ``100 get_response``: one lookup for each of 100 channels;
 - ``pickle``: ``pickle.loads(pickle.dumps(inv))`` (and its size, MB);
-- ``deepcopy``: ``copy.deepcopy(inv)``;
 - ``memory``: the growth of the peak resident set size while reading
   (MB; Linux and macOS).
 """
@@ -30,8 +30,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import copy
 import json
+import operator
 import os
 import pickle
 import subprocess
@@ -71,8 +71,10 @@ def worker(kind: str, path: str, repeat: int) -> dict:
     warnings.simplefilter("ignore")
     if kind == "obspy":
         read, recorded = obspy.read_inventory, obspy.Trace.copy
+        contents = obspy.Inventory.get_contents
     else:
         read, recorded = seis.read_inventory, seis.Patch.from_obspy
+        contents = operator.attrgetter("channels")
     before = peak_rss_mb() if sys.platform != "win32" else float("nan")
     inv = read(path)
     after = peak_rss_mb() if sys.platform != "win32" else float("nan")
@@ -94,7 +96,7 @@ def worker(kind: str, path: str, repeat: int) -> dict:
 
     out["first removal"] = best(first_removal, repeat)
     fresh = read(path)
-    out["select"] = best(lambda: fresh.select(station="S00*").get_contents(), repeat)
+    out["select"] = best(lambda: contents(fresh.select(station="S00*")), repeat)
     some = ids[:: max(1, len(ids) // 100)][:100]
 
     def lookups():
@@ -105,7 +107,6 @@ def worker(kind: str, path: str, repeat: int) -> dict:
     out["100 get_response"] = best(lookups, repeat)
     out["pickle"] = best(lambda: pickle.loads(pickle.dumps(inv)), repeat)
     out["pickle MB"] = len(pickle.dumps(inv)) / 1e6
-    out["deepcopy"] = best(lambda: copy.deepcopy(inv), repeat)
     return out
 
 

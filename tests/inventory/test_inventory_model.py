@@ -232,7 +232,8 @@ def test_responses(pair):
                 getattr(numbered[k], name) if given else getattr(whole, name)
                 for k, name in ((0, "input_units"), (-1, "output_units"))
             ]
-            assert [response.input_units, response.output_units] == units
+            found = [response.input_units, response.output_units]
+            assert found == [name or None for name in units]
             assert response.sensitivity == (sens and sens.value)
             assert response.sensitivity_frequency == (sens and sens.frequency)
             stages = response.stages
@@ -562,7 +563,7 @@ def test_wrong_calls():
         inv.get_response("XX.AAA.00.EHZ")
     with pytest.raises(ValueError, match="HHZ: not in the inventory"):
         inv.select(channel="HHN").get_coordinates(SEED)
-    with pytest.raises(ValueError, match="frequencies must be one-dimensional"):
+    with pytest.raises(ValueError, match="frequencies: must be one-dimensional"):
         inv.get_response(SEED).spectrum([[1.0]])
     with pytest.raises(ValueError, match="output"):
         inv.get_response(SEED).spectrum([1.0], output="JERK")

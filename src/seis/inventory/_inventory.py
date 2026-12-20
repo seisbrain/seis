@@ -710,6 +710,14 @@ class Inventory(_Immutable):
             _diagnostics.warn("several", [seed_id], stacklevel=2)
         return Response._of(Inventory._of(self._contents, self._above(rows[:1])))
 
+    def _responses(
+        self, seed_ids: list[str], times: list[int]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """`_find()` of the channels with a response, at times in ns."""
+        rows, which = self._find(seed_ids, [_microseconds(t) for t in times])
+        has = self._contents.frames["channels"]["has_response"].to_numpy()[rows]
+        return rows[has], which[has]
+
 
 def inventories(inventory) -> list[Inventory]:
     """The inventories of the argument ``inventory`` of `remove_response()`:

@@ -81,16 +81,16 @@ def extension(inner: str) -> bytes:
 
 CASES = {
     "codes_stripped": (
-        True,
+        "both",
         document(
             network(" A ", station(" S ", channel(" HHZ ", " 00 "))).replace(
                 'code="A"', 'code=" A "'
             )
         ),
     ),
-    "empty_codes": (True, document(network("", station("", channel("", ""))))),
+    "empty_codes": ("both", document(network("", station("", channel("", ""))))),
     "dropped_channel": (
-        True,
+        "both",
         document(
             network(
                 "A",
@@ -103,7 +103,7 @@ CASES = {
         ),
     ),
     "text_dates": (
-        True,
+        "both",
         document(
             network(
                 "A",
@@ -117,28 +117,28 @@ CASES = {
         ),
     ),
     "far_dates": (
-        True,
+        "both",
         document(network("A", station("S", channel(start="2599-12-31T00:00:00")))),
     ),
     "version_1_0": (
-        True,
+        "both",
         document(network("A", station("S", channel()))).replace(
             b'schemaVersion="1.2"', b'schemaVersion="1.0"'
         ),
     ),
     "version_9": (
-        True,
+        "both",
         document("").replace(b'schemaVersion="1.2"', b'schemaVersion="9.9"'),
     ),
     "latin_1": (
-        True,
+        "both",
         document(network("A", "<Description>café</Description>"))
         .decode()
         .replace("UTF-8", "ISO-8859-1")
         .encode("latin-1"),
     ),
     "custom_namespace": (
-        True,
+        "both",
         document(
             network(
                 "A",
@@ -155,7 +155,7 @@ CASES = {
         ),
     ),
     "polynomial_response": (
-        True,
+        "both",
         document(
             network(
                 "A",
@@ -172,36 +172,44 @@ CASES = {
             )
         ),
     ),
-    # Left to ObsPy (it warns): a value that is not a number.
+    # ObsPy warns of these.
     "water_level_warning": (
-        False,
+        "both",
         document(network("A", station("S", "<WaterLevel>x</WaterLevel>"))),
     ),
     "source_id_warning": (
-        False,
+        "both",
         document(network("A").replace('code="A"', 'code="A" sourceID="nocolon"')),
     ),
     "source_id": (
-        True,
+        "both",
         document(network("A").replace('code="A"', 'code="A" sourceID="a:b"')),
     ),
     "identifier_warning": (
-        False,
+        "both",
         document(network("A", "<Identifier>nocolon</Identifier>")),
     ),
-    "utf16": (False, document("").decode().replace("UTF-8", "UTF-16").encode("utf-16")),
-    "no_schema_version": (False, document("").replace(b' schemaVersion="1.2"', b"")),
-    # ObsPy raises; seis leaves the document to ObsPy, which raises.
-    "no_network_code": (False, document("<Network/>")),
-    "no_site": (False, document(network("A", f'<Station code="S">{COORDS}</Station>'))),
-    "latitude_out_of_bounds": (False, document(network("A", station("S", lat="91")))),
-    "no_source": (False, document("").replace(b"<Source>test</Source>", b"")),
+    "utf16": (
+        "obspy",
+        document("").decode().replace("UTF-8", "UTF-16").encode("utf-16"),
+    ),
+    "no_schema_version": ("seis", document("").replace(b' schemaVersion="1.2"', b"")),
+    "no_network_code": ("<Network> without code", document("<Network/>")),
+    "no_site": (
+        "Station without Site",
+        document(network("A", f'<Station code="S">{COORDS}</Station>')),
+    ),
+    "latitude_out_of_bounds": (
+        "Latitude = 91 is out of bounds",
+        document(network("A", station("S", lat="91"))),
+    ),
+    "no_source": ("seis", document("").replace(b"<Source>test</Source>", b"")),
     "bad_created": (
-        False,
+        "seis",
         document("").replace(b"2020-01-01T00:00:00", b"garbage"),
     ),
     "bad_calibration_date": (
-        False,
+        "seis",
         document(
             network(
                 "A",
@@ -215,7 +223,7 @@ CASES = {
         ),
     ),
     "bad_extent": (
-        False,
+        "seis",
         document(
             network(
                 "A", '<DataAvailability><Extent start="x" end="y"/></DataAvailability>'
@@ -223,27 +231,30 @@ CASES = {
         ),
     ),
     "comment_id_beyond_int64": (
-        False,
+        "seis",
         document(
             network(
                 "A", '<Comment id="-9223372036854775809"><Value>x</Value></Comment>'
             )
         ),
     ),
-    "comment_in_extension": (False, extension("<!--c-->")),
-    "unqualified_element_in_extension": (False, extension('<b xmlns="">1</b>')),
-    "fdsn_element_in_extension": (True, extension("<b>1</b>")),
-    "extension": (True, extension("<x:b>1</x:b>")),
+    "comment_in_extension": ("seis", extension("<!--c-->")),
+    "unqualified_element_in_extension": ("seis", extension('<b xmlns="">1</b>')),
+    "fdsn_element_in_extension": ("both", extension("<b>1</b>")),
+    "extension": ("both", extension("<x:b>1</x:b>")),
     "latin1_declared_late": (
-        True,
+        "both",
         document(network("A", station("S")))
         .replace(b"site S", "site \u00e9".encode())
         .replace(b"UTF-8", b"ISO-8859-1")
         .replace(b"?>", b" " * 600 + b"?>"),
     ),
-    "two_byte_order_marks": (False, b"\xef\xbb\xbf" * 2 + document(network("A"))),
-    "not_stationxml": (False, b"<root/>"),
-    "not_xml": (False, b"<root"),
+    "two_byte_order_marks": (
+        "Unknown format for file",
+        b"\xef\xbb\xbf" * 2 + document(network("A")),
+    ),
+    "not_stationxml": ("Unknown format for file", b"<root/>"),
+    "not_xml": ("Unknown format for file", b"<root"),
 }
 
 

@@ -184,7 +184,7 @@ fn every_unknown_child_is_skipped() {
         <Channel code="C" locationCode="">{x}{COORDS}<Depth>0</Depth><WaterLevel>1</WaterLevel><Dip minusError="1" plusError="2">0</Dip>
         <Sensor>{x}</Sensor><Equipment><CalibrationDate>2020-01-01</CalibrationDate>{x}</Equipment>
         <Response>{x}<InstrumentSensitivity>{x}<Value>1</Value></InstrumentSensitivity>
-        <InstrumentPolynomial>{x}</InstrumentPolynomial>
+        <InstrumentPolynomial>{x}<Coefficient number="1">1</Coefficient></InstrumentPolynomial>
         <Stage number="1">{x}<StageGain>{x}<Value>1</Value><Frequency>1</Frequency></StageGain><Decimation>{x}<Factor/></Decimation>
         <PolesZeros>{x}<PzTransferFunctionType>DIGITAL</PzTransferFunctionType>{NORM}<Zero>{x}<Real>1</Real><Imaginary>&gt;&apos;&quot;</Imaginary></Zero></PolesZeros></Stage>
         <Stage number="2"><Coefficients>{x}<CfTransferFunctionType>DIGITAL</CfTransferFunctionType></Coefficients></Stage>

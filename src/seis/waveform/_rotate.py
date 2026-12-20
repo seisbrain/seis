@@ -171,9 +171,11 @@ def rotate(
         if isinstance(matrix, str):
             left.setdefault(matrix, []).extend(group)
             continue
-        turned.append((group, span, matrix))
-        # (a vertical that points up is what it was, whatever the others do)
-        gone.update(group[1:] if group[0] in aligned else group)
+        become = dict(zip(group, into, strict=True))
+        if group[0] in aligned:  # (a vertical that points up is one already)
+            del become[group[0]]
+        turned.append((group, span, matrix, become))
+        gone.update(become)
     for why, of in left.items():
         out = dict.fromkeys(k for k in of if k not in aligned and k not in gone)
         _warn.warn_events(
@@ -186,16 +188,16 @@ def rotate(
         gone.update(out)
     kept = [k for k in range(len(lanes)) if k not in gone]
     pieces = [_lanes.Piece(k, 0, int(lanes.npts[k])) for k in kept]
-    for group, (first, count), matrix in turned:
+    for group, (first, count), matrix, become in turned:
         _check_units(lanes, group)
-        _check_free(lanes, group, into, kept)
+        _check_free(lanes, group, become, kept)
         rows = [
             lanes.samples(k)[at : at + count]
             for k, at in zip(group, first, strict=True)
         ]
         dtype = np.result_type(np.float32, *rows)
-        for k, at, weights, letter in zip(group, first, matrix, into, strict=True):
-            if k in aligned and k == group[0]:
+        for k, at, weights in zip(group, first, matrix, strict=True):
+            if k not in become:
                 continue
             samples = sum(w * x for w, x in zip(weights, rows, strict=True))
             pieces.append(
@@ -204,7 +206,7 @@ def rotate(
                     at,
                     count,
                     samples.astype(dtype),
-                    lanes.channel[k][:-1] + letter,
+                    lanes.channel[k][:-1] + become[k],
                     (group[0], first[0]),
                 )
             )
@@ -349,16 +351,17 @@ def _oriented(lanes: _lanes.Lanes, found, alone: list[int], inventory):
     return matrices, aligned
 
 
-def _check_free(lanes: _lanes.Lanes, group: list[int], into: str, kept) -> None:
-    """``ValueError`` if one of the lanes ``kept`` has the codes of one that the
-    lanes of ``group`` become, at the same time."""
-    become = {lanes.ids[k][:-1] + c for k, c in zip(group, into, strict=True)}
-    same = [k for k in kept if lanes.ids[k] in become and k not in group]
-    same = np.array(same, dtype=np.int64)
+def _check_free(
+    lanes: _lanes.Lanes, group: list[int], become: dict[int, str], kept: list[int]
+) -> None:
+    """``ValueError`` if one of the lanes ``kept`` has the codes of one that a
+    lane of ``group`` becomes (its new component), at the same time."""
+    codes = {lanes.ids[k][:-1] + c: lanes.ids[k] for k, c in become.items()}
+    same = np.array([k for k in kept if lanes.ids[k] in codes], dtype=np.int64)
     for k in same[_overlap(lanes, same, group)]:
         raise ValueError(
-            f"stream: it has {lanes.ids[k]} beside {lanes.ids[group[0]]}, which would "
-            "become it: select the components to rotate"
+            f"stream: it has {lanes.ids[k]} beside {codes[lanes.ids[k]]}, which "
+            "would become it: select the components to rotate"
         )
 
 

@@ -284,6 +284,34 @@ class TestOrientations:
             assert not caught
             assert [len(x) for x in found.values()] == [300, 300]
 
+    @pytest.mark.parametrize("overlap", [0, 1, 50])
+    @pytest.mark.parametrize("patches", ["one", "each"])
+    def test_days_that_share_samples(self, overlap, patches):
+        """As requests up to 24:00:00 give them: the verticals stay as they
+        are, and north and east have no time twice."""
+        days = [
+            obspy.Stream(station(letters="Z12", start=k * (400 - overlap) / 100.0))
+            for k in range(3)
+        ]
+        whole = obspy.Stream(station(letters="Z12", n=3 * 400 - 2 * overlap))
+        for tr in (tr for k, day in enumerate(days) for tr in day):
+            long = whole.select(id=tr.id)[0]
+            tr.data = long.slice(tr.stats.starttime, tr.stats.endtime).data
+        inv = inventory(("A", {"Z": (0.0, -90.0), "1": (30.0, 0.0), "2": (120.0, 0.0)}))
+        given_ = (
+            [seis.Patch.from_obspy(day) for day in days]
+            if patches == "one"
+            else [seis.Patch.from_obspy(tr) for day in days for tr in day]
+        )
+        found = wf.rotate(seis.Spool(given_), "->ZNE", inventory=inv).to_obspy()
+        for tr, day in zip(found.select(component="Z"), days, strict=True):
+            assert tr.stats.starttime == day[0].stats.starttime
+            np.testing.assert_array_equal(tr.data, day[0].data)
+        level = found.select(component="[NE]")
+        assert not level.get_gaps()
+        expected = wf.rotate(whole, "->ZNE", inventory=inv)
+        same(level.merge(), expected.select(component="[NE]"))
+
     def test_epochs(self):
         """The orientation is that of the record's time; a record over a
         change of it is left out, and one over a change of the epoch alone is

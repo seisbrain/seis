@@ -513,7 +513,7 @@ class _Patches:
         if count < lanes.npts[of[0]]:
             patch = patch.select(time=(first, first + count), samples=True)
         if all(x.samples is None for x in pieces) and (np.diff(rows) == 1).all():
-            if len(rows) < _rows(whole):  # (the name may be that of an argument)
+            if len(rows) < _lane_count(whole):  # (the name may be that of an argument)
                 dim = next(d for d in patch.dims if d != "time")
                 span = int(rows[0]), int(rows[-1]) + 1
                 patch = Patch._of(patch._raw.select({dim: span}, True))
@@ -539,7 +539,7 @@ class _Patches:
         return Patch(out.data, coords, out.dims, attrs)
 
 
-def _rows(patch: Patch) -> int:
+def _lane_count(patch: Patch) -> int:
     """The number of lanes of a patch."""
     return patch.size // max(patch.shape[patch.get_axis("time")], 1)
 

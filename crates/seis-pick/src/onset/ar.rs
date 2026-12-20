@@ -18,6 +18,8 @@
 
 use std::f64::consts::PI;
 
+use seis_waveform::level::detrend;
+
 use crate::error::{PickError, check_finite, positive, samples_truncated};
 use crate::util::{unit_scale, window_sums};
 
@@ -270,22 +272,11 @@ fn aic_stage(
     criterion(&f, &b, end, w, legacy)
 }
 
-/// Least-squares line removed, as ``scipy.signal.detrend``.
-fn detrend(x: &[f64]) -> Vec<f64> {
-    let n = x.len() as f64;
-    let tm = (n - 1.0) / 2.0;
-    let xm = x.iter().sum::<f64>() / n;
-    let (mut sxy, mut sxx) = (0.0, 0.0);
-    for (i, v) in x.iter().enumerate() {
-        let dt = i as f64 - tm;
-        sxy += dt * (v - xm);
-        sxx += dt * dt;
-    }
-    let slope = if sxx > 0.0 { sxy / sxx } else { 0.0 };
-    x.iter()
-        .enumerate()
-        .map(|(i, v)| v - xm - slope * (i as f64 - tm))
-        .collect()
+/// The samples less their least-squares line (zeros where they are one).
+fn detrended(x: &[f64]) -> Vec<f64> {
+    let mut out = x.to_vec();
+    detrend(&mut out);
+    out
 }
 
 /// ObsPy's amplitude scaling (to 1e6 when the maximum is below 100), else
@@ -361,9 +352,9 @@ pub fn ar_aic(
         return Ok(out);
     }
     let legacy = p.legacy_obspy;
-    let mut tr = detrend(z);
-    let mut h1 = detrend(n);
-    let mut h2 = detrend(e);
+    let mut tr = detrended(z);
+    let mut h1 = detrended(n);
+    let mut h2 = detrended(e);
     scale(&mut [&mut tr], legacy);
     scale(&mut [&mut h1, &mut h2], legacy);
     let tsa = 1.0 / rate;
@@ -682,10 +673,41 @@ mod tests {
     }
 
     #[test]
-    fn detrend_removes_a_line() {
-        let x: Vec<f64> = (0..50).map(|i| 3.0 + 0.5 * i as f64).collect();
-        assert!(detrend(&x).iter().all(|v| v.abs() < 1e-12));
-        assert_eq!(detrend(&[4.0]), [0.0]);
+    fn a_line_has_no_picks() {
+        let zeros = vec![0.0; 1000];
+        for (offset, slope) in [
+            (0.0, 0.9),
+            (3.0, 0.5),
+            (-1e6, 0.1),
+            (7.3, -1e-4),
+            (0.3, 0.0),
+        ] {
+            let x: Vec<f64> = (0..1000).map(|i| offset + slope * i as f64).collect();
+            assert_eq!(detrended(&x), zeros);
+            for legacy_obspy in [false, true] {
+                let p = ArParams {
+                    legacy_obspy,
+                    ..ArParams::default()
+                };
+                let picks = ar_aic(&x, &x, &zeros, 100.0, &p).unwrap();
+                assert_eq!((picks.p, picks.s), (None, None), "{offset} {slope}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_event_on_a_large_constant_keeps_its_picks() {
+        // (the P wave is 1)
+        let traces = event(1000, 1800);
+        for constant in [0.0, 1e9, 1e11, 1e12] {
+            let [z, n, e] = traces
+                .each_ref()
+                .map(|x| x.iter().map(|v| v / 20.0 + constant).collect::<Vec<_>>());
+            let picks = ar_aic(&z, &n, &e, 100.0, &ArParams::default()).unwrap();
+            let (p, s) = (picks.p.unwrap(), picks.s.unwrap());
+            assert!(p.abs_diff(1000) <= 5, "{constant} {picks:?}");
+            assert!(s.abs_diff(1800) <= 15, "{constant} {picks:?}");
+        }
     }
 
     proptest! {

@@ -36,10 +36,11 @@ use std::sync::Arc;
 use ndarray::Array2;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
-use seis_xcorr::correlate::{fft_len, interpolate};
+use seis_waveform::level::detrend;
+use seis_xcorr::correlate::interpolate;
 
 use crate::error::{DvvError, Result};
-use crate::fit::{Taper, detrend, line};
+use crate::fit::{Taper, line};
 use crate::input::{
     Geometry, Input, Side, Status, check_row, check_spectra, lag_window, per_row, row_slice,
     window_samples, window_seconds, windows,
@@ -125,6 +126,23 @@ fn mean_frequency(spectrum: &[Complex<f64>], df: f64) -> f64 {
         moment += k as f64 * p;
     }
     moment / total * df
+}
+
+/// The length windows are transformed at: the least from `n` of no prime
+/// factor past 5. The mean frequency of a window, and so the default of
+/// `max_dvv`, is a sum over its bins, hence not dasrust's `transform_length`,
+/// which skips the odd ones.
+fn fft_len(n: usize) -> usize {
+    let smooth = |m: &usize| {
+        let divided = |mut m: usize, p: usize| {
+            while m.is_multiple_of(p) {
+                m /= p;
+            }
+            m
+        };
+        [2, 3, 5].into_iter().fold(*m, divided) == 1
+    };
+    (n.max(1)..).find(smooth).expect("a power of two")
 }
 
 /// The results of [`wcc`]: one value per current trace (NaN where
@@ -567,6 +585,13 @@ mod tests {
         );
         assert!(out.delay.iter().all(|d| d.abs() < 0.5 / fs));
         assert_eq!(out.status[0], 0);
+    }
+
+    #[test]
+    fn transform_lengths_keep_the_odd_ones() {
+        for (n, length) in [(5, 5), (45, 45), (47, 48), (121, 125), (1021, 1024)] {
+            assert_eq!(fft_len(n), length);
+        }
     }
 
     #[test]

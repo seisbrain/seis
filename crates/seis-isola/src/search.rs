@@ -5,7 +5,7 @@
 //! (bootstrap, jackknife) and mode is solved without the seismograms.
 
 use ndarray::{ArrayView4, Axis};
-use seis_waveform::filter::Sos;
+use seis_waveform::butterworth::Filter;
 
 use crate::basis::TO_BASIS;
 use crate::covariance::{Operator, dot as dotv};
@@ -89,7 +89,7 @@ pub struct Event<'a> {
     /// The time shifts (samples).
     pub shifts: &'a [i64],
     /// The filter of each station.
-    pub filters: &'a [Option<Sos>],
+    pub filters: &'a [Option<Filter>],
     /// Motion of data and elementary seismograms.
     pub motion: Motion,
     /// Weight of each station component.
@@ -127,7 +127,7 @@ impl<'a> Event<'a> {
         data: &[[Vec<f64>; 3]],
         dt: f64,
         shifts: &'a [i64],
-        filters: &'a [Option<Sos>],
+        filters: &'a [Option<Filter>],
         motion: Motion,
         weights: &'a [[f64; 3]],
         mode: Mode,
@@ -661,7 +661,7 @@ mod tests {
         m: [f64; 6],
         tau: i64,
         shifts: &'a [i64],
-        filters: &'a [Option<Sos>],
+        filters: &'a [Option<Filter>],
         weights: &'a [[f64; 3]],
         ops: &'a [[Operator; 3]],
         mode: Mode,

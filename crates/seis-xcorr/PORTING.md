@@ -24,7 +24,7 @@
 | 9 | A station's channels multiplexed and aligned together | Each trace aligned on its own | Streams in, streams out; select one channel per station to align stations | |
 | 10 | No correlation with a stack (`validateClusters` checks pairwise coefficients) | `stack_cc`: each trace's correlation with the mean of the other aligned traces of its cluster, each at its nearest whole sample (interpolation would smooth the noise and raise it) | A per-trace quality measure | `align::tests::recovers_known_shifts`, `clusters_split_at_min_cc` |
 
-Splitting the one function into `cluster` and `align` (the walk, which reads the stored lags) changed no result: `align::tests::same_bits_as_before_the_split` and `test_same_bits_as_align_similarity` compare digests and values taken before the split, bit for bit.
+Splitting the one function into `cluster` and `align` (the walk, which reads the stored lags) changed no result: `test_same_bits_as_align_similarity` compares with values taken before the split.
 
 ## Tolerances
 

@@ -7,10 +7,10 @@ use std::collections::VecDeque;
 
 use ndarray::{Array2, Array3, ArrayView2, ArrayViewMut2, Axis, s};
 use rayon::prelude::*;
-use seis_waveform::time::{self, key};
+use seis_waveform::time;
 
 use crate::error::{MlError, Result};
-use crate::group::{self, CompDict, Sliced};
+use crate::group::{self, Span, Stretch};
 use crate::network::{Network, run_windows};
 use crate::spec::{AnnotateParams, ModelSpec, Norm, NormAxes, Stacking};
 use crate::stream::{self, Notes, Trace, TraceId};
@@ -55,62 +55,19 @@ pub struct Annotated {
     pub notes: Notes,
 }
 
-/// ``stream_to_array`` of one group: the components in network order from
-/// the earliest start to the latest end, zeros where no trace has data
-/// (later traces overwrite earlier ones), and the start time shifted by the
-/// mean offset of the component traces. `None` when the group has no
-/// component trace (SeisBench fails there).
-pub fn to_array(
-    group: &[Sliced<'_>],
-    ids: &[TraceId],
-    comp: &CompDict,
-    channels: usize,
-) -> Result<Option<(Array2<f32>, i64)>> {
-    let Some(first) = group.first() else {
-        return Ok(None);
-    };
-    let sr = first.sampling_rate;
-    let mut t_start = first.start;
-    let mut t_end = time::endtime(first.start, first.data.len(), sr)?;
-    for g in &group[1..] {
-        let end = time::endtime(g.start, g.data.len(), g.sampling_rate)?;
-        // Python's min and max keep the first of equal values.
-        if key(g.start) < key(t_start) {
-            t_start = g.start;
-        }
-        if key(end) > key(t_end) {
-            t_end = end;
+/// The array of a stretch of `traces`, filled as ``stream_to_array`` does:
+/// zeros where no trace has data, and later traces over earlier ones.
+#[must_use]
+pub fn fill(stretch: &Stretch, traces: &[Trace<'_>], channels: usize) -> Array2<f32> {
+    let mut data = Array2::<f32>::zeros((channels, stretch.samples));
+    for p in &stretch.parts {
+        let from = &traces[p.trace].data[p.first..p.first + p.count];
+        let mut row = data.row_mut(p.row);
+        for (to, &v) in row.iter_mut().skip(p.at).zip(from) {
+            *to = v as f32;
         }
     }
-    let n = (time::sub(t_end, t_start) * sr) as usize + 2;
-    let mut data = Array2::<f32>::zeros((channels, n));
-    let mut offsets = Vec::new();
-    for g in group {
-        let offset = (time::sub(g.start, t_start) * sr) as usize;
-        let Some(&c) = comp.get(&ids[g.id].component()) else {
-            continue;
-        };
-        // numpy fails to broadcast a trace that its rounded extent cuts.
-        if !g.data.is_empty() && offset.saturating_add(g.data.len()) > n {
-            return Err(MlError::input(format!(
-                "{} starting {} ns after its group does not fit the group's {n} \
-                 samples at {sr} Hz (SeisBench fails here too)",
-                ids[g.id].dotted(),
-                time::sub(g.start, t_start) * 1e9,
-            )));
-        }
-        let mut row = data.row_mut(c);
-        for (dst, &v) in row.iter_mut().skip(offset).zip(g.data.iter()) {
-            *dst = v as f32;
-        }
-        offsets.push(g.t_offset);
-    }
-    if offsets.is_empty() {
-        return Ok(None);
-    }
-    let t_start = time::add(t_start, seis_waveform::sum::mean(&offsets))?;
-    data.slice_axis_inplace(Axis(1), (0..n - 1).into());
-    Ok(Some((data, t_start)))
+    data
 }
 
 /// ``_cut_fragments_array``: window starts every ``in_samples - overlap``
@@ -376,24 +333,16 @@ pub fn edges(x: &[f32]) -> (usize, usize) {
     }
 }
 
-/// One group in progress: its windows, stack and the next window to run.
+/// One array in progress: its windows, stack and the next window to run.
 struct Active {
-    id: usize,
     data: Array2<f32>,
-    start: i64,
     offsets: Vec<usize>,
     next: usize,
     stack: Stack,
 }
 
-/// A group of sliced traces waiting for its turn.
-struct Job<'b> {
-    id: usize,
-    traces: Vec<Sliced<'b>>,
-}
-
 /// Checks the traces and their ids.
-fn check_traces(traces: &[Trace<'_>], ids: &[TraceId]) -> Result<()> {
+pub(crate) fn check_traces(traces: &[Span], ids: &[TraceId]) -> Result<()> {
     for (i, t) in traces.iter().enumerate() {
         if t.id >= ids.len() {
             return Err(MlError::input(format!(
@@ -408,13 +357,33 @@ fn check_traces(traces: &[Trace<'_>], ids: &[TraceId]) -> Result<()> {
                 t.sampling_rate
             )));
         }
-        if t.data.len() > crate::MAX_SAMPLES {
+        if t.npts > crate::MAX_SAMPLES {
             return Err(MlError::input(format!(
                 "trace {i} has {} samples, more than {}",
-                t.data.len(),
+                t.npts,
                 crate::MAX_SAMPLES
             )));
         }
+    }
+    Ok(())
+}
+
+/// Checks the parameters, and that the network takes the model's windows.
+pub(crate) fn check_model(
+    spec: &ModelSpec,
+    params: &AnnotateParams,
+    net: &dyn Network,
+) -> Result<()> {
+    spec.validate()?;
+    params.validate(spec.in_samples)?;
+    if net.channels() != spec.channels() || net.samples() != spec.in_samples {
+        return Err(MlError::graph(format!(
+            "the network takes ({}, {}) windows; the model needs ({}, {})",
+            net.channels(),
+            net.samples(),
+            spec.channels(),
+            spec.in_samples
+        )));
     }
     Ok(())
 }
@@ -430,114 +399,79 @@ pub fn annotate(
     params: &AnnotateParams,
     net: &dyn Network,
 ) -> Result<Annotated> {
-    spec.validate()?;
-    params.validate(spec.in_samples)?;
-    if net.channels() != spec.channels() || net.samples() != spec.in_samples {
-        return Err(MlError::graph(format!(
-            "the network takes ({}, {}) windows; the model needs ({}, {})",
-            net.channels(),
-            net.samples(),
-            spec.channels(),
-            spec.in_samples
-        )));
-    }
-    check_traces(&traces, ids)?;
+    check_model(spec, params, net)?;
+    check_traces(&traces.iter().map(Trace::span).collect::<Vec<_>>(), ids)?;
     let mut notes = Notes::default();
     let mut traces = stream::cleanup(traces, ids)?;
-    if traces.is_empty() {
-        return Ok(Annotated::default());
-    }
     stream::preprocess(&mut traces, spec, params.zerophase_resample, &mut notes)?;
     let traces = stream::sanitize(traces, ids, &mut notes)?;
-    if traces.is_empty() {
-        return Ok(Annotated {
-            annotations: Vec::new(),
-            notes,
-        });
-    }
-    let flexible = params.flexible_horizontal_components;
-    let comp = group::comp_dict(&spec.component_order, flexible);
-    notes.both_horizontals = group::both_horizontals(&traces, ids, &comp, flexible);
-    // The instruments' traces together, in order of first appearance.
-    let order = group::instruments(&traces, ids);
-    let mut slots: Vec<Option<Trace<'_>>> = traces.into_iter().map(Some).collect();
-    let mut grouped = Vec::with_capacity(slots.len());
-    let mut ranges = Vec::with_capacity(order.len());
-    for members in &order {
-        let a = grouped.len();
-        grouped.extend(
-            members
-                .iter()
-                .map(|&i| slots[i].take().expect("each trace once")),
-        );
-        ranges.push(a..grouped.len());
-    }
-    for t in &mut grouped {
-        group::align(t)?;
-    }
-    let min_len = (spec.in_samples - 1) as f64 / spec.sampling_rate;
-    let mut jobs: VecDeque<Job<'_>> = VecDeque::new();
-    for r in ranges {
-        let pre = &grouped[r];
-        let Some(mut cov) = group::coverage(pre, ids, &comp, params.strict)? else {
-            continue;
-        };
-        notes.short_fragments |= cov.merge_short(min_len)?;
-        for iv in cov.intervals()? {
-            jobs.push_back(Job {
-                id: pre[0].id,
-                traces: group::stream_slice(pre, iv.t0, iv.t1)?,
+    let spans: Vec<Span> = traces.iter().map(Trace::span).collect();
+    let stretches = group::stretches(
+        &spans,
+        ids,
+        spec,
+        params.strict,
+        params.flexible_horizontal_components,
+        &mut notes,
+    )?;
+    let arrays = stretches.iter().map(|s| {
+        let offsets = window_offsets(s.samples, spec.in_samples, params.overlap);
+        (fill(s, &traces, spec.channels()), offsets)
+    });
+    let mut annotations = Vec::with_capacity(stretches.len() * net.classes());
+    let mut done = stretches.iter();
+    run(arrays, spec, params, net, |stack| {
+        let of = done.next().expect("a stack for each stretch");
+        for label in 0..net.classes() {
+            let values = stack.class(label);
+            let (b, e) = edges(&values);
+            // SeisBench's rate is the model's times the prediction samples
+            // per input sample, 1 for these models.
+            annotations.push(Annotation {
+                id: of.id,
+                label,
+                start: time::add(of.start, b as f64 / spec.sampling_rate)?,
+                sampling_rate: spec.sampling_rate,
+                data: values[b..e].to_vec(),
             });
         }
-    }
-    let annotations = run_jobs(jobs, ids, &comp, spec, params, net, &mut notes)?;
+        Ok(())
+    })?;
     Ok(Annotated { annotations, notes })
 }
 
-/// Runs the windows of the jobs in batches of ``params.batch_size`` (a
-/// batch may span jobs; each job's array and stack live only while its
-/// windows run) and stacks them in window order.
-fn run_jobs(
-    mut jobs: VecDeque<Job<'_>>,
-    ids: &[TraceId],
-    comp: &CompDict,
+/// Runs the windows of `arrays` (with the offsets of their windows) in
+/// batches of ``params.batch_size`` (a batch may span arrays; each array and
+/// stack live only while its windows run), stacks them in window order, and
+/// hands the stack of each array to `done`, in their order.
+pub(crate) fn run(
+    mut arrays: impl Iterator<Item = (Array2<f32>, Vec<usize>)>,
     spec: &ModelSpec,
     params: &AnnotateParams,
     net: &dyn Network,
-    notes: &mut Notes,
-) -> Result<Vec<Annotation>> {
+    mut done: impl FnMut(Stack) -> Result<()>,
+) -> Result<()> {
     let (c, n) = (spec.channels(), spec.in_samples);
-    let classes = net.classes();
     let batch = params.batch_size;
     let mut active: VecDeque<Active> = VecDeque::new();
-    let mut out = Vec::new();
     loop {
-        // Start jobs until a batch is full.
+        // Start arrays until a batch is full.
         let waiting =
             |a: &VecDeque<Active>| a.iter().map(|a| a.offsets.len() - a.next).sum::<usize>();
         while waiting(&active) < batch {
-            let Some(job) = jobs.pop_front() else {
+            let Some((data, offsets)) = arrays.next() else {
                 break;
             };
-            let Some((data, start)) = to_array(&job.traces, ids, comp, c)? else {
-                continue;
-            };
-            let offsets = window_offsets(data.ncols(), n, params.overlap);
-            let Some(&last) = offsets.last() else {
-                notes.short_fragments = true;
-                continue;
-            };
+            let last = *offsets.last().expect("an array has a window");
             active.push_back(Active {
-                id: job.id,
-                stack: Stack::new(params.stacking, last + n, classes),
                 data,
-                start,
+                stack: Stack::new(params.stacking, last + n, net.classes()),
                 offsets,
                 next: 0,
             });
         }
         if active.is_empty() {
-            return Ok(out);
+            return Ok(());
         }
         let mut take: Vec<(usize, usize)> = Vec::with_capacity(batch.min(waiting(&active)));
         'fill: for (ai, a) in active.iter().enumerate() {
@@ -567,20 +501,7 @@ fn run_jobs(
             a.next = w + 1;
         }
         while active.front().is_some_and(|a| a.next == a.offsets.len()) {
-            let a = active.pop_front().expect("a finished group");
-            for label in 0..classes {
-                let values = a.stack.class(label);
-                let (b, e) = edges(&values);
-                // SeisBench's rate is the model's times the prediction
-                // samples per input sample, 1 for these models.
-                out.push(Annotation {
-                    id: a.id,
-                    label,
-                    start: time::add(a.start, b as f64 / spec.sampling_rate)?,
-                    sampling_rate: spec.sampling_rate,
-                    data: values[b..e].to_vec(),
-                });
-            }
+            done(active.pop_front().expect("a finished array").stack)?;
         }
     }
 }
@@ -588,6 +509,7 @@ fn run_jobs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::group::{Sliced, stretch};
     use crate::stream::FLOAT64;
     use std::borrow::Cow;
 
@@ -692,44 +614,55 @@ mod tests {
             .collect()
     }
 
+    /// A trace of a group that is sliced whole.
+    fn whole(trace: usize, start: i64, sampling_rate: f64, npts: usize, t_offset: f64) -> Sliced {
+        Sliced {
+            trace,
+            first: 0,
+            span: Span {
+                id: trace,
+                start,
+                sampling_rate,
+                npts,
+                t_offset,
+            },
+        }
+    }
+
+    fn trace(id: usize, data: &[f64]) -> Trace<'_> {
+        Trace {
+            id,
+            start: 0,
+            sampling_rate: 1.0,
+            data: Cow::Borrowed(data),
+            dtype: FLOAT64,
+            calib: 1.0,
+        }
+    }
+
     #[test]
     fn arrays_from_groups() {
         let ids = ids();
         let comp = group::comp_dict("ZNE", true);
-        let z = [1.0, 2.0, 3.0, 4.0];
-        let n = [5.0, 6.0];
-        let x = [9.0; 8];
         let g = [
-            Sliced {
-                id: 2,
-                start: 0,
-                sampling_rate: 1.0,
-                data: &x,
-                t_offset: 0.5,
-            },
-            Sliced {
-                id: 0,
-                start: 1_000_000_000,
-                sampling_rate: 1.0,
-                data: &z,
-                t_offset: 0.25,
-            },
-            Sliced {
-                id: 1,
-                start: 3_000_000_000,
-                sampling_rate: 1.0,
-                data: &n,
-                t_offset: 0.75,
-            },
+            whole(2, 0, 1.0, 8, 0.5),
+            whole(0, 1_000_000_000, 1.0, 4, 0.25),
+            whole(1, 3_000_000_000, 1.0, 2, 0.75),
         ];
-        let (a, t) = to_array(&g, &ids, &comp, 3).unwrap().unwrap();
+        let traces = [
+            trace(0, &[1.0, 2.0, 3.0, 4.0]),
+            trace(1, &[5.0, 6.0]),
+            trace(2, &[9.0; 8]),
+        ];
+        let s = stretch(&g, &ids, &comp).unwrap().unwrap();
         // 0..7 s from the non-component trace, the last sample dropped.
+        let a = fill(&s, &traces, 3);
         assert_eq!(a.dim(), (3, 8));
         assert_eq!(a.row(0).to_vec(), [0.0, 1.0, 2.0, 3.0, 4.0, 0.0, 0.0, 0.0]);
         assert_eq!(a.row(1).to_vec(), [0.0, 0.0, 0.0, 5.0, 6.0, 0.0, 0.0, 0.0]);
-        assert_eq!(t, 500_000_000);
-        assert!(to_array(&g[..1], &ids, &comp, 3).unwrap().is_none());
-        assert!(to_array(&[], &ids, &comp, 3).unwrap().is_none());
+        assert_eq!(s.start, 500_000_000);
+        assert!(stretch(&g[..1], &ids, &comp).unwrap().is_none());
+        assert!(stretch(&[], &ids, &comp).unwrap().is_none());
     }
 
     #[test]
@@ -737,41 +670,16 @@ mod tests {
         // UTCDateTime differences round to microseconds: at 10 MHz the
         // group's extent (3012 samples) cuts its traces, where numpy fails
         // to broadcast.
-        let ids = ids();
         let comp = group::comp_dict("ZNE", true);
-        let (z, n) = (vec![1.0; 3015], vec![1.0; 3009]);
-        let g = [
-            Sliced {
-                id: 0,
-                start: 0,
-                sampling_rate: 1e7,
-                data: &z,
-                t_offset: 0.0,
-            },
-            Sliced {
-                id: 1,
-                start: 600,
-                sampling_rate: 1e7,
-                data: &n,
-                t_offset: 0.0,
-            },
-        ];
-        let e = to_array(&g, &ids, &comp, 3).unwrap_err();
+        let g = [whole(0, 0, 1e7, 3015, 0.0), whole(1, 600, 1e7, 3009, 0.0)];
+        let e = stretch(&g, &ids(), &comp).unwrap_err();
         assert!(e.to_string().contains("does not fit"), "{e}");
     }
 
     #[test]
     fn checks_traces() {
         let ids = ids();
-        let t = |id, sr| Trace {
-            id,
-            start: 0,
-            sampling_rate: sr,
-            data: Cow::Owned(vec![0.0]),
-            dtype: FLOAT64,
-            calib: 1.0,
-            t_offset: 0.0,
-        };
+        let t = |id, sr| whole(id, 0, sr, 1, 0.0).span;
         check_traces(&[t(0, 1.0)], &ids).unwrap();
         assert!(check_traces(&[t(5, 1.0)], &ids).is_err());
         assert!(check_traces(&[t(0, 0.0)], &ids).is_err());

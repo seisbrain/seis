@@ -46,7 +46,9 @@
 //!
 //! [`annotate::annotate`] takes traces ([`stream::Trace`]) with their ids
 //! and a [`network::Network`]; [`classify::classify`] turns annotations
-//! into picks and detections. [`network::TractNetwork`] runs an ONNX
+//! into picks and detections. [`pieces::Picker`] does both for recordings
+//! of any length, whose samples it asks for piece by piece.
+//! [`network::TractNetwork`] runs an ONNX
 //! network; the trait leaves room for other engines (a GPU), which run
 //! batches instead of single windows. Results do not depend on the number
 //! of threads: windows run in parallel and are stacked in order.
@@ -57,6 +59,7 @@ pub mod error;
 pub mod group;
 pub mod network;
 mod npsort;
+pub mod pieces;
 pub mod resample;
 pub mod spec;
 pub mod stream;

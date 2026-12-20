@@ -20,6 +20,18 @@ pub struct Resampled {
     pub one_sample: bool,
 }
 
+/// The samples that [`resample`] makes of `npts`.
+#[must_use]
+pub(crate) fn samples(npts: usize, sampling_rate: f64, target: f64) -> usize {
+    if sampling_rate == target || npts == 0 {
+        npts
+    } else if py_mod(sampling_rate, target) == 0.0 {
+        npts.div_ceil((sampling_rate / target) as usize)
+    } else {
+        ((npts as f64 / (sampling_rate / target)) as usize).max(1)
+    }
+}
+
 /// SeisBench's resampling of one trace at `sampling_rate` to `target`:
 /// unchanged at the target rate; for a whole multiple of it, ObsPy's
 /// ``lowpass`` at half the target rate (4 corners, zero-phase if
@@ -67,11 +79,11 @@ pub fn resample(
             crate::MAX_SAMPLES
         )));
     }
-    let (data, one_sample) = fourier(data, sampling_rate, target);
+    let num = self::samples(data.len(), sampling_rate, target);
     Ok(Some(Resampled {
-        data,
+        data: fourier(data, sampling_rate, target, num),
         sampling_rate: target,
-        one_sample,
+        one_sample: (data.len() as f64 / (sampling_rate / target)) < 1.0,
     }))
 }
 
@@ -109,15 +121,13 @@ fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
 /// ObsPy's ``Trace.resample(target, window="hann", no_filter=True)``: the
 /// spectrum (SciPy's ``fftpack.rfft``) weighted by the ``ifftshift`` of a
 /// periodic Hann window, linearly interpolated onto the new frequencies and
-/// transformed back. Also returns whether no sample would have been left
-/// (ObsPy then keeps one).
-fn fourier(data: &[f64], sampling_rate: f64, target: f64) -> (Vec<f64>, bool) {
+/// transformed back, to `num` samples.
+pub(crate) fn fourier(data: &[f64], sampling_rate: f64, target: f64, num: usize) -> Vec<f64> {
     let npts = data.len();
     if npts == 0 {
         // ObsPy fails on empty data; merge(-1) has dropped empty traces.
-        return (Vec::new(), false);
+        return Vec::new();
     }
-    let factor = sampling_rate / target;
     let half = npts / 2 + 1;
     let mut planner = RealFftPlanner::<f64>::new();
     let mut spectrum = vec![Complex::new(0.0, 0.0); half];
@@ -140,11 +150,6 @@ fn fourier(data: &[f64], sampling_rate: f64, target: f64) -> (Vec<f64>, bool) {
         let wk = w[(k + shift) % npts];
         x_r[k] *= wk;
         x_i[k] *= wk;
-    }
-    let mut num = (npts as f64 / factor) as usize;
-    let one_sample = num == 0;
-    if one_sample {
-        num = 1;
     }
     let delta = 1.0 / sampling_rate;
     let df = 1.0 / (npts as f64 * delta);
@@ -171,7 +176,7 @@ fn fourier(data: &[f64], sampling_rate: f64, target: f64) -> (Vec<f64>, bool) {
     for v in &mut out {
         *v = *v * scale * ratio;
     }
-    (out, one_sample)
+    out
 }
 
 #[cfg(test)]
@@ -208,8 +213,7 @@ mod tests {
     fn obspy_doc_example() {
         // ObsPy's docstring: [0.5, 0, 0.5, 1, 0.5, 0, 0.5, 1] at 1 Hz to 4 Hz.
         let x = [0.5, 0.0, 0.5, 1.0, 0.5, 0.0, 0.5, 1.0];
-        let (y, one) = fourier(&x, 1.0, 4.0);
-        assert!(!one);
+        let y = fourier(&x, 1.0, 4.0, 32);
         assert_eq!(y.len(), 32);
         let want = [0.5, 0.404_329_14, 0.323_223_3, 0.269_030_12, 0.25];
         for (a, b) in y.iter().zip(want) {
@@ -229,13 +233,14 @@ mod tests {
         let r = resample(&x[..1], 250.0, 3.0, true).unwrap().unwrap();
         assert!(r.one_sample);
         assert_eq!(r.data.len(), 1);
-        assert_eq!(fourier(&[], 1.0, 2.0), (Vec::new(), false));
+        assert_eq!(fourier(&[], 1.0, 2.0, 0), Vec::<f64>::new());
         let e = resample(&x, 1e-6, 100.0, true).unwrap_err();
         assert!(e.to_string().contains("more than"), "{e}");
         // An odd number of samples, both ways.
-        let (y, _) = fourier(&x[..301], 100.0, 30.0);
-        assert_eq!(y.len(), 90);
-        let (y, _) = fourier(&x[..301], 30.0, 100.0);
-        assert_eq!(y.len(), 1003);
+        for (from, to, n) in [(100.0, 30.0, 90), (30.0, 100.0, 1003)] {
+            let r = resample(&x[..301], from, to, true).unwrap().unwrap();
+            assert_eq!(r.data.len(), n);
+            assert_eq!(samples(301, from, to), n);
+        }
     }
 }

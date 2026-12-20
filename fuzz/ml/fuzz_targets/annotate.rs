@@ -39,7 +39,6 @@ fuzz_target!(|data: &[u8]| {
                 data: Cow::Borrowed(d),
                 dtype: *dtype,
                 calib: *calib,
-                t_offset: 0.0,
             })
             .collect();
         let net = Fake {

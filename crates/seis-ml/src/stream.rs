@@ -19,6 +19,7 @@ use seis_waveform::time::{self, py_mod};
 use seis_waveform::trim::{Segment, slice_range};
 
 use crate::error::{MlError, Result};
+use crate::group::Span;
 use crate::resample;
 use crate::spec::ModelSpec;
 
@@ -72,8 +73,6 @@ pub struct Trace<'a> {
     pub dtype: i32,
     /// ``stats.calib``.
     pub calib: f64,
-    /// ``stats.t_offset``, set by SeisBench's alignment (0 before).
-    pub t_offset: f64,
 }
 
 impl<'a> Trace<'a> {
@@ -84,6 +83,18 @@ impl<'a> Trace<'a> {
             self.data.len(),
             self.sampling_rate,
         )?)
+    }
+
+    /// Where it lies.
+    #[must_use]
+    pub fn span(&self) -> Span {
+        Span {
+            id: self.id,
+            start: self.start,
+            sampling_rate: self.sampling_rate,
+            npts: self.data.len(),
+            t_offset: 0.0,
+        }
     }
 
     /// The header with no samples.
@@ -110,6 +121,16 @@ pub struct Notes {
     pub both_horizontals: Vec<String>,
 }
 
+impl Notes {
+    /// Adds what `other` noticed of the waveforms (not the instruments).
+    pub(crate) fn add(&mut self, other: &Notes) {
+        self.became_highpass |= other.became_highpass;
+        self.one_sample |= other.one_sample;
+        self.mismatching_records |= other.mismatching_records;
+        self.short_fragments |= other.short_fragments;
+    }
+}
+
 /// The rank of each id in the order ObsPy sorts traces (network, station,
 /// location, channel).
 fn ranks(ids: &[TraceId]) -> Vec<usize> {
@@ -126,8 +147,28 @@ fn ranks(ids: &[TraceId]) -> Vec<usize> {
     rank
 }
 
+/// The positions of the traces of each id, in the order of the ids, as ``Stream.sort`` orders them:
+/// by id, start and end (stable).
+pub fn by_id(traces: &[Span], ids: &[TraceId]) -> Result<Vec<Vec<usize>>> {
+    let rank = ranks(ids);
+    let mut order: Vec<(usize, i128, i128, usize)> = Vec::with_capacity(traces.len());
+    for (i, t) in traces.iter().enumerate() {
+        order.push((rank[t.id], time::key(t.start), time::key(t.end()?), i));
+    }
+    order.sort_unstable();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (k, &(r, .., i)) in order.iter().enumerate() {
+        if k > 0 && order[k - 1].0 == r {
+            groups.last_mut().expect("a group").push(i);
+        } else {
+            groups.push(vec![i]);
+        }
+    }
+    Ok(groups)
+}
+
 /// The misalignment threshold of ``merge(-1)`` (ObsPy's default).
-const MISALIGNMENT: f64 = 0.01;
+pub(crate) const MISALIGNMENT: f64 = 0.01;
 
 /// Whether two traces of one id may be joined (``Trace.__add__`` raises
 /// ``TypeError`` otherwise): what differs, if anything.
@@ -145,6 +186,14 @@ fn differs(a: &Trace<'_>, b: &Trace<'_>) -> Option<&'static str> {
     }
 }
 
+/// The error of two traces of `id` that touch but differ.
+pub(crate) fn unlike(id: &TraceId, what: &str) -> MlError {
+    MlError::input(format!(
+        "traces of {} touch but differ in {what}: ObsPy's merge(-1), which SeisBench runs, fails on them",
+        id.dotted()
+    ))
+}
+
 /// ObsPy's ``Stream._cleanup()`` (``merge(-1)``): empty traces are dropped,
 /// the traces sorted by id, start and end, and the traces of one id that
 /// are adjacent or overlap with equal samples joined. ObsPy 1.5.2 means to
@@ -153,21 +202,8 @@ fn differs(a: &Trace<'_>, b: &Trace<'_>) -> Option<&'static str> {
 /// such traces would be joined; so does this.
 pub fn cleanup<'a>(traces: Vec<Trace<'a>>, ids: &[TraceId]) -> Result<Vec<Trace<'a>>> {
     let traces: Vec<Trace<'a>> = traces.into_iter().filter(|t| !t.data.is_empty()).collect();
-    let rank = ranks(ids);
-    // ``Stream.sort`` by id, start and end: stable.
-    let mut order: Vec<(usize, i128, i128, usize)> = Vec::with_capacity(traces.len());
-    for (i, t) in traces.iter().enumerate() {
-        order.push((rank[t.id], time::key(t.start), time::key(t.end()?), i));
-    }
-    order.sort_unstable();
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    for (k, &(r, .., i)) in order.iter().enumerate() {
-        if k > 0 && order[k - 1].0 == r {
-            groups.last_mut().expect("a group").push(i);
-        } else {
-            groups.push(vec![i]);
-        }
-    }
+    let spans: Vec<Span> = traces.iter().map(Trace::span).collect();
+    let groups = by_id(&spans, ids)?;
     let mixed: Vec<bool> = groups
         .iter()
         .map(|g| {
@@ -273,10 +309,7 @@ fn cleanup_mixed<'a>(traces: Vec<Trace<'a>>, ids: &[TraceId]) -> Result<Vec<Trac
             continue;
         }
         if let Some(what) = differs(&cur, &trace) {
-            return Err(MlError::input(format!(
-                "traces of {} touch but differ in {what}: ObsPy's merge(-1), which SeisBench runs, fails on them",
-                ids[cur.id].dotted()
-            )));
+            return Err(unlike(&ids[cur.id], what));
         }
         let pair = [&cur, &trace].map(|t| MergeTrace {
             data: &t.data,
@@ -334,6 +367,27 @@ pub fn check_fourier_growth(
     Ok(())
 }
 
+/// The model's band-pass on one trace, if it has one, and whether it became
+/// a high-pass.
+pub(crate) fn bandpass(t: &mut Trace<'_>, spec: &ModelSpec) -> Result<bool> {
+    let Some(f) = spec.filter else {
+        return Ok(false);
+    };
+    let mut x = t.data.to_vec();
+    let design = seis_waveform::filter::filter(
+        &mut x,
+        t.sampling_rate,
+        &Butterworth {
+            band: Band::Bandpass(f.freqmin, f.freqmax),
+            corners: f.corners,
+            zerophase: f.zerophase,
+        },
+    )?;
+    t.data = Cow::Owned(x);
+    t.dtype = FLOAT64;
+    Ok(design.became_highpass)
+}
+
 /// SeisBench's ``annotate_stream_pre`` and the rate check of
 /// ``annotate_stream_validate``: the model's band-pass on every trace (ObsPy's
 /// ``Stream.filter``), then each trace resampled to the model's rate.
@@ -355,31 +409,15 @@ pub fn preprocess(
         .par_iter_mut()
         .enumerate()
         .map(|(i, t)| {
-            let mut highpass = false;
-            if let Some(f) = spec.filter {
-                let mut x = t.data.to_vec();
-                let design = seis_waveform::filter::filter(
-                    &mut x,
-                    t.sampling_rate,
-                    &Butterworth {
-                        band: Band::Bandpass(f.freqmin, f.freqmax),
-                        corners: f.corners,
-                        zerophase: f.zerophase,
-                    },
-                )
-                .map_err(|e| e.at(i))?;
-                highpass = design.became_highpass;
-                t.data = Cow::Owned(x);
-                t.dtype = FLOAT64;
-            }
+            let of_trace = |e| match e {
+                MlError::Waveform(w) => MlError::Waveform(w.at(i)),
+                other => other,
+            };
+            let highpass = bandpass(t, spec).map_err(of_trace)?;
             let mut one = false;
             if let Some(r) =
-                resample::resample(&t.data, t.sampling_rate, target, zerophase_resample).map_err(
-                    |e| match e {
-                        MlError::Waveform(w) => MlError::Waveform(w.at(i)),
-                        other => other,
-                    },
-                )?
+                resample::resample(&t.data, t.sampling_rate, target, zerophase_resample)
+                    .map_err(of_trace)?
             {
                 one = r.one_sample;
                 t.data = Cow::Owned(r.data);
@@ -490,7 +528,6 @@ mod tests {
             data: Cow::Owned(data),
             dtype: FLOAT64,
             calib: 1.0,
-            t_offset: 0.0,
         }
     }
 

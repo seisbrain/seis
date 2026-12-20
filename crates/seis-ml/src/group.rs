@@ -2,7 +2,9 @@
 //! traces of each instrument (``NET.STA.LOC``) are aligned to the sample
 //! grid, the times some component covers are split into intervals,
 //! intervals shorter than a window are merged or dropped by SeisBench's
-//! greedy rule, and each interval becomes one group of sliced traces.
+//! greedy rule, and each interval becomes one [`Stretch`]: an array, and
+//! which samples of which traces fill it. All of it needs the times of the
+//! traces ([`Span`]), not their samples.
 
 use std::collections::HashMap;
 
@@ -10,7 +12,30 @@ use seis_waveform::time::{self, key};
 
 use crate::error::{MlError, Result};
 use crate::npsort;
-use crate::stream::{Trace, TraceId};
+use crate::spec::ModelSpec;
+use crate::stream::{Notes, TraceId};
+
+/// Where a trace lies: all of it but its samples.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Span {
+    /// Position of its id in the stream's ids.
+    pub id: usize,
+    /// ``stats.starttime`` (ns).
+    pub start: i64,
+    /// ``stats.sampling_rate`` (Hz).
+    pub sampling_rate: f64,
+    /// Number of samples.
+    pub npts: usize,
+    /// ``stats.t_offset``, set by SeisBench's alignment (0 before).
+    pub t_offset: f64,
+}
+
+impl Span {
+    /// ``stats.endtime`` (ns).
+    pub fn end(&self) -> Result<i64> {
+        Ok(time::endtime(self.start, self.npts, self.sampling_rate)?)
+    }
+}
 
 /// Component letter to network input row (``_build_comp_dict``).
 pub type CompDict = HashMap<char, usize>;
@@ -36,7 +61,7 @@ pub fn comp_dict(order: &str, flexible: bool) -> CompDict {
 /// warns about each), when `flexible`.
 #[must_use]
 pub fn both_horizontals(
-    traces: &[Trace<'_>],
+    traces: &[Span],
     ids: &[TraceId],
     comp: &CompDict,
     flexible: bool,
@@ -47,7 +72,7 @@ pub fn both_horizontals(
     let mut seen: HashMap<String, Vec<char>> = HashMap::new();
     for t in traces {
         let c = ids[t.id].component();
-        if comp.contains_key(&c) && !t.data.is_empty() {
+        if comp.contains_key(&c) && t.npts > 0 {
             seen.entry(ids[t.id].instrument()).or_default().push(c);
         }
     }
@@ -67,13 +92,15 @@ pub fn both_horizontals(
 /// ``_align_fractional_samples``: moves the start to the nearest point of
 /// the grid ``k / sampling_rate`` counted from 1970 and records the shift
 /// in ``t_offset``.
-pub fn align(t: &mut Trace<'_>) -> Result<()> {
+pub fn align(t: &Span) -> Result<Span> {
     let ts = time::timestamp(t.start);
     let sr = t.sampling_rate;
     let aligned = (ts * sr).round_ties_even() / sr;
-    t.t_offset = ts - aligned;
-    t.start = time::add(0, aligned)?;
-    Ok(())
+    Ok(Span {
+        t_offset: ts - aligned,
+        start: time::add(0, aligned)?,
+        ..*t
+    })
 }
 
 /// ``_bin_search_idx``: the last coordinate not after `t` (0 if none).
@@ -299,7 +326,7 @@ impl Coverage {
 /// are the start and end times of all of them, the coverage that of the
 /// component traces (any component, or all if `strict`).
 pub fn coverage(
-    traces: &[Trace<'_>],
+    traces: &[Span],
     ids: &[TraceId],
     comp: &CompDict,
     strict: bool,
@@ -339,14 +366,15 @@ pub fn coverage(
     Ok(Some(Coverage { coords, covered }))
 }
 
-/// A trace cut to an interval (a view of its samples).
+/// A trace cut to an interval.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Sliced<'b> {
-    pub id: usize,
-    pub start: i64,
-    pub sampling_rate: f64,
-    pub data: &'b [f64],
-    pub t_offset: f64,
+pub struct Sliced {
+    /// Its position among the traces.
+    pub trace: usize,
+    /// Its first sample in the interval.
+    pub first: usize,
+    /// What of it is in the interval.
+    pub span: Span,
 }
 
 /// Python 2 rounding (halves away from zero) of SeisBench's ``_round_py2``.
@@ -361,7 +389,7 @@ fn round_py2(x: f64) -> f64 {
 /// SeisBench's ``stream_slice``: the samples of each trace nearest to
 /// `t0..t1`, the times first snapped to the samples of the first trace.
 /// Traces left with fewer than two samples at the start are skipped.
-pub fn stream_slice<'b>(traces: &'b [Trace<'_>], t0: i64, t1: i64) -> Result<Vec<Sliced<'b>>> {
+pub fn stream_slice(traces: &[Span], t0: i64, t1: i64) -> Result<Vec<Sliced>> {
     let Some(first) = traces.first() else {
         return Err(MlError::input("Stream is empty and cannot be sliced."));
     };
@@ -376,9 +404,9 @@ pub fn stream_slice<'b>(traces: &'b [Trace<'_>], t0: i64, t1: i64) -> Result<Vec
     let fend = first.end()?;
     let end = time::add(fend, round_py2(time::sub(t1, fend) * fsr) * fdelta)?;
     let mut out = Vec::new();
-    for t in traces {
+    for (trace, t) in traces.iter().enumerate() {
         let sr = t.sampling_rate;
-        let npts = t.data.len() as i64;
+        let npts = t.npts as i64;
         let s0 = (round_py2(time::sub(start, t.start) * sr) as i64).max(0);
         if s0 >= npts - 1 {
             continue;
@@ -389,12 +417,141 @@ pub fn stream_slice<'b>(traces: &'b [Trace<'_>], t0: i64, t1: i64) -> Result<Vec
             continue;
         }
         out.push(Sliced {
-            id: t.id,
-            start: slice_start,
-            sampling_rate: sr,
-            data: &t.data[s0 as usize..s1 as usize],
-            t_offset: t.t_offset,
+            trace,
+            first: s0 as usize,
+            span: Span {
+                start: slice_start,
+                npts: (s1 - s0) as usize,
+                ..*t
+            },
         });
+    }
+    Ok(out)
+}
+
+/// Samples of a trace in a [`Stretch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    /// The trace (its position among them) and the first sample of it.
+    pub trace: usize,
+    pub first: usize,
+    /// The component of the network, and the sample of the stretch.
+    pub row: usize,
+    pub at: usize,
+    /// How many samples.
+    pub count: usize,
+}
+
+/// The array of one group (SeisBench's ``stream_to_array``): the components
+/// in network order from the earliest start to the latest end, zeros where
+/// no trace has data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stretch {
+    /// A trace id of the instrument (index into the ids).
+    pub id: usize,
+    /// Its start (ns), shifted by the mean offset of the component traces.
+    pub start: i64,
+    pub samples: usize,
+    /// In order: later parts overwrite earlier ones.
+    pub parts: Vec<Part>,
+}
+
+/// The [`Stretch`] of the sliced traces of one group. `None` when the group
+/// has no component trace (SeisBench fails there).
+pub fn stretch(group: &[Sliced], ids: &[TraceId], comp: &CompDict) -> Result<Option<Stretch>> {
+    let Some(first) = group.first() else {
+        return Ok(None);
+    };
+    let sr = first.span.sampling_rate;
+    let mut t_start = first.span.start;
+    let mut t_end = first.span.end()?;
+    for g in &group[1..] {
+        let end = g.span.end()?;
+        // Python's min and max keep the first of equal values.
+        if key(g.span.start) < key(t_start) {
+            t_start = g.span.start;
+        }
+        if key(end) > key(t_end) {
+            t_end = end;
+        }
+    }
+    // SeisBench fills an array of one sample more and cuts that off.
+    let filled = (time::sub(t_end, t_start) * sr) as usize + 2;
+    let samples = filled - 1;
+    let mut parts = Vec::with_capacity(group.len());
+    let mut offsets = Vec::with_capacity(group.len());
+    for g in group {
+        let at = (time::sub(g.span.start, t_start) * sr) as usize;
+        let Some(&row) = comp.get(&ids[g.span.id].component()) else {
+            continue;
+        };
+        // numpy fails to broadcast a trace that its rounded extent cuts.
+        if at.saturating_add(g.span.npts) > filled {
+            return Err(MlError::input(format!(
+                "{} starting {} ns after its group does not fit the group's {filled} \
+                 samples at {sr} Hz (SeisBench fails here too)",
+                ids[g.span.id].dotted(),
+                time::sub(g.span.start, t_start) * 1e9,
+            )));
+        }
+        parts.push(Part {
+            trace: g.trace,
+            first: g.first,
+            row,
+            at,
+            count: g.span.npts.min(samples.saturating_sub(at)),
+        });
+        offsets.push(g.span.t_offset);
+    }
+    if offsets.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Stretch {
+        id: first.span.id,
+        start: time::add(t_start, seis_waveform::sum::mean(&offsets))?,
+        samples,
+        parts,
+    }))
+}
+
+/// The arrays SeisBench annotates: the groups of at least a window of
+/// samples, by instrument in order of first appearance, then by time. What
+/// it would warn about goes into `notes`.
+pub fn stretches(
+    traces: &[Span],
+    ids: &[TraceId],
+    spec: &ModelSpec,
+    strict: bool,
+    flexible: bool,
+    notes: &mut Notes,
+) -> Result<Vec<Stretch>> {
+    let comp = comp_dict(&spec.component_order, flexible);
+    notes.both_horizontals = both_horizontals(traces, ids, &comp, flexible);
+    let min_len = (spec.in_samples - 1) as f64 / spec.sampling_rate;
+    let mut out = Vec::new();
+    for members in instruments(traces, ids) {
+        let aligned = members
+            .iter()
+            .map(|&i| align(&traces[i]))
+            .collect::<Result<Vec<Span>>>()?;
+        let Some(mut cov) = coverage(&aligned, ids, &comp, strict)? else {
+            continue;
+        };
+        notes.short_fragments |= cov.merge_short(min_len)?;
+        for iv in cov.intervals()? {
+            let cut = stream_slice(&aligned, iv.t0, iv.t1)?;
+            let Some(mut s) = stretch(&cut, ids, &comp)? else {
+                continue;
+            };
+            if s.samples < spec.in_samples {
+                notes.short_fragments = true;
+                continue;
+            }
+            for p in &mut s.parts {
+                p.trace = members[p.trace];
+            }
+            out.push(s);
+        }
     }
     Ok(out)
 }
@@ -402,7 +559,7 @@ pub fn stream_slice<'b>(traces: &'b [Trace<'_>], t0: i64, t1: i64) -> Result<Vec
 /// The traces of each instrument in order of first appearance
 /// (``_group_instrument``'s pre-groups), as indices into `traces`.
 #[must_use]
-pub fn instruments(traces: &[Trace<'_>], ids: &[TraceId]) -> Vec<Vec<usize>> {
+pub fn instruments(traces: &[Span], ids: &[TraceId]) -> Vec<Vec<usize>> {
     let mut pos: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<Vec<usize>> = Vec::new();
     for (i, t) in traces.iter().enumerate() {
@@ -418,18 +575,15 @@ pub fn instruments(traces: &[Trace<'_>], ids: &[TraceId]) -> Vec<Vec<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::borrow::Cow;
 
     const S: i64 = 1_000_000_000;
 
-    fn tr(id: usize, start: i64, n: usize) -> Trace<'static> {
-        Trace {
+    fn tr(id: usize, start: i64, npts: usize) -> Span {
+        Span {
             id,
             start,
             sampling_rate: 1.0,
-            data: Cow::Owned((0..n).map(|i| i as f64).collect()),
-            dtype: crate::stream::FLOAT64,
-            calib: 1.0,
+            npts,
             t_offset: 0.0,
         }
     }
@@ -466,13 +620,13 @@ mod tests {
     fn aligns_to_the_grid() {
         let mut t = tr(0, 123_456_789, 3);
         t.sampling_rate = 100.0;
-        align(&mut t).unwrap();
+        let t = align(&t).unwrap();
         assert_eq!(t.start, 120_000_000);
         assert!((t.t_offset - 0.003_456_789).abs() < 1e-15);
         // Far from 1970 the grid point is the float's, within a microsecond.
         let mut t = tr(0, 1_700_000_000 * S + 123_456_789, 3);
         t.sampling_rate = 100.0;
-        align(&mut t).unwrap();
+        let t = align(&t).unwrap();
         assert_eq!(key(t.start), key(1_700_000_000 * S + 120_000_000));
         assert!((t.t_offset - 0.003_456_789).abs() < 1e-6);
     }
@@ -560,15 +714,18 @@ mod tests {
     fn slices_like_seisbench() {
         let t = [tr(0, 0, 100), tr(1, 10 * S, 5), tr(3, 50 * S, 100)];
         let s = stream_slice(&t, 12 * S + 400_000_000, 60 * S).unwrap();
-        let got: Vec<(usize, i64, usize)> =
-            s.iter().map(|s| (s.id, s.start, s.data.len())).collect();
+        let got: Vec<(usize, i64, usize)> = s
+            .iter()
+            .map(|s| (s.span.id, s.span.start, s.span.npts))
+            .collect();
         assert_eq!(got, [(0, 12 * S, 49), (1, 12 * S, 3), (3, 50 * S, 11)]);
-        assert_eq!(s[0].data[0], 12.0);
+        let first: Vec<(usize, usize)> = s.iter().map(|s| (s.trace, s.first)).collect();
+        assert_eq!(first, [(0, 12), (1, 2), (2, 0)]);
         assert!(stream_slice(&t, 5 * S, 5 * S).is_err());
         assert!(stream_slice(&[], 0, S).is_err());
         // A trace whose start index is its last sample is skipped.
         let s = stream_slice(&t, 14 * S, 20 * S).unwrap();
-        assert!(s.iter().all(|s| s.id != 1));
+        assert!(s.iter().all(|s| s.span.id != 1));
     }
 
     #[test]

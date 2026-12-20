@@ -60,14 +60,7 @@ pub struct Found {
 /// float32, as numpy compares a float32 array with a Python float: a
 /// threshold beyond float32's range becomes infinite and triggers nowhere.
 pub fn classify(traces: &[Trace<'_>], rules: &[Rule]) -> Result<Vec<Found>> {
-    for r in rules {
-        if !(r.threshold.is_finite() && r.threshold >= 0.0) {
-            return Err(MlError::param(
-                "threshold",
-                format!("must be finite and not negative, got {}", r.threshold),
-            ));
-        }
-    }
+    check_rules(rules)?;
     for (i, t) in traces.iter().enumerate() {
         if !(t.sampling_rate.is_finite() && t.sampling_rate > 0.0) {
             return Err(MlError::input(format!(
@@ -79,15 +72,42 @@ pub fn classify(traces: &[Trace<'_>], rules: &[Rule]) -> Result<Vec<Found>> {
     let per_trace: Vec<Vec<Found>> = traces
         .par_iter()
         .enumerate()
-        .map(|(ti, t)| trace_found(ti, t, rules))
+        .map(|(ti, t)| trace_found(ti, t, 0, rules))
         .collect::<Result<_>>()?;
     let mut out: Vec<Found> = per_trace.into_iter().flatten().collect();
     out.sort_by_key(|f| f.rule); // stable: then trace, then time
     Ok(out)
 }
 
-/// The finds of every rule on one trace, its data widened once.
-fn trace_found(ti: usize, t: &Trace<'_>, rules: &[Rule]) -> Result<Vec<Found>> {
+/// Checks the thresholds.
+pub(crate) fn check_rules(rules: &[Rule]) -> Result<()> {
+    match rules
+        .iter()
+        .find(|r| !(r.threshold.is_finite() && r.threshold >= 0.0))
+    {
+        Some(r) => Err(MlError::param(
+            "threshold",
+            format!("must be finite and not negative, got {}", r.threshold),
+        )),
+        None => Ok(()),
+    }
+}
+
+impl Rule {
+    /// The lower threshold, in float32 as the upper.
+    pub(crate) fn off(&self) -> f32 {
+        (self.threshold / 2.0) as f32
+    }
+}
+
+/// The finds of every rule on one trace, its data widened once: those are
+/// its samples from `first` on.
+pub(crate) fn trace_found(
+    ti: usize,
+    t: &Trace<'_>,
+    first: usize,
+    rules: &[Rule],
+) -> Result<Vec<Found>> {
     let mut out = Vec::new();
     let mut cf: Option<Vec<f64>> = None;
     for (ri, r) in rules.iter().enumerate() {
@@ -95,9 +115,9 @@ fn trace_found(ti: usize, t: &Trace<'_>, rules: &[Rule]) -> Result<Vec<Found>> {
         if r.label != t.label || on.is_infinite() {
             continue;
         }
-        let off = f64::from((r.threshold / 2.0) as f32);
+        let off = f64::from(r.off());
         let cf = cf.get_or_insert_with(|| t.data.iter().map(|&v| f64::from(v)).collect());
-        let at = |s: usize| time::add(t.start, s as f64 / t.sampling_rate);
+        let at = |s: usize| time::add(t.start, (first + s) as f64 / t.sampling_rate);
         for trig in trigger_onset(cf, f64::from(on), off, None, false)? {
             let seg = &t.data[trig.on..=trig.off];
             // np.argmax: the first maximum.

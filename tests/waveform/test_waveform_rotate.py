@@ -378,7 +378,7 @@ class TestOrientations:
             found = wf.rotate(
                 station(letters="Z12"), "->ZNE", inventory=inventory(("A", of))
             )
-        assert [tr.id for tr in found] == ["XX.A..HHZ"]
+        assert [tr.id for tr in found.to_obspy()] == ["XX.A..HHZ"]
 
     def test_a_station_whose_codes_change(self):
         """Z12 up to a day, ZNE after it: both are rotated."""
@@ -466,7 +466,8 @@ class TestTimes:
         masked[0].data = np.ma.masked_array(masked[0].data, mask)
         found = wf.rotate(masked, "NE->RT", back_azimuth=40.0)
         whole = traces.rotate("NE->RT", 40.0)
-        assert sorted(len(tr) for tr in found) == [100, 100, 250, 250]
+        lengths = sorted(patch.shape[1] for patch in found)
+        assert lengths == [100, 100, 250, 250]
         for tr in found:
             first = round((tr.stats.starttime - T0) * 100)
             (same_channel,) = whole.select(id=tr.id)
@@ -481,8 +482,7 @@ class TestTimes:
         traces = [trace("XX.A..HHN"), trace("XX.A..HHE", start=0.0049)]
         stream = obspy.Stream(traces)
         given_ = seis.Spool.from_obspy(stream) if kind == "spool" else stream
-        found = wf.rotate(given_, "NE->RT", back_azimuth=40.0)
-        found = found.to_obspy() if kind == "spool" else found
+        found = wf.rotate(given_, "NE->RT", back_azimuth=40.0).to_obspy()
         assert all(tr.stats.starttime == T0 for tr in found)
         traces[1].stats.starttime = T0
         same(found, stream.rotate("NE->RT", 40.0))
@@ -497,7 +497,7 @@ class TestTimes:
             for rest in ([east], cut)
         )
         assert len(parts) == 4
-        same(obspy.Stream(parts).merge(), whole)
+        same(parts.to_obspy().merge(), whole)
 
     def test_horizontals_on_both_sides(self):
         """Of the vertical's samples, each less than half a sample away."""
@@ -506,6 +506,7 @@ class TestTimes:
         traces[1].stats.starttime += 0.004
         traces[2].stats.starttime -= 0.004
         found = wf.rotate(traces, "->ZNE", inventory=inventory(("A", TILTED)))
+        found = found.to_obspy()
         assert all(tr.stats.starttime == T0 for tr in found)
         same(found, expected)
 
@@ -522,7 +523,7 @@ class TestTimes:
                 "NE->RT",
                 back_azimuth=40.0,
             )
-        found = seis.spool(found).to_obspy()
+        found = found.to_obspy()
         assert sorted(len(tr) for tr in found) == [500, 500, 500, 500]
         assert not found.get_gaps()
         east = early.copy()
@@ -534,6 +535,7 @@ class TestTimes:
         """Rates that differ in their last digits are one, other ones not."""
         near = [trace("XX.A..HHN"), trace("XX.A..HHE", rate=100.00001)]
         found = wf.rotate(obspy.Stream(near), "NE->RT", back_azimuth=40.0)
+        found = found.to_obspy()
         assert {tr.id[-1] for tr in found} == set("RT")
         assert {tr.stats.sampling_rate for tr in found} == {100.0}
         other = [trace("XX.A..HHN"), trace("XX.A..HHE", rate=50.0)]
@@ -554,7 +556,7 @@ class TestTimes:
         with pytest.warns(ChannelSkippedWarning) as caught:
             found = wf.rotate(obspy.Stream(traces), "NE->RT", back_azimuth=40.0)
         assert len(caught) == 1 and "XX.B..HHN" in str(caught[0].message)
-        assert sorted(tr.id for tr in found) == [
+        assert sorted(tr.id for tr in found.to_obspy()) == [
             "XX.A..HHR",
             "XX.A..HHT",
             "XX.A..HHZ",

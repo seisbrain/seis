@@ -188,7 +188,7 @@ class TestMetadata:
     def test_update(self):
         """Other samples under the same labels."""
         patch = make_patch().update_attrs(data_units="m", data_id="a")
-        data = np.arange(200).reshape(2, 100)
+        data = np.arange(1, 201).reshape(2, 100)
         new = patch.update(data=data)
         assert new.dtype == data.dtype and np.shares_memory(new.data, data)
         assert new.coords == patch.coords and new.dims == patch.dims

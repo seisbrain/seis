@@ -85,7 +85,8 @@ def test_bundled_responses_compile_unless_obspy_needs_its_objects(corpus):
 
 def trace_for(net, sta, cha, seed: int) -> obspy.Trace:
     t = cha.start_date + 86400 if cha.start_date else UTCDateTime(2020, 1, 1)
-    sr = float(cha.sample_rate) if cha.sample_rate else 1.0
+    sr = float(cha.sample_rate or 0.0)
+    sr = sr if sr > 0 else 1.0  # (one of the files has made-up values)
     header = {"network": net.code, "station": sta.code, "location": cha.location_code,
               "channel": cha.code, "starttime": t, "sampling_rate": sr}  # fmt: skip
     data = np.random.default_rng(seed).standard_normal(600)

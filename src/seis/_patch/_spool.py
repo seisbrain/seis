@@ -107,9 +107,10 @@ class Spool:
         """
         Join the patches that follow one another along a dimension.
 
-        Patches join across a gap of up to 1.5 steps, as DASCore's do. The
-        joined patch has one evenly spaced coordinate from its first label,
-        so labels after a small gap or overlap can move by part of a step.
+        Patches join where the next one starts within a fifth of a step of
+        where the last one ends, as DASCore's do. The joined patch has one
+        evenly spaced coordinate from its first label, so labels after a
+        small gap or overlap can move by that much.
 
         Parameters
         ----------
@@ -237,6 +238,13 @@ def spool(obj) -> Spool:
     Files of the formats that seis's Rust readers know are read without
     ObsPy or DASCore: miniSEED, SAC and the common DAS formats. Their
     samples are read when first used.
+
+    In a miniSEED file, records join into one patch where the next one
+    starts within half a sample of where the last one ends, as in ObsPy.
+    Files are not joined with one another; ``spool.chunk(time=None)`` does
+    that. A patch has the start of its first record and the step that the
+    file states. Where the digitizer's clock drifts, later labels are off by
+    the drift: 86 ms after a day for a clock 1 ppm off.
 
     Parameters
     ----------

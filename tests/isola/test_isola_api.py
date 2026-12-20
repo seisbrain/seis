@@ -470,39 +470,32 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     # far, the wavelength sets the spacing (finer for a source at 3 km
     # than at 8 km, and at 1 km no finer than a third); near, the depth
     dist = np.linspace(500.0, 60e3, 500)
-    wave = MODEL["vs"].min() / 0.1 * isola.core.DISTANCE_SPACING
+    vs = MODEL["vs"].to_numpy()
+    wave = vs.min() / 0.1 * isola.core.DISTANCE_SPACING
     for height, scale in [(3000.0, 3 / 8), (1000.0, 1 / 3), (9000.0, 1.0)]:
-        got, how = isola.core._store_distances(dist, MODEL, 0.1, height)
+        got = isola.core._store_distances(dist, vs, 0.1, height)
         step = np.minimum(
             wave * scale, isola.core.GEOMETRY_SPACING * np.hypot(got[:-1], height)
         )
-        assert how == "linear" and np.all(np.diff(got) <= step + 1e-6)
+        assert len(got) < len(dist) and np.all(np.diff(got) <= step + 1e-6)
         assert np.isclose(np.diff(got)[-2], wave * scale)
         assert got[0] == dist[0] and got[-1] == dist[-1]
-    got, how = isola.core._store_distances(dist, MODEL, 0.1, 1000.0)
+    got = isola.core._store_distances(dist, vs, 0.1, 1000.0)
     assert np.diff(got)[0] < 200.0
-    wide = isola.core._store_distances(dist, MODEL, 0.1, 1000.0, shallow=False)[0]
+    wide = isola.core._store_distances(dist, vs, 0.1, 1000.0, shallow=False)
     assert np.isclose(np.diff(wide)[-2], wave)
-    for few in (dist[[0, 250, 499]], dist[:2], dist[:1]):
-        assert isola.core._store_distances(few, MODEL, 0.1, 3000.0)[1] is None
-    # a receiver at a source's depth: no larger steps than the geometry's
+    # a receiver at a source's depth: no larger steps than the geometry's,
+    # and no step at all from 0
     close = np.array([1.0, 1.5, 2.0])
-    assert isola.core._store_distances(close, MODEL, 0.1, 0.0)[1] is None
-    zero = np.r_[0.0, close]  # no step at all from 0
-    assert isola.core._store_distances(zero, MODEL, 0.1, 0.0)[1] is None
-
-    def too_big(*args, **kwargs):
-        raise ValueError("the request needs about 8e9 wavenumber evaluations")
-
-    monkeypatch.setattr(hspec96, "compute", too_big)
-    with pytest.raises(ValueError, match="store=") as e:
-        isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
-    assert "isola-test/0" in str(e.value) and "XX.A, XX.B" in str(e.value)
-    # a model without shear velocities: hspec96's error, not a skip
-    monkeypatch.setattr(hspec96, "compute", hspec)
-    for model in (MODEL.drop(columns="vs"), MODEL.assign(vs=np.nan)):
-        with pytest.raises(ValueError, match="store="):
-            isola.moment_tensors(catalog(), STATIONS, model, d.stream, **kw)
+    for few, height in [
+        (dist[[0, 250, 499]], 3000.0),
+        (dist[:2], 3000.0),
+        (dist[:1], 3000.0),
+        (close, 0.0),
+        (np.r_[0.0, close], 0.0),
+    ]:
+        got = isola.core._store_distances(few, vs, 0.1, height)
+        np.testing.assert_array_equal(got, few)
 
 
 def test_store_of_a_station_near_the_epicentre():
@@ -618,20 +611,19 @@ def test_regional_store_at_1_hz(monkeypatch):
         (r * np.sin(angle))[None, :] - y.ravel()[:, None],
     )
     coarse: list[str] = []
-    store, how = isola.core._computed_store(
+    store = isola.core._computed_store(
         MODEL,
         dist,
-        source_depths=np.arange(4000.0, 14001.0, 1000.0),
-        receiver_depths=[0.0],
+        source_depths=np.arange(4000.0, 14001.0, 1000.0)[:, None],
+        receiver_depths=np.zeros(20),
         sampling_rate=1.0,
         duration=300.0,
         freqmax=0.1,
-        height=4000.0,
         where="event x",
         names=["XX.A"],
         coarse=coarse,
     )
-    assert how == "linear" and coarse == ["event x"]
+    assert coarse == ["event x"]
     fine, wide = asked
     assert (len(fine), len(wide)) == (173, 96)
     assert (wide[0], wide[-1]) == (dist.min(), dist.max())

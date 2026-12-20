@@ -14,7 +14,6 @@ from seis.core import _lanes, _warn
 from seis.core.select import NSLC
 from seis.core.stations import orientation_table
 from seis.warnings import ChannelSkippedWarning
-from seis.waveform._response import check_inventory
 
 #: The components each method takes, the first set that an instrument has,
 #: and those it gives in their place.
@@ -23,6 +22,14 @@ _METHODS = {
     "RT->NE": (("RT",), "NE"),
     "->ZNE": (("ZNE", "Z12", "Z23", "123", "UVW"), "ZNE"),
 }
+
+#: Why the components of an instrument cannot be rotated to ZNE.
+_NONE = "the inventory has no one orientation for each of the three"
+_CHANGES = (
+    "an orientation changes within a record of the three: cut the records at the "
+    "change first, with select(time=...)"
+)
+_PLANE = "by the inventory, the three lie in one plane"
 
 #: The direction (up, north, east) of each component.
 _AXES = dict(zip("ZNE", np.eye(3), strict=True))
@@ -54,8 +61,9 @@ def rotate(
         ``"RT->NE"``, back; or ``"->ZNE"``, three components of any directions
         (``Z12``, ``Z23``, ``123``, ``UVW``, or ``ZNE`` of a sensor that is
         not aligned) into up, north and east, by their azimuths and dips in
-        ``inventory``.
-    back_azimuth : float or mapping of str to float
+        ``inventory``. Horizontals 1 and 2 need ``"->ZNE"`` before
+        ``"NE->RT"``.
+    back_azimuth : float, or mapping or pandas.Series of float
         For ``"NE->RT"`` and ``"RT->NE"``: the azimuth from the station to the
         source (degrees clockwise from north), one for all stations, or one
         for each by its codes: ``{"IU.ANMO": 57.1, "IU.COLA": 231.4}``.
@@ -72,9 +80,10 @@ def rotate(
         A patch for a patch, a stream for a stream, else a spool. The patches
         are those given, with the rotated samples in the place of the old ones
         (R in that of N, T of E, and Z, N and E in the order of the components
-        above) and their channel codes (``HHR``); a patch is cut to the stretch
-        that was rotated. Other channels, such as Z in ``"NE->RT"``, are as
-        they were.
+        above) and their channel codes (``HHR``), cut to the stretch that was
+        rotated. Other channels, such as Z in ``"NE->RT"``, are as they were,
+        and so is a vertical that points up in ``"->ZNE"``: it keeps the
+        samples that its horizontals do not have, where ObsPy cuts them.
 
     Raises
     ------
@@ -87,10 +96,13 @@ def rotate(
     -----
     ChannelSkippedWarning
         For the records left out: those without the other components at the
-        same time, and for ``"->ZNE"`` those whose orientation is not in the
-        inventory, changes within the record, or is not independent of the
-        other two. For ``"->ZNE"`` a record alone stays where the inventory
-        has it point up, north or east as its code says.
+        same time, and for ``"->ZNE"`` those of which a component has no
+        orientation in the inventory at the start or the end of its record,
+        has several during it, or is not independent of the other two. (Time
+        between two epochs of one orientation counts as theirs.) A channel that
+        points up, north or east as its code says stays. Also for stations
+        whose horizontals have other names than the ones rotated, which stay
+        as they are.
 
     Notes
     -----
@@ -139,41 +151,42 @@ def rotate(
     lanes = _lanes.lanes(waveforms)
     found, alone = _instruments(lanes, sets)
     lanes.check_codes([*alone, *(k for group, _ in found for k in group)])
+    aligned: set[int] = set()
+    left: dict[str, list[int]] = {
+        f"no {' or '.join(sets)} of one sampling rate at the same times, or an "
+        "earlier record has their times": alone
+    }
     if by_angle:
-        matrices, aligned = _horizontal(lanes, found, method, back_azimuth), set()
+        matrices = _horizontal(lanes, found, method, back_azimuth)
+        _warn_of_others(lanes, set(sets[0]))
     else:
-        check_inventory(inventory)
         matrices, aligned = _oriented(lanes, found, alone, inventory)
     # (an instrument whose components all point as their codes say stays as it is)
     askew = {lanes.ids[k][:-1] for g, _ in found for k in g if k not in aligned}
-    turned = [
-        (*pair, matrix)
-        for pair, matrix in zip(found, matrices, strict=True)
-        if lanes.ids[pair[0][0]][:-1] in askew
-    ]
-    alone = [k for k in alone if k not in aligned]
-    _warn.warn_events(
-        ChannelSkippedWarning,
-        f"left out: no {' or '.join(sets)} of one sampling rate at the same times",
-        [lanes.ids[k] for k in alone],
-        noun="record(s)",
-    )
-    _warn.warn_events(
-        ChannelSkippedWarning,
-        "left out: the inventory has no orientation for all of the record, or the "
-        "three are in one plane",
-        dict.fromkeys(
-            lanes.ids[k] for group, _, matrix in turned if matrix is None for k in group
-        ),
-        noun="channel(s)",
-    )
-
-    gone = {*alone, *(k for group, *_ in turned for k in group)}
+    turned = []
+    gone: set[int] = set()
+    for (group, span), matrix in zip(found, matrices, strict=True):
+        if lanes.ids[group[0]][:-1] not in askew:
+            continue
+        if isinstance(matrix, str):
+            left.setdefault(matrix, []).extend(group)
+            continue
+        turned.append((group, span, matrix))
+        # (a vertical that points up is what it was, whatever the others do)
+        gone.update(group[1:] if group[0] in aligned else group)
+    for why, of in left.items():
+        out = dict.fromkeys(k for k in of if k not in aligned and k not in gone)
+        _warn.warn_events(
+            ChannelSkippedWarning,
+            f"left out: {why}",
+            [lanes.ids[k] for k in out],
+            noun="record(s)",
+            count=len(out),
+        )
+        gone.update(out)
     kept = [k for k in range(len(lanes)) if k not in gone]
     pieces = [_lanes.Piece(k, 0, int(lanes.npts[k])) for k in kept]
     for group, (first, count), matrix in turned:
-        if matrix is None:
-            continue
         _check_units(lanes, group)
         _check_free(lanes, group, into, kept)
         rows = [
@@ -182,6 +195,8 @@ def rotate(
         ]
         dtype = np.result_type(np.float32, *rows)
         for k, at, weights, letter in zip(group, first, matrix, into, strict=True):
+            if k in aligned and k == group[0]:
+                continue
             samples = sum(w * x for w, x in zip(weights, rows, strict=True))
             pieces.append(
                 _lanes.Piece(
@@ -251,9 +266,15 @@ def _horizontal(lanes: _lanes.Lanes, found, method: str, back_azimuth) -> list:
         angles = dict.fromkeys(stations, back_azimuth)
     matrices = {}
     for station in stations:
-        angle = float(angles[station])
+        try:
+            angle = float(angles[station])
+        except (TypeError, ValueError):
+            angle = np.nan
         if not np.isfinite(angle):
-            raise ValueError(f"back_azimuth: {angle} for {station}")
+            raise ValueError(
+                f"back_azimuth: {angles[station]!r} for {station}, not a number of "
+                "degrees"
+            )
         # (what a movement north and one east give, the columns; R points away
         # from the source, and the way back is the transposed matrix)
         axes = [_wf.ne_to_rt(*ne, angle + 180.0) for ne in ((1.0, 0.0), (0.0, 1.0))]
@@ -261,9 +282,24 @@ def _horizontal(lanes: _lanes.Lanes, found, method: str, back_azimuth) -> list:
     return [matrices[station] for station in stations]
 
 
+def _warn_of_others(lanes: _lanes.Lanes, components: set[str]) -> None:
+    """Of the instruments that have horizontals of other directions only."""
+    others = []
+    for code, of in lanes.by_instrument.items():
+        letters = sorted(set(of) & set("123UVW"))
+        if len(letters) > 1 and not set(of) & components:
+            others.append(f"{'.'.join(code)}[{''.join(letters)}]")
+    _warn.warn_events(
+        ChannelSkippedWarning,
+        "left as they are: rotate them with '->ZNE' and an inventory first",
+        others,
+        noun="instrument(s)",
+    )
+
+
 def _oriented(lanes: _lanes.Lanes, found, alone: list[int], inventory):
-    """The matrix of each instrument in ``found`` to Z, N and E, None for one
-    that cannot be solved; and the lanes that point as their codes say."""
+    """The matrix of each instrument in ``found`` to Z, N and E, or why it has
+    none; and the lanes that point as their codes say."""
     channels = orientation_table(inventory)
     groups: dict[str, list[int]] = {}
     for k, codes in enumerate(zip(*(channels[c] for c in NSLC), strict=True)):
@@ -278,31 +314,38 @@ def _oriented(lanes: _lanes.Lanes, found, alone: list[int], inventory):
         [-np.sin(dip), np.cos(dip) * np.cos(azimuth), np.cos(dip) * np.sin(azimuth)]
     ).T
 
-    def direction(k: int) -> np.ndarray:
-        """That of a lane, NaN without one for all of its record."""
+    def direction(k: int) -> np.ndarray | str:
+        """That of a lane over all of its record, or why there is none."""
         rows = np.array(groups.get(lanes.ids[k], []), dtype=np.int64)
-        rows = rows[(start[rows] <= lanes.end[k]) & (end[rows] > lanes.start[k])]
-        half = 0.5e9 / lanes.rate[k]  # (records start a little before midnight)
+        # (a record starts a little before midnight, or ends with the first
+        # sample of the next day)
+        half = int(min(0.5e9 / lanes.rate[k], (lanes.end[k] - lanes.start[k]) / 2))
+        first, last = lanes.start[k] + half, lanes.end[k] - half
+        rows = rows[(start[rows] <= last) & (end[rows] > first)]
         if (
-            len(rows)
-            and start[rows].min() <= lanes.start[k] + half
-            and end[rows].max() >= lanes.end[k] - half
-            and np.allclose(axes[rows], axes[rows[0]], atol=1e-9)
+            not len(rows)
+            or start[rows].min() > first
+            or end[rows].max() < last
+            or not np.isfinite(axes[rows]).all()
         ):
-            return axes[rows[0]]
-        return np.full(3, np.nan)
+            return _NONE
+        same = np.allclose(axes[rows], axes[rows[0]], atol=1e-9)
+        return axes[rows[0]] if same else _CHANGES
 
     ways = {k: direction(k) for k in {*alone, *(k for g, _ in found for k in g)}}
     aligned = {
         k
         for k, way in ways.items()
-        if np.allclose(way, _AXES.get(lanes.channel[k][-1:].upper(), 0.0), atol=1e-9)
+        if not isinstance(way, str)
+        and np.allclose(way, _AXES.get(lanes.channel[k][-1:].upper(), 0.0), atol=1e-9)
     }
     matrices = []
     for group, _ in found:
-        rows = np.array([ways[k] for k in group])
-        volume = abs(rows[0] @ np.cross(rows[1], rows[2]))  # 1 at right angles
-        matrices.append(np.linalg.inv(rows) if volume > 0.01 else None)
+        why = [way for k in group if isinstance(way := ways[k], str)]
+        rows = np.array([way for k in group if not isinstance(way := ways[k], str)])
+        if not why and abs(rows[0] @ np.cross(rows[1], rows[2])) < 0.01:
+            why = [_PLANE]  # (the volume is 1 at right angles)
+        matrices.append(why[0] if why else np.linalg.inv(rows))
     return matrices, aligned
 
 
@@ -310,7 +353,8 @@ def _check_free(lanes: _lanes.Lanes, group: list[int], into: str, kept) -> None:
     """``ValueError`` if one of the lanes ``kept`` has the codes of one that the
     lanes of ``group`` become, at the same time."""
     become = {lanes.ids[k][:-1] + c for k, c in zip(group, into, strict=True)}
-    same = np.array([k for k in kept if lanes.ids[k] in become], dtype=np.int64)
+    same = [k for k in kept if lanes.ids[k] in become and k not in group]
+    same = np.array(same, dtype=np.int64)
     for k in same[_overlap(lanes, same, group)]:
         raise ValueError(
             f"stream: it has {lanes.ids[k]} beside {lanes.ids[group[0]]}, which would "

@@ -240,14 +240,49 @@ class TestOrientations:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             same(wf.rotate(spool, "->ZNE", inventory=inv), obspy.Stream(traces))
-        # a vertical beside turned horizontals is cut with them
+        # beside turned horizontals too, which are cut to the common stretch
         inv = inventory(("A", NORTH | {"N": (10.0, 0.0), "E": (100.0, 0.0)}))
         with pytest.warns(ChannelSkippedWarning, match=r"1 record.*XX\.B\.\.HHZ"):
             found = channels(wf.rotate(spool, "->ZNE", inventory=inv))
-        assert {code: len(x) for code, x in found.items()} == {
-            f"XX.A..HH{c}": 400 for c in "ZNE"
+        assert {code[-1]: len(x) for code, x in found.items()} == {
+            "Z": 500,
+            "N": 400,
+            "E": 400,
         }
-        np.testing.assert_allclose(found["XX.A..HHZ"], traces[0].data[:400])
+        np.testing.assert_array_equal(found["XX.A..HHZ"], traces[0].data)
+
+    @pytest.mark.parametrize("patches", ["one", "each"])
+    @pytest.mark.parametrize(
+        ("lengths", "missing"),
+        [((300, 300), ""), ((2000, 300), ""), ((2000, 2000), "2")],
+    )
+    def test_a_vertical_stays_whole(self, lengths, missing, patches):
+        """It needs no horizontals: whether they are short or have no
+        orientation, it is as it was without them."""
+        z = trace("XX.A..HHZ", n=2000)
+        pair = [trace(f"XX.A..HH{c}", n=n) for c, n in zip("12", lengths, strict=True)]
+        if patches == "one":
+            pair = [tr.slice(endtime=T0 + min(lengths) / 100.0 - 0.01) for tr in pair]
+        stream = obspy.Stream([z, *pair])
+        of = {"Z": (77.0, -90.0), "1": (30.0, 0.0), "2": (120.0, 0.0)}
+        if missing:
+            of[missing] = (None, None)
+        inv = inventory(("A", of))
+        given_ = seis.Spool.from_obspy(stream)
+        if patches == "one":
+            given_ = seis.Spool([given_[0], seis.Patch.from_obspy(stream[1:])])
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            found = channels(wf.rotate(given_, "->ZNE", inventory=inv))
+        np.testing.assert_array_equal(found.pop("XX.A..HHZ"), z.data)
+        if missing:
+            assert not found and len(caught) == 1
+            assert "2 record(s) left out: the inventory has no one orientation" in str(
+                caught[0].message
+            )
+        else:
+            assert not caught
+            assert [len(x) for x in found.values()] == [300, 300]
 
     def test_epochs(self):
         """The orientation is that of the record's time; a record over a
@@ -262,7 +297,7 @@ class TestOrientations:
             first = inventory(("A", turned), end_date=change)
             return first + inventory(("A", after), start_date=change)
 
-        with pytest.warns(ChannelSkippedWarning, match="no orientation for all"):
+        with pytest.warns(ChannelSkippedWarning, match="cut the records at the change"):
             assert not len(wf.rotate(traces, "->ZNE", inventory=epochs(TILTED)))
         expected = wf.rotate(traces, "->ZNE", inventory=inventory(("A", turned)))
         same(wf.rotate(traces, "->ZNE", inventory=epochs(turned)), expected)
@@ -271,6 +306,52 @@ class TestOrientations:
             wf.rotate(early, "->ZNE", inventory=epochs(TILTED)),
             expected.slice(T0, change - 0.01),
         )
+
+    @pytest.mark.parametrize("n", [1, 2, 400])
+    def test_a_sample_beyond_the_change(self, n):
+        """A day that starts 3 ms before the change of its first midnight, or
+        ends with the first sample after its last, has one orientation."""
+        turned = {"Z": (0.0, -90.0), "1": (30.0, 0.0), "2": (120.0, 0.0)}
+        old, new = (inventory(("A", of)) for of in (turned, TILTED))
+        early, late = station(letters="Z12", n=n), station(letters="Z12", n=n)
+        for tr in early:  # (its last sample is at the change)
+            tr.stats.starttime = T0 - (n - 1) / 100.0
+        for tr in late:
+            tr.stats.starttime = T0 - 0.003
+        inv = inventory(("A", turned), end_date=T0) + inventory(
+            ("A", TILTED), start_date=T0
+        )
+        if n > 1:  # (one sample is in the epoch of its time)
+            for traces, own in ((early, old), (late, new)):
+                found = wf.rotate(traces, "->ZNE", inventory=inv)
+                same(found, wf.rotate(traces, "->ZNE", inventory=own))
+        for tr in early:
+            tr.stats.starttime = T0
+        same(
+            wf.rotate(early, "->ZNE", inventory=inv),
+            wf.rotate(early, "->ZNE", inventory=new),
+        )
+
+    def test_a_channel_listed_twice(self):
+        """For one epoch with other angles: which is right is not known."""
+        of = {"Z": (0.0, -90.0), "1": (30.0, 0.0), "2": (120.0, 0.0)}
+        for one, count in ((75.0, 2), (30.0, 0)):
+            inv = inventory(("A", of), ("A", of | {"1": (one, 0.0)}))
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                found = wf.rotate(station(letters="Z12"), "->ZNE", inventory=inv)
+            assert len(found) == 3 - count
+            assert [
+                f"{count} record(s) left out" in str(w.message) for w in caught
+            ] == [True] * bool(count)
+
+    def test_in_one_plane(self):
+        of = {"Z": (0.0, -90.0), "1": (30.0, 0.0), "2": (210.0, 0.0)}
+        with pytest.warns(ChannelSkippedWarning, match=r"2 record.*in one plane"):
+            found = wf.rotate(
+                station(letters="Z12"), "->ZNE", inventory=inventory(("A", of))
+            )
+        assert [tr.id for tr in found] == ["XX.A..HHZ"]
 
     def test_a_station_whose_codes_change(self):
         """Z12 up to a day, ZNE after it: both are rotated."""
@@ -303,7 +384,7 @@ class TestOrientations:
         name = "start_date" if seconds > 0 else "end_date"
         end = T0 if seconds > 0 else traces[0].stats.endtime
         inv = inventory(("A", TILTED), **{name: end + seconds})
-        with pytest.warns(ChannelSkippedWarning, match="no orientation for all"):
+        with pytest.warns(ChannelSkippedWarning, match="no one orientation"):
             assert not len(wf.rotate(traces, "->ZNE", inventory=inv))
         inv = inventory(("A", TILTED), **{name: end + seconds / 500.0})
         assert len(wf.rotate(traces, "->ZNE", inventory=inv)) == 3
@@ -312,11 +393,12 @@ class TestOrientations:
         traces = station(letters="Z12") + station("B", letters="Z12")
         missing = {"Z": (0.0, -90.0), "1": (None, None), "2": (90.0, 0.0)}
         inv = inventory(("A", missing))
-        with pytest.warns(ChannelSkippedWarning, match=r"6 channel\(s\)"):
+        with pytest.warns(ChannelSkippedWarning, match=r"5 record\(s\)"):
             found = wf.rotate(
                 seis.Spool(map(seis.Patch.from_obspy, traces)), "->ZNE", inventory=inv
             )
-        assert isinstance(found, seis.Spool) and not len(found)
+        assert isinstance(found, seis.Spool)
+        assert list(channels(found)) == ["XX.A..HHZ"]
 
 
 class TestTimes:
@@ -450,6 +532,24 @@ class TestTimes:
             "XX.C..HHZ",
         ]
 
+    def test_every_record_is_counted(self):
+        traces = [trace("XX.A..HHN", start=10.0 * k) for k in range(24)]
+        with pytest.warns(
+            ChannelSkippedWarning, match=r"^23 record\(s\).*or an earlier record"
+        ):
+            wf.rotate([*traces, trace("XX.A..HHE")], "NE->RT", back_azimuth=1.0)
+
+    def test_horizontals_of_other_names(self):
+        """1 and 2 stay, with a warning of what to do first."""
+        traces = [*station(), *station("B", "Z12"), *station("C", "Z1")]
+        with pytest.warns(ChannelSkippedWarning) as caught:
+            found = wf.rotate(traces, "NE->RT", back_azimuth={"XX.A": 40.0})
+        assert len(caught) == 1
+        message = str(caught[0].message)
+        assert message.startswith("1 instrument(s) left as they are: rotate them with")
+        assert message.endswith("XX.B..HH[12]")
+        assert len(found) == 8
+
     def test_bands_are_apart(self):
         """Locations, bands and instruments are not mixed."""
         codes = ["XX.A.00.HHN", "XX.A.10.HHE", "XX.A.00.BHE", "XX.A.00.HNE"]
@@ -504,12 +604,16 @@ class TestRefused:
             wf.rotate(traces, "NE->RT")
         with pytest.raises(ValueError, match="takes inventory, and not back_azimuth"):
             wf.rotate(traces, "->ZNE", back_azimuth=1.0, inventory=inventory())
-        with pytest.raises(TypeError, match="read it first"):
-            wf.rotate(traces, "->ZNE", inventory="stations.xml")
+        for given_ in ("stations.xml", [inventory()]):
+            with pytest.raises(
+                TypeError, match=r"^inventory must be.*read a file first"
+            ):
+                wf.rotate(traces, "->ZNE", inventory=given_)
         with pytest.raises(ValueError, match=r"back_azimuth: none for XX\.A"):
             wf.rotate(traces, "NE->RT", back_azimuth={"XX.B": 1.0})
-        with pytest.raises(ValueError, match=r"back_azimuth: nan for XX\.A"):
-            wf.rotate(traces, "NE->RT", back_azimuth=np.nan)
+        for angle in (np.nan, "N", {"XX.A": None}):
+            with pytest.raises(ValueError, match=r"^back_azimuth: .* for XX\.A, not a"):
+                wf.rotate(traces, "NE->RT", back_azimuth=angle)
         with pytest.raises(ValueError, match="azimuth"):
             table = pd.DataFrame({"network": ["XX"], "station": ["A"]})
             wf.rotate(traces, "->ZNE", inventory=table)

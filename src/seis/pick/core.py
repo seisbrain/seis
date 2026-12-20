@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping, Sequence
 from functools import partial
 from types import MappingProxyType
@@ -104,12 +105,24 @@ def _phased(stream, phases: Mapping[str, str | None] | None):
     lanes without a channel code, unless the rule has the component ""."""
     rule = DEFAULTS["phases"] if phases is None else phases
     rule = {str(k).upper(): "" if v is None else str(v) for k, v in rule.items()}
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(_of_components(stream, {*rule, ""}))
     if "" not in rule:
         C.warn_unnamed(lanes, ', or pick them with phases={"": "P"}')
     hints = [rule.get(channel[-1:].upper()) for channel in lanes.channel]
     kept = [k for k, hint in enumerate(hints) if hint is not None]
     return lanes.take(kept), [hints[k] for k in kept]
+
+
+def _of_components(stream, components: set[str]):
+    """``stream`` without the traces of ObsPy's that are of other components:
+    they are not copied into patches, and may be ones that no patch can hold."""
+    if isinstance(stream, list | tuple):
+        return [_of_components(item, components) for item in stream]
+    obspy = sys.modules.get("obspy")  # (an object of it exists only if imported)
+    if obspy is None or not isinstance(stream, obspy.Stream | obspy.Trace):
+        return stream
+    traces = [stream] if isinstance(stream, obspy.Trace) else stream
+    return [tr for tr in traces if tr.stats.channel[-1:].upper() in components]
 
 
 # ----------------------------------------------------------------- outputs

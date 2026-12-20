@@ -459,6 +459,8 @@ def test_warnings_are_aggregated():
         ("M", 1.0, "m", "displacement"),
         ("PA", 1.0, "", ""),
         ("M/M", 1.0, "", ""),
+        ("C", 1.0, "", ""),  # (degrees, not the speed of light)
+        ("AU", 1.0, "", ""),
         ("", 1.0, "", ""),
     ],
 )
@@ -476,6 +478,51 @@ def test_sensitivity_in_si(units, si, data_units, data_type, read, tmp_path):
     np.testing.assert_allclose(out.data[0], expected.data * si, rtol=1e-15)
     assert out == out.update_attrs(data_units=data_units, data_type=data_type)
     assert out.attrs["history"][-1] == "remove_sensitivity()"
+
+
+def test_sensors_of_several_kinds():
+    """The channels of one patch are each in their own unit, which the patch
+    does not state."""
+    rs = [seismometer(1500.0) for _ in range(3)]
+    for r, units in zip(rs, ("M/S", "NM/S", "C"), strict=True):
+        r.instrument_sensitivity.input_units = units
+    st = obspy.Stream([tr.slice(T0, T0 + 10) for tr in stream_of(rs)])
+    inv = inventory_of(st, rs)
+    out = seis.Patch.from_obspy(st).remove_sensitivity(inv)
+    expected = theirs(st, inv, "remove_sensitivity")
+    for row, tr, si in zip(out.data, expected, (1.0, 1e-9, 1.0), strict=True):
+        np.testing.assert_allclose(row, tr.data * si, rtol=1e-15)
+    assert out == out.update_attrs(data_units="", data_type="")
+
+
+@pytest.mark.parametrize(
+    ("units", "si"),
+    [
+        ("NM/S", 1e-9),
+        ("nm s^-1", 1e-9),
+        ("um/s", 1e-6),
+        ("CM/SEC**2", 1e-2),
+        ("NM/(S**2)", 1e-9),
+    ],
+)
+def test_units_in_any_spelling(units, si):
+    """Both removals take the unit of length for what it is, also where ObsPy
+    does not."""
+    accelerometer = "2" in units
+    made = []
+    for name in ("M/S**2" if accelerometer else "M/S", units):
+        r = seismometer(1500.0)
+        r.response_stages[0].input_units = name
+        r.instrument_sensitivity.input_units = name
+        st = stream_of([r])
+        patch, inv = seis.Patch.from_obspy(st), inventory_of(st, [r])
+        outputs = ("DISP", "VEL", "ACC", "DEF")
+        made.append([patch.remove_response(inv, output) for output in outputs])
+        made[-1].append(patch.remove_sensitivity(inv))
+    for want, got in zip(*made, strict=True):
+        np.testing.assert_allclose(got.data, want.data * si, rtol=1e-9)
+        for name in ("data_units", "data_type"):
+            assert got.attrs[name] == want.attrs[name]
 
 
 def test_a_missing_response_is_found_before_samples_are_read(tmp_path, monkeypatch):

@@ -1081,7 +1081,7 @@ def spectra(
     the first two letters of the channel code) are combined into one
     more spectrum (the root of the summed squares, channel ``<band><instrument>H``),
     the one `fit_spectra()` fits. Select the components to combine with
-    ``stream.select()`` first (SourceSpec's default combines all three).
+    `seis.Spool.select()` first (SourceSpec's default combines all three).
     A channel of which no record holds the pick is left out with a
     `MissingWaveformWarning`, and an instrument with a flat-topped (clipped)
     signal window with a `ClippedWarning` (`clipped_traces()`; check the raw records
@@ -1093,9 +1093,9 @@ def spectra(
         Events with picks.
     stream : obspy.Stream, Patch or Spool
         Ground motion in SI units (``motion``), the instrument response
-        removed (e.g. ``vel = st.remove_response(inv, output="VEL")``): a
-        stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
-        reads).
+        removed (e.g. ``spool.remove_response(inventory, output="VEL")``): a
+        `seis.Patch` or `seis.Spool`, or anything `seis.spool()` reads, such
+        as a stream.
     phase : str, optional
         ``"S"`` (default) or ``"P"``.
     window_length : float, optional

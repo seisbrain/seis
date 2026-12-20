@@ -21,7 +21,7 @@ use seis_response::model::{
 };
 use seis_response::plan::{Options, Output};
 use seis_response::spectrum::{Diagnostics, check_size, spectra};
-use seis_response::units::Unit;
+use seis_response::units::{Motion, Unit};
 
 use crate::common::{MAX_ROWS, Strings, array_arg, limit, slice, value_error, view};
 use crate::waveform::{Opts, Work, detach_if, parallel, result, run, untyped};
@@ -386,7 +386,22 @@ fn remove_response_arrays<'py>(
     Ok(out)
 }
 
+/// The motion of the ground that ``units`` are of (``"displacement"``,
+/// ``"velocity"`` or ``"acceleration"``), and what takes it to m, m/s or
+/// m/s² (1e-9 for ``"NM/S"``); None for other units.
+#[pyfunction]
+fn ground_motion(units: Option<&str>) -> Option<(&'static str, f64)> {
+    let unit = Unit::parse(units);
+    let name = match unit.motion().filter(|_| unit.ground)? {
+        Motion::Displacement => "displacement",
+        Motion::Velocity => "velocity",
+        Motion::Acceleration => "acceleration",
+    };
+    Some((name, 1.0 / unit.scale))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(ground_motion, m)?)?;
     m.add_function(wrap_pyfunction!(response_spectra, m)?)?;
     m.add_function(wrap_pyfunction!(remove_response_arrays, m)?)?;
     Ok(())

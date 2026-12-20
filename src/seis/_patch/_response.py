@@ -160,7 +160,7 @@ def remove_sensitivity(patches, inventory) -> list:
     gains = []
     for k, one in zip(which, channels, strict=True):
         value, units = _sensitivity(responses[k], one.id)
-        si, kind = _motion(units)
+        kind, si = _rs.ground_motion(units) or ("", 1.0)
         gains.append((value / si, kind))
     made, first = [], 0
     for patch, data in zip(patches, _each(patches, _convert.rows), strict=True):
@@ -296,12 +296,3 @@ def _sensitivity(response, name: str) -> tuple[float, str | None]:
     if not (math.isfinite(value) and value):
         raise ValueError(f"{name}: an instrument sensitivity of {value}")
     return float(value), units
-
-
-def _motion(units: str | None) -> tuple[float, str]:
-    """What takes ground motion in ``units`` to SI (1e-9 for ``"NM/S"``), and
-    which of `MOTION` it is; 1 and ``""`` for other units."""
-    for kind, si in MOTION.items():
-        if units and (scale := _bindings.scale(units.lower(), si)):
-            return scale, kind
-    return 1.0, ""

@@ -186,6 +186,9 @@ class TestMetadata:
         assert (new.attrs["gain"], new.attrs["tag"]) == (2.0, "other")
         assert "gain" not in patch.attrs
         assert np.shares_memory(new.data, patch.data)
+        # A code is a coordinate: an attr beside it would change nothing.
+        with pytest.raises(ValueError, match="station is a coordinate of channel,"):
+            patch.update_attrs(station="ABC", gain=2.0)
 
     def test_update(self):
         """Other samples under the same labels."""

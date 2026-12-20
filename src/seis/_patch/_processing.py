@@ -640,9 +640,11 @@ class Processing(ABC):
         -------
         Patch or Spool
             The result in float64. Its ``data_units`` and ``data_type`` say
-            what it is where every channel records ground motion, in units
-            that are taken to SI. They are empty otherwise, for ``"DEF"``,
-            and where ``end_stage`` leaves stages in.
+            what it is where every channel records ground motion: in m, m/s or
+            m/s², whatever unit of length the response is for and however its
+            metadata spells it (``NM/S``, ``um s^-1``; ObsPy scales some
+            spellings only). They are empty otherwise, for ``"DEF"``, and
+            where ``end_stage`` leaves stages in.
 
         Raises
         ------

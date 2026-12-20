@@ -4,9 +4,7 @@ stream in place, on a fresh copy made before each repetition (not timed);
 seis's return a new spool and leave the input unchanged. Two steps do not do
 the same at the edges: `seis.Spool.pass_filter()` also pads the ends before it
 filters, and at a gap `seis.Spool.chunk()` keeps the pieces apart, where
-ObsPy's ``merge()`` joins them with masked samples.
-``crates/seis-waveform/benches`` times more of ObsPy's methods with these
-generators."""
+ObsPy's ``merge()`` joins them with masked samples."""
 
 from __future__ import annotations
 

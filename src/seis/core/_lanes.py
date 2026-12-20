@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from functools import cached_property
 from typing import Any
@@ -51,7 +51,7 @@ def equal_rates(rates: np.ndarray) -> np.ndarray:
 
 
 @contextmanager
-def _traces_from(first: int) -> Iterator[None]:
+def _traces_from(first: int) -> Generator[None]:
     """Errors of a kernel on a part of the lanes name one by its number in the
     part: those raised here by its number among all, of which that of the part
     is ``first``."""

@@ -1067,10 +1067,10 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
         noun="pick(s)",
     )
     at = np.round(index).astype(np.int64)
-    window = _window(window)
+    around = _window(window)
 
     def onsets(data, rates, trace, picks):
-        return {"index": _pick.refine(data, rates, trace, at[picks], **window)}
+        return {"index": _pick.refine(data, rates, trace, at[picks], **around)}
 
     new = lanes.at_picks(onsets, lane)["index"]
     ok = new >= 0

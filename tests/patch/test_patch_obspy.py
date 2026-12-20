@@ -10,12 +10,8 @@ import scipy.signal as sig
 
 import seis
 from seis import pick
-from seis import waveform as wf
 
 T0 = obspy.UTCDateTime(2024, 1, 1, 0, 0, 0, 123456)
-
-#: ObsPy's stream, and seis's own as long as there is one.
-STREAMS = {"obspy": obspy.Stream.copy, "seis": wf.from_obspy}
 
 
 def trace(n, rate=100.0, dtype="f8", channel="HHZ", start=0.0, seed=0):
@@ -56,7 +52,6 @@ def close(found, expected, rtol):
     )
 
 
-@pytest.mark.parametrize("stream", STREAMS)
 @pytest.mark.parametrize("record", RECORDS)
 @pytest.mark.parametrize(
     ("ours", "theirs", "inner"),
@@ -74,10 +69,10 @@ def close(found, expected, rtol):
         (lambda p: p.decimate(None, time=4), ("decimate", 4, True), 0),
     ],
 )
-def test_equal_numbers(ours, theirs, inner, record, stream):
+def test_equal_numbers(ours, theirs, inner, record):
     records = RECORDS[record]()
     name, *args = theirs
-    old = STREAMS[stream](records)
+    old = records.copy()
     old = getattr(old, name)(*args)  # (ObsPy's changes its own copy)
     single = records[0].data.dtype == "f4"
     found = ours(seis.Spool.from_obspy(records))
@@ -88,7 +83,6 @@ def test_equal_numbers(ours, theirs, inner, record, stream):
         assert patch.tr.sampling_rate == tr.stats.sampling_rate
 
 
-@pytest.mark.parametrize("stream", STREAMS)
 @pytest.mark.parametrize("record", RECORDS)
 @pytest.mark.parametrize(
     ("band", "theirs"),
@@ -99,11 +93,11 @@ def test_equal_numbers(ours, theirs, inner, record, stream):
     ],
 )
 @pytest.mark.parametrize("corners", [1, 4, 7])
-def test_causal_filters(band, theirs, corners, record, stream):
+def test_causal_filters(band, theirs, corners, record):
     """Equal; single samples stay single, where ObsPy's become double."""
     records = RECORDS[record]()
     kind, limits = theirs
-    old = STREAMS[stream](records).filter(kind, corners=corners, **limits)
+    old = records.copy().filter(kind, corners=corners, **limits)
     spool = seis.Spool.from_obspy(records)
     found = spool.pass_filter(corners, zerophase=False, time=band)
     single = records[0].data.dtype == "f4"
@@ -111,12 +105,11 @@ def test_causal_filters(band, theirs, corners, record, stream):
     assert found[0].dtype == ("f4" if single else "f8")
 
 
-@pytest.mark.parametrize("stream", STREAMS)
-def test_zero_phase_filters(stream):
+def test_zero_phase_filters():
     """The ends are padded, which ObsPy does not: equal away from them."""
     records = three(6000)
     band = {"freqmin": 2.0, "freqmax": 12.0, "zerophase": True}
-    old = as_rows(STREAMS[stream](records).filter("bandpass", **band))
+    old = as_rows(records.copy().filter("bandpass", **band))
     found = as_rows(seis.Spool.from_obspy(records).pass_filter(time=(2.0, 12.0)))
     peak = np.abs(old).max()
     far = np.abs(found - old)[:, 300:-300]
@@ -124,9 +117,8 @@ def test_zero_phase_filters(stream):
     assert far[:, 1200:-1200].max() < 1e-12 * peak
 
 
-@pytest.mark.parametrize("stream", STREAMS)
 @pytest.mark.parametrize("n", [100, 101, 999, 1234])
-def test_tapers(n, stream):
+def test_tapers(n):
     """The same window, over one sample more where ObsPy rounds its length
     down, and where the length is given in seconds."""
 
@@ -135,7 +127,7 @@ def test_tapers(n, stream):
         return np.r_[ramp, np.ones(n - 2 * samples), ramp[::-1]]
 
     ones = obspy.Trace(np.ones(n), {"sampling_rate": 100.0})
-    patch, old = seis.Patch.from_obspy(ones), STREAMS[stream](obspy.Stream([ones]))
+    patch, old = seis.Patch.from_obspy(ones), obspy.Stream([ones])
     for share in (0.05, 0.17):
         theirs = old.copy().taper(share)[0].data
         np.testing.assert_allclose(theirs, window(int(share * n)), atol=1e-12)
@@ -151,16 +143,15 @@ def test_tapers(n, stream):
     np.testing.assert_allclose(ours, window(26), atol=1e-12)
 
 
-@pytest.mark.parametrize("stream", STREAMS)
 @pytest.mark.parametrize("rate", [100.0, 20.0, 99.98, 1.0])
-def test_windows_of_time(rate, stream):
+def test_windows_of_time(rate):
     """The samples within the limits: ObsPy's without `nearest_sample`."""
     rng = np.random.default_rng(int(rate))
     for _ in range(40):
         n = int(rng.integers(2, 500))
         record = trace(n, rate, dtype="i4")
         start, end = (T0 + x / rate for x in np.sort(rng.uniform(-5, n + 5, 2)))
-        old = STREAMS[stream](obspy.Stream([record]))
+        old = obspy.Stream([record])
         old = old.trim(start, end, nearest_sample=False)
         patch = seis.Patch.from_obspy(record)
         new = patch.select(
@@ -173,9 +164,8 @@ def test_windows_of_time(rate, stream):
             assert mine.stats.starttime == old[0].stats.starttime
 
 
-@pytest.mark.parametrize("stream", STREAMS)
 @pytest.mark.parametrize("seed", range(20))
-def test_joined_records(seed, stream):
+def test_joined_records(seed):
     """Files that meet or overlap: `merge()` split at its gaps."""
     rng = np.random.default_rng(seed)
     cut = []
@@ -186,7 +176,7 @@ def test_joined_records(seed, stream):
             cut.append(tr.slice(T0 + first / 100, T0 + last / 100))
             first = last + int(rng.integers(-40, 30))
     cut = obspy.Stream([cut[k] for k in rng.permutation(len(cut))])
-    old = STREAMS[stream](cut).merge(method=1).split()
+    old = cut.copy().merge(method=1).split()
     new = seis.Spool.from_obspy(cut).chunk(time=None).to_obspy()
     key = {"keys": ["channel", "starttime"]}
     new, old = new.sort(**key), old.sort(**key)
@@ -196,7 +186,6 @@ def test_joined_records(seed, stream):
         np.testing.assert_array_equal(a.data, b.data)
 
 
-@pytest.mark.parametrize("stream", STREAMS)
 @pytest.mark.parametrize(
     ("ours", "theirs"),
     [
@@ -206,18 +195,17 @@ def test_joined_records(seed, stream):
         ({"network": "YY"}, {"network": "YY"}),
     ],
 )
-def test_codes(ours, theirs, stream):
+def test_codes(ours, theirs):
     records = obspy.Stream()
     for station in ("S00", "S01", "S02", "S11"):
         for tr in three(20):
             tr.stats.station = station
             records += tr
-    old = STREAMS[stream](records).select(**theirs)
+    old = records.copy().select(**theirs)
     new = seis.Spool.from_obspy(records).select(**ours)
     assert [tr.id for tr in new.to_obspy()] == [tr.id for tr in old]
 
 
-@pytest.mark.parametrize("stream", STREAMS)
 @pytest.mark.parametrize(
     ("method", "theirs", "params"),
     [
@@ -226,20 +214,19 @@ def test_codes(ours, theirs, stream):
         ("z", "zdetect", {"sta": 1.0}),
     ],
 )
-def test_triggers(method, theirs, params, stream):
+def test_triggers(method, theirs, params):
     """`trigger()` is `seis.pick.characteristic()`."""
     records = obspy.read()
-    old = STREAMS[stream](records).trigger(theirs, **params)
+    old = records.copy().trigger(theirs, **params)
     new = pick.characteristic(seis.Spool.from_obspy(records), method, **params)
     close(as_rows(new), as_rows(old), 1e-9)
 
 
-@pytest.mark.parametrize("stream", STREAMS)
-def test_what_goes_through_obspy(stream):
+def test_what_goes_through_obspy():
     """Samples in gaps and before the first one are ObsPy's to make."""
     records = obspy.Stream([trace(500), trace(700, start=8.0)])
     span = {"starttime": T0 - 1, "endtime": T0 + 20}
-    old = STREAMS[stream](records).merge(fill_value=0)
+    old = records.copy().merge(fill_value=0)
     old = old.trim(**span, pad=True, fill_value=0)
     through = seis.Spool.from_obspy(records).to_obspy().merge(fill_value=0)
     new = seis.spool(through.trim(**span, pad=True, fill_value=0))

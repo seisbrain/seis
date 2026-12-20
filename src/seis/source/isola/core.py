@@ -706,7 +706,7 @@ def moment_tensors(
     for origin in C.rows_of(refs):
         rec = C.records(
             origin.event_id,
-            shared or _lanes.lanes(stream.get(origin.event_id, [])),
+            _lanes.lanes(stream.get(origin.event_id, [])) if shared is None else shared,
             lookup,
             settings,
             int(origin.time.value),

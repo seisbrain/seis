@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import weakref
 from fractions import Fraction
+from functools import partial
+from types import SimpleNamespace
 
 import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from shared import source_example
+from shared import in_parts_of, source_example
 
 import seis
 from seis import source
@@ -114,6 +117,14 @@ class TestSameTable:
         obspy.Stream(network(5, np.int32)).write(path, "MSEED")
         table = function(obspy.read(path))
         pd.testing.assert_frame_equal(function(path), table, check_exact=True)
+
+    def test_in_parts(self, name, monkeypatch):
+        function, stream = FUNCTIONS[name], network()
+        table = function(stream)
+        count = in_parts_of(1000, monkeypatch)
+        pd.testing.assert_frame_equal(function(stream), table, check_exact=True)
+        # (`clipped_traces()` still takes all at once)
+        assert len(count) > 1 or name == "clipped"
 
 
 @pytest.mark.parametrize("rate", [99.98, 33.3, 18.2])
@@ -241,6 +252,164 @@ class TestSamples:
         assert not any(patch._raw.is_loaded for patch in spool)
         lanes.take(lanes.by_station["XX", "S001"]).data  # noqa: B018
         assert [patch._raw.is_loaded for patch in spool].count(True) == 1
+
+
+class TestParts:
+    @pytest.fixture(autouse=True)
+    def small(self, monkeypatch):
+        monkeypatch.setattr(_lanes, "PART", 1000)
+        monkeypatch.setattr(_lanes, "LARGE_PART", 1000)
+
+    def cable(self, dims=("channel", "time"), first=None, codes=True):
+        rows, npts = 7, 300
+        block = noise(rows * npts).reshape(rows, npts)
+        if first is not None:
+            block[4, 0] = first
+        coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=npts)}
+        if codes:
+            coords["seed_channel"] = ("channel", [f"HH{k}" for k in range(rows)])
+        patch = seis.Patch(block, coords, ("channel", "time"))
+        return patch.transpose(*dims), block
+
+    def test_every_lane_once(self):
+        """At most 1,000 samples in a part, but for a longer lane."""
+        sizes = [400, 600, 1, 2500, 0, 999, 1, 1]
+        st = [trace(noise(n), code=f"XX.A..{k}HZ") for k, n in enumerate(sizes) if n]
+        st.insert(4, trace(np.zeros(0), code="XX.A..4HZ"))
+        lanes = _lanes.lanes(st)
+        parts = [(first, part.npts.tolist()) for first, part in lanes.parts()]
+        assert parts == [
+            (0, [400, 600]),
+            (2, [1]),
+            (3, [2500]),
+            (4, [0, 999, 1]),
+            (7, [1]),
+        ]
+        assert not lanes._blocks
+        # none: one part, so that a kernel checks its parameters
+        assert [len(part) for _, part in _lanes.lanes([]).parts()] == [0]
+
+    def test_lanes_for_the_threads(self, monkeypatch):
+        """A part of long lanes has 8 of them, up to 5,000 samples."""
+        monkeypatch.setattr(_lanes, "LARGE_PART", 5000)
+        for sizes, parts in [
+            ([300] * 20, [8, 8, 4]),
+            ([800] * 14, [6, 6, 2]),
+            ([60] * 40, [16, 16, 8]),
+            ([6000, 900, 4100, 1], [1, 2, 1]),
+        ]:
+            lanes = _lanes.lanes(
+                [trace(np.zeros(n), code=f"XX.A..{k}") for k, n in enumerate(sizes)]
+            )
+            assert [len(part) for _, part in lanes.parts()] == parts
+
+    @pytest.mark.parametrize("dims", [("channel", "time"), ("time", "channel")])
+    def test_rows_of_a_large_patch(self, dims):
+        """Of a patch of more than a part only the rows of the part are
+        read, without a copy where it is in memory."""
+        patch, block = self.cable(dims=dims)
+        lanes = _lanes.lanes(patch)
+        at = 0
+        for first, part in lanes.parts():
+            assert first == at
+            rows = part.data
+            at += len(rows)
+            np.testing.assert_array_equal(rows, block[first:at])
+            assert np.shares_memory(part.samples(0), block)
+            [(start, held)] = lanes._blocks.values()
+            assert (start, held.shape) == (first, (len(part), 300))
+        assert at == 7 and not lanes._blocks
+        # any rows, in any order; all of them in one array
+        np.testing.assert_array_equal(lanes.take([5, 2]).data, block[[5, 2]])
+        np.testing.assert_array_equal(lanes.take([6]).data, block[[6]])
+        np.testing.assert_array_equal(lanes.take([6, 0]).samples(0), block[6])
+        assert lanes.data.shape == (7, 300)
+
+    def test_files_are_let_go(self, tmp_path):
+        path = tmp_path / "a.mseed"
+        obspy.Stream(network(9, np.int32)).write(path, "MSEED")
+        lanes = _lanes.lanes(path)
+        assert lanes.npts.sum() == 2700
+        for _, part in lanes.parts():
+            part.data  # noqa: B018
+            # (the patches, read whole, at both ends of a part)
+            assert sum(block.size for _, block in lanes._blocks.values()) <= 1800
+        assert not lanes._blocks
+
+    def test_columns(self):
+        """`in_parts()` gives the rows of one call, `at_picks()` those of
+        the picks in their order."""
+        patch, block = self.cable()
+        lanes = _lanes.lanes(patch)
+        out = lanes.in_parts(lambda x, rates: {"top": np.max(x, axis=1), "rate": rates})
+        np.testing.assert_array_equal(out["top"], block.max(axis=1))
+        np.testing.assert_array_equal(out["rate"], np.full(7, 100.0))
+        # (two rows for the first lane of a part, none for the others)
+        out = lanes.in_parts(lambda x, _: {"trace": np.zeros(2, int)})
+        assert out["trace"].tolist() == [0, 0, 3, 3, 6, 6]
+        lane, at = np.array([6, 0, 3, 3, 0]), np.array([1, 2, 3, 4, 5])
+        got = lanes.at_picks(
+            lambda x, rates, on, picks: {
+                "value": np.array([x[k][i] for k, i in zip(on, at[picks], strict=True)])
+            },
+            lane,
+        )
+        np.testing.assert_array_equal(got["value"], block[lane, at])
+
+    def test_errors_name_the_trace(self):
+        def kernel(data, rates, text="trace 1: no"):
+            if 13.0 in [row[0] for row in data]:
+                raise ValueError(text)
+            return {"n": rates}
+
+        lanes = _lanes.lanes(self.cable(first=13.0)[0])
+        with pytest.raises(ValueError, match=r"^trace \.\.\.HH4: no$"):
+            lanes.in_parts(kernel)
+        with pytest.raises(ValueError, match=r"^parameter x: no$"):
+            lanes.in_parts(partial(kernel, text="parameter x: no"))
+        with pytest.raises(ValueError, match=r"^trace \.\.\.HH4: no$"):
+            lanes.at_picks(lambda x, rates, *_: kernel(x, rates), [6, 4])
+        # without codes: the row
+        patch, _ = self.cable(first=13.0, codes=False)
+        lanes = _lanes.lanes([patch, patch.update_attrs(tag="another")])
+        with pytest.raises(ValueError, match=r"^row 4 of patch 1: no$"):
+            lanes.take([7, 8, 9, 10, 11]).in_parts(kernel)
+
+    def test_parts_without_picks_are_not_read(self):
+        patch, _ = self.cable()
+        lanes, called = _lanes.lanes(patch), []
+
+        def kernel(data, rates, on, picks):
+            called.append((len(data), on.tolist(), picks.tolist()))
+            return {"lane": on}
+
+        lanes.at_picks(kernel, [4])
+        assert called == [(3, [1], [0])]
+        called.clear()
+        lanes.at_picks(kernel, [])  # (once, to check its parameters)
+        assert called == [(3, [], [])]
+
+    @pytest.mark.parametrize("dim", ["samples", "self"])
+    def test_any_name_of_a_dimension(self, dim):
+        block = noise(2100).reshape(7, 300)
+        coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=300)}
+        lanes = _lanes.lanes(seis.Patch(block, coords, (dim, "time")))
+        for first, part in lanes.parts():
+            np.testing.assert_array_equal(part.data, block[first : first + len(part)])
+
+    def test_one_block_of_a_patch_at_a_time(self, monkeypatch):
+        """What was read of a patch is let go before more of it is."""
+        lanes = _lanes.lanes(self.cable()[0])
+        held = []
+
+        def of(raw):
+            assert all(block() is None for block in held)
+            return seis.Patch._of(raw)
+
+        monkeypatch.setattr(_lanes, "Patch", SimpleNamespace(_of=of))
+        for k in (0, 5, 2):
+            lanes.take([k]).samples(0)
+            held.append(weakref.ref(lanes._blocks[0][1]))
 
 
 class TestCodes:

@@ -280,7 +280,7 @@ pub const STATUS: [(Status, &str); 7] = [
     (Status::NoCorrelation, "no positive correlation"),
     (
         Status::Mismatch,
-        "sampling rate or number of samples differs from the reference",
+        "sampling rate, number of samples or first lag differs from the reference",
     ),
 ];
 

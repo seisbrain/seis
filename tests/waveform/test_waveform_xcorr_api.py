@@ -204,6 +204,30 @@ def test_traces_are_matched_by_location_band_and_time():
     assert len(wf.correlation_differential_times(located, st)) == len(full)
 
 
+def test_a_fragment_at_a_faster_rate_is_counted():
+    """A record too short to be resampled holds no window; the other
+    stations are measured."""
+    noisy, st, *_ = dataset_with_waveforms(
+        n_events=3, n_stations=3, noise=0.0, rates={0: 200.0}
+    )
+    full = wf.correlation_differential_times(noisy, st)
+    p = next(p for p in noisy[0].picks if p.phase_hint == "P")
+    code, cut = p.waveform_id.get_seed_string(), obspy.Stream()
+    for tr in st:
+        if tr.id == code and tr.stats.sampling_rate == 200.0:
+            tr = tr.slice(p.time - 0.05, p.time + 0.046)
+            assert len(tr) <= 20 and tr.stats.starttime < p.time
+        cut += tr
+    with pytest.warns(MissingWaveformWarning, match="window outside its trace"):
+        out = wf.correlation_differential_times(noisy, cut)
+    first = (full[["event_id_1", "event_id_2"]] == str(noisy[0].resource_id)).any(
+        axis=1
+    )
+    lost = first & (full["station"] == code.split(".")[1]) & (full["phase"] == "P")
+    assert 0 < lost.sum() < len(full)
+    pd.testing.assert_frame_equal(out, full[~lost].reset_index(drop=True))
+
+
 def test_missing_and_partial_waveforms():
     noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
     full = wf.correlation_differential_times(noisy, st)
@@ -263,6 +287,35 @@ def test_pairs_at_different_rates_are_measured_at_the_slower_rate():
     # within a twentieth of a 40 Hz sample
     assert np.abs(m["dt"] - m["dt_true"])[mixed_rows].max() < 0.00125
     assert (m.loc[mixed_rows, "cc"] > 0.9).all()
+
+
+def test_a_dead_channel_at_a_faster_rate_gives_no_measurement():
+    """A constant record stays constant when it is resampled: what rounding
+    would leave of it has no correlation with noise."""
+    start = obspy.UTCDateTime(2024, 1, 1)
+    records = [
+        (np.full(11_000, 4_661_104, dtype=np.int32), 1000.0, 1.0),
+        (np.random.default_rng(0).standard_normal(31), 1.0, 9.0),
+    ]
+    events, traces = [], []
+    for k, (data, rate, at) in enumerate(records):
+        header = {"network": "XX", "station": "A", "channel": "HHZ"}
+        header |= {"sampling_rate": rate, "starttime": start + 3600 * k}
+        traces.append(obspy.Trace(data, header))
+        origin = obspy.core.event.Origin(
+            time=start + 3600 * k, latitude=0.0, longitude=0.0, depth=0.0
+        )
+        wave = obspy.core.event.WaveformStreamID(seed_string="XX.A..HHZ")
+        p = obspy.core.event.Pick(
+            time=start + 3600 * k + at, waveform_id=wave, phase_hint="P"
+        )
+        arrival = obspy.core.event.Arrival(pick_id=p.resource_id, phase="P")
+        origin.arrivals = [arrival]
+        events.append(obspy.core.event.Event(origins=[origin], picks=[p]))
+    out = wf.correlation_differential_times(
+        obspy.Catalog(events), obspy.Stream(traces), pre=1.0, post=1.0, max_lag=2.0
+    )
+    assert len(out) == 0
 
 
 def test_missing_stations_are_counted_apart_from_missing_event_traces():

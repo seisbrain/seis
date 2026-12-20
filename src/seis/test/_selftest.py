@@ -190,11 +190,13 @@ def _check_processing(data: _Data) -> str:
     out = (
         seis.spool(stream)
         .detrend("time")
+        .taper(time=0.05)
         .pass_filter(time=(1.0, 10.0), zerophase=False)
         .integrate("time")
     )
     ref = (
         stream.detrend("linear")
+        .taper(0.05)
         .filter("bandpass", freqmin=1.0, freqmax=10.0)
         .integrate()
     )
@@ -202,9 +204,17 @@ def _check_processing(data: _Data) -> str:
     out = out.normalize("time", norm="max")
     diff = max(diff, _relative_difference(out.to_obspy(), ref.normalize()))
     _expect(diff < 1e-9, f"differs from ObsPy by {diff:.1e} (relative)")
+    # (resampling is not ObsPy's: it filters first)
+    start = "2024-01-01"
+    sine = [np.sin(2 * np.pi * 2.0 * np.arange(60 * r) / r) for r in (100, 50)]
+    wave = seis.Patch.from_timeseries(sine[0], start=start, step=0.01)
+    found = wave.resample(time=0.02).data[0]
+    _expect(len(found) == len(sine[1]), f"{len(found)} samples, not {len(sine[1])}")
+    off = float(np.abs(found - sine[1])[100:-100].max())
+    _expect(off < 1e-3, f"a resampled sine is off by {off:.1e}")
     return (
-        f"detrend, filter, integrate, normalize {len(out)} channels: "
-        f"ObsPy's to {diff:.0e}"
+        f"detrend, taper, filter, integrate, normalize {len(out)} channels: "
+        f"ObsPy's to {diff:.0e}; a resampled sine to {off:.0e}"
     )
 
 

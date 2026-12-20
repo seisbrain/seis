@@ -46,7 +46,7 @@ def _run(method, reference, current, **kw):
 def test_recovers_known_dvv_of_codas(method):
     reference, current = dvv_traces(dvv=TRUTH, noise=0.1, seed=4)
     table = _run(method, reference, current)
-    assert list(table.columns) == ["seed_id", "starttime", *COLUMNS[method]]
+    assert list(table.columns) == ["seed_id", "starttime", "patch", *COLUMNS[method]]
     assert table["seed_id"].tolist() == ["XX.DVV..HHZ"] * 3
     assert table["starttime"].dtype == "datetime64[ns]"
     assert table["starttime"].iloc[0] == pd.Timestamp("2020-01-02")

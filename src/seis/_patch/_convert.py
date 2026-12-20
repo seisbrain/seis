@@ -258,9 +258,9 @@ def from_obspy(cls, obj):
         labels = np.array([window[name] for window in windows])
         coords[name] = get_coord(labels, units="s" if name == "offset" else None)
     coords = {name: ("channel", labels) for name, labels in coords.items()}
-    coords["channel"] = np.arange(len(traces))
-    coords["time"] = time_grid(first.starttime.ns, first.sampling_rate, first.npts)
-    return cls(data, coords, ("channel", "time"), attrs)
+    time = time_grid(first.starttime.ns, first.sampling_rate, first.npts)
+    dims = {"channel": np.arange(len(traces)), "time": time}
+    return cls(data, coords | dims, ("channel", "time"), attrs)
 
 
 def _shared(trace) -> dict:
@@ -296,8 +296,8 @@ def _recorded(ids: list) -> tuple[dict, dict]:
     return coords, {"tag": f"{network}.{location}.{channel}"}
 
 
-def from_timeseries(cls, data, start, step, units, channel, along: dict):
-    several = isinstance(data, list | tuple) and np.ndim(data) and len(data)
+def from_timeseries(cls, data, start, step, units, channel, distance, coords):
+    several = isinstance(data, list | tuple) and len(data) and np.ndim(data[0])
     data = _stacked(data) if several else np.asanyarray(data)
     if data.ndim not in (1, 2):
         raise ValueError(
@@ -311,36 +311,41 @@ def from_timeseries(cls, data, start, step, units, channel, along: dict):
         raise ValueError(f"start: {start!r} is not a time")
     if not (time.step_exact or 0) > 0:
         raise ValueError(f"step: {step!r} is not above 0")
+    along = dict(coords or {})
     if "time" in along:
-        raise TypeError("time: the times are those of `start` and `step`")
+        raise ValueError("coords: the times are those of `start` and `step`")
+    if taken := sorted(along.keys() & {"channel", "distance"}):
+        raise ValueError(f"coords: {taken[0]} is an argument of its own")
+    along = {"distance": distance, **along}
+    along = {name: labels for name, labels in along.items() if labels is not None}
     attrs = {} if units is None else {"data_units": str(units)}
     # (each channel has a distance, which then tells the channels apart)
-    on = "distance" if channel is None and np.ndim(along.get("distance")) else "channel"
+    apart = channel is None and distance is not None and np.ndim(distance) > 0
+    on = "distance" if apart else "channel"
+    made = {name: _along(name, labels, rows) for name, labels in along.items()}
     if on == "channel":
         channel = np.arange(rows) if channel is None else np.atleast_1d(channel)
-    coords = {name: _along(name, labels, rows) for name, labels in along.items()}
-    if on == "channel":
-        coords["channel"] = _along("channel", channel, rows)
-        ids = _ids(coords["channel"])
-        if ids:
+        made["channel"] = _along("channel", channel, rows)
+        if ids := _ids(made["channel"]):
             named, recorded = _recorded(ids)
             if twice := sorted(named.keys() & along.keys()):
                 raise ValueError(f"{twice[0]}: the ids in `channel` state it already")
             attrs |= recorded
-            coords |= named | {"channel": np.arange(rows)}
-    coords = {name: (on, labels) for name, labels in coords.items()}
-    return cls(data, coords | {"time": time}, (on, "time"), attrs)
+            made = made | named | {"channel": np.arange(rows)}
+    made = {name: (on, labels) for name, labels in made.items()}
+    return cls(data, made | {"time": time}, (on, "time"), attrs)
 
 
 def _along(name: str, labels, rows: int) -> Coord:
-    """The coordinate of the rows that a keyword gives: a label for each or
+    """The coordinate of the rows that an argument gives: a label for each or
     one for all, distances in metres where they state no units."""
     if hasattr(labels, "as_py"):  # (one label of Arrow's, as of a patch)
         labels = labels.as_py()
     coord = get_coord([labels] * rows if np.ndim(labels) == 0 else labels)
     if coord.shape != (rows,):
         raise ValueError(
-            f"{name}: labels of shape {coord.shape} for {rows} rows of samples"
+            f"{name}: labels of shape {coord.shape} for {rows} rows of samples; a row "
+            "is a channel, and time runs along it"
         )
     if name != "distance" or coord.units is not None:
         return coord

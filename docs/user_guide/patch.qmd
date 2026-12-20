@@ -24,7 +24,7 @@ patch = seis.Patch.from_timeseries(
 patch
 ```
 
-Each row is a channel. Ids of the form `NET.STA.LOC.CHA` become the coordinates `network`, `station`, `location` and `seed_channel`. Other names and numbers label the channels as they are, and any other keyword is a coordinate along them: `station=["A", "B"]`, `depth=[10.0, 250.0]`. A DAS recording takes the `distance` of each channel, in metres:
+Each row is a channel. Ids of the form `NET.STA.LOC.CHA` become the coordinates `network`, `station`, `location` and `seed_channel`. Other names and numbers label the channels as they are. `coords` takes more coordinates along them: `coords={"station": ["A", "B"], "depth": [10.0, 250.0]}`. A DAS recording takes the `distance` of each channel, in metres:
 
 ```{python}
 fibre = seis.Patch.from_timeseries(

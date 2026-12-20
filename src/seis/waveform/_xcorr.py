@@ -11,6 +11,7 @@ from types import MappingProxyType
 import numpy as np
 import pandas as pd
 
+from seis._patch import Patch, get_coord
 from seis._seis import waveform as _waveform
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
@@ -538,15 +539,22 @@ def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
     first sample: low-passed below the new Nyquist frequency (zero-phase
     Butterworth, so no time shift) and interpolated (Lanczos) at the new
     sample times. Fourier resampling (ObsPy's ``resample``) would stretch
-    a record whose length is not a whole number of new samples.
+    a record whose length is not a whole number of new samples. A record
+    that the filter cannot take, as it is shorter than what it adds at each
+    end, comes back without samples: no window lies in it.
     """
-    from scipy.signal import butter, sosfiltfilt
-
-    sos = butter(8, 0.45 * new_rate, fs=rate, output="sos")
-    mean = data.mean()
-    smooth = sosfiltfilt(sos, data - mean) + mean
+    corners = 8
+    if len(data) <= 3 * (corners + 1):
+        return data[:0]
+    time = get_coord(start=0.0, step=1.0 / rate, shape=len(data))
+    # Without its mean: a constant record stays one to the last digit, and the
+    # interpolation, which takes zeros beyond the record, does not ring there.
+    mean = data.mean(dtype=np.float64)
+    patch = Patch(data - mean, {"time": time}, ("time",))
+    smooth = patch.pass_filter(corners=corners, time=(None, 0.45 * new_rate)).data
     n = int(np.floor((len(data) - 1) * new_rate / rate + 1e-9)) + 1
-    return _waveform.lanczos_resample(smooth, (1.0 / new_rate) / (1.0 / rate), n)
+    step = (1.0 / new_rate) / (1.0 / rate)
+    return _waveform.lanczos_resample(smooth, step, n) + mean
 
 
 def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> None:

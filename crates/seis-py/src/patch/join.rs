@@ -263,8 +263,15 @@ fn span(patch: &Patch) -> Result<(f64, f64, f64)> {
     let (first, last) = ends.map_or((f64::NEG_INFINITY, f64::INFINITY), |(first, last)| {
         (first.as_f64(), last.as_f64())
     });
-    let steps = time.map_or(0, |time| time.len()).saturating_sub(1).max(1);
-    Ok((first, last, (last - first) / steps as f64))
+    // (a patch of one sample states the step to the next one)
+    let step = match time.as_ref().and_then(|time| engine::grid(time.coord())) {
+        Some((_, num, den, ..)) => num as f64 / den as f64,
+        None => {
+            let steps = time.map_or(0, |time| time.len()).saturating_sub(1).max(1);
+            (last - first) / steps as f64
+        }
+    };
+    Ok((first, last, step))
 }
 
 /// The parts of one channel in runs of those that may join: where the next

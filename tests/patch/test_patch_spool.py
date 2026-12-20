@@ -196,6 +196,14 @@ class TestSelect:
             seis.Spool(hours(0)).select(depth=(0, 1))
 
 
+def renumbered(patch, numbers):
+    """The patch with other numbers of its channels."""
+    on = patch.coords.dim_map
+    coords = {name: (on[name], patch.coords[name]) for name in patch.coords}
+    coords["channel"] = numbers
+    return seis.Patch(patch.data, coords, patch.dims, patch.attrs)
+
+
 class TestChunk:
     def test_adjacent_patches_join(self):
         whole = make_patch(n=300)
@@ -320,11 +328,21 @@ class TestChunk:
         whole = make_patch(n=200, stations="AB")
         first = whole.select(time=(0, 100), samples=True)
         then = whole.select(time=(100, 200), samples=True).select(station="B")
-        coords = dict(then.coords) | {"channel": [0]}
-        then = seis.Patch(then.data, coords, then.dims, then.attrs)
+        then = renumbered(then, [0])
         spool = seis.Spool([first, then]).chunk(time=None)
         assert [p.get_array("channel").tolist() for p in spool] == [[0], [1]]
         np.testing.assert_array_equal(spool[1].data, whole.data[1:])
+
+    def test_single_samples(self):
+        """A patch of one knows its step, so it joins both its neighbours."""
+        whole = make_patch(n=1006)
+        ends = [(0, 1000), (1000, 1001), (1001, 1006)]
+        parts = [whole.select(time=range, samples=True) for range in ends]
+        (joined,) = seis.Spool(parts).chunk(time=None)
+        np.testing.assert_array_equal(joined.data, whole.data)
+        assert joined.coords["time"] == whole.coords["time"]
+        (joined,) = seis.Spool(parts[1:]).chunk(time=None)
+        assert joined.shape == (2, 6)
 
     def test_channels_of_one_code_go_by_their_numbers(self):
         """A cable's code is its recorder's, so other numbers are others."""
@@ -332,8 +350,7 @@ class TestChunk:
         def patch(first, start):
             start = START + np.timedelta64(start, "s")
             like = make_patch(100, ["DAS"] * 3, start=start)
-            coords = dict(like.coords) | {"channel": np.arange(first, first + 3)}
-            return seis.Patch(like.data, coords, like.dims)
+            return renumbered(like, np.arange(first, first + 3))
 
         joined = seis.Spool([patch(0, 0), patch(0, 1)]).chunk(time=None)
         assert [p.shape for p in joined] == [(3, 200)]
@@ -403,7 +420,7 @@ class TestChunk:
         (first, then) = hours(0, 100)
         counts = seis.Patch(then.data.astype("i4"), then.coords, then.dims, then.attrs)
         spool = seis.Spool([first, counts, *hours(200)]).chunk(time=None)
-        assert [p.dtype for p in spool] == ["f4", "f4", "i4"]
+        assert [p.dtype for p in spool] == ["f4", "i4", "f4"]
         assert pickle.loads(pickle.dumps(spool)) == spool
         assert len(spool.to_obspy()) == 6
 

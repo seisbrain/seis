@@ -38,7 +38,8 @@ pub(super) fn coded(patch: &Patch) -> Vec<String> {
         let mut names = CODES
             .iter()
             .flat_map(|(column, name)| [(column, text), (name, true)]);
-        !c.dims().is_empty() && names.any(|(name, counts)| counts && *name == c.name())
+        let along = !c.dims().is_empty() && !c.dims().iter().any(|dim| dim == "time");
+        along && names.any(|(name, counts)| counts && *name == c.name())
     };
     let others = || patch.dims().iter().filter(|dim| *dim != "time");
     let found = patch.coordinates().find(named);

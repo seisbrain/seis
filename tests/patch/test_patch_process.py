@@ -98,7 +98,6 @@ class TestPassFilter:
             ({"time": (START, None)}, "neither a number"),
             ({"time": (1.0, 10.0), "corners": -1}, "corners: -1 is less than 1"),
             ({"time": (1.0, 60.0)}, "60.0"),
-            ({"depth": (1.0, 10.0)}, "depth"),
         ],
     )
     def test_refusals(self, band, match):
@@ -251,7 +250,7 @@ class TestOthers:
         ("resample", {"time": 0.02, "window": "hann"}, "window"),
         ("stft", {"time": 0.5, "detrend": True}, "detrend"),
         ("correlate", {"channel": 0, "other": None}, "other"),
-        ("pass_filter", {"tim": (1.0, 10.0)}, "tim"),
+        ("pass_filter", {"depth": (1.0, 10.0)}, "depth"),
         ("notch_filter", {"q": 30, "time": 5.0, "order": 2}, "order"),
         ("taper", {"time": 0.1, "p": 1}, "p"),
         ("decimate", {"time": 2, "copy": True}, "copy"),

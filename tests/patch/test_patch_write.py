@@ -85,18 +85,12 @@ class TestMseed:
 
     @pytest.mark.parametrize("channel", ["Z", "HZ"])
     def test_short_channel_codes(self, tmp_path, channel):
-        """As ObsPy writes them, and again what was read of such a file."""
-        header = {"network": "XX", "station": "AAA", "channel": channel}
-        trace = obspy.Trace(np.arange(100, dtype="i4"), header)
+        """The dasrust pinned here does not write them (its #70 does)."""
+        trace = obspy.Trace(np.arange(100, dtype="i4"), {"channel": channel})
         patch = seis.Patch.from_obspy(trace)
-        patch.write(tmp_path / "a.mseed", "MSEED")
-        (read,) = obspy.read(tmp_path / "a.mseed")
-        assert read.id == trace.id
-        trace.write(tmp_path / "b.mseed", "MSEED")
-        seis.spool(tmp_path / "b.mseed").write(tmp_path / "c.mseed", "MSEED")
-        (read,) = obspy.read(tmp_path / "c.mseed")
-        assert read.id == trace.id
-        np.testing.assert_array_equal(read.data, trace.data)
+        for version in (2, 3):
+            with pytest.raises(ValueError, match=f'its seed_channel "{channel}" is'):
+                patch.write(tmp_path / "a.mseed", "MSEED", version)
 
     def test_the_home_folder(self, tmp_path, monkeypatch):
         """`~` is it, as for `seis.spool`."""
@@ -133,9 +127,11 @@ class TestSac:
         header = {"station": "AAA", "channel": channel} if channel else {}
         trace = obspy.Trace(np.arange(100, dtype="f4"), header)
         seis.Patch.from_obspy(trace).write(tmp_path / "a.sac", "SAC")
-        (read,) = obspy.read(tmp_path / "a.sac")
-        assert read.id == trace.id
-        np.testing.assert_array_equal(read.data, trace.data)
+        seis.spool(tmp_path / "a.sac")[0].write(tmp_path / "b.sac", "SAC")
+        for name in "ab":
+            (read,) = obspy.read(tmp_path / f"{name}.sac")
+            assert read.id == trace.id
+            np.testing.assert_array_equal(read.data, trace.data)
 
     def test_a_folder(self, tmp_path):
         """A file for each channel."""

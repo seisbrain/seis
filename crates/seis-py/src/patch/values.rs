@@ -60,7 +60,7 @@ pub(super) fn raised(error: Error) -> PyErr {
         }
         Error::Select { kind, message, .. } => refused(*kind, message),
         Error::Core(e) => refused(e.kind(), &e.message()),
-        _ => value_error(error),
+        _ => refused(Kind::Value, &error.to_string()),
     }
 }
 

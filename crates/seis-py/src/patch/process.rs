@@ -501,6 +501,7 @@ impl PyStep {
                     return error;
                 }
                 let why = why
+                    .trim_start_matches("Coord: ")
                     .replace(" to use get_next_index, <coordinate> is not.", ".")
                     .replace(UNNAMED, "its labels");
                 engine::refused(format!("{dim}: {why}"))

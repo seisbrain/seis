@@ -416,6 +416,8 @@ class _Traces(_Patches):
     @staticmethod
     def _patch(trace) -> Patch:
         try:
+            if trace.data.dtype.kind == "c":
+                raise ValueError(f"dtype {trace.data.dtype} is not supported")
             return Patch.from_obspy(trace)
         except ValueError as e:
             why = str(e).removeprefix("from_obspy: ")

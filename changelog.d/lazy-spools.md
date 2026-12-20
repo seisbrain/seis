@@ -4,3 +4,7 @@
 - The processing steps of a `seis.Spool` wait: each checks its arguments and returns at once, and the samples of a patch are read and computed when they are used, so a spool can hold more files than the memory does. `spool.backend` says so (`"lazy"`), and `spool.set_backend("numpy")` computes each step at its call, as a `seis.Patch` does unless it comes from a spool or is set to `"lazy"`.
 - `seis.Spool.chunk` cuts patches to a length (`chunk(time=3600, overlap=60, keep_partial=True)`), and `conflict=` says what becomes of attrs in which the parts differ: `"raise"`, `"drop"` or `"keep_first"`.
 - `select` of a patch takes an array of labels, a mask or, with `samples=True`, an array of positions. Text in an array is taken as it stands, also in a spool's `select`; text in a list can be a pattern.
+
+### Changed
+
+- `seis.Spool.write()` to a path without an extension that is not there makes a folder with a file for each patch, as it did with `name=`. It made one file of that name ([#141](https://github.com/seisbrain/seis/issues/141)). One file of every patch needs an extension, as in `"days.mseed"`, or a file that is there.

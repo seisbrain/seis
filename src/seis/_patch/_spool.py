@@ -348,21 +348,22 @@ class Spool(Processing):
         """
         Write the patches to a file each in a folder, or all to one file.
 
-        Where `path` is a folder, or `name` is given, each patch goes to a
-        file there, a few at a time as the free memory allows. One that
-        cannot be written, as its samples cannot be read or the format does
-        not hold them, is left out, and a warning lists these at the end. No
-        file is written over: where one of the files is there, none is
-        written.
+        Where `path` is a folder, each patch goes to a file there, a few at a
+        time as the free memory allows. One that cannot be written, as its
+        samples cannot be read or the format does not hold them, is left out,
+        and a warning lists these at the end. No file is written over: where
+        one of the files is there, none is written.
 
-        Any other `path` is one miniSEED file of every patch, in order,
-        which replaces a file that is there once it is complete.
+        A `path` that is not there is a folder where it has no extension,
+        where `name` is given or where the format is SAC, and is made. Any
+        other `path` is one miniSEED file of every patch, in order, which
+        replaces a file that is there once it is complete.
 
         Parameters
         ----------
         path : str or path
-            The folder, made where it is not there and `name` is given or the
-            format is SAC; or the file.
+            The folder, as in ``"archive"``, or the file, as in
+            ``"days.mseed"``.
         file_format : {"MSEED", "SAC"}
             The format. SAC holds one channel a file, so it needs a folder,
             where each channel of a patch has a file.
@@ -392,7 +393,8 @@ class Spool(Processing):
         Examples
         --------
         ```python
-        spool.write("days.mseed", "MSEED")
+        spool.write("days.mseed", "MSEED")  # one file
+        spool.write("days", "MSEED")  # a file for each patch
         band = spool.pass_filter(time=(1.0, 10.0))
         band.write("filtered", "MSEED", name="{station}/{index:04d}.mseed")
         sds = "{network}.{station}.{location}.{channel}.D.{time_min:%Y.%j}"
@@ -401,7 +403,9 @@ class Spool(Processing):
         """
         writer = _writer(file_format, file_version, options)
         path = os.path.expanduser(path)
-        if name is not None or writer.one_channel or os.path.isdir(path):
+        folder = name is not None or writer.one_channel or os.path.isdir(path)
+        new = not os.path.splitext(path)[1] and not os.path.exists(path)
+        if folder or new:
             _write.write_folder(self, path, writer, name)
         else:
             self._raw.write(path, writer)

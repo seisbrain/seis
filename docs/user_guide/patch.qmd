@@ -241,7 +241,7 @@ one.write(folder / "anmo.mseed", "MSEED", record_length=512)
 
 A file holds the samples, the times and the codes of the channels, nothing else of the patch. A sample is written within a hundredth of a sampling interval of its time, or a microsecond where that is more; miniSEED 3 (`patch.write(path, "MSEED", 3)`) holds also the times of a clock that drifted exactly. What the format cannot hold so stops with an error that says so, such as records of a spool that follow one another a tenth of a sample late in one file, unless you round it (`round_times=True`). SAC holds one channel a file: `patch.write("folder", "SAC")` writes one for each channel into a folder that is there, where the next record of a channel replaces it.
 
-A spool written to a folder has a file for each patch. The patches are written a few at a time, as the memory allows. What cannot be written, as a file that cannot be read, is left out and listed in one warning at the end, and no file is written over.
+A spool written to a folder has a file for each patch, as in `spool.write("archive", "MSEED")`: a path without an extension is a folder, which is made where it is not there. `spool.write("days.mseed", "MSEED")` is one file of every patch. The patches are written a few at a time, as the memory allows. What cannot be written, as a file that cannot be read, is left out and listed in one warning at the end, and no file is written over.
 
 ```{python}
 days = seis.spool(sorted(folder.glob("[ab].mseed"))).detrend("time")

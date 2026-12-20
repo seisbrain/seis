@@ -268,6 +268,21 @@ class TestFolder:
             seis.Spool([trace("A"), trace("B")]).write(path, "MSEED")
         assert len(seis.spool(path)) >= 1 and names(tmp_path) == ["all.mseed"]
 
+    @pytest.mark.parametrize("there", [False, True])
+    def test_a_folder_without_names(self, tmp_path, there):
+        """A path without an extension is a folder, there or not, but for a
+        file that has no extension either."""
+        folder = tmp_path / "days"
+        if there:
+            folder.mkdir()
+        spool = seis.Spool([trace("A"), trace("B"), trace("C")])
+        spool.write(folder, "MSEED")
+        assert len(names(folder)) == 3
+        file = tmp_path / "file"
+        file.touch()
+        spool.write(file, "MSEED")
+        assert file.is_file() and len(seis.spool(file).get_channels()) == 3
+
     def test_an_empty_spool(self, tmp_path):
         assert write([], tmp_path / "out", "{index}") == []
         assert (tmp_path / "out").is_dir()

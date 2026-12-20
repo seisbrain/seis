@@ -13,7 +13,6 @@ import xarray as xr
 
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._lanes import Lanes
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.select import NSLC, join_stations, phase_picks, usable_origins
@@ -81,13 +80,6 @@ def station_picks(tables: T.EventTables) -> pd.DataFrame:
         out[f"{phase.lower()}_time"] = merged["time"].to_numpy()
         out[f"{phase.lower()}_id"] = merged["resource_id"].fillna("").to_numpy()
     return out
-
-
-def used(lanes: Lanes, chosen) -> tuple[Lanes, np.ndarray]:
-    """The lanes of ``chosen`` (positions, one for each row), each once, and
-    the position among them of each row's."""
-    once, lane = np.unique(np.asarray(chosen, dtype=np.int64), return_inverse=True)
-    return lanes.take(once), lane
 
 
 def warn_missing_waveforms(missing: list[str]) -> None:

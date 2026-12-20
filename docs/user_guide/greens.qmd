@@ -50,22 +50,26 @@ stations = pd.DataFrame({
     "network": "XX", "station": ["NEAR", "FAR"],
     "latitude": [0.03, 0.1], "longitude": [0.03, 0.05], "elevation": 0.0,
 })
-st = greens.seismograms(store, event, stations, quantity="velocity")
-st
+spool = greens.seismograms(store, event, stations, quantity="velocity")
+spool[0]
 ```
+
+The result is a `seis.Spool` with a patch per station, its channels the three components ([Work with patches](patch.qmd)). `spool.select(station="FAR", seed_channel="*Z")` takes one channel, and `spool.to_obspy()` gives an ObsPy stream.
 
 ```{python}
 #| code-fold: true
 #| code-summary: "Plot the seismograms"
-#| fig-cap: "Velocity at two stations, each trace at its own scale. P and S are the two pulses."
+#| fig-cap: "Velocity at two stations, each component at its own scale. P and S are the two pulses."
 import matplotlib.pyplot as plt
-import obspy
+import numpy as np
 
-origin = obspy.UTCDateTime("2024-01-01T00:00:00")
+origin = np.datetime64("2024-01-01T00:00:00")
 fig, axes = plt.subplots(3, 2, sharex=True, figsize=(8, 5), layout="constrained")
-for tr, ax in zip(st, axes.T.flat, strict=True):
-    ax.plot(tr.times(reftime=origin), tr.data)
-    ax.set_ylabel(f"{tr.stats.channel[-1]} (m/s)")
+for patch, column in zip(spool, axes.T, strict=True):
+    after = (patch.get_array("time") - origin) / np.timedelta64(1, "s")
+    for ax, samples, component in zip(column, patch.data, "ZNE", strict=True):
+        ax.plot(after, samples)
+        ax.set_ylabel(f"{component} (m/s)")
 for ax, station in zip(axes[0], stations["station"], strict=True):
     ax.set_title(station)
 for ax in axes[-1]:

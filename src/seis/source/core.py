@@ -134,9 +134,6 @@ LOCAL_STATUS = MappingProxyType(dict(_src.LOCAL_STATUS))
 LIMITS = MappingProxyType(dict(_src.LIMITS))
 """Size limits of the inputs."""
 
-#: The units of each ``motion``.
-_MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
-
 #: What to do about samples that are no ground motion.
 _REMOVE = "remove the instrument response (remove_response(output=...))"
 
@@ -1188,7 +1185,7 @@ def _check_motion(lanes: _lanes.Lanes, used, motion: str | None) -> None:
     """Refuse lanes in other units than those of ``motion``."""
     motion = DEFAULTS.value("motion", motion)
     advice = f'give the motion of the samples (now motion="{motion}"), {_REMOVE}'
-    lanes.check_units(used, (_MOTION[motion],), advice)
+    lanes.check_units(used, (_lanes.MOTION[motion],), advice)
 
 
 def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:
@@ -2097,7 +2094,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     2.0
     """
     lanes = _lanes.lanes(stream)
-    lanes.check_units(range(len(lanes)), tuple(_MOTION.values()), _REMOVE)
+    lanes.check_units(range(len(lanes)), tuple(_lanes.MOTION.values()), _REMOVE)
     out = _src.peaks(lanes.data)
     return pd.DataFrame(
         {
@@ -2173,7 +2170,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
     }
     used = [k for x, y in pairs.values() for k in (*x, *y)]
     lanes.check_codes(used)
-    lanes.check_units(used, tuple(_MOTION.values()), _REMOVE)
+    lanes.check_units(used, tuple(_lanes.MOTION.values()), _REMOVE)
     start, end, rate = (x.tolist() for x in (lanes.start, lanes.end, lanes.rate))
     keys, first, second = [], [], []
     for key, pair in pairs.items():

@@ -779,3 +779,14 @@ class Patch:
         if attrs:
             rows.append(f"  attrs: {', '.join(attrs)}")
         return "\n".join(rows)
+
+
+def channel_patch(data, time: Coord, labels: Mapping, **attrs) -> Patch:
+    """A patch of channels, the rows of ``data``, at the times ``time``.
+    ``labels``: the coordinates along them, each a value per row or one text
+    for all."""
+    coords = {"channel": np.arange(len(data)), "time": time}
+    for name, label in labels.items():
+        every = [label] * len(data) if isinstance(label, str) else label
+        coords[name] = ("channel", every)
+    return Patch(data, coords, ("channel", "time"), attrs)

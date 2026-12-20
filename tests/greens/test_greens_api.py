@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import io
 import warnings
+from fractions import Fraction
 
 import numpy as np
 import obspy
@@ -247,7 +248,7 @@ def test_a_centroid_events_basis_has_the_same_timing():
             duration=1.0,
             components="ZRT",
         )
-        st = greens.seismograms(store, ev, sta, components="ZRT")
+        (st,) = greens.seismograms(store, ev, sta, components="ZRT")
 
         def start(**kw):
             g = greens.basis_seismograms(store, ev, sta, elements=["Mrr"], **kw)
@@ -263,11 +264,10 @@ def test_a_centroid_events_basis_has_the_same_timing():
         assert start(source_time_function="triangle", duration=1.0) == 0.0
     assert obspy.UTCDateTime(g.attrs["origin_time"]) == T - 0.5
     syn = (g * g["element"].copy(data=m)).sum("element")
-    for c, tr in enumerate(st):
-        assert abs(tr.stats.starttime - (T - 0.5 + float(g["t0"][0]))) < 1e-6
-        np.testing.assert_allclose(
-            syn[0, c, : tr.stats.npts], tr.data, atol=1e-9 * np.abs(tr.data).max()
-        )
+    start = T - 0.5 + float(g["t0"][0])
+    assert abs(int(st.get_array("time")[0].astype("i8")) - start.ns) < 1000
+    for x, y in zip(syn[0].values, st.data, strict=True):
+        np.testing.assert_allclose(x[: len(y)], y, atol=1e-9 * np.abs(y).max())
 
 
 def test_event_sources():
@@ -361,8 +361,53 @@ def test_event_seismograms_equal_source_seismograms():
         warnings.simplefilter("ignore", CoarseStoreWarning)
         a = greens.seismograms(small_store(), obspy.Catalog([ev]), sta)
         b = greens.seismograms(small_store(), src, sta)
-    for x, y in zip(a, b, strict=True):
-        np.testing.assert_array_equal(x.data, y.data)
+    assert len(a) == 1 and a == b
+    np.testing.assert_array_equal(a[0].data, b[0].data)
+
+
+def test_seismograms_are_a_patch_per_station():
+    """Each station with its own start and length, the codes and the units:
+    the arrays of `seismograms_arrays()`, labelled, for what takes
+    waveforms."""
+    # (one over the rate is no float)
+    store = small_store(sampling_rate=49.99, duration=[(0.0, 2.0), (3000.0, 3.0)])
+    codes = {"network": ["XX", "YY"], "station": ["A", "B"], "location": ["", "10"]}
+    table = stations([0.018, 0.036], [0.0, 0.0]).assign(**codes)
+    tensor = [1e15, -1e15, 0.0, 0.0, 0.0, 0.0]
+    src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=tensor)
+    spool = greens.seismograms(
+        store,
+        src,
+        table,
+        quantity="velocity",
+        interpolation="nearest",
+        channel_prefix="HH",
+    )
+    want = _rows(
+        store,
+        distance=[2000.0, 4000.0],
+        azimuth=0.0,
+        moment_tensor=tensor,
+        quantity="velocity",
+    )
+    assert len(spool) == len(set(want["start"])) == len(set(want["n"])) == 2
+    for i, patch in enumerate(spool):
+        assert patch.dims == ("channel", "time")
+        np.testing.assert_array_equal(patch.data, want["data"][i, :, : want["n"][i]])
+        time = patch.get_coord("time")
+        start = (T + float(want["start"][i])).ns
+        assert time.values[0] == np.datetime64(start, "ns")
+        assert 1 / time.step_exact == Fraction("49.99")
+        for name, values in codes.items():
+            assert patch.get_array(name).to_pylist() == [values[i]] * 3
+        assert patch.get_array("seed_channel").to_pylist() == ["HHZ", "HHN", "HHE"]
+        assert dict(patch.attrs) == {"data_units": "m/s", "data_type": "velocity"}
+    (east,) = spool.select(station="B", seed_channel="*E")
+    np.testing.assert_array_equal(east.data[0], spool[1].data[2])
+    peaks = source.peak_ground_motion(spool)
+    assert peaks["station"].tolist() == ["A"] * 3 + ["B"] * 3
+    largest = [np.abs(patch.data).max(axis=1) for patch in spool]
+    np.testing.assert_array_equal(peaks["peak"], np.concatenate(largest))
 
 
 # ------------------------------------------------------------- functions
@@ -392,10 +437,10 @@ def test_source_time_functions_and_forces():
     sta = stations([0.018], [0.0])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        a = greens.seismograms(store, src, sta, interpolation="nearest")
-        b = greens.seismograms(store, ramp, sta, interpolation="nearest")
-    for x, y in zip(a, b, strict=True):
-        np.testing.assert_allclose(x.data, y.data, atol=1e-12 * np.abs(y.data).max())
+        (a,) = greens.seismograms(store, src, sta, interpolation="nearest")
+        (b,) = greens.seismograms(store, ramp, sta, interpolation="nearest")
+    for x, y in zip(a.data, b.data, strict=True):
+        np.testing.assert_allclose(x, y, atol=1e-12 * np.abs(y).max())
 
 
 def test_options_and_errors():
@@ -435,7 +480,7 @@ def test_options_and_errors():
         greens.seismograms(store, src, sta.iloc[:0])
     with pytest.raises(ValueError, match="finite latitudes"):
         greens.seismograms(store, src, sta.assign(latitude=np.nan))
-    st = greens.seismograms(
+    (st,) = greens.seismograms(
         store,
         src,
         sta,
@@ -443,7 +488,7 @@ def test_options_and_errors():
         channel_prefix="HX",
         interpolation="nearest",
     )
-    assert st[0].stats.channel == "HXZ"
+    assert st.get_array("seed_channel").to_pylist() == ["HXZ", "HXN", "HXE"]
     with pytest.raises(ValueError, match="outside"):
         greens.seismograms(store, src, sta, receiver_depth=10.0)
 

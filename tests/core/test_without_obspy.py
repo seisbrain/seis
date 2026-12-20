@@ -37,7 +37,6 @@ UNTIL_MIGRATED = {
     "seis.greens._synth",
     "seis.inventory._compile",
     "seis.inventory._inventory",
-    "seis.source.isola._catalog",
     "seis.test",
     "seis.waveform._core",
     "seis.waveform._response",

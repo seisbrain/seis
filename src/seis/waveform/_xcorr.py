@@ -11,6 +11,7 @@ from types import MappingProxyType
 import numpy as np
 import pandas as pd
 
+from seis._patch import Patch, get_coord
 from seis._seis import waveform as _waveform
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
@@ -540,11 +541,9 @@ def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
     sample times. Fourier resampling (ObsPy's ``resample``) would stretch
     a record whose length is not a whole number of new samples.
     """
-    from scipy.signal import butter, sosfiltfilt
-
-    sos = butter(8, 0.45 * new_rate, fs=rate, output="sos")
-    mean = data.mean()
-    smooth = sosfiltfilt(sos, data - mean) + mean
+    time = get_coord(start=0.0, step=1.0 / rate, shape=len(data))
+    patch = Patch(np.asarray(data, np.float64), {"time": time}, ("time",))
+    smooth = patch.pass_filter(corners=8, time=(None, 0.45 * new_rate)).data
     n = int(np.floor((len(data) - 1) * new_rate / rate + 1e-9)) + 1
     return _waveform.lanczos_resample(smooth, (1.0 / new_rate) / (1.0 / rate), n)
 

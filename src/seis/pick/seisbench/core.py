@@ -14,7 +14,8 @@ from seis.core import _lanes
 from seis.core import tables as T
 from seis.core.select import NSLC
 from seis.core.times import to_datetime64
-from seis.pick._model import Clocks, annotation_spool, usable_lanes
+from seis.pick._channels import lanes_for_seisbench
+from seis.pick._model import Clocks, annotation_spool
 
 if TYPE_CHECKING:
     import obspy
@@ -349,6 +350,10 @@ def characteristic(model, stream, **params) -> Spool:
     ChannelSkippedWarning
         For channels without a channel code, whose component is not known
         (left out).
+    ModelComponentsWarning
+        For stations with several instruments at the same time (``HH*`` and
+        ``LH*``): SeisBench takes them as one, the last by code over the
+        others, which can lose all picks. Select one before.
 
     Notes
     -----
@@ -370,7 +375,7 @@ def characteristic(model, stream, **params) -> Spool:
     ```
     """
     _require_seisbench()
-    plain, clocks = _plain(usable_lanes(stream), model)
+    plain, clocks = _plain(lanes_for_seisbench(model, params, stream), model)
     return _annotations(model.annotate(plain, **params), clocks)
 
 
@@ -413,7 +418,7 @@ def pick(model, stream, **params) -> pd.DataFrame:
 
     Warns
     -----
-    ChannelSkippedWarning
+    ChannelSkippedWarning, ModelComponentsWarning
         As `characteristic()`.
 
     Notes
@@ -432,7 +437,7 @@ def pick(model, stream, **params) -> pd.DataFrame:
     ```
     """
     _require_seisbench()
-    plain, clocks = _plain(usable_lanes(stream), model)
+    plain, clocks = _plain(lanes_for_seisbench(model, params, stream), model)
     output = model.classify(plain, **params)
     picks = getattr(output, "picks", None)
     if picks is None:

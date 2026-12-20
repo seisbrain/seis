@@ -645,11 +645,15 @@ def test_nothing_found_on_a_clock_that_drifts(synthetic):
 
 
 def test_errors_name_the_channel(synthetic):
-    st = recording(60)
-    slow = st[2].copy().decimate(100, no_filter=True)
+    """Two records that follow each other, in other data types."""
+    st = recording(80)
+    one, two = st[2].slice(endtime=T0 + 39.99), st[2].slice(T0 + 40)
+    two.data = two.data.astype("f8")
     for find in (model_pick, model_characteristic):
-        with pytest.raises(ValueError, match=r"trace XX\.A\.\.HHE: .*Nyquist"):
-            find(obspy.Stream([*st[:2], slow]), "eqtransformer", weights="synthetic")
+        with pytest.raises(ValueError, match=r"XX\.A\.\.HHE"):
+            find(
+                obspy.Stream([*st[:2], one, two]), "eqtransformer", weights="synthetic"
+            )
 
 
 def test_a_patch_of_components(synthetic, data):

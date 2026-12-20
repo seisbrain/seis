@@ -244,6 +244,52 @@ fn records(channels: Vec<Channel>) -> Vec<Record> {
     channels.into_iter().flat_map(of).collect()
 }
 
+/// Where the model of `spec` can annotate, as far as the times of the traces
+/// tell: the start (ns) and the samples at the model's rate of each stretch of
+/// at least a window, by instrument. Samples that two traces of one id share
+/// are taken to be equal.
+pub fn stretches(
+    traces: &[Span],
+    dtypes: &[i32],
+    ids: &[TraceId],
+    spec: &ModelSpec,
+    params: &AnnotateParams,
+) -> Result<Vec<(i64, usize)>> {
+    spec.validate()?;
+    annotate::check_traces(traces, ids)?;
+    check_types(traces, dtypes)?;
+    let mut out = Vec::new();
+    for mut members in group::instruments(traces, ids) {
+        members.retain(|&i| traces[i].npts > 0);
+        if members.is_empty() {
+            continue;
+        }
+        let of = |i: usize| Record::new(i, traces[i], dtypes[i]);
+        let mut channels = channels(members.into_iter().map(of).collect(), ids)?;
+        for c in &mut channels {
+            while let Some((_, held, _)) = &c.shares {
+                c.compared(held.len(), true, ids)?;
+            }
+        }
+        let notes = &mut Notes::default();
+        let long = Long::new(records(channels), ids, spec, params, usize::MAX, notes)?;
+        out.extend((long.stretches.iter()).map(|(s, _)| (s.start, s.samples)));
+    }
+    Ok(out)
+}
+
+/// Checks that each trace has a type.
+fn check_types(traces: &[Span], dtypes: &[i32]) -> Result<()> {
+    if dtypes.len() == traces.len() {
+        return Ok(());
+    }
+    Err(MlError::input(format!(
+        "{} data types for {} traces",
+        dtypes.len(),
+        traces.len()
+    )))
+}
+
 /// What a piece needs of a record.
 #[derive(Debug)]
 struct Block {
@@ -318,12 +364,6 @@ impl Long {
                 (r, of)
             })
             .collect();
-        stream::check_fourier_growth(
-            (records.iter().map(|(r, _)| r.span))
-                .filter(|s| s.sampling_rate != target && py_mod(s.sampling_rate, target) != 0.0)
-                .map(|s| (s.npts, s.sampling_rate)),
-            target,
-        )?;
         let mut resampled = Vec::with_capacity(records.len());
         for (k, (Record { span, dtype, .. }, _)) in records.iter().enumerate() {
             let rate = span.sampling_rate;
@@ -350,9 +390,8 @@ impl Long {
         }
         let mut joined = self::records(channels);
         let spans: Vec<Span> = joined.iter().map(|r| r.span).collect();
-        let mut drop = stream::mismatching(&spans)?.into_iter();
+        let mut drop = stream::mismatching(&spans, ids, notes)?.into_iter();
         joined.retain(|_| !drop.next().expect("one for each record"));
-        notes.mismatching_records |= joined.len() < spans.len();
         let spans: Vec<Span> = joined.iter().map(|r| r.span).collect();
         let mut of = Notes::default();
         let stretches = group::stretches(
@@ -552,13 +591,7 @@ impl<'a> Picker<'a> {
         annotate::check_model(spec, params, net)?;
         annotate::check_traces(&traces, ids)?;
         classify::check_rules(rules)?;
-        if dtypes.len() != traces.len() {
-            return Err(MlError::input(format!(
-                "{} data types for {} traces",
-                dtypes.len(),
-                traces.len()
-            )));
-        }
+        check_types(&traces, dtypes)?;
         let mut waiting = VecDeque::new();
         let mut together = Vec::new();
         let mut samples = 0_usize;
@@ -715,6 +748,7 @@ impl<'a> Picker<'a> {
     #[must_use]
     pub fn finish(mut self) -> (Vec<Found>, Notes) {
         self.notes.both_horizontals.sort();
+        self.notes.mismatching_records.sort();
         (self.found, self.notes)
     }
 
@@ -1072,7 +1106,7 @@ mod tests {
             let (got, notes, read) = find(given, &spec, &params, 900).unwrap();
             assert_eq!(got, want);
             assert_eq!(find(given, &spec, &params, LONG).unwrap().0, want);
-            assert!(!notes.mismatching_records);
+            assert!(notes.mismatching_records.is_empty());
             assert!(read.iter().all(|&n| n <= 900), "{read:?}");
         }
         assert!(sizes.len() > 6);
@@ -1080,7 +1114,7 @@ mod tests {
         let mut other = vec![cut(0, 1500), cut(1400, 3000), cut(3900, 6000)];
         other[1].3[50] += 1.0;
         let (got, notes, read) = find(&other, &spec, &params, 900).unwrap();
-        assert!(notes.mismatching_records);
+        assert!(!notes.mismatching_records.is_empty());
         let (want, whole, _) = find(&other, &spec, &params, LONG).unwrap();
         assert_eq!((got, notes), (want, whole));
         assert!(read.iter().sum::<usize>() < 3000, "{read:?}");
@@ -1150,8 +1184,12 @@ mod tests {
                 (at(0, start, RATE, 8008), 12, &x[7992..]),
             ];
             let (found, notes, _) = same(&traces, (&spec, &params, &RULES), 900).unwrap();
-            assert_eq!(found.is_empty(), notes.mismatching_records, "{early}");
-            assert_eq!(notes.mismatching_records, early >= 100_000, "{early}");
+            let odds = !notes.mismatching_records.is_empty();
+            assert_eq!(
+                (found.is_empty(), odds),
+                (early >= 100_000, early >= 100_000),
+                "{early}"
+            );
         }
     }
 
@@ -1275,9 +1313,9 @@ mod tests {
         let (spec, params) = (spec(None), params(false, 10));
         for longest in [900, LONG] {
             let (.., notes, _) = run(&ids, &traces, &spec, &params, &RULES, longest).unwrap();
-            assert!(notes.mismatching_records && notes.both_horizontals.is_empty());
+            assert!(!notes.mismatching_records.is_empty() && notes.both_horizontals.is_empty());
             let (.., notes, _) = run(&ids, &traces[1..], &spec, &params, &RULES, longest).unwrap();
-            assert_eq!(notes.both_horizontals, ["XX.A."]);
+            assert_eq!(notes.both_horizontals, ["XX.A..HH"]);
         }
     }
 
@@ -1410,6 +1448,59 @@ mod tests {
         assert!(sizes.iter().sum::<usize>() < 8000, "{sizes:?}");
         assert_eq!(got, find(&given, &spec, &params, LONG).unwrap().0);
         assert!(got.len() > 5);
+    }
+
+    #[test]
+    fn where_a_model_can_annotate() {
+        let found = |traces: &[(usize, i64, f64, usize)], strict: bool| {
+            let traces: Vec<Span> = (traces.iter())
+                .map(|&(id, ms, sampling_rate, npts)| Span {
+                    id,
+                    start: START + ms * 1_000_000,
+                    sampling_rate,
+                    npts,
+                    t_offset: 0.0,
+                })
+                .collect();
+            let of = |(start, n): (i64, usize)| ((start - START) / 1_000_000, n);
+            let (spec, params, types) = (spec(None), params(strict, 10), vec![12; traces.len()]);
+            let out = stretches(&traces, &types, &ids(), &spec, &params).unwrap();
+            out.into_iter().map(of).collect::<Vec<_>>()
+        };
+        // A window has 40 samples at the model's rate, not at its own.
+        assert_eq!(
+            found(&[(0, 0, RATE, 39), (2, 0, RATE, 40)], false),
+            [(0, 40)]
+        );
+        assert_eq!(found(&[(0, 0, 40.0, 16)], false), [(0, 40)]);
+        assert_eq!(found(&[(0, 0, 125.0, 49)], false), []);
+        assert_eq!(found(&[(0, 0, 200.0, 79)], false), [(0, 40)]);
+        // Traces that follow each other or share samples are one, not others.
+        assert_eq!(
+            found(&[(0, 0, RATE, 30), (0, 300, RATE, 30)], false),
+            [(0, 60)]
+        );
+        assert_eq!(found(&[(0, 0, RATE, 30), (0, 303, RATE, 30)], false), []);
+        assert_eq!(
+            found(&[(0, 0, RATE, 30), (0, 200, RATE, 30)], false),
+            [(0, 50)]
+        );
+        // Any channel of an instrument will do, or it takes all.
+        let channels = [(0, 0, RATE, 100), (1, 200, RATE, 50), (3, 0, RATE, 100)];
+        assert_eq!(found(&channels, false), [(0, 100)]);
+        assert_eq!(found(&channels, true), [(200, 50)]);
+        assert_eq!(found(&[(0, 0, RATE, 0)], false), []);
+        let (spec, params) = (spec(None), params(false, 10));
+        let one = Span {
+            npts: 1,
+            ..span(&(0, 0, RATE, Vec::new(), 12))
+        };
+        assert!(stretches(&[one], &[], &ids(), &spec, &params).is_err());
+        let spec = ModelSpec {
+            in_samples: 0,
+            ..spec
+        };
+        assert!(stretches(&[one], &[12], &ids(), &spec, &params).is_err());
     }
 
     #[test]

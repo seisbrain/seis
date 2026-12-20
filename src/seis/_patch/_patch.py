@@ -414,6 +414,81 @@ class Patch(Processing):
         return _convert.to_obspy(self)
 
     @classmethod
+    def from_timeseries(
+        cls,
+        data,
+        *,
+        start,
+        step,
+        units=None,
+        channel=None,
+        distance=None,
+        coords=None,
+    ) -> Patch:
+        """
+        Make a patch of evenly sampled time series, one for each channel.
+
+        Parameters
+        ----------
+        data : array_like
+            The samples: a row for each channel and time along the rows, or
+            one series. They are read where they lie: see `seis.Patch`.
+        start : time
+            The time of the first sample: text, ``datetime64``,
+            ``datetime`` or ObsPy's ``UTCDateTime``.
+        step : number, fractions.Fraction or timedelta64
+            The time from one sample to the next, in seconds.
+        units : str, optional
+            The units of the samples, such as ``"m/s"``: the attr
+            ``data_units``.
+        channel : array_like, optional
+            What the channels are called: numbers, names or ids. Ids of the
+            form ``NET.STA.LOC.CHA``, if all are, become the coordinates
+            ``network``, ``station``, ``location``, ``seed_channel`` and
+            ``source_id``, as in a patch of a miniSEED file. Without it the
+            channels are 0, 1, 2 and so on.
+        distance : array_like, optional
+            Where each channel lies along a fibre or a line (m), or a
+            coordinate in units of its own (`seis.get_coord`).
+        coords : mapping, optional
+            Other coordinates of the channels by name, as in
+            ``{"station": ["A", "B"], "depth": 10.0}``: a label for each, or
+            one for all.
+
+        Returns
+        -------
+        Patch
+            The patch, of the dimensions ``channel`` and ``time``; or, where
+            each channel has a ``distance`` and `channel` is not given,
+            ``distance`` and ``time``, as patches of fibres have.
+
+        Examples
+        --------
+        ```python
+        import numpy as np
+        import seis
+
+        rng = np.random.default_rng(0)
+        one = seis.Patch.from_timeseries(
+            rng.normal(size=6000),
+            start="2024-01-01",
+            step=0.01,
+            units="m/s",
+            channel="IU.ANMO.00.BHZ",
+        )
+        fibre = seis.Patch.from_timeseries(
+            rng.normal(size=(2000, 6000)),
+            start="2024-01-01",
+            step=0.001,
+            distance=np.arange(2000),
+        )
+        ```
+        """
+        return _convert.from_timeseries(
+            cls, data, start, step, units, channel, distance, coords
+        )
+
+    @classmethod
     def from_obspy(cls, trace) -> Patch:
         """
         Make a ``(channel, time)`` patch of an ObsPy trace.
@@ -524,14 +599,3 @@ def _writer(file_format: str, file_version, options: dict) -> _bindings.Writer:
             raise ValueError(f"file_version: {file_version!r} is no version")
         file_version = int(file_version)
     return make(file_version, **options)
-
-
-def channel_patch(data, time: Coord, labels: Mapping, **attrs) -> Patch:
-    """A patch of channels, the rows of ``data``, at the times ``time``.
-    ``labels``: the coordinates along them, each a value per row or one text
-    for all."""
-    coords = {"channel": np.arange(len(data)), "time": time}
-    for name, label in labels.items():
-        every = [label] * len(data) if isinstance(label, str) else label
-        coords[name] = ("channel", every)
-    return Patch(data, coords, ("channel", "time"), attrs)

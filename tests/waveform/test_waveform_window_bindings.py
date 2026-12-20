@@ -167,7 +167,8 @@ def test_fuzz_streams(offsets, rate):
     # nearest its reference time, if inside.
     kept = iter(out)
     for tr, shift in zip(traces, ds.time_shift.values, strict=True):
-        k = int(np.floor(-shift * tr.stats.sampling_rate + 0.5))
+        ns = round(shift * 1e9)  # (as times hold it: half a sample is one then)
+        k = int(np.floor(-ns * tr.stats.sampling_rate / 1e9 + 0.5))
         if 0 <= k < len(tr.data):
             w = next(kept)
             assert w.data.tolist() == [[tr.data[k]]]

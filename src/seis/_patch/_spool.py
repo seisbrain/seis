@@ -93,11 +93,12 @@ class Spool(Processing):
         """
         List the channels, without reading samples.
 
-        A channel is told by its codes and its sampling rate (rates that
-        differ in their last digits are one, the lowest). The channels of a
-        patch that have the same codes, or none, as a cable's, have one row
-        together. Two cables are told apart as by `chunk()`, by the labels of
-        their channels, such as their distances.
+        A channel is told by its codes and its sampling rate. Rates of a
+        channel that are the same to 1 part in 100,000, as a digitizer that
+        measures its rate states them, are one: that of most records. The
+        channels of a patch that have the same codes, or none, as a cable's,
+        have one row together. Two cables are told apart as by `chunk()`, by the
+        labels of their channels, such as their distances.
 
         Returns
         -------
@@ -212,22 +213,21 @@ class Spool(Processing):
 
         Patches join where the next one starts within a fifth of a step of
         where the last one ends, as DASCore's do. The joined patch has one
-        evenly spaced coordinate from its first label, so labels after a
-        small gap or overlap can move by that much.
+        evenly spaced coordinate from its first label, so labels move a
+        little: times by at most one interval. A patch that would need more
+        than that starts another one.
 
         Where patches have station codes (network, station, location and
         channel), each channel joins along ``time`` with its own next piece,
         whichever channels the patches hold beside it: a patch is cut where
         some of its channels have another next piece than the others. The
-        pieces must have exactly the same step. The numbers of ``channel``
-        only count the channels of a file, and the joined patch has those of
-        its first part. Patches with one code for several channels, as a
-        cable's, join as a whole where all their channels are the same.
-
-        Patches without codes join as DASCore's do, also where their steps
-        differ by up to 5 %: all samples go on one grid then, whose labels
-        can be off by many steps. Select those of one step first where this
-        matters.
+        pieces must have one sampling rate, that which their files state
+        (``sample_rate``): where the clock of the digitizer drifts, their
+        steps may differ, as far as the times allow. The numbers of
+        ``channel`` only count the channels of a file, and the joined patch
+        has those of its first part. Patches with one code for several
+        channels, as a cable's, join as a whole where all their channels are
+        the same.
 
         Parameters
         ----------
@@ -242,13 +242,14 @@ class Spool(Processing):
             One patch for each stretch without gaps. Samples of one channel
             that overlap are kept once. Patches of different dtypes or
             dimensions stay apart, as do those whose channels differ in
-            another coordinate, such as ``distance``. Patches without samples
-            are left out.
+            another coordinate, such as ``distance``, or whose attrs say that
+            they are of another kind (such as ``tag`` and
+            ``data_category``). Patches without samples are left out.
 
         Raises
         ------
         ValueError
-            If patches that follow one another differ in an attr. The parts
+            If patches that follow one another differ in another attr. The parts
             of one recording can differ in ``mseed_encoding`` or
             ``mseed_record_length``, where the digitizer's settings were
             changed; clear it first, as in the example.
@@ -466,8 +467,12 @@ def spool(obj) -> Spool:
     starts within half a sample of where the last one ends, as in ObsPy.
     Files are not joined with one another; ``spool.chunk(time=None)`` does
     that. A patch has the start of its first record and the step that the
-    file states. Where the digitizer's clock drifts, later labels are off by
-    the drift: 86 ms after a day for a clock 1 ppm off.
+    file states or, where its last record ends more than a fifth of a sample
+    off that (the clock of the digitizer drifts, or was set), the even step
+    from there to the end of its last record. The drift is spread evenly, so
+    after a jump, labels in between can be off by part of a sample.
+    ``sample_rate`` stays the rate that the file states, and is what tells a
+    channel and what filters, windows and pickers go by.
 
     A trace of ObsPy's with gaps (masked samples) becomes a patch for each part
     between them.

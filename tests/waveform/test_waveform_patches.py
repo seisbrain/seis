@@ -578,7 +578,7 @@ class TestLags:
 
         steps = (0.05, np.float32(0.05), 0.05 * (1 + 2e-7), 0.05 * (1 + 1e-6))
         current = [patch(step, 0.002) for step in steps]
-        current += [patch(0.05, 0.002, 1), patch(0.05 * (1 + 1e-5), 0.002)]
+        current += [patch(0.05, 0.002, 1), patch(0.05 * (1 + 2e-5), 0.002)]
         with pytest.warns(DvvFailedWarning, match="2 of 6"):
             table = wf.stretching(
                 patch(0.05), current, lag_window=(10.0, 100.0), side="both", **BAND
@@ -670,7 +670,8 @@ class TestLags:
 
 
 class TestRates:
-    """Rates that differ in their last digits are one rate."""
+    """Rates that differ in their last digits are one rate: nothing is refused
+    or resampled."""
 
     #: 33.3 Hz of SAC's spacing, as two readers give it.
     RATES = (33.3000333, 33.30000003)
@@ -682,7 +683,9 @@ class TestRates:
         with pytest.warns(DvvFailedWarning, match="1 of 3"):
             table = wf.stretching(reference, current, lag_window=(5.0, 20.0), **BAND)
         assert table["status"].tolist() == [0, 0, 6]
-        assert table["dvv"][0] == table["dvv"][1]
+        # the labels state the two steps: the results differ by their ratio alone
+        first, second = 1 + table["dvv"][:2]
+        assert first / second == pytest.approx(self.RATES[0] / self.RATES[1], rel=1e-9)
 
     def test_differential_times(self, monkeypatch):
         """Nothing is resampled."""
@@ -699,10 +702,13 @@ class TestRates:
         np.testing.assert_allclose(got["lag"], want["lag"], atol=1e-5)
 
     def test_equal_rates(self):
-        """Each the lowest of those within the tolerance of it."""
-        rates = np.array([50.00005, 100.0, 50.0, 50.00012, 33.3])
-        want = [50.0, 100.0, 50.0, 50.00012, 33.3]
-        assert _lanes.equal_rates(rates).tolist() == want
+        """Each the most common one, or the lowest, of those within 1e-5 of
+        the lowest of them."""
+        rates = np.array([50.0003, 100.0, 50.0, 50.0007, 33.3, np.nan])
+        want = [50.0, 100.0, 50.0, 50.0007, 33.3, np.nan]
+        np.testing.assert_array_equal(_lanes.equal_rates(rates), want)
+        most = _lanes.equal_rates(np.array([19.99996, 20.0, 19.99998, 20.0]))
+        assert most.tolist() == [20.0] * 4
         assert _lanes.equal_rates(np.zeros(0)).size == 0
 
 

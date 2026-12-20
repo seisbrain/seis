@@ -3,6 +3,7 @@
 //! samples (a rope) and materialized once per output trace, so merging
 //! many segments costs linear time rather than ObsPy's quadratic copying.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use rayon::prelude::*;
@@ -625,44 +626,18 @@ impl<T: Sample> Merger<'_, '_, T> {
             misalignment_threshold: thr,
         };
         for mut trace in it {
-            let cur_end = cur.end(sr)?;
-            let gap = time::sub(trace.start, time::add(cur_end, dt)?);
-            if thr > 0.0 && gap <= thr * dt {
-                let mis = time::py_mod(gap, dt);
-                if mis != 0.0 {
-                    let pct = mis / dt;
-                    if pct <= thr || pct >= 1.0 - thr {
-                        let steps = (time::sub(trace.start, cur.start) / dt).round_ties_even();
-                        trace.start = time::add(cur.start, steps * dt)?;
-                    }
+            let (start, next) = step(&cur.segment(sr), &trace.segment(sr), dt, thr)?;
+            trace.start = start;
+            let join = match next {
+                Step::Shares { held, new } => {
+                    held.len() == new.len()
+                        && (held.zip(new))
+                            .all(|(i, j)| cur.get(i, self.inputs).0 == trace.get(j, self.inputs).0)
                 }
-            }
-            let shift = time::py_mod(
-                time::timestamp(trace.start) - time::timestamp(cur.start),
-                dt,
-            ) / dt;
-            let shift = shift.min(1.0 - shift);
-            let trace_end = trace.end(sr)?;
-            if time::key(trace.start) <= time::key(cur_end) && shift < thr {
-                let t1 = trace.start;
-                let t2 = if time::key(trace_end) < time::key(cur_end) {
-                    trace_end
-                } else {
-                    cur_end
-                };
-                let (_, ra) = slice_range(&cur.segment(sr), t1, t2)?;
-                let (_, rb) = slice_range(&trace.segment(sr), t1, t2)?;
-                let equal = ra.len() == rb.len()
-                    && ra
-                        .clone()
-                        .zip(rb)
-                        .all(|(i, j)| cur.get(i, self.inputs).0 == trace.get(j, self.inputs).0);
-                if equal {
-                    cur = self.add(cur, trace, &plain)?;
-                } else {
-                    out.push(std::mem::replace(&mut cur, trace));
-                }
-            } else if time::key(trace.start) == time::key(time::add(cur_end, dt)?) {
+                Step::Follows => true,
+                Step::Apart => false,
+            };
+            if join {
                 cur = self.add(cur, trace, &plain)?;
             } else {
                 out.push(std::mem::replace(&mut cur, trace));
@@ -684,6 +659,62 @@ impl<T: Sample> Merger<'_, '_, T> {
         ropes.clone_from_slice(&sorted);
         Ok(())
     }
+}
+
+/// What ``Stream._cleanup`` does with a trace after the one at hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// They overlap: joined if the samples `held` of the one at hand are the
+    /// samples `new` of the trace.
+    Shares {
+        held: Range<usize>,
+        new: Range<usize>,
+    },
+    /// Joined: the trace starts an interval after the last sample.
+    Follows,
+    /// Not joined: a gap, or an overlap between the samples.
+    Apart,
+}
+
+/// The [`Step`] from `cur` to `trace`, which starts no earlier, and the start
+/// of `trace`: on the samples of `cur` if it is within `threshold` intervals
+/// `delta` (s) of one and follows without a gap.
+pub fn step(cur: &Segment, trace: &Segment, delta: f64, threshold: f64) -> Result<(i64, Step)> {
+    let mut trace = *trace;
+    let cur_end = cur.end()?;
+    let gap = time::sub(trace.start, time::add(cur_end, delta)?);
+    if threshold > 0.0 && gap <= threshold * delta {
+        let mis = time::py_mod(gap, delta);
+        if mis != 0.0 {
+            let pct = mis / delta;
+            if pct <= threshold || pct >= 1.0 - threshold {
+                let steps = (time::sub(trace.start, cur.start) / delta).round_ties_even();
+                trace.start = time::add(cur.start, steps * delta)?;
+            }
+        }
+    }
+    let shift = time::py_mod(
+        time::timestamp(trace.start) - time::timestamp(cur.start),
+        delta,
+    ) / delta;
+    let shift = shift.min(1.0 - shift);
+    let trace_end = trace.end()?;
+    let t1 = trace.start;
+    let next = if time::key(t1) <= time::key(cur_end) && shift < threshold {
+        let t2 = if time::key(trace_end) < time::key(cur_end) {
+            trace_end
+        } else {
+            cur_end
+        };
+        let (_, held) = slice_range(cur, t1, t2)?;
+        let (_, new) = slice_range(&trace, t1, t2)?;
+        Step::Shares { held, new }
+    } else if time::key(t1) == time::key(time::add(cur_end, time::delta(cur.sampling_rate))?) {
+        Step::Follows
+    } else {
+        Step::Apart
+    };
+    Ok((t1, next))
 }
 
 /// The contained-trace branch with masked arrays: masked samples of the

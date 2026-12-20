@@ -1077,7 +1077,15 @@ class Patch:
 
     @classmethod
     def from_timeseries(
-        cls, data, *, start, step, units=None, channel=None, **along
+        cls,
+        data,
+        *,
+        start,
+        step,
+        units=None,
+        channel=None,
+        distance=None,
+        coords=None,
     ) -> Patch:
         """
         Make a patch of evenly sampled time series, one for each channel.
@@ -1101,10 +1109,13 @@ class Patch:
             ``network``, ``station``, ``location``, ``seed_channel`` and
             ``source_id``, as in a patch of a miniSEED file. Without it the
             channels are 0, 1, 2 and so on.
-        **along
-            Other coordinates of the channels by name, such as ``station``
-            or ``depth``: a label for each, or one for all. A ``distance``
-            without units is in metres.
+        distance : array_like, optional
+            Where each channel lies along a fibre or a line, in metres
+            unless it states other units (`seis.get_coord`).
+        coords : mapping, optional
+            Other coordinates of the channels by name, as in
+            ``{"station": ["A", "B"], "depth": 10.0}``: a label for each, or
+            one for all.
 
         Returns
         -------
@@ -1135,7 +1146,9 @@ class Patch:
         )
         ```
         """
-        return _convert.from_timeseries(cls, data, start, step, units, channel, along)
+        return _convert.from_timeseries(
+            cls, data, start, step, units, channel, distance, coords
+        )
 
     @classmethod
     def from_obspy(cls, trace) -> Patch:

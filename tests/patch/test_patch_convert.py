@@ -45,17 +45,25 @@ class TestTimeseries:
         assert self.make(channel=[7, 9]).get_array("channel").tolist() == [7, 9]
 
     def test_coordinates_along_the_channels(self):
-        patch = self.make(network="XX", station=["A", "B"], depth=[10.0, 250.0])
+        patch = self.make(
+            coords={
+                "network": "XX",
+                "station": ["A", "B"],
+                "depth": [10.0, 250.0],
+                "location": None,  # (not given)
+            }
+        )
+        assert set(patch.coords) == {"channel", "time", "network", "station", "depth"}
         assert patch.dims == ("channel", "time")
         assert patch.get_array("network").to_pylist() == ["XX", "XX"]
         assert patch.select(station="B").get_array("depth").tolist() == [250.0]
         # a label of another patch stands for all
-        other = self.make(station=patch.get_array("station")[0])
+        other = self.make(coords={"station": patch.get_array("station")[0]})
         assert other.get_array("station").to_pylist() == ["A", "A"]
 
     def test_distance(self):
         """In metres; the dimension where it alone tells the channels apart."""
-        patch = self.make(distance=[0, 5], station="A")
+        patch = self.make(distance=[0, 5], coords={"station": "A"})
         assert patch.dims == ("distance", "time")
         assert patch.get_coord("distance").units == "m"
         assert patch.coords.dim_map["station"] == ("distance",)
@@ -99,9 +107,27 @@ class TestTimeseries:
             ({"step": -1.0}, ValueError, "step: -1.0 is not above 0"),
             ({"channel": [1, 2, 3]}, ValueError, r"channel: labels .* 2 rows"),
             ({"channel": "IU.ANMO.00.BHZ"}, ValueError, "channel: labels"),
-            ({"station": ["A"]}, ValueError, "station: labels"),
-            ({"channel": IDS, "station": "A"}, ValueError, "station: the ids"),
-            ({"time": [1, 2]}, TypeError, "time: the times"),
+            (
+                {"coords": {"station": ["A"]}},
+                ValueError,
+                "station: labels .* time runs along it",
+            ),
+            (
+                {"channel": IDS, "coords": {"station": "A"}},
+                ValueError,
+                "station: the ids",
+            ),
+            (
+                {"coords": {"time": [1, 2], "channel": [1, 2]}},
+                ValueError,
+                "coords: time is given by `start` and `step`",
+            ),
+            (
+                {"coords": {"distance": 1}},
+                ValueError,
+                "distance is given by `distance`",
+            ),
+            ({"data_units": "mm/s"}, TypeError, "data_units"),
         ],
     )
     def test_wrong_use(self, kwargs, error, match):

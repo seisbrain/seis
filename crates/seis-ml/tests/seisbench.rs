@@ -340,7 +340,8 @@ fn check(c: &Case, parallel: bool) {
     let notes = &out.notes;
     assert_eq!(notes.short_fragments, c.notes["short"], "{}: short", c.name);
     assert_eq!(
-        notes.mismatching_records, c.notes["mismatch"],
+        !notes.mismatching_records.is_empty(),
+        c.notes["mismatch"],
         "{}: mismatch",
         c.name
     );

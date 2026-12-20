@@ -387,7 +387,6 @@ def test_stretches_are_where_it_annotates():
     )
     npts = np.array([40_270, 3001, 3000])
     found = _ml.stretches(npts=npts, **args, **SPEC)
-    assert found["trace"].tolist() == [0, 0]
     assert found["npts"].tolist() == [40_270, 3001]
     assert found["start"].tolist() == start[:2].tolist()
     traces = [np.random.default_rng(k).standard_normal(n) for k, n in enumerate(npts)]

@@ -79,7 +79,7 @@ def lanes_for_seisbench(model, params: dict, stream) -> _lanes.Lanes:
         "one, the last by code over the others (select one by seed_channel "
         "before picking)",
         [
-            _named(site, sorted(code for code, *_ in found))
+            f"{'.'.join(site)} ({', '.join(sorted(name for _, _, _, name in found))})"
             for site, found in _several(lanes.take(_of(lanes, rows)), rows).items()
         ],
         noun="station(s)",
@@ -87,27 +87,24 @@ def lanes_for_seisbench(model, params: dict, stream) -> _lanes.Lanes:
     return lanes
 
 
-def _named(site: tuple, instruments: Iterable[str]) -> str:
-    """A station and its instruments, as warnings name them."""
-    return f"{'.'.join(site)} ({', '.join(instruments)})"
-
-
 def _several(lanes: _lanes.Lanes, rows: dict[str, int]) -> dict[tuple, list[tuple]]:
     """The stations (network, station and location) with records of several
     instruments at the same time: of each instrument the code (of the channels,
-    without the component), how many `rows` it has, and its lanes."""
+    without the component), how many `rows` it has, its lanes, and its name (the
+    code, or the channels if they have one letter)."""
     # (a record ends where the next sample would be, but for rounding)
     end = lanes.start + np.rint((lanes.npts - 0.01) * 1e9 / lanes.rate).astype(np.int64)
     stations: dict[tuple, list[tuple]] = {}
     for (*site, code), channels in lanes.by_instrument.items():
         of = np.sort(np.concatenate([*channels.values()]))
         found = stations.setdefault(tuple(site), [])
-        found.append((code, len({rows[c] for c in channels}), of))
+        name = code or "/".join(sorted(channels))
+        found.append((code, len({rows[c] for c in channels}), of, name))
 
     def meet(found):
         """Whether two of these instruments have records at the same time."""
-        for k, (_, _, of) in enumerate(found[1:], start=1):
-            others = np.concatenate([lane for _, _, lane in found[:k]])
+        for k, (_, _, of, _) in enumerate(found[1:], start=1):
+            others = np.concatenate([lane for _, _, lane, _ in found[:k]])
             others = others[np.argsort(lanes.start[others])]
             before = np.searchsorted(lanes.start[others], end[of])
             reach = np.maximum.accumulate(end[others])[before - 1]
@@ -131,7 +128,9 @@ def one_at_a_time(
     (``H``), then by code; decided once, from all records. Where the model
     predicts something from it, the others are cut: they are read beside its
     records, those shorter than the model's window, and the seconds at the ends
-    of the others that the model leaves out.
+    of the others that the model leaves out. What is left of them between two
+    records may be shorter than a window: the warning says for how long the
+    model would have predicted something from them alone.
     """
     rate = pipeline["model_sampling_rate"]
     flexible = pipeline["flexible_horizontal_components"]
@@ -140,32 +139,34 @@ def one_at_a_time(
     step = 1e9 / rates
 
     def order(instrument):
-        code, components, of = instrument
+        code, components, of, _ = instrument
         return -components, -min(np.median(rates[of]), rate), code[1:2] != "H", code
 
     several, cut, parts = [], np.zeros(len(lanes), dtype=bool), []
     for site, found in stations.items():
         found.sort(key=order)
         left, taken = [], np.empty((2, 0), dtype=np.int64)
-        for _, _, of in found:
-            part = _cut(of, lanes.npts[of], start[of], step[of], taken, 2e9 / rate)
-            lane, skipped, count = part.T
-            begin = start[lane] + np.rint(skipped * step[lane]).astype(np.int64)
-            end = begin + np.rint(count * step[lane]).astype(np.int64)
-            first, last = _stretches(
-                lanes.take(lane), rates[lane], begin, count, pipeline
-            )
-            # (a rest in which the model predicts nothing is of no use)
-            useful = np.searchsorted(first, end) > np.searchsorted(last, begin, "right")
-            left.append(part[useful | (count == lanes.npts[lane])])
+        read, alone = [], []
+        for _, _, of, _ in found:
+            rest = _cut(of, lanes.npts[of], start[of], step[of], taken, 2e9 / rate)
+            part, first, last = _annotated(lanes, rest, rates, start, pipeline)
+            left.append(part)
+            read.append((first, last))
+            if len(part) < len(rest):
+                given = rates[of], start[of], lanes.npts[of]
+                alone.append(_stretches(lanes.take(of), *given, pipeline))
             # The others are read to where its predictions start and from where
             # they end, but not through the middle, or they would be whole.
             middle = first + (last - first) // 2
             ends = np.minimum(first + blind, middle), np.maximum(last - blind, middle)
             taken = np.sort(np.hstack([taken, ends]), axis=1)
-        of, left = np.concatenate([of for *_, of in found]), np.concatenate(left)
+        of = np.concatenate([of for _, _, of, _ in found])
+        left = np.concatenate(left)
         if left[:, 2].sum() < lanes.npts[of].sum():
-            several.append(_named(site, (code for code, *_ in found)))
+            lost = _predicted(read + alone, pipeline) - _predicted(read, pipeline)
+            lost = f"; {lost:.0f} s not picked" if lost >= 0.5 else ""
+            names = ", ".join(name for *_, name in found)
+            several.append(f"{'.'.join(site)} ({names}{lost})")
             cut[of] = True
             parts.append(left)
     if not several:
@@ -173,8 +174,8 @@ def one_at_a_time(
     _warn.warn_events(
         ChannelSkippedWarning,
         "have several instruments at the same time, of which one is read, the "
-        "first whose record is as long as the model's window (to choose, select "
-        "by seed_channel before picking)",
+        "first named where it has a record as long as the model's window (to "
+        "choose, select by seed_channel before picking)",
         several,
         noun="station(s)",
     )
@@ -183,6 +184,37 @@ def one_at_a_time(
     if np.array_equal(count, lanes.npts[lane]):
         return lanes.take(np.sort(lane))
     return _lanes.lanes(lanes.pieces(_lanes.Piece(*x) for x in parts.tolist()))
+
+
+def _annotated(
+    lanes: _lanes.Lanes, part: np.ndarray, rates, start, pipeline: dict
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The parts of the lanes of one instrument (lane, first sample and count)
+    without the rests of which the model annotates nothing, and the stretches
+    (start and end, ns) that it annotates of them."""
+    while True:
+        lane, skipped, count = part.T
+        begin = start[lane] + np.rint(skipped * 1e9 / rates[lane]).astype(np.int64)
+        end = begin + np.rint(count * 1e9 / rates[lane]).astype(np.int64)
+        first, last = _stretches(lanes.take(lane), rates[lane], begin, count, pipeline)
+        there = np.searchsorted(first, end) > np.searchsorted(last, begin, "right")
+        kept = there | (count == lanes.npts[lane])
+        if kept.all():
+            return part, first, last
+        # (a rest may have been at odds with a record that is now annotated)
+        part = part[kept]
+
+
+def _predicted(stretches: list[tuple], pipeline: dict) -> float:
+    """The seconds for which the model predicts something from `stretches` (the
+    start and the end of each, ns), each once."""
+    first, last = np.concatenate(stretches, axis=1)
+    of = np.argsort(first)
+    before, after = np.array(pipeline["blinding"]) / pipeline["model_sampling_rate"]
+    first, last = first[of] + before * 1e9, last[of] - after * 1e9
+    reach = np.maximum.accumulate(last)
+    begin = np.maximum(first, np.append(first[:1], reach[:-1]))
+    return float(np.maximum(reach - begin, 0).sum()) / 1e9
 
 
 def trace_codes(lanes: _lanes.Lanes) -> dict:

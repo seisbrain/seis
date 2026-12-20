@@ -306,17 +306,16 @@ def _annotate(net, entry: dict, values: dict, lanes: _lanes.Lanes) -> dict:
     """seis-ml's annotate on `lanes`, warning about what SeisBench would
     warn about."""
     clocks = _Clocks(lanes, entry["sampling_rate"])
-    with _lanes.named(lanes):
-        out = _ml.annotate(
-            net,
-            lanes.data,
-            clocks.rates,
-            clocks.start,
-            **trace_codes(lanes),
-            dtype=lanes.dtype,
-            calib=np.ones(len(lanes)),
-            **_pipeline(entry, values),
-        )
+    out = _ml.annotate(
+        net,
+        lanes.data,
+        clocks.rates,
+        clocks.start,
+        **trace_codes(lanes),
+        dtype=lanes.dtype,
+        calib=np.ones(len(lanes)),
+        **_pipeline(entry, values),
+    )
     start = out["start"]
     npts = np.array([max(len(x), 1) for x in out["data"]], dtype=np.int64)
     end = start + np.rint(npts * 1e9 / out["sampling_rate"]).astype(np.int64)
@@ -329,21 +328,16 @@ def _annotate(net, entry: dict, values: dict, lanes: _lanes.Lanes) -> dict:
 
 def _warn_input(out: dict) -> None:
     """What SeisBench would warn about: one warning per kind."""
-    skipped = [
-        text
-        for flag, text in (
-            (
-                "short_fragments",
-                "parts of the stream shorter than the model's window or "
-                "misaligned were not annotated",
-            ),
-            (
-                "mismatching_records",
-                "overlapping traces of one channel disagreed and were left out",
-            ),
+    skipped = []
+    if out["short_fragments"]:
+        skipped.append(
+            "parts of the stream shorter than the model's window or misaligned "
+            "were not annotated"
         )
-        if out[flag]
-    ]
+    if out["mismatching_records"]:
+        what = "had overlapping records that disagreed and were left out"
+        items = [f"{c} ({n:.0f} s)" for c, n in out["mismatching_records"]]
+        skipped.append(_warn.warning_message(what, items, noun="channel(s)"))
     if skipped:
         _warn.warn(ModelDataSkippedWarning, "; ".join(skipped))
     adjusted = [
@@ -392,19 +386,18 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
 
     labels, rules = entry["labels"], _rules(entry["labels"], values, kind)
     clocks = _Clocks(lanes, entry["sampling_rate"])
-    with _lanes.named(lanes):
-        found = _ml.pick(
-            net,
-            read,
-            clocks.rates,
-            clocks.start,
-            lanes.npts,
-            **trace_codes(lanes),
-            dtype=lanes.dtype,
-            rules=rules,
-            longest=PIECE,
-            **_pipeline(entry, values),
-        )
+    found = _ml.pick(
+        net,
+        read,
+        clocks.rates,
+        clocks.start,
+        lanes.npts,
+        **trace_codes(lanes),
+        dtype=lanes.dtype,
+        rules=rules,
+        longest=PIECE,
+        **_pipeline(entry, values),
+    )
     _warn_input(found)
     sites = (found[name].to_pylist() for name in NSLC[:3])
     start, end, peak = (
@@ -592,8 +585,11 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     components, then the one sampled fastest (from the model's rate on all are
     alike), then a high-gain one (``HH`` before ``HN``), then the first by code,
     decided once for a station from all of its records. The others are read
-    where it has no record, or one shorter than the model's window. To choose
-    otherwise, select before picking: ``spool.select(seed_channel="BH*")``.
+    where it has no record, or one shorter than the model's window, but not in
+    a gap too short for a window of them (some 20 s for PhaseNet, 40 s for
+    EQTransformer): the warning says for how long nothing is picked. To choose
+    otherwise, pick the station by itself:
+    ``spool.select(station="ABC", seed_channel="BH*")``.
 
     A record whose rate is no whole multiple of the model's (40 or 125 Hz for
     100 Hz) is cut at its end, by less than a second, to a whole number of

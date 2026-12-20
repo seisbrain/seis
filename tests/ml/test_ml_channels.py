@@ -4,13 +4,14 @@ time."""
 
 from __future__ import annotations
 
+import itertools
 import sys
 import types
 import warnings
 
 import numpy as np
 import pytest
-from hypothesis import assume, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as hs
 
 import seis
@@ -211,16 +212,51 @@ def test_files_that_follow_each_other_are_one_record():
 
 
 def test_a_rest_shorter_than_a_window_is_not_read(synthetic):
-    """Nor warned about: 20 s before, between and after two records."""
-    hh = records(HH, 20, 130) + records(HH, 150, 280)
-    read, said = read_of(*records(BH, rate=40.0), *hh)
-    assert {c for c, *_ in read} == set(HH) and len(said) == 1
+    """19 s before, between and after two records: the warning says for how long
+    nothing is picked that the other alone would give."""
+    hh = records(HH, 19, 130) + records(HH, 149, 281)
+    read, [said] = read_of(*records(BH, rate=40.0), *hh)
+    assert {c for c, *_ in read} == set(HH)
+    # (19 s, and the 2.5 s of a record that the model does not predict)
+    assert "XX.A. (HH, BH; 62 s not picked)" in said
     with warnings.catch_warnings():
         warnings.simplefilter("error", ModelDataSkippedWarning)
         warnings.simplefilter("ignore", ChannelSkippedWarning)
         both = seis.Spool(records(BH, rate=40.0) + hh)
         got = model_pick(both, weights="synthetic", p_threshold=0.05)
     assert same(got, model_pick(seis.Spool(hh), weights="synthetic", p_threshold=0.05))
+
+
+def test_the_seconds_not_picked_are_counted_once():
+    """Beside two instruments at rest, and of one that has a window elsewhere."""
+    hh = records(HH, 0, 100) + records(HH, 110, 200) + records(HH, 260, 400)
+    others = records(BH, 0, 400, 40.0) + records(("HNZ", "HNN", "HNE"), 0, 150)
+    _, [said] = read_of(*hh, *others)
+    assert "XX.A. (HH, HN, BH; 15 s not picked)" in said
+    _, [said] = read_of(*hh[:3], *hh[6:], *others)
+    assert said.endswith("XX.A. (HH, HN, BH)")
+
+
+def test_channels_of_one_letter():
+    patches = records("ZNE", 0, 100) + records(BH, 0, 300, 40.0)
+    read, [said] = read_of(*patches)
+    assert {c for c, *_ in read} == {*"ZNE", *BH} and "XX.A. (E/N/Z, BH)" in said
+
+
+def test_records_at_odds_are_named(synthetic):
+    """Nobody is read for them: the choice sees the times, not the samples."""
+    hh = records(HH, 0, 100) + records(HH, 90, 200, seed=1) + records(HH, 210, 300)
+    both = seis.Spool(records(BH, rate=40.0) + hh)
+    for find in (model_pick, model_characteristic):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            found = find(both, weights="synthetic")
+        of = [w for w in caught if w.category is ModelDataSkippedWarning]
+        [said] = [str(w.message) for w in of]
+        assert said.startswith("3 channel(s) had overlapping records that disagreed")
+        assert all(f"XX.A..{c} (200 s)" in said for c in HH)
+    starts = [p.get_array("time")[0] for p in found]
+    assert starts == [T0 + np.timedelta64(212_500, "ms")]
 
 
 def test_stations_apart_are_left_alone():
@@ -341,6 +377,32 @@ def test_each_time_is_annotated_once(synthetic, case):
     assert np.array(spans).round(3).tolist() == [list(x) for x in want]
 
 
+def at_odds(drawn):
+    """The instruments with records of one channel that overlap and are not, or
+    not always, taken to be the same samples: those beside each other's samples,
+    and in a channel of several rates, where the first record of all says what
+    is (PORTING.md, 10)."""
+    rates = {c: {r for d, _, _, r in drawn if d == c} for c, *_ in drawn}
+    spans = [(c, a, a + round(max(n, 2 / r) * r) / r, r) for c, a, n, r in drawn]
+    return {
+        c[:2]
+        for (c, a, end, r), (d, b, *_) in itertools.permutations(spans, 2)
+        if c == d and a <= b < end and (len(rates[c]) > 1 or (b - a) * r % 1)
+    }
+
+
+@example([("HHZ", 0, 1, 0.5), ("HHZ", 0, 69, 1.0), ("BHZ", 0, 45, 1.0)], 11, False)
+@example(
+    [
+        ("HHZ", 98, 134, 0.5),
+        ("HHZ", 229, 1, 0.5),
+        ("BHZ", 232, 45, 1.0),
+        ("ELZ", 47, 51, 0.5),
+    ],
+    0,
+    False,
+)
+@example([("HHZ", 0, 45, 1.0), ("ELZ", 0, 101, 1.25)], 0, False)
 @given(
     hs.lists(
         hs.tuples(
@@ -367,29 +429,42 @@ def test_one_instrument_at_each_time(drawn, blind, strict):
     )
 
     def annotated(lanes):
-        """When each instrument is (from the start of a sample to its end)."""
+        """When each instrument is, from the first sample to the last."""
         out = {c: np.zeros(1000 * 4) for c in ("HH", "BH", "EL")}
         for code, at in out.items():
             of = lanes.take(np.array([c[:2] == code for c in lanes.channel], bool))
             given = of, of.rate, of.start, of.npts
             found = np.stack(_channels._stretches(*given, pipeline), axis=1)
             for a, b in (found - T0.astype("int64")) / S:
-                at[round(4 * (a + blind)) : round(4 * (b - blind))] += 1
+                at[round(4 * (a + blind)) : round(4 * (b - 1 - blind)) + 1] += 1
         return out
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
             alone = annotated(lanes)
-            read = _channels.one_at_a_time(lanes, lanes.rate, lanes.start, pipeline)
         except ValueError:  # (records of one channel that follow at another rate)
             assume(False)
-    together = annotated(read)
+        try:
+            read = _channels.one_at_a_time(lanes, lanes.rate, lanes.start, pipeline)
+            together = annotated(read)
+        except ValueError:  # (what is left of two records at odds may follow so)
+            assert at_odds(drawn)
+            return
     assert np.sum([*together.values()], axis=0).max() <= 1
-    for code, at in together.items():
-        assert (at <= alone[code]).all()
+    # Records of one channel at odds are left out whole. What the cut leaves of
+    # one no longer overlaps the other, and is read: more than alone.
+    sound = {c[:2] for c, *_ in drawn} - at_odds(drawn)
+    for code in sound:
+        at = alone[code]
+        if max(r for c, _, _, r in drawn if c[:2] == code) > 1:
+            # A record is resampled from where it is cut, so its last sample at
+            # the model's rate may lie up to a sample later, within the record.
+            at = np.maximum(at, np.roll(at, 3))
+        assert (together[code] <= at).all()
     # What nobody is read for is the rest of a record shorter than a window.
-    lost = np.any([*alone.values()], axis=0) & ~np.any([*together.values()], axis=0)
+    sure = np.any([alone[code] for code in sound], axis=0)
+    lost = sure & ~np.any([*together.values()], axis=0)
     assert max((b - a for a, b in runs(lost)), default=0) <= 4 * (window + 2 * blind)
 
 

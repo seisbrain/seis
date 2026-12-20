@@ -518,10 +518,10 @@ fn lying(
     Ok((spans, dtypes, ids))
 }
 
-/// Where a model can annotate, as far as the times of the traces tell: for
-/// each stretch of at least a window the position of one ``trace`` of its
-/// instrument, its ``start`` (ns) and its ``npts`` at the model's rate.
-/// Samples that two traces of one id share are taken to be equal.
+/// Where a model can annotate, as far as the times of the traces tell: the
+/// ``start`` (ns) and the ``npts`` at the model's rate of each stretch of at
+/// least a window, by instrument. Samples that two traces of one id share are
+/// taken to be equal.
 #[pyfunction]
 #[pyo3(signature = (
     sampling_rate, start, npts, trace_network, trace_station, trace_location, trace_channel, dtype,
@@ -581,11 +581,9 @@ fn stretches<'py>(
     })?
     .map_err(value_error)?;
     let d = PyDict::new(py);
-    let column =
-        |of: fn(&(usize, i64, usize)) -> i64| -> Vec<i64> { found.iter().map(of).collect() };
-    d.set_item("trace", column(|s| s.0 as i64).into_pyarray(py))?;
-    d.set_item("start", column(|s| s.1).into_pyarray(py))?;
-    d.set_item("npts", column(|s| s.2 as i64).into_pyarray(py))?;
+    let (start, npts): (Vec<i64>, Vec<i64>) = found.iter().map(|s| (s.0, s.1 as i64)).unzip();
+    d.set_item("start", start.into_pyarray(py))?;
+    d.set_item("npts", npts.into_pyarray(py))?;
     Ok(d)
 }
 
@@ -713,7 +711,11 @@ fn pick<'py>(
 /// What the pipeline noticed, as columns of a result.
 fn put_notes(c: &Columns<'_>, notes: Notes) -> PyResult<()> {
     c.put_value("short_fragments", notes.short_fragments)?;
-    c.put_value("mismatching_records", notes.mismatching_records)?;
+    // (the channels, and the seconds that are missing of each)
+    let missing = (notes.mismatching_records.into_iter())
+        .map(|(id, ns)| (id, ns as f64 / 1e9))
+        .collect::<Vec<_>>();
+    c.put_value("mismatching_records", missing)?;
     c.put_value("became_highpass", notes.became_highpass)?;
     c.put_value("one_sample", notes.one_sample)?;
     c.put_value("both_horizontals", notes.both_horizontals)?;

@@ -124,8 +124,9 @@ pub struct Notes {
     pub became_highpass: bool,
     /// Resampling left one sample of a trace that would have had none.
     pub one_sample: bool,
-    /// Overlapping traces of one id that disagree were dropped.
-    pub mismatching_records: bool,
+    /// Overlapping traces that disagree were dropped: each id, and for how long
+    /// (ns) it is missing.
+    pub mismatching_records: Vec<(String, i64)>,
     /// Coverage fragments were shorter than a window or misaligned.
     pub short_fragments: bool,
     /// Instruments with both 1 and N (or 2 and E) components.
@@ -137,7 +138,7 @@ impl Notes {
     pub(crate) fn add(&mut self, other: Notes) {
         self.became_highpass |= other.became_highpass;
         self.one_sample |= other.one_sample;
-        self.mismatching_records |= other.mismatching_records;
+        self.mismatching_records.extend(other.mismatching_records);
         self.short_fragments |= other.short_fragments;
         self.both_horizontals.extend(other.both_horizontals);
     }
@@ -430,8 +431,7 @@ pub fn sanitize<'a>(
 ) -> Result<Vec<Trace<'a>>> {
     let traces = cleanup(traces, ids)?;
     let spans: Vec<Span> = traces.iter().map(Trace::span).collect();
-    let delete = mismatching(&spans)?;
-    notes.mismatching_records |= delete.contains(&true);
+    let delete = mismatching(&spans, ids, notes)?;
     Ok(traces
         .into_iter()
         .zip(delete)
@@ -440,7 +440,11 @@ pub fn sanitize<'a>(
 }
 
 /// Which of the traces [`sanitize`] drops.
-pub(crate) fn mismatching(traces: &[Span]) -> Result<Vec<bool>> {
+pub(crate) fn mismatching(
+    traces: &[Span],
+    ids: &[TraceId],
+    notes: &mut Notes,
+) -> Result<Vec<bool>> {
     let mut by_id: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut pos: HashMap<usize, usize> = HashMap::new();
     for (i, t) in traces.iter().enumerate() {
@@ -451,7 +455,7 @@ pub(crate) fn mismatching(traces: &[Span]) -> Result<Vec<bool>> {
         by_id[k].1.push(i);
     }
     let mut delete = vec![false; traces.len()];
-    for (_, members) in &by_id {
+    for (id, members) in &by_id {
         let mut starts: Vec<(i128, i128, usize)> = Vec::with_capacity(members.len());
         for &i in members {
             starts.push((time::key(traces[i].start), time::key(traces[i].end()?), i));
@@ -482,6 +486,15 @@ pub(crate) fn mismatching(traces: &[Span]) -> Result<Vec<bool>> {
             for Reverse((_, i)) in active {
                 delete[i] = true;
             }
+        }
+        let (mut missing, mut reach) = (0, i128::MIN);
+        for &(start, end, _) in starts.iter().filter(|s| delete[s.2]) {
+            missing += (end - start.max(reach)).max(0);
+            reach = reach.max(end);
+        }
+        if missing > 0 {
+            let missing = i64::try_from(missing).unwrap_or(i64::MAX);
+            notes.mismatching_records.push((ids[*id].dotted(), missing));
         }
     }
     Ok(delete)
@@ -604,7 +617,8 @@ mod tests {
             tr(1, 0, vec![1.0; 10]),
         ];
         let out = sanitize(t, &ids, &mut notes).unwrap();
-        assert!(notes.mismatching_records);
+        let name = ids[0].dotted();
+        assert_eq!(notes.mismatching_records, [(name, 14 * S)]);
         let kept: Vec<(usize, i64)> = out.iter().map(|t| (t.id, t.start)).collect();
         assert_eq!(kept, [(1, 0), (0, 30 * S)]);
         // A conflict that lasts to the end drops the active traces too.
@@ -612,13 +626,13 @@ mod tests {
         let t = vec![tr(0, 0, vec![1.0; 10]), tr(0, 2 * S, vec![2.0; 3])];
         let out = sanitize(t, &ids, &mut notes).unwrap();
         assert!(out.is_empty());
-        assert!(notes.mismatching_records);
+        assert_eq!(notes.mismatching_records[0].1, 9 * S);
         // Equal overlaps merge and are kept.
         let mut notes = Notes::default();
         let t = vec![tr(0, 0, vec![1.0; 10]), tr(0, 2 * S, vec![1.0; 3])];
         let out = sanitize(t, &ids, &mut notes).unwrap();
         assert_eq!(out.len(), 1);
-        assert!(!notes.mismatching_records);
+        assert!(notes.mismatching_records.is_empty());
     }
 
     #[test]

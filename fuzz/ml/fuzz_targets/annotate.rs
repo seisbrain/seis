@@ -90,8 +90,8 @@ fuzz_target!(|data: &[u8]| {
         })
         .collect();
     let dtypes: Vec<i32> = traces.iter().map(|t| t.3).collect();
-    for (one, _, samples) in stretches(&spans, &dtypes, &ids, &spec, &params).unwrap_or_default() {
-        assert!(one < traces.len() && samples >= spec.in_samples);
+    for (_, samples) in stretches(&spans, &dtypes, &ids, &spec, &params).unwrap_or_default() {
+        assert!(samples >= spec.in_samples);
     }
     let find = |longest: usize| -> seis_ml::Result<Vec<(usize, i64, i64, i64, u32)>> {
         let spans = spans.clone();

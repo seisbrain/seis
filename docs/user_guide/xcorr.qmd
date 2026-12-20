@@ -93,13 +93,9 @@ import warnings
 
 import seis.warnings as sw
 
-def without_horizontals(patch):
-    """The patch, of station S003 its vertical channel only."""
-    station = patch.get_array("station").to_pylist()[0]
-    return patch.select(seed_channel="HHZ") if station == "S003" else patch
-
-
-partial = seis.spool([without_horizontals(patch) for patch in filtered])
+others = filtered.select(station=["S00[!3]", "S01*"])  # every station but S003
+vertical = filtered.select(station="S003", seed_channel="HHZ")
+partial = seis.Spool([*others, *vertical])
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always", sw.MissingWaveformWarning)
     narrow = wf.correlation_differential_times(catalog, partial, max_lag=0.05)

@@ -86,7 +86,8 @@ np.array_equal(first.select(time=overlap).data, second.select(time=overlap).data
 | `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")`; the first and last samples of the derivative differ |
 | `normalize()` | `normalize("time", norm="max")` |
 | `remove_response(inv)` | the same |
-| `tr.data`, `tr.times()` | `patch.data[0]`, `patch.get_array("time")` (dates, not seconds) |
+| `for tr in st` | [go through the channels](patch.qmd#go-through-the-channels) of every patch: a patch can hold several stations |
+| `tr.data`, `tr.times()` | `patch.data`, a row for each channel; `patch.get_array("time")` (dates, not seconds) |
 | `tr.stats.station` | `patch.get_array("station")`, one for each channel |
 | `plot()`, and methods seis does not have | `spool.to_obspy().plot()` |
 

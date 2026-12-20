@@ -4,6 +4,8 @@ title: "Work with patches"
 
 A `seis.Patch` is an array of samples whose dimensions have names and labels: a trace, a network over one time window, or a distributed acoustic sensing (DAS) recording. A `seis.Spool` holds many of them, from files or memory. Both have the names and the behaviour of [DASCore](https://dascore.org)'s `Patch` and spool, and run in Rust without DASCore or ObsPy. [Process waveforms](waveform.qmd) is the short way through them for seismic records, with a table of ObsPy's methods.
 
+A patch can hold several stations and channels, one row each: where the records of several stations of a network have one location and channel code and the same times, `seis.spool` puts them into one patch. So go through all its channels, and never take the first one for the patch.
+
 ## Make a patch
 
 ```{python}
@@ -66,6 +68,23 @@ print(patch.attrs["data_units"])
 print(patch.get_array("time")[:2])         # datetime64[ns]
 print(patch.get_array("station").to_pylist())  # text is a pyarrow array
 print(patch.get_coord("time").step_exact)  # 1/100 s, as a fraction
+```
+
+## Go through the channels
+
+Each code has a label for each channel, in the order of the rows:
+
+```{python}
+stations = patch.get_array("station").to_pylist()
+for station, samples in zip(stations, patch.data, strict=True):
+    print(station, f"{samples.std():.3f}")
+```
+
+For a patch of each channel, select them one by one, as a range of one number:
+
+```{python}
+single = seis.Spool(patch.select(channel=(k, k)) for k in patch.get_array("channel"))
+print(single)
 ```
 
 ## Select
@@ -165,7 +184,7 @@ joined[0]
 
 A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through ObsPy, `seis.spool(obspy.read(path))`, or through DASCore, where it is installed: `seis.spool(dascore.spool(path))`.
 
-A continuous recording in a miniSEED file is one patch, as it is one trace in ObsPy: records join where the next one starts within half a sample of where the last one ends. A gap or a longer overlap starts a new patch. Records out of order join in order of time, where ObsPy starts a trace. Where `mseed_encoding` or `mseed_record_length` changes within a recording, the patch has no such attr. Records of different sampling rates do not join, however close the rates. Where two windows of one recording overlap and their records start together, these records stay patches of their own.
+The stations of one network in a miniSEED file share a patch for each location and channel code, where their records cover the same times; a station with a gap has patches of its own. Each continuous recording is one row of one patch, as it is one trace in ObsPy: records join where the next one starts within half a sample of where the last one ends. A gap or a longer overlap starts a new patch. Records out of order join in order of time, where ObsPy starts a trace. Where `mseed_encoding` or `mseed_record_length` changes within a recording, the patch has no such attr. Records of different sampling rates do not join, however close the rates. Where two windows of one recording overlap and their records start together, these records stay patches of their own.
 
 The patch has the start of the first record and the step between samples that the file states, as in ObsPy. Where the digitizer's clock drifts, later labels are off by the drift: one that runs 1 ppm fast or slow is 86 ms off after a day. The next file starts at its own recorded time, so days of such a clock meet with a small gap or overlap.
 

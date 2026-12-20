@@ -11,7 +11,7 @@ import obspy
 
 import seis
 
-raw = seis.spool(obspy.read())    # ObsPy's example record
+raw = seis.spool(obspy.read())    # ObsPy's example record, a patch for each trace
 inv = obspy.read_inventory()      # and its inventory
 out = raw.remove_response(inv, output="VEL", water_level=60)
 for patch in out:
@@ -32,7 +32,7 @@ partial = inv.select(channel="EH[ZN]")  # an inventory that lacks a channel
 
 
 def has_response(patch):
-    """Whether the inventory has a response of the patch's one channel at its start."""
+    """Whether the inventory has a response of the one channel of `patch` at its start."""
     codes = [patch.get_array(name)[0].as_py()
              for name in ("network", "station", "location", "seed_channel")]
     start = obspy.UTCDateTime(str(patch.get_array("time")[0]))
@@ -40,12 +40,12 @@ def has_response(patch):
     return any(cha.response is not None for net in found for sta in net for cha in sta)
 
 
-kept = seis.Spool(patch for patch in raw if has_response(patch))
-print(f"{len(raw) - len(kept)} of {len(raw)} records left out")
+# A patch of a file can hold several channels: one patch for each
+single = [patch.select(channel=(k, k)) for patch in raw for k in patch.get_array("channel")]
+kept = seis.Spool(patch for patch in single if has_response(patch))
+print(f"{len(single) - len(kept)} of {len(single)} records left out")
 out = kept.remove_response(partial, output="VEL", water_level=60)
 ```
-
-This takes a patch for each channel, as the spool of a stream has. For a patch of several, ask for each channel, `has_response(patch.select(seed_channel="EHZ"))`, and select those that have one, `patch.select(seed_channel=["EHZ", "EHN"])`.
 
 ## Read StationXML
 

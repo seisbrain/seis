@@ -556,7 +556,7 @@ def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> Non
     if n_absent:
         # Last: the station list ends the message.
         where = _warn.warning_message(
-            "without a trace of the picked channel in the stream",
+            "without a trace of the picked channel in the waveforms",
             stations,
             noun="station(s)",
         )

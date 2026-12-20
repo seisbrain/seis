@@ -159,7 +159,7 @@ def _measure(method, reference, current, zero_lag, params) -> pd.DataFrame:
     table = {
         "seed_id": pd.array(lanes.ids, dtype="str"),
         "starttime": np.where(
-            lanes.lag, np.datetime64("NaT"), lanes.start.view("datetime64[ns]")
+            lanes.lag, np.datetime64("NaT", "ns"), lanes.start.view("datetime64[ns]")
         ),
     }
     for name in _COLUMNS[method]:

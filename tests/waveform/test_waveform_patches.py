@@ -394,36 +394,39 @@ class TestThroughObsPy:
             assert "window" not in patch.to_obspy()[1].stats
 
 
+CHANGES = (0.002, -0.001, 0.003)
+
+
+@pytest.fixture(scope="module")
+def correlated() -> tuple[seis.Patch, seis.Patch]:
+    """Records of an impulse at station A, and at others of what the ground
+    between makes of it, correlated with A: the reference, and stations
+    whose ground has changed."""
+    reference, current = examples.make_dvv_pair(
+        dvv=CHANGES, correlation=True, noise=0.05
+    )
+    npts = len(reference.data)
+    impulse = np.zeros(npts)
+    impulse[npts // 2] = 1.0
+
+    def correlate(*records):
+        patch = seis.Patch(
+            np.stack([impulse, *records]),
+            {
+                "time": seis.get_coord(start="2024-01-01", step=0.05, shape=npts),
+                "channel": np.arange(len(records) + 1),
+                "station": ("channel", list("ABCD"[: len(records) + 1])),
+            },
+            ("channel", "time"),
+            {"network": "XX"},
+        )
+        return patch.correlate(channel=0).select(channel=(1, None), samples=True)
+
+    return correlate(reference.data), correlate(*(tr.data for tr in current))
+
+
 class TestLags:
     """Patches whose samples are at lags: zero lag is where the label is 0."""
-
-    TRUTH = (0.002, -0.001, 0.003)
-
-    @pytest.fixture(scope="class")
-    def correlated(self) -> tuple[seis.Patch, seis.Patch]:
-        """Records of an impulse at station A, and at others of what the ground
-        between makes of it, correlated with A: the reference, and stations
-        whose ground has changed."""
-        reference, current = examples.make_dvv_pair(
-            dvv=self.TRUTH, correlation=True, noise=0.05
-        )
-        npts = len(reference.data)
-        impulse = np.zeros(npts)
-        impulse[npts // 2] = 1.0
-
-        def correlate(*records):
-            patch = seis.Patch(
-                np.stack([impulse, *records]),
-                {
-                    "time": seis.get_coord(start="2024-01-01", step=0.05, shape=npts),
-                    "station": ("channel", list("ABCD"[: len(records) + 1])),
-                    "network": ((), "XX"),
-                },
-                ("channel", "time"),
-            )
-            return patch.correlate(channel=0).select(channel=(1, None), samples=True)
-
-        return correlate(reference.data), correlate(*(tr.data for tr in current))
 
     @staticmethod
     def at_times(patch) -> seis.Patch:
@@ -431,9 +434,9 @@ class TestLags:
         coords = {
             "time": patch.get_coord("lag_time").values + np.datetime64(0, "ns"),
             "station": ("channel", patch.get_array("station")),
-            "network": ((), "XX"),
         }
-        return seis.Patch(patch.data[..., 0], coords, ("channel", "time"))
+        dims, attrs = ("channel", "time"), {"network": "XX"}
+        return seis.Patch(patch.data[..., 0], coords, dims, attrs)
 
     @staticmethod
     def labelled(patch, labels, units=None, dims=("channel", "time")) -> seis.Patch:
@@ -449,7 +452,7 @@ class TestLags:
         times, with zero lag given."""
         function = getattr(wf, method)
         got = function(*correlated, **SIDES, **params)
-        np.testing.assert_allclose(got["dvv"], self.TRUTH, atol=6e-4)
+        np.testing.assert_allclose(got["dvv"], CHANGES, atol=6e-4)
         assert got["seed_id"].tolist() == ["XX.B..", "XX.C..", "XX.D.."]
         assert got["starttime"].dtype == "datetime64[ns]"
         assert got["starttime"].isna().all()
@@ -468,17 +471,18 @@ class TestLags:
         lags = current.get_coord("lag_time").values
         seconds = lags / np.timedelta64(1, "s")
         columns = ["dvv", "dvv_error", "cc", "status"]
-        for labels, units in (
-            (lags, None),
-            (seconds, None),
-            (seconds, "s"),
-            (seconds.astype("f4"), None),
+        # (a float32 spacing is known to 1e-8 of it: a sample less in the window)
+        for labels, units, atol in (
+            (lags, None, 0.0),
+            (seconds, None, 0.0),
+            (seconds, "s", 0.0),
+            (seconds.astype("f4"), None, 2e-6),
         ):
             first = self.labelled(reference, labels, units)
             given = self.labelled(current, labels, units)
             for other in (given, given.transpose("time", "channel")):
                 got = self.measure(first, other)
-                np.testing.assert_allclose(got[columns], want[columns], rtol=1e-6)
+                np.testing.assert_allclose(got[columns], want[columns], 0.0, atol)
         flipped = current.transpose("source_channel", "lag_time", "channel")
         same(self.measure(reference, flipped), want)
         each = [current.select(channel=(k, k + 1), samples=True) for k in range(3)]
@@ -551,7 +555,10 @@ class TestLags:
     def test_several_sources(self, correlated):
         patch = seis.Patch(
             np.random.default_rng(0).normal(size=(3, 500)),
-            {"time": seis.get_coord(start="2024-01-01", step=0.05, shape=500)},
+            {
+                "time": seis.get_coord(start="2024-01-01", step=0.05, shape=500),
+                "channel": np.arange(3),
+            },
             ("channel", "time"),
         )
         lags = patch.correlate(channel=None)

@@ -107,10 +107,7 @@ def _warn_cycle_skipping(out: dict) -> None:
 
 def _start_lag(zero_lag, npts: int, sampling_rate: float) -> float:
     """The lag of a trace's first sample, from ``zero_lag``."""
-    if not (np.isfinite(sampling_rate) and sampling_rate > 0):
-        raise ValueError(
-            f"the reference's sampling rate must be positive, not {sampling_rate}"
-        )
+    assert 0 < sampling_rate < np.inf, sampling_rate  # what a lane has
     if isinstance(zero_lag, str):
         if zero_lag != "center":
             raise ValueError(

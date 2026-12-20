@@ -17,10 +17,10 @@ use dasrust_core::error::Error;
 use dasrust_core::io::kernels::mseed;
 use dasrust_core::io::write::Codes;
 use dasrust_core::manager::build::{Form, Input, get_coord_manager};
-use dasrust_core::units;
 use dasrust_core::values::dtype::CoordDType;
 use dasrust_core::values::exact::{shortest_decimal, simplest_between};
 use dasrust_core::values::{Column, DType, Frac, Store};
+use dasrust_core::{pool, units};
 
 pub(super) use dasrust_core::coords::build::Step;
 pub(super) use dasrust_core::coords::exact_grid::ExactGrid;
@@ -267,6 +267,15 @@ pub(super) fn column(coord: &Coord) -> Result<(Column, Option<bool>)> {
     Ok((column.clone(), None))
 }
 
+/// The dtype of the labels that `column` gives of a coordinate, as numpy
+/// spells it; None for text.
+pub(super) fn descr(coord: &Coord) -> Option<String> {
+    Some(match coord.numeric()?.dtype.dtype {
+        DType::Time(unit) => DType::ns(unit.delta).descr(false),
+        ref dtype => dtype.descr(false),
+    })
+}
+
 /// Where a column's labels lie: the address of the first, the bytes
 /// between one and the next, and the numpy dtype (its `str`) of their
 /// bytes.
@@ -276,4 +285,16 @@ pub(super) fn memory(column: &Column) -> (*const c_void, isize, String) {
     let (buffer, start, stride) = column.layout();
     let first = buffer.bytes().as_ptr().wrapping_add(start * item);
     (first.cast(), stride * item as isize, dtype.descr(false))
+}
+
+/// `f` of each item, in order, one item a task on the engine's threads:
+/// where they are enough to keep every thread busy, each on its thread
+/// alone, which would start others while it waits on parts of its own, and
+/// hold the samples of all of them.
+pub(super) fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {
+    let alone = items.len() >= pool::threads();
+    pool::each(items.len(), |k| match alone {
+        true => pool::alone(|| f(&items[k])),
+        false => f(&items[k]),
+    })
 }

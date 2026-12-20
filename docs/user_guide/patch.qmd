@@ -173,6 +173,17 @@ Files are not joined with one another; `chunk(time=None)` does that. It joins pa
 
 Files of many stations join in one call: each channel, told by its network, station, location and channel codes, joins with its own next piece of the same sampling rate, also where the next file holds other channels or one of them has a gap. Channels that go on together stay one patch. Data without codes, such as most DAS recordings, join as DASCore's do, also where the sampling rates differ by up to 5 %.
 
+### Process every patch
+
+A spool has the processing methods of a patch, `tr` and `remove_response` among them. Each is applied to every patch by itself, several at once:
+
+```{python}
+band = spool.chunk(time=None).detrend("time").pass_filter(time=(1.0, 10.0))
+print(band)
+```
+
+Join files that follow one another first, as here: otherwise each file is detrended and filtered alone, with the effects of its own ends. Where the files are more than the memory holds, work on one patch at a time, `for patch in spool:`, since a spool of files does not keep the samples it has read.
+
 ## Write files
 
 ```{python}
@@ -182,6 +193,17 @@ one.write(folder / "anmo.mseed", "MSEED", record_length=512)
 ```
 
 A file holds the samples, the times and the codes of the channels, nothing else of the patch. What the format cannot hold as it is, such as a time between two microseconds in miniSEED 2, stops with an error that says so, unless you round it (`round_times=True`). SAC holds one channel a file: `patch.write("folder", "SAC")` writes one for each channel into a folder that is there, where the next record of a channel replaces it.
+
+A spool written to a folder has a file for each patch. The patches are written a few at a time, as the memory allows. What cannot be written, as a file that cannot be read, is left out and listed in one warning at the end, and no file is written over.
+
+```{python}
+days = seis.spool(sorted(folder.glob("[ab].mseed"))).detrend("time")
+name = "{station}/{time_min:%Y.%j.%H%M%S}.mseed"
+days.write(folder / "archive", "MSEED", name=name)
+sorted(str(path.relative_to(folder)) for path in folder.glob("archive/*/*"))
+```
+
+`name` takes the codes, `time_min`, `time_max`, the attrs and the `index` of a patch, or is a function that gets the patch. Without it, names are like `IU.ANMO.00.BHZ__2024-01-01T00-00-00.mseed`.
 
 ## Convert
 

@@ -1735,7 +1735,6 @@ dependencies = [
  "proptest",
  "rayon",
  "realfft",
- "seis-testsupport",
  "thiserror",
 ]
 

@@ -276,6 +276,7 @@ fn what_is_not_kept_is_not_checked() {
         r#"<DataAvailability><Span end="b"/></DataAvailability>"#,
         "<Equipment><CalibrationDate>x</CalibrationDate></Equipment>",
         "<TotalNumberChannels>-1</TotalNumberChannels><WaterLevel>x</WaterLevel>",
+        r#"<x:a xmlns:x="u"><x:b><!--c--><?p?><b xmlns=""/></x:b></x:a>"#,
     ] {
         assert_eq!(ok(&sta(inner)).stations.len(), 1, "{inner}");
     }
@@ -366,10 +367,6 @@ fn invalid_as_obspy_raises() {
 #[test]
 fn unsupported_left_to_obspy() {
     let unsupported = [
-        net(r#"<x:a xmlns:x="u"><x:b><!--c--></x:b></x:a>"#),
-        net(r#"<x:a xmlns:x="u"><?p?></x:a>"#),
-        net(r#"<x:a xmlns:x="u"><b xmlns=""/></x:a>"#),
-        net(r#"<a xmlns=""><!--c--></a>"#),
         sta("").replace("<Latitude>1</Latitude>", "<Latitude>x</Latitude>"),
         sta("").replace("<Latitude>1</Latitude>", "<Latitude>nan</Latitude>"),
         sta("").replace("<Latitude>1</Latitude>", "<Latitude/>"),

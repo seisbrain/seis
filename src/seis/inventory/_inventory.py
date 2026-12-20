@@ -269,7 +269,7 @@ class Response(_Immutable):
             names=[self.seed_id],
             **stages,
         )
-        if str(output).upper() != "DEF" and not res["ground_motion"][0]:
+        if output.upper() != "DEF" and not res["ground_motion"][0]:
             raise ValueError(
                 f"{self.seed_id}: no response to {output}: the first stage used does "
                 "not take ground motion; use output='DEF' for its own input units"
@@ -598,8 +598,8 @@ class Inventory(_Immutable):
 
     def _find(self, seed_ids: list[str], times=None) -> tuple[np.ndarray, np.ndarray]:
         """The channels of these ids (``times``, us: those open at the time of
-        their id, as their station and network are): their rows, and the
-        places of their ids, which do not decrease."""
+        their id): their rows, and the places of their ids, which do not
+        decrease."""
         contents, kept = self._contents, self._kept[2]
         found = contents.doc.lookup(seed_ids)
         rows = found["channels"]
@@ -610,9 +610,7 @@ class Inventory(_Immutable):
         rows, which = rows[use], which[use]
         if times is not None:
             at = np.asarray(times, dtype=np.int64)[which]
-            is_open = np.ones(len(rows), dtype=bool)
-            for kind, of in zip(_KINDS, self._above(rows), strict=True):
-                is_open &= self._is_open(kind, of, at)
+            is_open = self._is_open("channels", rows, at)
             rows, which = rows[is_open], which[is_open]
         return rows, which
 
@@ -647,8 +645,8 @@ class Inventory(_Immutable):
         seed_id : str
             ``network.station.location.channel``.
         time : time, optional
-            The time (UTC), in an epoch as for `select()`; needed if the
-            channel was moved.
+            A time (UTC) in the channel's epoch, as for `select()`; needed if
+            the channel was moved.
 
         Returns
         -------
@@ -679,8 +677,8 @@ class Inventory(_Immutable):
         seed_id : str
             ``network.station.location.channel``.
         time : time, optional
-            The time (UTC), in an epoch as for `select()`; needed if the
-            channel has several epochs with a response.
+            A time (UTC) in the channel's epoch, as for `select()`; needed if
+            the channel has several epochs with a response.
 
         Returns
         -------

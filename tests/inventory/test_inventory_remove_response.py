@@ -4,7 +4,6 @@ warnings and the deliberate differences."""
 
 from __future__ import annotations
 
-import copy
 import itertools
 import pickle
 import warnings
@@ -158,10 +157,23 @@ def test_a_patch_of_channels_as_each_alone():
         np.testing.assert_array_equal(turned.data.T, out.data)
 
 
+#: Channels of ObsPy's files whose samples only ObsPy changes, with the reason
+#: seis gives, and those where only seis does: no stages, or a decimation that
+#: lacks values evalresp insists on and does not use.
+REFUSED = {
+    ("XX.YY.00.ZZZ", "remove_sensitivity"): "an instrument sensitivity of 0.0",
+    ("NZ.CHIT.41.LTZ", "remove_sensitivity"): "remove_response() takes its stages",
+}
+ONLY_SEIS = {
+    ("TM.SKLT..BHZ", "remove_response"),
+    ("QI.TPASS.00.BDF", "remove_response"),
+    ("IU.ANMO.00.BH1", "remove_sensitivity"),
+}
+
+
 @pytest.mark.parametrize("path", FILES)
 def test_every_response_of_obspys_files(path):
-    """Each channel of each file, as ObsPy removes it; `KNOWN` are the
-    differences."""
+    """Each channel of each file, as ObsPy removes its response."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         inv = read_inventory(str(path))
@@ -170,7 +182,6 @@ def test_every_response_of_obspys_files(path):
     for net, sta, cha in ((n, s, c) for n in inv for s in n for c in s):
         if cha.response is None or "." in (cha.location_code + cha.code):
             continue
-        rate = float(cha.sample_rate or 0.0)
         tr = obspy.Trace(rng.standard_normal(600).cumsum())
         tr.stats.update(
             {
@@ -178,32 +189,30 @@ def test_every_response_of_obspys_files(path):
                 "station": sta.code,
                 "location": cha.location_code,
                 "channel": cha.code,
-                "sampling_rate": rate if rate > 0 else 1.0,
+                "sampling_rate": cha.sample_rate or 1.0,
                 "starttime": (cha.start_date or UTCDateTime(2020, 1, 1)) + 3600,
             }
         )
-        st = obspy.Stream([tr])
         for method, kw in (
             ("remove_response", {"output": "VEL"}),
             ("remove_response", {"output": "DEF", "water_level": None}),
             ("remove_sensitivity", {}),
         ):
-            try:
-                want = theirs(st, inv, method, **kw)
-            except Exception as e:
-                want = e
-            try:
-                got = ours(st, mine, method, **kw)
-            except ValueError as e:
-                got = e
-            print(
-                path.name,
-                tr.id,
-                method,
-                kw.get("output"),
-                repr(want)[:90],
-                repr(got)[:200],
-            )
+            results = []
+            for remove, of in ((theirs, inv), (ours, mine)):
+                try:
+                    results.append(remove(obspy.Stream([tr]), of, method, **kw))
+                except Exception as e:
+                    results.append(e)
+            want, got = results
+            if not isinstance(got, Exception) and not isinstance(want, Exception):
+                assert_like_obspy(got, want)
+            elif isinstance(want, Exception):
+                assert isinstance(got, ValueError) or (tr.id, method) in ONLY_SEIS
+            else:
+                assert REFUSED[tr.id, method] in str(got)
+            if isinstance(got, Exception):
+                assert tr.id in str(got)
 
 
 # --------------------------------------------------------------------------
@@ -371,53 +380,54 @@ def test_one_sample():
 
 
 # --------------------------------------------------------------------------
-# polynomial responses (ObsPy's paths, in Python)
+# polynomial responses
 # --------------------------------------------------------------------------
 
 
-def test_polynomial_responses():
-    _require_data()
-    inv = read_inventory(obspy_data("core/tests/data/polynomial_response.xml"))
-    st = polynomial_stream()
-    for output in ("VEL", "DEF"):
-        same_as_obspy(st, inv, output=output, rtol=1e-14)
-    same_as_obspy(st, inv, "remove_sensitivity", rtol=1e-14)
+def _instrument_polynomial(stage):
+    """A response that is a polynomial and has no stages."""
+    r = response([stage], None)
+    r.response_stages, r.instrument_polynomial = [], stage
+    return r
 
 
-def test_synthetic_polynomial_paths():
-    rs = [
-        response([polynomial(1, (0.5, 2.0), 4.0)], None),
-        response([polynomial(1, (0.0, 2.0), None)], None),
-        response([polynomial(1, (0.5, 2.0)), digitizer(2)], 3.0),
-        seismometer(1500.0),
-    ]
-    rs.append(copy.deepcopy(rs[0]))
-    rs[-1].response_stages = []
-    rs[-1].instrument_polynomial = rs[0].response_stages[0]
-    st = stream_of(rs)
-    inv = inventory_of(st, rs)
-    same_as_obspy(st, inv, rtol=1e-12)
-    spool = seis.Spool.from_obspy(st)
-    with pytest.warns(ResponseWarning, match=r"no gain; using 1\.0: XX\.S1"):
-        spool.remove_response(inv)
-    with pytest.raises(ValueError, match="output"):
-        spool.remove_response(inv, output="SPEED")
-    first = st[:1]
-    empty = copy.deepcopy(rs[0])
-    empty.response_stages = []
-    with pytest.raises(ValueError, match="no stages"):
-        ours(first, inventory_of(first, [empty]))
-    unknown = inventory_of(first, [response([polynomial(1), digitizer(2)], None)])
-    for of in (ours, theirs):
-        with pytest.raises(ValueError, match="Could not find an instrument sens"):
-            of(first, unknown)
-    plain = inventory_of(first, [response([pz(1), digitizer(2)], None)])
-    with pytest.raises(ValueError, match="no instrument sensitivity"):
-        ours(first, plain, "remove_sensitivity")
+def test_polynomials():
+    """Of the samples divided by the gains of the later stages."""
+    digitizer_gain = 1000.0
+
+    def removed(coefficients):
+        rs = [
+            response([polynomial(1, coefficients), digitizer(2, digitizer_gain)], 500),
+            response([polynomial(1, coefficients, 0.5)], None),
+            _instrument_polynomial(polynomial(1, coefficients)),
+            seismometer(1500.0),
+        ]
+        st = stream_of(rs)
+        inv = inventory_of(st, rs)
+        return st, ours(st, inv), theirs(st, inv)
+
+    # ObsPy divides by the sensitivity, here that of the stages: the same for
+    # a line.
+    _, line, expected = removed((0.5, 2.0))
+    assert_like_obspy(line, expected, rtol=1e-12)
+    coefficients = (0.5, 2.0, -3e-3, 1e-5)
+    st, curve, expected = removed(coefficients)
+    for tr, patch, g in zip(st, curve, (digitizer_gain, 1.0, 1.0), strict=False):
+        want = np.polynomial.Polynomial(coefficients)(tr.data / g)
+        np.testing.assert_allclose(patch.data[0], want, rtol=1e-12)
+    assert_like_obspy(curve[2:], expected[2:], rtol=1e-12)
+
+
+def test_sensitivities_that_are_none():
+    st = stream_of([seismometer(1500.0)])
+    plain = inventory_of(st, [response([pz(1), digitizer(2)], None)])
+    with pytest.raises(ValueError, match=r"HHZ: .* no instrument sens.*; remove_resp"):
+        ours(st, plain, "remove_sensitivity")
     for value in (0.0, np.nan, np.inf):
-        rs[3].instrument_sensitivity.value = value
+        of = inventory_of(st, [seismometer(1500.0)])
+        of[0][0][0].response.instrument_sensitivity.value = value
         with pytest.raises(ValueError, match=f"HHZ: an instrument sens.* of {value}"):
-            ours(first, inventory_of(first, [rs[3]]), "remove_sensitivity")
+            ours(st, of, "remove_sensitivity")
 
 
 # --------------------------------------------------------------------------

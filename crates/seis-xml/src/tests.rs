@@ -130,14 +130,6 @@ fn skipping_checks_elements_or_only_their_tags() {
     assert!(x.skip_raw(&a).is_ok());
     let (mut x, a) = open("<a xmlns='urn:own'><p:b/></a>");
     assert_eq!(x.skip(&a).unwrap_err().kind, Kind::Malformed);
-    // A comment or an element without a namespace in an extension.
-    for text in [
-        "<p:a xmlns:p='u'><!-- c --></p:a>",
-        "<p:a xmlns:p='u'><b/></p:a>",
-    ] {
-        let (mut x, a) = open(text);
-        assert_eq!(x.skip(&a).unwrap_err().kind, Kind::Unsupported);
-    }
 }
 
 #[test]

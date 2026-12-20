@@ -34,6 +34,7 @@ from obspy.core.inventory.response import (
     PolesZerosResponseStage,
     Response,
     ResponseListResponseStage,
+    ResponseStage,
 )
 
 from seis.warnings import ResponseWarning
@@ -87,7 +88,7 @@ def _listed_band(stages: list, freqs: np.ndarray) -> np.ndarray | None:
 
 
 #: Units of no ground motion in ObsPy's files.
-OTHER_UNITS = {"PA", "V", "C", "K", "COUNTS", "T", ""}
+OTHER_UNITS = {"PA", "KPA", "V", "C", "K", "COUNTS", "T", ""}
 
 #: Units of length evalresp does not know, and their size (m).
 SCALED: dict[str, float] = {}
@@ -391,6 +392,11 @@ def test_gain_rules_match_evalresp(name, r):
     for output in ("DEF", "VEL", "DISP", "ACC"):
         ref = evalresp(r, F, output=output)
         assert not isinstance(ref, Exception), (name, output, ref)
+        if output != "DEF" and not _first(r).input_units:
+            # (evalresp takes it for velocity)
+            with pytest.raises(ValueError, match="does not take ground motion"):
+                spectrum(r, F, output=output)
+            continue
         assert spectrum_error(spectrum(r, F, output=output), ref) < TOL, (name, output)
     for s in r.response_stages:
         q = s.stage_sequence_number
@@ -430,10 +436,10 @@ def test_digital_stages_without_a_decimation():
     r = response([pz(1), digitizer(2), bare], 7.0)
     ref = evalresp(r, F, output="VEL")
     assert spectrum_error(spectrum(r, F), ref) < TOL
-    bare.input_units = "M/S"
+    bare.input_units, bare.stage_sequence_number = "M/S", 1
     r = response([bare], None)
     assert not isinstance(evalresp(r, F, output="VEL"), Exception)
-    with pytest.raises(ValueError, match="stage 3: no stage gives a sampling rate"):
+    with pytest.raises(ValueError, match="stage 1: no stage gives a sampling rate"):
         spectrum(r, F)
 
 
@@ -441,9 +447,7 @@ def _lenient_cases() -> dict:
     """``(rejected, accepted)``: responses evalresp's consistency checks
     reject, and the same responses made consistent, which evalresp
     evaluates as seis evaluates the first."""
-    decimated_gain = gain(3, 2.0, units=("COUNTS", "COUNTS"))
-    for k, v in dec().items():
-        setattr(decimated_gain, k, v)
+    decimated_gain = ResponseStage(3, 2.0, 1.0, "COUNTS", "COUNTS", **dec())
     pairs = {
         "a gain-only stage between": (
             [pz(1), gain(2), fir(3)],
@@ -623,7 +627,7 @@ def test_bad_arguments():
     assert r.spectrum([]).shape == (0,)
     with pytest.raises(ValueError, match="one-dimensional"):
         r.spectrum([[1.0]])
-    with pytest.raises(ValueError, match="must be a str"):
+    with pytest.raises(TypeError, match="output"):
         r.spectrum(F, output=3)
     with pytest.raises(ValueError, match="output"):
         r.spectrum(F, output="SPEED")

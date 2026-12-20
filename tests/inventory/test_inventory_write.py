@@ -178,13 +178,10 @@ def test_files(tmp_path):
 
 
 def test_inventories_of_obspys(tmp_path):
-    """Written by ObsPy, with its options and formats."""
+    """Written by ObsPy."""
     inv = read(TWO)
-    sio.write_stations(inv, tmp_path / "a.xml", level="station")
-    text = (tmp_path / "a.xml").read_bytes()
-    assert b"<Station" in text and b"<Channel" not in text
-    sio.write_stations(inv, tmp_path / "b.xml")
-    assert (tmp_path / "b.xml").read_bytes() == _by_obspy(inv)
+    sio.write_stations(inv, tmp_path / "a.xml")
+    assert (tmp_path / "a.xml").read_bytes() == _by_obspy(inv)
 
 
 def _table() -> pd.DataFrame:

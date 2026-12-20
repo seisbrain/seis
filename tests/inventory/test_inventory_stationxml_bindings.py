@@ -81,7 +81,7 @@ def test_columns_and_results_are_moved_out_of_rust():
         for k, v in part.items()
         if isinstance(v, np.ndarray)
     ]
-    assert len(numeric) == 18 and all(moved(a) for a in numeric)
+    assert len(numeric) == 17 and all(moved(a) for a in numeric)
     res = doc.lookup(["XX.AAA.00.HHZ"])
     assert all(moved(a) for a in res.values())
     resp = doc.response_columns(np.array([0, 1]))
@@ -118,11 +118,11 @@ def test_bad_arguments(call, match):
         call(parsed(example()))
 
 
-def test_columns_need_resolved_dates():
+def test_lookups_need_resolved_dates():
     doc = sx.parse(document(network("A", station("S", channel(start="2010-001")))))
     assert doc.time_texts() == ["2010-001"]
     with pytest.raises(ValueError, match="not resolved"):
-        doc.columns()
+        doc.lookup(["A.S..HHZ"])
     doc.resolve_times([None])
     assert doc.columns()["channels"]["start"] == [None]
 

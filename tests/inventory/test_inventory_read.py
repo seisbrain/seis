@@ -454,6 +454,8 @@ def test_generated_documents(data):
         if want is not None:
             assert_same_channels(inv, want)
         for seed_id in {".".join(row) for row in inv.channels.iloc[:, :4].values}:
+            if seed_id.count(".") != 3:
+                continue  # (a code with a point)
             try:
                 inv.get_response(seed_id).spectrum([1.0], output="DEF")
             except ValueError as e:

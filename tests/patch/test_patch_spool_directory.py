@@ -200,8 +200,6 @@ class TestOpenings:
     What asks for no samples opens the first file of each set of stations, so
     the others are taken away for it."""
 
-    CODES = {"network": "BW", "channel": "EHZ", "sampling_rate": 100.0}
-
     @pytest.fixture(params=[False, True], ids=["alike", "a station is missing"])
     def days(self, request, tmp_path):
         """The folder, the files to keep, and the responses."""
@@ -211,7 +209,8 @@ class TestOpenings:
         start = obspy.UTCDateTime(2009, 8, 24)
         for n in range(50):
             alone = request.param and n % 10 == 9
-            header = {**self.CODES, "starttime": start + 2 * n}
+            header = {"network": "BW", "sampling_rate": 100.0}
+            header["starttime"] = start + 2 * n
             traces = [
                 obspy.Trace(
                     rng.integers(-999, 999, 200, dtype=np.int32),

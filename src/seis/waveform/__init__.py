@@ -22,6 +22,10 @@ the shifts that line them up (`cluster_arrays()` for arrays);
 `trim_to()` cuts each trace to a window around its pick or its lined-up
 reference time from a clustering.
 
+`rotate()` turns the components of each station: north and east into
+radial and transverse, and back, or those of any orientation into up, north
+and east.
+
 `stretching()`, `mwcs()`, `wcc()` and `dtw()` measure the relative
 velocity change (dv/v) of current waveforms against a reference (coda
 wave interferometry on repeating-event codas or noise correlation
@@ -42,6 +46,7 @@ from seis.waveform._dvv import (
     wcc,
     wcc_arrays,
 )
+from seis.waveform._rotate import rotate
 from seis.waveform._window import (
     CLUSTER_DEFAULTS,
     CLUSTER_LIMITS,
@@ -88,6 +93,7 @@ __all__ = [
     "mwcs",
     "mwcs_arrays",
     "read",
+    "rotate",
     "stretching",
     "stretching_arrays",
     "to_obspy",

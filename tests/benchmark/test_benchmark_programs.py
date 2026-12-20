@@ -24,7 +24,7 @@ def program(name):
 
 #: A small size of each program's cases, and smaller module constants.
 SMALL = {
-    "waveform": (1, {"NPTS": 5000}),
+    "waveform": (2, {"NPTS": 5000}),
     "inventory": (2, {"NPTS": 6000}),
     "xcorr": (10, {}),
     "cluster": (5, {}),

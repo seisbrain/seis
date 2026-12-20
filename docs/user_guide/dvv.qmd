@@ -23,7 +23,7 @@ stretched = wf.stretching(reference, current, freqmin=0.5, freqmax=2.0, max_dvv=
 stretched
 ```
 
-Each method returns one row per current trace and takes the same lag window:
+Each method returns one row per current waveform and takes the same lag window:
 
 ```{python}
 import pandas as pd
@@ -40,16 +40,18 @@ pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth)
 
 | Keyword | Meaning |
 |---|---|
-| `zero_lag` | where zero lag is in each trace: seconds after its start (default 0, a coda cut at its origin time), or `"center"` for a correlation function |
+| `zero_lag` | where zero lag is in each waveform: seconds after its start (default 0, a coda cut at its origin time), or `"center"` for a correlation function. Not for a patch of lags, whose labels say it |
 | `lag_window` | `(min_lag, max_lag)` in seconds: the coda after the direct waves and before the noise |
 | `side` | `"causal"` (default), `"acausal"`, or `"both"` sides of a correlation function |
 | `max_dvv` | the largest change you expect (default 0.1; WCC: from the data, below): the stretching search; MWCS's and WCC's per-window delays, within `max_dvv` times each window's lag; DTW's shifts, within `max_dvv` times the largest lag |
 
 : Lag keywords {tbl-colwidths="[18,82]"}
 
-The reference and the current traces must have the same sampling rate and number of samples. A trace that does not keeps its row with NaN and a `status` (`wf.DVV_STATUS`), and one `DvvFailedWarning` counts them. A trace with gaps is split at them and has a row for each part, so fill its gaps or leave it out where the rows have to match the traces.
+The reference (one channel) and the current waveforms are a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or anything else `seis.spool()` reads, such as ObsPy traces. The rows are in the order of the spool, and of the channels in each patch. The column `patch` is the place of each row's patch in `current`, which tells channels without codes (`seed_id` `...`) apart.
 
-The reference and the current traces can also be a `seis.Patch`, a `seis.Spool` or the path of a file, such as a miniSEED file. The rows are in the order of the spool, and of the channels in each patch; channels without codes have the `seed_id` `...` and are told apart by their place.
+All must have the same sampling rate and number of samples (and patches of lags the same first lag). A waveform that does not keeps its row with NaN and a `status` (`wf.DVV_STATUS`), and one `DvvFailedWarning` counts them. An ObsPy trace with gaps is split at them and has a row for each part, all with the place of the trace.
+
+Correlation functions that `patch.correlate` made go straight in, without `zero_lag`: zero lag is where the label of `lag_time` is 0. Correlate with one source, or select one: `lags.select(source_channel=(0, 1), samples=True)` takes the first. A patch with a `time` of seconds or time differences instead of dates is read the same way. The `starttime` of these rows is NaT; the column `patch` joins them to dates of your own: `table["date"] = days[table["patch"]]` for an array `days` with one date for each patch. A correlation of the source with itself has a row too; leave it out with `select` first.
 
 ## Choose a method
 
@@ -71,9 +73,10 @@ The `*_arrays` functions take numpy arrays and also return the per-window delays
 ```{python}
 import numpy as np
 
-data = np.array([tr.data for tr in current])
-rate = reference.stats.sampling_rate  # Hz
-out = wf.mwcs_arrays(reference.data, data, rate, start_lag=-80.0, window_length=10.0,
+first = reference.data[0]  # its one channel
+data = np.concatenate([patch.data for patch in current])  # a row for each
+rate = reference.tr.sampling_rate  # Hz
+out = wf.mwcs_arrays(first, data, rate, start_lag=-80.0, window_length=10.0,
                      freqmin=0.5, freqmax=2.0, lag_window=(10.0, 60.0), side="both")
 pd.DataFrame({"lag": out["window_lag"], "delay": out["delay"][0],
               "used": out["used"][0]}).round(4).head()
@@ -81,10 +84,10 @@ pd.DataFrame({"lag": out["window_lag"], "delay": out["delay"][0],
 
 WCC takes each window's correlation peak within `max_dvv` times its lag. Too wide a bound lets a window jump to a peak a whole period away (cycle skipping), which can flip the sign of dv/v at a high `cc`. By default WCC keeps each window's search within half a period of the reference's dominant frequency in that window, and a larger `max_dvv` raises `CycleSkippingWarning`. A window whose delay exceeds the bound is flagged `at_bound` and not fitted. The default is a rule of thumb, not a guarantee: a change larger than it can still come out with a wrong sign, so measure large changes with DTW, at earlier lags or at lower frequencies.
 
-Before stacking dv/v over days or station pairs, check each trace's windows: how many were fitted, their lowest coefficient, and how far the farthest lies off the fitted line (a skipped cycle puts a window about a period off):
+Before stacking dv/v over days or station pairs, check each waveform's windows: how many were fitted, their lowest coefficient, and how far the farthest lies off the fitted line (a skipped cycle puts a window about a period off):
 
 ```{python}
-out = wf.wcc_arrays(reference.data, data, rate, start_lag=-80.0, window_length=10.0,
+out = wf.wcc_arrays(first, data, rate, start_lag=-80.0, window_length=10.0,
                     lag_window=(10.0, 60.0), side="both")
 print(f"max_dvv {out['max_dvv']:.4f}")
 line = out["intercept"][:, None] - out["dvv"][:, None] * out["window_lag"]
@@ -98,4 +101,4 @@ pd.DataFrame({
 }).round(4)
 ```
 
-Drop or down-weight the traces with few fitted windows, a low coefficient or a window off the line, rather than weighting by `cc` alone.
+Drop or down-weight the waveforms with few fitted windows, a low coefficient or a window off the line, rather than weighting by `cc` alone.

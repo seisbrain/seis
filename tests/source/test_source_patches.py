@@ -370,14 +370,25 @@ def test_each_row_is_of_its_channel():
 
 
 def test_only_the_records_used_are_read(tmp_path):
-    """Of a file, the patches with a channel of a picked station are read."""
-    d, path = dataset(), tmp_path / "a.mseed"
+    """The patches with a channel of a picked station, and no other file."""
+    d, near, far = dataset(), tmp_path / "near.mseed", tmp_path / "far.mseed"
     other = [tr.replace_stats(station="FAR") for tr in d.stream]
-    obspy.Stream([*d.stream, *other]).write(path, "MSEED")
-    spool = seis.spool(path)
+    obspy.Stream(d.stream).write(near, "MSEED")
+    obspy.Stream(other).write(far, "MSEED")
+    spool = seis.spool([near, far])
+    far.unlink()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        source.spectra(d.catalog, spool)
-    for patch in spool:
-        stations = set(patch.get_array("station").to_pylist())
-        assert patch._raw.is_loaded == (stations != {"FAR"})
+        assert source.spectra(d.catalog, spool).spectrum.size
+    with pytest.raises((OSError, ValueError), match=r"far\.mseed"):
+        spool.load()
+
+
+def test_rows_join_to_patches():
+    """``patch`` is the place of each row's patch among those given."""
+    patches = three_rows()
+    for function in (source.peak_ground_motion, source.clipped_traces):
+        table = function(patches)
+        assert table["patch"].tolist() == [
+            k for k in range(len(patches)) for _ in "ZNE"
+        ]

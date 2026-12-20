@@ -365,7 +365,7 @@ dependencies = [
 [[package]]
 name = "dasrust"
 version = "0.0.1"
-source = "git+https://github.com/DASDAE/dasrust?rev=26965d780fd8851a6347c3f0202ba6c3c01f4175#26965d780fd8851a6347c3f0202ba6c3c01f4175"
+source = "git+https://github.com/DASDAE/dasrust?rev=826e44503bac65f7e9cd0b8e888b07400b3a5007#826e44503bac65f7e9cd0b8e888b07400b3a5007"
 dependencies = [
  "arrow-buffer",
  "dasrust-core 0.0.1 (git+https://github.com/DASDAE/dasrust?rev=26965d780fd8851a6347c3f0202ba6c3c01f4175)",
@@ -376,7 +376,7 @@ dependencies = [
 [[package]]
 name = "dasrust-core"
 version = "0.0.1"
-source = "git+https://github.com/DASDAE/dasrust?rev=26965d780fd8851a6347c3f0202ba6c3c01f4175#26965d780fd8851a6347c3f0202ba6c3c01f4175"
+source = "git+https://github.com/DASDAE/dasrust?rev=826e44503bac65f7e9cd0b8e888b07400b3a5007#826e44503bac65f7e9cd0b8e888b07400b3a5007"
 dependencies = [
  "arrow-array",
  "arrow-buffer",

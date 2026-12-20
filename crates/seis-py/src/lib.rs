@@ -61,6 +61,21 @@ fn limit_arena_reserve() {
     }
 }
 
+/// Gives the memory of freed blocks back to the system at once, for work
+/// that goes by the memory that is free: what each thread freed would
+/// otherwise count as used for a while.
+pub(crate) fn give_back_memory() {
+    #[cfg(not(target_os = "macos"))]
+    {
+        unsafe extern "C" {
+            fn mi_collect(force: bool);
+        }
+        // SAFETY: any thread may call it at any time; it frees nothing that
+        // is in use.
+        unsafe { mi_collect(true) };
+    }
+}
+
 mod common;
 mod dvv;
 mod greens;

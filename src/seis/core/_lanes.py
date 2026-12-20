@@ -15,7 +15,8 @@ from collections import Counter
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from functools import cached_property
-from typing import Any
+from itertools import chain
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -54,6 +55,20 @@ def equal_rates(rates: np.ndarray) -> np.ndarray:
     return out
 
 
+class Piece(NamedTuple):
+    """A stretch of a lane for `Lanes.pieces()`."""
+
+    lane: int
+    #: Its first sample, and how many.
+    first: int
+    count: int
+    #: New samples for them, the new channel code, and the lane and sample
+    #: whose times they have; None for the lane's own.
+    samples: np.ndarray | None = None
+    channel: str | None = None
+    timed: tuple[int, int] | None = None
+
+
 @contextmanager
 def _named(lanes: Lanes) -> Generator[None]:
     """A kernel's errors name one of ``lanes`` by its number: those raised
@@ -82,9 +97,11 @@ class Lanes:
     station: np.ndarray
     location: np.ndarray
     channel: np.ndarray
-    #: First and last sample (ns since 1970; the same without samples).
+    #: First and last sample (ns since 1970; the same without samples), and
+    #: whether they are lags (ns after zero lag; `lanes()`).
     start: np.ndarray
     end: np.ndarray
+    lag: np.ndarray
     #: Number of samples, and samples per second.
     npts: np.ndarray
     rate: np.ndarray
@@ -111,6 +128,13 @@ class Lanes:
         out = Lanes(columns, self._grids, self._source)
         out._blocks = self._blocks
         return out
+
+    @property
+    def place(self) -> np.ndarray:
+        """The place of the patch of each lane in the waveforms given (a patch
+        given twice is there once); of a part of a trace with gaps, that of
+        the trace."""
+        return self._source.places[self.patch]
 
     def used(self, chosen) -> tuple[Lanes, np.ndarray]:
         """The lanes that are ``chosen`` (positions, some more than once), each
@@ -140,8 +164,12 @@ class Lanes:
         the first of them: all its rows, or of a patch above `PART` those from
         the first to the last of the lanes here."""
         patch = self._source.spool[p]
-        dim = next((d for d in patch.dims if d != "time"), None)
-        first, last = 0, 1 if dim is None else patch.shape[patch.get_axis(dim)]
+        sizes = dict(zip(patch.dims, patch.shape, strict=True))
+        time = "time" if "time" in sizes else "lag_time"
+        npts = sizes.pop(time)
+        # (one label, as that of the source of correlations, is one row)
+        dim = next((d for d, n in sizes.items() if n != 1), None)
+        first, last = 0, sizes.get(dim, 1)
         if large := dim is not None and patch.size > PART:
             rows = self.row[self.patch == p]
             first, last = int(rows.min()), int(rows.max()) + 1
@@ -150,8 +178,8 @@ class Lanes:
         self._blocks.pop(p, None)  # (before more is read)
         if large:  # (the dimension may have the name of an argument)
             patch = Patch._of(patch._raw.select({dim: (first, last)}, True))
-        data = patch.data if patch.dims[-1] == "time" else patch.data.T
-        self._blocks[p] = first, np.atleast_2d(data)
+        data = np.moveaxis(patch.data, patch.get_axis(time), -1)
+        self._blocks[p] = first, data.reshape(last - first, npts)
         return self._blocks[p]
 
     @property
@@ -249,6 +277,18 @@ class Lanes:
         what `take()` left out, and traces split at gaps."""
         return self.like([self.samples(k) for k in range(len(self))])
 
+    def pieces(self, pieces: Iterable[Piece]):
+        """Stretches of the lanes in the kind of input (`like()`): for each
+        patch one with those of its lanes that have the same times."""
+        groups: dict[tuple, list[Piece]] = {}
+        for piece in sorted(pieces, key=lambda x: (x.lane, x.first)):
+            at = piece.timed or (piece.lane, piece.first)
+            time = int(self.times([at[1]], [at[0]])[0].astype(np.int64))
+            place = int(self.patch[piece.lane]), piece.first, piece.count
+            key = (*place, time, float(self.rate[at[0]]))
+            groups.setdefault(key, []).append(piece)
+        return self._source.pieces(self, [groups[key] for key in sorted(groups)])
+
     def cut(self, lane: int, first: int, count: int) -> Patch:
         """``count`` samples of a lane from sample ``first`` on, copied, as a
         patch of one channel: its labels are those of the lane along the
@@ -317,6 +357,12 @@ class Lanes:
                     f"{self.ids[k]}, which do not say which of them is meant; "
                     "give them different codes, or select one"
                 )
+
+    def units(self, lanes) -> list[str]:
+        """The units (``data_units``) that the patch of each of ``lanes``
+        states, "" without."""
+        patches = (self._source.spool[p] for p in self.patch[lanes].tolist())
+        return [str(patch.attrs.get("data_units") or "") for patch in patches]
 
     def check_units(self, lanes, units: tuple[str, ...], advice: str) -> None:
         """``ValueError`` if the patch of one of ``lanes`` states units of its
@@ -422,23 +468,31 @@ class Lanes:
         without = [code for code, (_, k) in chosen.items() if k < 0]
         return [k for _, k in chosen.values() if k >= 0], without
 
-    def common(self, lanes) -> tuple[list[int], int] | None:
+    def common(self, lanes, within: float = 0.01) -> tuple[list[int], int] | None:
         """
         The common time span of lanes: the first sample of each in it, and
-        the number of samples. None without one: other sampling rates, no
-        common sample, or samples more than 1 % of an interval apart.
+        the number of samples, each with the nearest one of the first lane.
+        None without one: other sampling rates (`same_rate()`), no common
+        sample, or samples more than ``within`` of an interval from those of
+        the first lane.
         """
-        start, end, rate = self.start[lanes], self.end[lanes], self.rate[lanes]
-        if (rate != rate[0]).any():
+        rate = self.rate[lanes]
+        if not same_rate(rate, rate[0]).all():
             return None
-        step = 1e9 / rate[0]
-        first = np.rint((start.max() - start) / step).astype(np.int64)
-        begin = start + np.rint(first * step).astype(np.int64)
-        if np.ptp(begin) > 0.01 * step:
+        step = 1e9 / rate
+        since = self.start[lanes] - self.start[lanes][0]
+        # (halves up, so that the parts of a record pair as the whole does)
+        at = np.floor(since / step[0] + 0.5).astype(np.int64)
+        first = at.max() - at
+        count = int((self.npts[lanes] - first).min())
+        if count < 1:
             return None
-        last = np.rint((end.min() - begin) / step).astype(np.int64)
-        count = np.minimum(last + 1, self.npts[lanes] - first).min()
-        return (first.tolist(), int(count)) if count > 0 else None
+        # (rates that differ in their last digits drift apart; times are whole ns)
+        off = since + first * step - first[0] * step[0]
+        drift = (count - 1) * (step - step[0])
+        if np.abs([off, off + drift]).max() > within * step[0] + 1.0:
+            return None
+        return first.tolist(), count
 
 
 class _Patches:
@@ -447,6 +501,8 @@ class _Patches:
     def __init__(self, given):
         self.lone = isinstance(given, Patch)
         self.spool = spool(given)
+        #: The place of each patch in what was given.
+        self.places = np.arange(len(self.spool))
 
     def like(self, lanes: Lanes, arrays, attrs: dict):
         kept = [0] if self.lone else np.unique(lanes.patch).tolist()
@@ -456,6 +512,74 @@ class _Patches:
             for p, a, b in zip(kept, first, last, strict=True)
         ]
         return patches[0] if self.lone else Spool(patches)
+
+    def pieces(self, lanes: Lanes, groups: list[list[Piece]]):
+        out = [self._piece(lanes, group) for group in groups]
+        if not self.lone:
+            return Spool(out)
+        # (the lanes of one patch have its times, so there is one)
+        return out[0] if out else _like(self.spool[0], np.arange(0), [], {})
+
+    def _piece(self, lanes: Lanes, pieces: list[Piece]) -> Patch:
+        """These stretches, of the same times, of one patch."""
+        of, rows = [x.lane for x in pieces], lanes.row[[x.lane for x in pieces]]
+        first, count = pieces[0].first, pieces[0].count
+        patch = whole = self.spool[int(lanes.patch[of[0]])]
+        if count < lanes.npts[of[0]]:
+            patch = patch.select(time=(first, first + count), samples=True)
+        if all(x.samples is None for x in pieces) and (np.diff(rows) == 1).all():
+            if len(rows) < _lane_count(whole):  # (the name may be that of an argument)
+                dim = next(d for d in patch.dims if d != "time")
+                span = int(rows[0]), int(rows[-1]) + 1
+                patch = Patch._of(patch._raw.select({dim: span}, True))
+            return patch
+        arrays = [
+            lanes.samples(x.lane)[first : first + count]
+            if x.samples is None
+            else x.samples
+            for x in pieces
+        ]
+        out = _like(patch, rows, arrays, {})
+        codes = lanes.codes(of)
+        codes["channel"] = np.array(
+            [x.channel or lanes.channel[x.lane] for x in pieces], dtype=object
+        )
+        coords = {n: (out.coords.dim_map[n], c) for n, c in out.coords.items()}
+        if timed := pieces[0].timed:
+            lane, at = timed
+            other = self.spool[int(lanes.patch[lane])]
+            other = other.select(time=(at, at + count), samples=True)
+            coords["time"] = ("time",), other.get_coord("time")
+        attrs = _recoded(coords, dict(out.attrs), codes)
+        return Patch(out.data, coords, out.dims, attrs)
+
+
+def _lane_count(patch: Patch) -> int:
+    """The number of lanes of a patch."""
+    return patch.size // max(patch.shape[patch.get_axis("time")], 1)
+
+
+def _recoded(coords: dict, attrs: dict, codes: dict[str, np.ndarray]) -> dict:
+    """``attrs`` with these channel codes of the lanes of a patch, or
+    ``coords``, changed, where the codes are coordinates."""
+    channels = codes["channel"].tolist()
+    names = [name for name in ("seed_channel", "channel") if name in coords]
+    name = next((n for n in names if n[0] == "s" or coords[n][1]._raw.is_text), None)
+    if name is None:  # (one code for the patch)
+        attrs = attrs | {
+            "seed_channel" if "seed_channel" in attrs else "channel": channels[0]
+        }
+    else:
+        on = coords[name][0]
+        coords[name] = on, channels if on else channels[0]
+    ids = _bindings.source_ids(list(zip(*codes.values(), strict=True)))
+    if "source_id" in coords:
+        on = coords.pop("source_id")[0]
+        if ids:
+            coords["source_id"] = on, ids if on else ids[0]
+    if attrs.pop("source_id", None) and ids:
+        attrs["source_id"] = ids[0]
+    return attrs
 
 
 def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
@@ -506,13 +630,16 @@ class _Traces(_Patches):
 
         self.lone = isinstance(given, obspy.Trace)
         # (the text records of a log channel are no waveforms)
-        self.traces = [
-            tr
-            for tr in split_traces(given)
+        kept = [
+            (place, tr)
+            for place, whole in enumerate([given] if self.lone else given)
+            for tr in split_traces(whole)
             if tr.data.dtype.kind not in "SU"
             and (components is None or tr.stats.channel[-1:].upper() in components)
         ]
+        self.traces = [tr for _, tr in kept]
         self.spool = Spool(map(self._patch, self.traces))
+        self.places = np.array([place for place, _ in kept], dtype=np.int64)
 
     @staticmethod
     def _patch(trace) -> Patch:
@@ -534,6 +661,26 @@ class _Traces(_Patches):
         ]
         return out[0] if self.lone and len(out) == 1 else Stream(out)
 
+    def pieces(self, lanes: Lanes, groups: list[list[Piece]]):
+        from obspy import UTCDateTime
+
+        from seis.waveform import Stream, Trace
+
+        out = []
+        for lane, first, count, samples, channel, timed in chain(*groups):
+            of, at = timed or (lane, first)
+            if samples is None:
+                samples = lanes.samples(lane)[first : first + count]
+            header = self.traces[lanes.patch[lane]].stats
+            out.append(
+                Trace(data=samples, header=header).replace_stats(
+                    starttime=UTCDateTime(ns=int(lanes.times([at], [of])[0])),
+                    sampling_rate=float(lanes.rate[of]),
+                    channel=channel or header.channel,
+                )
+            )
+        return out[0] if self.lone and len(out) == 1 else Stream(out)
+
 
 def _are_traces(waveforms) -> bool:
     """Whether these are ObsPy's: a trace, a stream or a list of traces."""
@@ -545,7 +692,9 @@ def _are_traces(waveforms) -> bool:
     )
 
 
-def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
+def lanes(
+    waveforms, components: Collection[str] | None = None, *, lags: bool = False
+) -> Lanes:
     """
     The lanes of waveforms.
 
@@ -560,12 +709,16 @@ def lanes(waveforms, components: Collection[str] | None = None) -> Lanes:
         The components (last letters of channel codes, upper case) the caller
         takes. ObsPy's traces of others are left out before they become
         patches; patches have their lanes whatever their component.
+    lags : bool, default False
+        Take patches whose samples are at lags too: a ``time`` of numbers (s)
+        or time differences or, in patches without it, the ``lag_time`` of
+        `Patch.correlate()` with one source.
     """
     if isinstance(waveforms, Iterable) and not hasattr(waveforms, "__getitem__"):
         waveforms = list(waveforms)  # an iterator, a set or a dict's values
     traces = _are_traces(waveforms)
     source = _Traces(waveforms, components) if traces else _Patches(waveforms)
-    columns = _bindings.read_lanes(source.spool._raw)
+    columns = _bindings.read_lanes(source.spool._raw, lags)
     grids = columns.pop("grids")
     for name in NSLC:
         columns[name] = columns[name].to_numpy(zero_copy_only=False)

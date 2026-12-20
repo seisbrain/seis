@@ -41,7 +41,7 @@ n, method, params = int(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])
 params = {k: (np.inf if v == "inf" else v) for k, v in params.items()}
 ref, cur = examples.make_dvv_pair(dvv=np.linspace(-0.01, 0.01, n), noise=0.2,
                                  duration=199.95, seed=1)
-r, c = ref.data, np.array([t.data for t in cur])
+r, c = ref.data[0], np.concatenate([p.data for p in cur])
 f = getattr(wf, method + "_arrays")
 best = np.inf
 for _ in range(3):
@@ -75,8 +75,8 @@ def main():
     reference, current = examples.make_dvv_pair(
         dvv=np.linspace(-0.01, 0.01, N), noise=0.2, duration=199.95, seed=1
     )
-    r = reference.data
-    c = np.array([t.data for t in current])
+    r = reference.data[0]
+    c = np.concatenate([p.data for p in current])
     assert c.shape == (N, 4000), c.shape
     jobs = [
         dict(

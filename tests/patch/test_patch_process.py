@@ -13,7 +13,7 @@ import obspy
 import pytest
 import scipy.signal as sig
 from obspy.core.inventory import PolynomialResponseStage, Response
-from patch_helpers import START, make_patch
+from patch_helpers import START, make_patch, verticals
 
 import seis
 import seis.warnings as sw
@@ -346,6 +346,25 @@ class TestTraceNames:
         for out in (single.tr.filter("lowpass", freq=5.0), single.tr.normalize()):
             assert out.dtype == "f4"
 
+    def test_sampling_rate(self):
+        patch = noise()
+        assert patch.tr.sampling_rate == patch.to_obspy()[0].stats.sampling_rate
+        for time, rate in (
+            (seis.get_coord(start=START, step=Fraction(1, 30), shape=2000), 30.0),
+            (seis.get_coord(start=0.0, step=0.5, shape=2000), 2.0),
+        ):
+            other = seis.Patch(patch.data, {"time": time}, ("channel", "time"))
+            assert other.tr.sampling_rate == rate
+        for time, message in (
+            (seis.get_coord(start=0.0, step=10.0, shape=3, units="ms"), "in ms, not"),
+            ([0.0, 1.0, 3.0], "not evenly spaced"),
+        ):
+            other = seis.Patch(np.zeros(3), {"time": time}, "time")
+            with pytest.raises(ValueError, match=f"^sampling_rate: .* {message}"):
+                _ = other.tr.sampling_rate
+        with pytest.raises(AttributeError, match=r"spool\[0\].tr.sampling_rate"):
+            _ = seis.spool(patch).tr.sampling_rate
+
     def test_the_integral_goes_on_after_a_gap(self):
         """Where ObsPy's is missing to the end."""
         data = np.ones(1000)
@@ -385,13 +404,6 @@ class TestTraceNames:
         with pytest.raises(ValueError, match=r"zerophase.*patch\.pass_filter"):
             tr.filter("lowpass", freq=2.0, zerophase=True)
         assert repr(tr).startswith("<seis.Patch") and repr(tr).endswith(".tr")
-
-
-def verticals(inventory):
-    """The EHZ channels of BW.RJOB in ObsPy's example inventory, one for
-    each of its epochs."""
-    found = inventory.select(network="BW", station="RJOB", channel="EHZ")
-    return [channel for network in found for station in network for channel in station]
 
 
 def louder(channel, factor, **changes):

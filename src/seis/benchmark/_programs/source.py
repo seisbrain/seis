@@ -41,16 +41,16 @@ def setup(case, size):
     """``size`` records: one S record of `seis.examples.make_source`
     with its signal and noise windows, each copy with its own noise."""
     d = examples.make_source(n_events=1, n_stations=8, mw=3.0, fc=5.0)
-    spec = source.spectra(d.catalog, d.stream)
+    spec = source.spectra(d.catalog, d.waveforms)
     k = int(np.flatnonzero(~spec.combined.values & (spec.channel.values == "HHN"))[0])
-    tr = d.stream.select(
-        station=str(spec.station.values[k]), channel=str(spec.channel.values[k])
-    )[0]
-    start = np.datetime64(tr.stats.starttime.ns, "ns")
+    (patch,) = d.waveforms.select(
+        station=str(spec.station.values[k]), seed_channel=str(spec.channel.values[k])
+    )
+    start = patch.get_array("time")[0]
     step = np.timedelta64(10, "ms")
     first = round((spec.signal_start.values[k] - start) / step)
     noise = round((spec.noise_start.values[k] - start) / step)
-    x = np.asarray(tr.data, dtype=np.float64)
+    x = patch.data[0]
     rng = np.random.default_rng(0)
     scale = np.std(x[noise : noise + N])
     records = x + 0.1 * scale * rng.standard_normal((size, len(x)))

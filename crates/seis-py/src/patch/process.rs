@@ -73,6 +73,16 @@ fn amount(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Amount> {
     })
 }
 
+/// The band between two ends, None where neither is given.
+fn band_of(ends: [Option<Amount>; 2]) -> Option<Band> {
+    Some(match ends {
+        [Some(low), Some(high)] => Band::from((low, high)),
+        [Some(low), None] => Band::above(low),
+        [None, Some(high)] => Band::below(high),
+        [None, None] => return None,
+    })
+}
+
 /// The two ends of `(low, high)`, None or `...` an open one; None where the
 /// value is one amount.
 fn ends(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Option<[Option<Amount>; 2]>> {
@@ -215,21 +225,47 @@ impl PyStep {
     fn pass_filter(dims: &Bound<'_, PyDict>, corners: i64, zerophase: bool) -> PyResult<PyStep> {
         let example = "time=(1.0, 10.0)";
         let (dim, value) = only("pass_filter", example, dims)?;
-        let band = match ends(&dim, &value)? {
-            Some([Some(low), Some(high)]) => Band::from((low, high)),
-            Some([Some(low), None]) => Band::above(low),
-            Some([None, Some(high)]) => Band::below(high),
-            _ => {
-                return Err(value_error(format!(
-                    "{dim}: {value} is not a band, as {example} or {dim}=(1.0, None)"
-                )));
-            }
-        };
+        let band = ends(&dim, &value)?.and_then(band_of).ok_or_else(|| {
+            value_error(format!(
+                "{dim}: {value} is not a band, as {example} or {dim}=(1.0, None)"
+            ))
+        })?;
         let options = PassFilter::default()
             .corners(count("corners", corners)?)
             .zerophase(zerophase);
         Ok(PyStep::new(move |p| {
             p.pass_filter(&dim, band.clone(), &options)
+        }))
+    }
+
+    /// A Butterworth filter along time that runs forward only, with limits
+    /// in Hz whatever the units of time (none where it has none).
+    #[staticmethod]
+    fn filter(
+        py: Python<'_>,
+        low: Option<Bound<'_, PyAny>>,
+        high: Option<Bound<'_, PyAny>>,
+        corners: i64,
+    ) -> PyResult<PyStep> {
+        let end = |limit: &Option<Bound<'_, PyAny>>, hertz: bool| {
+            let given = |limit: &Bound<'_, PyAny>| match hertz {
+                true => amount("filter", (limit, "Hz").into_pyobject(py)?.as_any()),
+                false => amount("filter", limit),
+            };
+            limit.as_ref().map(given).transpose()
+        };
+        let band = |hertz| {
+            let band = band_of([end(&low, hertz)?, end(&high, hertz)?]);
+            band.ok_or_else(|| value_error("filter: neither limit is given"))
+        };
+        let (hertz, plain) = (band(true)?, band(false)?);
+        let options = PassFilter::default()
+            .corners(count("corners", corners)?)
+            .zerophase(false);
+        Ok(PyStep::new(move |p| {
+            let units = p.coordinate("time")?.units().unwrap_or_default();
+            let band = if units.is_empty() { &plain } else { &hertz };
+            p.pass_filter("time", band.clone(), &options)
         }))
     }
 
@@ -475,8 +511,6 @@ impl PyStep {
                 "{dim}: with samples=True a source is a whole number, its position"
             )));
         }
-        // (dasrust takes the labels of all for positions, #52)
-        let samples = samples && given.is_some();
         let mut options = Correlate::default().samples(samples).normalize(normalize);
         if let Some(lag_dim) = lag_dim {
             options = options.lag_dim(lag_dim);
@@ -485,6 +519,12 @@ impl PyStep {
             let Some(given) = &given else {
                 return p.correlate(&dim, Sources::All, &options);
             };
+            // (a position is looked up among the labels too)
+            if p.coordinate(&dim).is_ok_and(|coord| coord.is_blank()) {
+                return Err(engine::refused(format!(
+                    "{dim} has no labels, which correlate needs: make the patch with some"
+                )));
+            }
             let labels = match samples {
                 true => given.labels.clone(),
                 false => given.along(&p.coordinate(&dim)?)?,

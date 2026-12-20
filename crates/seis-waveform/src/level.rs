@@ -2,8 +2,8 @@
 
 use dasrust_core::kernels::level;
 
-/// The most that rounding leaves of a line, relative to its largest sample
-/// (some 1e-15 in fact).
+/// What is left of a line, relative to its largest sample, is below this: some
+/// 4e-16, the rounding of float64.
 const ROUNDING: f64 = 1e-13;
 
 /// Takes the least-squares line out of `x`, and its mean with it. What is a
@@ -39,7 +39,7 @@ mod tests {
                 let scale = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
                 let mut left = x.clone();
                 level::detrend(&mut left);
-                // (far below the limit, which is not what a line just passes)
+                // (with room to the limit)
                 assert!(left.iter().all(|v| v.abs() <= 2e-2 * ROUNDING * scale));
                 detrend(&mut x);
                 assert!(x.iter().all(|v| *v == 0.0), "{n} {offset} {slope}");

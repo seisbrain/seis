@@ -78,7 +78,8 @@ band.attrs["history"]
 | scale | `normalize("time", norm="max")`, `standardize("time")` |
 | level the amplitude (automatic gain control) | `normalize("time", window=2.0)` |
 | differentiate, integrate | `differentiate("time")`, `integrate("time")` |
-| lower the sampling rate | `decimate(time=4)`, `resample(time=(50.0, "Hz"))` |
+| lower the sampling rate by a whole factor | `decimate(time=4)` |
+| change it to any other, at some loss of amplitude in the upper band | `resample(time=(40.0, "Hz"))` |
 | sample at other times or places | `interpolate(time=times)`, `interpolate(distance=[0.0, 5.0, 10.0])` |
 | find the envelope, or the analytic signal | `envelope("time")`, `hilbert("time")` |
 | find onsets | `envelope("time").stalta(time=(0.5, 10.0))` |
@@ -147,7 +148,7 @@ The patch has the start of the first record and the step between samples that th
 
 Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, and keeps samples that overlap once. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; clear it first: `seis.Spool(p.update_attrs(mseed_encoding=None) for p in spool)`.
 
-Files of many stations join in one call: only patches of the same channels, by their network, station, location and channel codes, join with one another. A patch of several channels joins with the next one of the same channels in the same order.
+Files of many stations join in one call: each channel, told by its network, station, location and channel codes, joins with its own next piece of the same sampling rate, also where the next file holds other channels or one of them has a gap. Channels that go on together stay one patch. Data without codes, such as most DAS recordings, join as DASCore's do, also where the sampling rates differ by up to 5 %.
 
 ## Write files
 
@@ -157,7 +158,7 @@ one = seis.spool(folder / "network.mseed").select(station="ANMO")
 one.write(folder / "anmo.mseed", "MSEED", record_length=512)
 ```
 
-A file holds the samples, the times and the codes of the channels, nothing else of the patch. What the format cannot hold as it is, such as a time between two microseconds in miniSEED 2, stops with an error that says so, unless you round it (`round_times=True`). SAC holds one channel a file: `patch.write("folder", "SAC")` writes one for each channel into a folder that is there.
+A file holds the samples, the times and the codes of the channels, nothing else of the patch. What the format cannot hold as it is, such as a time between two microseconds in miniSEED 2, stops with an error that says so, unless you round it (`round_times=True`). SAC holds one channel a file: `patch.write("folder", "SAC")` writes one for each channel into a folder that is there, where the next record of a channel replaces it.
 
 ## Convert
 

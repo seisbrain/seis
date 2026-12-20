@@ -3,9 +3,10 @@
 
 use std::path::Path;
 
-use dasrust::{Mseed, MseedEncoding, Patch, Result, Sac, Spool, Value};
+use dasrust::{Coordinate, Mseed, MseedEncoding, Patch, Result, Sac, Spool, Value};
 use pyo3::prelude::*;
 
+use super::engine;
 use super::lanes::codes;
 use super::process::{choice, count};
 use crate::common::value_error;
@@ -49,6 +50,7 @@ impl PyWriter {
 
     /// One file; or for SAC in a folder, a file for each channel.
     pub(super) fn patch(&self, patch: &Patch, path: &Path) -> Result<()> {
+        let patch = &spelled(patch)?.unwrap_or_else(|| patch.clone());
         match &self.0 {
             Format::Mseed(options) => patch.write_mseed(path, options),
             Format::Sac(options) if path.is_dir() => patch.write_sac_files(path, options).map(drop),
@@ -58,11 +60,46 @@ impl PyWriter {
 
     /// One file of every patch; None where the format holds one channel.
     pub(super) fn spool(&self, spool: &Spool, path: &Path) -> Option<Result<()>> {
-        match &self.0 {
-            Format::Mseed(options) => Some(spool.write_mseed(path, options)),
-            Format::Sac(_) => None,
-        }
+        let Format::Mseed(options) = &self.0 else {
+            return None;
+        };
+        let write = || {
+            let patches = spool.iter().collect::<Result<Vec<_>>>()?;
+            let others = patches.iter().map(spelled).collect::<Result<Vec<_>>>()?;
+            if others.iter().all(Option::is_none) {
+                return spool.write_mseed(path, options);
+            }
+            let each = others.into_iter().zip(patches);
+            let each = each.map(|(other, patch)| other.unwrap_or(patch));
+            Spool::new(each)?.write_mseed(path, options)
+        };
+        Some(write())
     }
+}
+
+/// The patch without its source ids where a channel code has fewer than
+/// three letters: an id does not tell such a code from its neighbours, and
+/// the formats hold the codes, which the writer takes then. None where it
+/// is to be written as it is.
+fn spelled(patch: &Patch) -> Result<Option<Patch>> {
+    let held = |c: &Coordinate<'_>| c.name() == "source_id";
+    // (codes that cannot be read are the writer's to refuse)
+    let Some([.., channels]) = codes(patch)
+        .ok()
+        .filter(|_| patch.coordinates().any(|c| held(&c)))
+    else {
+        return Ok(None);
+    };
+    if channels.iter().all(|code| code.chars().count() >= 3) {
+        return Ok(None);
+    }
+    let dims = patch.dims().to_vec();
+    let coords = patch.coordinates().filter(|c| !held(c)).map(|c| {
+        let on = (!dims.iter().any(|dim| dim == c.name())).then(|| c.dims().to_vec());
+        (c.name().to_string(), on, c.coord().clone())
+    });
+    let coords = engine::manager(dims.clone(), coords.collect())?;
+    Patch::new(patch.data().clone(), coords, patch.attrs().clone()).map(Some)
 }
 
 /// A number that a byte holds.

@@ -108,12 +108,23 @@ class Spool:
         Join the patches that follow one another along a dimension.
 
         Patches join where the next one starts within a fifth of a step of
-        where the last one ends, as DASCore's do. Along ``time`` only those
-        of the same channels join: where patches have station codes (network,
-        station, location and channel), those of all channels agree, in
-        order. The joined patch has one
+        where the last one ends, as DASCore's do. The joined patch has one
         evenly spaced coordinate from its first label, so labels after a
         small gap or overlap can move by that much.
+
+        Where patches have station codes (network, station, location and
+        channel), each channel joins along ``time`` with its own next piece,
+        whichever channels the patches hold beside it: a patch is cut where
+        some of its channels have another next piece than the others. The
+        pieces must have exactly the same step. The numbers of ``channel``
+        only count the channels of a file, and the joined patch has those of
+        its first part. Patches with one code for several channels, as a
+        cable's, join as a whole where all their channels are the same.
+
+        Patches without codes join as DASCore's do, also where their steps
+        differ by up to 5 %: all samples go on one grid then, whose labels
+        can be off by many steps. Select those of one step first where this
+        matters.
 
         Parameters
         ----------
@@ -126,8 +137,10 @@ class Spool:
         -------
         Spool
             One patch for each stretch without gaps. Samples of one channel
-            that overlap are kept once. Patches of different dtypes stay
-            apart, and patches without samples are left out.
+            that overlap are kept once. Patches of different dtypes or
+            dimensions stay apart, as do those whose channels differ in
+            another coordinate, such as ``distance``. Patches without samples
+            are left out.
 
         Raises
         ------
@@ -180,7 +193,8 @@ class Spool:
         spool.write("days.mseed", "MSEED")
         ```
         """
-        self._raw.write(path, _writer(file_format, file_version, options))
+        writer = _writer(file_format, file_version, options)
+        self._raw.write(os.path.expanduser(path), writer)
 
     def to_dascore(self):
         """

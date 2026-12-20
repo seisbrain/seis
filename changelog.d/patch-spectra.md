@@ -5,4 +5,4 @@
 
 ### Fixed
 
-- `seis.Spool.chunk(time=None)` joins patches of the same station codes only. Records of several stations with one channel code were taken for overlapping pieces of one recording, which lost samples or raised an error. Files of many stations now join in one call.
+- `seis.Spool.chunk(time=None)` joins each channel, told by its station codes, with its own next piece of the same sampling rate. Records of several stations with one channel code were taken for overlapping pieces of one recording, which lost samples or raised an error, and patches whose rates differ by less than 5 % were joined on one grid, which moved samples by seconds. Files of many stations now join in one call, also where they hold different ones.

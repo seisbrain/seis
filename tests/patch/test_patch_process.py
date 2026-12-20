@@ -244,6 +244,27 @@ class TestOthers:
         assert out == patch.load().demean()
 
 
+@pytest.mark.parametrize(
+    ("method", "kwargs", "name"),
+    [
+        ("interpolate", {"time": None, "kind": "linear"}, "kind"),
+        ("resample", {"time": 0.02, "window": "hann"}, "window"),
+        ("stft", {"time": 0.5, "detrend": True}, "detrend"),
+        ("correlate", {"channel": 0, "other": None}, "other"),
+        ("pass_filter", {"tim": (1.0, 10.0)}, "tim"),
+        ("notch_filter", {"q": 30, "time": 5.0, "order": 2}, "order"),
+        ("taper", {"time": 0.1, "p": 1}, "p"),
+        ("decimate", {"time": 2, "copy": True}, "copy"),
+        ("stalta", {"time": (0.1, 0.5), "kind": "z"}, "kind"),
+    ],
+)
+def test_an_argument_there_is_not(method, kwargs, name):
+    """Named, and not taken for a dimension."""
+    match = rf"^{method}: '{name}' is neither an argument nor a dimension of .*channel"
+    with pytest.raises(TypeError, match=match):
+        getattr(make_patch(), method)(**kwargs)
+
+
 class TestDascore:
     """DASCore's data, attrs and coordinates, where it is installed."""
 

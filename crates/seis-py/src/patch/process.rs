@@ -103,6 +103,9 @@ fn only<'py>(
     }
 }
 
+/// What dasrust calls a coordinate in what it refuses of one.
+const UNNAMED: &str = "<coordinate>";
+
 /// A count of one or more.
 pub(super) fn count(name: &str, value: i64) -> PyResult<usize> {
     let count = usize::try_from(value).ok().filter(|&n| n > 0);
@@ -491,7 +494,17 @@ impl PyStep {
                 Labels::Float(held) if given.alone => Sources::One(held[0].into()),
                 _ => Sources::Each(labels),
             };
-            p.correlate(&dim, sources, &options)
+            p.correlate(&dim, sources, &options).map_err(|error| {
+                // (dasrust does not know the name of the coordinate)
+                let why = error.to_string();
+                if !why.contains(UNNAMED) {
+                    return error;
+                }
+                let why = why
+                    .replace(" to use get_next_index, <coordinate> is not.", ".")
+                    .replace(UNNAMED, "its labels");
+                engine::refused(format!("{dim}: {why}"))
+            })
         }))
     }
 }

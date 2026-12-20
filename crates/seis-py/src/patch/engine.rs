@@ -14,6 +14,8 @@ use dasrust_core::coords::build;
 use dasrust_core::coords::request::{self, Data, Held, Request};
 use dasrust_core::coords::run::Run;
 use dasrust_core::error::Error;
+use dasrust_core::io::kernels::mseed;
+use dasrust_core::io::write::Codes;
 use dasrust_core::manager::build::{Form, Input, get_coord_manager};
 use dasrust_core::units;
 use dasrust_core::values::dtype::CoordDType;
@@ -159,6 +161,18 @@ pub(super) fn scale(from: Option<&str>, to: Option<&str>) -> Option<f64> {
         None => Some(1.0),
         Some([first, add, second]) => (add.float() == 0.0).then(|| first.float() * second.float()),
     }
+}
+
+/// The FDSN source id of a network, station, location and channel code, as
+/// miniSEED 3 is written under; None for a channel of other than three
+/// letters, or where the codes would not be read back from it.
+pub(super) fn source_id(codes: [String; 4]) -> Option<String> {
+    let seed = codes[3].chars().count() == 3;
+    let codes = Codes {
+        source_id: None,
+        codes: codes.map(Some),
+    };
+    seed.then(|| mseed::write::source_id(&codes, 3).ok())?
 }
 
 /// The manager of these coordinates, each on the dimensions named, or a

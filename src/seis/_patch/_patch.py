@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 
 import numpy as np
@@ -275,6 +276,16 @@ class Patch:
         self._raw.load()
         return self
 
+    def _along(self, method: str, names) -> None:
+        """Refuse a keyword that is no dimension, as an argument of DASCore's
+        that seis does not have."""
+        for name in names:
+            if name not in self.dims:
+                raise TypeError(
+                    f"{method}: {name!r} is neither an argument nor a dimension of "
+                    f"the patch ({', '.join(self.dims)})"
+                )
+
     def _run(self, step: _bindings.Step) -> Patch:
         return Patch._of(self._raw.run(step))
 
@@ -309,6 +320,7 @@ class Patch:
         long = patch.pass_filter(distance=((50.0, "m"), None))
         ```
         """
+        self._along("pass_filter", dim)
         return self._run(_bindings.Step.pass_filter(dim, corners, zerophase))
 
     def notch_filter(self, q: float, **dims) -> Patch:
@@ -337,6 +349,7 @@ class Patch:
         quiet = patch.notch_filter(q=30, time=50.0)
         ```
         """
+        self._along("notch_filter", dims)
         return self._run(_bindings.Step.notch_filter(dims, q))
 
     def detrend(self, dim: str, type: str = "linear") -> Patch:
@@ -450,6 +463,7 @@ class Patch:
         start = patch.taper(time=((2.0, "s"), None))
         ```
         """
+        self._along("taper", dim)
         return self._run(_bindings.Step.taper(dim, window_type))
 
     def differentiate(self, dim, *, step: int = 1) -> Patch:
@@ -518,6 +532,7 @@ class Patch:
         slow = patch.decimate(time=4)
         ```
         """
+        self._along("decimate", dim)
         return self._run(_bindings.Step.decimate(dim, filter_type))
 
     def resample(self, *, samples: bool = False, **dim) -> Patch:
@@ -525,10 +540,12 @@ class Patch:
         Change the sampling interval along an evenly sampled dimension, in
         the frequency domain.
 
-        Where the interval does not divide the length of the dimension, the
-        samples are then interpolated linearly, which takes up to 5 % off a
-        sinusoid of a tenth of the new rate. Use `decimate()` for a whole
-        factor.
+        Where the new interval does not divide the length of the dimension,
+        the samples are then interpolated linearly, which takes up to 5 % off
+        a sinusoid of a tenth of the new rate and up to 19 % off one of a
+        fifth. One sample too many is enough: a minute that `select()` cuts
+        has both its ends, so 6001 samples at 100 Hz and not 6000. Use
+        `decimate()` for a whole factor, which keeps the band.
 
         Parameters
         ----------
@@ -553,6 +570,7 @@ class Patch:
         slow = patch.resample(time=(50.0, "Hz"))
         ```
         """
+        self._along("resample", dim)
         return self._run(_bindings.Step.resample(dim, samples))
 
     def interpolate(self, **dim) -> Patch:
@@ -584,6 +602,7 @@ class Patch:
         shifted = patch.interpolate(time=time)
         ```
         """
+        self._along("interpolate", dim)
         at = {name: _places(name, values) for name, values in dim.items()}
         return self._run(_bindings.Step.interpolate(at))
 
@@ -685,6 +704,7 @@ class Patch:
         power = abs(spectra.data) ** 2
         ```
         """
+        self._along("stft", dim)
         step = _bindings.Step.stft(dim, taper_window, overlap, samples, nfft)
         return self._run(step)
 
@@ -761,6 +781,7 @@ class Patch:
         ratio = patch.envelope("time").stalta(time=(0.5, 10.0))
         ```
         """
+        self._along("stalta", dim)
         return self._run(_bindings.Step.stalta(dim, samples))
 
     def correlate(
@@ -807,6 +828,7 @@ class Patch:
         pairs = patch.correlate(channel=None, normalize=True)
         ```
         """
+        self._along("correlate", dim)
         sources = {name: _places(name, values) for name, values in dim.items()}
         step = _bindings.Step.correlate(sources, samples, lag_dim, normalize)
         return self._run(step)
@@ -942,7 +964,8 @@ class Patch:
         path : str or path
             The file. For SAC, which holds one channel, also a folder: each
             channel goes to a file there named by its codes,
-            ``NET.STA.LOC.CHA.sac``.
+            ``NET.STA.LOC.CHA.sac``. Such a folder holds one record for each
+            channel: the next record of one replaces it.
         file_format : {"MSEED", "SAC"}
             The format.
         file_version : int, optional
@@ -965,7 +988,8 @@ class Patch:
         patch.write("folder", "SAC")
         ```
         """
-        self._raw.write(path, _writer(file_format, file_version, options))
+        writer = _writer(file_format, file_version, options)
+        self._raw.write(os.path.expanduser(path), writer)
 
     def to_dascore(self):
         """

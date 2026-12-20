@@ -229,8 +229,10 @@ def from_obspy(cls, obj):
     coords = {
         "channel": np.arange(len(traces)),
         "time": _of_grid(time, "<M8[ns]", None),
-        "source_id": ("channel", [_source_id(trace.stats) for trace in traces]),
     }
+    codes = [[trace.stats[code] for code in CODES] for trace in traces]
+    if ids := _bindings.source_ids(codes):
+        coords["source_id"] = ("channel", ids)
     for code, name in CODES.items():
         coords[name] = ("channel", [trace.stats[code] for trace in traces])
     # as the miniSEED reader tags a patch
@@ -247,13 +249,3 @@ def _shared(trace) -> dict:
         "npts": trace.stats.npts,
         "dtype": trace.data.dtype,
     }
-
-
-def _source_id(stats) -> str:
-    """The FDSN source identifier of a trace's codes."""
-    channel = stats.channel
-    if len(channel) == 3:  # band, source and subsource
-        channel = "_".join(channel)
-    elif not channel:
-        channel = "__"
-    return f"FDSN:{stats.network}_{stats.station}_{stats.location}_{channel}"

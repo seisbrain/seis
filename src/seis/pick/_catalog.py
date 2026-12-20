@@ -230,7 +230,7 @@ def results(
     The polarity label and comment of each pick of ``picks`` from the
     binding's result ``r`` for the rows of ``p`` (picks not measured are
     left unchanged with one `PickSkippedWarning` per status). A polarity
-    the pick already has is kept unless ``overwrite``.
+    the pick already has (undecidable is none) is kept unless ``overwrite``.
     """
     n = len(picks)
     labels = pick_labels(picks)
@@ -254,7 +254,7 @@ def results(
         np.asarray(r["p_down"])[ok],
         strict=True,
     ):
-        written = overwrite or not existing[row]
+        written = overwrite or existing[row] in ("", _LABELS[0])
         if written:
             polarity[row] = _LABELS[int(pol)]
         p_up[row], p_down[row] = up, down
@@ -273,7 +273,8 @@ def _with_comment(old, new) -> list:
 
 
 def write_frame(picks: pd.DataFrame, res: Results) -> pd.DataFrame:
-    """A copy of the pick table with ``polarity``, ``p_up`` and ``p_down``."""
+    """A copy of the pick table with ``polarity``, ``p_up`` and ``p_down``, and
+    the probabilities in its ``comments`` where it has those of event tables."""
     out = picks.copy()
     if "polarity" not in out:
         out["polarity"] = pd.array([""] * len(out), dtype="str")
@@ -287,6 +288,13 @@ def write_frame(picks: pd.DataFrame, res: Results) -> pd.DataFrame:
             col = col.astype(object)
         col.iloc[rows] = [res.polarity[i] for i in rows]
         out["polarity"] = col
+    if "comments" in out:
+        out["comments"] = [
+            tuple(_with_comment(old, text or None))
+            if text is not None and isinstance(old, tuple | list)
+            else old
+            for old, text in zip(out["comments"], res.comment, strict=True)
+        ]
     out["p_up"] = res.p_up
     out["p_down"] = res.p_down
     return out
@@ -295,11 +303,6 @@ def write_frame(picks: pd.DataFrame, res: Results) -> pd.DataFrame:
 def write_tables(tables: T.EventTables, res: Results) -> T.EventTables:
     """Event tables with the picks' new polarities and comments."""
     picks = write_frame(tables.picks, res).drop(columns=["p_up", "p_down"])
-    comments = picks["comments"].to_numpy(dtype=object).copy()
-    for i, text in enumerate(res.comment):
-        if text is not None:
-            comments[i] = tuple(_with_comment(comments[i], text or None))
-    picks["comments"] = comments
     return tables.replace(picks=picks)
 
 

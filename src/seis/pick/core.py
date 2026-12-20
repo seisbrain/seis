@@ -1310,7 +1310,8 @@ def polarity(
         0.03 s).
     overwrite : bool, optional
         Replace polarities the picks already have (default False: keep
-        them; their probabilities are still added).
+        them; their probabilities are still added). ``"undecidable"`` counts
+        as none: such a pick always gets what is measured.
 
     Returns
     -------
@@ -1319,8 +1320,9 @@ def polarity(
         ``"positive"``, ``"negative"`` or ``"undecidable"``. A pick table
         gets the columns ``p_up`` and ``p_down`` (the probabilities of an
         up and a down first motion; NaN where not measured and for
-        ``"sign"``). In a catalog the probabilities go in a comment of each
-        pick, which replaces an earlier one: `POLARITY_COMMENT`, as in
+        ``"sign"``). In a catalog, and in a pick table of `EventTables`, the
+        probabilities go in a comment of each pick, which replaces an
+        earlier one: `POLARITY_COMMENT`, as in
         ``"seis.pick.polarity pugh: p_up=0.981234 p_down=0.018766"``
         (a ``"sign"`` polarity written over one removes it). Picks not
         measured are unchanged. ``picks`` itself is not changed.
@@ -1340,7 +1342,7 @@ def polarity(
         a negative or infinite pick uncertainty).
     PickUncertaintyWarning
         ``"pugh"`` with the picks' own uncertainties: most picks are
-        undecidable, and at least as many again would be decided with
+        undecidable, and most of these would be decided with
         ``DEFAULTS["polarity"]["pick_uncertainty"]`` (pass
         ``pick_uncertainty=`` to set every pick's).
 

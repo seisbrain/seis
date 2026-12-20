@@ -636,12 +636,10 @@ def moment_tensors(
 
     ```python
     import numpy as np
-    import obspy
     import pandas as pd
-    from obspy.core.event import Catalog, Event, Origin
 
     import seis.source.isola as isola
-    from seis import examples, greens
+    from seis import core, examples, greens
 
     model = pd.DataFrame({"top": [0.0, 3000.0], "vp": [5000.0, 6200.0],
                           "vs": [2900.0, 3600.0], "density": [2500.0, 2800.0],
@@ -649,21 +647,22 @@ def moment_tensors(
     stations = pd.DataFrame({"network": "XX", "station": ["A", "B", "C"],
                              "latitude": [0.3, -0.2, 0.05],
                              "longitude": [0.1, 0.3, -0.4], "elevation": 0.0})
-    t0 = obspy.UTCDateTime(2024, 1, 1)
+    events = core.EventTables(
+        events=pd.DataFrame({"event_id": ["example"], "time": ["2024-01-01"],
+                             "latitude": 0.0, "longitude": 0.0, "depth": 8000.0}))
     store = greens.hspec96.compute(model, source_depths=[7000.0, 8000.0, 9000.0],
                                    distances=np.arange(30e3, 50e3, 1e3),
                                    sampling_rate=2.0, duration=120.0,
                                    lead=10.0)  # start before the origin time
     truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
-    src = greens.source(0.0, 0.0, 8000.0, t0, moment_tensor=truth)
+    src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
     spool = greens.seismograms(store, src, stations, quantity="velocity")
-    event = Event(origins=[Origin(latitude=0, longitude=0, depth=8000, time=t0)])
     out = isola.moment_tensors(
-        Catalog([event]), stations, None, spool, store=store, freqmin=0.02,
+        events, stations, None, spool, store=store, freqmin=0.02,
         freqmax=0.1, depths=[7000.0, 8000.0, 9000.0], window_length=100.0,
         mode="deviatoric", n_bootstrap=0,
     )
-    mt = out[0].preferred_focal_mechanism().moment_tensor
+    (mt,) = out.focal_mechanisms["moment_tensor"].iloc[0]
     print(mt.scalar_moment, mt.double_couple, mt.variance_reduction)
     ```
 

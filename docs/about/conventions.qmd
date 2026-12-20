@@ -173,7 +173,7 @@ The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/ma
 
 ## Green's functions {#greens-functions}
 
-These conventions hold for `seis.greens` and every engine that writes its stores, so that stores written by any engine agree. The last two rows say how `seis.greens` makes a source of an ObsPy event.
+These conventions hold for `seis.greens` and every engine that writes its stores, so that stores written by any engine agree. The last two rows say how `seis.greens` makes a source of an event.
 
 | Rule | Example |
 |---|---|

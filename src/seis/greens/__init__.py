@@ -10,7 +10,7 @@ one (`seis.greens.wholespace` is the exact whole space,
 `seis.greens.qseis` the reflectivity method for layered media);
 `seis.io.write_greens()` and `seis.io.read_greens()` keep it as a zarr
 store. `seismograms()` turns a store into synthetic seismograms for
-sources (ObsPy events or `source()`) at stations, and
+sources (`source()`, or the events of a catalog) at stations, and
 `basis_seismograms()` gives the design matrix of a moment-tensor
 inversion.
 

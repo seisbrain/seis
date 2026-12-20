@@ -6,15 +6,11 @@ import os
 import re
 from collections import Counter
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import PurePath
 from string import Formatter
 
-import pandas as pd
-
 from seis._seis import patch as _bindings
-from seis.core import _warn
-from seis.core._progress import Progress
-from seis.warnings import PatchSkippedWarning
 
 #: The name of a file that is given none, before the extension of its format.
 NAME = "{network}.{station}.{location}.{channel}__{time_min:%Y-%m-%dT%H-%M-%S}"
@@ -46,7 +42,7 @@ class _Fields(Formatter):
             return ""
         if isinstance(value, str):
             value = _UNSAFE.sub("_", value)
-        elif isinstance(value, pd.Timestamp):
+        elif isinstance(value, datetime):
             format_spec = format_spec or _TIME
         return super().format_field(value, format_spec)
 
@@ -55,13 +51,19 @@ def _fields(patch, index: int) -> dict:
     """What a name can say of a patch: the codes its channels share, its
     attrs, its first and last time and where it stands in the spool."""
     fields = dict(patch.attrs)
-    for name, codes in _bindings.read_codes(patch._raw).items():
+    try:
+        coded = _bindings.read_codes(patch._raw)
+    except ValueError:  # (a spectrum, say, which no file holds: left out later)
+        coded = {"network": [], "station": [], "location": [], "channel": []}
+    for name, codes in coded.items():
         fields[name] = codes[0] if len(set(codes)) == 1 else ""
     time = patch.coords.get("time")
     dated = time is not None and time.dtype.kind == "M" and time.size
     for name in ("time_min", "time_max"):
-        at = (time.min() if name == "time_min" else time.max()) if dated else None
-        fields[name] = None if at is None else pd.Timestamp(at)
+        fields[name] = None
+        if dated:
+            at = time.min() if name == "time_min" else time.max()
+            fields[name] = at.astype("datetime64[us]").item()
     return fields | {"index": index}
 
 
@@ -76,7 +78,7 @@ def _names(members: list, name, extension: str) -> Iterator[str]:
     fields = [_fields(patch, k) for k, patch in members]
     blank = dict.fromkeys(field for held in fields for field in held)
     for held in fields:
-        filled = _Fields().vformat(name or NAME, (), blank | held)
+        filled = _Fields().vformat(NAME if name is None else name, (), blank | held)
         if name is None:  # (a patch without codes or times)
             filled = (filled.strip("._") or "patch") + extension
         yield _checked(filled)
@@ -92,7 +94,7 @@ def _checked(name) -> str:
         raise ValueError(f"name: {name!r} names no file")
     if path.anchor or ".." in path.parts:
         raise ValueError(f"name: {name!r} leaves the folder")
-    return name
+    return os.path.normpath(name)  # (one spelling of one file)
 
 
 def _apart(names: Iterator[str], extension: str) -> Iterator[str]:
@@ -130,6 +132,10 @@ def _batches(sizes: list[int]) -> Iterator[range]:
 
 def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
     """Each patch to a file of its own (`seis.Spool.write()`)."""
+    from seis.core import _warn  # (it imports pandas)
+    from seis.core._progress import Progress
+    from seis.warnings import PatchSkippedWarning
+
     extension = writer.extension
     # (the patches' headers: no samples are read or computed)
     members, files = [], []
@@ -138,9 +144,12 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
         members += [(k, part) for part in parts]
         files.append(len(parts))
     paths = [
-        os.path.join(folder, name)
+        str(PurePath(folder, name))
         for name in _apart(_names(members, name, extension), extension)
     ]
+    folders = {str(parent) for path in paths for parent in PurePath(path).parents}
+    if both := [path for path in paths if path in folders]:
+        raise ValueError(f"name: {both[0]} would be a file and a folder")
     if there := [path for path in paths if os.path.lexists(path)]:
         raise FileExistsError(
             f"{len(there)} of the {len(paths)} files are there, the first "
@@ -153,7 +162,7 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
     # (what a step takes, what it gives and the file's bytes)
     sizes = [3 * p.size * max(p.dtype.itemsize, 8) for p in spool]
     failed = []
-    with Progress(len(jobs), "patches written") as progress:
+    with Progress(len(jobs), "patches done") as progress:
         for batch in _batches(sizes):
             errors = spool._raw.write_each([jobs[k] for k in batch], writer)
             failed += [(k, e) for k, e in zip(batch, errors, strict=True) if e]
@@ -187,4 +196,5 @@ def _channels(patch) -> list:
         return [patch]
     (dim,) = set(patch.dims) - {"time"}
     rows = range(patch.shape[patch.get_axis(dim)])
-    return [patch.select(samples=True, **{dim: (k, k + 1)}) for k in rows]
+    parts = [patch.select(samples=True, **{dim: (k, k + 1)}) for k in rows]
+    return parts or [patch]

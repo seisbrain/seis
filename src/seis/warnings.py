@@ -446,6 +446,7 @@ __all__ = [
     "ModelDataSkippedWarning",
     "ModelPreprocessingWarning",
     "OutsideModelWarning",
+    "PatchSkippedWarning",
     "PhaseSkippedWarning",
     "PickSkippedWarning",
     "PickUncertaintyWarning",

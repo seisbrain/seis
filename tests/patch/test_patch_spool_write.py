@@ -17,11 +17,9 @@ from seis.core import _progress
 
 def trace(station="A", hour=0, **attrs) -> seis.Patch:
     """One channel of a station, from an hour on, as integers."""
-    like = make_patch(n=200, start=START + np.timedelta64(hour, "h"))
-    patch = like.select(channel=(0, 1), samples=True)
+    like = make_patch(200, [station], start=START + np.timedelta64(hour, "h"))
     data = np.arange(200, dtype=np.int32)[None] + hour
-    coords = dict(patch.coords) | {"station": ("channel", [station])}
-    return seis.Patch(data, coords, patch.dims, attrs)
+    return seis.Patch(data, like.coords, like.dims, attrs)
 
 
 def names(folder) -> list[str]:
@@ -83,11 +81,12 @@ class TestFolder:
         ("name", "error", "match"),
         [
             ("{sation}", ValueError, r"'sation' is none of the fields .*station"),
-            ("{}", ValueError, "name: '' is none"),
+            ("{}", ValueError, "is none of the fields"),
             ("{station.__class__}", ValueError, "is none of the fields"),
             ("../{index}", ValueError, "leaves the folder"),
             ("/tmp/{index}", ValueError, "leaves the folder"),
             ("{station}/", ValueError, "names no file"),
+            ("", ValueError, "names no file"),
             ("{network:d}", ValueError, "format code"),
             (3, TypeError, "neither a format nor a function"),
             (lambda patch: None, TypeError, "gave None"),
@@ -103,6 +102,46 @@ class TestFolder:
         with pytest.raises(FileExistsError, match="1 of the 2 files are there"):
             write([trace("B"), trace("A")], tmp_path, "{station}.ms")
         assert names(tmp_path) == ["A.ms"]
+
+    def test_one_spelling_of_a_name(self, tmp_path):
+        spelled = iter(["a/x", "./a//x", "a/X"])
+        patches = [trace("A"), trace("B"), trace("C")]
+        out = write(patches, tmp_path, lambda _: next(spelled))
+        assert sorted(out) == ["a/X_2", "a/x", "a/x_1"]
+
+    def test_a_file_is_no_folder(self, tmp_path):
+        names_ = iter(["x", "x/y"])
+        with pytest.raises(ValueError, match="x would be a file and a folder"):
+            write([trace("A"), trace("B")], tmp_path, lambda _: next(names_))
+        assert names(tmp_path) == []
+
+    def test_a_name_taken_meanwhile(self, tmp_path, monkeypatch):
+        """By another program, after the names were compared with the folder."""
+        taken = tmp_path / "A"
+        batches = _write._batches
+        monkeypatch.setattr(
+            _write, "_batches", lambda n: taken.write_text("x") and batches(n)
+        )
+        with pytest.raises(FileExistsError, match="A is there"):
+            write([trace("A")], tmp_path, "{station}")
+        assert taken.read_text() == "x"
+
+    def test_a_spectrum_is_left_out(self, tmp_path):
+        """No file holds it, and it does not keep the others."""
+        patches = [trace("A"), trace("B").dft("time")]
+        with pytest.warns(sw.PatchSkippedWarning, match=r"1 patch.* patch 1 \("):
+            assert write(patches, tmp_path) == [
+                "IU.A.00.BHZ__2024-01-01T00-00-00.mseed"
+            ]
+
+    def test_no_file_of_a_patch_left_out(self, tmp_path):
+        """Nor of its first channels, where a later one is refused."""
+        pair = make_patch(stations=["A", "TOOLONGNAME"])
+        none = make_patch().select(channel=(0, 0), samples=True)
+        for patches in ([pair], [none]):
+            with pytest.raises(ValueError, match=r"^patch 0: "):
+                write(patches, tmp_path, file_format="SAC", round_samples=True)
+            assert names(tmp_path) == []
 
     def test_what_fails_is_left_out(self, tmp_path):
         """A file gone, and samples the format does not hold."""
@@ -137,8 +176,9 @@ class TestFolder:
     def test_sac_has_a_file_for_each_channel(self, tmp_path):
         patch = make_patch()
         whole = seis.Patch(patch.data.astype("f4"), patch.coords, patch.dims)
-        out = write([whole, whole], tmp_path / "out", None, "SAC")
-        assert len(out) == 6 and len([name for name in out if "_1.sac" in name]) == 3
+        again = whole.update_attrs(run=2)
+        out = write([whole, again], tmp_path / "out", None, "SAC")
+        assert len(out) == 4 and len([name for name in out if "_1.sac" in name]) == 2
         assert all(name.startswith("IU.") for name in out)
         for row, station in enumerate(patch.get_array("station").to_pylist()):
             (path,) = (tmp_path / "out").glob(f"IU.{station}.*00.sac")
@@ -167,11 +207,16 @@ class TestLoad:
     def test_samples_are_held(self, tmp_path):
         write([trace("A"), trace("B")], tmp_path, "{station}")
         files = seis.spool([tmp_path / "A", tmp_path / "B"])
+        assert not files[0]._raw.is_loaded
         held = files.load()
-        assert not files[0]._raw.is_loaded and held[0]._raw.is_loaded
-        os.remove(tmp_path / "A")
-        assert held[0].data.sum() == trace().data.sum()
+        assert all(patch._raw.is_loaded for patch in held)
         assert files[1].load().data.sum() == trace().data.sum()
+        files = seis.spool([tmp_path / "A", tmp_path / "B"])
+        for station in "AB":
+            os.remove(tmp_path / station)
+        assert held[0].data.sum() == trace().data.sum()
+        with pytest.raises(OSError, match=r"^patch 0: "):
+            files.load()
 
     def test_more_than_the_memory(self, tmp_path, monkeypatch):
         write([trace("A")], tmp_path, "{station}")

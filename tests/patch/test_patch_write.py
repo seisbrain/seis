@@ -180,8 +180,6 @@ class TestRefusals:
     def test_what_a_file_does_not_hold(self, tmp_path):
         with pytest.raises(ValueError, match="patch has 2; give a folder"):
             make_patch().write(tmp_path / "a.sac", "SAC")
-        with pytest.raises(ValueError, match="write each patch to a folder"):
-            seis.Spool([make_patch()]).write(tmp_path, "SAC")
         with pytest.raises(ValueError, match="TOOLONG"):
             make_patch(stations=["TOOLONG"]).write(tmp_path / "a.mseed", "MSEED")
         # (miniSEED refuses a channel without a code)

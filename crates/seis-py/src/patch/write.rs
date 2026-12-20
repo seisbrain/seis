@@ -1,9 +1,12 @@
 //! Patches written to files: a format of dasrust's with its options, read
 //! from Python.
 
+use std::fs::File;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use dasrust::{Error, Mseed, MseedEncoding, Patch, Result, Sac, Samples, Spool, Value};
+use pyo3::exceptions::PyFileExistsError;
 use pyo3::prelude::*;
 
 use super::lanes::codes;
@@ -58,13 +61,31 @@ impl PyWriter {
     }
 
     /// The patch read or computed and written to this file, or a file for
-    /// each of its channels: None once it is, or why it is left out. What
-    /// the disk refuses is an error, as it would refuse the next patch too.
+    /// each of its channels: None once it is, or why it is left out, with
+    /// none of its files. What the disk refuses is an error, as it would
+    /// refuse the next patch too.
     pub(super) fn files(&self, patch: Result<Patch>, paths: &[PathBuf]) -> PyResult<Option<PyErr>> {
         let patch = match patch.and_then(|patch| patch.load()) {
             Ok(patch) => patch,
             Err(error) => return Ok(Some(raised(error))),
         };
+        let mut own = vec![];
+        let written = self.channels(&patch, paths, &mut own);
+        if !matches!(written, Ok(None)) {
+            for path in own {
+                let _ = std::fs::remove_file(path); // the first error is the one to tell
+            }
+        }
+        written
+    }
+
+    /// `files` of a patch in memory, with the files it made in `own`.
+    fn channels<'a>(
+        &self,
+        patch: &Patch,
+        paths: &'a [PathBuf],
+        own: &mut Vec<&'a Path>,
+    ) -> PyResult<Option<PyErr>> {
         let other = patch.dims().iter().find(|dim| *dim != "time");
         for (row, path) in paths.iter().enumerate() {
             let row = row as i64;
@@ -78,13 +99,20 @@ impl PyWriter {
             if let Err(refused) = self.check(&channel, path) {
                 return Ok(Some(refused));
             }
-            match self
-                .patch(&channel, path)
-                .map_err(|e| (matches!(e, Error::Io(_)), e))
-            {
+            // made before it is written, which fails where another call or
+            // program has made it meanwhile
+            match File::create_new(path) {
+                Ok(_) => own.push(path),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    let text = format!("{} is there; nothing is written over it", path.display());
+                    return Err(PyFileExistsError::new_err(text));
+                }
+                Err(e) => return Err(raised(e.into())),
+            }
+            match self.patch(&channel, path) {
                 Ok(()) => (),
-                Err((true, disk)) => return Err(raised(disk)),
-                Err((false, refused)) => return Ok(Some(raised(refused))),
+                Err(disk @ Error::Io(_)) => return Err(raised(disk)),
+                Err(refused) => return Ok(Some(raised(refused))),
             }
         }
         Ok(None)

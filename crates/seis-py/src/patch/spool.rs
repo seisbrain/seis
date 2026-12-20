@@ -34,6 +34,19 @@ impl PySpool {
     }
 }
 
+/// The patches, or the first that was refused, by its place.
+fn first_refused(made: Vec<Result<Patch, Error>>) -> Result<Vec<Patch>, (usize, Error)> {
+    let placed = made.into_iter().enumerate();
+    placed
+        .map(|(k, made)| made.map_err(|error| (k, error)))
+        .collect()
+}
+
+/// An error of one patch of a spool, which it names.
+fn named_patch(py: Python<'_>, k: usize, why: PyErr) -> PyErr {
+    PyErr::from_type(why.get_type(py), format!("patch {k}: {}", why.value(py)))
+}
+
 #[pymethods]
 impl PySpool {
     #[staticmethod]
@@ -130,23 +143,14 @@ impl PySpool {
     fn run(&self, py: Python<'_>, step: &PyStep) -> PyResult<PySpool> {
         let patches = self.patches(py)?;
         let run = || {
-            let made = engine::each(&patches, |patch| step.run(patch));
-            let of = |(k, made): (usize, Result<Patch, Error>)| made.map_err(|error| (k, error));
-            let made: Vec<Patch> = made
-                .into_iter()
-                .enumerate()
-                .map(of)
-                .collect::<Result<_, _>>()?;
+            let made = first_refused(engine::each(&patches, |patch| step.run(patch)))?;
             Spool::new(made.iter().cloned()).map_err(|error| {
                 let alone = |patch: &Patch| Spool::new([patch.clone()]).is_err();
                 (made.iter().position(alone).unwrap_or_default(), error)
             })
         };
-        let spool = detach_serial(py, |_| run()).map_err(|(k, error)| {
-            let why = refusal(&patches[k], error);
-            let text = format!("patch {k}: {}", why.value(py));
-            PyErr::from_type(why.get_type(py), text)
-        })?;
+        let spool = detach_serial(py, |_| run())
+            .map_err(|(k, error)| named_patch(py, k, refusal(&patches[k], error)))?;
         Ok(PySpool(spool))
     }
 
@@ -161,9 +165,11 @@ impl PySpool {
         let patches = self.patches(py)?;
         let load = || {
             let held = engine::each(&patches, |patch| patch.load());
-            Spool::new(held.into_iter().collect::<Result<Vec<_>, _>>()?)
+            first_refused(held)
         };
-        Ok(PySpool(detach_serial(py, |_| load()).map_err(raised)?))
+        let held = detach_serial(py, |_| load());
+        let held = held.map_err(|(k, error)| named_patch(py, k, raised(error)))?;
+        PySpool::of(held)
     }
 
     /// Patches, by their places, each to the files given

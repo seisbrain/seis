@@ -22,7 +22,7 @@ class Spool(Processing):
     `seis.spool()` to open files.
 
     The processing methods are those of `seis.Patch`, for every patch. An
-    error of one patch names its place in the spool.
+    error says which patch it is about.
 
     Parameters
     ----------

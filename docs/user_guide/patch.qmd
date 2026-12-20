@@ -174,10 +174,9 @@ A file holds the samples, the times and the codes of the channels, nothing else 
 A spool written to a folder has a file for each patch. The patches are written a few at a time, as the memory allows. What cannot be written, as a file that cannot be read, is left out and listed in one warning at the end, and no file is written over.
 
 ```{python}
-days = seis.spool(sorted(folder.glob("[ab].mseed")))
-days.detrend("time").write(
-    folder / "archive", "MSEED", name="{station}/{time_min:%Y.%j.%H%M%S}.mseed"
-)
+days = seis.spool(sorted(folder.glob("[ab].mseed"))).detrend("time")
+name = "{station}/{time_min:%Y.%j.%H%M%S}.mseed"
+days.write(folder / "archive", "MSEED", name=name)
 sorted(str(path.relative_to(folder)) for path in folder.glob("archive/*/*"))
 ```
 

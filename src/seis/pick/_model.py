@@ -11,6 +11,7 @@ import pandas as pd
 import pyarrow as pa
 
 from seis._patch import Patch, Spool
+from seis._patch._convert import time_grid
 from seis._seis import ml as _ml
 from seis.citations import cite
 from seis.core import _lanes, _warn
@@ -413,16 +414,14 @@ def annotation_spool(rows: Iterable[tuple]) -> Spool:
         of = (*site, start, rate, len(data))
         stretches.setdefault(of, []).append((output, data))
     patches = []
-    for (*site, start, rate, _), found in stretches.items():
+    for (*site, start, rate, count), found in stretches.items():
         outputs, data = zip(*found, strict=True)
-        patch = Patch.from_timeseries(
-            np.stack(data),
-            start=np.datetime64(start, "ns"),
-            step=1 / rate,
-            seed_channel=list(outputs),
-            **dict(zip(NSLC[:3], site, strict=True)),
-        )
-        patches.append(patch)
+        codes = zip(NSLC[:3], site, strict=True)
+        coords = {name: ("channel", [code] * len(data)) for name, code in codes}
+        coords["seed_channel"] = ("channel", list(outputs))
+        # (rounded as the times of ObsPy's traces are)
+        coords["time"] = time_grid(start, rate, count)
+        patches.append(Patch(np.stack(data), coords, ("channel", "time")))
     return Spool(patches)
 
 

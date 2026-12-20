@@ -49,6 +49,9 @@ class TestTimeseries:
         assert patch.dims == ("channel", "time")
         assert patch.get_array("network").to_pylist() == ["XX", "XX"]
         assert patch.select(station="B").get_array("depth").tolist() == [250.0]
+        # a label of another patch stands for all
+        other = self.make(station=patch.get_array("station")[0])
+        assert other.get_array("station").to_pylist() == ["A", "A"]
 
     def test_distance(self):
         """In metres; the dimension where it alone tells the channels apart."""
@@ -61,6 +64,11 @@ class TestTimeseries:
         assert patch.dims == ("channel", "time")
         assert patch.get_coord("distance").units == "km"
         assert self.make(distance=3.0).dims == ("channel", "time")
+        coord = seis.get_coord(start=0, step=Fraction(3, 2), shape=2)
+        patch = self.make(distance=coord)
+        assert patch.get_coord("distance").step_exact == Fraction(3, 2)
+        coord = xr.DataArray([0.0, 1.0], attrs={"units": "km"})
+        assert self.make(distance=coord).get_coord("distance").units == "km"
 
     @pytest.mark.parametrize("step", [Fraction(1, 3), np.timedelta64(10, "ms"), 2])
     @pytest.mark.parametrize("count", [0, 1, 4])
@@ -81,7 +89,11 @@ class TestTimeseries:
         ("kwargs", "error", "match"),
         [
             ({"data": np.zeros((1, 2, 3))}, ValueError, "data: 3 dimensions"),
+            ({"data": 1.0}, ValueError, "data: 0 dimensions"),
             ({"data": np.ma.masked_all((1, 3))}, ValueError, "masked"),
+            ({"data": [np.zeros(3), np.ma.masked_all(3)]}, ValueError, "masked"),
+            ({"channel": [["A"], ["B"]]}, ValueError, "text labels lie along one"),
+            ({"channel": [b"IU.A..BHZ", b"IU.B..BHZ"]}, ValueError, "channel|dtype"),
             ({"start": 0.0}, ValueError, "start: 0.0 is not a time"),
             ({"step": 0}, ValueError, "step: 0 is not above 0"),
             ({"step": -1.0}, ValueError, "step: -1.0 is not above 0"),

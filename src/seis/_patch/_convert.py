@@ -53,6 +53,12 @@ def _kept(data) -> np.ndarray:
     return data if kept else data.astype(native)
 
 
+def _stacked(rows) -> np.ndarray:
+    """The rows as one array: masked, which a patch refuses, where one is."""
+    masked = any(np.ma.isMaskedArray(row) for row in rows)
+    return (np.ma.stack if masked else np.stack)(rows)
+
+
 def to_dascore(patch):
     dascore = import_dascore()
     coords = {
@@ -234,10 +240,7 @@ def from_obspy(cls, obj):
     if len(traces) == 1:
         data = _kept(traces[0].data)[np.newaxis]
     else:
-        masked = any(np.ma.isMaskedArray(trace.data) for trace in traces)
-        # (a patch refuses masked samples; np.stack would unmask them)
-        stack = np.ma.stack if masked else np.stack
-        data = stack([trace.data for trace in traces])
+        data = _stacked([trace.data for trace in traces])
     if data.dtype == bool:  # (of no patch: a trigger's 0 and 1)
         data = data.astype(np.uint8)
     if not 0 < first.sampling_rate < np.inf:
@@ -295,12 +298,14 @@ def _source_id(network: str, station: str, location: str, channel: str) -> str:
 
 
 def from_timeseries(cls, data, start, step, units, channel, along: dict):
-    data = np.atleast_2d(data)
-    if data.ndim != 2:
+    several = isinstance(data, list | tuple) and np.ndim(data) and len(data)
+    data = _stacked(data) if several else np.asanyarray(data)
+    if data.ndim not in (1, 2):
         raise ValueError(
             f"data: {data.ndim} dimensions, not time alone or channels and time; "
             "give their coordinates to seis.Patch(...)"
         )
+    data = data[np.newaxis] if data.ndim == 1 else data
     rows, count = data.shape
     time = get_coord(start=start, step=step, shape=count)
     if time.dtype.kind != "M":
@@ -310,28 +315,44 @@ def from_timeseries(cls, data, start, step, units, channel, along: dict):
     if "time" in along:
         raise TypeError("time: the times are those of `start` and `step`")
     attrs = {} if units is None else {"data_units": str(units)}
-    on = "channel"
-    if channel is None and np.ndim(along.get("distance")):  # (a label for each)
-        on = "distance"
-    elif channel is None:
-        along["channel"] = np.arange(rows)
-    else:
-        along["channel"] = channel = [channel] if np.ndim(channel) == 0 else channel
-        ids = [str(label).split(".") for label in channel]
-        if ids and all(len(codes) == 4 for codes in ids):
+    # (each channel has a distance, which then tells the channels apart)
+    on = "distance" if channel is None and np.ndim(along.get("distance")) else "channel"
+    if on == "channel":
+        channel = np.arange(rows) if channel is None else np.atleast_1d(channel)
+    coords = {name: _along(name, labels, rows) for name, labels in along.items()}
+    if on == "channel":
+        coords["channel"] = _along("channel", channel, rows)
+        ids = _ids(coords["channel"])
+        if ids:
             named, recorded = _recorded(ids)
             if twice := sorted(named.keys() & along.keys()):
                 raise ValueError(f"{twice[0]}: the ids in `channel` state it already")
             attrs |= recorded
-            along |= named | {"channel": np.arange(len(ids))}
-    coords = {"time": time}
-    for name, labels in along.items():
-        coord = get_coord([labels] * rows if np.ndim(labels) == 0 else labels)
-        if coord.shape != (rows,):
-            raise ValueError(
-                f"{name}: labels of shape {coord.shape} for {rows} rows of samples"
-            )
-        if name == "distance" and coord.units is None:
-            coord = get_coord(coord.values, units="m")
-        coords[name] = (on, coord)
-    return cls(data, coords, (on, "time"), attrs)
+            coords |= named | {"channel": np.arange(rows)}
+    coords = {name: (on, labels) for name, labels in coords.items()}
+    return cls(data, coords | {"time": time}, (on, "time"), attrs)
+
+
+def _along(name: str, labels, rows: int) -> Coord:
+    """The coordinate of the rows that a keyword gives: a label for each or
+    one for all, distances in metres where they state no units."""
+    if hasattr(labels, "as_py"):  # (one label of Arrow's, as of a patch)
+        labels = labels.as_py()
+    coord = get_coord([labels] * rows if np.ndim(labels) == 0 else labels)
+    if coord.shape != (rows,):
+        raise ValueError(
+            f"{name}: labels of shape {coord.shape} for {rows} rows of samples"
+        )
+    if name != "distance" or coord.units is not None:
+        return coord
+    if (grid := coord._raw.grid) is not None:  # (its step stays exact)
+        return _of_grid(grid, coord.dtype.str, "m")
+    return get_coord(coord.values, units="m")
+
+
+def _ids(channel: Coord) -> list[list[str]]:
+    """The codes of the channels' labels, none unless all are full ids."""
+    if not channel._raw.is_text:
+        return []
+    ids = [label.split(".") for label in channel.values.to_pylist()]
+    return ids if all(len(codes) == 4 for codes in ids) else []

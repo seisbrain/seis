@@ -36,9 +36,20 @@ The differences from SeisBench that seis chose (typed errors where SeisBench fai
 
 `model_pick` and `model_detection` read about 4 million samples at a time (three channels at 100 Hz for almost four hours) and let them go. Instruments with fewer samples are annotated whole, as SeisBench does, several at once. A longer recording is cut between windows: each piece starts with the first window that reaches past the samples the last piece completed, so every sample gets the sum of the same windows in the same order, and a pick that is still on at the end of a piece is finished by the next. The probabilities are those of the whole recording, bit for bit, for a model that neither filters nor resamples its data.
 
-A filter needs samples before and after a piece. seis reads as many as its response takes to fall by 1e-20, 10 s for EQTransformer's band-pass from 1 Hz. A Fourier resampling gets 10 s. Against one call on the whole recording (24 h, three components, the weights `original`):
+A filter needs samples before and after a piece. seis reads as many as its response takes to fall by 1e-20, 10 s for EQTransformer's band-pass from 1 Hz. A Fourier resampling gets 10 s. Against one call on the whole recording (three components, the weights `original`, thresholds of 0.1, on 16 threads):
 
-MEASURED
+| Recording | Picks | Differences | Memory in pieces | Memory whole |
+|---|---|---|---|---|
+| PhaseNet, 100 Hz, 24 h | 5,170 | none | 140 MB | 647 MB |
+| PhaseNet, 200 Hz (every second sample), 24 h | 4,920 | none | 191 MB | 1,067 MB |
+| PhaseNet, 500 Hz (every fifth sample), 6 h | 1,175 | none | 105 MB | 600 MB |
+| EQTransformer (with its filter), 100 Hz, 24 h | 3,669 | none | 253 MB | 671 MB |
+| PhaseNet, 50 Hz (Fourier), 24 h | 4,705 | probabilities within 4.2e-7 | 506 MB | 1,454 MB |
+| PhaseNet, 40 Hz (Fourier), 24 h | 4,667 | probabilities within 3.6e-5 | 970 MB | 1,200 MB |
+| PhaseNet, 125 Hz (Fourier), 24 h | 4,849 | probabilities within 1.3e-3, times within 10 ms (one sample) | 427 MB | 2,181 MB |
+| EQTransformer, 125 Hz (Fourier), 6 h | 905 | probabilities within 3.1e-4 | 586 MB | 611 MB |
+
+Every pick of one is in the other. EQTransformer's filter leaves rounding in the data (up to 1e-5 of the largest sample, in 0.02 % of the samples), which changes none of these picks or their probabilities. The memory of the pieces does not grow with the recording.
 
 Two kinds of recording are still read whole, one instrument at a time: those in which records of one channel overlap with other samples (the two records that disagree are left out, as in SeisBench, and what is left is annotated), and those whose rate has no small whole ratio to the model's, such as 99.99999776 Hz.
 

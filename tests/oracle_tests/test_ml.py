@@ -49,7 +49,9 @@ from shared import requires_reference
 
 import seis.waveform as wf
 from seis import examples
+from seis.core import _lanes
 from seis.pick import (
+    _model,
     _registry,
     model_characteristic,
     model_characteristic_arrays,
@@ -334,6 +336,32 @@ def test_annotations_picks_and_detections_match_seisbench(stream, key):
     n, d = compare(model, weights, m, stream, theirs, tol, **low)
     assert n, "no picks at 0.05"
     print(f"{model} {weights}: {rows + n} rows, {differing + d} near a level")
+
+
+@pytest.mark.parametrize("model", ["phasenet", "eqtransformer"])
+def test_pieces_match_seisbench(stream, model, monkeypatch):
+    """What seis finds in pieces of a window or two is what SeisBench finds in
+    the whole. Left out: the station at 40 Hz, whose resampling depends on the
+    length (PORTING.md), and for the model that filters the one with a NaN,
+    which the filter carries through the whole."""
+    stations = "S00[01245]" if model == "phasenet" else "S00[0125]"
+    stream = stream.select(station=stations)
+    m = sb_model(model, "original")
+    theirs = quiet(sb.characteristic, m, stream.copy().split())
+    reads, read = [], _lanes.Lanes.read
+
+    def spied(self, lane, first, count):
+        reads.append(len(lane))
+        return read(self, lane, first, count)
+
+    monkeypatch.setattr(_lanes.Lanes, "read", spied)
+    monkeypatch.setattr(_model, "PIECE", 10_000)
+    low = {"p_threshold": 0.05, "s_threshold": 0.05}
+    if model == "eqtransformer":
+        low["detection_threshold"] = 0.05
+    n, _ = compare(model, "original", m, stream, theirs, TOL, **low)
+    assert n, "no picks at 0.05"
+    assert len(reads) > 10, reads
 
 
 @pytest.mark.parametrize(

@@ -30,7 +30,17 @@ A weight's file is SeisBench's own, downloaded from its host (or its mirror) on 
 - **The networks** (`network::tests::templates_run_as_in_pytorch`): each template, filled with synthetic weights, against SeisBench's PyTorch model, within 5e-5; float32 sums run in another order in tract.
 - **The normalisation** is PyTorch's float32 arithmetic bit for bit, its float32 sum included, so that a constant window or a large DC offset normalises as in PyTorch.
 
-The differences from SeisBench that seis chose (typed errors where SeisBench fails, limits, the order of the picks before seis sorts them) are listed with their tests in the crate's `PORTING.md`.
+## Differences from SeisBench
+
+| What | seis | SeisBench | Size |
+|---|---|---|---|
+| The length of a record that is resampled, where its rate is no whole multiple of the model's | The record is cut at its end to a whole number of samples at the model's rate: at 40 Hz to an even number, at 125 Hz to a multiple of 5. | It is resampled whole, with ObsPy's `Trace.resample`, which takes amplitude away where the new length is not whole. One sample more or less at the end then changes picks hours away. | None where the length is whole. For six hours at 40 Hz with an odd number of samples: probabilities by up to 0.22, 16 of 984 picks in one result and not in the other, others by up to 90 ms. At 125 Hz: 6 of 1,035 picks ([#114](https://github.com/seisbrain/seis/issues/114)). |
+| A clock that drifts | A rate within 2e-6 of the model's, or of a small whole ratio to it, is taken as that rate: 99.99998 Hz, the rate of a day whose last sample is 17 ms late, as 100 Hz. Components whose rates differ in the last digits go together. The times of the picks are those of the recorder's clock. | It is resampled. | |
+| Recordings of more than 4 million samples | `model_pick` and `model_detection` annotate them in pieces. | They are annotated whole. | [Long recordings](#long-recordings) |
+
+Up to a second of a record is cut. Where a whole number of samples would take more (99.98 Hz, which is 4999 to 5000), the record is resampled whole as in SeisBench, and its picks depend on its length.
+
+Other differences (typed errors where SeisBench fails, limits, the order of the picks before seis sorts them) are listed with their tests in the crate's `PORTING.md`.
 
 ## Long recordings
 
@@ -51,13 +61,9 @@ A filter needs samples before and after a piece. seis reads as many as its respo
 
 Every pick of one is in the other. EQTransformer's filter leaves rounding in the data (up to 1e-5 of the largest sample, in 0.02 % of the samples), which changes none of these picks or their probabilities. The memory of the pieces does not grow with the recording.
 
-Records of one channel that overlap are compared on the samples they share: equal ones are joined, others left out, as in SeisBench. A record whose rate has no small whole ratio to the model's (99.7431 Hz) is read and resampled whole, and kept while pieces need it.
+Records of one channel that overlap are compared on the samples they share: equal ones are joined, others left out, as in SeisBench. A record whose rate has no small whole ratio to the model's (99.98 Hz) is read and resampled whole, and kept while pieces need it.
 
 A NaN takes away the picks of the pieces that hold it where a filter or a Fourier resampling is used. In a recording annotated whole it takes away all of them.
-
-**Clocks that drift.** A rate that differs from the model's, or from a small whole ratio to it, by less than 2e-6 of it is taken as that rate: 99.99998 Hz, the rate of a day whose last sample is 17 ms late, as 100 Hz. Nothing is resampled for it, components with other last digits go together, and the times of the picks are those of the recorder's clock, not of 100 Hz. SeisBench would resample it.
-
-**The length of a resampled recording.** For a rate that is not a whole multiple of the model's, SeisBench resamples with ObsPy's `Trace.resample`, whose result depends on the length of the record where the new length is not a whole number of samples: at 40 Hz one sample more or less at the end moves picks by up to 90 ms anywhere in six hours and changes one in a hundred ([#114](https://github.com/seisbrain/seis/issues/114)). Pieces are of whole ratios, where the resampling keeps its amplitudes. The picks of a long recording at such a rate can therefore differ from SeisBench's by more than the table says.
 
 ## Weights and licences
 

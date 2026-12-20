@@ -385,7 +385,8 @@ pub(crate) fn check_bandpass(traces: &[Span], spec: &ModelSpec) -> Result<bool> 
 
 /// SeisBench's ``annotate_stream_pre`` and the rate check of
 /// ``annotate_stream_validate``: the model's band-pass on every trace (ObsPy's
-/// ``Stream.filter``), then each trace resampled to the model's rate.
+/// ``Stream.filter``), cut to [`resample::whole`] before, then each trace
+/// resampled to the model's rate.
 pub fn preprocess(
     traces: &mut [Trace<'_>],
     spec: &ModelSpec,
@@ -408,6 +409,11 @@ pub fn preprocess(
                 MlError::Waveform(w) => MlError::Waveform(w.at(i)),
                 other => other,
             };
+            let n = resample::whole(t.data.len(), t.sampling_rate, target);
+            match &mut t.data {
+                Cow::Borrowed(x) => *x = &x[..n],
+                Cow::Owned(x) => x.truncate(n),
+            }
             let highpass = bandpass(t, spec).map_err(of_trace)?;
             let mut one = false;
             if let Some(r) =

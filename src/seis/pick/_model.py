@@ -255,7 +255,7 @@ def _grid(lanes: _lanes.Lanes, rate: float) -> tuple[np.ndarray, np.ndarray]:
     rates, npts = lanes.rate.copy(), lanes.npts.copy()
     for r in np.unique(rates):
         near = rate * float(Fraction(r / rate).limit_denominator(100))
-        if _lanes.same_rate(r, near) and abs(r - near) > 1e-12 * r:
+        if _lanes.same_rate(r, near) and abs(r - near) > 1e-13 * r:
             rates[lanes.rate == r] = near
     fast = lanes.rate > rates
     last = (npts - 1) * rates / lanes.rate
@@ -505,12 +505,7 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     phase's probability exceeds its threshold.
 
     Recordings may be of any length and number: files are read as they are
-    needed, about 4 million samples at a time, and let go. Where the rate
-    has to change by other than a whole factor (40 to 100 Hz), the picks of a
-    long recording can differ from SeisBench's, see
-    [About the deep-learning pickers](../about/model_pick.qmd#long-recordings).
-    The rate of a clock that drifts (99.99998 Hz) is taken as the whole one;
-    the times are those of the clock.
+    needed, about 4 million samples at a time, and let go.
 
     Parameters
     ----------
@@ -591,6 +586,16 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     The first three are what SeisBench warns about. There is one warning per
     kind and call.
 
+    Notes
+    -----
+    A record whose rate is no whole multiple of the model's (40 or 125 Hz for
+    100 Hz) is cut at its end, by less than a second, to a whole number of
+    samples at that rate, so that its picks do not depend on its last sample
+    as SeisBench's do, see
+    [the note on the pickers](../about/model_pick.qmd#differences-from-seisbench).
+    The rate of a clock that drifts (99.99998 Hz) is taken as the whole one;
+    the times are those of the clock.
+
     Examples
     --------
     ```python
@@ -658,6 +663,10 @@ def model_detection(
     ModelComponentsWarning, ChannelSkippedWarning
         As `model_pick()`.
 
+    Notes
+    -----
+    Records of other rates and drifting clocks as in `model_pick()`.
+
     Examples
     --------
     ```python
@@ -723,6 +732,11 @@ def model_characteristic(
         As `model_pick()`.
     ModelComponentsWarning, ChannelSkippedWarning
         As `model_pick()`.
+
+    Notes
+    -----
+    Records of other rates and drifting clocks as in `model_pick()`: the
+    probabilities of a record that is cut end with it.
 
     Examples
     --------

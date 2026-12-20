@@ -286,9 +286,25 @@ def assert_same_table(ours, theirs, explain) -> int:
     return differing
 
 
-def compare(model, weights, m, stream, theirs_cf, tol, **params):
+def half_of_the_highest(cf) -> dict:
+    """Thresholds of half the highest probability of each output: picks,
+    whatever the weights."""
+    return {
+        name: round(0.5 * max(np.nanmax(tr.data) for tr in cf.select(channel=of)), 4)
+        for name, of in (
+            ("p_threshold", "*_P"),
+            ("s_threshold", "*_S"),
+            ("detection_threshold", "*_Detection"),
+        )
+        if cf.select(channel=of)
+    }
+
+
+def compare(model, weights, m, stream, theirs_cf, tol, of=None, **params):
     """Picks (and EQTransformer's detections) of both engines, at the
-    thresholds given or the weights' defaults."""
+    thresholds given or the weights' defaults; SeisBench's of the stream `of`,
+    if it is given."""
+    of = stream if of is None else of
     defaults = W.info(model, weights)["defaults"]
     thr = {
         "P": params.get("p_threshold", defaults["p_threshold"]),
@@ -299,7 +315,7 @@ def compare(model, weights, m, stream, theirs_cf, tol, **params):
     pick_params = {k: v for k, v in params.items() if k != "detection_threshold"}
     picks = quiet(model_pick, stream, model, weights=weights, **pick_params)
     differing = assert_same_table(
-        picks, quiet(model_pick, stream, m, **pick_params), explain
+        picks, quiet(model_pick, of, m, **pick_params), explain
     )
     rows = len(picks)
     if model == "eqtransformer":
@@ -313,9 +329,7 @@ def compare(model, weights, m, stream, theirs_cf, tol, **params):
             detection_threshold=level,
             **annotate,
         )
-        theirs = quiet(
-            model_detection, stream, m, detection_threshold=level, **annotate
-        )
+        theirs = quiet(model_detection, of, m, detection_threshold=level, **annotate)
         differing += assert_same_table(ours, theirs, explain)
         rows += len(ours)
     return rows, differing
@@ -338,12 +352,35 @@ def test_annotations_picks_and_detections_match_seisbench(stream, key):
     print(f"{model} {weights}: {rows + n} rows, {differing + d} near a level")
 
 
+@pytest.mark.parametrize("rate", [40.0, 125.0])
+@pytest.mark.parametrize("model", ["phasenet", "eqtransformer"])
+def test_cut_records_match_seisbench(stream, model, rate):
+    """Records whose length makes no whole number of samples at the model's
+    rate: SeisBench finds in the ones cut to such a length what seis finds in
+    all of their samples (PORTING.md, 11)."""
+    st = wf.to_obspy(stream.select(station="S000"))
+    st.resample(rate)
+    whole = 2 if rate == 40 else 5
+    cut = st.copy()
+    for k, (given, tr) in enumerate(zip(st, cut, strict=True)):
+        n = len(tr) // whole * whole - whole
+        given.data = given.data[: n + 1 + k % (whole - 1)]
+        tr.data = tr.data[:n]
+    m = sb_model(model, "original")
+    theirs = quiet(sb.characteristic, m, cut.copy())
+    ours = quiet(model_characteristic, st, model, weights="original")
+    assert_same_annotations(ours, theirs, TOL)
+    half = half_of_the_highest(theirs)
+    n, _ = compare(model, "original", m, st, theirs, TOL, of=cut, **half)
+    assert n >= len(half), half
+
+
 @pytest.mark.parametrize("model", ["phasenet", "eqtransformer"])
 def test_pieces_match_seisbench(stream, model, monkeypatch):
     """What seis finds in pieces of a window or two is what SeisBench finds in
-    the whole. Left out: the station at 40 Hz, whose resampling depends on the
-    length (PORTING.md), and for the model that filters the one with a NaN,
-    which the filter carries through the whole."""
+    the whole. Left out: the station at 40 Hz, for which the pieces are no
+    longer than their margins, and for the model that filters the one with a
+    NaN, which the filter carries through the whole."""
     stations = "S00[01245]" if model == "phasenet" else "S00[0125]"
     stream = stream.select(station=stations)
     m = sb_model(model, "original")
@@ -356,18 +393,7 @@ def test_pieces_match_seisbench(stream, model, monkeypatch):
 
     monkeypatch.setattr(_lanes.Lanes, "read", spied)
     monkeypatch.setattr(_model, "PIECE", 10_000)
-    # Half the highest probability of each output: picks, whatever the weights.
-    half = {
-        name: round(
-            0.5 * max(np.nanmax(tr.data) for tr in theirs.select(channel=of)), 4
-        )
-        for name, of in (
-            ("p_threshold", "*_P"),
-            ("s_threshold", "*_S"),
-            ("detection_threshold", "*_Detection"),
-        )
-        if theirs.select(channel=of)
-    }
+    half = half_of_the_highest(theirs)
     n, _ = compare(model, "original", m, stream, theirs, TOL, **half)
     assert n >= len(half), half
     assert len(reads) > 10, reads

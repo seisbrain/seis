@@ -18,8 +18,8 @@
 //!   whole, bit for bit.
 //! - The filters of the model need samples before and after a piece:
 //!   [`margin`] is where what lies beyond has no more effect than rounding.
-//!   A record whose rate has no small whole ratio to the model's is resampled
-//!   whole, and kept while pieces need it.
+//!   A record whose rate has no [`resample::ratio`] to the model's is
+//!   resampled whole, and kept while pieces need it.
 //! - A trigger that is on at the end of a piece goes on in the next
 //!   ([`Trigger`]).
 
@@ -75,26 +75,6 @@ fn margin(spec: &ModelSpec, rate: f64) -> f64 {
     } else {
         filter + FOURIER_MARGIN
     }
-}
-
-/// `rate / target` as a ratio of whole numbers (samples in, samples out),
-/// if there is one of at most 10,000 samples out and a million in.
-fn ratio(rate: f64, target: f64) -> Option<(usize, usize)> {
-    let r = rate / target;
-    if py_mod(rate, target) == 0.0 {
-        return (r <= 1e6).then_some((r as usize, 1));
-    }
-    // The convergents of the continued fraction.
-    let (mut x, mut p, mut q) = (r, (1.0, r.floor()), (0.0, 1.0));
-    while q.1 <= 1e4 && p.1 <= 1e6 {
-        if (r - p.1 / q.1).abs() <= 1e-13 * r {
-            return (p.1 >= 1.0).then_some((p.1 as usize, q.1 as usize));
-        }
-        x = 1.0 / (x - x.floor());
-        p = (p.1, x.floor() * p.1 + p.0);
-        q = (q.1, x.floor() * q.1 + q.0);
-    }
-    None
 }
 
 /// Traces of one id that are one, as [`stream::cleanup`] makes them.
@@ -331,8 +311,10 @@ impl Long {
     ) -> Result<Self> {
         let target = spec.sampling_rate;
         let records: Vec<_> = (records.into_iter())
-            .map(|r| {
-                let of = ratio(r.span.sampling_rate, target);
+            .map(|mut r| {
+                let rate = r.span.sampling_rate;
+                r.span.npts = resample::whole(r.span.npts, rate, target);
+                let of = resample::ratio(rate, target).filter(|(i, _)| *i <= r.span.npts);
                 (r, of)
             })
             .collect();
@@ -819,13 +801,12 @@ impl Long {
         self.kept
             .retain(|r, _| blocks.iter().any(|(b, _)| b.record == *r));
         blocks.par_iter_mut().try_for_each(|(b, t)| {
-            match (self.records[b.record].1, self.kept.get(&b.record)) {
-                (Some(ratio), _) => prepare(t, spec, zerophase, ratio),
-                (None, kept) => {
-                    t.data = Cow::Borrowed(kept.expect("a record read whole"));
-                    Ok(())
-                }
+            if let Some(kept) = self.kept.get(&b.record) {
+                t.data = Cow::Borrowed(kept);
+                return Ok(());
             }
+            let t = std::slice::from_mut(t);
+            stream::preprocess(t, spec, zerophase, &mut Notes::default())
         })?;
         let mut blocks = blocks.into_iter().map(|(_, t)| t);
         let arrays = pieces.iter().map(|p| {
@@ -875,35 +856,6 @@ impl Long {
             Ok(())
         })
     }
-}
-
-/// [`stream::preprocess`] of a block of a record, which starts at a whole
-/// number of samples out and ends at one, or with the record: Fourier
-/// resampling keeps the times of the samples only of whole numbers, so the
-/// last sample is repeated up to one.
-fn prepare(
-    t: &mut Trace<'_>,
-    spec: &ModelSpec,
-    zerophase: bool,
-    (i, o): (usize, usize),
-) -> Result<()> {
-    let target = spec.sampling_rate;
-    stream::bandpass(t, spec)?;
-    if t.sampling_rate == target {
-        return Ok(());
-    }
-    if o == 1 && py_mod(t.sampling_rate, target) == 0.0 {
-        if let Some(r) = resample::resample(&t.data, t.sampling_rate, target, zerophase)? {
-            t.data = Cow::Owned(r.data);
-        }
-        return Ok(());
-    }
-    let whole = t.data.len().next_multiple_of(i);
-    let last = t.data.last().copied().unwrap_or_default();
-    t.data.to_mut().resize(whole, last);
-    let data = resample::fourier(&t.data, t.sampling_rate, target, whole / i * o);
-    t.data = Cow::Owned(data);
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1373,7 +1325,7 @@ mod tests {
             (125.0, None, 2e-3, 3),
             (40.0, None, 1e-4, 0),
         ] {
-            let given = [(0, 0, rate, noise(9, 60_000), 12)];
+            let given = [(0, 0, rate, noise(9, 60_001), 12)];
             let (spec, params) = (spec(filter), params(false, 10));
             let (want, notes, _) = find(&given, &spec, &params, LONG).unwrap();
             let (got, n, sizes) = find(&given, &spec, &params, 6_000).unwrap();
@@ -1425,15 +1377,8 @@ mod tests {
     }
 
     #[test]
-    fn rates_as_ratios() {
-        assert_eq!(ratio(100.0, 100.0), Some((1, 1)));
-        assert_eq!(ratio(500.0, 100.0), Some((5, 1)));
-        assert_eq!(ratio(125.0, 100.0), Some((5, 4)));
-        assert_eq!(ratio(40.0, 100.0), Some((2, 5)));
-        assert_eq!(ratio(99.98, 100.0), Some((4999, 5000)));
-        assert_eq!(ratio(0.001, 100.0), None);
-        assert_eq!(ratio(1.0 / f64::from(0.013_f32), 100.0), None);
-        // A record of such a rate is read whole, once, and resampled whole.
+    fn rates_without_a_ratio() {
+        // A record of a rate without one is read whole, once, and resampled whole.
         let given = [
             (0, 0, 100.000_001_3, noise(1, 3000), 12),
             (1, 0, RATE, noise(2, 3000), 12),

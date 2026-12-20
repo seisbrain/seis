@@ -20,15 +20,51 @@ pub struct Resampled {
     pub one_sample: bool,
 }
 
+/// `sampling_rate / target` as a ratio of whole numbers (samples in, samples
+/// out), if there is one of which a record loses less than a second when it is
+/// cut to a whole number of them.
+#[must_use]
+pub(crate) fn ratio(sampling_rate: f64, target: f64) -> Option<(usize, usize)> {
+    let r = sampling_rate / target;
+    if py_mod(sampling_rate, target) == 0.0 {
+        return (r <= 1e6).then_some((r as usize, 1));
+    }
+    // The convergents of the continued fraction.
+    let (mut x, mut p, mut q) = (r, (1.0, r.floor()), (0.0, 1.0));
+    while q.1 <= 1e4 && p.1 <= 1e6 && p.1 - 1.0 < sampling_rate {
+        if (r - p.1 / q.1).abs() <= 1e-13 * r {
+            return (p.1 >= 1.0).then_some((p.1 as usize, q.1 as usize));
+        }
+        x = 1.0 / (x - x.floor());
+        p = (p.1, x.floor() * p.1 + p.0);
+        q = (q.1, x.floor() * q.1 + q.0);
+    }
+    None
+}
+
+/// The samples of `npts` that are resampled. Fourier resampling to a length
+/// that is not whole takes amplitude away, everywhere in the record, so its
+/// end is cut up to one that is, where the rates have a [`ratio`].
+#[must_use]
+pub(crate) fn whole(npts: usize, sampling_rate: f64, target: f64) -> usize {
+    match ratio(sampling_rate, target) {
+        Some((i, _)) if py_mod(sampling_rate, target) != 0.0 && npts >= i => npts / i * i,
+        _ => npts,
+    }
+}
+
 /// The samples that [`resample`] makes of `npts`.
 #[must_use]
 pub(crate) fn samples(npts: usize, sampling_rate: f64, target: f64) -> usize {
     if sampling_rate == target || npts == 0 {
-        npts
-    } else if py_mod(sampling_rate, target) == 0.0 {
-        npts.div_ceil((sampling_rate / target) as usize)
-    } else {
-        ((npts as f64 / (sampling_rate / target)) as usize).max(1)
+        return npts;
+    }
+    if py_mod(sampling_rate, target) == 0.0 {
+        return npts.div_ceil((sampling_rate / target) as usize);
+    }
+    match ratio(sampling_rate, target) {
+        Some((i, o)) if npts >= i => npts / i * o,
+        _ => ((npts as f64 / (sampling_rate / target)) as usize).max(1),
     }
 }
 
@@ -37,7 +73,8 @@ pub(crate) fn samples(npts: usize, sampling_rate: f64, target: f64) -> usize {
 /// ``lowpass`` at half the target rate (4 corners, zero-phase if
 /// `zerophase`) and every ``factor``-th sample (``decimate(factor,
 /// no_filter=True)``); otherwise ObsPy's ``resample(target,
-/// no_filter=True)``. `None` when the rate is the target's.
+/// no_filter=True)`` of the [`whole`] samples. `None` when the rate is the
+/// target's.
 pub fn resample(
     data: &[f64],
     sampling_rate: f64,
@@ -63,6 +100,7 @@ pub fn resample(
             one_sample: false,
         }));
     }
+    let data = &data[..whole(data.len(), sampling_rate, target)];
     let one_sample = check(data.len(), sampling_rate, target)?;
     let num = samples(data.len(), sampling_rate, target);
     Ok(Some(Resampled {
@@ -230,6 +268,62 @@ mod tests {
     }
 
     #[test]
+    fn rates_as_ratios() {
+        assert_eq!(ratio(100.0, 100.0), Some((1, 1)));
+        assert_eq!(ratio(500.0, 100.0), Some((5, 1)));
+        assert_eq!(ratio(125.0, 100.0), Some((5, 4)));
+        assert_eq!(ratio(40.0, 100.0), Some((2, 5)));
+        assert_eq!(ratio(1.0 / 0.015, 100.0), Some((2, 3)));
+        assert_eq!(ratio(0.01, 100.0), Some((1, 10_000)));
+        assert_eq!(ratio(0.001, 100.0), None);
+        assert_eq!(ratio(1.0 / f64::from(0.013_f32), 100.0), None);
+        // A whole number of samples would take away up to a second, or 50.
+        assert_eq!(ratio(101.0, 100.0), Some((101, 100)));
+        assert_eq!(ratio(40.8, 100.0), None);
+        assert_eq!(ratio(99.98, 100.0), None);
+    }
+
+    #[test]
+    fn the_last_samples_do_not_count() {
+        // An 8 Hz wavelet in the middle of ten minutes: ObsPy takes 8 % of it
+        // away where the length is odd (seis issue #114).
+        for (rate, i, o) in [(40.0, 2, 5), (125.0, 5, 4), (1.0 / 0.015, 2, 3)] {
+            let n = (600.0 * rate) as usize / i * i;
+            let x: Vec<f64> = (0..n + i)
+                .map(|k| {
+                    let u = (std::f64::consts::PI * 8.0 * (k as f64 / rate - 300.0)).powi(2);
+                    (1.0 - 2.0 * u) * (-u).exp()
+                })
+                .collect();
+            let of = |n: usize| resample(&x[..n], rate, 100.0, true).unwrap().unwrap().data;
+            let want = of(n);
+            assert_eq!(want, fourier(&x[..n], rate, 100.0, n / i * o));
+            assert_eq!(samples(n, rate, 100.0), want.len());
+            for more in 1..i {
+                assert_eq!(whole(n + more, rate, 100.0), n);
+                assert_eq!(of(n + more), want);
+            }
+            let next = of(n + i);
+            assert_eq!(next.len(), want.len() + o);
+            for (a, b) in want.iter().zip(&next) {
+                // (of an odd length ObsPy's window is half a step off)
+                assert!((a - b).abs() < 3e-5, "{a} {b}");
+            }
+            // ObsPy of one sample fewer.
+            let odd = ((n - 1) as f64 * 100.0 / rate) as usize;
+            let odd = fourier(&x[..n - 1], rate, 100.0, odd);
+            let off = want.iter().zip(&odd).map(|(a, b)| (a - b).abs());
+            assert!(off.fold(0.0, f64::max) > 0.05);
+        }
+        // Less than one whole number, and no ratio: as ObsPy.
+        assert_eq!((whole(1, 40.0, 100.0), samples(1, 40.0, 100.0)), (1, 2));
+        assert_eq!(whole(5001, 99.98, 100.0), 5001);
+        assert_eq!(samples(5001, 99.98, 100.0), 5002);
+        // Decimation needs none.
+        assert_eq!((whole(7, 200.0, 100.0), samples(7, 200.0, 100.0)), (7, 4));
+    }
+
+    #[test]
     fn decimates_and_keeps_rates() {
         let x: Vec<f64> = (0..400).map(|i| (i as f64 * 0.05).sin()).collect();
         assert_eq!(resample(&x, 100.0, 100.0, true).unwrap(), None);
@@ -245,7 +339,7 @@ mod tests {
         let e = resample(&x, 1e-6, 100.0, true).unwrap_err();
         assert!(e.to_string().contains("more than"), "{e}");
         // An odd number of samples, both ways.
-        for (from, to, n) in [(100.0, 30.0, 90), (30.0, 100.0, 1003)] {
+        for (from, to, n) in [(100.0, 30.0, 90), (30.0, 100.0, 1000)] {
             let r = resample(&x[..301], from, to, true).unwrap().unwrap();
             assert_eq!(r.data.len(), n);
             assert_eq!(samples(301, from, to), n);

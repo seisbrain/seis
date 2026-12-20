@@ -376,6 +376,52 @@ class TestLongRecordings:
             assert max(count.sum() for _, count in reads) <= self.PIECE
 
 
+@pytest.mark.parametrize("piece", [60_000, 10**9])
+@pytest.mark.parametrize(("rate", "whole"), [(40.0, 2), (125.0, 5)])
+def test_the_last_samples_change_nothing(switching, monkeypatch, piece, rate, whole):
+    """A record is resampled without the samples that make no whole one at
+    the rate of the model (seis issue #114)."""
+    monkeypatch.setattr(_model, "PIECE", piece)
+    st = recording(600, rate)
+    n = len(st[0])
+    assert n % whole == 0
+
+    def cut(npts):
+        return obspy.Stream(
+            obspy.Trace(tr.data[:npts], dict(tr.stats, npts=npts)) for tr in st
+        )
+
+    def find(npts):
+        given, kw = cut(npts), dict(weights="synthetic")
+        both = dict(p_threshold=0.5, s_threshold=0.5)
+        return (
+            model_pick(given, "phasenet", **kw, **both),
+            model_detection(given, "eqtransformer", **kw, detection_threshold=0.5),
+            model_characteristic(given, "phasenet", **kw),
+        )
+
+    picks, detections, cf = find(n - whole)
+    assert len(picks) > 100 and len(detections)
+    for tr in cf:
+        assert tr.stats.npts == round((n - whole) * 100 / rate)
+    for more in range(1, whole):
+        others = find(n - whole + more)
+        same_rows(others[0], picks)
+        same_rows(others[1], detections)
+        for one, two in zip(others[2], cf, strict=True):
+            np.testing.assert_array_equal(one.data, two.data)
+    # A whole number more: the same but for rounding, up to the last window.
+    others = find(n)
+    end = pd.Timestamp(T0.datetime) + pd.Timedelta(seconds=560)
+    one, two = (p[p["end_time"] < end] for p in (others[0], picks))
+    same_rows(one.drop(columns="strength"), two.drop(columns="strength"))
+    np.testing.assert_allclose(one["strength"], two["strength"], rtol=0, atol=1e-5)
+    for one, two in zip(others[2], cf, strict=True):
+        np.testing.assert_allclose(
+            one.data[:56_000], two.data[:56_000], rtol=0, atol=1e-5
+        )
+
+
 def ticking(tr: obspy.Trace, step: int, first: int = 0, n: int | None = None):
     """``n`` samples of a trace from ``first`` on, on a clock whose interval is
     ``step`` ns."""
@@ -416,7 +462,7 @@ def test_clocks_that_drift(switching, monkeypatch, step, piece):
             # (those a millisecond early or late, to the microsecond)
             np.testing.assert_allclose(late, since * (step / 1e7 - 1), atol=1.1e-6)
         assert late.abs().max() > 1e-3
-        np.testing.assert_array_equal(got["peak_value"], want["peak_value"])
+        np.testing.assert_array_equal(got["strength"], want["strength"])
     # Files of five minutes: whole up to their ends, with nothing at odds.
     files = [
         ticking(tr, step, first, 30_000) for tr in st for first in (0, 30_000, 60_000)

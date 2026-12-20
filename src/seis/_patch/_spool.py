@@ -11,7 +11,6 @@ from seis._patch import _convert, _response, _write
 from seis._patch._patch import Patch, _writer
 from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
-from seis.core import _warn
 from seis.warnings import FileSkippedWarning
 
 if TYPE_CHECKING:
@@ -579,12 +578,15 @@ def spool(obj) -> Spool:
 def _indexed(raw: _bindings.Spool) -> Spool:
     """The spool of a directory, with a warning of the files that it is
     without where they were just looked at."""
-    _warn.warn_events(
-        FileSkippedWarning,
-        "left out, as seis reads no waveforms from them",
-        [f"{path} ({why})" for path, why in raw.left_out()],
-        noun="file(s)",
-    )
+    if files := raw.left_out():
+        from seis.core import _warn
+
+        _warn.warn_events(
+            FileSkippedWarning,
+            "left out, as seis reads no waveforms from them",
+            [f"{path} ({why})" for path, why in files],
+            noun="file(s)",
+        )
     return Spool._of(raw)
 
 

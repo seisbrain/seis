@@ -6,6 +6,7 @@ import os
 import warnings
 
 import numpy as np
+import obspy
 import pytest
 from patch_helpers import START, make_patch
 
@@ -14,6 +15,7 @@ import seis.warnings as sw
 from seis import pick
 
 INDEX = ".dasrust_index.sqlite3"
+DEFAULT = "{network}.{station}.{location}.{channel}__{time_min:%Y-%m-%dT%H-%M-%S}"
 
 
 def hour(n: int) -> np.datetime64:
@@ -191,3 +193,69 @@ class TestSteps:
         """Files that follow one another join."""
         files = seis.spool(sorted(archive.glob("*/*.mseed")))
         assert seis.spool(archive).chunk(time=None) == files.chunk(time=None)
+
+
+class TestOpenings:
+    """Fifty files of three channels of two stations that follow one another.
+    What asks for no samples opens the first file of each set of stations, so
+    the others are taken away for it."""
+
+    CODES = {"network": "BW", "channel": "EHZ", "sampling_rate": 100.0}
+
+    @pytest.fixture(params=[False, True], ids=["alike", "a station is missing"])
+    def days(self, request, tmp_path):
+        """The folder, the files to keep, and the responses."""
+        folder = tmp_path / "days"
+        folder.mkdir()
+        rng = np.random.default_rng(0)
+        start = obspy.UTCDateTime(2009, 8, 24)
+        for n in range(50):
+            alone = request.param and n % 10 == 9
+            header = {**self.CODES, "starttime": start + 2 * n}
+            traces = [
+                obspy.Trace(
+                    rng.integers(-999, 999, 200, dtype=np.int32),
+                    {**header, "station": station, "channel": f"EH{c}"},
+                )
+                for station in (["RJOB"] if alone else ["RJOB", "RJOC"])
+                for c in "ENZ"
+            ]
+            obspy.Stream(traces).write(folder / f"{n:02d}.mseed", "MSEED")
+        inventory = obspy.read_inventory().select(network="BW", station="RJOB")
+        other = inventory[0][0].copy()
+        other.code = "RJOC"
+        inventory[0].stations.append(other)
+        return folder, [0, 9] if request.param else [0], inventory
+
+    def test_one_for_each_set_of_channels(self, days, tmp_path):
+        folder, kept, inventory = days
+        spool = seis.spool(folder)
+        away = [p for p in folder.glob("*.mseed") if int(p.stem) not in kept]
+        for path in away:
+            path.rename(path.with_suffix(".away"))
+        found = {
+            "select": spool.select(station="RJOC"),
+            "chunk": spool.chunk(time=None),
+            "lengths": spool.chunk(time=10, overlap=1),
+            "steps": spool.detrend("time").remove_response(inventory),
+        }
+        channels, gaps = spool.get_channels(), spool.get_gaps()
+        with pytest.warns(sw.PatchSkippedWarning, match="could not be|left out"):
+            spool.write(tmp_path / "out", "MSEED", name=DEFAULT + ".mseed")
+        for path in away:
+            path.with_suffix(".away").rename(path)
+
+        assert len(spool) == 150
+        assert list(channels["n_records"]) == [50] * 3 + [55 - 5 * len(kept)] * 3
+        assert len(gaps) == (0 if len(kept) == 1 else 12)
+        written = sorted(path.name for path in (tmp_path / "out").iterdir())
+        assert len(written) == 3 * len(kept)
+        assert written[0].startswith("BW.")
+        files = seis.spool(sorted(folder.glob("*.mseed")))
+        assert found["select"].load() == files.select(station="RJOC").load()
+        assert found["chunk"].load() == files.chunk(time=None).load()
+        assert found["lengths"].load() == files.chunk(time=10, overlap=1).load()
+        steps = files.detrend("time").remove_response(inventory)
+        for one, other in zip(found["steps"].load(), steps, strict=True):
+            np.testing.assert_array_equal(one.data, other.data)
+            assert one.coords == other.coords

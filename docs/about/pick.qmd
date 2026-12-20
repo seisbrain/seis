@@ -33,7 +33,7 @@ $$
 
 with $c_i = 0$ for $i < n_l$, while the long average builds up.
 
-**Delayed STA/LTA** [@withers1998] is the classic ratio with a long window that ends before the short one starts: the numerator as above and the denominator $\frac{1}{n_l}\sum_{j=i-n_s-n_l}^{i-n_s-1} u_j^2$ (samples before the trace count as 0), with $c_i = 0$ for $i < n_s + n_l + 50$. ObsPy adds the sample that leaves each window instead of subtracting it; seis subtracts it.
+**Delayed STA/LTA** [@withers1998] is the classic ratio with a long window that ends before the short one starts: the numerator as above and the denominator $\frac{1}{n_l}\sum_{j=i-n_s-n_l}^{i-n_s-1} u_j^2$, with $c_i = 0$ for $i < n_s + n_l + 50$. Each window is again summed from its own samples. ObsPy's `delayed_sta_lta` has a sign error: it adds the sample that leaves a window instead of subtracting it, and its ratio tends to $n_l/n_s$ whatever the data. seis gives the ratio defined here, not ObsPy's.
 
 **Z-detector** [@withers1998], of Swindell and Snell (1977), as ObsPy's `z_detect`: the energy of the $n_s$ samples before each sample, standardized over the trace,
 
@@ -178,7 +178,7 @@ On 10,000 picks (ten per 60 s trace at 100 Hz, 16 threads) the Bayesian method t
 
 - **FilterPicker** follows the paper where 1.1.0 departs from it. The bands run from `n = 0` (`T_0 = Δt`) to the first period at or above `filter_window`, as in the paper's worked example and Earthworm's pick_FP (Table 1's count has one band fewer; 1.1.0 omits band 0 as well). A trigger is confirmed by the integral over all of `T_up`, also near the end of the data. The uncertainty floor is `T/40` on the half width, as in the paper, and at least one sample. After a pick, no new pick is made until the function drops below 2. Picks also get a polarity and a strength. As in 1.1.0, the data are differenced once and the pick is the last sample in the noise before the trigger. `legacy_filterpicker110=True` restores 1.1.0's picks.
 - **Baer:** ObsPy's `pk_baer` returns a 1-based sample number `p` (and 1 for no pick); `seis.pick.baer` reports the same time, `(p - 1) / df` after the first sample, and no row for no pick.
-- **Delayed STA/LTA:** ObsPy adds instead of subtracting the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)); fixed.
+- **Delayed STA/LTA:** ObsPy adds instead of subtracting the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)), so its ratios are not reproduced; seis gives those of the method as defined above.
 - **Robustness:** several functions give NaN on zero data or fail on short data in the originals; fixed without a switch.
 - **AR-AIC:** ObsPy's `ar_pick` includes the predicted sample in its prediction and accepts only negative criteria. `legacy_obspy=True` restores both; the fixed picker is closer to synthetic truth.
 - **Precision:** everything is computed in double precision (ObsPy's Baer and AR-AIC use single precision).

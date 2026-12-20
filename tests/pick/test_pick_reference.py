@@ -5,7 +5,7 @@ available; FilterPicker 1.1.0 is compared in ``tests/oracle_tests``).
 Tolerances: the STA/LTA functions compute in float64 as ObsPy's C does
 (recursive is bit-identical here; the window sums of classic, z and carl
 differ by round-off, 1e-9 relative, on records with no strong event: see
-``test_classic_is_right_after_a_strong_event``).
+``test_ratios_are_right_after_a_strong_event``).
 ``pk_baer`` and ``ar_pick`` compute in float32, ours in float64: the Baer
 function agrees to 1e-4 relative and the picks exactly (ObsPy returns a
 1-based sample number, seis the 0-based index); AR-AIC picks agree within
@@ -45,41 +45,50 @@ def test_characteristic_matches_obspy(seed, method, params):
     np.testing.assert_allclose(ours, theirs, rtol=1e-9, atol=1e-9 * scale)
 
 
-def test_classic_is_right_after_a_strong_event():
-    """ObsPy's running sums keep the rounding of an event that has left
-    them. An hour at 100 Hz: noise, an event of 8e6 times it (a 24-bit
-    record's full scale), then noise ten times lower with two arrivals of
-    ten times that."""
-    rng = np.random.default_rng(0)
-    x = rng.normal(size=360_000)
+def after_an_event():
+    """An hour at 100 Hz: noise, an event of 8e6 times it at 600 s (a 24-bit
+    record's full scale), then, from 900 s, noise ten times lower with two
+    arrivals of ten times that."""
+    x = np.random.default_rng(0).normal(size=360_000)
     t = np.arange(3000) / RATE
     x[60_000:63_000] += 8e6 * np.exp(-t / 5) * np.sin(2 * np.pi * 3 * t)
     x[90_000:] *= 0.1
     for at in (150_000, 250_000):
         x[at : at + 500] += np.exp(-t[:500]) * np.sin(2 * np.pi * 5 * t[:500])
+    return x
+
+
+@pytest.mark.parametrize(("method", "gap"), [("classic", 0), ("delayed", 51)])
+def test_ratios_are_right_after_a_strong_event(method, gap):
+    """Sums from which the samples that leave a window are subtracted keep
+    the rounding of an event that has left them, as ObsPy's do."""
+    x = after_an_event()
     nsta, nlta = 50, 1000
+    first = {"classic": nlta - 1, "delayed": nsta + nlta + 50}[method]
+    ends = np.arange(first, len(x))
     windows = np.lib.stride_tricks.sliding_window_view
-    sta = windows(x * x, nsta)[nlta - nsta :].mean(axis=1)
-    want = sta / windows(x * x, nlta).mean(axis=1)
-    ours = ap.characteristic_arrays(x, RATE, "classic", sta=0.5, lta=10.0)
-    np.testing.assert_allclose(ours[nlta - 1 :], want, rtol=1e-12, atol=0)
-    assert not ours[: nlta - 1].any()
-    theirs = obspy_trigger.classic_sta_lta(x, nsta, nlta)[nlta - 1 :]
-    assert np.abs(theirs - want).max() > 1  # 2.8
-    # (ObsPy's picks of the two arrivals were 3 and 2 samples late.)
-    picks = ap.trigger_arrays(x, RATE, "classic", sta=0.5, lta=10.0, on=3.5, off=1.5)
+    sta = windows(x * x, nsta)[ends - nsta + 1].mean(axis=1)
+    want = sta / windows(x * x, nlta)[ends - gap - nlta + 1].mean(axis=1)
+    ours = ap.characteristic_arrays(x, RATE, method, sta=0.5, lta=10.0)
+    np.testing.assert_allclose(ours[first:], want, rtol=1e-12, atol=0)
+    assert not ours[:first].any()
+    picks = ap.trigger_arrays(x, RATE, method, sta=0.5, lta=10.0, on=3.5, off=1.5)
     np.testing.assert_array_equal(picks["index"], [60_001, 150_004, 250_004])
+    if method == "classic":  # (its picks of the arrivals: 3 and 2 samples late)
+        theirs = obspy_trigger.classic_sta_lta(x, nsta, nlta)[first:]
+        assert np.abs(theirs - want).max() > 1  # 2.8
 
 
-def test_classic_is_zero_in_zeros_after_data():
+def test_ratios_are_zero_in_zeros_after_data():
     """A gap filled with zeros: ObsPy divides the rounding left in one
     running sum by that in the other."""
-    x = np.random.default_rng(0).normal(size=4000)
-    x[2000:] = 0.0
-    ours = ap.characteristic_arrays(x, RATE, "classic", sta=0.5, lta=10.0)
-    assert not ours[2050:].any()
+    x = np.random.default_rng(3).normal(size=8000)
+    x[4000:] = 0.0
+    for method in ("classic", "delayed"):
+        ours = ap.characteristic_arrays(x, RATE, method, sta=0.5, lta=10.0)
+        assert not ours[4050:].any()
     theirs = obspy_trigger.classic_sta_lta(x, 50, 1000)
-    assert np.abs(theirs[3000:]).max() > 0.1
+    assert np.abs(theirs[6000:]).max() > 0.1
 
 
 def test_delayed_matches_its_definition_and_fixes_obspy():

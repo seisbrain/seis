@@ -291,7 +291,7 @@ seconds = (rows["time"] - start).dt.total_seconds()
 |---|---|
 | Windows in samples (`nsta`, `nlta`, `max_len`, `tdownmax`, ...) | seconds (`sta`, `lta`, `max_length`, `max_down`, ...) |
 | `pk_baer` returns a 1-based sample number, 1 for no pick | the same time, and no row for no pick |
-| `delayed_sta_lta` adds the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)) | fixed |
+| `delayed_sta_lta` adds the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)) | the ratio of the two windows, not ObsPy's |
 | `ar_pick` | fixed prediction and acceptance; `legacy_obspy=True` restores ObsPy's |
 | filterpicker 1.1.0 | follows the paper; `legacy_filterpicker110=True` restores 1.1.0's picks |
 

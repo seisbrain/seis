@@ -186,7 +186,7 @@ def characteristic(stream, method: str = "recursive", **params):
         at them, each part computed on its own.
     method : str, default "recursive"
         ``"classic"`` (Allen, 1978), ``"recursive"`` (Withers et al.,
-        1998), ``"delayed"`` (delayed STA/LTA), ``"carl"`` (Earthworm's
+        1998), ``"delayed"`` (Withers et al., 1998), ``"carl"`` (Earthworm's
         carlSTAtrig), ``"z"`` (Z-detector) or ``"filterpicker"`` (the
         summary function of Lomax et al., 2012).
     **params
@@ -219,7 +219,8 @@ def characteristic(stream, method: str = "recursive", **params):
     $l_i = u_i^2/n_l + (1 - 1/n_l)\,l_{i-1}$ from $s_0 = l_0 = 0$, and
     $c_i = s_i/l_i$, 0 for $i < n_l$. ``"delayed"``: as ``"classic"`` with
     the long window ending at sample $i - n_s - 1$, 0 for
-    $i < n_s + n_l + 50$. ``"z"``: the sum of $u_j^2$ over the $n_s$ samples
+    $i < n_s + n_l + 50$ (ObsPy's has a sign error and gives other
+    ratios). ``"z"``: the sum of $u_j^2$ over the $n_s$ samples
     before $i$, minus its mean over the trace and divided by its standard
     deviation. ``"carl"`` and ``"filterpicker"`` are written out, with the
     others, in the [About the pickers](../about/pick.qmd) note.

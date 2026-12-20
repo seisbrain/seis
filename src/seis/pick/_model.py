@@ -70,6 +70,11 @@ _DETECTION_CITES = (
 #: together: three channels at 100 Hz for almost four hours.
 PIECE = 4_000_000
 
+#: How far off the model's a rate may be to be taken as it on a clock that
+#: drifts. Up to here that changes picks as little as a start half a sample
+#: later does, and less than resampling; at 5e-4 resampling changes less.
+DRIFT = 1e-4
+
 #: Largest sample count a duration may give (overlap, blinding).
 _MAX_SAMPLES = 2**53
 
@@ -252,48 +257,63 @@ def _sites(codes: Mapping) -> dict[Hashable, np.ndarray]:
     return pd.DataFrame(columns).groupby(names).indices
 
 
+def _without_drift(r: float, rate: float) -> float:
+    """The rate of samples at `r` Hz, for a model at `rate`, on a clock that
+    does not drift: `rate`, a round one, or a ratio of whole numbers to `rate`,
+    whichever is near, else `r`."""
+    if abs(r - rate) <= DRIFT * rate:
+        return rate
+    ratio = rate * float(Fraction(r / rate).limit_denominator(10_000))
+    if abs(r - ratio) <= 1e-13 * r:  # (but for rounding)
+        return r
+    rates = (round(r), round(r, 1), round(r, 2), ratio, r)
+    return next(near for near in rates if _lanes.same_rate(r, near))
+
+
 class _Clocks:
     """
     Lanes for a model at `rate`, on the time that their recorders counted.
 
     A clock that drifts gives rates such as 99.99998 Hz: what it takes for
-    10 ms is 10.000002 ms. That is taken as 100 Hz (`_lanes.same_rate()`), and
+    10 ms is 10.000002 ms. That is taken as 100 Hz (`_without_drift()`), and
     the starts are moved to the time of that clock: nothing is resampled for
     it, and samples that follow each other, or are in two files, still do and
     are. `true()` puts times back.
     """
 
     def __init__(self, lanes: _lanes.Lanes, rate: float):
-        self.rates, self.start = lanes.rate.copy(), lanes.start.copy()
-        for r in np.unique(lanes.rate):
-            near = rate * float(Fraction(r / rate).limit_denominator(10_000))
-            if _lanes.same_rate(r, near) and abs(r - near) > 1e-13 * r:
-                self.rates[lanes.rate == r] = near
-        speed = lanes.rate / self.rates
-        #: By site the start of the first lane, and the time after it (ns) as
-        #: it was and as it was counted: straight lines between these.
-        self._counted: dict[Hashable, tuple[int, np.ndarray, np.ndarray]] = {}
-        drifts = (speed != 1.0).any()
-        for site, of in _sites(lanes.codes()).items() if drifts else ():
-            of = of[np.argsort(lanes.start[of], kind="stable")]
-            # (from each start of the first channel on, the clock runs as fast
-            # as its lane says, the last one for another 30 years)
-            by = of[lanes.channel[of] == lanes.channel[of[0]]]
-            first = int(lanes.start[by[0]])
-            true = lanes.start[by] - first
-            true = np.append(true, true[-1] + 10**18)
-            counted = np.append(0.0, np.cumsum(np.diff(true) * speed[by]))
-            self._counted[site] = first, true, counted
-            since = np.interp(lanes.start[of] - first, true, counted)
-            self.start[of] = first + np.rint(since).astype(np.int64)
+        rates, of_lane = np.unique(lanes.rate, return_inverse=True)
+        near = np.array([_without_drift(r, rate) for r in rates.tolist()])
+        self.rates, self.start = near[of_lane], lanes.start.copy()
+        ahead = lanes.rate / self.rates - 1.0
+        #: By site its first start, and at some times after it (ns) how far
+        #: its clock is ahead: straight lines between these.
+        self._ahead: dict[Hashable, tuple[int, np.ndarray, np.ndarray]] = {}
+        for site, of in _sites(lanes.codes()).items() if ahead.any() else ():
+            first = int(lanes.start[of].min())
+            start = lanes.start[of] - first
+            lasts = lanes.npts[of] * 1e9 / lanes.rate[of]
+            end = start + np.rint(lasts).astype(np.int64)
+            at = np.unique(np.concatenate([start, end]))
+            # At each time the clock runs as the longest record there says (a
+            # rate is known to a part of a sample over its record), in a gap as
+            # the last one, and so on for a while after the end.
+            runs = np.full(len(at), np.nan)
+            for k in np.argsort(lanes.npts[of], kind="stable"):
+                runs[slice(*np.searchsorted(at, (start[k], end[k])))] = ahead[of[k]]
+            runs = pd.Series(runs).ffill().to_numpy()
+            at = np.append(at, at[-1] + 10**12)
+            by = np.append(0.0, np.cumsum(np.diff(at) * runs))
+            self._ahead[site] = first, at, by
+            self.start[of] += np.rint(np.interp(start, at, by)).astype(np.int64)
 
     def true(self, codes: Mapping, time: np.ndarray) -> np.ndarray:
         """`time` (ns) of the sites in `codes`, as it was."""
         out = time.copy()
-        for site, of in _sites(codes).items() if self._counted else ():
-            first, true, counted = self._counted[site]
-            since = np.interp(time[of] - first, counted, true)
-            out[of] = first + np.rint(since).astype(np.int64)
+        for site, of in _sites(codes).items() if self._ahead else ():
+            first, at, by = self._ahead[site]
+            ahead = np.interp(time[of] - first, at + by, by)
+            out[of] -= np.rint(ahead).astype(np.int64)
         return out
 
 
@@ -519,7 +539,7 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
 
     Recordings may be of any length and number: files are read as they are
     needed, about 4 million samples at a time, and let go (but see `Notes` on
-    sampling rates such as 99.9991 Hz).
+    sampling rates such as 200.002 Hz).
 
     Parameters
     ----------
@@ -607,10 +627,13 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     samples at that rate, so that its picks do not depend on its last sample
     as SeisBench's do, see
     [the note on the pickers](../about/model_pick.qmd#differences-from-seisbench).
-    The rate of a clock that drifts (99.99998 Hz) is taken as the whole one,
-    and the times of the picks are put right for it. A clock that is off by
-    more than 2e-6 is another rate: each unbroken record is read whole, which
-    takes about 6 GB for a day of three channels, so pick a day at a time.
+    A rate less than 1e-4 off the model's (99.9991 Hz) is taken as a clock
+    that drifts: nothing is resampled, and the times of the picks are put
+    right for it. Records at another rate on a clock that is off by more than
+    2e-6, such as 200.002 Hz, are read whole, which takes 2.6 GB for 6 hours
+    of three channels, so pick some hours at a time. Files that state 100 Hz
+    but start by a clock that drifts are not joined: pass
+    ``seis.spool(stream).chunk(time=None)``.
 
     Examples
     --------
@@ -752,7 +775,9 @@ def model_characteristic(
     Notes
     -----
     Records of other rates and drifting clocks as in `model_pick()`: the
-    probabilities of a record that is cut end with it.
+    probabilities of a record that is cut end with it. An unbroken stretch has
+    one even step from its first to its last sample, also over files of
+    several rates.
 
     Examples
     --------

@@ -43,7 +43,11 @@ print(len(located.events), "events,", len(located.picks), "picks")
 
 The table has the columns of `seis.pick.seisbench.picks_table()`: the shared pick schema, plus `strength` (the model's probability at the pick) and `start_time` and `end_time` (where the probability rose above the threshold and fell below half of it). The model picks an instrument's components together, so `channel` is empty; the associator and locators take the station's coordinates.
 
-A path or a spool may hold more than fits in memory, such as a year of one station in day files: the pickers read about 4 million samples at a time. A recorder whose clock is off by more than 2e-6, such as 99.9991 Hz for a model at 100 Hz, is the exception: each unbroken record is read whole, which takes about 6 GB for a day of three channels. Files that follow each other are one record, so pick a day at a time. Only a SeisBench model object takes all of its waveforms at once.
+A path or a spool may hold more than fits in memory, such as a year of one station in day files: the pickers read about 4 million samples at a time. A recorder at another rate than the model's whose clock is off by more than 2e-6, such as 200.002 Hz for a model at 100 Hz, is the exception: each unbroken record is read whole, which takes 2.6 GB for 6 hours of three channels. Files that follow each other are one record, so pick some hours at a time.
+
+Files that follow each other or share samples are picked as one recording, also where the clock of the recorder drifts and the files' rates say so (99.9998 Hz). Where they state 100 Hz and only their starts drift, join them first: `pick.model_pick(seis.spool(path).chunk(time=None))`.
+
+Only a SeisBench model object takes all of its waveforms at once.
 
 ## Keywords
 

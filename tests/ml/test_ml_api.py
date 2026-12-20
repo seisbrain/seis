@@ -472,6 +472,17 @@ PARTS = {
 }
 
 
+def same_but_for_the_clock(got, want, clock):
+    """The picks of an exact clock, at the times of another one."""
+    for name in ("time", "start_time", "end_time"):
+        sample = (want[name].astype("int64") - T0.ns) / 1e7
+        off = got[name].astype("int64") - clock.time(sample)
+        # (picks of an exact clock are at whole samples to the microsecond)
+        assert off.abs().max() <= 1100
+        got, want = got.drop(columns=name), want.drop(columns=name)
+    same_rows(got, want)
+
+
 @pytest.mark.parametrize("piece", [60_000, 10**9])
 @pytest.mark.parametrize(
     ("clock", "parts"),
@@ -499,13 +510,66 @@ def test_clocks_that_drift(switching, monkeypatch, piece, clock, parts):
     (got, other), (want, same) = find(clock), find(EXACT)
     assert len(want) > 100 and len(same) > 100
     same_rows(other, same)
-    for name in ("time", "start_time", "end_time"):
-        sample = (want[name].astype("int64") - T0.ns) / 1e7
-        off = got.pop(name).astype("int64") - clock.time(sample)
-        # (picks of an exact clock are at whole samples to the microsecond)
-        assert off.abs().max() <= 1100
-        want = want.drop(columns=name)
-    same_rows(got, want)
+    same_but_for_the_clock(got, want, clock)
+
+
+@pytest.mark.parametrize("piece", [60_000, 10**9])
+@pytest.mark.parametrize("front", ["one file only", "1 Hz", "years before"])
+def test_the_clock_is_not_the_first_channels(switching, monkeypatch, piece, front):
+    """The first channel of a station may have fewer records than the others,
+    none that the model reads, or one from before the recorder's clock was
+    set: the clock is that of the longest records."""
+    monkeypatch.setattr(_model, "PIECE", piece)
+    st = recording(900)
+    files = PARTS["files that share samples"][0]
+    kw = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+
+    def find(clock):
+        if front == "one file only":
+            given = [*clock.spool(st, files[:1], files, files)]
+        else:
+            n, start, rate = {
+                "1 Hz": (900, T0 - 0.4, 1.0),
+                "years before": (10, UTCDateTime(1980, 1, 1), 100.0),
+            }[front]
+            header = {name: st[0].stats[name] for name in ("network", "station")}
+            header |= {"channel": "LDO", "starttime": start, "sampling_rate": rate}
+            other = obspy.Trace(np.arange(n, dtype=np.int32), header)
+            given = [seis.Patch.from_obspy(other), *clock.spool(st, files)]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ModelDataSkippedWarning)
+            return model_pick(seis.Spool(given), "phasenet", **kw)
+
+    clock = Clock(10_000_015, 10_000_012, 10_000_016)
+    got, want = find(clock), find(EXACT)
+    assert len(want) > 50
+    same_but_for_the_clock(got, want, clock)
+
+
+def test_rates_without_the_drift():
+    """Round rates before ratios of large numbers, and those before none."""
+    near = _model._without_drift
+    for rate in (200.0, 66.67, 99.98, 40.96, 51.2, 125.0, 0.01):
+        for off in (0.0, 1e-8, -5e-8, 1.9e-6, -1.9e-6):
+            assert near(rate * (1 + off), 100.0) == rate
+    assert near(200 / 3 * (1 + 1e-6), 100.0) == pytest.approx(200 / 3, rel=1e-13)
+    assert near(99.991, 100.0) == near(100.009, 100.0) == 100.0
+    for rate in (99.95, 200.002, 100 / 3):
+        assert near(rate, 100.0) == rate
+
+
+def test_a_fitted_rate_finds_the_same_picks(switching):
+    """Files that state 100 Hz are read at the rate that fits their time
+    stamps, here 2 and 20 ppm slow: the same samples, so the same picks, later
+    by the drift."""
+    st = recording(900)
+    kw = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+    want = model_pick(EXACT.spool(st, ALL), "phasenet", **kw)
+    assert len(want) > 100
+    for rate in (99.9998, 99.998):
+        clock = Clock(*[round(1e9 / rate)] * 3)
+        got = model_pick(clock.spool(st, ALL), "phasenet", **kw)
+        same_but_for_the_clock(got, want, clock)
 
 
 @pytest.mark.parametrize("clock", [SLOW, FAST])
@@ -521,6 +585,19 @@ def test_the_characteristic_of_a_clock_that_drifts(synthetic, clock):
         # (its first sample is the 250th: those before are blinded)
         assert times.min() == np.datetime64(int(clock.time(250)), "ns")
         np.testing.assert_array_equal(cf.data, want.data)
+
+
+@pytest.mark.parametrize(("step", "drifts"), [(10_000_900, True), (10_005_000, False)])
+def test_how_far_a_clock_may_drift(synthetic, step, drifts):
+    """99.991 Hz is a clock at 100 Hz, with its probabilities; 99.95 Hz is
+    another rate, and is resampled."""
+    st = recording(120)
+    given = Clock(*[step] * 3).spool(st, [(0, 12_000)])
+    [cf] = model_characteristic(given, "phasenet", weights="synthetic")
+    [want] = model_characteristic(seis.spool(st), "phasenet", weights="synthetic")
+    expected = step if drifts else 10_000_000
+    assert cf.get_coord("time").step == np.timedelta64(expected, "ns")
+    assert np.array_equal(cf.data, want.data) == drifts
 
 
 def test_nothing_found_on_a_clock_that_drifts(synthetic):

@@ -35,12 +35,26 @@ A weight's file is SeisBench's own, downloaded from its host (or its mirror) on 
 | What | seis | SeisBench | Size |
 |---|---|---|---|
 | The length of a record that is resampled, where its rate is no whole multiple of the model's | The record is cut at its end to a whole number of samples at the model's rate: at 40 Hz to an even number, at 125 Hz to a multiple of 5. | It is resampled whole, with ObsPy's `Trace.resample`, which takes amplitude away where the new length is not whole. One sample more or less at the end then changes picks hours away. | None where the length is whole. For six hours at 40 Hz with an odd number of samples: probabilities by up to 0.22, 16 of 984 picks in one result and not in the other, others by up to 90 ms. At 125 Hz: 6 of 1,035 picks ([#114](https://github.com/seisbrain/seis/issues/114)). |
-| A clock that drifts | A rate within 2e-6 of the model's, or of a ratio of whole numbers to it, is taken as that rate: 99.99998 Hz, the rate of a day whose last sample is 17 ms late, as 100 Hz. All records of a station are annotated on the time that the clock counted, so that files that follow each other or share samples are one recording, and components stay together after a gap. The picks are then put back on the true time. | Each record is resampled by itself. | |
+| A clock that drifts | A rate less than 1e-4 off the model's, or within 2e-6 of a ratio of whole numbers to it, is taken as that rate: 99.99998 Hz, the rate of a day whose last sample is 17 ms late, as 100 Hz. All records of a station are annotated on the time that the clock counted, so that files that follow each other or share samples are one recording, and components stay together after a gap. The picks are then put back on the true time. | Each record is resampled by itself. | [Clocks that drift](#clocks-that-drift) |
 | Recordings of more than 4 million samples | `model_pick` and `model_detection` annotate them in pieces. | They are annotated whole. | [Long recordings](#long-recordings) |
 
 Up to a second of a record is cut. Where a whole number of samples would take more (99.98 Hz, which is 4999 to 5000), the record is resampled as in SeisBench, and its picks depend on its length; of a long recording only those of the last piece do.
 
 Other differences (typed errors where SeisBench fails, limits, the order of the picks before seis sorts them) are listed with their tests in the crate's `PORTING.md`.
+
+## Clocks that drift
+
+SeisBench resamples a record at 99.9991 Hz, so its picks between 99.99 and 100.01 Hz differ from those of seis. Both ways were compared with an exact clock on the same synthetic ground motion, at 99.9991, 99.995 and 99.99 Hz (weights `original`, thresholds of 0.3). The records are 60 s (PhaseNet, some 470 picks in each comparison) and 70 s long (EQTransformer, some 340) and begin at the same instants:
+
+| | Picks in one result only | 95 % of the probabilities within | Mean time of the picks |
+|---|---|---|---|
+| Taken as a clock that drifts, as in seis | PhaseNet 2 to 5, EQTransformer 0 to 6 | 0.045, 0.026 | 0.7 ms early to 0.4 ms late |
+| Resampled, as in SeisBench | 31 to 38, 9 to 14 | 0.24, 0.080 | 1.4 to 5.5 ms early |
+| For scale: an exact clock, half a sample later | 5 to 6, 4 to 7 | 0.052, 0.030 | 0.1 ms early to 0.8 ms late |
+
+At 99.95 Hz resampling is the better way, so the limit is not wider.
+
+The clock of a station is taken from all of its records: at each time it runs at the rate of the longest record there, and in a gap at the last one. The drift is known from the rates only. Files that state 100 Hz and start by a clock that drifts are not joined, as in SeisBench's merge, once a start is more than 1 % of a sample off: `spool.chunk(time=None)` joins them, with one even step from the first sample to the last. `model_characteristic` gives an unbroken stretch one even step from its first to its last sample, so over files of several rates the samples between are off by the difference (1.7 ms for an hour of which one half is 1.9e-6 slower).
 
 ## Long recordings
 
@@ -67,7 +81,7 @@ EQTransformer's filter leaves rounding in the data (up to 1e-5 of the largest sa
 
 Records of one channel that overlap are compared on the samples they share: equal ones are joined, others left out, as in SeisBench.
 
-Pieces that are resampled start at whole numbers of samples at both rates: at 40.96 Hz at multiples of 512, at 99.98 Hz at multiples of 9,998. Where the rates have no ratio of whole numbers up to 10,000, as 99.9991 Hz, a clock that is off by more than 2e-6, a record is read and resampled whole, and kept while pieces need it. That takes 1.9 GB for 6 hours of three channels, 3.4 GB for 12 and 6.0 GB for 24.
+Pieces that are resampled start at whole numbers of samples at both rates: at 40.96 Hz at multiples of 512, at 99.98 Hz at multiples of 9,998. Where the rates have no ratio of whole numbers up to 10,000, a record is read and resampled whole, and kept while pieces need it. That is so for a recorder at another rate than the model's whose clock is off by more than 2e-6, such as 200.002 Hz, and takes 2.6 GB for 6 hours of three channels, and more the longer the record is.
 
 A NaN takes away the picks of the pieces that hold it where a filter or a Fourier resampling is used. In a recording annotated whole it takes away all of them.
 

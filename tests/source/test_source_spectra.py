@@ -155,8 +155,9 @@ def test_gappy_traces_are_split_and_the_covering_segment_used():
 def test_single_trace_input():
     d = dataset()
     tr = d.stream.select(station="S003", channel="HHE")[0]
-    with pytest.warns(MissingWaveformWarning, match=r"S000, .*XX\.S003\.\.HHE"):
+    with pytest.warns(MissingWaveformWarning, match=r"S000, .*XX\.S003\.\.HHE \(") as w:
         spec = source.spectra(d.catalog, tr)
+    assert {x.category for x in w} == {MissingWaveformWarning}
     assert set(spec.channel.values) == {"HHE", "HHH"}
 
 

@@ -952,8 +952,8 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
             missing.append(f"{pk.network}.{pk.station}")
             continue
         pick = s if phase == "S" else p
-        found, without = lanes.covering(positions, pick)
-        missing += without
+        found, without = lanes.covering(positions, pick, (min(w), max(w)))
+        missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)
             *site, channel = codes.values()
@@ -2406,11 +2406,12 @@ def local_magnitudes(
             continue
         ends = ("N", "E", "1", "2")
         horizontal = [k for k in positions if lanes.channel[k][-1:] in ends]
-        found, without = lanes.covering(horizontal, t_ns)
-        missing += without
+        begin = t_ns - round(pre * C.NS)
+        finish = begin + round(length * C.NS)
+        found, without = lanes.covering(horizontal, t_ns, (begin, finish))
+        missing += [f"{code} ({pk.event_id})" for code in without]
         for i in found:
             codes = lanes.codes(i)
-            begin = t_ns - round(pre * C.NS)
             rows.append(
                 dict(
                     event_id=pk.event_id,
@@ -2418,7 +2419,7 @@ def local_magnitudes(
                     lane=i,
                     pick_id=pk.s_id if use_s else pk.p_id,
                     begin=begin,
-                    finish=begin + round(length * C.NS),
+                    finish=finish,
                     start=(begin - int(lanes.start[i])) / C.NS,
                 )
             )

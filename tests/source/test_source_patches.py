@@ -283,9 +283,10 @@ def test_records_of_another_time_are_not_measured():
         for tr in source.wood_anderson(obspy.Stream(first))
     ]
     rest = source.wood_anderson(others)
-    with pytest.warns(MissingWaveformWarning, match=r"pick: XX\.S000\.\.HHN, .*HHE$"):
+    left_out = r"pick: XX\.S000\.\.HHN \(.*event/0\), XX\.S000\.\.HHE \(.*event/0\)$"
+    with pytest.warns(MissingWaveformWarning, match=left_out):
         got = magnitudes(obspy.Stream([*coda, *rest]))
-    with pytest.warns(MissingWaveformWarning, match=r"pick: XX\.S000\.\.HHN, .*HHE$"):
+    with pytest.warns(MissingWaveformWarning, match=left_out):
         pd.testing.assert_frame_equal(got, magnitudes(rest))
 
     n = first[1]
@@ -295,11 +296,29 @@ def test_records_of_another_time_are_not_measured():
     slow = obspy.Trace(slow.data[::2], dict(codes, starttime=start, sampling_rate=50.0))
     without = obspy.Stream(tr for tr in stream if tr.id != n.id)
     spec = spectra(without)
-    with pytest.warns(MissingWaveformWarning, match=r"pick: XX\.S000\.\.HHN$"):
+    with pytest.warns(MissingWaveformWarning, match=r"HHN \(.*event/0\)$"):
         both = spectra(without + slow)
     event = both.event_id == both.event_id[0]
     expected = spec.isel(spectrum=spec.event_id == spec.event_id[0])
     assert both.isel(spectrum=event).identical(expected)
+
+
+def test_the_record_that_holds_the_window():
+    """Of two records of a channel that hold the pick, the one that holds
+    more of the window is measured, whichever comes first."""
+    stream = dataset().stream
+    for function, records in (
+        (spectra, stream),
+        (magnitudes, source.wood_anderson(stream)),
+    ):
+        ends = [s_pick(dataset().catalog, tr) + 2 for tr in records[:3]]
+        short = [tr.slice(None, t) for tr, t in zip(records[:3], ends, strict=True)]
+        got = function(obspy.Stream([*short, *records]))
+        expected = function(records)
+        if function is spectra:
+            assert got.identical(expected)
+        else:
+            pd.testing.assert_frame_equal(got, expected)
 
 
 def long_records() -> obspy.Stream:

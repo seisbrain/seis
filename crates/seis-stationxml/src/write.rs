@@ -16,7 +16,7 @@ use seis_xml::{BadCharacter, Format, NONE, Writer};
 
 use crate::ErrorKind;
 use crate::model::Document;
-use crate::parse::COORDINATES;
+use crate::parse::{CHANNEL_VALUES, COORDINATES};
 
 type Elem<'a> = seis_xml::Elem<'a, ErrorKind>;
 type Tok<'a> = seis_xml::Tok<'a, ErrorKind>;
@@ -396,10 +396,12 @@ pub struct NewNetwork {
 }
 
 /// A station of a new document.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct NewStation {
     /// The code.
     pub code: String,
+    /// The name of its site.
+    pub site: String,
     /// Latitude, longitude (degrees) and elevation (m).
     pub position: [f64; 3],
     /// The epoch.
@@ -409,7 +411,7 @@ pub struct NewStation {
 }
 
 /// A channel of a new document.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct NewChannel {
     /// The channel code.
     pub code: String,
@@ -417,6 +419,8 @@ pub struct NewChannel {
     pub location: String,
     /// Latitude, longitude (degrees), elevation and depth (m).
     pub position: [f64; 4],
+    /// Azimuth, dip (degrees) and sampling rate (Hz), where known.
+    pub values: [Option<f64>; 3],
     /// The epoch.
     pub epoch: Epoch,
 }
@@ -449,12 +453,17 @@ pub fn write_new(networks: &[NewNetwork], header: Header<'_>) -> Result<String, 
             w.start("Station", &attributes(&sta.code, sta.epoch, None))?;
             position(&mut w, &id, &sta.position)?;
             w.start("Site", &NONE)?;
-            w.leaf("Name", Some(""))?;
+            w.leaf("Name", Some(&sta.site))?;
             w.end();
             for cha in &sta.channels {
                 let given = attributes(&cha.code, cha.epoch, Some(&cha.location));
                 w.start("Channel", &given)?;
                 position(&mut w, &id, &cha.position)?;
+                for ((name, unit, low, high), value) in CHANNEL_VALUES.into_iter().zip(cha.values) {
+                    if let Some(value) = value {
+                        number(&mut w, &id, name, unit, value, (low, high))?;
+                    }
+                }
                 w.end();
             }
             w.end();
@@ -479,11 +488,24 @@ fn attributes(code: &str, epoch: Epoch, location: Option<&str>) -> Vec<(&'static
 /// (four).
 fn position(w: &mut Writer, id: &str, values: &[f64]) -> Result<(), WriteError> {
     for ((name, unit, bound), &value) in COORDINATES.into_iter().zip(values) {
-        let what = format!("the {} of {id}", name.to_lowercase());
-        finite(&what, value)?;
-        within(&what, value, -bound, bound)?;
-        w.leaf_with(name, &[("unit", unit)], Some(&repr_f64(value)))?;
+        number(w, id, name, unit, value, (-bound, bound))?;
     }
+    Ok(())
+}
+
+/// Write the element `name` of the station `id` or a channel of it.
+fn number(
+    w: &mut Writer,
+    id: &str,
+    name: &str,
+    unit: &str,
+    value: f64,
+    (low, high): (f64, f64),
+) -> Result<(), WriteError> {
+    let what = format!("the {} of {id}", name.to_lowercase());
+    finite(&what, value)?;
+    within(&what, value, low, high)?;
+    w.leaf_with(name, &[("unit", unit)], Some(&repr_f64(value)))?;
     Ok(())
 }
 

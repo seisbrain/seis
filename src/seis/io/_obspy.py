@@ -117,13 +117,21 @@ def obspy_bytes(obj, format: str, what: str, options: dict) -> bytes:
         raise ValueError(f"cannot write the {what} as {format}: {e}") from e
 
 
-#: What the error for an unknown format adds where ObsPy is missing.
+#: What the error for a file or format seis does not read adds where ObsPy
+#: is missing.
 MISSING = " (ObsPy, which is not installed, reads and writes more)"
 
 
 def installed() -> bool:
     """Whether ObsPy can be imported."""
     return importlib.util.find_spec("obspy") is not None
+
+
+def require(problem: str, error: type[ValueError] = ValueError) -> None:
+    """Raise ``error`` with the ``problem`` that only ObsPy solves if it is not
+    installed."""
+    if not installed():
+        raise error(f"{problem}{MISSING}") from None
 
 
 def _plugins(group: str) -> set[str]:

@@ -113,6 +113,7 @@ The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points so
 | `datetime64[ns]`, timezone-naive UTC, NaT when missing | event tables and the tables seis builds; a file reader keeps a coarser unit where the file's dates need it (GrowClust's readers: `datetime64[us]`), and a column the caller passed in comes back as given | `tables.picks["time"]` | `seis.core.tables.EventTables` |
 | float seconds from a stated reference | arrays: the docstring names the reference (the epoch, 1970-01-01T00:00:00 UTC, an origin time, a trace's start) | `epoch_seconds(times)` | `seis.core.times.epoch_seconds` |
 | A sample's time | the first sample at `stats.starttime`, sample $k$ at `starttime + k * delta` (ObsPy's) | | `seis.Trace.times` |
+| Epochs of networks, stations and channels | an epoch contains a time from its start up to, not including, its end: start ≤ t < end. The end is in it too where no other epoch of the same codes contains that time, so the last epoch keeps its end | where one epoch ends at midnight and the next starts then, midnight is in the next one | `seis.core.stations.StationLookup` |
 | Durations and windows | s, relative to the time they follow from | `pick.refine(st, picks, window=(1.0, 0.5))`: 1 s before to 0.5 s after each pick | |
 
 ## Signs of derived quantities
@@ -206,4 +207,5 @@ Where seis does not follow this page. Each is open for a decision unless it says
 | `hypo.locate_arrays` `singular_values`, `eigtol` | singular values of the derivative matrix as Hypoinverse scales it (an origin-time column with no unit, spatial columns in s/km), so no SI unit applies and `eigtol` keeps Hypoinverse's meaning. Kept: converting them would state a unit they do not have |
 | `sio.read_grid`, `sio.write_grid` with `PROB_DENSITY` grids | the values are the file's: NLLoc's grid search writes a density per km³, while `nll.pdf_grid` gives the natural logarithm of one per m³ under the same grid type |
 | `nll.locate_arrays` ellipse azimuths | clockwise from the frame's y axis |
+| `remove_response`, `remove_sensitivity`, `get_response` and `select` of `seis.Inventory` | an epoch also contains its end where another one starts then, as in ObsPy; `remove_response` takes the response of the epoch that ends, with a warning ([#102](https://github.com/seisbrain/seis/issues/102)) |
 | `hypo` `trial_depth`, `hypo.CrustModel.table` | a depth below the model top named `trial_depth`; a table taken as the file's integer codes |

@@ -1,0 +1,407 @@
+//! Bindings of dasrust's patches and spools (``seis._seis.patch``): the
+//! classes under `seis.Patch`, `seis.Spool` and their coordinates, which
+//! `seis._patch` wraps with the documented interface.
+//!
+//! A patch reads the caller's array where it lies, without a copy, and its
+//! data and labels come back as read-only numpy arrays over the Rust
+//! memory, which each array keeps alive. Work that scales with the input
+//! runs without the GIL. What is split across threads runs on the
+//! engine's own pool, not seis's (DASDAE/dasrust#35), started with the
+//! number of threads seis's would have.
+
+mod engine;
+mod spool;
+mod values;
+
+use std::sync::Once;
+
+use dasrust::{Attrs, Coord, Patch, coordinate};
+use numpy::PyUntypedArray;
+use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyDict, PyString, PyTuple};
+
+use crate::common::{Strings, detach_serial, functions, value_error, wanted_threads};
+use values::{Scalar, epoch_ns, raised, scalar_in};
+
+/// Coordinates of a patch: each name, the dimensions it lies along (None:
+/// it is a dimension) and its labels.
+type Named<'py> = Vec<(String, Option<Vec<String>>, PyRef<'py, PyCoord>)>;
+
+/// One coordinate: the labels of a dimension, or of samples along some.
+#[pyclass(frozen, name = "Coord", module = "seis._seis.patch")]
+struct PyCoord {
+    coord: Coord,
+    labels: PyOnceLock<Py<PyAny>>,
+}
+
+impl From<Coord> for PyCoord {
+    fn from(coord: Coord) -> PyCoord {
+        let labels = PyOnceLock::new();
+        PyCoord { coord, labels }
+    }
+}
+
+/// A step: an exact fraction (a `numerator` and a `denominator`), or a
+/// number; along times, both are seconds.
+fn step_in(step: &Bound<'_, PyAny>, times: bool) -> PyResult<engine::Step> {
+    let refuse = || value_error(format!("step: {step} is not a step"));
+    let whole = step.is_instance_of::<pyo3::types::PyInt>();
+    if !whole && step.hasattr("numerator")? && !step.hasattr("dtype")? {
+        let term = |name: &str| step.getattr(name)?.extract::<i128>().map_err(|_| refuse());
+        let (num, den) = (term("numerator")?, term("denominator")?);
+        if den < 1 {
+            return Err(refuse());
+        }
+        return Ok(engine::fraction(num, den));
+    }
+    Ok(match scalar_in(step)?.ok_or_else(refuse)? {
+        Scalar::Float(x) if !x.is_finite() => return Err(refuse()),
+        Scalar::Int(s) if times => engine::fraction(s.into(), 1),
+        // (a step is often one over a rate, and so rounded twice)
+        Scalar::Float(s) if times => engine::Step::Frac(engine::simplest(s, 4).ok_or_else(refuse)?),
+        Scalar::Time(_) => return Err(refuse()),
+        step => engine::Step::Num(step.num()),
+    })
+}
+
+#[pymethods]
+impl PyCoord {
+    /// The coordinate of these labels, or of evenly spaced ones given by
+    /// two or three of `start`, `stop`, `step` and `shape`.
+    #[staticmethod]
+    #[pyo3(signature = (array=None, *, start=None, stop=None, step=None, shape=None, units=None))]
+    fn make(
+        py: Python<'_>,
+        array: Option<&Bound<'_, PyUntypedArray>>,
+        start: Option<&Bound<'_, PyAny>>,
+        stop: Option<&Bound<'_, PyAny>>,
+        step: Option<&Bound<'_, PyAny>>,
+        shape: Option<Vec<usize>>,
+        units: Option<String>,
+    ) -> PyResult<PyCoord> {
+        size_engine();
+        let end = |name: &str, value: Option<&Bound<'_, PyAny>>| {
+            let Some(value) = value else { return Ok(None) };
+            let found = if value.is_instance_of::<PyString>() {
+                Some(Scalar::Time(epoch_ns(value)?))
+            } else {
+                scalar_in(value)?
+            };
+            found.map(Some).ok_or_else(|| {
+                value_error(format!("{name}: {value} is neither a number nor a time"))
+            })
+        };
+        let (start, stop) = (end("start", start)?, end("stop", stop)?);
+        let times = [&start, &stop]
+            .iter()
+            .any(|e| matches!(e, Some(Scalar::Time(_) | Scalar::Duration(_))));
+        let spec = engine::Spec {
+            labels: array.map(values::labels_in).transpose()?,
+            start: start.map(Scalar::num),
+            stop: stop.map(Scalar::num),
+            step: step.map(|s| step_in(s, times)).transpose()?,
+            shape,
+            units,
+        };
+        let coord = detach_serial(py, |_| engine::coord(spec)).map_err(raised)?;
+        Ok(coord.into())
+    }
+
+    /// The coordinate of these text labels.
+    #[staticmethod]
+    fn text(labels: &Bound<'_, PyAny>) -> PyResult<PyCoord> {
+        let labels = Strings::extract_owned(labels, "labels")?;
+        Ok(dasrust::labels(&labels).map_err(raised)?.into())
+    }
+
+    /// The coordinate of an exact grid (`grid`), its labels of this dtype.
+    #[staticmethod]
+    fn of_grid(grid: engine::Grid, dtype: &str, units: Option<String>) -> PyResult<PyCoord> {
+        size_engine();
+        let coord = engine::of_grid(grid, dtype, units).map_err(raised)?;
+        Ok(coord.into())
+    }
+
+    /// The terms of the exact grid of evenly spaced times or integers, None
+    /// for other labels: label k is `origin + (phase + k * num) // den`, in
+    /// nanoseconds for times.
+    #[getter]
+    fn grid(&self) -> Option<engine::Grid> {
+        engine::grid(&self.coord)
+    }
+
+    #[getter]
+    fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.coord.shape())
+    }
+
+    #[getter]
+    fn size(&self) -> usize {
+        self.coord.size()
+    }
+
+    #[getter]
+    fn is_text(&self) -> bool {
+        matches!(self.coord, Coord::Text(_))
+    }
+
+    /// Whether it states a shape only, not labels.
+    #[getter]
+    fn is_blank(&self) -> bool {
+        self.coord.partial()
+    }
+
+    #[getter]
+    fn units(&self) -> Option<&str> {
+        self.coord.units().map(|u| &**u)
+    }
+
+    #[getter]
+    fn labels<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let make = || Ok::<_, PyErr>(values::labels_out(py, &self.coord)?.unbind());
+        let labels = self.labels.get_or_try_init(py, make)?.bind(py);
+        if self.is_text() {
+            Ok(labels.clone())
+        } else {
+            values::viewed(labels)
+        }
+    }
+
+    #[getter]
+    fn evenly_sampled(&self) -> bool {
+        engine::evenly_sampled(&self.coord)
+    }
+
+    #[getter]
+    fn sorted(&self, py: Python<'_>) -> PyResult<bool> {
+        detach_serial(py, |_| self.coord.sorted()).map_err(|e| raised(e.into()))
+    }
+
+    #[getter]
+    fn reverse_sorted(&self, py: Python<'_>) -> PyResult<bool> {
+        detach_serial(py, |_| self.coord.reverse_sorted()).map_err(|e| raised(e.into()))
+    }
+
+    /// The distance from one label to the next, None where it varies.
+    #[getter]
+    fn step<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let step = self.coord.numeric().and_then(|c| c.step);
+        let step = step.filter(|s| !s.is_null());
+        step.map(|s| values::num_out(py, s)).transpose()
+    }
+
+    /// The exact step as a numerator and a denominator (seconds, for
+    /// times).
+    #[getter]
+    fn step_exact(&self) -> Option<(i128, i128)> {
+        engine::step_exact(&self.coord).map(|f| (*f.numer(), *f.denom()))
+    }
+
+    /// The least and the greatest label; None for text and blanks.
+    fn extremes<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<(Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
+        let found = detach_serial(py, |_| engine::extremes(&self.coord)).map_err(raised)?;
+        let Some((min, max)) = found else {
+            return Ok(None);
+        };
+        Ok(Some((values::num_out(py, min)?, values::num_out(py, max)?)))
+    }
+
+    /// Whether the two are equal as dascore compares coordinates: the
+    /// same grid, or labels that agree to rounding.
+    fn equals(&self, py: Python<'_>, other: &PyCoord) -> PyResult<bool> {
+        detach_serial(py, |_| engine::same_coord(&self.coord, &other.coord)).map_err(raised)
+    }
+}
+
+/// A patch: data, the coordinates labelling it, and attrs.
+#[pyclass(frozen, name = "Patch", module = "seis._seis.patch")]
+pub(super) struct PyPatch {
+    patch: Patch,
+    /// The numpy array over the data. Its base is a holder of the Rust
+    /// patch, not this object, so it makes no cycle.
+    data: PyOnceLock<Py<PyAny>>,
+    attrs: PyOnceLock<Py<PyAny>>,
+}
+
+impl From<Patch> for PyPatch {
+    fn from(patch: Patch) -> PyPatch {
+        PyPatch {
+            patch,
+            data: PyOnceLock::new(),
+            attrs: PyOnceLock::new(),
+        }
+    }
+}
+
+/// Give the engine's pool the size of seis's, before what makes the first
+/// coordinate, patch or spool can start it. `DASRUST_NUM_THREADS` still
+/// comes first.
+fn size_engine() {
+    static SIZED: Once = Once::new();
+    SIZED.call_once(|| engine::set_threads(wanted_threads()));
+}
+
+/// The names of a query, or of samples, beside what each asks.
+fn named<Q: Clone>(queries: &[(String, Q)]) -> Vec<(&str, Q)> {
+    queries.iter().map(|(n, q)| (&n[..], q.clone())).collect()
+}
+
+#[pymethods]
+impl PyPatch {
+    /// The patch of `data`, read where it lies and never copied.
+    #[staticmethod]
+    fn make(
+        py: Python<'_>,
+        data: &Bound<'_, PyUntypedArray>,
+        dims: Vec<String>,
+        coords: Named<'_>,
+        attrs: &Bound<'_, PyDict>,
+    ) -> PyResult<PyPatch> {
+        size_engine();
+        let data = values::data_in(data)?;
+        let coords = (coords.into_iter())
+            .map(|(name, on, coord)| (name, on, coord.coord.clone()))
+            .collect();
+        let mut held = Attrs::new();
+        for (name, value) in attrs {
+            let name: String = name.extract()?;
+            held.insert(&name, values::value_in(&name, &value)?);
+        }
+        let make = || Patch::new(data, engine::manager(dims, coords)?, held);
+        Ok(detach_serial(py, |_| make()).map_err(raised)?.into())
+    }
+
+    #[getter]
+    fn dims<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.patch.dims())
+    }
+
+    #[getter]
+    fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.patch.shape())
+    }
+
+    /// The name of the data's dtype, known without reading them.
+    #[getter]
+    fn dtype(&self) -> String {
+        self.patch.dtype().name()
+    }
+
+    #[getter]
+    fn is_loaded(&self) -> bool {
+        self.patch.is_loaded()
+    }
+
+    #[getter]
+    fn data<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let make = || Ok::<_, PyErr>(values::data_out(py, &self.patch)?.unbind());
+        values::viewed(self.data.get_or_try_init(py, make)?.bind(py))
+    }
+
+    #[getter]
+    fn attrs(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let make = || Ok::<_, PyErr>(values::attrs_out(py, &self.patch)?.unbind());
+        Ok(self.attrs.get_or_try_init(py, make)?.clone_ref(py))
+    }
+
+    /// The coordinates: each name, its dimensions and its labels.
+    fn coords<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Vec<(String, Bound<'py, PyTuple>, PyCoord)>> {
+        (self.patch.coordinates())
+            .map(|c| {
+                let dims = PyTuple::new(py, c.dims())?;
+                Ok((c.name().to_string(), dims, c.coord().clone().into()))
+            })
+            .collect()
+    }
+
+    /// One coordinate by name.
+    fn coord(&self, name: &str) -> PyResult<PyCoord> {
+        let coord = self.patch.coordinate(name).map_err(raised)?;
+        Ok(coord.coord().clone().into())
+    }
+
+    #[pyo3(signature = (queries, samples))]
+    fn select(
+        &self,
+        py: Python<'_>,
+        queries: &Bound<'_, PyDict>,
+        samples: bool,
+    ) -> PyResult<PyPatch> {
+        let kind_of = |name: &str| {
+            let coord = coordinate(self.patch.coords(), name).map_err(raised)?;
+            Ok(coord.kind())
+        };
+        let out = if samples {
+            let queries = values::sample_queries(queries)?;
+            detach_serial(py, |_| self.patch.iselect(&named(&queries)))
+        } else {
+            let queries = values::patch_queries(queries, kind_of)?;
+            detach_serial(py, |_| self.patch.select(&named(&queries)))
+        };
+        Ok(out.map_err(raised)?.into())
+    }
+
+    /// The patch with its dimensions in this order, `"..."` for those not
+    /// named.
+    fn transpose(&self, dims: Vec<String>) -> PyResult<PyPatch> {
+        let dims: Vec<&str> = dims.iter().map(String::as_str).collect();
+        Ok(self.patch.transpose(&dims).map_err(raised)?.into())
+    }
+
+    fn update_attrs(&self, attrs: &Bound<'_, PyDict>) -> PyResult<PyPatch> {
+        let mut changes = vec![];
+        for (name, value) in attrs {
+            let name: String = name.extract()?;
+            let value = values::value_in(&name, &value)?;
+            changes.push((name, value));
+        }
+        Ok(self.patch.update_attrs(changes).map_err(raised)?.into())
+    }
+
+    fn load(&self, py: Python<'_>) -> PyResult<()> {
+        detach_serial(py, |_| self.patch.load()).map_err(raised)?;
+        Ok(())
+    }
+
+    /// Whether the coordinates of the two are equal, as dascore compares
+    /// them.
+    fn same_coords(&self, py: Python<'_>, other: &PyPatch) -> PyResult<bool> {
+        let (a, b) = (self.patch.coords(), other.patch.coords());
+        detach_serial(py, |_| engine::same_coords(a, b)).map_err(raised)
+    }
+}
+
+/// Whether two texts name the same units (`"m/s"` and `"m / s"`).
+#[pyfunction]
+fn same_units(a: Option<&str>, b: Option<&str>) -> bool {
+    engine::same_units(a, b)
+}
+
+/// The simplest fraction that `x` is the nearest float to, as its
+/// numerator and denominator.
+#[pyfunction]
+fn simplest_fraction(x: f64) -> PyResult<(i128, i128)> {
+    let found = engine::simplest(x, 1).map(|f| (f.num, f.den));
+    found.ok_or_else(|| value_error(format!("{x} is no fraction")))
+}
+
+/// What turns a number of `units` into metres, None for units of no length.
+#[pyfunction]
+fn metres(units: Option<&str>) -> Option<f64> {
+    engine::metres(units)
+}
+
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    functions!(m; same_units, simplest_fraction, metres);
+    m.add_class::<PyCoord>()?;
+    m.add_class::<PyPatch>()?;
+    m.add_class::<spool::PySpool>()?;
+    Ok(())
+}

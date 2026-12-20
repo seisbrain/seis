@@ -1,0 +1,440 @@
+"""The patch."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import numpy as np
+
+from seis._patch import _convert
+from seis._patch._coords import Coord, Coords, _named
+from seis._seis import patch as _bindings
+
+#: The attrs two patches must share to be equal, as DASCore's; one that a
+#: patch lacks is empty. The units of the samples are compared as units.
+_COMPARED = ("data_type", "data_category", "acquisition_key", "tag")
+
+
+class Patch:
+    """
+    An array of samples with the coordinates that label its dimensions.
+
+    A patch holds the recording of one or many sensors: a trace, a network
+    over the same time window, a distributed acoustic sensing (DAS) array,
+    or any number of dimensions. It has the names and the semantics of
+    DASCore's ``Patch``. A patch never changes: each method returns a new
+    one, which shares the samples where it can.
+
+    Parameters
+    ----------
+    data : array_like
+        The samples: float32, float64 or an integer type. A numpy array is
+        read where it lies, without a copy and without changing its flags.
+        The patch therefore sees every later change to the array. Do not
+        change or resize it, or close the file or the shared memory it maps,
+        while the patch or anything made from it is in use: what is then
+        read may be wrong, or crash Python. Else give a copy
+        (``x.copy()``).
+    coords : mapping
+        The coordinate of each dimension by name: its labels, or a
+        coordinate from `seis.get_coord()`. A coordinate that lies along a
+        dimension of another name is given with it, as ``"station":
+        ("channel", ["ANMO", "COLA"])``. A dimension without a coordinate
+        has no labels. Text comes back as pyarrow string arrays and times
+        as ``datetime64[ns]``.
+    dims : sequence of str
+        The name of each axis of `data`.
+    attrs : mapping, optional
+        Metadata of the whole patch: text, numbers, bools, times, None and
+        lists of them. ``data_units`` holds the units of the samples.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+    import seis
+
+    patch = seis.Patch(
+        np.random.default_rng(0).normal(size=(2, 1000)),
+        coords={
+            "channel": [0, 1],
+            "time": seis.get_coord(start="2024-01-01", step=0.01, shape=1000),
+            "station": ("channel", ["ANMO", "COLA"]),
+        },
+        dims=("channel", "time"),
+        attrs={"data_units": "m/s"},
+    )
+    one = patch.select(station="ANMO", time=("2024-01-01T00:00:02", None))
+    ```
+    """
+
+    __slots__ = ("_coords", "_raw")
+    _raw: _bindings.Patch
+    _coords: Coords | None
+
+    def __init__(self, data, coords, dims, attrs=None):
+        if isinstance(data, np.ma.MaskedArray):
+            raise ValueError("data: masked samples are not supported; fill them first")
+        data = np.asarray(data)
+        dims = (dims,) if isinstance(dims, str) else tuple(dims)
+        if len(dims) != data.ndim:
+            raise ValueError(f"dims: {len(dims)} names for {data.ndim} dimensions")
+        if len(set(dims)) != len(dims):
+            raise ValueError(f"dims: {dims} names one dimension twice")
+        named = _named(coords or {}, dims, data.shape)
+        self._raw = _bindings.Patch.make(data, list(dims), named, dict(attrs or {}))
+        self._coords = None
+
+    @classmethod
+    def _of(cls, raw: _bindings.Patch) -> Patch:
+        patch = object.__new__(cls)
+        patch._raw = raw
+        patch._coords = None
+        return patch
+
+    @property
+    def data(self) -> np.ndarray:
+        """The samples: a read-only numpy array over the patch's memory,
+        read from the file where they were not yet."""
+        return self._raw.data
+
+    @property
+    def dims(self) -> tuple[str, ...]:
+        """The name of each axis."""
+        return self._raw.dims
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """The number of samples along each dimension."""
+        return self._raw.shape
+
+    @property
+    def ndim(self) -> int:
+        """The number of dimensions."""
+        return len(self._raw.dims)
+
+    @property
+    def size(self) -> int:
+        """The number of samples."""
+        return int(np.prod(self._raw.shape, dtype=np.int64))
+
+    @property
+    def dtype(self) -> np.dtype:
+        """The dtype of the samples."""
+        return np.dtype(self._raw.dtype)
+
+    @property
+    def coords(self) -> Coords:
+        """
+        The coordinates by name, a read-only mapping. Its ``dim_map`` gives
+        the dimensions each lies along.
+        """
+        if self._coords is None:
+            self._coords = Coords(self._raw)
+        return self._coords
+
+    @property
+    def attrs(self) -> Mapping:
+        """The metadata of the whole patch, a read-only mapping."""
+        return self._raw.attrs
+
+    def get_coord(self, name: str) -> Coord:
+        """
+        Return a coordinate by name.
+
+        Parameters
+        ----------
+        name : str
+            Its name.
+
+        Returns
+        -------
+        Coord
+            The coordinate.
+        """
+        return Coord._of(self._raw.coord(name))
+
+    def get_array(self, name: str | None = None):
+        """
+        Return the labels of a coordinate, or the samples.
+
+        Parameters
+        ----------
+        name : str, optional
+            The coordinate; the samples without one.
+
+        Returns
+        -------
+        numpy.ndarray or pyarrow.Array
+            A read-only numpy array, or the pyarrow string array of text
+            labels. Times are ``datetime64[ns]``.
+        """
+        return self.data if name is None else self._raw.coord(name).labels
+
+    def get_axis(self, dim: str) -> int:
+        """
+        Return the axis of a dimension.
+
+        Parameters
+        ----------
+        dim : str
+            Its name.
+
+        Returns
+        -------
+        int
+            The axis of `data` it names.
+        """
+        if dim not in self.dims:
+            raise ValueError(f"dim: {dim!r} is not one of {self.dims}")
+        return self.dims.index(dim)
+
+    def select(self, *, samples: bool = False, **queries) -> Patch:
+        """
+        Select the part of the patch within ranges of its coordinates.
+
+        Parameters
+        ----------
+        samples : bool, default False
+            Whether `queries` count samples (an int, or a ``(start, stop)``
+            as a Python slice counts them) rather than labels.
+        **queries
+            What to keep of each coordinate by name. Numbers and times: a
+            ``(start, stop)`` range with both ends kept, None for an open
+            end; times as ``datetime64``, ``datetime``, ``UTCDateTime``,
+            text or seconds since 1970. Text: a label, a pattern with
+            ``*``, ``?`` or ``[...]``, or a list of them.
+
+        Returns
+        -------
+        Patch
+            The selection, over the same memory where it is one block.
+
+        Examples
+        --------
+        ```python
+        patch.select(time=("2024-01-01T00:00:02", "2024-01-01T00:00:04"))
+        patch.select(station="AN*", channel=(0, 10))
+        patch.select(time=(0, 100), samples=True)
+        ```
+        """
+        return Patch._of(self._raw.select(queries, samples))
+
+    def transpose(self, *dims: str) -> Patch:
+        """
+        Reorder the dimensions.
+
+        Parameters
+        ----------
+        *dims : str
+            The dimensions in their new order, ``...`` for those not named.
+            Without any, their order is reversed.
+
+        Returns
+        -------
+        Patch
+            The same samples, not copied.
+        """
+        named = ["..." if d is ... else d for d in dims]
+        return Patch._of(self._raw.transpose(named))
+
+    def update_attrs(self, **attrs) -> Patch:
+        """
+        Set attrs, leaving the others.
+
+        Parameters
+        ----------
+        **attrs
+            The values by name.
+
+        Returns
+        -------
+        Patch
+            The patch with the new attrs, over the same samples.
+        """
+        return Patch._of(self._raw.update_attrs(attrs))
+
+    def load(self) -> Patch:
+        """
+        Read the samples now and keep them, where the patch came from a
+        file and has not read them yet.
+
+        What is made of a patch that is not loaded (`select()`,
+        `transpose()`) reads the file for itself and leaves the patch as it
+        is. Load a patch first to use it several times.
+
+        Returns
+        -------
+        Patch
+            This patch.
+        """
+        self._raw.load()
+        return self
+
+    def to_dascore(self):
+        """
+        Convert to a DASCore patch, which needs DASCore installed.
+
+        Returns
+        -------
+        dascore.Patch
+            The patch, over the same samples.
+        """
+        return _convert.to_dascore(self)
+
+    @classmethod
+    def from_dascore(cls, patch) -> Patch:
+        """
+        Make a patch of a DASCore patch.
+
+        Parameters
+        ----------
+        patch : dascore.Patch
+            The patch.
+
+        Returns
+        -------
+        Patch
+            The same samples, coordinates and attrs.
+        """
+        return _convert.from_dascore(cls, patch)
+
+    def to_xarray(self):
+        """
+        Convert to an xarray array.
+
+        Returns
+        -------
+        xarray.DataArray
+            The same samples (read-only), coordinates and attrs. Units are
+            in the attribute ``units`` of the array and of each coordinate,
+            ``data_units`` included. A coordinate there is its labels alone:
+            back in seis, the step of times is found again from them, as
+            closely as their nanoseconds tell.
+        """
+        return _convert.to_xarray(self)
+
+    @classmethod
+    def from_xarray(cls, array) -> Patch:
+        """
+        Make a patch of an xarray array.
+
+        Parameters
+        ----------
+        array : xarray.DataArray
+            The array. Its samples are copied, unless they are read-only.
+            Its ``units`` become ``data_units``, and text that labels the
+            whole array, such as the station of ``array.isel(channel=0)``,
+            becomes an attr.
+
+        Returns
+        -------
+        Patch
+            The patch.
+        """
+        return _convert.from_xarray(cls, array)
+
+    def to_obspy(self):
+        """
+        Convert to an ObsPy stream, one trace for each channel.
+
+        The patch needs an evenly sampled ``time`` and at most one other
+        dimension. The codes are read from the coordinates ``network``,
+        ``station``, ``location`` and ``seed_channel`` along that
+        dimension, else from the attrs of those names. The labels of a
+        ``distance`` dimension become ``stats.distance``, in metres.
+
+        Returns
+        -------
+        obspy.Stream
+            Traces with their own copies of the samples.
+        """
+        return _convert.to_obspy(self)
+
+    @classmethod
+    def from_obspy(cls, trace) -> Patch:
+        """
+        Make a ``(channel, time)`` patch of an ObsPy trace.
+
+        Parameters
+        ----------
+        trace : obspy.Trace or obspy.Stream
+            The trace, or a stream whose traces all have the same start,
+            sampling rate, number of samples and dtype. The samples are
+            copied, unless one trace's are read-only (those of
+            `seis.read()`).
+
+        Returns
+        -------
+        Patch
+            The patch, as miniSEED files are read: one channel for each
+            trace, with the codes as the coordinates ``network``,
+            ``station``, ``location``, ``seed_channel`` and ``source_id``.
+            Times are rounded to the nanosecond as ObsPy's are; those of
+            files and of `seis.get_coord()` are rounded down, as DASCore's.
+            Other header fields are not kept, nor is the start of a trace
+            without samples.
+        """
+        return _convert.from_obspy(cls, trace)
+
+    def __array__(self, dtype=None, copy=None) -> np.ndarray:
+        return np.array(self.data, dtype=dtype, copy=copy)
+
+    def __eq__(self, other) -> bool:
+        if not isinstance(other, Patch):
+            return NotImplemented
+        return self._equals(other)
+
+    def _equals(self, other: Patch, read: bool = True) -> bool:
+        """Whether the two are equal. Without `read`, samples not read yet
+        are compared by the id of what they are read from."""
+        if not (
+            self.dims == other.dims
+            and self.shape == other.shape
+            and self._raw.same_coords(other._raw)
+            and self._same_attrs(other)
+        ):
+            return False
+        ids = [p.attrs.get("data_id") for p in (self, other)]
+        loaded = self._raw.is_loaded and other._raw.is_loaded
+        if read or loaded or not any(ids):  # (what is read from a file has an id)
+            return np.array_equal(self.data, other.data)
+        return ids[0] == ids[1]
+
+    def _same_attrs(self, other: Patch) -> bool:
+        a, b = self.attrs, other.attrs
+        units = (a.get("data_units"), b.get("data_units"))
+        return all(
+            (a.get(name) or "") == (b.get(name) or "") for name in _COMPARED
+        ) and _bindings.same_units(*units)
+
+    __hash__ = None  # holds arrays
+
+    def __copy__(self) -> Patch:
+        return self
+
+    def __deepcopy__(self, memo) -> Patch:
+        return self
+
+    def __reduce__(self):
+        coords = {
+            name: (self.coords.dim_map[name], coord)
+            for name, coord in self.coords.items()
+        }
+        return Patch, (np.array(self.data), coords, self.dims, dict(self.attrs))
+
+    def __repr__(self) -> str:
+        shape = ", ".join(
+            f"{d}: {n}" for d, n in zip(self.dims, self.shape, strict=True)
+        )
+        rows = [f"<seis.Patch ({shape}) {self.dtype}>"]
+        rows += [f"  {name}: {coord._summary()}" for name, coord in self.coords.items()]
+        hidden = ("history", "origin_id", "data_id")
+        attrs = [
+            f"{k}={v!r}"
+            for k, v in self.attrs.items()
+            if k not in hidden and v not in ("", None, ())
+        ]
+        if attrs:
+            rows.append(f"  attrs: {', '.join(attrs)}")
+        return "\n".join(rows)

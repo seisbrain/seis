@@ -8,6 +8,9 @@ namespaces, by task (with the alias the documentation imports them as):
 
 - ``seis.read``, ``seis.Stream``, ``seis.Trace``, ``seis.read_inventory``
   and ``seis.Inventory``: ObsPy's entry points.
+- ``seis.Patch``, ``seis.Spool``, ``seis.spool`` and ``seis.get_coord``:
+  arrays of samples with labelled dimensions, of networks and of
+  distributed acoustic sensing (DAS), with DASCore's names.
 - `seis.waveform` (``wf``): processing, cross-correlation, alignment and
   velocity changes (dv/v).
 - `seis.inventory` (``inventory``): StationXML and instrument responses.
@@ -40,6 +43,11 @@ from typing import TYPE_CHECKING
 from seis import _lazy
 
 if TYPE_CHECKING:  # the lazy names below, for type checkers
+    from seis._patch import Coord as Coord
+    from seis._patch import Patch as Patch
+    from seis._patch import Spool as Spool
+    from seis._patch import get_coord as get_coord
+    from seis._patch import spool as spool
     from seis.inventory import Inventory as Inventory
     from seis.inventory import read_inventory as read_inventory
     from seis.waveform import Stream as Stream
@@ -72,6 +80,11 @@ __getattr__, __dir__ = _lazy.attributes(
         "waveform",
     ),
     names={
+        "Coord": "seis._patch",
+        "Patch": "seis._patch",
+        "Spool": "seis._patch",
+        "get_coord": "seis._patch",
+        "spool": "seis._patch",
         "Stream": "seis.waveform",
         "Trace": "seis.waveform",
         "read": "seis.waveform",
@@ -84,10 +97,15 @@ __getattr__, __dir__ = _lazy.attributes(
 __cite__ = ("seis",)
 
 __all__ = [
+    "Coord",
     "Inventory",
+    "Patch",
+    "Spool",
     "Stream",
     "Trace",
     "__version__",
+    "get_coord",
     "read",
     "read_inventory",
+    "spool",
 ]

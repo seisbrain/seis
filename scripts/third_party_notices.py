@@ -40,6 +40,12 @@ PREFIXES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT")
 #: repository (and licence) whose files they carry, as reviewed by hand:
 #: their sources are of one release of the repository.
 LICENCE_FROM = {"tract-extra": "tract-core", "nom-language": "nom"}
+#: Crates published without licence files whose siblings have none either,
+#: and the folder of `scripts/licences` with those of their repository at the
+#: commit they were published from (their ``.cargo_vcs_info.json``).
+LICENCE_COPY = {
+    (name, "0.13.0"): "netcdf-rust-b3b1fff" for name in ("hdf5-core", "hdf5-reader")
+}
 
 
 def _metadata(target):
@@ -119,12 +125,19 @@ def render():
                 ):
                     files, source = _licence_files(other), other
                     break
+        if not files and key in LICENCE_COPY:
+            folder = ROOT / "scripts" / "licences" / LICENCE_COPY[key]
+            files = sorted(folder.iterdir())
         if not files:
             missing.append(f"{pkg['name']} {pkg['version']}")
         for path in files:
-            rel = path.relative_to(Path(source["manifest_path"]).parent).as_posix()
+            base = Path(source["manifest_path"]).parent
+            copied = not path.is_relative_to(base)
+            rel = path.name if copied else path.relative_to(base).as_posix()
             label = f"{pkg['name']} {pkg['version']} ({pkg['license']}): {rel}"
-            if source is not pkg:
+            if copied:
+                label += f" of {pkg['repository']}"
+            elif source is not pkg:
                 label += f" of {source['name']} {source['version']}, same repository"
             texts[path.read_text(encoding="utf-8", errors="replace").strip()].append(
                 label

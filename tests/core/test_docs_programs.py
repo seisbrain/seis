@@ -18,6 +18,7 @@ GENERAL = {
     "cli",
     "installation",
     "io",
+    "patch",
     "workflow",
 }
 #: The about-note of a guide, where it is not the page of the same name.

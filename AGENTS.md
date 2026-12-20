@@ -7,6 +7,7 @@ The public namespaces, by task:
 | Namespace | What it holds |
 |---|---|
 | `seis.read`, `seis.Stream`, `seis.Trace`, `seis.read_inventory`, `seis.Inventory` | ObsPy's entry points, backed by Rust |
+| `seis.Patch`, `seis.Spool`, `seis.spool`, `seis.get_coord`, `seis.Coord` | n-D arrays with labelled dimensions and spools of them (networks, DAS), thin classes (`src/seis/_patch`) over the Rust crate `dasrust` with DASCore's names and semantics; DASCore is optional |
 | `seis.waveform` | processing, cross-correlation, alignment, dv/v |
 | `seis.inventory` | StationXML and instrument responses |
 | `seis.io` | one reader and writer per kind of data |
@@ -62,6 +63,7 @@ The programs:
 - `src/seis/<task>/<prog>/` (`<task>` is `pick`, `associate`, `locate` or `source`): the ObsPy-level Python API of one program (ObsPy or pydantic catalogs, event tables or arrays in; the same kind out) calling `seis._seis.<prog>`. `src/seis/<task>/__init__.py` holds the code its programs share.
 - `src/seis/core/`: shared Python: public modules users import (`tables`, `stations`, `select`, `velocity`, `traveltime`, `grid`, `proj`, `geo`, `times`) and private plumbing (`_params`, `_checks`, `_warn`, `_schema`, `_relative`, ...). Everything about ObsPy's event objects is in two of them: `_obspy` makes ordinary and frozen objects, `_frozen` holds the frozen classes.
 - `src/seis/examples/`: every example dataset: `load(name)` for the named ones, `make_synthetic`, `make_source` and `make_dvv_pair` for new ones.
+- `src/seis/_patch/`: `seis.Patch`, `seis.Spool` and their conversions, over `crates/seis-py/src/patch/`. What dasrust lacks is added there (DASDAE/dasrust), not here; calls into its unstable engine (`dasrust-core`) stay in `patch/engine.rs`.
 - `src/seis/test/`: the self-test `test()` (`_selftest.py`: one check per program that needs no download, a few seconds in all, through the public API on the example data, against known truth; a new program adds its check) and test helpers (`assert_strings_moved`, `assert_runs_on_seis_pool`); no datasets.
 - `src/seis/test/reference/<prog>/`: wrappers that run the original compiled programs as subprocesses. They are the oracles for differential tests and stay working.
 - `tests/<prog>/`: Python tests. `tests/oracle_tests/test_<prog>.py`: the Python tests that compare with an original (see Testing). `fuzz/<prog>/`: a cargo-fuzz crate per program.
@@ -151,7 +153,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 
 | Module | Import |
 |---|---|
-| top-level names (`read`, `Stream`, `Trace`, `read_inventory`, `Inventory`) | `import seis`, then `seis.read(...)` |
+| top-level names (`read`, `Stream`, `Trace`, `read_inventory`, `Inventory`, `Patch`, `Spool`, `spool`, `get_coord`) | `import seis`, then `seis.read(...)` |
 | `seis.locate.hypoinverse` | `import seis.locate.hypoinverse as hypo` |
 | `seis.locate.nonlinloc` | `import seis.locate.nonlinloc as nll` |
 | `seis.locate.growclust` | `import seis.locate.growclust as grow` |
@@ -208,6 +210,7 @@ export SEIS_HYPODD_GOLDEN_DIR=$SEIS_ROOT/build/reference/golden/hypodd  # exampl
 uv venv --python 3.14 .venv && VIRTUAL_ENV=$PWD/.venv uv pip install -e . pytest pytest-cov hypothesis
 VIRTUAL_ENV=$PWD/.venv uv pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six   # the PyPI oracles (SourceSpec 1.8 imports six without requiring it)
 VIRTUAL_ENV=$PWD/.venv uv pip install --group obsplus       # optional: the tests of obsplus's catalogs and tables
+VIRTUAL_ENV=$PWD/.venv uv pip install --group dascore       # optional: the comparisons of seis.Patch with DASCore
 cargo test -p seis-<prog>
 cargo clippy -p seis-<prog> --all-targets -- -D warnings
 cargo fmt --all --check

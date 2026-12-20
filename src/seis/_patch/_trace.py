@@ -23,7 +23,6 @@ class TraceMethods:
       float32 samples stay float32.
     - Missing samples (NaN) are left out of a mean, a trend or a maximum,
       and stay missing.
-    - The sampling interval is that of the patch to the nanosecond.
     - A filter's limit at or above the Nyquist frequency is an error;
       ObsPy warns and filters without it.
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import warnings
+from fractions import Fraction
 
 import numpy as np
 import obspy
@@ -290,6 +291,16 @@ class TestTraceNames:
         getattr(stream, name)(*args, **kwargs)
         out = getattr(patch.tr, name)(*args, **kwargs)
         close(out, np.stack([trace.data for trace in stream]))
+
+    def test_rates_of_no_whole_nanosecond(self):
+        """The step is the patch's own, not rounded to a nanosecond."""
+        times = seis.get_coord(start=START, step=Fraction(1, 30), shape=2000)
+        patch = seis.Patch(noise().data, {"time": times}, ("channel", "time"))
+        expected = [trace.integrate().data for trace in patch.to_obspy()]
+        close(patch.tr.integrate(), expected, 1e-13)
+        band = {"freqmin": 1.0, "freqmax": 10.0}
+        stream = patch.to_obspy().filter("bandpass", **band)
+        close(patch.tr.filter("bandpass", **band), [trace.data for trace in stream])
 
     def test_numbers_as_documented(self):
         """Integers do not overflow, and float32 stays float32."""

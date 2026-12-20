@@ -335,8 +335,8 @@ jobs:
           m = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(m)
           z = np.zeros(1000)
-          normal, slip = m.common.sdr_to_vectors(z, np.full(1000, 45.0), z)
-          assert normal.shape == (1000, 3) and np.isfinite(normal).all()
+          axes = m.common.principal_axes(z, np.full(1000, 45.0), z)
+          assert axes.shape == (1000, 6) and np.isfinite(axes).all()
           print(path, sorted(n for n in dir(m) if not n.startswith("_")))
           EOF
           docker run --rm -v "$PWD:/work" -w /work "$IMAGE" sh -euc '

@@ -1,14 +1,13 @@
-//! ``Trace.trim`` and ``Trace.slice``: which samples are kept and how many
-//! gap samples are padded, as ObsPy's ``_ltrim`` and ``_rtrim`` compute
-//! them, on integer nanoseconds ([`crate::time`]).
+//! ``Trace.slice``: which samples are kept, as ObsPy's ``_ltrim`` and
+//! ``_rtrim`` compute them, on integer nanoseconds ([`crate::time`]).
 
 use std::ops::Range;
 
 use crate::error::{Result, WaveformError};
 use crate::time;
 
-/// Largest trace length a trim or merge may produce (samples); bounds the
-/// allocation that padding to far-away times would make.
+/// Largest trace length a merge may produce (samples); bounds the allocation
+/// that a gap between far-away times would make.
 pub const MAX_SAMPLES: usize = 1 << 31;
 
 /// A trace's time axis.
@@ -29,217 +28,47 @@ impl Segment {
     }
 }
 
-/// A trim bound.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Bound {
-    /// An absolute time (ns), a ``UTCDateTime``.
-    At(i64),
-    /// Seconds after the start (start bound) or before the end (end bound),
-    /// as ObsPy reads a number.
-    Offset(f64),
-}
-
-/// The parameters of ``Trace.trim``.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TrimSpec {
-    /// Start bound; ``None`` keeps the start.
-    pub start: Option<Bound>,
-    /// End bound; ``None`` keeps the end.
-    pub end: Option<Bound>,
-    /// Pad with gap samples beyond the data.
-    pub pad: bool,
-    /// Round bounds to the nearest sample (else to the inner one).
-    pub nearest_sample: bool,
-}
-
-/// A run of output samples.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Piece {
-    /// Input samples.
-    Src(Range<usize>),
-    /// This many gap samples (masked, or the fill value).
-    Gap(usize),
-}
-
-/// The result of trimming one trace.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrimPlan {
-    /// New ``stats.starttime`` (ns).
-    pub start: i64,
-    /// The output samples in order.
-    pub pieces: Vec<Piece>,
-    /// The data is a numpy masked array afterwards (it was one, or gaps
-    /// were padded; replacing the data by an empty array resets it).
-    pub masked_container: bool,
-}
-
-impl TrimPlan {
-    /// Number of output samples.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.pieces
-            .iter()
-            .map(|p| match p {
-                Piece::Src(r) => r.len(),
-                Piece::Gap(n) => *n,
-            })
-            .sum()
-    }
-
-    /// No samples.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// The pieces of ``data[range]`` (Python slice semantics already
-    /// applied).
-    fn slice(&mut self, keep: Range<usize>) {
-        let mut out = Vec::new();
-        let mut pos = 0;
-        for p in self.pieces.drain(..) {
-            let n = match &p {
-                Piece::Src(r) => r.len(),
-                Piece::Gap(n) => *n,
-            };
-            let (a, b) = (keep.start.max(pos), keep.end.min(pos + n));
-            if a < b {
-                out.push(match p {
-                    Piece::Src(r) => Piece::Src(r.start + a - pos..r.start + b - pos),
-                    Piece::Gap(_) => Piece::Gap(b - a),
-                });
-            }
-            pos += n;
-        }
-        self.pieces = out;
-    }
-}
-
-/// ``float`` to a Python ``int`` that must fit comfortably in ``i64``.
-fn to_int(x: f64) -> Result<i64> {
-    if !x.is_finite() || x.abs() > 4.0e18 {
+/// The samples from `start` to `end`, to the nearest one, as a whole number.
+fn samples(start: i64, end: i64, sampling_rate: f64) -> Result<i64> {
+    let n = time::round_away(time::sub(end, start) * sampling_rate);
+    if !n.is_finite() || n.abs() > 4.0e18 {
         return Err(WaveformError::invalid(
             "Time offset between starttime and trace.starttime too large",
         ));
     }
-    Ok(x as i64)
+    Ok(n as i64)
 }
 
-fn gap_len(delta: i64, current: usize) -> Result<usize> {
-    let n = usize::try_from(delta.unsigned_abs()).unwrap_or(usize::MAX);
-    if n.saturating_add(current) > MAX_SAMPLES {
-        return Err(WaveformError::invalid(format!(
-            "Time offset between starttime and trace.starttime too large (more than \
-             {MAX_SAMPLES} samples)"
-        )));
-    }
-    Ok(n)
-}
-
-/// The trim of one trace (ObsPy's ``Trace.trim`` without the final
-/// ``filled()``, which the caller applies).
-pub fn trim_plan(seg: &Segment, masked_container: bool, spec: &TrimSpec) -> Result<TrimPlan> {
-    let sr = seg.sampling_rate;
-    let dt = time::delta(sr);
-    let mut plan = TrimPlan {
-        start: seg.start,
-        pieces: if seg.npts > 0 {
-            vec![Piece::Src(0..seg.npts)]
-        } else {
-            Vec::new()
-        },
-        masked_container,
-    };
-    // Both bounds absolute and in the wrong order.
-    if let (Some(Bound::At(a)), Some(Bound::At(b))) = (spec.start, spec.end)
-        && time::key(a) > time::key(b)
-    {
+/// ``Trace.slice(start, end)`` (the nearest samples, no padding): the start
+/// of what is kept, and its samples.
+pub fn slice_range(seg: &Segment, start: i64, end: i64) -> Result<(i64, Range<usize>)> {
+    if time::key(start) > time::key(end) {
         return Err(WaveformError::invalid("startime is larger than endtime"));
     }
-    if let Some(bound) = spec.start {
-        let target = match bound {
-            Bound::At(t) => t,
-            Bound::Offset(s) => time::add(plan.start, s)?,
-        };
-        let delta = if spec.nearest_sample {
-            let mut d = time::round_away(time::sub(target, plan.start) * sr);
-            if d < 0.0 && spec.pad {
-                let npts = d.abs() + 10.0;
-                let newstart = time::add(plan.start, -(npts / sr))?;
-                let newdelta = time::round_away(time::sub(target, newstart) * sr);
-                d = newdelta - npts;
-            }
-            to_int(d)?
+    let (rate, dt) = (seg.sampling_rate, time::delta(seg.sampling_rate));
+    let (mut first, mut kept) = (seg.start, 0..seg.npts);
+    let skipped = samples(first, start, rate)?;
+    if skipped > 0 {
+        first = time::add(first, skipped as f64 * dt)?;
+        kept.start = if time::key(start) > time::key(time::endtime(first, seg.npts, rate)?) {
+            seg.npts
         } else {
-            -to_int(time::py_round(time::sub(plan.start, target) * sr, 7).floor())?
+            usize::try_from(skipped).map_or(seg.npts, |n| n.min(seg.npts))
         };
-        if delta > 0 || spec.pad {
-            plan.start = time::add(plan.start, delta as f64 * dt)?;
-        }
-        let len = plan.len();
-        if delta == 0 || (delta < 0 && !spec.pad) {
-        } else if delta < 0 {
-            plan.pieces.insert(0, Piece::Gap(gap_len(delta, len)?));
-            plan.masked_container = true;
-        } else if time::key(target) > time::key(time::endtime(plan.start, len, sr)?) {
-            plan.pieces.clear();
-            plan.masked_container = false;
+    }
+    let last = time::endtime(first, kept.len(), rate)?;
+    let cut = kept.len() as i64 - 1 - samples(first, end, rate)?;
+    if cut > 0 {
+        if time::key(end) < time::key(first) {
+            first = time::add(last, -(cut as f64) * dt)?;
+            kept.end = kept.start;
+        } else if time::key(end) == time::key(first) {
+            kept.end = kept.start + 1;
         } else {
-            let d = usize::try_from(delta).unwrap_or(usize::MAX).min(len);
-            plan.slice(d..len);
+            kept.end -= cut as usize;
         }
     }
-    if let Some(bound) = spec.end {
-        let len = plan.len();
-        let end = time::endtime(plan.start, len, sr)?;
-        let target = match bound {
-            Bound::At(t) => t,
-            Bound::Offset(s) => time::add(end, -s)?,
-        };
-        let delta = if spec.nearest_sample {
-            to_int(time::round_away(time::sub(target, plan.start) * sr))? - len as i64 + 1
-        } else {
-            to_int(time::py_round(time::sub(target, end) * sr, 7).floor())?
-        };
-        if delta == 0 || (delta > 0 && !spec.pad) {
-        } else if delta > 0 {
-            plan.pieces.push(Piece::Gap(gap_len(delta, len)?));
-            plan.masked_container = true;
-        } else if time::key(target) < time::key(plan.start) {
-            plan.start = time::add(end, delta as f64 * dt)?;
-            plan.pieces.clear();
-            plan.masked_container = false;
-        } else {
-            let mut total = len as i64 - delta.abs();
-            if time::key(target) == time::key(plan.start) {
-                total = 1;
-            }
-            let keep = crate::pyslice::range(len, None, Some(total));
-            plan.slice(keep);
-        }
-    }
-    Ok(plan)
-}
-
-/// The kept input samples of ``Trace.slice(start, end)`` (nearest sample,
-/// no padding).
-pub fn slice_range(seg: &Segment, start: i64, end: i64) -> Result<(i64, Range<usize>)> {
-    let spec = TrimSpec {
-        start: Some(Bound::At(start)),
-        end: Some(Bound::At(end)),
-        pad: false,
-        nearest_sample: true,
-    };
-    let plan = trim_plan(seg, false, &spec)?;
-    debug_assert!(
-        plan.pieces.len() <= 1 && plan.pieces.iter().all(|p| matches!(p, Piece::Src(_))),
-        "trimming without padding keeps one run"
-    );
-    let range = match plan.pieces.first() {
-        Some(Piece::Src(r)) => r.clone(),
-        _ => 0..0,
-    };
-    Ok((plan.start, range))
+    Ok((first, if kept.is_empty() { 0..0 } else { kept }))
 }
 
 #[cfg(test)]
@@ -248,153 +77,43 @@ mod tests {
 
     const S: i64 = 1_000_000_000;
 
-    fn seg(n: usize) -> Segment {
+    fn seg(npts: usize) -> Segment {
         Segment {
             start: 0,
-            npts: n,
+            npts,
             sampling_rate: 1.0,
         }
     }
 
-    fn spec(start: Option<Bound>, end: Option<Bound>, pad: bool, nearest: bool) -> TrimSpec {
-        TrimSpec {
-            start,
-            end,
-            pad,
-            nearest_sample: nearest,
-        }
+    #[test]
+    fn the_nearest_samples() {
+        // ObsPy's doctests of _ltrim and _rtrim: 10 samples at 1 Hz.
+        let cut = |a, b| slice_range(&seg(10), a, b).unwrap();
+        assert_eq!(cut(8 * S, 9 * S), (8 * S, 8..10));
+        assert_eq!(cut(0, 2 * S), (0, 0..3));
+        // Bounds between samples, and beyond the data.
+        assert_eq!(cut(1_200_000_000, 4_300_000_000), (S, 1..5));
+        assert_eq!(cut(-2 * S, 60 * S), (0, 0..10));
+        // The end at the start keeps one sample.
+        assert_eq!(cut(0, 0), (0, 0..1));
     }
 
     #[test]
-    fn docstring_examples() {
-        // ObsPy's _ltrim and _rtrim doctests: 10 samples at 1 Hz.
-        let p = trim_plan(
-            &seg(10),
-            false,
-            &spec(Some(Bound::At(8 * S)), None, false, true),
-        )
-        .unwrap();
-        assert_eq!((p.start, p.pieces), (8 * S, vec![Piece::Src(8..10)]));
-        let p = trim_plan(
-            &seg(10),
-            false,
-            &spec(None, Some(Bound::At(2 * S)), false, true),
-        )
-        .unwrap();
-        assert_eq!((p.start, p.pieces), (0, vec![Piece::Src(0..3)]));
-        // Trim docstring: trim(starttime + 2, endtime - 2) as offsets.
-        let p = trim_plan(
-            &seg(11),
-            false,
-            &spec(
-                Some(Bound::Offset(2.0)),
-                Some(Bound::Offset(2.0)),
-                false,
-                true,
-            ),
-        )
-        .unwrap();
-        assert_eq!(p.pieces, vec![Piece::Src(2..9)]);
+    fn nothing_left() {
+        let cut = |npts, a, b| slice_range(&seg(npts), a, b).unwrap();
+        assert_eq!(cut(5, 10 * S, 12 * S), (10 * S, 0..0));
+        assert_eq!(cut(5, -4 * S, -3 * S), (-3 * S, 0..0));
+        assert_eq!(cut(1, 10_200_000_000, 11 * S), (10 * S, 0..0));
+        assert_eq!(cut(0, 0, S), (0, 0..0));
     }
 
     #[test]
-    fn padding_and_emptying() {
-        let p = trim_plan(
-            &seg(5),
-            false,
-            &spec(Some(Bound::At(-2 * S)), Some(Bound::At(6 * S)), true, true),
-        )
-        .unwrap();
-        assert_eq!(p.start, -2 * S);
-        assert_eq!(
-            p.pieces,
-            vec![Piece::Gap(2), Piece::Src(0..5), Piece::Gap(2)]
-        );
-        assert!(p.masked_container);
-        assert_eq!(p.len(), 9);
-        // Start after the end: empty, start moved.
-        let p = trim_plan(
-            &seg(5),
-            true,
-            &spec(Some(Bound::At(10 * S)), None, false, true),
-        )
-        .unwrap();
-        assert!(p.is_empty() && p.masked_container);
-        assert_eq!(p.start, 10 * S);
-        // End before the start: empty.
-        let p = trim_plan(
-            &seg(5),
-            false,
-            &spec(None, Some(Bound::At(-3 * S)), false, true),
-        )
-        .unwrap();
-        assert!(p.is_empty());
-        assert_eq!(p.start, -3 * S);
-        // End exactly at the start keeps one sample.
-        let p = trim_plan(&seg(5), false, &spec(None, Some(Bound::At(0)), false, true)).unwrap();
-        assert_eq!(p.pieces, vec![Piece::Src(0..1)]);
-        // Padding on the left then cutting into the gap from the right.
-        let p = trim_plan(
-            &seg(5),
-            false,
-            &spec(Some(Bound::At(-4 * S)), Some(Bound::At(-3 * S)), true, true),
-        )
-        .unwrap();
-        assert_eq!(p.pieces, vec![Piece::Gap(2)]);
-        assert!(
-            trim_plan(
-                &seg(5),
-                false,
-                &spec(Some(Bound::At(3 * S)), Some(Bound::At(S)), false, true)
-            )
-            .is_err()
-        );
-        assert!(
-            trim_plan(
-                &seg(5),
-                false,
-                &spec(Some(Bound::At(i64::MIN / 2)), None, true, true)
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn inner_samples() {
-        // 6 samples, A between samples 1 and 2 (0-based), B between 4 and 5.
-        let s = Segment {
-            start: 0,
-            npts: 6,
-            sampling_rate: 1.0,
+    fn bounds_out_of_order_or_out_of_range_are_refused() {
+        assert!(slice_range(&seg(5), 3 * S, S).is_err());
+        let fast = Segment {
+            sampling_rate: 1e12,
+            ..seg(5)
         };
-        let (a, b) = (Bound::At(1_200_000_000), Bound::At(4_300_000_000));
-        let p = trim_plan(&s, false, &spec(Some(a), Some(b), false, true)).unwrap();
-        assert_eq!(p.pieces, vec![Piece::Src(1..5)]);
-        let p = trim_plan(&s, false, &spec(Some(a), Some(b), false, false)).unwrap();
-        assert_eq!(p.pieces, vec![Piece::Src(2..5)]);
-        let (start, r) = slice_range(&s, 1_200_000_000, 4_300_000_000).unwrap();
-        assert_eq!((start, r), (S, 1..5));
-        let (_, r) = slice_range(&seg(0), 0, S).unwrap();
-        assert!(r.is_empty());
-    }
-
-    #[test]
-    fn start_after_a_single_sample_empties_the_masked_container() {
-        // ObsPy: Trace(masked [1.0])._ltrim(UTCDateTime(10.2)) leaves an
-        // empty plain array starting at 10 s.
-        let p = trim_plan(
-            &seg(1),
-            true,
-            &spec(Some(Bound::At(10_200_000_000)), None, false, true),
-        )
-        .unwrap();
-        assert!(p.pieces.is_empty() && !p.masked_container);
-        assert_eq!(p.start, 10 * S);
-    }
-
-    #[test]
-    fn huge_offsets_are_rejected() {
-        let s = spec(Some(Bound::Offset(1e30)), None, false, true);
-        assert!(trim_plan(&seg(3), false, &s).is_err());
+        assert!(slice_range(&fast, i64::MAX / 2, i64::MAX).is_err());
     }
 }

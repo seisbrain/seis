@@ -8,7 +8,6 @@ import math
 import numpy as np
 from obspy.core.event import Arrival, QuantityError
 from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
-from seis._seis import common
 
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import layered_model
@@ -16,11 +15,18 @@ from seis.examples import radiation
 from seis.test.reference._events import reference_origin
 
 
+def _vectors(*mechanism) -> tuple[np.ndarray, np.ndarray]:
+    """The fault normal and the slip (north, east, down) of a strike, dip and
+    rake (Aki and Richards, 2002)."""
+    (ss, sd, sr), (cs, cd, cr) = (f(np.radians(mechanism)) for f in (np.sin, np.cos))
+    slip = [cr * cs + cd * sr * ss, cr * ss - cd * sr * cs, -sr * sd]
+    return np.array([-sd * ss, sd * cs, -cd]), np.array(slip)
+
+
 def rotation(a, b) -> float:
     """Smallest rotation (degrees) between two double couples (s, d, r)."""
     assert np.all(np.isfinite(a)) and np.all(np.isfinite(b)), (a, b)
-    (n1,), (s1,) = common.sdr_to_vectors(*(np.array([x], dtype=float) for x in a))
-    (n2,), (s2,) = common.sdr_to_vectors(*(np.array([x], dtype=float) for x in b))
+    (n1, s1), (n2, s2) = _vectors(*a), _vectors(*b)
     f1 = np.column_stack([n1, s1, np.cross(n1, s1)])
     best = 180.0
     for n, s in ((n2, s2), (s2, n2), (-n2, -s2), (-s2, -n2)):

@@ -328,8 +328,8 @@ class Spool(Processing):
         Raises
         ------
         MemoryError
-            If the samples take more than the free memory. None is read
-            then.
+            If the samples, and the steps that make them, take more than
+            the free memory. None is read then.
 
         Examples
         --------
@@ -337,8 +337,7 @@ class Spool(Processing):
         held = seis.spool(["day1.mseed", "day2.mseed"]).load()
         ```
         """
-        _write.fitting(list(self), "the patches")
-        return Spool._of(self._raw.load())
+        return Spool._of(_write.load(self))
 
     def write(
         self, path, file_format: str, file_version=None, *, name=None, **options
@@ -466,7 +465,8 @@ class Spool(Processing):
     def __eq__(self, other) -> bool:
         """Whether the two hold equal patches in the same order, as DASCore
         compares spools: no file is read, patches of files are compared by
-        what they are read from."""
+        what they are read from and the steps since. Only what
+        `remove_response()` makes is read and computed for it."""
         if not isinstance(other, Spool):
             return NotImplemented
         return len(self) == len(other) and all(

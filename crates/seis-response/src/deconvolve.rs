@@ -13,7 +13,7 @@
 //! for traces to come ([`Removal::keeping`]) holds those last used instead.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 
 use rayon::prelude::*;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
@@ -26,7 +26,7 @@ use crate::grid::Grid;
 use crate::model::{C, Response};
 use crate::plan::{Options, plan};
 use crate::shape::cdiv;
-use crate::spectrum::{Diagnostics, Plans, product, span};
+use crate::spectrum::{Diagnostics, Plans, product};
 
 /// Bytes of stage spectra kept for sharing between distinct responses.
 pub const SHAPE_CACHE_BYTES: usize = 1 << 30;
@@ -192,11 +192,47 @@ struct Kept {
     keys: Vec<usize>,
 }
 
+/// The frequencies of a transform, held only while they are used: with clocks
+/// that drift every file can have its own.
+struct FftGrid {
+    delta: f64,
+    nfft: usize,
+    span: (f64, f64),
+    held: Mutex<Weak<Grid<'static>>>,
+}
+
+impl FftGrid {
+    fn new(delta: f64, nfft: usize) -> Result<Self> {
+        let span = Grid::fft_span(delta, nfft)?;
+        let held = Mutex::default();
+        Ok(FftGrid {
+            delta,
+            nfft,
+            span,
+            held,
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.nfft / 2 + 1
+    }
+
+    fn get(&self) -> Arc<Grid<'static>> {
+        let mut held = lock(&self.held);
+        held.upgrade().unwrap_or_else(|| {
+            let grid = Grid::fft(self.delta, self.nfft).expect("checked when planned");
+            let grid = Arc::new(grid);
+            *held = Arc::downgrade(&grid);
+            grid
+        })
+    }
+}
+
 /// A prepared ``remove_response`` of many traces.
 pub struct Removal {
     opts: RemoveOptions,
     plans: Plans,
-    grids: Vec<(Grid<'static>, usize)>,
+    grids: Vec<FftGrid>,
     keys: Vec<Key>,
     trace_key: Vec<usize>,
     multiplier: Vec<f64>,
@@ -281,7 +317,7 @@ impl Removal {
     pub fn new(responses: &[Response], traces: &[TraceSpec], opts: &RemoveOptions) -> Result<Self> {
         opts.validate()?;
         let mut grid_index: HashMap<(usize, u64), usize> = HashMap::new();
-        let mut grids: Vec<(Grid<'static>, usize)> = Vec::new();
+        let mut grids: Vec<FftGrid> = Vec::new();
         let mut trace_grid = Vec::with_capacity(traces.len());
         let mut plan_of: Vec<Option<usize>> = vec![None; responses.len()];
         let mut plans = Vec::new();
@@ -306,8 +342,8 @@ impl Removal {
             let g = match grid_index.get(&(nfft, spec.delta.to_bits())) {
                 Some(&g) => g,
                 None => {
-                    let grid = Grid::fft(spec.delta, nfft).map_err(|e| err(e.message().into()))?;
-                    grids.push((grid, nfft));
+                    let grid = FftGrid::new(spec.delta, nfft);
+                    grids.push(grid.map_err(|e| err(e.message().into()))?);
                     grid_index.insert((nfft, spec.delta.to_bits()), grids.len() - 1);
                     grids.len() - 1
                 }
@@ -327,11 +363,10 @@ impl Removal {
         let mut trace_key = Vec::with_capacity(traces.len());
         let mut multiplier = Vec::with_capacity(traces.len());
         let mut diagnostics = Vec::with_capacity(traces.len());
-        let spans: Vec<(f64, f64)> = grids.iter().map(|(g, _)| span(g.frequencies())).collect();
         for (t, spec) in traces.iter().enumerate() {
             let p = plan_of[spec.response].expect("planned above");
             let plan = &plans.plans[p];
-            let nfft = grids[trace_grid[t]].1 as f64;
+            let nfft = grids[trace_grid[t]].nfft as f64;
             let divisible = plan.scalar.is_finite() && plan.scalar != 0.0;
             let key = Key {
                 shapes: plans.shape_ids[p].clone(),
@@ -352,7 +387,7 @@ impl Removal {
             diagnostics.push(Diagnostics::of(
                 plan,
                 &plans.shapes_of(p),
-                spans[trace_grid[t]],
+                grids[trace_grid[t]].span,
             ));
         }
         let mut slots: Vec<Mutex<Slot>> = keys.iter().map(|_| Mutex::default()).collect();
@@ -362,7 +397,7 @@ impl Removal {
                 .unwrap_or_else(PoisonError::into_inner)
                 .remaining += 1;
         }
-        let largest = grids.iter().map(|(_, nfft)| *nfft).max().unwrap_or(0);
+        let largest = grids.iter().map(|grid| grid.nfft).max().unwrap_or(0);
         let concurrent = (CONCURRENT_FFT_BYTES / fft_bytes(largest).max(1)).max(2);
         Ok(Self {
             opts: *opts,
@@ -426,7 +461,7 @@ impl Removal {
                 *n += 1;
             }
         }
-        let bytes = |&(_, g): &(usize, usize)| self.grids[g].0.len() * size_of::<C>();
+        let bytes = |&(_, g): &(usize, usize)| self.grids[g].len() * size_of::<C>();
         let total: usize = pairs.iter().map(bytes).sum();
         if total > budget {
             let mut budget = budget;
@@ -440,7 +475,10 @@ impl Removal {
             });
         }
         let eval = |&(s, g): &(usize, usize)| {
-            ((s, g), Arc::new(self.plans.shapes[s].on(&self.grids[g].0)))
+            (
+                (s, g),
+                Arc::new(self.plans.shapes[s].on(&self.grids[g].get())),
+            )
         };
         self.cached = if parallel {
             pairs.par_iter().map(eval).collect()
@@ -456,7 +494,7 @@ impl Removal {
             return Arc::clone(inv);
         }
         let key = &self.keys[k];
-        let grid = &self.grids[key.grid].0;
+        let grid = &*self.grids[key.grid].get();
         let owned: Vec<Arc<Vec<C>>> = key
             .shapes
             .iter()
@@ -509,7 +547,7 @@ impl Removal {
     fn make_room(&self, kept: &mut Kept, k: usize) {
         kept.keys.retain(|&other| other != k);
         kept.keys.push(k);
-        let length = |k: usize| self.grids[self.keys[k].grid].1;
+        let length = |k: usize| self.grids[self.keys[k].grid].nfft;
         // (a spectrum, and about as much for the transforms)
         let bytes = |k: &usize| 2 * size_of::<C>() * (length(*k) / 2 + 1);
         let mut held: usize = kept.keys.iter().map(bytes).sum();
@@ -531,10 +569,10 @@ impl Removal {
     /// (as many as the trace's `npts`) are replaced by the result.
     pub fn process(&self, t: usize, data: &mut [f64]) {
         let k = self.trace_key[t];
-        let (grid, nfft) = &self.grids[self.keys[k].grid];
+        let nfft = self.grids[self.keys[k].grid].nfft;
         let n = data.len();
         assert!(
-            n > 0 && npts_to_nfft(n) == Some(*nfft),
+            n > 0 && npts_to_nfft(n) == Some(nfft),
             "trace {t} has another length"
         );
         // Nothing from here to the release may use rayon: a thread waiting
@@ -548,12 +586,12 @@ impl Removal {
         if self.opts.taper {
             cosine_taper_apply(data, self.opts.taper_fraction, false, true);
         }
-        let (forward, backward) = self.transforms(*nfft);
+        let (forward, backward) = self.transforms(nfft);
         let mut ws = lock(&self.workspaces).pop().unwrap_or_default();
         let Workspace { buf, spec, scratch } = &mut ws;
         buf.clear();
         buf.extend_from_slice(data);
-        buf.resize(*nfft, 0.0);
+        buf.resize(nfft, 0.0);
         spec.resize(nfft / 2 + 1, C::new(0.0, 0.0));
         let scratch_len = forward.get_scratch_len().max(backward.get_scratch_len());
         scratch.resize(scratch_len, C::new(0.0, 0.0));
@@ -564,7 +602,7 @@ impl Removal {
         for (z, v) in spec.iter_mut().zip(inv.iter()) {
             *z = *z * v * mult;
         }
-        debug_assert_eq!(spec.len(), grid.len());
+        debug_assert_eq!(spec.len(), inv.len());
         let last = spec.len() - 1;
         spec[last] = C::new(spec[last].norm(), 0.0);
         spec[0].im = 0.0;
@@ -864,11 +902,13 @@ mod tests {
             r.process(t, &mut d);
         }
         assert!(r.slots.iter().all(|s| lock(s).inverse.is_none()));
+        // Nor are the frequencies kept.
+        assert!(r.grids.iter().all(|g| lock(&g.held).strong_count() == 0));
         // Processing again recomputes the released spectrum.
         let mut d = data(100, 9);
         r.process(0, &mut d);
         // Within a small budget only the shared FIR spectrum is kept.
-        let m = r.grids[0].0.len() * size_of::<C>();
+        let m = r.grids[0].len() * size_of::<C>();
         r.precompute_within(false, m);
         assert_eq!(r.cached.len(), 1);
         r.precompute_within(true, 0);

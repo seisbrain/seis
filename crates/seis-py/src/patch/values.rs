@@ -531,7 +531,9 @@ fn ends<'py>(
 /// The labels or the mask of an array, its text as it stands; None where
 /// `value` is no array.
 fn array_in(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Option<Labels>> {
-    if !value.hasattr("__array__")? || !value.hasattr("__len__")? {
+    // (numpy's own text is both a str and an array without a dimension)
+    let text = value.is_instance_of::<PyString>();
+    if text || !value.hasattr("__array__")? || !value.hasattr("__len__")? {
         return Ok(None);
     }
     let array = value

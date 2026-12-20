@@ -8,6 +8,7 @@ import warnings
 import numpy as np
 import obspy
 import pytest
+from obspy.core.inventory.response import PolynomialResponseStage
 from patch_helpers import START, make_patch
 
 import seis
@@ -141,6 +142,29 @@ class TestWaiting:
         with pytest.raises(ValueError, match="patch 1 waits"):
             mixed.chunk(time=None)
 
+    @pytest.mark.parametrize("length", [None, 4.0])
+    def test_chunk_after_a_selection(self, tmp_path, length):
+        """Stations apart are copied when they are used, which is no
+        processing step."""
+        for k in range(2):
+            start = START + np.timedelta64(20 * k, "s")
+            patch = make_patch(2000, ["ANMO", "ANTO", "COLA"], start=start)
+            data = patch.data.astype(np.float32) + 10_000 * k
+            patch = seis.Patch(data, whole(patch), patch.dims)
+            patch.write(tmp_path / f"{k}.mseed", "MSEED")
+        chosen = files(tmp_path).select(station=["ANMO", "COLA"])
+        assert all(waits(patch) for patch in chosen)
+        joined = chosen.chunk(time=length)
+        want = chosen.load().chunk(time=length)
+        assert len(joined) == len(want) == (1 if length is None else 10)
+        assert joined.load() == want
+        if length:  # (a window reads its own samples, not the file's)
+            samples = 2 * 400 * 4
+            assert joined[0]._raw.working_bytes <= 5 * samples
+        assert len(joined.chunk(time=None)) == 1
+        with pytest.raises(ValueError, match="patch 0 waits"):
+            chosen.demean().chunk(time=length)
+
     def test_functions_of_seis_compute(self, folder):
         """The same picks as of patches in memory."""
         band = files(folder).pass_filter(time=(1.0, 10.0))
@@ -164,6 +188,42 @@ class TestResponse:
             warnings.simplefilter("error")
             held = out.demean().load()
         assert [p.data.dtype for p in held] == [np.float64] * 3
+
+    def test_the_inventory_is_that_of_the_call(self):
+        """Whatever becomes of it before the samples are used."""
+        trace = obspy.read()[0]
+        spool = seis.Spool([seis.Patch.from_obspy(trace)])
+        for polynomial in (False, True):
+            inventory = obspy.read_inventory().select(station=trace.stats.station)
+            (channel, *_) = inventory.select(channel="EHZ", time=trace.stats.starttime)[
+                0
+            ][0]
+            response = channel.response
+            if polynomial:
+                like = dict(
+                    stage_sequence_number=1,
+                    stage_gain=1.0,
+                    stage_gain_frequency=1.0,
+                    input_units="M/S",
+                    output_units="COUNTS",
+                    frequency_lower_bound=0.0,
+                    frequency_upper_bound=50.0,
+                    approximation_lower_bound=0.0,
+                    approximation_upper_bound=1.0,
+                    maximum_error=0.0,
+                    coefficients=[1.0, 2.0],
+                )
+                response.response_stages = [PolynomialResponseStage(**like)]
+            out = spool.remove_response(inventory)
+            before = out[0].data
+            if polynomial:
+                response.response_stages[0].coefficients[0] = 9.0
+            else:
+                response.response_stages[0].stage_gain *= 2
+                response.response_stages[0].poles.clear()
+            np.testing.assert_array_equal(out[0].data, before)
+            changed = spool.remove_response(inventory)[0].data
+            assert not np.array_equal(changed, before)
 
     def test_its_error_names_the_patch(self, monkeypatch):
         spool = seis.Spool([seis.Patch.from_obspy(obspy.read())])

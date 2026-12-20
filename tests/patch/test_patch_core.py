@@ -400,6 +400,7 @@ class TestSelect:
             ({"channel": np.array([3, 1, 99]), "samples": True}, [1, 3]),
             ({"station": np.array(["C", "A", "no"])}, [0, 2]),
             ({"station": np.array(["*"])}, [4]),
+            ({"station": np.array(["B"])[0]}, [1]),
             ({"station": np.arange(5) > 2}, [3, 4]),
         ],
     )

@@ -127,8 +127,9 @@ def _polynomial(r: Response, tr: obspy.Trace, no_gain: list[str]):
         return None
     if not r.response_stages:
         if r.instrument_polynomial:
-            coefficients = r.instrument_polynomial.coefficients
-            return lambda data: np.poly1d(coefficients[::-1])(data)
+            # (kept apart from the inventory, as the samples may come later)
+            inverse = np.poly1d(r.instrument_polynomial.coefficients[::-1])
+            return lambda data: inverse(data)
         raise ValueError(f"{tr.id}: the response has no stages")
     first = r.response_stages[0]
     if not isinstance(first, PolynomialResponseStage):
@@ -141,12 +142,12 @@ def _polynomial(r: Response, tr: obspy.Trace, no_gain: list[str]):
             gain = first.stage_gain
     else:
         gain = _sensitivity(r, tr.id)
-    coefficients = first.coefficients
+    offset = first.coefficients[0] if len(first.coefficients) else 0
 
     def apply(data):
         data = data / gain
-        if len(coefficients) >= 1 and coefficients[0] != 0:
-            data = data + coefficients[0]
+        if offset != 0:
+            data = data + offset
         return data
 
     return apply

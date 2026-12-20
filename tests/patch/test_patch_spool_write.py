@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import gc
 import io
 import os
 from types import SimpleNamespace
@@ -181,7 +182,7 @@ class TestFolder:
     def test_a_spectrum_is_left_out(self, tmp_path):
         """No file holds it, and it does not keep the others."""
         patches = [trace("A"), trace("B").dft("time")]
-        with pytest.warns(sw.PatchSkippedWarning, match=r"1 patch.* patch 1 \("):
+        with pytest.warns(sw.PatchSkippedWarning, match=r"1 patch.* patch 1: "):
             assert write(patches, tmp_path) == [
                 "IU.A.00.BHZ__2024-01-01T00-00-00.mseed"
             ]
@@ -208,8 +209,31 @@ class TestFolder:
         assert out == ["A", "C"]
         (warning,) = caught
         text = str(warning.message)
-        assert text.startswith("2 patch(es) not written") and "patch 1 (" in text
-        assert "patch 3 (" in text and warning.filename == __file__
+        assert text.startswith("2 patch(es) not written") and "patch 1: " in text
+        assert "patch 3: " in text and warning.filename == __file__
+
+    def test_a_file_gone_from_a_directory(self, tmp_path):
+        """Here the row of the first file does not tell its patch."""
+        (tmp_path / "in").mkdir()
+        for station in "ABC":
+            write([trace(station)], tmp_path / "in", "{station}.mseed")
+        spool = seis.spool(tmp_path / "in")
+        os.remove(tmp_path / "in" / "A.mseed")
+        with pytest.warns(sw.PatchSkippedWarning, match=r"1 patch.*: patch 0: .*A\."):
+            assert write(spool, tmp_path / "out", "{station}") == ["B", "C"]
+
+    def test_a_function_that_reads_the_samples(self, tmp_path):
+        """They are let go before the next patch is named."""
+        held = []
+
+        def name(patch):
+            patches = [p for p in gc.get_objects() if type(p) is seis.Patch]
+            held.append(sum(p._raw.is_loaded for p in patches))
+            return f"{patch.data.max():.0f}_{len(held)}"
+
+        spool = seis.Spool([trace("A"), trace("B"), trace("C")]).demean()
+        spool.write(tmp_path / "out", "MSEED", name=name, round_samples=True)
+        assert len(names(tmp_path / "out")) == 3 and len(set(held)) == 1
 
     def test_the_home_folder(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HOME", str(tmp_path))
@@ -282,6 +306,12 @@ class TestLoad:
             with pytest.raises(MemoryError, match=r"take 0\.0 GB and 0\.0 GB"):
                 obj.load()
         assert seis.Spool([trace()]).load()[0] == trace()  # (held already)
+        # (a step over 200 samples, of which two are kept)
+        few = files.demean().select(time=(0, 2), samples=True)
+        with pytest.raises(MemoryError):
+            few.load()
+        monkeypatch.setattr(_write, "free_memory", lambda: 5000)
+        assert few.load()[0].shape == (1, 2)
 
         monkeypatch.setattr(_write, "free_memory", lambda: None)
         assert files.load()[0]._raw.is_loaded

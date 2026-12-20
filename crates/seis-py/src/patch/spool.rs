@@ -61,9 +61,21 @@ fn first_refused(
         .collect()
 }
 
-/// What the patch at `k` raises, which names it.
+/// Whether a processing step waits to be done on a patch. A selection or a
+/// join that waits takes samples as they are.
+fn processed(patch: &Patch) -> bool {
+    let taken = ["select", "transpose", "merge"];
+    let steps = patch.pending_steps();
+    steps.iter().any(|step| !taken.contains(&&step[..]))
+}
+
+/// What the patch at `k` raises, which names it, once.
 fn at(k: usize, why: PyErr) -> PyErr {
-    retold(why, |why| format!("patch {k}: {why}"))
+    let named = format!("patch {k}: ");
+    retold(why, |why| match why.starts_with(&named) {
+        true => why,
+        false => format!("{named}{why}"),
+    })
 }
 
 /// An exception of one patch of a spool, which it names.
@@ -128,7 +140,7 @@ impl PySpool {
 
     /// The spool with the index of its directory brought up to date.
     fn update(&self, py: Python<'_>) -> PyResult<PySpool> {
-        let waits = |k| self.0.get(k).is_ok_and(|patch| patch.is_pending());
+        let waits = |k| self.0.get(k).is_ok_and(|patch| processed(&patch));
         if !self.0.is_empty().map_err(raised)? && waits(0) {
             let why = "update: the spool has processing steps; update the spool of the directory \
                        and process it then";
@@ -240,14 +252,18 @@ impl PySpool {
         written.ok_or_else(|| value_error(one))?.map_err(raised)
     }
 
-    /// The spool with every patch read or computed, several at once.
-    fn load(&self, py: Python<'_>) -> PyResult<PySpool> {
+    /// The patches at these places, read or computed, several at once.
+    fn load(&self, py: Python<'_>, places: Vec<usize>) -> PyResult<Vec<PyPatch>> {
         let load = || {
-            let patches = self.patches()?;
+            let patches = places.iter().map(|&k| self.member(k));
+            let patches = patches.collect::<PyResult<Vec<_>>>()?;
             let held = engine::each(&patches, |patch| patch.load());
-            first_refused(held, |_, error| raised(error))
+            let held = held.into_iter().zip(&places);
+            held.map(|(held, &k)| held.map_err(|error| at(k, raised(error))))
+                .collect::<PyResult<Vec<_>>>()
         };
-        self.of(detach_serial(py, |_| load())?)
+        let held = detach_serial(py, |_| load())?;
+        Ok(held.into_iter().map(PyPatch::from).collect())
     }
 
     /// Patches, by their places, each to the files given
@@ -292,7 +308,7 @@ impl PySpool {
         how.overlap = overlap.map(|x| amount("overlap", x)).transpose()?;
         let merge = || {
             let patches = self.patches()?;
-            if let Some(k) = patches.iter().position(Patch::is_pending) {
+            if let Some(k) = patches.iter().position(processed) {
                 return Err(value_error(format!(
                     "chunk: patch {k} waits for a processing step, which the join would change; \
                      chunk the spool first and process it then, or load() it"

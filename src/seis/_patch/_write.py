@@ -72,15 +72,9 @@ def _fields(patch, index: int) -> dict:
     return fields | {"index": index}
 
 
-def _names(members: list, name, extension: str) -> Iterator[str]:
-    """The name of each patch's file, with ``name`` as given to `write()`."""
-    if callable(name):
-        for _, patch in members:
-            yield _checked(name(patch))
-        return
-    if name is not None and not isinstance(name, str):
-        raise TypeError(f"name: {name!r} is neither a format nor a function")
-    fields = [_fields(patch, k) for k, patch in members]
+def _names(fields: list[dict], name: str | None, extension: str) -> Iterator[str]:
+    """The name of each file, of what `_fields()` gives of its patch, with
+    ``name`` as given to `write()`."""
     blank = dict.fromkeys(field for held in fields for field in held)
     for held in fields:
         filled = _Fields().vformat(NAME if name is None else name, (), blank | held)
@@ -143,16 +137,25 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
     from seis.warnings import PatchSkippedWarning
 
     extension = writer.extension
-    # (the patches' headers: no samples are read or computed)
-    members, files = [], []
-    for k, patch in enumerate(spool):
+    if not (name is None or isinstance(name, str) or callable(name)):
+        raise TypeError(f"name: {name!r} is neither a format nor a function")
+    # Of each patch its files, what names them, and the bytes of samples that
+    # the largest step takes and gives, with its work or the file's bytes. The
+    # patches are let go, with what a function read of them.
+    told, files, sizes, failed = [], [], {}, []
+    for k in range(len(spool)):
+        try:
+            patch = spool[k]
+        except (OSError, ValueError) as error:  # (a file that its row needs)
+            failed.append((k, error))
+            continue
         parts = _channels(patch) if writer.one_channel else [patch]
-        members += [(k, part) for part in parts]
-        files.append(len(parts))
-    paths = [
-        str(PurePath(folder, name))
-        for name in _apart(_names(members, name, extension), extension)
-    ]
+        told += [name(p) if callable(name) else _fields(p, k) for p in parts]
+        files.append((k, len(parts)))
+        sizes[k] = patch._raw.working_bytes + patch.size * max(patch.dtype.itemsize, 8)
+    given = callable(name)
+    names = map(_checked, told) if given else _names(told, name, extension)
+    paths = [str(PurePath(folder, name)) for name in _apart(names, extension)]
     folders = {str(parent) for path in paths for parent in PurePath(path).parents}
     if both := [path for path in paths if path in folders]:
         raise ValueError(f"name: {both[0]} would be a file and a folder")
@@ -164,31 +167,45 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
     for path in {os.path.dirname(path) for path in paths} | {folder}:
         os.makedirs(path, exist_ok=True)
     paths = iter(paths)
-    jobs = [(k, [next(paths) for _ in range(n)]) for k, n in enumerate(files)]
-    # (what the largest step takes and gives, and its work or the file's bytes)
-    sizes = [p._raw.working_bytes + p.size * max(p.dtype.itemsize, 8) for p in spool]
-    failed = []
+    jobs = [(k, [next(paths) for _ in range(n)]) for k, n in files]
     with Progress(len(jobs), "patches done") as progress:
-        for batch in _batches(sizes):
-            errors = spool._raw.write_each([jobs[k] for k in batch], writer)
-            failed += [(k, e) for k, e in zip(batch, errors, strict=True) if e]
+        for batch in _batches(list(sizes.values())):
+            now = jobs[batch.start : batch.stop]
+            errors = spool._raw.write_each(now, writer)
+            failed += [(k, e) for (k, _), e in zip(now, errors, strict=True) if e]
             progress.update(batch.stop)
-    if failed and len(failed) == len(jobs):
+    failed.sort(key=lambda of: of[0])
+    if failed and len(failed) == len(spool):
         (k, error), *_ = failed
         raise _bindings.of_patch(k, error) from None
     _warn.warn_events(
         PatchSkippedWarning,
         "not written, as they could not be read or processed, or the format does "
         "not hold them",
-        [f"patch {k} ({error})" for k, error in failed],
+        [str(_bindings.of_patch(k, error)) for k, error in failed],
         noun="patch(es)",
     )
 
 
+def load(spool) -> _bindings.Spool:
+    """The samples of each patch in memory (`seis.Spool.load()`)."""
+    patches = list(spool)
+    fitting(patches, "the patches")
+    held = []
+    for batch in _batches([patch._raw.working_bytes for patch in patches]):
+        held += spool._raw.load(list(batch))
+    return spool._raw.holding(held)
+
+
 def fitting(patches: list, what: str) -> None:
     """Refuse to hold the samples of these patches where the free memory is
-    less than they take."""
-    size = sum(p.size * p.dtype.itemsize for p in patches if not p._raw.is_loaded)
+    less than they take, with the largest step that makes one."""
+    size = work = 0
+    for patch in patches:
+        if not patch._raw.is_loaded:
+            own = patch.size * patch.dtype.itemsize
+            size, work = size + own, max(work, patch._raw.working_bytes - own)
+    size += work
     free = free_memory()
     if free is not None and size > free:
         raise MemoryError(

@@ -623,6 +623,14 @@ class TestChoice:
         lanes = _lanes.lanes([z, a, b, late, fast, near, empty])
         assert [lanes.common([0, k]) for k in (1, 2, 3, 4, 6)] == [None] * 5
         assert lanes.common([0, 5]) == ([2, 0], 498)
+        # rates that differ in their last digits, and lanes on either side
+        traces = [z.copy() for _ in range(4)]
+        traces[1].stats.sampling_rate = 100.00001
+        traces[2].stats.starttime += 0.00008
+        traces[3].stats.starttime -= 0.00008
+        lanes = _lanes.lanes(traces)
+        assert lanes.common([0, 1, 2, 3]) == ([0] * 4, 500)
+        assert lanes.common([2, 3]) is None
 
     def test_common_is_the_nearest_samples(self):
         """It is ObsPy's `slice()` of each to the common span (but for a

@@ -562,11 +562,8 @@ def spool(obj) -> Spool:
 
     Warns
     -----
-    seis.warnings.FileSkippedWarning
+    FileSkippedWarning
         Where files of a directory are left out, when it is indexed.
-
-    Warns
-    -----
     ChannelSkippedWarning
         For ObsPy's traces of log channels, which are left out
         (`Spool.from_obspy()`).

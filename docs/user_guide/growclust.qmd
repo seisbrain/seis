@@ -49,10 +49,15 @@ The table's other required columns (`location`, `channel`, `weight`) are carried
 - **Catalog and cross-correlation times together:** GrowClust reads one number per time, its `cc`. Times below `min_cc_keep` are dropped, and every other time shapes the locations. Clusters grow pair by pair, most similar first, where a pair's similarity is the sum of its `cc` values at or above `min_cc` (stations within `max_station_distance`). Only those times count in the residual statistics (`rms_p`, `n_dt_p`, ...), and a pair whose `cc` values average below `min_pair_cc` is dropped. A catalog time without a `cc` counts as 1, so pairs with many catalog times merge first, ahead of pairs with well-correlated waveforms. To rank the pairs by the measured correlations alone and still use the catalog times, give the catalog rows a `cc` from `min_cc_keep` up to, but below, `min_cc` (with the defaults, `0.0`; keep `min_pair_cc` at 0). They then move the events but do not set the order of merging or the statistics:
 
   ```python
+  import pandas as pd
+
+  import seis.waveform as wf
+
   catalog = locate.catalog_differential_times(located).assign(cc=0.0)
-  dt = pd.concat([catalog, cc_times], ignore_index=True)  # cc_times: wf.correlation_differential_times
+  cc_times = wf.correlation_differential_times(located, waveforms)  # waveforms: measured as on the cross-correlation page
+  merged_times = pd.concat([catalog, cc_times], ignore_index=True)
   ```
-- **Equal similarities:** where many times share one `cc`, as catalog times do, many pairs are equally similar, and their order in the table can decide which clusters merge, large ones too. Relocate again with the rows shuffled (`dt.sample(frac=1)`) to see how firm the clusters are ([an example](../about/growclust.qmd#limits)).
+- **Equal similarities:** where many times share one `cc`, as catalog times do, many pairs are equally similar, and their order in the table can decide which clusters merge, large ones too. Relocate again with the rows shuffled (`merged_times.sample(frac=1)`) to see how firm the clusters are ([an example](../about/growclust.qmd#limits)).
 
 ## Relocate in a 3D velocity model {#3d-velocity-models}
 

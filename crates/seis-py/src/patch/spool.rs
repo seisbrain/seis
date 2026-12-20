@@ -7,7 +7,7 @@ use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use super::join::{by_channel, by_dtype, joined};
+use super::join::{by_channel, by_dtype, merged};
 use super::process::PyStep;
 use super::values::{self, raised, unknown};
 use super::write::PyWriter;
@@ -62,7 +62,7 @@ impl PySpool {
     fn read(py: Python<'_>, paths: Vec<PathBuf>) -> PyResult<PySpool> {
         size_engine();
         let read = || {
-            let patches = paths.iter().map(|path| joined(dasrust::read(path)?));
+            let patches = paths.iter().map(dasrust::read);
             let patches = patches.collect::<Result<Vec<_>, _>>().map_err(raised)?;
             Spool::new(patches.concat()).map_err(|error| {
                 // which file it is (a patch may have a step that no spool holds)
@@ -217,12 +217,7 @@ impl PySpool {
                 "time" => by_channel(patches)?,
                 _ => by_dtype(patches),
             };
-            let mut joined = vec![];
-            for patches in groups {
-                let merged = Spool::new(patches)?.merge(dim)?;
-                joined.extend(merged.iter().collect::<Result<Vec<_>, _>>()?);
-            }
-            Spool::new(joined)
+            Spool::new(merged(groups, dim)?)
         };
         Ok(PySpool(detach_serial(py, |_| merge()).map_err(
             |error| match &error {

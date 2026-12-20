@@ -359,8 +359,9 @@ def spool(obj) -> Spool:
     starts within half a sample of where the last one ends, as in ObsPy.
     Files are not joined with one another; ``spool.chunk(time=None)`` does
     that. A patch has the start of its first record and the step that the
-    file states. Where the digitizer's clock drifts, later labels are off by
-    the drift: 86 ms after a day for a clock 1 ppm off.
+    file states, or, where the clock of the digitizer drifts by more than a
+    fifth of a sample in the file, the even step to the end of its last
+    record.
 
     Parameters
     ----------

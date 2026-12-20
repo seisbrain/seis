@@ -23,9 +23,6 @@ pub enum MlError {
     /// A waveform operation (merge, filter, time arithmetic) failed.
     #[error(transparent)]
     Waveform(#[from] seis_waveform::WaveformError),
-    /// The trigger failed.
-    #[error(transparent)]
-    Pick(#[from] seis_pick::PickError),
 }
 
 /// Result alias of this crate.

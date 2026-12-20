@@ -32,7 +32,7 @@ use seis_waveform::merge::{Step, step};
 use seis_waveform::time::{self, py_mod};
 
 use crate::annotate::{self, Windows, annotate};
-use crate::classify::{self, Rule, Source, Trigger, classify};
+use crate::classify::{self, Found, Rule, Source, Trigger, classify};
 use crate::error::{MlError, Result};
 use crate::group::{self, Part, Span, Stretch};
 use crate::network::Network;
@@ -47,10 +47,6 @@ pub struct Read {
     pub first: usize,
     pub count: usize,
 }
-
-/// A pick or a detection, as [`classify::Found`], and the id of a trace of
-/// its instrument in place of the annotation.
-pub type Found = classify::Found;
 
 /// The seconds by which a response `exp(-2 pi f sin(pi / 2n) t)` of a
 /// Butterworth filter of `corners` n falls by 1e-20.
@@ -276,8 +272,8 @@ struct Piece {
 /// An instrument that is read in pieces.
 #[derive(Debug)]
 struct Long {
-    /// At their own rates; samples in and out of the resampling, if there is
-    /// a small ratio.
+    /// At their own rates; at which numbers of samples in and out of the
+    /// resampling a piece may start, if the rates have a ratio.
     records: Vec<(Record, Option<(usize, usize)>)>,
     /// At the model's rate: their traces are the `records`.
     joined: Vec<Record>,
@@ -314,7 +310,11 @@ impl Long {
             .map(|mut r| {
                 let rate = r.span.sampling_rate;
                 r.span.npts = resample::whole(r.span.npts, rate, target);
-                let of = resample::ratio(rate, target).filter(|(i, _)| *i <= r.span.npts);
+                // (ObsPy's window is half a step off for an odd number)
+                let even = if py_mod(rate, target) == 0.0 { 1 } else { 2 };
+                let of = resample::ratio(rate, target)
+                    .map(|(i, o)| (even * i, even * o))
+                    .filter(|(i, _)| *i <= r.span.npts);
                 (r, of)
             })
             .collect();
@@ -630,9 +630,9 @@ impl<'a> Picker<'a> {
                         .collect();
                 }
                 Some(Stage::Records(channels)) => {
-                    let most = self.longest / 2 / asking(channels).max(1);
+                    let most = at_once(channels, self.longest);
                     let reads: Vec<Read> = (channels.iter())
-                        .filter_map(|c| c.asks(most.max(1)))
+                        .filter_map(|c| c.asks(most))
                         .flat_map(|(held, new)| held.into_iter().chain(new))
                         .collect();
                     if !reads.is_empty() {
@@ -686,7 +686,7 @@ impl<'a> Picker<'a> {
                 self.whole(&traces, samples)
             }
             Some(Stage::Records(channels)) => {
-                let most = (self.longest / 2 / asking(channels).max(1)).max(1);
+                let most = at_once(channels, self.longest);
                 let mut samples = samples.into_iter();
                 for c in channels {
                     let Some((held, new)) = c.asks(most) else {
@@ -747,9 +747,10 @@ impl<'a> Picker<'a> {
     }
 }
 
-/// How many channels have samples to compare.
-fn asking(channels: &[Channel]) -> usize {
-    channels.iter().filter(|c| c.shares.is_some()).count()
+/// How many samples each of the channels may compare at once.
+fn at_once(channels: &[Channel], longest: usize) -> usize {
+    let asking = channels.iter().filter(|c| c.shares.is_some()).count();
+    (longest / 2 / asking.max(1)).max(1)
 }
 
 /// Samples one after the other.
@@ -1315,17 +1316,22 @@ mod tests {
 
     #[test]
     fn filters_and_rates_need_margins() {
-        // (rate, filter, tolerance, picks that differ): what the filters
-        // leave beyond the margins is rounding. Fourier resampling to a
-        // lower rate cuts the spectrum off, and that reaches further.
-        for (rate, filter, tolerance, differ) in [
-            (100.0, Some(BAND), 1e-4, 0),
-            (200.0, None, 1e-6, 0),
-            (500.0, Some(BAND), 1e-4, 0),
-            (125.0, None, 2e-3, 3),
-            (40.0, None, 1e-4, 0),
+        // (rate, samples, filter, tolerance, picks that differ): what the
+        // filters leave beyond the margins is rounding. Fourier resampling to
+        // a lower rate cuts the spectrum off, and that reaches further. (The
+        // whole of an odd number at 50 Hz has ObsPy's window half a step off,
+        // and at 40.96 and 99.98 Hz it loses amplitude but for whole numbers.)
+        for (rate, n, filter, tolerance, differ) in [
+            (100.0, 60_001, Some(BAND), 1e-4, 0),
+            (200.0, 60_001, None, 1e-6, 0),
+            (500.0, 60_001, Some(BAND), 1e-4, 0),
+            (125.0, 60_001, None, 2e-3, 3),
+            (40.0, 60_001, None, 1e-4, 0),
+            (50.0, 60_000, None, 1e-4, 0),
+            (40.96, 256 * 234, None, 1e-4, 0),
+            (99.98, 4999 * 12, None, 1e-4, 0),
         ] {
-            let given = [(0, 0, rate, noise(9, 60_001), 12)];
+            let given = [(0, 0, rate, noise(9, n), 12)];
             let (spec, params) = (spec(filter), params(false, 10));
             let (want, notes, _) = find(&given, &spec, &params, LONG).unwrap();
             let (got, n, sizes) = find(&given, &spec, &params, 6_000).unwrap();
@@ -1333,7 +1339,7 @@ mod tests {
             assert!(sizes.len() > 10);
             assert_eq!(n, notes);
             // Fourier resampling joins the ends of a record, or of a piece.
-            let ends = if rate == 125.0 || rate == 40.0 { NS } else { 0 };
+            let ends = if py_mod(rate, RATE) == 0.0 { 0 } else { NS };
             let last = span(&given[0]).end().unwrap() - ends;
             let inside = |found: Vec<Found>| -> Vec<Found> {
                 (found.into_iter())
@@ -1374,6 +1380,21 @@ mod tests {
         assert!(want.len() > 20, "{}", want.len());
         let (lost, off) = compare(&want, &got);
         assert!(lost == 0 && got.len() == want.len() && off <= 1e-4);
+    }
+
+    #[test]
+    fn the_last_piece_alone_depends_on_the_length() {
+        // 99.98 Hz, of which a whole number of samples is 50 s.
+        let (spec, params) = (spec(None), params(false, 10));
+        let found = |n| {
+            let given = [(0, 0, 99.98, noise(9, n), 12)];
+            let mut found = find(&given, &spec, &params, 6_000).unwrap().0;
+            found.retain(|f| f.end < START + 400 * NS);
+            found
+        };
+        let want = found(60_000);
+        assert!(want.len() > 50, "{}", want.len());
+        assert_eq!(found(60_001), want);
     }
 
     #[test]

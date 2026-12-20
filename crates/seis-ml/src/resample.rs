@@ -21,17 +21,13 @@ pub struct Resampled {
 }
 
 /// `sampling_rate / target` as a ratio of whole numbers (samples in, samples
-/// out), if there is one of which a record loses less than a second when it is
-/// cut to a whole number of them.
+/// out), if there is one of at most 10,000 each.
 #[must_use]
 pub(crate) fn ratio(sampling_rate: f64, target: f64) -> Option<(usize, usize)> {
     let r = sampling_rate / target;
-    if py_mod(sampling_rate, target) == 0.0 {
-        return (r <= 1e6).then_some((r as usize, 1));
-    }
     // The convergents of the continued fraction.
     let (mut x, mut p, mut q) = (r, (1.0, r.floor()), (0.0, 1.0));
-    while q.1 <= 1e4 && p.1 <= 1e6 && p.1 - 1.0 < sampling_rate {
+    while q.1 <= 1e4 && p.1 <= 1e4 {
         if (r - p.1 / q.1).abs() <= 1e-13 * r {
             return (p.1 >= 1.0).then_some((p.1 as usize, q.1 as usize));
         }
@@ -44,11 +40,18 @@ pub(crate) fn ratio(sampling_rate: f64, target: f64) -> Option<(usize, usize)> {
 
 /// The samples of `npts` that are resampled. Fourier resampling to a length
 /// that is not whole takes amplitude away, everywhere in the record, so its
-/// end is cut up to one that is, where the rates have a [`ratio`].
+/// end is cut up to one that is, where the rates have a [`ratio`] for which
+/// that takes less than a second.
 #[must_use]
 pub(crate) fn whole(npts: usize, sampling_rate: f64, target: f64) -> usize {
     match ratio(sampling_rate, target) {
-        Some((i, _)) if py_mod(sampling_rate, target) != 0.0 && npts >= i => npts / i * i,
+        Some((i, _))
+            if py_mod(sampling_rate, target) != 0.0
+                && npts >= i
+                && ((i - 1) as f64) < sampling_rate =>
+        {
+            npts / i * i
+        }
         _ => npts,
     }
 }
@@ -62,10 +65,13 @@ pub(crate) fn samples(npts: usize, sampling_rate: f64, target: f64) -> usize {
     if py_mod(sampling_rate, target) == 0.0 {
         return npts.div_ceil((sampling_rate / target) as usize);
     }
+    let npts = whole(npts, sampling_rate, target);
+    // (rounded down, where the division of the rates would round up or down)
     match ratio(sampling_rate, target) {
-        Some((i, o)) if npts >= i => npts / i * o,
-        _ => ((npts as f64 / (sampling_rate / target)) as usize).max(1),
+        Some((i, o)) => (npts as u128 * o as u128 / i as u128) as usize,
+        None => (npts as f64 / (sampling_rate / target)) as usize,
     }
+    .max(1)
 }
 
 /// SeisBench's resampling of one trace at `sampling_rate` to `target`:
@@ -277,10 +283,10 @@ mod tests {
         assert_eq!(ratio(0.01, 100.0), Some((1, 10_000)));
         assert_eq!(ratio(0.001, 100.0), None);
         assert_eq!(ratio(1.0 / f64::from(0.013_f32), 100.0), None);
-        // A whole number of samples would take away up to a second, or 50.
-        assert_eq!(ratio(101.0, 100.0), Some((101, 100)));
-        assert_eq!(ratio(40.8, 100.0), None);
-        assert_eq!(ratio(99.98, 100.0), None);
+        assert_eq!(ratio(40.96, 100.0), Some((256, 625)));
+        assert_eq!(ratio(99.98, 100.0), Some((4999, 5000)));
+        assert_eq!(ratio(1e6, 100.0), Some((10_000, 1)));
+        assert_eq!(ratio(2e6, 100.0), None);
     }
 
     #[test]
@@ -315,8 +321,13 @@ mod tests {
             let off = want.iter().zip(&odd).map(|(a, b)| (a - b).abs());
             assert!(off.fold(0.0, f64::max) > 0.05);
         }
-        // Less than one whole number, and no ratio: as ObsPy.
+        // Less than one whole number, or a second and more to cut: as ObsPy.
         assert_eq!((whole(1, 40.0, 100.0), samples(1, 40.0, 100.0)), (1, 2));
+        assert_eq!((whole(1, 250.0, 100.0), samples(1, 250.0, 100.0)), (1, 1));
+        assert_eq!(
+            (whole(102, 101.0, 100.0), whole(52, 40.8, 100.0)),
+            (101, 52)
+        );
         assert_eq!(whole(5001, 99.98, 100.0), 5001);
         assert_eq!(samples(5001, 99.98, 100.0), 5002);
         // Decimation needs none.

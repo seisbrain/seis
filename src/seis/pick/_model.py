@@ -245,68 +245,79 @@ def _codes(lanes: _lanes.Lanes) -> dict:
     return {f"trace_{name}": code.tolist() for name, code in lanes.codes().items()}
 
 
-def _grid(lanes: _lanes.Lanes, rate: float) -> tuple[np.ndarray, np.ndarray]:
-    """The sampling rates and numbers of samples of `lanes` for a model at
-    `rate`. The rate of a clock that drifts, such as 99.99998 Hz, is taken as
-    the one it is but for its last digits (`_lanes.same_rate()`), with the
-    samples that then end no later: nothing is resampled for it, and channels
-    go together. `_late()` is the error of the times."""
-    rates, npts = lanes.rate.copy(), lanes.npts.copy()
-    for r in np.unique(rates):
-        near = rate * float(Fraction(r / rate).limit_denominator(100))
-        if _lanes.same_rate(r, near) and abs(r - near) > 1e-13 * r:
-            rates[lanes.rate == r] = near
-    fast = lanes.rate > rates
-    last = (npts - 1) * rates / lanes.rate
-    npts[fast] = np.floor(last[fast] + 1e-6).astype(np.int64) + 1
-    return rates, npts
+def _sites(codes: Mapping) -> dict[tuple[str, str, str], np.ndarray]:
+    """The rows of each network, station and location of columns of codes."""
+    names = list(NSLC[:3])
+    columns = {name: np.asarray(codes[name], dtype=object) for name in names}
+    return pd.DataFrame(columns).groupby(names).indices
 
 
-def _late(lanes: _lanes.Lanes, rates: np.ndarray, found: dict, time) -> pd.DataFrame:
-    """How much later than `time` (ns, at the `rates` of `_grid()`) samples of
-    the instruments `found` are, by the lane that started last before: ``ns``,
-    and ``each`` second of it."""
-    each = rates / lanes.rate - 1.0
-    if not each.any():
-        return pd.DataFrame({"ns": 0, "each": 0.0}, index=range(len(time)))
-    of = {name: found[name].to_pylist() for name in NSLC[:3]}
-    at = pd.DataFrame({"time": time, **of}).sort_values("time", kind="stable")
-    of = {name: getattr(lanes, name).astype(object) for name in NSLC[:3]}
-    clocks = pd.DataFrame({"start": lanes.start, "each": each, **of})
-    near = pd.merge_asof(
-        at,
-        clocks.sort_values("start", kind="stable"),
-        left_on="time",
-        right_on="start",
-        by=list(NSLC[:3]),
-    ).set_axis(at.index)
-    near = near.sort_index()
-    near["ns"] = (near["time"] - near["start"]) * near["each"]
-    near = near[["ns", "each"]].fillna(0.0)
-    return near.assign(ns=near["ns"].round().astype(np.int64))
+class _Clocks:
+    """
+    Lanes for a model at `rate`, on the time that their recorders counted.
+
+    A clock that drifts gives rates such as 99.99998 Hz: what it takes for
+    10 ms is 10.000002 ms. That is taken as 100 Hz (`_lanes.same_rate()`), and
+    the starts are moved to the time of that clock: nothing is resampled for
+    it, and samples that follow each other, or are in two files, still do and
+    are. `true()` puts times back.
+    """
+
+    def __init__(self, lanes: _lanes.Lanes, rate: float):
+        self.rates, self.start = lanes.rate.copy(), lanes.start.copy()
+        for r in np.unique(lanes.rate):
+            near = rate * float(Fraction(r / rate).limit_denominator(10_000))
+            if _lanes.same_rate(r, near) and abs(r - near) > 1e-13 * r:
+                self.rates[lanes.rate == r] = near
+        speed = lanes.rate / self.rates
+        #: By site the start of the first lane, and the time after it (ns) as
+        #: it was and as it was counted: straight lines between these.
+        self._counted: dict[tuple, tuple[int, np.ndarray, np.ndarray]] = {}
+        drifts = (speed != 1.0).any()
+        for site, of in _sites(lanes.codes()).items() if drifts else ():
+            of = of[np.argsort(lanes.start[of], kind="stable")]
+            # (from each start of the first channel on, the clock runs as fast
+            # as its lane says, the last one for another 30 years)
+            by = of[lanes.channel[of] == lanes.channel[of[0]]]
+            first = int(lanes.start[by[0]])
+            true = lanes.start[by] - first
+            true = np.append(true, true[-1] + 10**18)
+            counted = np.append(0.0, np.cumsum(np.diff(true) * speed[by]))
+            self._counted[site] = first, true, counted
+            since = np.interp(lanes.start[of] - first, true, counted)
+            self.start[of] = first + np.rint(since).astype(np.int64)
+
+    def true(self, codes: Mapping, time: np.ndarray) -> np.ndarray:
+        """`time` (ns) of the sites in `codes`, as it was."""
+        out = time.copy()
+        for site, of in _sites(codes).items() if self._counted else ():
+            first, true, counted = self._counted[site]
+            since = np.interp(time[of] - first, counted, true)
+            out[of] = first + np.rint(since).astype(np.int64)
+        return out
 
 
 def _annotate(net, entry: dict, values: dict, lanes: _lanes.Lanes) -> dict:
     """seis-ml's annotate on `lanes`, warning about what SeisBench would
     warn about."""
-    rates, npts = _grid(lanes, entry["sampling_rate"])
-    data = lanes.data
-    if (npts < lanes.npts).any():
-        data = [x[:n] for x, n in zip(data, npts, strict=True)]
+    clocks = _Clocks(lanes, entry["sampling_rate"])
     with _lanes.named(lanes):
         out = _ml.annotate(
             net,
-            data,
-            rates,
-            lanes.start,
+            lanes.data,
+            clocks.rates,
+            clocks.start,
             **_codes(lanes),
             dtype=lanes.dtype,
             calib=np.ones(len(lanes)),
             **_pipeline(entry, values),
         )
-    late = _late(lanes, rates, out, out["start"])
-    out["start"] = out["start"] + late["ns"].to_numpy()
-    out["sampling_rate"] = out["sampling_rate"] / (1.0 + late["each"].to_numpy())
+    start = out["start"]
+    npts = np.array([max(len(x), 1) for x in out["data"]], dtype=np.int64)
+    end = start + np.rint(npts * 1e9 / out["sampling_rate"]).astype(np.int64)
+    out["start"] = clocks.true(out, start)
+    lasted = clocks.true(out, end) - out["start"]
+    out["sampling_rate"] = out["sampling_rate"] * ((end - start) / lasted)
     _warn_input(out)
     return out
 
@@ -375,14 +386,14 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
         return [np.ascontiguousarray(x, dtype=np.float64) for x in parts]
 
     labels, rules = entry["labels"], _rules(entry["labels"], values, kind)
-    rates, npts = _grid(lanes, entry["sampling_rate"])
+    clocks = _Clocks(lanes, entry["sampling_rate"])
     with _lanes.named(lanes):
         found = _ml.pick(
             net,
             read,
-            rates,
-            lanes.start,
-            npts,
+            clocks.rates,
+            clocks.start,
+            lanes.npts,
             **_codes(lanes),
             dtype=lanes.dtype,
             rules=rules,
@@ -391,9 +402,8 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
         )
     _warn_input(found)
     sites = (found[name].to_pylist() for name in NSLC[:3])
-    late = _late(lanes, rates, found, found["peak"])["ns"].to_numpy()
     start, end, peak = (
-        (found[name] + late).astype("datetime64[ns]")
+        clocks.true(found, found[name]).astype("datetime64[ns]")
         for name in ("start", "end", "peak")
     )
     phase = [labels[rules[r][0]] if kind == "pick" else None for r in found["rule"]]

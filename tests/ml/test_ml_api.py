@@ -426,63 +426,116 @@ def test_the_last_samples_change_nothing(switching, monkeypatch, piece, rate, wh
         )
 
 
-def ticking(tr: obspy.Trace, step: int, first: int = 0, n: int | None = None):
-    """``n`` samples of a trace from ``first`` on, on a clock whose interval is
-    ``step`` ns."""
-    p = seis.Patch.from_obspy(tr)
-    samples = p.data[..., first:][..., :n]
-    coords = {name: (p.coords.dim_map[name], c) for name, c in p.coords.items()}
-    start = np.datetime64(tr.stats.starttime.ns + first * step, "ns")
-    coords["time"] = seis.get_coord(
-        start=start, step=np.timedelta64(step, "ns"), shape=samples.shape[-1]
-    )
-    return seis.Patch(samples, coords, p.dims, dict(p.attrs))
+class Clock:
+    """A clock at ``T0`` that takes ``steps`` (ns) for 10 ms, each of them for
+    five minutes."""
+
+    def __init__(self, *steps: int):
+        self.steps = steps
+
+    def time(self, sample) -> np.ndarray:
+        """When it counts a sample at 100 Hz (ns)."""
+        counted = 30_000 * np.arange(len(self.steps) + 1)
+        since = np.interp(sample, counted, 30_000 * np.cumsum([0, *self.steps]))
+        return T0.ns + np.rint(since).astype(np.int64)
+
+    def patch(self, tr: obspy.Trace, first: int, last: int) -> seis.Patch:
+        """These samples of a trace, with the interval of the first of them."""
+        p = seis.Patch.from_obspy(tr)
+        samples = p.data[..., first:last]
+        coords = {name: (p.coords.dim_map[name], c) for name, c in p.coords.items()}
+        coords["time"] = seis.get_coord(
+            start=np.datetime64(int(self.time(first)), "ns"),
+            step=np.timedelta64(self.steps[first // 30_000], "ns"),
+            shape=samples.shape[-1],
+        )
+        return seis.Patch(samples, coords, p.dims, dict(p.attrs))
+
+    def spool(self, st: obspy.Stream, *parts) -> seis.Spool:
+        """Parts (first and last sample) of each trace, or the same of all."""
+        parts = parts if len(parts) == len(st) else parts * len(st)
+        return seis.Spool(
+            self.patch(tr, *part)
+            for tr, of in zip(st, parts, strict=True)
+            for part in of
+        )
 
 
-@pytest.mark.parametrize("step", [10_000_015, 9_999_985])
+EXACT = Clock(*[10_000_000] * 3)
+SLOW, FAST = Clock(*[10_000_015] * 3), Clock(*[9_999_985] * 3)
+ALL = [(0, 90_000)]
+PARTS = {
+    "whole": [ALL],
+    "files": [[(0, 30_000), (30_000, 60_000), (60_000, 90_000)]],
+    "files that share samples": [[(0, 30_250), (30_000, 60_250), (60_000, 90_000)]],
+    "a gap in one component": [ALL, [(0, 30_000), (45_000, 90_000)], ALL],
+}
+
+
 @pytest.mark.parametrize("piece", [60_000, 10**9])
-def test_clocks_that_drift(switching, monkeypatch, step, piece):
-    """99.99985 Hz is 100 Hz, whose samples are at other times."""
+@pytest.mark.parametrize(
+    ("clock", "parts"),
+    [(clock, name) for clock in (SLOW, FAST) for name in PARTS]
+    # (the rate of each file is fitted to its own time stamps)
+    + [(Clock(10_000_015, 10_000_012, 10_000_016), name) for name in list(PARTS)[1:3]],
+)
+def test_clocks_that_drift(switching, monkeypatch, piece, clock, parts):
+    """99.99985 Hz is 100 Hz on another clock: the picks of an exact one, at
+    the times of that clock. The station beside it is on time."""
     monkeypatch.setattr(_model, "PIECE", piece)
     st = recording(900)
+    beside = st.copy()
+    for tr in beside:
+        tr.stats.station = "B"
     kw = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
-    want = model_pick(st, "phasenet", **kw)
-    times = ["time", "start_time", "end_time"]
-    # (a fast clock has a sample less: that moves the last window)
-    start, end = (
-        pd.Timestamp(T0.datetime),
-        pd.Timestamp(T0.datetime) + pd.Timedelta(seconds=860),
-    )
-    want = want[want["end_time"] < end]
-    assert len(want) > 100
-    all_drift = [ticking(tr, step) for tr in st]
-    one_does_not = [all_drift[0], seis.Patch.from_obspy(st[1]), all_drift[2]]
-    for given in (all_drift, one_does_not):
-        got = model_pick(seis.Spool(given), "phasenet", **kw)
-        got = got[got["start_time"] < end].iloc[: len(want)]
-        for name in times:
-            late = (got[name] - want[name]).dt.total_seconds()
-            since = (want[name] - start).dt.total_seconds()
-            # (those a millisecond early or late, to the microsecond)
-            np.testing.assert_allclose(late, since * (step / 1e7 - 1), atol=1.1e-6)
-        assert late.abs().max() > 1e-3
-        np.testing.assert_array_equal(got["strength"], want["strength"])
-    # Files of five minutes: whole up to their ends, with nothing at odds.
-    files = [
-        ticking(tr, step, first, 30_000) for tr in st for first in (0, 30_000, 60_000)
-    ]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", ModelDataSkippedWarning)
-        got = model_pick(seis.Spool(files), "phasenet", **kw)
-    assert len(got) > 0.9 * len(want)
-    cf = model_characteristic(seis.Spool(all_drift), "phasenet", weights="synthetic")
-    whole = model_characteristic(seis.spool(st), "phasenet", weights="synthetic")
-    [cf], [whole] = cf, whole
-    assert cf.get_coord("time").step == np.timedelta64(step, "ns")
-    late = cf.get_coord("time").min() - whole.get_coord("time").min()
-    # (its first sample is the 250th: those before are blinded)
-    assert late == np.timedelta64(250 * (step - 10_000_000), "ns")
-    np.testing.assert_array_equal(cf.data[:, :86_000], whole.data[:, :86_000])
+
+    def find(clock):
+        given = [*clock.spool(st, *PARTS[parts]), *EXACT.spool(beside, ALL)]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ModelDataSkippedWarning)
+            found = model_pick(seis.Spool(given), "phasenet", **kw)
+        return (found[found["station"] == s].reset_index(drop=True) for s in "AB")
+
+    (got, other), (want, same) = find(clock), find(EXACT)
+    assert len(want) > 100 and len(same) > 100
+    same_rows(other, same)
+    for name in ("time", "start_time", "end_time"):
+        sample = (want[name].astype("int64") - T0.ns) / 1e7
+        off = got.pop(name).astype("int64") - clock.time(sample)
+        # (picks of an exact clock are at whole samples to the microsecond)
+        assert off.abs().max() <= 1100
+        want = want.drop(columns=name)
+    same_rows(got, want)
+
+
+@pytest.mark.parametrize("clock", [SLOW, FAST])
+def test_the_characteristic_of_a_clock_that_drifts(synthetic, clock):
+    st = recording(120)
+    drifts = clock.spool(st, [(0, 12_000)])
+    one_does_not = seis.Spool([drifts[0], seis.Patch.from_obspy(st[1]), drifts[2]])
+    [want] = model_characteristic(seis.spool(st), "phasenet", weights="synthetic")
+    for given in (drifts, one_does_not):
+        [cf] = model_characteristic(given, "phasenet", weights="synthetic")
+        times = cf.get_coord("time")
+        assert times.step == np.timedelta64(clock.steps[0], "ns")
+        # (its first sample is the 250th: those before are blinded)
+        assert times.min() == np.datetime64(int(clock.time(250)), "ns")
+        np.testing.assert_array_equal(cf.data, want.data)
+
+
+def test_nothing_found_on_a_clock_that_drifts(synthetic):
+    """No rows, as on an exact clock, of noise and of less than a window."""
+    for seconds in (120, 10):
+        given = SLOW.spool(recording(seconds), [(0, 100 * seconds)])
+        kw = dict(weights="synthetic")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ModelDataSkippedWarning)
+            picks = model_pick(given, "phasenet", **kw, p_threshold=1, s_threshold=1)
+            both = [picks, model_detection(given, **kw, detection_threshold=1)]
+            cf = model_characteristic(given, "phasenet", **kw)
+        assert [list(table.columns) for table in both] == [COLUMNS, COLUMNS]
+        assert [len(table) for table in both] == [0, 0]
+        assert len(cf) == (seconds > 30)
 
 
 def test_errors_name_the_channel(synthetic):

@@ -39,6 +39,26 @@ XCORR_COLUMNS = [
 ]
 
 
+def single_picks(records) -> tuple[obspy.Catalog, obspy.Stream]:
+    """An event for each of ``records``, ``(samples, rate, time of its P pick
+    after the first sample (s))``, a day apart at one place."""
+    events, traces = [], []
+    for k, (data, rate, at) in enumerate(records):
+        start = obspy.UTCDateTime(2024, 1, 1) + 86_400 * k
+        header = {"network": "XX", "station": "A", "channel": "HHZ"}
+        header |= {"sampling_rate": rate, "starttime": start}
+        traces.append(obspy.Trace(data, header))
+        origin = obspy.core.event.Origin(
+            time=start, latitude=0.0, longitude=0.0, depth=0.0
+        )
+        wave = obspy.core.event.WaveformStreamID(seed_string="XX.A..HHZ")
+        p = obspy.core.event.Pick(time=start + at, waveform_id=wave, phase_hint="P")
+        arrival = obspy.core.event.Arrival(pick_id=p.resource_id, phase="P")
+        origin.arrivals = [arrival]
+        events.append(obspy.core.event.Event(origins=[origin], picks=[p]))
+    return obspy.Catalog(events), obspy.Stream(traces)
+
+
 def arrays(a, b, i1=300.0, i2=300.0, **kw):
     return wf.correlation_differential_times_arrays(
         [a, b], RATE, [0], [i1], [1], [i2], **kw
@@ -146,7 +166,7 @@ def test_pair_selection_and_channels():
         warnings.simplefilter("error")
         p_only = wf.correlation_differential_times(noisy, st, channels={"S": ""})
     assert set(p_only["phase"]) == {"P"}
-    with pytest.warns(MissingWaveformWarning, match="without a trace"):
+    with pytest.warns(MissingWaveformWarning, match="without any record"):
         no_p = wf.correlation_differential_times(noisy, st, channels={"P": "X"})
     assert set(no_p["phase"]) == {"S"}
     best = wf.correlation_differential_times(noisy, st, combine="best")
@@ -189,7 +209,7 @@ def test_traces_are_matched_by_location_band_and_time():
     for ev in located:
         for pick in ev.picks:
             pick.waveform_id.location_code = "00"
-    with pytest.warns(MissingWaveformWarning, match="without a trace"):
+    with pytest.warns(MissingWaveformWarning, match="without any record"):
         assert len(wf.correlation_differential_times(located, st)) == 0
     for tr in st:
         tr.stats.location = "00"
@@ -215,7 +235,7 @@ def test_a_fragment_at_a_faster_rate_is_counted():
             tr = tr.slice(p.time - 0.05, p.time + 0.046)
             assert len(tr) <= 20 and tr.stats.starttime < p.time
         cut += tr
-    with pytest.warns(MissingWaveformWarning, match="window outside its trace"):
+    with pytest.warns(MissingWaveformWarning, match="window outside its record"):
         out = wf.correlation_differential_times(noisy, cut)
     first = (full[["event_id_1", "event_id_2"]] == str(noisy[0].resource_id)).any(
         axis=1
@@ -289,35 +309,51 @@ def test_pairs_at_different_rates_are_measured_at_the_slower_rate():
 def test_a_dead_channel_at_a_faster_rate_gives_no_measurement():
     """A constant record stays constant when it is resampled: what rounding
     would leave of it has no correlation with noise."""
-    start = obspy.UTCDateTime(2024, 1, 1)
     records = [
         (np.full(11_000, 4_661_104, dtype=np.int32), 1000.0, 1.0),
         (np.random.default_rng(0).standard_normal(31), 1.0, 9.0),
     ]
-    events, traces = [], []
-    for k, (data, rate, at) in enumerate(records):
-        header = {"network": "XX", "station": "A", "channel": "HHZ"}
-        header |= {"sampling_rate": rate, "starttime": start + 3600 * k}
-        traces.append(obspy.Trace(data, header))
-        origin = obspy.core.event.Origin(
-            time=start + 3600 * k, latitude=0.0, longitude=0.0, depth=0.0
-        )
-        wave = obspy.core.event.WaveformStreamID(seed_string="XX.A..HHZ")
-        p = obspy.core.event.Pick(
-            time=start + 3600 * k + at, waveform_id=wave, phase_hint="P"
-        )
-        arrival = obspy.core.event.Arrival(pick_id=p.resource_id, phase="P")
-        origin.arrivals = [arrival]
-        events.append(obspy.core.event.Event(origins=[origin], picks=[p]))
     out = wf.correlation_differential_times(
-        obspy.Catalog(events), obspy.Stream(traces), pre=1.0, post=1.0, max_lag=2.0
+        *single_picks(records), pre=1.0, post=1.0, max_lag=2.0
     )
     assert len(out) == 0
 
 
-def test_missing_stations_are_counted_apart_from_missing_event_traces():
-    """A station with no trace in the stream (not downloaded) and a station
-    without the traces of one event: two counts in one warning, the first
+@pytest.mark.parametrize("measured", [20.0001, 19.9999])
+def test_a_pick_late_in_a_record_at_a_measured_rate(measured):
+    """A digitizer that measures its rate states 20.0001 Hz, which is 20 Hz
+    to `seis.core._lanes.same_rate()`: resampled for a record at 10 Hz, its
+    pick stays where it is in the waveform, hours after the first sample."""
+
+    def wave(time):
+        near = np.abs(time) < 5.0
+        out = np.zeros(len(time))
+        t = time[near]
+        for at, frequency in ((0.0, 2.0), (0.4, 3.0), (0.9, 1.5)):
+            envelope = np.exp(-(((t - at) / 0.3) ** 2))
+            out[near] += envelope * np.cos(2.0 * np.pi * frequency * (t - at))
+        return out
+
+    records = [
+        (wave(np.arange(n) / rate - at), rate, at)
+        for n, rate, at in (
+            (420_000, measured, 20_000.0),
+            (2_000, 20.0, 50.0),
+            (2_000, 20.0, 50.0),
+            (1_000, 10.0, 50.0),
+        )
+    ]
+    out = wf.correlation_differential_times(
+        *single_picks(records), pre=1.0, post=2.0, max_lag=0.5
+    )
+    assert len(out) == 6
+    assert np.abs(out["lag"]).max() < 0.001
+    assert out["cc"].min() > 0.99
+
+
+def test_missing_stations_are_counted_apart_from_missing_event_records():
+    """A station with no record in the waveforms (not downloaded) and a station
+    without the records of one event: two counts in one warning, the first
     naming the missing station."""
     noisy, st, *_ = dataset_with_waveforms(n_events=3, n_stations=4, noise=0.0)
     full = wf.correlation_differential_times(noisy, st)
@@ -345,10 +381,10 @@ def test_missing_stations_are_counted_apart_from_missing_event_traces():
     )
     assert n_lost and n_gap
     assert f"{n_lost + n_gap} of {len(full)} pick pair(s) not measured" in message
-    assert f"{n_gap} without a trace of the channels at one or both events" in message
+    assert f"{n_gap} without a record of the channels at one or both events" in message
     assert (
-        f"{n_lost} with a pick at 1 station(s) without a trace of the picked "
-        f"channel in the stream: XX.{lost}"
+        f"{n_lost} with a pick at 1 station(s) without any record of the "
+        f"channels in the waveforms: XX.{lost}"
     ) in message
     assert len(out) == len(full) - n_lost - n_gap
 

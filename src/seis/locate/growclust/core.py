@@ -1262,8 +1262,9 @@ def relocate_tables(
         `EventSkippedWarning`; give an explicit depth to include an event
         whose depth is unknown.
     stations : Inventory or pandas.DataFrame
-        An ObsPy Inventory, or a station or channel table with ``network``,
-        ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
+        An Inventory (seis's or ObsPy's), or a station or channel table with
+        ``network``, ``station``, ``latitude``, ``longitude`` and ``elevation``
+        (m).
     velocity_model : xarray.Dataset, str or PathLike, optional
         1D model (`seis.core.velocity.layered_model()`, depths in m
         below sea level) for the travel-time tables, or the path of a 1D

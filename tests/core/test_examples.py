@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import xarray as xr
 
 import seis
 import seis.locate.growclust
@@ -12,7 +13,7 @@ import seis.source.hash
 from seis import examples, source
 from seis.core import grid as G
 from seis.core import to_tables
-from seis.core.velocity import check_velocity_grid
+from seis.core.velocity import check_velocity_grid, layered_model
 
 
 def test_names():
@@ -107,6 +108,15 @@ def test_every_program_runs_on_the_synthetic_example():
     assert seis.locate.hypodd.relocate(
         located, ex.inventory, ex.model, differential_times=ex.differential_times
     )
+
+
+def test_the_model_keeps_what_it_holds():
+    """Density too; a coordinate beside ``depth`` is none of the model's."""
+    model = layered_model(
+        [0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0], density=[2600.0, 2700.0]
+    )
+    got = examples.make_synthetic(model=model.assign_coords(label="crust"))
+    xr.testing.assert_identical(got.model, model)
 
 
 def test_synthetic3d_has_a_laterally_varying_model():

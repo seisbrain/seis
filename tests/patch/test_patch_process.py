@@ -420,7 +420,7 @@ def louder(channel, factor, **changes):
 class TestRemoveResponse:
     @pytest.mark.parametrize("output", ["VEL", "DISP", "ACC", "DEF", "vel"])
     def test_is_obspys(self, output):
-        stream, inventory = obspy.read(), seis.read_inventory()
+        stream, inventory = obspy.read(), obspy.read_inventory()
         patch = seis.Patch.from_obspy(stream)
         options = {"pre_filt": (0.05, 0.1, 30, 35), "water_level": 40}
         out = patch.remove_response(inventory, output, **options)
@@ -439,7 +439,7 @@ class TestRemoveResponse:
         assert out.get_array("station").to_pylist() == ["RJOB"] * 3
 
     def test_any_layout(self):
-        patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
+        patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()
         out = patch.remove_response(inventory)
         turned = patch.transpose().remove_response(inventory)
         assert turned.dims == ("time", "channel")
@@ -456,7 +456,7 @@ class TestRemoveResponse:
 
     def test_codes_are_found_as_functions_find_them(self):
         """In `channel` where it holds text, and in a label of no dimension."""
-        patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
+        patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()
         codes = {"channel": ["EHZ", "EHN", "EHE"], "station": ((), np.array(["RJOB"]))}
         coords = {"time": patch.get_coord("time"), **codes}
         other = seis.Patch(patch.data, coords, patch.dims, {"network": "BW"})
@@ -465,7 +465,7 @@ class TestRemoveResponse:
         )
 
     def test_options(self):
-        patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
+        patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()
         for options, units in (
             ({"zero_mean": False, "taper": False}, "m/s"),
             ({"taper_fraction": 0.2, "water_level": None}, "m/s"),
@@ -479,7 +479,7 @@ class TestRemoveResponse:
             assert out.attrs["data_type"] == ("velocity" if units else "")
 
     def test_the_caller_is_warned(self):
-        patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
+        patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()
         with pytest.warns(sw.ResponseWarning, match="differ") as caught:
             patch.remove_response(inventory, end_stage=1)
         assert caught[0].filename == __file__
@@ -558,7 +558,7 @@ class TestRemoveResponse:
         assert not out.attrs["data_units"] and not out.attrs["data_type"]
 
     def test_a_polynomial_response(self):
-        """In float64 too, where a trace keeps float32."""
+        """Of the samples, in float64 too."""
         inventory = obspy.read_inventory()
         for channel in verticals(inventory):
             stage = PolynomialResponseStage(
@@ -567,18 +567,14 @@ class TestRemoveResponse:
             channel.response = Response(response_stages=[stage])
         trace = obspy.read()[0]
         trace.data = trace.data.astype("f4")
-        with pytest.warns(sw.ResponseWarning, match="no gain"):
-            out = seis.Patch.from_obspy(trace).remove_response(inventory)
+        out = seis.Patch.from_obspy(trace).remove_response(inventory)
         assert out.dtype == "f8" and not out.attrs["data_units"]
-        with pytest.warns(UserWarning, match="gain not defined"):
-            expected = trace.copy().remove_response(inventory).data
-        np.testing.assert_allclose(out.data[0], expected, rtol=1e-6)
+        expected = 1.0 + 2.0 * trace.data.astype("f8")
+        np.testing.assert_allclose(out.data[0], expected, rtol=1e-12)
 
     def test_refusals(self):
-        patch, inventory = seis.Patch.from_obspy(obspy.read()), seis.read_inventory()
-        with pytest.raises(
-            ValueError, match=r"No matching response.*IU\.ANMO\.00\.BHZ"
-        ):
+        patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()
+        with pytest.raises(ValueError, match=r"no response in.*IU\.ANMO\.00\.BHZ"):
             make_patch().remove_response(inventory)
         with pytest.raises(ValueError, match="output"):
             patch.remove_response(inventory, "JERK")

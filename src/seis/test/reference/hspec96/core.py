@@ -128,9 +128,10 @@ def compute_arrays(
         receiver depth, distance), ``dt``, ``xleng`` (m, per source and
         receiver depth) and the grid.
     """
-    from seis.greens.hspec96 import _model
+    from seis.core.velocity import _layer_table
+    from seis.greens._store import MODEL_COLUMNS
 
-    model = _model(velocity_model)
+    model = _layer_table(velocity_model, MODEL_COLUMNS, program="hspec96")
     sd = np.atleast_1d(np.asarray(source_depths, dtype=np.float64))
     rd = np.atleast_1d(
         np.asarray([0.0] if receiver_depths is None else receiver_depths, float)

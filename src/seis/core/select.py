@@ -43,10 +43,44 @@ def preferred_origins(tables) -> pd.DataFrame:
     origins = tables.origins
     if not len(origins):
         return origins.set_index("event_id", drop=False)
-    out = origins.iloc[_preferred_rows(origins)]
+    return _in_event_order(tables, origins.iloc[_preferred_rows(origins)])
+
+
+def preferred_mechanisms(tables) -> pd.DataFrame:
+    """
+    One focal mechanism per event that has any: the preferred one, else the
+    first one listed (of origins it is the last), in the order of the events
+    table. The index is the event id. As in `preferred_origins()`, a
+    preferred id that names none of the event's own counts as not given.
+    """
+    mechanisms = tables.focal_mechanisms
+    if not len(mechanisms):
+        return mechanisms.set_index("event_id", drop=False)
+    # The last one of the rows read backwards is the first one listed.
+    mechanisms = mechanisms.iloc[::-1]
+    return _in_event_order(tables, mechanisms.iloc[_preferred_rows(mechanisms)])
+
+
+def _in_event_order(tables, rows: pd.DataFrame) -> pd.DataFrame:
+    """``rows`` (one per event) in the order of the events table, by event id."""
     events = pd.Index(tables.events["event_id"])
-    out = out.iloc[np.argsort(events.get_indexer(out["event_id"]), kind="stable")]
-    return out.set_index("event_id", drop=False)
+    rows = rows.iloc[np.argsort(events.get_indexer(rows["event_id"]), kind="stable")]
+    return rows.set_index("event_id", drop=False)
+
+
+def preferred_magnitudes(tables) -> pd.Series:
+    """
+    The magnitude of each event: the preferred one, else the last one
+    listed (NaN for an event without), indexed by event id, in the order of
+    the events table.
+    """
+    mags = tables.magnitudes
+    if not len(mags):
+        return pd.Series(np.nan, index=pd.Index(tables.events["event_id"]))
+    best = _preferred_rows(mags)
+    values = mags["mag"].to_numpy(dtype=np.float64)[best]
+    by_event = pd.Series(values, index=pd.Index(mags["event_id"].iloc[best]))
+    return by_event.reindex(pd.Index(tables.events["event_id"]))
 
 
 def _preferred_rows(rows: pd.DataFrame) -> np.ndarray:
@@ -529,7 +563,7 @@ def located_picks(tables, stations: StationsLike, *, phases=("P", "S")) -> Locat
     ----------
     tables : seis.core.tables.EventTables
         The event tables (`seis.core.tables.to_tables()` of a catalog).
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Anything `seis.core.stations.channel_table()` reads.
     phases : tuple of str, default ("P", "S")
         The phase kinds of the picks to keep (`phase_picks()`).
@@ -649,7 +683,7 @@ def missing_stations(rows: pd.DataFrame, stations: StationsLike) -> list[str]:
     rows : pandas.DataFrame
         Rows with ``network``, ``station``, ``location`` and ``channel``
         columns, and optionally ``time``, e.g. a pick table.
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Anything `seis.core.stations` reads: an inventory, or a station or
         channel table (`seis.core.channel_table()`).
 
@@ -680,6 +714,8 @@ __all__ = [
     "pick_errors",
     "pick_weights",
     "polarity_codes",
+    "preferred_magnitudes",
+    "preferred_mechanisms",
     "preferred_origins",
     "reference_origins",
     "relative_seconds",

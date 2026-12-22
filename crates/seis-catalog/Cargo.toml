@@ -1,0 +1,16 @@
+[package]
+name = "seis-catalog"
+description = "Statistics of earthquake catalogs: completeness magnitudes and b-values"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-check = { path = "../seis-check" }
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true
+seis-core = { path = "../seis-core" }

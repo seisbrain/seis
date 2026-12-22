@@ -110,7 +110,11 @@ user_guide:
     contents:
       - hash.qmd
       - isola.qmd
+      - satsi.qmd
       - source.qmd
+  - section: Catalog
+    contents:
+      - catalog.qmd
   - section: Synthetics
     contents:
       - greens.qmd
@@ -170,7 +174,11 @@ sections:
         contents:
           - hash.qmd
           - isola.qmd
+          - satsi.qmd
           - source.qmd
+      - section: Catalog
+        contents:
+          - catalog.qmd
       - section: Synthetics
         contents:
           - greens.qmd
@@ -247,12 +255,11 @@ reference:
         - get_coord
         - Coord
     - title: Inventory
-      desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Patch and Spool.
+      desc: StationXML as tables of stations and channels and their instrument responses; remove_response is on Patch and Spool.
       contents:
         - inventory.read_inventory
         - inventory.Inventory
-        - inventory.response_spectrum
-        - inventory.evalresp_frequencies
+        - inventory.Response
     - title: Files
       desc: One reader and writer per kind of data (seis.io), whatever the file format.
       contents:
@@ -616,6 +623,25 @@ reference:
         - source.isola.io.CORR_COLUMNS
         - source.isola.io.INV1_COLUMNS
         - source.isola.io.MODES
+    - subtitle: SATSI
+      desc: The stress tensor of a group of focal mechanisms, with bootstrap uncertainties.
+      contents:
+        - source.satsi.stress_tensor
+        - source.satsi.stress_tensor_arrays
+        - source.satsi.DEFAULTS
+        - source.satsi.LIMITS
+        - source.satsi.MAX_CONDITION_NUMBER
+    - title: Catalog
+      desc: Completeness magnitudes and b-values of catalogs.
+      contents:
+        - catalog.completeness_magnitude
+        - catalog.completeness_magnitude_arrays
+        - catalog.b_value
+        - catalog.b_value_arrays
+        - catalog.b_positive
+        - catalog.b_positive_arrays
+        - catalog.COMPLETENESS_METHODS
+        - catalog.DEFAULTS
     - title: Green's functions
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:
@@ -743,6 +769,7 @@ reference:
         - warnings.ModelDataSkippedWarning
         - warnings.StationSkippedWarning
         - warnings.ChannelSkippedWarning
+        - warnings.FileSkippedWarning
         - warnings.PatchSkippedWarning
         - warnings.PhaseSkippedWarning
         - warnings.DifferentialTimeSkippedWarning

@@ -18,8 +18,13 @@ from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core._params import reject_unknown
 from seis.core.select import NSLC
-from seis.pick import _catalog as C
 from seis.pick import weights as W
+from seis.pick._channels import (
+    lanes_for,
+    lanes_for_seisbench,
+    one_at_a_time,
+    trace_codes,
+)
 from seis.warnings import (
     ModelComponentsWarning,
     ModelDataSkippedWarning,
@@ -198,7 +203,6 @@ def _settings(model: str, weights, function: str, kind: str, params, stream):
         _check_detection(model, entry["labels"])
     allowed = _ANNOTATE + _thresholds(kind, entry["labels"])
     given = _check(_keywords(function, params, allowed))
-    lanes = usable_lanes(stream)
     rate, n = entry["sampling_rate"], entry["in_samples"]
     values = {k: given.get(k, entry["defaults"].get(k)) for k in allowed}
     overlap, blinding = values["overlap"], tuple(values["blinding"])
@@ -213,22 +217,10 @@ def _settings(model: str, weights, function: str, kind: str, params, stream):
             f"blinding must be at most the window's {n / rate:g} s at each end, "
             f"got {blinding[0]:g} s and {blinding[1]:g} s"
         )
+    lanes = lanes_for(entry, values, stream)
+    clocks = Clocks(lanes, rate)
+    lanes = one_at_a_time(lanes, clocks.rates, clocks.start, _pipeline(entry, values))
     return W._network(model, name), entry, values, lanes
-
-
-def usable_lanes(stream) -> _lanes.Lanes:
-    """The lanes of `stream` whose component a model can tell, with a word on
-    the others."""
-    if isinstance(stream, np.ndarray):
-        raise TypeError(
-            "the waveforms are an array: the functions on arrays, such as "
-            "model_pick_arrays(), take windows of data"
-        )
-    lanes = _lanes.lanes(stream)
-    C.warn_unnamed(lanes)
-    lanes = lanes.take(lanes.channel != "")
-    lanes.check_codes(range(len(lanes)))
-    return lanes
 
 
 def _pipeline(entry: dict, values: dict) -> dict:
@@ -243,10 +235,6 @@ def _pipeline(entry: dict, values: dict) -> dict:
     }
 
 
-def _codes(lanes: _lanes.Lanes) -> dict:
-    return {f"trace_{name}": code.tolist() for name, code in lanes.codes().items()}
-
-
 def _sites(codes: Mapping) -> dict[Hashable, np.ndarray]:
     """The rows of each network, station and location of columns of codes."""
     names = list(NSLC[:3])
@@ -254,42 +242,46 @@ def _sites(codes: Mapping) -> dict[Hashable, np.ndarray]:
     return pd.DataFrame(columns).groupby(names).indices
 
 
-def _without_drift(r: float, rate: float) -> float:
-    """The rate of samples at `r` Hz, for a model at `rate`, on a clock that
-    does not drift: `rate`, a round one, or a ratio of whole numbers to `rate`,
-    whichever is near, else `r`."""
-    if abs(r - rate) <= DRIFT * rate:
-        return rate
-    ratio = rate * float(Fraction(r / rate).limit_denominator(10_000))
-    if abs(r - ratio) <= 1e-13 * r:  # (but for rounding)
-        return r
+def _without_drift(r: float, rate: float | None) -> float:
+    """The rate of samples at `r` Hz, for a model at `rate` (None for any), on
+    a clock that does not drift: `rate`, a round one, or a ratio of whole
+    numbers to `rate`, whichever is near, else `r`."""
+    ratio = r
+    if rate is not None:
+        if abs(r - rate) <= DRIFT * rate:
+            return rate
+        ratio = rate * float(Fraction(r / rate).limit_denominator(10_000))
+        if abs(r - ratio) <= 1e-13 * r:  # (but for rounding)
+            return r
     rates = (round(r), round(r, 1), round(r, 2), ratio, r)
     return next(near for near in rates if _lanes.same_rate(np.array(r), near))
 
 
-class _Clocks:
+class Clocks:
     """
-    Lanes for a model at `rate`, on the time that their recorders counted.
+    Lanes for a model at `rate` (None where it takes any), on the time that
+    their recorders counted.
 
-    A clock that drifts gives rates such as 99.99998 Hz: what it takes for
-    10 ms is 10.000002 ms. That is taken as 100 Hz (`_without_drift()`), and
-    the starts are moved to the time of that clock: nothing is resampled for
-    it, and samples that follow each other, or are in two files, still do and
-    are. `true()` puts times back.
+    A clock that drifts gives labels such as of 99.99998 Hz: what it takes
+    for 10 ms is 10.000002 ms. That is taken as the rate that the file states,
+    or as 100 Hz where none is stated (`_without_drift()`), and the starts are
+    moved to the time of that clock: nothing is resampled for it, and samples
+    that follow each other, or are in two files, still do and are. `true()`
+    puts times back, and `stretches()` those of evenly spaced samples.
     """
 
-    def __init__(self, lanes: _lanes.Lanes, rate: float):
+    def __init__(self, lanes: _lanes.Lanes, rate: float | None):
         rates, of_lane = np.unique(lanes.rate, return_inverse=True)
         near = np.array([_without_drift(r, rate) for r in rates.tolist()])
         self.rates, self.start = near[of_lane], lanes.start.copy()
-        ahead = lanes.rate / self.rates - 1.0
+        ahead = lanes.rate / self.rates * lanes.speed - 1.0
         #: By site its first start, and at some times after it (ns) how far
         #: its clock is ahead: straight lines between these.
         self._ahead: dict[Hashable, tuple[int, np.ndarray, np.ndarray]] = {}
         for site, of in _sites(lanes.codes()).items() if ahead.any() else ():
             first = int(lanes.start[of].min())
             start = lanes.start[of] - first
-            lasts = lanes.npts[of] * 1e9 / lanes.rate[of]
+            lasts = lanes.npts[of] * lanes.step[of]
             end = start + np.rint(lasts).astype(np.int64)
             at = np.unique(np.concatenate([start, end]))
             # At each time the clock runs as the longest record there says (a
@@ -313,49 +305,46 @@ class _Clocks:
             out[of] -= np.rint(ahead).astype(np.int64)
         return out
 
+    def stretches(self, codes: Mapping, start, rate, npts) -> tuple:
+        """The starts (ns) and rates of stretches of samples, as they were."""
+        end = start + np.rint(npts * 1e9 / rate).astype(np.int64)
+        first = self.true(codes, start)
+        return first, rate * ((end - start) / (self.true(codes, end) - first))
+
 
 def _annotate(net, entry: dict, values: dict, lanes: _lanes.Lanes) -> dict:
     """seis-ml's annotate on `lanes`, warning about what SeisBench would
     warn about."""
-    clocks = _Clocks(lanes, entry["sampling_rate"])
-    with _lanes.named(lanes):
-        out = _ml.annotate(
-            net,
-            lanes.data,
-            clocks.rates,
-            clocks.start,
-            **_codes(lanes),
-            dtype=lanes.dtype,
-            calib=np.ones(len(lanes)),
-            **_pipeline(entry, values),
-        )
-    start = out["start"]
+    clocks = Clocks(lanes, entry["sampling_rate"])
+    out = _ml.annotate(
+        net,
+        lanes.data,
+        clocks.rates,
+        clocks.start,
+        **trace_codes(lanes),
+        dtype=lanes.dtype,
+        calib=np.ones(len(lanes)),
+        **_pipeline(entry, values),
+    )
     npts = np.array([max(len(x), 1) for x in out["data"]], dtype=np.int64)
-    end = start + np.rint(npts * 1e9 / out["sampling_rate"]).astype(np.int64)
-    out["start"] = clocks.true(out, start)
-    lasted = clocks.true(out, end) - out["start"]
-    out["sampling_rate"] = out["sampling_rate"] * ((end - start) / lasted)
+    of = out["start"], out["sampling_rate"], npts
+    out["start"], out["sampling_rate"] = clocks.stretches(out, *of)
     _warn_input(out)
     return out
 
 
 def _warn_input(out: dict) -> None:
     """What SeisBench would warn about: one warning per kind."""
-    skipped = [
-        text
-        for flag, text in (
-            (
-                "short_fragments",
-                "parts of the stream shorter than the model's window or "
-                "misaligned were not annotated",
-            ),
-            (
-                "mismatching_records",
-                "overlapping traces of one channel disagreed and were left out",
-            ),
+    skipped = []
+    if out["short_fragments"]:
+        skipped.append(
+            "parts of the stream shorter than the model's window or misaligned "
+            "were not annotated"
         )
-        if out[flag]
-    ]
+    if out["mismatching_records"]:
+        what = "had overlapping records that disagreed and were left out"
+        items = [f"{c} ({n:.0f} s)" for c, n in out["mismatching_records"]]
+        skipped.append(_warn.warning_message(what, items, noun="channel(s)"))
     if skipped:
         _warn.warn(ModelDataSkippedWarning, "; ".join(skipped))
     adjusted = [
@@ -403,20 +392,19 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
         return [np.ascontiguousarray(x, dtype=np.float64) for x in parts]
 
     labels, rules = entry["labels"], _rules(entry["labels"], values, kind)
-    clocks = _Clocks(lanes, entry["sampling_rate"])
-    with _lanes.named(lanes):
-        found = _ml.pick(
-            net,
-            read,
-            clocks.rates,
-            clocks.start,
-            lanes.npts,
-            **_codes(lanes),
-            dtype=lanes.dtype,
-            rules=rules,
-            longest=PIECE,
-            **_pipeline(entry, values),
-        )
+    clocks = Clocks(lanes, entry["sampling_rate"])
+    found = _ml.pick(
+        net,
+        read,
+        clocks.rates,
+        clocks.start,
+        lanes.npts,
+        **trace_codes(lanes),
+        dtype=lanes.dtype,
+        rules=rules,
+        longest=PIECE,
+        **_pipeline(entry, values),
+    )
     _warn_input(found)
     sites = (found[name].to_pylist() for name in NSLC[:3])
     start, end, peak = (
@@ -441,11 +429,13 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
 def _seisbench_detections(model, stream, kwargs: dict) -> pd.DataFrame:
     """A SeisBench model's detections of `stream`, as a table."""
     _sb()._require_seisbench()
-    output = model.classify(_sb()._plain(usable_lanes(stream)), **kwargs)
+    lanes = lanes_for_seisbench(model, kwargs, stream)
+    plain, clocks = _sb()._plain(lanes, model)
+    output = model.classify(plain, **kwargs)
     detections = getattr(output, "detections", None)
     if detections is None:
         raise ValueError(f"{type(model).__name__} has no detection output")
-    return _sb().detections_table(detections)
+    return _sb()._recorded(detections, clocks)
 
 
 def _seisbench_keywords(model, params: Mapping[str, Any], kind: str) -> dict:
@@ -520,9 +510,9 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     stream : obspy.Stream, Patch or Spool
         Raw waveforms, any rate and any number of stations: a stream, or a
         `seis.Patch` or `seis.Spool` (anything `seis.spool()` reads, such as
-        the path of a miniSEED file). Each instrument (the channels of one
-        ``NET.STA.LOC``) is picked on its own. Traces are split at gaps
-        (masked samples); overlaps are merged.
+        the path of a miniSEED file). Each ``NET.STA.LOC`` is picked on its
+        own, at each time from one instrument (see `Notes`). Traces are split
+        at gaps (masked samples); overlaps are merged.
     model : str or seisbench.models.WaveformModel
         ``"phasenet"`` or ``"eqtransformer"``, run by seis without PyTorch;
         or a SeisBench model object, run by SeisBench (and PyTorch, the
@@ -588,14 +578,27 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
         For stations with both 1 and N (or 2 and E) components, taken as
         one instrument.
     ChannelSkippedWarning
-        For channels without a channel code, whose component is not known
-        (left out).
+        For channels left out: those without a channel code, whose component
+        is not known, those sampled at 2 Hz or less, in which the models find
+        nothing, and all but one instrument where a station has several.
 
     The first three are what SeisBench warns about. There is one warning per
     kind and call.
 
     Notes
     -----
+    Channels of other components (``LOG``) are not read. Where a station has
+    records of several instruments (the channel code without its last letter,
+    such as ``HH`` and ``BH``) at the same time, one is read: that of the most
+    components, then the one sampled fastest (from the model's rate on all are
+    alike), then a high-gain one (``HH`` before ``HN``), then the first by code,
+    decided once for a station from all of its records. The others are read
+    where it has no record, or one shorter than the model's window, but not in
+    a gap too short for a window of them (some 20 s for PhaseNet, 40 s for
+    EQTransformer): the warning says for how long nothing is picked. To choose
+    otherwise, pick the station by itself:
+    ``spool.select(station="ABC", seed_channel="BH*")``.
+
     A record whose rate is no whole multiple of the model's (40 or 125 Hz for
     100 Hz) is cut at its end, by less than a second, to a whole number of
     samples at that rate, so that its picks do not depend on its last sample
@@ -604,7 +607,7 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     A rate less than 1e-4 off the model's (99.9991 Hz) is taken as a clock
     that drifts: nothing is resampled, and the times of the picks are put
     right for it. Records at another rate on a clock that is off by more than
-    2e-6, such as 200.002 Hz, are read whole, which takes 2.6 GB for 6 hours
+    1e-5, such as 200.01 Hz, are read whole, which takes 2.6 GB for 6 hours
     of three channels, so pick some hours at a time. Files that state 100 Hz
     but start by a clock that drifts are not joined: pass
     ``seis.spool(stream).chunk(time=None)``.
@@ -678,7 +681,8 @@ def model_detection(
 
     Notes
     -----
-    Records of other rates and drifting clocks as in `model_pick()`.
+    Several instruments, records of other rates and drifting clocks as in
+    `model_pick()`.
 
     Examples
     --------
@@ -745,10 +749,10 @@ def model_characteristic(stream, model="phasenet", *, weights=None, **params) ->
 
     Notes
     -----
-    Records of other rates and drifting clocks as in `model_pick()`: the
-    probabilities of a record that is cut end with it. An unbroken stretch has
-    one even step from its first to its last sample, also over files of
-    several rates.
+    Several instruments, records of other rates and drifting clocks as in
+    `model_pick()`: the probabilities of a record that is cut end with it. An
+    unbroken stretch has one even step from its first to its last sample, also
+    over files of several rates.
 
     Examples
     --------

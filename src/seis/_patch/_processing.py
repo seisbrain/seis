@@ -14,6 +14,11 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 
 
+def _restored(cls: type[Processing], args: tuple, backend: str) -> Processing:
+    """A pickled patch or spool."""
+    return cls(*args).set_backend(backend)
+
+
 class Processing(ABC):
     """
     The processing steps of a patch, or of every patch of a spool.
@@ -28,6 +33,49 @@ class Processing(ABC):
     @abstractmethod
     def _run(self, step: _bindings.Step) -> Self:
         """What the step makes of this."""
+
+    @classmethod
+    @abstractmethod
+    def _of(cls, raw) -> Self:
+        """That of the binding's object."""
+
+    @property
+    def backend(self) -> str:
+        """
+        When the processing steps compute: ``"lazy"`` or ``"numpy"``.
+
+        ``"numpy"`` computes a step when it is called. On ``"lazy"`` the call
+        checks its arguments and returns at once, with the coordinates, attrs,
+        shape and dtype of the result; the samples are computed when they are
+        first used. A spool is lazy and so are its patches; a patch made in
+        another way, such as by `seis.Patch()`, is not. `set_backend()`
+        changes it.
+        """
+        return self._raw.backend
+
+    def set_backend(self, backend: str) -> Self:
+        """
+        Choose when the next processing steps compute.
+
+        Parameters
+        ----------
+        backend : {"lazy", "numpy"}
+            When the samples are first used, or at the call (`backend`).
+
+        Returns
+        -------
+        Patch or Spool
+            The same samples. What waits already goes on waiting; `load()`
+            computes it.
+
+        Examples
+        --------
+        ```python
+        waits = patch.set_backend("lazy").pass_filter(time=(1.0, 10.0))
+        made = waits.load()
+        ```
+        """
+        return self._of(self._raw.set_backend(backend))
 
     def _along(self, method: str, names) -> None:
         """Refuse a keyword that is no dimension, as an argument of DASCore's
@@ -614,11 +662,14 @@ class Processing(ABC):
         Parameters
         ----------
         inventory : seis.Inventory, obspy.Inventory, Network or list
-            The station metadata with the responses.
+            The station metadata with the responses. ObsPy's is converted on
+            each call, as far as the channels need it: before a loop, convert
+            it once with `seis.Inventory.from_obspy()`.
         output : {"VEL", "DISP", "ACC", "DEF"}
             The result: ground velocity (m/s), displacement (m) or
             acceleration (m/s²), or the response's own units. For a sensor of
-            something else, such as pressure, ``"VEL"`` is ``"DEF"``.
+            something else, such as pressure, ``"VEL"`` is ``"DEF"``. A
+            polynomial response gives the units it is for.
         water_level : float or None, default 60
             The water level of the inverse spectrum (dB), None for none.
         pre_filt : sequence of float, optional
@@ -682,7 +733,8 @@ class Processing(ABC):
         giving $\tilde H(f)$. The spectrum of the result is
         $V(f) = T(f)\,U(f)/\tilde H(f)$, with the taper $T(f)$ of `pre_filt`.
         Where $H(f) = 0$ its inverse is 0 with a water level; without one only
-        that of 0 Hz is. See
+        that of 0 Hz is. A sensor described by a polynomial has no spectrum:
+        its polynomial is applied to the samples as they are. See
         [About instrument responses](../about/inventory.qmd#method).
 
         Examples

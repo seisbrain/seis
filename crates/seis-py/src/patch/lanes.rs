@@ -9,7 +9,6 @@ use pyo3::types::PyDict;
 use super::PyPatch;
 use super::engine::{self, ExactGrid};
 use super::spool::PySpool;
-use super::values::raised;
 use crate::common::{Columns, detach_serial, value_error};
 
 /// The dimension of the lags of `Patch.correlate`.
@@ -201,6 +200,7 @@ struct Lanes {
     end: Vec<i64>,
     npts: Vec<i64>,
     rate: Vec<f64>,
+    speed: Vec<f64>,
     lag: Vec<bool>,
     codes: [Vec<String>; 4],
     grids: Vec<Option<ExactGrid>>,
@@ -268,7 +268,9 @@ impl Lanes {
         self.start.resize(count, start);
         self.end.resize(count, end);
         self.npts.resize(count, npts as i64);
-        self.rate.resize(count, engine::rate(&grid));
+        let (rate, speed) = engine::clock(patch, &grid);
+        self.rate.resize(count, rate);
+        self.speed.resize(count, speed);
         self.lag.resize(count, what == "lags");
         for (held, codes) in self.codes.iter_mut().zip(codes) {
             held.extend(codes);
@@ -277,12 +279,19 @@ impl Lanes {
     }
 }
 
+/// These rates (Hz), those that are the same to ``SAME_RATE`` of them as the
+/// one that most of them have.
+#[pyfunction]
+pub(super) fn equal_rates<'py>(py: Python<'py>, rates: Vec<f64>) -> Bound<'py, PyArray1<f64>> {
+    engine::equal_rates(rates).into_pyarray(py)
+}
+
 /// The lanes of a spool in order. Columns with one entry per lane:
 /// ``patch`` and ``row`` (where it is), ``start`` and ``end`` (its first
-/// and last time, ns), ``npts``, ``rate`` (Hz), ``lag`` (whether its times
-/// are lags, which only ``lags`` allows) and the codes ``network``,
-/// ``station``, ``location`` and ``channel``. And ``grids`` (`Grids`), the
-/// exact times of each patch.
+/// and last time, ns), ``npts``, ``rate`` and ``speed`` (`engine::clock`),
+/// ``lag`` (whether its times are lags, which only ``lags`` allows) and the
+/// codes ``network``, ``station``, ``location`` and ``channel``. And
+/// ``grids`` (`Grids`), the exact times of each patch.
 #[pyfunction]
 #[pyo3(signature = (spool, lags=false))]
 pub(super) fn read_lanes<'py>(
@@ -292,10 +301,9 @@ pub(super) fn read_lanes<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let (found, codes) = detach_serial(py, |unlocked| {
         let mut found = Lanes::default();
-        for (k, patch) in spool.0.iter().enumerate() {
-            let patch = patch.map_err(raised)?;
-            let added = found.add(&patch, lags);
-            added.map_err(|what| value_error(format!("{}: {what}", called(k, &patch))))?;
+        for (k, patch) in spool.patches()?.iter().enumerate() {
+            let added = found.add(patch, lags);
+            added.map_err(|what| value_error(format!("{}: {what}", called(k, patch))))?;
         }
         let codes = std::mem::take(&mut found.codes).map(|codes| unlocked.text(codes));
         Ok::<_, PyErr>((found, codes))
@@ -307,6 +315,7 @@ pub(super) fn read_lanes<'py>(
         .put("end", found.end)?
         .put("npts", found.npts)?
         .put("rate", found.rate)?
+        .put("speed", found.speed)?
         .put("lag", found.lag)?
         .put_value("grids", Grids(found.grids))?;
     for ((column, _), text) in CODES.into_iter().zip(codes) {

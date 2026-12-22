@@ -45,11 +45,11 @@ CORRELATION_LIMITS = MappingProxyType(dict(_xcorr.LIMITS))
 _KEYWORDS = tuple(_xcorr.DEFAULTS)
 
 #: Statuses that mean the waveforms did not cover a pair (status 1 of a
-#: pick whose channel has no trace in the stream at all is counted apart).
+#: pick whose channel has no record in the waveforms is counted apart).
 _MISSING = {
-    1: "without a trace of the channels at one or both events",
-    2: "with a window outside its trace",
-    3: "with traces of different sampling rates",
+    1: "without a record of the channels at one or both events",
+    2: "with a window outside its record",
+    3: "with records of different sampling rates",
     4: "with non-finite samples",
 }
 
@@ -301,15 +301,14 @@ def correlation_differential_times(
     -----
     MissingWaveformWarning
         Pairs not measured for lack of usable waveforms, counted by
-        reason: a pick on a channel with no trace in the stream at all
+        reason: a pick on a channel with no record in the waveforms
         (counted apart and its stations named: expected for the stations
-        whose waveforms were not fetched), no trace of the channels at one
-        or both events, a window outside its trace, non-finite samples.
-        Pairs
-        whose correlation has no peak inside ``max_lag``, or no positive
-        one, and pairs of picks on one trace so close that the search
-        reaches the first window's own samples, are left out without a
-        warning.
+        whose waveforms were not fetched), no record of the channels at
+        one or both events, a window outside its record, non-finite
+        samples. Pairs whose correlation has no peak inside ``max_lag``,
+        or no positive one, and pairs of picks on one record so close that
+        the search reaches the first window's own samples, are left out
+        without a warning.
 
     Notes
     -----
@@ -390,9 +389,9 @@ def correlation_differential_times(
     import seis.waveform as wf
     from seis import examples
 
-    catalog = examples.load().catalog[:2]
+    cat = examples.load().catalog[:2]
     records = []
-    for event in catalog:
+    for event in cat:
         start = event.preferred_origin().time - 5.0
         for p in event.picks:
             if p.phase_hint == "P":
@@ -401,7 +400,7 @@ def correlation_differential_times(
                 records.append(seis.Patch.from_timeseries(
                     data, start=start.datetime, step=0.01,
                     channel=f"XX.{p.waveform_id.station_code}..HHZ"))
-    cc = wf.correlation_differential_times(catalog, records, channels={"S": ""})
+    cc = wf.correlation_differential_times(cat, records, channels={"S": ""})
     print(len(cc), "delays, median cc", round(cc["cc"].median(), 3))  # 16 ... 1.0
     ```
 
@@ -428,7 +427,7 @@ def correlation_differential_times(
     )
     trace = np.full((len(used), width), -1, np.int64)
     index = np.full((len(used), width), np.nan)
-    # Picks on channels with no trace in the stream at all (stations not
+    # Picks on channels with no record in the waveforms (stations not
     # downloaded), counted apart in the warning.
     absent = np.zeros(len(used), dtype=bool)
     for row, (pick, components) in enumerate(zip(nslc, letters, strict=True)):
@@ -443,16 +442,7 @@ def correlation_differential_times(
     at_1 = np.searchsorted(used, links.pick_1)
     at_2 = np.searchsorted(used, links.pick_2)
     data, rates, pairs = _common_rates(
-        lanes.take(kept),
-        picks["time"].to_numpy(dtype="datetime64[ns]").astype(np.int64),
-        (
-            trace[at_1],
-            index[at_1],
-            trace[at_2],
-            index[at_2],
-            links.pick_1,
-            links.pick_2,
-        ),
+        lanes.take(kept), (trace[at_1], index[at_1], trace[at_2], index[at_2])
     )
     out = correlation_differential_times_arrays(
         data,
@@ -479,33 +469,25 @@ def correlation_differential_times(
     )
 
 
-def _common_rates(lanes: _lanes.Lanes, times: np.ndarray, pairs: tuple):
+def _common_rates(lanes: _lanes.Lanes, pairs: tuple):
     """
     The lanes' data and rates and the pairs' arrays with every pair of
     lanes at one sampling rate. ``pairs`` is ``(trace_1, index_1,
-    trace_2, index_2, pick_1, pick_2)``: the lanes and the picks' sample
-    positions (one column per component) and the picks (rows of
-    ``times``, ns). Where a pair's two rates differ, by more than their last
+    trace_2, index_2)``: the lanes and the picks' sample positions (one
+    column per component). Where a pair's two rates differ, by more than their last
     digits (`_lanes.same_rate()`), the faster lane is resampled to the slower
-    rate (`_at_rate()`) and the pick's sample found again in it; the resampled
+    rate (`_at_rate()`) and the pick's sample moved with it; the resampled
     samples follow those of the lanes in the data returned.
     """
     data = list(lanes.data)
     rates = _lanes.equal_rates(lanes.rate).tolist()
-    starts = lanes.start.tolist()
-    trace_1, index_1, trace_2, index_2, pick_1, pick_2 = pairs
-    trace_1, index_1, trace_2, index_2 = (
-        a.copy() for a in (trace_1, index_1, trace_2, index_2)
-    )
+    trace_1, index_1, trace_2, index_2 = (a.copy() for a in pairs)
     resampled: dict[tuple[int, float], int] = {}
     both = (trace_1 >= 0) & (trace_2 >= 0)
     for r, j in zip(*np.nonzero(both), strict=True):
         k1, k2 = int(trace_1[r, j]), int(trace_2[r, j])
         rate = min(rates[k1], rates[k2])
-        for k, trace, index, pick in (
-            (k1, trace_1, index_1, pick_1[r]),
-            (k2, trace_2, index_2, pick_2[r]),
-        ):
+        for k, trace, index in ((k1, trace_1, index_1), (k2, trace_2, index_2)):
             if rates[k] == rate:
                 continue
             if (k, rate) not in resampled:
@@ -513,7 +495,7 @@ def _common_rates(lanes: _lanes.Lanes, times: np.ndarray, pairs: tuple):
                 rates.append(rate)
                 resampled[k, rate] = len(data) - 1
             trace[r, j] = resampled[k, rate]
-            index[r, j] = (times[pick] - starts[k]) * rate / 1e9
+            index[r, j] *= rate / rates[k]
     return data, np.array(rates), (trace_1, index_1, trace_2, index_2)
 
 
@@ -544,7 +526,7 @@ def _at_rate(data: np.ndarray, rate: float, new_rate: float) -> np.ndarray:
 def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> None:
     """One `MissingWaveformWarning` counting the pairs not measured for
     lack of waveforms, by reason: the pairs with a pick on a channel with
-    no trace in the stream at all (``absent``, at ``stations``, NET.STA)
+    no record in the waveforms (``absent``, at ``stations``, NET.STA)
     apart from the other pairs of status 1."""
     counts = {code: int((status == code).sum()) for code in _MISSING}
     n_absent = int(np.count_nonzero(absent))
@@ -556,7 +538,7 @@ def _warn_missing(status: np.ndarray, absent: np.ndarray, stations: list) -> Non
     if n_absent:
         # Last: the station list ends the message.
         where = _warn.warning_message(
-            "without a trace of the picked channel in the stream",
+            "without any record of the channels in the waveforms",
             stations,
             noun="station(s)",
         )

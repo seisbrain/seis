@@ -581,7 +581,7 @@ def seismograms(
         the origin its moment tensor was computed at, else its reference
         origin, timed as
         [Conventions](../about/conventions.qmd#greens-functions) say.
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Anything `seis.core.stations.channel_table()` reads; one output per
         network and station, at its first channel's position.
     quantity : str, optional
@@ -1069,7 +1069,7 @@ def basis_seismograms(
         [Conventions](../about/conventions.qmd#greens-functions) say); or
         ``(latitude, longitude, depth)`` (degrees, m) with the origin time
         1970-01-01.
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         As `seismograms()`.
     elements : sequence of str, optional
         Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, QuakeML's r, t, p order) and

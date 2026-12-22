@@ -7,12 +7,13 @@
 //! spectrum is computed for the shapes (a "key": shapes, unit conversion
 //! and frequency grid), and each trace divides by its own scalar. The water
 //! level scales with the response, so this equals inverting the whole
-//! response (to rounding). Traces run in key order and an inverse spectrum
-//! is dropped after its last trace, so memory stays near one spectrum per
-//! thread however many distinct responses there are.
+//! response (to rounding). Traces may come in any order and more than once:
+//! the inverse spectra last used stay ([`KEPT_BYTES`]), with those of the
+//! stages behind the first one where several responses share them (one
+//! datalogger behind many sensors).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 
 use dasrust_core::kernels::sum::pairwise;
 use rayon::prelude::*;
@@ -23,12 +24,14 @@ use seis_waveform::window::cosine_taper_apply;
 use crate::error::{ResponseError, Result};
 use crate::grid::Grid;
 use crate::model::{C, Response};
-use crate::plan::{Options, plan};
+use crate::plan::{Options, Polynomial, plan};
 use crate::shape::cdiv;
-use crate::spectrum::{Diagnostics, Plans, product, span};
+use crate::spectrum::{Diagnostics, Plans, convert};
 
-/// Bytes of stage spectra kept for sharing between distinct responses.
-pub const SHAPE_CACHE_BYTES: usize = 1 << 30;
+/// Bytes of spectra and transforms that a removal holds between its traces:
+/// those of 90 responses for records of an hour at 100 Hz, or of one for a
+/// day.
+pub const KEPT_BYTES: usize = 1 << 29;
 
 /// The FFT buffers of the traces processed at the same time take at most
 /// about this many bytes (but at least two traces run at once). Long FFTs
@@ -158,11 +161,31 @@ struct Key {
     folded: Option<u64>,
 }
 
-/// An inverse spectrum while traces still need it.
-#[derive(Debug, Default)]
-struct Slot {
-    inverse: Option<Arc<Vec<C>>>,
-    remaining: usize,
+impl Key {
+    /// The first stage, which is the sensor, and those behind it.
+    fn split(&self) -> (&[usize], &[usize]) {
+        self.shapes.split_at(self.shapes.len().min(1))
+    }
+}
+
+/// A value that its first user makes and that lasts while anyone holds it.
+struct Lent<T>(Mutex<Weak<T>>);
+
+impl<T> Default for Lent<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T> Lent<T> {
+    fn get(&self, make: impl FnOnce() -> T) -> Arc<T> {
+        let mut lent = lock(&self.0);
+        lent.upgrade().unwrap_or_else(|| {
+            let made = Arc::new(make());
+            *lent = Arc::downgrade(&made);
+            made
+        })
+    }
 }
 
 /// FFT buffers of one trace at a time, reused by the next trace (large
@@ -177,24 +200,102 @@ struct Workspace {
 
 type Forward = Arc<dyn RealToComplex<f64>>;
 type Inverse = Arc<dyn ComplexToReal<f64>>;
+/// A spectrum and its place in [`Shared::spectra`].
+type Held = (usize, Arc<Vec<C>>);
+
+/// The frequencies of a transform.
+struct FftGrid {
+    delta: f64,
+    nfft: usize,
+    span: (f64, f64),
+}
+
+/// What the threads that process traces share (see [`Removal::shared`]).
+pub struct Shared {
+    /// The inverse spectrum of each key, then what several keys have in common
+    /// ([`Removal::common`]).
+    spectra: Vec<Lent<Vec<C>>>,
+    /// The spectra held for traces to come, by their places, the last used at
+    /// the end.
+    held: Mutex<Vec<Held>>,
+    /// The frequencies of each grid, held only while they are used: with
+    /// clocks that drift every file can have its own.
+    grids: Vec<Lent<Grid<'static>>>,
+    /// The transforms of each length in use, planned for its first trace.
+    ffts: Mutex<HashMap<usize, (Forward, Inverse)>>,
+    /// Idle workspaces (at most one per thread that processed a trace).
+    workspaces: Mutex<Vec<Workspace>>,
+    /// Bounds the traces processed at once ([`CONCURRENT_FFT_BYTES`]).
+    permits: Permits,
+}
+
+impl Shared {
+    /// For so many spectra on these grids.
+    fn new(spectra: usize, grids: &[FftGrid]) -> Self {
+        let largest = grids.iter().map(|grid| grid.nfft).max().unwrap_or(0);
+        let concurrent = (CONCURRENT_FFT_BYTES / fft_bytes(largest).max(1)).max(2);
+        Self {
+            spectra: (0..spectra).map(|_| Lent::default()).collect(),
+            held: Mutex::default(),
+            grids: grids.iter().map(|_| Lent::default()).collect(),
+            ffts: Mutex::default(),
+            workspaces: Mutex::default(),
+            permits: Permits::new(concurrent),
+        }
+    }
+
+    /// The transforms of `nfft` points.
+    fn transforms(&self, nfft: usize) -> (Forward, Inverse) {
+        let mut ffts = lock(&self.ffts);
+        let planned = ffts.entry(nfft).or_insert_with(|| {
+            let mut planner = RealFftPlanner::<f64>::new();
+            let forward = planner.plan_fft_forward(nfft);
+            (forward, planner.plan_fft_inverse(nfft))
+        });
+        planned.clone()
+    }
+
+    /// Holds a spectrum as the last used.
+    fn hold(&self, place: usize, spectrum: Arc<Vec<C>>) {
+        let mut held = lock(&self.held);
+        held.retain(|&(other, _)| other != place);
+        held.push((place, spectrum));
+    }
+}
+
+/// What removes the response from a trace.
+enum Work {
+    /// The inverse spectrum of this key, times a factor.
+    Spectrum { key: usize, multiplier: f64 },
+    /// A polynomial of the samples themselves: no mean is subtracted, and
+    /// nothing is tapered or filtered.
+    Polynomial(Arc<Polynomial>),
+}
+
+/// How the traces of one response are processed.
+#[derive(Clone)]
+enum Way {
+    /// By the plan of this index.
+    Plan(usize),
+    Polynomial(Arc<Polynomial>),
+}
 
 /// A prepared ``remove_response`` of many traces.
 pub struct Removal {
     opts: RemoveOptions,
     plans: Plans,
-    grids: Vec<(Grid<'static>, usize)>,
+    grids: Vec<FftGrid>,
     keys: Vec<Key>,
-    trace_key: Vec<usize>,
-    multiplier: Vec<f64>,
-    slots: Vec<Mutex<Slot>>,
-    /// Shared stage spectra, by (shape, grid).
-    cached: HashMap<(usize, usize), Arc<Vec<C>>>,
-    ffts: HashMap<usize, (Forward, Inverse)>,
+    /// The place in [`Shared::spectra`] of what is behind the first stage of
+    /// each key, where several keys share it.
+    common: Vec<Option<usize>>,
+    work: Vec<Work>,
     diagnostics: Vec<Diagnostics>,
-    /// Idle workspaces (at most one per thread that processed a trace).
-    workspaces: Mutex<Vec<Workspace>>,
-    /// Bounds the traces processed at once ([`CONCURRENT_FFT_BYTES`]).
-    permits: Permits,
+    /// See [`KEPT_BYTES`]; the inverse spectrum last used stays whatever it
+    /// takes, with what it has in common with others.
+    budget: usize,
+    /// With the process that made it (see [`Removal::shared`]).
+    shared: Mutex<(u32, Arc<Shared>)>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -263,11 +364,10 @@ impl Removal {
     pub fn new(responses: &[Response], traces: &[TraceSpec], opts: &RemoveOptions) -> Result<Self> {
         opts.validate()?;
         let mut grid_index: HashMap<(usize, u64), usize> = HashMap::new();
-        let mut grids: Vec<(Grid<'static>, usize)> = Vec::new();
+        let mut grids: Vec<FftGrid> = Vec::new();
         let mut trace_grid = Vec::with_capacity(traces.len());
-        let mut plan_of: Vec<Option<usize>> = vec![None; responses.len()];
+        let mut way_of: Vec<Option<Way>> = vec![None; responses.len()];
         let mut plans = Vec::new();
-        let mut plan_response = Vec::new();
         for (t, spec) in traces.iter().enumerate() {
             let err = |m: String| ResponseError::Trace {
                 index: t,
@@ -288,32 +388,48 @@ impl Removal {
             let g = match grid_index.get(&(nfft, spec.delta.to_bits())) {
                 Some(&g) => g,
                 None => {
-                    let grid = Grid::fft(spec.delta, nfft).map_err(|e| err(e.message().into()))?;
-                    grids.push((grid, nfft));
+                    let span = Grid::fft_span(spec.delta, nfft);
+                    grids.push(FftGrid {
+                        delta: spec.delta,
+                        nfft,
+                        span: span.map_err(|e| err(e.message().into()))?,
+                    });
                     grid_index.insert((nfft, spec.delta.to_bits()), grids.len() - 1);
                     grids.len() - 1
                 }
             };
             trace_grid.push(g);
-            if plan_of[spec.response].is_none() {
-                let p = plan(&responses[spec.response], &opts.eval)
-                    .map_err(|e| err(e.message().into()))?;
-                plans.push(p);
-                plan_response.push(spec.response);
-                plan_of[spec.response] = Some(plans.len() - 1);
+            if way_of[spec.response].is_none() {
+                let response = &responses[spec.response];
+                let way = Polynomial::of(response, &opts.eval).and_then(|p| match p {
+                    Some(polynomial) => Ok(Way::Polynomial(Arc::new(polynomial))),
+                    None => {
+                        plans.push(plan(response, &opts.eval)?);
+                        Ok(Way::Plan(plans.len() - 1))
+                    }
+                });
+                way_of[spec.response] = Some(way.map_err(|e| err(e.message().into()))?);
             }
         }
         let plans = Plans::from_plans(plans);
         let mut key_index: HashMap<Key, usize> = HashMap::new();
         let mut keys = Vec::new();
-        let mut trace_key = Vec::with_capacity(traces.len());
-        let mut multiplier = Vec::with_capacity(traces.len());
+        let mut work = Vec::with_capacity(traces.len());
         let mut diagnostics = Vec::with_capacity(traces.len());
-        let spans: Vec<(f64, f64)> = grids.iter().map(|(g, _)| span(g.frequencies())).collect();
         for (t, spec) in traces.iter().enumerate() {
-            let p = plan_of[spec.response].expect("planned above");
+            let p = match way_of[spec.response].clone().expect("planned above") {
+                Way::Plan(p) => p,
+                Way::Polynomial(polynomial) => {
+                    diagnostics.push(Diagnostics {
+                        sensitivity_mismatch: polynomial.sensitivity_mismatch,
+                        ..Diagnostics::default()
+                    });
+                    work.push(Work::Polynomial(polynomial));
+                    continue;
+                }
+            };
             let plan = &plans.plans[p];
-            let nfft = grids[trace_grid[t]].1 as f64;
+            let nfft = grids[trace_grid[t]].nfft as f64;
             let divisible = plan.scalar.is_finite() && plan.scalar != 0.0;
             let key = Key {
                 shapes: plans.shape_ids[p].clone(),
@@ -325,60 +441,40 @@ impl Removal {
                 keys.push(key);
                 keys.len() - 1
             });
-            trace_key.push(k);
-            multiplier.push(if divisible {
-                1.0 / plan.scalar / nfft
-            } else {
-                1.0 / nfft
+            let scalar = if divisible { plan.scalar } else { 1.0 };
+            work.push(Work::Spectrum {
+                key: k,
+                multiplier: 1.0 / scalar / nfft,
             });
             diagnostics.push(Diagnostics::of(
                 plan,
                 &plans.shapes_of(p),
-                spans[trace_grid[t]],
+                grids[trace_grid[t]].span,
             ));
         }
-        let mut slots: Vec<Mutex<Slot>> = keys.iter().map(|_| Mutex::default()).collect();
-        for &k in &trace_key {
-            slots[k]
-                .get_mut()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remaining += 1;
+        let mut users: HashMap<(&[usize], usize), Vec<usize>> = HashMap::new();
+        for (k, key) in keys.iter().enumerate() {
+            users.entry((key.split().1, key.grid)).or_default().push(k);
         }
-        let largest = grids.iter().map(|(_, nfft)| *nfft).max().unwrap_or(0);
-        let concurrent = (CONCURRENT_FFT_BYTES / fft_bytes(largest).max(1)).max(2);
-        let mut planner = RealFftPlanner::<f64>::new();
-        let mut ffts = HashMap::new();
-        for (_, nfft) in &grids {
-            ffts.entry(*nfft).or_insert_with(|| {
-                (
-                    planner.plan_fft_forward(*nfft),
-                    planner.plan_fft_inverse(*nfft),
-                )
-            });
+        let (mut common, mut spectra) = (vec![None; keys.len()], keys.len());
+        for ((rest, _), of) in users {
+            if of.len() > 1 && !rest.is_empty() {
+                of.iter().for_each(|&k| common[k] = Some(spectra));
+                spectra += 1;
+            }
         }
+        let shared = Shared::new(spectra, &grids);
         Ok(Self {
             opts: *opts,
             plans,
             grids,
             keys,
-            trace_key,
-            multiplier,
-            slots,
-            cached: HashMap::new(),
-            ffts,
+            common,
+            work,
             diagnostics,
-            workspaces: Mutex::default(),
-            permits: Permits::new(concurrent),
+            budget: KEPT_BYTES,
+            shared: Mutex::new((std::process::id(), Arc::new(shared))),
         })
-    }
-
-    /// The order to process traces in (by inverse spectrum), so that each
-    /// spectrum is needed by one stretch of traces.
-    #[must_use]
-    pub fn order(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.trace_key.len()).collect();
-        order.sort_by_key(|&t| self.trace_key[t]);
-        order
     }
 
     /// The diagnostics of each trace's response on its grid.
@@ -387,105 +483,111 @@ impl Removal {
         &self.diagnostics
     }
 
-    /// Evaluates the stage spectra worth sharing: all of them when they fit
-    /// in [`SHAPE_CACHE_BYTES`], else those used by several inverse
-    /// spectra (in order, while they fit). With `parallel`, in the current
-    /// rayon pool.
-    pub fn precompute(&mut self, parallel: bool) {
-        self.precompute_within(parallel, SHAPE_CACHE_BYTES);
-    }
-
-    /// [`Removal::precompute`] within `budget` bytes.
-    fn precompute_within(&mut self, parallel: bool, budget: usize) {
-        let mut uses: HashMap<(usize, usize), usize> = HashMap::new();
-        let mut pairs = Vec::new();
-        for key in &self.keys {
-            for &s in &key.shapes {
-                let n = uses.entry((s, key.grid)).or_insert(0);
-                if *n == 0 {
-                    pairs.push((s, key.grid));
-                }
-                *n += 1;
-            }
+    /// What the threads of this process share. A forked child makes its own:
+    /// it has none of the threads that hold the locks and permits of its
+    /// parent, so it would wait forever. Python calls this before it lets go
+    /// of its interpreter lock, which a thread that forks holds: so no fork
+    /// finds the lock in here taken.
+    pub fn shared(&self) -> Arc<Shared> {
+        let mut made = lock(&self.shared);
+        let process = std::process::id();
+        if made.0 != process {
+            let own = Shared::new(made.1.spectra.len(), &self.grids);
+            // (what was inherited goes, unless a thread of the parent was using
+            // it: that thread's own Arc then stays for good)
+            *made = (process, Arc::new(own));
         }
-        let bytes = |&(_, g): &(usize, usize)| self.grids[g].0.len() * size_of::<C>();
-        let total: usize = pairs.iter().map(bytes).sum();
-        if total > budget {
-            let mut budget = budget;
-            pairs.retain(|p| {
-                let b = bytes(p);
-                let keep = uses[p] > 1 && b <= budget;
-                if keep {
-                    budget -= b;
-                }
-                keep
-            });
-        }
-        let eval = |&(s, g): &(usize, usize)| {
-            ((s, g), Arc::new(self.plans.shapes[s].on(&self.grids[g].0)))
-        };
-        self.cached = if parallel {
-            pairs.par_iter().map(eval).collect()
-        } else {
-            pairs.iter().map(eval).collect()
-        };
+        Arc::clone(&made.1)
     }
 
     /// The inverse spectrum of key `k`, computed on first use.
-    fn inverse(&self, k: usize) -> Arc<Vec<C>> {
-        let mut slot = lock(&self.slots[k]);
-        if let Some(inv) = &slot.inverse {
-            return Arc::clone(inv);
-        }
-        let key = &self.keys[k];
-        let grid = &self.grids[key.grid].0;
-        let owned: Vec<Arc<Vec<C>>> = key
-            .shapes
-            .iter()
-            .map(|&s| {
-                self.cached
-                    .get(&(s, key.grid))
-                    .cloned()
-                    .unwrap_or_else(|| Arc::new(self.plans.shapes[s].on(grid)))
-            })
-            .collect();
-        let parts: Vec<&[C]> = owned.iter().map(|v| v.as_slice()).collect();
-        let scalar = key.folded.map_or(1.0, f64::from_bits);
-        let mut h = product(&parts, scalar, key.power, grid);
-        invert(&mut h, self.opts.water_level);
-        if let Some(limits) = self.opts.pre_filt {
-            for (z, &f) in h.iter_mut().zip(grid.frequencies()) {
-                *z *= sac_taper(f, limits);
+    fn inverse(&self, shared: &Shared, k: usize) -> Arc<Vec<C>> {
+        shared.spectra[k].get(|| {
+            let key = &self.keys[k];
+            let FftGrid { delta, nfft, .. } = self.grids[key.grid];
+            let fft = || Grid::fft(delta, nfft).expect("checked when planned");
+            let grid = &*shared.grids[key.grid].get(fft);
+            let multiply = |h: &mut Vec<C>, stages: &[usize]| {
+                for &s in stages {
+                    let stage = self.plans.shapes[s].on(grid);
+                    h.iter_mut().zip(&stage).for_each(|(z, v)| *z *= v);
+                }
+            };
+            // (the first stage comes last, whether others share the rest or not:
+            // the order of the products changes their last bits)
+            let (first, rest) = key.split();
+            let behind = || {
+                let mut h = vec![C::new(1.0, 0.0); grid.len()];
+                multiply(&mut h, rest);
+                h
+            };
+            let mut h = match self.common[k] {
+                None => behind(),
+                Some(place) => {
+                    let common = shared.spectra[place].get(behind);
+                    shared.hold(place, Arc::clone(&common));
+                    common.to_vec()
+                }
+            };
+            multiply(&mut h, first);
+            if let Some(scalar) = key.folded {
+                h.iter_mut().for_each(|z| *z *= f64::from_bits(scalar));
             }
-        }
-        let inv = Arc::new(h);
-        slot.inverse = Some(Arc::clone(&inv));
-        inv
+            convert(&mut h, grid.frequencies(), key.power);
+            invert(&mut h, self.opts.water_level);
+            if let Some(limits) = self.opts.pre_filt {
+                for (z, &f) in h.iter_mut().zip(grid.frequencies()) {
+                    *z *= sac_taper(f, limits);
+                }
+            }
+            h
+        })
     }
 
-    /// Releases trace's use of key `k`; the last use drops the spectrum.
-    fn release(&self, k: usize) {
-        let mut slot = lock(&self.slots[k]);
-        slot.remaining = slot.remaining.saturating_sub(1);
-        if slot.remaining == 0 {
-            slot.inverse = None;
+    /// Holds the inverse spectrum of key `k` for traces to come, and lets go
+    /// of those used the longest ago, past what is kept.
+    fn keep(&self, shared: &Shared, k: usize, inverse: Arc<Vec<C>>) {
+        shared.hold(k, inverse);
+        let mut held = lock(&shared.held);
+        // (what it has in common with others is used with each of them)
+        let common = held.iter().position(|&(p, _)| Some(p) == self.common[k]);
+        if let Some(i) = common {
+            held[i..].rotate_left(1);
         }
+        let least = 1 + usize::from(common.is_some());
+        let mut ffts = lock(&shared.ffts);
+        let mut gone = 0;
+        while held.len() - gone > least {
+            let spectra: usize = held[gone..].iter().map(|(_, s)| s.len()).sum();
+            // (the transforms of a length take as much as three spectra)
+            let transforms: usize = ffts.keys().map(|nfft| 3 * (nfft / 2 + 1)).sum();
+            if size_of::<C>() * (spectra + transforms) <= self.budget {
+                break;
+            }
+            gone += 1;
+            let left = &held[gone..];
+            ffts.retain(|nfft, _| left.iter().any(|(_, s)| s.len() == nfft / 2 + 1));
+        }
+        held.drain(..gone);
     }
 
     /// Removes the response from trace `t`, whose float64 samples `data`
     /// (as many as the trace's `npts`) are replaced by the result.
-    pub fn process(&self, t: usize, data: &mut [f64]) {
-        let k = self.trace_key[t];
-        let (grid, nfft) = &self.grids[self.keys[k].grid];
+    pub fn process(&self, shared: &Shared, t: usize, data: &mut [f64]) {
+        let (k, mult) = match &self.work[t] {
+            Work::Spectrum { key, multiplier } => (*key, *multiplier),
+            Work::Polynomial(polynomial) => return polynomial.apply(data),
+        };
+        let nfft = self.grids[self.keys[k].grid].nfft;
         let n = data.len();
         assert!(
-            n > 0 && npts_to_nfft(n) == Some(*nfft),
+            n > 0 && npts_to_nfft(n) == Some(nfft),
             "trace {t} has another length"
         );
         // Nothing from here to the release may use rayon: a thread waiting
         // in a rayon join could steal another trace and block on a permit.
-        self.permits.acquire();
-        let inv = self.inverse(k);
+        shared.permits.acquire();
+        let inv = self.inverse(shared, k);
         if self.opts.zero_mean {
             let m = pairwise(data) / n as f64;
             data.iter_mut().for_each(|x| *x -= m);
@@ -493,34 +595,32 @@ impl Removal {
         if self.opts.taper {
             cosine_taper_apply(data, self.opts.taper_fraction, false, true);
         }
-        let (forward, backward) = &self.ffts[nfft];
-        let mut ws = lock(&self.workspaces).pop().unwrap_or_default();
+        let (forward, backward) = shared.transforms(nfft);
+        let mut ws = lock(&shared.workspaces).pop().unwrap_or_default();
         let Workspace { buf, spec, scratch } = &mut ws;
         buf.clear();
         buf.extend_from_slice(data);
-        buf.resize(*nfft, 0.0);
+        buf.resize(nfft, 0.0);
         spec.resize(nfft / 2 + 1, C::new(0.0, 0.0));
         let scratch_len = forward.get_scratch_len().max(backward.get_scratch_len());
         scratch.resize(scratch_len, C::new(0.0, 0.0));
         forward
             .process_with_scratch(buf, spec, &mut scratch[..forward.get_scratch_len()])
             .expect("buffer lengths from the plan");
-        let mult = self.multiplier[t];
         for (z, v) in spec.iter_mut().zip(inv.iter()) {
             *z = *z * v * mult;
         }
-        debug_assert_eq!(spec.len(), grid.len());
+        debug_assert_eq!(spec.len(), inv.len());
         let last = spec.len() - 1;
         spec[last] = C::new(spec[last].norm(), 0.0);
         spec[0].im = 0.0;
-        drop(inv);
-        self.release(k);
+        self.keep(shared, k, inv);
         backward
             .process_with_scratch(spec, buf, &mut scratch[..backward.get_scratch_len()])
             .expect("buffer lengths from the plan, zero imaginary ends");
         data.copy_from_slice(&buf[..n]);
-        lock(&self.workspaces).push(ws);
-        self.permits.release();
+        lock(&shared.workspaces).push(ws);
+        shared.permits.release();
     }
 }
 
@@ -538,20 +638,13 @@ pub fn remove_response(
             "the data do not match the trace specifications",
         ));
     }
-    let mut removal = Removal::new(responses, traces, opts)?;
-    removal.precompute(parallel);
-    let mut work: Vec<(usize, &mut Vec<f64>)> = data.iter_mut().enumerate().collect();
-    let order = removal.order();
-    let mut ordered: Vec<Option<(usize, &mut Vec<f64>)>> = work.drain(..).map(Some).collect();
-    let mut queue: Vec<(usize, &mut Vec<f64>)> = order
-        .iter()
-        .map(|&t| ordered[t].take().expect("each trace once"))
-        .collect();
-    let run = |(t, d): &mut (usize, &mut Vec<f64>)| removal.process(*t, d);
+    let removal = Removal::new(responses, traces, opts)?;
+    let shared = removal.shared();
+    let run = |(t, d): (usize, &mut Vec<f64>)| removal.process(&shared, t, d);
     if parallel {
-        queue.par_iter_mut().for_each(run);
+        data.par_iter_mut().enumerate().for_each(run);
     } else {
-        queue.iter_mut().for_each(run);
+        data.iter_mut().enumerate().for_each(run);
     }
     Ok(removal.diagnostics().to_vec())
 }
@@ -601,6 +694,7 @@ mod tests {
                 value: gain,
                 frequency: 1.0,
             }),
+            polynomial: vec![],
         }
     }
 
@@ -781,15 +875,24 @@ mod tests {
         }
     }
 
+    /// The places of the spectra held, the last used at the end.
+    fn held(r: &Removal) -> Vec<usize> {
+        lock(&r.shared().held).iter().map(|&(p, _)| p).collect()
+    }
+
     #[test]
-    fn inverse_spectra_are_shared_and_released() {
-        // Two calibrations of one instrument share the inverse spectrum.
+    fn spectra_are_shared() {
+        // Two calibrations of one instrument, another sensor on its
+        // datalogger, and one that has nothing in common with them.
+        let mut other = response(700.0, 0.1);
+        other.stages[1] = fir(2, 32);
         let responses = vec![
             response(1500.0, 1.0),
             response(1600.0, 1.0),
             response(800.0, 0.2),
+            other,
         ];
-        let traces: Vec<TraceSpec> = [2, 0, 1, 2]
+        let traces: Vec<TraceSpec> = [2, 0, 1, 2, 3]
             .iter()
             .map(|&response| TraceSpec {
                 response,
@@ -797,34 +900,106 @@ mod tests {
                 delta: 0.01,
             })
             .collect();
-        let mut r = Removal::new(&responses, &traces, &RemoveOptions::default()).unwrap();
-        assert_eq!(r.keys.len(), 2);
-        assert_eq!(r.trace_key, vec![0, 1, 1, 0]);
-        assert_eq!(r.order(), vec![0, 3, 1, 2]);
-        r.precompute(false);
-        // Three distinct stage spectra on one grid: sensor, sensor, FIR.
-        assert_eq!(r.cached.len(), 3);
-        for t in r.order() {
+        let o = RemoveOptions::default();
+        let r = Removal::new(&responses, &traces, &o).unwrap();
+        let key = |w: &Work| match w {
+            Work::Spectrum { key, .. } => Some(*key),
+            Work::Polynomial(_) => None,
+        };
+        let of: Vec<_> = r.work.iter().filter_map(key).collect();
+        assert_eq!(of, vec![0, 1, 1, 0, 2]);
+        assert_eq!(r.common, [Some(3), Some(3), None]);
+        let mut made = vec![];
+        for (t, want) in [
+            (0, vec![0, 3]),
+            (2, vec![0, 1, 3]),
+            (1, vec![0, 1, 3]),
+            (4, vec![0, 1, 3, 2]),
+            (3, vec![1, 2, 0, 3]),
+        ] {
             let mut d = data(100, t as u64);
-            r.process(t, &mut d);
+            let mut alone = vec![d.clone()];
+            r.process(&r.shared(), t, &mut d);
+            remove_response(&responses, &traces[t..=t], &mut alone, &o, false).unwrap();
+            assert_eq!(d, alone[0], "trace {t}");
+            assert_eq!(held(&r), want, "trace {t}");
+            // (computed once, for the first trace)
+            made.push(r.shared().spectra[3].get(|| unreachable!()).as_ptr());
         }
-        assert!(r.slots.iter().all(|s| lock(s).inverse.is_none()));
-        // Processing again recomputes the released spectrum.
-        let mut d = data(100, 9);
-        r.process(0, &mut d);
-        // Within a small budget only the shared FIR spectrum is kept.
-        let m = r.grids[0].0.len() * size_of::<C>();
-        r.precompute_within(false, m);
-        assert_eq!(r.cached.len(), 1);
-        r.precompute_within(true, 0);
-        assert!(r.cached.is_empty());
-        // Uncached shapes are evaluated when needed, to the same result.
-        let mut a = data(100, 4);
-        let mut b = a.clone();
-        r.process(1, &mut a);
-        r.precompute(false);
-        r.process(1, &mut b);
-        assert_eq!(a, b);
+        assert!(made.iter().all(|&at| at == made[0]));
+        // The frequencies are not kept.
+        let in_use = |grid: &Lent<_>| lock(&grid.0).strong_count() > 0;
+        assert!(!r.shared().grids.iter().any(in_use));
+    }
+
+    #[test]
+    fn the_spectra_last_used_are_held() {
+        let responses = vec![
+            response(1500.0, 1.0),
+            response(800.0, 0.2),
+            response(700.0, 0.1),
+        ];
+        let traces: Vec<TraceSpec> = [0, 1, 2, 0]
+            .iter()
+            .zip([100, 100, 300, 300])
+            .map(|(&response, npts)| TraceSpec {
+                response,
+                npts,
+                delta: 0.01,
+            })
+            .collect();
+        let o = RemoveOptions::default();
+        let base: Vec<Vec<f64>> = (traces.iter().zip(0..))
+            .map(|(s, seed)| data(s.npts, seed))
+            .collect();
+        let mut once = base.clone();
+        remove_response(&responses, &traces, &mut once, &o, false).unwrap();
+        // Of 100 samples two inverse spectra, what they share and the
+        // transforms, which take three; and of 300.
+        for (budget, left, lengths) in [(0, 2, 1), (6 * 16 * 101, 3, 1), (1 << 20, 6, 2)] {
+            let mut r = Removal::new(&responses, &traces, &o).unwrap();
+            r.budget = budget;
+            for t in [2, 3, 0, 1, 1, 3, 2, 0, 1] {
+                let mut d = base[t].clone();
+                r.process(&r.shared(), t, &mut d);
+                assert_eq!(d, once[t], "trace {t}, {budget} bytes");
+                let Work::Spectrum { key, .. } = r.work[t] else {
+                    panic!("no spectrum");
+                };
+                let places = held(&r);
+                assert_eq!(places[places.len() - 2..], [key, r.common[key].unwrap()]);
+            }
+            assert_eq!(held(&r).len(), left, "{budget} bytes");
+            assert_eq!(lock(&r.shared().ffts).len(), lengths);
+        }
+    }
+
+    /// As a child that is forked while threads of its parent are at work: it
+    /// inherits what they hold, but not them.
+    #[test]
+    fn another_process_does_not_wait_for_threads_of_this_one() {
+        let responses = [response(1500.0, 1.0)];
+        let trace = [TraceSpec {
+            response: 0,
+            npts: 100,
+            delta: 0.01,
+        }];
+        let r = Removal::new(&responses, &trace, &RemoveOptions::default()).unwrap();
+        let mut once = data(100, 1);
+        r.process(&r.shared(), 0, &mut once);
+        // What no thread is using is not kept beside the child's own.
+        let idle = Arc::downgrade(&r.shared());
+        lock(&r.shared).0 += 1;
+        drop(r.shared());
+        assert!(idle.upgrade().is_none());
+        let parent = r.shared();
+        let _spectrum = lock(&parent.spectra[0].0);
+        let _transforms = lock(&parent.ffts);
+        *lock(&parent.permits.free) = 0;
+        lock(&r.shared).0 += 1;
+        let mut d = data(100, 1);
+        r.process(&r.shared(), 0, &mut d);
+        assert_eq!(d, once);
     }
 
     #[test]
@@ -838,6 +1013,7 @@ mod tests {
         let zero_gain = vec![Response {
             stages: vec![sensor(0.0, 1.0)],
             sensitivity: None,
+            polynomial: vec![],
         }];
         let mut d = vec![data(64, 1)];
         let opts = RemoveOptions::default();
@@ -853,6 +1029,7 @@ mod tests {
         let zero = vec![Response {
             stages: vec![st],
             sensitivity: None,
+            polynomial: vec![],
         }];
         remove_response(&zero, &traces, &mut d, &opts, false).unwrap();
         assert!(d[0].iter().all(|&v| v == 0.0));
@@ -987,7 +1164,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            *lock(&r.permits.free),
+            *lock(&r.shared().permits.free),
             CONCURRENT_FFT_BYTES / fft_bytes(200)
         );
         let long = [TraceSpec {
@@ -996,9 +1173,9 @@ mod tests {
             delta: 0.01,
         }];
         let r = Removal::new(&responses, &long, &o).unwrap();
-        assert_eq!(*lock(&r.permits.free), 2);
+        assert_eq!(*lock(&r.shared().permits.free), 2);
         let none = Removal::new(&responses, &[], &o).unwrap();
-        assert_eq!(*lock(&none.permits.free), CONCURRENT_FFT_BYTES);
+        assert_eq!(*lock(&none.shared().permits.free), CONCURRENT_FFT_BYTES);
         // Permits block until released.
         let p = Arc::new(Permits::new(1));
         p.acquire();
@@ -1011,5 +1188,44 @@ mod tests {
         p.release();
         waiter.join().unwrap();
         assert_eq!(*lock(&p.free), 1);
+    }
+
+    /// Traces of polynomial responses among others: each is processed as it is
+    /// alone, whatever the options for the spectra say.
+    #[test]
+    fn polynomials_beside_spectra() {
+        let sensor = Filter::Polynomial {
+            coefficients: vec![3.0, 0.5],
+        };
+        let barometer = Response {
+            stages: vec![Stage::new(1, sensor)],
+            sensitivity: None,
+            polynomial: vec![],
+        };
+        let responses = [response(1500.0, 0.1), barometer];
+        let specs: Vec<TraceSpec> = [1, 0, 1, 0]
+            .map(|response| TraceSpec {
+                response,
+                npts: 300,
+                delta: 0.01,
+            })
+            .to_vec();
+        let raw: Vec<Vec<f64>> = (0..4).map(|k| data(300, k)).collect();
+        let opts = RemoveOptions::default();
+        for parallel in [false, true] {
+            let mut d = raw.clone();
+            let seen = remove_response(&responses, &specs, &mut d, &opts, parallel).unwrap();
+            let moves: Vec<bool> = seen.iter().map(|d| d.ground_motion).collect();
+            assert_eq!(moves, [false, true, false, true]);
+            for k in 0..4 {
+                let mut alone = vec![raw[k].clone()];
+                remove_response(&responses, &specs[k..=k], &mut alone, &opts, false).unwrap();
+                assert_eq!(d[k], alone[0]);
+            }
+            let want: Vec<f64> = raw[2].iter().map(|x| 3.0 + 0.5 * x).collect();
+            for (got, want) in d[2].iter().zip(&want) {
+                assert!((got - want).abs() <= 1e-12 * want.abs());
+            }
+        }
     }
 }

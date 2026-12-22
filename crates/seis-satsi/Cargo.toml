@@ -1,0 +1,21 @@
+[package]
+name = "seis-satsi"
+description = "SATSI stress inversion: the stress tensor of a group of focal mechanisms, with bootstrap uncertainties and the choice between the nodal planes by fault instability"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-check = { path = "../seis-check" }
+seis-core = { path = "../seis-core" }
+seis-source = { path = "../seis-source" }
+nalgebra = { version = "0.33", default-features = false, features = ["std"] }
+ndarray.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+proptest.workspace = true

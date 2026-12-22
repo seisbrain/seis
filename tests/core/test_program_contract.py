@@ -163,6 +163,9 @@ _GROWCLUST = dict(hshiftmax=10.0, vshiftmax=10.0)
 #: Coarse travel-time and search grids, for speed.
 _NONLINLOC = dict(grid_spacing=1000.0, search_spacing=2000.0)
 
+#: What a 1D velocity model may have besides ``vp`` and ``vs``.
+_MORE = dict(density=2700.0, qp=200.0, qs=100.0)
+
 #: The pick table of ``associate`` is not a catalog.
 _PICK_TABLE = "associate takes a pick table, not a catalog"
 
@@ -265,7 +268,10 @@ PROGRAMS = {
 
 #: The program packages whose docstrings are checked: the registry's and
 #: those without a catalog.
-DOC_PACKAGES = sorted({p.package for p in PROGRAMS.values()} | {"seis.pick"})
+DOC_PACKAGES = sorted(
+    {p.package for p in PROGRAMS.values()}
+    | {"seis.catalog", "seis.pick", "seis.source.satsi"}
+)
 
 
 def skip_unless_applies(p: Program, item: str) -> None:
@@ -380,6 +386,19 @@ def test_input_is_unchanged(prog, kind):
     assert result is not given
     _assert_equal_input(given, before)
     assert pickle.dumps(given) == pickled
+
+
+def test_a_model_may_have_density_and_quality_factors(prog):
+    """A program of ``vp`` and ``vs`` leaves the model's other columns alone."""
+    data = prog.data()
+    if not hasattr(data, "model"):
+        pytest.skip("its registry row has no velocity model")
+    model = data.model.assign(
+        {n: ("depth", np.full(data.model.sizes["depth"], v)) for n, v in _MORE.items()}
+    )
+    more = prog._replace(data=lambda: SimpleNamespace(**vars(data) | {"model": model}))
+    want = prog.summary(prog.run(data.input))
+    assert_same_summary(prog.summary(more.run(data.input)), want)
 
 
 def test_inplace_is_gone(prog):

@@ -2,7 +2,7 @@
 # only the agent instructions (AGENTS.md); release.yaml calls it before
 # publishing, so a release ships the wheels tested here.
 #
-# - lint: ruff, ty, rustfmt, clippy.
+# - lint: ruff, ty, rustfmt, clippy, and a check that the fuzz targets compile.
 # - coverage: Python and Rust line coverage with floors.
 #   The coverage of seis-qseis and seis-hspec96 is in slow_tests.yaml; the
 #   rust job runs their own tests here.
@@ -87,6 +87,14 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The fuzz crates are not in the workspace: nothing else compiles them.
+      # Its lock file keeps what they share with it at the versions tested here.
+      - name: fuzz targets compile
+        run: |
+          for crate in fuzz/*/Cargo.toml; do
+            cp Cargo.lock "$(dirname "$crate")"
+            cargo check --manifest-path "$crate" --target-dir target
+          done
       - name: Third-party notices are up to date
         run: python3 scripts/third_party_notices.py --check
       # ty resolves imports against an environment with seis's dependencies.
@@ -317,14 +325,22 @@ jobs:
         python: ["3.15"]
     # Only a smoke test: tables, obspy and blosc2 publish no musllinux wheels,
     # so the full suite would build them (and HDF5) from source.
+    env:
+      IMAGE: public.ecr.aws/docker/library/python:${{ matrix.python }}-alpine
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wheels-musllinux-x86_64
           path: dist
+      # The server refuses a download at times ("toomanyrequests").
+      - name: Download the image, in up to five attempts
+        run: |
+          for pause in 15 30 60 120 0; do
+            docker pull "$IMAGE" && exit 0
+            sleep "$pause"
+          done
+          exit 1
       - name: Load the extension in Alpine and run parallel work
-        env:
-          IMAGE: public.ecr.aws/docker/library/python:${{ matrix.python }}-alpine
         run: |
           cat > smoke.py <<'EOF'
           import glob, importlib.util, os, sysconfig
@@ -335,8 +351,8 @@ jobs:
           m = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(m)
           z = np.zeros(1000)
-          normal, slip = m.common.sdr_to_vectors(z, np.full(1000, 45.0), z)
-          assert normal.shape == (1000, 3) and np.isfinite(normal).all()
+          axes = m.common.principal_axes(z, np.full(1000, 45.0), z)
+          assert axes.shape == (1000, 6) and np.isfinite(axes).all()
           print(path, sorted(n for n in dir(m) if not n.startswith("_")))
           EOF
           docker run --rm -v "$PWD:/work" -w /work "$IMAGE" sh -euc '

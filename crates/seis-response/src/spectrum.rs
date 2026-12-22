@@ -93,7 +93,7 @@ pub fn convert(h: &mut [C], frequencies: &[f64], power: i32) {
 }
 
 /// `prod(shapes) * (2 pi i f)^power` on `grid`, times `scalar`.
-pub fn product(shapes: &[&[C]], scalar: f64, power: i32, grid: &Grid<'_>) -> Vec<C> {
+fn product(shapes: &[&[C]], scalar: f64, power: i32, grid: &Grid<'_>) -> Vec<C> {
     let mut h = vec![C::new(scalar, 0.0); grid.len()];
     for s in shapes {
         for (z, v) in h.iter_mut().zip(s.iter()) {
@@ -234,6 +234,7 @@ mod tests {
                 value: gain,
                 frequency: 1.0,
             }),
+            polynomial: vec![],
         }
     }
 
@@ -333,6 +334,7 @@ mod tests {
                 .with_gain(1.0, 1.0),
             ],
             sensitivity: None,
+            polynomial: vec![],
         };
         let opts = Options {
             output: Output::Default,

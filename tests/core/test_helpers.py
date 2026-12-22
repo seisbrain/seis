@@ -53,6 +53,26 @@ class TestSelect:
         empty = select.preferred_origins(T.to_tables({}))
         assert len(empty) == 0
 
+    def test_preferred_mechanisms(self):
+        mechanisms = pd.DataFrame(
+            {
+                "event_id": ["b", "a", "a", "b", "c", "c"],
+                "resource_id": ["b1", "a1", "a2", "b2", "c1", "c2"],
+            }
+        )
+        events = pd.DataFrame(
+            {
+                "event_id": ["a", "b", "c", "d"],
+                "preferred_focal_mechanism_id": ["a2", "", "b2", ""],
+            }
+        )
+        t = T.to_tables({"events": events, "focal_mechanisms": mechanisms})
+        best = select.preferred_mechanisms(t)
+        # Preferred when set, else the first listed (b2 is none of c's).
+        assert best["resource_id"].tolist() == ["a2", "b1", "c1"]
+        assert best.index.tolist() == ["a", "b", "c"]
+        assert len(select.preferred_mechanisms(T.to_tables({}))) == 0
+
     def test_phase_kind_and_polarity(self):
         kinds = select.phase_kind(["P", "Pg", "pP", "s", "Sn", "", None, "L", "PKP"])
         assert kinds.tolist() == ["P", "P", "", "S", "S", "", "", "", ""]

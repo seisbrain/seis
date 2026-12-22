@@ -12,6 +12,7 @@ name = "_seis"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+seis-catalog = { path = "../seis-catalog" }
 seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }
 seis-dvv = { path = "../seis-dvv" }
@@ -30,6 +31,7 @@ seis-octo = { path = "../seis-octo" }
 seis-real = { path = "../seis-real" }
 seis-quakeml = { path = "../seis-quakeml" }
 seis-response = { path = "../seis-response" }
+seis-satsi = { path = "../seis-satsi" }
 seis-source = { path = "../seis-source" }
 seis-stationxml = { path = "../seis-stationxml" }
 seis-taup = { path = "../seis-taup" }
@@ -43,8 +45,8 @@ arrow-schema = { version = "60.1", features = ["ffi"] }
 # Patches and spools (patch/): dasrust's Rust API, and its engine for the
 # coordinates the API does not reach yet. Both are pinned to one revision of
 # dasrust's main, newer than its release 0.0.1: the next release replaces it.
-dasrust = { git = "https://github.com/DASDAE/dasrust", rev = "826e44503bac65f7e9cd0b8e888b07400b3a5007" }
-dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "826e44503bac65f7e9cd0b8e888b07400b3a5007", default-features = false }
+dasrust = { git = "https://github.com/DASDAE/dasrust", rev = "de8bbeec27f2574bfae94a23b16e81177647c71d", features = ["index"] }
+dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "de8bbeec27f2574bfae94a23b16e81177647c71d", default-features = false }
 ndarray.workspace = true
 numpy = "0.30"
 pyo3 = { version = "0.30", features = ["abi3-py314"] }

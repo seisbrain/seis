@@ -20,7 +20,7 @@ from io_helpers import (
     stations,
     time_grid,
 )
-from obspy import Inventory, read_inventory
+from obspy import read_inventory
 
 import seis
 import seis.io as sio
@@ -77,6 +77,30 @@ def test_1d_velocity_model_round_trip(tmp_path, fmt):
     assert got.attrs["name"] == ("seis" if fmt in ("csv", "parquet") else "crust")
     if fmt in ("nc", "zarr"):  # read whole: the file is closed
         assert isinstance(got["vp"].variable._data, np.ndarray)
+
+
+@pytest.mark.parametrize(
+    "fmt", ["csv", "parquet", "nc", pytest.param("zarr", marks=needs_zarr)]
+)
+def test_1d_velocity_model_keeps_density_and_quality_factors(tmp_path, fmt):
+    model = model_1d().assign(
+        density=("depth", [2600.0, 2800.0, 3300.0]),
+        qs=("depth", [100.0, 200.0, np.inf]),
+    )
+    sio.write_velocity_model(model, tmp_path / f"model.{fmt}")
+    got = sio.read_velocity_model(tmp_path / f"model.{fmt}")
+    xr.testing.assert_equal(got, model)
+
+
+def test_a_table_of_layers_may_call_the_depth_top():
+    text = "top,vp,vs,density\n0,5000,2900,2600\n4000,6000,3500,2700\n"
+    got = sio.read_velocity_model(text=text, format="csv")
+    assert got["depth"].values.tolist() == [0.0, 4000.0]
+    assert got["density"].values.tolist() == [2600.0, 2700.0]
+    with pytest.raises(ValueError, match="density must be positive"):
+        sio.read_velocity_model(text=text.replace("2700", "0"), format="csv")
+    with pytest.raises(ValueError, match="depth or top, not both"):
+        sio.read_velocity_model(text=text.replace("density", "depth"), format="csv")
 
 
 def test_1d_velocity_models_are_written_as_float64(tmp_path):
@@ -359,7 +383,8 @@ def test_inventories_write_as_they_are(tmp_path, synthetic):
     sio.write_stations(inv, tmp_path / "inv.xml")
     got = sio.read_stations(tmp_path / "inv.xml")
     pd.testing.assert_frame_equal(got, channel_table(inv))
-    assert isinstance(seis.read_inventory(tmp_path / "inv.xml"), Inventory)
+    read = seis.read_inventory(tmp_path / "inv.xml")
+    assert read.to_obspy().networks == inv.networks
 
 
 def test_stationxml_errors(tmp_path):

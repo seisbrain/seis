@@ -76,6 +76,7 @@ pub(crate) fn give_back_memory() {
     }
 }
 
+mod catalog;
 mod common;
 mod dvv;
 mod greens;
@@ -94,6 +95,7 @@ mod qseis;
 mod quakeml;
 mod real;
 mod response;
+mod satsi;
 mod source;
 mod stationxml;
 mod taup;
@@ -121,6 +123,7 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(target_os = "linux")]
     limit_arena_reserve();
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    add_submodule(m, "catalog", catalog::register)?;
     add_submodule(m, "common", common::register)?;
     add_submodule(m, "dvv", dvv::register)?;
     add_submodule(m, "greens", greens::register)?;
@@ -139,6 +142,7 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "real", real::register)?;
     add_submodule(m, "quakeml", quakeml::register)?;
     add_submodule(m, "response", response::register)?;
+    add_submodule(m, "satsi", satsi::register)?;
     add_submodule(m, "source", source::register)?;
     add_submodule(m, "stationxml", stationxml::register)?;
     add_submodule(m, "taup", taup::register)?;

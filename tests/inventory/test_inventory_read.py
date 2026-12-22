@@ -1,6 +1,6 @@
-"""``seis.read_inventory``: the Rust StationXML reader against
-``obspy.read_inventory`` on ObsPy's bundled files and on documents that
-exercise each rule, and the inputs it leaves to ObsPy."""
+"""`seis.read_inventory`: the Rust StationXML reader against
+``obspy.read_inventory`` on documents that exercise each rule and on generated
+ones, and the files that are left to ObsPy."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import datetime
 import gzip
 import io
 import lzma
-import os
 import pathlib
 import warnings
 
@@ -16,75 +15,42 @@ import obspy
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from inventory_helpers import OBSPY, inventory_of, response, seismometer, stream_of
-from lxml import etree
+from inventory_helpers import (
+    coefficients,
+    digital_pz,
+    digitizer,
+    fir,
+    gain,
+    inventory_of,
+    polynomial,
+    pz,
+    response,
+    response_list,
+    seismometer,
+    stream_of,
+)
 from stationxml_helpers import (
     COORDS,
-    HEAD,
+    FILES,
     RESPONSE,
+    assert_same_channels,
     channel,
-    compiled_like_obspy,
-    corpus_ids,
     document,
     example,
-    message,
     network,
-    read_both,
-    require_corpus,
-    same_outcome,
     station,
-    stationxml_files,
 )
 
 import seis
-from seis.inventory import _inventory
+from seis.io import _obspy
 
 
-def lazy(inv) -> bool:
-    return "_lazy" in inv.__dict__ and "_networks" not in inv.__dict__
+def test_obspys_files_are_there():
+    assert len(FILES) >= 50
 
 
-@pytest.fixture(params=range(len(stationxml_files()) or 1), ids=corpus_ids() or None)
-def corpus_file(request):
-    require_corpus()
-    return stationxml_files()[request.param]
-
-
-def test_corpus_has_the_stationxml_files():
-    require_corpus()
-    # ObsPy 1.5.2 bundles 53; every one must be found.
-    assert len(stationxml_files()) >= 50
-
-
-def test_bundled_files_read_like_obspy(corpus_file):
-    # Every bundled file takes the Rust path and equals ObsPy's result.
-    inv = seis.read_inventory(corpus_file, _strict=True)
-    assert lazy(inv)
-    same_outcome(corpus_file)
-
-
-def test_bundled_files_from_bytes_and_file_objects(corpus_file):
-    data = pathlib.Path(corpus_file).read_bytes()
-    if data.strip().startswith(b"<"):
-        same_outcome(data)
-    same_outcome(io.BytesIO(data))
-    same_outcome(pathlib.Path(corpus_file))
-    same_outcome(corpus_file, format="STATIONXML")
-
-
-def test_synthetic_inventory_of_every_stage_type(tmp_path):
-    # Every stage type of the response tests, written by ObsPy.
-    from inventory_helpers import (
-        coefficients,
-        digital_pz,
-        digitizer,
-        fir,
-        gain,
-        polynomial,
-        pz,
-        response_list,
-    )
-
+def test_every_stage_type(tmp_path):
+    """Every stage type of the response tests, written by ObsPy."""
     responses = [
         seismometer(),
         response([pz(), digitizer(), fir(3), fir(4, symmetry="EVEN"), digital_pz(5)]),
@@ -93,23 +59,17 @@ def test_synthetic_inventory_of_every_stage_type(tmp_path):
         response([polynomial()]),
         response([pz(), fir(2, symmetry="ODD")]),
     ]
-    st = stream_of(responses)
-    inv = inventory_of(st, responses)
-    path = tmp_path / "inv.xml"
-    inv.write(str(path), format="STATIONXML")
-    assert lazy(seis.read_inventory(str(path), _strict=True))
-    _, b = same_outcome(str(path))
-    assert len(b.get_contents()["channels"]) == len(responses)
+    inv = inventory_of(stream_of(responses), responses)
+    inv.write(str(tmp_path / "inv.xml"), format="STATIONXML")
+    want = obspy.read_inventory(str(tmp_path / "inv.xml"))
+    got = seis.read_inventory(tmp_path / "inv.xml")
+    assert_same_channels(got, want)
+    assert got.to_obspy() == want
 
 
-def test_documents_read_like_obspy():
-    same_outcome(example())
-    same_outcome(document(""))
-    same_outcome(document(network("A", station("S"))))
-
-
-# Documents with ObsPy's errors, warnings and edge cases, each read by the
-# Rust reader (``rust``) or left to ObsPy.
+# Documents with ObsPy's errors, warnings and edge cases. ``reads`` says who
+# does: both, ObsPy alone (seis then reads what ObsPy writes of it), seis alone
+# (it does not check what it does not keep) or neither (a text of the error).
 
 
 def extension(inner: str) -> bytes:
@@ -121,16 +81,16 @@ def extension(inner: str) -> bytes:
 
 CASES = {
     "codes_stripped": (
-        True,
+        "both",
         document(
             network(" A ", station(" S ", channel(" HHZ ", " 00 "))).replace(
                 'code="A"', 'code=" A "'
             )
         ),
     ),
-    "empty_codes": (True, document(network("", station("", channel("", ""))))),
+    "empty_codes": ("both", document(network("", station("", channel("", ""))))),
     "dropped_channel": (
-        True,
+        "both",
         document(
             network(
                 "A",
@@ -143,7 +103,7 @@ CASES = {
         ),
     ),
     "text_dates": (
-        True,
+        "both",
         document(
             network(
                 "A",
@@ -157,28 +117,28 @@ CASES = {
         ),
     ),
     "far_dates": (
-        True,
+        "both",
         document(network("A", station("S", channel(start="2599-12-31T00:00:00")))),
     ),
     "version_1_0": (
-        True,
+        "both",
         document(network("A", station("S", channel()))).replace(
             b'schemaVersion="1.2"', b'schemaVersion="1.0"'
         ),
     ),
     "version_9": (
-        True,
+        "both",
         document("").replace(b'schemaVersion="1.2"', b'schemaVersion="9.9"'),
     ),
     "latin_1": (
-        True,
+        "both",
         document(network("A", "<Description>café</Description>"))
         .decode()
         .replace("UTF-8", "ISO-8859-1")
         .encode("latin-1"),
     ),
     "custom_namespace": (
-        True,
+        "both",
         document(
             network(
                 "A",
@@ -195,7 +155,7 @@ CASES = {
         ),
     ),
     "polynomial_response": (
-        True,
+        "both",
         document(
             network(
                 "A",
@@ -212,36 +172,44 @@ CASES = {
             )
         ),
     ),
-    # Left to ObsPy (it warns): a value that is not a number.
+    # ObsPy warns of these.
     "water_level_warning": (
-        False,
+        "both",
         document(network("A", station("S", "<WaterLevel>x</WaterLevel>"))),
     ),
     "source_id_warning": (
-        False,
+        "both",
         document(network("A").replace('code="A"', 'code="A" sourceID="nocolon"')),
     ),
     "source_id": (
-        True,
+        "both",
         document(network("A").replace('code="A"', 'code="A" sourceID="a:b"')),
     ),
     "identifier_warning": (
-        False,
+        "both",
         document(network("A", "<Identifier>nocolon</Identifier>")),
     ),
-    "utf16": (False, document("").decode().replace("UTF-8", "UTF-16").encode("utf-16")),
-    "no_schema_version": (False, document("").replace(b' schemaVersion="1.2"', b"")),
-    # ObsPy raises; seis leaves the document to ObsPy, which raises.
-    "no_network_code": (False, document("<Network/>")),
-    "no_site": (False, document(network("A", f'<Station code="S">{COORDS}</Station>'))),
-    "latitude_out_of_bounds": (False, document(network("A", station("S", lat="91")))),
-    "no_source": (False, document("").replace(b"<Source>test</Source>", b"")),
+    "utf16": (
+        "obspy",
+        document("").decode().replace("UTF-8", "UTF-16").encode("utf-16"),
+    ),
+    "no_schema_version": ("seis", document("").replace(b' schemaVersion="1.2"', b"")),
+    "no_network_code": ("<Network> without code", document("<Network/>")),
+    "no_site": (
+        "Station without Site",
+        document(network("A", f'<Station code="S">{COORDS}</Station>')),
+    ),
+    "latitude_out_of_bounds": (
+        "Latitude = 91 is out of bounds",
+        document(network("A", station("S", lat="91"))),
+    ),
+    "no_source": ("seis", document("").replace(b"<Source>test</Source>", b"")),
     "bad_created": (
-        False,
+        "seis",
         document("").replace(b"2020-01-01T00:00:00", b"garbage"),
     ),
     "bad_calibration_date": (
-        False,
+        "seis",
         document(
             network(
                 "A",
@@ -255,7 +223,7 @@ CASES = {
         ),
     ),
     "bad_extent": (
-        False,
+        "seis",
         document(
             network(
                 "A", '<DataAvailability><Extent start="x" end="y"/></DataAvailability>'
@@ -263,161 +231,92 @@ CASES = {
         ),
     ),
     "comment_id_beyond_int64": (
-        False,
+        "seis",
         document(
             network(
                 "A", '<Comment id="-9223372036854775809"><Value>x</Value></Comment>'
             )
         ),
     ),
-    "comment_in_extension": (False, extension("<!--c-->")),
-    "unqualified_element_in_extension": (False, extension('<b xmlns="">1</b>')),
-    "fdsn_element_in_extension": (True, extension("<b>1</b>")),
-    "extension": (True, extension("<x:b>1</x:b>")),
+    "comment_in_extension": ("seis", extension("<!--c-->")),
+    "unqualified_element_in_extension": ("seis", extension('<b xmlns="">1</b>')),
+    "fdsn_element_in_extension": ("both", extension("<b>1</b>")),
+    "extension": ("both", extension("<x:b>1</x:b>")),
     "latin1_declared_late": (
-        True,
+        "both",
         document(network("A", station("S")))
         .replace(b"site S", "site \u00e9".encode())
         .replace(b"UTF-8", b"ISO-8859-1")
         .replace(b"?>", b" " * 600 + b"?>"),
     ),
-    "two_byte_order_marks": (False, b"\xef\xbb\xbf" * 2 + document(network("A"))),
-    "not_stationxml": (False, b"<root/>"),
-    "not_xml": (False, b"<root"),
+    "two_byte_order_marks": (
+        "Unknown format for file",
+        b"\xef\xbb\xbf" * 2 + document(network("A")),
+    ),
+    "not_stationxml": ("Unknown format for file", b"<root/>"),
+    "not_xml": ("Unknown format for file", b"<root"),
 }
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
-def test_cases_read_like_obspy(name):
-    rust, data = CASES[name]
-    same_outcome(data)
-    same_outcome(io.BytesIO(data))
-    if rust:
-        assert lazy(seis.read_inventory(data, _strict=True))
-    else:
-        # (In strict mode the reader's ValueError, or the error ObsPy's
-        # functions raise on the header or on dates.)
-        errors = (ValueError, AttributeError, TypeError)
-        with pytest.raises(errors), warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            seis.read_inventory(data, _strict=True)
+def test_cases(name, monkeypatch):
+    reads, data = CASES[name]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            want = obspy.read_inventory(io.BytesIO(data))
+        except Exception:
+            want = None
+        assert (want is None) == (reads not in ("both", "obspy"))
+        if reads not in ("both", "obspy", "seis"):
+            with pytest.raises(ValueError, match=reads):
+                seis.read_inventory(data)
+            return
+        assert want is None or seis.read_inventory(data).to_obspy() == want
+        with monkeypatch.context() as m:
+            m.setattr(_obspy, "installed", lambda: False)
+            if reads == "obspy":
+                with pytest.raises(ValueError, match="not installed"):
+                    seis.read_inventory(data)
+                return
+            got = seis.read_inventory(data)
+    if want is not None:
+        assert_same_channels(got, want)
 
 
-def test_explicit_format_reads_without_schema_version():
-    data = CASES["no_schema_version"][1]
-    assert lazy(seis.read_inventory(data, format="stationxml", _strict=True))
-    same_outcome(data, format="STATIONXML")
-
-
-def test_inputs_left_to_obspy(tmp_path, monkeypatch):
+def test_sources(tmp_path):
     data = example()
     path = tmp_path / "a.xml"
     path.write_bytes(data)
-    (tmp_path / "b.xml").write_bytes(data)
-    # Several files, other levels: ObsPy, wrapped.
-    for args, kwargs in [
-        ((str(tmp_path / "*.xml"),), {}),
-        ((str(path),), {"level": "channel"}),
-        ((str(path), "STATIONXML", "station"), {}),
-        ((str(path),), {"format": "STATIONTXT"}),
-    ]:
-        a, wa, b, wb = read_both(*args, **kwargs)
-        assert wa == wb
-        if isinstance(a, Exception):
-            assert type(b) is type(a) and message(b) == message(a)
-        else:
-            assert isinstance(b, seis.Inventory) and not lazy(b)
-            assert a == b
-    # Compressed files of other formats, also where ObsPy does not unpack them.
-    buf = io.StringIO()
-    part = obspy.read_inventory(io.BytesIO(data)).select(network="XX")
-    part.write(buf, "STATIONTXT", level="station")
-    text = buf.getvalue().encode()
-    want = obspy.read_inventory(io.BytesIO(text))
-    for name, compress in (("a.txt.gz", gzip.compress), ("a.txt.xz", lzma.compress)):
-        packed = tmp_path / name
-        packed.write_bytes(compress(text))
-        for source in (str(packed), packed.read_bytes()):
-            assert seis.read_inventory(source) == want
-    with pytest.raises(ValueError, match=r"a\.txt\.xz is not a valid xz stream"):
-        packed.write_bytes(packed.read_bytes()[:-9])
-        seis.read_inventory(packed)
-    # A single file matched by a pattern takes the Rust path.
-    assert lazy(seis.read_inventory(str(tmp_path / "a.x?l"), _strict=True))
-    # None: ObsPy's example inventory.
-    a, b = same_outcome(None)
-    assert not lazy(b)
-    # A missing file, a text file object, bytes not starting with "<".
-    same_outcome(str(tmp_path / "missing.xml"))
-    same_outcome(io.StringIO(data.decode()))
-    same_outcome(b"  " + data)
-    same_outcome(b"x" + data)
-    with pytest.raises(ValueError, match="not read by seis"):
-        seis.read_inventory(str(tmp_path / "*.xml"), _strict=True)
-    # A directory matched by name, and an unreadable object.
-    same_outcome(str(tmp_path))
-    same_outcome(object())
-
-    # URLs are ObsPy's (no download here).
-    seen = []
-
-    def fake(*args, **kwargs):
-        seen.append(args)
-        return obspy.Inventory()
-
-    monkeypatch.setattr(obspy, "read_inventory", fake)
-    inv = seis.read_inventory("https://example.invalid/inv.xml")
-    assert isinstance(inv, seis.Inventory) and seen[0][0].startswith("https://")
+    want = seis.read_inventory(data)
+    (tmp_path / "a.xml.gz").write_bytes(gzip.compress(data))
+    (tmp_path / "a.xml.xz").write_bytes(lzma.compress(data))
+    file = io.BytesIO(b"junk" + data)
+    file.seek(4)
+    for source in (
+        *(str(path), path, pathlib.Path(f"{path}.gz"), str(path) + ".xz"),
+        *(io.BytesIO(data), file, gzip.compress(data)),
+    ):
+        assert seis.read_inventory(source) == want
+    assert seis.read_inventory(path, format="stationxml") == want
+    with pytest.raises(FileNotFoundError):
+        seis.read_inventory(tmp_path / "missing.xml")
+    with pytest.raises(TypeError):
+        seis.read_inventory(object())
 
 
-def test_file_objects_are_read_from_their_position():
-    data = example()
-    f = io.BytesIO(b"junk" + data)
-    f.seek(4)
-    inv = seis.read_inventory(f, _strict=True)
-    assert lazy(inv) and f.tell() == len(data) + 4
-    # Left to ObsPy, a file object is read again from the same position.
-    bad = CASES["water_level_warning"][1]
-    f = io.BytesIO(b"junk" + bad)
-    f.seek(4)
-    with pytest.warns(UserWarning, match="could not be converted"):
-        inv = seis.read_inventory(f)
-    assert isinstance(inv, seis.Inventory) and not lazy(inv)
+def test_a_format_named_is_not_checked():
+    data = CASES["no_schema_version"][1]
+    inv = seis.read_inventory(data, format="stationxml")
+    assert inv.to_obspy() == seis.read_inventory(data).to_obspy()
 
 
-def test_leniency_is_documented():
-    # A name lxml refuses inside an element the reader does not keep: the
-    # reader reads the document, ObsPy refuses it, and building the
-    # network's ObsPy object raises lxml's error.
-    data = document(network("A", "<Description><a\u00d7/></Description>"))
-    with pytest.raises(etree.XMLSyntaxError):
-        obspy.read_inventory(io.BytesIO(data), format="STATIONXML")
-    inv = seis.read_inventory(data, _strict=True)
-    assert len(inv) == 1 and inv.get_contents()["networks"] == ["A"]
-    with pytest.raises(etree.XMLSyntaxError):
-        len(inv.networks)
-
-
-def test_dropped_channel_warns_once_at_read():
+def test_dropped_channels_are_warned_of():
     data = CASES["dropped_channel"][1]
     with pytest.warns(UserWarning, match="does not have a complete set") as w:
         inv = seis.read_inventory(data)
-    assert len(w) == 1
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert inv[0][0].channels == []
-
-
-def test_seis_exports():
-    assert seis.Inventory is _inventory.Inventory
-    assert seis.read_inventory is _inventory.read_inventory
-    with pytest.raises(AttributeError):
-        seis.no_such_name  # noqa: B018
-
-
-def test_obspy_data_is_bundled():
-    assert os.path.isdir(OBSPY)
-    assert HEAD.startswith("<?xml")
+    assert len(w) == 1 and w[0].filename == __file__
+    assert inv.channels.empty and len(inv.stations) == 1
 
 
 # --------------------------------------------------------------------------
@@ -538,12 +437,26 @@ def documents(draw) -> bytes:
 
 @given(documents())
 @settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-def test_generated_documents_read_like_obspy(data):
-    a, _ = same_outcome(data)
-    if isinstance(a, Exception):
-        return
+def test_generated_documents(data):
+    """What ObsPy reads seis reads as ObsPy does, and every response has a
+    spectrum or an error with the channel's id."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        lazy = seis.read_inventory(data)
-    if "_lazy" in lazy.__dict__:
-        compiled_like_obspy(a, lazy, [(None, None), (2, None), (1, 1)])
+        try:
+            want = obspy.read_inventory(io.BytesIO(data))
+        except Exception:
+            want = None
+        try:
+            inv = seis.read_inventory(data)
+        except ValueError:
+            assert want is None
+            return
+        if want is not None:
+            assert_same_channels(inv, want)
+        for seed_id in {".".join(row) for row in inv.channels.iloc[:, :4].values}:
+            if seed_id.count(".") != 3:
+                continue  # (a code with a point)
+            try:
+                inv.get_response(seed_id).spectrum([1.0], output="DEF")
+            except ValueError as e:
+                assert str(e).startswith(f"{seed_id}: ")

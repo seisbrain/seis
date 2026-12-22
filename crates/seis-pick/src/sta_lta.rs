@@ -6,18 +6,21 @@
 //!
 //! * [`classic`]: the classic STA/LTA of Allen (1978), the ratio of the
 //!   mean squares over a short and a long window that both end at the
-//!   sample (ObsPy ``classic_sta_lta``), each window summed from its own
-//!   samples by dasrust's `Stalta::of_squares`.
+//!   sample (ObsPy ``classic_sta_lta``).
 //! * [`recursive`]: the recursive STA/LTA (Withers et al., 1998), with
 //!   exponentially decaying averages (ObsPy ``recursive_sta_lta``, C
 //!   ``recstalta.c``).
 //! * [`delayed`]: the delayed STA/LTA (Withers et al., 1998), whose long
-//!   window ends just before the short one starts (ObsPy
-//!   ``delayed_sta_lta``, with its sign error fixed; see ``PORTING.md``).
+//!   window ends just before the short one starts (not what ObsPy's
+//!   ``delayed_sta_lta`` gives, which has a sign error; see
+//!   ``PORTING.md``).
 //! * [`carl`]: Earthworm's carlSTAtrig (Johnson et al., 1995), as ObsPy's
 //!   ``carl_sta_trig``.
 //! * [`z_detect`]: the Z-detector (Swindell & Snell, 1977), as ObsPy's
 //!   ``z_detect``.
+//!
+//! dasrust sums each window of [`classic`] and [`delayed`] from its own
+//! samples (`Stalta`), so that a strong event leaves nothing behind.
 //!
 //! All but [`carl`] do not depend on the scale of the data: data whose
 //! largest |value| is outside `[2^-60, 2^60]` are first scaled by a power
@@ -86,19 +89,26 @@ fn ratio(num: f64, den: f64) -> f64 {
 pub fn classic(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(), PickError> {
     let x = &*checked(x, out)?;
     short_long(nsta, nlta)?;
+    mean_square_ratio(x, x, nsta, nlta, out);
+    Ok(())
+}
+
+/// The ratio of the mean squares over the `nsta` samples of `short` and the
+/// `nlta` of `long` that end at each sample, two slices as long as `out`; 0
+/// before the windows are full, and where those of `long` are zero, or so
+/// small that the ratio overflows.
+fn mean_square_ratio(short: &[f64], long: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) {
     let windows = Stalta {
         short: nsta,
         long: nlta,
         scale: None,
     };
-    if windows.of_squares(x, out) {
-        // NaN before the first full window, and where the data are zero.
+    if windows.of_squares_apart(short, long, out) {
         out.iter_mut()
-            .for_each(|v| *v = if v.is_nan() { 0.0 } else { *v });
+            .for_each(|v| *v = if v.is_finite() { *v } else { 0.0 });
     } else {
         out.fill(0.0);
     }
-    Ok(())
 }
 
 /// Recursive STA/LTA: `sta = x²/nsta + (1 - 1/nsta) sta` and likewise
@@ -122,25 +132,25 @@ pub fn recursive(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result
     Ok(())
 }
 
-/// Delayed STA/LTA: `out[i]` is the mean of `x²` over the `nsta` samples
-/// ending at `i` divided by its mean over the `nlta` samples ending at
-/// `i - nsta - 1`; the first `nsta + nlta + 50` samples are 0 (as ObsPy).
+/// Delayed STA/LTA (Withers et al., 1998): `out[i]` is the mean of `x²` over
+/// the `nsta` samples ending at `i` divided by its mean over the `nlta`
+/// samples ending at `i - nsta - 1`; the first `nsta + nlta + 50` samples
+/// are 0 (as ObsPy, whose ratios are others: it adds the sample that leaves
+/// a window, see `PORTING.md`). Each window is summed from its own samples,
+/// as in [`classic`].
 pub fn delayed(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(), PickError> {
     let x = &*checked(x, out)?;
-    window("nsta", nsta)?;
-    window("nlta", nlta)?;
-    let sq = |i: usize, back: usize| match i.checked_sub(back) {
-        Some(k) => x[k] * x[k],
-        None => 0.0,
-    };
-    let (fsta, flta) = (nsta as f64, nlta as f64);
-    let (mut sta, mut lta) = (0.0, 0.0);
+    short_long(nsta, nlta)?;
+    let delay = nsta.saturating_add(1).min(x.len());
+    mean_square_ratio(
+        &x[delay..],
+        &x[..x.len() - delay],
+        nsta,
+        nlta,
+        &mut out[delay..],
+    );
     let warm = nsta.saturating_add(nlta).saturating_add(50);
-    for (i, o) in out.iter_mut().enumerate() {
-        sta += (sq(i, 0) - sq(i, nsta)) / fsta;
-        lta += (sq(i, nsta + 1) - sq(i, nsta + nlta + 1)) / flta;
-        *o = if i < warm { 0.0 } else { ratio(sta, lta) };
-    }
+    out[..warm.min(x.len())].fill(0.0);
     Ok(())
 }
 
@@ -326,6 +336,11 @@ mod tests {
                 out[i]
             );
         }
+        // Data that resume after a gap of zeros: 0 while the long window is
+        // zero, not infinity.
+        let mut gap = [0.0; 53];
+        gap[52] = 1.0;
+        assert_eq!(run(|x, o| delayed(x, 1, 1, o), &gap)[52], 0.0);
         // Stationary noise gives ratios near 1 (ObsPy's sign error gives
         // nlta / nsta, see PORTING.md).
         let x = noise(20000, 4);
@@ -438,6 +453,15 @@ mod tests {
         (0..x.len()).map(at).collect()
     }
 
+    /// The delayed STA/LTA, likewise.
+    fn delayed_by_window(x: &[f64], nsta: usize, nlta: usize) -> Vec<f64> {
+        let at = |i: usize| match i < nsta + nlta + 50 {
+            true => 0.0,
+            false => ratio(ms(x, i + 1 - nsta, i + 1), ms(x, i - nsta - nlta, i - nsta)),
+        };
+        (0..x.len()).map(at).collect()
+    }
+
     /// Asserts that `got` is `want` within half an epsilon a sample of both
     /// windows, the rounding of sums of squares that only add up.
     fn assert_rounds_to(got: &[f64], want: &[f64], nsta: usize, nlta: usize) {
@@ -449,17 +473,22 @@ mod tests {
     }
 
     #[test]
-    fn classic_is_the_ratio_of_its_windows_whatever_came_before() {
+    fn ratios_are_those_of_their_windows_whatever_came_before() {
         // Noise, then an event 1e6 times as strong, then quieter noise,
         // whose ratios ObsPy's running sums lose altogether.
         let mut event = noise(12_000, 8);
         event[3000..5000].iter_mut().for_each(|v| *v *= 1e6);
         event[5000..].iter_mut().for_each(|v| *v *= 1e-3);
-        for n in [0, 1, 49, 50, 51, 999, 1000, 4097, 12_000] {
+        for n in [
+            0, 1, 49, 50, 51, 52, 53, 999, 1000, 1150, 1151, 4097, 12_000,
+        ] {
             for x in [&noise(n, n as u64)[..], &event[..n]] {
                 for (nsta, nlta) in [(1, 1), (5, 50), (50, 50), (100, 1000)] {
                     let got = run(|x, o| classic(x, nsta, nlta, o), x);
                     let want = classic_by_window(x, nsta, nlta);
+                    assert_rounds_to(&got, &want, nsta, nlta);
+                    let got = run(|x, o| delayed(x, nsta, nlta, o), x);
+                    let want = delayed_by_window(x, nsta, nlta);
                     assert_rounds_to(&got, &want, nsta, nlta);
                 }
             }
@@ -509,6 +538,11 @@ mod tests {
         assert!(classic(&x, 3, 2, &mut o).is_err());
         assert!(recursive(&x, 1, 0, &mut o).is_err());
         assert!(delayed(&x, 0, 1, &mut o).is_err());
+        assert!(delayed(&x, 3, 2, &mut o).is_err());
+        for f in [classic, delayed] {
+            assert!(f(&x, 1, usize::MAX, &mut o).is_ok() && o == [0.0; 3]);
+            assert!(f(&x, usize::MAX, usize::MAX, &mut o).is_ok() && o == [0.0; 3]);
+        }
         assert!(z_detect(&x, 0, &mut o).is_err());
         assert!(matches!(
             classic(&x, 1, 2, &mut [0.0; 2]),
@@ -527,7 +561,7 @@ mod tests {
             let mut o = vec![0.0; x.len()];
             for f in [classic, recursive, delayed] {
                 f(&x, nsta, nlta, &mut o).unwrap();
-                prop_assert!(o.iter().all(|v| v.is_finite() && *v >= -1e-9));
+                prop_assert!(o.iter().all(|v| v.is_finite() && *v >= 0.0));
             }
             carl(&x, nsta, nlta, 0.8, 0.8, &mut o).unwrap();
             prop_assert!(o.iter().all(|v| v.is_finite()));

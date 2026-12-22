@@ -34,3 +34,15 @@ impl WaveformError {
 
 /// Result of the waveform functions.
 pub type Result<T> = std::result::Result<T, WaveformError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_names_its_trace_once() {
+        let e = WaveformError::invalid("bad");
+        assert_eq!(e.to_string(), "bad");
+        assert_eq!(e.at(1).at(2).to_string(), "trace 1: bad");
+    }
+}

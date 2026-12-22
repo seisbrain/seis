@@ -100,6 +100,8 @@ $$
 
 where $\delta t$ is the delay (s, positive when the current waveform arrives later) at lag $t$ (s). Below, $r_i$ and $u_i$ are the reference and current samples at the lags $t_i$ of the lag window.
 
+A recorder whose clock runs slow takes its samples farther apart, which every method measures as a change of the waves: 1e-4 for a clock 100 parts in a million slow. Where the times of the samples show it (a miniSEED file whose records start later and later), dv/v is corrected: $1 + \mathrm{d}v/v = (1 + m)\,\Delta t_r/\Delta t_u$ for the measured $m$ and the time between two samples of the reference, $\Delta t_r$, and of the current waveform, $\Delta t_u$. The array functions take one sampling rate, so they leave this to their caller.
+
 **Stretching** models the current waveform as the reference on a stretched lag axis, $u_{\mathrm{cur}}(t) = u_{\mathrm{ref}}(t(1 + \varepsilon))$, and takes the $\varepsilon$ that maximises Pearson's coefficient of the reference with the current trace resampled (by linear interpolation) at $t_i/(1 + \varepsilon)$ [@lobkis2003; @sensschonfelder2006]:
 
 $$
@@ -205,7 +207,7 @@ for event in ex.catalog:
                 sampling_rate=100.0, starttime=start,
             )
             st += obspy.Trace(x, header=header)
-catalog = ex.catalog.replace(events=[  # picks with 30 ms of noise
+cat = ex.catalog.replace(events=[  # picks with 30 ms of noise
     e.replace(picks=[p.replace(time=p.time + rng.normal(0.0, 0.03)) for p in e.picks])
     for e in ex.catalog
 ])
@@ -213,8 +215,8 @@ filtered = seis.spool(st).pass_filter(time=(1.0, 15.0))
 ```
 
 ```{python}
-cc = wf.correlation_differential_times(catalog, filtered)
-ct = locate.catalog_differential_times(catalog)
+cc = wf.correlation_differential_times(cat, filtered)
+ct = locate.catalog_differential_times(cat)
 key = ["event_id_1", "event_id_2", "network", "station", "phase"]
 exact = locate.catalog_differential_times(ex.catalog)[[*key, "dt"]]  # noise-free picks
 both = exact.merge(ct, on=key, suffixes=("", "_ct")).merge(cc, on=key, suffixes=("", "_cc"))

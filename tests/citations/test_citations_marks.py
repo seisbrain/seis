@@ -40,6 +40,14 @@ REQUIRED = {
 #: of the functions named.
 PROGRAMS = {
     "seis.source.hash": {"hardebeck2002", "hardebeck2003", "hardebeck2008hash"},
+    "seis.source.satsi": {
+        "michael1984",
+        "michael1987",
+        "hardebeck2006",
+        "skoumal2026pysatsi",
+        "vavrycuk2014",
+        "lund2007",
+    },
     "seis.locate.growclust": {"trugman2017", "trugman2023"},
     "seis.locate.hypoinverse": {"klein2002"},
     "seis.locate.nonlinloc": {"lomax2000", "lomax2014"},
@@ -67,6 +75,7 @@ PROGRAMS = {
         "zahradnik2025isolababoo",
         "vackar2017",
     },
+    "seis.catalog": {"wiemer2000", "woessner2005", "aki1965", "vanderelst2021"},
     "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},
     "seis.greens": {"aki2002"},
     "seis.greens.qseis": {"wang1999"},
@@ -74,6 +83,7 @@ PROGRAMS = {
 }
 #: For packages of several methods: the functions that carry the papers.
 FUNCTIONS = {
+    "seis.catalog": ["completeness_magnitude", "b_value", "b_positive"],
     "seis.pick": ["filterpicker", "trigger", "baer", "model_pick"],
     "seis.waveform": ["correlation_differential_times", "cluster", "mwcs"],
     "seis.source": ["spectra", "local_magnitudes"],
@@ -287,7 +297,7 @@ def test_of_plumbing_cites_seis_only():
         "virtanen2020",
         *_bib.OBSPY,
     }
-    assert keys(citations.of("seis.inventory._compile.Response")) == [
+    assert keys(citations.of("seis.core._obspy.UTCDateTime")) == [
         "seis",
         *_bib.OBSPY,
     ]

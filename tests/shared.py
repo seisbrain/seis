@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.metadata
 import inspect
 import io
+import math
 import os
 import pickle
 import re
@@ -93,13 +94,23 @@ SEISDVV = "seisdvv"
 #: the Java executable (else ``java`` on PATH).
 TAUP_JAVA = "taup-java"
 
+#: pySATSI (``tests/satsi/satsi_helpers.py``) is the oracle of
+#: ``seis.source.satsi``, in an environment of its own, as it needs numpy
+#: below 2: ``SEIS_PYSATSI_PYTHON`` names its Python.
+PYSATSI = "pysatsi"
+
+#: SeismoStats (``tests/catalog/catalog_helpers.py``) is the oracle of
+#: ``seis.catalog``, in an environment of its own: ``SEIS_SEISMOSTATS_PYTHON``
+#: names its Python.
+SEISMOSTATS = "seismostats"
+
 
 def requires_reference(*names: str):
     """Mark a test that compares with the named oracles: reference programs
     (:data:`seis.test.reference._programs.PROGRAMS`, built by
     ``scripts/build_reference.sh`` and found through ``SEIS_BIN_DIR``),
     :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES`, :data:`ISOLA_EXAMPLE`,
-    :data:`SEISDVV` or :data:`TAUP_JAVA`.
+    :data:`SEISDVV`, :data:`TAUP_JAVA`, :data:`PYSATSI` or :data:`SEISMOSTATS`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
     them unless pytest runs with ``--oracle``, and then refuses to run when
@@ -108,7 +119,7 @@ def requires_reference(*names: str):
     known = (
         set(PROGRAMS)
         | set(ORACLE_PACKAGES)
-        | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA}
+        | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA, PYSATSI, SEISMOSTATS}
     )
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
@@ -204,6 +215,22 @@ def missing_oracles(names) -> list[str]:
                 f"TauP Java is missing: set {th.JAR_VARIABLE} to a TauP 2.x jar "
                 f"(such as TauP-2.1.1.jar) and {th.JAVA_VARIABLE} to Java unless "
                 "java is on PATH"
+            )
+    if PYSATSI in names:
+        import satsi_helpers as sh
+
+        if not sh.have_pysatsi():
+            problems.append(
+                f"pySATSI is missing: set {sh.PYSATSI_VARIABLE} to the Python of an "
+                f"environment with pysatsi=={sh.PYSATSI_VERSION}"
+            )
+    if SEISMOSTATS in names:
+        import catalog_helpers
+
+        if not catalog_helpers.have_seismostats():
+            problems.append(
+                f"SeismoStats is missing: set {catalog_helpers.SEISMOSTATS_VARIABLE} "
+                "to the Python of an environment with seismostats==1.0.1"
             )
     return problems
 
@@ -659,3 +686,30 @@ def in_parts_of(size: int, monkeypatch) -> list[int]:
     monkeypatch.setattr(_lanes, "LARGE_PART", size)
     monkeypatch.setattr(_lanes.Lanes, "parts", counted)
     return count
+
+
+# --------------------------------------------------------------------------
+# geometry, apart from seis's
+# --------------------------------------------------------------------------
+
+
+def _vectors(*mechanism) -> tuple[np.ndarray, np.ndarray]:
+    """The fault normal and the slip (north, east, down) of a strike, dip and
+    rake (Aki and Richards, 2002)."""
+    (ss, sd, sr), (cs, cd, cr) = (f(np.radians(mechanism)) for f in (np.sin, np.cos))
+    slip = [cr * cs + cd * sr * ss, cr * ss - cd * sr * cs, -sr * sd]
+    return np.array([-sd * ss, sd * cs, -cd]), np.array(slip)
+
+
+def rotation(a, b) -> float:
+    """Smallest rotation (degrees) between two double couples (s, d, r)."""
+    assert np.all(np.isfinite(a)) and np.all(np.isfinite(b)), (a, b)
+    (n1, s1), (n2, s2) = _vectors(*a), _vectors(*b)
+    f1 = np.column_stack([n1, s1, np.cross(n1, s1)])
+    best = 180.0
+    for n, s in ((n2, s2), (s2, n2), (-n2, -s2), (-s2, -n2)):
+        f2 = np.column_stack([n, s, np.cross(n, s)])
+        c = (np.trace(f2 @ f1.T) - 1.0) / 2.0
+        assert math.isfinite(c), (a, b)
+        best = min(best, math.degrees(math.acos(max(-1.0, min(1.0, c)))))
+    return best

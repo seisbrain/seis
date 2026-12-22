@@ -551,7 +551,7 @@ def test_rates_without_the_drift():
             assert near(rate * (1 + off), 100.0) == rate
     assert near(200 / 3 * (1 + 1e-6), 100.0) == pytest.approx(200 / 3, rel=1e-13)
     assert near(99.991, 100.0) == near(100.009, 100.0) == 100.0
-    for rate in (99.95, 200.002, 100 / 3):
+    for rate in (99.95, 200.003, 100 / 3):
         assert near(rate, 100.0) == rate
 
 
@@ -567,6 +567,38 @@ def test_a_fitted_rate_finds_the_same_picks(switching):
         clock = Clock(*[round(1e9 / rate)] * 3)
         got = model_pick(clock.spool(st, ALL), "phasenet", **kw)
         same_but_for_the_clock(got, want, clock)
+
+
+@pytest.mark.parametrize(
+    ("rate", "step"),
+    # (the first is farther off than a rate that is not stated may be)
+    [(100.0, 10_005_000), (200.0, 5_000_011), (200.0, 5_000_100)],
+)
+def test_what_is_read_goes_by_the_stated_rate(switching, rate, step):
+    """Read as it is or decimated, however far the clock drifted in a file
+    that states 100 or 200 Hz: the same picks, later by the drift."""
+    st = recording(450, rate)
+    kw = dict(weights="synthetic", p_threshold=0.5, s_threshold=0.5)
+    drifted = []
+    for patch in seis.spool(st):
+        coords = {
+            name: (patch.coords.dim_map[name], c) for name, c in patch.coords.items()
+        }
+        coords["time"] = seis.get_coord(
+            start=coords["time"][1].min(),
+            step=np.timedelta64(step, "ns"),
+            shape=patch.shape[-1],
+        )
+        attrs = {"sample_rate": rate, "tag": patch.attrs["tag"]}
+        drifted.append(seis.Patch(patch.data, coords, patch.dims, attrs))
+    got = model_pick(seis.Spool(drifted), "phasenet", **kw)
+    want = model_pick(st, "phasenet", **kw)
+    assert len(want) > 50
+    late = (want["time"].astype("int64") - T0.ns) * (step * rate / 1e9 - 1.0)
+    off = got["time"].astype("int64") - want["time"].astype("int64") - late
+    assert late.max() > 0 and off.abs().max() <= 1100
+    times = ["time", "start_time", "end_time"]
+    same_rows(got.drop(columns=times), want.drop(columns=times))
 
 
 @pytest.mark.parametrize("clock", [SLOW, FAST])
@@ -613,11 +645,15 @@ def test_nothing_found_on_a_clock_that_drifts(synthetic):
 
 
 def test_errors_name_the_channel(synthetic):
-    st = recording(60)
-    slow = st[2].copy().decimate(100, no_filter=True)
+    """Two records that follow each other, in other data types."""
+    st = recording(80)
+    one, two = st[2].slice(endtime=T0 + 39.99), st[2].slice(T0 + 40)
+    two.data = two.data.astype("f8")
     for find in (model_pick, model_characteristic):
-        with pytest.raises(ValueError, match=r"trace XX\.A\.\.HHE: .*Nyquist"):
-            find(obspy.Stream([*st[:2], slow]), "eqtransformer", weights="synthetic")
+        with pytest.raises(ValueError, match=r"XX\.A\.\.HHE"):
+            find(
+                obspy.Stream([*st[:2], one, two]), "eqtransformer", weights="synthetic"
+            )
 
 
 def test_a_patch_of_components(synthetic, data):

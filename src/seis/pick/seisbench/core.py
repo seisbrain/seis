@@ -14,7 +14,8 @@ from seis.core import _lanes
 from seis.core import tables as T
 from seis.core.select import NSLC
 from seis.core.times import to_datetime64
-from seis.pick._model import annotation_spool, usable_lanes
+from seis.pick._channels import lanes_for_seisbench
+from seis.pick._model import Clocks, annotation_spool
 
 if TYPE_CHECKING:
     import obspy
@@ -258,19 +259,55 @@ def annotations(stream) -> Spool:
 
     if not isinstance(stream, obspy.Stream):
         raise TypeError(f"expected an obspy Stream, not {type(stream).__name__}")
-    rows = []
-    for tr in stream:
-        codes = (tr.stats[name] for name in NSLC)
-        rows.append((*codes, tr.stats.starttime.ns, tr.stats.sampling_rate, tr.data))
-    return annotation_spool(rows)
+    return _annotations(stream)
 
 
-def _plain(lanes: _lanes.Lanes) -> obspy.Stream:
-    """The lanes as a plain ObsPy Stream with writable copies of the samples,
-    which SeisBench changes in place."""
+def _annotations(stream: obspy.Stream, clocks: Clocks | None = None) -> Spool:
+    """`annotations()`, with the times put back where the stream has those of
+    `clocks`."""
+    codes = {name: [tr.stats[name] for tr in stream] for name in NSLC}
+    start = np.array([tr.stats.starttime.ns for tr in stream], dtype=np.int64)
+    rate = np.array([tr.stats.sampling_rate for tr in stream], dtype=float)
+    if clocks is not None:
+        npts = np.array([max(len(tr), 1) for tr in stream], dtype=np.int64)
+        start, rate = clocks.stretches(codes, start, rate, npts)
+    data = [tr.data for tr in stream]
+    columns = (*codes.values(), start.tolist(), rate.tolist(), data)
+    return annotation_spool(zip(*columns, strict=True))
+
+
+def _plain(lanes: _lanes.Lanes, model) -> tuple[obspy.Stream, Clocks]:
+    """
+    The lanes as a plain ObsPy Stream, with writable copies of the samples,
+    which SeisBench changes in place.
+
+    A trace has the rate that its file states and the time that its recorder
+    counted, as in `seis.pick.model_pick()`, so that SeisBench does not
+    resample for a clock that drifts; the second item puts the times back.
+    """
     import obspy
 
-    return lanes.waveforms().to_obspy() if len(lanes) else obspy.Stream()
+    clocks = Clocks(lanes, getattr(model, "sampling_rate", None))
+    codes = {name: column.tolist() for name, column in lanes.codes().items()}
+    traces = []
+    for k in range(len(lanes)):
+        header = {name: codes[name][k] for name in NSLC}
+        header["sampling_rate"] = float(clocks.rates[k])
+        header["starttime"] = obspy.UTCDateTime(ns=int(clocks.start[k]))
+        traces.append(obspy.Trace(np.array(lanes.samples(k)), header))
+    return obspy.Stream(traces), clocks
+
+
+def _recorded(found, clocks: Clocks) -> pd.DataFrame:
+    """The table of SeisBench's picks or detections in the waveforms that
+    `_plain()` gave with `clocks`, at the times recorded."""
+    frame = _pick_frame(found)
+    codes = dict(zip(NSLC, _codes(frame["trace_id"]), strict=True))
+    for name in ("time", "start_time", "end_time"):
+        time = frame[name].to_numpy("datetime64[ns]")
+        true = clocks.true(codes, time.astype(np.int64)).astype("datetime64[ns]")
+        frame[name] = np.where(np.isnat(time), time, true)
+    return _table(frame)
 
 
 def characteristic(model, stream, **params) -> Spool:
@@ -313,12 +350,18 @@ def characteristic(model, stream, **params) -> Spool:
     ChannelSkippedWarning
         For channels without a channel code, whose component is not known
         (left out).
+    ModelComponentsWarning
+        For stations with several instruments at the same time (``HH*`` and
+        ``LH*``): SeisBench takes them as one, the last by code over the
+        others, which can lose all picks. Select one before.
 
     Notes
     -----
     SeisBench preprocesses in place with ObsPy's methods, so it is given a
-    plain ObsPy Stream with writable copies of the samples
-    (`seis.Spool.to_obspy()`).
+    plain ObsPy Stream with writable copies of the samples. Where the clock
+    of a digitizer drifted, its traces have the rate that the file states, so
+    that nothing is resampled for the drift, and the result has the recorded
+    times again.
 
     Examples
     --------
@@ -332,8 +375,8 @@ def characteristic(model, stream, **params) -> Spool:
     ```
     """
     _require_seisbench()
-    lanes = usable_lanes(stream)
-    return annotations(model.annotate(_plain(lanes), **params))
+    plain, clocks = _plain(lanes_for_seisbench(model, params, stream), model)
+    return _annotations(model.annotate(plain, **params), clocks)
 
 
 def pick(model, stream, **params) -> pd.DataFrame:
@@ -375,7 +418,7 @@ def pick(model, stream, **params) -> pd.DataFrame:
 
     Warns
     -----
-    ChannelSkippedWarning
+    ChannelSkippedWarning, ModelComponentsWarning
         As `characteristic()`.
 
     Notes
@@ -394,11 +437,12 @@ def pick(model, stream, **params) -> pd.DataFrame:
     ```
     """
     _require_seisbench()
-    output = model.classify(_plain(usable_lanes(stream)), **params)
+    plain, clocks = _plain(lanes_for_seisbench(model, params, stream), model)
+    output = model.classify(plain, **params)
     picks = getattr(output, "picks", None)
     if picks is None:
         raise ValueError(
             f"{type(model).__name__} gives no picks; for detections use "
             "detections_table(model.classify(stream).detections)"
         )
-    return picks_table(picks)
+    return _recorded(picks, clocks)

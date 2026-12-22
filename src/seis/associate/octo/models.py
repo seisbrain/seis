@@ -479,7 +479,7 @@ def station_tables(
     ----------
     model : xarray.Dataset, pandas.DataFrame, str or os.PathLike
         A 1D model, as for `travel_time_table()` (depths below sea level).
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         The stations of `associate()` (`seis.core.stations.channel_table()`):
         one table per network, station and location code, named
         ``NET.STA.LOC`` as `associate()` names them, at the receiver of its

@@ -29,7 +29,9 @@ impl Motion {
 pub enum UnitKind {
     /// Displacement, velocity or acceleration (convertible).
     Motion(Motion),
-    /// A known non-kinematic unit: volts, counts, tesla or pressure.
+    /// The numbers of a digitizer.
+    Counts,
+    /// Another known non-kinematic unit: volts, tesla or pressure.
     Other,
     /// A unit ObsPy does not know (or none).
     Unknown,
@@ -125,8 +127,10 @@ impl Unit {
         }
         let kind = match name.to_uppercase().as_str() {
             "M/M" | "M**3/M**3" => UnitKind::Motion(Motion::Displacement),
-            "V" | "VOLT" | "VOLTS" | "V/M" | "COUNT" | "COUNTS" | "T" | "PA" | "PASCAL"
-            | "PASCALS" | "MBAR" => UnitKind::Other,
+            "COUNT" | "COUNTS" => UnitKind::Counts,
+            "V" | "VOLT" | "VOLTS" | "V/M" | "T" | "PA" | "PASCAL" | "PASCALS" | "MBAR" => {
+                UnitKind::Other
+            }
             _ => UnitKind::Unknown,
         };
         Self {
@@ -162,7 +166,7 @@ mod tests {
             Some(Motion::Displacement)
         );
         assert_eq!(Unit::parse(Some("Pa")).kind, UnitKind::Other);
-        assert_eq!(Unit::parse(Some("counts")).kind, UnitKind::Other);
+        assert_eq!(Unit::parse(Some("counts")).kind, UnitKind::Counts);
         assert_eq!(Unit::parse(Some("furlong")).kind, UnitKind::Unknown);
         assert_eq!(Unit::parse(None), Unit::default());
         assert_eq!(Unit::parse(Some("V")).motion(), None);

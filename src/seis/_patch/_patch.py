@@ -7,9 +7,9 @@ from collections.abc import Callable, Mapping
 
 import numpy as np
 
-from seis._patch import _convert, _write
+from seis._patch import _convert, _memory
 from seis._patch._coords import Coord, Coords, _named
-from seis._patch._processing import Processing
+from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
 from seis.citations import cite
 from seis.citations._bib import OBSPY
@@ -101,8 +101,9 @@ class Patch(Processing):
 
     @property
     def data(self) -> np.ndarray:
-        """The samples: a read-only numpy array over the patch's memory,
-        read from the file where they were not yet."""
+        """The samples: a read-only numpy array over the patch's memory.
+        Where they were not there yet, they are read from the file, or
+        computed by the steps that waited, and then kept."""
         return self._raw.data
 
     @property
@@ -203,14 +204,18 @@ class Patch(Processing):
         Parameters
         ----------
         samples : bool, default False
-            Whether `queries` count samples (an int, or a ``(start, stop)``
-            as a Python slice counts them) rather than labels.
+            Whether `queries` count samples rather than labels: an int, a
+            ``(start, stop)`` as a Python slice counts them, or an array of
+            ints.
         **queries
             What to keep of each coordinate by name. Numbers and times: a
             ``(start, stop)`` range with both ends kept, None for an open
             end; times as ``datetime64``, ``datetime``, ``UTCDateTime``,
             text or seconds since 1970. Text: a label, a pattern with
-            ``*``, ``?`` or ``[...]``, or a list of them.
+            ``*``, ``?`` or ``[...]``, or a list of them. Any of them: an
+            array of labels, which keeps those that it holds, in the order
+            of the patch, or a mask with a bool for each label. A list of
+            two numbers is a range: give labels as an array.
 
         Returns
         -------
@@ -222,6 +227,8 @@ class Patch(Processing):
         ```python
         patch.select(time=("2024-01-01T00:00:02", "2024-01-01T00:00:04"))
         patch.select(station="AN*", channel=(0, 10))
+        patch.select(channel=np.array([0, 3, 7]))
+        patch.select(distance=patch.get_array("distance") % 100 == 0)
         patch.select(time=(0, 100), samples=True)
         ```
         """
@@ -314,24 +321,26 @@ class Patch(Processing):
 
     def load(self) -> Patch:
         """
-        Read the samples now and keep them, where the patch came from a
-        file and has not read them yet.
+        Read and compute the samples now, where they are not there yet.
 
-        What is made of a patch that is not loaded (`select()`,
-        `transpose()`) reads the file for itself and leaves the patch as it
-        is. Load a patch first to use it several times.
+        A patch keeps what a step that waits made of it, once something has
+        used its samples, also something made of it (by `select()`, say, or
+        another step). What is made of a patch whose samples are in a file
+        reads them for itself: load such a patch first to use it several
+        times.
 
         Returns
         -------
         Patch
-            The patch, with its samples in memory.
+            The patch, with its samples in memory. Its next steps compute at
+            the call (`backend` is ``"numpy"``).
 
         Raises
         ------
         MemoryError
             If the samples take more than the free memory.
         """
-        _write.fitting([self], "parts of the patch")
+        _memory.fitting([self], "parts of the patch")
         return Patch._of(self._raw.load())
 
     def _run(self, step: _bindings.Step) -> Patch:
@@ -347,10 +356,14 @@ class Patch(Processing):
 
         The file holds the samples, the times and the codes of the channels
         (``network``, ``station``, ``location``, ``seed_channel``), from the
-        coordinates or the attrs of these names, and no other. What the
-        format cannot hold as it is raises an error that says so, unless an
-        option rounds it. A file that is there is replaced, only once the new
-        one is complete.
+        coordinates or the attrs of these names, and no other. A sample is
+        written within a hundredth of a sampling interval of its time, or a
+        microsecond where that is more. What the format cannot hold so raises
+        an error that says so, unless an option rounds it. A file that is
+        there is replaced, only once the new one is complete.
+
+        The times of a clock that drifted are read back within a fifth of a
+        sample from miniSEED 2, and closer from version 3.
 
         Parameters
         ----------
@@ -371,8 +384,7 @@ class Patch(Processing):
             4096 by default) and ``publication_version``. For SAC
             ``round_samples=True``, to round to float32 what it does not
             hold. For both
-            ``round_times=True``, to round times that the version does not
-            hold.
+            ``round_times=True``, to write times up to half a sample off.
 
         Examples
         --------
@@ -464,7 +476,12 @@ class Patch(Processing):
         Returns
         -------
         obspy.Stream
-            Traces with their own copies of the samples.
+            Traces with their own copies of the samples. Their sampling rate is
+            that of the times. Where the clock of a digitizer drifted in a
+            file, that is not quite the rate the file states
+            (``attrs["sample_rate"]``), so ObsPy refuses to merge the traces of
+            several such files: join the files first, with
+            ``spool.chunk(time=None)``.
         """
         return _convert.to_obspy(self)
 
@@ -615,7 +632,8 @@ class Patch(Processing):
             name: (self.coords.dim_map[name], coord)
             for name, coord in self.coords.items()
         }
-        return Patch, (np.array(self.data), coords, self.dims, dict(self.attrs))
+        args = (np.array(self.data), coords, self.dims, dict(self.attrs))
+        return _restored, (Patch, args, self.backend)
 
     def __repr__(self) -> str:
         shape = ", ".join(

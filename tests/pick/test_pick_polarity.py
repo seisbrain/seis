@@ -20,6 +20,7 @@ from seis._seis import pick as _pick
 from seis._seis.common import _data_address
 from shared import assert_frozen, run_with_threads
 
+import seis
 import seis.locate.hypoinverse as hypo
 import seis.source.hash as hash
 from seis import pick
@@ -165,6 +166,36 @@ def test_pick_table_in_and_out():
     for column in ("time", "phase_hint"):
         with pytest.raises(ValueError, match="needs the columns"):
             pick.polarity(st_, picks.drop(columns=[column]))
+
+
+@pytest.mark.parametrize("kind", ["frame", "categorical", "obspy"])
+def test_undecidable_is_no_polarity(kind):
+    """Picks that a catalog marks so are measured, and the warning on their
+    uncertainties can be followed without ``overwrite`` (issue #140)."""
+    t = np.arange(3000) / 100.0
+    x = np.where(t >= 10.0, np.sin(2 * np.pi * 4 * (t - 10.0)), 0.0)
+    x += 0.02 * np.random.default_rng(0).standard_normal(3000)
+    patch = seis.Patch.from_timeseries(
+        x, channel="XX.A..HHZ", start="2024-01-01", step=0.01
+    )
+    [tr] = seis.spool(patch).to_obspy()
+    given = catalog_of([tr, tr], at=1000, uncertainty=0.1)
+    for p, polarity in zip(given[0].picks, ("undecidable", "negative"), strict=True):
+        p.polarity = polarity
+    if kind != "obspy":
+        given = T.to_tables(given).picks
+    if kind == "categorical":
+        given = given.assign(polarity=pd.Categorical(given["polarity"]))
+
+    def labels(**options):
+        out = pick.polarity(patch, given, **options)
+        out = out if kind != "obspy" else T.to_tables(out).picks
+        return out["polarity"].tolist()
+
+    with pytest.warns(PickUncertaintyWarning, match="pass pick_uncertainty="):
+        assert labels() == ["undecidable", "negative"]
+    assert labels(pick_uncertainty=0.01) == ["positive", "negative"]
+    assert labels(pick_uncertainty=0.01, overwrite=True) == ["positive"] * 2
 
 
 def test_uncertainties_at_a_confidence_level_are_standard_deviations():
@@ -334,6 +365,9 @@ def test_catalogs(kind):
     assert [len(c) for c in again["comments"]] == [2, 2]
     down = float(again["comments"][0][-1].split("p_down=")[1])
     assert down == pytest.approx(up, abs=1e-6)
+    # (so does the pick table of event tables, taken on its own)
+    table = pick.polarity(flipped, T.to_tables(noted).picks, overwrite=True)
+    assert table["comments"].tolist() == again["comments"].tolist()
     # The sign method writes no comment, and removes one under a polarity
     # it replaces.
     signed = T.to_tables(pick.polarity(st_, given, method="sign")).picks

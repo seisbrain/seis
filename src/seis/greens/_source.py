@@ -12,6 +12,7 @@ import pandas as pd
 
 from seis.citations import cite
 from seis.core._mechanism import tensor_from_planes
+from seis.core.select import preferred_mechanisms
 from seis.core.tables import to_tables
 from seis.core.times import from_seconds, to_datetime64
 from seis.source.core import seismic_moment
@@ -312,16 +313,15 @@ def events(catalog) -> list[_Event]:
     tables = to_tables(catalog, need_origin=False, read_picks=False)
     position = ["time", "latitude", "longitude", "depth"]
     origins = _rows(tables.origins, *position, "origin_type")
-    planes = _rows(
-        tables.focal_mechanisms, "strike_1", "dip_1", "rake_1", "moment_tensor"
-    )
+    chosen = preferred_mechanisms(tables)
+    planes = _rows(chosen, "strike_1", "dip_1", "rake_1", "moment_tensor")
     magnitudes = _rows(tables.magnitudes, "preferred", "mag", "magnitude_type")
     out = []
     ids = ["event_id", "preferred_focal_mechanism_id", "preferred_origin_id"]
     for name, best, located in zip(*(tables.events[c] for c in ids), strict=True):
         given = planes.get(name, [])
         mechanism = given[0] if given else None
-        if best:
+        if best:  # the one chosen, unless the id is none of the event's
             what = "preferred_focal_mechanism_id"
             mechanism = _own(name, given, best, what, "focal mechanisms")
         mt = next(iter(() if mechanism is None else mechanism.moment_tensor), None)

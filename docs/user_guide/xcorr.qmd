@@ -46,7 +46,7 @@ for event in ex.catalog:
             data, start=start, step=0.01, channel=[f"XX.{sta}..HH{c}" for c in "ZNE"]
         ))
 waveforms = seis.spool(records)
-catalog = ex.catalog.replace(events=[  # picks with 30 ms of noise
+cat = ex.catalog.replace(events=[  # picks with 30 ms of noise
     e.replace(picks=[p.replace(time=p.time + rng.normal(0.0, 0.03)) for p in e.picks])
     for e in ex.catalog
 ])
@@ -59,10 +59,10 @@ import pandas as pd
 from seis import locate
 
 filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
-cc = wf.correlation_differential_times(catalog, filtered)
-ct = locate.catalog_differential_times(catalog)
+cc = wf.correlation_differential_times(cat, filtered)
+ct = locate.catalog_differential_times(cat)
 relocated = grow.relocate(
-    catalog, ex.inventory, ex.model, differential_times=pd.concat([ct, cc])
+    cat, ex.inventory, ex.model, differential_times=pd.concat([ct, cc])
 )
 cc[["event_id_2", "station", "phase", "dt", "cc", "weight", "lag"]].head(3)
 ```
@@ -95,7 +95,7 @@ vertical = filtered.select(station="S003", seed_channel="HHZ")
 partial = seis.Spool([*others, *vertical])
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always", sw.MissingWaveformWarning)
-    narrow = wf.correlation_differential_times(catalog, partial, max_lag=0.05)
+    narrow = wf.correlation_differential_times(cat, partial, max_lag=0.05)
 print(f"{len(ct)} tried, {len(narrow)} measured")
 print(*(str(w.message) for w in caught))
 ```
@@ -106,7 +106,7 @@ Most of the rest come back with the default ±0.3 s. A lag found only by a wider
 key = ["event_id_1", "event_id_2", "network", "station", "phase"]
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", sw.MissingWaveformWarning)  # counted above
-    wide = wf.correlation_differential_times(catalog, partial)
+    wide = wf.correlation_differential_times(cat, partial)
 recovered = wide.merge(narrow[key], on=key, how="left", indicator=True).query(
     "_merge == 'left_only'")
 lag = recovered["lag"].abs()
@@ -118,9 +118,9 @@ print(f"{len(recovered)} recovered, |lag| {lag.min():.3f} to {lag.max():.3f} s")
 A coefficient means little until compared with that of noise. Measure windows before each event's first arrival, keep coefficients above most of theirs, then count the stations that link each event pair:
 
 ```{python}
-noise = catalog.replace(events=[  # picks before any arrival
+noise = cat.replace(events=[  # picks before any arrival
     e.replace(picks=[p.replace(time=e.preferred_origin().time - 3.0) for p in e.picks])
-    for e in catalog
+    for e in cat
 ])
 null = wf.correlation_differential_times(noise, filtered)
 threshold = null["cc"].quantile(0.99)
@@ -155,7 +155,7 @@ Number the events as in the event file you write with it (`sio.number_events`), 
 import seis.locate.hypodd as hdd
 import seis.io as sio
 
-_, ids = sio.number_events(catalog)
+_, ids = sio.number_events(cat)
 numbered = cc.assign(id_1=cc.event_id_1.map(ids), id_2=cc.event_id_2.map(ids))
 hdd.io.write_dt_cc(numbered, "dt.cc")                                    # HypoDD
 hdd.io.write_dt_cc(numbered.assign(weight=numbered.cc), "xcordata.txt")  # GrowClust, tdif_fmt 12

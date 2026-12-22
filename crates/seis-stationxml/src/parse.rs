@@ -18,10 +18,9 @@ use seis_response::model::C;
 
 use crate::error::{Error, ErrorKind, Result};
 use crate::model::{
-    Channel, Decimation, Document, Dropped, Filter, Network, Place, Response, Sensitivity, Stage,
-    Station,
+    Channel, Decimation, Document, Dropped, Filter, Network, Response, Sensitivity, Stage, Station,
 };
-use crate::text::{Num, py_email, py_float, py_int, py_phone, py_strip};
+use crate::text::{Num, py_float, py_int, py_strip};
 use crate::time::Time;
 use seis_xml::{Binding, check_document};
 
@@ -186,230 +185,11 @@ fn child_str(x: &mut Xml<'_>, e: &Elem<'_>, name: &'static str) -> Result<Option
     Ok(out)
 }
 
-// --------------------------------------------------------------------------
-// elements seis does not keep, checked where ObsPy's reader raises
-// --------------------------------------------------------------------------
-
-/// What ObsPy says of a part when it reads it, for the caller.
-#[derive(Debug, Default)]
-struct Checks {
-    /// Texts that must be times (``Document::checked_times``).
-    times: Vec<String>,
-    /// Whether an identifier is not a URI (``Document::not_uris``).
-    not_uris: bool,
-}
-
-impl Checks {
-    fn extend(&mut self, other: Self) {
-        self.times.extend(other.times);
-        self.not_uris |= other.not_uris;
-    }
-}
-
-/// ``Identifier``: ObsPy concatenates ``type`` and the text (raising
-/// without text) and warns on what is not a URI.
-fn check_identifier(x: &mut Xml<'_>, e: &Elem<'_>, checks: &mut Checks) -> Result<()> {
-    let scheme = e.attr("type")?;
-    let text = x.text(e)?;
-    let uri = match (scheme, text) {
-        (Some(_), None) => return Err(invalid(e.start, "Identifier without text")),
-        (Some(s), Some(t)) => format!("{s}:{t}"),
-        (None, t) => t.map(Cow::into_owned).unwrap_or_default(),
-    };
-    checks.not_uris |= !is_uri(&uri);
-    Ok(())
-}
-
-/// ``_is_valid_uri``: a scheme and a path, neither blank.
-fn is_uri(uri: &str) -> bool {
-    let blank = |s: &str| py_strip(s).is_empty();
-    matches!(uri.split_once(':'), Some((s, p)) if !blank(s) && !blank(p))
-}
-
-/// The ``sourceID`` attribute of a network, station or channel: ObsPy
-/// warns when it is not a URI.
-fn check_source_id(e: &Elem<'_>, checks: &mut Checks) -> Result<()> {
-    if let Some(v) = e.attr_ref("sourceID")? {
-        checks.not_uris |= !v.is_empty() && !is_uri(&v);
-    }
-    Ok(())
-}
-
-/// ``Person`` (``Contact``, ``Author``): e-mails and phone numbers must
-/// match ObsPy's patterns.
-fn check_person(x: &mut Xml<'_>, e: &Elem<'_>) -> Result<()> {
-    x.children(e, |x, c| {
-        if c.is("Email") {
-            if py_email(&tag_str(x, &c)?) {
-                Ok(())
-            } else {
-                Err(invalid(c.start, "Email does not match ObsPy's pattern"))
-            }
-        } else if c.is("Phone") {
-            let number = child_str(x, &c, "PhoneNumber")?;
-            if number.as_deref().is_some_and(py_phone) {
-                Ok(())
-            } else {
-                Err(invalid(
-                    c.start,
-                    "PhoneNumber does not match ObsPy's pattern",
-                ))
-            }
-        } else {
-            x.skip(&c)
-        }
-    })
-    .map(|_| ())
-}
-
-/// ``Operator``: ``Agency`` is required.
-fn check_operator(x: &mut Xml<'_>, e: &Elem<'_>) -> Result<()> {
-    let mut agency = None;
-    x.children(e, |x, c| {
-        if c.is("Agency") && agency.is_none() {
-            agency = Some(x.text(&c)?.is_some());
-            Ok(())
-        } else if c.is("Contact") {
-            check_person(x, &c)
-        } else {
-            x.skip(&c)
-        }
-    })?;
-    if agency == Some(true) {
-        Ok(())
-    } else {
-        Err(invalid(e.start, "Operator without an Agency"))
-    }
-}
-
-/// ``Comment``: a negative ``id`` is refused; authors are persons.
-fn check_comment(x: &mut Xml<'_>, e: &Elem<'_>) -> Result<()> {
-    if let Some(id) = e.attr("id")? {
-        match py_int(&id) {
-            Num::Ok(v) if v < 0 => return Err(invalid(e.start, "negative Comment id")),
-            Num::Unsure => return Err(unsupported(e.start, "Comment id: an unusual integer")),
-            _ => {}
-        }
-    }
-    x.children(e, |x, c| {
-        if c.is("Author") {
-            check_person(x, &c)
-        } else {
-            x.skip(&c)
-        }
-    })
-    .map(|_| ())
-}
-
-/// Equipment: ObsPy converts every ``CalibrationDate`` (checked by the
-/// caller with ``UTCDateTime``).
-fn check_equipment(x: &mut Xml<'_>, e: &Elem<'_>, times: &mut Vec<String>) -> Result<()> {
-    x.children(e, |x, c| {
-        if c.is("CalibrationDate") {
-            match x.text(&c)? {
-                Some(t) => times.push(t.into_owned()),
-                None => return Err(invalid(c.start, "CalibrationDate without a date")),
-            }
-            Ok(())
-        } else {
-            x.skip(&c)
-        }
-    })
-    .map(|_| ())
-}
-
-/// ``DataAvailability``: spans need ``start``, ``end`` and
-/// ``numberSegments``, and an ``Extent`` if there are spans.
-fn check_availability(x: &mut Xml<'_>, e: &Elem<'_>, times: &mut Vec<String>) -> Result<()> {
-    let mut extent = false;
-    let mut spans = false;
-    let mut first = First::new();
-    let mut pending = Vec::new();
-    x.children(e, |x, c| {
-        if first.take(&c, "Extent") {
-            extent = true;
-            for name in ["start", "end"] {
-                if let Some(t) = c.attr(name)? {
-                    pending.push(t);
-                }
-            }
-        } else if c.is("Span") {
-            spans = true;
-            for name in ["start", "end"] {
-                match c.attr(name)? {
-                    Some(t) => pending.push(t),
-                    None => return Err(invalid(c.start, format!("Span without {name}"))),
-                }
-            }
-            match c.attr("numberSegments")?.as_deref().map(py_int) {
-                Some(Num::Ok(_)) => {}
-                Some(Num::Unsure) => return Err(unsupported(c.start, "unusual numberSegments")),
-                _ => return Err(invalid(c.start, "Span without an integer numberSegments")),
-            }
-            if let Some(t) = c.attr("maximumTimeTear")? {
-                match py_float(&t) {
-                    Num::Ok(_) => {}
-                    Num::Invalid => {
-                        return Err(invalid(c.start, "maximumTimeTear is not a number"));
-                    }
-                    Num::Unsure => return Err(unsupported(c.start, "non-ASCII maximumTimeTear")),
-                }
-            }
-        }
-        x.skip(&c)
-    })?;
-    if spans && !extent {
-        return Err(invalid(
-            e.start,
-            "DataAvailability with spans but no Extent",
-        ));
-    }
-    times.extend(pending);
-    Ok(())
-}
-
-/// A count ObsPy refuses when negative (``TotalNumberStations``, ...).
-fn check_count(x: &mut Xml<'_>, e: &Elem<'_>) -> Result<()> {
-    match tag_int(x, e)? {
-        Some(v) if v < 0 => Err(invalid(e.start, format!("negative {}", e.local))),
-        _ => Ok(()),
-    }
-}
-
-/// The checks of ``_read_base_node`` (identifiers, comments,
-/// availability) for a child `c`; `Ok(false)` if `c` is not one of them.
-fn base_child(
-    x: &mut Xml<'_>,
-    c: &Elem<'_>,
-    checks: &mut Checks,
-    avail: &mut bool,
-) -> Result<bool> {
-    if c.is("Identifier") {
-        check_identifier(x, c, checks)?;
-    } else if c.is("Comment") {
-        check_comment(x, c)?;
-    } else if c.is("DataAvailability") && !*avail {
-        *avail = true;
-        check_availability(x, c, &mut checks.times)?;
-    } else {
-        return Ok(false);
-    }
-    Ok(true)
-}
-
 /// A code attribute (required, stripped as ObsPy does).
 fn code(e: &Elem<'_>, name: &str) -> Result<String> {
     match e.attr(name)? {
         None => Err(invalid(e.start, format!("<{}> without {name}", e.local))),
         Some(v) => Ok(py_strip(&v).to_owned()),
-    }
-}
-
-fn place(e: &Elem<'_>, end: usize) -> Place {
-    Place {
-        element: e.start..end,
-        tag: e.start..e.tag_end,
-        qname: e.qname.to_owned(),
     }
 }
 
@@ -813,15 +593,19 @@ fn response(x: &mut Xml<'_>, e: &Elem<'_>) -> Result<Response> {
             })?;
             out.sensitivity = Some(s);
         } else if first.take(&c, "InstrumentPolynomial") {
-            out.polynomial = true;
             let mut f = First::new();
             let mut coefficients = Vec::new();
             x.children(&c, |x, g| {
-                if !polynomial_child(x, &g, &mut f, &mut coefficients)? {
+                if f.take(&g, "InputUnits") {
+                    out.polynomial_units[0] = units(x, &g)?;
+                } else if f.take(&g, "OutputUnits") {
+                    out.polynomial_units[1] = units(x, &g)?;
+                } else if !polynomial_child(x, &g, &mut f, &mut coefficients)? {
                     x.skip(&g)?;
                 }
                 Ok(())
             })?;
+            out.polynomial = coefficients;
         } else if c.is("Stage") {
             if let Some(s) = stage(x, &c)? {
                 out.stages.push(s);
@@ -846,7 +630,6 @@ struct StationOut {
     channels: Vec<Channel>,
     responses: Vec<Response>,
     dropped: Vec<Dropped>,
-    checks: Checks,
 }
 
 /// The coordinates of a station (the first three) and a channel: element,
@@ -865,10 +648,6 @@ pub const CHANNEL_VALUES: [(&str, &str, f64, f64); 3] = [
     ("SampleRate", "SAMPLES/S", f64::NEG_INFINITY, f64::INFINITY),
 ];
 
-/// The equipment elements ObsPy reads with ``find`` (first only) and
-/// ``findall`` (``Equipment``).
-const EQUIPMENT_ONCE: [&str; 3] = ["Sensor", "PreAmplifier", "DataLogger"];
-
 fn channel(
     x: &mut Xml<'_>,
     e: &Elem<'_>,
@@ -883,16 +662,13 @@ fn channel(
     }
     let location_raw = e.attr("locationCode")?;
     let code_raw = e.attr("code")?;
-    let mut checks = Checks::default();
-    check_source_id(e, &mut checks)?;
     let start = Time::of(e.attr("startDate")?.as_deref());
-    let end_time = Time::of(e.attr("endDate")?.as_deref());
+    let end = Time::of(e.attr("endDate")?.as_deref());
     let mut first = First::new();
     let mut coords = [None; 4];
     let mut values = [f64::NAN; 3];
     let mut resp = None;
-    let mut avail = false;
-    let (end, _) = x.children(e, |x, c| {
+    x.children(e, |x, c| {
         for (k, (name, _, bound)) in COORDINATES.into_iter().enumerate() {
             if first.take(&c, name) {
                 coords[k] = Some(floattype_in(x, &c, -bound, bound)?);
@@ -905,18 +681,12 @@ fn channel(
                 return Ok(());
             }
         }
-        if first.take(&c, "WaterLevel") {
-            floattype(x, &c)?;
-        } else if first.take(&c, "ClockDrift") {
-            floattype_in(x, &c, 0.0, f64::INFINITY)?;
-        } else if first.take(&c, "Response") {
+        if first.take(&c, "Response") {
             resp = Some(response(x, &c)?);
-        } else if c.is("Equipment") || EQUIPMENT_ONCE.into_iter().any(|n| first.take(&c, n)) {
-            check_equipment(x, &c, &mut checks.times)?;
-        } else if !base_child(x, &c, &mut checks, &mut avail)? {
-            x.skip(&c)?;
+            Ok(())
+        } else {
+            x.skip(&c)
         }
-        Ok(())
     })?;
     let [
         Some(latitude),
@@ -925,7 +695,6 @@ fn channel(
         Some(depth),
     ] = coords
     else {
-        out.checks.not_uris |= checks.not_uris; // (ObsPy warns before it drops it)
         out.dropped.push(Dropped {
             location: location_raw,
             code: code_raw,
@@ -939,7 +708,6 @@ fn channel(
     };
     let code = strip(code_raw, "code")?;
     let location = strip(location_raw, "locationCode")?;
-    out.checks.extend(checks);
     let response = resp.map(|r| {
         out.responses.push(r);
         out.responses.len() - 1
@@ -948,7 +716,7 @@ fn channel(
         code,
         location,
         start,
-        end: end_time,
+        end,
         latitude,
         longitude,
         elevation,
@@ -956,7 +724,6 @@ fn channel(
         azimuth: values[0],
         dip: values[1],
         sample_rate: values[2],
-        place: place(e, end),
         station,
         response,
     });
@@ -969,8 +736,6 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> 
     let mut out = StationOut::default();
     let code_raw = e.attr("code")?;
     let code = code(e, "code")?;
-    let mut checks = Checks::default();
-    check_source_id(e, &mut checks)?;
     let start = Time::of(e.attr("startDate")?.as_deref());
     let end_time = Time::of(e.attr("endDate")?.as_deref());
     let mut first = First::new();
@@ -978,7 +743,6 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> 
     let mut site = None;
     let mut children = Vec::new();
     let mut child_channels = Vec::new();
-    let mut avail = false;
     let (end, _) = x.children(e, |x, c| {
         for (k, (name, _, bound)) in COORDINATES[..3].iter().copied().enumerate() {
             if first.take(&c, name) {
@@ -992,16 +756,7 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> 
             child_channels.push(k);
         } else if first.take(&c, "Site") {
             site = Some(child_str(x, &c, "Name")?);
-        } else if first.take(&c, "WaterLevel") {
-            floattype(x, &c)?;
-        } else if c.is("Operator") {
-            check_operator(x, &c)?;
-        } else if c.is("Equipment") {
-            check_equipment(x, &c, &mut checks.times)?;
-        } else if first.take(&c, "TotalNumberChannels") || first.take(&c, "SelectedNumberChannels")
-        {
-            check_count(x, &c)?;
-        } else if !base_child(x, &c, &mut checks, &mut avail)? {
+        } else {
             x.skip(&c)?;
         }
         Ok(())
@@ -1015,7 +770,6 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> 
     let Some(site_name) = site else {
         return Err(invalid(e.start, "Station without Site"));
     };
-    out.checks.extend(checks);
     out.station = Some(Station {
         code,
         start,
@@ -1024,7 +778,7 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> 
         longitude,
         elevation,
         site_name,
-        place: place(e, end),
+        element: e.start..end,
         network,
         channels: 0..out.channels.len(),
         children,
@@ -1050,15 +804,10 @@ fn network(
     index: usize,
     later: bool,
     slots: &mut Vec<Slot>,
-    checks: &mut Checks,
 ) -> Result<Network> {
     let code = code(e, "code")?;
-    check_source_id(e, checks)?;
     let start = Time::of(e.attr("startDate")?.as_deref());
     let end_time = Time::of(e.attr("endDate")?.as_deref());
-    let mut first = First::new();
-    let mut children = Vec::new();
-    let mut avail = false;
     let first_slot = slots.len();
     let mut outer: Option<Arc<[Binding]>> = None;
     let (end, _) = x.children(e, |x, c| {
@@ -1075,13 +824,7 @@ fn network(
             } else {
                 slots.push(Slot::Done(Box::new(station(x, &c, index)?)));
             }
-            children.push(c.start..x.position());
-        } else if c.is("Operator") {
-            check_operator(x, &c)?;
-        } else if first.take(&c, "TotalNumberStations") || first.take(&c, "SelectedNumberStations")
-        {
-            check_count(x, &c)?;
-        } else if !base_child(x, &c, checks, &mut avail)? {
+        } else {
             x.skip(&c)?;
         }
         Ok(())
@@ -1090,9 +833,8 @@ fn network(
         code,
         start,
         end: end_time,
-        place: place(e, end),
+        element: e.start..end,
         stations: first_slot..slots.len(),
-        children,
     })
 }
 
@@ -1151,18 +893,12 @@ fn parse_with(text: &str, parallel: bool) -> Result<Document> {
     if !root.own {
         return Err(unsupported(root.start, format!("namespace {uri:?}")));
     }
-    let mut doc = Document {
-        version: root.attr("schemaVersion")?,
-        ..Document::default()
-    };
+    let mut doc = Document::default();
     let mut slots = Vec::new();
     let mut networks = Vec::new();
-    let mut checks = Checks::default();
-    let (end, _) = x.children(&root, |x, c| {
+    x.children(&root, |x, c| {
         if c.is("Network") {
-            let n = network(x, &c, networks.len(), parallel, &mut slots, &mut checks)?;
-            doc.root_children.push(n.place.element.clone());
-            networks.push(n);
+            networks.push(network(x, &c, networks.len(), parallel, &mut slots)?);
             Ok(())
         } else {
             x.skip(&c)
@@ -1183,7 +919,6 @@ fn parse_with(text: &str, parallel: bool) -> Result<Document> {
             }
         }
     }
-    doc.root = place(&root, end);
     // Stations not read yet, in parallel (each from its own byte range).
     let network_of: Vec<usize> = networks
         .iter()
@@ -1231,11 +966,8 @@ fn parse_with(text: &str, parallel: bool) -> Result<Document> {
         }));
         doc.responses.extend(out.responses);
         doc.dropped.extend(out.dropped);
-        checks.extend(out.checks);
         doc.stations.push(s);
     }
     doc.networks = networks;
-    doc.checked_times = checks.times;
-    doc.not_uris = checks.not_uris;
     Ok(doc)
 }

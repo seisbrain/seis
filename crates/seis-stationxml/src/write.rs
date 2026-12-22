@@ -87,13 +87,13 @@ fn holes(doc: &Document, kept: Option<Kept<'_>>) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     for (n, net) in doc.networks.iter().enumerate() {
         if !has(|k| k.networks, n) {
-            out.push(net.place.element.clone());
+            out.push(net.element.clone());
             continue;
         }
         for s in net.stations.clone() {
             let sta = &doc.stations[s];
             if !has(|k| k.stations, s) {
-                out.push(sta.place.element.clone());
+                out.push(sta.element.clone());
                 continue;
             }
             for (range, channel) in sta.children.iter().zip(&sta.child_channels) {

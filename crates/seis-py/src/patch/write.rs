@@ -66,10 +66,14 @@ impl PyWriter {
     /// each of its channels: None once it is, or why it is left out, with
     /// none of its files. What the disk refuses is an error, as it would
     /// refuse the next patch too.
-    pub(super) fn files(&self, patch: Result<Patch>, paths: &[PathBuf]) -> PyResult<Option<PyErr>> {
-        let patch = match patch.and_then(|patch| patch.load()) {
+    pub(super) fn files(
+        &self,
+        patch: PyResult<Patch>,
+        paths: &[PathBuf],
+    ) -> PyResult<Option<PyErr>> {
+        let patch = match patch.and_then(|patch| patch.load().map_err(raised)) {
             Ok(patch) => patch,
-            Err(error) => return Ok(Some(raised(error))),
+            Err(error) => return Ok(Some(error)),
         };
         let mut own = vec![];
         let written = self.channels(&patch, paths, &mut own);

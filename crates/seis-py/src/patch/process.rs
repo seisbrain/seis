@@ -2,6 +2,8 @@
 //! its arguments read from Python. A step holds nothing of Python, so that
 //! one can run on many patches, on the engine's threads.
 
+use std::sync::Arc;
+
 use dasrust::{
     Amount, Antialias, Band, Coordinate, Correlate, Decimate, Detrend, Dft, Differentiate, Dims,
     Edges, Integrate, LabelKind, Labels, Norm, Normalize, PassFilter, Patch, Resample, Result,
@@ -21,15 +23,16 @@ type Run = dyn Fn(&Patch) -> Result<Patch> + Send + Sync;
 
 /// One step: what `Patch.run` makes of a patch.
 #[pyclass(frozen, name = "Step", module = "seis._seis.patch")]
-pub(super) struct PyStep(Box<Run>);
+#[derive(Clone)]
+pub(super) struct PyStep(Arc<Run>);
 
 impl PyStep {
     fn new(run: impl Fn(&Patch) -> Result<Patch> + Send + Sync + 'static) -> PyStep {
-        PyStep(Box::new(run))
+        PyStep(Arc::new(run))
     }
 
     pub(super) fn run(&self, patch: &Patch) -> Result<Patch> {
-        (self.0)(patch)
+        engine::restated((self.0)(patch)?, patch)
     }
 }
 
@@ -42,7 +45,7 @@ fn pair<'py>(value: &Bound<'py, PyAny>) -> Option<(Bound<'py, PyAny>, Bound<'py,
 }
 
 /// A number, a number of units as `(2.0, "s")`, or a duration.
-fn amount(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Amount> {
+pub(super) fn amount(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Amount> {
     let refuse = || {
         value_error(format!(
             "{name}: {value} is neither a number nor a number and its units, as (2.0, \"s\")"

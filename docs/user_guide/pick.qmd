@@ -200,7 +200,7 @@ picks = pick.polarity(patch, picks, overwrite=True)
 picks[["time", "polarity", "p_up", "p_down"]]
 ```
 
-Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`. The waveforms are used as given, so filter them first if needed. A polarity that a pick already has is kept unless `overwrite=True`.
+Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`. The waveforms are used as given, so filter them first if needed. A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
 
 | Option | Default | Use |
 |---|---|---|
@@ -242,7 +242,7 @@ for event, origin in zip(ex.catalog, ex.truth.itertuples()):
             channel=f"XX.{sta.code}..HHZ",
         ))
 waveforms = seis.spool(records)
-catalog = ex.catalog.replace(events=[  # without the polarities
+cat = ex.catalog.replace(events=[  # without the polarities
     e.replace(picks=[p.replace(polarity=None) for p in e.picks]) for e in ex.catalog
 ])
 ```
@@ -254,7 +254,7 @@ import seis.source.hash as hash
 import seis.locate.hypoinverse as hypo
 from seis import core
 
-located = hypo.locate(catalog, ex.inventory, ex.model)
+located = hypo.locate(cat, ex.inventory, ex.model)
 with warnings.catch_warnings(record=True) as caught:
     with_polarities = pick.polarity(waveforms, located)  # S picks: left unchanged
     mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
@@ -291,7 +291,7 @@ seconds = (generic["time"] - patch.get_array("time")[0]).dt.total_seconds()
 |---|---|
 | Windows in samples (`nsta`, `nlta`, `max_len`, `tdownmax`, ...) | seconds (`sta`, `lta`, `max_length`, `max_down`, ...) |
 | `pk_baer` returns a 1-based sample number, 1 for no pick | the same time, and no row for no pick |
-| `delayed_sta_lta` adds the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)) | fixed |
+| `delayed_sta_lta` adds the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)) | the ratio of the two windows, not ObsPy's |
 | `ar_pick` | fixed prediction and acceptance; `legacy_obspy=True` restores ObsPy's |
 | filterpicker 1.1.0 | follows the paper; `legacy_filterpicker110=True` restores 1.1.0's picks |
 

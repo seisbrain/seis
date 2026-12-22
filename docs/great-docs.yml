@@ -327,6 +327,7 @@ reference:
         - surface.dispersion
         - surface.sensitivity
         - surface.DEFAULTS
+        - surface.LIMITS
     - title: Picking
       desc: Characteristic functions, triggers and pickers on patches, spools, files and ObsPy streams.
       contents:

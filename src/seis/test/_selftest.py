@@ -472,15 +472,17 @@ def _check_surface(data: _Data) -> str:
     from seis.core import velocity
 
     # Rayleigh's own case: vp = sqrt(3) vs has c = sqrt(2 - 2 / sqrt(3)) vs
-    rock = velocity.layered_model([0.0], [np.sqrt(3.0) * 3000.0], [3000.0])
-    c = surface.dispersion(rock, [10.0], density=2700.0).phase_velocity.item()
+    rock = velocity.layered_model(
+        [0.0], [np.sqrt(3.0) * 3000.0], [3000.0], density=[2700.0]
+    )
+    c = surface.dispersion(rock, [10.0]).phase_velocity.item()
     off = abs(c / (3000.0 * np.sqrt(2.0 - 2.0 / np.sqrt(3.0))) - 1.0)
     _expect(off < 1e-9, f"Rayleigh wave of a half-space {off:.1e} off")
     # a crust's Love waves: mu1 s1 tan(k h s1) = mu2 s2
-    crust = velocity.layered_model([0.0, 3e4], [6200.0, 8100.0], [3500.0, 4600.0])
-    love = surface.dispersion(
-        crust, [5.0], density=[2700.0, 3300.0], wave="love", n_modes=3
+    crust = velocity.layered_model(
+        [0.0, 3e4], [6200.0, 8100.0], [3500.0, 4600.0], density=[2700.0, 3300.0]
     )
+    love = surface.dispersion(crust, [5.0], wave="love", n_modes=3)
     c = love.phase_velocity.to_numpy()[:, 0]
     s1, s2 = np.sqrt((c / 3500.0) ** 2 - 1.0), np.sqrt(1.0 - (c / 4600.0) ** 2)
     k = 2.0 * np.pi / 5.0 / c

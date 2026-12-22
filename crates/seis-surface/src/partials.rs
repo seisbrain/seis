@@ -11,29 +11,34 @@
 use crate::jet::{Jet, Number};
 use crate::layers::{Layer, Point, Stack, Waves, dot, normalize, row_times};
 
-/// The derivatives to the `a`, `b`, `rho` and `d` of a layer.
-pub(crate) type PerProperty = [f64; 4];
-
-/// The derivatives of one mode at one frequency to each layer from the
-/// surface down, the half-space last (its derivative to `d` is 0).
+/// The derivatives of one mode at one frequency to the properties of each
+/// layer from the surface down, the half-space last (its derivative to `d`
+/// is 0).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Partials {
     /// Of the phase velocity.
-    pub phase: Vec<PerProperty>,
+    pub phase: Vec<Layer<f64>>,
     /// Of the group velocity.
-    pub group: Vec<PerProperty>,
+    pub group: Vec<Layer<f64>>,
 }
 
 fn fixed(l: &Layer<f64>) -> Layer<Jet> {
-    l.map(|_, x| Jet::constant(x))
+    l.map(Jet::constant)
 }
 
-/// The layer, with property `i` as the variable `p`.
-fn varying(l: &Layer<f64>, i: usize) -> Layer<Jet> {
-    l.map(|j, x| Jet {
-        p: f64::from(u8::from(i == j)),
+/// For each property, the layer with that property as the variable `p`.
+fn varying(l: &Layer<f64>) -> Layer<Layer<Jet>> {
+    let fixed = fixed(l);
+    let Layer { a, b, rho, d } = l.map(|x| Jet {
+        p: 1.0,
         ..Jet::constant(x)
-    })
+    });
+    Layer {
+        a: Layer { a, ..fixed },
+        b: Layer { b, ..fixed },
+        rho: Layer { rho, ..fixed },
+        d: Layer { d, ..fixed },
+    }
 }
 
 /// A vector, times e^`log`.
@@ -67,8 +72,8 @@ fn surface<W: Waves<N>, const N: usize>(stack: &Stack, at: &Point<Jet>) -> [Jet;
     W::surface(at, stack.water.as_ref().map(fixed).as_ref())
 }
 
-/// The change of the phase velocity with the frequency, dc/dω.
-fn slope<W: Waves<N>, const N: usize>(stack: &Stack, omega: f64, c: f64) -> f64 {
+/// The change of the velocity `c` of a mode with the frequency, dc/dω.
+pub(crate) fn slope<W: Waves<N>, const N: usize>(stack: &Stack, omega: f64, c: f64) -> f64 {
     let at = Point {
         c: Jet {
             p: 1.0,
@@ -84,20 +89,20 @@ fn slope<W: Waves<N>, const N: usize>(stack: &Stack, omega: f64, c: f64) -> f64 
     -f.t / f.p
 }
 
-/// The group velocity (km/s) of the mode of phase velocity `c`:
-/// U = dω/dk = c / (1 - (ω/c) dc/dω).
-pub(crate) fn group_velocity<W: Waves<N>, const N: usize>(
+/// The group velocity (km/s) of a mode of phase velocity `c` and [`slope`]
+/// dc/dω: U = dω/dk = c / (1 - (ω/c) dc/dω).
+pub(crate) fn group_velocity(omega: f64, c: f64, slope: f64) -> f64 {
+    c / (1.0 - omega / c * slope)
+}
+
+/// The partial derivatives of the mode of phase velocity `c` and [`slope`].
+pub(crate) fn partials<W: Waves<N>, const N: usize>(
     stack: &Stack,
     omega: f64,
     c: f64,
-) -> f64 {
-    c / (1.0 - omega / c * slope::<W, N>(stack, omega, c))
-}
-
-/// The partial derivatives of the mode of phase velocity `c`.
-pub(crate) fn partials<W: Waves<N>, const N: usize>(stack: &Stack, omega: f64, c: f64) -> Partials {
-    let slope = slope::<W, N>(stack, omega, c);
-    let group = c / (1.0 - omega / c * slope);
+    slope: f64,
+) -> Partials {
+    let group = group_velocity(omega, c, slope);
     // Along the dispersion curve `t` is ω and c follows it; `p` is c.
     let on_curve = Point {
         c: Jet {
@@ -134,9 +139,9 @@ pub(crate) fn partials<W: Waves<N>, const N: usize>(stack: &Stack, omega: f64, c
         phase: Vec::new(),
         group: Vec::new(),
     };
-    let mut push = |f: &dyn Fn(usize) -> (Jet, f64)| {
-        let both: [(f64, f64); 4] = std::array::from_fn(|i| {
-            let (f, log) = f(i);
+    let mut push = |l: &Layer<f64>, f: &dyn Fn(&Layer<Jet>) -> (Jet, f64)| {
+        let both = varying(l).map(|l| {
+            let (f, log) = f(&l);
             derivatives(f, log)
         });
         out.phase.push(both.map(|b| b.0));
@@ -144,7 +149,7 @@ pub(crate) fn partials<W: Waves<N>, const N: usize>(stack: &Stack, omega: f64, c
     };
     if let Some(water) = &stack.water {
         let e = top.v.map(Jet::without_p);
-        push(&|i| (dot(&e, &W::surface(&at, Some(&varying(water, i)))), top.log));
+        push(water, &|l| (dot(&e, &W::surface(&at, Some(l))), top.log));
     }
     // `below` holds what is under a layer; the column carries what is over
     // it, from the surface down
@@ -154,8 +159,8 @@ pub(crate) fn partials<W: Waves<N>, const N: usize>(stack: &Stack, omega: f64, c
     };
     for (l, below) in stack.solid.iter().zip(rows.iter().rev().skip(1)) {
         let e = below.v.map(Jet::without_p);
-        push(&|i| {
-            let (m, x) = W::layer(&at, &varying(l, i));
+        push(l, &|l| {
+            let (m, x) = W::layer(&at, l);
             let f = dot(&row_times(&e, &m), &column.v);
             (f, below.log + x + column.log)
         });
@@ -166,8 +171,8 @@ pub(crate) fn partials<W: Waves<N>, const N: usize>(stack: &Stack, omega: f64, c
             log: column.log + x + log,
         };
     }
-    push(&|i| {
-        let e = W::halfspace(&at, &varying(&stack.halfspace, i));
+    push(&stack.halfspace, &|l| {
+        let e = W::halfspace(&at, l);
         (dot(&e, &column.v), column.log)
     });
     out

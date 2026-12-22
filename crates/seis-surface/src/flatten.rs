@@ -6,7 +6,7 @@
 
 use crate::Wave;
 use crate::layers::Layer;
-use crate::partials::{Partials, PerProperty};
+use crate::partials::Partials;
 
 /// The radius of the earth in km.
 pub(crate) const RADIUS: f64 = 6371.0;
@@ -83,14 +83,23 @@ impl Flattening {
         flat: &Partials,
     ) -> Partials {
         let tm = self.correction(omega, c);
-        let mut phase = self.of_layers(layers, &flat.phase);
-        let mut group = self.of_layers(layers, &flat.group);
-        for (c_p, u_p) in phase.iter_mut().flatten().zip(group.iter_mut().flatten()) {
-            // d(tm)/dc = (tm² - 1) / (c tm)
-            *u_p = tm * *u_p + u * (tm * tm - 1.0) / (c * tm) * *c_p;
-            *c_p /= tm * tm * tm;
+        let phase = self.of_layers(layers, &flat.phase);
+        let group = self.of_layers(layers, &flat.group);
+        // d(tm)/dc = (tm² - 1) / (c tm)
+        let by_c = u * (tm * tm - 1.0) / (c * tm);
+        let group = group.iter().zip(&phase).map(|(u_p, c_p)| Layer {
+            a: tm * u_p.a + by_c * c_p.a,
+            b: tm * u_p.b + by_c * c_p.b,
+            rho: tm * u_p.rho + by_c * c_p.rho,
+            d: tm * u_p.d + by_c * c_p.d,
+        });
+        Partials {
+            group: group.collect(),
+            phase: phase
+                .iter()
+                .map(|l| l.map(|c_p| c_p / (tm * tm * tm)))
+                .collect(),
         }
-        Partials { phase, group }
     }
 
     /// The derivatives of a velocity in the flat layers to the properties
@@ -98,12 +107,12 @@ impl Flattening {
     ///
     /// A thicker layer moves every layer below it down, which changes their
     /// flat properties too. (The originals leave that out.)
-    fn of_layers(&self, layers: &[Layer<f64>], flat: &[PerProperty]) -> Vec<PerProperty> {
+    fn of_layers(&self, layers: &[Layer<f64>], flat: &[Layer<f64>]) -> Vec<Layer<f64>> {
         let last = layers.len() - 1;
-        let mut out = vec![[0.0; 4]; layers.len()];
+        let mut out = flat.to_vec();
         let mut below = 0.0;
         for i in (0..layers.len()).rev() {
-            let (l, f, [a, b, rho, d]) = (&layers[i], self.factor(i), flat[i]);
+            let (l, f, Layer { a, b, rho, d }) = (&layers[i], self.factor(i), flat[i]);
             let (top, bottom) = (self.radius[i], self.radius[i + 1]);
             let density = f.powf(-self.power);
             // to the factor, and to the depth of the layer's middle
@@ -114,7 +123,12 @@ impl Flattening {
             } else {
                 0.0
             };
-            out[i] = [f * a, f * b, density * rho, thickness];
+            out[i] = Layer {
+                a: f * a,
+                b: f * b,
+                rho: density * rho,
+                d: thickness,
+            };
             below += by_depth + RADIUS * (1.0 / bottom - 1.0 / top) * d;
         }
         out

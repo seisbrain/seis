@@ -27,15 +27,14 @@ pub(crate) struct Layer<T> {
     pub d: T,
 }
 
-impl<T: Number> Layer<T> {
-    /// The layer in another number, each property through `f`, which is
-    /// given the property's place: 0 for `a`, then `b`, `rho` and `d`.
-    pub fn map<S>(&self, mut f: impl FnMut(usize, T) -> S) -> Layer<S> {
+impl<T: Copy> Layer<T> {
+    /// `f` of each property.
+    pub fn map<S>(&self, f: impl Fn(T) -> S) -> Layer<S> {
         Layer {
-            a: f(0, self.a),
-            b: f(1, self.b),
-            rho: f(2, self.rho),
-            d: f(3, self.d),
+            a: f(self.a),
+            b: f(self.b),
+            rho: f(self.rho),
+            d: f(self.d),
         }
     }
 }
@@ -270,7 +269,20 @@ impl Waves<5> for Rayleigh {
                 squares * d * (of_sum - of_difference) * (ra * rb).recip() * 0.5,
             )
         } else {
-            ((sa + sb) * wy - (cpcq - a0) * 2.0, cpy - cqw)
+            // cosh x - 1 as sinh² x / (cosh x + 1), which keeps the digits
+            // of a thin layer
+            let less_one = |u: T, cosh: T, sinhc: T, x: f64| {
+                let one = T::constant((-x).exp());
+                if cosh.value() > 0.0 {
+                    u * sinhc * sinhc * (cosh + one).recip()
+                } else {
+                    cosh - one
+                }
+            };
+            let p_less = less_one(sa * d * d, cosp, wd, p);
+            let q_less = less_one(sb * d * d, cosq, yd, q);
+            let cpcq_less = p_less * cosq + q_less * (-p).exp();
+            ((sa + sb) * wy - cpcq_less * 2.0, cpy - cqw)
         };
 
         let gamm1 = gam - one;

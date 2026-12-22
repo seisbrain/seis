@@ -3,7 +3,7 @@
 //! refined ray parameters of `seis-taup` agree with ObsPy's.
 
 /// Relative tolerance SciPy uses by default: four machine epsilons.
-pub const RTOL: f64 = 4.0 * f64::EPSILON;
+const RTOL: f64 = 4.0 * f64::EPSILON;
 
 /// A root of `f` between `xa` and `xb`, where `f` changes sign, to within
 /// `xtol + RTOL * |x|`, after at most `maxiter` iterations (the last

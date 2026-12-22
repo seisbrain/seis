@@ -52,10 +52,8 @@
 //!
 //! So the results differ where `srfdis96` goes wrong. It raises the
 //! velocity in steps and misses two modes that lie within one, and then
-//! gives the modes above them the wrong numbers. In a crust with two equal
-//! slow layers it returns a Love wave of 4396 m/s as the fundamental mode at
-//! 6 s, which is the third; the fundamental has 3351.5 m/s. `PORTING.md`
-//! has this example and every other difference.
+//! gives the modes above them the wrong numbers. `docs/about/surface.qmd`
+//! has an example, `PORTING.md` every other difference.
 //!
 //! * [`dispersion`]: the velocities of the modes at each period.
 //! * [`sensitivity`]: the same with their partial derivatives.
@@ -75,7 +73,7 @@ pub use seis_check::{CheckError, Result};
 
 use flatten::Flattening;
 use layers::{Layer, Love, Point, Rayleigh, Stack, Waves, half_waves};
-use partials::{Partials, PerProperty, group_velocity, partials};
+use partials::{Partials, group_velocity, partials, slope};
 
 /// Largest number of values of one output array.
 pub const MAX_VALUES: usize = 10_000_000;
@@ -87,9 +85,10 @@ pub const MAX_LAYERS: usize = 10_000;
 /// which is about the number of its modes at that period.
 pub const MAX_HALF_WAVES: f64 = 10_000.0;
 
-/// Largest thickness of a model in radians of its slowest wave. A wave can
-/// decay by e to this power, and past it the exponents lose their digits.
-const MAX_RADIANS: f64 = 1e9;
+/// Largest thickness of a model in radians of its slowest wave, by which the
+/// waves can decay. The derivatives of the group velocity lose digits with
+/// its square: here they are good to a few parts in 1000.
+pub const MAX_RADIANS: f64 = 1e6;
 
 /// The kind of surface wave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -332,9 +331,10 @@ impl Problem {
         modes::phase_velocities::<W, N>(&self.stack, omega, self.params.n_modes)
             .into_iter()
             .map(|c| {
-                let mut u = group_velocity::<W, N>(&self.stack, omega, c);
+                let slope = slope::<W, N>(&self.stack, omega, c);
+                let mut u = group_velocity(omega, c, slope);
                 let mut derivatives =
-                    with_partials.then(|| partials::<W, N>(&self.stack, omega, c));
+                    with_partials.then(|| partials::<W, N>(&self.stack, omega, c, slope));
                 let mut c = c;
                 if let Some(f) = &self.flattening {
                     derivatives = derivatives.map(|d| f.partials(&self.layers, omega, (c, u), &d));
@@ -391,19 +391,19 @@ pub fn sensitivity(model: &Model, periods: &[f64], params: &Params) -> Result<Se
     let name = "the number of modes, periods and layers";
     check_size(name, size.saturating_mul(n), MAX_VALUES)?;
     let modes = problem.solve(true);
-    let derivatives = |of: fn(&Partials) -> &[PerProperty], property: usize| {
+    let derivatives = |of: fn(&Partials) -> &[Layer<f64>], property: fn(&Layer<f64>) -> f64| {
         problem.table(&modes, n, |m, out| {
             for (out, layer) in out.iter_mut().zip(m.partials.iter().flat_map(of)) {
-                *out = layer[property];
+                *out = property(layer);
             }
         })
     };
     // km/s to km/s, to g/cm³ and to km are the same numbers in m and kg
     let all = |of| Derivatives {
-        vp: derivatives(of, 0),
-        vs: derivatives(of, 1),
-        density: derivatives(of, 2),
-        thickness: derivatives(of, 3),
+        vp: derivatives(of, |l| l.a),
+        vs: derivatives(of, |l| l.b),
+        density: derivatives(of, |l| l.rho),
+        thickness: derivatives(of, |l| l.d),
     };
     Ok(Sensitivity {
         dispersion: problem.velocities(&modes),

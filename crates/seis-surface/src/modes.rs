@@ -96,14 +96,15 @@ pub(crate) fn phase_velocities<W: Waves<N>, const N: usize>(
 mod tests {
     use super::*;
     use crate::layers::{Layer, Love, Point, Rayleigh, half_waves};
-    use crate::partials::group_velocity;
+    use crate::partials::{group_velocity, slope};
     use proptest::prelude::*;
 
     /// Stacks as in `tests/theory.rs`: any order of velocities, thin and
     /// thick layers, with and without water, but with S velocities down to
-    /// 5 m/s.
+    /// 5 m/s and some layers far thinner than a wavelength.
     fn any_stack() -> impl Strategy<Value = Stack> {
-        let layer = (-3.0f64..2.3, -2.3f64..0.7, 1.45f64..3.0, 1.4f64..3.3).prop_map(
+        let log_thickness = prop_oneof![4 => -3.0f64..2.3, 1 => -13.0f64..-3.0];
+        let layer = (log_thickness, -2.3f64..0.7, 1.45f64..3.0, 1.4f64..3.3).prop_map(
             |(d, b, ratio, rho)| {
                 let b = 10f64.powf(b);
                 Layer {
@@ -148,7 +149,8 @@ mod tests {
         } else if modes == 1 && high.1 < low.1 {
             let equation = |c| Ok::<_, Infallible>(count::<W, N>(stack, omega, c).1);
             let c = brentq(equation, low.0, high.0, 0.0, 100).unwrap().unwrap();
-            prop_assert!(group_velocity::<W, N>(stack, omega, c) < 0.0);
+            let slope = slope::<W, N>(stack, omega, c);
+            prop_assert!(group_velocity(omega, c, slope) < 0.0);
         }
         Ok(())
     }

@@ -29,20 +29,14 @@ The other files of the archive were not opened. `srfinv96.f`, which `surf96` run
 
 1. **No mode is missed, and each has its own number.** `srfdis96` raises the velocity in steps (`ddc`, 0.005 km/s in `surf96`) until the period equation changes its sign. Two modes within one step change it twice, so both are missed, and what is returned under the next numbers are other modes. The port counts the modes slower than a velocity: mode `n` is where the count passes `n`.
 
-   Take Love waves in a crust with two slow layers alike (S velocities of 2.8 km/s at 4 to 8 km and at 20 to 24 km). At a period of 0.5 s each layer guides a mode, and the two are less than 5 m/s apart, so `srfdis96` steps over both. It starts the search at each period from the velocity at the period before, so it stays on the wrong mode for the rest of the curve:
-
-   | Love waves at 6 s | mode 0 | mode 1 | mode 2 |
-   | --- | --- | --- | --- |
-   | seis | 3351.5 m/s | 3733.2 m/s | 4396.0 m/s |
-   | `srfdis96`, curve from 0.5 s, steps of 5 m/s | 4396.0 m/s | none | none |
-   | `srfdis96`, the same with steps of 0.2 m/s | 3351.5 m/s | 3733.2 m/s | 4396.0 m/s |
+   The About page ([docs/about/surface.qmd](../../docs/about/surface.qmd), "Differences from the originals") has an example: Love waves in a crust with two equal slow layers, where `srfdis96` gives the third mode as the fundamental.
 
    It also misses a mode within a step of the half-space's S velocity, as a mode is near its longest period. Tests: `src/modes.rs::tests::the_count_is_that_of_a_fine_scan`, `tests/theory.rs::modes_are_those_of_finite_elements`, `tests/oracle_tests/test_surface.py::test_modes_that_the_original_misses`, `tests/theory.rs::close_modes_are_both_found`.
 2. **A mode is slower than the S waves of the half-space.** `srfdis96` searches up to the fastest S velocity of any layer, so with a layer faster than the half-space it can return a root of a wave that leaks downward. The port returns NaN there, and where a mode's velocity rounds to that of the half-space. Tests: `tests/theory.rs::modes_need_a_faster_half_space`, `tests/theory.rs::a_mode_as_fast_as_the_half_space_is_none`.
 3. **A mode missing at one period.** `srfdis96` ends a mode at the first period (in the order given) that it finds no root at, and gives nothing for it at the periods after. The port treats each period alone, and takes periods in any order. Test: `tests/surface/test_surface_api.py::test_dispersion_is_a_labelled_dataset`.
 4. **Double precision and exact derivatives.** The originals read and write single precision and refine a root to a few parts in 1e7. The port finds it to the last digits. They average the group velocity over two periods 1 % apart and take its derivatives from the difference between those periods; the port computes both at the period itself. Tests: `tests/theory.rs::derivatives_are_those_of_differences`, `tests/oracle_tests/test_surface.py`.
 5. **Derivatives to the thickness on a sphere.** A thicker layer moves the layers below it down, so they flatten differently. The port's derivatives count that; the originals' (`sprayl`, `splove`) leave it out. In flat layers the two agree. Test: `tests/theory.rs::derivatives_are_those_of_differences`.
-6. **The matrix of a layer keeps its digits.** The elements of `dnka` are sums of terms in γ⁴ (γ = 2β²/c²) that all but cancel where the wave is slower than the layer's S waves, as over soft sediments. With an S velocity contrast of 100 the port in the original's form found some modes to only four digits. The same elements are now written with the two differences that cancel worked out on paper. Every mode is then good to 1e-10 at any contrast tried, up to 10,000. Tests: `src/modes.rs::tests::the_count_is_that_of_a_fine_scan`, `src/layers.rs::tests::the_matrix_is_that_of_the_original`.
+6. **The matrix of a layer keeps its digits.** The elements of `dnka` are sums of terms in γ⁴ (γ = 2β²/c²) that all but cancel where the wave is slower than the layer's S waves, as over soft sediments. With an S velocity contrast of 100 the port in the original's form found some modes to only four digits. The same elements are now written with the two differences that cancel worked out on paper. Every mode is then good to 1e-10 at any contrast tried, up to 10,000. The same holds for a layer that is far thinner than a wavelength: some elements are then smaller than the rounding of the others, and the count, which needs their signs, was wrong below 1e-7 of a wavelength. Tests: `src/modes.rs::tests::the_count_is_that_of_a_fine_scan`, `src/layers.rs::tests::the_matrix_is_that_of_the_original`, `tests/theory.rs::a_thin_layer_changes_little`.
 7. **Derivatives to the density** are given; the originals compute and don't write them.
 8. **Errors in place of stops.** Models and periods are checked, with the layer or period named: water below the first layer, a `vs` not below `vp`, a period so short that the model is more than 10,000 half wavelengths thick. The limit of 200 layers and 512 periods is gone. Test: `tests/theory.rs::bad_input_is_named`.
 
@@ -54,12 +48,12 @@ Cut each layer into pieces thinner than half a vertical wavelength of its S wave
 
 Where the group velocity of a mode is negative (about one in 500 of the random models below, with strong contrasts), the count falls there. The mode then has more than one velocity at a period, and the port returns one at which the count rises past its number.
 
-Checked with random models of up to 8 layers of 1 m to 200 km in any order, some under water, at periods from 0.01 to 100 s, up to 300 half wavelengths thick:
+Checked with random models of up to 8 layers of 1 m to 200 km in any order, some under water, at periods from 0.01 to 100 s, up to 300 half wavelengths thick. In the first check a fifth of the layers are thinner still, down to 1e-10 m:
 
 - Against 4000 velocities per model. The parity of the count must agree with the sign of the period equation at each, and wherever two or more modes lie between neighbours the interval is halved until they part. S velocities go from 5 m/s to 5 km/s (`the_count_is_that_of_a_fine_scan`; 256 models in the test, 20,000 in a longer run, none wrong).
 - Against the number of negative pivots of a finite-element model of the same layers, which shares nothing with the crate. It covers up to 7 layers, S velocities from 50 m/s to 5 km/s, periods from 0.03 s and modes slower than 0.97 of the half-space's S waves, and leaves out models with more than 60 modes (`modes_are_those_of_finite_elements`; 128 models in the test, 20,000 in a longer run, none wrong).
 
-No class of models had to be refused for a wrong count. A period is refused only where the model is more than 10,000 half wavelengths thick, for the time it would take, or 1e9 radians of its slowest wave, past which the exponents lose their digits.
+No class of models had to be refused for a wrong count. A period is refused only where the model is more than 10,000 half wavelengths thick, for the time it would take, or more than 1e6 radians of its slowest wave, for the derivatives of the group velocity: they are second derivatives of the period equation, whose terms grow with the square of the thickness in radians and cancel. The error, of the largest derivative, is about 1e-6 up to 1e4 radians (1600 wavelengths), 1e-5 up to 1e5 and 2e-3 at the limit; the velocities and the derivatives of the phase velocity are good to 1e-9 there (`tests/theory.rs::a_thick_model_is_refused_before_its_derivatives_are_wrong`).
 
 ## Agreement with the originals
 

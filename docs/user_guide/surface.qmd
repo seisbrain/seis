@@ -17,11 +17,11 @@ model = velocity.layered_model(
     [0.0, 2000.0, 12000.0, 35000.0],        # tops, m
     [4500.0, 5800.0, 6600.0, 8000.0],       # vp, m/s
     [2500.0, 3400.0, 3800.0, 4500.0],       # vs, m/s
+    density=[2400.0, 2700.0, 2900.0, 3300.0],  # kg/m³
 )
-density = [2400.0, 2700.0, 2900.0, 3300.0]  # kg/m³
 periods = np.geomspace(1.0, 60.0, 80)       # s
-rayleigh = surface.dispersion(model, periods, density=density, n_modes=3)
-love = surface.dispersion(model, periods, density=density, wave="love", n_modes=3)
+rayleigh = surface.dispersion(model, periods, n_modes=3)
+love = surface.dispersion(model, periods, wave="love", n_modes=3)
 rayleigh.sel(mode=0).interp(period=20.0).phase_velocity.item()
 ```
 
@@ -60,10 +60,11 @@ for ink, muted, paper, colors in themes.values():
 
 | Model | How |
 |---|---|
-| layers | `velocity.layered_model(tops, vp, vs)` with `density=`, one value per layer or one for all |
+| layers | `velocity.layered_model(tops, vp, vs, density=density)`, one value per layer |
+| a model without densities | `model.assign(density=1700 + 0.35 * model.vs)`, with a rule that suits your rocks |
 | a table | a DataFrame with a row per layer: `depth` (or `top`), `vp`, `vs`, `density` |
-| a file | a path that `sio.read_velocity_model` reads, with `density=` if the file has none |
-| under water | a table whose first layer has a `vs` of 0 |
+| a file | the path of such a table (CSV or Parquet) or of a `layered_model` written by `sio.write_velocity_model`. Other programs' files, such as a `.crh`, are read without densities: read one with `sio.read_velocity_model` and add them |
+| under water | a DataFrame whose first layer has a `vs` of 0 |
 | a spherical earth | the same layers with `spherical=True`; it raises the phase velocity by about 0.2 % at 10 s, 0.8 % at 50 s and 3 % at 200 s. Cut layers thicker than 50 km, as each is flattened as one |
 
 The last layer goes down without end. Densities are required: a guess would change the velocities unseen. Velocities that vary with depth are cut into thin layers. For the ocean:
@@ -85,7 +86,7 @@ surface.dispersion(ocean, [5.0, 10.0, 30.0], n_modes=2).phase_velocity.round(1).
 `sensitivity` adds the partial derivatives of both velocities to `vp`, `vs`, `density` and the thickness of each layer:
 
 ```{python}
-s = surface.sensitivity(model, [5.0, 15.0, 40.0], density=density)
+s = surface.sensitivity(model, [5.0, 15.0, 40.0])
 s.dphase_dvs.sel(mode=0).round(3).values
 ```
 

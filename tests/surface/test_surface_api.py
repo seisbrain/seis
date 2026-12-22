@@ -22,28 +22,31 @@ from shared import (
     run_with_threads,
 )
 
+from seis import io as sio
 from seis import surface
 from seis.core import velocity
 from seis.test import assert_runs_on_seis_pool
 
-DENSITY = [2700.0, 2900.0, 3300.0]
 PERIODS = [40.0, 5.0, 20.0]
 
 
 @pytest.fixture(scope="module")
 def model():
     return velocity.layered_model(
-        [0.0, 10000.0, 35000.0], [5800.0, 6600.0, 8000.0], [3400.0, 3800.0, 4500.0]
+        [0.0, 10000.0, 35000.0],
+        [5800.0, 6600.0, 8000.0],
+        [3400.0, 3800.0, 4500.0],
+        density=[2700.0, 2900.0, 3300.0],
     )
 
 
 @pytest.fixture(scope="module")
 def table(model):
-    return model.to_dataframe().reset_index().assign(density=DENSITY)
+    return model.to_dataframe().reset_index()
 
 
 def test_dispersion_is_a_labelled_dataset(model):
-    d = surface.dispersion(model, PERIODS, density=DENSITY, n_modes=2)
+    d = surface.dispersion(model, PERIODS, n_modes=2)
     assert set(d.data_vars) == {"phase_velocity", "group_velocity"}
     assert d.phase_velocity.dims == ("mode", "period")
     assert d.period.to_numpy().tolist() == PERIODS
@@ -59,12 +62,12 @@ def test_dispersion_is_a_labelled_dataset(model):
 
 
 def test_sensitivity_predicts_a_change_of_the_model(model):
-    s = surface.sensitivity(model, PERIODS, density=DENSITY, wave="love")
-    d = surface.dispersion(model, PERIODS, density=DENSITY, wave="love")
+    s = surface.sensitivity(model, PERIODS, wave="love")
+    d = surface.dispersion(model, PERIODS, wave="love")
     xr.testing.assert_equal(s[["phase_velocity", "group_velocity"]], d)
     assert s.dphase_dvs.dims == ("mode", "period", "depth")
     faster = model.assign(vs=model.vs * 1.001)
-    new = surface.dispersion(faster, PERIODS, density=DENSITY, wave="love")
+    new = surface.dispersion(faster, PERIODS, wave="love")
     for of in ("phase", "group"):
         change = new[f"{of}_velocity"] - d[f"{of}_velocity"]
         predicted = (s[f"d{of}_dvs"] * 0.001 * model.vs).sum("depth")
@@ -72,21 +75,15 @@ def test_sensitivity_predicts_a_change_of_the_model(model):
 
 
 def test_models_as_tables_and_files(model, table, tmp_path):
-    want = surface.dispersion(model, PERIODS, density=DENSITY)
-    given = {
-        "depth": table,
-        "top": table.rename(columns={"depth": "top"}),
-        "dataset": xr.Dataset.from_dataframe(table.set_index("depth")),
-    }
-    for value in given.values():
+    want = surface.dispersion(model, PERIODS)
+    top = table.rename(columns={"depth": "top"})
+    top.to_csv(tmp_path / "top.csv", index=False)
+    sio.write_velocity_model(model, tmp_path / "model.csv")
+    sio.write_velocity_model(model, tmp_path / "model.nc")
+    for name in ("top.csv", "model.csv", "model.nc"):
+        xr.testing.assert_identical(surface.dispersion(tmp_path / name, PERIODS), want)
+    for value in (table, top):
         xr.testing.assert_identical(surface.dispersion(value, PERIODS), want)
-    model.to_netcdf(tmp_path / "model.nc", engine="scipy")
-    got = surface.dispersion(tmp_path / "model.nc", PERIODS, density=DENSITY)
-    xr.testing.assert_identical(got, want)
-    # one density for all the layers
-    one = surface.dispersion(model, PERIODS, density=2800.0)
-    same = surface.dispersion(model, PERIODS, density=[2800.0] * 3)
-    xr.testing.assert_identical(one, same)
 
 
 def test_water_is_a_first_layer_without_s_waves(table):
@@ -103,7 +100,7 @@ def test_water_is_a_first_layer_without_s_waves(table):
 
 def test_a_spherical_earth_is_faster_at_long_periods(model):
     flat, sphere = (
-        surface.dispersion(model, [5.0, 200.0], density=DENSITY, spherical=spherical)
+        surface.dispersion(model, [5.0, 200.0], spherical=spherical)
         for spherical in (False, True)
     )
     ratio = (sphere.phase_velocity / flat.phase_velocity).to_numpy()[0]
@@ -112,11 +109,10 @@ def test_a_spherical_earth_is_faster_at_long_periods(model):
 
 
 def test_bad_input_is_a_value_error(model, table):
+    bare = model.drop_vars("density")
     buried = table.assign(vs=[3400.0, 0.0, 4500.0])
     cases = [
-        ("the density is missing", (model, PERIODS), {}, "has no density"),
-        ("two densities", (table, PERIODS), {"density": 2700.0}, "of its own"),
-        ("too few densities", (model, PERIODS), {"density": [1.0, 2.0]}, r"\(3\)"),
+        ("the density is missing", (bare, PERIODS), {}, "no density .*takes density="),
         ("a period of 0", (table, [1.0, 0.0]), {}, r"periods\[1\]: must be finite"),
         ("too short a period", (table, [1e-6]), {}, "too short for the thickness"),
         ("a negative count", (table, PERIODS), {"n_modes": -1}, "n_modes"),
@@ -146,6 +142,17 @@ def test_defaults_are_those_of_the_docstrings():
         assert names == list(inspect.signature(function).parameters)
 
 
+def test_limits():
+    limits = surface.LIMITS
+    assert limits["max_radians"] == 1e6 and limits["max_layers"] == 10_000
+    with pytest.raises(TypeError):
+        limits["max_layers"] = 1
+    n = limits["max_layers"] + 1
+    layers = {"depth": np.arange(n), "vp": 6000.0, "vs": 3500.0, "density": 2700.0}
+    with pytest.raises(ValueError, match="must be at most 10000, got 10001"):
+        surface.dispersion(pd.DataFrame(layers), [1.0])
+
+
 def test_outputs_are_the_arrays_of_rust(table):
     columns = [table[c].to_numpy() for c in ("depth", "vp", "vs", "density")]
     out = _surface.sensitivity(*columns, np.array(PERIODS), n_modes=2)
@@ -164,8 +171,8 @@ import numpy as np
 from seis import surface
 from seis.core import velocity
 model = velocity.layered_model([0.0, 3000.0, 30000.0], [5000.0, 6500.0, 8000.0],
-                               [2900.0, 3700.0, 4500.0])
-s = surface.sensitivity(model, np.linspace(0.5, 60.0, 200), density=2800.0, n_modes=4)
+                               [2900.0, 3700.0, 4500.0], density=[2800.0] * 3)
+s = surface.sensitivity(model, np.linspace(0.5, 60.0, 200), n_modes=4)
 sys.stdout.buffer.write(pickle.dumps({k: v.to_numpy() for k, v in s.items()}))
 """
     )
@@ -176,8 +183,9 @@ def test_runs_on_the_pool_of_seis():
         "import numpy as np\n"
         "from seis import surface\n"
         "from seis.core import velocity\n"
-        "model = velocity.layered_model([0.0, 9e3], [5e3, 8e3], [2.9e3, 4.5e3])\n"
-        "surface.sensitivity(model, np.linspace(0.5, 60.0, 500), density=2800.0)\n"
+        "model = velocity.layered_model([0.0, 9e3], [5e3, 8e3], [2.9e3, 4.5e3],"
+        " density=[2.8e3] * 2)\n"
+        "surface.sensitivity(model, np.linspace(0.5, 60.0, 500))\n"
     )
 
 

@@ -2,18 +2,28 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
+
 import numpy as np
-import pandas as pd
 import xarray as xr
 
 from seis._seis import surface as _surface
 from seis.citations import cite
 from seis.core._params import Defaults
+from seis.core.velocity import _layer_table
 
 DEFAULTS = Defaults(_surface.DEFAULTS)
 """
 Defaults of the keywords left ``None`` (read-only): ``wave``, ``n_modes``
 and ``spherical``.
+"""
+
+LIMITS = MappingProxyType(dict(_surface.LIMITS))
+"""
+Largest inputs of a call (read-only; more are a ValueError): ``max_layers``,
+``max_values`` (of one output array), and the thickness of the model at each
+period: ``max_half_waves`` (half vertical wavelengths of its S waves, about
+the number of its modes) and ``max_radians`` (radians of its slowest wave).
 """
 
 _COLUMNS = ("depth", "vp", "vs", "density")
@@ -34,50 +44,11 @@ _ATTRS = {
 }
 
 
-def _model(velocity_model, density) -> list[np.ndarray]:
-    """The model's `_COLUMNS`; the binding checks their values."""
-    from seis.io import as_velocity_model
-
-    model = as_velocity_model(
-        velocity_model, program="seis.surface", only_1d="give a layered model"
-    )
-    if isinstance(model, xr.Dataset):
-        if set(model.dims) != {"depth"}:
-            raise ValueError(
-                "seis.surface supports 1D velocity models only (a Dataset on "
-                "depth); give a layered model"
-            )
-        model = model.to_dataframe().reset_index()
-    if not isinstance(model, pd.DataFrame):
-        raise TypeError(
-            "velocity_model must be an xarray.Dataset, a DataFrame or a path, not "
-            f"{type(model).__name__}"
-        )
-    if "depth" not in model.columns:
-        model = model.rename(columns={"top": "depth"})
-    if density is not None:
-        if "density" in model.columns:
-            raise ValueError("density: the velocity_model has densities of its own")
-        density = np.asarray(density, dtype=np.float64)
-        if density.shape not in ((), (len(model),)):
-            raise ValueError(
-                f"density: must be one value or one per layer ({len(model)}), got "
-                f"shape {density.shape}"
-            )
-        model = model.assign(density=density)
-    missing = [c for c in _COLUMNS if c not in model.columns]
-    if missing:
-        raise ValueError(
-            f"velocity_model: has no {', '.join(missing)}; it needs "
-            f"{', '.join(_COLUMNS)} (a layered_model() has no density: give density=)"
-        )
-    return [model[c].to_numpy(dtype=np.float64) for c in _COLUMNS]
-
-
-def _compute(function, velocity_model, density, periods, keywords) -> xr.Dataset:
+def _compute(function, velocity_model, periods, keywords) -> xr.Dataset:
     """What the binding's ``function`` returns, with its axes."""
     _surface.check_params(**keywords)
-    columns = _model(velocity_model, density)
+    table = _layer_table(velocity_model, _COLUMNS, program="seis.surface")
+    columns = [table[c].to_numpy() for c in _COLUMNS]
     periods = np.atleast_1d(np.asarray(periods, dtype=np.float64))
     values = function(*columns, periods, **keywords)
     for v in values.values():
@@ -104,7 +75,6 @@ def dispersion(
     velocity_model,
     periods,
     *,
-    density=None,
     wave: str | None = None,
     n_modes: int | None = None,
     spherical: bool | None = None,
@@ -115,17 +85,14 @@ def dispersion(
     Parameters
     ----------
     velocity_model : xarray.Dataset, pandas.DataFrame or path
-        Layers over a half-space: a 1D model
-        (`seis.core.velocity.layered_model()`), a table with a row per layer
-        (``depth`` or ``top`` of the layer in m, ``vp`` and ``vs`` in m/s,
-        ``density`` in kg/m³), or a file that
-        `seis.io.read_velocity_model()` reads. The first top is the surface.
-        Water is a first layer with a ``vs`` of 0, in a table.
+        Layers over a half-space, with densities: a 1D model
+        (`seis.core.velocity.layered_model()` with ``density=``), a table
+        with a row per layer (``depth`` or ``top`` of the layer in m, ``vp``
+        and ``vs`` in m/s, ``density`` in kg/m³), or a file of either
+        (`seis.io.read_velocity_model()`). The first top is the surface.
+        Water is a first layer with a ``vs`` of 0, in a DataFrame.
     periods : array_like of float
         Periods (s), in any order.
-    density : float or array_like of float, optional
-        Density (kg/m³) of each layer, or one for all, for a model that has
-        none.
     wave : str, default "rayleigh"
         ``"rayleigh"`` or ``"love"``.
     n_modes : int, default 1
@@ -148,8 +115,8 @@ def dispersion(
     ------
     ValueError
         If the model has no densities, a value is not valid, water is not the
-        first layer, or a period is so short that the model is thousands of
-        wavelengths thick.
+        first layer, or an input is beyond `LIMITS`, as a model that is
+        thousands of wavelengths thick at a short period.
 
     Notes
     -----
@@ -164,16 +131,17 @@ def dispersion(
     from seis.core import velocity
 
     model = velocity.layered_model(
-        [0.0, 10000.0, 35000.0], [5800.0, 6600.0, 8000.0], [3400.0, 3800.0, 4500.0]
+        [0.0, 10000.0, 35000.0],
+        [5800.0, 6600.0, 8000.0],
+        [3400.0, 3800.0, 4500.0],
+        density=[2700.0, 2900.0, 3300.0],
     )
-    waves = surface.dispersion(
-        model, np.arange(5.0, 60.0), density=[2700.0, 2900.0, 3300.0], n_modes=2
-    )
+    waves = surface.dispersion(model, np.arange(5.0, 60.0), n_modes=2)
     waves.group_velocity.sel(mode=0, period=20.0)
     ```
     """
     keywords = DEFAULTS.collect(locals())
-    return _compute(_surface.dispersion, velocity_model, density, periods, keywords)
+    return _compute(_surface.dispersion, velocity_model, periods, keywords)
 
 
 @cite(
@@ -184,7 +152,6 @@ def sensitivity(
     velocity_model,
     periods,
     *,
-    density=None,
     wave: str | None = None,
     n_modes: int | None = None,
     spherical: bool | None = None,
@@ -198,9 +165,6 @@ def sensitivity(
         The layers, as for `dispersion()`.
     periods : array_like of float
         Periods (s), in any order.
-    density : float or array_like of float, optional
-        Density (kg/m³) of each layer, or one for all, for a model that has
-        none.
     wave : str, default "rayleigh"
         ``"rayleigh"`` or ``"love"``.
     n_modes : int, default 1
@@ -231,6 +195,11 @@ def sensitivity(
     thick layer has a larger one than a thin layer at the same depth: divide
     by the thickness to compare them, or to draw a sensitivity kernel.
 
+    The derivatives of the group velocity lose digits in a model that is very
+    thick for the period. They are good to about 1e-6 of the largest at 1000
+    wavelengths and to a few parts in 1000 at the limit, about 160,000
+    wavelengths (``LIMITS["max_radians"]``).
+
     Examples
     --------
     The change of the phase velocities for S velocities 1 % higher:
@@ -241,11 +210,14 @@ def sensitivity(
     from seis.core import velocity
 
     model = velocity.layered_model(
-        [0.0, 10000.0, 35000.0], [5800.0, 6600.0, 8000.0], [3400.0, 3800.0, 4500.0]
+        [0.0, 10000.0, 35000.0],
+        [5800.0, 6600.0, 8000.0],
+        [3400.0, 3800.0, 4500.0],
+        density=[2700.0, 2900.0, 3300.0],
     )
-    s = surface.sensitivity(model, [10.0, 20.0, 40.0], density=[2700.0, 2900.0, 3300.0])
+    s = surface.sensitivity(model, [10.0, 20.0, 40.0])
     (s.dphase_dvs * 0.01 * model.vs).sum("depth")
     ```
     """
     keywords = DEFAULTS.collect(locals())
-    return _compute(_surface.sensitivity, velocity_model, density, periods, keywords)
+    return _compute(_surface.sensitivity, velocity_model, periods, keywords)

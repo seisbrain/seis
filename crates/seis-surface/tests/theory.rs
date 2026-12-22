@@ -6,7 +6,8 @@ use std::f64::consts::PI;
 use approx::assert_relative_eq;
 use proptest::prelude::*;
 use seis_surface::{
-    Derivatives, Dispersion, MAX_VALUES, Model, Params, Sensitivity, Wave, dispersion, sensitivity,
+    CheckError, Derivatives, Dispersion, MAX_VALUES, Model, Params, Sensitivity, Wave, dispersion,
+    sensitivity,
 };
 use seis_testsupport::on_threads;
 
@@ -433,6 +434,57 @@ proptest! {
             prop_assert!((whole - sum).abs() < 1e-6 * largest, "{} {:?}", whole, parts);
         }
     }
+}
+
+#[test]
+fn a_thin_layer_changes_little() {
+    // down to 1e-13 of a wavelength, where the determinants of its matrix
+    // are smaller than the rounding of its elements
+    let layers = crust();
+    let periods = [0.5, 3.0, 20.0];
+    for wave in WAVES {
+        let p = params(wave, 4);
+        let run = |l: &Layers| dispersion(&l.model(), &periods, &p).unwrap();
+        let without = run(&layers);
+        for power in 1..=12 {
+            let h = 1000.0 * 10f64.powi(-power); // m
+            for i in 0..4 {
+                let mut with = layers.clone();
+                for (column, v) in with.0.iter_mut().zip([0.0, 3000.0, 1600.0, 2200.0]) {
+                    column.insert(i, v);
+                }
+                with.0[0][i] = layers.0[0][i];
+                with.0[0][i + 1..].iter_mut().for_each(|top| *top += h);
+                let with = run(&with);
+                for (x, y) in with.phase_velocity.iter().zip(&without.phase_velocity) {
+                    assert_eq!(x.is_nan(), y.is_nan(), "{wave:?}, {h} m at {i}: {x} {y}");
+                    let error = if x.is_nan() { 0.0 } else { (x / y - 1.0).abs() };
+                    assert!(error < 1e-3 * h + 1e-12, "{wave:?}, {h} m at {i}: {x} {y}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_thick_model_is_refused_before_its_derivatives_are_wrong() {
+    // layers that are all alike are a half-space, whose derivatives are the
+    // sums of theirs
+    let half_space = |rows: usize| Layers::new(&vec![[100.0, 6.0, 3.5, 2.7]; rows]);
+    let sums = |rows: usize, radians: f64| {
+        let period = 2.0 * PI * 100.0 * (rows - 1).max(1) as f64 / 3.5 / radians;
+        let s = sensitivity(&half_space(rows).model(), &[period], &Params::default())?;
+        let sum = |v: &Vec<f64>| v.iter().sum::<f64>();
+        Ok::<_, CheckError>([sum(&s.phase.vs), sum(&s.group.vs)])
+    };
+    let exact = sums(1, 1.0).unwrap();
+    for radians in [1e2, 1e3, 1e4, 1e5, 3e5, 0.99e6] {
+        let got = sums(2, radians).unwrap();
+        assert_relative_eq!(got[0], exact[0], max_relative = 1e-8);
+        assert_relative_eq!(got[1], exact[1], max_relative = 1e-2);
+    }
+    let error = sums(2, 1.01e6).unwrap_err().to_string();
+    assert!(error.contains("too short for the thickness"), "{error}");
 }
 
 #[test]

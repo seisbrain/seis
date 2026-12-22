@@ -53,7 +53,7 @@ A finite-element model of the same layers, which shares no code with seis, has o
 - **Fast layers over a slower half-space.** `srfdis96` also searches above the half-space's S velocity and can return a leaking wave as a mode.
 - **Thickness on a sphere.** A thicker layer moves the layers below it down, which changes how they flatten. The derivatives to the thickness count that; the originals' leave it out.
 - **Precision.** The originals write single precision. They average the group velocity over two periods 1 % apart, and take its derivatives from the difference between those periods. seis works in double precision and computes both at the period itself.
-- **Limits.** Not 200 layers and 512 periods; a period is refused when the model is more than 10,000 half wavelengths thick.
+- **Limits.** Not 200 layers and 512 periods; a period is refused when the model is thicker than 10,000 half vertical wavelengths of its S waves (or 160,000 wavelengths of its slowest wave, where waves only decay).
 
 ## Validation
 
@@ -61,16 +61,7 @@ A finite-element model of the same layers, which shares no code with seis, has o
 
 **The number of modes**, on which everything else rests, is checked with random models: up to 8 layers of 1 m to 200 km in any order, S velocities from 5 m/s to 5 km/s, some under water, at periods from 0.01 to 100 s. It agrees with the sign changes of the period equation in a fine scan, and with a finite-element model of the same layers, for all of 20,000 random models each. (The finite elements cover S velocities from 50 m/s and periods from 0.03 s.)
 
-**Against the originals and disba.** Four models (a crust, one with a slow layer, an ocean, soft sediments), three modes, flat and spherical:
-
-| | Agreement |
-|---|---|
-| phase velocity, `srfdis96` and disba 0.7.0 | 1.3e-6; both stop refining a root at 1e-6 |
-| its derivatives, `srfdrr96` and `srfdrl96` | 3.7e-4 of the largest in the model, most below 1e-4 |
-| group velocity, `srfdrr96` and `srfdrl96` | 1.5e-4, most below 1e-5 |
-| its derivatives | 9e-3 of the largest; the originals take a difference over 1 % in period, and at a few periods two runs of them differ by more |
-
-Periods within 3 % of a mode's longest are left out, because `srfdis96` can miss the mode there.
+**Against the originals and disba.** Four models (a crust, one with a slow layer, an ocean, soft sediments), three modes, flat and spherical: the phase velocities agree as closely as the originals refine them, about 1e-6. The crate's [`PORTING.md`](https://github.com/seisbrain/seis/blob/main/crates/seis-surface/PORTING.md#agreement-with-the-originals) has the agreement of each result and the reason for it.
 
 ## Speed
 
@@ -91,6 +82,7 @@ The original's times include starting its processes and reading and writing its 
 - Layers are isotropic and constant. Velocities that change with depth are cut into thin layers.
 - Water can only be on top.
 - On a sphere each layer is flattened as one, which is coarse for a thick layer. In a crust over a uniform upper mantle, a mantle cut into layers of 50 km gives phase velocities good to 0.04 %, of 100 km to 0.15 %, and one layer of 400 km to 1.5 %.
+- The derivatives of the group velocity lose digits in a model that is very thick for the period: they are good to about 1e-6 of the largest at 1000 wavelengths and to 2e-3 at 160,000, the thickest model taken. The other results keep nine digits there.
 - Where the group velocity of a mode is negative, which is rare, the mode has more than one phase velocity at that period. seis returns one of them.
 
 ## Licence

@@ -11,6 +11,6 @@ Units are SI: velocities in m/s, periods in s, depths and thicknesses in m,
 densities in kg/m³.
 """
 
-from seis.surface.core import DEFAULTS, dispersion, sensitivity
+from seis.surface.core import DEFAULTS, LIMITS, dispersion, sensitivity
 
-__all__ = ["DEFAULTS", "dispersion", "sensitivity"]
+__all__ = ["DEFAULTS", "LIMITS", "dispersion", "sensitivity"]

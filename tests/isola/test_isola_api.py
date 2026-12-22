@@ -737,8 +737,9 @@ def test_tensor_of_stations_at_many_depths(monkeypatch, narrow):
 def test_narrower_band_in_a_short_window(monkeypatch):
     """The store of the narrower band starts two periods before the first
     arrival, also where the window is short: the tensor is within 0.1 %
-    (measured 0.02 %; 0.18 % with hspec96's lead, a twentieth of the window). A source shorter
-    than the band gives no warning: what the band lacks is filtered out."""
+    (measured 0.02 %; 0.18 % with hspec96's lead, a twentieth of the
+    window). A source shorter than the band gives no warning: what the band
+    lacks is filtered out."""
     import seis
     from seis import greens
     from seis.core.geo import gps2dist_azimuth

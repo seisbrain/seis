@@ -40,6 +40,7 @@ downward, a layer from its top and a 3D cell from its node.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from typing import TypeGuard
 
@@ -421,12 +422,8 @@ def _floats(values: np.ndarray, name: str) -> np.ndarray:
     """``values`` as contiguous float64 (themselves if they are): real
     numbers only (Python objects that are such numbers included, text not)."""
     if values.dtype.kind == "O" and not any(isinstance(v, str) for v in values):
-        try:
+        with contextlib.suppress(TypeError, ValueError):  # (refused below)
             values = np.array(values.tolist(), dtype=np.float64)
-        except (TypeError, ValueError) as e:
-            raise ValueError(
-                f"1D velocity model {name} must be real numbers: {e}"
-            ) from e
     if values.dtype.kind not in "iuf":
         raise ValueError(
             f"1D velocity model {name} must be real numbers, not {values.dtype}"

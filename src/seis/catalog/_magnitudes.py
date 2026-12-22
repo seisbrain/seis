@@ -13,26 +13,26 @@ from seis._seis import catalog as _catalog
 from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
+from seis.core._arrays import unmasked
 from seis.core._checks import as_1d
-from seis.core._params import Defaults, reject_unknown
+from seis.core._params import Defaults, method_params
 from seis.core.select import preferred_magnitudes, usable_origins
 from seis.warnings import EventSkippedWarning
 
 DEFAULTS = Defaults(_catalog.DEFAULTS)
 """
-Defaults of the keywords of `seis.catalog`. ``None`` for
-``min_difference`` is one ``magnitude_bin``.
+Defaults of the keywords left ``None``, by function: ``"b_value"`` and
+``"b_positive"``, and for `completeness_magnitude()` by method:
+``"maximum_curvature"``, ``"goodness_of_fit"`` and
+``"b_value_stability"``. ``None`` for ``min_difference`` is one
+``magnitude_bin``.
 """
 
 COMPLETENESS_METHODS = tuple(_catalog.COMPLETENESS_METHODS)
 """Methods of `completeness_magnitude()`."""
 
-#: The keyword each method of `completeness_magnitude` reads.
-_KEYWORDS = {
-    "maximum_curvature": "correction",
-    "goodness_of_fit": "min_goodness",
-    "b_value_stability": "stability_range",
-}
+#: The keywords of each method.
+_KEYWORDS = {method: tuple(DEFAULTS[method]) for method in COMPLETENESS_METHODS}
 
 
 def _magnitudes(catalog, *, in_time_order: bool = False) -> np.ndarray:
@@ -55,18 +55,36 @@ def _skip(what: str, events) -> None:
     _warn.warn_events(EventSkippedWarning, f"left out events {what}", events)
 
 
-def _completeness_params(function: str, method: str, params: dict) -> dict:
-    """The keywords given for ``method``, checked."""
-    if method not in COMPLETENESS_METHODS:
-        methods = list(COMPLETENESS_METHODS)
-        raise ValueError(f"unknown method {method!r}; use one of {methods}")
-    known = ("magnitude_bin", _KEYWORDS[method])
-    given = {k: v for k, v in params.items() if v is not None}
-    other = {k: v for k, v in given.items() if k not in known}
-    hint = f"method {method!r} takes {list(known)}"
-    reject_unknown(function, other, dict.fromkeys(other, hint))
-    _catalog.check_params(method, **given)
-    return given
+def _array(magnitudes) -> np.ndarray:
+    return as_1d(unmasked(magnitudes), np.float64, "magnitudes")
+
+
+def _completeness_params(function: str, scope: dict) -> dict:
+    """The keywords given in ``scope``, the ``locals()`` of ``function``,
+    checked for its method."""
+    names = {name for keywords in _KEYWORDS.values() for name in keywords}
+    given = {k: v for k, v in scope.items() if k in names and v is not None}
+    params = method_params(function, scope["method"], _KEYWORDS, given)
+    _catalog.check_params(scope["method"], **params)
+    return params
+
+
+def _unmet(method: str, params: dict, result: dict) -> str:
+    """Why no cutoff of ``result`` meets the criterion of ``method``."""
+    params = DEFAULTS[method] | params
+    if method == "goodness_of_fit":
+        fit, cutoff = result["goodness_of_fit"], result["cutoff"]
+        best = np.nanargmax(fit)
+        why = (
+            f"no cutoff reaches min_goodness={params['min_goodness']:g}: the best "
+            f"fit is {fit[best]:.2f} % at {cutoff[best]:g}"
+        )
+    else:
+        why = (
+            "no cutoff has a b-value within its uncertainty of the mean over "
+            f"stability_range={params['stability_range']:g}"
+        )
+    return f"{why} (completeness_magnitude_arrays() gives the values at each)"
 
 
 @cite("wiemer2000", "cao2002", "woessner2005", "tinti1987", "shi1982")
@@ -81,9 +99,8 @@ def completeness_magnitude(
 ) -> float:
     """
     The completeness magnitude of a catalog, from which on it is taken to
-    have every event. By default, the magnitude with the most events. Where
-    detection fades out gradually this is too low, and the b-value then too
-    small: many studies add 0.2 (``correction=0.2``).
+    have every event. By default, 0.2 above the magnitude with the most
+    events, as small events usually go missing gradually (``correction``).
 
     Parameters
     ----------
@@ -93,8 +110,8 @@ def completeness_magnitude(
     method : str, default "maximum_curvature"
         One of `COMPLETENESS_METHODS`:
 
-        - ``"maximum_curvature"``: the magnitude bin with the most events,
-          plus ``correction``. It needs the fewest events.
+        - ``"maximum_curvature"``: the magnitude with the most events, plus
+          ``correction``. It needs the fewest events.
         - ``"goodness_of_fit"``: the lowest cutoff where the law fits the
           cumulative numbers of events to ``min_goodness`` percent.
         - ``"b_value_stability"``: the lowest cutoff whose b-value is within
@@ -105,13 +122,17 @@ def completeness_magnitude(
         Width of the magnitude bins (default 0.1), whose centres are its
         multiples. Take the catalog's rounding or a multiple of it.
     correction : float, optional
-        What to add to the bin with the most events (default 0).
+        What to add to the magnitude with the most events (default 0.2; see
+        the notes). 0 suits a catalog that has every event from some
+        magnitude on and few or none below it, such as one that was cut
+        there.
     min_goodness : float, optional
-        The goodness of fit to reach (%, default 90). 95 is stricter, and
-        may not be reached.
+        The goodness of fit to reach (%, default 95). Small catalogs may not
+        reach it.
     stability_range : float, optional
-        The range of cutoffs to average b over (default 0.5), at least two
-        bins.
+        The range of cutoffs to average b over (default 0.5), more than one
+        bin: those from the one tested up to, not including, the end of the
+        range.
 
     Returns
     -------
@@ -123,7 +144,7 @@ def completeness_magnitude(
     ValueError
         If no cutoff meets the method's criterion, or the magnitudes do not
         differ. `completeness_magnitude_arrays()` gives the values at every
-        cutoff, which show how far they are from it.
+        cutoff.
     TypeError
         For a keyword of another method.
 
@@ -131,6 +152,16 @@ def completeness_magnitude(
     -----
     EventSkippedWarning
         For events without a magnitude, which are left out.
+
+    Notes
+    -----
+    Where small events go missing gradually, the magnitude with the most
+    events is below the completeness magnitude. In simulated catalogs of
+    2000 events, b above it was 5 % too small, and its 95 % interval held
+    the truth in 40 % of them; with 0.2 added, 1 % and 93 %. Adding 0.2 is
+    common practice too. Woessner and Wiemer (2005) give 0.2 as the mean
+    underestimate in one aftershock sequence, not as a rule for every
+    catalog: see [About catalog statistics](../about/catalog.qmd).
 
     Examples
     --------
@@ -148,23 +179,14 @@ def completeness_magnitude(
         }
     )
     mc = catalog.completeness_magnitude({"events": events})
-    print(mc)  # 1.0
+    print(mc)  # 1.2
     ```
     """
-    params = {
-        "magnitude_bin": magnitude_bin,
-        "correction": correction,
-        "min_goodness": min_goodness,
-        "stability_range": stability_range,
-    }
-    params = _completeness_params("completeness_magnitude", method, params)
+    params = _completeness_params("completeness_magnitude", locals())
     values = _magnitudes(catalog)
     result = _catalog.completeness_magnitude(values, method, **params)
     if math.isnan(found := result["completeness_magnitude"]):
-        raise ValueError(
-            f"no cutoff meets the criterion of method {method!r}: see "
-            "completeness_magnitude_arrays() for the values at each"
-        )
+        raise ValueError(_unmet(method, params, result))
     return found
 
 
@@ -191,11 +213,11 @@ def completeness_magnitude_arrays(
     magnitude_bin : float, optional
         Width of the magnitude bins (default 0.1).
     correction : float, optional
-        For ``"maximum_curvature"``: added to the bin with the most events
-        (default 0).
+        For ``"maximum_curvature"``: added to the magnitude with the most
+        events (default 0.2).
     min_goodness : float, optional
         For ``"goodness_of_fit"``: the goodness of fit to reach (%, default
-        90).
+        95).
     stability_range : float, optional
         For ``"b_value_stability"``: the range of cutoffs to average b over
         (default 0.5).
@@ -230,14 +252,8 @@ def completeness_magnitude_arrays(
     print(result["cutoff"][0], fit[0].round())  # 1.0 99.0
     ```
     """
-    params = {
-        "magnitude_bin": magnitude_bin,
-        "correction": correction,
-        "min_goodness": min_goodness,
-        "stability_range": stability_range,
-    }
-    params = _completeness_params("completeness_magnitude_arrays", method, params)
-    values = as_1d(magnitudes, np.float64, "magnitudes")
+    params = _completeness_params("completeness_magnitude_arrays", locals())
+    values = _array(magnitudes)
     return _catalog.completeness_magnitude(values, method, **params)
 
 
@@ -312,7 +328,7 @@ def b_value(
     print(f"{fit['b_value']:.2f} +- {fit['b_value_uncertainty']:.2f}")  # 0.99 +- 0.01
     ```
     """
-    params = DEFAULTS.collect(locals(), ("magnitude_bin",))
+    params = DEFAULTS["b_value"].collect(locals())
     _catalog.check_params(**params)
     values = _magnitudes(catalog)
     return _catalog.b_value(values, completeness_magnitude, **params)
@@ -352,8 +368,8 @@ def b_value_arrays(
     print(catalog.b_value_arrays(magnitudes, 1.0)["n_events"])  # 5000
     ```
     """
-    params = DEFAULTS.collect(locals(), ("magnitude_bin",))
-    values = as_1d(magnitudes, np.float64, "magnitudes")
+    params = DEFAULTS["b_value"].collect(locals())
+    values = _array(magnitudes)
     return _catalog.b_value(values, completeness_magnitude, **params)
 
 
@@ -376,8 +392,9 @@ def b_positive(
     ----------
     catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog or Event
         Anything `seis.core.to_tables()` reads. The events are put in the
-        order of their origin times. One counts with its preferred
-        magnitude and origin, else its last.
+        order of their origin times; those at the same time keep the order
+        of the catalog. One counts with its preferred magnitude and origin,
+        else its last.
     magnitude_bin : float, optional
         Width of the magnitude bins (default 0.1), whose centres are its
         multiples. Take the catalog's rounding or a multiple of it; 0
@@ -434,7 +451,7 @@ def b_positive(
     print(f"{fit['b_value']:.2f} +- {fit['b_value_uncertainty']:.2f}")  # 1.00 +- 0.02
     ```
     """
-    params = DEFAULTS.collect(locals(), ("magnitude_bin", "min_difference"))
+    params = DEFAULTS["b_positive"].collect(locals())
     _catalog.check_params(**params)
     values = _magnitudes(catalog, in_time_order=True)
     return _catalog.b_positive(values, **params)
@@ -479,6 +496,6 @@ def b_positive_arrays(
     print(fit["min_difference"])  # 0.3
     ```
     """
-    params = DEFAULTS.collect(locals(), ("magnitude_bin", "min_difference"))
-    values = as_1d(magnitudes, np.float64, "magnitudes")
+    params = DEFAULTS["b_positive"].collect(locals())
+    values = _array(magnitudes)
     return _catalog.b_positive(values, **params)

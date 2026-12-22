@@ -32,7 +32,13 @@ which for $\Delta \to 0$ is their $\ln 10 \; b^2 \sigma_{\bar{M}}$. It covers th
 
 **a-value.** $a = \log_{10} n + b \, (M_c - \Delta / 2)$: the events of the lowest bin start at its lower edge [@utsu1966]. $10^a$ is then the number of events above magnitude 0 whatever the bins. Programs that count from the centre of the bin, such as SeismoStats, give an $a$ that is $b \Delta / 2$ larger (0.05 for b = 1 in bins of 0.1).
 
-**Maximum curvature.** The bin with the most events (the lowest of several), plus `correction`. Nothing is added by default, as in @wiemer2000. The fullest bin is too low where detection fades out gradually: @woessner2005 found former techniques 0.2 too low on average in the aftershocks of the 1992 Landers earthquake, and many studies add 0.2. In simulations of a gradual fade-out, b from the fullest bin on is 7 % too small, and 2 % with 0.2 added.
+**Maximum curvature.** The bin with the most events (the lowest of several), plus `correction`. @wiemer2000 add nothing. seis adds 0.2 by default, for three reasons:
+
+- In the [simulations](#simulations) below, b from the fullest bin on is too small wherever small events go missing gradually, by more than its uncertainty shows. Adding 0.2 mends most of that, and costs only events where it is not needed.
+- It is common practice, and the default of SeismoStats.
+- @woessner2005 found former techniques 0.2 too low on average in the aftershocks of the 1992 Landers earthquake. That is one sequence, not a rule for every catalog: in their synthetic catalogs the fullest bin was about 0.1 too low, as [Mignan and Woessner (2012)](https://doi.org/10.5078/corssa-00180805) report. Only the abstract of the paper of 2005 was read.
+
+`correction=0` gives the fullest bin itself, which is right for a catalog that has every event from some magnitude on and few or none below it, such as one that was cut there.
 
 **Goodness of fit.** For each cutoff, with $B_j$ the number of events in bin $j$ or above and $S_j = n \, 10^{-b (M_j - M_c)}$ the same number by the law fitted there,
 
@@ -40,9 +46,9 @@ $$
 R = 100 - 100 \, \frac{\sum_j |B_j - S_j|}{\sum_j B_j},
 $$
 
-summed over the bins from the cutoff to the largest magnitude. The completeness magnitude is the lowest cutoff with $R$ of at least `min_goodness`. Wiemer and Wyss propose 90 %; 95 % is a common, stricter choice.
+summed over the bins from the cutoff to the largest magnitude. The completeness magnitude is the lowest cutoff with $R$ of at least `min_goodness`. Wiemer and Wyss propose 90 %. The default is 95 %, a common, stricter choice, as b is far too small with 90 % in the [simulations](#simulations).
 
-**Stability of b.** The lowest cutoff with $|\bar{b} - b| \le \sigma_b$, where $\bar{b}$ is the mean of the b-values at the cutoffs $M_c, M_c + \Delta, \dots$ within `stability_range` (five for 0.5 and bins of 0.1). Cao and Gao compared successive b-values with a fixed limit; the uncertainty and the range of 0.5 are Woessner and Wiemer's.
+**Stability of b.** The lowest cutoff with $|\bar{b} - b| \le \sigma_b$, where $\bar{b}$ is the mean of the b-values at the cutoffs $M_c, M_c + \Delta, \dots$ below $M_c$ plus `stability_range` (five for 0.5 and bins of 0.1, three for bins of 0.2). Cao and Gao compared successive b-values with a fixed limit; the uncertainty and the range of 0.5 are Woessner and Wiemer's.
 
 **b-positive.** The positive differences $M_{i+1} - M_i$ of successive events follow the same exponential law as the magnitudes. The estimate and the uncertainty above apply to them with the smallest difference (`min_difference`, one bin by default) in the place of $M_c$. A magnitude can be in two differences, but as one is then the larger and once the smaller event, this does not change the uncertainty (checked below).
 
@@ -52,18 +58,34 @@ The methods were written in Rust from the papers. The papers of Aki and Utsu wer
 
 ## Validation
 
-- **SeismoStats 1.0.1** on 45 synthetic catalogs of 60 to 5000 events (b of 0.7 to 1.4; continuous, and in bins of 0.01 to 0.5; complete and thinned): `tests/oracle_tests/test_catalog.py`. b-values, b-positive values and numbers of events agree to rounding, as do the completeness magnitudes of maximum curvature. The uncertainties, the a-values and the stability of b agree once the differences below are taken off. SeismoStats has no goodness of fit; it is tested against the formula above, evaluated one cutoff at a time.
+- **SeismoStats 1.0.1** on 45 synthetic catalogs of 100 to 5000 events (b of 0.7 to 1.4; continuous, and in bins of 0.01 to 0.5; complete and thinned): `tests/oracle_tests/test_catalog.py`. b-values, b-positive values and numbers of events agree to rounding, as do the completeness magnitudes of maximum curvature. The uncertainties, the a-values and the stability of b (at 2294 cutoffs, in bins of 0.01, 0.1 and 0.2) agree once the differences below are taken off. SeismoStats has no goodness of fit; it is tested against the formula above, evaluated one cutoff at a time.
 - **Known b and a:** for 100,000 events of b = 0.7, 1.0 and 1.5, continuous and in bins of 0.1 and 0.5, `b_value` and `b_positive` are within three standard deviations of the truth, and `a_value` is within 0.01 b.
 - **Uncertainty:** over 3000 catalogs of 300 events, the true b is within one standard deviation in about 68 % and within 1.96 in about 95 %, for `b_value` and `b_positive`, in bins of 0, 0.1 and 0.5.
-- **Known completeness:** all three methods find the magnitude below which four of five events were removed (goodness of fit with 97 %).
+- **Known completeness:** all three methods find the magnitude below which four of five events were removed (maximum curvature without its correction, goodness of fit with 97 %).
+
+### Simulations {#simulations}
+
+What each method makes of the b-value, over 1000 catalogs of about 2000 events with b = 1, rounded to 0.1. Each cell has the mean error of b, and how often b ± 1.96 standard deviations holds the truth, which should be 95 %.
+
+| Events are missing | default (+ 0.2) | `correction=0` | `"goodness_of_fit"` | with 90 % | `"b_value_stability"` | `b_positive` |
+|---|---|---|---|---|---|---|
+| none above 0.95, all below | 0 %, 94 % | 0 %, 96 % | 0 %, 96 % | 0 %, 96 % | 0 %, 94 % | 0 %, 94 % |
+| gradually, half of them at 0.9 | −1 %, 93 % | −5 %, 40 % | −6 %, 28 % | −14 %, 0 % | −2 %, 81 % | −10 %, 4 % |
+| below 1.6 at first, below 0.8 at the end | −5 %, 55 % | −13 %, 9 % | −6 %, 42 % | −16 %, 0 % | −2 %, 82 % | 0 %, 95 % |
+
+In the second row, the part of the events found is $1 / (1 + e^{-(M - 0.9) / 0.1})$. In the third, the magnitude from which all are found falls evenly in time.
+
+- Where the default's correction is not needed it costs scatter: 2.9 % instead of 2.2 %.
+- More events make the uncertainty smaller, not the bias: with 20,000 events, the default's interval holds the truth in 78 % of the catalogs of the second row and in 14 % of the third.
+- With 300 events, goodness of fit reaches 95 % at no cutoff in 18 to 46 % of the catalogs, which raises `ValueError`.
+- Completeness that changes with time is the case for `b_positive`, and gradual detection for a larger `min_difference` of it.
 
 ## Differences from SeismoStats
 
 - The uncertainty is that of the estimate for grouped magnitudes. SeismoStats uses Shi and Bolt's formula for continuous ones, which is 0.4 % smaller for b = 1 in bins of 0.1 and 10 % smaller in bins of 0.5, where it covers the truth too rarely.
 - The a-value counts from the lower edge of the lowest bin, not its centre.
 - Magnitudes need not be rounded to the bins first.
-- Maximum curvature adds nothing by default; SeismoStats adds 0.2.
-- At a few cutoffs (such as 1.7) SeismoStats averages one b-value more than it divides by, and so rejects cutoffs where b is stable.
+- At a few cutoffs (such as 1.7 in bins of 0.1) SeismoStats sums one b-value more than it divides by, and so rejects cutoffs where b is stable.
 
 ## Licence and attribution
 

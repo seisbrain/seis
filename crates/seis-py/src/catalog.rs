@@ -3,9 +3,11 @@
 //!
 //! Each function takes the magnitudes (1-D float64), read as a view without
 //! a copy. Parameters are keyword arguments (``**params``); those left
-//! ``None`` take the Rust defaults (``DEFAULTS``), a function ignores those
-//! it does not read, and ``check_params`` checks them without data. The work is serial and does not hold the GIL. Outputs are floats,
-//! ints and Rust vectors moved into numpy.
+//! ``None`` take the Rust defaults. ``DEFAULTS`` has a section for each
+//! function, with the parameters it reads, and for ``completeness_magnitude``
+//! one for each method; a function ignores the others. ``check_params``
+//! checks them without data. The work is serial and does not hold the GIL.
+//! Outputs are floats, ints and Rust vectors moved into numpy.
 
 use numpy::Ix1;
 use pyo3::prelude::*;
@@ -13,11 +15,22 @@ use pyo3::types::PyDict;
 use seis_catalog::{Method, Params, Result};
 
 use crate::common::settings::{apply, choice, dump};
-use crate::common::{Addresses, Columns, array_arg, columns, functions, settings, value_error};
+use crate::common::{
+    Addresses, Columns, array_arg, columns, functions, settings, slice, value_error,
+};
 
 settings! { Params {
     magnitude_bin, correction, min_goodness, stability_range, min_difference,
 } }
+
+/// The parameters of each section of ``DEFAULTS``.
+const SECTIONS: &[(&str, &[&str])] = &[
+    ("maximum_curvature", &["magnitude_bin", "correction"]),
+    ("goodness_of_fit", &["magnitude_bin", "min_goodness"]),
+    ("b_value_stability", &["magnitude_bin", "stability_range"]),
+    ("b_value", &["magnitude_bin"]),
+    ("b_positive", &["magnitude_bin", "min_difference"]),
+];
 
 const COMPLETENESS_METHODS: &[(&str, Method)] = &[
     ("maximum_curvature", Method::MaximumCurvature),
@@ -43,10 +56,8 @@ fn statistics<'py, T: Send>(
     let py = magnitudes.py();
     let mut a = Addresses::new(addresses);
     let array = array_arg::<f64, Ix1>(magnitudes, "magnitudes")?;
-    let view = a.view(&array, "magnitudes")?;
-    let values = view.as_standard_layout();
-    let values = values.as_slice().unwrap_or_default();
-    let result = py.detach(|| run(values)).map_err(value_error)?;
+    let values = slice(a.view(&array, "magnitudes")?, "magnitudes")?;
+    let result = py.detach(|| run(&values)).map_err(value_error)?;
     let columns = Columns::new(py);
     fill(&columns, result)?;
     let out = columns.into_dict();
@@ -148,7 +159,16 @@ fn b_positive<'py>(
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; completeness_magnitude, b_value, b_positive, check_params);
-    m.add("DEFAULTS", dump(m.py(), &Params::default())?)?;
+    let all = dump(m.py(), &Params::default())?;
+    let defaults = PyDict::new(m.py());
+    for (section, names) in SECTIONS {
+        let values = PyDict::new(m.py());
+        for name in *names {
+            values.set_item(name, all.as_any().get_item(name)?)?;
+        }
+        defaults.set_item(section, values)?;
+    }
+    m.add("DEFAULTS", defaults)?;
     let methods: Vec<&str> = COMPLETENESS_METHODS.iter().map(|(name, _)| *name).collect();
     m.add("COMPLETENESS_METHODS", methods)?;
     Ok(())

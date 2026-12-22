@@ -13,7 +13,7 @@ use seis_catalog::{Method, Params, b_positive, b_value, completeness_magnitude};
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
     let params = Params {
-        magnitude_bin: [0.0, 0.01, 0.1, 0.5, b.f64(0.001, 1.0)][b.below(5)],
+        magnitude_bin: [0.0, 0.01, 0.1, 0.5, b.f64(0.01, 1.0)][b.below(5)],
         correction: b.f64(0.0, 1.0),
         min_goodness: b.f64(80.0, 100.0),
         stability_range: b.f64(0.0, 3.0),

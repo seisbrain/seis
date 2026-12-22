@@ -13,7 +13,7 @@ off:
 * the a-value: SeismoStats counts from the centre of the lowest bin, which
   is ``b magnitude_bin / 2`` larger;
 * the mean b-value at the few cutoffs where rounding makes SeismoStats sum
-  one cutoff more than it divides by; these are left out.
+  one cutoff more than it divides by: that one is added to seis's mean.
 """
 
 from __future__ import annotations
@@ -88,30 +88,26 @@ def test_b_positive(results):
 
 
 def test_completeness_magnitude(results):
-    compared = 0
+    compared = dict.fromkeys((0.01, 0.1, 0.2), 0)
     for case, other in results:
         m, bin_ = case["magnitudes"], case["magnitude_bin"]
         if not bin_:
             continue
-        result = catalog.completeness_magnitude_arrays(
-            m, magnitude_bin=bin_, correction=0.2
-        )
+        result = catalog.completeness_magnitude_arrays(m, magnitude_bin=bin_)
         assert result["completeness_magnitude"] == pytest.approx(other["maxc"])
-        if "cutoffs" not in other:
+        if bin_ not in compared:
             continue
-        cutoffs = result["cutoff"]
+        cutoffs, b, mean = (result[k] for k in ("cutoff", "b_value", "mean_b_value"))
+        u = b * LN10 * bin_ / 2
+        error = result["b_value_uncertainty"] * (u / np.sinh(u)) ** 2
         rows = np.rint((np.array(other["cutoffs"]) - cutoffs[0]) / bin_).astype(int)
+        wanted = int(np.ceil(0.5 / bin_ - 1e-9))
         for row, instability in zip(rows, other["instability"], strict=True):
-            mc, b = cutoffs[row], result["b_value"][row]
-            wanted = round(0.5 / bin_)
-            if (
-                np.isnan(result["mean_b_value"][row])
-                or len(np.arange(mc, mc + 0.5, bin_)) != wanted
-            ):
-                continue
-            u = b * LN10 * bin_ / 2
-            error = result["b_value_uncertainty"][row] * (u / np.sinh(u)) ** 2
-            mine = abs(result["mean_b_value"][row] - b) / error
-            assert mine == pytest.approx(instability, rel=1e-6, abs=1e-9)
-            compared += 1
-    assert compared > 200
+            taken = len(np.arange(cutoffs[row], cutoffs[row] + 0.5, bin_))
+            surplus = b[row + wanted : row + taken].sum() / wanted
+            if np.isnan(mean[row] + surplus):
+                continue  # (the range has the highest bin, which has no b-value)
+            theirs = abs(mean[row] + surplus - b[row]) / error[row]
+            assert theirs == pytest.approx(instability, rel=1e-6, abs=1e-9)
+            compared[bin_] += 1
+    assert compared == {0.01: 2002, 0.1: 190, 0.2: 102}

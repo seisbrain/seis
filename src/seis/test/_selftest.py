@@ -722,7 +722,8 @@ def _check_magnitudes(data: _Data) -> str:
 def _check_catalog(data: _Data) -> str:
     from seis import catalog
 
-    # The quantiles of the law of b = 1 from 0.95 on, in a mixed order.
+    # The quantiles of the law of b = 1 from 0.95 on, in a mixed order: most
+    # events are at 1.0, to which 0.2 is added.
     ranks = np.random.default_rng(0).permutation(5000)
     hours = pd.to_timedelta(np.arange(5000), "h")
     events = pd.DataFrame(
@@ -735,7 +736,7 @@ def _check_catalog(data: _Data) -> str:
         }
     )
     mc = catalog.completeness_magnitude({"events": events})
-    _expect(mc == 1.0, f"complete from {mc}, not 1.0")
+    _expect(mc == 1.2, f"complete from {mc}, not 1.2")
     b = catalog.b_value({"events": events}, mc)["b_value"]
     _expect(abs(b - 1.0) < 0.01, f"b {b:.3f}, not 1")
     plus = catalog.b_positive({"events": events})["b_value"]

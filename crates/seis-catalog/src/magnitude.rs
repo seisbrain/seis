@@ -24,7 +24,7 @@ const EDGE: f64 = 1e-4;
 pub const MAX_MAGNITUDE: f64 = 20.0;
 
 /// The narrowest and the widest bin.
-pub const MAGNITUDE_BINS: (f64, f64) = (0.001, 1.0);
+pub const MAGNITUDE_BINS: (f64, f64) = (0.01, 1.0);
 
 /// Settings of the functions; each names those it reads.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,8 +47,8 @@ impl Default for Params {
     fn default() -> Self {
         Self {
             magnitude_bin: 0.1,
-            correction: 0.0,
-            min_goodness: 90.0,
+            correction: 0.2,
+            min_goodness: 95.0,
             stability_range: 0.5,
             min_difference: None,
         }
@@ -76,21 +76,18 @@ impl Params {
     }
 
     /// Check the values for [`completeness_magnitude`] by `method`, which
-    /// needs bins, and for [`Method::BValueStability`] at least two of them
-    /// in `stability_range`. Returns their number.
-    ///
-    /// They are the cutoffs from the range's first up to, not including, its
-    /// end: the weights `bin / range` of Woessner and Wiemer (2005, eq. 3)
-    /// add up to 1 over these.
+    /// needs bins, and for [`Method::BValueStability`] more than one cutoff
+    /// in `stability_range`. Returns their number, from the start of the
+    /// range up to, not including, its end.
     pub fn validate_completeness(&self, method: Method) -> Result<usize> {
         self.validate()?;
         let bin = positive("magnitude_bin", self.magnitude_bin)?;
         let range = self.stability_range;
-        let bins = (range.min(2.0 * MAX_MAGNITUDE) / bin).round() as usize;
-        let enough = bins >= 2 || method != Method::BValueStability;
-        let rule = "must be at least two magnitude bins";
+        let cutoffs = bin_from(range.min(2.0 * MAX_MAGNITUDE), bin).max(1) as usize;
+        let enough = cutoffs > 1 || method != Method::BValueStability;
+        let rule = "must be more than one magnitude bin";
         require("stability_range", range, enough, rule)?;
-        Ok(bins.max(1))
+        Ok(cutoffs)
     }
 }
 
@@ -98,7 +95,8 @@ impl Params {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
     /// The fullest bin, the point of maximum curvature of the cumulative
-    /// distribution (Wiemer and Wyss, 2000), plus a correction. The lowest of several equally full bins.
+    /// distribution (Wiemer and Wyss, 2000), plus a correction. The lowest
+    /// of several equally full bins.
     MaximumCurvature,
     /// The lowest cutoff above which the Gutenberg-Richter law fits the
     /// cumulative distribution well enough (Wiemer and Wyss, 2000).
@@ -526,6 +524,16 @@ mod tests {
         for m in [2.35, 2.35 - 1e-9, f64::from(2.35f32)] {
             assert_eq!(bin_of(m, 0.1), 24, "{m}");
         }
+        // Every edge of the narrowest bins, from a 32-bit float too.
+        let narrowest = MAGNITUDE_BINS.0;
+        for k in -2000..2000 {
+            let edge = (k as f64 - 0.5) * narrowest;
+            for m in [edge, f64::from(edge as f32)] {
+                assert_eq!(bin_of(m, narrowest), k, "{m}");
+            }
+            let centre = (k as f64 * narrowest) as f32;
+            assert_eq!(bin_from(f64::from(centre), narrowest), k, "{centre}");
+        }
         assert_eq!(bin_of(-0.05, 0.1), 0);
         let magnitudes = [1.2, 1.3, 1.4, 1.5];
         for (given, used, n) in [(1.2, 1.2, 4), (1.2000000001, 1.2, 4), (1.22, 1.3, 3)] {
@@ -588,6 +596,29 @@ mod tests {
         }
     }
 
+    /// The mean b-value is over the cutoffs from the first up to, not
+    /// including, the end of the range, whole number of bins or not.
+    #[test]
+    fn cutoffs_in_the_stability_range() {
+        let magnitudes = rounded(&sample(&mut Rng::new(4), 5000, 1.0, 0.9), 0.1);
+        for (bin, range, n) in [
+            (0.1, 0.5, 5),
+            (0.1, 0.24, 3),
+            (0.1, 0.2, 2),
+            (0.1, 0.11, 2),
+            (0.2, 0.5, 3),
+            (0.01, 0.07, 7),
+        ] {
+            let p = Params {
+                stability_range: range,
+                ..params(bin)
+            };
+            let all = completeness_magnitude(&magnitudes, Method::BValueStability, &p).unwrap();
+            let mean = all.b_value[..n].iter().sum::<f64>() / n as f64;
+            assert_relative_eq!(all.mean_b_value[0], mean, max_relative = 1e-12);
+        }
+    }
+
     #[test]
     fn completeness_of_a_thinned_catalog() {
         let mut rng = Rng::new(3);
@@ -612,14 +643,13 @@ mod tests {
         assert!(found(&magnitudes, Method::GoodnessOfFit, impossible).is_nan());
 
         magnitudes.retain(|&m| m >= 1.45 || rng.uniform() < 0.25); // now 1 of 16
-        let corrected = Params {
-            correction: 0.2,
+        let fullest = Params {
+            correction: 0.0,
             ..Params::default()
         };
-        let fullest = found(&magnitudes, Method::MaximumCurvature, Params::default());
-        assert_eq!(fullest, 1.5);
-        let added = found(&magnitudes, Method::MaximumCurvature, corrected);
-        assert_eq!(added, 1.7);
+        assert_eq!(found(&magnitudes, Method::MaximumCurvature, fullest), 1.5);
+        let corrected = found(&magnitudes, Method::MaximumCurvature, Params::default());
+        assert_eq!(corrected, 1.7);
     }
 
     #[test]
@@ -672,7 +702,7 @@ mod tests {
         };
         assert_eq!(
             wrong(|p| p.magnitude_bin = 1e-5),
-            "magnitude_bin: must be 0 or from 0.001 to 1, got 0.00001"
+            "magnitude_bin: must be 0 or from 0.01 to 1, got 0.00001"
         );
         assert!(wrong(|p| p.magnitude_bin = f64::NAN).starts_with("magnitude_bin"));
         assert!(wrong(|p| p.correction = -0.1).starts_with("correction"));
@@ -682,11 +712,11 @@ mod tests {
         assert!(b_value(&[1.0, 2.0], f64::NAN, &Params::default()).is_err());
         let find = |p| completeness_magnitude(&[1.0, 2.0], Method::BValueStability, &p);
         assert!(message(find(params(0.0))).starts_with("magnitude_bin"));
-        assert!(message(find(params(0.5))).starts_with("stability_range: must be at least two"));
+        assert!(message(find(params(0.5))).starts_with("stability_range: must be more than"));
         // Methods that don't read the range work in wide bins.
         let method = Method::MaximumCurvature;
         let wide = completeness_magnitude(&[1.0, 1.0, 2.0], method, &params(0.5)).unwrap();
-        assert_eq!(wide.completeness_magnitude, 1.0);
+        assert_eq!(wide.completeness_magnitude, 1.2);
     }
 
     proptest! {
@@ -694,7 +724,7 @@ mod tests {
         fn results_are_sound(
             mut magnitudes in proptest::collection::vec(-3f64..8.0, 0..80),
             completeness in -3f64..8.0,
-            bin in prop_oneof![Just(0.0), Just(0.1), 0.001f64..1.0],
+            bin in prop_oneof![Just(0.0), Just(0.1), 0.01f64..1.0],
         ) {
             let p = params(bin);
             let first = b_value(&magnitudes, completeness, &p);

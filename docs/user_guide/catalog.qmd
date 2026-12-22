@@ -50,13 +50,13 @@ events = every_event[found]
 ```{python}
 from seis import catalog
 
-mc = catalog.completeness_magnitude({"events": events}, correction=0.2)
+mc = catalog.completeness_magnitude({"events": events})
 fit = catalog.b_value({"events": events}, mc)
 print(mc)
 fit
 ```
 
-By default, the completeness magnitude is the one with the most events. That is right where a catalog has every event from some magnitude on and few below it. In most catalogs detection fades out gradually, as here, and it is too low. Adding 0.2 (`correction`) is common then; [other methods](#completeness) are a check.
+By default, the completeness magnitude is 0.2 above the magnitude with the most events. In most catalogs small events go missing gradually, as here, and the magnitude with the most events is too low. `correction=0` leaves out the 0.2, for a catalog that has every event from some magnitude on and few or none below it, such as one that was cut there. [Other methods](#completeness) are a check.
 
 `b_value_uncertainty` is one standard deviation. `a_value` is for the time and the region of the whole catalog: for a yearly one, subtract $\log_{10}$ of the number of years.
 
@@ -85,15 +85,15 @@ plt.show()
 
 | Method | The completeness magnitude is | Use it for |
 |---|---|---|
-| `"maximum_curvature"` (default) | the magnitude with the most events, plus `correction` (0) | any catalog, small ones too |
-| `"goodness_of_fit"` | the lowest cutoff where the law fits to `min_goodness` (90 %) | a check on the others; raise it to 95 |
+| `"maximum_curvature"` (default) | the magnitude with the most events, plus `correction` (0.2) | any catalog, small ones too |
+| `"goodness_of_fit"` | the lowest cutoff where the law fits to `min_goodness` (95 %) | a check on the others; too low where small events go missing gradually, and often not reached with a few hundred events |
 | `"b_value_stability"` | the lowest cutoff whose b-value holds over the next `stability_range` (0.5) | large catalogs, more than about 1000 events |
 
 ```{python}
 for method, options in [
     ("maximum_curvature", {}),
-    ("maximum_curvature", {"correction": 0.2}),
-    ("goodness_of_fit", {"min_goodness": 95.0}),
+    ("maximum_curvature", {"correction": 0.0}),
+    ("goodness_of_fit", {}),
     ("b_value_stability", {}),
 ]:
     mc = catalog.completeness_magnitude({"events": events}, method, **options)
@@ -116,7 +116,7 @@ ax.set(xlabel="Cutoff magnitude", ylabel="b-value")
 plt.show()
 ```
 
-A method whose criterion no cutoff meets raises `ValueError`.
+A method whose criterion no cutoff meets raises `ValueError`, with the best fit found for `"goodness_of_fit"`.
 
 ## Completeness that changes with time {#b-positive}
 
@@ -125,12 +125,12 @@ After a large earthquake small events are missed for hours to days, so one compl
 ```{python}
 # complete from magnitude 3 at first, and from 0.5 at the end
 changing = every_event[magnitude > np.linspace(3.0, 0.5, len(every_event))]
-mc = catalog.completeness_magnitude({"events": changing}, correction=0.2)
+mc = catalog.completeness_magnitude({"events": changing})
 print("above", mc, catalog.b_value({"events": changing}, mc))
 print("b-positive", catalog.b_positive({"events": changing}))
 ```
 
-The events are put in the order of their origin times. Where small events fade out gradually rather than at one magnitude, small differences still make b too small. Raise `min_difference` until b no longer changes:
+The events are put in the order of their origin times; those at the same time keep the order of the catalog. Where small events fade out gradually rather than at one magnitude, small differences still make b too small. Raise `min_difference` until b no longer changes:
 
 ```{python}
 for difference in (0.1, 0.2, 0.3, 0.5):

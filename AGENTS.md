@@ -14,7 +14,7 @@ A task namespace holds its program subpackages and the code they share (such as 
 - `crates/seis-check`: the checks on user input, with one error (`CheckError`) and one message form, `<name>[<row>]: <rule>, got <value>`. It depends on thiserror only.
 - `crates/seis-eikonal`: the first-arrival travel-time solvers on grids (Podvin-Lecomte and fast marching) that `seis-nonlinloc` and `seis-octo` use.
 - `crates/seis-xml`: the XML reader, its errors and the conversions of text as Python makes them that `seis-stationxml` and `seis-quakeml` use.
-- `crates/seis-testsupport`: helpers of the crates' tests: golden pins, finding the original programs, scratch directories and thread counts.
+- `crates/seis-testsupport`: helpers of the crates' tests: the on/off switches, golden pins, finding the original programs, scratch directories and thread counts.
 - `crates/seis-<prog>`: the pure-Rust rewrite of one program. No Python types here. What dasrust computes too, a crate takes from its kernels on slices, one lane at a time and on seis's threads: `dasrust_core::kernels` (`design`, `detect`, `filter`, `level`, `spectral`, `sum`), at the revision that the root `Cargo.toml` pins. What two crates add to a kernel is in `seis-waveform` (`butterworth`, `level`).
 - `crates/seis-py/src/<prog>.rs`: pyo3 bindings for one program, registered as `seis._seis.<prog>`. `common/mod.rs` is the reference example of the binding pattern.
 - `src/seis/<task>/<prog>/` (`<task>` is `pick`, `associate`, `locate` or `source`): the ObsPy-level Python API of one program (ObsPy or pydantic catalogs, event tables or arrays in; the same kind out) calling `seis._seis.<prog>`. `src/seis/<task>/__init__.py` holds the code its programs share.
@@ -172,7 +172,7 @@ cargo +nightly fuzz run --fuzz-dir fuzz/<prog> <target> -- -max_total_time=300
 
 Optional test switches: `SEIS_GOLDEN_EXACT=1` asserts exact golden digests (Linux x86_64 only), `SEIS_SLOW_TESTS=1` runs the slow tests.
 
-Every on/off switch (`SEIS_ORACLE`, `SEIS_SLOW_TESTS`, `SEIS_GOLDEN_EXACT`, `SEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`seis_core::env::flag`) and Python (`tests/shared.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers.
+Every on/off switch (`SEIS_ORACLE`, `SEIS_SLOW_TESTS`, `SEIS_GOLDEN_EXACT`, `SEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`seis_testsupport::env::flag`) and Python (`tests/shared.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers.
 
 The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it. [Running the tests](docs/developers/00-tests.qmd) lists the originals and how to get each. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `SEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
 

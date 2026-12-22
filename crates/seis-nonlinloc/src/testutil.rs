@@ -22,7 +22,7 @@
 //! `SEIS_GOLDEN_EXACT=1` on x86-64 Linux. A change meant to alter results
 //! rewrites the fixtures with `SEIS_GOLDEN_PRINT` on (the tests then
 //! write instead of checking), stating why the results moved. An
-//! environment flag is on by the rule of [`seis_core::env::flag`].
+//! environment flag is on by the rule of [`seis_testsupport::env::flag`].
 //!
 //! Fixtures are text, one line per column, floats as shortest round-trip
 //! decimals (of `f32` when every value of the column is one, as the grids'
@@ -32,7 +32,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use seis_core::env::flag;
+use seis_testsupport::env::flag;
 use seis_testsupport::{Fnv, exact_golden, fnv, read_gz, write_gz};
 
 /// True when the golden values are written instead of checked.

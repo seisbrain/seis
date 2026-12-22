@@ -67,7 +67,7 @@ const LARGE: usize = 10_000;
 /// exists for the comparison. A missing oracle then skips the case, or
 /// fails it with `SEIS_ORACLE` ([`common::oracle_binary`]).
 fn run_large(name: &str) -> bool {
-    if !seis_core::env::flag("SEIS_SLOW_TESTS") {
+    if !seis_testsupport::env::flag("SEIS_SLOW_TESTS") {
         eprintln!("skipping {name}: set SEIS_SLOW_TESTS=1 to run it");
         return false;
     }
@@ -112,7 +112,7 @@ fn check(case: &Case, limits: &Limits) {
         eprintln!("{}: trial depths near a layer top: {moved:?}", case.name);
     }
     if let Ok(e) = std::env::var("DIFF_DEBUG_EVENT") {
-        let legacy = seis_core::env::flag("DIFF_DEBUG_LEGACY");
+        let legacy = seis_testsupport::env::flag("DIFF_DEBUG_LEGACY");
         let run = if legacy {
             &run
         } else {

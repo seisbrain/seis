@@ -109,7 +109,7 @@ fn main() {
     c.location_split_depth = num("location_split_depth", 0) as u32;
     c.location_split_return = num("location_split_return", 0) as u32;
     c.min_pick_fraction = num("min_pick_fraction", 0);
-    c.legacy_pyocto = seis_core::env::flag("LEGACY");
+    c.legacy_pyocto = seis_testsupport::env::flag("LEGACY");
     let text = std::fs::read_to_string(dir.join("model.txt")).expect("model.txt");
     let w: Vec<&str> = text.split_whitespace().collect();
     let m: HashMap<&str, Vec<String>> = w

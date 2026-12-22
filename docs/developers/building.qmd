@@ -38,11 +38,11 @@ The Benchmarks pages draw from the timings in `docs/benchmarks/data`; building n
 | Path | What it holds |
 |---|---|
 | `crates/seis-<program>` | the Rust rewrite of one program (`seis-hash`, `seis-hypoinverse`, ...) or one shared task (`seis-waveform`, `seis-xcorr`, `seis-response`); no Python types |
-| `crates/seis-core` | Rust shared by the crates: geometry, moment tensors, the search for neighbors, the deterministic random numbers, the switches |
+| `crates/seis-core` | Rust shared by the crates: geometry, moment tensors, the search for neighbors, the deterministic random numbers |
 | `crates/seis-check` | the checks on user input shared by the crates, with one error and one message form |
 | `crates/seis-eikonal` | the travel-time solvers on grids that NonLinLoc and Octo use |
 | `crates/seis-xml` | the XML reader under the StationXML and QuakeML readers |
-| `crates/seis-testsupport` | helpers of the crates' tests: golden pins, finding the original programs, scratch directories, thread counts |
+| `crates/seis-testsupport` | helpers of the crates' tests: the on/off switches, golden pins, finding the original programs, scratch directories, thread counts |
 | `crates/seis-py` | the pyo3 bindings, one file per crate, registered as `seis._seis.<program>`; `common/` holds the shared binding helpers |
 | `src/seis/<task>/<program>` | the Python API of one program, calling `seis._seis.<program>` |
 | `src/seis/core` | tables, stations, velocity models, grids and projections shared by every task |

@@ -31,7 +31,7 @@
 //! - exact digests [`GOLDEN`] of the `Debug` text of each result (which
 //!   prints every f64 so that it reads back to the same bits) and of the
 //!   dt.ct text that ph2dt's output is written as, only when
-//!   ``SEIS_GOLDEN_EXACT`` is on ([`seis_core::env::flag`]) on linux
+//!   ``SEIS_GOLDEN_EXACT`` is on ([`seis_testsupport::env::flag`]) on linux
 //!   x86-64; otherwise a mismatch prints a note. Other math libraries (or
 //!   glibc's non-FMA code path) change the last bits of some results.
 //!
@@ -70,7 +70,6 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::examples;
-use seis_core::env::flag;
 use seis_hypodd::control::{parse_hypodd_inp, parse_ph2dt_inp};
 use seis_hypodd::io::{
     format_dt_cc, format_dt_ct, parse_dt_cc, parse_dt_ct, parse_events, parse_phase,
@@ -82,6 +81,7 @@ use seis_hypodd::{
     Col, CrossDt, DataTypes, HypoddConfig, IterationSet, Ph2dtConfig, Ph2dtResult, Phase,
     Relocation, Solver, ph2dt, relocate,
 };
+use seis_testsupport::env::flag;
 use seis_testsupport::pins::{Columns, Pinned, assert_catches_changes, compare};
 use seis_testsupport::{exact_golden, fnv, note, read_gz, write_gz};
 

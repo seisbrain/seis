@@ -62,7 +62,7 @@ def env_flag(name: str) -> bool:
     """
     Whether the environment switch ``name`` (``SEIS_SLOW_TESTS``,
     ``SEIS_GOLDEN_EXACT``, ...) is on. One rule for every switch, the same
-    as ``seis_core::env::flag`` in Rust: off when unset, empty, ``0``,
+    as ``seis_testsupport::env::flag`` in Rust: off when unset, empty, ``0``,
     ``false``, ``no`` or ``off``; on for ``1``, ``true``, ``yes`` or ``on``
     (case-insensitive, surrounding ASCII whitespace ignored); any other value
     raises ``ValueError``, so a misspelled switch cannot silently skip.

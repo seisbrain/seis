@@ -1056,7 +1056,7 @@ class TestGrowClustInputs:
 )
 def test_env_flag_rule(monkeypatch, value, on):
     """The one rule of every environment switch (the same table as
-    ``seis_core::env``'s test)."""
+    ``seis_testsupport::env``'s test)."""
     if value is None:
         monkeypatch.delenv("SEIS_TEST_SWITCH", raising=False)
     else:

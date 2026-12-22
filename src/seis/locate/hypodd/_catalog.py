@@ -38,6 +38,7 @@ from seis.core.select import (
     pick_weights,
     preferred_magnitudes,
     relative_seconds,
+    standard_deviation,
     timed_picks,
     usable_origins,
 )
@@ -259,8 +260,12 @@ def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
         "longitude": lon[rows],
         "depth": depth[rows],
         "magnitude": preferred_magnitudes(tables).to_numpy(dtype=np.float64)[rows],
-        "horizontal_error": value("horizontal_uncertainty")[rows],
-        "depth_error": value("depth_uncertainty")[rows],
+        "horizontal_error": standard_deviation(
+            value("horizontal_uncertainty"), value("confidence_level"), 2
+        )[rows],
+        "depth_error": standard_deviation(
+            value("depth_uncertainty"), value("depth_confidence_level")
+        )[rows],
         "rms": value("standard_error")[rows],
     }
     return Inputs(

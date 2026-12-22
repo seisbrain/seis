@@ -19,7 +19,7 @@ from hash_helpers import (
     true_origins,
 )
 from obspy import Catalog
-from obspy.core.event import Event, Origin, ResourceIdentifier
+from obspy.core.event import Event, Origin, OriginUncertainty, ResourceIdentifier
 from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable, rotation
 
@@ -1067,13 +1067,17 @@ def test_uncertainties_become_standard_deviations(with_arrivals):
     A depth uncertainty at a confidence level becomes a standard deviation
     (HypoDD's 95%: divided by 1.959964; GrowClust's MAD at 50%: times
     1.4826); one without a level is used as it is. Takeoff angle
-    uncertainties likewise.
+    uncertainties likewise, and the horizontal one as a level of two
+    dimensions (95%: divided by 2.447747).
     """
     cat = to_obspy(with_arrivals.catalog)[:3]
     for event, level in zip(cat, (95.0, 50.0, None), strict=True):
         origin = event.preferred_origin() or event.origins[-1]
         origin.depth_errors.uncertainty = 1959.964
         origin.depth_errors.confidence_level = level
+        origin.origin_uncertainty = OriginUncertainty(
+            horizontal_uncertainty=2447.747, confidence_level=level
+        )
         for arrival in origin.arrivals:
             arrival.takeoff_angle_errors.uncertainty = 19.59964
             arrival.takeoff_angle_errors.confidence_level = level
@@ -1082,6 +1086,11 @@ def test_uncertainties_become_standard_deviations(with_arrivals):
     )
     np.testing.assert_allclose(
         tables.events["depth_error"], [1000.0, 1959.964 * 1.482602, 1959.964], rtol=1e-6
+    )
+    np.testing.assert_allclose(
+        tables.events["horizontal_error"],
+        [1000.0, 2447.747 / np.sqrt(2.0 * np.log(2.0)), 2447.747],
+        rtol=1e-6,
     )
     given = collect(cat, None, False, sp_ratios=None, takeoff_uncertainty=10.0)
     sigma = given.observations.groupby(np.repeat(np.arange(3), np.diff(given.offsets)))

@@ -13,3 +13,4 @@
 
 - Hypoinverse (`seis.locate.hypoinverse.locate`) converts a pick uncertainty with a confidence level to one standard deviation before it gives the weight code, as NonLinLoc does: 0.15 s at 95 % is code 1, not 2.
 - Hypoinverse's horizontal uncertainty (ERH) carries no confidence level, which the data model reads as the one standard deviation it is. At 68.27 %, a level of two dimensions, `seis.catalog.event_planes` and other readers divided it by 1.5.
+- HypoDD and HASH convert the horizontal uncertainty of a catalog's origins, and HypoDD the depth uncertainty, from its confidence level to one standard deviation: HypoDD's own errors, at 95 %, were read as such. HypoDD only writes these values to its files (`event.dat`, `hypoDD.loc`) and HASH does not use its one, so no location or mechanism changes.

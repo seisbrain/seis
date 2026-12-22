@@ -64,7 +64,7 @@ $$
 \sigma = \frac{u}{\sqrt{-2 \ln\left(1 - p/100\right)}},
 $$
 
-with divisor 2.447747 at 95 % (HypoDD's ellipse) and 1.515195 at 68.27 % (NonLinLoc's, whose Δχ² of 2.30 holds 68.34 %). Hypoinverse's horizontal uncertainty (ERH, the largest horizontal one-sigma error) and GrowClust's have no level, so they are used as they are. `seis.source.hash.focal_mechanisms` applies it to an origin's depth uncertainty (the depth perturbation of the Monte-Carlo trials) and an arrival's takeoff angle uncertainty; `seis.locate.hypoinverse.locate`, `seis.locate.nonlinloc.locate` and `seis.pick.polarity` (``"pugh"``) to a pick's time uncertainty.
+with divisor 2.447747 at 95 % (HypoDD's ellipse) and 1.515195 at 68.27 % (NonLinLoc's, whose Δχ² of 2.30 holds 68.34 %). Hypoinverse's horizontal uncertainty (ERH, the largest horizontal one-sigma error) and GrowClust's have no level, so they are used as they are. `seis.source.hash.focal_mechanisms` applies it to an origin's depth uncertainty (the depth perturbation of the Monte-Carlo trials) and an arrival's takeoff angle uncertainty; `seis.locate.hypodd` to the horizontal and depth errors of the catalog's origins, which HypoDD only writes to its files; `seis.locate.hypoinverse.locate`, `seis.locate.nonlinloc.locate` and `seis.pick.polarity` (``"pugh"``) to a pick's time uncertainty.
 
 ## First-arrival travel time in a 1D model
 

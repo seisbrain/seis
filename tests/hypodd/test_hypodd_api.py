@@ -812,6 +812,25 @@ def test_errors_reach_the_catalog(dataset):
     assert origin.time_errors.confidence_level == 95.0
 
 
+def test_errors_of_the_catalog_become_standard_deviations(dataset):
+    """HypoDD's own errors, at 95 %, are read back as the one sigma they
+    are; without a level they are used as given."""
+    from seis.locate.hypodd._catalog import collect
+
+    tables = to_tables(dataset.catalog)
+    level = np.where(np.arange(len(tables.origins)) == 0, np.nan, 95.0)
+    origins = tables.origins.assign(
+        horizontal_uncertainty=2447.747,
+        confidence_level=level,
+        depth_uncertainty=1959.964,
+        depth_confidence_level=level,
+    )
+    events = collect(tables.replace(origins=origins), dataset.inventory).events
+    for name, given in (("horizontal_error", 2447.747), ("depth_error", 1959.964)):
+        assert events[name][0] == given
+        np.testing.assert_allclose(events[name][1:], 1000.0, rtol=1e-6)
+
+
 def test_svd_limits(dataset, monkeypatch):
     from seis.core._params import Defaults
     from seis.locate.hypodd import core

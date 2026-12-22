@@ -26,7 +26,6 @@ PACKAGES = {
     "SciPy": "scipy",
     "ObsPy": "obspy",
     "pandas": "pandas",
-    "xarray": "xarray",
     "PyOcto": "pyocto",
     "FilterPicker": "filterpicker",
     "SourceSpec": "sourcespec",

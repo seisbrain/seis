@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
-from seis._patch import Patch, get_coord
+from seis._patch import Patch, _convert, get_coord
 from seis._patch._coords import as_given
 from seis.core._checks import positive
 
@@ -731,9 +731,8 @@ class Store:
 
     def to_xarray(self):
         """
-        Return the store as one xarray array, if its blocks form one.
-
-        Needs xarray.
+        Return the store as one xarray array, if its blocks form one
+        (``pip install xarray``).
 
         Returns
         -------
@@ -746,8 +745,7 @@ class Store:
             If the store is empty, or its blocks differ in geometry,
             components, sampling or length, or do not tile one grid.
         """
-        import xarray as xr
-
+        xr = _convert.import_xarray()
         if not len(self):
             raise ValueError("the store is empty")
         index = self._index

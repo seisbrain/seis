@@ -1,5 +1,5 @@
-"""Patches of arrays, and from and to DASCore, xarray and ObsPy. DASCore and
-ObsPy are imported only here, where a conversion asks for them."""
+"""Patches of arrays, and from and to DASCore, xarray and ObsPy, which are
+imported only here, where a conversion asks for them."""
 
 from __future__ import annotations
 
@@ -40,6 +40,14 @@ def import_obspy():
     except ImportError as e:
         raise ImportError("this conversion needs ObsPy: pip install obspy") from e
     return obspy
+
+
+def import_xarray():
+    try:
+        import xarray
+    except ImportError as e:
+        raise ImportError("this conversion needs xarray: pip install xarray") from e
+    return xarray
 
 
 def _kept(data) -> np.ndarray:
@@ -147,8 +155,7 @@ def of_labelled(cls, data, dims, coords: dict, attrs: dict):
 
 
 def to_xarray(patch):
-    import xarray as xr
-
+    xr = import_xarray()
     coords, attrs = labelled(patch)
     return xr.DataArray(patch.data, coords=coords, dims=patch.dims, attrs=attrs)
 

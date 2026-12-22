@@ -57,7 +57,7 @@ def models(velocity_models) -> list[pd.DataFrame]:
     a table or a path (`checked_model()`)."""
     if velocity_models is None:
         return []
-    # (an xarray.Dataset, what models once were, is a Mapping: refused below)
+    # (a mapping of columns is no list of models: refused below)
     one = pd.DataFrame | Spool | Mapping | str | os.PathLike
     if isinstance(velocity_models, one):
         velocity_models = [velocity_models]

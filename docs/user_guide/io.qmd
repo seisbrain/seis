@@ -61,7 +61,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | Format | Kinds | Note |
 |---|---|---|
 | `csv`, `parquet` | stations, differential times, 1D velocity models | |
-| `netcdf`, `zarr` | 1D and 3D velocity models, grids | opened lazily; NetCDF 4 and zarr need [`seis[io]`](#install-the-optional-formats) |
+| `netcdf`, `zarr` | 1D and 3D velocity models, grids | read whole; NetCDF 4 and zarr need [`seis[io]`](#install-the-optional-formats) |
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
 | `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it; `legacy_obspy=True` runs ObsPy |

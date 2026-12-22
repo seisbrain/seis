@@ -288,6 +288,6 @@ print(seis.spool(stream))        # ObsPy objects and DASCore patches and spools
 print(seis.Patch.from_xarray(array) == patch)
 ```
 
-`patch.to_dascore()` and `spool.to_dascore()` give DASCore's objects over the same samples, for its plots and the rest of its processing; `seis.Patch.from_dascore(p)` and `seis.spool(p)` bring them back. They need `pip install "dascore>=1.0.0b1"`.
+`patch.to_xarray()` needs `pip install xarray`. `patch.to_dascore()` and `spool.to_dascore()` give DASCore's objects over the same samples, for its plots and the rest of its processing; `seis.Patch.from_dascore(p)` and `seis.spool(p)` bring them back. They need `pip install "dascore>=1.0.0b1"`.
 
 All parameters: the [API reference](../reference/index.qmd).

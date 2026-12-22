@@ -28,7 +28,6 @@ dependencies = [
   "pyarrow>=19",
   "pydantic>=2",
   "scipy>=1.16",
-  "xarray>=2025.1",
 ]
 
 [project.optional-dependencies]
@@ -46,6 +45,8 @@ test = [
   "hypothesis>=6",
   "pytest>=8",
   "pytest-cov",
+  # files and patches compared with xarray's; seis itself does not need it
+  "xarray>=2025.1",
 ]
 dev = [
   "seis[test,io]",
@@ -106,5 +107,6 @@ allowed-unresolved-imports = [
   "dascore",
   "h5netcdf",
   "h5py",
+  "xarray",
   "zarr",
 ]

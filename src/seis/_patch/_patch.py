@@ -430,7 +430,7 @@ class Patch(Processing):
 
     def to_xarray(self):
         """
-        Convert to an xarray array.
+        Convert to an xarray array (``pip install xarray``).
 
         Returns
         -------

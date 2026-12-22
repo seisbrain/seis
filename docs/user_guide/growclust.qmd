@@ -19,9 +19,10 @@ ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 dt = locate.catalog_differential_times(located)
 relocated = grow.relocate(located, ex.inventory, ex.model, differential_times=dt)
-o, t = relocated[0].preferred_origin(), ex.truth.iloc[0]
+origins = relocated.origins.query("preferred").set_index("event_id")
+o, t = origins.loc[ex.truth.event_id[0]], ex.truth.loc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
-print(o.comments[0].text)
+print(o.comments[0])
 ```
 
 Catalog differential times depend on the origin times, so make them from the catalog you relocate (`ex.differential_times` belong to `ex.catalog`'s starting origins).

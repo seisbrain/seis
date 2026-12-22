@@ -91,13 +91,15 @@ Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station 
 
 ```{python}
 cat = source.spectral_magnitudes(data.catalog, fits, params)
-for event in cat:
-    print([f"{m.magnitude_type} {m.mag:.2f}" for m in event.magnitudes])
-print(cat[0].magnitudes[0].comments[0].text)
-mw = cat[0].magnitudes[0]
+mw = cat.magnitudes.iloc[0]
+print(mw.comments[0])
 contribution = mw.station_magnitude_contributions[0]
-station_mag = contribution.station_magnitude_id.get_referred_object()
-print(station_mag.waveform_id.get_seed_string(), f"Mw {station_mag.mag:.2f}, weight {contribution.weight:.3f}")
+station_mag = next(
+    m for m in cat.events.station_magnitudes[0]
+    if m.resource_id == contribution.station_magnitude_id
+)
+print(f"{station_mag.waveform_id.station_code}: Mw {station_mag.mag:.2f}, weight {contribution.weight:.3f}")
+cat.magnitudes[["event_id", "magnitude_type", "mag"]].round(2)
 ```
 
 Options (windows, frequency band, fc and t* bounds, density, spreading, radius constant) are in the API reference of [`spectra`](../reference/source.spectra.qmd) and [`fit_spectra`](../reference/source.fit_spectra.qmd).
@@ -220,9 +222,8 @@ Simulate the Wood-Anderson seismometer, then read the peak amplitude of each hor
 ```{python}
 wa = source.wood_anderson(data.waveforms)
 cat = source.local_magnitudes(cat, data.inventory, wa)
-for event in cat:
-    ml = [m for m in event.magnitudes if m.magnitude_type == "ML"][0]
-    print(f"ML {ml.mag:.2f} ± {ml.mag_errors.uncertainty:.2f} from {ml.station_count} stations")
+ml = cat.magnitudes.query("magnitude_type == 'ML'")
+ml[["event_id", "mag", "mag_uncertainty", "station_count"]].round(2)
 ```
 
 ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different scales ([why](../about/source.qmd#ml-between-agencies)). Each average gives the outlying station (S007, lowest) weight 0, so 7 of the 8 stations count.

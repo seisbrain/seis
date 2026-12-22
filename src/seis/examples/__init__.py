@@ -21,19 +21,18 @@ located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import cast
 
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy import Catalog, Inventory
-from obspy.geodetics import gps2dist_azimuth
 
-from seis.core import _frozen
 from seis.core._mechanism import tensor_from_planes
 from seis.core._relative import catalog_differential_times
+from seis.core.geo import gps2dist_azimuth
 from seis.core.grid import station_label, travel_time_and_angles
 from seis.core.proj import Projection
+from seis.core.tables import EventTables
+from seis.core.times import from_seconds
 from seis.core.velocity import layered_to_grid
 from seis.examples._synthetic import (
     DEFAULT_MODEL,
@@ -44,6 +43,7 @@ from seis.examples._synthetic import (
     make_synthetic,
     radiation,
 )
+from seis.inventory import Inventory
 
 __all__ = [
     "DEFAULT_MODEL",
@@ -66,12 +66,12 @@ class Example:
 
     Parameters
     ----------
-    catalog : obspy.Catalog
-        ObsPy catalog with P and S picks (P with polarities) and starting
-        origins a few kilometres from the true locations; immutable, as
-        every catalog seis returns (`seis.core.to_catalog()`).
-    inventory : obspy.Inventory
-        ObsPy inventory with the station coordinates.
+    catalog : seis.core.EventTables
+        Events with P and S picks (P with polarities) and starting origins a
+        few kilometres from the true locations. `seis.core.to_catalog()` gives
+        an ObsPy catalog of them, `seis.core.to_pydantic()` a pydantic one.
+    inventory : seis.Inventory
+        The stations.
     model : pandas.DataFrame or xarray.Dataset
         Velocity model the picks were computed in: a 1D model, a table
         (`seis.core.velocity.layered_model()`), or for ``"synthetic3d"`` a 3D
@@ -86,7 +86,7 @@ class Example:
         ``latitude``, ``longitude`` and ``depth`` (m below sea level).
     """
 
-    catalog: Catalog
+    catalog: EventTables
     inventory: Inventory
     model: pd.DataFrame | xr.Dataset
     differential_times: pd.DataFrame
@@ -124,36 +124,30 @@ def _synthetic3d() -> Example:
 
     # Named, so the dataset does not change with NonLinLoc's default.
     grids = nll.travel_time_angle_grids(data.inventory, model, solver="plfd")
-    stations = [s for net in data.inventory for s in net]
+    stations = data.inventory.stations.set_index("station")
     truth = data.truth
     ex, ey = projection.to_xy(truth["latitude"].values, truth["longitude"].values)
     ez = truth["depth"].values
     tensor = tensor_from_planes(30.0, 60.0, 90.0, 1.0)
-    times = {
-        (s.code, phase): travel_time_and_angles(
-            grids[station_label("XX", s.code), phase], ex, ey, ez
-        )
-        for s in stations
-        for phase in ("P", "S")
-    }
-    events = []
-    for e, event in enumerate(data.catalog):
-        t0, row = truth["time"].iloc[e], truth.iloc[e]
-        picks = []
-        for pick in event.picks:
-            sta, phase = pick.waveform_id.station_code, pick.phase_hint
-            tt = times[sta, phase]
-            changes = {"time": t0 + float(tt["time"][e])}
-            if phase == "P":
-                s = next(s for s in stations if s.code == sta)
-                _, az, _ = gps2dist_azimuth(
-                    row["latitude"], row["longitude"], s.latitude, s.longitude
-                )
-                p_amp, _ = radiation(tensor, az, float(tt["takeoff_angle"][e]))
-                changes["polarity"] = "positive" if p_amp > 0 else "negative"
-            picks.append(pick.replace(**changes))
-        events.append(event.replace(picks=picks))
-    catalog = cast("_frozen.Catalog", data.catalog).replace(events=events)
+    picks = data.catalog.picks
+    of = list(zip(picks["station"], picks["phase_hint"], strict=True))
+    for code, phase in dict.fromkeys(of):
+        rows = picks.index[[key == (code, phase) for key in of]]
+        grid = grids[station_label("XX", code), phase]
+        arrival = travel_time_and_angles(grid, ex, ey, ez)
+        # (one pick of each event, in the order of the events)
+        picks.loc[rows, "time"] = from_seconds(arrival["time"], truth["time"])
+        if phase == "P":
+            place = stations.loc[code, ["latitude", "longitude"]]
+            _, azimuth, _ = gps2dist_azimuth(
+                truth["latitude"], truth["longitude"], *place
+            )
+            up = [
+                radiation(tensor, *angles)[0] > 0
+                for angles in zip(azimuth, arrival["takeoff_angle"], strict=True)
+            ]
+            picks.loc[rows, "polarity"] = np.where(up, "positive", "negative")
+    catalog = data.catalog.replace(picks=picks)
     return Example(
         catalog=catalog,
         inventory=data.inventory,
@@ -175,8 +169,7 @@ def load(name: str = "synthetic") -> Example:
     """
     Load an example dataset.
 
-    Each call makes the dataset anew. Its catalog is immutable, as every
-    catalog seis returns (`seis.core.to_catalog()`).
+    Each call makes the dataset anew.
 
     Parameters
     ----------

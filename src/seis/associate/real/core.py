@@ -867,13 +867,12 @@ def associate(
 
     ```python
     import seis.associate.real as real
-    from seis import core
     from seis.core.velocity import layered_model
     from seis.examples import make_synthetic
 
     model = layered_model([0.0], [6000.0], [3500.0])
     ds = make_synthetic(n_events=4, n_stations=16, model=model)
-    picks = core.to_tables(ds.catalog).picks.drop(columns="event_id")
+    picks = ds.catalog.picks.drop(columns="event_id")
     events = real.associate(picks, ds.inventory, (6000.0, 3500.0))
     print(len(events.events), "events")  # 4
     ```

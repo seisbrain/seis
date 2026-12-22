@@ -10,13 +10,13 @@ import pandas as pd
 import pytest
 from hash_helpers import add_arrivals, sp_ratios, true_origins
 from obspy.core.event import Event, Origin, Pick, WaveformStreamID
+from shared import make_synthetic
 
 import seis.io as sio
 from seis.core import to_obspy
 from seis.core.geo import gps2dist_azimuth
 from seis.core.tables import to_tables
 from seis.core.velocity import layered_model
-from seis.examples import make_synthetic
 from seis.source import double_couple_tensor
 from seis.source.hash import core as hash_core
 from seis.source.hash import (

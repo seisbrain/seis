@@ -685,7 +685,7 @@ def test_resource_ids_follow_the_pattern():
         "smi:local/event/1"
     ]
     catalog = examples.make_synthetic(n_events=2, n_stations=3).catalog
-    assert kinds(str(e.resource_id) for e in catalog) == {("examples", "event")}
+    assert kinds(catalog.events["event_id"]) == {("examples", "event")}
     phase = pathlib.Path(__file__).parents[1] / "vendor" / "hash" / "north1.phase"
     _, hash_picks = hio.read_fpfit_phase(phase)
     assert kinds(hash_picks["resource_id"]) == {("hash", "pick")}

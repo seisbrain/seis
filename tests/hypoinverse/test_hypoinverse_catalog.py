@@ -24,12 +24,11 @@ from obspy.core.event import (
     ResourceIdentifier,
     WaveformStreamID,
 )
-from shared import Unreadable
+from shared import Unreadable, make_synthetic
 
 from seis.core import tables as T
 from seis.core import to_obspy
 from seis.core.select import preferred_origins, standard_deviation
-from seis.examples import make_synthetic
 from seis.locate.hypoinverse import (
     DEFAULTS,
     _catalog,

@@ -10,7 +10,7 @@ import seis.locate.hypodd
 import seis.locate.hypoinverse
 import seis.locate.nonlinloc
 import seis.source.hash
-from seis import examples, source
+from seis import core, examples, source
 from seis.core import grid as G
 from seis.core import to_tables
 from seis.core.velocity import check_velocity_grid, layered_model
@@ -27,8 +27,10 @@ def test_unknown_name():
 
 def test_synthetic_has_everything_the_programs_take():
     ex = examples.load()
-    assert len(ex.catalog) == 12 == len(ex.truth)
-    assert len(ex.inventory[0]) == 16
+    assert isinstance(ex.catalog, core.EventTables)
+    assert isinstance(ex.inventory, seis.Inventory)
+    assert len(ex.catalog.events) == 12 == len(ex.truth)
+    assert len(ex.inventory.stations) == 16
     assert set(ex.differential_times["kind"]) == {"ct"}
     assert set(ex.differential_times["phase"]) == {"P", "S"}
 
@@ -36,13 +38,30 @@ def test_synthetic_has_everything_the_programs_take():
 def test_loads_are_independent():
     first, second = examples.load(), examples.load()
     vp = second.model.vp[0]
-    with pytest.raises(TypeError, match="immutable"):  # so are catalogs
-        first.catalog.events.clear()
     assert first.catalog is not second.catalog
     first.model.loc[0, "vp"] += 1.0  # its own table
-    assert len(second.catalog) == 12
     assert second.model.vp[0] == vp
     assert examples.load().model.vp[0] == vp
+
+
+def test_the_start_of_the_events():
+    """Any kind of time; the events follow by the hour, the rest is the same."""
+    given = examples.make_synthetic(n_events=2, n_stations=4)
+    later = examples.make_synthetic(
+        n_events=2, n_stations=4, start=np.datetime64("2024-05-02T12:00:00")
+    )
+    for a, b in (
+        (given.truth, later.truth),
+        (given.catalog.picks, later.catalog.picks),
+        (given.catalog.origins, later.catalog.origins),
+    ):
+        assert (b["time"] - a["time"] == np.timedelta64(1, "D")).all()
+    with pytest.raises(ValueError, match="start: must be a time"):
+        examples.make_synthetic(start=None)
+    with pytest.raises(ValueError, match="times must lie between 1677"):
+        examples.make_synthetic(start="2500-01-01")
+    with pytest.raises(ValueError, match="n_events: must be at least 1, got 0"):
+        examples.make_synthetic(n_events=0)
 
 
 def test_radiation_of_a_double_couple():
@@ -88,16 +107,24 @@ def test_radiation_takes_the_six_elements():
 def test_every_program_runs_on_the_synthetic_example():
     ex = examples.load()
     located = seis.locate.hypoinverse.locate(ex.catalog, ex.inventory, ex.model)
-    assert all(e.preferred_origin().method_id for e in located)
-    assert seis.locate.nonlinloc.locate(ex.catalog, ex.inventory, ex.model)
     mechanisms = seis.source.hash.focal_mechanisms(located, ex.inventory, ex.model)
-    assert all(e.preferred_focal_mechanism() for e in mechanisms)
-    assert seis.locate.growclust.relocate(
-        located, ex.inventory, ex.model, differential_times=ex.differential_times
-    )
-    assert seis.locate.hypodd.relocate(
-        located, ex.inventory, ex.model, differential_times=ex.differential_times
-    )
+    assert mechanisms.focal_mechanisms["preferred"].sum() == 12
+    dt = ex.differential_times
+    for program, out in {
+        "hypoinverse": located,
+        "nonlinloc": seis.locate.nonlinloc.locate(ex.catalog, ex.inventory, ex.model),
+        "growclust": seis.locate.growclust.relocate(
+            located, ex.inventory, ex.model, differential_times=dt
+        ),
+        "hypodd": seis.locate.hypodd.relocate(
+            located, ex.inventory, ex.model, differential_times=dt
+        ),
+    }.items():
+        origins = out.origins.query("preferred")
+        made = origins["method_id"].str.endswith(program)
+        # (a relocation leaves events without enough links as they are)
+        least = 9 if program in ("growclust", "hypodd") else 12
+        assert len(origins) == 12 and made.sum() >= least, program
 
 
 def test_the_model_keeps_what_it_holds():
@@ -115,16 +142,15 @@ def test_synthetic3d_has_a_laterally_varying_model():
     vp = model["vp"].values
     assert vp[-1, 0, 10] > vp[0, 0, 10] and np.all(vp[:, :, 10] == vp[:, :1, 10])
     assert G.projection_of(model).trans == "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
-    assert len(ex.catalog) == 12 and ex.truth.equals(flat.truth)
-    shifts = [
-        abs(a.time - b.time) / (b.time - f.origins[0].time)
-        for e, f in zip(ex.catalog, flat.catalog, strict=True)
-        for a, b in zip(e.picks, f.picks, strict=True)
-    ]
+    assert ex.truth.equals(flat.truth)
+    picks, flat_picks = ex.catalog.picks, flat.catalog.picks
+    assert picks["resource_id"].equals(flat_picks["resource_id"])
+    origin = flat_picks["event_id"].map(flat.truth.set_index("event_id")["time"])
+    shifts = (picks["time"] - flat_picks["time"]).abs() / (flat_picks["time"] - origin)
     # the same events with other travel times: the model departs from the
     # flat one by up to 5%, plus about 1% of grid error
-    assert 0 < max(shifts) < 0.06
-    assert all(p.polarity for e in ex.catalog for p in e.picks if p.phase_hint == "P")
+    assert 0 < shifts.max() < 0.06
+    assert (picks.query("phase_hint == 'P'")["polarity"] != "").all()
     assert set(ex.differential_times["phase"]) == {"P", "S"}
 
 

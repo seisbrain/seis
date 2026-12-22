@@ -3,6 +3,7 @@ and thread-count determinism."""
 
 from __future__ import annotations
 
+import os
 import sys
 from collections import Counter
 
@@ -18,9 +19,11 @@ from seis._seis.common import _data_address
 from shared import SAMPLE_SEED, run_with_threads, slow
 
 import seis.locate.hypodd as hypodd
+from seis import examples
+from seis.core import channel_table
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import layered_model
-from seis.locate.hypodd._catalog import model_columns
+from seis.locate.hypodd._catalog import catalog_picks, collect, model_columns
 from seis.test import assert_runs_on_seis_pool
 
 PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
@@ -852,7 +855,7 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from seis.locate.hypodd._catalog import catalog_picks, collect
-from seis.examples import make_synthetic
+from shared import make_synthetic
 import seis.locate.hypodd as hypodd
 d = make_synthetic(n_events=16, pick_noise=0.01, seed=5)
 inputs = collect(d.catalog, d.inventory)
@@ -877,31 +880,38 @@ out.append({"dt.ct": np.array([text])})
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 
-#: Inputs of the pool census: twelve events and their picks.
+
+@pytest.fixture(scope="module")
+def pool_inputs() -> dict:
+    """Inputs of the pool checks: twelve events, their picks and differential
+    times (made here, as seis makes them on its pool)."""
+    d = examples.make_synthetic(n_events=12, pick_noise=0.01, seed=3)
+    i = collect(d.catalog, d.inventory)
+    p, _ = catalog_picks(i)
+    links = {"min_links": 2, "min_observations": 4}
+    dt = hypodd.ph2dt_differential_times_arrays(i.events, i.stations, p, **links)["dt"]
+    return {
+        "catalog": d.catalog,
+        "inventory": channel_table(d.inventory),
+        "model": d.model,
+        "events": i.events,
+        "stations": i.stations,
+        "codes": i.codes,
+        "picks": p,
+        "ct": {k: v for k, v in dt.items() if k not in ("pick_1", "pick_2")},
+    }
+
+
 _POOL_SETUP = (
-    "import warnings\n"
-    "warnings.simplefilter('ignore')\n"
-    "import numpy as np\n"
-    "from seis.examples import make_synthetic\n"
-    "import seis.locate.hypodd as h\n"
-    "from seis.locate.hypodd._catalog import catalog_picks, collect\n"
-    "d = make_synthetic(n_events=12, pick_noise=0.01, seed=3)\n"
-    "i = collect(d.catalog, d.inventory)\n"
-    "p, _ = catalog_picks(i)\n"
-)
-_POOL_DT = (
-    "dt = h.ph2dt_differential_times_arrays(i.events, i.stations, p,"
-    " min_links=2, min_observations=4)['dt']\n"
-    "ct = {k: v for k, v in dt.items() if k not in ('pick_1', 'pick_2')}\n"
+    "import warnings\nwarnings.simplefilter('ignore')\nimport seis.locate.hypodd as h\n"
 )
 
 #: One call of each binding entry point that runs rayon work.
 POOL_CODE = {
-    "ph2dt": _POOL_SETUP + "h.ph2dt_differential_times_arrays(i.events, i.stations, p,"
+    "ph2dt": _POOL_SETUP + "h.ph2dt_differential_times_arrays(events, stations, picks,"
     " min_links=2, min_observations=4)\n",
     "relocate_arrays": _POOL_SETUP
-    + _POOL_DT
-    + "h.relocate_arrays(i.events, i.stations, d.model, catalog_dt=ct,"
+    + "h.relocate_arrays(events, stations, model, catalog_dt=ct,"
     " min_obs_ct=4, solver='lsqr')\n",
     "travel_times": "import numpy as np\n"
     "from seis.core.velocity import layered_model\n"
@@ -909,26 +919,26 @@ POOL_CODE = {
     "m = layered_model([0.0, 5000.0], [5000.0, 8000.0], [3000.0, 4600.0])\n"
     "h.travel_times(m, 'P', 0.0, 0.0, 2000.0, np.linspace(0, 50000, 1000), 0.0, 0.0)\n",
     "format_dt_ct": _POOL_SETUP
-    + _POOL_DT
-    + "h.io._hypodd.format_dt_ct(ct, i.events['id'], i.codes)\n",
+    + "h.io._hypodd.format_dt_ct(ct, events['id'], codes)\n",
     # The catalog API: ph2dt and hypoDD.
-    "relocate": _POOL_SETUP + "dt = h.ph2dt_differential_times(d.catalog, d.inventory,"
+    "relocate": _POOL_SETUP + "dt = h.ph2dt_differential_times(catalog, inventory,"
     " min_links=2, min_observations=4, max_pair_station_distance=200000.0)\n"
-    "h.relocate(d.catalog, d.inventory, d.model, differential_times=dt,"
+    "h.relocate(catalog, inventory, model, differential_times=dt,"
     " min_obs_ct=4, max_centroid_distance=200000.0, solver='lsqr')\n",
 }
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 @pytest.mark.parametrize("entry", sorted(POOL_CODE))
-def test_runs_on_the_seis_pool(entry):
+def test_runs_on_the_seis_pool(entry, pool_inputs):
     """The rayon work of every parallel entry point runs on seis's pool,
     not rayon's global one."""
-    assert_runs_on_seis_pool(POOL_CODE[entry], threads=3)
+    assert_runs_on_seis_pool(POOL_CODE[entry], given=pool_inputs, threads=3)
 
 
 def test_thread_count_does_not_change_results():
-    one, four = run_with_threads(SCRIPT)
+    tests = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    one, four = run_with_threads(SCRIPT, path=[tests])
     assert one[3]["dt.ct"][0] == four[3]["dt.ct"][0]
     assert (one[0]["status"] == 0).sum() == 16
     assert len(one[2]["weight"]) > 1000

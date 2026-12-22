@@ -17,11 +17,11 @@ import pandas as pd
 
 import seis.associate.real as real
 import seis.test.reference.real.core as reference
-from seis import core
 from seis.associate.real import io as rio
 from seis.benchmark._harness import Case, timed
 from seis.benchmark._programs import _data
 from seis.core import velocity
+from seis.core.stations import station_table
 from seis.examples import make_synthetic
 
 TITLE = "REAL"
@@ -50,7 +50,7 @@ def _dataset(size):
 
 def setup(case, size):
     ds = _data.cached(f"real-{size}", lambda: _dataset(size))
-    picks = core.to_tables(ds.catalog).picks.drop(columns="event_id")
+    picks = ds.catalog.picks.drop(columns="event_id")
     return ds.inventory, picks
 
 
@@ -77,21 +77,8 @@ def prepare(case, inputs, impl):
     folder = Path(
         tempfile.mkdtemp(prefix="real-", dir=os.environ.get("SEIS_BENCH_CACHE"))
     )
-    stations = pd.DataFrame(
-        [
-            dict(
-                network=net.code,
-                station=sta.code,
-                latitude=sta.latitude,
-                longitude=sta.longitude,
-                elevation=sta.elevation,
-            )
-            for net in inventory
-            for sta in net
-        ]
-    )
     date = pd.Timestamp(picks["time"].min()).floor("D")
-    rio.write_stations(stations, folder / "station.dat")
+    rio.write_stations(station_table(inventory), folder / "station.dat")
     rio.write_picks(picks, folder / "picks", date=date.to_datetime64())
     return folder, date
 

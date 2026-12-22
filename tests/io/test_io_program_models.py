@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from shared import layers_dataset
+from shared import layers_dataset, make_synthetic
 
 import seis.associate.octo as octo
 import seis.io as sio
@@ -24,7 +24,6 @@ import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
 from seis.core import to_tables, velocity
 from seis.core._relative import catalog_differential_times
-from seis.examples import make_synthetic
 from seis.exceptions import FormatError
 from seis.io import grid as agrid
 from seis.locate.hypoinverse import io as hpf

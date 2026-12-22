@@ -1640,7 +1640,7 @@ def locate(
 
     ex = examples.load()
     located = nll.locate(ex.catalog, ex.inventory, ex.model)
-    depth = located[0].preferred_origin().depth
+    depth = located.origins.query("preferred")["depth"].iloc[0]
     print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")  # 8409 (8387)
     ```
 

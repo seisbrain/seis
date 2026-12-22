@@ -34,6 +34,8 @@ from obspy.core.event import Catalog
 
 from seis import examples
 from seis.core import _lanes
+from seis.core.tables import to_catalog
+from seis.core.times import to_utcdatetimes
 from seis.test.reference._programs import PROGRAMS, available_programs
 from seis.test.reference.pyocto import VERSION as PYOCTO_VERSION
 
@@ -327,9 +329,32 @@ def restated(traces, **changes):
     return out
 
 
+def of_obspy(example):
+    """An example of `seis.examples` with its catalog (frozen), stations and
+    true times as ObsPy's objects, for the tests of what the programs make of
+    those."""
+    example.catalog = to_catalog(example.catalog)
+    example.inventory = example.inventory.to_obspy()
+    if "time" in example.truth:
+        times = to_utcdatetimes(example.truth["time"])
+        example.truth = example.truth.assign(time=times)
+    return example
+
+
+def load(name: str = "synthetic"):
+    """`of_obspy()` of `seis.examples.load()`."""
+    return of_obspy(examples.load(name))
+
+
+def make_synthetic(*args, **kwargs):
+    """`of_obspy()` of `seis.examples.make_synthetic()`."""
+    return of_obspy(examples.make_synthetic(*args, **kwargs))
+
+
 def source_example(*args, **kwargs):
-    """`seis.examples.make_source()`, with its records as a ``stream`` too."""
-    data = examples.make_source(*args, **kwargs)
+    """`of_obspy()` of `seis.examples.make_source()`, with its records as a
+    ``stream`` too."""
+    data = of_obspy(examples.make_source(*args, **kwargs))
     data.stream = data.waveforms.to_obspy()
     return data
 

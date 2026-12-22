@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
 import re
 import subprocess
 import sys
@@ -101,10 +102,12 @@ def thread_census() -> dict[str, int]:
 # the pool's workers are all named, or ``settle`` seconds pass: a worker
 # that starts late is waited for, a global pool still fails.
 _POOL_CHECK = """
-import json, sys, time
+import json, pickle, sys, time
 from seis.test import thread_census
+given = pickle.loads(sys.stdin.buffer.read())
 before = thread_census()
-exec(compile(sys.argv[1], "<pool check>", "exec"), {"__name__": "__pool_check__"})
+names = {"__name__": "__pool_check__", **given}
+exec(compile(sys.argv[1], "<pool check>", "exec"), names)
 threads, deadline = int(sys.argv[2]), time.monotonic() + float(sys.argv[3])
 after = thread_census()
 while (
@@ -119,6 +122,7 @@ print(json.dumps([before, after]))
 def assert_runs_on_seis_pool(
     code: str,
     *,
+    given: dict | None = None,
     threads: int = 2,
     env: dict | None = None,
     timeout: float = 300,
@@ -136,16 +140,20 @@ def assert_runs_on_seis_pool(
     unnamed (or too few ``seis-<i>`` threads) is retaken for up to
     ``settle`` seconds before the check fails.
 
-    A program test passes the calls of its entry points:
+    A program test passes the calls of its entry points, and in ``given``
+    their inputs by name (pickled). Inputs that ``code`` made itself would
+    count too, where seis makes them on its pool:
 
     ```python
+    from seis import core, examples
     from seis.test import assert_runs_on_seis_pool
 
+    ex = examples.load()
     assert_runs_on_seis_pool(
         "import seis.source.hash as hash\n"
-        "from seis import examples\n"
-        "d = examples.make_synthetic()\n"
-        "hash.focal_mechanisms(d.catalog, d.inventory, d.model)\n",
+        "hash.focal_mechanisms(catalog, stations, model)\n",
+        given={"catalog": ex.catalog, "model": ex.model,
+               "stations": core.channel_table(ex.inventory)},
         threads=3,
     )
     ```
@@ -163,13 +171,14 @@ def assert_runs_on_seis_pool(
     }
     proc = subprocess.run(
         [sys.executable, "-c", _POOL_CHECK, code, str(threads), str(settle)],
+        input=pickle.dumps(given or {}),
         capture_output=True,
-        text=True,
         env=env,
         timeout=timeout,
     )
-    assert proc.returncode == 0, proc.stderr[-3000:]
+    assert proc.returncode == 0, proc.stderr.decode()[-3000:]
     before, after = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert before["seis"] == 0, "reading the inputs started seis's pool"
     new = after["unnamed"] - before["unnamed"]
     assert new == 0, (
         f"{new} unnamed thread(s) appeared: parallel work ran outside seis's pool "

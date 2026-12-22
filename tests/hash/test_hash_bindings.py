@@ -18,7 +18,8 @@ from seis._seis import common
 from seis._seis import hash as _hash
 from shared import SAMPLE_SEED, Draws, run_with_threads, slow
 
-from seis.examples import radiation
+from seis.core import channel_table
+from seis.examples import make_synthetic, radiation
 from seis.source import double_couple_tensor
 from seis.source.hash import LIMITS, TakeoffTable, focal_mechanisms_arrays
 from seis.test import assert_runs_on_seis_pool
@@ -539,10 +540,8 @@ POOL_CODE = {
     "focal_mechanisms": (
         "import warnings\n"
         "warnings.simplefilter('ignore')\n"
-        "from seis.examples import make_synthetic\n"
         "import seis.source.hash as h\n"
-        "d = make_synthetic(n_events=3, n_stations=16)\n"
-        "h.focal_mechanisms(d.catalog, d.inventory, d.model, n_trials=4)\n"
+        "h.focal_mechanisms(catalog, stations, model, n_trials=4)\n"
     ),
     "TakeoffTable": (
         "import numpy as np\n"
@@ -558,7 +557,10 @@ POOL_CODE = {
 @pytest.mark.parametrize("entry", sorted(POOL_CODE))
 def test_runs_on_the_seis_pool(entry):
     """The rayon work runs on seis's pool, not rayon's global one."""
-    assert_runs_on_seis_pool(POOL_CODE[entry], threads=3)
+    ds = make_synthetic(n_events=3, n_stations=16)
+    stations = channel_table(ds.inventory)
+    inputs = {"catalog": ds.catalog, "stations": stations, "model": ds.model}
+    assert_runs_on_seis_pool(POOL_CODE[entry], given=inputs, threads=3)
 
 
 def test_thread_count_does_not_change_results():

@@ -70,7 +70,7 @@ Work down this list. After step 1, `python scripts/programs.py --check` names wh
 
 seis handles events and stations without ObsPy: reading and writing QuakeML and tables, and every location, association and HASH program on event tables. ObsPy is imported only where an ObsPy object comes in or goes out.
 
-- No module imports ObsPy at its top, except the boundary modules `seis.core._frozen` and `seis.core._obspy`, and those that still do until the migration to patches and spools ends. `tests/core/test_without_obspy.py` names them all; only take names off its list.
+- No module imports ObsPy at its top, except the boundary modules `seis.core._frozen` and `seis.core._obspy` (`tests/core/test_without_obspy.py`), the benchmarks and `seis.test.reference`.
 - A function that makes ObsPy objects imports ObsPy, `_obspy` or `_frozen` inside itself. Names for annotations are imported under `if TYPE_CHECKING:`.
 - Ask whether a value is ObsPy's with `seis.core._keys.is_obspy(obj, "Catalog")`, `is_event` or `is_inventory`, which import nothing, never with `isinstance` of an imported class.
 - Inside seis, times are `datetime64`, integer nanoseconds or `seis.core.times.ExactTime`, not `UTCDateTime`.

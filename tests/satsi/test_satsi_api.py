@@ -131,7 +131,7 @@ def test_hash_mechanisms():
     found = hash.focal_mechanisms(located, ex.inventory, ex.model)
     with pytest.warns(IllConditionedWarning, match="alike"):
         stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
-    assert stress["n_mechanisms"] == len(planes) == len(found)
+    assert stress["n_mechanisms"] == len(planes) == len(found.events)
 
 
 def test_errors_come_before_the_catalog_is_read(group):

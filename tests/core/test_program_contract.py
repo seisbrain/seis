@@ -31,6 +31,7 @@ from shared import (
     as_kind,
     doc_sections,
     layers_dataset,
+    make_synthetic,
     parameter_entries,
     programs,
 )
@@ -39,7 +40,6 @@ from seis.core import tables as T
 from seis.core._params import Defaults
 from seis.core.select import preferred_origins
 from seis.core.stations import channel_table
-from seis.examples import make_synthetic
 from seis.warnings import MissingStationWarning, SeisWarning
 
 
@@ -124,10 +124,11 @@ def _hypodd_data():
 
 @cache
 def _source_data():
-    from seis import source
-    from seis.examples import make_source
+    from shared import source_example
 
-    ds = make_source(n_events=2, n_stations=6)
+    from seis import source
+
+    ds = source_example(n_events=2, n_stations=6)
     return SimpleNamespace(
         input=ds.catalog, inventory=ds.inventory, wa=source.wood_anderson(ds.waveforms)
     )

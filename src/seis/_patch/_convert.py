@@ -411,4 +411,7 @@ def _ids(channel: Coord) -> list[list[str]]:
     if not channel._raw.is_text:
         return []
     ids = [label.split(".") for label in channel.values.to_pylist()]
-    return ids if all(len(codes) == 4 for codes in ids) else []
+    if not all(len(codes) == 4 for codes in ids):
+        return []
+    # (the label of a channel has the dots of its codes as %2E)
+    return [[c.replace("%2E", ".").replace("%25", "%") for c in codes] for codes in ids]

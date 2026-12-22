@@ -23,6 +23,18 @@ class TestTimeseries:
         kwargs = {"start": "2024-01-01", "step": 0.01} | kwargs
         return seis.Patch.from_timeseries(data, **kwargs)
 
+    def test_ids_of_codes_with_a_dot(self):
+        """The label of a channel gives back its codes."""
+        stats = {"network": "XX", "station": "A.B%2E", "channel": "HHZ"}
+        patch = seis.Patch.from_obspy(obspy.Trace(np.arange(8.0), stats))
+        ids = patch.get_array("seed_id").to_pylist()
+        again = seis.Patch.from_timeseries(
+            patch.data, start="2024-01-01", step=1.0, channel=ids
+        )
+        assert ids == ["XX.A%2EB%252E..HHZ"]
+        assert again.get_array("seed_id").to_pylist() == ids
+        assert again.get_array("station").to_pylist() == ["A.B%2E"]
+
     def test_ids_make_the_patch_of_a_file(self):
         """The one of ObsPy's traces, which is the reader's."""
         data = np.arange(20, dtype="i4").reshape(2, 10)

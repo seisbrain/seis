@@ -787,6 +787,12 @@ def assert_mapped(array: np.ndarray, mapped: bool = True) -> None:
             assert line.rstrip().endswith(".buf") == mapped, line
 
 
+def node_grid(table: pd.DataFrame, phase: str, column: str = "time") -> pd.DataFrame:
+    """A column of a phase of a travel-time table, distances by depths."""
+    rows = table[table["phase"] == phase]
+    return rows.pivot(index="distance", columns="depth", values=column)
+
+
 def layers_dataset(model: pd.DataFrame) -> xr.Dataset:
     """A 1D velocity model as seis once held it, a Dataset: no program takes
     it, but files of it are read."""

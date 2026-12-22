@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from real_helpers import FAST, M_PER_DEGREE, VP, VS, arc, arrays, picks, stations
-from shared import layers_dataset
+from shared import layers_dataset, node_grid
 
 import seis.associate.real as real
 from seis import core, taup
@@ -42,13 +42,15 @@ def table_case():
     return st, pk, ev
 
 
-def _at(table, node: dict) -> xr.DataArray:
-    """Where ``table`` is at ``node`` (phase, distance, depth)."""
-    return (
-        (table["phase"] == node["phase"])
-        & (table["distance"] == node["distance"])
-        & (table["depth"] == node["depth"])
-    )
+def _at(table: pd.DataFrame, node: dict) -> pd.Series:
+    """Where ``table`` has the labels of ``node`` (phase, distance, depth)."""
+    return (table[list(node)] == pd.Series(node)).all(axis=1)
+
+
+def _without_attrs(table: pd.DataFrame) -> pd.DataFrame:
+    table = table.copy()
+    table.attrs = {}
+    return table
 
 
 def _events_at(st: pd.DataFrame, rows: list[int]) -> pd.DataFrame:
@@ -143,7 +145,7 @@ class TestAssociate:
             real.associate(pk, ds.inventory, old)
         with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
             real.travel_time_table(old, max_distance=1e5, max_depth=1e4)
-        bad = xr.Dataset({"time": (("depth", "x"), np.zeros((2, 2)))})
+        bad = pd.DataFrame({"time": [0.0, 1.0], "depth": [0.0, 1.0]})
         with pytest.raises(ValueError, match="travel-time table"):
             real.associate(pk, ds.inventory, bad)
 
@@ -314,7 +316,7 @@ class TestArrays:
         )
         out = real.associate_arrays(**arrays(st, pk), velocity_model=table, **FAST)
         assert out["resolved"]["vp0"] == pytest.approx(VP)
-        bare = table.drop_attrs()
+        bare = _without_attrs(table)
         with pytest.raises(ValueError, match="vp0"):
             real.associate_arrays(**arrays(st, pk), velocity_model=bare, **FAST)
         out = real.associate_arrays(
@@ -329,16 +331,19 @@ class TestTravelTimeTable:
             (VP, VS), max_distance=10_000.0, max_depth=5_000.0,
             distance_spacing=2_000.0, depth_spacing=2_500.0,
         )  # fmt: skip
-        assert dict(t.sizes) == {"phase": 2, "distance": 6, "depth": 3}
-        assert t.time.dims == ("phase", "distance", "depth")
-        p, s = t.sel(phase="P"), t.sel(phase="S")
-        assert p.time.sel(depth=0.0, distance=10_000.0) == pytest.approx(10_000 / VP)
-        assert s.ray_parameter.sel(depth=0.0, distance=4_000.0) == pytest.approx(1 / VS)
-        node = p.sel(depth=5_000.0, distance=0.0)
+        # phase by phase and depth by depth over the distances
+        nodes = pd.MultiIndex.from_product(
+            [["P", "S"], np.arange(3) * 2_500.0, np.arange(6) * 2_000.0]
+        )
+        t = t.set_index(["phase", "depth", "distance"])
+        assert t.index.equals(nodes)
+        assert t.time["P", 0.0, 10_000.0] == pytest.approx(10_000 / VP)
+        assert t.ray_parameter["S", 0.0, 4_000.0] == pytest.approx(1 / VS)
+        node = t.loc["P", 5_000.0, 0.0]
         assert node.vertical_slowness == pytest.approx(1 / VP)
         assert node.takeoff_angle == 180.0 and node.incidence_angle == 0.0
-        assert p.ray_parameter.sel(depth=0.0, distance=0.0) == 0.0
-        node = s.sel(depth=5_000.0, distance=5_000.0 * 2)
+        assert t.ray_parameter["P", 0.0, 0.0] == 0.0
+        node = t.loc["S", 5_000.0, 10_000.0]
         assert node.incidence_angle == pytest.approx(np.degrees(np.arctan2(10, 5)))
         assert t.attrs["vs0"] == VS
 
@@ -350,17 +355,22 @@ class TestTravelTimeTable:
         own = real.travel_time_table(
             (VP, VS), max_distance=150_000.0, max_depth=30_000.0
         )
-        layout = own.drop_vars("vertical_slowness").drop_attrs()
-        # reordered dims and an extra phase, as seis.taup may give them
-        layout = xr.concat(
-            [layout, layout.sel(phase=["P"]).assign_coords(phase=["Pn"])], "phase"
-        ).transpose("depth", "phase", "distance")
-        derived = real_core._vertical_slowness(layout).sel(phase=["P", "S"])
-        expected = own.vertical_slowness
-        np.testing.assert_allclose(derived.transpose(*expected.dims), expected,
-                                   rtol=1e-12, atol=1e-18)  # fmt: skip
+        layout = _without_attrs(own.drop(columns="vertical_slowness"))
+        # an extra phase, and the rows in another order
+        extra = layout[layout["phase"] == "P"].assign(phase="Pn")
+        layout = pd.concat([layout, extra]).sample(frac=1.0, random_state=0)
+        derived = np.concatenate(
+            [
+                real_core._vertical_slowness(rows)
+                for rows in real_core._table_rows(layout).values()
+            ]
+        )
         # (horizontal rays: -p / tan(90 degrees), about 1e-20 s/m)
-        assert float(expected.sel(phase="P", distance=0.0, depth=5_000.0)) == 1 / VP
+        np.testing.assert_allclose(
+            derived, own["vertical_slowness"], rtol=1e-12, atol=1e-18
+        )
+        at = node_grid(own, "P", "vertical_slowness")
+        assert at.loc[0.0, 5_000.0] == 1 / VP
         # events within 100 m of stations, where the distance-0 nodes count
         st = stations()
         pk = _events_at(st, [3, 12, 21])
@@ -380,11 +390,13 @@ class TestTravelTimeTable:
         refined origins differ by the sphere's few ms (well within a grid
         step of 2.5 km), with an RMS within 0.01 s."""
         t = taup.travel_time_table(MODEL, max_distance=150_000.0, max_depth=30_000.0)
-        derived = real_core._vertical_slowness(t)
-        r = 6_371_000.0 - t["depth"].to_numpy()
         for phase, v in (("P", VP), ("S", VS)):
-            at_zero = derived.sel(phase=phase, distance=0.0).to_numpy()
-            np.testing.assert_allclose(at_zero[1:], r[1:] / 6_371_000.0 / v, rtol=1e-9)
+            rows = real_core._table_rows(t)[phase]
+            zero = (rows["distance"] == 0.0) & (rows["depth"] > 0.0)
+            at_zero = real_core._vertical_slowness(rows)[zero]
+            r = 6_371_000.0 - rows["depth"][zero]
+            assert len(at_zero) == 30
+            np.testing.assert_allclose(at_zero, r / 6_371_000.0 / v, rtol=1e-9)
         own = real.travel_time_table(
             (VP, VS), max_distance=150_000.0, max_depth=30_000.0
         )
@@ -411,7 +423,7 @@ class TestTravelTimeTable:
         st, pk, _ = table_case
         t = real.travel_time_table((VP, VS), max_distance=150_000.0, max_depth=30_000.0)
         node = {"phase": "S", "distance": 150_000.0, "depth": 20_000.0}
-        gap = t.assign(time=t["time"].where(~_at(t, node)))
+        gap = t.assign(time=t["time"].mask(_at(t, node)))
         out = real.associate_arrays(**arrays(st, pk), velocity_model=gap, **FAST)
         assert len(out["time"]) == 6
         with pytest.raises(ValueError, match="S time is nan at distance 150000 m"):
@@ -420,10 +432,10 @@ class TestTravelTimeTable:
             )
         with pytest.raises(ValueError, match="REAL has no node"):
             rio.write_travel_time_table(gap, io.BytesIO())
-        bad = t.assign(ray_parameter=t["ray_parameter"].where(~_at(t, node), np.inf))
+        bad = t.assign(ray_parameter=t["ray_parameter"].mask(_at(t, node), np.inf))
         with pytest.raises(ValueError, match="S ray_parameter is inf at distance"):
             real.associate_arrays(**arrays(st, pk), velocity_model=bad, **FAST)
-        bad = t.assign_coords(depth=t["depth"].where(t["depth"] < 30_000.0))
+        bad = t.assign(depth=t["depth"].where(t["depth"] < 30_000.0))
         with pytest.raises(ValueError, match="depth must be finite"):
             real.associate_arrays(**arrays(st, pk), velocity_model=bad, **FAST)
 
@@ -500,23 +512,28 @@ class TestTravelTimeTable:
     def test_table_checks(self, table_case):
         st, pk, _ = table_case
         t = real.travel_time_table((VP, VS), max_distance=150_000.0, max_depth=30_000.0)
-        taup = t.drop_vars("vertical_slowness")
+        taup = t.drop(columns="vertical_slowness")
         node = {"phase": "P", "distance": 1_000.0, "depth": 5_000.0}
         bad = taup.assign(
-            takeoff_angle=taup["takeoff_angle"].where(~_at(t, node), np.inf)
+            takeoff_angle=taup["takeoff_angle"].mask(_at(t, node), np.inf)
         )
         with pytest.raises(
             ValueError, match="P takeoff_angle is inf at distance 1000 m"
         ):
             real.associate_arrays(**arrays(st, pk), velocity_model=bad, **FAST)
-        for name in ("distance", "depth"):
-            with pytest.raises(ValueError, match=f"needs a {name} coordinate"):
+        for name in ("phase", "distance", "depth", "time", "ray_parameter"):
+            with pytest.raises(ValueError, match=f"has no column {name}$"):
                 real.associate_arrays(
-                    **arrays(st, pk), velocity_model=t.drop_vars(name), **FAST
+                    **arrays(st, pk), velocity_model=t.drop(columns=name), **FAST
                 )
-        twice = xr.concat([t, t.sel(phase=["S"])], "phase")
-        with pytest.raises(ValueError, match="phases repeat"):
-            real.associate_arrays(**arrays(st, pk), velocity_model=twice, **FAST)
+        at = r"P at distance 1000 m and depth 5000 m"
+        for bad, match in (
+            (t[~_at(t, node)], f"not a full grid: it has no row of {at}"),
+            (pd.concat([t, t[_at(t, node)]]), f"more than one row of {at}"),
+            (t[(t["phase"] == "P") | (t["depth"] < 30_000.0)], "no row of S at dist"),
+        ):
+            with pytest.raises(ValueError, match=match):
+                real.associate_arrays(**arrays(st, pk), velocity_model=bad, **FAST)
         # the cutoff at the table's own reach, rounded apart in degrees
         out = real.associate_arrays(
             **arrays(st, pk), velocity_model=t, max_station_distance=150_000.0,
@@ -529,15 +546,13 @@ class TestTravelTimeTable:
                 max_station_distance=151_000.0, **FAST,
             )  # fmt: skip
         # a table too large is refused before it is read
-        ones = np.broadcast_to(1.0, (2, 2048, 1024))
-        big = xr.Dataset(
+        big = pd.DataFrame(
             {
-                v: (("phase", "distance", "depth"), ones)
-                for v in ("time", "ray_parameter", "vertical_slowness")
-            },
-            coords={"phase": ["P", "S"], "distance": np.arange(2048.0),
-                    "depth": np.arange(1024.0)},
-        )  # fmt: skip
+                "phase": np.repeat(["P", "S"], 2048 * 1024),
+                "distance": np.tile(np.arange(2048.0), 2 * 1024),
+                "depth": np.tile(np.repeat(np.arange(1024.0), 2048), 2),
+            }
+        ).assign(time=1.0, ray_parameter=1.0, vertical_slowness=1.0)
         with pytest.raises(ValueError, match="nodes; at most"):
             real.associate_arrays(**arrays(st, pk), velocity_model=big, **FAST)
 
@@ -547,14 +562,14 @@ class TestTravelTimeTable:
         after it gives the slowness."""
         t = real.travel_time_table((VP, VS), max_distance=10_000.0, max_depth=10_000.0)
         node = (t["distance"] == 1_000.0) & (t["depth"] == 5_000.0)
-        taup = t.drop_vars("vertical_slowness").assign(
-            time=t["time"].where(~node),
-            ray_parameter=t["ray_parameter"].where(~node, 0),
+        taup = t.drop(columns="vertical_slowness").assign(
+            time=t["time"].mask(node), ray_parameter=t["ray_parameter"].mask(node, 0.0)
         )
-        derived = real_core._vertical_slowness(taup)
         at = {"distance": 0.0, "depth": 5_000.0}
-        assert float(derived.sel(phase="P", **at)) == pytest.approx(1 / VP)
-        assert float(derived.sel(phase="S", **at)) == pytest.approx(1 / VS)
+        for phase, v in (("P", VP), ("S", VS)):
+            rows = real_core._table_rows(taup)[phase]
+            [slowness] = real_core._vertical_slowness(rows)[_at(rows, at)]
+            assert slowness == pytest.approx(1 / v)
 
     def test_from_model(self):
         t = real.travel_time_table(MODEL, max_distance=4_000.0, max_depth=2_000.0)
@@ -667,13 +682,12 @@ class TestReviewFixes:
         )
         assert len(out["time"]) == 0
 
-    def test_every_table_variable_is_checked(self):
+    def test_every_table_column_is_checked(self):
         t = real.travel_time_table((VP, VS), max_distance=1e4, max_depth=1e4)
         for bad, match in (
-            (t.assign(ray_parameter=t["ray_parameter"].isel(depth=0)), "ray_param"),
-            (t.assign(phase_name=t["time"].expand_dims(extra=2)), "phase_name"),
-            (t.drop_vars(["vertical_slowness", "takeoff_angle"]), "takeoff_angle"),
-            (t.sel(phase=["P"]), "no phase"),
+            (t.drop(columns=["vertical_slowness", "takeoff_angle"]), "takeoff_angle"),
+            (t[t["phase"] == "P"], "no phase"),
+            (t.drop(columns=["phase", "time"]), "no column phase, time$"),
         ):
             with pytest.raises(ValueError, match=match):
                 real.associate_arrays(

@@ -17,7 +17,6 @@ from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis._patch import Spool
 from seis._seis import taup as _taup
@@ -40,6 +39,7 @@ from seis.core.stations import (
 )
 from seis.core.tables import to_tables
 from seis.core.times import from_seconds
+from seis.core.traveltime import _nodes
 from seis.core.velocity import (
     _PROFILE_COLUMN,
     check_layered_model,
@@ -1176,14 +1176,6 @@ def _table(tm, labels, distance, depth, receiver_depth, skipped: list):
     return out
 
 
-_TABLE_ATTRS = {
-    "time": {"units": "s", "long_name": "travel time"},
-    "ray_parameter": {"units": "s/m", "long_name": "ray parameter"},
-    "takeoff_angle": {"units": "degrees", "long_name": "takeoff angle from down"},
-    "incidence_angle": {"units": "degrees", "long_name": "incidence angle from up"},
-}
-
-
 @cite("buland1983", "crotwell1999")
 def travel_time_table(
     velocity_model=None,
@@ -1193,24 +1185,27 @@ def travel_time_table(
     max_distance: float | None = None,
     max_depth: float | None = None,
     receiver_depth: float | None = None,
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     Compute a table of first arrivals by distance and source depth.
 
     Each node holds the earliest arrival among a label's phases (P: the
     first of TauP's ``p``, ``P``, ``Pn``, ``Pdiff``, ``PKP``, ``PKiKP`` and
     ``PKIKP``), with its ray parameter and angles: the table a program with
-    a 1D model interpolates instead of tracing rays. Its ``time`` values are
-    what `seis.associate.octo.TravelTimeTable.from_times()` takes (P and S,
-    with ``grid_spacing``), and `travel_time_grids()` gives the same times
-    as each station's ``TIME2D`` grids for NonLinLoc and GrowClust.
+    a 1D model interpolates instead of tracing rays.
+    `seis.associate.real.associate()` takes it as it is. The times of a phase
+    as a grid, ``rows.pivot(index="distance", columns="depth",
+    values="time")``, are what
+    `seis.associate.octo.TravelTimeTable.from_times()` takes, and
+    `travel_time_grids()` gives them as each station's ``TIME2D`` grids for
+    NonLinLoc and GrowClust.
 
     Parameters
     ----------
     velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
     grid_phases : mapping, default {"P": ("ttp",), "S": ("tts",)}
-        Each label (str) of the table's ``phase`` dim and the TauP phase
+        Each label (str) of the table's column ``phase`` and the TauP phase
         names or groups (sequence of str) whose first arrival it holds,
         e.g. ``{"P": ["p", "P", "Pn", "Pg"]}``.
     grid_spacing : float, default 1000.0
@@ -1230,15 +1225,15 @@ def travel_time_table(
 
     Returns
     -------
-    xarray.Dataset
-        ``time`` (s), ``ray_parameter`` (s/m at the surface),
-        ``takeoff_angle`` (degrees from the downward vertical at the source)
-        and ``incidence_angle`` (degrees from the vertical at the receiver)
-        on dims ``(phase, distance, depth)``, float64 and read-only, NaN
-        where no phase of a label arrives; coordinates ``phase`` (the
-        labels), ``distance`` and ``depth`` (m); attrs ``model`` (its name),
-        ``spacing`` (m) and ``receiver_depth`` (m). Phases the model cannot
-        have give one `PhaseSkippedWarning`.
+    pandas.DataFrame
+        A row for each node: ``phase`` (the label), ``depth`` of the source
+        and ``distance`` (m), ``time`` (s), ``ray_parameter`` (s/m at the
+        surface), ``takeoff_angle`` (degrees from the downward vertical at
+        the source) and ``incidence_angle`` (degrees from the vertical at the
+        receiver), NaN where no phase of a label arrives. The rows go phase
+        by phase and depth by depth over the distances. The attrs are
+        ``model`` (its name), ``spacing`` (m) and ``receiver_depth`` (m).
+        Phases the model cannot have give one `PhaseSkippedWarning`.
 
     Raises
     ------
@@ -1253,7 +1248,7 @@ def travel_time_table(
     from seis import taup
 
     table = taup.travel_time_table("ak135", max_distance=200000.0, max_depth=40000.0)
-    table.time.sel(phase="P", distance=100000.0, depth=10000.0)
+    table.query("phase == 'P' and depth == 10000")  # times by distance
     ```
     """
     tm = _model(velocity_model)
@@ -1264,12 +1259,10 @@ def travel_time_table(
     skipped: list = []
     values = _table(tm, labels, distance, depth, rd, skipped)
     _warn_skipped(skipped)
-    dims = ("phase", "distance", "depth")
-    return xr.Dataset(
-        {k: (dims, v, _TABLE_ATTRS[k]) for k, v in values.items()},
-        coords={"phase": list(labels), "distance": distance, "depth": depth},
-        attrs={"model": tm.name, "spacing": spacing, "receiver_depth": rd},
-    )
+    table = _nodes(labels, depth, distance)
+    table = table.assign(**{k: v.swapaxes(1, 2).ravel() for k, v in values.items()})
+    table.attrs = {"model": tm.name, "spacing": spacing, "receiver_depth": rd}
+    return table
 
 
 def _receivers(stations: StationsLike, datum):

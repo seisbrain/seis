@@ -29,7 +29,8 @@ import numpy as np
 import pandas as pd
 import pytest
 from real_helpers import VP, VS, picks, stations
-from shared import env_flag, requires_reference
+from scipy.interpolate import RegularGridInterpolator
+from shared import env_flag, node_grid, requires_reference
 
 import seis.associate.real as real
 from seis.associate.real import compat
@@ -212,15 +213,19 @@ def _demo_syn_picks(out: Path) -> tuple[Path, pd.DataFrame]:
     for _, e in cat.iterrows():
         d = _arc(e.latitude, e.longitude, st["latitude"], st["longitude"]) * 111_190.0
         for phase in ("P", "S"):
-            times = table["time"].sel(phase=phase)
-            t = times.interp(depth=e.depth * 1000.0, distance=d)
+            times = node_grid(table, phase)
+            # (no pick at a distance beyond the table)
+            at = RegularGridInterpolator(
+                (times.index, times.columns), times.to_numpy(), bounds_error=False
+            )
+            t = at(np.column_stack([d, np.full(len(d), e.depth * 1000.0)]))
             rows.append(
                 pd.DataFrame(
                     {
                         "network": st["network"],
                         "station": st["station"],
                         "phase_hint": phase,
-                        "time": e.time + pd.to_timedelta(t.values, "s"),
+                        "time": e.time + pd.to_timedelta(t, "s"),
                     }
                 )
             )

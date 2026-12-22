@@ -10,6 +10,19 @@ import pandas as pd
 from seis.core.velocity import _velocities, _velocity_at, check_layered_model
 
 
+def _nodes(phases, depth, distance) -> pd.DataFrame:
+    """The labels of a travel-time table: a row for each node, those of a phase
+    depth by depth over the distances."""
+    n = len(depth) * len(distance)
+    return pd.DataFrame(
+        {
+            "phase": pd.Series(list(phases), dtype="str").repeat(n).array,
+            "depth": np.tile(np.repeat(depth, len(distance)), len(phases)),
+            "distance": np.tile(distance, len(depth) * len(phases)),
+        }
+    )
+
+
 def _slabs(tops, vel, z_top, z_bottom):
     """Thicknesses and velocities of the layer pieces between two depths."""
     bounds = np.append(tops, np.inf)

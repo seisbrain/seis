@@ -23,6 +23,7 @@ from seis.core._params import Defaults, reject_unknown
 from seis.test.reference._events import reference_origin
 from seis.warnings import (
     EventSkippedWarning,
+    MissingElevationWarning,
     MissingStationWarning,
     PickSkippedWarning,
     SeisWarning,
@@ -992,6 +993,27 @@ class TestReceivers:
         assert len(caught) == 1
         assert str(caught[0].message).endswith(": XX.A..HHZ, XX.A.30.X")
         assert joined["latitude"].isna().all()
+
+    @pytest.mark.parametrize("known", [0, 1])
+    def test_a_missing_elevation_is_no_other_position(self, known):
+        """The channel with an elevation gives its station's, in any order."""
+        from seis.core.stations import at_sea_level, channel_table, first_channels
+
+        elevation = [np.nan, np.nan]
+        elevation[known] = 250.0
+        table = _channels(channel=["HHZ", "HNZ"], elevation=elevation)
+        table = channel_table(table)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            joined = select.join_stations(_rows(("", ""), ("", "HHZ")), table)
+            assert joined["elevation"].tolist() == [250.0, 250.0]
+            assert first_channels(table)["elevation"].tolist() == [250.0]
+            assert at_sea_level(table)["elevation"].tolist() == [250.0, 250.0]
+        # not one of a channel elsewhere
+        moved = table.assign(latitude=[40.0, 41.0])
+        with pytest.warns(MissingElevationWarning, match="^1 station"):
+            level = at_sea_level(moved)["elevation"]
+        assert sorted(level) == [0.0, 250.0]
 
     def test_receiver_elevation(self):
         from seis.core.stations import receiver_elevation

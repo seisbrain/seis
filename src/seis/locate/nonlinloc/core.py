@@ -41,6 +41,7 @@ from seis.core.grid import (
 from seis.core.proj import Projection, as_projection
 from seis.core.stations import (
     StationsLike,
+    at_sea_level,
     channel_table,
     receiver_elevation,
     warn_split_positions,
@@ -139,12 +140,14 @@ _ENGINE_KEYWORDS = (
     "keep_pdf",
     "legacy_nonlinloc",
 )
-#: Those that `locate()` passes on as they are (it sets the projection,
-#: uses every pick's weight and returns no pdf).
+#: Those that `locate()` passes on as they are (it sets the projection, gives
+#: one pick of each station and phase, uses every pick's weight and returns no
+#: pdf).
 _CATALOG_KEYWORDS = tuple(
     k
     for k in _ENGINE_KEYWORDS
-    if k not in ("projection", "use_prior_weights", "keep_scatter", "keep_pdf")
+    if k
+    not in ("projection", "duplicates", "use_prior_weights", "keep_scatter", "keep_pdf")
 )
 
 #: Keywords of `seis.test.reference.nonlinloc.locate()` and their names here.
@@ -204,14 +207,14 @@ def _layers(model: xr.Dataset, z_top: float) -> np.ndarray:
 def _station_rows(stations: StationsLike, *, warn: bool = True):
     """
     label: (latitude, longitude, z m) of each grid label (``NET_STA_LOC``),
-    at its first channel's receiver (`seis.core.stations.receiver_elevation()`),
-    with one warning (unless not ``warn``) for labels whose channels are at
-    different positions; and the ``(n, 3)`` latitude, longitude and z of
-    the distinct receivers of every channel epoch (sorted), which size and
-    centre the grids and the search: a station counts once, however many
-    channels it lists, in any order.
+    at its first channel's receiver (`seis.core.stations.receiver_elevation()`,
+    at sea level without an elevation), with one warning (unless not ``warn``)
+    for labels whose channels are at different positions; and the ``(n, 3)``
+    latitude, longitude and z of the distinct receivers of every channel epoch
+    (sorted), which size and centre the grids and the search: a station counts
+    once, however many channels it lists, in any order.
     """
-    table = channel_table(stations)
+    table = at_sea_level(channel_table(stations))
     labels = [
         station_label(n, s, loc)
         for n, s, loc in zip(
@@ -1429,7 +1432,6 @@ def locate(
     vp_vs_ratio: float | None = None,
     max_station_distance: float | None = None,
     min_station_distance: float | None = None,
-    duplicates: str | None = None,
     angles: bool | None = None,
     phase_ids=None,
     delays=None,
@@ -1463,7 +1465,10 @@ def locate(
     catalog : Catalog, Event or EventTables
         Events with P and S picks (phase hints P, Pg, Pn, S...): an ObsPy or
         pydantic catalog or event, or event tables (anything
-        `seis.core.tables.to_tables()` reads).
+        `seis.core.tables.to_tables()` reads). The first P and the first S
+        pick of each event at a station are used
+        (`seis.core.select.first_picks()`), rejected picks
+        (``evaluation_status``) are not.
     stations : Inventory or DataFrame
         Coordinates of the picked channels.
     velocity_model : xarray.Dataset, str or PathLike, optional
@@ -1535,8 +1540,6 @@ def locate(
     min_station_distance : float, default -1000.0
         Ignore stations nearer to the search grid centre (m; ≤ 0 turns it
         off).
-    duplicates : str, default "reject"
-        Repeated station-phase picks, as in `locate_arrays()`.
     angles : bool, default True
         Report take-off angles from the grids' angle grids.
     phase_ids : sequence of (str, list of str), optional
@@ -1586,12 +1589,15 @@ def locate(
     LocationFailedWarning
         One warning listing the events not located.
     PickSkippedWarning
-        Picks without a time or with an infinite or negative time
+        Rejected picks, picks without a station code or of a phase seis does
+        not know, without a time or with an infinite or negative time
         uncertainty, and picks dropped by the location.
     MissingStationWarning
         Picks on channels without coordinates.
+    MissingElevationWarning
+        Stations without an elevation, taken at sea level.
     DuplicatePickWarning
-        Picks dropped as duplicates.
+        Second P or S picks of an event at a station.
     EventSkippedWarning
         Events without usable picks.
     SearchEdgeWarning
@@ -1823,15 +1829,7 @@ def locate(
         for k, r in zip(result["dropped_pick"], result["dropped_reason"], strict=True)
     ]
     ids = picks["resource_id"].to_numpy(dtype=object)
-    repeated = [str(ids[k]) for k, r in dropped if r == "duplicate"]
-    _warn.warn_events(
-        DuplicatePickWarning,
-        "dropped as duplicates",
-        repeated,
-        noun="pick(s)",
-        count=len(repeated),
-    )
-    unused = [f"{ids[k]} ({r})" for k, r in dropped if r != "duplicate"]
+    unused = [f"{ids[k]} ({r})" for k, r in dropped]
     _warn.warn_events(
         PickSkippedWarning, "not used", unused, noun="pick(s)", count=len(unused)
     )

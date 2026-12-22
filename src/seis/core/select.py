@@ -1,9 +1,10 @@
 """
 Vectorized selections on event tables (`seis.core.tables`): the
 reference origin of each event, first-arrival P and S phases
-(`FIRST_ARRIVALS`) and their integer codes (`PHASE_CODES`), polarity
-codes, pick times
-relative to a per-event reference, and picks joined to station coordinates.
+(`FIRST_ARRIVALS`) and their integer codes (`PHASE_CODES`), the one reading
+of each event, station and phase that programs use, polarity codes, pick
+times relative to a per-event reference, and picks joined to station
+coordinates.
 
 A typical pick input for a program::
 
@@ -12,12 +13,14 @@ A typical pick input for a program::
     t = tables.to_tables(catalog)
     origins = select.preferred_origins(t)                     # one per event
     picks = select.phase_picks(t)                             # P and S only
+    picks = select.first_picks(picks)                         # one per station
     picks = select.join_stations(picks, stations)             # + coordinates
     picks["t"] = select.relative_seconds(picks, origins)      # s after origin
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -30,6 +33,7 @@ from seis.core._keys import isin, keys
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import seconds_since
+from seis.warnings import DuplicatePickWarning, PickSkippedWarning
 
 
 def preferred_origins(tables) -> pd.DataFrame:
@@ -166,6 +170,15 @@ multiple and core phases (``PP``, ``PcP``, ``ScS``, ``PKP``), and any
 other text (``P1``, ``Lg``). All five programs locate or relate events
 from local and regional first arrivals, so those picks are left out.
 """
+
+
+#: The phases that no program locates with, as IASPEI's list of standard names
+#: writes them: depth, reflected, multiple, converted and core phases (two or
+#: more letters, a capital one among them), and guided and surface waves.
+_OTHER_PHASES = re.compile(
+    r"(?=.*[PSK])[pPsS][pPsSKIJcimgnbw']+(?:ab|ac|bc|df|diff?|pre)?"
+    r"|Lg|Rg|L[QR]?|R|G|T"
+)
 
 
 def phase_kind(hints) -> np.ndarray:
@@ -381,6 +394,86 @@ def _reference_arrivals(tables, *, one_per_pick: bool = True) -> pd.DataFrame:
     return arr.drop_duplicates(["event_id", "pick_id"], keep="last")
 
 
+def _hints(tables) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    The phase hint of each pick of ``tables``, for one without a hint the
+    phase of the arrival of its event's reference origin that uses it, and
+    that arrival's time weight and id (NaN and "" without one).
+    """
+    picks = tables.picks
+    hint = picks["phase_hint"].to_numpy(dtype=object)
+    weight = np.full(len(picks), np.nan)
+    arrival_id = np.full(len(picks), "", dtype=object)
+    if len(tables.arrivals):
+        arr = _reference_arrivals(tables)
+        pos = pd.Index(keys(arr, "event_id", "pick_id")).get_indexer(
+            keys(picks, "event_id", "resource_id")
+        )
+        hit = pos >= 0
+        missing = hit & (hint == "")
+        hint = hint.copy()
+        hint[missing] = arr["phase"].to_numpy(dtype=object)[pos[missing]]
+        weight[hit] = arr["time_weight"].to_numpy()[pos[hit]]
+        arrival_id[hit] = arr["resource_id"].to_numpy(dtype=object)[pos[hit]]
+    return hint, weight, arrival_id
+
+
+def rejected(picks: pd.DataFrame) -> np.ndarray:
+    """
+    Whether each pick of a pick table was rejected: its
+    ``evaluation_status`` is ``"rejected"`` (no pick of a table without that
+    column was).
+    """
+    if "evaluation_status" not in picks:
+        return np.zeros(len(picks), dtype=bool)
+    return (picks["evaluation_status"].astype(object) == "rejected").to_numpy()
+
+
+def warn_rejected(names: pd.Series) -> None:
+    """One `seis.warnings.PickSkippedWarning` counting the rejected picks, one
+    of ``names`` each."""
+    _warn.warn_events(
+        PickSkippedWarning,
+        "with the evaluation_status rejected left out",
+        names,
+        noun="pick(s)",
+        count=len(names),
+    )
+
+
+def _keep(picks: pd.DataFrame, hint: np.ndarray, kind: np.ndarray, phases):
+    """
+    Whether each pick, of the phase ``hint`` and its ``kind``
+    (`phase_kind()`), is one of ``phases`` that a program can use. The
+    others are counted in one `seis.warnings.PickSkippedWarning` for each
+    reason: rejected, without a station code, of a phase that seis does not
+    know. Those of a known phase that was not asked for (``pP``) are not.
+    """
+    asked = np.isin(kind, list(phases))
+    bad = rejected(picks)
+    named = picks["station"].to_numpy(dtype=object) != ""
+    warn_rejected(seed_ids(picks[asked & bad]))
+    lost = picks[asked & ~bad & ~named]
+    _warn.warn_events(
+        PickSkippedWarning,
+        "without a station code left out",
+        lost["event_id"] + " " + lost["phase_hint"],
+        noun="pick(s)",
+        count=len(lost),
+    )
+    other = pd.Series(hint[(kind == "") & ~bad], dtype=object).fillna("").astype(str)
+    names = {h: h.strip() for h in other.unique()}
+    unknown = [h for h, name in names.items() if not _OTHER_PHASES.fullmatch(name)]
+    _warn.warn_events(
+        PickSkippedWarning,
+        "left out, as seis knows no such phase",
+        [repr(names[h]) for h in unknown],
+        noun="pick(s)",
+        count=int(other.isin(unknown).sum()),
+    )
+    return asked & ~bad & named
+
+
 def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataFrame:
     """
     The picks of the given phases, with a ``phase`` column (P or S, by
@@ -389,8 +482,8 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     phase hint takes the phase of an arrival of its event's reference
     origin (`preferred_origins()`) that uses it, written into its
     ``phase_hint``; with ``arrivals`` that arrival's ``time_weight`` and
-    ``arrival_id`` are joined too (NaN and "" without one). Picks without
-    a station code are dropped.
+    ``arrival_id`` are joined too (NaN and "" without one). Rejected picks
+    (``evaluation_status``) and picks without a station code are left out.
 
     The time errors are those of the picks table, as given
     (``uncertainty``, ``lower_uncertainty``, ``upper_uncertainty``, NaN
@@ -400,7 +493,9 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     bounds, else the one bound given, else NaN for missing; a negative or
     infinite value given stays visible as negative or infinite).
 
-    It is the one pick table of seis: every program reads its picks with it.
+    It is the one pick table of seis: every program reads its picks with it,
+    and most of them use one reading of each station and phase, the one that
+    `first_picks()` keeps.
 
     Parameters
     ----------
@@ -418,6 +513,14 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
         ``derived_uncertainty`` and, with ``arrivals``, ``time_weight`` and
         ``arrival_id``.
 
+    Warns
+    -----
+    PickSkippedWarning
+        Rejected picks, picks without a station code, and picks with a phase
+        hint that is no name of a phase (``?``, ``iP``, none at all): one
+        warning for each, which counts them. Other phases (``pP``, ``PKP``,
+        ``Lg``) are left out without one.
+
     Examples
     --------
     >>> from seis import examples
@@ -426,24 +529,10 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     >>> sorted(set(select.phase_picks(tables)["phase"]))
     ['P', 'S']
     """
-    picks = tables.picks
-    hint = picks["phase_hint"].to_numpy(dtype=object)
-    weight = np.full(len(picks), np.nan)
-    arrival_id = np.full(len(picks), "", dtype=object)
-    if len(tables.arrivals):
-        arr = _reference_arrivals(tables)
-        pos = pd.Index(keys(arr, "event_id", "pick_id")).get_indexer(
-            keys(picks, "event_id", "resource_id")
-        )
-        hit = pos >= 0
-        missing = hit & (hint == "")
-        hint = hint.copy()
-        hint[missing] = arr["phase"].to_numpy(dtype=object)[pos[missing]]
-        if arrivals:
-            weight[hit] = arr["time_weight"].to_numpy()[pos[hit]]
-            arrival_id[hit] = arr["resource_id"].to_numpy(dtype=object)[pos[hit]]
+    hint, weight, arrival_id = _hints(tables)
     kind = phase_kind(hint)
-    keep = np.isin(kind, list(phases)) & (picks["station"].to_numpy(dtype=object) != "")
+    picks = tables.picks
+    keep = _keep(picks, hint, kind, phases)
     out = picks[keep].copy()
     out["derived_uncertainty"] = derived_uncertainty(
         out["uncertainty"].to_numpy(dtype=np.float64),
@@ -456,6 +545,67 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
         out["time_weight"] = weight[keep]
         out["arrival_id"] = pd.array(arrival_id[keep], dtype="str")
     return out.reset_index(drop=True)
+
+
+def first_picks(picks: pd.DataFrame) -> pd.DataFrame:
+    """
+    The one reading of each event, station and phase that programs use: the
+    first listed.
+
+    A station is a network and station code, whatever the location and
+    channel, and a phase is P or S, so that of a ``Pg`` and a ``Pn`` of one
+    station the first counts. A program leaves out what it cannot use (picks
+    without a time, or at stations without coordinates) before it calls this.
+
+    Parameters
+    ----------
+    picks : pandas.DataFrame
+        Picks of `phase_picks()`, in the order of the catalog.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The rows kept, in the same order and with their index.
+
+    Warns
+    -----
+    DuplicatePickWarning
+        The other picks, counted.
+
+    Examples
+    --------
+    >>> from seis import examples
+    >>> from seis.core import select, to_tables
+    >>> tables = to_tables(examples.make_synthetic(n_events=2).catalog)
+    >>> picks = select.phase_picks(tables)
+    >>> len(select.first_picks(picks)) == len(picks)
+    True
+    """
+    again = picks.duplicated(["event_id", "network", "station", "phase"])
+    extra = picks[again]
+    _warn.warn_events(
+        DuplicatePickWarning,
+        "left out (the first P and the first S pick of an event at a station are used)",
+        extra["event_id"] + " " + extra["phase"] + " " + seed_ids(extra),
+        noun="duplicate pick(s)",
+        count=len(extra),
+    )
+    return picks[~again]
+
+
+def timed_picks(picks: pd.DataFrame) -> pd.DataFrame:
+    """The rows of ``picks`` with a time; one
+    `seis.warnings.PickSkippedWarning` counts the others."""
+    timed = picks["time"].notna()
+    lost = picks[~timed]
+    _warn.warn_events(
+        PickSkippedWarning,
+        "without a time left out",
+        lost["resource_id"],
+        noun="pick(s)",
+        count=len(lost),
+    )
+    return picks[timed]
 
 
 def pick_errors(rows: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -704,6 +854,7 @@ __all__ = [
     "POLARITY_CODES",
     "LocatedPicks",
     "derived_uncertainty",
+    "first_picks",
     "join_stations",
     "located_picks",
     "missing_stations",
@@ -718,7 +869,10 @@ __all__ = [
     "preferred_mechanisms",
     "preferred_origins",
     "reference_origins",
+    "rejected",
     "relative_seconds",
     "seed_ids",
+    "timed_picks",
     "usable_origins",
+    "warn_rejected",
 ]

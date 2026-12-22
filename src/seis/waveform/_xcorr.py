@@ -299,6 +299,8 @@ def correlation_differential_times(
 
     Warns
     -----
+    PickSkippedWarning, DuplicatePickWarning
+        Picks left out, as in `seis.locate.catalog_differential_times()`.
     MissingWaveformWarning
         Pairs not measured for lack of usable waveforms, counted by
         reason: a pick on a channel with no record in the waveforms

@@ -30,6 +30,7 @@ from seis.warnings import (
     DuplicateWarning,
     EventSkippedWarning,
     LocationFailedWarning,
+    MissingElevationWarning,
     MissingStationWarning,
     PickSkippedWarning,
     QualityWarning,
@@ -454,8 +455,8 @@ def test_picks_left_out_are_named(dataset):
         ),
         (
             DuplicatePickWarning,
-            "1 duplicate pick(s) left out (the first P or S pick of an event at a "
-            f"station is used): {event.resource_id} P XX.S000..HHZ",
+            "1 duplicate pick(s) left out (the first P and the first S pick of an "
+            f"event at a station are used): {event.resource_id} P XX.S000..HHZ",
         ),
     ]
     assert {w.filename for w in record} == {__file__}
@@ -693,9 +694,9 @@ def test_data_of_a_station_without_coordinates(dataset, column, value):
     assert [c for c, _ in messages] == [MissingStationWarning]
 
 
-def test_an_elevation_is_needed_where_there_are_data(dataset):
-    """A station with differential times and no elevation is an error that
-    names it (it was put at the top of the model); one without data is not."""
+def test_stations_without_an_elevation_are_at_sea_level(dataset):
+    """A station with differential times and no elevation is at sea level,
+    which a warning that names it says; one without data needs none."""
     table = channel_table(dataset.inventory)
     first = table["station"] == table["station"][0]
     dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
@@ -707,8 +708,10 @@ def test_an_elevation_is_needed_where_there_are_data(dataset):
             dataset.catalog, stations, dataset.model, differential_times=rows, **SMALL
         )
 
-    with pytest.raises(ValueError, match=rf"no elevation for {name};.*0 for sea level"):
-        relocate(lost, dt)
+    with pytest.warns(MissingElevationWarning, match=rf"^1 station.*: {name}$"):
+        out = relocate(lost, dt)
+    sea = table.assign(elevation=table["elevation"].mask(first, 0.0))
+    pd.testing.assert_frame_equal(out, relocate(sea, dt))
     others = dt[dt["station"] != table["station"][0]]
     pd.testing.assert_frame_equal(relocate(lost, others), relocate(table, others))
 
@@ -807,6 +810,25 @@ def test_errors_reach_the_catalog(dataset):
     assert origin.origin_uncertainty.confidence_level == 95.0
     assert origin.depth_errors.confidence_level == 95.0
     assert origin.time_errors.confidence_level == 95.0
+
+
+def test_errors_of_the_catalog_become_standard_deviations(dataset):
+    """HypoDD's own errors, at 95 %, are read back as the one sigma they
+    are; without a level they are used as given."""
+    from seis.locate.hypodd._catalog import collect
+
+    tables = to_tables(dataset.catalog)
+    level = np.where(np.arange(len(tables.origins)) == 0, np.nan, 95.0)
+    origins = tables.origins.assign(
+        horizontal_uncertainty=2447.747,
+        confidence_level=level,
+        depth_uncertainty=1959.964,
+        depth_confidence_level=level,
+    )
+    events = collect(tables.replace(origins=origins), dataset.inventory).events
+    for name, given in (("horizontal_error", 2447.747), ("depth_error", 1959.964)):
+        assert events[name][0] == given
+        np.testing.assert_allclose(events[name][1:], 1000.0, rtol=1e-6)
 
 
 def test_svd_limits(dataset, monkeypatch):

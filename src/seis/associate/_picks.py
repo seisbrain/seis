@@ -14,8 +14,20 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import require_columns
 from seis.core.geo import gps2dist_azimuth, metres_to_degrees
-from seis.core.select import NSLC, PHASE_CODES, phase_kind
-from seis.core.stations import StationLookup, StationsLike, warn_split_positions
+from seis.core.select import (
+    NSLC,
+    PHASE_CODES,
+    phase_kind,
+    rejected,
+    seed_ids,
+    warn_rejected,
+)
+from seis.core.stations import (
+    StationLookup,
+    StationsLike,
+    at_sea_level,
+    warn_split_positions,
+)
 from seis.core.times import from_seconds, seconds_since, to_datetime64
 from seis.warnings import SeisWarning
 
@@ -59,7 +71,8 @@ class Prepared:
     kind: np.ndarray
     #: Whether each pick is a P or S first arrival with a time.
     usable: np.ndarray
-    #: Whether it has coordinates too: the picks to associate.
+    #: Whether it has coordinates too, and was not rejected: the picks to
+    #: associate.
     use: np.ndarray
     #: The latitude and longitude of each pick's receiver (NaN for none).
     latitude: np.ndarray
@@ -81,8 +94,10 @@ def prepare(
     (`seis.core.stations.StationLookup`; the location of the receiver, also
     where the pick's own code fell back to the station's), else of the
     pick. Usable picks at stations without coordinates give one ``missing``
-    warning, and stations whose picks have receivers at different positions
-    one `seis.warnings.StationPositionWarning`.
+    warning, stations whose picks have receivers at different positions
+    one `seis.warnings.StationPositionWarning`, and those without an elevation,
+    taken at sea level, one `seis.warnings.MissingElevationWarning`. Rejected
+    picks are not associated, with one `seis.warnings.PickSkippedWarning`.
     """
     require_columns(picks, (*NSLC, "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
@@ -92,19 +107,22 @@ def prepare(
     lookup = StationLookup(stations)
     joined, receiver = lookup.join_with_positions(picks, picks["time"])
     located = receiver >= 0
+    bad = rejected(picks)
+    warn_rejected(seed_ids(picks[usable & bad]))
+    candidate = usable & ~bad
     _warn.warn_events(
         missing,
         "without coordinates left out",
-        (picks["network"] + "." + picks["station"])[usable & ~located],
+        (picks["network"] + "." + picks["station"])[candidate & ~located],
         noun="station(s) with picks",
     )
-    use = usable & located
+    use = candidate & located
     channels = lookup.channels
     own = picks["network"] + "." + picks["station"] + "." + picks["location"]
     found = channels["network"] + "." + channels["station"] + "." + channels["location"]
     key = np.where(receiver >= 0, np.append(found, "")[receiver], own)
     warn_split_positions(key[use], joined[use], "network, station and location")
-    first = joined[use].assign(key=key[use]).drop_duplicates("key")
+    first = at_sea_level(joined[use].assign(key=key[use]).drop_duplicates("key"))
     station = pd.Index(first["key"]).get_indexer(key).astype(np.int64)
     return Prepared(
         picks=picks.assign(time=ns),

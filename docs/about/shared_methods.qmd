@@ -40,7 +40,7 @@ $$
 e_r = e - d,
 $$
 
-where $e$ is the channel's `elevation` (m above sea level) and $d$ its `depth` below the surface (m; missing counts as 0, while a missing elevation gives NaN). The receiver's depth below sea level, on the depth axis of velocity models and grids, is $z_r = -e_r = d - e$. This is the receiver coordinate that seis passes to Hypoinverse, NonLinLoc, GrowClust, HypoDD and PyOcto (of the programs with one position per station, GrowClust takes that of the station's first channel and HypoDD that of its first pick or differential time); how each solver uses it differs, as its note says: Hypoinverse's layered and table models ignore it, GrowClust with a velocity model puts the stations at a common datum, HypoDD raises receivers below its model top to that top, and PyOcto's 1D tables correct the travel time for it. `seis.source` takes the hypocentral distance from the receiver, with a missing elevation counted as sea level there:
+where $e$ is the channel's `elevation` (m above sea level) and $d$ its `depth` below the surface (m; missing counts as 0). Programs take a station without an elevation at sea level, with a warning. The receiver's depth below sea level, on the depth axis of velocity models and grids, is $z_r = -e_r = d - e$. This is the receiver coordinate that seis passes to Hypoinverse, NonLinLoc, GrowClust, HypoDD and PyOcto (of the programs with one position per station, GrowClust takes that of the station's first channel and HypoDD that of its first pick or differential time); how each solver uses it differs, as its note says: Hypoinverse's layered and table models ignore it, GrowClust with a velocity model puts the stations at a common datum, HypoDD raises receivers below its model top to that top, and PyOcto's 1D tables correct the travel time for it. `seis.source` takes the hypocentral distance from the receiver:
 
 $$
 R = \sqrt{\Delta^2 + (z + e_r)^2},
@@ -50,7 +50,7 @@ where $z$ is the source depth below sea level (m) and $\Delta$ the epicentral di
 
 ## Uncertainties as standard deviations
 
-seis writes each uncertainty with the confidence level that says what it is: 68.27 % for a standard deviation (Hypoinverse, NonLinLoc, magnitudes), 95 % for HypoDD's errors (1.96 standard deviations) and 50 % for GrowClust's bootstrap median absolute deviation (MAD). A program that needs a standard deviation takes an uncertainty $u$ of one quantity at level $p$ (%) as the half-width of a Gaussian's central $p$ % interval:
+seis writes each uncertainty with the confidence level that says what it is: 68.27 % for a standard deviation (NonLinLoc, magnitudes, Hypoinverse's depth and time), 95 % for HypoDD's errors (1.96 standard deviations) and 50 % for GrowClust's bootstrap median absolute deviation (MAD). A program that needs a standard deviation takes an uncertainty $u$ of one quantity at level $p$ (%) as the half-width of a Gaussian's central $p$ % interval:
 
 $$
 \sigma = \frac{u}{\Phi^{-1}\!\left(\tfrac{1}{2} + \tfrac{p}{200}\right)},
@@ -64,7 +64,7 @@ $$
 \sigma = \frac{u}{\sqrt{-2 \ln\left(1 - p/100\right)}},
 $$
 
-with divisor 2.447747 at 95 % (HypoDD's ellipse) and 1.515195 at 68.27 % (NonLinLoc's, whose Δχ² of 2.30 holds 68.34 %). Hypoinverse's horizontal uncertainty is the exception: it is a largest one-sigma error, labelled 68.27 % as one quantity ([Known departures](conventions.qmd#known-departures)). `seis.source.hash.focal_mechanisms` applies it to an origin's depth uncertainty (the depth perturbation of the Monte-Carlo trials) and an arrival's takeoff angle uncertainty; `seis.locate.nonlinloc.locate` and `seis.pick.polarity` (``"pugh"``) to a pick's time uncertainty.
+with divisor 2.447747 at 95 % (HypoDD's ellipse) and 1.515195 at 68.27 % (NonLinLoc's, whose Δχ² of 2.30 holds 68.34 %). Hypoinverse's horizontal uncertainty (ERH, the largest horizontal one-sigma error) and GrowClust's have no level, so they are used as they are. `seis.source.hash.focal_mechanisms` applies it to an origin's depth uncertainty (the depth perturbation of the Monte-Carlo trials) and an arrival's takeoff angle uncertainty; `seis.locate.hypodd` to the horizontal and depth errors of the catalog's origins, which HypoDD only writes to its files; `seis.locate.hypoinverse.locate`, `seis.locate.nonlinloc.locate` and `seis.pick.polarity` (``"pugh"``) to a pick's time uncertainty.
 
 ## First-arrival travel time in a 1D model
 

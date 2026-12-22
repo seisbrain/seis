@@ -668,7 +668,8 @@ def ph2dt_differential_times(
     EventSkippedWarning
         Events without a complete origin, skipped.
     PickSkippedWarning
-        Picks without a time, dropped; its subclass `DuplicatePickWarning` for
+        Rejected picks, picks without a station code or a time, or of a phase
+        seis does not know, dropped; its subclass `DuplicatePickWarning` for
         second P or S picks of an event at a station.
     MissingStationWarning
         Picks at stations without coordinates, dropped.
@@ -1121,6 +1122,8 @@ def relocate_tables(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
+    MissingElevationWarning
+        Stations without an elevation, taken at sea level.
     StationPositionWarning
         Stations whose differential times are of sensors at different positions.
     DifferentialTimeSkippedWarning
@@ -1324,6 +1327,8 @@ def relocate(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
+    MissingElevationWarning
+        Stations without an elevation, taken at sea level.
     StationPositionWarning
         Stations whose differential times are of sensors at different positions.
     DifferentialTimeSkippedWarning

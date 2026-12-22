@@ -28,6 +28,7 @@ from seis.core.proj import Projection, as_projection
 from seis.core.select import PHASE_CODES
 from seis.core.stations import (
     StationsLike,
+    at_sea_level,
     channel_table,
     first_channels,
     receiver_elevation,
@@ -871,7 +872,7 @@ def _inputs(
     rxcor = _rxcor(dts) if "cc" in dts.columns else np.zeros(0)
     # The station-level coordinates: each station's first channel's
     # receiver (GrowClust has one position per station code).
-    first = first_channels(channel_table(stations))
+    first = first_channels(channel_table(stations)).reset_index(drop=True)
     # Ids as the differential times' (check_differential_times) are read.
     ids = id_strings(events["event_id"]).to_numpy(dtype=object)
     if not pd.Index(ids).is_unique:
@@ -898,6 +899,10 @@ def _inputs(
     # missing.
     code, keys = _station_keys(dts["network"], dts["station"])
     _, st_keys = _station_keys(first["network"], first["station"])
+    st_row = st_keys.get_indexer(keys)
+    good = st_row >= 0
+    used = first.iloc[st_row[good]].dropna(subset=["latitude", "longitude"])
+    first.loc[used.index, "elevation"] = at_sea_level(used)["elevation"]
     coords = np.column_stack(
         [
             first["latitude"].to_numpy(np.float64),
@@ -905,8 +910,6 @@ def _inputs(
             receiver_elevation(first),
         ]
     )
-    st_row = st_keys.get_indexer(keys)
-    good = st_row >= 0
     good[good] = np.isfinite(coords[st_row[good]]).all(axis=1)
     _warn.warn_events(
         MissingStationWarning,
@@ -1405,6 +1408,8 @@ def relocate_tables(
     MissingStationWarning
         Differential times at stations without coordinates (or grids) are
         left out.
+    MissingElevationWarning
+        Stations without an elevation, taken at sea level.
     GridSourceWarning
         A grid's ``source`` is more than 1 m from its station.
     MissingCorrelationWarning

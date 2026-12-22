@@ -714,8 +714,8 @@ def test_search_grid_above_the_travel_time_grids():
 
 
 def test_phase_codes_select_grids(synthetic):
-    """A Pn pick uses a Pn grid; Pg and Pn picks of one station are two
-    phases (not duplicates), and Pg uses the P grid through the phase ids."""
+    """A Pn pick uses a Pn grid, and a Pg pick the P grid through the phase
+    ids."""
     ds = synthetic
     grids = nll.travel_time_angle_grids(
         ds.inventory, ds.model, projection=PROJECTION, max_distance=150000.0
@@ -735,16 +735,17 @@ def test_phase_codes_select_grids(synthetic):
     pg.phase_hint = "Pg"
     p.phase_hint = "Pn"
     p.time -= 0.5
-    event.picks.append(pg)
-    out = nll.locate(cat[:1], ds.inventory, grids={**grids, **pn})
-    res = {
-        str(a.pick_id): (a.phase, a.time_residual, a.time_weight)
-        for a in out[0].preferred_origin().arrivals
-    }
-    phase, resid, weight = res[str(p.resource_id)]
-    assert phase == "Pn" and abs(resid) < 0.1 and weight > 0
-    phase, resid, weight = res[str(pg.resource_id)]
-    assert phase == "Pg" and abs(resid) < 0.1 and weight > 0
+    index = next(i for i, q in enumerate(event.picks) if q is p)
+    for pick, name in ((p, "Pn"), (pg, "Pg")):
+        event.picks[index] = pick
+        out = nll.locate(cat[:1], ds.inventory, grids={**grids, **pn})
+        [a] = [
+            a
+            for a in out[0].preferred_origin().arrivals
+            if str(a.pick_id) == str(pick.resource_id)
+        ]
+        assert a.phase == name and abs(a.time_residual) < 0.1 and a.time_weight > 0
+    event.picks[index] = p
     # unknown codes (no grid, no phase id) fall back to P or S
     p.phase_hint = "Pb"
     p.time += 0.5

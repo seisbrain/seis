@@ -286,6 +286,10 @@ class MissingCorrelationWarning(AdjustedWarning):
     """
 
 
+class MissingElevationWarning(AdjustedWarning):
+    """Stations without an elevation, taken at sea level."""
+
+
 class StationPositionWarning(SkippedWarning, AdjustedWarning):
     """
     Channels or epochs of one station at different positions where one
@@ -474,6 +478,7 @@ __all__ = [
     "MagnitudeFailedWarning",
     "MechanismFailedWarning",
     "MissingCorrelationWarning",
+    "MissingElevationWarning",
     "MissingModeWarning",
     "MissingRayWarning",
     "MissingStationWarning",

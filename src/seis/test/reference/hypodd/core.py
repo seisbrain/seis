@@ -43,6 +43,7 @@ from scipy.stats import chi2
 from seis.core import tables as T
 from seis.core._keys import id_string
 from seis.core._relative import check_differential_times, event_numbers, station_codes
+from seis.core._uncertainty import standard_deviation
 from seis.core.stations import (
     StationLookup,
     StationsLike,
@@ -127,16 +128,20 @@ def _events(catalog, numbers: dict[str, int], datum: float):
                 "latitude": values[0],
                 "longitude": values[1],
                 "depth": values[2] / 1000.0 - datum,
-                "eh": _finite(None if unc is None else unc.horizontal_uncertainty)
-                / 1e3,
-                "ez": _finite(None if z_err is None else z_err.uncertainty) / 1e3,
+                "eh": _finite(None if unc is None else unc.horizontal_uncertainty),
+                "eh_level": _finite(None if unc is None else unc.confidence_level),
+                "ez": _finite(None if z_err is None else z_err.uncertainty),
+                "ez_level": _finite(None if z_err is None else z_err.confidence_level),
                 "rms": _finite(None if quality is None else quality.standard_error),
                 "magnitude": _magnitude(event),
             }
         )
         objects[event_id] = (event, o)
     columns = ["event_id", "number", "time", "latitude", "longitude", "depth"]
-    ev = pd.DataFrame(rows, columns=[*columns, "eh", "ez", "rms", "magnitude"])
+    columns += ["eh", "eh_level", "ez", "ez_level", "rms", "magnitude"]
+    ev = pd.DataFrame(rows, columns=columns)
+    ev["eh"] = standard_deviation(ev["eh"], ev["eh_level"], 2) / 1e3
+    ev["ez"] = standard_deviation(ev["ez"], ev["ez_level"]) / 1e3
     return ev.set_index("event_id").sort_values("number"), objects
 
 
@@ -228,11 +233,12 @@ class _Stations:
 
 def _phase_file(events, objects, stations: _Stations) -> tuple[str, int]:
     """phase.dat of the first P and S pick per event, station and phase
-    (first arrivals: no pP or PKP) at the known stations, read from the ObsPy
-    events: a repeated pick resource id keeps its first pick (before any
-    selection), a pick without a phase hint takes the phase of the last
-    arrival of the reference origin that names it, and every pick that
-    arrival's time_weight (1 without one); and the number of picks written."""
+    (first arrivals: no pP or PKP) at the known stations, rejected picks left
+    out, read from the ObsPy events: a repeated pick resource id keeps its
+    first pick (before any selection), a pick without a phase hint takes the
+    phase of the last arrival of the reference origin that names it, and every
+    pick that arrival's time_weight (1 without one); and the number of picks
+    written."""
     text, written = [], 0
     for e in events.itertuples():
         text.append(_phase_header(e))
@@ -249,6 +255,8 @@ def _phase_file(events, objects, stations: _Stations) -> tuple[str, int]:
             hint = hint.strip()
             wid = pick.waveform_id
             if not _FIRST_ARRIVAL.fullmatch(hint) or pick.time is None or wid is None:
+                continue
+            if pick.evaluation_status == "rejected":
                 continue
             phase = hint[0].upper()
             key = (wid.network_code or "", wid.station_code or "")

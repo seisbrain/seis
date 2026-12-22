@@ -649,7 +649,10 @@ def focal_mechanisms(
     with a positive or negative polarity are used; impulsive onsets weigh
     twice as much as emergent ones, and a pick without an ``onset`` counts
     as emergent. Picks of other phases, without a polarity or undecidable
-    are not used. Rays come from one of two sources:
+    are not used, nor are rejected ones (``evaluation_status``). A station
+    counts once an event, with its first such pick
+    (`seis.core.select.first_picks()`), which needs no time: HASH reads none.
+    Rays come from one of two sources:
 
     * ``velocity_models`` given: takeoff angles are computed in these 1D
       models (see `takeoff_table()`; cycled through the trials) while
@@ -763,6 +766,11 @@ def focal_mechanisms(
         For events whose perturbed depths went below the tables, which
         clamps them as the reference driver does (HASH's sample drivers
         would use an angle of 999 degrees).
+    DuplicatePickWarning
+        For further polarities of an event at a station, which are not used.
+    PickSkippedWarning
+        For rejected P picks, and picks without a station code or of a phase
+        seis does not know, which are not used.
     MissingStationWarning
         For polarities and S/P ratios at stations without coordinates, which
         are not used.

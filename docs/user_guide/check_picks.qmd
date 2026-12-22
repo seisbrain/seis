@@ -2,26 +2,28 @@
 title: "Check your picks"
 ---
 
-The programs take the picks as given. Before locating your own picks, check four things:
+Every program that takes a catalog reads its picks with the same rules, and says in a warning how many picks it left out and why:
 
-- **Status:** no program reads `evaluation_status` or `evaluation_mode`, so rejected picks are used. Drop them yourself; whether to keep unreviewed (automatic or preliminary) picks is your call.
-- **Phases:** `P`, `S` and their first-arrival aliases (`Pg`, `Pn`, `Pb`, `P*` ...) are used; other hints (`?`, `pP`, `PKP`) are left out. In a catalog, a pick without a hint takes the phase of its arrival; in a pick table it is left out.
-- **Stations:** a pick takes the coordinates of its channel, else of its location, else of its station, and matches nothing where the candidates are at different positions ([Key concepts](basics.qmd#stations)); a channel listed twice with the same epoch start keeps its first row. Picks without coordinates are left out with a `MissingStationWarning`.
-- **Repeated readings:** two P picks of one event at one station on different channels are treated differently: Hypoinverse uses both, NonLinLoc the first of each station, location and phase, and the differential times the first of each station and phase. Keep one per station and phase yourself. This needs picks grouped by `event_id`; for picks without events, check `tables.picks` after [association](workflow.qmd#associate) the same way.
+- **Repeated readings:** one P and one S pick of each event at a station (network and station code) are used, the first listed, whatever their channels and hints: of a `Pg` and a `Pn` the first. The others are counted in a `DuplicatePickWarning`. HASH takes the first P pick that has a polarity.
+- **Status:** picks whose `evaluation_status` is `rejected` are left out with a `PickSkippedWarning`. Whether to keep unreviewed (automatic or preliminary) picks is your call.
+- **Phases:** `P`, `S` and their first-arrival aliases (`Pg`, `Pn`, `Pb`, `P*` ...) are used. Other phases (`pP`, `PKP`) are left out without a warning, hints that name no phase (`?`, none) with a `PickSkippedWarning`. In a catalog, a pick without a hint takes the phase of its arrival.
+- **Stations:** a pick takes the coordinates of its channel, else of its location, else of its station, and matches nothing where the candidates are at different positions ([Key concepts](basics.qmd#stations)). Picks without coordinates are left out with a `MissingStationWarning`, those without a station code or a time with a `PickSkippedWarning`. A station without an elevation is taken at sea level, with a `MissingElevationWarning`.
+- **Uncertainties:** one at a confidence level is converted to a standard deviation before a program weights the pick with it.
+
+[Association](workflow.qmd#associate) takes every reading that is not rejected, as its picks have no events yet; its events then follow the rules above. The array interfaces (`locate_arrays` ...) use what they are given.
 
 The example picks with four problem picks added stand in for yours:
 
 ```{python}
 #| code-fold: true
-#| code-summary: "Setup: the example's picks and four problem picks"
+#| code-summary: "Setup: the example's catalog and four problem picks"
 import pandas as pd
 
 from seis import core, examples
 
 ex = examples.load()
-picks = core.to_tables(ex.catalog).picks
-channels = core.channel_table(ex.inventory)  # the station table
-first = picks.iloc[0].to_dict()  # a P pick at XX.S000, channel HHZ
+tables = core.to_tables(ex.catalog)
+first = tables.picks.iloc[0].to_dict()  # a P pick at XX.S000, channel HHZ
 problems = pd.DataFrame([
     first | {"resource_id": "smi:local/rejected", "evaluation_status": "rejected"},
     first | {"resource_id": "smi:local/bhz", "channel": "BHZ",
@@ -29,33 +31,39 @@ problems = pd.DataFrame([
     first | {"resource_id": "smi:local/unknown-phase", "phase_hint": "?"},
     first | {"resource_id": "smi:local/unknown-station", "station": "S999"},
 ])
-raw = pd.concat([picks, problems], ignore_index=True)
+raw = tables.replace(picks=pd.concat([tables.picks, problems], ignore_index=True))
 ```
 
-`select.phase_kind` gives the kind each program reads a hint as, and `select.missing_stations` lists the stations of picks without coordinates:
+```{python}
+import warnings
+
+from seis.locate import hypoinverse as hypo
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    located = hypo.locate(raw, ex.inventory, ex.model)
+for w in caught:
+    print(f"{w.category.__name__}: {w.message}")
+```
+
+To see the picks before a run, `select.phase_picks` gives the P and S picks that the programs read, `select.first_picks` the ones they use of these, and `select.missing_stations` the stations without coordinates:
 
 ```{python}
+#| warning: false
 from seis.core import select
 
-kind = select.phase_kind(raw["phase_hint"])  # "P", "S", or "" (not used)
-unknown = select.missing_stations(raw, channels)  # NET.STA codes
-repeated = raw.assign(kind=kind).duplicated(["event_id", "network", "station", "kind"])
-print("status:", raw["evaluation_status"].value_counts().to_dict())
-print("unused phase hints:", sorted(set(raw["phase_hint"][kind == ""])))
-print("unknown stations:", unknown)
-print("repeated station and phase:", int((repeated & (kind != "")).sum()))
+read = select.phase_picks(raw)
+used = select.first_picks(read)
+print(len(raw.picks), "picks,", len(read), "read,", len(used), "first of their station")
+print("unknown stations:", select.missing_stations(raw.picks, ex.inventory))
 ```
 
-Drop the rejected picks, the unused hints and the picks without coordinates (`StationLookup` matches each pick as the programs do; `-1` is no match), and keep the first reading of each station and phase (or the channel you trust most):
+The order of the picks decides, so to use the channel you trust most, list it first:
 
 ```{python}
-from seis.core import stations
-
-known = stations.StationLookup(channels).resolve(raw, raw["time"]) >= 0
-ok = raw[(raw["evaluation_status"] != "rejected") & (kind != "") & known]
-once = ok.assign(kind=select.phase_kind(ok["phase_hint"]))
-usable = ok[~once.duplicated(["event_id", "network", "station", "kind"])]
-print(len(raw), "picks,", len(usable), "kept")
+#| warning: false
+order = raw.picks["channel"].ne("BHZ").sort_values(kind="stable").index
+trusted = raw.replace(picks=raw.picks.loc[order].reset_index(drop=True))
+used = select.first_picks(select.phase_picks(trusted))
+print(used.loc[used["channel"] == "BHZ", ["station", "channel", "phase"]])
 ```
-
-`usable` then goes to [association](workflow.qmd#associate) or, grouped by `event_id`, straight to [location](workflow.qmd#locate).

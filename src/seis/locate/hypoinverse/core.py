@@ -552,13 +552,16 @@ def locate(
         tables (`seis.core.tables.EventTables`, or a mapping of
         table names to DataFrames) with P and S picks (by phase hint, else
         by the phase of the reference origin's arrival that uses the
-        pick). Picks on channels without coordinates or without a time,
-        and second P or S picks of a channel, are left out with a warning.
+        pick): the first P and the first S pick of each event at a station
+        (`seis.core.select.first_picks()`). The others, rejected picks
+        (``evaluation_status``), and picks on channels without coordinates
+        or without a time are left out with a warning.
     stations : Inventory or DataFrame
         Coordinates of the picked channels: the receiver of each pick
         (`seis.core.stations.StationLookup`: by channel, else location,
         else station, in the epoch of the pick time), at the elevation of
-        its sensor (`seis.core.stations.receiver_elevation()`).
+        its sensor (`seis.core.stations.receiver_elevation()`; at sea level
+        without an elevation).
     velocity_model : xarray.Dataset, CrustModel, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), whose top is
         placed at each event's depth datum (stations are on the model
@@ -597,7 +600,8 @@ def locate(
         uncertainty follows seis's shared rule
         (`seis.core.select.derived_uncertainty()`): its
         ``time_errors.uncertainty``, else the mean of the lower and upper
-        uncertainties, else the one given. Picks without uncertainty get
+        uncertainties, else the one given, as one standard deviation: one
+        at a confidence level is converted. Picks without uncertainty get
         full weight; picks with an infinite or negative one are left out
         with a `PickSkippedWarning`.
     delays : sequence of (str, str, float), default ()
@@ -704,13 +708,16 @@ def locate(
     Warns
     -----
     PickSkippedWarning
-        Picks without a time or with an infinite or negative time
+        Rejected picks, picks without a station code or of a phase seis does
+        not know, without a time or with an infinite or negative time
         uncertainty, or more than 6 minutes from their event's reference
         minute (skipped as Hypoinverse does).
     MissingStationWarning
         Picks on channels without coordinates.
+    MissingElevationWarning
+        Stations without an elevation, taken at sea level.
     DuplicatePickWarning
-        Second P or S picks of a channel.
+        Second P or S picks of an event at a station.
     LocationFailedWarning
         Events that cannot be located, located with fewer than
         ``min_stations`` weighted readings, or whose iterations stopped far

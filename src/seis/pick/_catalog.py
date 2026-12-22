@@ -14,7 +14,7 @@ import pandas as pd
 
 from seis.core import _lanes, _objects, _warn
 from seis.core import tables as T
-from seis.core.select import phase_kind, phase_picks, pick_errors
+from seis.core.select import _hints, phase_kind, pick_errors
 from seis.core.times import to_datetime64
 from seis.warnings import ChannelSkippedWarning, PickSkippedWarning
 from seis.waveform._xcorr import CHANNELS
@@ -102,19 +102,13 @@ def p_picks(rows: Rows) -> np.ndarray:
     Whether each pick of ``rows`` is a P pick: by its phase hint, and for
     a catalog by the rule of the other programs
     (`seis.core.select.phase_picks()`: a pick without a hint takes the
-    phase of the arrival of its event's reference origin that uses it).
+    phase of the arrival of its event's reference origin that uses it, and
+    one without a station code does not count).
     """
     if rows.tables is None:
         return phase_kind(_text(rows.picks, "phase_hint")) == "P"
-    # (Unchecked: the extra ``_row`` column, which `replace()` would drop,
-    # maps the picks phase_picks() keeps back to the rows.)
-    picks = rows.picks.assign(_row=np.arange(len(rows.picks)))
-    tables = T.EventTables._trusted(
-        {**rows.tables._stored(), "picks": picks}, rows.tables.unread
-    )
-    out = np.zeros(len(rows.picks), dtype=bool)
-    out[phase_picks(tables, ("P",), arrivals=False)["_row"].to_numpy()] = True
-    return out
+    hint, *_ = _hints(rows.tables)
+    return (phase_kind(hint) == "P") & (rows.picks["station"] != "").to_numpy()
 
 
 def components(picks: pd.DataFrame) -> list[str]:

@@ -10,9 +10,10 @@ angles in degrees). The methods follow SourceSpec (Satriano, 2024);
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from itertools import pairwise, product
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -933,8 +934,7 @@ def _windows(phase: str, p, s, origin, window_length, pre, noise_pre):
 def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
     """The rows of `spectra()`: one per channel of each picked station."""
     refs = C.origins(tables)
-    picks = C.station_picks(tables)
-    picks = picks[picks["event_id"].isin(refs.index)]
+    picks = C.station_picks(tables, refs)
     origin_ns = refs["time"].to_numpy().astype("datetime64[ns]").view(np.int64)
     origin_of = dict(zip(refs.index, origin_ns, strict=True))
     rows, missing = [], []
@@ -943,7 +943,7 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
     def ns(value):
         return None if pd.isna(value) else int(pd.Timestamp(value).value)
 
-    for pk in picks.itertuples(index=False):
+    for pk in cast(Iterable[Any], picks.itertuples(index=False)):
         p, s = ns(pk.p_time), ns(pk.s_time)
         w = _windows(phase, p, s, origin_of[pk.event_id], window_length, pre, noise_pre)
         if w is None:
@@ -1068,7 +1068,7 @@ def spectra(
     station, as SourceSpec computes them.
 
     For each event's reference origin and each station with a pick of
-    ``phase`` (its earliest), the window of every channel of the station
+    ``phase`` (its first listed), the window of every channel of the station
     starts ``signal_pre_time`` before the pick (for S at most half the
     S-P time) and lasts ``window_length`` (a P window ends at the S
     pick). The noise window, as long, ends ``noise_pre_time`` before the
@@ -2393,11 +2393,10 @@ def local_magnitudes(
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
-    picks = C.station_picks(tables)
-    picks = picks[picks["event_id"].isin(refs.index)]
+    picks = C.station_picks(tables, refs)
     lanes = _lanes.lanes(stream)
     rows, missing = [], []
-    for pk in picks.itertuples(index=False):
+    for pk in cast(Iterable[Any], picks.itertuples(index=False)):
         use_s = not pd.isna(pk.s_time)
         when = pk.s_time if use_s else pk.p_time
         t_ns = int(pd.Timestamp(when).value)

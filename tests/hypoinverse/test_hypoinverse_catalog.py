@@ -28,7 +28,7 @@ from shared import Unreadable
 
 from seis.core import tables as T
 from seis.core import to_obspy
-from seis.core.select import preferred_origins
+from seis.core.select import preferred_origins, standard_deviation
 from seis.examples import make_synthetic
 from seis.locate.hypoinverse import (
     DEFAULTS,
@@ -42,6 +42,7 @@ from seis.test.reference.hypoinverse.formats import PhaseLine
 from seis.warnings import (
     DuplicateWarning,
     LocationFailedWarning,
+    MissingElevationWarning,
     MissingStationWarning,
     PickSkippedWarning,
     SeisWarning,
@@ -488,8 +489,9 @@ def test_crust_model_catalog(dataset):
 
 def test_a_channel_without_coordinates_is_missing(dataset):
     """A channel without a finite latitude and longitude has no coordinates:
-    its picks are left out with a warning. A missing elevation of a channel
-    that has them is an error."""
+    its picks are left out with a warning. A channel that has them but no
+    elevation has that of the station's others; a station without any is at
+    sea level, which one warning says."""
     from test_hypoinverse_api import station_table
 
     cat = dataset.catalog[:1]
@@ -514,18 +516,59 @@ def test_a_channel_without_coordinates_is_missing(dataset):
         assert used and str(cat[0].picks[0].resource_id) not in used
     bad = stations.copy()
     bad.loc[row, "elevation"] = np.nan
-    with pytest.raises(ValueError, match=r"stations\.elevation\[0\]: must be "):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MissingElevationWarning)
         locate(cat, bad, dataset.model)
+    bad.loc[stations["station"] == first.station_code, "elevation"] = np.nan
+    with pytest.warns(MissingElevationWarning, match=r"^1 station.*XX\.S000$"):
+        out = locate(cat, bad, dataset.model)
+    same = locate(cat, stations, dataset.model)[0].preferred_origin()
+    assert out[0].preferred_origin().latitude == same.latitude
+    assert out[0].preferred_origin().depth == same.depth
 
 
 def test_errors_are_one_sigma(dataset):
     """ERH and ERZ (the largest projections of the principal standard
-    errors) are recorded at the one-sigma confidence level."""
+    errors) are recorded so that readers get them back as standard
+    deviations: ERZ, of one quantity, at the one-sigma confidence level, ERH
+    without one, as 68.27 % of a horizontal uncertainty is 1.5 of them."""
     origin = run(dataset.catalog[:1], dataset)[0].preferred_origin()
     assert origin.depth_errors.uncertainty > 0
     assert origin.depth_errors.confidence_level == 68.27
-    assert origin.origin_uncertainty.horizontal_uncertainty > 0
-    assert origin.origin_uncertainty.confidence_level == 68.27
+    erh = origin.origin_uncertainty.horizontal_uncertainty
+    assert erh > 0
+    level = origin.origin_uncertainty.confidence_level
+    assert standard_deviation(erh, level, 2) == erh
+
+
+def test_other_programs_read_erh_as_one_sigma(dataset):
+    """The faults of `seis.catalog.event_planes()` are drawn from ERH itself;
+    labelled 68.27 % it was divided by 1.5."""
+    from seis.catalog._planes import _location_errors
+
+    out = T.to_tables(run(dataset.catalog[:1], dataset))
+    origins = out.origins[out.origins["preferred"]]
+    erh = origins["horizontal_uncertainty"].iloc[0]
+    errors = _location_errors(origins, np.nan, np.nan)
+    assert erh > 0
+    np.testing.assert_array_equal(errors.iloc[0, :2], [erh, erh])
+
+
+def test_weight_codes_are_of_standard_deviations(dataset):
+    """0.15 s at 95 % is a standard deviation of 0.077 s: code 1, not 2."""
+    from seis.locate.hypoinverse._catalog import collect
+
+    tables = T.to_tables(dataset.catalog)
+    levels = np.where(tables.picks["phase_hint"] == "P", 95.0, np.nan)
+    picks = tables.picks.assign(uncertainty=0.15, confidence_level=levels)
+    inputs = collect(
+        tables.replace(picks=picks),
+        dataset.inventory,
+        weight_thresholds=DEFAULTS["weight_thresholds"],
+        use_catalog_trial=True,
+    )
+    codes = inputs.picks.groupby("phase")["code"].unique()
+    assert codes["P"].tolist() == [1] and codes["S"].tolist() == [2]
 
 
 def test_unsolved_depth_has_no_uncertainty(dataset):

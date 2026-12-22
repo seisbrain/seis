@@ -30,6 +30,7 @@ from seis.core._mechanism import tensor_from_planes
 from seis.greens._source import as_sources
 from seis.warnings import (
     CoarseStoreWarning,
+    MissingElevationWarning,
     SeisWarning,
     ShortSourceWarning,
     TimeOutOfRangeWarning,
@@ -406,6 +407,17 @@ def test_event_seismograms_equal_source_seismograms(kind):
     np.testing.assert_array_equal(a[0].data, b[0].data)
     np.testing.assert_allclose(twice[0].data, 2 * b[0].data, rtol=1e-12)
     xr.testing.assert_identical(*basis)
+
+
+def test_stations_without_an_elevation_are_at_sea_level():
+    store = small_store()
+    table = stations([0.018, 0.036], [0.0, 0.0]).assign(station=["A", "B"])
+    src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=[1e15] * 3 + [0.0] * 3)
+    want = greens.seismograms(store, src, table.assign(elevation=0.0))
+    with pytest.warns(MissingElevationWarning, match="^2 station"):
+        out = greens.seismograms(store, src, table.assign(elevation=np.nan))
+    for a, b in zip(out, want, strict=True):
+        np.testing.assert_array_equal(a.data, b.data)
 
 
 def test_seismograms_are_a_patch_per_station():

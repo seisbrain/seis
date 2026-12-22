@@ -18,6 +18,7 @@ from obspy.core.event import ResourceIdentifier
 from obspy.io.nlloc.core import read_nlloc_hyp
 
 from seis.core import to_catalog, to_obspy
+from seis.core.select import first_picks
 from seis.core.stations import StationLookup, StationsLike
 from seis.exceptions import ProgramError
 from seis.test.reference import km_model
@@ -355,7 +356,7 @@ def locate(
     """
     catalog = to_obspy(catalog)  # (an ordinary copy, to add origins to)
     lookup = StationLookup(stations)
-    picks = _usable(pick_table(catalog, need_origin=False))
+    picks = first_picks(_usable(pick_table(catalog, need_origin=False)))
     if picks.empty:
         return to_catalog(catalog)
     # the control file's km, from the keywords' m

@@ -24,6 +24,7 @@ from seis.core._uncertainty import standard_deviation
 from seis.core.geo import degrees_to_metres, gps2dist_azimuth
 from seis.core.select import (
     _reference_arrivals,
+    first_picks,
     join_stations,
     offsets,
     phase_picks,
@@ -95,8 +96,8 @@ class Inputs:
     ``events`` has one row per event, in the order of the catalog:
     ``event_id``, ``origin_id`` (the reference origin), ``latitude``,
     ``longitude``, ``depth`` (m below sea level), ``horizontal_error`` (m,
-    0 when unknown), ``depth_error`` (standard deviation in m, from the
-    uncertainty and its confidence level, NaN when unknown) and ``stream``
+    0 when unknown) and ``depth_error`` (m, NaN when unknown), standard
+    deviations from the uncertainties and their confidence levels, and ``stream``
     (the event's random stream, from its picks: `seis.core.tables.stream_ids()`).
     ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
@@ -141,7 +142,7 @@ def _events(tables: T.EventTables, bottom: float | None):
         complete &= ~deep
     keep = np.flatnonzero(complete)
     o = ref.iloc[keep]
-    h_err = o["horizontal_uncertainty"].to_numpy(dtype=np.float64)
+    h_err = standard_deviation(o["horizontal_uncertainty"], o["confidence_level"], 2)
     d_err = standard_deviation(o["depth_uncertainty"], o["depth_confidence_level"])
     events = pd.DataFrame(
         {
@@ -338,8 +339,9 @@ def collect(
     event's reference origin (preferred, else last) must have a latitude,
     longitude and depth, and with ``bottom`` (m below sea level) be no
     deeper; other events are listed in `Inputs.skipped` (``"<event
-    id> (<reason>)"``). P picks with a positive or negative polarity become
-    observations; the others are not used. With ``use_tables`` the azimuth
+    id> (<reason>)"``). The first P pick of each station with a positive or
+    negative polarity (`seis.core.select.first_picks()`) becomes an
+    observation; the others are not used. With ``use_tables`` the azimuth
     and distance of an observation come from the coordinates of its
     receiver (`seis.core.stations.StationLookup`); observations at stations
     without coordinates are left out with one `MissingStationWarning`.
@@ -358,9 +360,8 @@ def collect(
     """
     tables = T.to_tables(catalog)
     events, skipped = _events(tables, bottom)
-    picks = phase_picks(tables, ("P",), arrivals=False)
+    picks = phase_picks(tables.select(events["event_id"]), ("P",), arrivals=False)
     picks["event"] = pd.Index(events["event_id"]).get_indexer(picks["event_id"])
-    picks = picks[picks["event"].to_numpy() >= 0]
     polarity = polarity_codes(picks["polarity"]).astype(np.int64)
     picks = picks.assign(
         polarity=polarity,
@@ -369,7 +370,7 @@ def collect(
     )
     sp = None if sp_ratios is None else _sp_rows(events, sp_ratios, tables.events)
     if use_tables:
-        pol, lost = _station_rays(events, picks[polarity != 0], stations)
+        pol, lost = _station_rays(events, first_picks(picks[polarity != 0]), stations)
         if sp is not None:
             sp, lost_sp = _station_rays(events, sp, stations)
             lost += lost_sp
@@ -385,9 +386,10 @@ def collect(
         station = _station_ray(rays, by_station)
         for c in RAY:
             rays[c] = np.where(usable, rays[c].to_numpy(), station[c].to_numpy())
-        has_ray = rays["azimuth"].notna().to_numpy()
-        pol = rays[(polarity != 0) & has_ray]
-        rayless = [rays[(polarity != 0) & ~has_ray]]
+        pol = first_picks(rays[polarity != 0])
+        has_ray = pol["azimuth"].notna()
+        rayless = [pol[~has_ray]]
+        pol = pol[has_ray]
         if sp is not None:
             sp = sp.assign(**_station_ray(sp, by_station))
             rayless.append(sp[sp["azimuth"].isna()])

@@ -28,6 +28,7 @@ from seis.core.proj import Projection, as_projection
 from seis.core.select import usable_origins
 from seis.core.stations import (
     StationsLike,
+    at_sea_level,
     channel_table,
     first_channels,
     warn_split_positions,
@@ -492,15 +493,10 @@ def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray, np.ndarra
     The model's top at each row's station (m above sea level: ``datum``, or
     the station's ground, its elevation, if None), the depth of its
     receiver (the elevation less the burial depth) below that top (m), as
-    `seis.greens` places them, and below sea level (m). Missing elevations
-    and burial depths count as 0.
+    `seis.greens` places them, and below sea level (m). Stations without an
+    elevation are at sea level (`seis.core.stations.at_sea_level()`).
     """
-
-    def column(name):
-        x = table[name].to_numpy(dtype=np.float64)
-        return np.where(np.isnan(x), 0.0, x)
-
-    ground = column("elevation")
+    ground = at_sea_level(table)["elevation"].to_numpy(dtype=np.float64)
     if datum is None:
         top = ground
     else:
@@ -508,7 +504,7 @@ def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray, np.ndarra
         if not math.isfinite(datum):
             raise ValueError(f"datum must be finite, not {datum}")
         top = np.full(len(table), datum)
-    height = ground - column("depth")
+    height = ground - table["depth"].to_numpy(dtype=np.float64)
     depth = top - height
     above = np.flatnonzero(depth < 0)
     if len(above):
@@ -550,7 +546,8 @@ def travel_times(
     stations : Inventory or DataFrame
         Station coordinates (`seis.core.stations.channel_table()`); one
         receiver per network and station, at its first channel's elevation
-        less its burial depth (missing ones count as 0).
+        less its burial depth (missing ones count as 0, elevations with a
+        `seis.warnings.MissingElevationWarning`).
     velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
         The model, as for `travel_times_arrays()`.
     phases : str or sequence of str, default ("ttall",)
@@ -1293,7 +1290,7 @@ def _receivers(stations: StationsLike, datum):
     """label: (latitude, longitude, the model's top m above sea level, the
     receiver's depth m below it) of each grid label, at its first channel
     (`_tops()`)."""
-    table = channel_table(stations)
+    table = at_sea_level(channel_table(stations))
     labels = [
         G.station_label(n, s, loc)
         for n, s, loc in zip(
@@ -1351,7 +1348,8 @@ def travel_time_grids(
         Station coordinates (`seis.core.stations.channel_table()`); one grid
         per network, station and location, labelled ``NET_STA_LOC``
         (`seis.core.grid.station_label()`), at the first channel's receiver
-        (elevation less burial depth; missing ones count as 0); a label
+        (elevation less burial depth; missing ones count as 0, elevations
+        with a `seis.warnings.MissingElevationWarning`); a label
         whose channels or epochs are at different positions gives a
         `seis.warnings.StationPositionWarning`.
     velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"

@@ -25,7 +25,7 @@ from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._params import Defaults
 from seis.core._uncertainty import ONE_SIGMA
-from seis.core.stations import StationLookup
+from seis.core.stations import StationLookup, warn_sea_level
 from seis.exceptions import GreensStoreError
 from seis.source.isola import _catalog as C
 from seis.warnings import (
@@ -603,6 +603,8 @@ def moment_tensors(
         a negative moment (the reversed mechanism, rake + 180°).
     MissingStationWarning
         For stations without coordinates, which are not used.
+    MissingElevationWarning
+        For stations without an elevation, taken at sea level.
     MissingWaveformWarning
         For stations without three components at the event's sampling
         rate covering the window, or (``covariance="noise"``) without the
@@ -709,6 +711,7 @@ def moment_tensors(
     split_stations: list[str] = []
     missing_noise: list[str] = []
     short_noise: list[str] = []
+    no_elevation: list[str] = []
     coarse: list[str] = []
     skipped: list[str] = []
     logs: list[str] = []
@@ -739,6 +742,7 @@ def moment_tensors(
             split_stations=split_stations,
             missing_noise=missing_noise,
             short_noise=short_noise,
+            no_elevation=no_elevation,
         )
         if rec is None:
             skipped.append(f"{origin.event_id} (no usable station)")
@@ -782,6 +786,7 @@ def moment_tensors(
         missing_stations,
         noun="station(s)",
     )
+    warn_sea_level(no_elevation)
     _warn.warn_events(
         StationPositionWarning,
         "with components at different positions, not used",

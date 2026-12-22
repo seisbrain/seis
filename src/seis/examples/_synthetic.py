@@ -391,7 +391,7 @@ def make_source(
     ds = make_synthetic(n_events=n_events, n_stations=n_stations, seed=seed)
     tables = T.to_tables(ds.catalog)
     refs = C.origins(tables)
-    picks = C.station_picks(tables)
+    picks = C.station_picks(tables, refs)
     n_ev = len(refs)
     mws = np.broadcast_to(np.asarray(mw, dtype=np.float64), (n_ev,))
     fcs = np.broadcast_to(np.asarray(fc, dtype=np.float64), (n_ev,))

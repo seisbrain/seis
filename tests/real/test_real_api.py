@@ -18,7 +18,11 @@ from seis.associate.real import io as rio
 from seis.core.geo import gps2dist_azimuth
 from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
-from seis.warnings import MissingStationWarning, PickSkippedWarning
+from seis.warnings import (
+    MissingElevationWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+)
 
 MODEL = layered_model([0.0], [VP], [VS])
 
@@ -226,6 +230,23 @@ class TestTables:
         )
         b = real.associate_tables(pk.assign(probability=1.0), st, (VP, VS), **FAST)
         pd.testing.assert_frame_equal(a[0], b[0])
+
+    def test_rejected_picks_and_missing_elevations(self, table_case):
+        """Rejected picks are left out, a station without an elevation is at
+        sea level; a warning counts each."""
+        st, pk, _ = table_case
+        status = np.where(np.arange(len(pk)) < 3, "rejected", "")
+        first = st["id"] == pk["station"].iloc[-1]
+        sea = st.assign(elevation=st["elevation"].mask(first, 0.0))
+        with pytest.warns(PickSkippedWarning, match=r"^3 pick\(s\) with the eval"):
+            events, assignments = real.associate_tables(
+                pk.assign(evaluation_status=status), sea, (VP, VS), **FAST
+            )
+        assert len(assignments) and not {0, 1, 2} & set(assignments["pick_idx"])
+        nan = st.assign(elevation=st["elevation"].mask(first))
+        with pytest.warns(MissingElevationWarning, match=r"^1 station"):
+            same, _ = real.associate_tables(pk.iloc[3:], nan, (VP, VS), **FAST)
+        pd.testing.assert_frame_equal(same, events)
 
     def test_rejects(self, table_case):
         st, pk, _ = table_case

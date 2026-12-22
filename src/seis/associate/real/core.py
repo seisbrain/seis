@@ -22,9 +22,11 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import as_1d, require_columns
 from seis.core._params import Defaults, reject_unknown
+from seis.core.select import rejected, warn_rejected
 from seis.core.stations import (
     StationsLike,
     receiver_elevation,
+    warn_sea_level,
 )
 from seis.core.times import from_seconds
 from seis.core.velocity import check_layered_model
@@ -529,7 +531,8 @@ def associate_tables(
     The layer for stations given as a table; `associate()` takes an
     inventory. Picks are classified as `associate()` classifies them: P
     and S first arrivals count (`seis.core.select.phase_kind()`); other
-    picks, picks without a time and picks at unknown stations are left out
+    picks, rejected ones (``evaluation_status``, where ``picks`` has it),
+    picks without a time and picks at unknown stations are left out
     with a warning. As in `associate()`, only the stations with picks take
     part, so that the defaults that come from the stations (the search
     radius, the latitude centre and the cutoff distance) are the same.
@@ -573,10 +576,13 @@ def associate_tables(
     Warns
     -----
     PickSkippedWarning
-        For picks that are not P or S first arrivals or have no time, and
-        with ``legacy_real`` for picks after REAL's 2,700,000 s.
+        For picks that are not P or S first arrivals or have no time, for
+        rejected picks, and with ``legacy_real`` for picks after REAL's
+        2,700,000 s.
     MissingStationWarning
         For picks at stations not in ``stations``.
+    MissingElevationWarning
+        For stations without an elevation, taken at sea level.
 
     See Also
     --------
@@ -599,13 +605,16 @@ def associate_tables(
         pick_ids[ok & (station < 0)],
         noun="station(s) with picks",
     )
-    use = ok & (station >= 0)
+    bad = rejected(picks)
+    warn_rejected(picks.loc[ok & bad, "station"])
+    use = ok & ~bad & (station >= 0)
     seconds, phase, reference = relative_inputs(kind, ns, use, midnight=True)
     _warn_skipped(picks["phase"], ~ok, use & _legacy(settings) & (seconds > _MAXTIME))
     # the stations with picks, as `associate()` takes them (the defaults
     # of the search grid and cutoff come from them)
     used = np.unique(station[use])
     kept = stations.iloc[used]
+    warn_sea_level(index[used][kept["elevation"].isna()])
     row = np.full(len(index), -1, dtype=np.int64)
     row[used] = np.arange(len(used))
     codes = {
@@ -619,7 +628,7 @@ def associate_tables(
     out = _arrays(
         kept["latitude"].to_numpy(dtype=np.float64),
         kept["longitude"].to_numpy(dtype=np.float64),
-        kept["elevation"].to_numpy(dtype=np.float64),
+        kept["elevation"].fillna(0.0).to_numpy(dtype=np.float64),
         seconds[use],
         row[station[use]],
         phase[use],
@@ -726,8 +735,10 @@ def associate(
         pick weight, e.g. a picker's probability; default 1). Other pick
         columns of that table are kept. P and S picks are associated,
         first arrivals such as ``Pg`` and ``Sn`` included
-        (`seis.core.select.phase_kind()`); others are left out with a
-        `PickSkippedWarning`.
+        (`seis.core.select.phase_kind()`); others, and rejected ones
+        (``evaluation_status``), are left out with a `PickSkippedWarning`.
+        Every reading of a station takes part: which of them are of one
+        event is what the association finds.
     stations
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the
@@ -839,10 +850,13 @@ def associate(
     Warns
     -----
     PickSkippedWarning
-        For picks that are not P or S first arrivals or have no time, and
-        with ``legacy_real`` for picks after REAL's 2,700,000 s.
+        For picks that are not P or S first arrivals or have no time, for
+        rejected picks, and with ``legacy_real`` for picks after REAL's
+        2,700,000 s.
     MissingStationWarning
         For picks at stations without coordinates.
+    MissingElevationWarning
+        For stations without an elevation, taken at sea level.
 
     Examples
     --------

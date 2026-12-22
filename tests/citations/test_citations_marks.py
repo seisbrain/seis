@@ -40,6 +40,14 @@ REQUIRED = {
 #: of the functions named.
 PROGRAMS = {
     "seis.source.hash": {"hardebeck2002", "hardebeck2003", "hardebeck2008hash"},
+    "seis.source.satsi": {
+        "michael1984",
+        "michael1987",
+        "hardebeck2006",
+        "skoumal2026pysatsi",
+        "vavrycuk2014",
+        "lund2007",
+    },
     "seis.locate.growclust": {"trugman2017", "trugman2023"},
     "seis.locate.hypoinverse": {"klein2002"},
     "seis.locate.nonlinloc": {"lomax2000", "lomax2014"},

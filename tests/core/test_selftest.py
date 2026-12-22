@@ -52,6 +52,7 @@ REQUIRED = {
     "HypoDD relocation",
     "HASH mechanisms",
     "ISOLA moment tensor",
+    "SATSI stress tensor",
     "spectra, Mw and fc",
     "ML and PGV",
     "catalog statistics",

@@ -43,10 +43,29 @@ def preferred_origins(tables) -> pd.DataFrame:
     origins = tables.origins
     if not len(origins):
         return origins.set_index("event_id", drop=False)
-    out = origins.iloc[_preferred_rows(origins)]
+    return _in_event_order(tables, origins.iloc[_preferred_rows(origins)])
+
+
+def preferred_mechanisms(tables) -> pd.DataFrame:
+    """
+    One focal mechanism per event that has any: the preferred one, else the
+    first one listed (of origins it is the last), in the order of the events
+    table. The index is the event id. As in `preferred_origins()`, a
+    preferred id that names none of the event's own counts as not given.
+    """
+    mechanisms = tables.focal_mechanisms
+    if not len(mechanisms):
+        return mechanisms.set_index("event_id", drop=False)
+    # The last one of the rows read backwards is the first one listed.
+    mechanisms = mechanisms.iloc[::-1]
+    return _in_event_order(tables, mechanisms.iloc[_preferred_rows(mechanisms)])
+
+
+def _in_event_order(tables, rows: pd.DataFrame) -> pd.DataFrame:
+    """``rows`` (one per event) in the order of the events table, by event id."""
     events = pd.Index(tables.events["event_id"])
-    out = out.iloc[np.argsort(events.get_indexer(out["event_id"]), kind="stable")]
-    return out.set_index("event_id", drop=False)
+    rows = rows.iloc[np.argsort(events.get_indexer(rows["event_id"]), kind="stable")]
+    return rows.set_index("event_id", drop=False)
 
 
 def preferred_magnitudes(tables) -> pd.Series:
@@ -696,6 +715,7 @@ __all__ = [
     "pick_weights",
     "polarity_codes",
     "preferred_magnitudes",
+    "preferred_mechanisms",
     "preferred_origins",
     "reference_origins",
     "relative_seconds",

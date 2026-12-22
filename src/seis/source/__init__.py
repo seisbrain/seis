@@ -96,6 +96,6 @@ __all__ = [
 __getattr__, __dir__ = _lazy.attributes(
     __name__,
     globals(),
-    modules=("core", "hash", "isola"),
+    modules=("core", "hash", "isola", "satsi"),
     names=dict.fromkeys(__all__, "seis.source.core"),
 )

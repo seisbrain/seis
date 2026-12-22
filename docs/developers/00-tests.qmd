@@ -115,6 +115,6 @@ cargo +nightly fuzz run --fuzz-dir fuzz/hash <target> -- -max_total_time=300
 
 ## What CI runs
 
-CI (`.github/workflows/test.yaml`) runs the linters, both coverage gates, the Rust tests with exact golden digests, and the Python tests against the built wheel (with `src/` removed) on Linux, macOS and Windows. It does not have the originals, so the oracle tests run only on developers' machines: run `pytest tests --oracle` before a pull request that changes a program.
+CI (`.github/workflows/test.yaml`) runs the linters, a compile check of the fuzz targets, both coverage gates, the Rust tests with exact golden digests, and the Python tests against the built wheel (with `src/` removed) on Linux, macOS and Windows. It does not have the originals, so the oracle tests run only on developers' machines: run `pytest tests --oracle` before a pull request that changes a program.
 
 The slow tests of the two wavenumber-integration engines (`seis-qseis` and `seis-hspec96`), their coverage and the comparison of the two over a grid of models, run only on pull requests with the label `slow_tests`. Add it to a pull request that changes one of them or `seis-greens`.

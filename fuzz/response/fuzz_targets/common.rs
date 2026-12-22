@@ -13,6 +13,8 @@ use seis_response::model::{
 use seis_response::plan::{Options, Output};
 use seis_response::units::Unit;
 
+const KINDS: usize = 7;
+const POLYNOMIAL: usize = 5;
 const UNITS: [&str; 8] = ["M/S", "M", "M/S**2", "NM/S", "PA", "V", "COUNTS", "FOO"];
 
 impl Bytes<'_> {
@@ -22,11 +24,11 @@ impl Bytes<'_> {
             .collect()
     }
 
-    /// A stage of any kind, mostly well formed.
-    pub fn stage(&mut self, sequence: i64) -> Stage {
+    /// A stage of the kind `kind` (below `KINDS`), mostly well formed.
+    fn stage(&mut self, kind: usize, sequence: i64) -> Stage {
         let n = self.below(8);
         let (k4, k200) = (self.below(4), self.below(200));
-        let filter = match self.below(7) {
+        let filter = match kind {
             0 => Filter::Gain,
             1 => Filter::PolesZeros {
                 transfer: [
@@ -64,7 +66,7 @@ impl Bytes<'_> {
                     phase: self.floats(k, -400.0, 400.0),
                 }
             }
-            5 => Filter::Polynomial {
+            POLYNOMIAL => Filter::Polynomial {
                 coefficients: self.floats(k4, -2.0, 2.0),
             },
             _ => Filter::Fir {
@@ -79,12 +81,24 @@ impl Bytes<'_> {
         if self.below(4) != 0 {
             stage = stage.with_decimation(self.f64(1.0, 400.0), self.f64(0.0, 0.1));
         }
+        let input = self.unit();
+        let output = if self.bool() {
+            Unit::parse(Some("COUNTS"))
+        } else {
+            self.unit()
+        };
+        stage.with_input_units(input).with_output_units(output)
+    }
+
+    fn unit(&mut self) -> Unit {
         let unit = UNITS[self.below(UNITS.len())];
-        stage.with_input_units(Unit::parse(self.bool().then_some(unit)))
+        Unit::parse(self.bool().then_some(unit))
     }
 
     pub fn response(&mut self) -> Response {
         let n = self.below(5);
+        // Often a polynomial first: by chance alone, few are removed from samples.
+        let sensor = self.below(4) == 0;
         let stages = (0..n)
             .map(|q| {
                 let seq = if self.below(8) == 0 {
@@ -92,16 +106,23 @@ impl Bytes<'_> {
                 } else {
                     q as i64 + 1
                 };
-                self.stage(seq)
+                let kind = if sensor && q == 0 {
+                    POLYNOMIAL
+                } else {
+                    self.below(KINDS)
+                };
+                self.stage(kind, seq)
             })
             .collect();
         let sensitivity = self.bool().then(|| Sensitivity {
             value: self.f64(1.0, 1e9),
             frequency: self.f64(0.0, 10.0),
         });
+        let k = self.below(5);
         Response {
             stages,
             sensitivity,
+            polynomial: self.floats(k, -2.0, 2.0),
         }
     }
 

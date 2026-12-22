@@ -11,7 +11,7 @@
 
 use crate::data::{Col, Phase};
 use crate::error::{Error, Result};
-use seis_core::ray::layered::{Arrival, HeadWaves, first_arrival};
+use seis_core::ray::layered::{HeadWaves, first_arrival};
 use seis_core::units::in_m;
 
 pub use seis_core::ray::layered::Scratch as RayScratch;
@@ -190,14 +190,7 @@ impl LayeredModel {
         // Head waves from below only: the original puts receivers at or
         // above the top of the model (PORTING.md, *Station elevation*), so
         // no layer lies above both ends.
-        let Arrival {
-            time,
-            p,
-            velocity: vsrc,
-            cos: cos_src,
-            up,
-            refracted,
-        } = first_arrival(
+        let arrival = first_arrival(
             &self.top,
             v,
             source[2],
@@ -207,39 +200,28 @@ impl LayeredModel {
             scratch,
         );
 
-        let (dtdx, dtdy) = if delta > 0.0 {
-            (-p * ex / delta, -p * ny / delta)
-        } else {
-            (0.0, 0.0)
+        let [dtdx, dtdy, dtdz] = arrival.gradient(ex, ny, delta);
+        let ray = Ray {
+            time: arrival.time,
+            dtdx,
+            dtdy,
+            dtdz,
+            takeoff: f64::NAN,
+            azimuth: f64::NAN,
+            refracted: arrival.refracted,
         };
-        let eta = cos_src / vsrc;
-        let dtdz = if up { eta } else { -eta };
         if !angles {
-            return Ray {
-                time,
-                dtdx,
-                dtdy,
-                dtdz,
-                takeoff: f64::NAN,
-                azimuth: f64::NAN,
-                refracted,
-            };
+            return ray;
         }
-        let ang = (p * vsrc).atan2(cos_src).to_degrees();
-        let takeoff = if up { 180.0 - ang } else { ang };
         let azimuth = if delta > 0.0 {
             ex.atan2(ny).to_degrees().rem_euclid(360.0)
         } else {
             0.0
         };
         Ray {
-            time,
-            dtdx,
-            dtdy,
-            dtdz,
-            takeoff,
+            takeoff: arrival.takeoff(),
             azimuth,
-            refracted,
+            ..ray
         }
     }
 }

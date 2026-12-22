@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from catalog_helpers import sample
+from catalog_helpers import sample, sequences
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
@@ -33,6 +33,40 @@ def test_magnitudes_are_read_without_a_copy(name):
     np.testing.assert_equal(getattr(_catalog, name)(strided, *CALLS[name]), out)
 
 
+#: The functions of declustering, with their arguments after the magnitudes.
+DECLUSTER = {
+    "decluster_windows": {},
+    "decluster_links": {"completeness_magnitude": 2.0},
+    "decluster_nearest_neighbors": {"threshold": 1e-5},
+}
+
+
+def event_arrays(name: str) -> dict[str, np.ndarray]:
+    """The columns that a function of declustering takes."""
+    table, _ = sequences(1, 50)
+    names = ["latitude", "longitude", "magnitude"]
+    names += ["depth"] if name == "decluster_links" else []
+    time = table["time"].to_numpy().astype("datetime64[us]").astype(np.float64) / 1e6
+    return {"time": time} | {k: table[k].to_numpy(np.float64, copy=True) for k in names}
+
+
+@pytest.mark.parametrize("name", DECLUSTER)
+def test_events_are_read_without_a_copy(name):
+    function, given = getattr(_catalog, name), event_arrays(name)
+    out = function(**given, **DECLUSTER[name], _debug_input_addresses=True)
+    assert out.pop("_input_addresses") == {
+        k: v.__array_interface__["data"][0] for k, v in given.items()
+    }
+    for key, column in out.items():
+        if not key.startswith("threshold"):  # (these are no columns)
+            assert len(column) == len(given["time"]), key
+            assert column.flags.owndata is False and column.base is not None, key
+    strided = {k: np.repeat(v, 2)[::2] for k, v in given.items()}
+    np.testing.assert_equal(function(**strided, **DECLUSTER[name]), out)
+    with pytest.raises(ValueError, match="latitude: must have length"):
+        function(**given | {"latitude": given["latitude"][:-1]}, **DECLUSTER[name])
+
+
 def test_keywords():
     assert _catalog.check_params(magnitude_bin=0.2, min_difference=0.4) is None
     with pytest.raises(TypeError, match="unexpected keyword argument 'mc'"):
@@ -43,6 +77,11 @@ def test_keywords():
         _catalog.check_params(stability_range=-1.0)
     with pytest.raises((TypeError, ValueError), match="magnitudes"):
         _catalog.b_value(np.arange(3), 1.0)
+    assert _catalog.check_decluster_params(tau_min=1.0, threshold=1e-4) is None
+    with pytest.raises(TypeError, match="unexpected keyword argument 'xmeff'"):
+        _catalog.check_decluster_params(xmeff=1.5)
+    with pytest.raises(ValueError, match=r"^radius_factor: expected a number"):
+        _catalog.check_decluster_params(radius_factor="10")
 
 
 @settings(deadline=None)
@@ -72,7 +111,7 @@ def test_fuzz_never_crashes(magnitudes, name, magnitude_bin):
 
 SCRIPT = """
 import pickle, sys
-from catalog_helpers import sample
+from catalog_helpers import sample, sequences
 import numpy as np
 from seis import catalog
 m = sample(np.random.default_rng(1), 50_000)
@@ -81,6 +120,14 @@ out = [
     catalog.b_positive_arrays(m),
     catalog.completeness_magnitude_arrays(m, "b_value_stability"),
 ]
+events = {"events": sequences(1)[0]}
+for table in (
+    catalog.decluster_windows(events),
+    catalog.decluster_links(events, 2.0),
+    catalog.decluster_nearest_neighbors(events),
+):
+    table = table.fillna({"parent_event_id": ""})
+    out.append({k: table[k].to_numpy() for k in table} | table.attrs)
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 

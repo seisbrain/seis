@@ -791,7 +791,27 @@ def _check_catalog(data: _Data) -> str:
     _expect(abs(b - 1.0) < 0.01, f"b {b:.3f}, not 1")
     plus = catalog.b_positive({"events": events})["b_value"]
     _expect(abs(plus - 1.0) < 0.1, f"b-positive {plus:.3f}, not 1")
-    return f"complete from {mc}, b {b:.3f} and {plus:.3f} (truth 1)"
+
+    # A main shock, two aftershocks, an event far away, and one after two years.
+    days = pd.to_timedelta([0.0, 0.5, 1.2, 1.3, 800.0], "D")
+    events = pd.DataFrame(
+        {
+            "event_id": [f"event {i}" for i in range(5)],
+            "time": pd.Timestamp("2024-01-01") + days,
+            "latitude": [35.0, 35.01, 35.0, 37.0, 35.2],
+            "longitude": -117.0,
+            "magnitude": [5.5, 3.0, 2.5, 3.5, 3.0],
+        }
+    )
+    source = {"events": events}
+    for name, found in {
+        "windows": catalog.decluster_windows(source),
+        "links": catalog.decluster_links(source, 2.0),
+        "neighbours": catalog.decluster_nearest_neighbors(source, threshold=1e-5),
+    }.items():
+        clusters = found["cluster_id"].tolist()
+        _expect(clusters == [0, 0, 0, 1, 2], f"clusters by {name}: {clusters}")
+    return f"complete from {mc}, b {b:.3f} and {plus:.3f} (truth 1), 3 clusters"
 
 
 #: The checks in the order of the documentation's tasks.

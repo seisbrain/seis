@@ -562,8 +562,19 @@ def test_origin_time_corrections_match(noisy, tmp_path):
         **BOTH,
         **kw,
     )
-    # Measured 0.53 m horizontally, 0.69 m in depth, errors within 0.53%.
-    compare(ours, theirs, h_max=0.7, z_max=1.6, err_max=0.0069)
+    # Measured 0.55 m horizontally against hypoDD built in double precision.
+    # The usual build is in single precision: its epicenters lie on steps of
+    # 0.65 m in longitude and 0.42 m in latitude, and the compiler decides
+    # which way they round. Half a step of each on top is an allowance that
+    # held for the 12 builds tried, not a bound (PORTING.md, Validation).
+    # 0.69 m in depth, errors within 0.53%.
+    origin = noisy.catalog[0].preferred_origin()
+    half_lat = np.spacing(np.float32(abs(origin.latitude))) / 2
+    half_lon = np.spacing(np.float32(abs(origin.longitude))) / 2
+    rounding = 111195.0 * np.hypot(
+        half_lat, half_lon * np.cos(np.radians(origin.latitude))
+    )
+    compare(ours, theirs, h_max=0.55 + rounding, z_max=1.6, err_max=0.0069)
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
     written = io.read_dt_cc(tmp_path / "dt.cc", events=events, stations=stations)

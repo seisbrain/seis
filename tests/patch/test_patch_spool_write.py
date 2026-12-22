@@ -14,7 +14,7 @@ from patch_helpers import START, make_patch
 
 import seis
 import seis.warnings as sw
-from seis._patch import _memory, _write
+from seis._patch import _memory
 from seis.core import _progress
 
 
@@ -133,9 +133,9 @@ class TestFolder:
     def test_a_name_taken_meanwhile(self, tmp_path, monkeypatch):
         """By another program, after the names were compared with the folder."""
         taken = tmp_path / "A"
-        batches = _write._batches
+        batches = _memory.batches
         monkeypatch.setattr(
-            _write, "_batches", lambda n: taken.write_text("x") and batches(n)
+            _memory, "batches", lambda n: taken.write_text("x") and batches(n)
         )
         with pytest.raises(FileExistsError, match="A is there"):
             write([trace("A")], tmp_path, "{station}")
@@ -291,12 +291,12 @@ class TestFolder:
 def test_batches_fit_the_memory(monkeypatch):
     """As many as there is room for, and one that has none by itself."""
     sizes = [40, 40, 40, 500, 10, 95, 1]
-    monkeypatch.setattr(_write, "free_memory", lambda: 200)
-    batches = [list(batch) for batch in _write._batches(sizes)]
+    monkeypatch.setattr(_memory, "free_memory", lambda: 200)
+    batches = [list(batch) for batch in _memory.batches(sizes)]
     assert batches == [[0, 1], [2], [3], [4], [5, 6]]
-    monkeypatch.setattr(_write, "free_memory", lambda: None)
-    monkeypatch.setattr(_write.os, "cpu_count", lambda: 1)
-    assert list(_write._batches(sizes)) == [range(4), range(4, 7)]
+    monkeypatch.setattr(_memory, "free_memory", lambda: None)
+    monkeypatch.setattr(_memory.os, "cpu_count", lambda: 1)
+    assert list(_memory.batches(sizes)) == [range(4), range(4, 7)]
 
 
 class TestLoad:
@@ -317,7 +317,7 @@ class TestLoad:
     def test_more_than_the_memory(self, tmp_path, monkeypatch):
         write([trace("A")], tmp_path, "{station}")
         files = seis.spool(tmp_path / "A")
-        monkeypatch.setattr(_write, "free_memory", lambda: 100)
+        monkeypatch.setattr(_memory, "free_memory", lambda: 100)
         for obj in (files, files[0]):
             with pytest.raises(MemoryError, match=r"take 0\.0 GB and 0\.0 GB"):
                 obj.load()
@@ -326,10 +326,10 @@ class TestLoad:
         few = files.demean().select(time=(0, 2), samples=True)
         with pytest.raises(MemoryError):
             few.load()
-        monkeypatch.setattr(_write, "free_memory", lambda: 5000)
+        monkeypatch.setattr(_memory, "free_memory", lambda: 5000)
         assert few.load()[0].shape == (1, 2)
 
-        monkeypatch.setattr(_write, "free_memory", lambda: None)
+        monkeypatch.setattr(_memory, "free_memory", lambda: None)
         assert files.load()[0]._raw.is_loaded
 
 

@@ -1,11 +1,12 @@
 """
-`seis.catalog` against SeismoStats 1.0.1, which runs in its own environment
-(``SEIS_SEISMOSTATS_PYTHON``, ``tests/catalog/catalog_helpers.py``).
+`seis.catalog` against other programs, which run in environments of their own
+(``tests/catalog/catalog_helpers.py``).
 
-The b-values and the numbers of events agree to rounding (1e-12). Three
-results differ by design, each by a known amount (the reasons are in
-``crates/seis-catalog/PORTING.md``), and agree to rounding once it is taken
-off:
+**Completeness and b-values** against SeismoStats 1.0.1
+(``SEIS_SEISMOSTATS_PYTHON``). The b-values and the numbers of events agree to
+rounding (1e-12). Three results differ by design, each by a known amount (the
+reasons are in ``crates/seis-catalog/PORTING.md``), and agree to rounding once
+it is taken off:
 
 * the uncertainty: SeismoStats uses Shi and Bolt's formula for continuous
   magnitudes on binned ones too, which is smaller by ``(u / sinh u)^2``,
@@ -14,18 +15,37 @@ off:
   is ``b magnitude_bin / 2`` larger;
 * the mean b-value at the few cutoffs where rounding makes SeismoStats sum
   one cutoff more than it divides by: that one is added to seis's mean.
+
+**Declustering** against CLUSTER2000 (links), which
+``scripts/build_reference.sh`` builds, and bruces 0.5.0 (windows and nearest
+neighbours) with scikit-learn (the threshold) (``SEIS_BRUCES_PYTHON``). Both
+take distances on the ellipsoid, up to 0.7 % off those of seis's sphere, and
+CLUSTER2000 adds 11 m to the reach of an event that is in no cluster, up to
+2.5 % of it at a radius factor of 10. Clusters are compared in the catalogs
+where seis finds the same ones with all distances changed by as much.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
-from catalog_helpers import LN10, rounded, sample, seismostats
-from shared import SEISMOSTATS, requires_reference
+from catalog_helpers import (
+    LN10,
+    bruces,
+    cluster2000,
+    rounded,
+    sample,
+    seismostats,
+    sequences,
+)
+from shared import BRUCES, SEISMOSTATS, requires_reference
 
 from seis import catalog
 
-pytestmark = requires_reference(SEISMOSTATS)
+DAY = 86400.0
+#: What is built into CLUSTER2000, but for its radius factor.
+CLUSTER2000 = {"tau_min": 2 * DAY, "tau_max": 10 * DAY, "p": 0.99, "xk": 0.5}
 
 
 def cases():
@@ -55,6 +75,7 @@ def results():
     return list(zip(both, seismostats(both), strict=True))
 
 
+@requires_reference(SEISMOSTATS)
 def test_b_value(results):
     for case, other in results:
         m, bin_, b = case["magnitudes"], case["magnitude_bin"], other["b"]
@@ -69,6 +90,7 @@ def test_b_value(results):
         assert fit["a_value"] == pytest.approx(other["a"] - b * bin_ / 2, abs=1e-9)
 
 
+@requires_reference(SEISMOSTATS)
 def test_b_positive(results):
     for case, other in results:
         m, bin_, b = case["magnitudes"], case["magnitude_bin"], other["plus"]
@@ -87,6 +109,7 @@ def test_b_positive(results):
         )
 
 
+@requires_reference(SEISMOSTATS)
 def test_completeness_magnitude(results):
     compared = dict.fromkeys((0.01, 0.1, 0.2), 0)
     for case, other in results:
@@ -111,3 +134,133 @@ def test_completeness_magnitude(results):
             assert theirs == pytest.approx(instability, rel=1e-6, abs=1e-9)
             compared[bin_] += 1
     assert compared == {0.01: 2002, 0.1: 190, 0.2: 102}
+
+
+def small_catalog(seed: int) -> pd.DataFrame:
+    """Sequences within 60 km and 300 days of 1987, in the units that
+    CLUSTER2000 reads, with no two magnitudes the same."""
+    rng = np.random.default_rng(seed)
+    n, n_main = 60, 25
+    of = np.concatenate([np.arange(n_main), rng.integers(0, n_main, n - n_main)])
+    after = np.arange(n) >= n_main
+    magnitude = 1.5 + rng.permutation(400)[:n] / 100
+    # Aftershocks (and foreshocks, one in five) within 5 minutes to 20 days
+    # and 14 source radii.
+    wait = 5 * 6000 ** rng.random(n) * np.where(rng.random(n) < 0.8, 1, -1)
+    size = 0.011 * 10 ** (0.4 * magnitude[of]) * rng.uniform(0, 14, n)
+    angle = rng.uniform(0, 2 * np.pi, n)
+    minute = rng.uniform(30, 330, n_main)[of] * 1440 + after * wait
+    north = rng.uniform(0, 60, n_main)[of] + after * size * np.cos(angle)
+    east = rng.uniform(0, 60, n_main)[of] + after * size * np.sin(angle)
+    depth = rng.uniform(4, 12, n_main)[of] + after * size * rng.uniform(-0.3, 0.3, n)
+    events = pd.DataFrame(
+        {
+            "event_id": [f"event {i}" for i in range(n)],
+            "time": pd.Timestamp("1987-01-01") + pd.to_timedelta(minute.round(), "min"),
+            "latitude": ((35 + north / 111) * 6000).round() / 6000,
+            "longitude": ((-118 + east / 90) * 6000).round() / 6000,
+            "depth": 10 * (100 * np.abs(depth)).round(),
+            "magnitude": magnitude.round(2),
+        }
+    )
+    return events.sort_values("time", kind="stable", ignore_index=True)
+
+
+def stretched(events: pd.DataFrame, factor: float) -> pd.DataFrame:
+    """The events with every distance between them ``factor`` times as long."""
+    space = ["latitude", "longitude", "depth"]
+    middle = events[space].mean()
+    return events.assign(**(middle + factor * (events[space] - middle)))
+
+
+def together(cluster) -> np.ndarray:
+    """Whether each two events are of one cluster."""
+    cluster = np.asarray(cluster)
+    return cluster[:, None] == cluster
+
+
+@requires_reference("cluster2000x")
+@pytest.mark.parametrize("radius_factor", (3, 10, 20))
+def test_links(radius_factor):
+    def links(events):
+        found = catalog.decluster_links(
+            {"events": events}, 1.5, radius_factor=radius_factor, **CLUSTER2000
+        )
+        return together(found["cluster_id"])
+
+    least = 0.99 - 0.25 / radius_factor
+    n_compared = n_linked = 0
+    for seed in range(200):
+        events = small_catalog(seed)
+        ours = links(events)
+        if any((links(stretched(events, f)) != ours).any() for f in (least, 1.01)):
+            continue
+        reference = cluster2000(events, radius_factor)
+        # An event in no cluster has the number 0: a cluster of its own here.
+        alone = reference == 0
+        reference = np.where(alone, -1 - np.arange(len(events)), reference)
+        np.testing.assert_array_equal(together(reference), ours, err_msg=f"{seed}")
+        n_compared += 1
+        n_linked += np.count_nonzero(~alone)
+    assert n_compared >= 60 and n_linked >= 1000
+
+
+def in_a_window_of(table, larger, j: int) -> bool:
+    """Whether event ``j`` is in the window of one of the events ``larger``."""
+    i = table.loc[larger]
+    days = (table["time"][j] - i["time"]).dt.total_seconds() / DAY
+    north = (table["latitude"][j] - i["latitude"]) * 111.19
+    east = (table["longitude"][j] - i["longitude"]) * 111.19
+    away = np.hypot(north, east * np.cos(np.radians(i["latitude"])))
+    m = i["magnitude"]
+    near = away <= 10 ** (0.1238 * m + 0.983)
+    long = np.where(m < 6.5, 10 ** (0.5409 * m - 0.547), 10 ** (0.032 * m + 2.7389))
+    return bool(
+        (near & (days >= 0) & (days <= long) & (m > table["magnitude"][j])).any()
+    )
+
+
+@requires_reference(BRUCES)
+def test_windows_and_nearest_neighbors():
+    n_compared = n_others = 0
+    for seed in range(12):
+        table, _ = sequences(seed, 200)
+        # bruces takes one hemisphere, and not the antimeridian.
+        table["latitude"] += 35.0
+        table["longitude"] = (table["longitude"] + 60.0) % 360 - 180
+        d, b = ((1.6, 1.0), (1.4, 0.8), (2.0, 1.2))[seed % 3]
+        reference = bruces(table, d, b)
+
+        def mainshocks(events):
+            found = catalog.decluster_windows({"events": events})
+            return np.flatnonzero(found["is_mainshock"]).tolist()
+
+        ours = mainshocks(table)
+        if all(mainshocks(stretched(table, f)) == ours for f in (0.99, 1.01)):
+            theirs = reference["mainshocks"]
+            assert set(theirs) <= set(ours), seed
+            # bruces gives aftershocks windows too.
+            aftershocks = table.index.difference(ours)
+            for j in set(ours) - set(theirs):
+                assert in_a_window_of(table, aftershocks, j), (seed, j)
+                n_others += 1
+            n_compared += 1
+
+        found = catalog.decluster_nearest_neighbors(
+            {"events": table}, fractal_dimension=d, b_value=b
+        )
+        assert found.attrs["threshold"] == pytest.approx(
+            reference["threshold"], rel=0.02
+        )
+        time, distance = (
+            np.array(reference[k])[1:] for k in ("rescaled_time", "rescaled_distance")
+        )
+        # Its years are those of the calendar: of 365 or 366 days, not 365.25.
+        eta = found["nearest_neighbor_distance"].to_numpy()[1:]
+        np.testing.assert_allclose(eta, time * distance, rtol=0.007 * d + 0.003)
+        # Few parents differ, where two are at nearly the same distance.
+        same = np.abs(found["rescaled_time"].to_numpy()[1:] / time - 1) < 0.003
+        assert np.mean(same) > 0.99
+        near = found["rescaled_distance"].to_numpy()[1:][same]
+        np.testing.assert_allclose(near, distance[same], rtol=0.007 * d)
+    assert n_compared >= 6 and n_others <= 3

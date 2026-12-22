@@ -12,7 +12,7 @@ from string import Formatter
 
 import numpy as np
 
-from seis._patch._memory import free_memory
+from seis._patch import _memory
 from seis._seis import patch as _bindings
 
 #: The name of a file that is given none, before the extension of its format.
@@ -25,9 +25,6 @@ _TIME = "%Y-%m-%dT%H-%M-%S"
 #: What codes and attrs do not bring into a name: separators of folders and
 #: what some system refuses.
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
-
-#: The samples that are computed at once fill this part of the free memory.
-_ROOM = 0.5
 
 
 class _Fields(Formatter):
@@ -113,23 +110,6 @@ def _apart(names: Iterator[str], extension: str) -> Iterator[str]:
         yield out
 
 
-def _batches(sizes: list[int]) -> Iterator[range]:
-    """Runs of patches that are computed at once: as many as the free
-    memory has room for, and few enough to stop between them."""
-    first = 0
-    while first < len(sizes):
-        free = free_memory()
-        room = float("inf") if free is None else free * _ROOM
-        stop, held = first, 0
-        while stop < len(sizes) and stop - first < 4 * (os.cpu_count() or 1):
-            held += sizes[stop]
-            if held > room and stop > first:
-                break
-            stop += 1
-        yield range(first, stop)
-        first = stop
-
-
 def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
     """Each patch to a file of its own (`seis.Spool.write()`)."""
     from seis.core import _warn  # (it imports pandas)
@@ -169,7 +149,7 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
     paths = iter(paths)
     jobs = [(k, [next(paths) for _ in range(n)]) for k, n in files]
     with Progress(len(jobs), "patches done") as progress:
-        for batch in _batches(list(sizes.values())):
+        for batch in _memory.batches(list(sizes.values())):
             now = jobs[batch.start : batch.stop]
             errors = spool._raw.write_each(now, writer)
             failed += [(k, e) for (k, _), e in zip(now, errors, strict=True) if e]
@@ -185,33 +165,6 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
         [str(_bindings.of_patch(k, error)) for k, error in failed],
         noun="patch(es)",
     )
-
-
-def load(spool) -> _bindings.Spool:
-    """The samples of each patch in memory (`seis.Spool.load()`)."""
-    patches = list(spool)
-    fitting(patches, "the patches")
-    held = []
-    for batch in _batches([patch._raw.working_bytes for patch in patches]):
-        held += spool._raw.load(list(batch))
-    return spool._raw.holding(held)
-
-
-def fitting(patches: list, what: str) -> None:
-    """Refuse to hold the samples of these patches where the free memory is
-    less than they take, with the largest step that makes one."""
-    size = work = 0
-    for patch in patches:
-        if not patch._raw.is_loaded:
-            own = patch.size * patch.dtype.itemsize
-            size, work = size + own, max(work, patch._raw.working_bytes - own)
-    size += work
-    free = free_memory()
-    if free is not None and size > free:
-        raise MemoryError(
-            f"load: the samples take {size / 1e9:.1f} GB and {free / 1e9:.1f} GB of "
-            f"memory are free; use {what} one at a time, or write them to files"
-        )
 
 
 def _channels(patch) -> list:

@@ -2,7 +2,7 @@
 title: "Catalog statistics"
 ---
 
-`seis.catalog` computes statistics of a whole catalog: the magnitude from which it is complete, and the slope (b-value) and level (a-value) of its Gutenberg-Richter law, $\log_{10} N(M) = a - b M$ for the number $N(M)$ of events of magnitude $M$ or larger.
+`seis.catalog` computes statistics of a whole catalog: the magnitude from which it is complete, and the slope (b-value) and level (a-value) of its Gutenberg-Richter law, $\log_{10} N(M) = a - b M$ for the number $N(M)$ of events of magnitude $M$ or larger. It also finds main shocks and their aftershocks ([declustering](#declustering)).
 
 Background, method and validation: [About catalog statistics](../about/catalog.qmd).
 
@@ -14,6 +14,7 @@ Background, method and validation: [About catalog statistics](../about/catalog.q
 | the b-value and a-value of the events above it | `catalog.b_value` | a dict |
 | the b-value where completeness changes with time | `catalog.b_positive` | a dict |
 | any of these from a numpy array of magnitudes | the same name with `_arrays` | the same; for the completeness magnitude, a dict with the values at every cutoff |
+| the main shocks and their aftershocks | `catalog.decluster_nearest_neighbors`, `catalog.decluster_links` or `catalog.decluster_windows` | a table with a row per event |
 
 Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `magnitude`). For a column of magnitudes alone, use the `_arrays` forms: `catalog.b_value_arrays(df["magnitude"], mc)`. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
 
@@ -148,3 +149,101 @@ Magnitudes are grouped into bins of `magnitude_bin` (default 0.1), centred on it
 ## Number of events
 
 The uncertainty of b is about $b / \sqrt{n}$ for $n$ events: 0.1 for 100 events of b = 1. Below about 50 events, b is also too large on average, by about $b / n$. Fewer than two events, or events of only one magnitude, raise `ValueError`.
+
+## Main shocks and aftershocks {#declustering}
+
+Studies of the background seismicity, such as hazard, need a catalog without aftershocks. Three functions divide a catalog into clusters:
+
+| Call | An event is of a cluster if it is | Foreshocks | You choose |
+|---|---|---|---|
+| `catalog.decluster_windows` | after a larger event, within a distance and a time that grow with the larger one's magnitude | stay main shocks | nothing |
+| `catalog.decluster_links` | near an event of the cluster and soon after it | are of the cluster | the completeness magnitude, and five settings with defaults for California |
+| `catalog.decluster_nearest_neighbors` | close to an earlier event in distance, time and magnitude taken together | are of the cluster | the b-value and the fractal dimension; it finds its threshold itself |
+
+Each takes the same catalogs as the functions above, and returns a table with a row for each event that has a magnitude, a time and an epicentre: its cluster (`cluster_id`), and whether it is the main shock, the largest event of the cluster (`is_mainshock`). The events with `is_mainshock` are the declustered catalog; an event on its own is a cluster of one. A warning names the other events, and `tables.select()` below leaves them out too.
+
+A synthetic catalog of 400 main shocks and the aftershocks of the larger ones:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: example data"
+rng = np.random.default_rng(4)
+main = pd.DataFrame(
+    {
+        "day": rng.uniform(0, 3650, 400),
+        "north": rng.uniform(-150, 150, 400),  # km
+        "east": rng.uniform(-150, 150, 400),
+        "magnitude": 2.0 + rng.exponential(1 / np.log(10), 400),
+    }
+)
+after = main.loc[main.index.repeat(rng.poisson(0.5 * 10 ** (main["magnitude"] - 2.5)))]
+n = len(after)
+distance = 0.02 * 10 ** (0.45 * after["magnitude"]) * rng.exponential(1.0, n)
+angle = rng.uniform(0, 2 * np.pi, n)
+after = pd.DataFrame(
+    {
+        "day": after["day"] + 0.01 * 3000 ** rng.uniform(0, 1, n),  # for 30 days
+        "north": after["north"] + distance * np.sin(angle),
+        "east": after["east"] + distance * np.cos(angle),
+        "magnitude": 2.0 + (after["magnitude"] - 2.0) * rng.uniform(0, 0.8, n),
+    }
+)
+rows = pd.concat([main, after]).sort_values("day", ignore_index=True)
+sequences = pd.DataFrame(
+    {
+        "event_id": [f"event {i}" for i in rows.index],
+        "time": pd.Timestamp("2010-01-01") + pd.to_timedelta(rows["day"], "D"),
+        "latitude": 35.0 + rows["north"] / 111.0,
+        "longitude": -117.0 + rows["east"] / 91.0,
+        "depth": 8000.0,
+        "magnitude": rows["magnitude"].round(2),
+    }
+)
+```
+
+```{python}
+from seis import core
+
+tables = core.to_tables({"events": sequences})
+clusters = catalog.decluster_nearest_neighbors(tables)
+mainshocks = tables.select(clusters.query("is_mainshock")["event_id"])
+print(len(tables.events), "events,", len(mainshocks.events), "main shocks")
+clusters.iloc[:, :5].head()
+```
+
+The threshold of the nearest neighbours means something only if their distances have two peaks, one of aftershocks and one of independent events. Always look at them:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "Left: the cumulative number of events against time rises in steps at the larger sequences, and that of the main shocks more evenly. Right: the histogram of the nearest-neighbour distance on a log scale has two separate peaks, with the threshold in the gap between them."
+from matplotlib.dates import YearLocator
+
+fig, (left, right) = plt.subplots(1, 2, figsize=(8, 3.3), layout="constrained")
+for shown, colour, label in [(tables, "0.6", "all events"), (mainshocks, "C0", "main shocks")]:
+    time = shown.origins["time"].sort_values()
+    left.step(time, np.arange(1, len(time) + 1), color=colour, where="post", label=label)
+left.xaxis.set_major_locator(YearLocator(3))
+left.set(ylabel="Number of events")
+left.legend()
+distance = np.log10(clusters["nearest_neighbor_distance"])
+right.hist(distance, bins=40, color="C0", edgecolor="w", lw=0.5)
+right.axvline(np.log10(clusters.attrs["threshold"]), color="k", lw=0.8, ls=":")
+right.set(xlabel=r"$\log_{10}$ nearest-neighbour distance", ylabel="Number of events")
+plt.show()
+```
+
+If there is one peak only, the function gives a `PoorFitWarning`, or raises `ValueError` if it finds no threshold at all: give a published `threshold` for the region, or use another method. Do not rely on this in a catalog of fewer than about 300 events, where two peaks can come by chance.
+
+No method knows which events are aftershocks, and they do not agree. Compare the results of more than one:
+
+```{python}
+for name, found in {
+    "windows": catalog.decluster_windows(tables),
+    "links": catalog.decluster_links(tables, 2.0),
+    "nearest neighbours": clusters,
+}.items():
+    print(f"{name:18} {found['is_mainshock'].sum()} main shocks")
+```
+
+Here the truth is 400. Links find the fewest aftershocks: they look at most 10 days ahead (`tau_max`), and these sequences last 30. Windows are large, 40 km and 144 days for a magnitude 5, and where independent events are dense, many of them are inside one and count as aftershocks too.

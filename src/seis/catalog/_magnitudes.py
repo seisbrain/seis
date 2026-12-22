@@ -55,7 +55,8 @@ def _skip(what: str, events) -> None:
     _warn.warn_events(EventSkippedWarning, f"left out events {what}", events)
 
 
-def _array(magnitudes) -> np.ndarray:
+def _array(magnitudes):
+    """``magnitudes`` as a 1-D array of floats; masked ones become NaN."""
     return as_1d(unmasked(magnitudes), np.float64, "magnitudes")
 
 

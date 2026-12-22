@@ -76,6 +76,7 @@ user_guide:
       - basics.qmd
       - workflow.qmd
       - check_picks.qmd
+  # programs.py writes the guides from docs/programs.toml
   - section: Waveforms
     contents:
       - waveform.qmd
@@ -123,6 +124,7 @@ user_guide:
       - greens.qmd
       - qseis.qmd
       - hspec96.qmd
+  # programs.py: end
   - section: Reference
     contents:
       - cli.qmd
@@ -146,6 +148,7 @@ sections:
           - seis.qmd
           - conventions.qmd
           - shared_methods.qmd
+      # programs.py writes the about pages from docs/programs.toml
       - section: Waveforms
         contents:
           - waveform.qmd
@@ -190,6 +193,7 @@ sections:
           - greens.qmd
           - qseis.qmd
           - hspec96.qmd
+      # programs.py: end
   # Case Studies: seis on real data, embedded from the case-studies site
   # (https://seisbrain.github.io/seis_studies/). The pages are generated
   # from _studies.json by docs/case_studies/_refresh.py; do not edit them.

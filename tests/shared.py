@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import textwrap
+import tomllib
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +36,18 @@ from seis import examples
 from seis.core import _lanes
 from seis.test.reference._programs import PROGRAMS, available_programs
 from seis.test.reference.pyocto import VERSION as PYOCTO_VERSION
+
+
+def programs() -> dict[str, dict]:
+    """The entries of ``docs/programs.toml``, the one list of the programs."""
+    path = Path(__file__).resolve().parents[1] / "docs" / "programs.toml"
+    if not path.is_file():
+        pytest.skip(
+            f"{path} is not here (the tests run outside the repository)",
+            allow_module_level=True,
+        )
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
 
 # --------------------------------------------------------------------------
 # environment switches, oracles and markers

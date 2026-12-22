@@ -6,13 +6,13 @@ A `Store` holds displacement for a step source in blocks of basis
 traces (``ZSS RSS TSS ZDS RDS TDS ZDD RDD ZEX REX`` for moment tensors,
 ``ZVF RVF ZHF RHF THF`` for forces) on a grid of source depth, receiver
 depth and distance, with a block index and a manifest. An engine computes
-one (`seis.greens.wholespace` is the exact whole space,
-`seis.greens.qseis` the reflectivity method for layered media);
-`seis.io.write_greens()` and `seis.io.read_greens()` keep it as a zarr
-store. `seismograms()` turns a store into synthetic seismograms for
-sources (`source()`, or the events of a catalog) at stations, and
-`basis_seismograms()` gives the design matrix of a moment-tensor
-inversion.
+one: `seis.greens.wholespace` the exact whole space, `seis.greens.qseis`
+(the reflectivity method) and `seis.greens.hspec96` (wavenumber
+integration) layered media. `seis.io.write_greens()` and
+`seis.io.read_greens()` keep it as a zarr store. `seismograms()` turns a
+store into synthetic seismograms for sources (`source()`, or the events of
+a catalog) at stations, and `basis_seismograms()` gives the design matrix
+of a moment-tensor inversion.
 
 The conventions (``seis-greens-1``): SI units (m, s, N·m, N), Z up, R
 away from the source, T 90° clockwise from R seen from above (ObsPy's

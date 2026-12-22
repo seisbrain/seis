@@ -19,7 +19,7 @@ depend on the number of threads.
 deep-learning pickers PhaseNet (Zhu & Beroza, 2019) and EQTransformer
 (Mousavi et al., 2020) with SeisBench's pretrained weights (Woollam et al.,
 2022), without PyTorch, as SeisBench does; `weights` downloads and
-describes the weights.
+describes the weights. `seis.pick.seisbench` runs SeisBench's own models.
 """
 
 from seis import _lazy

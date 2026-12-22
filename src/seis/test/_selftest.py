@@ -936,16 +936,11 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     A quick check of an installation, in a few seconds, without the test
     suite: each check runs one program on the example data
     (`seis.examples`) or ObsPy's example waveforms, through the public
-    API, and compares the result with the known truth or with ObsPy:
-    waveform processing and response removal, cross-correlation
-    differential times, `seis.waveform.trim_to` and
-    `seis.waveform.cluster`, dv/v, `seis.io` round trips, the pickers and
-    polarities, SeisBench's conversions (skipped without SeisBench), TauP,
-    surface-wave dispersion, Octo, REAL, Hypoinverse, NonLinLoc,
-    GrowClust, HypoDD, HASH, ISOLA (on hspec96's Green's functions), SATSI,
-    source spectra and magnitudes, and catalog statistics. The
-    deep-learning pickers are not run, as their weights are downloaded:
-    nothing is downloaded here, and no original program runs.
+    API, and compares the result with the known truth or with ObsPy. The
+    result lists the checks. That of SeisBench's conversions is skipped
+    without SeisBench, and the deep-learning pickers are not run, as their
+    weights are downloaded: nothing is downloaded here, and no original
+    program runs.
 
     A failed check does not stop the others and raises nothing: it is
     reported with its error. The full test suite is not installed with

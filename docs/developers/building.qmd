@@ -52,6 +52,7 @@ The Benchmarks pages draw from the timings in `docs/benchmarks/data`; building n
 | `tests/<program>`, `tests/core` | Python tests; `tests/oracle_tests` the tests against the originals |
 | `fuzz/<program>` | a cargo-fuzz crate per program |
 | `vendor/` | the original programs' sources, built only by `scripts/build_reference.sh` for the oracle tests |
+| `docs/programs.toml` | the one list of the programs: what each is based on, and its crate, package, pages and checks. `scripts/programs.py` writes the lists of this site from it |
 | `docs/` | this site: `user_guide/`, `about/`, `benchmarks/` (with the timings in `data/` and the plotting helpers in `_plots.py`), `developers/` and `great-docs.yml` |
 
 : Repository layout {tbl-colwidths="[30,70]"}

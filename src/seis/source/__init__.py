@@ -16,6 +16,10 @@ magnitudes from Wood-Anderson amplitudes (`wood_anderson()`,
 (`decompose_moment_tensor()`). The spectral method follows SourceSpec (Satriano,
 2025). Every quantity is in SI base units.
 
+`seis.source.hash` (``hash``) gives focal mechanisms, `seis.source.isola`
+(``isola``) moment tensors, and `seis.source.satsi` (``satsi``) the stress
+behind a group of mechanisms.
+
 ```python
 from seis import source
 ```

@@ -26,13 +26,15 @@ The tables, models and helpers shared by every task.
 
 Differential times are in `seis.locate`
 (`seis.locate.catalog_differential_times()`).
+
+Only what the API reference lists is stable. The rest of these modules serves
+the programs of seis and changes with them.
 """
 
 from seis.core.stations import channel_table, station_table
 from seis.core.tables import (
     EventTables,
     concat_tables,
-    output_results,
     to_catalog,
     to_obspy,
     to_pydantic,
@@ -43,7 +45,6 @@ __all__ = [
     "EventTables",
     "channel_table",
     "concat_tables",
-    "output_results",
     "station_table",
     "to_catalog",
     "to_obspy",

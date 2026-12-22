@@ -145,8 +145,8 @@ print(back.attrs["grid_type"], back.shape, sio.detect_format(folder / "layer.P.m
 ```{python}
 from seis import examples
 
-catalog = examples.make_synthetic(n_events=3).catalog
-sio.write_events(catalog, folder / "catalog.xml")
+cat = examples.make_synthetic(n_events=3).catalog
+sio.write_events(cat, folder / "catalog.xml")
 tables = sio.read_events(folder / "catalog.xml")
 print(tables)
 ```
@@ -179,7 +179,7 @@ Both relocators use `dt - origin_time_correction`, once, and both programs' dt.c
 ```{python}
 from seis import locate
 
-dt = locate.catalog_differential_times(catalog, max_separation=50000.0)
+dt = locate.catalog_differential_times(cat, max_separation=50000.0)
 sio.write_differential_times(dt, folder / "dt.parquet")
 print(sio.read_differential_times(folder / "dt.parquet").equals(dt))
 ```
@@ -209,7 +209,7 @@ print(hypo.io.read_delays(text="STA1  NA  0.12\n")["station"].tolist())
 HypoDD's files hold integer event ids, and their writers raise `ValueError` for any other id (`"smi:local/..."`, `"007"`). `number_events` numbers the events and returns the mapping back:
 
 ```{python}
-numbered, mapping = sio.number_events(catalog)
+numbered, mapping = sio.number_events(cat)
 print(mapping)
 print(numbered.events["event_id"].tolist())
 ```

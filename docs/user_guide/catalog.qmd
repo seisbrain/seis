@@ -1,0 +1,150 @@
+---
+title: "Catalog statistics"
+---
+
+`seis.catalog` computes statistics of a whole catalog: the magnitude from which it is complete, and the slope (b-value) and level (a-value) of its Gutenberg-Richter law, $\log_{10} N(M) = a - b M$ for the number $N(M)$ of events of magnitude $M$ or larger.
+
+Background, method and validation: [About catalog statistics](../about/catalog.qmd).
+
+## Which function
+
+| You want | Call | It returns |
+|---|---|---|
+| the completeness magnitude | `catalog.completeness_magnitude` | a number |
+| the b-value and a-value of the events above it | `catalog.b_value` | a dict |
+| the b-value where completeness changes with time | `catalog.b_positive` | a dict |
+| any of these from a numpy array of magnitudes | the same name with `_arrays` | the same; for the completeness magnitude, a dict with the values at every cutoff |
+
+Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `magnitude`). For a column of magnitudes alone, use the `_arrays` forms: `catalog.b_value_arrays(df["magnitude"], mc)`. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
+
+::: {.callout-important}
+All magnitudes should be of one type. A catalog that mixes ML and Mw, or whose magnitude scale changed, can have a b-value that means nothing.
+:::
+
+## Completeness, b-value and a-value {#example}
+
+A synthetic catalog of b = 1, in which small events are missed more and more often below magnitude 1.2:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: example data"
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(1)
+magnitude = rng.exponential(1 / np.log(10), 40_000)  # b = 1, from 0
+found = rng.random(len(magnitude)) < 1 / (1 + np.exp(-(magnitude - 0.9) / 0.1))
+days = np.sort(rng.uniform(0, 365, len(magnitude)))
+every_event = pd.DataFrame(
+    {
+        "event_id": [f"event {i}" for i in range(len(magnitude))],
+        "time": pd.Timestamp("2024-01-01") + pd.to_timedelta(days, "D"),
+        "latitude": 35.0,
+        "longitude": -117.0,
+        "magnitude": magnitude.round(1),
+    }
+)
+events = every_event[found]
+```
+
+```{python}
+from seis import catalog
+
+mc = catalog.completeness_magnitude({"events": events})
+fit = catalog.b_value({"events": events}, mc)
+print(mc)
+fit
+```
+
+By default, the completeness magnitude is 0.2 above the magnitude with the most events. In most catalogs small events go missing gradually, as here, and the magnitude with the most events is too low. `correction=0` leaves out the 0.2, for a catalog that has every event from some magnitude on and few or none below it, such as one that was cut there. [Other methods](#completeness) are a check.
+
+`b_value_uncertainty` is one standard deviation. `a_value` is for the time and the region of the whole catalog: for a yearly one, subtract $\log_{10}$ of the number of years.
+
+Always look at the distribution. The law should follow the cumulative numbers from the completeness magnitude on:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "Cumulative and single-bin numbers of events against magnitude on a log scale; the fitted straight line follows the cumulative numbers from the completeness magnitude on, and lies above them below it."
+import matplotlib.pyplot as plt
+
+every = catalog.completeness_magnitude_arrays(events["magnitude"])
+m, n = every["cutoff"], every["n_events"]
+fig, ax = plt.subplots(figsize=(6, 3.5), layout="constrained")
+ax.semilogy(m, n, "o", ms=4, label="this magnitude or larger")
+ax.semilogy(m, n - np.append(n[1:], 0), "s", ms=3, color="0.6", label="this magnitude")
+edge = m - 0.05  # the lower edge of each bin
+ax.semilogy(m, 10 ** (fit["a_value"] - fit["b_value"] * edge), "C1", label=f"b = {fit['b_value']:.2f}")
+ax.axvline(mc, color="k", lw=0.8, ls=":")
+ax.set(xlabel="Magnitude", ylabel="Number of events", ylim=(0.7, None))
+ax.legend()
+plt.show()
+```
+
+## Choose the completeness magnitude {#completeness}
+
+| Method | The completeness magnitude is | Use it for |
+|---|---|---|
+| `"maximum_curvature"` (default) | the magnitude with the most events, plus `correction` (0.2) | any catalog, small ones too |
+| `"goodness_of_fit"` | the lowest cutoff where the law fits to `min_goodness` (95 %) | a check on the others; too low where small events go missing gradually, and often not reached with a few hundred events |
+| `"b_value_stability"` | the lowest cutoff whose b-value holds over the next `stability_range` (0.5) | large catalogs, more than about 1000 events |
+
+```{python}
+for method, options in [
+    ("maximum_curvature", {}),
+    ("maximum_curvature", {"correction": 0.0}),
+    ("goodness_of_fit", {}),
+    ("b_value_stability", {}),
+]:
+    mc = catalog.completeness_magnitude({"events": events}, method, **options)
+    fit = catalog.b_value({"events": events}, mc)
+    print(f"{method:18} {mc}  b = {fit['b_value']:.3f} +- {fit['b_value_uncertainty']:.3f}")
+```
+
+Too low a completeness magnitude makes b too small, by more than its uncertainty shows. If the methods disagree, raise the cutoff until b no longer changes. `completeness_magnitude_arrays` gives the b-value at every cutoff:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "The b-value against the cutoff magnitude with its uncertainty: it rises from about 0.3 at the smallest magnitudes to 1 at magnitude 1.2, and stays there with a growing uncertainty."
+b, error = every["b_value"], every["b_value_uncertainty"]
+shown = every["n_events"] >= 100
+fig, ax = plt.subplots(figsize=(6, 3), layout="constrained")
+ax.errorbar(m[shown], b[shown], error[shown], fmt="o", ms=4, capsize=2)
+ax.axhline(1.0, color="k", lw=0.8, ls=":")
+ax.set(xlabel="Cutoff magnitude", ylabel="b-value")
+plt.show()
+```
+
+A method whose criterion no cutoff meets raises `ValueError`, with the best fit found for `"goodness_of_fit"`.
+
+## Completeness that changes with time {#b-positive}
+
+After a large earthquake small events are missed for hours to days, so one completeness magnitude does not suit the whole catalog. `b_positive` uses the differences between the magnitudes of successive events, and of these only the positive ones: an event larger than the one just before it was large enough to be found.
+
+```{python}
+# complete from magnitude 3 at first, and from 0.5 at the end
+changing = every_event[magnitude > np.linspace(3.0, 0.5, len(every_event))]
+mc = catalog.completeness_magnitude({"events": changing})
+print("above", mc, catalog.b_value({"events": changing}, mc))
+print("b-positive", catalog.b_positive({"events": changing}))
+```
+
+The events are put in the order of their origin times; those at the same time keep the order of the catalog. Where small events fade out gradually rather than at one magnitude, small differences still make b too small. Raise `min_difference` until b no longer changes:
+
+```{python}
+for difference in (0.1, 0.2, 0.3, 0.5):
+    fit = catalog.b_positive({"events": events}, min_difference=difference)
+    print(f"{difference}  b = {fit['b_value']:.3f} +- {fit['b_value_uncertainty']:.3f}")
+```
+
+## Bins
+
+Magnitudes are grouped into bins of `magnitude_bin` (default 0.1), centred on its multiples, and the formulas are those for grouped magnitudes. A catalog with one decimal and one with two then need no different treatment. Two cases need another value:
+
+- A catalog rounded to more than 0.1, such as 0.2 or 0.5: give its rounding. Finer bins than that give a wrong b-value.
+- `magnitude_bin=0` takes the magnitudes as they are, for `b_value` and `b_positive` of a catalog that is not rounded.
+
+## Number of events
+
+The uncertainty of b is about $b / \sqrt{n}$ for $n$ events: 0.1 for 100 events of b = 1. Below about 50 events, b is also too large on average, by about $b / n$. Fewer than two events, or events of only one magnitude, raise `ValueError`.

@@ -67,6 +67,7 @@ PROGRAMS = {
         "zahradnik2025isolababoo",
         "vackar2017",
     },
+    "seis.catalog": {"wiemer2000", "woessner2005", "aki1965", "vanderelst2021"},
     "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},
     "seis.greens": {"aki2002"},
     "seis.greens.qseis": {"wang1999"},
@@ -74,6 +75,7 @@ PROGRAMS = {
 }
 #: For packages of several methods: the functions that carry the papers.
 FUNCTIONS = {
+    "seis.catalog": ["completeness_magnitude", "b_value", "b_positive"],
     "seis.pick": ["filterpicker", "trigger", "baer", "model_pick"],
     "seis.waveform": ["correlation_differential_times", "cluster", "mwcs"],
     "seis.source": ["spectra", "local_magnitudes"],

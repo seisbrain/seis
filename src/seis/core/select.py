@@ -49,6 +49,21 @@ def preferred_origins(tables) -> pd.DataFrame:
     return out.set_index("event_id", drop=False)
 
 
+def preferred_magnitudes(tables) -> pd.Series:
+    """
+    The magnitude of each event: the preferred one, else the last one
+    listed (NaN for an event without), indexed by event id, in the order of
+    the events table.
+    """
+    mags = tables.magnitudes
+    if not len(mags):
+        return pd.Series(np.nan, index=pd.Index(tables.events["event_id"]))
+    best = _preferred_rows(mags)
+    values = mags["mag"].to_numpy(dtype=np.float64)[best]
+    by_event = pd.Series(values, index=pd.Index(mags["event_id"].iloc[best]))
+    return by_event.reindex(pd.Index(tables.events["event_id"]))
+
+
 def _preferred_rows(rows: pd.DataFrame) -> np.ndarray:
     """
     The position in ``rows`` (``event_id`` and ``preferred`` columns) of
@@ -680,6 +695,7 @@ __all__ = [
     "pick_errors",
     "pick_weights",
     "polarity_codes",
+    "preferred_magnitudes",
     "preferred_origins",
     "reference_origins",
     "relative_seconds",

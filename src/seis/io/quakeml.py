@@ -376,7 +376,7 @@ def read_quakeml(source=None, *, text=None, legacy_obspy: bool = False):
     ```python
     from seis.io.quakeml import read_quakeml
 
-    catalog = read_quakeml("events.xml")
+    cat = read_quakeml("events.xml")
     ```
     """
     return _read_catalog(open_source(source, text=text), legacy_obspy)

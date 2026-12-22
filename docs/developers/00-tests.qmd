@@ -81,6 +81,7 @@ The oracle tests (`tests/oracle_tests`) compare each program with its original. 
 | ISOLA's Event20 example | comes with the ISOLA build; or set `SEIS_ISOLA_EXAMPLE` to the extracted example |
 | TauP Java | a TauP 2.x jar (such as `TauP-2.1.1.jar`) and Java: `export SEIS_TAUP_JAR=<the jar>` (and `SEIS_JAVA` if `java` is not on `PATH`) |
 | SeisDvv.jl | Julia 1.10: `julia src/seis/test/reference/dvv/setup.jl ~/seisdvv`, then `export SEIS_SEISDVV_PROJECT=~/seisdvv` (and `SEIS_JULIA` if `julia` is not on `PATH`) |
+| SeismoStats | an environment of its own, as it is AGPL-3.0 and seis's tests only run it: `uv venv --python 3.12 ~/seismostats && uv pip install --python ~/seismostats seismostats==1.0.1`, then `export SEIS_SEISMOSTATS_PYTHON=~/seismostats/bin/python` |
 
 : The originals {tbl-colwidths="[30,70]"}
 

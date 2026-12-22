@@ -17,7 +17,7 @@ from seis.citations._bib import OBSPY
 from seis.core import _arrays, _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import require_columns
-from seis.core._params import Defaults, reject_unknown
+from seis.core._params import Defaults, method_params, reject_unknown
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.warnings import (
@@ -39,6 +39,9 @@ method: ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"``,
 
 METHODS = tuple(_pick.METHODS)
 """Methods of `characteristic()` and `trigger()`."""
+
+#: The parameters of each method.
+_KEYWORDS = {m: set(DEFAULTS[m]) - {"on", "off"} for m in METHODS}
 
 POLARITY_METHODS = tuple(_pick.POLARITY_METHODS)
 """Methods of `polarity()`: ``"pugh"`` and ``"sign"``."""
@@ -68,23 +71,6 @@ _POLARITY = {1: "positive", -1: "negative", 0: "undecidable"}
 
 
 # ------------------------------------------------------------------ inputs
-
-
-def _method_params(
-    method: str, params: Mapping[str, Any], function: str
-) -> dict[str, Any]:
-    """The given parameters of ``method`` (``TypeError`` for others, naming
-    those the method takes)."""
-    if method not in METHODS:
-        raise ValueError(f"unknown method {method!r}; use one of {list(METHODS)}")
-    known = set(DEFAULTS[method]) - {"on", "off"}
-    hint = f"method {method!r} takes {sorted(known)}"
-    reject_unknown(
-        function,
-        {k: v for k, v in params.items() if k not in known},
-        dict.fromkeys(params, hint),
-    )
-    return {k: v for k, v in params.items() if v is not None}
 
 
 def _given(section: str, params: Mapping[str, Any], function: str) -> dict[str, Any]:
@@ -245,7 +231,7 @@ def characteristic(stream, method: str = "recursive", **params):
         lanes = _lanes.lanes(stream)
     except TypeError as e:
         raise TypeError(f"{e}; use characteristic_arrays for numpy arrays") from None
-    kw = _method_params(method, params, "characteristic")
+    kw = method_params("characteristic", method, _KEYWORDS, params)
     data = lanes.data
     cfs = _pick.characteristic(
         data, lanes.rate, method, stack=isinstance(data, np.ndarray), **kw
@@ -291,7 +277,7 @@ def characteristic_arrays(data, sampling_rate, method: str = "recursive", **para
     cf = pick.characteristic_arrays(x, 100.0, "recursive", sta=0.5, lta=10.0)
     ```
     """
-    kw = _method_params(method, params, "characteristic_arrays")
+    kw = method_params("characteristic_arrays", method, _KEYWORDS, params)
     arrays = _arrays.traces(data)
     rates = _arrays.rates(sampling_rate, len(arrays))
     if isinstance(data, np.ndarray):
@@ -352,7 +338,7 @@ def trigger_arrays(
         ``strength`` (the function's maximum between them).
         `pandas.DataFrame()` of it gives a table.
     """
-    kw = _method_params(method, params, "trigger_arrays")
+    kw = method_params("trigger_arrays", method, _KEYWORDS, params)
     kw.update(
         _given(
             "trigger",
@@ -440,7 +426,7 @@ def trigger(
         For channels without a channel code, which are left out unless
         ``phases`` has the component ``""``.
     """
-    kw = _method_params(method, params, "trigger")
+    kw = method_params("trigger", method, _KEYWORDS, params)
     kw.update(
         _given(
             "trigger", {"max_length": max_length, "delete_long": delete_long}, "trigger"

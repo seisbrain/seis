@@ -265,7 +265,9 @@ PROGRAMS = {
 
 #: The program packages whose docstrings are checked: the registry's and
 #: those without a catalog.
-DOC_PACKAGES = sorted({p.package for p in PROGRAMS.values()} | {"seis.pick"})
+DOC_PACKAGES = sorted(
+    {p.package for p in PROGRAMS.values()} | {"seis.catalog", "seis.pick"}
+)
 
 
 def skip_unless_applies(p: Program, item: str) -> None:

@@ -721,6 +721,7 @@ reference:
         - core.stations.StationLookup
         - core.stations.receiver_elevation
         - core.select.phase_picks
+        - core.select.first_picks
         - core.select.phase_kind
         - core.select.missing_stations
         - core.select.seed_ids
@@ -810,6 +811,7 @@ reference:
         - warnings.DepthClampedWarning
         - warnings.TimeOutOfRangeWarning
         - warnings.MissingCorrelationWarning
+        - warnings.MissingElevationWarning
         - warnings.StationPositionWarning
         - warnings.ModelPreprocessingWarning
         - warnings.QualityWarning

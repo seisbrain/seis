@@ -77,7 +77,7 @@ model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 
 Picks can come from an analyst or from waveforms. The [deep-learning pickers](model_pick.qmd) take raw waveforms; for the [classic pickers](pick.qmd), [process the waveforms](waveform.qmd) first, filtering causally (`zerophase=False`) so the picks are not early.
 
-Before using your own picks, drop rejected picks, unused phases, unknown stations and repeated readings: [Check your picks](check_picks.qmd).
+Rejected picks, unknown phases, unknown stations and repeated readings are left out with a warning: [Check your picks](check_picks.qmd).
 
 ## 1. Associate {#associate}
 

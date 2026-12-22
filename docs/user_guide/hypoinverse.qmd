@@ -20,7 +20,7 @@ print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(f"RMS residual {o.quality.standard_error:.4f} s")
 ```
 
-- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); pick uncertainties become weight codes 0-4 through `weight_thresholds`; picks with an infinite or negative uncertainty are left out.
+- **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); of each event, the first P and the first S at a station ([Check your picks](check_picks.qmd)); pick uncertainties, as standard deviations, become weight codes 0-4 through `weight_thresholds`; picks with an infinite or negative uncertainty are left out.
 - **Model:** a 1D `xarray.Dataset` (`seis.core.velocity.layered_model`) or a file of one. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `s_velocity_model`, or by `vp_vs`{.gd-no-link} and `s_offset`.
 
 ## Choose the main options
@@ -34,7 +34,7 @@ print(f"RMS residual {o.quality.standard_error:.4f} s")
 | `use_catalog_trial` | True | Start at each event's origin, else below the station with the earliest weighted P. |
 | `min_stations` | 4 | Fewest weighted readings to locate. |
 | `vp_vs`{.gd-no-link} | 1.73 | S time = `vp_vs`{.gd-no-link} × P time + `s_offset`, for a `CrustModel` without `s_velocity_model`. |
-| `weight_thresholds` | (0.05, 0.1, 0.2, 0.4) | Uncertainty limits (s) of weight codes 0-3; larger is code 4 (unused). |
+| `weight_thresholds` | (0.05, 0.1, 0.2, 0.4) | Uncertainty limits (s, one standard deviation) of weight codes 0-3; larger is code 4 (unused). |
 | `distance_weighting`, `residual_weighting` | see `DEFAULTS` | Down-weighting of far stations and large residuals. |
 
 Every option, with its unit, is in [`seis.locate.hypoinverse.locate`](../reference/locate.hypoinverse.locate.qmd).
@@ -64,7 +64,7 @@ table[["event_id", "depth", "model_depth", "depth_datum", "remark", "quality"]].
 | C | < 0.50 s, ≤ 5000 m | ≥ 6, ≤ 180°, ≤ 50 000 m |
 | D | otherwise | otherwise |
 
-Warnings: `MissingStationWarning`, `PickSkippedWarning` (no time, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning` ([Warnings](basics.qmd#warnings)).
+Warnings: `MissingStationWarning`, `MissingElevationWarning`, `PickSkippedWarning` (rejected, no time, an unknown phase, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning` ([Warnings](basics.qmd#warnings)).
 
 ## Find the events that were not located {#relocated-or-unchanged}
 

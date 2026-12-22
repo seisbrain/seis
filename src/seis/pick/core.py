@@ -32,7 +32,7 @@ Defaults of the parameters left ``None``, from the Rust binding, by
 method: ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"``,
 ``"z"`` and ``"filterpicker"`` (their parameters and trigger thresholds
 ``on`` and ``off``), ``"baer"``, ``"ar_aic"``, ``"refine"``,
-``"trigger"`` (``max_length`` in seconds, ``None`` for no limit, and
+``"trigger"`` (``max_length`` in seconds, ``inf`` for no limit, and
 ``delete_long``), ``"phases"``, the phase hint by component, and
 ``"polarity"`` (the keywords of `polarity()`).
 """
@@ -84,14 +84,14 @@ def _given(section: str, params: Mapping[str, Any], function: str) -> dict[str, 
     return DEFAULTS[section].collect(params, params)
 
 
-def _phased(stream, phases: Mapping[str, str | None] | None):
+def _phased(waveforms, phases: Mapping[str, str | None] | None):
     """The lanes whose component (last letter of the channel code) is in
     the rule, with the phase hint of each ("" for a component mapped to
     None or "", which is picked without a hint). One warning counts the
     lanes without a channel code, unless the rule has the component ""."""
     rule = DEFAULTS["phases"] if phases is None else phases
     rule = {str(k).upper(): "" if v is None else str(v) for k, v in rule.items()}
-    lanes = _lanes.lanes(_of_components(stream, {*rule, ""}))
+    lanes = _lanes.lanes(_of_components(waveforms, {*rule, ""}))
     if "" not in rule:
         C.warn_unnamed(lanes, ', or pick them with phases={"": "P"}')
     hints = [rule.get(channel[-1:].upper()) for channel in lanes.channel]
@@ -99,15 +99,15 @@ def _phased(stream, phases: Mapping[str, str | None] | None):
     return lanes.take(kept), [hints[k] for k in kept]
 
 
-def _of_components(stream, components: set[str]):
-    """``stream`` without the traces of ObsPy's that are of other components:
+def _of_components(waveforms, components: set[str]):
+    """``waveforms`` without the traces of ObsPy's that are of other components:
     they are not copied into patches, and may be ones that no patch can hold."""
-    if isinstance(stream, list | tuple):
-        return [_of_components(item, components) for item in stream]
+    if isinstance(waveforms, list | tuple):
+        return [_of_components(item, components) for item in waveforms]
     obspy = sys.modules.get("obspy")  # (an object of it exists only if imported)
-    if obspy is None or not isinstance(stream, obspy.Stream | obspy.Trace):
-        return stream
-    traces = [stream] if isinstance(stream, obspy.Trace) else stream
+    if obspy is None or not isinstance(waveforms, obspy.Stream | obspy.Trace):
+        return waveforms
+    traces = [waveforms] if isinstance(waveforms, obspy.Trace) else waveforms
     return [tr for tr in traces if tr.stats.channel[-1:].upper() in components]
 
 
@@ -165,13 +165,13 @@ def empty_picks() -> pd.DataFrame:
 
 
 @cite("allen1978", "withers1998", "johnson1995", "lomax2012", *OBSPY)
-def characteristic(stream, method: str = "recursive", **params):
+def characteristic(waveforms, method: str = "recursive", **params):
     r"""
     Characteristic functions of waveforms.
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The waveforms: a stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads). A trace with gaps (masked samples) is split
         at them, each part computed on its own.
@@ -228,7 +228,7 @@ def characteristic(stream, method: str = "recursive", **params):
     ```
     """
     try:
-        lanes = _lanes.lanes(stream)
+        lanes = _lanes.lanes(waveforms)
     except TypeError as e:
         raise TypeError(f"{e}; use characteristic_arrays for numpy arrays") from None
     kw = method_params("characteristic", method, _KEYWORDS, params)
@@ -321,7 +321,7 @@ def trigger_arrays(
         Threshold below which a trigger switches off (``off <= on``); ``None``
         takes ``DEFAULTS[method]``.
     max_length : float, optional
-        Longest trigger (s); see `trigger()`. ``None``: no limit.
+        Longest trigger (s); see `trigger()`. Default ``inf``, no limit.
     delete_long : bool, optional
         Drop triggers longer than ``max_length`` instead of ending them there
         (``None`` takes ``DEFAULTS["trigger"]``).
@@ -365,7 +365,7 @@ def _trigger_dict(r) -> dict[str, np.ndarray]:
 
 @cite("allen1978", "withers1998", "johnson1995", "lomax2012", *OBSPY)
 def trigger(
-    stream,
+    waveforms,
     method: str = "recursive",
     *,
     on: float | None = None,
@@ -384,7 +384,7 @@ def trigger(
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The waveforms: a stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads). Gaps (masked samples) split traces.
     method : str, default "recursive"
@@ -394,7 +394,7 @@ def trigger(
     max_length
         Longest trigger (s); a longer one ends after ``max_length`` (a new
         one can start where the function is above ``on`` again), or with
-        ``delete_long`` is dropped. ``None``: no limit.
+        ``delete_long`` is dropped. Default ``inf``, no limit.
     delete_long
         Drop triggers longer than ``max_length`` instead of ending them
         there (``None`` takes ``DEFAULTS["trigger"]``).
@@ -432,7 +432,7 @@ def trigger(
             "trigger", {"max_length": max_length, "delete_long": delete_long}, "trigger"
         )
     )
-    lanes, hints = _phased(stream, phases)
+    lanes, hints = _phased(waveforms, phases)
     r = lanes.in_parts(partial(_pick.trigger, method=method, on=on, off=off, **kw))
     return _table(
         method,
@@ -483,7 +483,7 @@ def trigger_onset_arrays(
         Threshold below which a trigger switches off (``off <= on``).
     max_length : float, optional
         Longest trigger (s); a longer one ends after ``max_length``, or with
-        ``delete_long`` is dropped. ``None``: no limit. ObsPy's ``max_len``
+        ``delete_long`` is dropped. Default ``inf``, no limit. ObsPy's ``max_len``
         is in samples: ``max_length = max_len / sampling_rate``.
     delete_long : bool, optional
         Drop triggers longer than ``max_length`` instead of ending them
@@ -566,7 +566,7 @@ def filterpicker_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
 
 @cite("lomax2012")
 def filterpicker(
-    stream, *, phases: Mapping[str, str | None] | None = None, **params
+    waveforms, *, phases: Mapping[str, str | None] | None = None, **params
 ) -> pd.DataFrame:
     r"""
     Pick onsets with FilterPicker (Lomax, Satriano & Vassallo, 2012).
@@ -590,7 +590,7 @@ def filterpicker(
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The waveforms: a stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads). Gaps (masked samples) split traces.
     phases : Mapping[str, str], optional
@@ -633,7 +633,7 @@ def filterpicker(
     params = _given("filterpicker", params, "filterpicker")
     params.pop("on", None)
     params.pop("off", None)
-    lanes, hints = _phased(stream, phases)
+    lanes, hints = _phased(waveforms, phases)
     r = lanes.in_parts(partial(_pick.filterpicker, **params))
     return _table(
         "filterpicker",
@@ -685,7 +685,7 @@ def baer_arrays(data, sampling_rate, **params) -> dict[str, np.ndarray]:
 
 @cite("baer1987", *OBSPY)
 def baer(
-    stream, *, phases: Mapping[str, str | None] | None = None, **params
+    waveforms, *, phases: Mapping[str, str | None] | None = None, **params
 ) -> pd.DataFrame:
     r"""
     The first P onset of each trace by the Baer & Kradolfer (1987) picker.
@@ -694,7 +694,7 @@ def baer(
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The waveforms: a stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads). Gaps (masked samples) split traces.
     phases : Mapping[str, str], optional
@@ -739,7 +739,7 @@ def baer(
     ``trigger_threshold`` (after the first two ``noise_window``) of a
     trigger that lasts ``min_up``, with no drop longer than ``max_down``.
     """
-    lanes, hints = _phased(stream, phases)
+    lanes, hints = _phased(waveforms, phases)
     r = lanes.in_parts(partial(_pick.baer, **_given("baer", params, "baer")))
     return _table(
         "baer",
@@ -829,7 +829,7 @@ def _stations(lanes: _lanes.Lanes) -> tuple[list[list[int]], list[str]]:
 
 
 @cite("leonard1999", "akazawa2004", *OBSPY)
-def ar_aic(stream, **params) -> pd.DataFrame:
+def ar_aic(waveforms, **params) -> pd.DataFrame:
     r"""
     P and S onsets of three-component stations by the AR-AIC picker.
 
@@ -846,7 +846,7 @@ def ar_aic(stream, **params) -> pd.DataFrame:
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The waveforms: a stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads). Gaps (masked samples) split traces.
     **params
@@ -893,7 +893,7 @@ def ar_aic(stream, **params) -> pd.DataFrame:
     acceptance of negative $C$ only. The search windows are in the
     [About the pickers](../about/pick.qmd) note.
     """
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     found, skipped = _stations(lanes)
     _warn.warn_events(
         StationSkippedWarning,
@@ -985,7 +985,7 @@ def refine_arrays(data, sampling_rate, index, *, trace=None, window=None) -> np.
 
 
 @cite("maeda1985")
-def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None):
+def refine(waveforms, picks: pd.DataFrame, *, window: Sequence[float] | None = None):
     r"""
     Refine pick times with the AIC onset (Maeda, 1985) of their traces.
 
@@ -997,7 +997,7 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The waveforms of the picks: a stream, or a `seis.Patch` or
         `seis.Spool` (anything `seis.spool()` reads). Gaps (masked samples)
         split traces.
@@ -1054,7 +1054,7 @@ def refine(stream, picks: pd.DataFrame, *, window: Sequence[float] | None = None
     require_columns(picks, ("network", "station", "time"), "picks")
     out = picks.copy()
     rows, lanes, lane, index, missing = C.find_lanes(
-        _lanes.lanes(stream), out, range(len(out)), C.components(out)
+        _lanes.lanes(waveforms), out, range(len(out)), C.components(out)
     )
     _warn.warn_events(
         PickSkippedWarning,
@@ -1225,7 +1225,7 @@ def _check_own_uncertainties(p: C.Plan, r: dict, params: dict) -> None:
 
 @cite("pugh2016", "lomax2012")
 def polarity(
-    stream,
+    waveforms,
     picks,
     *,
     method: str | None = None,
@@ -1249,7 +1249,7 @@ def polarity(
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The waveforms, measured as given (filter them first if needed): a
         stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
         reads). Gaps (masked samples) split traces.
@@ -1385,7 +1385,7 @@ def polarity(
     if not isinstance(overwrite, (bool, np.bool_)):
         raise ValueError(f"overwrite must be True or False, not {overwrite!r}")
     rows = C.read_picks(picks)
-    p = C.plan(_lanes.lanes(stream), rows)
+    p = C.plan(_lanes.lanes(waveforms), rows)
     # A given pick_uncertainty replaces the picks' own (the binding fills
     # every pick with it when no per-pick values are given).
     own = None if pick_uncertainty is not None else p.uncertainty

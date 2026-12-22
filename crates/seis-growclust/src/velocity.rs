@@ -178,7 +178,7 @@ pub fn interpolate_model(
     require_len("vp", model.vp.len(), n)?;
     require_len("vs", model.vs.len(), n)?;
     require(
-        "tt_ddep",
+        "depth_spacing",
         in_m(dz),
         dz > 0.0 && dz.is_finite(),
         "must be finite and positive",
@@ -231,7 +231,7 @@ pub fn interpolate_model(
     let nz_f = (zmax / dz).floor() + 1.0;
     if nz_f > MAX_FINE_POINTS as f64 {
         return Err(GrowClustError::param(
-            "tt_ddep",
+            "depth_spacing",
             "velocity model interpolation would need too many points",
         ));
     }
@@ -341,7 +341,7 @@ impl TravelTimeTable {
         del: (f64, f64, f64),
     ) -> Result<(usize, usize)> {
         fine.validate()?;
-        finite("rayparam_min", plongcut)?;
+        finite("min_ray_parameter", plongcut)?;
         let axis = |name: &'static str, (lo, hi, step): (f64, f64, f64)| {
             if !(lo.is_finite() && step > 0.0 && lo >= 0.0) {
                 return Err(GrowClustError::param(
@@ -353,22 +353,22 @@ impl TravelTimeTable {
                 GrowClustError::param(name, "table needs 2 or more nodes and not too many")
             })
         };
-        let ndep = axis("tt_dep0, tt_dep1, tt_ddep", dep)?;
-        let ndel = axis("tt_del0, tt_del1, tt_ddel", del)?;
+        let ndep = axis("min_depth, max_depth, depth_spacing", dep)?;
+        let ndel = axis("min_distance, max_distance, distance_spacing", del)?;
         if ndep.saturating_mul(N_RAYS + 1) > MAX_RAY_DEPTH_NODES
             || ndel.saturating_mul(ndep) > MAX_TABLE_NODES
         {
             return Err(GrowClustError::param(
-                "tt_dep*, tt_del*",
+                "the table grid",
                 "travel-time table is too large",
             ));
         }
         if fine.depth.len().saturating_mul(N_RAYS + 1) > MAX_RAY_LAYERS {
             return Err(GrowClustError::param(
-                "tt_ddep",
+                "depth_spacing",
                 format!(
                     "the interpolated model has {} points, too many to trace {} rays \
-                     through (at most {}): increase tt_ddep",
+                     through (at most {}): increase depth_spacing",
                     fine.depth.len(),
                     N_RAYS + 1,
                     MAX_RAY_LAYERS / (N_RAYS + 1)

@@ -252,7 +252,7 @@ pub struct LocateConfig {
     pub gaussian2: Option<Gaussian2>,
     /// Phase identification (`LOCPHASEID`).
     pub phase_ids: PhaseIds,
-    /// Ignore stations farther than this from the grid centre (km; <= 0: off).
+    /// Ignore stations farther than this from the grid centre (km; infinite or <= 0: off).
     pub max_dist_sta_grid: f64,
     /// Ignore stations nearer than this to the grid centre (km; <= 0: off).
     pub min_dist_sta_grid: f64,
@@ -322,8 +322,8 @@ impl LocateConfig {
             gaussian,
             gaussian2: None,
             phase_ids: PhaseIds::standard(),
-            max_dist_sta_grid: 9999.0,
-            min_dist_sta_grid: -1.0,
+            max_dist_sta_grid: f64::INFINITY,
+            min_dist_sta_grid: 0.0,
             min_num_arrivals: 0,
             max_num_arrivals: MAX_ARRIVALS,
             min_num_s_arrivals: 0,
@@ -356,13 +356,13 @@ impl LocateConfig {
             positive("vp_vs_ratio", r)?;
         }
         for (name, v) in [
-            ("max_dist_sta_grid", self.max_dist_sta_grid),
-            ("min_dist_sta_grid", self.min_dist_sta_grid),
+            ("max_station_grid_distance", self.max_dist_sta_grid),
+            ("min_station_grid_distance", self.min_dist_sta_grid),
         ] {
             require(name, v, !v.is_nan(), "must be a number")?;
         }
-        check_size("max_num_arrivals", self.max_num_arrivals, MAX_ARRIVALS)?;
-        check_size("num_scatter", self.search.num_scatter(), MAX_SCATTER)?;
+        check_size("max_picks", self.max_num_arrivals, MAX_ARRIVALS)?;
+        check_size("n_samples", self.search.num_scatter(), MAX_SCATTER)?;
         all_finite("LOCDELAY delays", self.delays.iter().map(|d| &d.delay))?;
         match self.search {
             Search::OctTree(p) => {
@@ -588,7 +588,7 @@ impl IgnoreReason {
         (IgnoreReason::ZeroWeight, "zero_weight"),
         (IgnoreReason::Distance, "distance"),
         (IgnoreReason::Relative, "relative_time"),
-        (IgnoreReason::MaxArrivals, "max_phases"),
+        (IgnoreReason::MaxArrivals, "max_picks"),
         (IgnoreReason::Excluded, "excluded"),
     ];
 }

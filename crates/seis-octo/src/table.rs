@@ -450,7 +450,7 @@ fn check_shape(nx: usize, nz: usize, delta: f64) -> Result<()> {
     // no value: a table file holds km, seis's API m
     if !(delta.is_finite() && delta > 0.0) {
         return Err(PyOctoError::Table(
-            "delta must be positive and finite".into(),
+            "grid_spacing must be positive and finite".into(),
         ));
     }
     Ok(())

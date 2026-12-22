@@ -29,7 +29,7 @@ def network(n: int = 12, radius: float = 40000.0):
     return lat, lon, np.zeros(n)
 
 
-def exact_picks(model: CrustModel, hypocenters, vp_vs: float = 1.73, n: int = 12):
+def exact_picks(model: CrustModel, hypocenters, vp_vs_ratio: float = 1.73, n: int = 12):
     """P and S picks of every station for (lat, lon, depth, time) events."""
     lat, lon, elev = network(n)
     station, phase, time, offsets = [], [], [], [0]
@@ -38,7 +38,7 @@ def exact_picks(model: CrustModel, hypocenters, vp_vs: float = 1.73, n: int = 12
         ray = model.ray(dist, np.full(n, depth), elev)
         assert ray["valid"].all()
         for j in range(n):
-            for code, scale in ((0, 1.0), (1, vp_vs)):
+            for code, scale in ((0, 1.0), (1, vp_vs_ratio)):
                 station.append(j)
                 phase.append(code)
                 time.append(t0 + scale * ray["time"][j])

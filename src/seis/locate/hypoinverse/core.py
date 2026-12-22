@@ -7,7 +7,6 @@ from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.io as sio
 from seis._seis import hypoinverse as _hyp
@@ -16,7 +15,7 @@ from seis.core import tables as T
 from seis.core._checks import as_1d
 from seis.core._params import Defaults, reject_unknown
 from seis.core.stations import StationsLike
-from seis.core.velocity import require_1d
+from seis.core.velocity import is_layered, require_1d
 from seis.locate.hypoinverse import _catalog
 from seis.locate.hypoinverse._catalog import (
     STATUS,
@@ -53,7 +52,7 @@ Default values of the parameters left ``None``.
 
 From the Rust binding (read-only; ``dict(DEFAULTS)`` is a mutable copy):
 the location settings of `locate_arrays()` and `locate()` (those
-of the seis reference wrapper's command file), ``vp_vs``{.gd-no-link} and
+of the seis reference wrapper's command file), ``vp_vs_ratio`` and
 ``s_offset``, and the catalog settings of `locate()`. Weightings are
 ``(start_iteration, cutoff, factor1, factor2)``.
 """
@@ -80,7 +79,7 @@ They differ from `DEFAULTS` in ``trial_depth`` (7000 m) and
 _SETTINGS = (
     "trial_depth",
     "fix_depth",
-    "min_stations",
+    "min_picks",
     "reading_error",
     "rms_error_factor",
     "max_iterations",
@@ -163,7 +162,7 @@ def locate_arrays(
     *,
     p_model: CrustModel,
     s_model: CrustModel | None = None,
-    vp_vs: float | None = None,
+    vp_vs_ratio: float | None = None,
     s_offset: float | None = None,
     station_p_delay=None,
     station_s_delay=None,
@@ -176,7 +175,7 @@ def locate_arrays(
     trial_fix=None,
     trial_depth: float | Sequence[float] | None = None,
     fix_depth: bool | None = None,
-    min_stations: int | None = None,
+    min_picks: int | None = None,
     reading_error: float | None = None,
     rms_error_factor: float | None = None,
     max_iterations: int | None = None,
@@ -228,12 +227,12 @@ def locate_arrays(
     p_model : CrustModel
         P velocity model.
     s_model : CrustModel, optional
-        S velocity model; otherwise S times are ``vp_vs``{.gd-no-link} times the P times
+        S velocity model; otherwise S times are ``vp_vs_ratio`` times the P times
         plus ``s_offset`` [SAL].
-    vp_vs : float, default 1.73
+    vp_vs_ratio : float, default 1.73
         Ratio of S to P travel times without ``s_model`` [POS].
     s_offset : float, default 0.0
-        Added to the S times computed from ``vp_vs``{.gd-no-link} (s) [PSM].
+        Added to the S times computed from ``vp_vs_ratio`` (s) [PSM].
     station_p_delay, station_s_delay : array_like of float, optional
         Station delays (s, at most 3600 s in size).
     station_weight : array_like of float, optional
@@ -261,7 +260,7 @@ def locate_arrays(
         ``legacy_hypoinverse141`` start as given.
     fix_depth : bool, default False
         Hold each depth fixed at its trial depth [ZTR fix flag].
-    min_stations : int, default 4
+    min_picks : int, default 4
         Fewest weighted readings for a location [MIN].
     reading_error : float, default 0.1
         Assumed reading and timing error (s) [ERR].
@@ -420,7 +419,7 @@ def locate_arrays(
     settings = _binding(DEFAULTS.collect(locals(), _SETTINGS))
     f, i = np.float64, np.int64
     options = {
-        "vp_vs": vp_vs,
+        "vp_vs_ratio": vp_vs_ratio,
         "s_offset": s_offset,
         "_debug_input_addresses": _debug_input_addresses,
     }
@@ -450,15 +449,15 @@ def locate_arrays(
     return out
 
 
-def _model_path(velocity_model, s_velocity_model, vp_vs):
+def _model_path(velocity_model, s_velocity_model, vp_vs_ratio):
     """
-    ``(velocity_model, s_velocity_model, vp_vs)`` with a path
+    ``(velocity_model, s_velocity_model, vp_vs_ratio)`` with a path
     ``velocity_model`` read (`seis.io.as_velocity_model()`), its CRH
-    options from ``vp_vs`` and ``s_velocity_model`` (the S CRH file), which
+    options from ``vp_vs_ratio`` and ``s_velocity_model`` (the S CRH file), which
     it takes; other models as given, a `read_crh` result as its model.
     """
     if isinstance(velocity_model, str | os.PathLike):
-        options = {"vp_vs": vp_vs, "s_source": s_velocity_model}
+        options = {"vp_vs_ratio": vp_vs_ratio, "s_source": s_velocity_model}
         model = sio.as_velocity_model(
             velocity_model,
             program="Hypoinverse",
@@ -474,47 +473,51 @@ def _model_path(velocity_model, s_velocity_model, vp_vs):
         )
     if isinstance(velocity_model, tuple) and len(velocity_model) == 2:
         velocity_model = velocity_model[1]  # (name, model) from read_crh
-    return velocity_model, s_velocity_model, vp_vs
+    return velocity_model, s_velocity_model, vp_vs_ratio
 
 
-def _models(velocity_model, s_velocity_model, vp_vs, s_offset):
+def _models(velocity_model, s_velocity_model, vp_vs_ratio, s_offset):
     """The P model and the S model keywords of ``locate_arrays``; none for a
-    1D model (Dataset), whose S model `locate()` builds when needed."""
+    1D model (a table), whose S model `locate()` builds when needed."""
     for model in (velocity_model, s_velocity_model):
         require_1d(model, "Hypoinverse", _catalog.THREE_D_ALTERNATIVE)
-    if isinstance(velocity_model, xr.Dataset):
-        if s_velocity_model is not None or vp_vs is not None or s_offset is not None:
+    if is_layered(velocity_model):
+        if (
+            s_velocity_model is not None
+            or vp_vs_ratio is not None
+            or s_offset is not None
+        ):
             raise ValueError(
-                "a 1D velocity model (Dataset) has its own S velocities; "
-                "s_velocity_model, vp_vs and s_offset apply to CrustModel models"
+                "a 1D velocity model (a table) has its own S velocities; "
+                "s_velocity_model, vp_vs_ratio and s_offset apply to CrustModel models"
             )
         return layered_model(velocity_model, "P"), {}
     if not isinstance(velocity_model, CrustModel):
         raise TypeError(
-            "velocity_model must be a 1D velocity model (an xarray.Dataset, "
+            "velocity_model must be a 1D velocity model (a table, "
             "seis.core.velocity.layered_model), an "
             "seis.locate.hypoinverse.CrustModel "
             f"or a read_crh result, not "
             f"{type(velocity_model).__name__}"
         )
-    s = {"s_model": s_velocity_model, "vp_vs": vp_vs, "s_offset": s_offset}
+    s = {"s_model": s_velocity_model, "vp_vs_ratio": vp_vs_ratio, "s_offset": s_offset}
     return velocity_model, {k: v for k, v in s.items() if v is not None}
 
 
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | CrustModel | str | os.PathLike,
+    velocity_model: pd.DataFrame | CrustModel | str | os.PathLike,
     *,
     s_velocity_model: CrustModel | str | os.PathLike | None = None,
-    vp_vs: float | None = None,
+    vp_vs_ratio: float | None = None,
     s_offset: float | None = None,
     use_catalog_trial: bool | None = None,
     weight_thresholds: Sequence[float] | None = None,
     delays: Sequence[tuple[str, str, float]] | None = None,
     trial_depth: float | Sequence[float] | None = None,
     fix_depth: bool | None = None,
-    min_stations: int | None = None,
+    min_picks: int | None = None,
     reading_error: float | None = None,
     rms_error_factor: float | None = None,
     max_iterations: int | None = None,
@@ -562,7 +565,7 @@ def locate(
         else station, in the epoch of the pick time), at the elevation of
         its sensor (`seis.core.stations.receiver_elevation()`; at sea level
         without an elevation).
-    velocity_model : xarray.Dataset, CrustModel, str or PathLike
+    velocity_model : pandas.DataFrame, CrustModel, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), whose top is
         placed at each event's depth datum (stations are on the model
         surface; the depth of the first layer top is not used, only the
@@ -571,20 +574,20 @@ def locate(
         (CRH, CRT, CRL or CRV, or the ``(name, model)`` of ``read_crh``)
         for P; or the path of a 1D model file, read with
         `seis.io.as_velocity_model()` (a CSV table, a CRH file, ...): a
-        CRH file is the P layers, with ``vp_vs``{.gd-no-link} or
+        CRH file is the P layers, with ``vp_vs_ratio`` or
         ``s_velocity_model`` (the S CRH file) for S, read into a 1D model.
         Hypoinverse supports 1D models only: a 3D model raises
         ``ValueError`` (`seis.locate.nonlinloc.locate()` takes one).
     s_velocity_model : CrustModel, str or PathLike, optional
         S model for a `CrustModel` P model [SAL]; or, for the path of
         a P CRH file, the path of the S CRH file.
-    vp_vs : float, default 1.73
-        S time = ``vp_vs``{.gd-no-link} times the P time plus ``s_offset``,
+    vp_vs_ratio : float, default 1.73
+        S time = ``vp_vs_ratio`` times the P time plus ``s_offset``,
         for a `CrustModel` P model without ``s_velocity_model`` [POS];
         for the path of a P CRH file, the S velocities are P /
-        ``vp_vs``{.gd-no-link} (no default: give it or ``s_velocity_model``).
+        ``vp_vs_ratio`` (no default: give it or ``s_velocity_model``).
     s_offset : float, default 0.0
-        Added to the S times computed from ``vp_vs``{.gd-no-link} (s) [PSM].
+        Added to the S times computed from ``vp_vs_ratio`` (s) [PSM].
     use_catalog_trial : bool, default True
         Start from each event's reference origin (preferred, else last): its
         epicenter (a latitude or longitude of exactly 0 counts as not given,
@@ -627,7 +630,7 @@ def locate(
         ``legacy_hypoinverse141`` start as given.
     fix_depth : bool, default False
         Hold each depth fixed at its trial depth [ZTR fix flag].
-    min_stations : int, default 4
+    min_picks : int, default 4
         Fewest weighted readings for a location [MIN].
     reading_error : float, default 0.1
         Assumed reading and timing error (s) [ERR].
@@ -720,7 +723,7 @@ def locate(
         Second P or S picks of an event at a station.
     LocationFailedWarning
         Events that cannot be located, located with fewer than
-        ``min_stations`` weighted readings, or whose iterations stopped far
+        ``min_picks`` weighted readings, or whose iterations stopped far
         from the stations (``d2far``); they are unchanged.
 
     Notes
@@ -774,10 +777,10 @@ def locate(
     thresholds = DEFAULTS.value("weight_thresholds", weight_thresholds)
     check_thresholds(thresholds)
     station_delays = check_delays(DEFAULTS.value("delays", delays))
-    velocity_model, s_velocity_model, vp_vs = _model_path(
-        velocity_model, s_velocity_model, vp_vs
+    velocity_model, s_velocity_model, vp_vs_ratio = _model_path(
+        velocity_model, s_velocity_model, vp_vs_ratio
     )
-    p_model, s_kw = _models(velocity_model, s_velocity_model, vp_vs, s_offset)
+    p_model, s_kw = _models(velocity_model, s_velocity_model, vp_vs_ratio, s_offset)
     # Bad settings and models fail before the catalog is read.
     _hyp.check_params(p_model=p_model, **s_kw, **_binding(settings))
     inputs = _catalog.collect(
@@ -786,7 +789,7 @@ def locate(
         weight_thresholds=thresholds,
         use_catalog_trial=use_catalog_trial,
     )
-    if isinstance(velocity_model, xr.Dataset) and (inputs.picks["phase"] == "S").any():
+    if is_layered(velocity_model) and (inputs.picks["phase"] == "S").any():
         # Built only when needed, so a model without usable S velocities
         # still locates P-only catalogs.
         s_kw = {"s_model": layered_model(velocity_model, "S")}

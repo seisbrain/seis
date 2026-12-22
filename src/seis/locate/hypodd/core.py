@@ -10,7 +10,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from numpy.lib.array_utils import byte_bounds
 
 from seis._seis import hypodd as _hypodd
@@ -139,7 +138,7 @@ def ph2dt_differential_times_arrays(
     picks: dict,
     *,
     min_weight: float | None = None,
-    max_distance: float | None = None,
+    max_pair_station_distance: float | None = None,
     max_separation: float | None = None,
     max_neighbors: int | None = None,
     min_links: int | None = None,
@@ -164,7 +163,7 @@ def ph2dt_differential_times_arrays(
         Picks with a smaller (non-negative) weight are not used (MINWGHT). At 0,
         picks of weight 0 are used, such as those a locator rejected; 1e-5 leaves
         them out (see Notes).
-    max_distance : float, default 500000
+    max_pair_station_distance : float, default 500000
         Largest station distance (m) from an event pair; must not be negative
         (MAXDIST).
     max_separation : float, default 10000
@@ -203,7 +202,8 @@ def ph2dt_differential_times_arrays(
     Each event scans its neighbors within ``max_separation`` m, nearest first, until
     ``max_neighbors`` of them are strong (at least ``max(min_links, min_observations,
     1)`` observations; weaker pairs are kept but not counted). Each pair gets the P and
-    S travel time differences at common stations within ``max_distance`` m of the pair:
+    S travel time differences at common stations within
+    ``max_pair_station_distance`` m of the pair:
     those with a pick flagged by a negative weight always, the others from the station
     nearest the pair up to ``max_observations``. Pairs with fewer than
     ``min_observations`` are dropped. As in the original, both counts are of the
@@ -238,7 +238,7 @@ def ph2dt_differential_times_arrays(
         stations,
         picks,
         min_weight=min_weight,
-        max_distance=max_distance,
+        max_pair_station_distance=max_pair_station_distance,
         max_separation=max_separation,
         max_neighbors=max_neighbors,
         min_links=min_links,
@@ -261,17 +261,17 @@ def _iterations(iterations) -> np.ndarray | None:
 def relocate_arrays(
     events: dict,
     stations: dict,
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | str | os.PathLike,
     *,
     catalog_dt: dict | None = None,
     cross_dt: dict | None = None,
     phases: str | None = None,
-    max_distance: float | None = None,
+    max_centroid_distance: float | None = None,
     min_obs_cc: int | None = None,
     min_obs_ct: int | None = None,
     min_pair_station_distance: float | None = None,
     max_pair_station_distance: float | None = None,
-    max_gap: float | None = None,
+    max_azimuthal_gap: float | None = None,
     start: str | None = None,
     solver: str | None = None,
     remove_airquakes: bool | None = None,
@@ -295,7 +295,7 @@ def relocate_arrays(
         ``latitude``, ``longitude`` and ``elevation`` (m above sea level, which a
         station with data needs; stations
         below the top of ``velocity_model`` are put on it).
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, str or PathLike
         1D model (`seis.core.velocity.layered_model()`, layer tops in m below sea
         level), or the path of a 1D model file (`seis.io.as_velocity_model()`); its
         top is HypoDD's surface (see Notes).
@@ -309,23 +309,22 @@ def relocate_arrays(
         ``origin_time_correction`` (see Notes).
     phases : str, default "PS"
         Phases used: "P", "S" or "PS" (IPHA).
-    max_distance : float, default 150000
-        Largest station distance (m) from the events' centroid (DIST); negative is no
-        limit, and 0 keeps no station.
+    max_centroid_distance : float, default 150000
+        Largest station distance (m) from the events' centroid (DIST); ``inf`` is no
+        limit, and so is a negative one; 0 keeps no station.
     min_obs_cc : int, default 0
         Cross-correlation observations that link a pair into a cluster (OBSCC).
     min_obs_ct : int, default 8
         Catalog observations that link a pair into a cluster (OBSCT); with both kinds
         their sum is used, and 0 turns clustering off.
-    min_pair_station_distance : float, default -9000 (off)
-        Drop observations at stations nearer (m) to the pair; not positive is off
-        (MINDS).
-    max_pair_station_distance : float, default -9000 (off)
-        Drop observations at stations farther (m) from the pair; not positive is off
-        (MAXDS).
-    max_gap : float, default -9 (off)
-        Drop pairs whose stations leave a larger azimuthal gap (degrees); not positive
-        is off (MAXGAP).
+    min_pair_station_distance : float, default 0
+        Drop observations at stations nearer (m) to the pair (MINDS).
+    max_pair_station_distance : float, default inf
+        Drop observations at stations farther (m) from the pair (MAXDS); ``inf`` is no
+        limit, and so is one that is not positive.
+    max_azimuthal_gap : float, default inf
+        Drop pairs whose stations leave a larger azimuthal gap (degrees) (MAXGAP);
+        ``inf`` is no limit, and so is one that is not positive.
     start : str, default "catalog"
         Start from the "catalog" locations or the cluster "centroid" (ISTART).
     solver : str, default "lsqr"
@@ -365,13 +364,12 @@ def relocate_arrays(
         ``residuals`` (per differential time of the last iteration, with ``input_row``
         the row of its input table and ``kind`` 1 to 4 for cc P, cc S, ct P and ct S),
         ``iterations`` (the iteration log) and ``selection``, counts of the data
-        selection: ``stations_used`` (stations within ``max_distance`` of the
+        selection: ``stations_used`` (stations within ``max_centroid_distance`` of the
         centroid), ``ct_read``, ``cc_read`` (rows given), ``ct_kept``, ``cc_kept``
         (observations used), and the observations dropped: ``station_distance``
-        (only for a station beyond ``max_distance``), ``bad_station`` (a station
-        without valid coordinates), ``cc_unknown_otc`` (an unknown origin time
-        correction), ``pair_station_distance`` (MINDS, MAXDS) and ``gap``
-        (MAXGAP).
+        (only for a station beyond ``max_centroid_distance``), ``bad_station`` (a
+        station without valid coordinates), ``cc_unknown_otc`` (an unknown origin time
+        correction), ``pair_station_distance`` (MINDS, MAXDS) and ``gap`` (MAXGAP).
 
     Notes
     -----
@@ -387,8 +385,8 @@ def relocate_arrays(
     The ``origin_time_correction`` of ``cross_dt`` is subtracted from ``dt``; NaN is
     unknown (-999 in dt.cc), and such rows are dropped, as hypoDD drops them.
 
-    In ``iterations`` a cutoff (WRCC, WDCC, WRCT, WDCT) that is not positive is none,
-    as -9 is in the user guide (the distance cutoffs are in m: -9 km is -9000). A type
+    In ``iterations`` a cutoff (WRCC, WDCC, WRCT, WDCT) of ``inf`` is none, and so is
+    one that is not positive, as -9 in the user guide. A type
     weight (WTCCP, WTCCS, WTCTP, WTCTS) of -9, which the user guide calls "data not
     used", is read as -999, as the original program reads it: a weight of 999
     (negative weights are used with their magnitude). Use 0 to leave a type of data
@@ -447,12 +445,12 @@ def relocate_arrays(
         catalog_dt=catalog_dt,
         cross_dt=cross_dt,
         phases=phases,
-        max_distance=max_distance,
+        max_centroid_distance=max_centroid_distance,
         min_obs_cc=min_obs_cc,
         min_obs_ct=min_obs_ct,
         min_pair_station_distance=min_pair_station_distance,
         max_pair_station_distance=max_pair_station_distance,
-        max_gap=max_gap,
+        max_azimuthal_gap=max_azimuthal_gap,
         start=start,
         solver=solver,
         remove_airquakes=remove_airquakes,
@@ -515,7 +513,7 @@ def _ray_shape(arrays: list[np.ndarray]) -> tuple[int, ...]:
 
 
 def travel_times(
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | str | os.PathLike,
     phase,
     source_x,
     source_y,
@@ -530,7 +528,7 @@ def travel_times(
 
     Parameters
     ----------
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), layer tops in m below
         sea level, or the path of a 1D model file (`seis.io.as_velocity_model()`).
     phase : str or array_like
@@ -612,7 +610,7 @@ def ph2dt_differential_times(
     stations: StationsLike,
     *,
     min_weight: float | None = None,
-    max_distance: float | None = None,
+    max_pair_station_distance: float | None = None,
     max_separation: float | None = None,
     max_neighbors: int | None = None,
     min_links: int | None = None,
@@ -632,7 +630,7 @@ def ph2dt_differential_times(
         Picks with a smaller (non-negative) weight are not used (MINWGHT). At 0,
         picks of weight 0 are used, such as those a locator rejected; 1e-5 leaves
         them out (see Notes).
-    max_distance : float, default 500000
+    max_pair_station_distance : float, default 500000
         Largest station distance (m) from an event pair; must not be negative
         (MAXDIST).
     max_separation : float, default 10000
@@ -741,7 +739,7 @@ def ph2dt_differential_times(
     """
     options: dict[str, Any] = {
         "min_weight": min_weight,
-        "max_distance": max_distance,
+        "max_pair_station_distance": max_pair_station_distance,
         "max_separation": max_separation,
         "max_neighbors": max_neighbors,
         "min_links": min_links,
@@ -793,12 +791,12 @@ m; the uncertainties are 95% half-widths, see `relocate_tables()`).
 #: which `relocate_arrays()` takes too.
 _HYPODD_KEYWORDS = (
     "phases",
-    "max_distance",
+    "max_centroid_distance",
     "min_obs_cc",
     "min_obs_ct",
     "min_pair_station_distance",
     "max_pair_station_distance",
-    "max_gap",
+    "max_azimuthal_gap",
     "start",
     "solver",
     "remove_airquakes",
@@ -811,7 +809,7 @@ _HYPODD_KEYWORDS = (
 _KEYWORDS = ("differential_times", *_HYPODD_KEYWORDS)
 
 
-def _check(opt: dict, velocity_model: xr.Dataset) -> pd.DataFrame:
+def _check(opt: dict, velocity_model) -> pd.DataFrame:
     """
     Raise TypeError or ValueError for invalid parameters (the bindings'
     ``check_params`` with the model, and the check of the table given),
@@ -1000,16 +998,16 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
 def relocate_tables(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | str | os.PathLike,
     *,
     differential_times: pd.DataFrame,
     phases: str | None = None,
-    max_distance: float | None = None,
+    max_centroid_distance: float | None = None,
     min_obs_cc: int | None = None,
     min_obs_ct: int | None = None,
     min_pair_station_distance: float | None = None,
     max_pair_station_distance: float | None = None,
-    max_gap: float | None = None,
+    max_azimuthal_gap: float | None = None,
     start: str | None = None,
     solver: str | None = None,
     remove_airquakes: bool | None = None,
@@ -1029,7 +1027,7 @@ def relocate_tables(
         Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), layer tops in m below
         sea level, or the path of a 1D model file
         (`seis.io.as_velocity_model()`); its top is HypoDD's surface.
@@ -1040,23 +1038,22 @@ def relocate_tables(
         or both (see Notes).
     phases : str, default "PS"
         Phases used: "P", "S" or "PS" (IPHA).
-    max_distance : float, default 150000
-        Largest station distance (m) from the events' centroid (DIST); negative is no
-        limit, and 0 keeps no station.
+    max_centroid_distance : float, default 150000
+        Largest station distance (m) from the events' centroid (DIST); ``inf`` is no
+        limit, and so is a negative one; 0 keeps no station.
     min_obs_cc : int, default 0
         Cross-correlation observations that link a pair into a cluster (OBSCC).
     min_obs_ct : int, default 8
         Catalog observations that link a pair into a cluster (OBSCT); with both kinds
         their sum is used, and 0 turns clustering off.
-    min_pair_station_distance : float, default -9000 (off)
-        Drop observations at stations nearer (m) to the pair; not positive is off
-        (MINDS).
-    max_pair_station_distance : float, default -9000 (off)
-        Drop observations at stations farther (m) from the pair; not positive is off
-        (MAXDS).
-    max_gap : float, default -9 (off)
-        Drop pairs whose stations leave a larger azimuthal gap (degrees); not positive
-        is off (MAXGAP).
+    min_pair_station_distance : float, default 0
+        Drop observations at stations nearer (m) to the pair (MINDS).
+    max_pair_station_distance : float, default inf
+        Drop observations at stations farther (m) from the pair (MAXDS); ``inf`` is no
+        limit, and so is one that is not positive.
+    max_azimuthal_gap : float, default inf
+        Drop pairs whose stations leave a larger azimuthal gap (degrees) (MAXGAP);
+        ``inf`` is no limit, and so is one that is not positive.
     start : str, default "catalog"
         Start from the "catalog" locations or the cluster "centroid" (ISTART).
     solver : str, optional
@@ -1100,16 +1097,15 @@ def relocate_tables(
         cross-correlation, ``n_ct_p``, ``n_ct_s`` catalog); and their rms residuals by
         kind (s; ``rms_cc``, ``rms_ct``). ``attrs["selection"]`` holds the counts
         of the data selection (the ``selection`` of `relocate_arrays()`, as ints:
-        rows read, observations kept, and those dropped by ``max_distance`` and the
-        other limits). `relocate_arrays()` gives the raw arrays.
+        rows read, observations kept, and those dropped by ``max_centroid_distance`` and
+        the other limits). `relocate_arrays()` gives the raw arrays.
 
     Raises
     ------
     TypeError
         A keyword that the function does not take (the pair selection keywords of
         `ph2dt_differential_times()` among them), ``differential_times`` that is not
-        a DataFrame, or a ``velocity_model`` that is neither an `xarray.Dataset`
-        nor a path.
+        a DataFrame, or a ``velocity_model`` that is neither a table nor a path.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as
         ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D
@@ -1177,8 +1173,9 @@ def relocate_tables(
     station and phase may have a catalog and a cross-correlation row for the same pair:
     hypoDD uses both, each with its own weight.
 
-    ``max_distance`` is hypoDD's DIST, not ph2dt's MAXDIST (the keyword of
-    `ph2dt_differential_times()`); the defaults, 150000 m and 500000 m, are the user
+    ``max_centroid_distance`` is hypoDD's DIST; ph2dt's MAXDIST is the
+    ``max_pair_station_distance`` of `ph2dt_differential_times()`. The defaults,
+    150000 m and 500000 m, are the user
     guide's.
 
     ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``
@@ -1219,16 +1216,16 @@ def relocate_tables(
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | str | os.PathLike,
     *,
     differential_times: pd.DataFrame,
     phases: str | None = None,
-    max_distance: float | None = None,
+    max_centroid_distance: float | None = None,
     min_obs_cc: int | None = None,
     min_obs_ct: int | None = None,
     min_pair_station_distance: float | None = None,
     max_pair_station_distance: float | None = None,
-    max_gap: float | None = None,
+    max_azimuthal_gap: float | None = None,
     start: str | None = None,
     solver: str | None = None,
     remove_airquakes: bool | None = None,
@@ -1244,7 +1241,7 @@ def relocate(
         The events, with their reference origins and picks (see Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), layer tops in m below
         sea level, or the path of a 1D model file
         (`seis.io.as_velocity_model()`); its top is HypoDD's surface.
@@ -1255,23 +1252,22 @@ def relocate(
         or both (see Notes).
     phases : str, default "PS"
         Phases used: "P", "S" or "PS" (IPHA).
-    max_distance : float, default 150000
-        Largest station distance (m) from the events' centroid (DIST); negative is no
-        limit, and 0 keeps no station.
+    max_centroid_distance : float, default 150000
+        Largest station distance (m) from the events' centroid (DIST); ``inf`` is no
+        limit, and so is a negative one; 0 keeps no station.
     min_obs_cc : int, default 0
         Cross-correlation observations that link a pair into a cluster (OBSCC).
     min_obs_ct : int, default 8
         Catalog observations that link a pair into a cluster (OBSCT); with both kinds
         their sum is used, and 0 turns clustering off.
-    min_pair_station_distance : float, default -9000 (off)
-        Drop observations at stations nearer (m) to the pair; not positive is off
-        (MINDS).
-    max_pair_station_distance : float, default -9000 (off)
-        Drop observations at stations farther (m) from the pair; not positive is off
-        (MAXDS).
-    max_gap : float, default -9 (off)
-        Drop pairs whose stations leave a larger azimuthal gap (degrees); not positive
-        is off (MAXGAP).
+    min_pair_station_distance : float, default 0
+        Drop observations at stations nearer (m) to the pair (MINDS).
+    max_pair_station_distance : float, default inf
+        Drop observations at stations farther (m) from the pair (MAXDS); ``inf`` is no
+        limit, and so is one that is not positive.
+    max_azimuthal_gap : float, default inf
+        Drop pairs whose stations leave a larger azimuthal gap (degrees) (MAXGAP);
+        ``inf`` is no limit, and so is one that is not positive.
     start : str, default "catalog"
         Start from the "catalog" locations or the cluster "centroid" (ISTART).
     solver : str, optional
@@ -1313,8 +1309,7 @@ def relocate(
     TypeError
         A keyword that the function does not take (the pair selection keywords of
         `ph2dt_differential_times()` among them), ``differential_times`` that is not
-        a DataFrame, or a ``velocity_model`` that is neither an `xarray.Dataset`
-        nor a path.
+        a DataFrame, or a ``velocity_model`` that is neither a table nor a path.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as
         ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D
@@ -1382,8 +1377,9 @@ def relocate(
     station and phase may have a catalog and a cross-correlation row for the same pair:
     hypoDD uses both, each with its own weight.
 
-    ``max_distance`` is hypoDD's DIST, not ph2dt's MAXDIST (the keyword of
-    `ph2dt_differential_times()`); the defaults, 150000 m and 500000 m, are the user
+    ``max_centroid_distance`` is hypoDD's DIST; ph2dt's MAXDIST is the
+    ``max_pair_station_distance`` of `ph2dt_differential_times()`. The defaults,
+    150000 m and 500000 m, are the user
     guide's.
 
     ``solver=None`` takes SVD when there are at most ``DEFAULTS["auto_svd_events"]``

@@ -16,10 +16,20 @@ from seis.core._params import Defaults
 from seis.core.velocity import _layer_table, layered_model
 from seis.surface import _inversion
 
-DEFAULTS = Defaults(_surface.DEFAULTS)
+DEFAULTS = Defaults(
+    {
+        **_surface.DEFAULTS,
+        "vs_uncertainty": None,
+        "smoothing_length": None,
+        "vp_rule": "brocher",
+        "max_iterations": 100,
+    }
+)
 """
 Defaults of the keywords left ``None`` (read-only): ``wave``, ``n_modes``
-and ``spherical``.
+and ``spherical`` of all functions, the others of `invert_dispersion()`. It
+works out those that are None here (``vs_uncertainty`` and
+``smoothing_length``) from the start model and the curves.
 """
 
 LIMITS = MappingProxyType(dict(_surface.LIMITS))
@@ -88,13 +98,14 @@ def dispersion(
 
     Parameters
     ----------
-    velocity_model : xarray.Dataset, pandas.DataFrame or path
+    velocity_model : pandas.DataFrame or path
         Layers over a half-space, with densities: a 1D model
         (`seis.core.velocity.layered_model()` with ``density=``), a table
         with a row per layer (``depth`` or ``top`` of the layer in m, ``vp``
         and ``vs`` in m/s, ``density`` in kg/m³), or a file of either
         (`seis.io.read_velocity_model()`). The first top is the surface.
-        Water is a first layer with a ``vs`` of 0, in a DataFrame.
+        Water is a first layer with a ``vs`` of 0, in a table of your own
+        (`layered_model()` refuses it).
     periods : array_like of float
         Periods (s), in any order.
     wave : str, default "rayleigh"
@@ -144,7 +155,7 @@ def dispersion(
     waves.group_velocity.sel(mode=0, period=20.0)
     ```
     """
-    keywords = DEFAULTS.collect(locals())
+    keywords = DEFAULTS.collect(locals(), _surface.DEFAULTS)
     return _compute(_surface.dispersion, velocity_model, periods, keywords)
 
 
@@ -165,7 +176,7 @@ def sensitivity(
 
     Parameters
     ----------
-    velocity_model : xarray.Dataset, pandas.DataFrame or path
+    velocity_model : pandas.DataFrame or path
         The layers, as for `dispersion()`.
     periods : array_like of float
         Periods (s), in any order.
@@ -221,10 +232,10 @@ def sensitivity(
         density=[2700.0, 2900.0, 3300.0],
     )
     s = surface.sensitivity(model, [10.0, 20.0, 40.0])
-    (s.dphase_dvs * 0.01 * model.vs).sum("depth")
+    (s.dphase_dvs * 0.01 * model.vs.to_numpy()).sum("depth")
     ```
     """
-    keywords = DEFAULTS.collect(locals())
+    keywords = DEFAULTS.collect(locals(), _surface.DEFAULTS)
     return _compute(_surface.sensitivity, velocity_model, periods, keywords)
 
 
@@ -238,7 +249,7 @@ def invert_dispersion(
     vp_rule: str | None = None,
     spherical: bool | None = None,
     max_iterations: int | None = None,
-) -> tuple[xr.Dataset, xr.Dataset, pd.DataFrame]:
+) -> tuple[pd.DataFrame, xr.Dataset, pd.DataFrame]:
     """
     The S velocities of the layers that explain measured dispersion curves.
 
@@ -253,7 +264,7 @@ def invert_dispersion(
         ``velocity`` (m/s), ``uncertainty`` (m/s, one standard deviation) and
         ``mode`` (0, the fundamental, without the column). Rows that repeat a
         wave, type, mode and period all count.
-    velocity_model : xarray.Dataset, pandas.DataFrame or path
+    velocity_model : pandas.DataFrame or path
         The layers to start from, with densities, as for `dispersion()` but
         without water on top. Make the first layer about a quarter of the
         shortest wavelength thick.
@@ -280,7 +291,7 @@ def invert_dispersion(
 
     Returns
     -------
-    model : xarray.Dataset
+    model : pandas.DataFrame
         The new layers, as of `seis.core.velocity.layered_model()`.
     errors : xarray.Dataset
         ``vs_uncertainty`` (m/s, one standard deviation) and
@@ -349,11 +360,11 @@ def invert_dispersion(
         smoothing_length = (data["velocity"] * data["period"]).max() / 40.0
     if not 0 < smoothing_length < np.inf:
         raise ValueError("smoothing_length: must be finite and positive")
-    max_iterations = 100 if max_iterations is None else max_iterations
+    max_iterations = DEFAULTS.value("max_iterations", max_iterations)
     whole = isinstance(max_iterations, int | np.integer) and max_iterations is not True
     if not whole or max_iterations < 1:
         raise ValueError("max_iterations: must be a whole number of at least 1")
-    vp_rule = "brocher" if vp_rule is None else vp_rule
+    vp_rule = DEFAULTS.value("vp_rule", vp_rule)
     if vp_rule not in ("brocher", "fixed"):
         raise ValueError(f"vp_rule: must be 'brocher' or 'fixed', not {vp_rule!r}")
     spherical = DEFAULTS.value("spherical", spherical)

@@ -8,16 +8,9 @@ import subprocess
 import sys
 
 import pytest
+from shared import programs
 
 import seis
-
-#: Task namespaces and the program subpackages each imports on access.
-PROGRAMS = {
-    "associate": ["octo", "real"],
-    "locate": ["growclust", "hypodd", "hypoinverse", "nonlinloc"],
-    "pick": ["seisbench"],
-    "source": ["hash"],
-}
 
 
 def test_import_seis_alone_reaches_every_namespace():
@@ -45,11 +38,11 @@ def test_dir_lists_the_lazy_names():
         assert name in names
     for name in ("associate", "core", "io", "locate", "pick", "source", "waveform"):
         assert name in names
-    for task, programs in PROGRAMS.items():
-        module = getattr(seis, task)
-        assert set(programs) <= set(dir(module))
-        for program in programs:
-            assert getattr(module, program).__name__ == f"seis.{task}.{program}"
+    for package in {program["package"] for program in programs().values()} - {"seis"}:
+        parent, _, name = package.rpartition(".")
+        module = importlib.import_module(parent)
+        assert name in dir(module)
+        assert getattr(module, name).__name__ == package
     # the namespace's own names stay listed
     assert "catalog_differential_times" in dir(seis.locate)
 

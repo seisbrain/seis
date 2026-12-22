@@ -23,6 +23,7 @@ from io_helpers import (
     model_3d,
     stations,
 )
+from shared import layers_dataset
 
 import seis.io as sio
 from seis.core.stations import channel_table
@@ -52,7 +53,8 @@ def _valid_files() -> list[bytes]:
     buf = io.BytesIO()
     sio.write_stations(stations(), buf, format="stationxml")
     out.append(buf.getvalue())
-    out.append(model_1d().to_dataframe().reset_index().to_csv(index=False).encode())
+    out.append(model_1d().to_csv(index=False).encode())
+    out.append(bytes(layers_dataset(model_1d()).to_netcdf(engine="scipy")))
     out.append(bytes(model_3d().to_netcdf(engine="scipy")))
     return out
 

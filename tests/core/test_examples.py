@@ -1,8 +1,8 @@
 """The example datasets the documentation uses."""
 
 import numpy as np
+import pandas as pd
 import pytest
-import xarray as xr
 
 import seis
 import seis.locate.growclust
@@ -39,8 +39,7 @@ def test_loads_are_independent():
     with pytest.raises(TypeError, match="immutable"):  # so are catalogs
         first.catalog.events.clear()
     assert first.catalog is not second.catalog
-    with pytest.raises(ValueError, match="read-only"):  # models are immutable
-        first.model.vp[0] += 1.0
+    first.model.loc[0, "vp"] += 1.0  # its own table
     assert len(second.catalog) == 12
     assert second.model.vp[0] == vp
     assert examples.load().model.vp[0] == vp
@@ -64,7 +63,7 @@ def test_radiation_of_a_double_couple():
             * (np.cos(i) ** 2 - np.sin(i) ** 2 * np.sin(f) ** 2)
             + np.sin(lam) * np.cos(2 * d) * np.sin(2 * i) * np.sin(f)
         )
-        tensor = examples.double_couple_tensor(strike, dip, rake)
+        tensor = source.double_couple_tensor(strike, dip, rake, 1.0)
         p, s = examples.radiation(tensor, azimuth, takeoff)
         assert p == pytest.approx(want, abs=1e-12)
         assert s == pytest.approx(s_ray, abs=1e-12)
@@ -74,7 +73,7 @@ def test_radiation_takes_the_six_elements():
     """The two sources of conventions.qmd's example: a left-lateral
     strike-slip on a vertical fault striking north is m_tp = -M0 and pushes
     to the north-east; an explosion pushes everywhere and has no S."""
-    tensor = examples.double_couple_tensor(0.0, 90.0, 0.0)
+    tensor = source.double_couple_tensor(0.0, 90.0, 0.0, 1.0)
     np.testing.assert_allclose(tensor, [0, 0, 0, 0, 0, -1], atol=1e-15)
     assert examples.radiation(tensor, 45.0, 90.0)[0] == pytest.approx(1.0)
     assert examples.radiation(tensor, 135.0, 90.0)[0] == pytest.approx(-1.0)
@@ -84,15 +83,6 @@ def test_radiation_takes_the_six_elements():
     assert p == pytest.approx(1.0) and s == pytest.approx(0.0, abs=1e-15)
     with pytest.raises(ValueError, match=r"shape \(6,\)"):
         examples.radiation(np.eye(3), 0.0, 90.0)
-
-
-def test_double_couple_tensor_is_float64():
-    """Angles of a small NumPy type give the same double-precision tensor
-    (no float16 overflow when scaled by a seismic moment)."""
-    want = examples.double_couple_tensor(30.0, 60.0, 90.0)
-    got = examples.double_couple_tensor(*np.array([30, 60, 90], dtype=np.int8))
-    assert got.dtype == np.float64
-    np.testing.assert_array_equal(1e15 * got, 1e15 * want)
 
 
 def test_every_program_runs_on_the_synthetic_example():
@@ -111,12 +101,12 @@ def test_every_program_runs_on_the_synthetic_example():
 
 
 def test_the_model_keeps_what_it_holds():
-    """Density too; a coordinate beside ``depth`` is none of the model's."""
+    """Density too; another column is none of the model's."""
     model = layered_model(
         [0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0], density=[2600.0, 2700.0]
     )
-    got = examples.make_synthetic(model=model.assign_coords(label="crust"))
-    xr.testing.assert_identical(got.model, model)
+    got = examples.make_synthetic(model=model.assign(rock="granite"))
+    pd.testing.assert_frame_equal(got.model, model)
 
 
 def test_synthetic3d_has_a_laterally_varying_model():

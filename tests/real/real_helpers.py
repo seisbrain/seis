@@ -12,7 +12,7 @@ VP, VS = 6000.0, 3500.0
 M_PER_DEGREE = 111_190.0
 
 #: Settings for small, fast runs.
-FAST = {"sanum": 200, "search_radius": 15_000.0, "grid_spacing": 2_500.0}
+FAST = {"sanum": 200, "search_radius": 15_000.0, "horizontal_spacing": 2_500.0}
 
 
 def stations(n: int = 5, spacing: float = 0.1, center=(42.0, 13.0)) -> pd.DataFrame:

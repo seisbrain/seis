@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping, Sequence
 
@@ -23,6 +24,7 @@ from seis.associate.octo.models import (
     StationTables,
     TravelTimeModel,
     TravelTimeTable,
+    _as_model,
     _velocity_table,
 )
 from seis.citations import cite
@@ -39,7 +41,7 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.core.times import from_seconds
-from seis.core.velocity import check_layered_model, require_1d, velocity_at
+from seis.core.velocity import velocity_at
 from seis.exceptions import FormatError
 from seis.warnings import MissingStationWarning, PickSkippedWarning
 
@@ -47,12 +49,12 @@ DEFAULTS = Defaults(
     dict(_po.DEFAULTS)
     | {
         "tolerance": 2.0,
-        "association_cutoff_distance": None,
-        "location_cutoff_distance": None,
-        "table_spacing": 1000.0,
+        "max_station_distance": math.inf,
+        "max_location_station_distance": math.inf,
+        "grid_spacing": 1000.0,
         "solver": "plfd",
         "depth_range": (0.0, 50000.0),
-        "padding": 20000.0,
+        "margin": 20000.0,
         "time_before": None,
     }
 )
@@ -62,10 +64,10 @@ interface `associate()` (read-only; ``dict(DEFAULTS)`` is a mutable
 copy), in SI units (``min_node_size`` and ``min_node_size_location`` m,
 a second counting as 5000 m; ``time_slicing``, ``pick_match_tolerance``,
 ``min_interevent_time`` and ``edt_pick_std`` s). ``tolerance`` (s),
-``association_cutoff_distance`` and ``location_cutoff_distance`` (m,
-None for none) configure models given as velocities, tables or files;
-``table_spacing`` (m) and ``solver`` the tables built from 1D velocity
-models; ``depth_range`` (m below sea level) and ``padding`` (m around
+``max_station_distance`` and ``max_location_station_distance`` (m,
+``inf`` for no limit) configure models given as velocities, tables or files;
+``grid_spacing`` (m) and ``solver`` the tables built from 1D velocity
+models; ``depth_range`` (m below sea level) and ``margin`` (m around
 the stations) the search volume of `associate()`; ``time_before`` None is
 computed from the model.
 """
@@ -78,6 +80,10 @@ _SETTINGS = frozenset(_po.DEFAULTS)
 _REPLACED = {
     "zlim": "use depth_range (m below sea level)",
     "station_z": "use station_depth (m below sea level)",
+    "n_picks": "use min_picks",
+    "n_p_picks": "use min_p_picks",
+    "n_s_picks": "use min_s_picks",
+    "n_p_and_s_picks": "use min_p_and_s_picks",
 }
 
 
@@ -104,8 +110,8 @@ def associate_arrays(
     depth_range: tuple[float, float],
     time_before: float,
     location_model: TravelTimeModel | None = None,
-    station_p_residual=None,
-    station_s_residual=None,
+    station_p_delay=None,
+    station_s_delay=None,
     _debug_input_addresses: bool | None = None,
     **params,
 ) -> dict[str, np.ndarray]:
@@ -140,16 +146,16 @@ def associate_arrays(
         through the network).
     location_model : TravelTimeModel, optional
         The location model (default ``model``).
-    station_p_residual, station_s_residual : array_like of float, optional
-        P and S station residuals (s, added to the predicted travel times;
+    station_p_delay, station_s_delay : array_like of float, optional
+        P and S station delays (s, added to the predicted travel times;
         default 0).
     **params
         The association settings (``None`` takes the value of `DEFAULTS`;
-        PyOcto's names and meanings, lengths in m and times in s): ``time_slicing``,
+        PyOcto's meanings, lengths in m and times in s): ``time_slicing``,
         ``min_node_size``, ``min_node_size_location``, ``pick_match_tolerance``,
         ``min_interevent_time``, ``exponential_edt``, ``edt_pick_std``,
-        ``max_pick_overlap``, ``n_picks``, ``n_p_picks``, ``n_s_picks``,
-        ``n_p_and_s_picks``, ``refinement_iterations``,
+        ``max_pick_overlap``, ``min_picks``, ``min_p_picks``, ``min_s_picks``,
+        ``min_p_and_s_picks``, ``refinement_iterations``,
         ``queue_memory_protection_dfs_size``, ``location_split_depth``,
         ``location_split_return``, ``min_pick_fraction`` and
         ``legacy_pyocto`` (reproduce PyOcto 0.2.2's results exactly; see the
@@ -179,8 +185,8 @@ def associate_arrays(
         ylim=ylim,
         depth_range=depth_range,
         time_before=time_before,
-        station_p_residual=station_p_residual,
-        station_s_residual=station_s_residual,
+        station_p_delay=station_p_delay,
+        station_s_delay=station_s_delay,
         function="associate_arrays",
         _debug_input_addresses=_debug_input_addresses,
         # checked here: an unknown name must not reach _associate's own
@@ -207,8 +213,8 @@ def _associate(
     ylim,
     depth_range,
     time_before,
-    station_p_residual=None,
-    station_s_residual=None,
+    station_p_delay=None,
+    station_s_delay=None,
     function: str,
     _km: bool = False,
     _debug_input_addresses: bool | None = None,
@@ -229,8 +235,8 @@ def _associate(
         ylim=tuple(map(float, ylim)),
         depth_range=tuple(map(float, depth_range)),
         time_before=float(time_before),
-        station_p_residual=as_1d(station_p_residual, np.float64, "station_p_residual"),
-        station_s_residual=as_1d(station_s_residual, np.float64, "station_s_residual"),
+        station_p_delay=as_1d(station_p_delay, np.float64, "station_p_delay"),
+        station_s_delay=as_1d(station_s_delay, np.float64, "station_s_delay"),
         **extra,
         **_settings(params, function),
     )
@@ -266,12 +272,12 @@ def resolve_model(
     station_ids: Sequence[str] | None = None,
     *,
     tolerance: float | None = None,
-    association_cutoff_distance: float | None = None,
-    location_cutoff_distance: float | None = None,
-    table_spacing: float | None = None,
+    max_station_distance: float | None = None,
+    max_location_station_distance: float | None = None,
+    grid_spacing: float | None = None,
     solver: str | None = None,
-    xdist: float | None = None,
-    zdist: float | None = None,
+    max_distance: float | None = None,
+    max_depth: float | None = None,
 ) -> TravelTimeModel:
     """
     Convert a model of any supported kind to a `TravelTimeModel`.
@@ -282,34 +288,33 @@ def resolve_model(
         A `TravelTimeModel` (returned as is); a pair of P and S velocities
         (m/s, homogeneous); a `TravelTimeTable` (``TravelTimeTable.read(path)``
         of a table file); `StationTables` (one table per station,
-        `station_tables()`); or a 1D seis velocity model (a Dataset,
-        `seis.core.velocity.layered_model()`, or the path of a model file
+        `station_tables()`); or a 1D velocity model
+        (`seis.core.velocity.layered_model()`, or the path of a model file
         that `seis.io.as_velocity_model()` reads: a path is always a
-        velocity model) or a DataFrame with depth (m), vp and vs (m/s),
-        whose table is built. A built table starts at the model's top, or
-        at sea level if the model starts below it; the stations are moved
-        to that depth (the table's ``datum``) at the model's velocities
-        there (a Dataset) or 5300 and 3100 m/s (a DataFrame, as PyOcto).
+        velocity model), whose table is built. A built table starts at the
+        model's top, or at sea level if the model starts below it; the
+        stations are moved to that depth (the table's ``datum``) at the
+        model's velocities there.
     station_ids : sequence of str, optional
         The stations, in station order: required for `StationTables`.
     tolerance : float, optional
         Tolerance of the arrival windows (s), see `DEFAULTS`.
-    association_cutoff_distance : float, optional
+    max_station_distance : float, optional
         Cutoff distance (m) of the association; see `DEFAULTS`. A
         `TravelTimeModel` carries its own and refuses this.
-    location_cutoff_distance : float, optional
+    max_location_station_distance : float, optional
         Cutoff distance (m) of the location, as
-        ``association_cutoff_distance``; not for `StationTables`.
-    table_spacing : float, optional
+        ``max_station_distance``; not for `StationTables`.
+    grid_spacing : float, optional
         Node spacing (m) of a table built from a velocity model, see
         `DEFAULTS`.
     solver : str, optional
         The eikonal solver of a table built from a velocity model, see
         `DEFAULTS`.
-    xdist : float, optional
+    max_distance : float, optional
         Epicentral distance (m) a table built from a velocity model
         serves; required for one.
-    zdist : float, optional
+    max_depth : float, optional
         Depth (m below sea level) down to which a table built from a
         velocity model serves; required for one.
 
@@ -323,75 +328,67 @@ def resolve_model(
     TypeError
         If ``model`` is of none of these kinds.
     ValueError
-        If a table is to be built from a velocity model without ``xdist``
-        and ``zdist``, the velocity model is not 1D, cutoffs come with a
+        If a table is to be built from a velocity model without ``max_distance``
+        and ``max_depth``, the velocity model is not 1D, cutoffs come with a
         `TravelTimeModel`, a location cutoff with `StationTables`, or
         `StationTables` come without ``station_ids`` or lack a station's
         table.
     """
     model = _model_file(model)
-    cutoffs = {
-        "association_cutoff_distance": association_cutoff_distance,
-        "location_cutoff_distance": location_cutoff_distance,
+    given = {
+        "max_station_distance": max_station_distance,
+        "max_location_station_distance": max_location_station_distance,
     }
-    cutoffs = {k: float(v) for k, v in cutoffs.items() if v is not None}
+    given = {k: float(v) for k, v in given.items() if v is not None}
     if isinstance(model, TravelTimeModel):
-        if cutoffs:
+        if given:
             raise ValueError(
-                f"{' and '.join(cutoffs)}: a TravelTimeModel carries its own cutoffs"
+                f"{' and '.join(given)}: a TravelTimeModel carries its own cutoffs"
             )
         return model
+    cutoffs = {k: v for k, v in given.items() if v != math.inf}
     tol = float(DEFAULTS.value("tolerance", tolerance))
     if isinstance(model, StationTables):
-        if "location_cutoff_distance" in cutoffs:
+        if "max_location_station_distance" in cutoffs:
             raise ValueError(
-                "location_cutoff_distance: station tables take an "
-                "association_cutoff_distance only"
+                "max_location_station_distance: station tables take "
+                "max_station_distance only"
             )
         if station_ids is None:
             raise ValueError("station tables need the station ids")
-        return model.model(station_ids, tol, cutoffs.get("association_cutoff_distance"))
+        return model.model(station_ids, tol, cutoffs.get("max_station_distance"))
     if isinstance(model, tuple | list) and len(model) == 2:
         vp, vs = (float(v) for v in model)
         return TravelTimeModel.homogeneous(vp, vs, tol, **cutoffs)
     surface = {}
     if isinstance(model, xr.Dataset | pd.DataFrame):
-        if isinstance(model, xr.Dataset):
-            require_1d(model, "Octo", _THREE_D_ALTERNATIVE)
-            model = check_layered_model(model)
-        if xdist is None or zdist is None:
-            raise ValueError("a table from a velocity model needs xdist and zdist")
-        datum = min(_model_top(model), 0.0)
-        surface = {"datum": datum}
-        if isinstance(model, xr.Dataset):
-            surface |= {
-                "surface_p_velocity": float(velocity_at(model, datum, "P")),
-                "surface_s_velocity": float(velocity_at(model, datum, "S")),
-            }
+        model = _as_model(model)
+        if max_distance is None or max_depth is None:
+            raise ValueError(
+                "a table from a velocity model needs max_distance and max_depth"
+            )
+        datum = min(float(model["depth"].iloc[0]), 0.0)
+        surface = {
+            "datum": datum,
+            "surface_p_velocity": float(velocity_at(model, datum, "P")),
+            "surface_s_velocity": float(velocity_at(model, datum, "S")),
+        }
         model = _velocity_table(
             model,
-            float(DEFAULTS.value("table_spacing", table_spacing)),
-            xdist,
-            zdist - datum,
+            float(DEFAULTS.value("grid_spacing", grid_spacing)),
+            max_distance,
+            max_depth - datum,
             solver=DEFAULTS.value("solver", solver),
             shift=-datum,
-            function="resolve_model",
         )
     if isinstance(model, TravelTimeTable):
         return TravelTimeModel.table(model, tol, **cutoffs, **surface)
     raise TypeError(
         "model must be a TravelTimeModel, a (vp, vs) pair, a TravelTimeTable, "
-        "StationTables, a 1D seis velocity model (xarray.Dataset or its file) or a "
-        f"velocity DataFrame, not {type(model).__name__} (PyOcto's model classes "
+        "StationTables or a 1D velocity model (seis.core.velocity.layered_model() or "
+        f"a file), not {type(model).__name__} (PyOcto's model classes "
         "belong to seis.associate.octo.compat.OctoAssociator)"
     )
-
-
-def _model_top(model: xr.Dataset | pd.DataFrame) -> float:
-    """The depth (m) of the top of a 1D Dataset or a velocity DataFrame
-    (its first row; the table builder checks the columns)."""
-    depth = np.asarray(model["depth"], dtype=float) if "depth" in model else []
-    return float(depth[0]) if len(depth) else 0.0
 
 
 def _check_search_depths(
@@ -503,10 +500,10 @@ def _table_extent(
 
     Returns
     -------
-    xdist : float
+    max_distance : float
         Distance from every station to the farthest corner of the search
         area, plus ``margin``.
-    zdist : float
+    max_depth : float
         Depth (below sea level) of the bottom of the search volume, plus
         ``margin``.
     """
@@ -527,12 +524,12 @@ def _warn_skipped(hints: pd.Series, usable: np.ndarray) -> None:
     )
 
 
-#: Settings of `resolve_model()` (``table_spacing`` and ``solver`` too).
+#: Settings of `resolve_model()` (``grid_spacing`` and ``solver`` too).
 _MODEL_SETTINGS = (
     "tolerance",
-    "association_cutoff_distance",
-    "location_cutoff_distance",
-    "table_spacing",
+    "max_station_distance",
+    "max_location_station_distance",
+    "grid_spacing",
     "solver",
 )
 
@@ -590,8 +587,8 @@ def associate_tables(
         `seis.core.times.to_datetime64()`); its columns are carried into
         the assignments.
     stations : pandas.DataFrame
-        Columns id, x, y (m), depth and optionally p_residual and
-        s_residual (s; NaN is 0). The depth is in m below sea level of the
+        Columns id, x, y (m), depth and optionally p_delay and
+        s_delay (s; NaN is 0). The depth is in m below sea level of the
         receiver, which is -`seis.core.stations.receiver_elevation()` of
         its channel, not a channel table's burial depth; a table with
         latitude or longitude columns, or with an elevation and no depth,
@@ -607,7 +604,7 @@ def associate_tables(
     location_model : object, optional
         The location model (default ``velocity_model``), of the same kinds.
     **params
-        ``tolerance``, the cutoffs, ``table_spacing`` and ``solver``, passed
+        ``tolerance``, the cutoffs, ``grid_spacing`` and ``solver``, passed
         to `resolve_model()`; the others are those of `associate_arrays()`.
 
     Returns
@@ -668,30 +665,38 @@ def associate_tables(
     )
     station = np.where(ok, station, -1).astype(np.int64)
     used = np.isin(np.arange(len(index)), station)
-    xdist, zdist = _table_extent(
+    max_distance, max_depth = _table_extent(
         stations["x"],
         stations["y"],
         xlim,
         ylim,
         depth_range,
-        2 * float(DEFAULTS.value("padding", None)),
+        2 * float(DEFAULTS.value("margin", None)),
     )
     ids = index.tolist()
-    assoc = resolve_model(velocity_model, ids, xdist=xdist, zdist=zdist, **model_kw)
+    assoc = resolve_model(
+        velocity_model, ids, max_distance=max_distance, max_depth=max_depth, **model_kw
+    )
     _check_search_depths(assoc, depth_range, stations["depth"], "velocity model", used)
     loc = None
     if location_model is not None:
-        loc = resolve_model(location_model, ids, xdist=xdist, zdist=zdist, **model_kw)
+        loc = resolve_model(
+            location_model,
+            ids,
+            max_distance=max_distance,
+            max_depth=max_depth,
+            **model_kw,
+        )
         _check_search_depths(
             loc, depth_range, stations["depth"], "location model", used
         )
     seconds, phase, reference = relative_inputs(kind, ns, station >= 0)
-    residuals = {
-        f"station_{p}_residual": np.nan_to_num(
-            stations[f"{p}_residual"].to_numpy(dtype=np.float64), nan=0.0
+    delays = {
+        f"station_{p}_delay": np.nan_to_num(
+            stations[f"{p}_delay"].to_numpy(dtype=np.float64), nan=0.0
         )
         for p in "ps"
-        if f"{p}_residual" in stations.columns
+        if f"{p}_delay" in stations.columns
     }
     out = associate_arrays(
         stations["x"].to_numpy(dtype=np.float64),
@@ -706,7 +711,7 @@ def associate_tables(
         ylim=ylim,
         depth_range=depth_range,
         time_before=time_before,
-        **residuals,
+        **delays,
         **params,
     )
     events = pd.DataFrame(
@@ -784,12 +789,12 @@ def associate(
     xlim: tuple[float, float] | None = None,
     ylim: tuple[float, float] | None = None,
     depth_range: tuple[float, float] | None = None,
-    padding: float | None = None,
+    margin: float | None = None,
     time_before: float | None = None,
     tolerance: float | None = None,
-    association_cutoff_distance: float | None = None,
-    location_cutoff_distance: float | None = None,
-    table_spacing: float | None = None,
+    max_station_distance: float | None = None,
+    max_location_station_distance: float | None = None,
+    grid_spacing: float | None = None,
     solver: str | None = None,
     **params,
 ) -> T.EventTables:
@@ -823,9 +828,9 @@ def associate(
         `MissingElevationWarning`); picks without coordinates are
         left out with a `MissingStationWarning`.
     velocity_model
-        The association model: a 1D seis model (a Dataset,
+        The association model: a 1D model (a table of constant layers,
         `seis.core.velocity.layered_model()`; a travel-time table is
-        built with seis's eikonal ``solver``, ``table_spacing`` m, from
+        built with seis's eikonal ``solver``, ``grid_spacing`` m, from
         the model's top (or sea level, if the model starts below it) down
         past the search volume; stations are moved to the table's top at
         the model's velocities there), a ``(vp, vs)`` pair of velocities
@@ -843,10 +848,10 @@ def associate(
     xlim, ylim, depth_range
         The search volume (m; depth_range below sea level, negative above
         it). xlim and ylim default to the projected stations' extent plus
-        ``padding`` m on each side. depth_range bounds the association's search
+        ``margin`` m on each side. depth_range bounds the association's search
         only: a locator run on the result can move events outside it.
-    padding
-        Margin (m) of the default xlim and ylim and of the travel-time
+    margin
+        Width (m) of the default xlim and ylim and of the travel-time
         tables beyond the search volume.
     time_before
         Overlap of the time slices (s); default the longest travel time of
@@ -858,25 +863,25 @@ def associate(
         extent), default 2.0. Larger for a cruder model or a sparser
         network. A `TravelTimeModel` carries its own search tolerance;
         this one is still added to the default ``time_before``.
-    association_cutoff_distance : float, optional
+    max_station_distance : float, optional
         Only picks at stations within this distance (m) of a search node
-        take part in the octree search; default None, no cutoff. A
+        take part in the octree search; default ``inf``, no limit. A
         `TravelTimeModel` carries its own, and giving this one with it
         raises ``ValueError``.
-    location_cutoff_distance : float, optional
+    max_location_station_distance : float, optional
         Stations farther than this (m) from a trial source have no travel
-        time, so they do not take part in locating an event; default None,
-        no cutoff. As ``association_cutoff_distance``, not with a
+        time, so they do not take part in locating an event; default
+        ``inf``, no limit. As ``max_station_distance``, not with a
         `TravelTimeModel` or `StationTables`.
-    table_spacing : float, optional
+    grid_spacing : float, optional
         Node spacing (m) of a travel-time table built from a 1D velocity
         model; default 1000.0.
     solver : str, optional
         The eikonal solver that builds such a table: ``"plfd"`` (default)
         or ``"fmm"``.
     **params
-        The association settings of `associate_arrays()` (PyOcto's
-        names; ``None`` takes the value of `DEFAULTS`).
+        The association settings of `associate_arrays()` (``None`` takes
+        the value of `DEFAULTS`).
 
     Returns
     -------
@@ -937,23 +942,23 @@ def associate(
         first["longitude"].to_numpy(dtype=float),
     )
     sz = -receiver_elevation(first)
-    pad = float(DEFAULTS.value("padding", padding))
+    pad = float(DEFAULTS.value("margin", margin))
     xlim = xlim or (float(sx.min()) - pad, float(sx.max()) + pad)
     ylim = ylim or (float(sy.min()) - pad, float(sy.max()) + pad)
     depth_range = tuple(DEFAULTS.value("depth_range", depth_range))
-    xdist, zdist = _table_extent(sx, sy, xlim, ylim, depth_range, 2 * pad)
+    max_distance, max_depth = _table_extent(sx, sy, xlim, ylim, depth_range, 2 * pad)
 
     def resolve(m) -> TravelTimeModel:
         return resolve_model(
             m,
             ids,
             tolerance=tolerance,
-            association_cutoff_distance=association_cutoff_distance,
-            location_cutoff_distance=location_cutoff_distance,
-            table_spacing=table_spacing,
+            max_station_distance=max_station_distance,
+            max_location_station_distance=max_location_station_distance,
+            grid_spacing=grid_spacing,
             solver=solver,
-            xdist=xdist,
-            zdist=zdist,
+            max_distance=max_distance,
+            max_depth=max_depth,
         )
 
     assoc = resolve(velocity_model)

@@ -30,7 +30,8 @@ from seis.core.stations import channel_table
 from seis.core.tables import EventTables, stream_ids, to_tables
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import layered_model, layered_to_grid
-from seis.examples import double_couple_tensor, make_synthetic, radiation
+from seis.examples import make_synthetic, radiation
+from seis.source import double_couple_tensor
 from seis.source.hash import (
     DEFAULTS,
     STATUS,
@@ -279,7 +280,7 @@ def test_model_depths_are_below_sea_level(dataset):
 def test_far_stations_and_depth_errors_in_metres():
     """
     Arrival distances are in degrees and converted to m before
-    ``max_distance``; origin depth uncertainties are in metres.
+    ``max_station_distance``; origin depth uncertainties are in metres.
     """
     ds = add_arrivals(synthetic(n_events=2, n_stations=40, station_radius=240000.0))
     origin = ds.catalog[0].preferred_origin()
@@ -301,11 +302,32 @@ def test_far_stations_and_depth_errors_in_metres():
         )
     for cat in (given, tables):
         assert cat[0].preferred_focal_mechanism().station_polarity_count == within
-    # All stations within a larger max_distance; the tables then reach it.
+    # All stations within a larger max_station_distance; the tables then reach it.
     wide = focal_mechanisms(
-        ds.catalog, ds.inventory, ds.model, n_trials=2, max_distance=400000.0, **gaps
+        ds.catalog,
+        ds.inventory,
+        ds.model,
+        n_trials=2,
+        max_station_distance=400000.0,
+        **gaps,
     )
     assert wide[0].preferred_focal_mechanism().station_polarity_count == 40
+
+
+def test_no_distance_limit_reaches_the_farthest_station():
+    """With ``max_station_distance=inf`` the tables reach the stations beyond
+    their default reach (300 km)."""
+    ds = synthetic(n_events=1, n_stations=20, station_radius=350000.0)
+    cat = focal_mechanisms(
+        ds.catalog,
+        ds.inventory,
+        ds.model,
+        n_trials=2,
+        max_station_distance=np.inf,
+        max_azimuthal_gap=180.0,
+        max_takeoff_gap=90.0,
+    )
+    assert cat[0].preferred_focal_mechanism().station_polarity_count == 20
 
 
 def test_picks_use_the_coordinates_of_their_channel(dataset):
@@ -331,7 +353,7 @@ def test_picks_use_the_coordinates_of_their_channel(dataset):
 
 
 def test_sp_ratios(dataset):
-    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0))
     cat = focal_mechanisms(
         dataset.catalog, dataset.inventory, dataset.model, sp_ratios=ratios
     )
@@ -397,7 +419,7 @@ def test_polarities_at_unknown_stations_warn(dataset):
 
 
 def test_sp_ratios_with_given_rays(with_arrivals):
-    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM, 1.0))
     cat = focal_mechanisms(
         with_arrivals.catalog,
         sp_ratios=ratios,
@@ -414,7 +436,7 @@ def test_sp_ratios_keep_the_rays_of_undecidable_picks(with_arrivals):
     """
     cat = to_obspy(with_arrivals.catalog)[:1]
     event = cat[0]
-    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios.event_id == str(event.resource_id)]
     p_picks = [p for p in event.picks if p.phase_hint == "P"]
     for pick in p_picks[:6]:
@@ -439,7 +461,7 @@ def test_emergent_polarities_weigh_half():
     rng = np.random.default_rng(4)
     n = 30
     az, takeoff = rng.uniform(0, 360, n), rng.uniform(10, 170, n)
-    tensor = double_couple_tensor(*MECHANISM)
+    tensor = double_couple_tensor(*MECHANISM, 1.0)
     pol = np.array(
         [
             1 if radiation(tensor, a, t)[0] > 0 else -1
@@ -476,11 +498,11 @@ def test_missing_onset_and_distance(with_arrivals):
     """
     A P pick without an onset counts as emergent (left out with S/P
     ratios); an arrival without a distance counts as 0 m, so
-    max_distance never leaves it out.
+    max_station_distance never leaves it out.
     """
     base = to_obspy(with_arrivals.catalog)[:2]
     kw = dict(n_trials=4, seed=1)
-    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios["event_id"].isin([str(e.resource_id) for e in base])]
     out = {}
     for onset in (None, "emergent", "impulsive"):
@@ -499,13 +521,13 @@ def test_missing_onset_and_distance(with_arrivals):
     assert out[None] == out["emergent"]
     # Distances: none within 1000 m, unless missing.
     with pytest.warns(MechanismFailedWarning):
-        far = focal_mechanisms(base, max_distance=1000.0, **kw)
+        far = focal_mechanisms(base, max_station_distance=1000.0, **kw)
     assert not any(ev.focal_mechanisms for ev in far)
     cat = base.copy()
     for event in cat:
         for arrival in event.preferred_origin().arrivals:
             arrival.distance = None
-    near = focal_mechanisms(cat, max_distance=1000.0, **kw)
+    near = focal_mechanisms(cat, max_station_distance=1000.0, **kw)
     assert mechanisms(near) == mechanisms(focal_mechanisms(base, **kw))
 
 
@@ -595,7 +617,7 @@ def test_events_without_a_resource_id_get_their_own_streams(dataset):
     inputs = collect(
         cat, dataset.inventory, True, sp_ratios=None, takeoff_uncertainty=10.0
     )
-    streams = inputs.events["stream"].tolist()
+    streams = inputs.events["random_stream"].tolist()
     assert len(set(streams)) == 3
     args = (dataset.inventory, dataset.model)
     full = mechanisms(focal_mechanisms(cat, *args, n_trials=6))
@@ -695,7 +717,7 @@ def test_repeated_events_get_the_same_result(dataset):
     random stream and their S/P ratios, so they get the same mechanisms.
     """
     cat = dataset.catalog[:1] + to_obspy(dataset.catalog[:1])
-    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios["event_id"] == str(cat[0].resource_id)]
     out = focal_mechanisms(
         cat, dataset.inventory, dataset.model, sp_ratios=ratios, n_trials=6
@@ -807,7 +829,7 @@ def test_defaults_come_from_rust():
     assert DEFAULTS["depth_uncertainty"] == 1000.0
     assert catalog_only <= catalog_names - array_names
     assert hash_names - {"use_sp_ratios"} - catalog_only <= catalog_names & array_names
-    assert {"max_mechanisms", "max_distance"} <= catalog_names & array_names
+    assert {"max_mechanisms", "max_station_distance"} <= catalog_names & array_names
 
 
 @pytest.mark.parametrize(
@@ -924,8 +946,8 @@ def test_takeoff_table(dataset):
         dataset.model,
         max_depth=20e3,
         max_distance=40e3,
-        depth_step=4e3,
-        distance_step=5e3,
+        depth_spacing=4e3,
+        distance_spacing=5e3,
     )
     assert small.angles.shape == (9, 6)
 

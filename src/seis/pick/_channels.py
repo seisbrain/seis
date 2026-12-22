@@ -22,15 +22,15 @@ SLOWEST = 2.0
 _SAME = {"1": "N", "2": "E"}
 
 
-def _read(stream, components: Iterable[str] | None = None) -> _lanes.Lanes:
-    """The lanes of `stream` whose component a model can tell, with a word on
+def _read(waveforms, components: Iterable[str] | None = None) -> _lanes.Lanes:
+    """The lanes of `waveforms` whose component a model can tell, with a word on
     the others; only those of `components`, if given."""
-    if isinstance(stream, np.ndarray):
+    if isinstance(waveforms, np.ndarray):
         raise TypeError(
             "the waveforms are an array: the functions on arrays, such as "
             "model_pick_arrays(), take windows of data"
         )
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     C.warn_unnamed(lanes)
     lanes = lanes.take(lanes.channel != "")
     return lanes if components is None else lanes.take(_of(lanes, components))
@@ -48,12 +48,12 @@ def _rows(order: str, flexible: bool) -> dict[str, int]:
     return {a: rows[b] for a, b in _SAME.items() if flexible and b in rows} | rows
 
 
-def lanes_for(entry: dict, values: dict, stream) -> _lanes.Lanes:
-    """The lanes of `stream` in which the model of a registry `entry`, with the
+def lanes_for(entry: dict, values: dict, waveforms) -> _lanes.Lanes:
+    """The lanes of `waveforms` in which the model of a registry `entry`, with the
     keywords `values`, can find something, with a word on others of its
     components."""
     flexible = values["flexible_horizontal_components"]
-    lanes = _read(stream, _rows(entry["component_order"], flexible))
+    lanes = _read(waveforms, _rows(entry["component_order"], flexible))
     slow = lanes.rate <= SLOWEST
     _warn.warn_events(
         ChannelSkippedWarning,
@@ -66,10 +66,10 @@ def lanes_for(entry: dict, values: dict, stream) -> _lanes.Lanes:
     return lanes
 
 
-def lanes_for_seisbench(model, params: dict, stream) -> _lanes.Lanes:
-    """The lanes of `stream` for a SeisBench model, all of them, with a word on
+def lanes_for_seisbench(model, params: dict, waveforms) -> _lanes.Lanes:
+    """The lanes of `waveforms` for a SeisBench model, all of them, with a word on
     stations with several instruments."""
-    lanes = _read(stream)
+    lanes = _read(waveforms)
     lanes.check_codes(range(len(lanes)))
     order = getattr(model, "component_order", None) or "ZNE"
     rows = _rows(order, params.get("flexible_horizontal_components", True))

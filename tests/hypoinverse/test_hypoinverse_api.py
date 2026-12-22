@@ -371,8 +371,8 @@ def test_max_iterations_is_not_a_cap():
 
 def test_s_models_and_delays():
     model = layered()
-    data = exact_picks(model, EVENTS[:1], vp_vs=1.8)
-    out = locate_arrays(**data, p_model=model, vp_vs=1.8, **TIGHT)
+    data = exact_picks(model, EVENTS[:1], vp_vs_ratio=1.8)
+    out = locate_arrays(**data, p_model=model, vp_vs_ratio=1.8, **TIGHT)
     assert np.abs(out["pick_residual"]).max() < 1e-3
     p = model.parameters()
     s_model = CrustModel.layered(p["velocity"] / 1.8, p["top"])
@@ -381,7 +381,7 @@ def test_s_models_and_delays():
     delayed = locate_arrays(
         **data,
         p_model=model,
-        vp_vs=1.8,
+        vp_vs_ratio=1.8,
         **TIGHT,
         station_p_delay=np.full(12, 0.1),
         station_s_delay=np.full(12, 0.1),
@@ -563,7 +563,7 @@ def test_zero_epicenter_and_stopped_far(dataset):
     assert all(len(ev.origins) == 1 for ev in far)
     with pytest.warns(LocationFailedWarning, match="fewer weighted readings"):
         few = locate(
-            dataset.catalog[:1], dataset.inventory, dataset.model, min_stations=50
+            dataset.catalog[:1], dataset.inventory, dataset.model, min_picks=50
         )
     assert len(few[0].origins) == 1
 
@@ -625,12 +625,14 @@ def test_keywords(dataset):
     with pytest.raises(ValueError, match="distance_weighting"):
         locate(cat, dataset.inventory, dataset.model, distance_weighting=(1, 2))
     # Every setting of DEFAULTS is a keyword; passing the defaults changes
-    # nothing (vp_vs and s_offset apply to CrustModel models).
+    # nothing (vp_vs_ratio and s_offset apply to CrustModel models).
     settings = dict(DEFAULTS)
     p_model = layered_model(dataset.model, "P")
     for model, keep in ((dataset.model, False), (p_model, True)):
         given = {
-            k: v for k, v in settings.items() if keep or k not in ("vp_vs", "s_offset")
+            k: v
+            for k, v in settings.items()
+            if keep or k not in ("vp_vs_ratio", "s_offset")
         }
         a = locate(cat, dataset.inventory, model, **given)
         b = locate(cat, dataset.inventory, model)
@@ -652,7 +654,9 @@ def test_crust_models(dataset):
         dict(velocity_model=crh, s_velocity_model=s),
         dict(
             velocity_model=p,
-            vp_vs=float(np.mean(dataset.model.vp.values / dataset.model.vs.values)),
+            vp_vs_ratio=float(
+                np.mean(dataset.model.vp.values / dataset.model.vs.values)
+            ),
             s_offset=0.0,
         ),
     ]:
@@ -660,7 +664,7 @@ def test_crust_models(dataset):
         assert horizontal(origin, base) < 50.0
         assert origin.depth == pytest.approx(base.depth, abs=100.0)
     with pytest.raises(ValueError, match="own S velocities"):
-        locate(cat, dataset.inventory, dataset.model, vp_vs=1.7)
+        locate(cat, dataset.inventory, dataset.model, vp_vs_ratio=1.7)
     with pytest.raises(TypeError, match="velocity_model must be"):
         locate(cat, dataset.inventory, 1)
     # S velocities are only needed for S picks.

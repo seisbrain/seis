@@ -54,12 +54,12 @@ def _location_errors(origins: pd.DataFrame, horizontal, depth) -> pd.DataFrame:
 @cite("truttmann2023")
 def event_planes(
     catalog,
-    max_distance: float,
+    max_separation: float,
     *,
     max_time_difference: float | None = None,
     min_events: int | None = None,
     min_planarity: float | None = None,
-    n_samples: int | None = None,
+    n_trials: int | None = None,
     seed: int | None = None,
     confidence_level: float | None = None,
     horizontal_uncertainty: float | None = None,
@@ -70,8 +70,8 @@ def event_planes(
     Truttmann and others (2023): on an active fault, its orientation there.
 
     All events are moved at random within their location errors, and a plane
-    is fitted to those up to ``max_distance`` from each one. This is repeated
-    ``n_samples`` times. An event has a plane if at least 80 % of the samples
+    is fitted to those up to ``max_separation`` from each one. This is repeated
+    ``n_trials`` times. An event has a plane if at least 80 % of the samples
     gave one, and it is the mean of theirs.
 
     Parameters
@@ -80,12 +80,12 @@ def event_planes(
         Anything `seis.core.to_tables()` reads. Take relocated events: with
         errors as large as the faults, no plane is found. An event counts with
         its preferred origin, else its last.
-    max_distance : float
+    max_separation : float
         The distance (m) from an event up to which others are its neighbours.
         The result depends on it more than on anything else, so compare a few.
     max_time_difference : float, optional
-        The longest time (s) between an event and its neighbours. By default
-        there is no limit.
+        The longest time (s) between an event and its neighbours (default
+        ``inf``, no limit).
     min_events : int, optional
         The fewest events a plane goes through, the one it belongs to
         included (default 8, at least 4; see the notes).
@@ -93,7 +93,7 @@ def event_planes(
         How flat the events around one must be (default 5): the ratio of the
         middle to the smallest eigenvalue of the covariance of their
         positions.
-    n_samples : int, optional
+    n_trials : int, optional
         How often the events are moved (default 1000).
     seed : int, optional
         Seed of the random numbers (default 0). They are drawn for one event
@@ -118,7 +118,7 @@ def event_planes(
           samples that gave a plane.
         - ``planarity``: the ratio that ``min_planarity`` limits, the median
           of these samples.
-        - ``n_events``: the events up to ``max_distance`` away at the
+        - ``n_events``: the events up to ``max_separation`` away at the
           positions of the catalog, its own included.
         - ``plane_fraction``: the part of the samples that gave a plane.
 
@@ -192,7 +192,7 @@ def event_planes(
     ```
     """
     params = DEFAULTS["event_planes"].collect(locals())
-    _catalog.check_planes_params(max_distance, **params)
+    _catalog.check_planes_params(max_separation, **params)
     otherwise = {
         "horizontal_uncertainty": horizontal_uncertainty,
         "depth_uncertainty": depth_uncertainty,
@@ -214,7 +214,7 @@ def event_planes(
     columns = columns.join(origins[["latitude", "longitude", "depth"]])[known]
     columns["time"] = epoch_seconds(origins["time"][known])
     arrays = {k: v.to_numpy(np.float64) for k, v in columns.items()}
-    result = _catalog.event_planes(arrays, max_distance, **params)
+    result = _catalog.event_planes(arrays, max_separation, **params)
     table = pd.DataFrame({"event_id": origins["event_id"][known].array, **result})
     level = DEFAULTS["event_planes"].value("confidence_level", confidence_level)
     table.attrs["confidence_level"] = level

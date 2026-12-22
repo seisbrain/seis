@@ -74,7 +74,7 @@ DEFAULTS = Defaults(
         "noise_duration": None,
         "depths": None,
         "horizontal_spacing": 1000.0,
-        "horizontal_extent": 0.0,
+        "search_radius": 0.0,
         "source_time_function": "step",
         "source_duration": None,
         "datum": None,
@@ -97,7 +97,7 @@ ISOLA's `WINDOW_SAMPLES` samples), ``noise_duration`` (s; None for one
 to `seis.source.isola._catalog.NOISE_WINDOWS` windows), the trial
 sources (``depths`` None for the origin's depth plus
 `seis.source.isola._catalog.DEPTH_OFFSETS`, ``horizontal_spacing`` and
-``horizontal_extent`` in m), the source time function
+``search_radius`` in m), the source time function
 (``source_time_function``, ``source_duration`` s), the model's top
 (``datum``, ``receiver_depth``, m) and the warning thresholds
 ``max_condition_number`` and ``min_variance_reduction``.
@@ -428,7 +428,7 @@ def moment_tensors(
     catalog,
     stations,
     velocity_model,
-    stream,
+    waveforms,
     *,
     freqmin: float,
     freqmax: float,
@@ -437,7 +437,7 @@ def moment_tensors(
     trial_sources: pd.DataFrame | None = None,
     depths=None,
     horizontal_spacing: float | None = None,
-    horizontal_extent: float | None = None,
+    search_radius: float | None = None,
     window_length: float | None = None,
     noise_duration: float | None = None,
     source_time_function: str | None = None,
@@ -489,8 +489,8 @@ def moment_tensors(
         mapping of table names to DataFrames).
     stations : Inventory or DataFrame
         Station coordinates (see `seis.core.stations.channel_table()`).
-    velocity_model : xarray.Dataset, DataFrame, path or None
-        A 1D model with density and Q (`seis.greens.hspec96.compute()`;
+    velocity_model : pandas.DataFrame, path or None
+        A 1D model with density and Q (as for `seis.greens.hspec96.compute()`;
         ISOLA's ``crustal.dat`` by `seis.source.isola.io.read_crustal()`);
         None with ``store``. The store computed from it holds every
         source-station distance or, where fewer, distances at most
@@ -500,7 +500,7 @@ def moment_tensors(
         source apart, interpolated; if hspec96 refuses that store as too
         large, `DISTANCE_SPACING` apart whatever the depth, with a
         `seis.warnings.CoarseStoreWarning`.
-    stream : obspy.Stream, Patch, Spool or mapping
+    waveforms : obspy.Stream, Patch, Spool or mapping
         The records, corrected for the instrument response to ground
         ``motion`` (m/s or m) and sampled at one rate, a few times
         ``freqmax``: a stream, or a `seis.Patch` or `seis.Spool` (anything
@@ -519,18 +519,18 @@ def moment_tensors(
         The stations to use: columns network and station, and optionally
         ``use_z``, ``use_n``, ``use_e`` (bool, default True), ``weight``
         (default 1) and ``freqmin``, ``freqmax`` (Hz, NaN for the
-        function's). Every station of the stream if None.
+        function's). Every station of the waveforms if None.
     trial_sources : DataFrame, optional
         Columns latitude, longitude (degrees) and depth (m below sea
         level), the same for every event; else the grid of ``depths``,
-        ``horizontal_spacing`` and ``horizontal_extent``.
+        ``horizontal_spacing`` and ``search_radius``.
     depths : array_like of float, optional
         Trial depths (m below sea level) under each node; the origin's
         depth and 1 to 5 km above and below it if None. Depths at or above
         the model's top are left out.
     horizontal_spacing : float, default 1000
         Spacing (m) of the square grid of nodes centred on the epicentre.
-    horizontal_extent : float, default 0
+    search_radius : float, default 0
         Half-width (m) of that grid; 0 for the epicentre alone.
     window_length : float, optional
         Length of the records' window (s); ISOLA's 1024 samples if None.
@@ -651,7 +651,7 @@ def moment_tensors(
     import pandas as pd
 
     import seis.source.isola as isola
-    from seis import core, examples, greens
+    from seis import core, greens, source
 
     model = pd.DataFrame({"top": [0.0, 3000.0], "vp": [5000.0, 6200.0],
                           "vs": [2900.0, 3600.0], "density": [2500.0, 2800.0],
@@ -666,7 +666,7 @@ def moment_tensors(
                                    distances=np.arange(30e3, 50e3, 1e3),
                                    sampling_rate=2.0, duration=120.0,
                                    lead=10.0)  # start before the origin time
-    truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
+    truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
     spool = greens.seismograms(store, src, stations, quantity="velocity")
     out = isola.moment_tensors(
@@ -688,7 +688,7 @@ def moment_tensors(
         freqmax=freqmax,
         depths=depths,
         horizontal_spacing=horizontal_spacing,
-        horizontal_extent=horizontal_extent,
+        search_radius=search_radius,
         window_length=window_length,
         noise_duration=noise_duration,
         source_time_function=source_time_function,
@@ -717,11 +717,11 @@ def moment_tensors(
     logs: list[str] = []
     mode = DEFAULTS.value("mode", engine.get("mode"))
     events = []
-    shared = None if isinstance(stream, Mapping) else _lanes.lanes(stream)
+    shared = None if isinstance(waveforms, Mapping) else _lanes.lanes(waveforms)
     for origin in C.rows_of(refs):
         lanes = shared
         if lanes is None:
-            lanes = _lanes.lanes(_spool(stream.get(origin.event_id, []), logs))
+            lanes = _lanes.lanes(_spool(waveforms.get(origin.event_id, []), logs))
         rec = C.records(
             origin.event_id,
             lanes,
@@ -752,7 +752,7 @@ def moment_tensors(
             trial,
             opts["depths"],
             opts["horizontal_spacing"],
-            opts["horizontal_extent"],
+            opts["search_radius"],
         )
         points = points[points["depth"].to_numpy() + rec.stations["top"].min() > 0]
         if not len(points):
@@ -837,12 +837,12 @@ def _catalog_options(**values) -> dict[str, Any]:
     if out["freqmin"] >= out["freqmax"]:
         raise ValueError("freqmin must be below freqmax")
     spacing = float(out["horizontal_spacing"])
-    extent = float(out["horizontal_extent"])
+    extent = float(out["search_radius"])
     if not (math.isfinite(spacing) and spacing > 0):
         raise ValueError(f"horizontal_spacing must be positive, not {spacing!r}")
     if not (math.isfinite(extent) and extent >= 0):
-        raise ValueError(f"horizontal_extent must be non-negative, not {extent!r}")
-    out["horizontal_spacing"], out["horizontal_extent"] = spacing, extent
+        raise ValueError(f"search_radius must be non-negative, not {extent!r}")
+    out["horizontal_spacing"], out["search_radius"] = spacing, extent
     if out["depths"] is not None:
         d = np.atleast_1d(np.asarray(out["depths"], dtype=np.float64))
         if d.ndim != 1 or not len(d) or not np.isfinite(d).all():
@@ -1290,7 +1290,7 @@ def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
     _warn.warn_events(
         SearchEdgeWarning,
         "with the best solution at an end of the search, which bounds it: widen "
-        "the search (time_shift_min, time_shift_max, depths, horizontal_extent "
+        "the search (time_shift_min, time_shift_max, depths, search_radius "
         "or trial_sources)",
         [x for x in bound if x is not None],
     )

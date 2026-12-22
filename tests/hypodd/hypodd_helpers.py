@@ -15,10 +15,10 @@ from seis.examples import make_synthetic
 from seis.locate.hypodd._catalog import catalog_picks, collect
 
 #: ph2dt parameters for the small synthetic catalogs.
-PH = dict(min_links=2, min_observations=4, max_distance=200000.0)
+PH = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
 
 #: hypoDD parameters for the small synthetic catalogs.
-SMALL = dict(min_obs_ct=4, max_distance=200000.0)
+SMALL = dict(min_obs_ct=4, max_centroid_distance=200000.0)
 
 
 def relative(catalog, truth):

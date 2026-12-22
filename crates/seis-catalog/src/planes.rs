@@ -7,7 +7,7 @@
 //! hypo_fault_imaging 0.1.1 (Sandro Truttmann, GPL-3.0).
 
 use rayon::prelude::*;
-use seis_check::{Result, all_finite, each, nonnegative, positive, require, require_len, within};
+use seis_check::{Result, all_finite, each, positive, require, require_len, within};
 use seis_core::geo::{unit_vector, wrap360};
 use seis_core::geom::{Vec3, cross, dot, norm, symmetric_eigen3};
 use seis_core::neighbors::PointGrid;
@@ -43,8 +43,9 @@ pub struct Events<'a> {
 /// Settings of [`event_planes`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Params {
-    /// The longest time (s) between an event and its neighbours.
-    pub max_time_difference: Option<f64>,
+    /// The longest time (s) between an event and its neighbours; infinite
+    /// for no limit.
+    pub max_time_difference: f64,
     /// The fewest events of a plane, the one in the middle included: at least
     /// 4, as any three are on one.
     pub min_events: usize,
@@ -60,7 +61,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
-            max_time_difference: None,
+            max_time_difference: f64::INFINITY,
             min_events: 8,
             min_planarity: 5.0,
             n_samples: 1000,
@@ -73,14 +74,19 @@ impl Default for Params {
 impl Params {
     /// Check the values, and the `max_distance` (m) that goes with them.
     pub fn validate(&self, max_distance: f64) -> Result<()> {
-        positive("max_distance", max_distance)?;
-        if let Some(time) = self.max_time_difference {
-            nonnegative("max_time_difference", time)?;
-        }
+        let ok = max_distance > 0.0;
+        require("max_separation", max_distance, ok, "must be positive")?;
+        let time = self.max_time_difference;
+        require(
+            "max_time_difference",
+            time,
+            time >= 0.0,
+            "must not be negative",
+        )?;
         let n = self.min_events;
         require("min_events", n, n >= 4, "must be at least 4")?;
         positive("min_planarity", self.min_planarity)?;
-        within("n_samples", self.n_samples, 1, 1_000_000)?;
+        within("n_trials", self.n_samples, 1, 1_000_000)?;
         within("confidence_level", self.confidence_level, 1.0, 100.0).map(drop)
     }
 }
@@ -276,7 +282,7 @@ fn in_blocks(
     max_held: usize,
 ) -> Result<EventPlanes> {
     params.validate(max_distance)?;
-    if params.max_time_difference.is_some() {
+    if params.max_time_difference < f64::INFINITY {
         all_finite("time", events.time)?;
     }
     let catalog = hypocentres(events)?;
@@ -288,7 +294,7 @@ fn in_blocks(
         time: events.time,
         params,
         max_distance: max_distance / 1000.0,
-        max_time_difference: params.max_time_difference.unwrap_or(f64::INFINITY),
+        max_time_difference: params.max_time_difference,
         min_eigenvalue: mean_error * mean_error,
     };
     let given: Vec<Vec3> = catalog.iter().map(|e| e.position).collect();
@@ -428,7 +434,7 @@ mod tests {
     }
 
     const EXACT: Params = Params {
-        max_time_difference: None,
+        max_time_difference: f64::INFINITY,
         min_events: 8,
         min_planarity: 5.0,
         n_samples: 1,
@@ -564,7 +570,7 @@ mod tests {
     fn neighbors_in_space_and_time() {
         let offsets = on_plane(200, 40.0, 50.0, 400.0);
         let catalog = Catalog::new(&offsets, [46.0, 7.4], 0.0);
-        for time in [None, Some(30.0)] {
+        for time in [f64::INFINITY, 30.0] {
             let mut params = Params {
                 max_time_difference: time,
                 ..EXACT
@@ -572,7 +578,7 @@ mod tests {
             let planes = catalog.planes(130.0, &params);
             let near = |i: usize, j: usize| {
                 let d = [0, 1, 2].map(|k| offsets[i][k] - offsets[j][k]);
-                norm(&d) <= 130.0 && time.is_none_or(|t| i.abs_diff(j) as f64 <= t)
+                norm(&d) <= 130.0 && i.abs_diff(j) as f64 <= time
             };
             let count = |i| (0..200).filter(|&j| near(i, j)).count() as i64;
             assert_eq!(planes.n_events, (0..200).map(count).collect::<Vec<_>>());
@@ -609,12 +615,12 @@ mod tests {
                 .to_string()
         };
         for (name, distance, params) in [
-            ("max_distance", 0.0, EXACT),
+            ("max_separation", 0.0, EXACT),
             (
                 "max_time_difference",
                 9.0,
                 Params {
-                    max_time_difference: Some(-1.0),
+                    max_time_difference: -1.0,
                     ..EXACT
                 },
             ),
@@ -635,7 +641,7 @@ mod tests {
                 },
             ),
             (
-                "n_samples",
+                "n_trials",
                 9.0,
                 Params {
                     n_samples: 0,
@@ -671,7 +677,7 @@ mod tests {
             &untimed,
             9.0,
             &Params {
-                max_time_difference: Some(1.0),
+                max_time_difference: 1.0,
                 ..EXACT
             },
         );

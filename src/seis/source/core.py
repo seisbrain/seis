@@ -25,6 +25,7 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
+from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, reject_unknown
 from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
@@ -417,7 +418,7 @@ def _warn_clipped(names: list[str], clip_samples: int, what: str) -> None:
     )
 
 
-def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
+def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
     """
     Find flat-topped (clipped) records.
 
@@ -430,7 +431,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
 
     Full scale belongs to the channel, so each side counts only where it
     comes within 2 % of the range of all the channel's records in
-    ``stream`` of their extreme: quiet noise of a few counts before a loud
+    ``waveforms`` of their extreme: quiet noise of a few counts before a loud
     stretch is not clipped. Where one record ends at that extreme and the
     channel's next begins at it, a gap divided the flat top, and its
     samples on both sides count in both. Records are of one channel by
@@ -472,7 +473,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         Records, best the raw counts: a stream, or a `seis.Patch` or
         `seis.Spool` (anything `seis.spool()` reads).
     clip_samples : int, default 10
@@ -483,12 +484,12 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     -------
     pandas.DataFrame
         One row per contiguous stretch of a channel, in the order of
-        ``stream``: per trace, or per channel of each patch. A trace with
+        ``waveforms``: per trace, or per channel of each patch. A trace with
         gaps (masked samples) is split at them, each stretch a record with
         a row of its own. ``network``, ``station``, ``location``, ``channel``,
         ``starttime``, ``patch`` (the place of the row's patch in
-        ``seis.spool(stream)``, from 0), ``flat_samples`` (flat-top samples, the larger
-        count) and ``clipped``.
+        ``seis.spool(waveforms)``, from 0), ``flat_samples`` (flat-top samples, the
+        larger count) and ``clipped``.
 
     Notes
     -----
@@ -500,7 +501,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     window, both with a `ClippedWarning`. In a window, the 1 % and 2 %
     bands are of the window's range, the samples at its extreme count
     wherever that lies, and a noisy plateau is found only among the samples
-    within 2 % of the channel's whole range (all its records in the stream)
+    within 2 % of the channel's whole range (all its records given)
     of the channel's extreme on that side: a quiet window's broad noisy
     trough is no clip. SourceSpec detects clipping from the shape of the
     amplitude distribution instead (About source parameters).
@@ -516,7 +517,7 @@ def clipped_traces(stream, *, clip_samples=None) -> pd.DataFrame:
     ```
     """
     n = _clip_samples(clip_samples)
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     flat = _channel_flats(lanes)
     return pd.DataFrame(
         {
@@ -1049,7 +1050,7 @@ def spectra_arrays(
 @cite("satriano2024sourcespec")
 def spectra(
     catalog,
-    stream,
+    waveforms,
     *,
     phase=None,
     window_length=None,
@@ -1090,7 +1091,7 @@ def spectra(
     ----------
     catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
         Events with picks.
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         Ground motion in SI units (``motion``), the instrument response
         removed (e.g. ``spool.remove_response(inventory, output="VEL")``): a
         `seis.Patch` or `seis.Spool`, or anything `seis.spool()` reads, such
@@ -1110,7 +1111,7 @@ def spectra(
     freqmin, freqmax : float, optional
         Frequency band (Hz, default 0.5 and 30).
     motion : str, optional
-        The stream's ground motion: ``"displacement"`` (m),
+        The waveforms' ground motion: ``"displacement"`` (m),
         ``"velocity"`` (m/s, default) or ``"acceleration"`` (m/s²).
     clip_samples : int, optional
         Flat-top samples of a signal window (`clipped_traces()`; a noisy
@@ -1161,7 +1162,7 @@ def spectra(
     clip = _clip_samples(clip_samples)
     T.check_input(catalog)
     tables = T.to_tables(catalog)
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     rows = _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre)
     used = [r["lane"] for r in rows]
     lanes.check_codes(used)
@@ -1476,7 +1477,7 @@ def fit_spectra(
         distances and travel times).
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Station coordinates.
-    velocity_model : xarray.Dataset or path
+    velocity_model : pandas.DataFrame or path
         1D velocity model (m, m/s): the phase velocities at the source
         and below each station.
     spectra : xarray.Dataset
@@ -2061,7 +2062,7 @@ def peak_ground_motion_arrays(traces) -> dict[str, np.ndarray]:
     return _src.peaks([np.asarray(t, dtype=np.float64) for t in traces])
 
 
-def peak_ground_motion(stream) -> pd.DataFrame:
+def peak_ground_motion(waveforms) -> pd.DataFrame:
     """
     Peak ground motion of each trace segment: the largest absolute value.
 
@@ -2075,7 +2076,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The traces: a stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads).
 
@@ -2086,7 +2087,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
         channel of each patch):
         ``network``, ``station``, ``location``, ``channel``, ``starttime``
         (of the segment, ``datetime64[ns]``), ``patch`` (the place of the
-        row's patch in ``seis.spool(stream)``, from 0), ``peak`` and ``time``
+        row's patch in ``seis.spool(waveforms)``, from 0), ``peak`` and ``time``
         (of the peak, NaT for none).
 
     Examples
@@ -2098,7 +2099,7 @@ def peak_ground_motion(stream) -> pd.DataFrame:
     >>> float(source.peak_ground_motion(obspy.Stream([tr])).peak[0])
     2.0
     """
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     lanes.check_units(range(len(lanes)), tuple(_lanes.MOTION.values()), _REMOVE)
     out = lanes.in_parts(lambda data, _: _src.peaks(data))
     return pd.DataFrame(
@@ -2137,7 +2138,7 @@ def horizontal_peaks_arrays(first, second) -> dict[str, np.ndarray]:
 
 
 @cite("boore2006", "boore2010")
-def horizontal_peaks(stream) -> pd.DataFrame:
+def horizontal_peaks(waveforms) -> pd.DataFrame:
     """
     Horizontal peak ground motion of each instrument, as gmprocess
     defines it.
@@ -2154,7 +2155,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The traces, in one ground-motion unit (see `peak_ground_motion()`):
         a stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
         reads).
@@ -2167,7 +2168,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
         codes), ``larger``, ``geometric_mean``, ``vector_sum``,
         ``rotd50`` and ``rotd100``.
     """
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     pairs = {
         key: (found[a], found[b])
         for key, found in lanes.by_instrument.items()
@@ -2211,7 +2212,7 @@ def horizontal_peaks(stream) -> pd.DataFrame:
 
 
 @cite("uhrhammer1990", *OBSPY)
-def wood_anderson(stream, *, motion=None, clip_samples=None):
+def wood_anderson(waveforms, *, motion=None, clip_samples=None):
     """
     Simulate a Wood-Anderson seismometer: its displacement (m).
 
@@ -2223,7 +2224,7 @@ def wood_anderson(stream, *, motion=None, clip_samples=None):
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         Ground motion (``motion``) with the instrument response removed: a
         stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
         reads). A trace with gaps (masked samples) is split at them.
@@ -2247,7 +2248,7 @@ def wood_anderson(stream, *, motion=None, clip_samples=None):
     params = {"motion": DEFAULTS.value("motion", motion)}
     _src.check_spectra_params(**params)
     clip = _clip_samples(clip_samples)
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     _check_motion(lanes, range(len(lanes)), motion)
     if clip:
         bad = np.array(_channel_flats(lanes), dtype=np.int64) >= clip
@@ -2305,7 +2306,7 @@ def local_magnitudes_arrays(
 def local_magnitudes(
     catalog,
     stations,
-    stream,
+    waveforms,
     *,
     distance_correction=None,
     signal_pre_time=None,
@@ -2332,7 +2333,7 @@ def local_magnitudes(
         Events with picks.
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Station coordinates.
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         Wood-Anderson displacement (m), from `wood_anderson()`.
     distance_correction : str, optional
         As for `local_magnitude()` (default ``"hutton_boore_1987"``).
@@ -2394,7 +2395,7 @@ def local_magnitudes(
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
     picks = C.station_picks(tables, refs)
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     rows, missing = [], []
     for pk in cast(Iterable[Any], picks.itertuples(index=False)):
         use_s = not pd.isna(pk.s_time)
@@ -2553,3 +2554,43 @@ def _event_local_magnitudes(tables, refs, good: pd.DataFrame, k: float | None):
         [cells.get(e, ()) for e in ids],
     )
     return magnitudes, rows
+
+
+@cite("aki2002")
+def double_couple_tensor(
+    strike: float, dip: float, rake: float, m0: float
+) -> np.ndarray:
+    """
+    Moment tensor of a double couple.
+
+    `decompose_moment_tensor()` finds the planes of a tensor again.
+
+    Parameters
+    ----------
+    strike, dip, rake : float
+        The fault plane (degrees, Aki & Richards' convention).
+    m0 : float
+        The seismic moment (N·m; `seismic_moment()` has that of a magnitude).
+
+    Returns
+    -------
+    numpy.ndarray
+        The 6 elements ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` in N·m,
+        QuakeML's order with r up, t south, p east
+        ([Conventions](../about/conventions.qmd)), as `seis.greens.source()`
+        takes them.
+
+    Notes
+    -----
+    Aki & Richards (2002, box 4.4).
+
+    Examples
+    --------
+    ```python
+    from seis import greens, source
+
+    tensor = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
+    src = greens.source(35.0, -117.0, 8000.0, "2020-01-01", moment_tensor=tensor)
+    ```
+    """
+    return tensor_from_planes(strike, dip, rake, m0)

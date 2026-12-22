@@ -30,7 +30,12 @@ def small_tables(**params) -> TravelTimeTables:
     """Tables of the default synthetic model for short distances."""
     depth, vp = layer_nodes(DEFAULT_MODEL, 60000.0, "P")
     _, vs = layer_nodes(DEFAULT_MODEL, 60000.0, "S")
-    grid = dict(tt_dep1=30000.0, tt_ddep=1000.0, tt_del1=60000.0, tt_ddel=2000.0)
+    grid = dict(
+        max_depth=30000.0,
+        depth_spacing=1000.0,
+        max_distance=60000.0,
+        distance_spacing=2000.0,
+    )
     return TravelTimeTables(depth, vp, vs, **{**grid, **params})
 
 

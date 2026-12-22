@@ -29,36 +29,6 @@ from seis.test import _selftest
 _SPEC = importlib.util.find_spec("seisbench")
 HAS_SEISBENCH = _SPEC is not None and _SPEC.origin is not None
 
-#: Every program and module the self-test must cover.
-REQUIRED = {
-    "example data",
-    "waveform processing",
-    "patches",
-    "response removal",
-    "cross-correlation dt",
-    "trim_to and cluster",
-    "dv/v",
-    "seis.io round trips",
-    "STA/LTA and Baer picks",
-    "FilterPicker",
-    "polarity",
-    "SeisBench conversions",
-    "TauP travel times",
-    "surface-wave dispersion",
-    "Octo association",
-    "REAL association",
-    "Hypoinverse location",
-    "NonLinLoc location",
-    "GrowClust relocation",
-    "HypoDD relocation",
-    "HASH mechanisms",
-    "ISOLA moment tensor",
-    "SATSI stress tensor",
-    "spectra, Mw and fc",
-    "ML and PGV",
-    "catalog statistics",
-}
-
 
 def only(*names):
     """The checks of ``names``, for a short run."""
@@ -73,7 +43,8 @@ def result():
 
 def test_every_check_passes(result):
     assert list(result.columns) == list(_selftest.COLUMNS)
-    assert set(result["check"]) == REQUIRED
+    # (that they cover the programs: scripts/programs.py)
+    assert result["check"].tolist() == [name for name, _ in _selftest.CHECKS]
     assert result["check"].is_unique
     not_ok = result[result["status"] != "ok"]
     expected = [] if HAS_SEISBENCH else ["SeisBench conversions"]

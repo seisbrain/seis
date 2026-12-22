@@ -29,14 +29,14 @@ from seis.core.stations import (
     warn_sea_level,
 )
 from seis.core.times import from_seconds
-from seis.core.velocity import check_layered_model
+from seis.core.velocity import check_layered_model, is_layered, require_1d
 from seis.warnings import MissingStationWarning, PickSkippedWarning
 
 DEFAULTS = Defaults(dict(_real.DEFAULTS))
 """
 Settings of the association, from the Rust binding (read-only;
 ``dict(DEFAULTS)`` is a mutable copy), in SI units: lengths in m
-(``search_radius``, ``grid_spacing`` and ``association_cutoff_distance``
+(``search_radius``, ``horizontal_spacing`` and ``max_station_distance``
 along the surface, at REAL's 111.19 km a degree; ``max_depth`` and
 ``depth_spacing`` below sea level), velocities in m/s, times in s, angles
 and positions in degrees. ``None`` is computed from the data (see
@@ -47,6 +47,9 @@ machine-learning picks (Zhang et al., 2022).
 
 #: Metres of a degree of arc (REAL's 111.19 km).
 _M_PER_DEGREE = float(_real.M_PER_DEGREE)
+
+#: What to do instead of giving REAL a 3D velocity model.
+_ONLY_1D = "give a (vp, vs) pair"
 
 #: Where a layered model goes: its table.
 _LAYERED = (
@@ -74,18 +77,18 @@ own (``max_broadcast_rows``). Read-only.
 #: The settings `associate()` names in its signature.
 _KEYWORDS = (
     "search_radius",
-    "grid_spacing",
+    "horizontal_spacing",
     "max_depth",
     "depth_spacing",
     "search_center",
     "latitude_center",
-    "association_cutoff_distance",
-    "max_gap",
+    "max_station_distance",
+    "max_azimuthal_gap",
     "min_interevent_time",
-    "n_p_picks",
-    "n_s_picks",
-    "n_picks",
-    "n_p_and_s_picks",
+    "min_p_picks",
+    "min_s_picks",
+    "min_picks",
+    "min_p_and_s_picks",
     "std0",
     "dtps",
     "nrt",
@@ -106,9 +109,16 @@ def _settings(params: Mapping, function: str) -> dict:
     return {k: v for k, v in params.items() if v is not None}
 
 
-def _constant(model: xr.Dataset) -> tuple[float, float]:
+def _constant(model) -> tuple[float, float]:
     """The velocities of a 1D model with constant ``vp`` and ``vs``;
-    ``ValueError`` for a layered one."""
+    ``ValueError`` for a layered or a 3D one."""
+    require_1d(model, "REAL", _ONLY_1D)
+    if not is_layered(model):
+        raise TypeError(
+            "velocity_model must be a (vp, vs) pair (m/s), a constant 1D model "
+            "(seis.core.velocity.layered_model()) or, to associate, a travel-time "
+            f"table Dataset, not {type(model).__name__}"
+        )
     model = check_layered_model(model)
     vp, vs = model["vp"].to_numpy(), model["vs"].to_numpy()
     if (vp != vp[0]).any() or (vs != vs[0]).any():
@@ -266,21 +276,13 @@ def _model(velocity_model, legacy: bool):
     if isinstance(velocity_model, (tuple, list)) and len(velocity_model) == 2:
         vp, vs = (float(v) for v in velocity_model)
         return (vp, vs), {}
-    model = sio.as_velocity_model(
-        velocity_model, program="REAL", only_1d="give a (vp, vs) pair"
-    )
+    model = sio.as_velocity_model(velocity_model, program="REAL", only_1d=_ONLY_1D)
     if isinstance(model, xr.Dataset) and "time" in model:
         attrs = {k: float(model.attrs[k]) for k in ("vp0", "vs0") if k in model.attrs}
         return _table_model(model, legacy), attrs
-    if isinstance(model, xr.Dataset):
-        return _constant(model), {}
-    raise TypeError(
-        "velocity_model must be a (vp, vs) pair (m/s), a constant 1D model or a "
-        f"travel-time table Dataset, not {type(velocity_model).__name__}"
-    )
+    return _constant(model), {}
 
 
-@cite("zhang2019real", "zhang2022locflow", "ingber1989")
 def associate_arrays(
     station_latitude,
     station_longitude,
@@ -320,7 +322,7 @@ def associate_arrays(
     pick_weight : array_like of float, optional
         The weight of each pick (default 1): of two picks of a station and
         phase closer than a window, the one of larger weight is kept.
-    velocity_model : tuple or xarray.Dataset
+    velocity_model : tuple, pandas.DataFrame or xarray.Dataset
         A ``(vp, vs)`` pair (m/s; straight rays), a 1D model with constant
         velocities, or a travel-time table (`travel_time_table()`,
         `seis.associate.real.io.read_travel_time_table()`, or a table of
@@ -549,7 +551,7 @@ def associate_tables(
         Columns id, latitude, longitude (degrees) and elevation (m), and
         optionally network and code (compared by the legacy mode; default
         the id).
-    velocity_model : tuple or xarray.Dataset
+    velocity_model : tuple, pandas.DataFrame or xarray.Dataset
         As for `associate_arrays()`.
     **params
         The settings of `associate()`.
@@ -687,18 +689,18 @@ def associate(
     velocity_model,
     *,
     search_radius: float | None = None,
-    grid_spacing: float | None = None,
+    horizontal_spacing: float | None = None,
     max_depth: float | None = None,
     depth_spacing: float | None = None,
     search_center: tuple[float, float] | None = None,
     latitude_center: float | None = None,
-    association_cutoff_distance: float | None = None,
-    max_gap: float | None = None,
+    max_station_distance: float | None = None,
+    max_azimuthal_gap: float | None = None,
     min_interevent_time: float | None = None,
-    n_p_picks: int | None = None,
-    n_s_picks: int | None = None,
-    n_picks: int | None = None,
-    n_p_and_s_picks: int | None = None,
+    min_p_picks: int | None = None,
+    min_s_picks: int | None = None,
+    min_picks: int | None = None,
+    min_p_and_s_picks: int | None = None,
     std0: float | None = None,
     dtps: float | None = None,
     nrt: float | None = None,
@@ -748,8 +750,8 @@ def associate(
         are left out with a `MissingStationWarning`.
     velocity_model
         A ``(vp, vs)`` pair of velocities (m/s; straight rays), a 1D model
-        with constant velocities (a Dataset or the path of a model file,
-        `seis.io.as_velocity_model()`), or a travel-time table
+        with constant velocities (`seis.core.velocity.layered_model()`, or the
+        path of a model file), or a travel-time table
         (`travel_time_table()`, or REAL's own table file through
         `seis.associate.real.io.read_travel_time_table()`). Layered models
         raise ``ValueError``: give their table,
@@ -759,7 +761,7 @@ def associate(
         station (m along the surface, at REAL's 111.19 km a degree; REAL's
         ``rx``). Default twice the median distance from a station to its
         nearest neighbour.
-    grid_spacing : float, optional
+    horizontal_spacing : float, optional
         Horizontal spacing of the grid (m; ``dx``). Default a fifth of
         ``search_radius``.
     max_depth : float, optional
@@ -772,20 +774,20 @@ def associate(
     latitude_center : float, optional
         Latitude whose parallel sets the longitude spacing (degrees;
         REAL's ``-D`` latitude). Default the stations' mean latitude.
-    association_cutoff_distance : float, optional
+    max_station_distance : float, optional
         Picks of stations farther from a node are not counted (m;
-        ``GCarc0``). Default the stations' extent (the distance across the
-        corners of their latitude and longitude ranges, the longitudes
-        taken about their mean), and at most the table's largest distance.
-        A value given is used as given; one beyond the table is refused.
-        With ``legacy_real``, as REAL: capped at the extent of REAL's
+        ``GCarc0``); ``inf`` is no limit (180 degrees), with constant velocities.
+        Default the stations' extent (the distance across the corners of their latitude
+        and longitude ranges, the longitudes taken about their mean), and at most the
+        table's largest distance. A value given is used as given; one beyond the table
+        is refused. With ``legacy_real``, as REAL: capped at the extent of REAL's
         corners and 0.05 degrees inside the table's ``-G`` extent.
-    max_gap : float, optional
+    max_azimuthal_gap : float, optional
         Largest azimuthal gap of an event (degrees; ``gap``).
     min_interevent_time : float, optional
         Of candidate events closer in time, the one with more weighted
         picks is kept (s; ``tint``; at least ``nrt`` times the S window).
-    n_p_picks, n_s_picks, n_picks, n_p_and_s_picks : int, optional
+    min_p_picks, min_s_picks, min_picks, min_p_and_s_picks : int, optional
         Fewest P picks, S picks, picks and stations with both of an event
         (``np0``, ``ns0``, ``nps0``, ``npsboth0``).
     std0 : float, optional
@@ -968,7 +970,8 @@ def travel_time_table(
     ----------
     velocity_model
         A ``(vp, vs)`` pair of velocities (m/s), or a 1D model with
-        constant velocities (a Dataset or the path of a model file).
+        constant velocities (`seis.core.velocity.layered_model()`, or the path
+        of a model file).
     max_distance : float
         Largest epicentral distance (m along the surface, at REAL's
         111.19 km a degree).
@@ -1009,14 +1012,7 @@ def travel_time_table(
         if not (vp > 0 and vs > 0 and np.isfinite(vp + vs)):
             raise ValueError(f"velocities must be positive and finite, got {vp}, {vs}")
     else:
-        model = sio.as_velocity_model(
-            velocity_model, program="REAL", only_1d="give a (vp, vs) pair"
-        )
-        if not isinstance(model, xr.Dataset):
-            raise TypeError(
-                "velocity_model must be a (vp, vs) pair or a 1D model, not "
-                f"{type(velocity_model).__name__}"
-            )
+        model = sio.as_velocity_model(velocity_model, program="REAL", only_1d=_ONLY_1D)
         vp, vs = _constant(model)
     nx = int(np.floor(max_distance / distance_spacing + 1e-9)) + 1
     nz = int(np.floor(max_depth / depth_spacing + 1e-9)) + 1

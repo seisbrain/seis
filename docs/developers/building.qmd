@@ -52,28 +52,14 @@ The Benchmarks pages draw from the timings in `docs/benchmarks/data`; building n
 | `tests/<program>`, `tests/core` | Python tests; `tests/oracle_tests` the tests against the originals |
 | `fuzz/<program>` | a cargo-fuzz crate per program |
 | `vendor/` | the original programs' sources, built only by `scripts/build_reference.sh` for the oracle tests |
+| `docs/programs.toml` | the one list of the programs: what each is based on, and its crate, package, pages and checks. `scripts/programs.py` writes the lists of this site from it |
 | `docs/` | this site: `user_guide/`, `about/`, `benchmarks/` (with the timings in `data/` and the plotting helpers in `_plots.py`), `developers/` and `great-docs.yml` |
 
 : Repository layout {tbl-colwidths="[30,70]"}
 
 ## Task namespaces
 
-The Python packages are grouped by task; a task namespace holds its programs and the code they share, never a dispatch function such as `locate(method=...)`.
-
-| Namespace | Programs |
-|---|---|
-| `seis.waveform`, `seis.inventory` | processing, cross-correlation, dv/v; StationXML and responses |
-| `seis.io` | one reader and writer per kind of data |
-| `seis.taup` | travel times, rays and pierce points (TauP) |
-| `seis.pick` | pickers, triggers, polarities; PhaseNet and EQTransformer (`seis.pick.model_pick`); `seis.pick.seisbench` |
-| `seis.associate` | `seis.associate.octo`, `.real` |
-| `seis.locate` | `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd` |
-| `seis.source` | source parameters and magnitudes; `seis.source.hash`, `seis.source.isola`, `seis.source.satsi` |
-| `seis.catalog` | completeness magnitudes and b-values, declustering, and planes of events |
-| `seis.surface` | dispersion of surface waves and its derivatives |
-| `seis.greens` | Green's-function stores and synthetic seismograms; `seis.greens.wholespace`, `.qseis`, `.hspec96` |
-
-: Task namespaces {tbl-colwidths="[30,70]"}
+The Python packages are grouped by task; a task namespace holds its programs and the code they share, never a dispatch function such as `locate(method=...)`. [Key concepts](../user-guide/basics.qmd#import-aliases) lists them.
 
 ## From Python to Rust
 

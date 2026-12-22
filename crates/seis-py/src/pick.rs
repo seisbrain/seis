@@ -55,9 +55,9 @@ struct Thresholds {
     off: f64,
 }
 
-/// The trigger length limit (s) and whether longer triggers are dropped.
+/// The trigger length limit (s; infinite for none) and whether longer triggers are dropped.
 struct TriggerLength {
-    max_length: Option<f64>,
+    max_length: f64,
     delete_long: bool,
 }
 
@@ -270,7 +270,7 @@ fn thresholds(name: &str) -> Thresholds {
 /// The trigger settings of :func:`trigger` and of ``DEFAULTS["trigger"]``.
 fn trigger_length() -> TriggerLength {
     TriggerLength {
-        max_length: None,
+        max_length: f64::INFINITY,
         delete_long: false,
     }
 }
@@ -425,13 +425,15 @@ fn triggers_of(
     rate: f64,
     on: f64,
     off: f64,
-    max_length: Option<f64>,
+    max_length: f64,
     delete_long: bool,
 ) -> Result<Vec<(i64, i64, f64)>, PickError> {
     let rate = seis_pick::error::rate(rate)?;
-    let max_len = max_length
-        .map(|s| samples("max_length", s, rate, 0))
-        .transpose()?;
+    let max_len = if max_length == f64::INFINITY {
+        None
+    } else {
+        Some(samples("max_length", max_length, rate, 0)?)
+    };
     let trig = seis_pick::trigger_onset(cf, on, off, max_len, delete_long)?;
     Ok(trig
         .into_iter()
@@ -539,9 +541,9 @@ fn trigger_onset<'py>(
     } = l;
     // The checks of every trace, without one (an empty batch).
     seis_pick::trigger_onset(&[], on, off, None, false).map_err(value_error)?;
-    if let Some(s) = max_length {
-        // Finite and not negative; its samples depend on each trace's rate.
-        samples("max_length", s, 0.0, 0).map_err(value_error)?;
+    if max_length != f64::INFINITY {
+        // Not negative; its samples depend on each trace's rate.
+        samples("max_length", max_length, 0.0, 0).map_err(value_error)?;
     }
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);

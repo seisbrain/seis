@@ -460,13 +460,13 @@ def test_search_info_is_a_text_column(synthetic, two):
 
 
 @pytest.mark.parametrize("legacy", [False, True])
-@pytest.mark.parametrize("num_scatter", [200, 0])
-def test_search_info_is_in_metres(synthetic, two, num_scatter, legacy):
+@pytest.mark.parametrize("n_samples", [200, 0])
+def test_search_info_is_in_metres(synthetic, two, n_samples, legacy):
     """The lengths of ``search_info`` and of the origins' comments are m
     and m³, rebuilt from the pdf's cells: the smallest node side, the
     integral of the likelihood relative to its maximum, and the scatter
     volume, that integral over the cells sampled, the likeliest first."""
-    kw = dict(keep_pdf=True, num_scatter=num_scatter, legacy_nonlinloc=legacy)
+    kw = dict(keep_pdf=True, n_samples=n_samples, legacy_nonlinloc=legacy)
     out, res = with_arrays(quiet_locate, two, synthetic, **kw)
     for k, text in enumerate(res["search_info"].to_pylist()):
         fields = text.split()
@@ -477,7 +477,7 @@ def test_search_info_is_in_metres(synthetic, two, num_scatter, legacy):
         np.testing.assert_allclose(smallest, sides.min(axis=0), rtol=0, atol=5e-7)
         integral = float(info["oct_tree_integral"])
         assert integral * density.max() == pytest.approx(1.0, rel=1e-6)
-        if num_scatter:
+        if n_samples:
             cells = integral * density * sides.prod(axis=1)  # (m³, by likelihood)
             sampled = np.cumsum(cells[::-1])
             volume = float(info["scatter_volume"])

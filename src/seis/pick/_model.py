@@ -194,9 +194,9 @@ def _samples(seconds: float, rate: float, name: str) -> int:
     return round(n)
 
 
-def _settings(model: str, weights, function: str, kind: str, params, stream):
+def _settings(model: str, weights, function: str, kind: str, params, waveforms):
     """The network, the registry entry, every keyword (with the weights'
-    defaults, durations in samples) and the lanes of `stream`, all checked
+    defaults, durations in samples) and the lanes of `waveforms`, all checked
     before anything is downloaded."""
     _, name, entry = W._entry(model, weights)
     if kind == "detection":
@@ -217,7 +217,7 @@ def _settings(model: str, weights, function: str, kind: str, params, stream):
             f"blinding must be at most the window's {n / rate:g} s at each end, "
             f"got {blinding[0]:g} s and {blinding[1]:g} s"
         )
-    lanes = lanes_for(entry, values, stream)
+    lanes = lanes_for(entry, values, waveforms)
     clocks = Clocks(lanes, rate)
     lanes = one_at_a_time(lanes, clocks.rates, clocks.start, _pipeline(entry, values))
     return W._network(model, name), entry, values, lanes
@@ -338,7 +338,7 @@ def _warn_input(out: dict) -> None:
     skipped = []
     if out["short_fragments"]:
         skipped.append(
-            "parts of the stream shorter than the model's window or misaligned "
+            "parts of the waveforms shorter than the model's window or misaligned "
             "were not annotated"
         )
     if out["mismatching_records"]:
@@ -426,10 +426,10 @@ def _find(net, entry: dict, values: dict, kind: str, lanes: _lanes.Lanes):
     return _sort(_sb()._table(frame))
 
 
-def _seisbench_detections(model, stream, kwargs: dict) -> pd.DataFrame:
-    """A SeisBench model's detections of `stream`, as a table."""
+def _seisbench_detections(model, waveforms, kwargs: dict) -> pd.DataFrame:
+    """A SeisBench model's detections of `waveforms`, as a table."""
     _sb()._require_seisbench()
-    lanes = lanes_for_seisbench(model, kwargs, stream)
+    lanes = lanes_for_seisbench(model, kwargs, waveforms)
     plain, clocks = _sb()._plain(lanes, model)
     output = model.classify(plain, **kwargs)
     detections = getattr(output, "detections", None)
@@ -488,12 +488,12 @@ def annotation_spool(rows: Iterable[tuple]) -> Spool:
 
 
 @cite(*_CITES)
-def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFrame:
+def model_pick(waveforms, model="phasenet", *, weights=None, **params) -> pd.DataFrame:
     """
     Pick P and S phases with a deep-learning model: PhaseNet or
     EQTransformer.
 
-    The stream is annotated as SeisBench annotates it (filtered and
+    The waveforms are annotated as SeisBench does it (filtered and
     resampled for the model, cut into overlapping windows, run through the
     network, stacked) and a pick made at the peak of every stretch where a
     phase's probability exceeds its threshold.
@@ -504,7 +504,7 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         Raw waveforms, any rate and any number of stations: a stream, or a
         `seis.Patch` or `seis.Spool` (anything `seis.spool()` reads, such as
         the path of a miniSEED file). Each ``NET.STA.LOC`` is picked on its
@@ -557,7 +557,7 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
         patch in which several channels have the same codes, checked before
         anything is downloaded or run.
     TypeError
-        For an unknown keyword, a ``stream`` that is no waveforms, or a
+        For an unknown keyword, ``waveforms`` that are none, or a
         ``model`` that is neither a name nor a SeisBench model.
     OSError
         When the weights cannot be downloaded (`seis.pick.weights.fetch()`).
@@ -607,7 +607,7 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     1e-5, such as 200.01 Hz, are read whole, which takes 2.6 GB for 6 hours
     of three channels, so pick some hours at a time. Files that state 100 Hz
     but start by a clock that drifts are not joined: pass
-    ``seis.spool(stream).chunk(time=None)``.
+    ``seis.spool(waveforms).chunk(time=None)``.
 
     Examples
     --------
@@ -619,16 +619,16 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     """
     if _is_seisbench(model, weights):
         kwargs = _seisbench_keywords(model, params, "pick")
-        return _sort(_sb().pick(model, stream, **kwargs))
+        return _sort(_sb().pick(model, waveforms, **kwargs))
     net, entry, values, lanes = _settings(
-        model, weights, "model_pick", "pick", params, stream
+        model, weights, "model_pick", "pick", params, waveforms
     )
     return _find(net, entry, values, "pick", lanes)
 
 
 @cite(*_DETECTION_CITES)
 def model_detection(
-    stream, model="eqtransformer", *, weights=None, **params
+    waveforms, model="eqtransformer", *, weights=None, **params
 ) -> pd.DataFrame:
     """
     Detect earthquakes with a deep-learning model: EQTransformer.
@@ -638,7 +638,7 @@ def model_detection(
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         Raw waveforms, as for `model_pick()`.
     model : str or seisbench.models.WaveformModel
         ``"eqtransformer"``, or a SeisBench model object with detections.
@@ -691,21 +691,23 @@ def model_detection(
     """
     if _is_seisbench(model, weights):
         kwargs = _seisbench_keywords(model, params, "detection")
-        return _sort(_seisbench_detections(model, stream, kwargs))
+        return _sort(_seisbench_detections(model, waveforms, kwargs))
     net, entry, values, lanes = _settings(
-        model, weights, "model_detection", "detection", params, stream
+        model, weights, "model_detection", "detection", params, waveforms
     )
     return _find(net, entry, values, "detection", lanes)
 
 
 @cite(*_CITES)
-def model_characteristic(stream, model="phasenet", *, weights=None, **params) -> Spool:
+def model_characteristic(
+    waveforms, model="phasenet", *, weights=None, **params
+) -> Spool:
     """
     The probabilities of a deep-learning model: PhaseNet or EQTransformer.
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         Raw waveforms, as for `model_pick()`.
     model : str or seisbench.models.WaveformModel
         As for `model_pick()`.
@@ -762,9 +764,9 @@ def model_characteristic(stream, model="phasenet", *, weights=None, **params) ->
     """
     if _is_seisbench(model, weights):
         kwargs = _seisbench_keywords(model, params, "characteristic")
-        return _sb().characteristic(model, stream, **kwargs)
+        return _sb().characteristic(model, waveforms, **kwargs)
     net, entry, values, lanes = _settings(
-        model, weights, "model_characteristic", "characteristic", params, stream
+        model, weights, "model_characteristic", "characteristic", params, waveforms
     )
     ann = _annotate(net, entry, values, lanes)
     sites = (ann[name].to_pylist() for name in NSLC[:3])

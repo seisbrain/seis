@@ -3,7 +3,7 @@ The velocity model files of the programs, read as velocity models
 (`seis.io.read_velocity_model()`) by each program's own parser.
 
 - ``hypoinverse.crh``: a Hypoinverse CRH file holds one wave's layers, so
-  the 1D model needs ``vp_vs=`` (S = P / ``vp_vs``) or ``s_source=`` (a CRH
+  the 1D model needs ``vp_vs_ratio=`` (S = P / ``vp_vs_ratio``) or ``s_source=`` (a CRH
   file of the S layers; the model's layers are split at the tops of both).
 - ``hypoinverse.crt``: a travel-time table, not a velocity model: refused.
 - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, read by
@@ -36,6 +36,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 
 from seis._seis import common as _common
@@ -105,24 +106,26 @@ def _at(tops: np.ndarray, values: np.ndarray, depth: np.ndarray) -> np.ndarray:
     return values[np.searchsorted(tops, depth, side="right") - 1]
 
 
-def _read_crh(src: Source, kind: str, vp_vs=None, s_source=None) -> xr.Dataset:
-    if (vp_vs is None) == (s_source is None):
-        given = "not both" if vp_vs is not None else "to seis.io.read_velocity_model"
+def _read_crh(src: Source, kind: str, vp_vs_ratio=None, s_source=None) -> pd.DataFrame:
+    if (vp_vs_ratio is None) == (s_source is None):
+        given = (
+            "not both" if vp_vs_ratio is not None else "to seis.io.read_velocity_model"
+        )
         raise ValueError(
             f"{src.name}: a Hypoinverse CRH file holds the layers of one wave; "
-            "give vp_vs= (S = P / vp_vs) or s_source= (the CRH file of the S "
-            f"layers), {given}"
+            "give vp_vs_ratio= (S = P / vp_vs_ratio) or s_source= (the CRH file of "
+            f"the S layers), {given}"
         )
     vp, top = _crh_layers(src)
-    if vp_vs is not None:
-        return layered_model(top, vp, vp / float(vp_vs))
+    if vp_vs_ratio is not None:
+        return layered_model(top, vp, vp / float(vp_vs_ratio))
     vs, s_top = _crh_layers(open_source(s_source))
     # every top of either file (both start at 0): no velocity is changed
     tops = np.union1d(top, s_top)
     return layered_model(tops, _at(top, vp, tops), _at(s_top, vs, tops))
 
 
-def _read_crt(src: Source, kind: str) -> xr.Dataset:
+def _read_crt(src: Source, kind: str) -> pd.DataFrame:
     raise ValueError(
         f"{src.name}: a Hypoinverse CRT file is a travel-time table, not a "
         "velocity model; seis.locate.hypoinverse.locate takes it as a CrustModel "
@@ -150,12 +153,12 @@ def _read_vzmodel(
     src: Source,
     kind: str,
     datum: float = 0.0,
-    vpvs_factor: float = 1.732,
+    vp_vs_ratio: float = 1.732,
     gradient_step: float = 250.0,
-) -> xr.Dataset:
+) -> pd.DataFrame:
     from seis.locate.growclust.io import _velocity_model_of
 
-    return _velocity_model_of(src.text(), src.name, datum, vpvs_factor, gradient_step)
+    return _velocity_model_of(src.text(), src.name, datum, vp_vs_ratio, gradient_step)
 
 
 def _vzmodel_points(text: str) -> None:
@@ -248,7 +251,7 @@ def _sniff_layer(src: Source, kind: str | None) -> bool:
     return True
 
 
-def _read_layer(src: Source, kind: str, gradient_step=None) -> xr.Dataset:
+def _read_layer(src: Source, kind: str, gradient_step=None) -> pd.DataFrame:
     try:
         layers = _layers(src.text())
     except ValueError as e:
@@ -385,7 +388,7 @@ def _sniff_model(src: Source, kind: str | None) -> bool:
 # ------------------------------------------------------------------ HypoDD
 
 
-def _read_hypodd_inp(src: Source, kind: str) -> xr.Dataset:
+def _read_hypodd_inp(src: Source, kind: str) -> pd.DataFrame:
     from seis.locate.hypodd.io import _velocity_model_of
 
     try:
@@ -401,7 +404,7 @@ def _read_hypodd_inp(src: Source, kind: str) -> xr.Dataset:
 def _taup_reader(parse):
     """The reader of a TauP model format, with ``parse`` its points."""
 
-    def read(src: Source, kind: str, gradient_step=None) -> xr.Dataset:
+    def read(src: Source, kind: str, gradient_step=None) -> pd.DataFrame:
         try:
             points = parse(src.text())
         except ValueError as e:
@@ -435,14 +438,14 @@ FORMATS = (
     Format(
         name="hypoinverse.crh",
         module="seis.locate.hypoinverse.io",
-        description="Hypoinverse CRH layered model (one wave: needs vp_vs= or "
+        description="Hypoinverse CRH layered model (one wave: needs vp_vs_ratio= or "
         "s_source=)",
         reads=_KIND,
         writes=(),
         read=_read_crh,
         sniff=lambda src, kind: _parses(src, _hyp.read_crh),
         extensions=(".crh",),
-        read_options=("vp_vs", "s_source"),
+        read_options=("vp_vs_ratio", "s_source"),
     ),
     Format(
         name="hypoinverse.crt",
@@ -463,7 +466,7 @@ FORMATS = (
         writes=(),
         read=_read_vzmodel,
         sniff=lambda src, kind: _parses(src, _vzmodel_points),
-        read_options=("datum", "vpvs_factor", "gradient_step"),
+        read_options=("datum", "vp_vs_ratio", "gradient_step"),
     ),
     Format(
         name="nonlinloc.layer",

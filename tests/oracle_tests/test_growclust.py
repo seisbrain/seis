@@ -69,7 +69,7 @@ CASES = {
         dict(
             min_pair_cc=0.2,
             min_good=6,
-            max_station_distance=40000.0,
+            max_pair_station_distance=40000.0,
             hshiftmax=4000.0,
             vshiftmax=3000.0,
             norm=3,
@@ -391,7 +391,7 @@ def test_reference_files_relocate_as_the_original(tmp_path):
         read_vzmodel(
             tmp_path / "vzmodel.txt",
             datum=datum,
-            vpvs_factor=float((model.vp / model.vs).mean()),
+            vp_vs_ratio=float((model.vp / model.vs).mean()),
         ),
         differential_times=io.read_xcordat_inputs(
             tmp_path / "xcordata.txt", tdif_fmt=12
@@ -455,13 +455,13 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
         )
     vpvs = float((ds.model.vp / ds.model.vs).mean())
     # (the control file's km; write_inputs gives max_distance in km)
-    km = dict(tt_dep0=0.0, tt_dep1=24.0, tt_ddep=2.0, tt_del0=0.0)
-    km |= dict(tt_del1=float(np.ceil(max_distance) + 15.0), tt_ddel=3.0)
+    km = dict(min_depth=0.0, max_depth=24.0, depth_spacing=2.0, min_distance=0.0)
+    km |= dict(max_distance=float(np.ceil(max_distance) + 15.0), distance_spacing=3.0)
     grid = {k: v * 1000.0 for k, v in km.items()}
     lines = control_file(max_depth, max_distance, vp_vs=vpvs, **CONTROL).splitlines()
     # (the control file's two grid lines, after the Vp/Vs line)
-    lines[12] = f"{km['tt_dep0']} {km['tt_dep1']} {km['tt_ddep']}"
-    lines[13] = f"{km['tt_del0']} {km['tt_del1']} {km['tt_ddel']}"
+    lines[12] = f"{km['min_depth']} {km['max_depth']} {km['depth_spacing']}"
+    lines[13] = f"{km['min_distance']} {km['max_distance']} {km['distance_spacing']}"
     (tmp_path / "growclust.inp").write_text("\n".join(lines) + "\n")
     run_program("growclust", ["growclust.inp"], cwd=tmp_path)
     original = io.read_catalog(tmp_path / "out.growclust_cat")
@@ -472,7 +472,7 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
     args = (
         io.read_evlist_inputs(tmp_path / "evlist.txt", fmt=1),
         io.read_stlist_inputs(tmp_path / "stlist.txt", fmt=2),
-        read_vzmodel(tmp_path / "vzmodel.txt", vpvs_factor=vpvs),
+        read_vzmodel(tmp_path / "vzmodel.txt", vp_vs_ratio=vpvs),
     )
     dts = io.read_xcordat_inputs(tmp_path / "xcordata.txt", tdif_fmt=12)
     table = relocate_tables(*args, differential_times=dts, **grid)
@@ -488,7 +488,7 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
     lag = (rows["time"] - ref["time"]).dt.total_seconds()
     assert lag.abs().max() <= 0.002
     automatic = relocate_tables(*args, differential_times=dts)
-    assert automatic.attrs["travel_time_grid"]["tt_ddep"] == 500.0
+    assert automatic.attrs["travel_time_grid"]["depth_spacing"] == 500.0
     assert np.abs(automatic["depth"] - table["depth"]).max() > 2.0
 
 
@@ -496,16 +496,16 @@ def test_grid_keywords_give_the_original_grid(tmp_path):
 #: 2017) and its control file's settings as keywords.
 EXAMPLE = Path(__file__).resolve().parents[2] / "vendor/growclust/EXAMPLE"
 SSPRINGS = dict(
-    vpvs_factor=1.732,
+    vp_vs_ratio=1.732,
     min_ray_parameter=0.0,
-    tt_dep0=0.0,
-    tt_dep1=26000.0,
-    tt_ddep=1000.0,
-    tt_del0=0.0,
-    tt_del1=200000.0,
-    tt_ddel=2000.0,
+    min_depth=0.0,
+    max_depth=26000.0,
+    depth_spacing=1000.0,
+    min_distance=0.0,
+    max_distance=200000.0,
+    distance_spacing=2000.0,
     min_cc=0.6,
-    max_station_distance=80000.0,
+    max_pair_station_distance=80000.0,
     max_rms=0.2,
     min_pair_cc=0.0,
     min_cc_keep=0.0,
@@ -531,7 +531,7 @@ def test_example_from_files(tmp_path):
     table = relocate_tables(
         io.read_evlist_inputs(EXAMPLE / "IN/evlist.txt", fmt=1),
         io.read_stlist_inputs(EXAMPLE / "IN/stlist.txt", fmt=1),
-        read_vzmodel(EXAMPLE / "IN/vzmodel.txt", vpvs_factor=1.732),
+        read_vzmodel(EXAMPLE / "IN/vzmodel.txt", vp_vs_ratio=1.732),
         differential_times=io.read_xcordat_inputs(xcor, tdif_fmt=12),
         **SSPRINGS,
     )

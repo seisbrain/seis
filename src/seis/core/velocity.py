@@ -1,28 +1,30 @@
 """
-Velocity models as `xarray.Dataset`: one-dimensional layered models
-(`layered_model()`) and three-dimensional model grids
-(`velocity_grid()`). The two are the same type and differ only in
-their dims; `check_velocity_model()` checks either.
+Velocity models: one-dimensional layered models, which are tables
+(`pandas.DataFrame`, `layered_model()`), and three-dimensional model grids
+(`xarray.Dataset`, `velocity_grid()`). `check_velocity_model()` checks
+either.
 
-A 1D model has ``vp`` and ``vs`` (m/s, float64) on the single dim
-``("depth",)``, whose coordinate is the top of each layer (m below sea
-level, strictly increasing; the last layer is the half-space), and
-``attrs["name"]``, a short name used in program input files (default
-``"seis"``). It may also have ``density`` (kg/m³) and the quality factors
-``qp`` and ``qs``, which some programs need and the others leave alone:
+A 1D model has a row for each layer, from the top down, and the columns
+``depth``, the top of the layer (m below sea level, strictly increasing;
+the last layer is the half-space), ``vp`` and ``vs`` (m/s). It may also
+have ``density`` (kg/m³) and the quality factors ``qp`` and ``qs``, which
+some programs need and the others leave alone; other columns are ignored.
+``attrs["name"]`` is a short name used in program input files (default
+``"seis"``):
 
 ```python
 from seis.core import velocity
 
 model = velocity.layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])
-model.sizes["depth"], float(model.vp[1])  # (2, 6000.0)
+len(model), model.vp[1]  # (2, 6000.0)
 ```
 
-It is plain xarray: ``model.to_dataframe()`` is its table,
-``model.vp / model.vs`` its Vp/Vs ratios, ``model.sizes["depth"]`` its
-number of layers. A table of layers is one too:
-``layered_model(df["depth"], df["vp"], df["vs"])``, and a Vp/Vs ratio
-gives the S velocities: ``layered_model(depth, vp, vp / 1.73)``.
+Any table with these columns is a 1D model: ``model.loc[1, "vp"] = 6100.0``
+changes a layer, ``model[model.depth <= 15000.0]`` cuts the model, and
+``model.vp / model.vs`` are its Vp/Vs ratios. The velocities of a layer are
+constant. A table with a column ``discontinuity`` is no layered model but a
+TauP profile, whose velocities are linear between its points
+(`seis.taup.io`): `layered_model_from_profile()` cuts one into layers.
 
 A 3D model has ``vp`` and optionally ``vs`` (m/s, ``VELOCITY_METERS``
 grids) on dims ``("x", "y", "depth")`` (metres; see `seis.core.grid`)
@@ -38,6 +40,7 @@ downward, a layer from its top and a 3D cell from its node.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from typing import TypeGuard
 
@@ -68,9 +71,11 @@ __all__ = [
     "vp_from_vs",
 ]
 
-#: The variables of a 1D model: those it has, and those it may have.
-_LAYER_VARIABLES = ("vp", "vs")
-_OPTIONAL_LAYER_VARIABLES = ("density", "qp", "qs")
+#: The columns of a 1D model: those it has, and those it may have.
+_LAYER_COLUMNS = ("depth", "vp", "vs")
+_OPTIONAL_LAYER_COLUMNS = ("density", "qp", "qs")
+#: The column that tells a TauP profile from a 1D model.
+_PROFILE_COLUMN = "discontinuity"
 # Brocher (2005), eq. 9 and eq. 1, in km/s and g/cm³
 _VP_FROM_VS = np.polynomial.Polynomial([0.9409, 2.0947, -0.8206, 0.2683, -0.0251])
 _DENSITY_FROM_VP = np.polynomial.Polynomial(
@@ -80,7 +85,7 @@ _DENSITY_FROM_VP = np.polynomial.Polynomial(
 
 def layered_model(
     depth, vp, vs, *, density=None, qp=None, qs=None, name: str = "seis"
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     A 1D model of constant-velocity layers over a half-space.
 
@@ -107,11 +112,9 @@ def layered_model(
 
     Returns
     -------
-    xarray.Dataset
-        ``vp``, ``vs`` and what else is given of ``density``, ``qp`` and
-        ``qs`` on the dim ``depth``. float64 arrays are used
-        without a copy, as read-only views (the ``depth`` coordinate is
-        copied into its index); the arrays given keep their flags.
+    pandas.DataFrame
+        A row for each layer: ``depth``, ``vp``, ``vs`` and what else is
+        given of ``density``, ``qp`` and ``qs``, all float64.
 
     Raises
     ------
@@ -130,7 +133,7 @@ def layered_model(
         [2900.0, 3500.0, 3800.0],
         name="crust",
     )
-    float(model.vp.sel(depth=4000.0)), model.attrs["name"]  # (6000.0, 'crust')
+    model.loc[1, "vp"], model.attrs["name"]  # (6000.0, 'crust')
     ```
     """
     given = dict(depth=depth, vp=vp, vs=vs)
@@ -139,24 +142,19 @@ def layered_model(
     arrays = {}
     for n, v in given.items():
         v = unmasked(v) if np.ma.isMaskedArray(v) else np.asarray(v)
-        arrays[n] = _floats(np.atleast_1d(v), n).view()
+        arrays[n] = _floats(np.atleast_1d(v), n)
     if any(a.ndim != 1 for a in arrays.values()):
         raise ValueError(f"{', '.join(arrays)} must be one-dimensional")
-    for a in arrays.values():
-        a.flags.writeable = False  # (seis objects are immutable)
     if len({len(a) for a in arrays.values()}) > 1 or len(arrays["depth"]) == 0:
         raise ValueError(f"{', '.join(arrays)} must be non-empty and equally long")
-    model = xr.Dataset(
-        {n: ("depth", a) for n, a in arrays.items() if n != "depth"},
-        coords={"depth": arrays["depth"]},
-        attrs={"name": str(name)},
-    )
+    model = pd.DataFrame(arrays)
+    model.attrs["name"] = str(name)
     return check_layered_model(model)
 
 
 def layered_model_from_profile(
     depth, vp, vs, *, gradient_step: float, name: str = "seis"
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     A `layered_model()` of a piecewise-linear velocity profile.
 
@@ -186,7 +184,7 @@ def layered_model_from_profile(
 
     Returns
     -------
-    xarray.Dataset
+    pandas.DataFrame
         The 1D model of constant layers.
 
     Raises
@@ -316,11 +314,11 @@ def density_from_vp(vp):
     return _relation(_DENSITY_FROM_VP, vp, "vp", 1500.0, 8500.0)
 
 
-def is_layered(model) -> TypeGuard[xr.Dataset]:
+def is_layered(model) -> TypeGuard[pd.DataFrame]:
     """
-    Whether ``model`` is a Dataset on the single dim ``depth``.
+    Whether ``model`` is a table, as 1D models are.
 
-    Such a Dataset is a 1D model, not yet checked (see `check_layered_model()`).
+    The table is not yet checked (see `check_layered_model()`).
 
     Parameters
     ----------
@@ -330,71 +328,80 @@ def is_layered(model) -> TypeGuard[xr.Dataset]:
     Returns
     -------
     bool
-        True for an `xarray.Dataset` whose only dim is ``depth``.
+        True for a `pandas.DataFrame`.
     """
-    return isinstance(model, xr.Dataset) and tuple(model.dims) == ("depth",)
+    return isinstance(model, pd.DataFrame)
 
 
-def check_layered_model(model) -> xr.Dataset:
+def _is_3d(model) -> TypeGuard[xr.Dataset]:
+    """Whether ``model`` is a Dataset, as 3D models are, and not one on the
+    single dim ``depth``, as 1D models were."""
+    return isinstance(model, xr.Dataset) and tuple(model.dims) != ("depth",)
+
+
+def _layers(model) -> pd.DataFrame:
+    """``model``, a table of layers: ``TypeError`` for anything but a table,
+    ``ValueError`` for a TauP profile."""
+    if not is_layered(model):
+        raise TypeError(
+            "a 1D velocity model is a table (pandas.DataFrame) with a row for each "
+            "layer, as seis.core.velocity.layered_model() makes it, not "
+            f"{type(model).__name__}"
+        )
+    if _PROFILE_COLUMN in model.columns:
+        raise ValueError(
+            f"a table with a column {_PROFILE_COLUMN} is a TauP profile, whose "
+            "velocities are linear between its points, not a model of constant "
+            "layers: seis.core.velocity.layered_model_from_profile() cuts it into "
+            "layers"
+        )
+    return model
+
+
+def check_layered_model(model) -> pd.DataFrame:
     """
     Check a 1D velocity model and return it.
 
-    A 1D model is an `xarray.Dataset` with ``vp`` and ``vs``, optionally
-    ``density``, ``qp`` and ``qs`` (and nothing else) on the single dim
-    ``depth``, a ``depth`` coordinate, at least one layer, finite values
-    (``qp`` and ``qs`` may be ``inf``), strictly increasing depths, positive
-    properties and ``vs`` below ``vp``.
+    A 1D model is a table with the columns ``depth``, ``vp`` and ``vs``,
+    optionally ``density``, ``qp`` and ``qs``, at least one layer, finite
+    values (``qp`` and ``qs`` may be ``inf``), strictly increasing depths,
+    positive properties and ``vs`` below ``vp``. Other columns are ignored,
+    but one named ``discontinuity`` makes the table a TauP profile, which is
+    refused.
 
     Parameters
     ----------
-    model : xarray.Dataset
+    model : pandas.DataFrame
         The model to check.
 
     Returns
     -------
-    xarray.Dataset
-        ``model`` as given when its coordinate and variables are float64
-        and contiguous (so their buffers reach the programs without a copy) and
-        it has ``attrs["name"]``; otherwise a converted shallow copy (with the
-        name ``"seis"`` if it had none).
+    pandas.DataFrame
+        A new table of these columns, float64 and in this order, with rows
+        numbered from 0 and ``attrs["name"]`` (``"seis"`` if ``model`` has no
+        name).
 
     Raises
     ------
     TypeError
-        If ``model`` is not a Dataset.
+        If ``model`` is not a table.
     ValueError
-        Saying what is wrong, if the Dataset is not a valid 1D model.
+        Saying what is wrong, if the table is not a valid 1D model.
     """
-    if not isinstance(model, xr.Dataset):
-        raise TypeError(
-            "a 1D velocity model is an xarray.Dataset with vp and vs on the dim "
-            f"depth (seis.core.velocity.layered_model), not {type(model).__name__}"
-        )
-    given = sorted(map(str, model.data_vars))
-    variables = [
-        n for n in (*_LAYER_VARIABLES, *_OPTIONAL_LAYER_VARIABLES) if n in given
-    ]
-    if sorted(variables) != given or not set(_LAYER_VARIABLES) <= set(given):
+    model = _layers(model)
+    names = [c for c in (*_LAYER_COLUMNS, *_OPTIONAL_LAYER_COLUMNS) if c in model]
+    if not set(_LAYER_COLUMNS) <= set(names):
         raise ValueError(
-            "a 1D velocity model has variables vp and vs, and may have density, "
-            f"qp and qs, not {given}"
+            "a 1D velocity model has the columns depth, vp and vs, and may have "
+            f"density, qp and qs; this table has {list(model.columns)}"
         )
-    dims = {"model": tuple(model.dims), **{n: model[n].dims for n in variables}}
-    if any(d != ("depth",) for d in dims.values()):
-        raise ValueError(
-            f"a 1D velocity model has its values on the single dim depth, not {dims}"
-        )
-    if "depth" not in model.coords:
-        raise ValueError("a 1D velocity model needs a depth coordinate (layer tops, m)")
-    if model.sizes["depth"] == 0:
+    if not len(model):
         raise ValueError("a 1D velocity model needs at least one layer")
-    names = ("depth", *variables)
-    given = [model[n].values for n in names]
-    checked = [_floats(a, n) for a, n in zip(given, names, strict=True)]
-    depth, vp, vs = checked[:3]
+    columns = {n: _floats(model[n].to_numpy(), n) for n in names}
+    depth, vp, vs = (columns[n] for n in _LAYER_COLUMNS)
     if any(
         np.isnan(a).any() or (n not in ("qp", "qs") and np.isinf(a).any())
-        for a, n in zip(checked, names, strict=True)
+        for n, a in columns.items()
     ):
         raise ValueError("velocity model values must be finite (qp and qs may be inf)")
     if np.any(np.diff(depth) <= 0):
@@ -403,34 +410,20 @@ def check_layered_model(model) -> xr.Dataset:
         raise ValueError("velocities must be positive")
     if np.any(vs >= vp):
         raise ValueError("vs must be smaller than vp in every layer")
-    for a, n in zip(checked[3:], names[3:], strict=True):
-        if np.any(a <= 0):
+    for n in names[3:]:
+        if np.any(columns[n] <= 0):
             raise ValueError(f"{n} must be positive")
-    if "name" in model.attrs and all(
-        a is b for a, b in zip(given, checked, strict=True)
-    ):
-        return model  # (float64 and contiguous: nothing was converted)
-    # a shallow copy: the arrays that need no conversion stay as they are
-    out = model.copy(deep=False)
-    if checked[0] is not given[0]:
-        out = out.assign_coords(depth=("depth", depth, model["depth"].attrs))
-    for n, a, b in zip(names[1:], given[1:], checked[1:], strict=True):
-        if a is not b:
-            out[n] = ("depth", b, model[n].attrs)
-    out.attrs.setdefault("name", "seis")
+    out = pd.DataFrame(columns)
+    out.attrs["name"] = model.attrs.get("name", "seis")
     return out
 
 
 def _floats(values: np.ndarray, name: str) -> np.ndarray:
     """``values`` as contiguous float64 (themselves if they are): real
-    numbers only (Python objects that are such numbers included)."""
-    if values.dtype.kind == "O":
-        try:
+    numbers only (Python objects that are such numbers included, text not)."""
+    if values.dtype.kind == "O" and not any(isinstance(v, str) for v in values):
+        with contextlib.suppress(TypeError, ValueError):  # (refused below)
             values = np.array(values.tolist(), dtype=np.float64)
-        except (TypeError, ValueError) as e:
-            raise ValueError(
-                f"1D velocity model {name} must be real numbers: {e}"
-            ) from e
     if values.dtype.kind not in "iuf":
         raise ValueError(
             f"1D velocity model {name} must be real numbers, not {values.dtype}"
@@ -438,16 +431,16 @@ def _floats(values: np.ndarray, name: str) -> np.ndarray:
     return np.ascontiguousarray(values, dtype=np.float64)
 
 
-def check_velocity_model(model, *, cubic: bool = False) -> xr.Dataset:
+def check_velocity_model(model, *, cubic: bool = False) -> pd.DataFrame | xr.Dataset:
     """
     Check a 1D or a 3D velocity model and return it.
 
-    A Dataset on the dim ``depth`` alone is checked by `check_layered_model()`,
-    any other Dataset by `check_velocity_grid()`.
+    A table is checked by `check_layered_model()`, a Dataset of grids by
+    `check_velocity_grid()`.
 
     Parameters
     ----------
-    model : xarray.Dataset
+    model : pandas.DataFrame or xarray.Dataset
         A 1D model (`layered_model()`) or a 3D model (`velocity_grid()`).
     cubic : bool, default False
         Passed to `check_velocity_grid()` for a 3D model: require equal
@@ -455,47 +448,47 @@ def check_velocity_model(model, *, cubic: bool = False) -> xr.Dataset:
 
     Returns
     -------
-    xarray.Dataset
+    pandas.DataFrame or xarray.Dataset
         The model, as the check of its kind returns it.
 
     Raises
     ------
     TypeError
-        If ``model`` is not a Dataset.
+        If ``model`` is neither.
     ValueError
-        Saying what is wrong, if the Dataset is not a valid model.
+        Saying what is wrong, if it is not a valid model.
     """
-    if not isinstance(model, xr.Dataset):
-        raise TypeError(
-            "a velocity model is an xarray.Dataset: 1D (seis.core.velocity."
-            "layered_model) or 3D (seis.core.velocity.velocity_grid), not "
-            f"{type(model).__name__}"
-        )
     if is_layered(model):
         return check_layered_model(model)
-    return check_velocity_grid(model, cubic=cubic)
+    if _is_3d(model):
+        return check_velocity_grid(model, cubic=cubic)
+    raise TypeError(
+        "a velocity model is a table of layers (a pandas.DataFrame, "
+        "seis.core.velocity.layered_model()) or a 3D grid (an xarray.Dataset, "
+        f"seis.core.velocity.velocity_grid()), not {type(model).__name__}"
+    )
 
 
-def _velocities(model: xr.Dataset, wave: str) -> np.ndarray:
+def _velocities(model: pd.DataFrame, wave: str) -> np.ndarray:
     """The ``vp`` or ``vs`` values of ``wave`` (``"P"`` or ``"S"``,
     case-insensitive; anything else raises ``ValueError``)."""
     name = {"P": "vp", "S": "vs"}.get(wave.upper() if isinstance(wave, str) else "")
     if name is None:
         raise ValueError(f"wave must be 'P' or 'S' (case-insensitive), not {wave!r}")
-    return model[name].values
+    return model[name].to_numpy()
 
 
-def _velocity_at(model: xr.Dataset, depth, wave: str) -> np.ndarray:
+def _velocity_at(model: pd.DataFrame, depth, wave: str) -> np.ndarray:
     """`velocity_at()` of a checked model."""
     vel = _velocities(model, wave)
     idx = np.searchsorted(
-        model["depth"].values, np.asarray(depth, dtype=float), side="right"
+        model["depth"].to_numpy(), np.asarray(depth, dtype=float), side="right"
     )
     return vel[np.clip(idx - 1, 0, len(vel) - 1)]
 
 
 def layer_nodes(
-    model: xr.Dataset, bottom: float, wave: str = "P"
+    model: pd.DataFrame, bottom: float, wave: str = "P"
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     The layers of a 1D model as the points of a piecewise-linear profile.
@@ -506,7 +499,7 @@ def layer_nodes(
 
     Parameters
     ----------
-    model : xarray.Dataset
+    model : pandas.DataFrame
         A 1D velocity model (checked by `check_layered_model()`).
     bottom : float
         Depth in m the half-space extends to; must be below its top.
@@ -528,7 +521,7 @@ def layer_nodes(
     """
     model = check_layered_model(model)
     vel = _velocities(model, wave)
-    top = model["depth"].values
+    top = model["depth"].to_numpy()
     if bottom <= top[-1]:
         raise ValueError("bottom must be below the top of the half-space")
     depths, values = [], []
@@ -539,7 +532,7 @@ def layer_nodes(
     return np.array(depths), np.array(values)
 
 
-def velocity_at(model: xr.Dataset, depth, wave: str = "P") -> np.ndarray:
+def velocity_at(model: pd.DataFrame, depth, wave: str = "P") -> np.ndarray:
     """
     The P or S velocity of a 1D model at the given depths.
 
@@ -548,7 +541,7 @@ def velocity_at(model: xr.Dataset, depth, wave: str = "P") -> np.ndarray:
 
     Parameters
     ----------
-    model : xarray.Dataset
+    model : pandas.DataFrame
         A 1D velocity model (checked by `check_layered_model()`).
     depth : float or array_like
         Depth(s) in m.
@@ -570,7 +563,7 @@ def velocity_at(model: xr.Dataset, depth, wave: str = "P") -> np.ndarray:
 
 
 def layered_to_grid(
-    model: xr.Dataset, x, y, depth, projection, *, spacing=None
+    model: pd.DataFrame, x, y, depth, projection, *, spacing=None
 ) -> xr.Dataset:
     """
     A 1D model sampled onto a 3D model grid (`velocity_grid()`).
@@ -581,7 +574,7 @@ def layered_to_grid(
 
     Parameters
     ----------
-    model : xarray.Dataset
+    model : pandas.DataFrame
         A 1D velocity model (checked by `check_layered_model()`).
     x : array_like
         Evenly spaced x node coordinates in m.
@@ -821,7 +814,7 @@ def require_1d(velocity_model, program: str, alternative: str) -> None:
         ``"<program> supports 1D velocity models only; <alternative>"`` for a
         Dataset that is not on the single dim ``depth``.
     """
-    if isinstance(velocity_model, xr.Dataset) and not is_layered(velocity_model):
+    if _is_3d(velocity_model):
         raise ValueError(f"{program} supports 1D velocity models only; {alternative}")
 
 
@@ -834,24 +827,16 @@ def _with_depth(layers: pd.DataFrame) -> pd.DataFrame:
 
 
 def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:
-    """The ``columns`` (float64) of a layered model, for a program that needs
-    more than ``vp`` and ``vs``: of a 1D Dataset, of a table with a row per
-    layer, or of a file of either. The tops of the layers are ``depth`` or
-    ``top`` in a table, and named as in ``columns`` in the result. The
-    program checks the values."""
+    """The ``columns`` (float64) of a layered model, a table or a file of
+    one, for a program that needs more than ``vp`` and ``vs``. The tops of
+    the layers are ``depth`` or ``top``, and named as in ``columns`` in the
+    result. The program checks the values."""
     from seis.io import as_velocity_model
 
     only_1d = "give a layered model"
     model = as_velocity_model(velocity_model, program=program, only_1d=only_1d)
     require_1d(model, program, only_1d)
-    if isinstance(model, xr.Dataset):
-        model = model.to_dataframe().reset_index()
-    if not isinstance(model, pd.DataFrame):
-        raise TypeError(
-            "velocity_model must be a DataFrame, an xarray.Dataset or a path, not "
-            f"{type(model).__name__}"
-        )
-    model = _with_depth(model)
+    model = _with_depth(_layers(model))
     if "top" in columns:
         model = model.rename(columns={"depth": "top"})
     missing = [c for c in columns if c not in model.columns]

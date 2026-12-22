@@ -1,0 +1,450 @@
+# The programs of seis: the one list of them. A new program starts here.
+#
+#     python scripts/programs.py          # write the lists of the docs from this file
+#     python scripts/programs.py --check  # say what is out of date or still missing
+#
+# An entry is named after its guide (docs/user_guide/<entry>.qmd), and entries
+# are in the order of the sidebars. Every entry has every key; an empty one says
+# that there is none:
+#
+#   name          what the docs call it
+#   does          what it does, in one line
+#   task          its group in the sidebars
+#   package       where it is in seis
+#   import        how the docs import it, with the alias they all use
+#   functions     its main functions
+#   crates        its Rust crates; crate seis-<x> has the binding seis._seis.<x>
+#   about         its page docs/about/<about>.qmd
+#   original      what it is based on, with the version; empty for a part of seis
+#                 that is no program (no card on the home page, no licence row)
+#   licence       the licence of the original
+#   oracle        what its results are compared with, and where that comes from
+#   papers        what its users should cite (src/seis/citations/references.bib)
+#   selftest      its checks in src/seis/test/_selftest.py
+#   oracle_tests  its files tests/oracle_tests/test_<x>.py
+#   benchmarks    its modules src/seis/benchmark/_programs/<x>.py
+
+[waveform]
+name = "Waveform processing"
+does = "windows at picks, rotation of components"
+task = "Waveforms"
+package = "seis.waveform"
+import = "import seis.waveform as wf"
+functions = ["trim_to", "rotate"]
+crates = ["seis-waveform"]
+about = "waveform"
+original = "ObsPy 1.5.2 and the SciPy filters it calls"
+licence = "LGPL-3.0; BSD-3-Clause"
+oracle = "ObsPy 1.5.2 and SciPy, run from Python. The crate has the kernels of ObsPy's `Trace` and `Stream` methods (filters, windows, merging, resampling); patches process with dasrust"
+papers = []
+selftest = ["waveform processing"]
+oracle_tests = []
+benchmarks = ["waveform"]
+
+[patch]
+name = "Patches and spools"
+does = "waveforms (`seis.spool`, `seis.Patch`, `seis.Spool`, `seis.get_coord`) and station metadata (`seis.read_inventory`, `seis.Inventory`)"
+task = "Waveforms"
+package = "seis"
+import = "import seis"
+functions = ["Patch", "Spool", "spool"]
+crates = []
+about = ""
+original = ""
+licence = ""
+oracle = "ObsPy 1.5.2, and DASCore where it is installed"
+papers = []
+selftest = ["patches"]
+oracle_tests = []
+benchmarks = []
+
+[xcorr]
+name = "Cross-correlation and clustering"
+does = "cross-correlation differential times, clustering"
+task = "Waveforms"
+package = "seis.waveform"
+import = "import seis.waveform as wf"
+functions = ["correlation_differential_times", "cluster"]
+crates = ["seis-xcorr"]
+about = "waveform"
+original = "none (clustering follows the method of Detex)"
+licence = "BSD-3-Clause (Detex)"
+oracle = "ObsPy 1.5.2 and SciPy, run from Python"
+papers = ["schaff2004", "harris2006"]
+selftest = ["cross-correlation dt", "trim_to and cluster"]
+oracle_tests = []
+benchmarks = ["xcorr", "cluster"]
+
+[dvv]
+name = "Velocity changes (dv/v)"
+does = "velocity changes (dv/v)"
+task = "Waveforms"
+package = "seis.waveform"
+import = "import seis.waveform as wf"
+functions = ["stretching", "mwcs", "wcc", "dtw"]
+crates = ["seis-dvv"]
+about = "waveform"
+original = "none (from the papers; SeisDvv.jl, MIT, is the tests' reference)"
+licence = "—"
+oracle = "SeisDvv.jl (MIT), run through Julia (`SEIS_SEISDVV_PROJECT`)"
+papers = ["snieder2002"]
+selftest = ["dv/v"]
+oracle_tests = ["waveform"]
+benchmarks = ["dvv"]
+
+[inventory]
+name = "Instrument responses"
+does = "StationXML and instrument responses"
+task = "Inventory"
+package = "seis.inventory"
+import = "from seis import inventory"
+functions = ["read_inventory"]
+crates = ["seis-stationxml", "seis-response"]
+about = "inventory"
+original = "ObsPy 1.5.2"
+licence = "LGPL-3.0"
+oracle = "ObsPy 1.5.2, run from Python"
+papers = ["beyreuther2010", "megies2011", "krischer2015"]
+selftest = ["response removal"]
+oracle_tests = []
+benchmarks = ["inventory"]
+
+[io]
+name = "Files"
+does = "one reader and writer per kind of data"
+task = "Files"
+package = "seis.io"
+import = "import seis.io as sio"
+functions = ["read_events", "read_stations", "read_velocity_model"]
+crates = ["seis-quakeml"]
+about = "io"
+original = ""
+licence = ""
+oracle = "ObsPy 1.5.2, run from Python"
+papers = []
+selftest = ["seis.io round trips"]
+oracle_tests = []
+benchmarks = []
+
+[taup]
+name = "TauP"
+does = "TauP travel times, ray parameters and angles of any phase"
+task = "Travel times"
+package = "seis.taup"
+import = "from seis import taup"
+functions = ["travel_times", "ray_paths", "pierce_points"]
+crates = ["seis-taup"]
+about = "taup"
+original = "ObsPy 1.5.2 `obspy.taup` (a port of TauP Java), model files iasp91, ak135 and PREM from ObsPy"
+licence = "LGPL-3.0"
+oracle = "ObsPy 1.5.2, run from Python; TauP Java 2.x (LGPL-3.0) through `SEIS_TAUP_JAR`"
+papers = ["buland1983", "crotwell1999", "krischer2015"]
+selftest = ["TauP travel times"]
+oracle_tests = ["taup"]
+benchmarks = ["taup"]
+
+[surface]
+name = "Surface-wave dispersion"
+does = "dispersion of surface waves, and S velocities from it"
+task = "Surface waves"
+package = "seis.surface"
+import = "from seis import surface"
+functions = ["dispersion", "sensitivity", "invert_dispersion"]
+crates = ["seis-surface"]
+about = "surface"
+original = "Computer Programs in Seismology 3.30 (Herrmann), with the search for modes and the derivatives from papers"
+licence = "MIT"
+oracle = "`vendor/cps` (Fortran): srfdis96, srfdrr96 and srfdrl96; PyPI `disba==0.7.0` (BSD-3-Clause)"
+papers = ["herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007"]
+selftest = ["surface-wave dispersion"]
+oracle_tests = ["surface"]
+benchmarks = ["surface"]
+
+[pick]
+name = "Pickers"
+does = "classic pickers, triggers and polarities"
+task = "Picking"
+package = "seis.pick"
+import = "from seis import pick"
+functions = ["filterpicker", "trigger", "baer", "ar_aic", "polarity"]
+crates = ["seis-pick"]
+about = "pick"
+original = "FilterPicker (PyPI `filterpicker` 1.1.0), `obspy.signal.trigger`"
+licence = "MIT; LGPL-3.0"
+oracle = "PyPI `filterpicker==1.1.0`; ObsPy 1.5.2, run from Python"
+papers = ["lomax2012", "allen1978", "withers1998", "baer1987"]
+selftest = ["STA/LTA and Baer picks", "FilterPicker", "polarity"]
+oracle_tests = ["pick"]
+benchmarks = ["pick", "polarity"]
+
+[model_pick]
+name = "PhaseNet and EQTransformer"
+does = "PhaseNet and EQTransformer without PyTorch"
+task = "Picking"
+package = "seis.pick"
+import = "from seis import pick"
+functions = ["model_pick", "model_detection", "model_characteristic", "weights.fetch"]
+crates = ["seis-ml"]
+about = "model_pick"
+original = "SeisBench 0.13.0; the weights are downloaded from SeisBench, not shipped"
+licence = "GPL-3.0; [weights](model_pick.qmd#weights-and-licences): MIT (the authors' originals), CC BY 4.0 (`phasenet_sn`), none stated for the others"
+oracle = "PyPI `seisbench==0.13.0` with CPU torch; the weights are downloaded, never vendored"
+papers = ["zhu2019phasenet", "mousavi2020eqtransformer", "woollam2022seisbench"]
+selftest = []
+oracle_tests = ["ml"]
+benchmarks = []
+
+[seisbench]
+name = "SeisBench's pickers"
+does = "SeisBench's pickers, run by SeisBench (SeisBench's own: `import seisbench.models as sbm`)"
+task = "Picking"
+package = "seis.pick.seisbench"
+import = "from seis.pick import seisbench"
+functions = ["pick", "characteristic"]
+crates = []
+about = "seisbench"
+original = "SeisBench, called and not ported"
+licence = "GPL-3.0"
+oracle = "PyPI `seisbench==0.13.0` with torch"
+papers = ["woollam2022seisbench"]
+selftest = ["SeisBench conversions"]
+oracle_tests = ["seisbench"]
+benchmarks = []
+
+[octo]
+name = "Octo"
+does = "Octo phase association"
+task = "Association"
+package = "seis.associate.octo"
+import = "import seis.associate.octo as octo"
+functions = ["associate"]
+crates = ["seis-octo"]
+about = "octo"
+original = "PyOcto 0.2.2"
+licence = "MIT"
+oracle = "PyPI `pyocto==0.2.2`"
+papers = ["munchmeyer2024pyocto"]
+selftest = ["Octo association"]
+oracle_tests = ["octo"]
+benchmarks = ["octo"]
+
+[real]
+name = "REAL"
+does = "REAL phase association"
+task = "Association"
+package = "seis.associate.real"
+import = "import seis.associate.real as real"
+functions = ["associate"]
+crates = ["seis-real"]
+about = "real"
+original = "REAL (Zhang, Ellsworth and Beroza), commit 6435ace"
+licence = "MIT"
+oracle = "`vendor/real` (C); `scripts/build_reference.sh` fetches its demo picks"
+papers = ["zhang2019real"]
+selftest = ["REAL association"]
+oracle_tests = ["real"]
+benchmarks = ["real"]
+
+[hypoinverse]
+name = "Hypoinverse"
+does = "Hypoinverse location"
+task = "Location"
+package = "seis.locate.hypoinverse"
+import = "import seis.locate.hypoinverse as hypo"
+functions = ["locate"]
+crates = ["seis-hypoinverse"]
+about = "hypoinverse"
+original = "Hypoinverse-2000 1.41 (USGS)"
+licence = "public domain"
+oracle = "`vendor/hypoinverse` (Fortran)"
+papers = ["klein2002"]
+selftest = ["Hypoinverse location"]
+oracle_tests = ["hypoinverse"]
+benchmarks = ["hypoinverse"]
+
+[nonlinloc]
+name = "NonLinLoc"
+does = "NonLinLoc location"
+task = "Location"
+package = "seis.locate.nonlinloc"
+import = "import seis.locate.nonlinloc as nll"
+functions = ["locate"]
+crates = ["seis-nonlinloc"]
+about = "nonlinloc"
+original = "NonLinLoc 7.1.07"
+licence = "GPL-3"
+oracle = "`vendor/nonlinloc` (C)"
+papers = ["lomax2000", "lomax2014"]
+selftest = ["NonLinLoc location"]
+oracle_tests = ["nonlinloc"]
+benchmarks = ["nonlinloc"]
+
+[growclust]
+name = "GrowClust"
+does = "GrowClust relocation"
+task = "Location"
+package = "seis.locate.growclust"
+import = "import seis.locate.growclust as grow"
+functions = ["relocate"]
+crates = ["seis-growclust"]
+about = "growclust"
+original = "GrowClust 1.x and GrowClust3D.jl"
+licence = "GPL-3"
+oracle = "`vendor/growclust` (Fortran 90) and, in the Rust tests, `vendor/growclust3d` (Julia)"
+papers = ["trugman2017", "trugman2023"]
+selftest = ["GrowClust relocation"]
+oracle_tests = ["growclust"]
+benchmarks = ["growclust"]
+
+[hypodd]
+name = "HypoDD"
+does = "HypoDD relocation"
+task = "Location"
+package = "seis.locate.hypodd"
+import = "import seis.locate.hypodd as hdd"
+functions = ["relocate", "ph2dt_differential_times"]
+crates = ["seis-hypodd"]
+about = "hypodd"
+original = "HypoDD and ph2dt"
+licence = "none (clean-room rewrite)"
+oracle = "the compiled programs, as black boxes only: never read their source (AGENTS.md, Licensing)"
+papers = ["waldhauser2000", "waldhauser2001"]
+selftest = ["HypoDD relocation"]
+oracle_tests = ["hypodd"]
+benchmarks = ["hypodd"]
+
+[hash]
+name = "HASH"
+does = "HASH focal mechanisms"
+task = "Source"
+package = "seis.source.hash"
+import = "import seis.source.hash as hash"
+functions = ["focal_mechanisms"]
+crates = ["seis-hash"]
+about = "hash"
+original = "HASH v1.2 (USGS)"
+licence = "public domain"
+oracle = "`vendor/hash` (Fortran 77)"
+papers = ["hardebeck2002", "hardebeck2003", "hardebeck2008hash"]
+selftest = ["HASH mechanisms"]
+oracle_tests = ["hash"]
+benchmarks = ["hash"]
+
+[isola]
+name = "ISOLA"
+does = "ISOLA moment tensors"
+task = "Source"
+package = "seis.source.isola"
+import = "import seis.source.isola as isola"
+functions = ["moment_tensors"]
+crates = ["seis-isola"]
+about = "isola"
+original = "ISOLA-BaBoo 2024 (Zahradník & Sokos)"
+licence = "CC BY 4.0"
+oracle = "the Fortran release on Zenodo (doi:10.5281/zenodo.16745285) with its Event20 example, which `scripts/build_reference.sh` downloads and checks by MD5"
+papers = ["sokos2008", "zahradnik2018isola", "zahradnik2025isola2024", "zahradnik2026baboo", "zahradnik2025isolababoo", "vackar2017"]
+selftest = ["ISOLA moment tensor"]
+oracle_tests = ["isola"]
+benchmarks = ["isola"]
+
+[satsi]
+name = "SATSI"
+does = "SATSI stress tensors"
+task = "Source"
+package = "seis.source.satsi"
+import = "import seis.source.satsi as satsi"
+functions = ["stress_tensor"]
+crates = ["seis-satsi"]
+about = "satsi"
+original = "pySATSI 0.2.6 (USGS)"
+licence = "public domain; CC0 1.0 outside the US"
+oracle = "PyPI `pysatsi==0.2.6`, undamped, in an environment of its own (`SEIS_PYSATSI_PYTHON`)"
+papers = ["michael1984", "michael1987", "hardebeck2006", "skoumal2026pysatsi", "vavrycuk2014", "lund2007"]
+selftest = ["SATSI stress tensor"]
+oracle_tests = ["satsi"]
+benchmarks = []
+
+[source]
+name = "Source parameters"
+does = "source parameters and magnitudes"
+task = "Source"
+package = "seis.source"
+import = "from seis import source"
+functions = ["spectra", "source_parameters", "local_magnitudes", "peak_ground_motion"]
+crates = ["seis-source"]
+about = "source"
+original = "SourceSpec 1.8 (method), ObsPy 1.5.2"
+licence = "CeCILL-2.1; LGPL-3.0"
+oracle = "PyPI `sourcespec==1.8`; ObsPy 1.5.2, run from Python, for Wood-Anderson and ML"
+papers = ["satriano2024sourcespec", "hutton1987"]
+selftest = ["spectra, Mw and fc", "ML and PGV"]
+oracle_tests = ["source"]
+benchmarks = ["source"]
+
+[catalog]
+name = "Catalog statistics, declustering, planes of events"
+does = "completeness magnitudes and b-values, declustering, and planes of events"
+task = "Catalog"
+package = "seis.catalog"
+import = "from seis import catalog"
+functions = ["completeness_magnitude", "b_value", "b_positive", "decluster_windows", "decluster_links", "decluster_nearest_neighbors", "event_planes"]
+crates = ["seis-catalog"]
+about = "catalog"
+original = "hypo_fault_imaging 0.1.1 (Truttmann) for the planes of events; the others from the papers (SeismoStats, AGPL-3.0, CLUSTER2000, no licence stated, and bruces, BSD-3, are the tests' references)"
+licence = "GPL-3"
+oracle = "in environments of their own, SeismoStats 1.0.1 (AGPL-3.0: run it, never read it; `SEIS_SEISMOSTATS_PYTHON`), bruces 0.5.0 (`SEIS_BRUCES_PYTHON`) and hypo_fault_imaging 0.1.1 (`SEIS_FAULT_IMAGING_PYTHON`); CLUSTER2000 (no licence: run it, never read it), which `scripts/build_reference.sh` downloads"
+papers = ["wiemer2000", "woessner2005", "aki1965", "vanderelst2021", "gardner1974", "reasenberg1985", "zaliapin2013", "truttmann2023"]
+selftest = ["catalog statistics"]
+oracle_tests = ["catalog"]
+benchmarks = []
+
+[greens]
+name = "Green's functions, whole space"
+does = "stores of Green's functions and synthetic seismograms"
+task = "Synthetics"
+package = "seis.greens"
+import = "from seis import greens"
+functions = ["seismograms", "wholespace.compute"]
+crates = ["seis-greens"]
+about = "greens"
+original = "none (from Aki and Richards, 2002)"
+licence = "—"
+oracle = "the closed form"
+papers = ["aki2002"]
+selftest = []
+oracle_tests = []
+benchmarks = []
+
+[qseis]
+name = "QSEIS"
+does = "`greens.qseis`, the reflectivity method for layered models"
+task = "Synthetics"
+package = "seis.greens.qseis"
+import = "from seis import greens"
+functions = ["compute"]
+crates = ["seis-qseis"]
+about = "qseis"
+original = "QSEIS 2006a (Wang), from Pyrocko's `fomosto-qseis`, commit 48f2b6b"
+licence = "GPL-3"
+oracle = "`vendor/qseis` (Fortran 77), without its Numerical Recipes routines: `scripts/build_reference.sh` downloads them, and they are never ported or redistributed"
+papers = ["wang1999"]
+selftest = []
+oracle_tests = ["greens"]
+benchmarks = []
+
+[hspec96]
+name = "hspec96"
+does = "`greens.hspec96`, wavenumber integration for layered models"
+task = "Synthetics"
+package = "seis.greens.hspec96"
+import = "from seis import greens"
+functions = ["compute"]
+crates = ["seis-hspec96"]
+about = "hspec96"
+original = "Computer Programs in Seismology 3.30 (Herrmann)"
+licence = "MIT"
+oracle = "`vendor/cps` (Fortran): hprep96, hspec96 and hpulse96"
+papers = ["herrmann2013cps", "bouchon1981", "wang1980"]
+selftest = []
+oracle_tests = ["greens"]
+benchmarks = []

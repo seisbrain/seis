@@ -19,10 +19,13 @@ import re
 import subprocess
 import sys
 import textwrap
+import tomllib
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
+import xarray as xr
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
@@ -33,6 +36,18 @@ from seis import examples
 from seis.core import _lanes
 from seis.test.reference._programs import PROGRAMS, available_programs
 from seis.test.reference.pyocto import VERSION as PYOCTO_VERSION
+
+
+def programs() -> dict[str, dict]:
+    """The entries of ``docs/programs.toml``, the one list of the programs."""
+    path = Path(__file__).resolve().parents[1] / "docs" / "programs.toml"
+    if not path.is_file():
+        pytest.skip(
+            f"{path} is not here (the tests run outside the repository)",
+            allow_module_level=True,
+        )
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
 
 # --------------------------------------------------------------------------
 # environment switches, oracles and markers
@@ -732,3 +747,20 @@ def rotation(a, b) -> float:
         assert math.isfinite(c), (a, b)
         best = min(best, math.degrees(math.acos(max(-1.0, min(1.0, c)))))
     return best
+
+
+# --------------------------------------------------------------------------
+# velocity models
+# --------------------------------------------------------------------------
+
+
+def assert_same_layers(got: pd.DataFrame, want: pd.DataFrame) -> None:
+    """Two 1D velocity models are equal to the last bit, and their names."""
+    pd.testing.assert_frame_equal(got, want, check_exact=True)
+    assert got.attrs == want.attrs
+
+
+def layers_dataset(model: pd.DataFrame) -> xr.Dataset:
+    """A 1D velocity model as seis once held it, a Dataset: no program takes
+    it, but files of it are read."""
+    return model.set_index("depth").to_xarray().assign_attrs(model.attrs)

@@ -6,9 +6,9 @@ parameters checked before the catalog is read, unknown keywords, read-only
 ``DEFAULTS``, and docstrings that document exactly the parameters of their
 signatures.
 
-A new program adds a row to :data:`PROGRAMS` (and its package to
-:data:`DOC_PACKAGES`). Program-specific cases stay in the program's own
-tests.
+A new program that takes a catalog adds a row to :data:`PROGRAMS`; the
+docstrings of every program in ``docs/programs.toml`` are checked.
+Program-specific cases stay in the program's own tests.
 """
 
 from __future__ import annotations
@@ -26,7 +26,14 @@ from typing import Any, NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from shared import Unreadable, as_kind, doc_sections, parameter_entries
+from shared import (
+    Unreadable,
+    as_kind,
+    doc_sections,
+    layers_dataset,
+    parameter_entries,
+    programs,
+)
 
 from seis.core import tables as T
 from seis.core._params import Defaults
@@ -99,7 +106,9 @@ def _catalog_data(**kw):
 def _growclust_data():
     from seis.locate import catalog_differential_times
 
-    data = _catalog_data(n_events=12, event_radius=2.0, depth_range=(8.0, 10.0), seed=5)
+    data = _catalog_data(
+        n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
+    )
     data.dts = catalog_differential_times(data.input)
     return data
 
@@ -155,11 +164,11 @@ def _real_data():
 
 
 #: ph2dt and hypoDD parameters for the small catalog.
-_PH2DT = dict(min_links=2, min_observations=4, max_distance=200000.0)
-_HYPODD = dict(min_obs_ct=4, max_distance=200000.0)
+_PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
+_HYPODD = dict(min_obs_ct=4, max_centroid_distance=200000.0)
 #: The synthetic catalog is about 2 km off, beyond GrowClust's default
 #: limits on cluster shifts.
-_GROWCLUST = dict(hshiftmax=10.0, vshiftmax=10.0)
+_GROWCLUST = dict(hshiftmax=10000.0, vshiftmax=10000.0)
 #: Coarse travel-time and search grids, for speed.
 _NONLINLOC = dict(grid_spacing=1000.0, search_spacing=2000.0)
 
@@ -266,12 +275,8 @@ PROGRAMS = {
     ),
 }
 
-#: The program packages whose docstrings are checked: the registry's and
-#: those without a catalog.
-DOC_PACKAGES = sorted(
-    {p.package for p in PROGRAMS.values()}
-    | {"seis.catalog", "seis.pick", "seis.source.satsi"}
-)
+#: The packages whose docstrings are checked: every program's.
+DOC_PACKAGES = sorted({program["package"] for program in programs().values()})
 
 
 def skip_unless_applies(p: Program, item: str) -> None:
@@ -319,6 +324,57 @@ def test_result_kind_is_fixed(prog):
     assert len(prog.summary(result)[0]) > 0
     if want == "tables":
         assert isinstance(result, T.EventTables)
+
+
+@pytest.mark.parametrize(
+    "name, key, beyond",
+    [
+        ("hash", "max_station_distance", 5e6),
+        ("hypodd", "max_pair_station_distance", 5e6),
+        ("hypodd", "max_azimuthal_gap", 360.0),
+        ("nonlinloc", "max_station_grid_distance", 5e6),
+        ("growclust", "max_pair_station_distance", 5e6),
+        ("growclust", "max_rms", 1e3),
+        ("growclust", "rmedmax", 1e3),
+        ("growclust", "distmax", 5e6),
+        ("growclust", "distmax2", 5e6),
+        ("growclust", "tdifmax", 1e6),
+        ("octo", "max_station_distance", 5e6),
+        ("octo", "max_location_station_distance", 5e6),
+        ("real", "max_station_distance", 180 * 111190.0),
+        ("real", "max_azimuthal_gap", 360.0),
+    ],
+)
+def test_inf_is_no_limit(name, key, beyond):
+    """``inf`` gives what a limit beyond everything gives (for REAL, whose time
+    windows grow with the limit, 180 degrees)."""
+    prog = PROGRAMS[name]
+    data_input = prog.data().input
+    result = prog.summary(prog.run(data_input, **{key: np.inf}))
+    assert len(result[0]) > 0
+    assert_same_summary(result, prog.summary(prog.run(data_input, **{key: beyond})))
+
+
+def test_inf_is_no_limit_for_pairs():
+    """The same for the functions that pair events."""
+    from seis.locate import catalog_differential_times
+    from seis.locate.hypodd import ph2dt_differential_times
+
+    d = _hypodd_data()
+    for function, args, keys in (
+        (catalog_differential_times, (d.input,), ("max_separation",)),
+        (
+            ph2dt_differential_times,
+            (d.input, d.inventory),
+            ("max_separation", "max_pair_station_distance"),
+        ),
+    ):
+        kw = dict(min_observations=4)
+        far, inf = (
+            function(*args, **kw, **dict.fromkeys(keys, v)) for v in (5e6, np.inf)
+        )
+        assert len(inf) > 0
+        pd.testing.assert_frame_equal(inf, far)
 
 
 @pytest.mark.parametrize("name", ["output", "return_arrays", "with_angles", "inplace"])
@@ -393,12 +449,20 @@ def test_a_model_may_have_density_and_quality_factors(prog):
     data = prog.data()
     if not hasattr(data, "model"):
         pytest.skip("its registry row has no velocity model")
-    model = data.model.assign(
-        {n: ("depth", np.full(data.model.sizes["depth"], v)) for n, v in _MORE.items()}
-    )
+    model = data.model.assign(**_MORE)
     more = prog._replace(data=lambda: SimpleNamespace(**vars(data) | {"model": model}))
     want = prog.summary(prog.run(data.input))
     assert_same_summary(prog.summary(more.run(data.input)), want)
+
+
+def test_a_layered_model_is_a_table(prog):
+    """The error for the Dataset a 1D model once was says how to make one."""
+    data = prog.data()
+    if not hasattr(data, "model"):
+        pytest.skip("its registry row has no velocity model")
+    data = SimpleNamespace(**vars(data) | {"model": layers_dataset(data.model)})
+    with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
+        prog._replace(data=lambda: data).run(data.input)
 
 
 def test_inplace_is_gone(prog):

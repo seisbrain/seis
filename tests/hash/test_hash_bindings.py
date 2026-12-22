@@ -18,7 +18,8 @@ from seis._seis import common
 from seis._seis import hash as _hash
 from shared import SAMPLE_SEED, Draws, run_with_threads, slow
 
-from seis.examples import double_couple_tensor, radiation
+from seis.examples import radiation
+from seis.source import double_couple_tensor
 from seis.source.hash import LIMITS, TakeoffTable, focal_mechanisms_arrays
 from seis.test import assert_runs_on_seis_pool
 
@@ -30,15 +31,15 @@ LAYERS = (
 SMALL_GRID = dict(
     max_depth=20000.0,
     max_distance=60000.0,
-    depth_step=4000.0,
-    distance_step=4000.0,
+    depth_spacing=4000.0,
+    distance_spacing=4000.0,
     n_rays=300,
 )
 
 
 def polarities(azimuth, takeoff, mechanism):
     """First-motion polarities (QuakeML takeoff angles)."""
-    tensor = double_couple_tensor(*mechanism)
+    tensor = double_couple_tensor(*mechanism, 1.0)
     p = [radiation(tensor, a, t)[0] for a, t in zip(azimuth, takeoff, strict=True)]
     return np.where(np.array(p) > 0, 1, -1).astype(np.int64)
 
@@ -82,7 +83,7 @@ def test_inputs_reach_rust_without_copies(table):
     ones included, through the public array API."""
     ev = events(n_events=2, n_obs=12)
     ev["log_sp_ratio"] = np.zeros(24)
-    ev["stream"] = np.array([5, 9], np.int64)
+    ev["random_stream"] = np.array([5, 9], np.int64)
     for arrays in (ev, {k: strided(v) for k, v in ev.items()}):
         out = focal_mechanisms_arrays(**arrays, n_trials=2, _debug_input_addresses=True)
         seen = out["_input_addresses"]
@@ -182,7 +183,7 @@ def test_validation(table):
             ev,
             offsets=np.broadcast_to(np.zeros(1, np.int64), (LIMITS["max_events"] + 2,)),
         ),
-        dict(ev, stream=np.zeros(2, np.int64)),
+        dict(ev, random_stream=np.zeros(2, np.int64)),
         dict(ev, n_trials=-1),
         dict(ev, n_trials=0),
         dict(ev, seed=-1),
@@ -207,9 +208,9 @@ def test_validation(table):
     with pytest.raises(ValueError, match=r"starts at -2000 m, above the model's first"):
         TakeoffTable(*LAYERS, min_depth=-2000.0)
     with pytest.raises(ValueError, match="grid 0 to 1000 m by 0 m must be finite"):
-        TakeoffTable(*LAYERS, max_depth=1000.0, depth_step=0.0)
+        TakeoffTable(*LAYERS, max_depth=1000.0, depth_spacing=0.0)
     with pytest.raises(ValueError, match="grid 0 to 1000 m by 2000 m must have 2 to"):
-        TakeoffTable(*LAYERS, max_depth=1000.0, depth_step=2000.0)
+        TakeoffTable(*LAYERS, max_depth=1000.0, depth_spacing=2000.0)
     with pytest.raises(ValueError, match="depth has 3 elements but distance has 2"):
         table.takeoff(np.zeros(2), np.zeros(3))
     # Lookups are allocated per row: inputs that are all broadcast cannot ask
@@ -274,7 +275,7 @@ def test_invalid_observation_fails_only_its_event():
 # (bad values fail only their event) or raise ValueError.
 
 FUZZ_TABLE = TakeoffTable(*LAYERS, **SMALL_GRID)
-PER_EVENT = ("depth", "depth_sigma", "stream")
+PER_EVENT = ("depth", "depth_sigma", "random_stream")
 SPECIAL = [np.nan, np.inf, -np.inf, -1.0, 1e300]
 
 
@@ -315,7 +316,7 @@ def build_inputs(d: Draws):
         )
     kw["polarity"] = polarities(kw["azimuth"], takeoff, mech)
     if d.boolean():
-        tensor = double_couple_tensor(*mech)
+        tensor = double_couple_tensor(*mech, 1.0)
         sp = np.zeros(n)
         for i in range(0, n, 4):
             p, s = radiation(tensor, kw["azimuth"][i], takeoff[i])
@@ -324,7 +325,7 @@ def build_inputs(d: Draws):
         kw["log_sp_ratio"] = sp
         kw["use_sp_ratios"] = d.boolean()
     if d.boolean():
-        kw["stream"] = rng.integers(-(2**62), 2**62, n_events)
+        kw["random_stream"] = rng.integers(-(2**62), 2**62, n_events)
     kw["n_trials"] = d.integer(1, 4)
     kw["grid_spacing"] = d.choice([10.0, 15.0, 20.0])
     kw["max_mechanisms"] = d.integer(1, 60)
@@ -366,7 +367,7 @@ def build_inputs(d: Draws):
                 ("max_output", -1),
                 ("seed", -1),
                 ("min_observations", -1),
-                ("max_distance", np.nan),
+                ("max_station_distance", np.nan),
             ]
         )
         kw[name] = value
@@ -428,9 +429,9 @@ def build_model(d: Draws):
     grid = dict(
         min_depth=top,
         max_depth=top + d.real(8.0, 30.0) * 1000.0,
-        depth_step=d.real(1.0, 4.0) * 1000.0,
+        depth_spacing=d.real(1.0, 4.0) * 1000.0,
         max_distance=d.real(16.0, 80.0) * 1000.0,
-        distance_step=d.real(1.0, 8.0) * 1000.0,
+        distance_spacing=d.real(1.0, 8.0) * 1000.0,
         n_rays=d.integer(20, 300),
     )
     perturb = d.choice([None, None, "depth", "velocity", "grid"])

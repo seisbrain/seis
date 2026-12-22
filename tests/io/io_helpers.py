@@ -63,7 +63,7 @@ def differential_times() -> pd.DataFrame:
     )
 
 
-def model_1d() -> xr.Dataset:
+def model_1d() -> pd.DataFrame:
     return layered_model(
         [0.0, 5500.0, 32000.0], [5800.0, 6300.0, 8100.0], [3360.0, 3600.0, 4700.0]
     )

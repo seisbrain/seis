@@ -118,6 +118,11 @@ pub fn finite(name: &str, value: f64) -> Result<f64> {
     require(name, value, value.is_finite(), FINITE)
 }
 
+/// `value`, if it is not NaN: a limit, which may be infinite.
+pub fn not_nan(name: &str, value: f64) -> Result<f64> {
+    require(name, value, !value.is_nan(), "must not be NaN")
+}
+
 /// `value`, if it is finite and above 0.
 pub fn positive(name: &str, value: f64) -> Result<f64> {
     let ok = value.is_finite() && value > 0.0;
@@ -274,6 +279,11 @@ mod tests {
     #[test]
     fn scalars() {
         assert_eq!(finite("x", -2.0), Ok(-2.0));
+        assert_eq!(not_nan("x", f64::INFINITY), Ok(f64::INFINITY));
+        assert_eq!(
+            message(not_nan("x", f64::NAN)),
+            "x: must not be NaN, got NaN"
+        );
         assert_eq!(positive("x", 2.0), Ok(2.0));
         assert_eq!(nonnegative("x", 0.0), Ok(0.0));
         assert_eq!(within("x", 1, 1, 3), Ok(1));

@@ -74,11 +74,10 @@ BOTH = PH | SMALL
 def relocated(catalog, inventory, model, function=hypodd.relocate, **kw):
     """``function`` with the differential times that
     ``hypodd.ph2dt_differential_times`` selects with the ph2dt keywords of
-    ``kw``, as the reference runs ph2dt, then hypoDD: ``max_distance`` is
-    both programs' (MAXDIST and DIST), as the reference reads it."""
+    ``kw``, as the reference runs ph2dt, then hypoDD."""
     names = set(hypodd.DEFAULTS["ph2dt"])
     ph = {k: v for k, v in kw.items() if k in names}
-    rest = {k: v for k, v in kw.items() if k not in names or k == "max_distance"}
+    rest = {k: v for k, v in kw.items() if k not in names}
     dt = hypodd.ph2dt_differential_times(catalog, inventory, **ph)
     return function(catalog, inventory, model, differential_times=dt, **rest)
 
@@ -152,7 +151,7 @@ def test_catalog_relocation_matches(noisy, solver, tmp_path):
         noisy.inventory,
         min_links=2,
         min_observations=4,
-        max_distance=200000.0,
+        max_pair_station_distance=200000.0,
     )
     assert len(ours_dt) == len(oracle_dt) > 1000
     position = {str(e.resource_id): i + 1 for i, e in enumerate(noisy.catalog)}
@@ -213,7 +212,7 @@ def test_arrival_weights_match_the_reference(noisy, tmp_path):
     # Measured 1.44 m horizontally and 1.19 m in depth.
     compare(ours, theirs, h_max=1.9, z_max=1.6)
     dt = hypodd.ph2dt_differential_times(
-        *args[:2], min_links=2, min_observations=4, max_distance=200000.0
+        *args[:2], min_links=2, min_observations=4, max_pair_station_distance=200000.0
     )
     merged = _ph2dt_rows(tmp_path, dt, data.catalog)
     assert merged["weight"].nunique() > 10
@@ -236,7 +235,10 @@ def test_tiny_negative_weights_keep_their_flag(tmp_path):
         )
     args = (data.catalog, data.inventory, data.model)
     ph = dict(
-        min_links=2, min_observations=2, max_observations=2, max_distance=200000.0
+        min_links=2,
+        min_observations=2,
+        max_observations=2,
+        max_pair_station_distance=200000.0,
     )
     reference.relocate(*args, workdir=tmp_path, min_obs_ct=2, solver="lsqr", **ph)
     lines = (tmp_path / "phase.dat").read_text().splitlines()
@@ -364,7 +366,7 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
     copy.time = real.time + 0.5
     picks.insert(j, copy)
     args = (data.catalog, data.inventory, data.model)
-    ph = dict(min_links=2, min_observations=4, max_distance=200000.0)
+    ph = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
     reference.relocate(*args, workdir=tmp_path, solver="lsqr", **ph)
     stations = io.read_stations(tmp_path / "station.dat")
     _, oracle = io.read_phase(tmp_path / "phase.dat", stations=stations)
@@ -453,7 +455,7 @@ def test_reference_reads_travel_time_columns(noisy, tmp_path):
     dt are an error, as in the port."""
     args = (noisy.catalog, noisy.inventory, noisy.model)
     dt = hypodd.ph2dt_differential_times(
-        *args[:2], min_links=2, min_observations=4, max_distance=200000.0
+        *args[:2], min_links=2, min_observations=4, max_pair_station_distance=200000.0
     )
     kw = dict(BOTH, solver="lsqr", catalog_dt=dt)
     reference.relocate(*args, workdir=tmp_path, **kw)
@@ -481,7 +483,7 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
         noisy.inventory,
         min_links=2,
         min_observations=4,
-        max_distance=200000.0,
+        max_pair_station_distance=200000.0,
     )[DT_COLUMNS]
     cc = dt.assign(weight=0.8)
     kw = dict(solver="svd", min_obs_cc=4)
@@ -525,7 +527,7 @@ def test_origin_time_corrections_match(noisy, tmp_path):
         noisy.inventory,
         min_links=2,
         min_observations=4,
-        max_distance=200000.0,
+        max_pair_station_distance=200000.0,
     )
     rng = np.random.default_rng(8)
     otc = rng.choice([0.0, 0.004, -0.006], len(dt))
@@ -601,9 +603,16 @@ def test_defaults_match_the_reference(tmp_path):
     stations = io.read_stations(tmp_path / "station.dat")
     oracle_dt = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)
     assert len(hypodd.ph2dt_differential_times(*args[:2])) == len(oracle_dt) > 1000
-    assert io.read_ph2dt_inp(tmp_path / "ph2dt.inp")["max_distance"] == 500000.0
+    assert (
+        io.read_ph2dt_inp(tmp_path / "ph2dt.inp")["max_pair_station_distance"]
+        == 500000.0
+    )
     inp = io.read_hypodd_inp(tmp_path / "hypoDD.inp")
-    assert inp["max_distance"] == hypodd.DEFAULTS["max_distance"] == 150000.0
+    assert (
+        inp["max_centroid_distance"]
+        == hypodd.DEFAULTS["max_centroid_distance"]
+        == 150000.0
+    )
     assert inp["solver"] == "svd"
     log = (tmp_path / "hypoDD.log").read_text(errors="replace")
     assert "# stations < maxdist =     30" in log
@@ -626,8 +635,8 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     stations = station_table(dataset.inventory)
     deep = np.arange(len(stations)) % 2 == 0
     stations.loc[deep, "elevation"] = -6000.0
-    # (the separation cutoffs WDCC and WDCT in m: -9000 is hypoDD's -9 km, off)
-    it = [[1, -9, -9, -9, -9000, 1.0, 0.5, -9, -9000, 70]]
+    off = np.inf
+    it = [[1, 0, 0, off, off, 1.0, 0.5, off, off, 70]]
     kw = dict(BOTH, solver="lsqr", iterations=it)
     reference.relocate(dataset.catalog, stations, model, workdir=tmp_path, **kw)
     assert "neg. elevation (set to 0) =    6" in (tmp_path / "hypoDD.log").read_text(
@@ -644,7 +653,7 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
         columns,
         model,
         catalog_dt=dt,
-        max_distance=200000.0,
+        max_centroid_distance=200000.0,
         min_obs_ct=4,
         solver="lsqr",
         iterations=it,
@@ -1028,11 +1037,9 @@ def test_read_the_example_files(tmp_path):
         **inp,
     )
     again = io.read_hypodd_inp(tmp_path / "h.inp")
-    # (the example's off distance cutoffs, -999 km, are written as -9)
+    # (the example's off distance cutoffs, -999 km, are read as inf)
     expected = io.read_hypodd_inp(ex / "hypoDD.inp")["iterations"]
-    off = expected[:, [4, 8]] <= 0
-    assert off.any()
-    expected[:, [4, 8]] = np.where(off, -9000.0, expected[:, [4, 8]])
+    assert np.isinf(expected[:, [4, 8]]).any()
     np.testing.assert_allclose(again["iterations"], expected)
     io.write_ph2dt_inp(
         "station.dat",

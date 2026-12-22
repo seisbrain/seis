@@ -146,7 +146,7 @@ impl Config {
             return err("search_radius must be positive and finite");
         }
         if !self.grid_spacing.is_none_or(positive) {
-            return err("grid_spacing must be positive and finite");
+            return err("horizontal_spacing must be positive and finite");
         }
         if !non_negative(self.max_depth) {
             return err("max_depth must be finite and not negative");
@@ -157,11 +157,11 @@ impl Config {
         if !non_negative(self.min_interevent_time) {
             return err("min_interevent_time must be finite and not negative");
         }
-        if !non_negative(self.max_gap) {
-            return err("max_gap must be finite and not negative");
+        if self.max_gap.is_nan() || self.max_gap < 0.0 {
+            return err("max_azimuthal_gap must not be negative or NaN");
         }
-        if !self.association_cutoff_distance.is_none_or(positive) {
-            return err("association_cutoff_distance must be positive and finite");
+        if !self.association_cutoff_distance.is_none_or(|v| v > 0.0) {
+            return err("max_station_distance must be positive");
         }
         if let Some((lat, lon)) = self.search_center
             && !((-90.0..=90.0).contains(&lat) && lon.is_finite())
@@ -185,7 +185,7 @@ impl Config {
             }
         }
         if self.n_picks < 1 {
-            return err("n_picks must be at least 1");
+            return err("min_picks must be at least 1");
         }
         if !(non_negative(self.std0) && self.std0 < 1e7) {
             return err("std0 must be finite, not negative and below 1e7 s");
@@ -231,7 +231,7 @@ mod tests {
             Box::new(|c| c.max_depth = -1.0),
             Box::new(|c| c.depth_spacing = 0.0),
             Box::new(|c| c.min_interevent_time = -1.0),
-            Box::new(|c| c.max_gap = f64::INFINITY),
+            Box::new(|c| c.max_gap = f64::NAN),
             Box::new(|c| c.association_cutoff_distance = Some(-1.0)),
             Box::new(|c| c.search_center = Some((91.0, 0.0))),
             Box::new(|c| c.search_center = Some((0.0, f64::NAN))),

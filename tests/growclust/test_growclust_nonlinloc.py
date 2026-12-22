@@ -100,11 +100,18 @@ def test_nonlinloc_grids_in_its_frames(case, frame):
             data["stations"],
             differential_times=dts,
             grids=grids,
-            vpvs_factor=VPVS,
+            vp_vs_ratio=VPVS,
         )
     assert (res["events"]["cluster_size"] == 12).all()
     # the grids, not a table grid, gave the travel times
-    grid = ("tt_dep0", "tt_dep1", "tt_ddep", "tt_del0", "tt_del1", "tt_ddel")
+    grid = (
+        "min_depth",
+        "max_depth",
+        "depth_spacing",
+        "min_distance",
+        "max_distance",
+        "distance_spacing",
+    )
     assert {res["settings"][k] for k in grid} == {None}
     x, y = projection.to_xy(
         np.array([e.preferred_origin().latitude for e in cat]),

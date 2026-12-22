@@ -50,8 +50,8 @@ def _table(**kw):
 class TestSettings:
     def test_defaults(self):
         d = R.DEFAULTS
-        assert (d["n_p_picks"], d["n_s_picks"], d["n_picks"]) == (3, 2, 8)
-        assert d["n_p_and_s_picks"] == 2 and d["drt"] == 0.0
+        assert (d["min_p_picks"], d["min_s_picks"], d["min_picks"]) == (3, 2, 8)
+        assert d["min_p_and_s_picks"] == 2 and d["drt"] == 0.0
         assert d["max_depth"] == 20_000.0 and d["depth_spacing"] == 2_000.0
         assert d["search_radius"] is None and d["legacy_real"] is False
         assert R.M_PER_DEGREE == 111_190.0
@@ -66,14 +66,14 @@ class TestSettings:
         "kw",
         [
             {"search_radius": -1.0},
-            {"grid_spacing": 0.0},
+            {"horizontal_spacing": 0.0},
             {"depth_spacing": np.nan},
             {"max_depth": -5.0},
             {"std0": -1.0},
             {"rsel": np.inf},
             {"sacoef": 1.5},
             {"sanum": 10**9},
-            {"max_gap": -1.0},
+            {"max_azimuthal_gap": -1.0},
             {"vp0": 0.0},
             {"search_center": (95.0, 0.0)},
             {"latitude_center": 91.0},
@@ -172,7 +172,7 @@ class TestAssociate:
             **arrays(st_, pk),
             model=(VP / 1000, VS / 1000),
             search_radius=FAST["search_radius"] / 111_190.0,
-            grid_spacing=FAST["grid_spacing"] / 111_190.0,
+            horizontal_spacing=FAST["horizontal_spacing"] / 111_190.0,
             sanum=FAST["sanum"],
             _native=True,
         )
@@ -341,10 +341,10 @@ def fuzz_case(draw):
         ),
         pick_station=draw(np_arrays(INT, n_pk, elements=st.integers(-1, n_st))),
         pick_phase=draw(np_arrays(INT, n_pk, elements=st.integers(-1, 2))),
-        n_picks=draw(st.integers(0, 4)),
-        n_p_picks=draw(st.integers(0, 2)),
-        n_s_picks=draw(st.integers(0, 2)),
-        n_p_and_s_picks=draw(st.integers(0, 2)),
+        min_picks=draw(st.integers(0, 4)),
+        min_p_picks=draw(st.integers(0, 2)),
+        min_s_picks=draw(st.integers(0, 2)),
+        min_p_and_s_picks=draw(st.integers(0, 2)),
         drt=draw(st.sampled_from([0.0, 0.5, np.nan])),
         legacy_real=draw(st.booleans()),
     )

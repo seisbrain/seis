@@ -76,6 +76,7 @@ user_guide:
       - basics.qmd
       - workflow.qmd
       - check_picks.qmd
+  # programs.py writes the guides from docs/programs.toml
   - section: Waveforms
     contents:
       - waveform.qmd
@@ -123,6 +124,7 @@ user_guide:
       - greens.qmd
       - qseis.qmd
       - hspec96.qmd
+  # programs.py: end
   - section: Reference
     contents:
       - cli.qmd
@@ -146,6 +148,7 @@ sections:
           - seis.qmd
           - conventions.qmd
           - shared_methods.qmd
+      # programs.py writes the about pages from docs/programs.toml
       - section: Waveforms
         contents:
           - waveform.qmd
@@ -190,6 +193,7 @@ sections:
           - greens.qmd
           - qseis.qmd
           - hspec96.qmd
+      # programs.py: end
   # Case Studies: seis on real data, embedded from the case-studies site
   # (https://seisbrain.github.io/seis_studies/). The pages are generated
   # from _studies.json by docs/case_studies/_refresh.py; do not edit them.
@@ -316,7 +320,6 @@ reference:
         - taup.DEFAULTS
         - taup.LIMITS
         - taup.MODELS
-        - taup.PROFILE_DIM
     - subtitle: TauP files
       desc: TauP's model files, read as written into a profile of points.
       contents:
@@ -576,6 +579,7 @@ reference:
         - source.radiation_pattern
         - source.kagan_angle
         - source.decompose_moment_tensor
+        - source.double_couple_tensor
         - source.DEFAULTS
         - source.LIMITS
         - source.PHASE
@@ -761,7 +765,6 @@ reference:
         - examples.make_source
         - examples.SourceExample
         - examples.make_dvv_pair
-        - examples.double_couple_tensor
         - examples.radiation
     - title: Self-test
       desc: A few seconds' check that every program works in this installation.

@@ -16,11 +16,14 @@ VP_M, VS_M = VP * KM, VS * KM
 #: Settings small networks need (PyOcto's defaults ask for 3 P and 3 S
 #: picks of 10).
 SMALL = {
-    "n_picks": 8,
-    "n_p_picks": 4,
-    "n_s_picks": 4,
-    "n_p_and_s_picks": 3,
+    "min_picks": 8,
+    "min_p_picks": 4,
+    "min_s_picks": 4,
+    "min_p_and_s_picks": 3,
 }
+
+#: The same for `seis.associate.octo.compat`, in PyOcto's names.
+PYOCTO_SMALL = {name.replace("min_", "n_"): n for name, n in SMALL.items()}
 
 
 def grid_stations(n: int = 5, spacing: float = 20.0, elevation: float = 0.0):

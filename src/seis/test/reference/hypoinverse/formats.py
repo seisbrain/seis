@@ -6,7 +6,7 @@ import math
 import warnings
 from dataclasses import dataclass, field
 
-import xarray as xr
+import pandas as pd
 from obspy import UTCDateTime
 
 from seis.test.reference import km_model
@@ -100,7 +100,7 @@ def crh_number(value: float) -> str:
     raise ValueError(f"{value} does not fit the five columns of a CRH field")
 
 
-def write_crh(path, model: xr.Dataset, wave: str = "P") -> None:
+def write_crh(path, model: pd.DataFrame, wave: str = "P") -> None:
     """Write a Hypoinverse homogeneous-layer (CRH) crust model file of a 1D
     model, velocities (km/s) and layer tops (km) with as many decimals as
     the file's five columns hold (`crh_number`); ``ValueError`` for more

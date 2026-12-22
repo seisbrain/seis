@@ -95,7 +95,7 @@ def test_the_mechanisms_as_given(cases):
 def test_one_update_of_the_probabilities(cases, weight):
     """The instability of both planes and the probabilities after one update
     from the same stress."""
-    ours = dict(n_bootstrap=0, n_iterations=1, instability_weight=weight)
+    ours = dict(n_bootstrap=0, max_iterations=1, instability_weight=weight)
     theirs = dict(nboot=1, niterations=1, instability_weight=weight)
     for out, other in both(cases, ours, theirs):
         first = out["planes"]["fault_plane"] == 1
@@ -117,18 +117,18 @@ def statistics(samples: dict, azimuth: str, plunge: str) -> tuple:
     return np.array(axes), np.array([*numbers, phi.mean(), phi.std()])
 
 
-@pytest.mark.parametrize("n_iterations", [0, 3])
-def test_the_bootstrap(cases, n_iterations):
+@pytest.mark.parametrize("max_iterations", [0, 3])
+def test_the_bootstrap(cases, max_iterations):
     """The averages and the uncertainties over the samples. pySATSI takes the
     stress of the probabilities before its last update, so its ``k + 1``
     iterations give the stress of seis's ``k``, here before either stops."""
     ours = dict(n_bootstrap=N_BOOTSTRAP - 1)
     theirs = dict(nboot=N_BOOTSTRAP, convergence_threshold=0.0)
-    theirs["niterations"] = n_iterations + 1 if n_iterations else 0
+    theirs["niterations"] = max_iterations + 1 if max_iterations else 0
     for case, other in zip(cases, pysatsi([c | theirs for c in cases]), strict=True):
         outs = [
             satsi.stress_tensor_arrays(
-                *case.values(), **ours, n_iterations=n_iterations, seed=seed
+                *case.values(), **ours, max_iterations=max_iterations, seed=seed
             )
             for seed in range(N_SEEDS)
         ]

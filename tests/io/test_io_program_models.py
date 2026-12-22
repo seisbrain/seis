@@ -1,6 +1,6 @@
 """
 Every program's ``velocity_model`` (HASH's ``velocity_models``) takes a
-path: the same result as the Dataset read from it, bit for bit.
+path: the same result as the model read from it, bit for bit.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
+from shared import layers_dataset
 
 import seis.associate.octo as octo
 import seis.io as sio
@@ -40,18 +41,18 @@ def dataset():
 
 @pytest.fixture(scope="module")
 def files(tmp_path_factory) -> dict[str, Path]:
-    """The dataset's model as a CSV table and a NetCDF file, and a 3D model."""
+    """The dataset's model as a CSV table and an old NetCDF file, and a 3D model."""
     folder = tmp_path_factory.mktemp("models")
     model = dataset().model
     out = {"csv": folder / "model.csv", "nc": folder / "model.nc"}
     sio.write_velocity_model(model, out["csv"])
-    sio.write_velocity_model(model, out["nc"])
+    layers_dataset(model).to_netcdf(out["nc"], engine="scipy")
     out["3d"] = folder / "model3d.nc"
     sio.write_velocity_model(_model_3d(model), out["3d"])
     return out
 
 
-def _model_3d(model: xr.Dataset) -> xr.Dataset:
+def _model_3d(model: pd.DataFrame) -> xr.Dataset:
     x = np.arange(-80000.0, 81000.0, 4000.0)
     depth = np.arange(-2000.0, 41000.0, 4000.0)
     return velocity.layered_to_grid(
@@ -75,10 +76,9 @@ def same_tables(a, b) -> None:
 
 def test_the_files_hold_the_model(files):
     for path in (files["csv"], files["nc"]):
-        # (a table keeps no model name)
-        xr.testing.assert_equal(
-            sio.as_velocity_model(path, program="X"), dataset().model
-        )
+        # (CSV keeps no model name)
+        got = sio.as_velocity_model(path, program="X")
+        pd.testing.assert_frame_equal(got, dataset().model, check_exact=True)
 
 
 # --------------------------------------------------------------------- HASH
@@ -120,20 +120,25 @@ def test_hypoinverse(files, tmp_path):
         warnings.simplefilter("ignore")
         want = hypo.locate(tables, ds.inventory, ds.model)
         same_tables(hypo.locate(tables, ds.inventory, files["csv"]), want)
-        # a CRH file: P layers, S from vp_vs or an S CRH file
+        # a CRH file: P layers, S from vp_vs_ratio or an S CRH file
         (tmp_path / "p.crh").write_text(CRH)
         (tmp_path / "s.crh").write_text(S_CRH)
-        for kw in ({"vp_vs": 1.75}, {"s_source": tmp_path / "s.crh"}):
+        for kw in ({"vp_vs_ratio": 1.75}, {"s_source": tmp_path / "s.crh"}):
             model = sio.read_velocity_model(tmp_path / "p.crh", **kw)
-            mine = {"vp_vs": kw.get("vp_vs"), "s_velocity_model": kw.get("s_source")}
+            mine = {
+                "vp_vs_ratio": kw.get("vp_vs_ratio"),
+                "s_velocity_model": kw.get("s_source"),
+            }
             got = hypo.locate(tables, ds.inventory, tmp_path / "p.crh", **mine)
             same_tables(got, hypo.locate(tables, ds.inventory, model))
-    with pytest.raises(ValueError, match="one wave; give vp_vs="):
+    with pytest.raises(ValueError, match="one wave; give vp_vs_ratio="):
         hypo.locate(tables, ds.inventory, tmp_path / "p.crh")
-    with pytest.raises(TypeError, match="read as csv, which takes no vp_vs="):
-        hypo.locate(tables, ds.inventory, files["csv"], vp_vs=1.7)
+    with pytest.raises(TypeError, match="read as csv, which takes no vp_vs_ratio="):
+        hypo.locate(tables, ds.inventory, files["csv"], vp_vs_ratio=1.7)
     with pytest.raises(ValueError, match="s_offset apply to CrustModel"):
-        hypo.locate(tables, ds.inventory, tmp_path / "p.crh", vp_vs=1.7, s_offset=1.0)
+        hypo.locate(
+            tables, ds.inventory, tmp_path / "p.crh", vp_vs_ratio=1.7, s_offset=1.0
+        )
     with pytest.raises(ValueError, match="only with a path velocity_model"):
         _, crust = hpf.read_crh(text=CRH)
         hypo.locate(tables, ds.inventory, crust, s_velocity_model=tmp_path / "s.crh")
@@ -154,7 +159,7 @@ def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
 
     (tmp_path / "p.crh").write_text(CRH)
     _, crust = hpf.read_crh(text=CRH)
-    model = sio.read_velocity_model(tmp_path / "p.crh", vp_vs=1.75)
+    model = sio.read_velocity_model(tmp_path / "p.crh", vp_vs_ratio=1.75)
     for key, value in layered_model(model, "P").parameters().items():
         np.testing.assert_array_equal(value, crust.parameters()[key])
 
@@ -208,7 +213,7 @@ def test_hypodd(files):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         dt = hdd.ph2dt_differential_times(tables, ds.inventory)
-        kw = dict(differential_times=dt, max_distance=200000.0, solver="svd")
+        kw = dict(differential_times=dt, max_centroid_distance=200000.0, solver="svd")
         want = hdd.relocate(tables, ds.inventory, ds.model, **kw)
         same_tables(hdd.relocate(tables, ds.inventory, files["csv"], **kw), want)
         # relocate_tables takes a path too (its Raises section says so)
@@ -275,8 +280,8 @@ def test_octo(files, tmp_path):
     assert len(want.events)
     with pytest.raises(ValueError, match="Octo supports 1D velocity models only"):
         octo.associate(picks, ds.inventory, files["3d"], depth_range=(0, 30000.0))
-    a = octo.travel_time_table(files["csv"], xdist=50000.0, zdist=20000.0)
-    b = octo.travel_time_table(ds.model, xdist=50000.0, zdist=20000.0)
+    a = octo.travel_time_table(files["csv"], max_distance=50000.0, max_depth=20000.0)
+    b = octo.travel_time_table(ds.model, max_distance=50000.0, max_depth=20000.0)
     np.testing.assert_array_equal(a.p_times, b.p_times)
     # a path is a velocity model file; a PyOcto table is not read as one
     (tmp_path / "junk").write_bytes(b"\x00" * 20)

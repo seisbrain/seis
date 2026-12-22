@@ -23,7 +23,7 @@ from seis.core.velocity import layered_model
 from seis.locate.hypodd._catalog import model_columns
 from seis.test import assert_runs_on_seis_pool
 
-PH2DT = dict(min_links=2, min_observations=4, max_distance=200000.0)
+PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
 MODEL = layered_model(
     [0.0, 4000.0, 15000.0], [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
 )
@@ -171,7 +171,7 @@ def test_array_depths_are_below_sea_level(arrays):
 
 
 def test_model_arrays_reach_rust_without_a_copy(arrays, monkeypatch):
-    """The model Dataset's own vp and vs buffers (and, for travel_times, its
+    """The vp and vs buffers of the checked model (and, for travel_times, its
     depth) are the arrays Rust reads; relocate's layer tops below the datum
     are a new array."""
     inputs, _, _ = arrays
@@ -180,7 +180,11 @@ def test_model_arrays_reach_rust_without_a_copy(arrays, monkeypatch):
         np.array([5000.0, 6000.0, 6600.0]),
         np.array([2900.0, 3500.0, 3800.0]),
     )
-    own = {k: _data_address(model[k].values) for k in ("depth", "vp", "vs")}
+    from seis.locate.hypodd import _catalog, core
+
+    for module in (core, _catalog):
+        monkeypatch.setattr(module, "check_layered_model", lambda model: model)
+    own = {k: _data_address(model[k].to_numpy()) for k in ("depth", "vp", "vs")}
     seen = _recording(monkeypatch, "travel_times")
     hypodd.travel_times(model, "P", 0.0, 0.0, 5000.0, 10000.0, 0.0, 0.0)
     assert seen == {"top": own["depth"], "vp": own["vp"], "vs": own["vs"]}
@@ -221,7 +225,7 @@ def test_input_validation(arrays):
     )
     with pytest.raises(ValueError, match="must not be negative"):
         _hypodd.ph2dt(ev, st_, picks, max_neighbors=-1)
-    with pytest.raises(ValueError, match="finite"):
+    with pytest.raises(ValueError, match="must not be NaN"):
         _hypodd.ph2dt(ev, st_, picks, max_separation=np.nan)
     top, vp, vs = (np.array(v, dtype=float) for v in ([0.0], [5.0], [3.0]))
     ct = catalog_dt(arrays)
@@ -238,7 +242,7 @@ def test_input_validation(arrays):
         (dict(iterations=np.full((1, 10), 0.5)), "whole number"),
         (dict(iterations=np.full((2, 10), 6e4)), "at most"),
         (dict(iterations=np.zeros((1, 10))), "at least one iteration"),
-        (dict(max_distance=np.inf), "finite"),
+        (dict(max_centroid_distance=np.nan), "must not be NaN"),
     ):
         with pytest.raises(ValueError, match=match):
             reloc(ev, st_, top, vp, vs, catalog_dt=ct, **kw)
@@ -489,7 +493,7 @@ def build_relocate_case(d: Draws):
     elif perturb == "parameter":
         params = d.choice(
             [
-                dict(max_distance=np.nan),
+                dict(max_centroid_distance=np.nan),
                 dict(min_obs_ct=-1),
                 dict(phases="X"),
                 dict(iterations=np.full((1, 10), 1.5)),
@@ -855,7 +859,7 @@ inputs = collect(d.catalog, d.inventory)
 picks, _ = catalog_picks(inputs)
 p = hypodd.ph2dt_differential_times_arrays(
     inputs.events, inputs.stations, picks, min_links=2, min_observations=4,
-    max_distance=200000.0)
+    max_pair_station_distance=200000.0)
 ct = {k: v for k, v in p["dt"].items() if k not in ("pick_1", "pick_2")}
 out = []
 for solver in ("svd", "lsqr"):
@@ -909,9 +913,9 @@ POOL_CODE = {
     + "h.io._hypodd.format_dt_ct(ct, i.events['id'], i.codes)\n",
     # The catalog API: ph2dt and hypoDD.
     "relocate": _POOL_SETUP + "dt = h.ph2dt_differential_times(d.catalog, d.inventory,"
-    " min_links=2, min_observations=4, max_distance=200000.0)\n"
+    " min_links=2, min_observations=4, max_pair_station_distance=200000.0)\n"
     "h.relocate(d.catalog, d.inventory, d.model, differential_times=dt,"
-    " min_obs_ct=4, max_distance=200000.0, solver='lsqr')\n",
+    " min_obs_ct=4, max_centroid_distance=200000.0, solver='lsqr')\n",
 }
 
 

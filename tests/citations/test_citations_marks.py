@@ -14,6 +14,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+from shared import programs
 
 import seis
 from seis import citations
@@ -33,71 +34,6 @@ REQUIRED = {
     "manual": {"author", "title", "year"},
     "misc": {"author", "title", "year", "url"},
     "software": {"author", "title", "year", "url"},
-}
-
-#: The papers each program's package carries (AGENTS.md's program table):
-#: the package's own mark, or, for packages of several methods, the marks
-#: of the functions named.
-PROGRAMS = {
-    "seis.source.hash": {"hardebeck2002", "hardebeck2003", "hardebeck2008hash"},
-    "seis.source.satsi": {
-        "michael1984",
-        "michael1987",
-        "hardebeck2006",
-        "skoumal2026pysatsi",
-        "vavrycuk2014",
-        "lund2007",
-    },
-    "seis.locate.growclust": {"trugman2017", "trugman2023"},
-    "seis.locate.hypoinverse": {"klein2002"},
-    "seis.locate.nonlinloc": {"lomax2000", "lomax2014"},
-    "seis.locate.hypodd": {"waldhauser2000", "waldhauser2001"},
-    "seis.pick": {
-        "lomax2012",
-        "allen1978",
-        "withers1998",
-        "baer1987",
-        "zhu2019phasenet",
-        "mousavi2020eqtransformer",
-        "woollam2022seisbench",
-    },
-    "seis.pick.seisbench": {"woollam2022seisbench"},
-    "seis.associate.octo": {"munchmeyer2024pyocto"},
-    "seis.associate.real": {"zhang2019real"},
-    "seis.waveform": {"schaff2004", "harris2006", "snieder2002"},
-    "seis.inventory": {*_bib.OBSPY},
-    "seis.source": {"satriano2024sourcespec", "hutton1987"},
-    "seis.source.isola": {
-        "sokos2008",
-        "zahradnik2018isola",
-        "zahradnik2025isola2024",
-        "zahradnik2026baboo",
-        "zahradnik2025isolababoo",
-        "vackar2017",
-    },
-    "seis.catalog": {
-        *("wiemer2000", "woessner2005", "aki1965", "vanderelst2021"),
-        *("gardner1974", "reasenberg1985", "zaliapin2013"),
-        "truttmann2023",
-    },
-    "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},
-    "seis.surface": {"herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007"},
-    "seis.greens": {"aki2002"},
-    "seis.greens.qseis": {"wang1999"},
-    "seis.greens.hspec96": {"herrmann2013cps", "bouchon1981", "wang1980"},
-}
-#: For packages of several methods: the functions that carry the papers.
-FUNCTIONS = {
-    "seis.catalog": [
-        *("completeness_magnitude", "b_value", "b_positive"),
-        *("decluster_windows", "decluster_links", "decluster_nearest_neighbors"),
-        "event_planes",
-    ],
-    "seis.pick": ["filterpicker", "trigger", "baer", "model_pick"],
-    "seis.waveform": ["correlation_differential_times", "cluster", "mwcs"],
-    "seis.source": ["spectra", "local_magnitudes"],
-    "seis.surface": ["dispersion", "sensitivity"],
-    "seis.greens.hspec96": ["compute"],
 }
 
 
@@ -190,21 +126,12 @@ def test_an_object_and_its_public_name_cite_the_same():
     assert not differ
 
 
-def test_every_program_of_agents_md_carries_its_papers():
-    agents = REPO / "AGENTS.md"
-    if not agents.is_file():
-        pytest.skip("AGENTS.md is not here (the tests run outside the repository)")
-    table = agents.read_text().split("The programs:", 1)[1].split("\n\n", 2)[1]
-    packages = re.findall(r"^\|[^|]*\|[^|]*\| `(seis[\w.]*)` \|", table, re.M)
-    assert set(packages) == set(PROGRAMS)
-    for package, papers in PROGRAMS.items():
-        names = FUNCTIONS.get(package)
-        if names is None:
-            module = importlib.import_module(package)
-            assert papers <= set(_marks.marks(module)), package
-            continue
-        carried = {k for name in names for k in _marks.keys_of(f"{package}.{name}")}
-        assert papers <= carried, package
+def test_every_program_carries_its_papers():
+    """Using the main functions of a program cites its papers."""
+    for entry, program in programs().items():
+        names = [f"{program['package']}.{name}" for name in program["functions"]]
+        carried = {key for name in names for key in _marks.keys_of(name)}
+        assert set(program["papers"]) <= carried, entry
 
 
 def test_seis_cites_itself():

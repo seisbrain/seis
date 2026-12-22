@@ -336,7 +336,7 @@ def test_trim_to_errors():
     with pytest.raises(TypeError, match="phase applies to picks"):
         wf.trim_to(z, ds, phase="P", pre=1, post=1)
     with pytest.raises(
-        ValueError, match="the stream has 3 traces but the clustering 1"
+        ValueError, match="the waveforms have 3 traces but the clustering 1"
     ):
         wf.trim_to(st, ds, pre=1, post=1)
     moved = obspy.Stream([restated(z[0], starttime=z[0].stats.starttime + 0.01)])

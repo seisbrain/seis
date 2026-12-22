@@ -42,7 +42,7 @@ $$
 P' = P + w_i \Big(\frac{1}{2} + \frac{d}{2\,\big(1 - w_s (1 - |d|)\big)} - P\Big),
 $$
 
-with $w_i = 0.5$ and $w_s$ = `instability_weight`. After each update the samples are drawn again, with the same random numbers. The updates stop after `n_iterations`, or when the probabilities change by less than 0.01 on average.
+with $w_i = 0.5$ and $w_s$ = `instability_weight`. After each update the samples are drawn again, with the same random numbers. The updates stop after `max_iterations`, or when the probabilities change by less than 0.01 on average.
 
 **Condition number.** The ratio of the largest to the smallest singular value of the equations of all mechanisms, on both nodal planes with the weights $P$ and $1 - P$: the square root of the ratio of the eigenvalues of the normal equations, as [ISOLA's](isola.qmd) is. The unknowns are the parts of the stress along five orthogonal tensors of equal size, so the number does not depend on the coordinates. It is 1 where the planes constrain every part of the stress equally, and grows where their directions are alike.
 
@@ -78,7 +78,7 @@ Mechanisms were made from random stress tensors: faults slip along the shear tra
 
 **`phi`.** The shear traction is not equal on all faults, as the inversion takes it to be, and this draws `phi` toward 0.5. More mechanisms do not help, and `phi_uncertainty` does not include it. For 100 mechanisms with errors of 5° on random planes, `phi` comes out 0.07 too large at 0.1, right at 0.5 and 0.07 too small at 0.9; with known faults, whose uncertainty is only 0.05, the interval then holds the truth in 13 to 32 % of the groups away from 0.5, and with either plane in 82 to 97 %.
 
-It is worse where the faults are all close to failure (instability above 0.9) and either plane may be the fault: `phi` comes out 0.17 too large on average, and 0.31 for a true 0.5. SHmax, which depends on `phi`, is then held in 67 to 80 % of the groups. With `n_iterations=10` the excess falls to 0.09 (0.14 for 0.5) and the error of S1 from 4.1° to 2.6°. The iterations help less if the faults are less close to failure: for an instability above 0.7, from 0.21 to 0.18.
+It is worse where the faults are all close to failure (instability above 0.9) and either plane may be the fault: `phi` comes out 0.17 too large on average, and 0.31 for a true 0.5. SHmax, which depends on `phi`, is then held in 67 to 80 % of the groups. With `max_iterations=10` the excess falls to 0.09 (0.14 for 0.5) and the error of S1 from 4.1° to 2.6°. The iterations help less if the faults are less close to failure: for an instability above 0.7, from 0.21 to 0.18.
 
 **Misfit.** The mean misfit angle grows with the errors of the mechanisms. For 50 mechanisms of one stress on random planes:
 
@@ -120,7 +120,7 @@ The crate's `PORTING.md` lists all of them, each with its reason and test. Those
 - **Uncertainty of an axis:** pySATSI gives the differences in azimuth and in plunge between the average and one sample. seis gives the angle between them.
 - **Misfit angles:** with more than 16 mechanisms, pySATSI writes the misfit angles in another order than the mechanisms, so most stand beside the wrong mechanism. Its published example has the same angles as seis, in another order. seis also gives the misfit in the average stress, not in that of the first sample.
 - **SHmax near 135°:** pySATSI averages the samples as if 134° and 316° were far apart, though they are nearly the same direction, and its average can then be wrong by tens of degrees.
-- **Iterations:** in pySATSI, the last update of the probabilities no longer changes the stress. In seis it does, so `n_iterations=k` gives the stress of pySATSI's `niterations=k + 1`.
+- **Iterations:** in pySATSI, the last update of the probabilities no longer changes the stress. In seis it does, so `max_iterations=k` gives the stress of pySATSI's `niterations=k + 1`.
 
 ## Licence and attribution
 

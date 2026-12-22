@@ -1290,7 +1290,7 @@ def _receivers(stations: StationsLike, datum):
     """label: (latitude, longitude, the model's top m above sea level, the
     receiver's depth m below it) of each grid label, at its first channel
     (`_tops()`)."""
-    table = channel_table(stations)
+    table = at_sea_level(channel_table(stations))
     labels = [
         G.station_label(n, s, loc)
         for n, s, loc in zip(

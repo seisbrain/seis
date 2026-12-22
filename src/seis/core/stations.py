@@ -29,8 +29,9 @@ receiver.
 
 The receiver's elevation is the station elevation less the channel's
 burial depth (`receiver_elevation()`): the sensor's position, which every
-program uses. A station without an elevation is taken at sea level
-(`at_sea_level()`).
+program uses. A channel without an elevation has that of another channel of
+its station at its latitude and longitude, and a station without any is taken
+at sea level (`at_sea_level()`).
 """
 
 from __future__ import annotations
@@ -309,13 +310,24 @@ def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
     return elevation - np.where(np.isnan(depth), 0.0, depth)
 
 
+def _known_elevations(channels: pd.DataFrame) -> pd.DataFrame:
+    """``channels`` of a channel table, those without an elevation at the
+    first one listed for their station at their latitude and longitude."""
+    if not channels["elevation"].isna().any():
+        return channels
+    place = channels.groupby(["network", "station", "latitude", "longitude"])
+    known = place["elevation"].transform("first")
+    return channels.assign(elevation=channels["elevation"].fillna(known))
+
+
 def at_sea_level(rows: pd.DataFrame, names: list[str] | None = None) -> pd.DataFrame:
     """
-    ``rows`` of a channel table, those without an elevation at sea level:
-    what every program does with the stations it uses. One
-    `warn_sea_level()` names their stations, or the caller, from the list
-    ``names`` they are added to.
+    ``rows`` of a channel table, those without an elevation at sea level
+    (`_known_elevations()` first): what every program does with the stations
+    it uses. One `warn_sea_level()` names their stations, or the caller, from
+    the list ``names`` they are added to.
     """
+    rows = _known_elevations(rows)
     lost = rows[rows["elevation"].isna()]
     if not len(lost):
         return rows
@@ -362,7 +374,8 @@ def _xyz(rows: pd.DataFrame) -> np.ndarray:
 
 def _apart(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Whether positions ``a`` and ``b`` (rows of `_xyz()`) are more than
-    `POSITION_TOLERANCE` apart, horizontally or in elevation."""
+    `POSITION_TOLERANCE` apart, horizontally or in elevation (a missing
+    elevation is no other one)."""
     with np.errstate(invalid="ignore"):  # (non-finite values, handled below)
         dlon = (a[..., 1] - b[..., 1] + 180.0) % 360.0 - 180.0
         dx = dlon * np.cos(np.radians(a[..., 0])) * _M_PER_DEG
@@ -370,8 +383,8 @@ def _apart(a: np.ndarray, b: np.ndarray) -> np.ndarray:
         far = (np.hypot(dx, dy) > POSITION_TOLERANCE) | (
             np.abs(a[..., 2] - b[..., 2]) > POSITION_TOLERANCE
         )
-    # non-finite coordinates: one position only where they are the same
-    known = np.isfinite(a).all(axis=-1) & np.isfinite(b).all(axis=-1)
+    # no finite latitude and longitude: one position only where they are the same
+    known = np.isfinite(a[..., :2]).all(axis=-1) & np.isfinite(b[..., :2]).all(axis=-1)
     same = ((a == b) | (np.isnan(a) & np.isnan(b))).all(axis=-1)
     return np.where(known, far, ~same)
 
@@ -418,6 +431,7 @@ def first_channels(channels: pd.DataFrame) -> pd.DataFrame:
     `warn_split_positions()` for stations whose channels or epochs are
     at different positions.
     """
+    channels = _known_elevations(channels)
     warn_split_positions(keys(channels, "network", "station"), channels, "station")
     return channels.drop_duplicates(["network", "station"])
 
@@ -484,7 +498,7 @@ class StationLookup:
     """
 
     def __init__(self, stations: StationsLike):
-        self.channels = channel_table(stations)
+        self.channels = _known_elevations(channel_table(stations))
         ch = self.channels
         #: Whether each channel has a finite latitude and longitude.
         self.located = np.isfinite(ch[["latitude", "longitude"]]).all(axis=1).to_numpy()

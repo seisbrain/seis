@@ -440,12 +440,12 @@ def _station_depths(stations) -> tuple[list[str], np.ndarray]:
         ids = stations["id"].astype(str).tolist()
         depth = stations["depth"].to_numpy(dtype=float)
     else:
-        channels = channel_table(stations)
+        channels = at_sea_level(channel_table(stations))
         key = keys(channels, "network", "station", "location")
         warn_split_positions(key, channels, "network, station and location")
         first = channels.assign(_key=key).drop_duplicates("_key")
         ids = [k.replace("\x00", ".") for k in first["_key"]]
-        depth = -receiver_elevation(at_sea_level(first))
+        depth = -receiver_elevation(first)
     if len(set(ids)) != len(ids):
         raise ValueError("station ids must be unique")
     if np.isnan(depth).any():

@@ -1353,6 +1353,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "seis-catalog"
+version = "0.0.1"
+dependencies = [
+ "approx",
+ "proptest",
+ "seis-check",
+ "seis-core",
+]
+
+[[package]]
 name = "seis-check"
 version = "0.0.1"
 dependencies = [
@@ -1570,6 +1580,7 @@ dependencies = [
  "numpy",
  "pyo3",
  "rayon",
+ "seis-catalog",
  "seis-check",
  "seis-core",
  "seis-dvv",

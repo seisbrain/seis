@@ -12,6 +12,7 @@ name = "_seis"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+seis-catalog = { path = "../seis-catalog" }
 seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }
 seis-dvv = { path = "../seis-dvv" }

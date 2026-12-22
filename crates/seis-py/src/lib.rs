@@ -76,6 +76,7 @@ pub(crate) fn give_back_memory() {
     }
 }
 
+mod catalog;
 mod common;
 mod dvv;
 mod greens;
@@ -121,6 +122,7 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(target_os = "linux")]
     limit_arena_reserve();
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    add_submodule(m, "catalog", catalog::register)?;
     add_submodule(m, "common", common::register)?;
     add_submodule(m, "dvv", dvv::register)?;
     add_submodule(m, "greens", greens::register)?;

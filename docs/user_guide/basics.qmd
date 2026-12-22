@@ -229,6 +229,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `from seis import source` | source parameters and magnitudes |
 | `import seis.source.hash as hash` | HASH focal mechanisms |
 | `import seis.source.isola as isola` | ISOLA moment tensors |
+| `from seis import catalog` | completeness magnitudes and b-values |
 | `from seis import greens` | Green's functions and synthetic seismograms |
 | `from seis import citations` | what to cite |
 | `from seis import core, examples, locate, test` | shared tables and models, example data, differential times, the self-test |

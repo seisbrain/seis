@@ -24,6 +24,7 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
+from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, reject_unknown
 from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
@@ -2554,3 +2555,43 @@ def _event_local_magnitudes(tables, refs, good: pd.DataFrame, k: float | None):
         [cells.get(e, ()) for e in ids],
     )
     return magnitudes, rows
+
+
+@cite("aki2002")
+def double_couple_tensor(
+    strike: float, dip: float, rake: float, m0: float
+) -> np.ndarray:
+    """
+    Moment tensor of a double couple.
+
+    `decompose_moment_tensor()` finds the planes of a tensor again.
+
+    Parameters
+    ----------
+    strike, dip, rake : float
+        The fault plane (degrees, Aki & Richards' convention).
+    m0 : float
+        The seismic moment (N·m; `seismic_moment()` has that of a magnitude).
+
+    Returns
+    -------
+    numpy.ndarray
+        The 6 elements ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` in N·m,
+        QuakeML's order with r up, t south, p east
+        ([Conventions](../about/conventions.qmd)), as `seis.greens.source()`
+        takes them.
+
+    Notes
+    -----
+    Aki & Richards (2002, box 4.4).
+
+    Examples
+    --------
+    ```python
+    from seis import greens, source
+
+    tensor = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
+    src = greens.source(35.0, -117.0, 8000.0, "2020-01-01", moment_tensor=tensor)
+    ```
+    """
+    return tensor_from_planes(strike, dip, rake, m0)

@@ -65,34 +65,6 @@ class SyntheticExample:
     truth: pd.DataFrame
 
 
-def double_couple_tensor(strike: float, dip: float, rake: float) -> np.ndarray:
-    """
-    Moment tensor of a double couple of unit seismic moment.
-
-    Parameters
-    ----------
-    strike, dip, rake : float
-        The fault plane (degrees, Aki & Richards' convention).
-
-    Returns
-    -------
-    numpy.ndarray
-        The 6 elements ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` (N·m, for a
-        seismic moment of 1 N·m), r up, t south, p east: the order of
-        QuakeML's ``Tensor`` and of `seis.greens.source()`.
-
-    Examples
-    --------
-    ```python
-    from seis import examples, greens
-
-    tensor = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
-    src = greens.source(35.0, -117.0, 8000.0, "2020-01-01", moment_tensor=tensor)
-    ```
-    """
-    return tensor_from_planes(strike, dip, rake, 1.0)
-
-
 def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
     """
     P and S radiation amplitudes of a moment tensor along a ray.
@@ -101,7 +73,7 @@ def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
     ----------
     tensor : array_like, shape (6,)
         The moment tensor ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` (N·m), r
-        up, t south, p east (`double_couple_tensor()`).
+        up, t south, p east (`seis.source.double_couple_tensor()`).
     azimuth : float
         Ray azimuth (degrees clockwise from north).
     takeoff : float
@@ -228,7 +200,7 @@ def make_synthetic(
         stations.append(Station(f"S{k:03d}", lat, lon, 0.0, channels=channels))
     inventory = Inventory(networks=[Network("XX", stations=stations)], source="seis")
 
-    tensor = double_couple_tensor(*mechanism)
+    tensor = tensor_from_planes(*mechanism, 1.0)
     catalog, truth = Catalog(), []
     for e in range(n_events):
         r = event_radius * math.sqrt(rng.uniform())
@@ -540,7 +512,6 @@ __all__ = [
     "DEFAULT_MODEL",
     "SourceExample",
     "SyntheticExample",
-    "double_couple_tensor",
     "make_dvv_pair",
     "make_source",
     "make_synthetic",

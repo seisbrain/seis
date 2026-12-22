@@ -639,7 +639,7 @@ def moment_tensors(
     import pandas as pd
 
     import seis.source.isola as isola
-    from seis import core, examples, greens
+    from seis import core, greens, source
 
     model = pd.DataFrame({"top": [0.0, 3000.0], "vp": [5000.0, 6200.0],
                           "vs": [2900.0, 3600.0], "density": [2500.0, 2800.0],
@@ -654,7 +654,7 @@ def moment_tensors(
                                    distances=np.arange(30e3, 50e3, 1e3),
                                    sampling_rate=2.0, duration=120.0,
                                    lead=10.0)  # start before the origin time
-    truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
+    truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
     spool = greens.seismograms(store, src, stations, quantity="velocity")
     out = isola.moment_tensors(

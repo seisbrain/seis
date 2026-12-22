@@ -18,7 +18,8 @@ from seis._seis import common
 from seis._seis import hash as _hash
 from shared import SAMPLE_SEED, Draws, run_with_threads, slow
 
-from seis.examples import double_couple_tensor, radiation
+from seis.examples import radiation
+from seis.source import double_couple_tensor
 from seis.source.hash import LIMITS, TakeoffTable, focal_mechanisms_arrays
 from seis.test import assert_runs_on_seis_pool
 
@@ -38,7 +39,7 @@ SMALL_GRID = dict(
 
 def polarities(azimuth, takeoff, mechanism):
     """First-motion polarities (QuakeML takeoff angles)."""
-    tensor = double_couple_tensor(*mechanism)
+    tensor = double_couple_tensor(*mechanism, 1.0)
     p = [radiation(tensor, a, t)[0] for a, t in zip(azimuth, takeoff, strict=True)]
     return np.where(np.array(p) > 0, 1, -1).astype(np.int64)
 
@@ -315,7 +316,7 @@ def build_inputs(d: Draws):
         )
     kw["polarity"] = polarities(kw["azimuth"], takeoff, mech)
     if d.boolean():
-        tensor = double_couple_tensor(*mech)
+        tensor = double_couple_tensor(*mech, 1.0)
         sp = np.zeros(n)
         for i in range(0, n, 4):
             p, s = radiation(tensor, kw["azimuth"][i], takeoff[i])

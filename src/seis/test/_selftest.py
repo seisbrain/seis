@@ -638,7 +638,7 @@ def _check_isola(data: _Data) -> str:
     import pandas as pd
 
     import seis.source.isola as isola
-    from seis import core, examples, greens, source
+    from seis import core, greens, source
     from seis.greens import hspec96
 
     model = pd.DataFrame(
@@ -671,7 +671,7 @@ def _check_isola(data: _Data) -> str:
     )
     event = {"event_id": ["event"], "time": ["2024-01-01"], "depth": [8000.0]}
     event |= {"latitude": [0.0], "longitude": [0.0]}
-    truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
+    truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
     spool = greens.seismograms(store, src, stations, quantity="velocity")
     out = isola.moment_tensors(

@@ -30,7 +30,8 @@ from seis.core.stations import channel_table
 from seis.core.tables import EventTables, stream_ids, to_tables
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import layered_model, layered_to_grid
-from seis.examples import double_couple_tensor, make_synthetic, radiation
+from seis.examples import make_synthetic, radiation
+from seis.source import double_couple_tensor
 from seis.source.hash import (
     DEFAULTS,
     STATUS,
@@ -352,7 +353,7 @@ def test_picks_use_the_coordinates_of_their_channel(dataset):
 
 
 def test_sp_ratios(dataset):
-    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0))
     cat = focal_mechanisms(
         dataset.catalog, dataset.inventory, dataset.model, sp_ratios=ratios
     )
@@ -418,7 +419,7 @@ def test_polarities_at_unknown_stations_warn(dataset):
 
 
 def test_sp_ratios_with_given_rays(with_arrivals):
-    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM, 1.0))
     cat = focal_mechanisms(
         with_arrivals.catalog,
         sp_ratios=ratios,
@@ -435,7 +436,7 @@ def test_sp_ratios_keep_the_rays_of_undecidable_picks(with_arrivals):
     """
     cat = to_obspy(with_arrivals.catalog)[:1]
     event = cat[0]
-    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios.event_id == str(event.resource_id)]
     p_picks = [p for p in event.picks if p.phase_hint == "P"]
     for pick in p_picks[:6]:
@@ -460,7 +461,7 @@ def test_emergent_polarities_weigh_half():
     rng = np.random.default_rng(4)
     n = 30
     az, takeoff = rng.uniform(0, 360, n), rng.uniform(10, 170, n)
-    tensor = double_couple_tensor(*MECHANISM)
+    tensor = double_couple_tensor(*MECHANISM, 1.0)
     pol = np.array(
         [
             1 if radiation(tensor, a, t)[0] > 0 else -1
@@ -501,7 +502,7 @@ def test_missing_onset_and_distance(with_arrivals):
     """
     base = to_obspy(with_arrivals.catalog)[:2]
     kw = dict(n_trials=4, seed=1)
-    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(with_arrivals, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios["event_id"].isin([str(e.resource_id) for e in base])]
     out = {}
     for onset in (None, "emergent", "impulsive"):
@@ -716,7 +717,7 @@ def test_repeated_events_get_the_same_result(dataset):
     random stream and their S/P ratios, so they get the same mechanisms.
     """
     cat = dataset.catalog[:1] + to_obspy(dataset.catalog[:1])
-    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0))
     ratios = ratios[ratios["event_id"] == str(cat[0].resource_id)]
     out = focal_mechanisms(
         cat, dataset.inventory, dataset.model, sp_ratios=ratios, n_trials=6

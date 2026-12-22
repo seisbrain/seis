@@ -576,6 +576,7 @@ reference:
         - source.radiation_pattern
         - source.kagan_angle
         - source.decompose_moment_tensor
+        - source.double_couple_tensor
         - source.DEFAULTS
         - source.LIMITS
         - source.PHASE
@@ -760,7 +761,6 @@ reference:
         - examples.make_source
         - examples.SourceExample
         - examples.make_dvv_pair
-        - examples.double_couple_tensor
         - examples.radiation
     - title: Self-test
       desc: A few seconds' check that every program works in this installation.

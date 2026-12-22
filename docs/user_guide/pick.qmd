@@ -218,11 +218,11 @@ HASH reads the polarities directly. Here the example catalog's P polarities are 
 ```{python}
 #| code-fold: true
 #| code-summary: "Setup: example catalog and synthetic P waveforms"
-from seis import examples
+from seis import examples, source
 from seis.core import geo, traveltime
 
 ex = examples.load()
-tensor = examples.double_couple_tensor(30.0, 60.0, 90.0)  # the true mechanism
+tensor = source.double_couple_tensor(30.0, 60.0, 90.0, 1.0)  # the true mechanism
 stations = {s.code: s for net in ex.inventory for s in net}
 rng = np.random.default_rng(1)
 records = []

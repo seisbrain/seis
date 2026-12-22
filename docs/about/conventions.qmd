@@ -74,7 +74,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 | Takeoff angle | degrees from the downward vertical at the source: 0 straight down, 90 horizontal, 180 straight up | arrivals' `takeoff_angle`, HASH's tables and arrays, `seis.taup` | a source directly below its station: 180 | `seis.core.traveltime.first_arrival` |
 | Takeoff azimuth | the azimuth in which the ray leaves the source, where it differs from the geographic one (3D models) | arrivals' `takeoff_azimuth` | | `seis.locate.nonlinloc.locate` |
 | Incidence angle | degrees from the vertical at the receiver: 0 for a ray arriving straight up from below, as TauP's | `seis.taup`'s `incidence_angle` | a ray arriving from straight below: 0 | `seis.taup.travel_times_arrays` |
-| Strike, dip, rake | Aki & Richards: strike clockwise from north in [0, 360), the fault dipping to the right of the strike direction (right-hand rule), dip in [0, 90] from the horizontal, rake in (-180, 180] from the strike direction in the fault plane, positive for the hanging wall moving up | focal mechanisms' nodal planes (`strike_1`, `dip_1`, `rake_1`, ...), keywords | strike 30, dip 60, rake 90: a thrust | `seis.examples.double_couple_tensor` |
+| Strike, dip, rake | Aki & Richards: strike clockwise from north in [0, 360), the fault dipping to the right of the strike direction (right-hand rule), dip in [0, 90] from the horizontal, rake in (-180, 180] from the strike direction in the fault plane, positive for the hanging wall moving up | focal mechanisms' nodal planes (`strike_1`, `dip_1`, `rake_1`, ...), keywords | strike 30, dip 60, rake 90: a thrust | `seis.source.double_couple_tensor` |
 | Principal axes | azimuth (as above) and plunge (degrees down from the horizontal) of each axis, in the order T, P, N, as QuakeML's `PrincipalAxes` | focal mechanisms' `t_azimuth`, `t_plunge`, `t_length`, `p_...`, `n_...` | | |
 | Error ellipse axes | azimuth and dip (degrees down from the horizontal) of each axis | locators' `error_axis_azimuth`, `error_axis_dip` | | `seis.locate.hypoinverse.locate_arrays` |
 
@@ -91,7 +91,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 
 | Quantity | Rule | Applies to | Example |
 |---|---|---|---|
-| Moment tensor | the 6 elements `(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)` in N·m, with r up, t south, p east: the components and order of QuakeML's `Tensor`. A 3 × 3 form is in r, t, p coordinates | catalogs (`MomentTensor.tensor` of ObsPy catalogs, kept as given in event tables) and every seis interface that takes or returns one: `greens.source(moment_tensor=...)`, `greens.seismograms_arrays`, the elements `Mrr` ... `Mtp` of `greens.basis_seismograms`, `examples.double_couple_tensor`, `examples.radiation` | `greens.source(..., moment_tensor=1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0))`; two more below |
+| Moment tensor | the 6 elements `(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)` in N·m, with r up, t south, p east: the components and order of QuakeML's `Tensor`. A 3 × 3 form is in r, t, p coordinates | catalogs (`MomentTensor.tensor` of ObsPy catalogs, kept as given in event tables) and every seis interface that takes or returns one: `greens.source(moment_tensor=...)`, `greens.seismograms_arrays`, the elements `Mrr` ... `Mtp` of `greens.basis_seismograms`, `source.double_couple_tensor`, `source.decompose_moment_tensor`, `examples.radiation` | `greens.source(..., moment_tensor=source.double_couple_tensor(30.0, 60.0, 90.0, 1e15))`; two more below |
 | Force | N, in the components east, north, up (E, N, Z) | `seis.greens` | a 1e9 N downward force is `(0, 0, -1e9)` |
 | Stress tensor of focal mechanisms | the 6 elements in the moment tensor's order `(rr, tt, pp, rt, rp, tp)`, tension positive, without its trace and scaled to S1 − S3 = 1 as sizes of compression, as mechanisms give no absolute stress. S1 is the most compressive principal stress, S3 the least; `phi` is (S2 − S3) / (S1 − S3); `shmax_azimuth` is the direction of the largest horizontal compression, from 0° to 180° | `seis.source.satsi` | S1 vertical over normal faults: `s1_plunge` near 90 |
 
@@ -104,7 +104,7 @@ Two moment tensors, in N·m:
 | An explosion | 1e15 | 1e15 | 1e15 | 0 | 0 | 0 | compression everywhere |
 | A left-lateral strike-slip of seismic moment 1e15 N·m on a vertical fault striking north (strike 0, dip 90, rake 0) | 0 | 0 | 0 | 0 | 0 | −1e15 | compression to the north-east and south-west, dilatation to the south-east and north-west |
 
-The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points south, so $m_{tp} = -M_{ne}$. `1e15 * examples.double_couple_tensor(0.0, 90.0, 0.0)` returns it (to round-off), and `examples.radiation` gives its P and S amplitudes.
+The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points south, so $m_{tp} = -M_{ne}$. `source.double_couple_tensor(0.0, 90.0, 0.0, 1e15)` returns it (to round-off), and `examples.radiation` gives its P and S amplitudes.
 
 ## Time
 

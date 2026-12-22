@@ -16,7 +16,8 @@ from seis.core import to_obspy
 from seis.core.geo import gps2dist_azimuth
 from seis.core.tables import to_tables
 from seis.core.velocity import layered_model
-from seis.examples import double_couple_tensor, make_synthetic
+from seis.examples import make_synthetic
+from seis.source import double_couple_tensor
 from seis.source.hash import core as hash_core
 from seis.source.hash import (
     focal_mechanism_inputs,
@@ -45,7 +46,7 @@ def test_inputs_give_the_catalog_result(dataset, rays):
     """focal_mechanisms is focal_mechanisms_arrays on these inputs: the
     planes and the QuakeML statistics of the catalog are the arrays'."""
     models = (dataset.inventory, dataset.model) if rays == "tables" else ()
-    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM))
+    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0))
     kw = dict(n_trials=5, seed=3)
     inputs = focal_mechanism_inputs(dataset.catalog, *models, sp_ratios=ratios)
     out = focal_mechanisms_arrays(**inputs, **kw)

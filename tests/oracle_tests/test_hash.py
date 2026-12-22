@@ -22,7 +22,8 @@ from shared import requires_reference, rotation
 
 from seis.core import to_obspy
 from seis.core._params import Defaults
-from seis.examples import double_couple_tensor, make_synthetic
+from seis.examples import make_synthetic
+from seis.source import double_couple_tensor
 from seis.source.hash import DEFAULTS, focal_mechanisms, focal_mechanisms_arrays
 from seis.source.hash import io as hio
 from seis.test.reference.hash import focal_mechanisms as reference
@@ -146,7 +147,7 @@ def test_single_trial_matches(dataset, mode):
     if mode != "rays":
         kw.update(stations=dataset.inventory, velocity_models=dataset.model)
     if mode == "sp_ratios":
-        kw.update(sp_ratios=sp_ratios(dataset, double_couple_tensor(*MECHANISM)))
+        kw.update(sp_ratios=sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0)))
     ref, new = run_both(dataset, **kw)
     assert sum(r is not None for r in ref) >= 20
     rot = []

@@ -113,9 +113,9 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
     """The double-couple label (deviatoric where the constraint was
     refused), and the centroid time of a triangle: half its duration
     after the time shift it starts at."""
-    from seis.examples import double_couple_tensor
+    from seis.source import double_couple_tensor
 
-    dc = 1e15 * double_couple_tensor(30.0, 60.0, 90.0)
+    dc = double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     out = run(
         catalog(),
         STATIONS,
@@ -197,9 +197,9 @@ def test_fixed_mechanism_and_its_reverse():
     """The fixed mechanism's moment; reversed (rake + 180), it fits only
     with a negative moment at the true depth and shift: no solution, the
     event skipped."""
-    from seis.examples import double_couple_tensor
+    from seis.source import double_couple_tensor
 
-    dc = 1e15 * double_couple_tensor(30.0, 60.0, 90.0)
+    dc = double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     kw = dict(mode="fixed", n_samples=0, n_bootstrap=0)
     out = run(catalog(), STATIONS, records(dc), mechanism=(30.0, 60.0, 90.0), **kw)
     fm = out[0].preferred_focal_mechanism()

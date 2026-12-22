@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 import seis.source.isola as isola
-from seis import core, examples, greens
+from seis import core, greens, source
 
 model = pd.DataFrame({
     "top": [0.0, 3000.0, 25000.0], "vp": [5000.0, 6200.0, 7800.0],
@@ -35,7 +35,7 @@ store = greens.hspec96.compute(
     lead=15.0,  # the records start before the origin time, as the records must
 )
 t0 = np.datetime64("2024-01-01")
-truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
+truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
 src = greens.source(0.0, 0.0, 8000.0, t0 + np.timedelta64(1, "s"), moment_tensor=truth)
 spool = greens.seismograms(store, src, stations, quantity="velocity")
 

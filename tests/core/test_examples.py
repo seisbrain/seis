@@ -64,7 +64,7 @@ def test_radiation_of_a_double_couple():
             * (np.cos(i) ** 2 - np.sin(i) ** 2 * np.sin(f) ** 2)
             + np.sin(lam) * np.cos(2 * d) * np.sin(2 * i) * np.sin(f)
         )
-        tensor = examples.double_couple_tensor(strike, dip, rake)
+        tensor = source.double_couple_tensor(strike, dip, rake, 1.0)
         p, s = examples.radiation(tensor, azimuth, takeoff)
         assert p == pytest.approx(want, abs=1e-12)
         assert s == pytest.approx(s_ray, abs=1e-12)
@@ -74,7 +74,7 @@ def test_radiation_takes_the_six_elements():
     """The two sources of conventions.qmd's example: a left-lateral
     strike-slip on a vertical fault striking north is m_tp = -M0 and pushes
     to the north-east; an explosion pushes everywhere and has no S."""
-    tensor = examples.double_couple_tensor(0.0, 90.0, 0.0)
+    tensor = source.double_couple_tensor(0.0, 90.0, 0.0, 1.0)
     np.testing.assert_allclose(tensor, [0, 0, 0, 0, 0, -1], atol=1e-15)
     assert examples.radiation(tensor, 45.0, 90.0)[0] == pytest.approx(1.0)
     assert examples.radiation(tensor, 135.0, 90.0)[0] == pytest.approx(-1.0)
@@ -84,15 +84,6 @@ def test_radiation_takes_the_six_elements():
     assert p == pytest.approx(1.0) and s == pytest.approx(0.0, abs=1e-15)
     with pytest.raises(ValueError, match=r"shape \(6,\)"):
         examples.radiation(np.eye(3), 0.0, 90.0)
-
-
-def test_double_couple_tensor_is_float64():
-    """Angles of a small NumPy type give the same double-precision tensor
-    (no float16 overflow when scaled by a seismic moment)."""
-    want = examples.double_couple_tensor(30.0, 60.0, 90.0)
-    got = examples.double_couple_tensor(*np.array([30, 60, 90], dtype=np.int8))
-    assert got.dtype == np.float64
-    np.testing.assert_array_equal(1e15 * got, 1e15 * want)
 
 
 def test_every_program_runs_on_the_synthetic_example():

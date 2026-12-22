@@ -25,7 +25,7 @@ methods of the extension's documented classes):
   sea level, positive down) are named ``depth``, in parameters, settings
   and returned columns (``z`` is up);
 - a moment tensor is in QuakeML's order, r up, t south, p east, in
-  `seis.examples` and `seis.greens` alike: `double_couple_tensor` matches
+  `seis.source` and `seis.greens` alike: `double_couple_tensor` matches
   an ObsPy ``Tensor`` filled by name, and `greens` gives the page's
   strike-slip its first motions;
 - every warning class is defined in `seis.warnings` and every exception
@@ -259,9 +259,7 @@ OTHER_NAMES = {
 def spelt_another_way(name: str) -> bool:
     """Whether ``name`` is one of `OTHER_NAMES` or holds one of `OTHER_SPELLINGS`
     as whole ``_`` parts."""
-    return name in OTHER_NAMES or any(
-        f"_{o}_" in f"_{name}_" for o in OTHER_SPELLINGS
-    )
+    return name in OTHER_NAMES or any(f"_{o}_" in f"_{name}_" for o in OTHER_SPELLINGS)
 
 
 @pytest.mark.parametrize(
@@ -697,7 +695,7 @@ def _double_couple_rtp(strike, dip, rake):
     """A unit double couple, M = n s + s n with the fault normal n and the
     slip s (Aki & Richards, 2002, ch. 4), as a 3 x 3 matrix in r (up), t
     (south), p (east): written from the vectors, independent of
-    `seis.examples.double_couple_tensor`."""
+    `seis.source.double_couple_tensor`."""
     st, dp, rk = np.radians([strike, dip, rake])
     normal = np.array([-np.sin(dp) * np.sin(st), np.sin(dp) * np.cos(st), -np.cos(dp)])
     slip = np.array(
@@ -731,14 +729,15 @@ def wholespace_store():
 
 @pytest.mark.parametrize("mechanism", MECHANISMS)
 def test_moment_tensor_order(wholespace_store, mechanism):
-    """`examples.double_couple_tensor` is in QuakeML's order (conventions.qmd,
+    """`source.double_couple_tensor` is in QuakeML's order (conventions.qmd,
     Moment tensors): `greens.source` given it makes the same seismograms as
     an ObsPy event whose ``Tensor`` is filled by name from the double couple
     in r, t, p, and a swap of two elements does not."""
     import obspy
     from obspy.core.event import Event, FocalMechanism, MomentTensor, Origin, Tensor
 
-    from seis import examples, greens
+    from seis import greens
+    from seis.source import double_couple_tensor
 
     m0, time = 1e15, obspy.UTCDateTime(2020, 1, 1)
     m = m0 * _double_couple_rtp(*mechanism)
@@ -762,7 +761,7 @@ def test_moment_tensor_order(wholespace_store, mechanism):
             "elevation": 0.0,
         }
     )
-    vector = m0 * examples.double_couple_tensor(*mechanism)
+    vector = double_couple_tensor(*mechanism, m0)
 
     def seismograms(sources):
         with warnings.catch_warnings():
@@ -789,7 +788,7 @@ def test_moment_tensor_frame(wholespace_store):
     south-east. This pins the frame of `seis.greens`, not only the order."""
     import obspy
 
-    from seis import examples, greens
+    from seis import greens, source
 
     stations = pd.DataFrame(
         {
@@ -800,7 +799,7 @@ def test_moment_tensor_frame(wholespace_store):
             "elevation": 0.0,
         }
     )
-    tensor = 1e15 * examples.double_couple_tensor(0.0, 90.0, 0.0)
+    tensor = source.double_couple_tensor(0.0, 90.0, 0.0, 1e15)
     np.testing.assert_allclose(tensor, [0, 0, 0, 0, 0, -1e15], atol=1.0)
     src = greens.source(
         0.0, 0.0, 3500.0, obspy.UTCDateTime(2020, 1, 1), moment_tensor=tensor

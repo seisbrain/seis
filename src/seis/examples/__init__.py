@@ -6,8 +6,8 @@ Example datasets with known truth, for trying out and testing the programs.
 - `make_synthetic()` and `make_source()` make new datasets with your own
   sizes, geometry, noise and seed (`SyntheticExample`, `SourceExample`),
   and `make_dvv_pair()` waveforms of known velocity changes.
-- `double_couple_tensor()` and `radiation()` give the polarities and
-  amplitudes of a mechanism, as the datasets use them.
+- `radiation()` gives the polarities and amplitudes of a mechanism
+  (`seis.source.double_couple_tensor()`), as the datasets use them.
 
 ```python
 import seis.locate.hypoinverse as hypo
@@ -30,6 +30,7 @@ from obspy import Catalog, Inventory
 from obspy.geodetics import gps2dist_azimuth
 
 from seis.core import _frozen
+from seis.core._mechanism import tensor_from_planes
 from seis.core._relative import catalog_differential_times
 from seis.core.grid import station_label, travel_time_and_angles
 from seis.core.proj import Projection
@@ -38,7 +39,6 @@ from seis.examples._synthetic import (
     DEFAULT_MODEL,
     SourceExample,
     SyntheticExample,
-    double_couple_tensor,
     make_dvv_pair,
     make_source,
     make_synthetic,
@@ -50,7 +50,6 @@ __all__ = [
     "Example",
     "SourceExample",
     "SyntheticExample",
-    "double_couple_tensor",
     "load",
     "make_dvv_pair",
     "make_source",
@@ -129,7 +128,7 @@ def _synthetic3d() -> Example:
     truth = data.truth
     ex, ey = projection.to_xy(truth["latitude"].values, truth["longitude"].values)
     ez = truth["depth"].values
-    tensor = double_couple_tensor(30.0, 60.0, 90.0)
+    tensor = tensor_from_planes(30.0, 60.0, 90.0, 1.0)
     times = {
         (s.code, phase): travel_time_and_angles(
             grids[station_label("XX", s.code), phase], ex, ey, ez

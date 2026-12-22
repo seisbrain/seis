@@ -9,7 +9,6 @@ use pyo3::types::PyDict;
 use super::PyPatch;
 use super::engine::{self, ExactGrid};
 use super::spool::PySpool;
-use super::values::raised;
 use crate::common::{Columns, detach_serial, value_error};
 
 /// The dimension of the lags of `Patch.correlate`.
@@ -302,10 +301,9 @@ pub(super) fn read_lanes<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let (found, codes) = detach_serial(py, |unlocked| {
         let mut found = Lanes::default();
-        for (k, patch) in spool.0.iter().enumerate() {
-            let patch = patch.map_err(raised)?;
-            let added = found.add(&patch, lags);
-            added.map_err(|what| value_error(format!("{}: {what}", called(k, &patch))))?;
+        for (k, patch) in spool.patches()?.iter().enumerate() {
+            let added = found.add(patch, lags);
+            added.map_err(|what| value_error(format!("{}: {what}", called(k, patch))))?;
         }
         let codes = std::mem::take(&mut found.codes).map(|codes| unlocked.text(codes));
         Ok::<_, PyErr>((found, codes))

@@ -11,12 +11,13 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 use dasrust::{
-    Coord, CoordManager, LabelKind, MAX_INDEX_RUNS, Num, Patch, Ratio, Result, Value, same_coords,
+    Coord, CoordManager, EngineError, LabelKind, MAX_INDEX_RUNS, Num, Patch, Ratio, Result, Value,
+    same_coords,
 };
 use dasrust_core::coords::build;
 use dasrust_core::coords::request::{self, Data, Held, Request};
 use dasrust_core::coords::run::Run;
-use dasrust_core::error::Error;
+use dasrust_core::error::{Arg, Error, Given};
 use dasrust_core::io::kernels::mseed;
 use dasrust_core::io::write::Codes;
 use dasrust_core::manager::build::{Form, Input, get_coord_manager};
@@ -24,6 +25,7 @@ use dasrust_core::values::dtype::CoordDType;
 use dasrust_core::values::exact::{shortest_decimal, simplest_between};
 use dasrust_core::values::{Column, DType, Frac, Store};
 use dasrust_core::{pool, units};
+use pyo3::prelude::*;
 
 pub(super) use dasrust_core::coords::build::Step;
 pub(super) use dasrust_core::coords::exact_grid::ExactGrid;
@@ -110,6 +112,27 @@ pub(super) fn simplest(x: f64, halves: usize) -> Option<Frac> {
 pub(super) fn nanoseconds(seconds: f64) -> Option<i64> {
     let ns = shortest_decimal(seconds)?.checked_mul(Frac::int(1_000_000_000))?;
     i64::try_from(ns.round()).ok()
+}
+
+/// An exception of Python's as an error that dasrust hands through.
+pub(super) fn carrying(why: PyErr) -> dasrust::Error {
+    Error::host(Given(Arc::new(why))).into()
+}
+
+/// The exception that an error carries through dasrust.
+pub(super) fn carried(error: &EngineError) -> Option<PyErr> {
+    error.engine().args.iter().find_map(|arg| match arg {
+        Arg::Given(Given(held)) => {
+            let why = held.downcast_ref::<PyErr>()?;
+            Some(Python::attach(|py| why.clone_ref(py)))
+        }
+        _ => None,
+    })
+}
+
+/// The dtype of numpy's `name`, such as `"float64"`.
+pub(super) fn native(name: &str) -> Option<CoordDType> {
+    DType::named(name).map(CoordDType::native)
 }
 
 /// `count` lags from `start` on, `step` apart (s), as a grid of nanoseconds,

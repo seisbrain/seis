@@ -389,12 +389,63 @@ class TestSelect:
             ({"time": ("not a time", None)}, ValueError),
             ({"channel": (2**70, None)}, ValueError),
             ({"channel": (np.uint64(2**63), None)}, ValueError),
-            ({"channel": np.array([True, False])}, NotImplementedError),
+            ({"channel": np.array([True, False, True])}, IndexError),
+            ({"channel": np.array([[0, 1]])}, ValueError),
+            ({"channel": np.array([1j])}, ValueError),
+            ({"channel": np.array([2**63], dtype="uint64")}, ValueError),
+            ({"channel": np.array(["0"])}, TypeError),
+            ({"time": np.array([0.0])}, TypeError),
+            ({"time": np.array(["2500-01-01"], "datetime64[s]")}, ValueError),
+            ({"station": np.array([1])}, TypeError),
+            ({"station": 1}, ValueError),
+            ({"samples": True, "time": np.array([True])}, ValueError),
+            ({"samples": True, "time": "x"}, ValueError),
         ],
     )
     def test_wrong_queries(self, query, error):
         with pytest.raises(error):
             make_patch().select(**query)
+
+    @pytest.mark.parametrize("labels", [[], [1], [0, 1, 1]])
+    def test_a_list_of_numbers_is_no_list_of_labels(self, labels):
+        with pytest.raises(ValueError, match=r"in an array, np\.array"):
+            make_patch().select(channel=labels)
+
+    @pytest.mark.parametrize(
+        ("query", "kept"),
+        [
+            ({"channel": np.array([4, 0, 9, 0])}, [0, 4]),
+            ({"channel": np.array([4, 0], dtype="uint8")}, [0, 4]),
+            ({"channel": np.array([4.0, 0.5])}, [4]),
+            ({"channel": np.array([])}, []),
+            ({"channel": np.arange(5) % 2 == 1}, [1, 3]),
+            ({"channel": pd.Series([2])}, [2]),
+            ({"channel": np.array([3, 1, 99]), "samples": True}, [1, 3]),
+            ({"station": np.array(["C", "A", "no"])}, [0, 2]),
+            ({"station": np.array(["*"])}, [4]),
+            ({"station": np.array(["B"])[0]}, [1]),
+            ({"station": np.arange(5) > 2}, [3, 4]),
+        ],
+    )
+    def test_arrays_and_masks(self, query, kept):
+        """What an array holds is kept, in the order of the patch; its text is
+        no pattern."""
+        patch = make_patch(stations=("A", "B", "C", "D", "*"))
+        for a, b in [(patch, patch.data), (patch.transpose(), patch.data.T)]:
+            out = a.select(**query)
+            at = out.dims.index("channel")
+            np.testing.assert_array_equal(out.data, b.take(kept, axis=at))
+            assert list(out.get_array("channel")) == kept
+
+    def test_arrays_of_times(self):
+        patch = make_patch()
+        times = patch.get_array("time")
+        out = patch.select(time=times[[50, 7, 7]].astype("datetime64[us]"))
+        np.testing.assert_array_equal(out.data, patch.data[:, [7, 50]])
+        coords = {"time": np.arange(3).astype("timedelta64[s]")}
+        lags = seis.Patch(np.arange(3.0), coords, ("time",))
+        out = lags.select(time=np.array([2000, 0], "timedelta64[ms]"))
+        assert list(out.data) == [0.0, 2.0]
 
     def test_stations_apart_are_gathered(self):
         patch = make_patch(stations=("A", "B", "A"))

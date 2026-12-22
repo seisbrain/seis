@@ -769,6 +769,7 @@ reference:
         - warnings.ModelDataSkippedWarning
         - warnings.StationSkippedWarning
         - warnings.ChannelSkippedWarning
+        - warnings.FileSkippedWarning
         - warnings.PatchSkippedWarning
         - warnings.PhaseSkippedWarning
         - warnings.DifferentialTimeSkippedWarning

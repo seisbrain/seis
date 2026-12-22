@@ -162,14 +162,19 @@ class TestSelect:
         )
         assert len(spool.select(tag="x")) == 1
         assert len(spool.select(tag=["x", "y"])) == 2
+        assert len(spool.select(tag=np.array(["x", "*"]))) == 1
+        assert len(spool.select(gain=np.array([2, 3]))) == 1
         assert len(spool.select(gain=2)) == 1
         assert len(spool.select(gain=(0, 5))) == 2
         assert len(spool.select(gain=None)) == 2
         assert len(spool.select(station="B")) == 1
         assert len(spool.select(station="[AB]")) == 2
         assert len(spool.select(station="C")) == 0
+        assert len(spool.select(station=np.array(["B", "*"]))) == 1
         with pytest.raises(ValueError, match="text is selected by"):
             spool.select(station=("A", "B"))
+        with pytest.raises(ValueError, match="channel"):
+            spool.select(channel=np.array([0]))
 
     def test_numbers_are_times_wherever_the_times_are(self):
         strain = seis.Patch(np.zeros(3), {"distance": [0.0, 1.0, 2.0]}, "distance")
@@ -463,22 +468,59 @@ class TestChunk:
         late = spool.select(time=(500, 600), samples=True)
         assert [p.shape for p in late.chunk(time=None)] == [(2, 100)]
 
+    def test_lengths(self):
+        """Of each channel, across patches, from the first sample on and again
+        after a gap."""
+        whole = make_patch(n=1000)
+        parts = [whole.select(time=k, samples=True) for k in ((0, 330), (330, 450))]
+        parts.append(whole.select(time=(700, 1000), samples=True))
+        spool = seis.Spool(parts)
+        (joined, after) = spool.chunk(time=None)
+
+        def cut(patch, *places):
+            return [patch.select(time=at, samples=True) for at in places]
+
+        def same(chunks, expected):
+            assert len(chunks) == len(expected)
+            for one, other in zip(chunks, expected, strict=True):
+                np.testing.assert_array_equal(one.data, other.data)
+                assert one.coords["time"] == other.coords["time"]
+
+        twos = [*cut(joined, (0, 200), (200, 400)), *cut(after, (0, 200))]
+        same(spool.chunk(time=2), twos)
+        same(spool.chunk(time=(2000, "ms")), twos)
+        same(spool.chunk(time=np.timedelta64(2, "s")), twos)
+        ends = [*twos[:2], *cut(joined, (400, 450)), twos[2], *cut(after, (200, 300))]
+        same(spool.chunk(time=2, keep_partial=True), ends)
+        lapped = [*cut(joined, (0, 200), (150, 350)), *cut(after, (0, 200))]
+        same(spool.chunk(time=2, overlap=0.5), lapped)
+        # (a length that no stretch has is refused, as DASCore's)
+        with pytest.raises(ValueError, match="keep_partial=True"):
+            spool.chunk(time=60)
+        other = make_patch(700, ["ANTO"])
+        (one,) = seis.Spool([*parts, other]).chunk(time=6)
+        assert one.coords["station"].values.to_pylist() == ["ANTO"]
+
     def test_conflicts(self):
         first, then = hours(0, 100)
         spool = seis.Spool([first.update_attrs(gain=1), then.update_attrs(gain=2)])
-        with pytest.raises(ValueError, match=r"gain .*update_attrs\(name=None\)"):
+        with pytest.raises(ValueError, match=r"gain .*`conflict`"):
             spool.chunk(time=None)
-        (joined,) = seis.Spool(p.update_attrs(gain=None) for p in spool).chunk(
-            time=None
-        )
-        assert joined.attrs.get("gain") is None and joined.shape == (2, 200)
+        for conflict, kept in (("drop", None), ("keep_first", 1)):
+            (joined,) = spool.chunk(time=None, conflict=conflict)
+            assert joined.attrs.get("gain") == kept and joined.shape == (2, 200)
+        with pytest.raises(ValueError, match='conflict: "keep" is not one of'):
+            spool.chunk(time=None, conflict="keep")
 
     def test_wrong_use(self):
         spool = seis.Spool(hours(0))
         with pytest.raises(TypeError, match="one dimension"):
             spool.chunk()
-        with pytest.raises(NotImplementedError, match="to_dascore"):
-            spool.chunk(time=10)
+        for wrong in ({"time": "long"}, {"time": (1, "grams")}, {"time": -1.0}):
+            with pytest.raises(ValueError, match=r"time|greater than 0"):
+                spool.chunk(**wrong)
+        with pytest.raises(ValueError, match=r"1 g: .*must have units of time"):
+            spool.chunk(time=1.0, overlap=(1, "grams"))
         with pytest.raises(ValueError, match="depth: patch 0 has no such"):
             spool.chunk(depth=None)
         (spectrum,) = hours(0)
@@ -539,10 +581,9 @@ class TestFiles:
         before.write(paths[0], "MSEED", encoding="STEIM2", reclen=512)
         trace.slice(starttime=middle).write(paths[1], "MSEED", **changed)
         spool = seis.spool(paths)
-        with pytest.raises(ValueError, match=r"mseed_.*update_attrs\(name=None\)"):
+        with pytest.raises(ValueError, match=r"mseed_.*`conflict`"):
             spool.chunk(time=None)
-        same = {"mseed_encoding": None, "mseed_record_length": None}
-        (patch,) = seis.Spool(p.update_attrs(**same) for p in spool).chunk(time=None)
+        (patch,) = spool.chunk(time=None, conflict="drop")
         np.testing.assert_array_equal(patch.data[0], trace.data)
 
     @pytest.mark.parametrize("rate", [(1, 3), (1, 60), (1000, 3)])
@@ -572,8 +613,8 @@ class TestFiles:
         with pytest.raises(FileNotFoundError) as error:
             seis.spool(tmp_path / "missing.mseed")
         assert error.value.filename.endswith("missing.mseed")
-        with pytest.raises(ValueError, match="is a directory"):
-            seis.spool(tmp_path)
+        with pytest.raises(ValueError, match="is a directory, which goes alone"):
+            seis.spool([tmp_path])
         (tmp_path / "text.txt").write_text("not a waveform")
         with pytest.raises(se.FormatError, match=r"text\.txt.*obspy\.read\(path\)"):
             seis.spool(tmp_path / "text.txt")

@@ -22,7 +22,7 @@ mod lanes;
 use std::path::PathBuf;
 use std::sync::Once;
 
-use dasrust::{Attrs, Coord, Error, Patch, Value, coordinate};
+use dasrust::{Backend, Coord, Data, Error, Patch, Value, coordinate};
 use numpy::PyUntypedArray;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -299,6 +299,43 @@ fn size_engine() {
     });
 }
 
+/// When the methods of a patch compute, by dascore's names of the backends.
+const BACKENDS: [(&str, Backend); 2] = [("lazy", Backend::Lazy), ("numpy", Backend::Memory)];
+
+fn backend_in(name: &str) -> PyResult<Backend> {
+    process::choice("backend", name, &BACKENDS)
+}
+
+fn backend_name(backend: Backend) -> &'static str {
+    let held = BACKENDS.into_iter().find(|(_, of)| *of == backend);
+    held.expect("a backend with a name").0
+}
+
+impl PyPatch {
+    /// An error of a step that waited, with the patch it is about: the call
+    /// that asks for the samples is far from the one that made the step.
+    fn named(&self, py: Python<'_>, why: PyErr) -> PyErr {
+        let id = lanes::codes(&self.patch).ok().and_then(|codes| {
+            let first = codes.iter().filter_map(|code| code.first());
+            let id = first.map(String::as_str).collect::<Vec<_>>().join(".");
+            let others = codes[0].len().saturating_sub(1);
+            let more = (others > 0).then(|| format!(" and {others} more"));
+            let coded = id.chars().any(|c| c != '.');
+            coded.then(|| id + more.as_deref().unwrap_or_default())
+        });
+        let time = self.patch.coordinate("time").ok();
+        let start = time.and_then(|time| {
+            let (start, _) = engine::extremes(time.coord()).ok()??;
+            Some(format!("from {}", values::num_out(py, start).ok()?))
+        });
+        let of: Vec<String> = [id, start].into_iter().flatten().collect();
+        match of.is_empty() {
+            true => why,
+            false => values::retold(why, |why| format!("{why} (patch {})", of.join(" "))),
+        }
+    }
+}
+
 /// The names of a query, or of samples, beside what each asks.
 fn named<Q: Clone>(queries: &[(String, Q)]) -> Vec<(&str, Q)> {
     queries.iter().map(|(n, q)| (&n[..], q.clone())).collect()
@@ -320,12 +357,8 @@ impl PyPatch {
         let coords = (coords.into_iter())
             .map(|(name, on, coord)| (name, on, coord.coord.clone()))
             .collect();
-        let mut held = Attrs::new();
-        for (name, value) in attrs {
-            let name: String = name.extract()?;
-            held.insert(&name, values::value_in(&name, &value)?);
-        }
-        let make = || Patch::new(data, engine::manager(dims, coords)?, held);
+        let attrs = values::attrs_in(attrs)?;
+        let make = || Patch::new(data, engine::manager(dims, coords)?, attrs);
         Ok(detach_serial(py, |_| make()).map_err(raised)?.into())
     }
 
@@ -350,10 +383,49 @@ impl PyPatch {
         self.patch.is_loaded()
     }
 
+    /// The bytes of what the largest step still to be computed takes and
+    /// gives; of the samples where none is.
+    #[getter]
+    fn working_bytes(&self) -> usize {
+        self.patch.working_bytes()
+    }
+
+    /// The sampling rate along time (Hz, `engine::clock`), None where the
+    /// times are not evenly spaced.
+    #[getter]
+    fn rate(&self) -> Option<f64> {
+        let time = self.patch.coordinate("time").ok()?;
+        let grid = engine::exact_grid(time.coord())?;
+        Some(engine::clock(&self.patch, &grid).0)
+    }
+
+    /// Whether a step is still to be computed.
+    #[getter]
+    fn is_pending(&self) -> bool {
+        self.patch.is_pending()
+    }
+
+    #[getter]
+    fn backend(&self) -> &'static str {
+        backend_name(self.patch.backend())
+    }
+
+    fn set_backend(&self, backend: &str) -> PyResult<PyPatch> {
+        Ok(self.patch.set_backend(backend_in(backend)?).into())
+    }
+
     #[getter]
     fn data<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let make = || Ok::<_, PyErr>(values::data_out(py, &self.patch)?.unbind());
-        values::viewed(self.data.get_or_try_init(py, make)?.bind(py))
+        let waits = self.patch.is_pending();
+        let make = || Ok::<_, PyErr>(values::data_out(py, self.patch.data())?.unbind());
+        let data = self
+            .data
+            .get_or_try_init(py, make)
+            .map_err(|why| match waits {
+                true => self.named(py, why),
+                false => why,
+            });
+        values::viewed(data?.bind(py))
     }
 
     #[getter]
@@ -429,10 +501,40 @@ impl PyPatch {
         Ok(self.patch.update_attrs(changes).map_err(raised)?.into())
     }
 
+    /// What `run` makes of the samples, as an array of the same shape and of
+    /// `dtype`, with these attrs. On the lazy backend it is called when they
+    /// are first used, on any thread; `step` is what an error calls it then.
+    fn computed(
+        &self,
+        py: Python<'_>,
+        step: &str,
+        attrs: &Bound<'_, PyDict>,
+        dtype: &str,
+        run: Py<PyAny>,
+    ) -> PyResult<PyPatch> {
+        let attrs = values::attrs_in(attrs)?;
+        let dtype = engine::native(dtype)
+            .ok_or_else(|| value_error(format!("{dtype:?} is no dtype of samples")))?;
+        let run = move |data: &Data| {
+            let made = |py: Python<'_>| {
+                let made = run.bind(py).call1((values::data_out(py, data)?,))?;
+                values::data_in(made.cast::<PyUntypedArray>()?)
+            };
+            Python::attach(made).map_err(engine::carrying)
+        };
+        let coords = self.patch.coords().clone();
+        let make = || (self.patch).computed(step, coords, attrs, dtype, run);
+        Ok(detach_serial(py, |_| make()).map_err(raised)?.into())
+    }
+
     /// The patch, its samples read or computed.
     fn load(&self, py: Python<'_>) -> PyResult<PyPatch> {
         let patch = detach_serial(py, |_| self.patch.load());
-        Ok(patch.map_err(raised)?.into())
+        let patch = patch.map_err(|why| match self.patch.is_pending() {
+            true => self.named(py, raised(why)),
+            false => raised(why),
+        });
+        Ok(patch?.into())
     }
 
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {

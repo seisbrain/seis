@@ -223,6 +223,45 @@ def test_bad_traces():
         rs.response_spectra(columns(3), np.broadcast_to(1.0, 2**29))
 
 
+def test_a_kept_removal():
+    """The same results in any order, again and again, the same errors before
+    any sample, and the same diagnostics, also of several sets of responses."""
+    barometer = response([polynomial(1, (3.0, 0.5))])
+    sets = [seismometer(), barometer], [response([pz(1)], 1.0)]
+    cols = response_columns([*sets[0], *sets[1]])
+    parts = list(map(response_columns, sets))
+    index, delta = np.array([0, 1, 2], np.int64), np.full(3, 0.005)
+    xs = data(3)
+    npts = [len(x) for x in xs]
+    for kw in ({}, {"output": "DEF"}, {"end_stage": 1, "pre_filt": [1.0, 2, 30, 40]}):
+        done = rs.remove_response_arrays(xs, cols, index, delta, **kw)
+        kept = rs.Removal(npts, parts, index, delta, **kw)
+        assert kept.report.keys() == done.keys() - {"arrays"}
+        for name, values in kept.report.items():
+            np.testing.assert_array_equal(values, done[name])
+        for first, stop in ((2, 3), (0, 3), (1, 3), (0, 1), (1, 1)):
+            made = kept.process(first, xs[first:stop])
+            for a, b in zip(made, done["arrays"][first:stop], strict=True):
+                assert a.tobytes() == b.tobytes()
+        for first, arrays in ((0, [xs[0][1:]]), (3, xs[:1]), (2, xs[1:]), (9, xs)):
+            with pytest.raises(ValueError, match="another length than was stated"):
+                kept.process(first, arrays)
+    for lengths, wrong, kw in (
+        (npts, (index[:1], delta), {}),
+        (npts, (index + 1, delta), {}),
+        (npts, (index, np.zeros(3)), {"names": ["a", "b", "c"]}),
+        ([5, 0, 5], (index, delta), {}),
+        (npts, (index, delta), {"start_stage": 2}),
+        (npts, (index, delta), {"taper_fraction": 2.0}),
+    ):
+        arrays = [np.zeros(n) for n in lengths]
+        with pytest.raises(ValueError) as done:
+            rs.remove_response_arrays(arrays, cols, *wrong, **kw)
+        with pytest.raises(ValueError) as found:
+            rs.Removal(lengths, parts, *wrong, **kw)
+        assert str(found.value) == str(done.value)
+
+
 def test_errors_name_the_response():
     cols = response_columns([seismometer(), response([pz(1)], 1.0)])
     with pytest.raises(ValueError, match=r"^second: no stages"):

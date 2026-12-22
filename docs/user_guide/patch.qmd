@@ -99,10 +99,11 @@ patch.select(time=("2024-01-01T00:00:10", "2024-01-01T00:00:20"), station="AN*")
 |---|---|
 | a range of times or numbers, both ends kept | `time=(t1, t2)`, `distance=(100, None)` |
 | one label, or those a pattern matches | `station="ANMO"`, `station="AN*"` |
-| several labels of text | `station=["ANMO", "COLA"]` |
-| samples by position, as a Python slice | `time=(0, 100), samples=True` |
+| several labels | `station=["ANMO", "COLA"]` |
+| several numbers, or every label where a condition holds | `channel=np.array([0, 3])`, `distance=d > 50.0` (an array of bools) |
+| samples by position, as a Python slice or an array | `time=(0, 100), samples=True` |
 
-Two numbers are always the ends of a range, as a list too: `channel=[3, 7]` keeps channels 3 to 7, not those two, as in DASCore. For those two, select each: `seis.Spool(patch.select(channel=(k, k)) for k in (3, 7))`. Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, `patch.update_attrs(data_units="m")` returns a patch with other attrs, and `patch.update(data=x)` one with other samples of the same shape, such as `patch.update(data=np.abs(patch.data))`.
+Two numbers are always the ends of a range, as a list too: `channel=[3, 7]` keeps channels 3 to 7, not those two, as in DASCore. For those two, give an array: `channel=np.array([3, 7])`. Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, `patch.update_attrs(data_units="m")` returns a patch with other attrs, and `patch.update(data=x)` one with other samples of the same shape, such as `patch.update(data=np.abs(patch.data))`.
 
 ## Process
 
@@ -203,9 +204,23 @@ The stations of one network in a miniSEED file share a patch for each location a
 
 The patch has the start of the first record and the step between samples that the file states, as in ObsPy. Where the last record ends more than a fifth of a sample off that step, because the digitizer's clock drifts or was set, the patch has the even step from the start of the first record to the end of the last one. In ObsPy the last labels are off by the drift: 86 ms after a day for a clock 1 ppm off. The drift is spread evenly from the first to the last record, so after a jump, labels in between can be off by part of a sample. `patch.attrs["sample_rate"]` stays the rate that the file states: it is what tells one channel from another, and what filters, windows and pickers go by. Only the times follow the clock.
 
-Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, which moves no time by more than one interval, and keeps samples that overlap once. Pieces of other sample types, such as integers beside floats, stay apart. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; clear it first: `seis.Spool(p.update_attrs(mseed_encoding=None) for p in spool)`.
+Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, which moves no time by more than one interval, and keeps samples that overlap once. Pieces of other sample types, such as integers beside floats, stay apart, as do patches of different `tag`, `acquisition_key` or `data_category`. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; `conflict="drop"` leaves such attrs out.
+
+With a length, `chunk` gives patches of that length instead, across the files: `spool.chunk(time=3600, overlap=60)` gives hours, each with the last minute of the one before. They count from the first sample of each stretch without a gap, and the rest at its end is left out, unless `keep_partial=True`.
 
 Files of many stations join in one call: each channel, told by its network, station, location and channel codes, joins with its own next piece of the same sampling rate, also where the next file holds other channels or one of them has a gap. Channels that go on together stay one patch. Files whose clock drifts join as long as one even step holds all their times to an interval: two day files at 100 Hz where the drift changes by less than 0.3 ppm from one to the next.
+
+### Open a directory
+
+The path of a directory opens every file under it, also in folders within it. The first call opens each file and keeps an index of them in the directory. Later calls read the index alone, so that they are fast however many files there are; `update()` looks for files that are new, changed or gone:
+
+```{python}
+archive = seis.spool(folder)
+archive = archive.update()
+archive.select(station="RJOB", time=(middle.isoformat(), None))
+```
+
+Files without waveforms, or of a format that seis does not read itself, are left out and listed in a warning when the index is made. Selecting, joining and processing go by the index, and a file is opened when its samples are used; only the first file of each set of channels is opened before. A file that has changed since is refused then, so `update()` first.
 
 ### See what is in a spool
 
@@ -225,14 +240,25 @@ A channel is told by its codes and its sampling rate. What `chunk(time=None)` jo
 
 ### Process every patch
 
-A spool has the processing methods of a patch, `tr` and `remove_response` among them. Each is applied to every patch by itself, several at once:
+A spool has the processing methods of a patch, `tr` and `remove_response` among them. Each applies to every patch by itself:
 
 ```{python}
 band = spool.chunk(time=None).detrend("time").pass_filter(time=(1.0, 10.0))
 print(band)
 ```
 
-Join files that follow one another first, as here: otherwise each file is detrended and filtered alone, with the effects of its own ends. Where the files are more than the memory holds, work on one patch at a time, `for patch in spool:`, since a spool of files does not keep the samples it has read.
+A step on a spool checks its arguments against every patch and returns at once. The samples of a patch are read and computed when something uses them, so a spool can hold more files than the memory does:
+
+| To compute | Write |
+|---|---|
+| one patch after the other | `for patch in band:` and `patch.data` |
+| files, a few at a time as the memory allows | `band.write("filtered", "MSEED")` |
+| picks, spectra and other results of seis, which hold all samples while they run | `pick.trigger(band)` |
+| every patch, kept in memory | `band.load()` |
+
+The spool does not keep the samples: a second loop computes them again, so `load()` a spool that you use several times and that fits in memory. To compute each step when it is called instead, as on a patch that you make yourself, set `spool.set_backend("numpy")`.
+
+Join files that follow one another first, as here: otherwise each file is detrended and filtered alone, with the effects of its own ends. `chunk` refuses a spool with steps that wait.
 
 ## Write files
 
@@ -244,7 +270,7 @@ one.write(folder / "anmo.mseed", "MSEED", record_length=512)
 
 A file holds the samples, the times and the codes of the channels, nothing else of the patch. A sample is written within a hundredth of a sampling interval of its time, or a microsecond where that is more. The times of a clock that drifted are read back within a fifth of a sample (miniSEED 2) or closer (`patch.write(path, "MSEED", 3)`). What the format cannot hold so stops with an error that says so, such as records of a spool that follow one another a tenth of a sample late in one file, unless you round it (`round_times=True`). SAC holds one channel a file: `patch.write("folder", "SAC")` writes one for each channel into a folder that is there, where the next record of a channel replaces it.
 
-A spool written to a folder has a file for each patch. The patches are written a few at a time, as the memory allows. What cannot be written, as a file that cannot be read, is left out and listed in one warning at the end, and no file is written over.
+A spool written to a folder has a file for each patch, as in `spool.write("archive", "MSEED")`: a path without an extension is a folder, which is made where it is not there. `spool.write("days.mseed", "MSEED")` is one file of every patch. The patches are written a few at a time, as the memory allows. What cannot be written, as a file that cannot be read, is left out and listed in one warning at the end, and no file is written over.
 
 ```{python}
 days = seis.spool(sorted(folder.glob("[ab].mseed"))).detrend("time")

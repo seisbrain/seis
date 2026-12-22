@@ -9,7 +9,7 @@ import numpy as np
 
 from seis._patch import _convert, _write
 from seis._patch._coords import Coord, Coords, _named
-from seis._patch._processing import Processing
+from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
 from seis.citations import cite
 from seis.citations._bib import OBSPY
@@ -101,8 +101,9 @@ class Patch(Processing):
 
     @property
     def data(self) -> np.ndarray:
-        """The samples: a read-only numpy array over the patch's memory,
-        read from the file where they were not yet."""
+        """The samples: a read-only numpy array over the patch's memory.
+        Where they were not there yet, they are read from the file, or
+        computed by the steps that waited, and then kept."""
         return self._raw.data
 
     @property
@@ -203,14 +204,18 @@ class Patch(Processing):
         Parameters
         ----------
         samples : bool, default False
-            Whether `queries` count samples (an int, or a ``(start, stop)``
-            as a Python slice counts them) rather than labels.
+            Whether `queries` count samples rather than labels: an int, a
+            ``(start, stop)`` as a Python slice counts them, or an array of
+            ints.
         **queries
             What to keep of each coordinate by name. Numbers and times: a
             ``(start, stop)`` range with both ends kept, None for an open
             end; times as ``datetime64``, ``datetime``, ``UTCDateTime``,
             text or seconds since 1970. Text: a label, a pattern with
-            ``*``, ``?`` or ``[...]``, or a list of them.
+            ``*``, ``?`` or ``[...]``, or a list of them. Any of them: an
+            array of labels, which keeps those that it holds, in the order
+            of the patch, or a mask with a bool for each label. A list of
+            two numbers is a range: give labels as an array.
 
         Returns
         -------
@@ -222,6 +227,8 @@ class Patch(Processing):
         ```python
         patch.select(time=("2024-01-01T00:00:02", "2024-01-01T00:00:04"))
         patch.select(station="AN*", channel=(0, 10))
+        patch.select(channel=np.array([0, 3, 7]))
+        patch.select(distance=patch.get_array("distance") % 100 == 0)
         patch.select(time=(0, 100), samples=True)
         ```
         """
@@ -314,17 +321,19 @@ class Patch(Processing):
 
     def load(self) -> Patch:
         """
-        Read the samples now and keep them, where the patch came from a
-        file and has not read them yet.
+        Read and compute the samples now, where they are not there yet.
 
-        What is made of a patch that is not loaded (`select()`,
-        `transpose()`) reads the file for itself and leaves the patch as it
-        is. Load a patch first to use it several times.
+        A patch keeps what a step that waits made of it, once something has
+        used its samples, also something made of it (by `select()`, say, or
+        another step). What is made of a patch whose samples are in a file
+        reads them for itself: load such a patch first to use it several
+        times.
 
         Returns
         -------
         Patch
-            The patch, with its samples in memory.
+            The patch, with its samples in memory. Its next steps compute at
+            the call (`backend` is ``"numpy"``).
 
         Raises
         ------
@@ -623,7 +632,8 @@ class Patch(Processing):
             name: (self.coords.dim_map[name], coord)
             for name, coord in self.coords.items()
         }
-        return Patch, (np.array(self.data), coords, self.dims, dict(self.attrs))
+        args = (np.array(self.data), coords, self.dims, dict(self.attrs))
+        return _restored, (Patch, args, self.backend)
 
     def __repr__(self) -> str:
         shape = ", ".join(

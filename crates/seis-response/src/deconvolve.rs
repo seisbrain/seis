@@ -12,7 +12,7 @@
 //! stages behind the first one where several responses share them (one
 //! datalogger behind many sensors).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 
 use dasrust_core::kernels::sum::pairwise;
@@ -28,9 +28,13 @@ use crate::plan::{Options, Polynomial, plan};
 use crate::shape::cdiv;
 use crate::spectrum::{Diagnostics, Plans, convert};
 
-/// Bytes of spectra and transforms that a removal holds between its traces:
-/// those of 90 responses for records of an hour at 100 Hz, or of one for a
-/// day.
+/// About how many bytes of spectra, transforms and idle FFT buffers a removal
+/// holds between its traces: those of 90 responses for records of an hour at
+/// 100 Hz. What the last trace used stays whatever it takes (0.55 GB for a day
+/// at 100 Hz, 0.7 GB where others share its stages behind the first), but for
+/// its buffers. The size of the transforms is an estimate: some lengths take
+/// more. A trace being processed has its buffers, spectrum and transforms
+/// besides.
 pub const KEPT_BYTES: usize = 1 << 29;
 
 /// The FFT buffers of the traces processed at the same time take at most
@@ -198,6 +202,13 @@ struct Workspace {
     scratch: Vec<C>,
 }
 
+impl Workspace {
+    fn bytes(&self) -> usize {
+        size_of::<f64>() * self.buf.capacity()
+            + size_of::<C>() * (self.spec.capacity() + self.scratch.capacity())
+    }
+}
+
 type Forward = Arc<dyn RealToComplex<f64>>;
 type Inverse = Arc<dyn ComplexToReal<f64>>;
 /// A spectrum and its place in [`Shared::spectra`].
@@ -289,6 +300,11 @@ pub struct Removal {
     /// The place in [`Shared::spectra`] of what is behind the first stage of
     /// each key, where several keys share it.
     common: Vec<Option<usize>>,
+    /// Whether several traces use the spectrum at each place of
+    /// [`Shared::spectra`].
+    again: Vec<bool>,
+    /// The transform lengths that several traces use.
+    lengths: HashSet<usize>,
     work: Vec<Work>,
     diagnostics: Vec<Diagnostics>,
     /// See [`KEPT_BYTES`]; the inverse spectrum last used stays whatever it
@@ -414,6 +430,8 @@ impl Removal {
         let plans = Plans::from_plans(plans);
         let mut key_index: HashMap<Key, usize> = HashMap::new();
         let mut keys = Vec::new();
+        let mut again = Vec::new();
+        let (mut seen, mut lengths) = (HashSet::new(), HashSet::new());
         let mut work = Vec::with_capacity(traces.len());
         let mut diagnostics = Vec::with_capacity(traces.len());
         for (t, spec) in traces.iter().enumerate() {
@@ -437,10 +455,21 @@ impl Removal {
                 grid: trace_grid[t],
                 folded: (!divisible).then_some(plan.scalar.to_bits()),
             };
-            let k = *key_index.entry(key.clone()).or_insert_with(|| {
-                keys.push(key);
-                keys.len() - 1
-            });
+            if !seen.insert(grids[trace_grid[t]].nfft) {
+                lengths.insert(grids[trace_grid[t]].nfft);
+            }
+            let k = match key_index.get(&key) {
+                Some(&k) => {
+                    again[k] = true;
+                    k
+                }
+                None => {
+                    keys.push(key.clone());
+                    again.push(false);
+                    key_index.insert(key, keys.len() - 1);
+                    keys.len() - 1
+                }
+            };
             let scalar = if divisible { plan.scalar } else { 1.0 };
             work.push(Work::Spectrum {
                 key: k,
@@ -461,6 +490,7 @@ impl Removal {
             if of.len() > 1 && !rest.is_empty() {
                 of.iter().for_each(|&k| common[k] = Some(spectra));
                 spectra += 1;
+                again.push(true);
             }
         }
         let shared = Shared::new(spectra, &grids);
@@ -470,6 +500,8 @@ impl Removal {
             grids,
             keys,
             common,
+            again,
+            lengths,
             work,
             diagnostics,
             budget: KEPT_BYTES,
@@ -544,31 +576,62 @@ impl Removal {
         })
     }
 
-    /// Holds the inverse spectrum of key `k` for traces to come, and lets go
-    /// of those used the longest ago, past what is kept.
-    fn keep(&self, shared: &Shared, k: usize, inverse: Arc<Vec<C>>) {
-        shared.hold(k, inverse);
+    /// Holds what a trace of key `k` used for traces to come. Past an eighth of
+    /// the budget lets go of the spectra that only one trace uses, which serve
+    /// a patch that is used again; past the budget of the workspaces, then of
+    /// the spectra used the longest ago.
+    fn keep(
+        &self,
+        shared: &Shared,
+        k: usize,
+        inverse: Arc<Vec<C>>,
+        transforms: (Forward, Inverse),
+        workspace: Workspace,
+    ) {
+        // (one lock from here on: what is held last is what this trace used)
         let mut held = lock(&shared.held);
-        // (what it has in common with others is used with each of them)
         let common = held.iter().position(|&(p, _)| Some(p) == self.common[k]);
-        if let Some(i) = common {
-            held[i..].rotate_left(1);
-        }
-        let least = 1 + usize::from(common.is_some());
+        let common = common.map(|i| held.remove(i));
+        held.retain(|&(place, _)| place != k);
+        held.push((k, inverse));
+        held.extend(common);
+        let least = held.iter().rev().position(|&(p, _)| p == k).unwrap_or(0) + 1;
         let mut ffts = lock(&shared.ffts);
-        let mut gone = 0;
-        while held.len() - gone > least {
-            let spectra: usize = held[gone..].iter().map(|(_, s)| s.len()).sum();
-            // (the transforms of a length take as much as three spectra)
+        // (another thread may have let go of them since)
+        ffts.entry(self.grids[self.keys[k].grid].nfft)
+            .or_insert(transforms);
+        let bytes = |held: &[Held], ffts: &HashMap<usize, (Forward, Inverse)>| {
+            let spectra: usize = held.iter().map(|(_, s)| s.len()).sum();
+            // (the transforms of a length take about as much as three spectra)
             let transforms: usize = ffts.keys().map(|nfft| 3 * (nfft / 2 + 1)).sum();
-            if size_of::<C>() * (spectra + transforms) <= self.budget {
+            size_of::<C>() * (spectra + transforms)
+        };
+        let of_held =
+            |held: &[Held], nfft: usize| held.iter().any(|(_, s)| s.len() == nfft / 2 + 1);
+        while bytes(&held, &ffts) > self.budget / 8 {
+            let before = held.len() - least;
+            let Some(i) = held[..before].iter().position(|&(p, _)| !self.again[p]) else {
+                break;
+            };
+            held.remove(i);
+            ffts.retain(|nfft, _| self.lengths.contains(nfft) || of_held(&held, *nfft));
+        }
+        let mut workspaces = lock(&shared.workspaces);
+        workspaces.push(workspace);
+        let idle = |all: &[Workspace]| all.iter().map(Workspace::bytes).sum::<usize>();
+        while bytes(&held, &ffts) + idle(&workspaces) > self.budget {
+            if workspaces.pop().is_some() {
+                continue;
+            }
+            let more = held.len() > least;
+            if more {
+                held.remove(0);
+            }
+            ffts.retain(|nfft, _| of_held(&held, *nfft));
+            if !more {
                 break;
             }
-            gone += 1;
-            let left = &held[gone..];
-            ffts.retain(|nfft, _| left.iter().any(|(_, s)| s.len() == nfft / 2 + 1));
         }
-        held.drain(..gone);
     }
 
     /// Removes the response from trace `t`, whose float64 samples `data`
@@ -614,12 +677,11 @@ impl Removal {
         let last = spec.len() - 1;
         spec[last] = C::new(spec[last].norm(), 0.0);
         spec[0].im = 0.0;
-        self.keep(shared, k, inv);
         backward
             .process_with_scratch(spec, buf, &mut scratch[..backward.get_scratch_len()])
             .expect("buffer lengths from the plan, zero imaginary ends");
         data.copy_from_slice(&buf[..n]);
-        lock(&shared.workspaces).push(ws);
+        self.keep(shared, k, inv, (forward, backward), ws);
         shared.permits.release();
     }
 }
@@ -939,9 +1001,10 @@ mod tests {
             response(800.0, 0.2),
             response(700.0, 0.1),
         ];
-        let traces: Vec<TraceSpec> = [0, 1, 2, 0]
+        // (each twice: what one trace alone uses is not held)
+        let traces: Vec<TraceSpec> = [0, 1, 2, 0, 0, 1, 2, 0]
             .iter()
-            .zip([100, 100, 300, 300])
+            .zip([100, 100, 300, 300, 100, 100, 300, 300])
             .map(|(&response, npts)| TraceSpec {
                 response,
                 npts,
@@ -971,6 +1034,124 @@ mod tests {
             }
             assert_eq!(held(&r).len(), left, "{budget} bytes");
             assert_eq!(lock(&r.shared().ffts).len(), lengths);
+        }
+    }
+
+    /// Records of a data centre seldom have one length: each has its own
+    /// spectrum and transforms, which are held only while they are small.
+    #[test]
+    fn what_one_trace_uses_goes_first() {
+        let responses = vec![response(1500.0, 1.0)];
+        let lengths = [100, 200, 300, 400, 400];
+        let traces: Vec<TraceSpec> = lengths
+            .iter()
+            .map(|&npts| TraceSpec {
+                response: 0,
+                npts,
+                delta: 0.01,
+            })
+            .collect();
+        let o = RemoveOptions::default();
+        let mut r = Removal::new(&responses, &traces, &o).unwrap();
+        // (the budget is enough for all, an eighth of it for none)
+        r.budget = 1 << 17;
+        for (t, spectra) in [(0, 1), (1, 1), (3, 1), (2, 2), (4, 1), (0, 2)] {
+            r.process(&r.shared(), t, &mut data(lengths[t], 1));
+            assert_eq!(held(&r).len(), spectra, "after trace {t}");
+            assert_eq!(lock(&r.shared().ffts).len(), spectra, "after trace {t}");
+        }
+        let r = Removal::new(&responses, &traces, &o).unwrap();
+        for (t, &npts) in lengths.iter().enumerate() {
+            r.process(&r.shared(), t, &mut data(npts, 1));
+        }
+        assert_eq!(held(&r).len(), 4);
+    }
+
+    /// Two traces that have the stages behind the sensor in common, whatever
+    /// another thread let go of before one of them is held.
+    #[test]
+    fn what_a_trace_used_is_held_after_others_let_go_of_it() {
+        let responses = vec![response(1500.0, 1.0), response(800.0, 0.2)];
+        let spec = |response| TraceSpec {
+            response,
+            npts: 100,
+            delta: 0.01,
+        };
+        let o = RemoveOptions::default();
+        let mut r = Removal::new(&responses, &[spec(0), spec(1)], &o).unwrap();
+        r.budget = 0;
+        let shared = r.shared();
+        let (a, plans) = (r.inverse(&shared, 0), shared.transforms(200));
+        r.process(&shared, 1, &mut data(100, 1));
+        assert_eq!(held(&r), [1, 2]);
+        lock(&shared.ffts).clear();
+        r.keep(
+            &shared,
+            0,
+            Arc::clone(&a),
+            plans.clone(),
+            Workspace::default(),
+        );
+        assert_eq!(held(&r), [0, 2]);
+        assert!(Arc::ptr_eq(&shared.transforms(200).0, &plans.0));
+        // (and where what they share has gone too)
+        lock(&shared.held).clear();
+        r.keep(&shared, 0, a, plans, Workspace::default());
+        assert_eq!(held(&r), [0]);
+    }
+
+    #[test]
+    fn results_are_the_same_to_the_bit_while_threads_let_go() {
+        let responses = vec![response(1500.0, 1.0), response(800.0, 0.2)];
+        let traces: Vec<TraceSpec> = (0..24)
+            .map(|t| TraceSpec {
+                response: t % 2,
+                npts: 100 + 37 * (t / 3),
+                delta: 0.01,
+            })
+            .collect();
+        let o = RemoveOptions::default();
+        let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        let alone: Vec<_> = (traces.iter().enumerate())
+            .map(|(t, s)| {
+                let mut one = vec![data(s.npts, t as u64)];
+                let spec = std::slice::from_ref(s);
+                remove_response(&responses, spec, &mut one, &o, false).unwrap();
+                bits(&one[0])
+            })
+            .collect();
+        for budget in [0, 1 << 14, KEPT_BYTES] {
+            let mut r = Removal::new(&responses, &traces, &o).unwrap();
+            r.budget = budget;
+            (0..24 * 40).into_par_iter().for_each(|i| {
+                let t = i * 7 % 24;
+                let mut x = data(traces[t].npts, t as u64);
+                r.process(&r.shared(), t, &mut x);
+                assert_eq!(bits(&x), alone[t], "trace {t}, {budget} bytes");
+            });
+        }
+    }
+
+    #[test]
+    fn idle_buffers_count_as_held() {
+        let responses = vec![response(1500.0, 1.0)];
+        let spec = || TraceSpec {
+            response: 0,
+            npts: 100,
+            delta: 0.01,
+        };
+        let o = RemoveOptions::default();
+        // the spectrum and the transforms of 200 points, and the buffers
+        let spectra = 4 * 16 * 101;
+        for (budget, idle) in [(0, 0), (spectra, 0), (spectra + (1 << 14), 1)] {
+            let mut r = Removal::new(&responses, &[spec(), spec()], &o).unwrap();
+            r.budget = budget;
+            for t in [0, 1, 0] {
+                r.process(&r.shared(), t, &mut data(100, 1));
+                let shared = r.shared();
+                assert_eq!(lock(&shared.workspaces).len(), idle, "{budget} bytes");
+                assert_eq!((held(&r).len(), lock(&shared.ffts).len()), (1, 1));
+            }
         }
     }
 

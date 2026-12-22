@@ -330,10 +330,11 @@ reference:
         - taup.compat.Arrival
         - taup.compat.SeismicPhase
     - title: Surface waves
-      desc: Phase and group velocities of the modes of Rayleigh and Love waves in layered models, and their partial derivatives.
+      desc: Phase and group velocities of the modes of Rayleigh and Love waves in layered models, their partial derivatives, and S velocities from measured curves.
       contents:
         - surface.dispersion
         - surface.sensitivity
+        - surface.invert_dispersion
         - surface.DEFAULTS
         - surface.LIMITS
     - title: Picking
@@ -645,7 +646,7 @@ reference:
         - source.satsi.LIMITS
         - source.satsi.MAX_CONDITION_NUMBER
     - title: Catalog
-      desc: Completeness magnitudes, b-values and declustering of catalogs.
+      desc: Completeness magnitudes and b-values of catalogs, declustering, and planes of events.
       contents:
         - catalog.completeness_magnitude
         - catalog.completeness_magnitude_arrays
@@ -656,6 +657,7 @@ reference:
         - catalog.decluster_windows
         - catalog.decluster_links
         - catalog.decluster_nearest_neighbors
+        - catalog.event_planes
         - catalog.COMPLETENESS_METHODS
         - catalog.DEFAULTS
     - title: Green's functions
@@ -704,6 +706,8 @@ reference:
         - core.velocity.is_layered
         - core.velocity.require_1d
         - core.velocity.velocity_at
+        - core.velocity.vp_from_vs
+        - core.velocity.density_from_vp
         - core.velocity.layer_nodes
         - core.velocity.layered_to_grid
         - core.EventTables
@@ -782,6 +786,7 @@ reference:
         - warnings.MissingWaveformWarning
         - warnings.MissingWindowWarning
         - warnings.MissingRayWarning
+        - warnings.MissingModeWarning
         - warnings.ModelDataSkippedWarning
         - warnings.StationSkippedWarning
         - warnings.ChannelSkippedWarning
@@ -818,6 +823,7 @@ reference:
         - warnings.CoarseStoreWarning
         - warnings.ShortSourceWarning
         - warnings.WavenumberCapWarning
+        - warnings.ExtrapolationWarning
         - warnings.OutsideModelWarning
         - warnings.GridSourceWarning
         - warnings.ResponseWarning

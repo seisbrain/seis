@@ -364,6 +364,17 @@ struct PyRemoval {
     /// What [`put_diagnostics`] tells of the responses.
     #[pyo3(get)]
     report: Py<PyDict>,
+    /// Last, as fields are dropped in order: then the spectra are free.
+    _end: GiveBack,
+}
+
+/// Gives freed memory back to the system when it is dropped.
+struct GiveBack;
+
+impl Drop for GiveBack {
+    fn drop(&mut self) {
+        crate::give_back_memory();
+    }
 }
 
 #[pymethods]
@@ -417,6 +428,7 @@ impl PyRemoval {
             removal,
             npts,
             report: report.unbind(),
+            _end: GiveBack,
         })
     }
 
@@ -454,9 +466,13 @@ impl PyRemoval {
             self.removal.process(&shared, first + i, &mut x);
             x
         };
-        let removed: Vec<Vec<f64>> = detach_if(py, par, || match par {
-            true => data.par_iter().enumerate().map(one).collect(),
-            false => data.iter().enumerate().map(one).collect(),
+        let removed: Vec<Vec<f64>> = detach_if(py, par, || {
+            let removed = match par {
+                true => data.par_iter().enumerate().map(one).collect(),
+                false => data.iter().enumerate().map(one).collect(),
+            };
+            crate::give_back_memory();
+            removed
         })?;
         Ok(removed.into_iter().map(|x| x.into_pyarray(py)).collect())
     }

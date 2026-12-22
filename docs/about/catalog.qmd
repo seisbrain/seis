@@ -10,6 +10,7 @@ Background on `seis.catalog`: its methods, validation and licence. To use it, se
 - **Completeness magnitude:** maximum curvature and goodness of fit [@wiemer2000], and the stability of b [@cao2002; @woessner2005].
 - **b-positive:** @vanderelst2021.
 - **Declustering:** the windows of @gardner1974, the links of @reasenberg1985, and the nearest neighbours of @baiesi2004 and @zaliapin2008, divided as by @zaliapin2013.
+- **Planes of events:** @truttmann2023, and version 0.1.1 of their program, [hypo_fault_imaging](https://github.com/sandrotruttmann/hypo_fault_imaging).
 
 ## Method
 
@@ -77,9 +78,37 @@ between `tau_min` and `tau_max`: the time within which the next aftershock is ex
 
 **Nearest neighbours.** The parent of an event is the earlier event with the least $\eta = t \, r^{d} \, 10^{-b M}$, with $t$ in years, $r$ in km and $M$ the magnitude of the earlier event. Its factors, the rescaled time $t \, 10^{-b M / 2}$ and the rescaled distance $r^d \, 10^{-b M / 2}$, are given too, as the two groups of events are clearest in a plot of one against the other. The links with $\eta$ below the threshold make the clusters. Without a `threshold`, two normal distributions are fitted to $\log_{10} \eta$ by expectation maximization, starting from the split of the values with the least variance on both sides, and the threshold is where an event is as likely to be of the one as of the other. It comes with a `PoorFitWarning` if the sum of the two distributions has one peak instead of two, or if the fit has not converged in 2000 steps. If the two do not cross between their means, there is no threshold, and `ValueError` is raised.
 
+## Planes of events {#planes}
+
+**Samples.** In each sample, every event is moved by three normal random numbers: along the two axes of the error ellipse of its epicentre and in depth. Positions are Earth-centred ones on WGS84, so distances are right across any catalog, and north is that at each event.
+
+**A plane.** The events up to `max_distance` from an event, itself included, have the covariance of their positions with the eigenvalues $\lambda_1 \ge \lambda_2 \ge \lambda_3$. They make a plane if there are at least `min_events`, if $\lambda_2 / \lambda_3$ is above `min_planarity`, and if $\lambda_2 > \bar{\sigma}^2$ for the mean $\bar{\sigma}$ of the location errors of all events in all three directions. The last rule keeps out events along a line. The normal is the eigenvector of $\lambda_3$.
+
+**The plane of an event.** If at least 80 % of the samples gave a plane, the mean normal is the main axis of their orientation tensor $\sum_s \mathbf{n}_s \mathbf{n}_s^T$, for which a normal and its opposite are the same. `normal_uncertainty` is the angle about it that holds `confidence_level` % of the $\mathbf{n}_s$. It counts the samples that gave a plane only.
+
+### How many events a plane needs {#min-events}
+
+A few events are often close to a plane by chance. The part of random groups of events in a ball, without location errors, that has $\lambda_2 / \lambda_3 > 5$:
+
+| Events | 5 | 6 | 8 | 10 | 12 | 15 | 20 |
+|---|---|---|---|---|---|---|---|
+| Taken for a plane | 49 % | 33 % | 15 % | 6 % | 3 % | 0.8 % | 0.1 % |
+
+Location errors make this rarer, as the plane must be there in most samples. In a box of random events, with errors of 2 m (4 m in depth) and `max_distance=150`, up to 14 % of the events had a plane with `min_events=5`, up to 2.5 % with 8 and up to 1 % with 10, depending on how dense they were. With errors of 10 and 20 m it was up to 1 % with 5, and none with 8.
+
+The default is 8, not the paper's 5. That loses planes on sparse faults, as in the two sequences of the paper:
+
+| `min_events` | St. Léonard (314 events, 100 m) | Anzère (420 events, 200 m) |
+|---|---|---|
+| 5 | 233 with a plane | 78 |
+| 8 | 202 | 62 |
+| 10 | 168 | 43 |
+
 ## How it was made
 
 The methods were written in Rust from the papers. The papers of Aki and Utsu and that of Zaliapin and Ben-Zion (2013) were read. The formulas of the others were taken from open publications that restate them, which [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-catalog/PORTING.md) lists. What these leave open of Reasenberg's method was found by running his program, CLUSTER2000, on made-up catalogs.
+
+The planes of events follow the paper and the authors' program, which was read.
 
 ## Validation
 
@@ -90,6 +119,8 @@ The methods were written in Rust from the papers. The papers of Aki and Utsu and
 - **CLUSTER2000** on 200 synthetic catalogs of 60 events, with radius factors of 3, 10 and 20: `decluster_links` gives the same clusters in all of the 390 cases that do not depend on the known differences in distance (below), with 13,276 events in clusters.
 - **bruces 0.5.0** on 12 synthetic catalogs of 333 to 978 events: the nearest-neighbour distances agree within the differences of distance and year (1.3 to 1.7 %), and the main shocks by windows are the same but for 2 events, which bruces has in the window of an aftershock. The fitted threshold agrees within 2 % with that of a Gaussian mixture of scikit-learn.
 - **Planted sequences:** aftershocks 0.1 % inside each limit of the windows and links are found, those 0.1 % outside are not. Windows and nearest neighbours are the same as by comparing all pairs one by one.
+- **hypo_fault_imaging 0.1.1** on its example, the 314 relocated events of the St. Léonard sequence with their location errors, at a distance of 100 m, with `min_events=5` and 1000 samples: 233 events have a plane in both, 231 of them the same ones. The normals of these are 0.17° apart (median) and 0.6° at most, which is the scatter of the samples: with exact locations, they agree to 0.02°. Both find the same two main planes, with strike and dip of 102° and 89°, and of 270° and 85° (to 0.1°). Smaller runs of the same are in `tests/oracle_tests/test_catalog.py`.
+- **Known planes:** see [below](#known-planes).
 
 ### Simulations {#simulations}
 
@@ -108,6 +139,18 @@ In the second row, the part of the events found is $1 / (1 + e^{-(M - 0.9) / 0.1
 - With 300 events, goodness of fit reaches 95 % at no cutoff in 18 to 46 % of the catalogs, which raises `ValueError`.
 - Completeness that changes with time is the case for `b_positive`, and gradual detection for a larger `min_difference` of it.
 
+### Known planes {#known-planes}
+
+Events on made-up faults of any strike and dip were moved at random by their location errors (twice as large in depth), as a real catalog has them. Then `event_planes` was given these positions and errors, with a distance of 150 m. Each cell has the median angle between the planes found and the true one, and how often `normal_uncertainty`, which holds 95 % of the samples, also holds the true normal. There are 40 faults in each cell.
+
+| Events within reach | Errors of 2 m | 5 m | 10 m |
+|---|---|---|---|
+| 10 | 1.0°, 94 % | 2.3°, 97 % | 3.7°, 99 % |
+| 19 | 0.6°, 96 % | 1.5°, 98 % | 2.6°, 99 % |
+| 54 | 0.3°, 96 % | 0.8°, 98 % | 1.6°, 99 % |
+
+So the angle is about right or on the wide side. On single faults it is less even, down to 80 % in the first cell, as neighbouring events share most of their neighbours. It is only as good as the errors: stated half as large as they are, it held the true normal for 67 % of the events instead of 98 % (5 m, 19 events).
+
 ## Differences from SeismoStats
 
 - The uncertainty is that of the estimate for grouped magnitudes. SeismoStats uses Shi and Bolt's formula for continuous ones, which is 0.4 % smaller for b = 1 in bins of 0.1 and 10 % smaller in bins of 0.5, where it covers the truth too rarely.
@@ -123,9 +166,20 @@ In the second row, the part of the events found is $1 / (1 + e^{-(M - 0.9) / 0.1
 - Distances are not reduced by the errors of the locations, which CLUSTER2000 can do.
 - Of two largest events of the same magnitude, the first in time is the main shock. CLUSTER2000 keeps the one that was in the cluster first.
 
+## Differences from hypo_fault_imaging
+
+- `min_events` is 8 instead of 5 ([above](#min-events)).
+- The uncertainty is a cone in degrees, not the parameters of a Kent distribution.
+- Location errors can be an ellipse in any direction. The program takes errors along east, north and depth.
+- Positions are latitude, longitude and depth on the ellipsoid, not coordinates of a flat Earth. At 5° of longitude from the centre of such coordinates, at 37° N, north is off by 3°, and every strike with it.
+- The mean location error, strike and dip are not rounded to whole metres and degrees, and `max_time_difference` counts seconds. The program loses the minutes of origin times and cuts time differences to whole hours.
+- Classification of the faults, focal mechanisms and stress, which the program does too, are not in this function.
+
 ## Licence and attribution
 
-seis's code is its own, from the papers. SeismoStats (AGPL-3.0), bruces (BSD-3) and CLUSTER2000 (Paul Reasenberg, U.S. Geological Survey; it states no licence) are used by the tests only, as programs of their own: their results were compared. The source files of SeismoStats and CLUSTER2000 were not opened. CLUSTER2000 is downloaded for the tests and not distributed with seis.
+The completeness magnitudes, b-values and declustering are seis's own code, from the papers. SeismoStats (AGPL-3.0), bruces (BSD-3) and CLUSTER2000 (Paul Reasenberg, U.S. Geological Survey; it states no licence) are used by the tests only, as programs of their own: their results were compared. The source files of SeismoStats and CLUSTER2000 were not opened. CLUSTER2000 is downloaded for the tests and not distributed with seis.
+
+`event_planes` is a derivative work of hypo_fault_imaging 0.1.1 (Sandro Truttmann, GPL-3.0), under seis's own GPL-3.0. If you use it, cite @truttmann2023.
 
 ## Limits
 
@@ -134,5 +188,6 @@ seis's code is its own, from the papers. SeismoStats (AGPL-3.0), bruces (BSD-3) 
 - A gradual fade-out of detection biases b-positive too; the guide shows how `min_difference` helps.
 - Declustering has one set of windows, and no random thinning of the nearest neighbours ([Zaliapin and Ben-Zion, 2020](https://doi.org/10.1029/2018JB017120)). Every pair of events is compared for the nearest neighbours: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
 - Two events with the same epicentre are nearest neighbours at the distance 0, and so always of one cluster. Coordinates rounded to 0.01 degrees make many of these.
+- `event_planes` has no choice of `max_distance`, takes the errors of location of different events as independent, and does not say which events are on the same fault.
 
 ## References

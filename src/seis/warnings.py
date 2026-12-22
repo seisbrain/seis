@@ -111,6 +111,10 @@ class MissingRayWarning(SkippedWarning):
     """
 
 
+class MissingModeWarning(SkippedWarning):
+    """Dispersion data left out by an inversion: the model has no such mode."""
+
+
 class ModelDataSkippedWarning(SkippedWarning):
     """
     Parts of the waveforms that a picking model (`seis.pick.model_pick()`) does
@@ -337,8 +341,9 @@ class IllConditionedWarning(QualityWarning):
 class PoorFitWarning(QualityWarning):
     """
     Moment tensors whose variance reduction is below
-    ``min_variance_reduction``, or a fitted threshold of
-    `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as
+    ``min_variance_reduction``, an inversion of dispersion curves that fits
+    them badly or that stopped before its best model, or a fitted threshold
+    of `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as
     the distances do not form two groups.
     """
 
@@ -401,6 +406,11 @@ class WavenumberCapWarning(QualityWarning):
     """
 
 
+class ExtrapolationWarning(QualityWarning):
+    """Velocities outside the range of `seis.core.velocity.vp_from_vs()` or
+    `seis.core.velocity.density_from_vp()`, or far outside it in an inversion."""
+
+
 class OutsideModelWarning(QualityWarning):
     """Events outside GrowClust's velocity model or travel-time grids."""
 
@@ -451,6 +461,7 @@ __all__ = [
     "DvvFailedWarning",
     "EnergyFailedWarning",
     "EventSkippedWarning",
+    "ExtrapolationWarning",
     "FailedWarning",
     "FileSkippedWarning",
     "FitFailedWarning",
@@ -461,6 +472,7 @@ __all__ = [
     "MagnitudeFailedWarning",
     "MechanismFailedWarning",
     "MissingCorrelationWarning",
+    "MissingModeWarning",
     "MissingRayWarning",
     "MissingStationWarning",
     "MissingWaveformWarning",

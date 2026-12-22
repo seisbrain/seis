@@ -490,6 +490,15 @@ def _check_surface(data: _Data) -> str:
     off = np.arctan2(stress[1], stress[0]) + np.pi * np.arange(3) - k * 3e4 * s1
     off = float(np.abs(off).max())
     _expect(off < 1e-9, f"Love waves of a crust {off:.1e} rad off")
+    # back from its curves to the crust, from a start model 10 % too fast
+    t = np.geomspace(4.0, 40.0, 10)
+    v = surface.dispersion(crust, t).phase_velocity.to_numpy()[0]
+    curves = pd.DataFrame({"period": t, "velocity": v, "uncertainty": v * 1e-4})
+    curves = curves.assign(wave="rayleigh", velocity_type="phase")
+    start = crust.assign(vs=crust.vs * 1.1)
+    found, *_ = surface.invert_dispersion(curves, start, vp_rule="fixed")
+    off = float(np.abs(found.vs / crust.vs - 1.0).max())
+    _expect(off < 1e-4, f"S velocities from dispersion curves {off:.1e} off")
     return f"Rayleigh and {len(c)} Love modes as their equations have them"
 
 
@@ -811,7 +820,24 @@ def _check_catalog(data: _Data) -> str:
     }.items():
         clusters = found["cluster_id"].tolist()
         _expect(clusters == [0, 0, 0, 1, 2], f"clusters by {name}: {clusters}")
-    return f"complete from {mc}, b {b:.3f} and {plus:.3f} (truth 1), 3 clusters"
+
+    # A fault that strikes north and dips 45 degrees to the east.
+    north, east = np.random.default_rng(0).uniform(-200, 200, (2, 100))
+    fault = pd.DataFrame(
+        {
+            "event_id": [f"event {i}" for i in range(100)],
+            "time": pd.Timestamp("2024-01-01"),
+            "latitude": north / 111e3,
+            "longitude": east / 111e3,
+            "depth": 5000 + east,
+        }
+    )
+    errors = {"horizontal_uncertainty": 5.0, "depth_uncertainty": 5.0}
+    planes = catalog.event_planes({"events": fault}, 150.0, n_samples=100, **errors)
+    dip = planes["dip"].median()
+    _expect(abs(dip - 45.0) < 1.0, f"a fault with a dip of {dip:.1f}, not 45")
+    b_values = f"b {b:.3f} and {plus:.3f} (truth 1)"
+    return f"complete from {mc}, {b_values}, 3 clusters, a dip of {dip:.1f} (45)"
 
 
 #: The checks in the order of the documentation's tasks.

@@ -19,6 +19,9 @@ Background on `seis.surface`; to use it, see [Surface waves](../user-guide/surfa
 | the derivatives of the phase velocity | the period equation differentiated [@novotny1970; @cercato2007], written for seis |
 | the group velocity and its derivatives | the same, along the dispersion curve; Rodi and others give the relation [@rodi1975] |
 
+| the inversion of dispersion curves | least squares with a covariance over depth [@valentine2020], written for seis in Python |
+| the P velocity and density of `vp_rule="brocher"` | Brocher's equations 9 and 1 [@brocher2005] |
+
 : What comes from where {tbl-colwidths="[40,60]"}
 
 `nevill`, the routine with which `srfdis96` refines a root, doesn't say where it is from. It isn't ported; Brent's method takes its place.
@@ -33,7 +36,54 @@ The period equation $F(c, \omega, p) = 0$ holds as a property $p$ of a layer cha
 
 A mode must be slower than the S waves of the half-space. A faster wave loses energy downward and is no mode, so its velocity is NaN.
 
+## The inversion
+
+`invert_dispersion()` looks for the $m = \ln V_S$ of the layers with the smallest
+
+$$\sum_i \left(\frac{d_i - g_i(m)}{\sigma_i}\right)^2 + (m - m_0)^T C^{-1} (m - m_0), \qquad C_{jk} = s_j s_k\, e^{-|z_j - z_k|/L}.$$
+
+The first term is the misfit of the data $d$ with uncertainties $\sigma$. The second is the change of the start model $m_0$, whose own uncertainty $s$ is `vs_uncertainty` divided by its $V_S$. The two are weighed as probabilities, so there is no damping to choose. This is the least-squares inversion of Tarantola and Valette, which Valentine and Sambridge [-@valentine2020] derive from a covariance that depends on distance. With such a covariance the answer hardly depends on how finely the layers are cut: halving layers of 2.5 km changes the uncertainties by less than 4 % between 10 and 52 km depth (`smoothing_length` 10 km). $z$ is the middle of a layer, or the top of the half-space, and $L$ is `smoothing_length`.
+
+**Why the logarithm.** One doubts a velocity by a share of it: 40 % of 200 m/s in soil and of 3 km/s in rock. Vs also can't fall below 0.
+
+**P velocity and density** follow Vs by Brocher's relations [@brocher2005], scaled to pass through the start model. seis takes them as Boore quotes them in his [notes on relating density to velocity](http://www.daveboore.com/daves_notes/daves_notes_on_relating_density_to_velocity_v3.0.pdf), equations 5 and 6. The relations end at a Vs of 4500 m/s and are extrapolated above, as in much of the mantle. Above 5000 m/s an `ExtrapolationWarning` is given: Vp grows less and less with Vs there, and falls from 5800 m/s. The derivatives count the change of both: $dc/dV_S = \partial c/\partial V_S + \partial c/\partial V_P\, dV_P/dV_S + \partial c/\partial\rho\, d\rho/dV_S$.
+
+**The steps** are Gauss-Newton steps, damped as Levenberg and Marquardt do where one doesn't lower the sum. The data count less at first, by the misfit of the start model, and twice as much at each step until they have their full weight. This changes the path, not the sum. The steps end when a full one would lower the sum by less than 1e-6. They also end when ten together lowered it by less than 1e-4, if a full one would lower it by less than 0.01, which is a tenth of an uncertainty away. If neither comes within `max_iterations`, or no step lowers the sum, a `PoorFitWarning` says so. Data of a mode that the model doesn't have are left out until it has it, and a step that loses one is not taken.
+
+**The uncertainties** are $V_S$ times the square root of the diagonal of $(G^T G + C^{-1})^{-1}$, with $G$ the derivatives of the weighted predictions to $\ln V_S$ at the answer. The resolution is that matrix times $G^T G$.
+
+### How far to trust the uncertainties
+
+They hold near the model found, and take the start model's uncertainty as true. To see what that is worth, 160 earths were drawn at random for each of three settings:
+
+- **The earths** have 4 to 7 layers with interfaces at any depth. One layer in five is slower than the one above. Vs runs from 120–300 to 500–1200 m/s at the sites, from 400–900 to 2600–3500 m/s in the basins and from 2300–3400 to 4250–4650 m/s in the crusts.
+- **The data** are 16 periods with errors of 1 %: Rayleigh phase velocities from 0.05 to 0.8 s at the sites, Rayleigh phase and group velocities from 0.5 to 8 s in the basins, and all four curves from 4 to 50 s in the crusts.
+- **The start models** are two that a user would make: the same straight line for every earth of a setting, and the phase velocity times 1.1 at a third of its wavelength. They have 20 layers that get thicker or thinner downward by the same amount each, the first a quarter of the shortest wavelength thick (at most the mean thickness), and the default `vs_uncertainty` and `smoothing_length`.
+
+This is the true error divided by the stated one. It would be 1 if the uncertainties were right:
+
+| | runs | median run | rms of all layers | layers within 1 | within 2 | runs off by more than 3 |
+|---|---|---|---|---|---|---|
+| sites | 320 | 0.98 | 3.8 | 79 % | 92 % | 35 |
+| basins | 320 | 1.43 | 3.3 | 76 % | 88 % | 73 |
+| crusts | 320 | 0.68 | 1.5 | 88 % | 95 % | 6 |
+| sites, no warning | 308 | 0.95 | 2.1 | 80 % | 92 % | 28 |
+| basins, no warning | 279 | 1.36 | 2.4 | 78 % | 89 % | 49 |
+| crusts, no warning | 307 | 0.67 | 1.0 | 89 % | 96 % | 3 |
+
+: True over stated error {tbl-colwidths="[22,8,14,16,14,10,16]"}
+
+**A run in eight is off by more than three times its uncertainty, and most of these fit the data well.** A `PoorFitWarning` marks 34 of the 114, and 32 other runs. One site run, which warns, is off by 49 times and misses the data by 134 times their uncertainties; without it the rms of the sites is 2.6. The reasons for the 114:
+
+- **An interface inside a layer (68 runs).** One velocity can't stand for two rocks. Averaged over the layers, these earths miss the data by 3.6 to 61 times the uncertainties (1.5 times is typical for the runs that aren't off), so the inversion has to find something else.
+- **A wrong minimum (42 runs).** Started from the true earth, the inversion ends at a lower sum.
+- **Another model that fits about as well (4 runs).**
+
+So start from more than one model, and take a sharp boundary that you know of as a top of a layer. The numbers are from `scripts/surface_inversion_errors.py`. In them P velocity and density follow Brocher's relations in the earth too; where they don't, the errors are larger: a wrong rule moved Vs by one to three standard deviations in the cases tried.
+
 ## Differences from the originals
+
+**The inversion** is not a port of `surf96`. The manual of Computer Programs in Seismology [@herrmann2002inversion, chapter 2] describes damped least squares: each step is damped, and the differences between adjacent layers may be weighed. The damping then holds a model back at each step but not in the end, so the answer depends on the number of steps: in one test Vs moved by up to 358 m/s between steps 5 and 80 at the same misfit. How smooth the model is depends on how its layers are cut. The results of the two were not compared, as they minimise different things.
 
 **Modes the original misses.** `srfdis96` raises the velocity in steps, of 5 m/s in `surf96`, until the period equation changes its sign. Two modes within one step change it twice, and it misses both. The modes above them then come out under the wrong numbers.
 
@@ -63,6 +113,10 @@ A finite-element model of the same layers, which shares no code with seis, has o
 
 **Against the originals and disba.** Four models (a crust, one with a slow layer, an ocean, soft sediments), three modes, flat and spherical: the phase velocities agree as closely as the originals refine them, about 1e-6. The crate's [`PORTING.md`](https://github.com/seisbrain/seis/blob/main/crates/seis-surface/PORTING.md#agreement-with-the-originals) has the agreement of each result and the reason for it.
 
+**The inversion** is compared with SciPy's `least_squares`, given the same sum. For 354 random problems (24 layers, 64 data, the earth drawn as the start model's uncertainty says), both end at the same minimum in 353 and seis lower in one. Vs then agrees to 0.04 of its uncertainty, and the uncertainties to 0.4 %. For the 960 harder runs above, both end at the same minimum in 860, seis lower in 71 and SciPy in 29. Started from seis's answers, SciPy moves no Vs by more than 0.05 of its uncertainty, but for the 24 runs that warned of an early end.
+
+The tests also check that known models come back, that errors are as large as stated when the earth is drawn as the start model's uncertainty says, and that layers out of reach stay as they were.
+
 ## Speed
 
 Rayleigh waves, 5 modes at 50 periods, on one thread and with every core of a 24-thread machine:
@@ -80,7 +134,9 @@ The original's times include starting its processes and reading and writing its 
 
 - The model is elastic. Attenuation changes velocities a little with the period (the originals ignore it too).
 - Layers are isotropic and constant. Velocities that change with depth are cut into thin layers.
-- Water can only be on top.
+- Water can only be on top, and not at all in an inversion.
+- The inversion finds the Vs of layers at fixed depths. It doesn't move interfaces, and has no attenuation or receiver functions.
+- Where the first two modes nearly touch (phase velocities less than about 3 % apart), a velocity changes abruptly with the model. The inversion then moves slowly and can stop too early; it warns.
 - On a sphere each layer is flattened as one, which is coarse for a thick layer. In a crust over a uniform upper mantle, a mantle cut into layers of 50 km gives phase velocities good to 0.04 %, of 100 km to 0.15 %, and one layer of 400 km to 1.5 %.
 - The derivatives of the group velocity lose digits in a model that is very thick for the period: they are good to about 1e-7 of the largest at 1000 wavelengths and to 1e-5 at 16,000, the thickest model taken. Where P velocities are below 1.4 times the S velocities, which is rare in rock, they can be off by a few percent there. The other results keep eight digits.
 - Where the group velocity of a mode is negative, which is rare, the mode has more than one phase velocity at that period. seis returns one of them.

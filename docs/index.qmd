@@ -60,6 +60,8 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Measure · Catalogs]{.gd-cta-title} [Completeness, b-values, declustering]{.gd-cta-desc}](user-guide/catalog.qmd){.gd-cta-card}
 
+[[Measure · Fault planes]{.gd-cta-title} [Strike and dip from hypocentres]{.gd-cta-desc}](user-guide/catalog.qmd#planes){.gd-cta-card}
+
 [[Synthetics · Green's functions]{.gd-cta-title} [Seismograms for moment tensors, forces]{.gd-cta-desc}](user-guide/greens.qmd){.gd-cta-card}
 
 [[Synthetics · QSEIS]{.gd-cta-title} [Layers, gradients, oceans]{.gd-cta-desc}](user-guide/qseis.qmd){.gd-cta-card}
@@ -76,7 +78,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 - **I want a b-value:** [Catalog statistics](user-guide/catalog.qmd).
 - **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd), in a whole space or a layered model ([QSEIS](user-guide/qseis.qmd) or [hspec96](user-guide/hspec96.qmd)).
 - **I want travel times of any phase (P, PcP, PKiKP, ...):** [TauP](user-guide/taup.qmd).
-- **I want the dispersion of surface waves in a model:** [Surface waves](user-guide/surface.qmd).
+- **I want the dispersion of surface waves in a model, or a model from measured curves:** [Surface waves](user-guide/surface.qmd).
 - **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
 
 Next: the [Tutorial](user-guide/workflow.qmd) runs these steps on your own picks. seis is experimental: see [Validation and limits](about/seis.qmd#validation-and-limits).

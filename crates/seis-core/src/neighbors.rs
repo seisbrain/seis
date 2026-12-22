@@ -81,7 +81,9 @@ impl PointGrid {
         // points. A longest distance bounds the rings all the same; without
         // one, the widest of the three fits the shape of the cloud.
         let width = if max_distance.is_finite() {
-            fit(3).min(max_distance)
+            // Wider than the distance and the rounding errors together, the
+            // cells that touch a point's own hold all within the distance.
+            fit(3).min(max_distance + 2.0 * slack(points, period))
         } else {
             fit(1).max(fit(2)).max(fit(3))
         };
@@ -92,14 +94,7 @@ impl PointGrid {
     /// rings few and wider than the rounding errors): a performance choice
     /// only, any width gives the same neighbors.
     fn with_width(points: &[[f64; 3]], max_distance: f64, period: Option<f64>, width: f64) -> Self {
-        // Each coordinate and distance is within a few ulps of its exact
-        // value, far below 1e-12 of the extent.
-        let slack = 1e-12
-            * points
-                .iter()
-                .filter(|p| finite(p))
-                .flatten()
-                .fold(period.unwrap_or(0.0), |m, x| m.max(x.abs()));
+        let slack = slack(points, period);
         let mut width = width.max(MIN_CELL).max(slack);
         if max_distance.is_finite() {
             width = width.max(max_distance / MAX_RINGS);
@@ -183,6 +178,32 @@ impl PointGrid {
         }
     }
 
+    /// Every other point within the grid's distance of point `i`, in no
+    /// particular order, with its distance: what [`Self::nearest`] gives, for
+    /// a sum over the points around one, which needs no order.
+    pub fn within(
+        &self,
+        i: usize,
+        distance: impl Fn(usize) -> f64,
+        mut visit: impl FnMut(usize, f64),
+    ) {
+        let mut unseen = self.n;
+        for ring in 0..=self.last_ring {
+            if unseen == 0 {
+                break;
+            }
+            self.visit_ring(i, ring, |points| {
+                unseen -= points.len();
+                for &j in points.iter().filter(|&&j| j != i) {
+                    let d = distance(j);
+                    if d <= self.max_distance {
+                        visit(j, d);
+                    }
+                }
+            });
+        }
+    }
+
     /// Cyclic distance between two cell indices of the first axis.
     fn x_distance(&self, a: i64, b: i64) -> i64 {
         let d = (a - b).rem_euclid(self.nx);
@@ -225,6 +246,14 @@ impl PointGrid {
             }
         }
     }
+}
+
+/// Bound on the rounding errors of the cell indices and distances (km): each
+/// coordinate and distance is within a few ulps of its exact value, far below
+/// 1e-12 of the extent.
+fn slack(points: &[[f64; 3]], period: Option<f64>) -> f64 {
+    let coordinates = points.iter().filter(|p| finite(p)).flatten();
+    1e-12 * coordinates.fold(period.unwrap_or(0.0), |m, x| m.max(x.abs()))
 }
 
 fn finite(p: &[f64; 3]) -> bool {
@@ -326,6 +355,10 @@ mod tests {
             assert_eq!(found, all, "{what}, point {i}");
             let few: Vec<(usize, f64)> = grid.nearest(i, from_i).take(7).collect();
             assert_eq!(few, all[..all.len().min(7)], "{what}, point {i}");
+            let mut unordered = Vec::new();
+            grid.within(i, from_i, |j, d| unordered.push((j, d)));
+            unordered.sort_by(by_distance);
+            assert_eq!(unordered, all, "{what}, point {i}");
         }
     }
 
@@ -400,6 +433,19 @@ mod tests {
             None,
             "beyond the largest number",
         );
+    }
+
+    /// A search up to a distance reads the 27 cells around a point, also
+    /// where rounding errors are as large as in Earth-centred coordinates.
+    #[test]
+    fn a_finite_search_reads_the_cells_around() {
+        let mut rng = Rng::new(5);
+        let points: Vec<[f64; 3]> = (0..100)
+            .map(|_| [0, 1, 2].map(|_| 6371.0 + rng.uniform()))
+            .collect();
+        let grid = PointGrid::new(&points, 0.05, None);
+        assert_eq!(grid.last_ring, 1);
+        check(&points, &grid, 0.05, None, "far from the origin");
     }
 
     /// The same on lattices whose spacing is a fraction of the cell width,

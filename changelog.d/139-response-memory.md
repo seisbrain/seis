@@ -1,0 +1,3 @@
+### Fixed
+
+- `remove_response` of records of many different lengths takes less memory (#139): what only one record needs is held just while it is small, and freed memory goes back to the system sooner (not on macOS). For 48 records of 660,000 samples, each 137 longer than the one before, the peak above that of the records themselves was 1.64 GB and is 0.8 to 0.9 GB on Linux, 0.25 GB of it the result. Between uses of its samples, a spool whose responses are removed holds about 512 MB at most, idle FFT buffers now included, or what its last record needs if that is more (0.6 to 0.7 GB for a day at 100 Hz).

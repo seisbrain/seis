@@ -78,6 +78,7 @@ PROGRAMS = {
     "seis.catalog": {
         *("wiemer2000", "woessner2005", "aki1965", "vanderelst2021"),
         *("gardner1974", "reasenberg1985", "zaliapin2013"),
+        "truttmann2023",
     },
     "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},
     "seis.surface": {"herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007"},
@@ -90,6 +91,7 @@ FUNCTIONS = {
     "seis.catalog": [
         *("completeness_magnitude", "b_value", "b_positive"),
         *("decluster_windows", "decluster_links", "decluster_nearest_neighbors"),
+        "event_planes",
     ],
     "seis.pick": ["filterpicker", "trigger", "baer", "model_pick"],
     "seis.waveform": ["correlation_differential_times", "cluster", "mwcs"],

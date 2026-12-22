@@ -7,7 +7,7 @@ import sys
 from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING
 
-from seis._patch import _convert, _write
+from seis._patch import _convert, _memory, _write
 from seis._patch._patch import Patch, _writer
 from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
@@ -341,7 +341,7 @@ class Spool(Processing):
         held = seis.spool(["day1.mseed", "day2.mseed"]).load()
         ```
         """
-        return Spool._of(_write.load(self))
+        return Spool._of(_memory.load(self))
 
     def write(
         self, path, file_format: str, file_version=None, *, name=None, **options

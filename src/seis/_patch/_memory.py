@@ -1,4 +1,4 @@
-"""How much memory this process can still take."""
+"""How much memory this process can still take, and the samples that fit in it."""
 
 from __future__ import annotations
 
@@ -7,8 +7,57 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
+from seis._seis import patch as _bindings
+
 #: Where Linux shows a process, the memory and the groups that limit it.
 _ROOT = Path("/")
+
+#: The samples that are computed at once fill this part of the free memory.
+_ROOM = 0.5
+
+
+def batches(sizes: list[int]) -> Iterator[range]:
+    """Runs of patches that are computed at once: as many as the free
+    memory has room for, and few enough to stop between them."""
+    first = 0
+    while first < len(sizes):
+        free = free_memory()
+        room = float("inf") if free is None else free * _ROOM
+        stop, held = first, 0
+        while stop < len(sizes) and stop - first < 4 * (os.cpu_count() or 1):
+            held += sizes[stop]
+            if held > room and stop > first:
+                break
+            stop += 1
+        yield range(first, stop)
+        first = stop
+
+
+def load(spool) -> _bindings.Spool:
+    """The samples of each patch in memory (`seis.Spool.load()`)."""
+    patches = list(spool)
+    fitting(patches, "the patches")
+    held = []
+    for batch in batches([patch._raw.working_bytes for patch in patches]):
+        held += spool._raw.load(list(batch))
+    return spool._raw.holding(held)
+
+
+def fitting(patches: list, what: str) -> None:
+    """Refuse to hold the samples of these patches where the free memory is
+    less than they take, with the largest step that makes one."""
+    size = work = 0
+    for patch in patches:
+        if not patch._raw.is_loaded:
+            own = patch.size * patch.dtype.itemsize
+            size, work = size + own, max(work, patch._raw.working_bytes - own)
+    size += work
+    free = free_memory()
+    if free is not None and size > free:
+        raise MemoryError(
+            f"load: the samples take {size / 1e9:.1f} GB and {free / 1e9:.1f} GB of "
+            f"memory are free; use {what} one at a time, or write them to files"
+        )
 
 
 def free_memory() -> int | None:

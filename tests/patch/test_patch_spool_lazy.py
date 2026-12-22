@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pickle
 import re
+import subprocess
+import sys
 import warnings
 
 import numpy as np
@@ -15,7 +17,7 @@ from patch_helpers import START, make_patch
 import seis
 import seis.warnings as sw
 from seis import pick
-from seis._patch import _response, _write
+from seis._patch import _memory, _response
 from seis.core import _lanes
 
 
@@ -47,6 +49,34 @@ def runs(monkeypatch):
 
     monkeypatch.setattr(_response, "_removed", counted)
     return runs
+
+
+#: Forks while a thread computes the spool that the children compute too; prints
+#: how each ended, by the alarm where it waits forever.
+FORKS = """
+import os, signal, threading, time
+import numpy as np, obspy, seis
+data = np.random.default_rng(0).normal(size=(12, 1, 500_000))
+like = dict(start="2009-08-24T00:20:03", step=0.01, channel="BW.RJOB..EHZ")
+spool = seis.Spool(seis.Patch.from_timeseries(x, **like) for x in data)
+spool = spool.remove_response(obspy.read_inventory())
+spool.load()
+stop = threading.Event()
+def compute():
+    while not stop.is_set():
+        spool.load()
+thread = threading.Thread(target=compute)
+thread.start()
+for _ in range(5):
+    time.sleep(0.05)
+    if not (child := os.fork()):
+        signal.alarm(20)
+        spool.load()
+        os._exit(0)
+    print(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), flush=True)
+stop.set()
+thread.join()
+"""
 
 
 def files(folder) -> seis.Spool:
@@ -138,8 +168,8 @@ class TestWaiting:
     def test_a_folder_write_counts_what_is_read(self, folder, monkeypatch):
         """Not only the few samples that a patch gives."""
         taken = []
-        batches = _write._batches
-        monkeypatch.setattr(_write, "_batches", lambda n: taken.extend(n) or batches(n))
+        batches = _memory.batches
+        monkeypatch.setattr(_memory, "batches", lambda n: taken.extend(n) or batches(n))
         few = files(folder).demean().select(time=(0, 10), samples=True)
         few.write(folder / "few", "MSEED", name="{index}.mseed", file_version=3)
         # (float32 read and computed, and ten samples written)
@@ -433,3 +463,10 @@ class TestResponse:
         for a, b in zip(held, patches, strict=True):
             alone = b.remove_response(inventory)
             assert a.data.tobytes() == alone.data.tobytes()
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="forks beside threads")
+    def test_a_fork_while_a_thread_computes(self):
+        """The child has the locks that the thread holds, but not the thread."""
+        run = [sys.executable, "-W", "ignore", "-c", FORKS]
+        done = subprocess.run(run, capture_output=True, text=True, timeout=300)
+        assert done.stdout.split() == ["0"] * 5, done.stderr[-2000:]

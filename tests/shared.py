@@ -104,13 +104,18 @@ PYSATSI = "pysatsi"
 #: names its Python.
 SEISMOSTATS = "seismostats"
 
+#: The oracle name of bruces, the reference of declustering by windows and
+#: nearest neighbours: ``SEIS_BRUCES_PYTHON`` names its Python.
+BRUCES = "bruces"
+
 
 def requires_reference(*names: str):
     """Mark a test that compares with the named oracles: reference programs
     (:data:`seis.test.reference._programs.PROGRAMS`, built by
     ``scripts/build_reference.sh`` and found through ``SEIS_BIN_DIR``),
     :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES`, :data:`ISOLA_EXAMPLE`,
-    :data:`SEISDVV`, :data:`TAUP_JAVA`, :data:`PYSATSI` or :data:`SEISMOSTATS`.
+    :data:`SEISDVV`, :data:`TAUP_JAVA`, :data:`PYSATSI`, :data:`SEISMOSTATS` or
+    :data:`BRUCES`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
     them unless pytest runs with ``--oracle``, and then refuses to run when
@@ -119,7 +124,8 @@ def requires_reference(*names: str):
     known = (
         set(PROGRAMS)
         | set(ORACLE_PACKAGES)
-        | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA, PYSATSI, SEISMOSTATS}
+        | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA, PYSATSI}
+        | {SEISMOSTATS, BRUCES}
     )
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
@@ -224,14 +230,18 @@ def missing_oracles(names) -> list[str]:
                 f"pySATSI is missing: set {sh.PYSATSI_VARIABLE} to the Python of an "
                 f"environment with pysatsi=={sh.PYSATSI_VERSION}"
             )
-    if SEISMOSTATS in names:
+    if SEISMOSTATS in names or BRUCES in names:
         import catalog_helpers
 
-        if not catalog_helpers.have_seismostats():
-            problems.append(
-                f"SeismoStats is missing: set {catalog_helpers.SEISMOSTATS_VARIABLE} "
-                "to the Python of an environment with seismostats==1.0.1"
-            )
+        for name, variable, package in (
+            (SEISMOSTATS, catalog_helpers.SEISMOSTATS_VARIABLE, "seismostats==1.0.1"),
+            (BRUCES, catalog_helpers.BRUCES_VARIABLE, "bruces==0.5.0 and scikit-learn"),
+        ):
+            if name in names and not catalog_helpers.have_python(variable):
+                problems.append(
+                    f"{name} is missing: set {variable} to the Python of an "
+                    f"environment with {package}"
+                )
     return problems
 
 

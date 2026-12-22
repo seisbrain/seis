@@ -24,3 +24,10 @@ path = "fuzz_targets/magnitude.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "decluster"
+path = "fuzz_targets/decluster.rs"
+test = false
+doc = false
+bench = false

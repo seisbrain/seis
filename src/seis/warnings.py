@@ -337,8 +337,12 @@ class IllConditionedWarning(QualityWarning):
 
 
 class PoorFitWarning(QualityWarning):
-    """Moment tensors whose variance reduction is below
-    ``min_variance_reduction``."""
+    """
+    Moment tensors whose variance reduction is below
+    ``min_variance_reduction``, or a fitted threshold of
+    `seis.catalog.decluster_nearest_neighbors()` that may mean nothing, as
+    the distances do not form two groups.
+    """
 
 
 class PickUncertaintyWarning(QualityWarning):

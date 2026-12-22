@@ -20,6 +20,8 @@ uv pip install --python /tmp/seis-wheel target/wheels/seis-*.whl
 /tmp/seis-wheel/bin/seis test
 ```
 
+A release build leaves out the names of its functions, which makes the extension smaller; a panic still gives its file and line. For names in a backtrace or a profiler, build with `CARGO_PROFILE_RELEASE_STRIP=none`.
+
 The wheel needs no compiler and no system libraries: the Rust dependencies are pure Rust, and the original programs in `vendor/` are never built into it.
 
 ## Build the documentation

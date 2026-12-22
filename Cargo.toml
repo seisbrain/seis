@@ -56,3 +56,5 @@ quick-xml = "0.42"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+# The names of the functions are a sixth of the extension; a panic's file and line stay.
+strip = "symbols"

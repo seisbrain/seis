@@ -10,7 +10,7 @@ A task namespace holds its program subpackages and the code they share (such as 
 
 ## Layout
 
-- `crates/seis-core`: shared Rust code (geometry, neighbor search, deterministic RNG).
+- `crates/seis-core`: shared Rust code (geometry, moment tensors, neighbor search, deterministic RNG).
 - `crates/seis-check`: the checks on user input, with one error (`CheckError`) and one message form, `<name>[<row>]: <rule>, got <value>`. It depends on thiserror only.
 - `crates/seis-eikonal`: the first-arrival travel-time solvers on grids (Podvin-Lecomte and fast marching) that `seis-nonlinloc` and `seis-octo` use.
 - `crates/seis-xml`: the XML reader, its errors and the conversions of text as Python makes them that `seis-stationxml` and `seis-quakeml` use.

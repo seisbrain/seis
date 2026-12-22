@@ -30,6 +30,8 @@
 //! upward force; ZHF and RHF to a unit force along R and THF to a unit
 //! force along T.
 
+use seis_core::tensor::ned;
+
 /// The component names, in slot order.
 pub const COMPONENTS: [&str; N_SLOTS] = [
     "ZSS", "RSS", "TSS", "ZDS", "RDS", "TDS", "ZDD", "RDD", "ZEX", "REX", "ZVF", "RVF", "ZHF",
@@ -59,8 +61,8 @@ pub fn slot(name: &str) -> Option<usize> {
 /// ``[Mrr, Mtt, Mpp, Mrt, Mrp, Mtp]`` (r up, t south, p east), as a
 /// [`Tensor`] in x = north, y = east, z = down.
 pub fn from_rtp(m: &[f64; 6]) -> Tensor {
-    let [rr, tt, pp, rt, rp, tp] = *m;
-    [tt, pp, rr, -tp, rt, -rp]
+    let [[xx, xy, xz], [_, yy, yz], [.., zz]] = ned(m);
+    [xx, yy, zz, xy, xz, yz]
 }
 
 /// The slot weights of a moment tensor seen at `azimuth` (degrees).

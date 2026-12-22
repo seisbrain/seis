@@ -1566,7 +1566,6 @@ dependencies = [
  "proptest",
  "rayon",
  "seis-core",
- "seis-source",
  "seis-waveform",
  "thiserror",
 ]
@@ -1738,7 +1737,6 @@ dependencies = [
  "rayon",
  "seis-check",
  "seis-core",
- "seis-source",
  "thiserror",
 ]
 
@@ -1748,7 +1746,6 @@ version = "0.0.1"
 dependencies = [
  "approx",
  "libm",
- "nalgebra",
  "ndarray",
  "proptest",
  "rayon",

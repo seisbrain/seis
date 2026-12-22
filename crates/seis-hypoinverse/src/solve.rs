@@ -1,6 +1,8 @@
 //! Singular value decomposition and the inversion step (`hysol.for`,
 //! `hysvd.f`).
 
+use seis_core::geom::trend_plunge;
+
 /// Thin SVD `A = U S V^T` of an `m x n` matrix (`m >= n`, `n <= 4`), stored
 /// as rows of 4 (columns from `n` on are ignored).
 pub(crate) struct Svd {
@@ -116,30 +118,6 @@ pub(crate) struct SolveParams {
 
 /// Invert the weighted derivative matrix `a` (`m x n`) for the adjustment
 /// that best fits the weighted residuals `rhs`.
-/// The azimuth (degrees clockwise from north, in [0, 360)) and dip (degrees
-/// down from the horizontal, in [0, 90]) of an error-ellipsoid axis with
-/// north, east and down components `vn`, `ve`, `vz`: turned to point down;
-/// a vertical axis has azimuth 0. The original (`hysol.for`) can give 360.
-fn axis_direction(vn: f64, ve: f64, vz: f64) -> (f64, f64) {
-    let horiz = (vn * vn + ve * ve).sqrt();
-    if horiz == 0.0 {
-        return (0.0, 90.0);
-    }
-    let mut az = ve.atan2(vn).to_degrees();
-    let mut dip = vz.atan2(horiz).to_degrees();
-    if dip < 0.0 {
-        dip = -dip;
-        az += 180.0;
-    }
-    if az < 0.0 {
-        az += 360.0;
-    }
-    if az >= 360.0 {
-        az -= 360.0;
-    }
-    (az, dip)
-}
-
 pub(crate) fn hysol(a: &[[f64; 4]], rhs: &[f64], n: usize, p: &SolveParams) -> Step {
     let dec = svd(a, n);
     let mut singular_values = [0.0; 4];
@@ -205,7 +183,8 @@ pub(crate) fn hysol(a: &[[f64; 4]], rhs: &[f64], n: usize, p: &SolveParams) -> S
         errors.axis_length[k] = len;
         errors.erh = errors.erh.max(len * horiz);
         errors.erz = errors.erz.max(len * vz.abs());
-        (errors.axis_azimuth[k], errors.axis_dip[k]) = axis_direction(vn, ve, vz);
+        // (The original can give an azimuth of 360.)
+        (errors.axis_azimuth[k], errors.axis_dip[k]) = trend_plunge(&[vn, ve, vz]);
     }
     errors.erh = errors.erh.min(99.0);
     errors.erz = errors.erz.min(99.0);
@@ -270,18 +249,6 @@ mod tests {
         assert!((d.s[0] - 14f64.sqrt()).abs() < 1e-12);
         assert_eq!(d.s[1], 0.0);
         assert!(d.u.iter().all(|row| row[1] == 0.0));
-    }
-
-    #[test]
-    fn axis_directions() {
-        assert_eq!(axis_direction(0.0, 0.0, 1.0), (0.0, 90.0));
-        assert_eq!(axis_direction(1.0, 0.0, 0.0), (0.0, 0.0));
-        assert_eq!(axis_direction(0.0, 1.0, 1.0), (90.0, 45.0));
-        // An upward axis turned down: due south up is due north down, 0
-        // rather than the original's 360.
-        assert_eq!(axis_direction(-1.0, 0.0, -1.0), (0.0, 45.0));
-        assert_eq!(axis_direction(0.0, -1.0, -1.0), (90.0, 45.0));
-        assert_eq!(axis_direction(0.0, -1.0, 0.0), (270.0, 0.0));
     }
 
     #[test]

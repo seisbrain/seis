@@ -38,7 +38,7 @@ The Benchmarks pages draw from the timings in `docs/benchmarks/data`; building n
 | Path | What it holds |
 |---|---|
 | `crates/seis-<program>` | the Rust rewrite of one program (`seis-hash`, `seis-hypoinverse`, ...) or one shared task (`seis-waveform`, `seis-xcorr`, `seis-response`); no Python types |
-| `crates/seis-core` | Rust shared by the crates: geometry, the search for neighbors, the deterministic random numbers, the switches |
+| `crates/seis-core` | Rust shared by the crates: geometry, moment tensors, the search for neighbors, the deterministic random numbers, the switches |
 | `crates/seis-check` | the checks on user input shared by the crates, with one error and one message form |
 | `crates/seis-eikonal` | the travel-time solvers on grids that NonLinLoc and Octo use |
 | `crates/seis-xml` | the XML reader under the StationXML and QuakeML readers |

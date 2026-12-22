@@ -96,6 +96,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyCapsule, PyCapsuleMethods, PyDict};
 use rayon::prelude::*;
+use seis_core::tensor::tensor_from_plane;
 use seis_core::{geo, geom, time};
 
 /// Rows of the element-wise functions of this module (outputs are
@@ -1393,38 +1394,39 @@ macro_rules! functions {
 }
 pub(crate) use functions;
 
+/// `f` of each row of arrays of one length, in parallel.
+fn by_row<const N: usize, T: Send>(
+    py: Python<'_>,
+    inputs: [(&str, &PyReadonlyArray1<'_, f64>); N],
+    f: impl Fn([f64; N]) -> T + Send + Sync,
+) -> PyResult<Vec<T>> {
+    let views = inputs
+        .iter()
+        .map(|(name, array)| view(*array, name))
+        .collect::<PyResult<Vec<_>>>()?;
+    let lens: [(&str, usize); N] = std::array::from_fn(|k| (inputs[k].0, views[k].len()));
+    let n = same_len(&lens, MAX_ROWS)?;
+    detach(py, || {
+        (0..n)
+            .into_par_iter()
+            .map(|i| f(std::array::from_fn(|k| views[k][i])))
+            .collect()
+    })
+}
+
 /// Strike, dip and rake of the auxiliary planes of mechanisms.
 #[pyfunction]
-#[allow(clippy::type_complexity)]
 fn auxiliary_plane<'py>(
     py: Python<'py>,
     strike: PyReadonlyArray1<'py, f64>,
     dip: PyReadonlyArray1<'py, f64>,
     rake: PyReadonlyArray1<'py, f64>,
-) -> PyResult<(
-    Bound<'py, PyArray1<f64>>,
-    Bound<'py, PyArray1<f64>>,
-    Bound<'py, PyArray1<f64>>,
-)> {
-    let (s, d, r) = (
-        view(&strike, "strike")?,
-        view(&dip, "dip")?,
-        view(&rake, "rake")?,
-    );
-    let n = same_len(
-        &[("strike", s.len()), ("dip", d.len()), ("rake", r.len())],
-        MAX_ROWS,
-    )?;
-    let (a, (b, c)): (Vec<f64>, (Vec<f64>, Vec<f64>)) = detach(py, || {
-        (0..n)
-            .into_par_iter()
-            .map(|i| {
-                let (a, b, c) = geom::auxiliary_plane(s[i], d[i], r[i]);
-                (a, (b, c))
-            })
-            .unzip()
-    })?;
-    Ok((a.into_pyarray(py), b.into_pyarray(py), c.into_pyarray(py)))
+) -> PyResult<[Bound<'py, PyArray1<f64>>; 3]> {
+    let inputs = [("strike", &strike), ("dip", &dip), ("rake", &rake)];
+    let planes = by_row(py, inputs, |[s, d, r]| geom::auxiliary_plane(s, d, r))?;
+    let column =
+        |f: fn(&(f64, f64, f64)) -> f64| planes.iter().map(f).collect::<Vec<_>>().into_pyarray(py);
+    Ok([column(|p| p.0), column(|p| p.1), column(|p| p.2)])
 }
 
 /// The T, P and N axes of mechanisms (``seis_core::geom::principal_axes``):
@@ -1437,33 +1439,39 @@ fn principal_axes<'py>(
     dip: PyReadonlyArray1<'py, f64>,
     rake: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let (s, d, r) = (
-        view(&strike, "strike")?,
-        view(&dip, "dip")?,
-        view(&rake, "rake")?,
-    );
-    let n = same_len(
-        &[("strike", s.len()), ("dip", d.len()), ("rake", r.len())],
-        MAX_ROWS,
-    )?;
-    let axes: Vec<[f64; 6]> = detach(py, || {
-        (0..n)
-            .into_par_iter()
-            .map(|i| {
-                let [t, p, b] = geom::principal_axes(s[i], d[i], r[i]);
-                [t.0, t.1, p.0, p.1, b.0, b.1]
-            })
-            .collect()
+    let inputs = [("strike", &strike), ("dip", &dip), ("rake", &rake)];
+    let axes = by_row(py, inputs, |[s, d, r]| {
+        let [t, p, b] = geom::principal_axes(s, d, r);
+        [t.0, t.1, p.0, p.1, b.0, b.1]
     })?;
-    let out = Array2::from_shape_vec((n, 6), axes.into_flattened()).map_err(value_error)?;
-    Ok(out.into_pyarray(py))
+    Ok(Array2::from(axes).into_pyarray(py))
+}
+
+/// The moment tensors of double couples of seismic moment ``m0`` (N·m;
+/// ``seis_core::tensor::tensor_from_plane``): an (n, 6) array of ``Mrr``,
+/// ``Mtt``, ``Mpp``, ``Mrt``, ``Mrp`` and ``Mtp`` (N·m).
+#[pyfunction]
+fn double_couples<'py>(
+    py: Python<'py>,
+    strike: PyReadonlyArray1<'py, f64>,
+    dip: PyReadonlyArray1<'py, f64>,
+    rake: PyReadonlyArray1<'py, f64>,
+    m0: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let inputs = [
+        ("strike", &strike),
+        ("dip", &dip),
+        ("rake", &rake),
+        ("m0", &m0),
+    ];
+    let tensors = by_row(py, inputs, |[s, d, r, m]| tensor_from_plane(s, d, r, m))?;
+    Ok(Array2::from(tensors).into_pyarray(py))
 }
 
 /// Kagan angles (degrees) between mechanisms 1 and 2, row by row
 /// (``seis_core::geom::kagan_angle``): six arrays of one length (strike,
 /// dip and rake of each), NaN where an angle is not finite.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 fn kagan_angle<'py>(
     py: Python<'py>,
     strike_1: PyReadonlyArray1<'py, f64>,
@@ -1473,22 +1481,18 @@ fn kagan_angle<'py>(
     dip_2: PyReadonlyArray1<'py, f64>,
     rake_2: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let names = ["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"];
-    let arrays = [&strike_1, &dip_1, &rake_1, &strike_2, &dip_2, &rake_2];
-    let v = arrays
-        .iter()
-        .zip(names)
-        .map(|(a, name)| view(a, name))
-        .collect::<PyResult<Vec<_>>>()?;
-    let lens: Vec<(&str, usize)> = names.iter().zip(&v).map(|(k, a)| (*k, a.len())).collect();
-    let n = same_len(&lens, MAX_ROWS)?;
-    let out: Vec<f64> = detach(py, || {
-        (0..n)
-            .into_par_iter()
-            .map(|i| geom::kagan_angle((v[0][i], v[1][i], v[2][i]), (v[3][i], v[4][i], v[5][i])))
-            .collect()
+    let inputs = [
+        ("strike_1", &strike_1),
+        ("dip_1", &dip_1),
+        ("rake_1", &rake_1),
+        ("strike_2", &strike_2),
+        ("dip_2", &dip_2),
+        ("rake_2", &rake_2),
+    ];
+    let angles = by_row(py, inputs, |[s1, d1, r1, s2, d2, r2]| {
+        geom::kagan_angle((s1, d1, r1), (s2, d2, r2))
     })?;
-    Ok(out.into_pyarray(py))
+    Ok(angles.into_pyarray(py))
 }
 
 /// Distances (m), azimuths and back azimuths (degrees) on the WGS84
@@ -1878,6 +1882,7 @@ mod testing {
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(auxiliary_plane, m)?)?;
     m.add_function(wrap_pyfunction!(principal_axes, m)?)?;
+    m.add_function(wrap_pyfunction!(double_couples, m)?)?;
     m.add_function(wrap_pyfunction!(kagan_angle, m)?)?;
     m.add_function(wrap_pyfunction!(wgs84_inverse, m)?)?;
     m.add_function(wrap_pyfunction!(_data_address, m)?)?;

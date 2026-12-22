@@ -821,7 +821,8 @@ def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
     those of the best double couple, from the eigenvectors of the T (the
     largest eigenvalue), P (the smallest) and N axes (Aki & Richards, 2002):
     plane 1 has the normal $(t + p)/\sqrt{2}$ and the slip
-    $(t - p)/\sqrt{2}$. Tensors run in parallel in Rust.
+    $(t - p)/\sqrt{2}$, where both axes point down, so it does not dip more
+    than plane 2. Tensors run in parallel in Rust.
 
     Examples
     --------

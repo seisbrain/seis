@@ -9,7 +9,7 @@
 use rayon::prelude::*;
 use seis_check::{Result, all_finite, each, positive, require, require_len, within};
 use seis_core::geo::{unit_vector, wrap360};
-use seis_core::geom::{Vec3, cross, dot, norm, symmetric_eigen3};
+use seis_core::geom::{Vec3, cross, dot, mean_axis, norm, symmetric_eigen3};
 use seis_core::neighbors::PointGrid;
 use seis_core::rng::Rng;
 
@@ -228,19 +228,7 @@ impl Search<'_> {
 /// `level` percent of the normals, and the median planarity.
 fn mean_plane(found: &[[f64; 4]], local: &[Vec3; 3], level: f64) -> [f64; 4] {
     let normals = || found.iter().map(|&[x, y, z, _]| [x, y, z]);
-    // A normal and its opposite are of one plane, so the mean is the main axis
-    // of their orientation tensor.
-    let mut tensor = [[0.0; 3]; 3];
-    for x in normals() {
-        for a in 0..3 {
-            for b in 0..3 {
-                tensor[a][b] += x[a] * x[b];
-            }
-        }
-    }
-    let (values, vectors) = symmetric_eigen3(tensor);
-    let main = (1..3).fold(0, |best, k| if values[k] > values[best] { k } else { best });
-    let axis = [0, 1, 2].map(|k| vectors[k][main]);
+    let axis = mean_axis(normals());
     let mut angles: Vec<f64> = normals()
         .map(|x| norm(&cross(&x, &axis)).atan2(dot(&x, &axis).abs()))
         .collect();

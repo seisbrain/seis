@@ -1,6 +1,6 @@
-//! Moment tensors: the scalar moment, the moment magnitude, the isotropic,
-//! CLVD and double-couple parts, the nodal planes and the principal axes,
-//! and the tensor of a double couple.
+//! Moment tensors: the scalar moment, the isotropic, CLVD and double-couple
+//! parts, the nodal planes and the principal axes, and the tensor of a
+//! double couple.
 //!
 //! A tensor is six values in QuakeML's order `Mrr, Mtt, Mpp, Mrt, Mrp, Mtp`
 //! (N·m; r up, t south, p east). The computations run in Aki & Richards'
@@ -21,23 +21,13 @@
 //!   from the horizontal) and its eigenvalue (N·m) as its length.
 //! * The nodal planes are those of the double couple of the T and P axes
 //!   (Aki & Richards, 2002, eqs. 4.83-4.84): normals and slip vectors
-//!   `(t + p)/sqrt 2` and `(t - p)/sqrt 2`.
+//!   `(t + p)/sqrt 2` and `(t - p)/sqrt 2`. Both axes point down, so the
+//!   first plane does not dip more than the second, whatever signs the
+//!   eigenvectors have.
 
-use nalgebra::{Matrix3, SymmetricEigen, Vector3};
+use std::f64::consts::FRAC_1_SQRT_2;
 
-/// The moment magnitude of a scalar moment (N·m), as [`crate::model`].
-pub use crate::model::moment_magnitude;
-
-/// One nodal plane: strike, dip, rake (degrees, Aki & Richards).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Plane {
-    /// Degrees clockwise from north, in [0, 360).
-    pub strike: f64,
-    /// Degrees from the horizontal, in [0, 90].
-    pub dip: f64,
-    /// Degrees, in (-180, 180].
-    pub rake: f64,
-}
+use crate::geom::{sdr_to_vectors, symmetric_eigen3, trend_plunge, vectors_to_sdr};
 
 /// One principal axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,39 +45,25 @@ pub struct Axis {
 pub struct Decomposition {
     /// Silver & Jordan's scalar moment (N·m).
     pub scalar_moment: f64,
-    /// `(2/3)(log10 M0 - 9.1)`.
-    pub moment_magnitude: f64,
     /// The signed isotropic fraction.
     pub iso: f64,
     /// The signed CLVD fraction.
     pub clvd: f64,
     /// The double-couple fraction (0 to 1).
     pub double_couple: f64,
-    /// The two nodal planes: the first with normal `(t + p)/sqrt 2` and
-    /// slip `(t - p)/sqrt 2`, the second with the two exchanged.
-    pub planes: [Plane; 2],
+    /// Strike, dip and rake (degrees, as [`vectors_to_sdr`]) of the two nodal
+    /// planes: the first with normal `(t + p)/sqrt 2` and slip
+    /// `(t - p)/sqrt 2`, the second with the two exchanged.
+    pub planes: [(f64, f64, f64); 2],
     /// The T, P and N axes.
     pub axes: [Axis; 3],
 }
 
 /// The 3 x 3 tensor in north, east, down of `m` (`Mrr..Mtp`).
 #[must_use]
-pub fn ned(m: &[f64; 6]) -> Matrix3<f64> {
+pub fn ned(m: &[f64; 6]) -> [[f64; 3]; 3] {
     let [rr, tt, pp, rt, rp, tp] = *m;
-    Matrix3::new(tt, -tp, rt, -tp, pp, -rp, rt, -rp, rr)
-}
-
-/// `Mrr..Mtp` of a 3 x 3 tensor in north, east, down.
-#[must_use]
-pub fn use_order(n: &Matrix3<f64>) -> [f64; 6] {
-    [
-        n[(2, 2)],
-        n[(0, 0)],
-        n[(1, 1)],
-        n[(0, 2)],
-        -n[(1, 2)],
-        -n[(0, 1)],
-    ]
+    [[tt, -tp, rt], [-tp, pp, -rp], [rt, -rp, rr]]
 }
 
 /// Silver & Jordan's (1982) scalar moment `sqrt(sum_ij Mij^2 / 2)` (N·m).
@@ -100,102 +76,34 @@ pub fn scalar_moment(m: &[f64; 6]) -> f64 {
 }
 
 /// The tensor (`Mrr..Mtp`, N·m) of a double couple of scalar moment `m0`
-/// (N·m) on the plane `strike`, `dip`, `rake` (degrees; Aki & Richards,
-/// 2002, box 4.4).
+/// (N·m) on the plane `strike`, `dip`, `rake` (degrees): `m0 (n s + s n)` of
+/// its normal `n` and slip `s` (Aki & Richards, 2002, box 4.4).
 #[must_use]
 pub fn tensor_from_plane(strike: f64, dip: f64, rake: f64, m0: f64) -> [f64; 6] {
-    let (s, d, r) = (strike.to_radians(), dip.to_radians(), rake.to_radians());
-    let (ss, cs) = s.sin_cos();
-    let (sd, cd) = d.sin_cos();
-    let (sr, cr) = r.sin_cos();
-    let (s2s, c2s) = (2.0 * s).sin_cos();
-    let (s2d, c2d) = (2.0 * d).sin_cos();
-    let xx = -(sd * cr * s2s + s2d * sr * ss * ss);
-    let xy = sd * cr * c2s + 0.5 * s2d * sr * s2s;
-    let xz = -(cd * cr * cs + c2d * sr * ss);
-    let yy = sd * cr * s2s - s2d * sr * cs * cs;
-    let yz = -(cd * cr * ss - c2d * sr * cs);
-    let zz = s2d * sr;
-    [zz, xx, yy, xz, -yz, -xy].map(|v| v * m0)
-}
-
-/// Degrees in [0, 360).
-fn wrap360(a: f64) -> f64 {
-    let w = a.rem_euclid(360.0);
-    if w >= 360.0 { 0.0 } else { w }
-}
-
-/// The axis of a unit vector in north, east, down, pointing down.
-fn axis(v: &Vector3<f64>, length: f64) -> Axis {
-    let v = if v[2] < 0.0 { -v } else { *v };
-    let plunge = v[2].clamp(-1.0, 1.0).asin().to_degrees();
-    let azimuth = if v[0].hypot(v[1]) > 1e-12 {
-        wrap360(v[1].atan2(v[0]).to_degrees())
-    } else {
-        0.0
-    };
-    Axis {
-        azimuth,
-        plunge,
-        length,
-    }
-}
-
-/// The plane of unit normal `n` and unit slip `u` (north, east, down).
-fn plane(n: &Vector3<f64>, u: &Vector3<f64>) -> Plane {
-    // Aki & Richards' normal points up (into the hanging wall).
-    let (n, u) = if n[2] > 0.0 { (-n, -u) } else { (*n, *u) };
-    let dip = (-n[2]).clamp(-1.0, 1.0).acos().to_degrees();
-    let horizontal = n[0].hypot(n[1]);
-    let strike_rad = if horizontal > 1e-12 {
-        (-n[0]).atan2(n[1])
-    } else {
-        // A horizontal plane: strike along the slip.
-        u[1].atan2(u[0])
-    };
-    let (sphi, cphi) = strike_rad.sin_cos();
-    let (sd, cd) = dip.to_radians().sin_cos();
-    let along = u[0] * cphi + u[1] * sphi;
-    // sin(rake) from the vertical slip, or the horizontal across-strike
-    // slip on a steep or shallow plane respectively.
-    let sin_rake = if sd >= cd {
-        -u[2] / sd
-    } else {
-        (u[0] * sphi - u[1] * cphi) / cd
-    };
-    let mut rake = sin_rake.atan2(along).to_degrees();
-    if rake <= -180.0 {
-        rake += 360.0;
-    }
-    Plane {
-        strike: wrap360(strike_rad.to_degrees()),
-        dip,
-        rake,
-    }
+    let (n, s) = sdr_to_vectors(strike, dip, rake);
+    let m = |i: usize, j: usize| m0 * (n[i] * s[j] + n[j] * s[i]);
+    [m(2, 2), m(0, 0), m(1, 1), m(0, 2), -m(1, 2), -m(0, 1)]
 }
 
 /// The decomposition of `m` (`Mrr..Mtp`, N·m); `None` if a value is not
 /// finite or the tensor is zero.
 #[must_use]
 pub fn decompose(m: &[f64; 6]) -> Option<Decomposition> {
-    if !m.iter().all(|v| v.is_finite()) {
-        return None;
-    }
     let m0 = scalar_moment(m);
     if !(m0 > 0.0 && m0.is_finite()) {
         return None;
     }
     // scaled for the eigen solver, unscaled for the lengths
-    let eig = SymmetricEigen::new(ned(m) / m0);
-    let mut order = [0usize, 1, 2];
-    order.sort_by(|&a, &b| eig.eigenvalues[a].total_cmp(&eig.eigenvalues[b]));
-    let [ip, in_, it] = order;
-    let lam = |i: usize| eig.eigenvalues[i] * m0;
-    let vec = |i: usize| eig.eigenvectors.column(i).into_owned();
-    let (t, p, nn) = (vec(it), vec(ip), vec(in_));
-    let axes = [axis(&t, lam(it)), axis(&p, lam(ip)), axis(&nn, lam(in_))];
-    let iso_value = (lam(0) + lam(1) + lam(2)) / 3.0;
-    let mut dev = [lam(0) - iso_value, lam(1) - iso_value, lam(2) - iso_value];
+    let (values, vectors) = symmetric_eigen3(ned(&m.map(|v| v / m0)));
+    let lam = values.map(|v| v * m0);
+    let mut parts = [0, 1, 2].map(|k| {
+        let down = if vectors[2][k] < 0.0 { -1.0 } else { 1.0 };
+        (lam[k], vectors.map(|row| down * row[k]))
+    });
+    parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let [p, n, t] = parts;
+    let iso_value = lam.iter().sum::<f64>() / 3.0;
+    let mut dev = lam.map(|v| v - iso_value);
     dev.sort_by(|a, b| a.abs().total_cmp(&b.abs()));
     let (dmin, dmax) = (dev[0], dev[2].abs());
     let eps = if dmax > 0.0 { -dmin / dmax } else { 0.0 };
@@ -203,17 +111,25 @@ pub fn decompose(m: &[f64; 6]) -> Option<Decomposition> {
     let iso = iso_value / (iso_value.abs() + dmax);
     let clvd = 2.0 * eps * (1.0 - iso.abs());
     let double_couple = (1.0 - iso.abs() - clvd.abs()).max(0.0);
-    let s = std::f64::consts::FRAC_1_SQRT_2;
-    let normal = (t + p) * s;
-    let slip = (t - p) * s;
+    let [normal, slip] =
+        [1.0, -1.0].map(|sign| [0, 1, 2].map(|i| (t.1[i] + sign * p.1[i]) * FRAC_1_SQRT_2));
     Some(Decomposition {
         scalar_moment: m0,
-        moment_magnitude: moment_magnitude(m0),
         iso,
         clvd,
         double_couple,
-        planes: [plane(&normal, &slip), plane(&slip, &normal)],
-        axes,
+        planes: [
+            vectors_to_sdr(&normal, &slip),
+            vectors_to_sdr(&slip, &normal),
+        ],
+        axes: [t, p, n].map(|(length, v)| {
+            let (azimuth, plunge) = trend_plunge(&v);
+            Axis {
+                azimuth,
+                plunge,
+                length,
+            }
+        }),
     })
 }
 
@@ -223,10 +139,10 @@ mod tests {
     use approx::assert_abs_diff_eq;
     use proptest::prelude::*;
 
-    fn same_plane(a: Plane, b: Plane) -> bool {
-        let ds = (a.strike - b.strike + 540.0).rem_euclid(360.0) - 180.0;
-        let dr = (a.rake - b.rake + 540.0).rem_euclid(360.0) - 180.0;
-        ds.abs() < 1e-6 && (a.dip - b.dip).abs() < 1e-6 && dr.abs() < 1e-6
+    fn same_plane(a: (f64, f64, f64), b: (f64, f64, f64)) -> bool {
+        let ds = (a.0 - b.0 + 540.0).rem_euclid(360.0) - 180.0;
+        let dr = (a.2 - b.2 + 540.0).rem_euclid(360.0) - 180.0;
+        ds.abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6 && dr.abs() < 1e-6
     }
 
     #[test]
@@ -237,16 +153,8 @@ mod tests {
         assert_abs_diff_eq!(d.double_couple, 1.0, epsilon = 1e-12);
         assert_abs_diff_eq!(d.iso, 0.0, epsilon = 1e-12);
         assert_abs_diff_eq!(d.clvd, 0.0, epsilon = 1e-9);
-        let want = Plane {
-            strike: 30.0,
-            dip: 60.0,
-            rake: 90.0,
-        };
-        let other = Plane {
-            strike: 210.0,
-            dip: 30.0,
-            rake: 90.0,
-        };
+        let want = (30.0, 60.0, 90.0);
+        let other = (210.0, 30.0, 90.0);
         assert!(d.planes.iter().any(|p| same_plane(*p, want)), "{d:?}");
         assert!(d.planes.iter().any(|p| same_plane(*p, other)), "{d:?}");
         // a thrust on a 60 degree plane: T and P 45 degrees from it in the
@@ -258,7 +166,6 @@ mod tests {
         assert_abs_diff_eq!(across(d.axes[1].azimuth), 0.0, epsilon = 1e-6);
         assert_abs_diff_eq!(d.axes[0].length, 1e16, epsilon = 1e3);
         assert_abs_diff_eq!(d.axes[1].length, -1e16, epsilon = 1e3);
-        assert_abs_diff_eq!(d.moment_magnitude, (16.0 - 9.1) / 1.5, epsilon = 1e-12);
     }
 
     #[test]
@@ -281,11 +188,11 @@ mod tests {
         // a vertical dip-slip: one plane vertical, the other horizontal
         let m = tensor_from_plane(0.0, 90.0, 90.0, 1.0);
         let d = decompose(&m).unwrap();
-        assert!(d.planes.iter().any(|p| p.dip.abs() < 1e-6), "{d:?}");
+        assert!(d.planes.iter().any(|p| p.1.abs() < 1e-6), "{d:?}");
         let back: Vec<[f64; 6]> = d
             .planes
             .iter()
-            .map(|p| tensor_from_plane(p.strike, p.dip, p.rake, 1.0))
+            .map(|p| tensor_from_plane(p.0, p.1, p.2, 1.0))
             .collect();
         for b in back {
             for (x, y) in b.iter().zip(&m) {
@@ -301,13 +208,6 @@ mod tests {
         assert!(decompose(&[f64::INFINITY, 0.0, 0.0, 0.0, 0.0, 0.0]).is_none());
     }
 
-    #[test]
-    fn ned_round_trip() {
-        let m = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-        assert_eq!(use_order(&ned(&m)), m);
-        assert_eq!(wrap360(-1e-20), 0.0);
-    }
-
     proptest! {
         #[test]
         fn double_couple_round_trip(
@@ -319,14 +219,15 @@ mod tests {
             prop_assert!((d.scalar_moment / m0 - 1.0).abs() < 1e-9);
             prop_assert!((d.double_couple - 1.0).abs() < 1e-6);
             for p in d.planes {
-                let back = tensor_from_plane(p.strike, p.dip, p.rake, m0);
+                let back = tensor_from_plane(p.0, p.1, p.2, m0);
                 for (x, y) in back.iter().zip(&m) {
                     prop_assert!((x - y).abs() < 1e-7 * m0);
                 }
-                prop_assert!((0.0..360.0).contains(&p.strike));
-                prop_assert!((0.0..=90.0).contains(&p.dip));
-                prop_assert!(p.rake > -180.0 && p.rake <= 180.0);
+                prop_assert!((0.0..360.0).contains(&p.0));
+                prop_assert!((0.0..=90.0).contains(&p.1));
+                prop_assert!(p.2 > -180.0 && p.2 <= 180.0);
             }
+            prop_assert!(d.planes[0].1 <= d.planes[1].1 + 1e-9);
         }
 
         #[test]

@@ -1,0 +1,204 @@
+"""Functions of waveforms compute a patch that waits once, however many
+channels and stretches of it they read one after the other."""
+
+from __future__ import annotations
+
+import inspect
+import re
+import sys
+import types
+import warnings
+from collections.abc import Callable
+from functools import cache, partial
+from typing import Any
+
+import isola_helpers
+import numpy as np
+import obspy
+import pytest
+from ml_helpers import synthetic_entry
+from shared import doc_sections, documented_objects
+
+import seis
+from seis import examples, source
+from seis.core import _lanes
+from seis.core import tables as T
+from seis.pick import _registry
+from seis.pick import weights as W
+
+
+@cache
+def events() -> examples.SourceExample:
+    """Two events at three stations of three channels."""
+    return examples.make_source(n_events=2, n_stations=3)
+
+
+def picks():
+    return T.to_tables(events().catalog).picks
+
+
+class Model:
+    """What seis calls of a SeisBench model."""
+
+    def annotate(self, stream, **kwargs):
+        return obspy.Stream()
+
+    def classify(self, stream, **kwargs):
+        return types.SimpleNamespace(creator="PhaseNet", picks=[], detections=[])
+
+
+def together(spool: seis.Spool) -> list[seis.Patch]:
+    """The records of each start in one patch."""
+    lanes, made = _lanes.lanes(spool), []
+    for start in np.unique(lanes.start):
+        of = np.flatnonzero(lanes.start == start)
+        patch = seis.Patch.from_timeseries(
+            np.stack([lanes.samples(k) for k in of]),
+            start=start.astype("datetime64[ns]"),
+            step=1 / lanes.rate[of[0]],
+            units=spool[0].attrs.get("data_units"),
+            channel=[lanes.ids[k] for k in of],
+        )
+        made.append(patch)
+    return made
+
+
+def records() -> list:
+    return together(events().waveforms)
+
+
+def pair() -> list:
+    reference, current = examples.make_dvv_pair([0.001, 0.002])
+    return [reference, *current]
+
+
+def displacements() -> list:
+    return together(source.wood_anderson(events().waveforms))
+
+
+def regional() -> list:
+    return together(seis.spool(isola_helpers.dataset().stream))
+
+
+def of_records(*args, **options) -> tuple:
+    return records, lambda f, spool: f(spool, *args, **options)
+
+
+def of_pair(**options) -> tuple:
+    return pair, lambda f, spool: f(spool[0], spool[1:], **options)
+
+
+def with_picks(**options) -> tuple:
+    return records, lambda f, spool: f(spool, picks(), **options)
+
+
+NETWORK = {"weights": "synthetic"}
+LAGS = {"lag_window": (10.0, 60.0)}
+BAND = {**LAGS, "freqmin": 0.5, "freqmax": 2.0}
+
+#: The patches that each function is given, and how it is called with them.
+CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = {
+    "pick.characteristic": of_records("classic", sta=0.1, lta=1.0),
+    "pick.trigger": of_records("classic", sta=0.1, lta=1.0),
+    "pick.filterpicker": of_records(),
+    "pick.baer": of_records(),
+    "pick.ar_aic": of_records(),
+    "pick.refine": with_picks(),
+    "pick.polarity": with_picks(),
+    "pick.model_pick": of_records("phasenet", **NETWORK),
+    "pick.model_detection": of_records("eqtransformer", **NETWORK),
+    "pick.model_characteristic": of_records("phasenet", **NETWORK),
+    "pick.seisbench.pick": (records, lambda f, spool: f(Model(), spool)),
+    "pick.seisbench.characteristic": (records, lambda f, spool: f(Model(), spool)),
+    "waveform.trim_to": with_picks(pre=1.0, post=2.0),
+    "waveform.cluster": of_records(),
+    "waveform.correlation_differential_times": (
+        records,
+        lambda f, spool: f(events().catalog, spool, max_separation=1e5),
+    ),
+    "waveform.rotate": of_records("NE->RT", back_azimuth=30.0),
+    "waveform.stretching": of_pair(**BAND),
+    "waveform.mwcs": of_pair(**BAND, window_length=10.0),
+    "waveform.wcc": of_pair(**LAGS, window_length=10.0),
+    "waveform.dtw": of_pair(**LAGS),
+    "source.spectra": (records, lambda f, spool: f(events().catalog, spool)),
+    "source.wood_anderson": of_records(),
+    "source.local_magnitudes": (
+        displacements,
+        lambda f, spool: f(events().catalog, events().inventory, spool),
+    ),
+    "source.peak_ground_motion": of_records(),
+    "source.horizontal_peaks": of_records(),
+    "source.clipped_traces": of_records(),
+    "source.isola.moment_tensors": (
+        regional,
+        lambda f, spool: f(
+            isola_helpers.catalog(),
+            isola_helpers.STATIONS,
+            None,
+            spool,
+            store=isola_helpers.store(),
+            **isola_helpers.QUICK,
+        ),
+    ),
+}
+#: Functions that take waveforms and use no samples of a patch.
+OTHERS = {
+    "spool": "makes the spool, whose patches go on waiting",
+    "pick.seisbench.annotations": "takes the result of a SeisBench model",
+}
+WAVEFORMS = re.compile(r"^\w[\w, ]* : .*\b(Patch|Spool|Stream|Trace)\b", re.M)
+
+
+def functions() -> dict[str, Callable]:
+    """The documented functions with a parameter that is of waveforms."""
+    found = {}
+    for name, obj in documented_objects():
+        if inspect.isfunction(obj) and "." not in obj.__qualname__:
+            entries = "\n".join(doc_sections(obj.__doc__ or "").get("Parameters", []))
+            if WAVEFORMS.search(entries):
+                found[name] = obj
+    return found
+
+
+def test_every_function_of_waveforms_is_here():
+    """A new one goes to `CALLS`, or to `OTHERS` with the reason."""
+    assert set(functions()) == {*CALLS, *OTHERS}
+
+
+@pytest.fixture
+def networks(tmp_path, monkeypatch):
+    """Random weights of seis's models, and SeisBench installed."""
+    for model in ("phasenet", "eqtransformer"):
+        entry = synthetic_entry(model, model, tmp_path)
+        monkeypatch.setitem(_registry.WEIGHTS, (model, NETWORK["weights"]), entry)
+    monkeypatch.setattr(_registry, "URLS", (tmp_path.as_uri() + "/",))
+    monkeypatch.setenv("SEIS_CACHE", str(tmp_path / "cache"))
+    seisbench = types.SimpleNamespace(__version__="0.13.0")
+    monkeypatch.setitem(sys.modules, "seisbench", seisbench)
+    W._network.cache_clear()
+    yield
+    W._network.cache_clear()
+
+
+@pytest.mark.parametrize("name", CALLS)
+def test_a_patch_is_computed_once(name, networks, monkeypatch):
+    patches, call = CALLS[name]
+    computed, waiting = [], []
+
+    def step(place, data):
+        computed.append(place)
+        return data
+
+    for place, patch in enumerate(patches()):
+        raw, attrs = patch.set_backend("lazy")._raw, dict(patch.attrs)
+        run = partial(step, place)
+        raw = raw.computed("step", attrs, str(patch.dtype), run)
+        waiting.append(seis.Patch._of(raw))
+    # (a part is a channel, so that a patch is read in several)
+    monkeypatch.setattr(_lanes, "PART", 1000)
+    monkeypatch.setattr(_lanes, "PART_LANES", 1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        call(functions()[name], seis.Spool(waiting))
+    assert sorted(computed) == list(range(len(waiting)))

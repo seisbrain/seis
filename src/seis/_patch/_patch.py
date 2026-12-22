@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 
 import numpy as np
 
-from seis._patch import _convert, _write
+from seis._patch import _convert, _memory
 from seis._patch._coords import Coord, Coords, _named
 from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
@@ -340,7 +340,7 @@ class Patch(Processing):
         MemoryError
             If the samples take more than the free memory.
         """
-        _write.fitting([self], "parts of the patch")
+        _memory.fitting([self], "parts of the patch")
         return Patch._of(self._raw.load())
 
     def _run(self, step: _bindings.Step) -> Patch:

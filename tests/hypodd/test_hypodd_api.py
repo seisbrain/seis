@@ -1155,8 +1155,8 @@ def test_table_and_type_errors(dataset):
         (dict(solver="qr"), ValueError, "solver"),
         (dict(phases="X"), ValueError, "phases"),
         (dict(iterations=[1, 2, 3]), ValueError, "iterations"),
-        (dict(max_centroid_distance=np.inf), ValueError, "must be finite"),
-        (dict(max_azimuthal_gap=np.nan), ValueError, "MAXGAP: must be finite"),
+        (dict(max_centroid_distance=np.nan), ValueError, "DIST: must not be NaN"),
+        (dict(max_azimuthal_gap=np.nan), ValueError, "MAXGAP: must not be NaN"),
         (dict(solver="lsqr", iterations=[[1] + [0] * 8 + [-1]]), ValueError, "DAMP"),
         (dict(differential_times=pd.DataFrame()), ValueError, "missing columns"),
         (dict(differential_times=None), TypeError, "must be a DataFrame"),
@@ -1179,9 +1179,9 @@ def test_parameters_are_checked_before_the_catalog_is_read(dataset, kw, error, m
 @pytest.mark.parametrize(
     ("kw", "match"),
     [
-        (dict(max_separation=np.nan), "MAXSEP: must be finite"),
+        (dict(max_separation=np.nan), "MAXSEP: must not be NaN"),
         (dict(max_pair_station_distance=-1.0), "MAXDIST: must not be negative"),
-        (dict(max_pair_station_distance=np.inf), "must be finite"),
+        (dict(max_pair_station_distance=np.nan), "MAXDIST: must not be NaN"),
     ],
 )
 def test_pair_selection_is_checked_before_the_catalog_is_read(dataset, kw, match):
@@ -1600,7 +1600,8 @@ def test_relocate_docstrings_share_their_sections():
 
 #: Parameters documented differently where they differ: the tables (dicts
 #: of arrays or DataFrames; relocate_tables's catalog may be an events
-#: table), and solver and iterations, whose defaults or meaning depend on the
+#: table), and max_pair_station_distance (MAXDIST of ph2dt, MAXDS of
+#: hypoDD), solver and iterations, whose defaults or meaning depend on the
 #: function.
 DIFFERING = {
     "catalog",
@@ -1609,6 +1610,7 @@ DIFFERING = {
     "velocity_model",
     "catalog_dt",
     "cross_dt",
+    "max_pair_station_distance",
     "solver",
     "iterations",
 }
@@ -1637,7 +1639,7 @@ def test_shared_parameters_are_documented_alike():
             else:
                 seen[name] = (function.__name__, line, text)
     assert {"min_weight", "max_observations", "phases", "lsqr_errors"} <= shared
-    assert {"max_pair_station_distance", "max_centroid_distance"} <= shared
+    assert "max_centroid_distance" in shared
 
 
 def test_cluster_status_codes():

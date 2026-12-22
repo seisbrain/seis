@@ -164,7 +164,7 @@ def test_entries_have_descriptions():
 def test_grouped_parameters_share_their_type():
     """Parameters documented together without a type (``a, b``) all take the
     signature type of the first one in the reference, so they must have the
-    same signature type (``table_spacing, solver`` showed `solver` as
+    same signature type (``grid_spacing, solver`` showed `solver` as
     ``float | None``); document them separately otherwise."""
     group = re.compile(r"^(\w+(?:, *\*{0,2}\w+)+)\s*$")
     bad = []

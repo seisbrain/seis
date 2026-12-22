@@ -358,7 +358,7 @@ def read_clusters(path=None, *, text: str | None = None) -> pd.DataFrame:
 
 
 def _velocity_model_of(
-    text: str, name: str, datum: float, vpvs_factor: float, gradient_step: float
+    text: str, name: str, datum: float, vp_vs_ratio: float, gradient_step: float
 ) -> xr.Dataset:
     """
     A GrowClust velocity model (``fin_vzmdl``) as a 1D seis model
@@ -370,7 +370,7 @@ def _velocity_model_of(
     Depths are below ``datum`` (m above sea level: 0 for station list
     formats 0 and 1, the mean elevation of the listed stations for format
     2), and the model's depths are m below sea level. A Vs of 0 is Vp /
-    ``vpvs_factor`` (below 0.01: the square root of 3, as in GrowClust).
+    ``vp_vs_ratio`` (below 0.01: the square root of 3, as in GrowClust).
     GrowClust interpolates velocities linearly between points at different
     depths; a gradient becomes layers of at most ``gradient_step`` m, each
     at the mean velocity of its depth range, and points at different
@@ -384,9 +384,9 @@ def _velocity_model_of(
         raise ValueError(f"gradient_step must be positive, got {gradient_step}")
     if not len(depth):
         raise ValueError(f"{name}: the velocity model has no points")
-    if vpvs_factor < 0.01:  # GrowClust's default (Config::effective_vpvs)
-        vpvs_factor = np.sqrt(3.0)
-    vs = np.where(vs == 0.0, vp / vpvs_factor, vs)
+    if vp_vs_ratio < 0.01:  # GrowClust's default (Config::effective_vpvs)
+        vp_vs_ratio = np.sqrt(3.0)
+    vs = np.where(vs == 0.0, vp / vp_vs_ratio, vs)
     bad = ~np.isfinite(depth + vp + vs) | ~((vs > 0) & (vs < vp))
     if bad.any():
         raise ValueError(

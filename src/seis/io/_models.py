@@ -152,12 +152,12 @@ def _read_vzmodel(
     src: Source,
     kind: str,
     datum: float = 0.0,
-    vpvs_factor: float = 1.732,
+    vp_vs_ratio: float = 1.732,
     gradient_step: float = 250.0,
 ) -> xr.Dataset:
     from seis.locate.growclust.io import _velocity_model_of
 
-    return _velocity_model_of(src.text(), src.name, datum, vpvs_factor, gradient_step)
+    return _velocity_model_of(src.text(), src.name, datum, vp_vs_ratio, gradient_step)
 
 
 def _vzmodel_points(text: str) -> None:
@@ -465,7 +465,7 @@ FORMATS = (
         writes=(),
         read=_read_vzmodel,
         sniff=lambda src, kind: _parses(src, _vzmodel_points),
-        read_options=("datum", "vpvs_factor", "gradient_step"),
+        read_options=("datum", "vp_vs_ratio", "gradient_step"),
     ),
     Format(
         name="nonlinloc.layer",

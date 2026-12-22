@@ -575,9 +575,9 @@ def test_read_inputs_rejects_layers_above_the_surface(tmp_path):
 
 def test_write_hypodd_inp_distance_cutoffs(tmp_path):
     """WDCC and WDCT are m in seis and km in hypoDD.inp; a cutoff that is
-    not positive is off, written as hypoDD's -9 (which reads -0.009 as a
-    cutoff), and reads back as -9000 m."""
-    iterations = [[4, -9, -9, -9, -9, 1, 0.5, -9, 10000.0, 70]]
+    infinite or not positive is off, written as hypoDD's -9 (which reads
+    -0.009 as a cutoff), and reads back as infinite."""
+    iterations = [[4, 0, 0, np.inf, np.inf, 1, 0.5, np.inf, 10000.0, 70]]
     path = tmp_path / "hypoDD.inp"
     io.write_hypodd_inp(
         {}, [0.0], [5000.0], [3000.0], path, data="ct", iterations=iterations
@@ -585,9 +585,9 @@ def test_write_hypodd_inp_distance_cutoffs(tmp_path):
     row = next(line for line in path.read_text().splitlines() if line.startswith("4 "))
     assert row.split()[4] == "-9" and float(row.split()[8]) == 10.0
     back = io.read_hypodd_inp(path)["iterations"]
-    assert back[0, 4] == -9000.0 and back[0, 8] == 10000.0
+    assert back[0, 4] == np.inf and back[0, 8] == 10000.0
     iterations[0][4] = -0.5  # any value that is not positive is off
     io.write_hypodd_inp(
         {}, [0.0], [5000.0], [3000.0], path, data="ct", iterations=iterations
     )
-    assert io.read_hypodd_inp(path)["iterations"][0, 4] == -9000.0
+    assert io.read_hypodd_inp(path)["iterations"][0, 4] == np.inf

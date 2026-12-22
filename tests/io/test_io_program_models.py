@@ -280,8 +280,8 @@ def test_octo(files, tmp_path):
     assert len(want.events)
     with pytest.raises(ValueError, match="Octo supports 1D velocity models only"):
         octo.associate(picks, ds.inventory, files["3d"], depth_range=(0, 30000.0))
-    a = octo.travel_time_table(files["csv"], xdist=50000.0, zdist=20000.0)
-    b = octo.travel_time_table(ds.model, xdist=50000.0, zdist=20000.0)
+    a = octo.travel_time_table(files["csv"], max_distance=50000.0, max_depth=20000.0)
+    b = octo.travel_time_table(ds.model, max_distance=50000.0, max_depth=20000.0)
     np.testing.assert_array_equal(a.p_times, b.p_times)
     # a path is a velocity model file; a PyOcto table is not read as one
     (tmp_path / "junk").write_bytes(b"\x00" * 20)

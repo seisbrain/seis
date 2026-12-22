@@ -232,6 +232,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `import seis.source.isola as isola` | ISOLA moment tensors |
 | `import seis.source.satsi as satsi` | SATSI stress tensors |
 | `from seis import catalog` | completeness magnitudes and b-values, declustering, and planes of events |
+| `from seis import surface` | dispersion of surface waves, and S velocities from it |
 | `from seis import greens` | Green's functions and synthetic seismograms |
 | `from seis import citations` | what to cite |
 | `from seis import core, examples, locate, test` | shared tables and models, example data, differential times, the self-test |

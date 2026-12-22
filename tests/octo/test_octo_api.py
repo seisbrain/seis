@@ -251,7 +251,7 @@ class TestModelClasses:
         compat.VelocityModel1D.create_model(model, 1.0, 50.0, 30.0, path, solver="fmm")
         table = po.TravelTimeTable.read(path)
         # PyOcto's sizes: int(extent / delta) + 1 nodes
-        assert (table.nx, table.nz) == (51, 31) and table.delta == 1000.0
+        assert (table.nx, table.nz) == (51, 31) and table.grid_spacing == 1000.0
         # the file holds PyOcto's km
         assert struct.unpack("<d", path.read_bytes()[8:16]) == (1.0,)
         # 20 km along the surface at 6 to 7 km/s
@@ -490,7 +490,7 @@ class TestStationTables:
             )
         with pytest.raises(ValueError, match="max_distance"):
             po.station_tables(model, one, max_distance=0.0, depth_range=(0.0, 3000.0))
-        with pytest.raises(TypeError, match="station_tables: model"):
+        with pytest.raises(TypeError, match="station_tables: velocity_model"):
             po.station_tables(3.0, one, max_distance=5000.0, depth_range=(0.0, 3000.0))
         with pytest.raises(ValueError, match="negative"):
             po.StationTables({}, -1)
@@ -1332,7 +1332,8 @@ class TestOctoAssociator:
             for k in ("xlim", "ylim", "time_before", "time_slicing")
         }
         settings |= {"depth_range": assoc.zlim, "min_interevent_time": -1.0}
-        settings |= {"n_picks": 1, "n_p_picks": 1, "n_s_picks": 0, "n_p_and_s_picks": 0}
+        settings |= {"min_picks": 1, "min_p_picks": 1}
+        settings |= {"min_s_picks": 0, "min_p_and_s_picks": 0}
         strict = picks.set_flags(allows_duplicate_labels=False)
         stations = stations.rename(columns={"z": "depth"})
         _, out = po.associate_tables(strict, stations, (VP_M, VS_M), **settings)

@@ -190,7 +190,7 @@ def test_vzmodel_reads_as_growclust_reads_it(tmp_path):
         sio.read_velocity_model(path),
         gio._velocity_model_of(text, "vzmodel.txt", 0.0, 1.732, 250.0),
     )
-    options = dict(datum=0.5, vpvs_factor=1.8, gradient_step=1.0)
+    options = dict(datum=0.5, vp_vs_ratio=1.8, gradient_step=1.0)
     xr.testing.assert_identical(
         sio.read_velocity_model(text=text, format="growclust.vzmodel", **options),
         gio._velocity_model_of(text, "vzmodel.txt", 0.5, 1.8, 1.0),

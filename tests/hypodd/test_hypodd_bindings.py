@@ -221,7 +221,7 @@ def test_input_validation(arrays):
     )
     with pytest.raises(ValueError, match="must not be negative"):
         _hypodd.ph2dt(ev, st_, picks, max_neighbors=-1)
-    with pytest.raises(ValueError, match="finite"):
+    with pytest.raises(ValueError, match="must not be NaN"):
         _hypodd.ph2dt(ev, st_, picks, max_separation=np.nan)
     top, vp, vs = (np.array(v, dtype=float) for v in ([0.0], [5.0], [3.0]))
     ct = catalog_dt(arrays)
@@ -238,7 +238,7 @@ def test_input_validation(arrays):
         (dict(iterations=np.full((1, 10), 0.5)), "whole number"),
         (dict(iterations=np.full((2, 10), 6e4)), "at most"),
         (dict(iterations=np.zeros((1, 10))), "at least one iteration"),
-        (dict(max_centroid_distance=np.inf), "finite"),
+        (dict(max_centroid_distance=np.nan), "must not be NaN"),
     ):
         with pytest.raises(ValueError, match=match):
             reloc(ev, st_, top, vp, vs, catalog_dt=ct, **kw)

@@ -15,16 +15,22 @@ namespaces, by task (with the alias the documentation imports them as):
   velocity changes (dv/v).
 - `seis.inventory` (``inventory``): StationXML and instrument responses.
 - `seis.io` (``sio``): one reader and writer per kind of data.
-- `seis.pick` (``pick``): pickers, triggers and polarities;
-  `seis.pick.seisbench` (``seisbench``) runs SeisBench's models.
+- `seis.taup` (``taup``): travel times, ray parameters and angles of any
+  phase in spherical models.
+- `seis.pick` (``pick``): pickers, PhaseNet and EQTransformer among them,
+  triggers and polarities; `seis.pick.seisbench` (``seisbench``) runs
+  SeisBench's models.
 - `seis.associate`: phase association with `seis.associate.octo`
-  (``octo``).
+  (``octo``) and `seis.associate.real` (``real``).
 - `seis.locate`: location and relocation with
   `seis.locate.hypoinverse` (``hypo``), `seis.locate.nonlinloc`
   (``nll``), `seis.locate.growclust` (``grow``) and `seis.locate.hypodd`
   (``hdd``), and the differential times they share.
 - `seis.source` (``source``): source parameters and magnitudes;
-  `seis.source.hash` (``hash``) for focal mechanisms.
+  `seis.source.hash` (``hash``) for focal mechanisms,
+  `seis.source.isola` (``isola``) for moment tensors and
+  `seis.source.satsi` (``satsi``) for the stress behind a group of
+  mechanisms.
 - `seis.catalog` (``catalog``): completeness magnitudes and b-values,
   declustering, and planes of events.
 - `seis.surface` (``surface``): dispersion of surface waves in layered
@@ -32,13 +38,14 @@ namespaces, by task (with the alias the documentation imports them as):
 - `seis.core`: event and station tables, velocity models, grids and
   projections shared by every task.
 - `seis.greens` (``greens``): Green's-function stores and synthetic
-  seismograms, with the engines `seis.greens.wholespace` and
-  `seis.greens.qseis`.
+  seismograms, with the engines `seis.greens.wholespace`,
+  `seis.greens.qseis` and `seis.greens.hspec96`.
 - `seis.examples`: example datasets with known truth.
+- `seis.citations`: what to cite for the parts of seis that a project uses.
 - `seis.warnings` (``sw``) and `seis.exceptions` (``se``): every warning
   and exception class of seis.
 - `seis.test`: test helpers, and `seis.test.reference` to run the
-  original programs as oracles.
+  original programs as oracles; `seis.benchmark`: timings against them.
 """
 
 from importlib.metadata import version as _version

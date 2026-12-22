@@ -15,12 +15,12 @@ catalogs, arrays and keywords).
 """
 
 from seis.locate.growclust import io
-from seis.locate.growclust._catalog import relocate
 from seis.locate.growclust.core import (
     DEFAULTS,
     LIMITS,
     RESULT_COLUMNS,
     TravelTimeTables,
+    relocate,
     relocate_arrays,
     relocate_tables,
     table_grid,

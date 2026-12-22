@@ -818,12 +818,12 @@ def test_table_inputs_are_counted_before_reading(dataset, dts, monkeypatch):
     on the count of their events table, before anything is read."""
     from seis.core.tables import to_tables
     from seis.locate.growclust import core as gc_core
-    from seis.locate.growclust._catalog import _n_events
+    from seis.locate.growclust._catalog import n_events
 
     tables = to_tables(dataset.catalog)
     mapping = {"events": tables.events, "origins": tables.origins}
-    assert _n_events(mapping) == _n_events(tables) == len(dataset.catalog)
-    assert _n_events({}) == 0
+    assert n_events(mapping) == n_events(tables) == len(dataset.catalog)
+    assert n_events({}) == 0
     monkeypatch.setattr(gc_core, "LIMITS", {**gc_core.LIMITS, "max_events": 5})
     for given in (tables, mapping):
         with pytest.raises(ValueError, match="events: 12 rows"):

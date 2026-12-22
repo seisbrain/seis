@@ -514,8 +514,9 @@ class TestVelocity:
             check(m[:0])
         with pytest.raises(ValueError, match="vp must be real numbers, not"):
             check(m.assign(vp=["a", "b"]))
-        with pytest.raises(ValueError, match="vs must be real numbers"):
-            check(m.assign(vs=np.array([3.0, "x"], dtype=object)))
+        for bad in ("x", 1j):
+            with pytest.raises(ValueError, match="vs must be real numbers"):
+                check(m.assign(vs=np.array([3.0, bad], dtype=object)))
         with pytest.raises(ValueError, match="finite"):
             check(m.assign(vs=[3.0, None]))
         with pytest.raises(ValueError, match="depth must be real numbers"):
@@ -547,11 +548,10 @@ class TestVelocity:
         assert velocity.is_layered(m) and not velocity.is_layered(grid)
         old = m.set_index("depth").to_xarray()
         assert not velocity.is_layered(old)
-        for other in ((5.0, 3.0), old):  # a 1D model was a Dataset once
+        # models were Datasets once, a grid of one is no model
+        for other in ((5.0, 3.0), old, old.expand_dims(x=[0.0]), grid[0]):
             with pytest.raises(TypeError, match=r"layered_model\(\).*3D"):
                 velocity.check_velocity_model(other)
-        with pytest.raises(ValueError, match="projection"):
-            velocity.check_velocity_model(old.expand_dims(x=[0.0]))
 
     def test_require_1d(self):
         m = layered_model([0.0], [5.0], [3.0])

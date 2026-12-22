@@ -10,7 +10,6 @@ from fractions import Fraction
 import numpy as np
 import obspy
 import pytest
-import xarray as xr
 from greens_helpers import MEDIUM, small_store, stations
 from obspy.core.event import (
     Event,
@@ -291,10 +290,10 @@ def test_a_centroid_events_basis_has_the_same_timing():
         centroid.origin_type = "hypocenter"
         assert start(source_time_function="triangle", duration=1.0) == 0.0
     assert _after(g.attrs["origin_time"]) == -0.5
-    syn = (g * g["element"].copy(data=m)).sum("element")
-    start = T - 0.5 + float(g["t0"][0])
+    syn = np.einsum("scet,e->sct", g.data, m)
+    start = T - 0.5 + float(g.get_array("t0")[0])
     assert abs(int(st.get_array("time")[0].astype("i8")) - start.ns) < 1000
-    for x, y in zip(syn[0].values, st.data, strict=True):
+    for x, y in zip(syn[0], st.data, strict=True):
         np.testing.assert_allclose(x[: len(y)], y, atol=1e-9 * np.abs(y).max())
 
 
@@ -406,7 +405,7 @@ def test_event_seismograms_equal_source_seismograms(kind):
     assert len(a) == 1 and a == b
     np.testing.assert_array_equal(a[0].data, b[0].data)
     np.testing.assert_allclose(twice[0].data, 2 * b[0].data, rtol=1e-12)
-    xr.testing.assert_identical(*basis)
+    assert basis[0] == basis[1]
 
 
 def test_stations_without_an_elevation_are_at_sea_level():
@@ -593,7 +592,7 @@ def test_warnings():
         _rows(store, source_time_function="brune", duration=0.2)
         _rows(store)  # nearest: no warning
         # A model without S velocities gives no coarse warning.
-        b = store.blocks()[0]
+        b = store[0]
         bare = greens.Store([b], engine="x")
         _rows(bare, distance=1000.0, interpolation="linear")
 
@@ -622,7 +621,7 @@ def test_one_sample_stores_need_a_rate():
 
 
 def _no_elements(store):
-    b = store.blocks()[0].isel(component=[0])
+    b = store[0].select(component="ZEX")
     return greens.basis_seismograms_arrays(
         greens.Store([b], engine="x"),
         source_depth=3000.0,

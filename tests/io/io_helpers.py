@@ -7,8 +7,8 @@ import importlib.util
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
 
+from seis import Patch, Spool
 from seis.core.grid import make_grid
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model, velocity_grid
@@ -73,7 +73,7 @@ def projection() -> Projection:
     return Projection.from_trans("SIMPLE 35.0 -117.0 0.0")
 
 
-def model_3d() -> xr.Dataset:
+def model_3d() -> Spool:
     vp = np.linspace(5000.0, 7000.0, 2 * 3 * 4).reshape(2, 3, 4)
     return velocity_grid(
         vp,
@@ -85,7 +85,7 @@ def model_3d() -> xr.Dataset:
     )
 
 
-def time_grid() -> xr.DataArray:
+def time_grid() -> Patch:
     """A TIME grid whose values include NaN payloads (bits must survive)."""
     data = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
     data.view(np.uint32).flat[:2] = [0x7FC00001, 0xFFC12345]

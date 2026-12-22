@@ -32,8 +32,9 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.event import Catalog
 
-from seis import examples
+from seis import Spool, examples
 from seis.core import _lanes
+from seis.core.grid import geometry
 from seis.test.reference._programs import PROGRAMS, available_programs
 from seis.test.reference.pyocto import VERSION as PYOCTO_VERSION
 
@@ -758,6 +759,32 @@ def assert_same_layers(got: pd.DataFrame, want: pd.DataFrame) -> None:
     """Two 1D velocity models are equal to the last bit, and their names."""
     pd.testing.assert_frame_equal(got, want, check_exact=True)
     assert got.attrs == want.attrs
+
+
+def by_station(grids: Spool) -> dict[tuple[str, str], Spool]:
+    """The travel-time grid, and its angles if any, of each station and phase."""
+    keys = dict.fromkeys((g.attrs["station"], g.attrs["phase"]) for g in grids)
+    return {(s, p): grids.select(station=s, phase=p) for s, p in keys}
+
+
+def assert_same_grids(got, want) -> None:
+    """Grids of the same nodes and attrs, and of the same values to the bit."""
+    for grid, other in zip(got, want, strict=True):
+        assert grid.attrs == other.attrs and geometry(grid) == geometry(other)
+        assert grid.dtype == other.dtype and grid.data.tobytes() == other.data.tobytes()
+
+
+def assert_mapped(array: np.ndarray, mapped: bool = True) -> None:
+    """The memory of a read-only array is that of a file, or is not. Only
+    Linux tells: elsewhere this passes."""
+    assert not array.flags.writeable
+    if sys.platform != "linux":
+        return
+    address = array.__array_interface__["data"][0]
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        first, last = (int(n, 16) for n in line.split()[0].split("-"))
+        if first <= address < last:
+            assert line.rstrip().endswith(".buf") == mapped, line
 
 
 def layers_dataset(model: pd.DataFrame) -> xr.Dataset:

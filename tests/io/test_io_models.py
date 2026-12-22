@@ -12,17 +12,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from io_helpers import model_1d, model_3d
 from seis._seis import hypoinverse as _hyp
-from shared import assert_same_layers, layers_dataset, written
+from shared import assert_same_grids, assert_same_layers, layers_dataset, written
 
 import seis.io as sio
+from seis import Spool
 from seis.core import grid as G
 from seis.core import velocity
 from seis.exceptions import FormatError
+from seis.io import _netcdf
 from seis.io import grid as agrid
 from seis.locate.growclust import io as gio
 from seis.locate.hypodd import io as hio
@@ -288,13 +289,13 @@ def test_grid_header_is_not_a_growclust_model():
         sio.read_velocity_model(text="2 6 3 0 0 0 1 1 1 VELOCITY FLOAT\n")
 
 
-def _write_model_grids(folder: Path, model: xr.Dataset, p_type: str = "SLOW_LEN"):
-    vp = model["vp"].astype("float32")
-    spacing = vp.attrs["spacing"][0]
+def _write_model_grids(folder: Path, model: Spool, p_type: str = "SLOW_LEN"):
+    p, s = (grid.update(grid.data.astype("float32")) for grid in model)
+    vp, (spacing, *_) = p.data, G.geometry(p)[1]
     # (grids hold SI values: the writer converts them to the km/s, s/km,
     # ... of NonLinLoc's types)
     values = {
-        "SLOW_LEN": spacing / vp,
+        "SLOW_LEN": np.float32(spacing) / vp,
         "VELOCITY": vp,
         "VELOCITY_METERS": vp,
         "SLOWNESS": 1 / vp,
@@ -309,12 +310,9 @@ def _write_model_grids(folder: Path, model: xr.Dataset, p_type: str = "SLOW_LEN"
         "SLOW2": "s²/m²",
         "SLOW2_METERS": "s²/m²",
     }.get(p_type, "m/s")
-    attrs = {**vp.attrs, "grid_type": p_type, "units": units}
-    agrid.write_grid(values.assign_attrs(attrs), folder / "m.P.mod")
-    agrid.write_grid(
-        model["vs"].astype("float32").assign_attrs(grid_type="VELOCITY_METERS"),
-        folder / "m.S.mod",
-    )
+    p = p.update(values).update_attrs(grid_type=p_type, data_units=units)
+    agrid.write_grid(p, folder / "m.P.mod")
+    agrid.write_grid(s, folder / "m.S.mod")
 
 
 @pytest.mark.parametrize(
@@ -341,15 +339,14 @@ def test_model_grids(tmp_path, p_type):
     for name in ("m", "m.P.mod", "m.S.mod", "m.P.mod.hdr", "m.S.mod.buf"):
         assert sio.detect_format(tmp_path / name, "velocity_model") == "nonlinloc.model"
         got = sio.read_velocity_model(tmp_path / name)
-        assert got.attrs["projection"] == model.attrs["projection"]
-        for var in ("vp", "vs"):
-            np.testing.assert_allclose(got[var], model[var], rtol=1e-6)
+        for g, m in zip(got, model, strict=True):
+            assert g.attrs == m.attrs
+            np.testing.assert_allclose(g.data, m.data, rtol=1e-6)
     # the grid files themselves are grids
     assert sio.detect_format(tmp_path / "m.P.mod.hdr") == "nonlinloc.grid"
     # resolved for a program, the values are read, not mapped from the files
     got = sio.as_velocity_model(tmp_path / "m", program="X")
-    for var in ("vp", "vs"):
-        values = got[var].values
+    for values in (grid.data for grid in got):
         assert not values.flags.writeable  # (seis objects are immutable)
         while values is not None:
             assert not isinstance(values, np.memmap)
@@ -364,11 +361,12 @@ def test_model_grids_errors(tmp_path):
     with pytest.raises(ValueError, match="no NonLinLoc P model grid"):
         sio.read_velocity_model(tmp_path / "x.csv", format="nonlinloc.model")
     # a P grid alone is a P-only model
-    agrid.write_grid(model["vp"].astype("float32"), tmp_path / "p.P.mod")
+    vp, vs = model
+    agrid.write_grid(vp.update(vp.data.astype("float32")), tmp_path / "p.P.mod")
     got = sio.read_velocity_model(tmp_path / "p")
-    assert set(got.data_vars) == {"vp"}
+    assert [grid.attrs["quantity"] for grid in got] == ["vp"]
     # not a model grid type
-    length = model["vp"].assign_attrs(grid_type="LENGTH", units="m")
+    length = vp.update_attrs(grid_type="LENGTH", data_units="m")
     agrid.write_grid(length, tmp_path / "t.P.mod")
     assert not _sniff(tmp_path / "t")
     with pytest.raises(ValueError, match="not a velocity model grid"):
@@ -378,19 +376,17 @@ def test_model_grids_errors(tmp_path):
     assert not _sniff(tmp_path / "h")
     # SLOW_LEN with unequal spacings
     agrid.write_grid(
-        (1 / model["vp"]).assign_attrs(grid_type="SLOW_LEN"), tmp_path / "u.P.mod"
+        vp.update(1 / vp.data).update_attrs(grid_type="SLOW_LEN"), tmp_path / "u.P.mod"
     )
     with pytest.raises(ValueError, match="equal spacings"):
         sio.read_velocity_model(tmp_path / "u")
     # S on other nodes
-    agrid.write_grid(model["vp"], tmp_path / "d.P.mod")
-    agrid.write_grid(model["vs"].isel(x=slice(0, 1)), tmp_path / "d.S.mod")
+    agrid.write_grid(vp, tmp_path / "d.P.mod")
+    agrid.write_grid(vs.select(x=(0, 1), samples=True), tmp_path / "d.S.mod")
     with pytest.raises(ValueError, match="differ in nodes"):
         sio.read_velocity_model(tmp_path / "d")
     # no projection
-    frameless = model["vp"].copy()
-    for key in ("projection", "nll_transform"):
-        frameless.attrs.pop(key, None)
+    frameless = vp.update_attrs(projection=None, nll_transform=None)
     agrid.write_grid(frameless, tmp_path / "n.P.mod")
     with pytest.raises(ValueError, match="needs a projection"):
         sio.read_velocity_model(tmp_path / "n")
@@ -401,6 +397,26 @@ def _sniff(path: Path) -> bool:
     from seis.io._api import _source
 
     return _models._sniff_model(_source(path, None), "velocity_model")
+
+
+def test_labels_count_where_the_stated_spacing_is_another(tmp_path):
+    """A file of every second node of a grid, whose attr still states the
+    spacing of all of them."""
+    grid = G.make_grid(
+        np.ones((3, 4), dtype=np.float32),
+        origin=(0.0, 0.0),
+        spacing=(2.0, 2.0),
+        grid_type="TIME2D",
+        station="S",
+        phase="P",
+        source=(0.0, 0.0, 0.0),
+    )
+    patches, attrs = _netcdf._named(grid, "grid")
+    [(name, patch)] = patches.items()
+    stated = {name: patch.update_attrs(spacing=(1.0, 1.0))}
+    _netcdf.write_netcdf(stated, tmp_path / "g.nc", attrs=attrs)
+    [back] = sio.read_grid(tmp_path / "g.nc")
+    assert G.geometry(back)[1] == (2.0, 2.0)
 
 
 def test_a_time_grid_is_not_a_model(tmp_path):
@@ -516,20 +532,20 @@ def test_a_path_is_read_and_checked(tmp_path):
 
 
 def test_3d_models(tmp_path):
-    """A 3D model is loaded and its file closed; a 1D-only program refuses
-    it from the header (NetCDF) or unread (model grids)."""
+    """A 3D model is read and its file closed; a 1D-only program refuses it,
+    model grids unread."""
     model = model_3d()
     sio.write_velocity_model(model, tmp_path / "m.nc")
     got = sio.as_velocity_model(tmp_path / "m.nc", program="X")
-    xr.testing.assert_identical(got, model)
+    assert_same_grids(got, model)
     (tmp_path / "m.nc").unlink()  # (closed: removable on every platform)
-    assert got["vp"].values.sum() > 0
+    assert got[0].data.sum() > 0
     sio.write_velocity_model(model, tmp_path / "m.nc")
     message = "HASH supports 1D velocity models only; do this"
     with pytest.raises(ValueError, match=message):
         sio.as_velocity_model(tmp_path / "m.nc", program="HASH", only_1d="do this")
     (tmp_path / "m.nc").unlink()
-    agrid.write_grid(model["vp"], tmp_path / "g.P.mod")
+    agrid.write_grid(model[0], tmp_path / "g.P.mod")
     (tmp_path / "g.P.mod.buf").write_bytes(b"")  # (never read)
     with pytest.raises(ValueError, match=message):
         sio.as_velocity_model(tmp_path / "g", program="HASH", only_1d="do this")

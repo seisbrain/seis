@@ -129,8 +129,10 @@ def test_bad_input_is_a_value_error(model, table):
             with pytest.raises(ValueError, match=message):
                 function(*args, **keywords)
                 pytest.fail(case)
+    nodes = [0.0, 1000.0]
+    grid = velocity.layered_to_grid(model, nodes, nodes, nodes, "SIMPLE 35 -117 0")
     with pytest.raises(ValueError, match="1D velocity models only"):
-        surface.dispersion(layers_dataset(model).expand_dims(x=2), PERIODS)
+        surface.dispersion(grid, PERIODS)
     with pytest.raises(TypeError, match=r"layered_model\(\)"):
         surface.dispersion(layers_dataset(model), PERIODS)
     with pytest.raises(TypeError, match="not list"):

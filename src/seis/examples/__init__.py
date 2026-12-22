@@ -25,16 +25,16 @@ from typing import cast
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from obspy import Catalog, Inventory
 from obspy.geodetics import gps2dist_azimuth
 
+from seis._patch import Spool
 from seis.core import _frozen
 from seis.core._mechanism import tensor_from_planes
 from seis.core._relative import catalog_differential_times
 from seis.core.grid import station_label, travel_time_and_angles
 from seis.core.proj import Projection
-from seis.core.velocity import layered_to_grid
+from seis.core.velocity import grids_of, layered_to_grid, velocity_grid
 from seis.examples._synthetic import (
     DEFAULT_MODEL,
     SourceExample,
@@ -72,10 +72,10 @@ class Example:
         every catalog seis returns (`seis.core.to_catalog()`).
     inventory : obspy.Inventory
         ObsPy inventory with the station coordinates.
-    model : pandas.DataFrame or xarray.Dataset
+    model : pandas.DataFrame or seis.Spool
         Velocity model the picks were computed in: a 1D model, a table
         (`seis.core.velocity.layered_model()`), or for ``"synthetic3d"`` a 3D
-        one, a Dataset (`seis.core.velocity.velocity_grid()`).
+        one, a spool of grids (`seis.core.velocity.velocity_grid()`).
     differential_times : pandas.DataFrame
         Catalog differential times between event pairs of ``catalog``
         (`seis.locate.catalog_differential_times()`), relative to
@@ -88,7 +88,7 @@ class Example:
 
     catalog: Catalog
     inventory: Inventory
-    model: pd.DataFrame | xr.Dataset
+    model: pd.DataFrame | Spool
     differential_times: pd.DataFrame
     truth: pd.DataFrame
 
@@ -117,10 +117,19 @@ def _synthetic3d() -> Example:
 
     data = make_synthetic(n_events=12, n_stations=16, seed=3)
     projection = Projection.from_trans(_FRAME)
-    model = layered_to_grid(data.model, _X, _X, _DEPTH, projection, spacing=_SPACING)
+    layers = grids_of(
+        layered_to_grid(data.model, _X, _X, _DEPTH, projection, spacing=_SPACING)
+    )
     # 10% faster toward the east, varying over about 30 km
-    factor = 1.0 + 0.05 * np.tanh(model["x"] / 15000.0)
-    model = model.assign(vp=model["vp"] * factor, vs=model["vs"] * factor)
+    factor = 1.0 + 0.05 * np.tanh(_X[:, None, None] / 15000.0)
+    model = velocity_grid(
+        layers["vp"].data * factor,
+        layers["vs"].data * factor,
+        x=_X,
+        y=_X,
+        depth=_DEPTH,
+        projection=projection,
+    )
 
     # Named, so the dataset does not change with NonLinLoc's default.
     grids = nll.travel_time_angle_grids(data.inventory, model, solver="plfd")
@@ -131,7 +140,7 @@ def _synthetic3d() -> Example:
     tensor = tensor_from_planes(30.0, 60.0, 90.0, 1.0)
     times = {
         (s.code, phase): travel_time_and_angles(
-            grids[station_label("XX", s.code), phase], ex, ey, ez
+            grids.select(station=station_label("XX", s.code), phase=phase), ex, ey, ez
         )
         for s in stations
         for phase in ("P", "S")
@@ -189,8 +198,8 @@ def load(name: str = "synthetic") -> Example:
 
         ``"synthetic3d"``: the same events and stations with picks from a
         laterally varying 3D model (the four-layer model, 5% slower in the
-        west and 5% faster in the east), which is the example's ``model``: a
-        Dataset with ``vp`` and ``vs`` (m/s) on 1000 m cells, x and y from
+        west and 5% faster in the east), which is the example's ``model``:
+        grids of ``vp`` and ``vs`` (m/s) on 1000 m cells, x and y from
         -45000 to 45000 m in an azimuthal equidistant frame centred on 40°N
         120°W, depth -1000 to 25000 m. Picks are first-arrival times from NonLinLoc's
         travel-time grids of that model interpolated at the true hypocentres,

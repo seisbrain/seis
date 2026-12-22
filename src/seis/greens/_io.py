@@ -4,9 +4,9 @@ Green's-function stores as zarr v3 groups (`seis.io.read_greens()`,
 
 Layout: the manifest in the root group's attributes; ``model``, a group of
 one array per model column; ``index``, a group of one array per index
-column (``shape`` as text); ``blocks/<i>``, one group per block, written
-by xarray (the block as the variable ``data``, with its coordinates and
-attributes).
+column (``shape`` as text); ``blocks/<i>``, one group per block, laid out
+as xarray does (the block as the variable ``data``, with its coordinates
+and attributes).
 """
 
 from __future__ import annotations
@@ -14,20 +14,27 @@ from __future__ import annotations
 import ast
 import functools
 import importlib
+import math
 import os
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
+from seis._patch import Patch, get_coord
+from seis._patch._coords import as_given
 from seis.greens._store import (
+    _ALL_DIMS,
     CONVENTIONS,
     MODEL_COLUMNS,
     Store,
-    _frozen,
     _index_columns,
+    _step,
+    labels,
 )
+from seis.io import _netcdf
+from seis.io._netcdf import Variable
 
 #: Blocks are chunked by one source depth (or source z) and this many
 #: distances (or source x), whole along the other dims.
@@ -46,13 +53,11 @@ _TEXT_COLUMNS = (
 
 def _zarr() -> Any:
     """The zarr module (an optional dependency, the ``io`` extra)."""
-    from seis.io.xarray import _require_zarr
-
-    _require_zarr()
+    _netcdf.require_zarr()
     return importlib.import_module("zarr")
 
 
-def _chunks(block: xr.DataArray) -> tuple[int, ...]:
+def _chunks(block: Patch) -> tuple[int, ...]:
     chunks = list(block.shape)
     if block.attrs.get("geometry") == "layered":
         chunks[0] = 1
@@ -113,50 +118,100 @@ def write_greens(store: Store, path) -> None:
                 group.create_array(col, data=np.array(values.tolist(), dtype=str))
             else:
                 group.create_array(col, data=values.to_numpy(np.float64))
-        root.create_group("blocks")
-        for i in range(len(store)):
-            block = store._block(i).load()
-            ds = block.to_dataset(name="data")
-            encoding = {name: {"_FillValue": None} for name in ds.variables}
-            encoding["data"]["chunks"] = _chunks(block)
-            ds.to_zarr(
-                str(tmp),
-                group=f"blocks/{i}",
-                mode="w-",
-                consolidated=False,
-                zarr_format=3,
-                encoding=encoding,
+        blocks = root.create_group("blocks")
+        for i, block in enumerate(store):
+            variables = _netcdf.variables_of({"data": block})
+            for dim in set(block.dims) & set(_ALL_DIMS):
+                exact = labels(store._handles[i], dim)
+                variables[dim] = variables[dim]._replace(values=exact)
+            _netcdf.write_zarr_group(
+                blocks.create_group(str(i)), variables, {"data": _chunks(block)}
             )
 
 
-def _open_block(path: str, group: str) -> xr.DataArray:
-    # Uncached: each read of the values is a new array, so no caller can
-    # change what the store reads next.
-    ds = xr.open_dataset(
-        path,
-        engine="zarr",
-        group=group,
-        chunks=None,
-        consolidated=False,
-        cache=False,
-    )
-    block = ds["data"].rename(None)
-    block.attrs = {
-        k: (v.item() if isinstance(v, np.generic) else v)
-        for k, v in block.attrs.items()
-    }
-    names = [
-        d
-        for d in ("component", "source_component", "receiver_component")
-        if d in block.dims
-    ]
-    coords: dict[str, Any] = {d: block[d].values.astype(object) for d in names}
-    for name in ("t0", "static"):
-        coords[name] = (
-            block[name].dims,
-            _frozen(block[name].values, block[name].dtype),
-        )
-    return block.assign_coords(coords)
+class StoredBlock:
+    """
+    A block in a zarr store. Its labels and attrs are read when first used
+    (``read`` keeps them), and its samples each time. It has the names of
+    a `seis.Patch`, which `patch()` makes of it. ``window`` is the part of
+    each dimension that it is, where not all.
+    """
+
+    def __init__(
+        self,
+        read: Callable[[], tuple[Variable, dict[str, Variable]]],
+        window: dict[str, slice] | None = None,
+    ):
+        self._read = read
+        self._window = window or {}
+
+    def _part(self, dims: tuple[str, ...]) -> tuple[slice, ...]:
+        return tuple(self._window.get(dim, slice(0, None)) for dim in dims)
+
+    @property
+    def dims(self) -> tuple[str, ...]:
+        """The name of each axis."""
+        return self._read()[0].dims
+
+    @property
+    def attrs(self) -> dict:
+        """The metadata of the whole block."""
+        return self._read()[0].attrs
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """The number of samples along each dimension."""
+        sizes = self._read()[0].values.shape
+        parts = zip(sizes, self._part(self.dims), strict=True)
+        return tuple(len(range(size)[part]) for size, part in parts)
+
+    def get_array(self, name: str) -> np.ndarray:
+        """The labels of a coordinate."""
+        coord = self._read()[1][name]
+        return coord.values[self._part(coord.dims)]
+
+    def select(self, *, samples: bool, **ranges: tuple[int, int]) -> StoredBlock:
+        """The part within a (start, stop) of the samples of each dimension."""
+        assert samples
+        window = dict(self._window)
+        for dim, (start, stop) in ranges.items():
+            first = window.get(dim, slice(0, None)).start
+            window[dim] = slice(first + start, first + stop)
+        return StoredBlock(self._read, window)
+
+    def traces(self, nodes: np.ndarray) -> np.ndarray:
+        """The traces at the nodes of a layered block
+        (`seis.greens._store.traces()`), of which one chunk is held at a
+        time."""
+        nodes = nodes + [part.start for part in self._part(self.dims)[:3]]
+        samples = self._read()[0].values
+        size = samples.chunks[:3]
+        chunks, held_by = np.unique(nodes // size, axis=0, return_inverse=True)
+        out = np.empty((len(nodes), *self.shape[3:]), dtype=np.float32)
+        for i, first in enumerate(chunks * size):
+            rows = np.flatnonzero(held_by == i)
+            box = tuple(slice(a, a + n) for a, n in zip(first, size, strict=True))
+            out[rows] = samples[box][tuple((nodes[rows] - first).T)]
+        return out
+
+    def patch(self) -> Patch:
+        """The block, read whole."""
+        (dims, samples, attrs), coords = self._read()
+        coords = {n: c._replace(values=self.get_array(n)) for n, c in coords.items()}
+        for dim in set(dims) & set(_ALL_DIMS):
+            coords[dim] = coords[dim]._replace(values=as_given(coords[dim].values))
+        lags = self.get_array("time")
+        step = _step(lags)
+        if not math.isnan(step):  # (the step itself, not one found again)
+            even = get_coord(start=lags[0], step=step, shape=len(lags))
+            coords["time"] = coords["time"]._replace(values=even)
+        read = Variable(dims, np.asarray(samples[self._part(dims)]), attrs)
+        return _netcdf.patch_of(read, coords)
+
+
+def _open_block(root, location: str) -> tuple[Variable, dict[str, Variable]]:
+    samples, coords = _netcdf.split(_netcdf.zarr_variables(root[location]), {})
+    return samples["data"], {name: _netcdf.loaded(c) for name, c in coords.items()}
 
 
 def _column(root, group: str, name: str) -> np.ndarray:
@@ -168,8 +223,8 @@ def read_greens(path) -> Store:
     Open a Green's-function store written by `write_greens()`, lazily.
 
     Needs the ``seis[io]`` extra. The manifest, model and index are read
-    at once; a block is opened when it is used, and only the parts of it
-    used are read.
+    at once. A block is opened when it is first used: ``store[i]`` reads it
+    whole, and `seis.greens.seismograms()` the traces it needs.
 
     Parameters
     ----------
@@ -214,7 +269,7 @@ def read_greens(path) -> Store:
             columns[col] = values.astype(np.float64)
     index = pd.DataFrame(columns, columns=_index_columns())
     handles = [
-        functools.cache(functools.partial(_open_block, path, loc))
+        StoredBlock(functools.cache(functools.partial(_open_block, root, loc)))
         for loc in index["location"]
     ]
     manifest = {

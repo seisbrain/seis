@@ -1,5 +1,5 @@
 """GrowClust3D through ``seis.locate.growclust``: 3-D travel-time grids
-(``seis.core.grid`` DataArrays) in a laterally heterogeneous medium against
+(``seis.core.grid``) in a laterally heterogeneous medium against
 a 1-D approximation, NonLinLoc grid files, station labels, projections
 (the shared ``seis.core.proj.Projection``, ``legacy_growclust``) and the
 ``relocate_3d`` binding."""
@@ -12,7 +12,6 @@ from collections import Counter
 
 import numpy as np
 import pytest
-import xarray as xr
 from growclust_helpers import (
     VP,
     VPVS,
@@ -28,7 +27,7 @@ from hypothesis import strategies as st
 from seis._seis import growclust as _gc
 
 import seis.io as sio
-from seis import locate
+from seis import Spool, locate
 from seis.core.grid import make_grid, station_label
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model
@@ -49,24 +48,20 @@ def positions(cat, proj):
     return np.column_stack([x, y, [v.depth for v in o]])
 
 
-def regrid(grids, **changes):
-    """The grids rebuilt with ``make_grid`` with some attrs changed (None
-    drops one)."""
-    out = {}
-    for key, g in grids.items():
-        attrs = {k: v for k, v in g.attrs.items() if k not in ("grid_type", "spacing")}
-        attrs.update(changes)
-        attrs = {k: v for k, v in attrs.items() if v is not None}
-        attrs.pop("nll_transform", None)
-        origin = tuple(float(g.coords[d][0]) for d in g.dims)
-        out[key] = make_grid(
-            g.data,
-            origin=origin,
-            spacing=g.attrs["spacing"],
-            grid_type=g.attrs["grid_type"],
-            **attrs,
-        )
-    return out
+def with_attrs(grids, **changes) -> Spool:
+    """The grids with some attrs changed (None drops one)."""
+    projection = changes.get("projection")
+    if isinstance(projection, Projection):
+        changes["projection"] = projection.to_string()
+    if "projection" in changes:
+        changes.setdefault("nll_transform", None)
+    return Spool([g.update_attrs(**changes) for g in grids])
+
+
+def replaced(grids, new) -> Spool:
+    """The grids with those of ``new`` in place of their stations'."""
+    names = {g.attrs["station"] for g in new}
+    return Spool([*(g for g in grids if g.attrs["station"] not in names), *new])
 
 
 def test_three_d_grids_beat_a_one_d_model(data):
@@ -105,14 +100,14 @@ def test_three_d_grids_beat_a_one_d_model(data):
     o = cat3[0].preferred_origin()
     assert o.depth == res3["events"]["depth"][0]
     assert "GrowClust cluster 1 with 12 events" in o.comments[0].text
-    # An iterable of grids (keyed by their station and phase attrs) and a
-    # mapping give the same result; so does the projection given as text.
+    # A list of grids and a spool give the same result; so does the
+    # projection given as text.
     _, again = with_arrays(
         relocate,
         data["catalog"],
         data["stations"],
         differential_times=data["dts"],
-        grids=list(data["grids"].values()),
+        grids=list(data["grids"]),
         projection=proj.to_string(),
         vp_vs_ratio=VPVS,
     )
@@ -141,27 +136,22 @@ def test_bootstrap_and_options(data):
 
 def test_missing_grids_and_projection_checks(data):
     args, dts = (data["catalog"], data["stations"]), data["dts"]
-    grids = dict(data["grids"])
-    del grids[("XX_S03_--", "P")]
+    grids = data["grids"]
+    some = Spool([g for g in grids if g.attrs["station"] != "XX_S03_--"])
     only = r"^1 station\(s\) without travel-time grids.*: XX.S03$"
     with pytest.warns(MissingStationWarning, match=only):
-        relocate(*args, differential_times=dts, grids=grids)
+        relocate(*args, differential_times=dts, grids=some)
     # An S grid alone serves P as well (scaled by 1/vpvs).
-    s_only = {(k[0], "S"): v for k, v in data["grids"].items()}
-    relocate(*args, differential_times=dts, grids=s_only)
+    relocate(*args, differential_times=dts, grids=with_attrs(grids, phase="S"))
 
-    bare = regrid(data["grids"], projection=None)
+    bare = with_attrs(grids, projection=None)
     with pytest.raises(ValueError, match="give the projection"):
         relocate(*args, differential_times=dts, grids=bare)
     relocate(*args, differential_times=dts, grids=bare, projection=data["projection"])
     other = Projection.from_proj("tmerc", "WGS84", 36.0, -117.0, 0.0)
     with pytest.raises(ValueError, match="differs from the relocation projection"):
-        relocate(*args, differential_times=dts, grids=data["grids"], projection=other)
-    mixed = dict(bare)
-    mixed.update(
-        regrid({("XX_S00_--", "P"): bare[("XX_S00_--", "P")]}, projection=other)
-    )
-    mixed[("XX_S01_--", "P")] = data["grids"][("XX_S01_--", "P")]
+        relocate(*args, differential_times=dts, grids=grids, projection=other)
+    mixed = replaced(grids, with_attrs(grids[:1], projection=other))
     with pytest.raises(ValueError, match="different projections"):
         relocate(*args, differential_times=dts, grids=mixed)
     with pytest.raises(ValueError, match="need a projection"):
@@ -180,12 +170,12 @@ def test_missing_grids_and_projection_checks(data):
         relocate(*args, differential_times=dts, grids=bare, projection="NONE")
     # relocate_arrays compares the grids' frames too, taking a NonLinLoc
     # frame as read or as GrowClust3D reads it (relocate_tables decides).
-    grid = data["grids"][("XX_S00_--", "P")]
-    nll = regrid(
-        {0: grid}, projection=Projection.from_trans("TRANS_MERC WGS-84 36 -117 20")
-    )[0]
+    grid = grids[0]
+    [nll], [simple] = (
+        with_attrs([grid], projection=Projection.from_trans(trans))
+        for trans in ("TRANS_MERC WGS-84 36 -117 20", "SIMPLE 36 -117 20")
+    )
     arrays = raw_args(n_stations=1)
-    simple = regrid({0: grid}, projection=Projection.from_trans("SIMPLE 36 -117 20"))[0]
     for g in (grid, nll, simple):
         with pytest.raises(ValueError, match="differs from the relocation"):
             relocate_arrays(*arrays, grids=[g], p_grid=[0], projection=other)
@@ -193,45 +183,39 @@ def test_missing_grids_and_projection_checks(data):
         relocate_arrays(*arrays, grids=[nll], p_grid=[0], projection=frame)
     # legacy_growclust is a bool.
     with pytest.raises(ValueError, match="legacy_growclust must be True or False"):
-        relocate(
-            *args, differential_times=dts, grids=data["grids"], legacy_growclust="False"
-        )
-    # Grids that are not travel-time grids, or not grids, and bad keys.
+        relocate(*args, differential_times=dts, grids=grids, legacy_growclust="False")
+    # Grids that are not travel-time grids, or not grids, and bad labels.
     velocity = make_grid(
         np.ones((2, 2, 2)), origin=(0, 0, 0), spacing=(1, 1, 1), grid_type="VELOCITY"
     )
-    key = ("XX_S00_--", "P")
     for bad, match in (
-        ({key: velocity}, "not a travel-time grid"),
-        ({key: np.ones((2, 2, 2))}, "not ndarray"),
-        ({key: xr.Dataset({"v": velocity})}, "not Dataset"),
-        ({("XX.S00", "P"): data["grids"][key]}, None),
-        ({"XX_S00_--": data["grids"][key]}, "keyed by"),
-        ({("XX_S00_--", "Pn"): data["grids"][key]}, "keyed by"),
-        (data["grids"][key], "not one grid"),
-        ([data["grids"][key]] * 2, "two grids"),
-        ([regrid({key: data["grids"][key]}, phase=None)[key]], "keyed by"),
+        ([velocity], "not a VELOCITY grid"),
+        ([np.ones((2, 2, 2))], "not ndarray"),
+        ({("XX_S00_--", "P"): grid}, "not tuple"),
+        (with_attrs([grid], phase="Pn"), "need the phase 'P' or 'S', not 'Pn'"),
+        (with_attrs([grid], phase=None), "need the phase 'P' or 'S', not None"),
+        ([grid, grid], "two grids"),
     ):
-        if match is None:
-            # A key in the former "NET.STA" form names no station label.
-            with pytest.warns(MissingStationWarning):
-                relocate(
-                    *args,
-                    differential_times=dts,
-                    grids=bad,
-                    projection=data["projection"],
-                )
-            continue
         with pytest.raises(ValueError, match=match):
             relocate(*args, differential_times=dts, grids=bad)
+    with pytest.raises(ValueError, match="not a travel-time grid"):
+        relocate_arrays(*arrays, grids=[velocity], projection=other)
+    # The former "NET.STA" form names no station label.
+    with pytest.warns(MissingStationWarning):
+        relocate(
+            *args,
+            differential_times=dts,
+            grids=with_attrs([grid], station="XX.S00"),
+            projection=data["projection"],
+        )
     # min_ray_parameter shapes the tables of a velocity model only: with
     # grids it is refused, in both APIs and before any work, also when the
-    # grids map is empty.
+    # spool is empty.
     only = r"\['min_ray_parameter'\] apply only to the travel-time tables"
-    for grid_map in (data["grids"], {}):
+    for some in (grids, Spool()):
         with pytest.raises(ValueError, match=only):
             relocate(
-                *args, differential_times=dts, grids=grid_map, min_ray_parameter=0.1e-3
+                *args, differential_times=dts, grids=some, min_ray_parameter=0.1e-3
             )
     with pytest.raises(ValueError, match=only):
         relocate_tables(
@@ -277,11 +261,12 @@ def test_station_labels_and_locations(data):
     _, base = with_arrays(relocate, *args, differential_times=dts, grids=data["grids"])
 
     def located(location):
-        out = {}
-        for (label, phase), g in data["grids"].items():
-            net, sta, _ = label.split("_")
-            out[(station_label(net, sta, location), phase)] = g
-        return out
+        return Spool(
+            [
+                g.update_attrs(station=g.attrs["station"].replace("--", location))
+                for g in data["grids"]
+            ]
+        )
 
     # One location, whatever it is (and whatever the stations' channel).
     for location in ("00", "10"):
@@ -293,11 +278,8 @@ def test_station_labels_and_locations(data):
     stations = data["stations"].assign(location="00")
     stations = stations.loc[stations.index.repeat(2)].reset_index(drop=True)
     stations.loc[1::2, "location"] = "10"
-    wrong = regrid(data["grids"], source=(50000.0, 50000.0, 0.0))
-    two = located("00") | {
-        (station_label("XX", k[0].split("_")[1], "10"), "P"): g
-        for k, g in wrong.items()
-    }
+    wrong = with_attrs(located("10"), source=(50000.0, 50000.0, 0.0))
+    two = Spool([*located("00"), *wrong])
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _, res = with_arrays(
@@ -309,8 +291,7 @@ def test_station_labels_and_locations(data):
         )
     np.testing.assert_array_equal(res["events"]["depth"], base["events"]["depth"])
     # Locations other than the first channel's: none taken.
-    other = {k: v for k, v in two.items() if not k[0].endswith("_00")}
-    other |= {(k[0].replace("_10", "_20"), k[1]): v for k, v in other.items()}
+    other = Spool([*located("10"), *located("20")])
     with (
         pytest.warns(MissingStationWarning, match="8 station"),
         pytest.raises(ValueError, match="no station has travel-time grids"),
@@ -318,10 +299,8 @@ def test_station_labels_and_locations(data):
         relocate(data["catalog"], stations, differential_times=data["dts"], grids=other)
     # A grid whose source is not at its station: used, with a warning
     # naming the distance.
-    moved = dict(data["grids"])
-    moved.update(
-        regrid({("XX_S02_--", "P"): moved[("XX_S02_--", "P")]}, source=(0, 0, 0))
-    )
+    away = with_attrs(data["grids"][2:3], source=(0.0, 0.0, 0.0))
+    moved = replaced(data["grids"], away)
     off = re.escape(f"{np.hypot(*data['station_xy'][2]):.2g}")
     with pytest.warns(
         GridSourceWarning, match=rf"1 station\(s\).*: XX.S02 \({off} m\)"
@@ -329,20 +308,19 @@ def test_station_labels_and_locations(data):
         _, res = with_arrays(relocate, *args, differential_times=dts, grids=moved)
     np.testing.assert_array_equal(res["events"]["depth"], base["events"]["depth"])
     # A grid without a projection is compared in the relocation frame.
-    bare = regrid(data["grids"], projection=None)
-    away = regrid({("XX_S02_--", "P"): moved[("XX_S02_--", "P")]}, projection=None)
+    bare = with_attrs(moved, projection=None)
     with pytest.warns(GridSourceWarning, match=rf": XX.S02 \({off} m\)"):
         relocate(
             *args,
             differential_times=dts,
-            grids=bare | away,
+            grids=bare,
             projection=data["projection"],
         )
     # Within 1 m (and with the station's burial depth) it does not warn.
-    near = regrid(data["grids"])
-    for g in near.values():
-        x, y, z = g.attrs["source"]
-        g.attrs["source"] = (x + 0.4, y - 0.4, z + 10.0)
+    near = [
+        g.update_attrs(source=tuple(np.add(g.attrs["source"], (0.4, -0.4, 10.0))))
+        for g in data["grids"]
+    ]
     buried = data["stations"].assign(depth=10.0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -374,16 +352,16 @@ def test_nonlinloc_grid_files(tmp_path, data):
     in GrowClust3D's with legacy_growclust."""
     args, dts = (data["catalog"], data["stations"]), data["dts"]
     nll = Projection.from_trans("TRANS_MERC WGS-84 36 -117 20")
-    files = {}
-    for key, g in regrid(data["grids"], projection=nll).items():
-        root = tmp_path / f"gc.P.{key[0]}.time"
+    files = []
+    for g in with_attrs(data["grids"], projection=nll):
+        root = tmp_path / f"gc.P.{g.attrs['station']}.time"
         sio.write_grid(g, root, format="nonlinloc.grid")
-        files[key] = sio.read_grid(root, format="nonlinloc.grid")
-    g = files[("XX_S00_--", "P")]
+        files += sio.read_grid(root, format="nonlinloc.grid")
+    g = files[0]
     # (mapped read-only from the file, not read into memory)
     assert not g.data.flags.writeable and not g.data.flags.owndata
     assert g.attrs["grid_type"] == "TIME"
-    np.testing.assert_array_equal(g.data, data["grids"][("XX_S00_--", "P")].data)
+    np.testing.assert_array_equal(g.data, data["grids"][0].data)
     # The binding reads the mapped file in place.
     seen = relocate_arrays(
         *([np.zeros(1)] * 7),
@@ -437,12 +415,12 @@ def test_nonlinloc_grid_files(tmp_path, data):
     utm_stem = tmp_path / "utm.P.S00.time"
     write_nll(
         utm_stem,
-        data["grids"][("XX_S00_--", "P")].data,
+        data["grids"][0].data,
         "TIME",
         "TRANSFORM  TRANS_MERC RefEllipsoid WGS-84  LatOrig 36.0  LongOrig -117.0  "
         "RotCW 0.0  UseFalseEasting 1  FalseEasting 500000  ScaleFactor 0.9996",
     )
-    grid = sio.read_grid(utm_stem, format="nonlinloc.grid")
+    [grid] = sio.read_grid(utm_stem, format="nonlinloc.grid")
     utm = Projection.from_string(grid.attrs["projection"])
     assert (utm.scale, utm.false_easting, utm.ellipsoid) == (0.9996, 500000.0, "WGS-84")
     # PROJ 9.5.1 (+proj=tmerc +lat_0=36 +lon_0=-117 +k_0=0.9996
@@ -475,10 +453,10 @@ def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind, legacy):
     times = (np.hypot(dist[:, None], depth[None, :]) * 1000.0 / VP)[np.newaxis]
     stem = tmp_path / "frame.P.S00.time"
     write_nll(stem, times, "TIME2D", transform, (0.0, 0.0, 0.0), (0.5, 0.5, 0.5))
-    g = sio.read_grid(stem, format="nonlinloc.grid")
+    [g] = sio.read_grid(stem, format="nonlinloc.grid")
     p = Projection.from_string(g.attrs["projection"])
     assert p.kind == kind
-    grids = {(k[0], "P"): g for k in data["grids"]}
+    grids = [g.update_attrs(station=x.attrs["station"]) for x in data["grids"]]
     _, res = with_arrays(
         relocate, *args, differential_times=dts, grids=grids, vp_vs_ratio=VPVS
     )
@@ -627,7 +605,7 @@ def test_grid_inputs_are_not_copied():
     assert seen["grids[1]"] == g32.ctypes.data
     assert seen["time"] == args[0].ctypes.data
     assert seen["cc"] == args[12].ctypes.data
-    # A DataArray's values through relocate_arrays, a 2D grid as a view
+    # A grid's values through relocate_arrays, a 2D grid as a view
     # with a leading axis of one node, strided values included.
     v3 = np.ones((4, 3, 2), np.float32)[::-1]
     v2 = np.ones((5, 2))[:, ::-1]
@@ -772,12 +750,12 @@ def test_fuzzing_3d_reaches_the_success_path():
 
 
 def build_lookup_case(d: Draws):
-    """Grids keyed by labels of random networks, stations and locations
+    """Grids with labels of random networks, stations and locations
     (some the dataset's), with random phases and sources, and a projection
     or none: the station lookup either relocates or raises ValueError."""
     data = _small()
     names = [f"S{k:02d}" for k in range(4)]
-    base = data["grids"][(station_label("XX", "S00"), "P")]
+    base = data["grids"][:1]
     grids = {}
     bad_phase = d.choice([*[None] * 5, "Sn"])
     for n in range(d.integer(0, 8)):
@@ -788,12 +766,14 @@ def build_lookup_case(d: Draws):
         attrs = {"source": (d.real(-30000, 30000), d.real(-30000, 30000), 0.0)}
         if d.choice([False, False, False, True]):
             attrs["projection"] = None
-        grids[(station_label(net, sta, loc), phase)] = regrid({0: base}, **attrs)[0]
+        label = station_label(net, sta, loc)
+        [grid] = with_attrs(base, station=label, phase=phase, **attrs)
+        grids[label, phase] = grid
     projection = d.choice(
         [None, None, data["projection"], data["projection"], "NONE", "SIMPLE 36 -117 0"]
     )
     legacy = d.choice([None, False, True])
-    return data, grids, projection, legacy
+    return data, Spool(grids.values()), projection, legacy
 
 
 _SMALL = {}

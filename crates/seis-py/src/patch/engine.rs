@@ -15,12 +15,13 @@ use dasrust::{
     Result, Value, same_coords,
 };
 use dasrust_core::coords::build;
+use dasrust_core::coords::numeric::NumericCoord;
 use dasrust_core::coords::request::{self, Data, Held, Request};
 use dasrust_core::coords::run::Run;
 use dasrust_core::error::{Arg, Error, Given};
 use dasrust_core::io::kernels::mseed;
 use dasrust_core::io::write::Codes;
-use dasrust_core::manager::build::{Form, Input, get_coord_manager};
+use dasrust_core::manager::Entry;
 use dasrust_core::values::dtype::CoordDType;
 use dasrust_core::values::exact::{shortest_decimal, simplest_between};
 use dasrust_core::values::{Column, DType, Frac, Store};
@@ -30,12 +31,14 @@ use pyo3::prelude::*;
 pub(super) use dasrust_core::coords::build::Step;
 pub(super) use dasrust_core::coords::exact_grid::ExactGrid;
 
+/// The dtype (numpy's `descr`, native order), shape and C-ordered bytes of
+/// labels.
+pub(super) type Labels = (String, Vec<usize>, Vec<u8>);
+
 /// What `coord` makes a coordinate of.
 #[derive(Default)]
 pub(super) struct Spec {
-    /// The dtype (numpy's `descr`, native order), shape and C-ordered
-    /// bytes of the labels.
-    pub labels: Option<(String, Vec<usize>, Vec<u8>)>,
+    pub labels: Option<Labels>,
     pub start: Option<Num>,
     pub stop: Option<Num>,
     pub step: Option<Step>,
@@ -54,14 +57,10 @@ fn parsed(descr: &str) -> Result<(DType, bool)> {
 pub(super) fn coord(spec: Spec) -> Result<Coord> {
     let data = match spec.labels {
         None => None,
-        Some((descr, shape, bytes)) => {
-            let (dtype, big_endian) = parsed(&descr)?;
-            let store = Arc::new(Store::new(dtype, big_endian, shape, bytes));
-            Some(Data {
-                held: Held::Labels(store),
-                units: None,
-            })
-        }
+        Some(labels) => Some(Data {
+            held: Held::Labels(store(labels)?),
+            units: None,
+        }),
     };
     Ok(request::get_coord(&Request {
         data: Some(data),
@@ -73,6 +72,16 @@ pub(super) fn coord(spec: Spec) -> Result<Coord> {
         limit: MAX_INDEX_RUNS,
         ..Request::default()
     })?)
+}
+
+/// The coordinate of these labels as they are, evenly spaced or not.
+pub(super) fn as_given(labels: Labels) -> Result<Coord> {
+    Ok(NumericCoord::from_labels(store(labels)?, None)?.into())
+}
+
+fn store((descr, shape, bytes): Labels) -> Result<Arc<Store>> {
+    let (dtype, big_endian) = parsed(&descr)?;
+    Ok(Arc::new(Store::new(dtype, big_endian, shape, bytes)))
 }
 
 /// A time (or with `delta`, a duration) of `ns` nanoseconds.
@@ -335,34 +344,22 @@ pub(super) fn relabelled(
 }
 
 /// The manager of these coordinates, each on the dimensions named, or a
-/// dimension itself.
+/// dimension itself. They are kept as they are: the engine's own builder
+/// would infer again whether the labels of `as_given` are evenly spaced.
 pub(super) fn manager(
     dims: Vec<String>,
     coords: Vec<(String, Option<Vec<String>>, Coord)>,
 ) -> Result<CoordManager> {
-    let inputs: Vec<Input> = coords
-        .into_iter()
-        .map(|(name, on, coord)| Input {
+    let entries = (coords.into_iter())
+        .map(|(name, on, coord)| Entry {
+            dims: on.unwrap_or_else(|| vec![name.clone()]),
             name,
-            form: match on {
-                None => Form::Simple,
-                Some(dims) => Form::Nested {
-                    dims,
-                    shape: coord.shape().to_vec(),
-                },
-            },
-            coord: Some(coord),
+            coord,
         })
         .collect();
     // (no dimensions: the manager of one number, not of no data)
-    let shape = dims.is_empty().then(Vec::new);
-    Ok(get_coord_manager(
-        &inputs,
-        Some(dims),
-        shape,
-        &[],
-        MAX_INDEX_RUNS,
-    )?)
+    let scalar = dims.is_empty();
+    Ok(CoordManager::new(dims, entries, scalar)?)
 }
 
 /// Whether two coordinates are equal as dascore compares a manager's.

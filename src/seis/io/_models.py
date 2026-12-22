@@ -37,8 +37,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
+from seis._patch import Patch, Spool
 from seis._seis import common as _common
 from seis._seis import growclust as _growclust
 from seis._seis import hypodd as _hypodd
@@ -314,7 +314,7 @@ def model_roots(path: Path) -> dict[str, Path]:
     return {w: r for w, r in roots.items() if _header_path(r).is_file()}
 
 
-def _model_grid(root: Path) -> tuple[np.ndarray, xr.DataArray]:
+def _model_grid(root: Path) -> tuple[np.ndarray, Patch]:
     """The velocities (m/s) of the model grid at ``root``, and the grid."""
     # (read, not mapped: the model outlives no open file; in the file's
     # units, converted below in float64)
@@ -326,12 +326,10 @@ def _model_grid(root: Path) -> tuple[np.ndarray, xr.DataArray]:
             f"{root} is a {grid_type} grid, not a velocity model grid "
             f"({', '.join(_MODEL_TYPES)})"
         )
-    # (a model grid type is a 3D DataArray: no 2D grid, no angles)
-    assert isinstance(grid, xr.DataArray) and grid.dims == _grid.DIMS_3D
-    spacing = grid.attrs["spacing"]
+    spacing = _grid.geometry(grid)[1]
     if grid_type == "SLOW_LEN" and len(set(spacing)) != 1:
         raise ValueError(f"{root}: a SLOW_LEN grid needs equal spacings, not {spacing}")
-    values = grid.values
+    values = grid.data
     if grid_type != "VELOCITY_METERS":
         # one float64 copy (the file's values are float32 or kept with the
         # grid), converted in place
@@ -339,7 +337,7 @@ def _model_grid(root: Path) -> tuple[np.ndarray, xr.DataArray]:
     return values, grid
 
 
-def _read_model(src: Source, kind: str) -> xr.Dataset:
+def _read_model(src: Source, kind: str) -> Spool:
     path = src.require_path("a NonLinLoc model grid")
     roots = model_roots(path)
     if "P" not in roots:
@@ -358,11 +356,11 @@ def _read_model(src: Source, kind: str) -> xr.Dataset:
         return velocity_grid(
             vp,
             vs,
-            x=grid["x"].values,
-            y=grid["y"].values,
-            depth=grid["depth"].values,
+            x=grid.get_array("x"),
+            y=grid.get_array("y"),
+            depth=grid.get_array("depth"),
             projection=grid.attrs.get("projection"),
-            spacing=grid.attrs["spacing"],
+            spacing=_grid.geometry(grid)[1],
         )
     except ValueError as e:
         raise ValueError(f"{src.name}: {e}") from e

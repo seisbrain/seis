@@ -9,14 +9,14 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
 from seis._seis import hspec96 as _hspec96
 from seis._seis.common import _data_address
 from shared import Draws, layers_dataset, run_fuzz, run_with_threads, slow
 
+import seis
 from seis import greens
 from seis import io as sio
-from seis.core.velocity import layered_model
+from seis.core.velocity import layered_model, layered_to_grid
 from seis.greens import hspec96
 from seis.test import assert_runs_on_seis_pool
 from seis.warnings import WavenumberCapWarning
@@ -51,12 +51,12 @@ def crust() -> pd.DataFrame:
     )
 
 
-def _samples(block: xr.DataArray, component: str, n: int, skip: int = 0) -> np.ndarray:
+def _samples(block: seis.Patch, component: str, n: int, skip: int = 0) -> np.ndarray:
     """Samples ``skip`` to ``skip + n`` of a basis trace, its static value
     after its window."""
-    tr = block.sel(component=component).squeeze()
-    out = np.full(n, float(tr["static"]))
-    values = tr.values[skip : skip + n]
+    trace = block.select(component=component)
+    out = np.full(n, trace.get_array("static").item())
+    values = trace.data.ravel()[skip : skip + n]
     out[: len(values)] = values
     return out
 
@@ -99,14 +99,14 @@ def test_matches_the_whole_space(source_depth, receiver_depth, distance):
         receiver_depths=[receiver_depth],
         sampling_rate=rate,
     )
-    exact = greens.wholespace.compute(**MEDIUM, duration=12.0, **kw).blocks()[0]
+    exact = greens.wholespace.compute(**MEDIUM, duration=12.0, **kw)[0]
     ours = hspec96.compute(
         whole_space_model(),
         duration=12.0,
         top_boundary="halfspace",
         lead=float(exact.attrs["lead"]) + 1.0,
         **kw,
-    ).blocks()[0]
+    )[0]
     n = int(12.0 * rate)
     half = int(rate / 2)
     a = {c: _smooth(_samples(ours, c, n, skip=int(rate)), half) for c in COMPONENTS}
@@ -130,11 +130,11 @@ def test_store_blocks_and_manifest():
         duration=[(0.0, 15.0), (20000.0, 25.0)],
         components=["ZSS", "THF"],
     )
-    blocks = store.blocks()
-    assert len(blocks) == 2
+    blocks = list(store)
+    assert len(store) == len(blocks) == 2
     assert blocks[0].shape == (2, 1, 2, 2, 151)
     assert blocks[1].shape == (2, 1, 1, 2, 126)
-    assert blocks[0]["component"].values.tolist() == ["ZSS", "THF"]
+    assert blocks[0].get_array("component").to_pylist() == ["ZSS", "THF"]
     # the flat band, half the Nyquist frequency
     assert store.index["max_frequency"].tolist() == [2.5, 1.25]
     assert store.index["lead"].tolist() == [0.05 * 25.0] * 2
@@ -148,7 +148,7 @@ def test_store_blocks_and_manifest():
     assert [b["sampling_rate"] for b in params["blocks"]] == [10.0, 5.0]
     assert all(b["xleng"] > 2 * 30000.0 for b in params["blocks"])
     # traces start before the first P arrival, by default 5 % of the window
-    t0 = blocks[0]["t0"].values
+    t0 = blocks[0].get_array("t0")
     assert np.all(t0 < np.hypot(5000.0, [[5000.0, 10000.0]]) / 4500.0)
 
 
@@ -168,7 +168,7 @@ def test_inf_parameters_are_kept_as_text_and_default_duration():
     want = hspec96.DURATION_FACTOR * np.hypot(10000.0, 8000.0) / (0.9 * 2600.0)
     # (the default duration adds the lead, a fraction of the longest one)
     want += hspec96.LEAD_FRACTION * want
-    assert store.blocks()[0].shape[-1] == round(want * 4.0) + 1
+    assert store[0].shape[-1] == round(want * 4.0) + 1
 
 
 @pytest.mark.parametrize("name", ["top.csv", "depth.csv", "model.parquet"])
@@ -183,7 +183,7 @@ def test_a_model_file(tmp_path, name):
         m.rename(columns={"top": path.stem}).to_csv(path, index=False)
     got, want = hspec96.compute(path, **kw), hspec96.compute(m, **kw)
     assert got.store_id == want.store_id
-    xr.testing.assert_identical(got.blocks()[0], want.blocks()[0])
+    assert got[0] == want[0]
 
 
 def test_a_model_file_without_density(tmp_path):
@@ -210,8 +210,9 @@ def test_model_forms():
     np.testing.assert_array_equal(hspec96.compute_arrays(model, **kw)["data"], want)
     with pytest.raises(ValueError, match="no density, qs"):
         hspec96.compute_arrays(m.drop(columns=["density", "qs"]), **kw)
+    grid = layered_to_grid(model, *[[0.0, 1000.0]] * 3, "SIMPLE 35 -117 0")
     with pytest.raises(ValueError, match="1D velocity models only"):
-        hspec96.compute_arrays(layers_dataset(model).expand_dims(x=[0.0, 1.0]), **kw)
+        hspec96.compute_arrays(grid, **kw)
     for other in (layers_dataset(model), [1, 2, 3]):
         with pytest.raises(TypeError, match=r"layered_model\(\)"):
             hspec96.compute_arrays(other, **kw)
@@ -453,8 +454,9 @@ def test_one_lead_for_every_block():
         components=["ZEX"],
     )
     leads = [
-        np.hypot(b["distance"].values, 5000.0) / MEDIUM["vp"] - b["t0"].values.ravel()
-        for b in store.blocks()
+        np.hypot(b.get_array("distance"), 5000.0) / MEDIUM["vp"]
+        - b.get_array("t0").ravel()
+        for b in store
     ]
     np.testing.assert_allclose(np.concatenate(leads), hspec96.LEAD_FRACTION * 30.0)
     # default durations add the lead: a near block still reaches past its
@@ -466,10 +468,10 @@ def test_one_lead_for_every_block():
         sampling_rate=[(0.0, 10.0), (10000.0, 1.0)],
         components=["ZEX"],
     )
-    near = store.blocks()[0]
+    near = store[0]
     tp = np.hypot(1000.0, 1000.0) / MEDIUM["vp"]
-    end = float(near["t0"].values.ravel()[0]) + (near.sizes["time"] - 1) * 0.1
-    assert float(near["t0"].values.ravel()[0]) < tp < end - 0.5
+    start = near.get_array("t0").item()
+    assert start < tp < start + (near.shape[-1] - 1) * 0.1 - 0.5
     with pytest.raises(ValueError, match="sampling_rate is required"):
         hspec96.compute(whole_space_model(), source_depths=[5000.0], distances=[1.0])
 
@@ -505,7 +507,7 @@ def test_warns_where_the_wavenumber_cap_limits_the_statics():
             sampling_rate=[(0.0, 10.0), (800.0, 5.0)],
             **kw,
         )
-    assert len(store.blocks()) == 2
+    assert len(store) == 2
     assert [w.filename for w in record] == [__file__]
     with warnings.catch_warnings():
         warnings.simplefilter("error", WavenumberCapWarning)

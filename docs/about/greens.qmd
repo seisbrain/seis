@@ -12,7 +12,7 @@ Background on `seis.greens`: the store format, its conventions, how seismograms 
 
 ## Store format
 
-A store is a list of blocks, an index of the blocks, a manifest and a velocity model. A block is a read-only float32 `xarray.DataArray`; in a layered store its dims are `(source_depth, receiver_depth, distance, component, time)`, each axis increasing. Every trace starts at its own time `t0` (a coordinate on the first three dims, s after the origin time); the `time` coordinate is the lag from `t0`, the same for the whole block. Before `t0` the trace is 0; after its last sample it keeps its `static` value (a coordinate on the first four dims), so a trace can stop once the waves have passed.
+A store is a list of blocks, an index of the blocks, a manifest and a velocity model. A block is a float32 `seis.Patch`; in a layered store its dims are `(source_depth, receiver_depth, distance, component, time)`, each axis increasing. Every trace starts at its own time `t0` (a coordinate on the first three dims, s after the origin time); the `time` coordinate is the lag from `t0`, the same for the whole block. Before `t0` the trace is 0; after its last sample it keeps its `static` value (a coordinate on the first four dims), so a trace can stop once the waves have passed.
 
 | Part | Holds |
 |---|---|
@@ -23,11 +23,11 @@ A store is a list of blocks, an index of the blocks, a manifest and a velocity m
 
 : Parts of a store {tbl-colwidths="[22,78]"}
 
-The index follows DASCore's spool contents (`time_min`, `time_max`, `time_step` and the attributes), so a block is a DASCore `Patch` and a store a `Spool`: `Store.select` takes the same forms (a `(min, max)` range per dim with None or NaN open, an `(n, 2)` array of ranges, and patterns or lists for text attributes). Blocks may differ in rate and grid: an engine can use coarser sampling far from the source. `time` cannot be selected, since every trace has its own `t0`.
+The index follows DASCore's spool contents (`time_min`, `time_max`, `time_step` and the attributes), and `Store.select` takes the same forms (a `(min, max)` range per dim with None or NaN open, an `(n, 2)` array of ranges, and patterns or lists for text attributes). Blocks may differ in rate and grid: an engine can use coarser sampling far from the source. `time` cannot be selected, since every trace has its own `t0`.
 
 `store_id` is a BLAKE2b digest (16 bytes) of the index (each block's `grid_id` included, `location` not), the model, and the engine, its version, its parameters and the projection: two stores with the same id were made by the same engine with the same parameters on the same grids. It does not hash the trace values.
 
-On disk a store is a zarr v3 group: the manifest in the root attributes, `model/` and `index/` groups of columns, and one group per block (`blocks/0`, …) as xarray writes it, chunked by one source depth and 16 distances. `seis.io.read_greens` opens only the index; a block is read when a selection or a seismogram needs it.
+On disk a store is a zarr v3 group: the manifest in the root attributes, `model/` and `index/` groups of columns, and one group per block (`blocks/0`, …) in xarray's layout, chunked by one source depth and 16 distances. `seis.io.read_greens` reads only the index, a selection the coordinates of its blocks, `store[i]` a whole block, each time, and seismograms the chunks that hold their traces.
 
 A 3D store has blocks with dims `(receiver_component, source_component, source_z, source_y, source_x, time)` for one station each (attrs `station`, `receiver_x`, `receiver_y`, `receiver_z`), in a projection named in the manifest: the reciprocal layout of 3D strain Green's tensors. seis validates 3D stores (`greens.check`) and stores them, but does not yet make seismograms from them. This 3D layout is provisional: it may change when seis reads the output of 3D programs ([issue 88](https://github.com/seisbrain/seis/issues/88)). Layered stores are not affected.
 

@@ -14,6 +14,7 @@ from obspy import Catalog, UTCDateTime
 from obspy.core.event import Event, Origin
 
 import seis.io as sio
+from seis import Spool
 from seis.core.grid import make_grid, station_label
 from seis.core.proj import Projection
 from seis.core.velocity import layer_nodes
@@ -123,9 +124,8 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
     An ObsPy catalog (events in a 3000 m cluster at 8000 m depth, catalog
     errors up to 600 m), a station DataFrame, P and S differential times
     (t1 - t2) from the true field with correlations ``cc``, float32 P
-    ``TIME`` grids of the field (:mod:`seis.core.grid`) by
-    ``("XX_Snn_--", "P")``, the projection and the true projected
-    positions.
+    ``TIME`` grids of the field (:mod:`seis.core.grid`), the projection and
+    the true projected positions.
     """
 
     proj = Projection.from_proj("tmerc", "WGS84", 36.0, -117.0, 20.0)
@@ -200,8 +200,8 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
     gx = -6000.0 + 250.0 * np.arange(49)
     gz = 500.0 * np.arange(41)
     X, Y, Z = np.meshgrid(gx, gx, gz, indexing="ij")
-    grids = {
-        (station_label("XX", names[k]), "P"): make_grid(
+    grids = [
+        make_grid(
             true_time(X, Y, Z, sx[k], sy[k]).astype(np.float32),
             origin=(-6000.0, -6000.0, 0.0),
             spacing=(250.0, 250.0, 500.0),
@@ -212,12 +212,12 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
             phase="P",
         )
         for k in range(n_stations)
-    }
+    ]
     return dict(
         catalog=catalog,
         stations=stations,
         dts=dts,
-        grids=grids,
+        grids=Spool(grids),
         projection=proj,
         true_xyz=true,
         station_xy=np.column_stack([sx, sy]),

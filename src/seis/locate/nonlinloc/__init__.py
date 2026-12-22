@@ -3,7 +3,7 @@ NonLinLoc (Lomax) probabilistic, non-linear earthquake location, computed
 by the Rust rewrite: travel-time grids (Vel2Grid, Grid2Time with
 Podvin-Lecomte or fast-marching solvers), location (NLLoc oct-tree and grid
 search) and NonLinLoc file formats (`io`). See `locate()` for catalogs,
-`locate_arrays()` for plain arrays. Grids are xarray objects
+`locate_arrays()` for plain arrays. Grids are patches
 (`seis.core.grid`) and projections `seis.core.proj.Projection`.
 """
 

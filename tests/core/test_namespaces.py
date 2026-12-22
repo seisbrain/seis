@@ -79,7 +79,6 @@ PRIVATE = {
     # the seis.io sweep and the program io modules (finding 30)
     "seis.io": ["hash"],
     "seis.io.table": ["REQUIRED", "to_kind", "from_kind", "FORMATS"],
-    "seis.io.xarray": ["FORMATS"],
     "seis.io.grid": ["header_path", "FORMATS"],
     "seis.io.stationxml": ["read_stations", "inventory_of", "write_inventory"],
     "seis.locate.growclust.io": ["velocity_model_of"],

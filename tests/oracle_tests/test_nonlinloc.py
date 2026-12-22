@@ -19,10 +19,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
-from nll_helpers import epicentral_m, is_mapped
-from shared import requires_reference, written
+from nll_helpers import epicentral_m
+from shared import assert_mapped, by_station, requires_reference, written
 
+from seis import Spool
 from seis.core import grid as G
 from seis.core import to_obspy
 from seis.examples import make_synthetic
@@ -301,6 +301,12 @@ def test_catalog_errors_match(run, located):
     assert checked == 4
 
 
+def read_grids(folder) -> Spool:
+    """The travel-time grids of a folder with their angles, by file name."""
+    paths = sorted(folder.glob("*.time.hdr"))
+    return Spool([grid for path in paths for grid in G._read_grid(path)])
+
+
 def test_locations_with_the_original_files_match_the_hyp_files(run):
     """``locate_arrays`` on the original's memory-mapped float32 grids,
     observation file and control file finds the original's
@@ -311,9 +317,11 @@ def test_locations_with_the_original_files_match_the_hyp_files(run):
     obs = nll.io.read_obs(
         wd / "seis.obs", qual2err=inputs["qual2err"], phase_ids=inputs["phase_ids"]
     )
-    grids = [G._read_grid(p) for p in sorted((wd / "time").glob("*.time.hdr"))]
-    times = [g["time"].values for g in grids]
-    assert len(grids) == 32 and all(map(is_mapped, times))
+    grids = read_grids(wd / "time")
+    times = [g.data for g, angles in G.time_grids(grids) if angles is not None]
+    assert len(times) == 32
+    for t in times:
+        assert_mapped(t)
     assert all(t.dtype == np.float32 and not t.flags.writeable for t in times)
     res = nll.locate_arrays(
         obs["station"],
@@ -381,11 +389,9 @@ def test_travel_times_match_grid2time(run, solver, measured):
     for the angle fraction; angles at layer interfaces differ most, see
     PORTING.md)."""
     ds, _, wd = run
-    ref = {
-        (g.attrs["station"], g.attrs["phase"]): g
-        for g in map(G._read_grid, sorted((wd / "time").glob("*.time.hdr")))
-    }
-    proj = G.projection_of(next(iter(ref.values())))
+    grids = read_grids(wd / "time")
+    ref = by_station(grids)
+    proj = G.projection_of(grids[0])
     new = nll.travel_time_angle_grids(
         ds.inventory,
         ds.model,
@@ -395,6 +401,7 @@ def test_travel_times_match_grid2time(run, solver, measured):
         max_depth=40000.0,
         solver=solver,
     )
+    new = by_station(new)
     assert set(new) == set(ref)
     rng = np.random.default_rng(0)
     x, y, z = (
@@ -405,7 +412,8 @@ def test_travel_times_match_grid2time(run, solver, measured):
     rel, dangle = [], []
     for key, g in new.items():
         r = ref[key]
-        assert g.attrs["source"][0] == pytest.approx(r.attrs["source"][0], abs=1.0)
+        x0, reference = (grids[0].attrs["source"][0] for grids in (g, r))
+        assert x0 == pytest.approx(reference, abs=1.0)
         a = G.travel_time_and_angles(g, x, y, z)
         b = G.travel_time_and_angles(r, x, y, z)
         assert np.all(np.isfinite(a["time"])) and np.all(np.isfinite(b["time"]))
@@ -432,13 +440,9 @@ def test_grid_files_round_trip(run, tmp_path):
     ]
     for path in paths:
         # each grid alone: the time grid without its angles
-        g = (
-            G._read_grid(path, phase="S")
-            if path.suffix == ".time"
-            else G._read_grid(path)
-        )
-        g = g["time"] if isinstance(g, xr.Dataset) else g
-        assert is_mapped(g.values)
+        phase = "S" if path.suffix == ".time" else None
+        g = G._read_grid(path, phase=phase)[0]
+        assert_mapped(g.data)
         h = nll.io.read_grid_header(path.with_name(path.name + ".hdr"))
         assert G._nll_arrays(g)[0].shape == tuple(h["shape"])
         out = G._write_grid(g, tmp_path / path.name)
@@ -451,21 +455,20 @@ def test_grid_files_round_trip(run, tmp_path):
             out.with_name(out.name + ".hdr").read_text()
             == path.with_name(path.name + ".hdr").read_text()
         )
-        loaded = G._read_grid(str(path) + ".buf", mmap=False)
-        loaded = loaded["time"] if isinstance(loaded, xr.Dataset) else loaded
-        assert not is_mapped(loaded.values)
-        np.testing.assert_array_equal(loaded.values, g.values)
-    model = G._read_grid(paths[0])
+        loaded = G._read_grid(str(path) + ".buf", mmap=False)[0]
+        assert_mapped(loaded.data, False)
+        np.testing.assert_array_equal(loaded.data, g.data)
+    [model] = G._read_grid(paths[0])
     assert model.attrs["grid_type"] == "SLOW_LEN" and "source" not in model.attrs
-    angles = G._read_grid(paths[2])
+    [angles] = G._read_grid(paths[2])
     u = G.unpack_angles(angles)
-    az, dip, q = (u[k].values for k in ("azimuth_flag", "dip", "quality"))
+    az, dip, q = (u[k] for k in ("azimuth_flag", "dip", "quality"))
     assert np.all((q >= 0) & (q <= 10)) and (q > 0).mean() > 0.9
     # Edge nodes hold NonLinLoc's null angles (azimuth 400, dip 200),
     # unpacked as NaN.
     assert np.all((dip[q > 0] >= 0) & (dip[q > 0] <= 180))
     assert np.all(np.isnan(dip[q == 0])) and np.all(np.isnan(az[q == 0]))
-    words = angles.values.view(np.uint32)
+    words = angles.data.view(np.uint32)
     assert np.all(words[q == 0] == (4000 << 16) | (2000 * 16))
 
 
@@ -680,12 +683,12 @@ def test_nlloc_on_3d_grids(tmp_path):
     from seis.test.reference.nonlinloc.core import write_observations
 
     ex = load("synthetic3d")
-    frame = G.projection_of(ex.model["vp"])
+    frame = G.projection_of(ex.model[0])
     wd = tmp_path
     for sub in ("time", "loc"):
         (wd / sub).mkdir()
     grids = nll.travel_time_angle_grids(ex.inventory, ex.model, directory=wd / "time")
-    assert len(grids) == 32
+    assert len(grids) == 64
     picks = pick_table(ex.catalog, need_origin=False)
     write_observations(
         wd / "seis.obs", ex.catalog, picks, StationLookup(ex.inventory), 0.05
@@ -720,7 +723,7 @@ def test_nlloc_on_3d_grids(tmp_path):
     obs = nll.io.read_obs(
         wd / "seis.obs", qual2err=inputs["qual2err"], phase_ids=inputs["phase_ids"]
     )
-    files = [G._read_grid(p) for p in sorted((wd / "time").glob("*.time.hdr"))]
+    files = read_grids(wd / "time")
     res = nll.locate_arrays(
         obs["station"],
         obs["phase"],
@@ -812,15 +815,13 @@ def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
         qual2err=inputs["qual2err"],
         phase_ids=inputs["phase_ids"],
     )
-    grids = [G._read_grid(p) for p in sorted((tmp_path / "time").glob("*.time.hdr"))]
+    grids = read_grids(tmp_path / "time")
     res = nll.locate_arrays(**picks, grids=grids, **inputs["locate"])
     assert list(res["status"]) == [0] * len(hyps)
-    p_grid = {
-        g["time"].attrs["station"]: g for g in grids if nll.core._grid_phase(g) == "P"
-    }
-    s_grid = {
-        g["time"].attrs["station"]: g for g in grids if nll.core._grid_phase(g) == "S"
-    }
+    p_grid, s_grid = (
+        {g.attrs["station"]: g for g in grids.select(phase=p, grid_type="TIME*")}
+        for p in "PS"
+    )
     on_s_grid = 0
     for row, public_id in enumerate(obs["public_id"]):
         h = hyps[public_id]

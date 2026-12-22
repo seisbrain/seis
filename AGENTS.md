@@ -15,7 +15,8 @@ The public namespaces, by task:
 | `seis.pick` | pickers, triggers, polarities, the deep-learning pickers PhaseNet and EQTransformer (`model_pick`; `seis.pick.weights` downloads their weights); `seis.pick.seisbench` runs SeisBench's models |
 | `seis.associate` | phase association: `seis.associate.octo`, `seis.associate.real` |
 | `seis.locate` | location and relocation: `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd`, and the differential times they share |
-| `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms, `seis.source.isola` for moment tensors |
+| `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms, `seis.source.isola` for moment tensors, `seis.source.satsi` for the stress behind a group of mechanisms |
+| `seis.catalog` | statistics of catalogs: completeness magnitudes and b-values |
 | `seis.surface` | surface waves in layered models: phase and group velocities of the modes of Rayleigh and Love waves, and their partial derivatives |
 | `seis.greens` | Green's-function stores and synthetic seismograms: `seis.greens.wholespace`, and for layered models `seis.greens.qseis` and `seis.greens.hspec96` |
 | `seis.core` | the tables, models, grids and projections users share between tasks; plumbing is private (`_name`) |
@@ -32,6 +33,7 @@ The programs:
 | Program | Rust crate | Python package | Original (reference oracle) |
 |---|---|---|---|
 | HASH v1.2 | `crates/seis-hash` | `seis.source.hash` | `vendor/hash` (Fortran 77, public domain) |
+| pySATSI 0.2.6 (stress inversion of focal mechanisms, undamped) | `crates/seis-satsi` | `seis.source.satsi` | not vendored: PyPI `pysatsi==0.2.6` (public domain, CC0), in an environment of its own (`SEIS_PYSATSI_PYTHON`) for the oracle tests |
 | GrowClust | `crates/seis-growclust` | `seis.locate.growclust` | `vendor/growclust` (Fortran 90, GPL-3) |
 | Hypoinverse 1.41 | `crates/seis-hypoinverse` | `seis.locate.hypoinverse` | `vendor/hypoinverse` (Fortran, public domain) |
 | NonLinLoc | `crates/seis-nonlinloc` | `seis.locate.nonlinloc` | `vendor/nonlinloc` (C, GPL-3) |
@@ -48,6 +50,7 @@ The programs:
 | dv/v measurements (stretching, MWCS, WCC, DTW) | `crates/seis-dvv` | `seis.waveform` | not vendored: SeisDvv.jl (MIT), run through Julia for the oracle tests (`SEIS_SEISDVV_PROJECT`) |
 | Source parameters and magnitudes (SourceSpec method, Wood-Anderson ML, peak ground motion) | `crates/seis-source` | `seis.source` | not vendored: SourceSpec 1.8 (reference; CeCILL-2.1), PyPI `sourcespec==1.8` installed locally for tests; ObsPy 1.5.2 (LGPL-3.0) for Wood-Anderson and ML |
 | TauP (port of ObsPy's `obspy.taup`) | `crates/seis-taup` | `seis.taup` | not vendored: ObsPy 1.5.2 (LGPL-3.0), run from Python as the oracle; TauP Java 2.x (LGPL-3.0) through `SEIS_TAUP_JAR` for the oracle tests |
+| Catalog statistics (completeness magnitude, b-value, b-positive) | `crates/seis-catalog` | `seis.catalog` | none, from the papers; SeismoStats 1.0.1 (AGPL-3.0: run it, never read it) in an environment of its own (`SEIS_SEISMOSTATS_PYTHON`) for the oracle tests |
 | Green's-function stores and the whole-space engine | `crates/seis-greens` | `seis.greens` | none: closed form (Aki and Richards, 2002) |
 | QSEIS 2006a (Pyrocko's `fomosto-qseis`, 48f2b6b) | `crates/seis-qseis` | `seis.greens.qseis` | `vendor/qseis` (Fortran 77, GPL-3), without its Numerical Recipes routines: `scripts/build_reference.sh` downloads them, and they are never ported or redistributed |
 | Surface-wave dispersion (srfdis96, srfdrr96 and srfdrl96 of Computer Programs in Seismology 3.30) | `crates/seis-surface` | `seis.surface` | `vendor/cps` (Fortran, MIT); disba 0.7.0 (BSD-3-Clause), PyPI `disba==0.7.0` installed locally for tests |
@@ -89,6 +92,7 @@ git worktree remove worktrees/<name>                    # from the main checkout
 - Stay inside your program's paths: `crates/seis-<prog>/`, `crates/seis-py/src/<prog>.rs`, `src/seis/<task>/<prog>/`, `tests/<prog>/`, `tests/oracle_tests/test_<prog>.py`, `fuzz/<prog>/`. You may add dependencies to your own crate's `Cargo.toml`. Do not edit shared files (root `Cargo.toml`, `crates/seis-core`, `crates/seis-py/src/lib.rs`, `crates/seis-py/Cargo.toml`, `pyproject.toml`, `src/seis/core/`, `src/seis/<task>/__init__.py`, `src/seis/examples/`, `src/seis/test/`, `AGENTS.md`); describe needed shared changes in your report instead.
 - Do not commit, push, or add AI attribution anywhere.
 - Port the algorithm, not the accidents. Use f64 throughout. Where the rewrite deliberately differs from the original (bug fixes, NaN guards, removed fixed array limits, different RNG), record each difference in `crates/seis-<prog>/PORTING.md` with the original location (file and routine), the reason, and the test that demonstrates it. Everything else must match the original within stated tolerances.
+- Write a function in Rust when its work grows faster than its input (pairs of events, grid searches), when each step depends on the one before, when it is repeated many times (bootstraps, windows), when it decodes bytes, or when another crate needs it. Otherwise write it in numpy, in a private module of its namespace, with the checks of `seis.core._checks`, tests against known truth and, where one exists, an oracle. Such a function has no crate, binding, `PORTING.md` or fuzz target; its about page says where it differs from the papers.
 - Remove fixed array limits; validate inputs and return typed errors (`thiserror`) instead of panicking. Never panic across the FFI boundary on user input.
 - Parallelize with rayon where it pays (independent events, grid searches, bootstrap). Results must be identical for any thread count: derive random streams from `seis_core::rng::Rng::for_stream(seed, stream_id)` per independent unit, never from a shared generator. Test `RAYON_NUM_THREADS=1` against the default.
 - Prefer pure-Rust dependencies (e.g. `faer` or `nalgebra` for linear algebra) so wheels need no system libraries.
@@ -115,7 +119,7 @@ Every program package has the same shape and the same names. A new program copie
 | Concept | Rule | Examples |
 |---|---|---|
 | Files | `__init__.py` re-exports only; `_catalog.py` (private) collects inputs from event tables and builds result rows; `core.py` holds the public functions, `DEFAULTS`, `STATUS` and `LIMITS`; `io.py` reads and writes the original's files, exposed as the package's `io` (its readers and writers are not re-exported) | `seis.locate.hypodd.io` |
-| Layers | `<verb>` takes anything `seis.core.tables.to_tables` reads (ObsPy, pydantic, `EventTables`) and returns the input's kind (a non-catalog input, such as PyOcto's pick table, gives `EventTables`); `seis.core.tables.to_catalog`, `to_pydantic` and `to_tables` convert between kinds (`to_obspy` gives an ordinary, mutable ObsPy copy); `<verb>_tables` takes and returns DataFrames, only where the natural input is a table that is not a catalog (differential times, a pick table); `<verb>_arrays` takes numpy arrays and returns a dict of arrays, no pandas: numbers as numpy arrays, text as pyarrow string arrays (the docstring says how to convert them) | `focal_mechanisms` / `focal_mechanisms_arrays`; `relocate` / `relocate_tables` / `relocate_arrays`; `associate` / `associate_tables` / `associate_arrays`; `filterpicker` / `filterpicker_arrays` |
+| Layers | `<verb>` takes anything `seis.core.tables.to_tables` reads (ObsPy, pydantic, `EventTables`) and returns the input's kind (a non-catalog input, such as PyOcto's pick table, gives `EventTables`), but a statistic of a whole catalog or group is returned as a float or a dict of single values; `seis.core.tables.to_catalog`, `to_pydantic` and `to_tables` convert between kinds (`to_obspy` gives an ordinary, mutable ObsPy copy); `<verb>_tables` takes and returns DataFrames, only where the natural input is a table that is not a catalog (differential times, a pick table); `<verb>_arrays` takes numpy arrays and returns a dict of arrays, no pandas: numbers as numpy arrays, text as pyarrow string arrays (the docstring says how to convert them) | `focal_mechanisms` / `focal_mechanisms_arrays`; `relocate` / `relocate_tables` / `relocate_arrays`; `associate` / `associate_tables` / `associate_arrays`; `filterpicker` / `filterpicker_arrays` |
 | Immutability | new APIs return new objects; object arrays are read-only. No function changes its input (catalogs, tables, DataFrames, arrays, Datasets, inventories, traces) and there is no `inplace=`; a patch never changes (`patch.update(data=x)` gives one of other samples, `patch.update_attrs(data_units=...)` of other attrs; codes and times are coordinates, not attrs). Every ObsPy catalog seis returns is frozen (`seis.core._frozen`): build outputs with `replace(**changes)` and `substitute(old, new)`, share unchanged objects, never copy them to edit | `band = patch.pass_filter(time=(1.0, 10.0))`; `patch = patch.update(data=2 * patch.data)`; `pick.replace(time=t)`; `cat.substitute(old, new)` |
 | Raw results | only `<verb>_arrays` returns raw arrays (diagnostics, pdf or bootstrap samples); no keyword changes a function's return type (no `output=`, no `return_arrays=`): a different result is a different function | `seis.locate.nonlinloc.locate_arrays(..., keep_scatter=True)` |
 | Keywords | flat, keyword-only, default `None` (the binding fills the Rust default, exported read-only as `DEFAULTS`); the catch-all is `**params`; no `config=` dicts | `n_trials=None`, `DEFAULTS["n_trials"]` |
@@ -162,6 +166,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `seis.locate.hypodd` | `import seis.locate.hypodd as hdd` |
 | `seis.source.hash` | `import seis.source.hash as hash` |
 | `seis.source.isola` | `import seis.source.isola as isola` |
+| `seis.source.satsi` | `import seis.source.satsi as satsi` |
 | `seis.associate.octo` | `import seis.associate.octo as octo` |
 | `seis.associate.real` | `import seis.associate.real as real` |
 | `seis.pick` | `from seis import pick` |
@@ -170,6 +175,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `seis.io` | `import seis.io as sio` |
 | `seis.taup` | `from seis import taup` |
 | `seis.source` | `from seis import source` |
+| `seis.catalog` | `from seis import catalog` |
 | `seis.surface` | `from seis import surface` |
 | `seis.greens` | `from seis import greens` |
 | `seis.pick.seisbench` | `from seis.pick import seisbench` |
@@ -231,7 +237,7 @@ Optional test switches: `SEIS_GOLDEN_EXACT=1` asserts exact golden digests (Linu
 
 Every on/off switch (`SEIS_ORACLE`, `SEIS_SLOW_TESTS`, `SEIS_GOLDEN_EXACT`, `SEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`seis_core::env::flag`) and Python (`tests/shared.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers.
 
-The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it: a reference binary not in `SEIS_BIN_DIR`, the HypoDD examples (`SEIS_HYPODD_EXAMPLES`, else those of the HypoDD build next to `SEIS_BIN_DIR`), REAL's demo picks (`SEIS_REAL_DEMO_DIR`, else `real-demo` of the reference build next to `SEIS_BIN_DIR`, fetched by `scripts/build_reference.sh`), or `pyocto==0.2.2`, `filterpicker==1.1.0`, `sourcespec==1.8` with `six` (which SourceSpec 1.8 imports without requiring it), `disba==0.7.0`, or `seisbench==0.13.0` (with torch, for `seis.pick.seisbench`) not installed, or TauP Java (a TauP 2.x jar in `SEIS_TAUP_JAR`, and Java) or SeisDvv.jl (a Julia project in `SEIS_SEISDVV_PROJECT`, and Julia) missing. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `SEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
+The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it: a reference binary not in `SEIS_BIN_DIR`, the HypoDD examples (`SEIS_HYPODD_EXAMPLES`, else those of the HypoDD build next to `SEIS_BIN_DIR`), REAL's demo picks (`SEIS_REAL_DEMO_DIR`, else `real-demo` of the reference build next to `SEIS_BIN_DIR`, fetched by `scripts/build_reference.sh`), or `pyocto==0.2.2`, `filterpicker==1.1.0`, `sourcespec==1.8` with `six` (which SourceSpec 1.8 imports without requiring it), `disba==0.7.0`, or `seisbench==0.13.0` (with torch, for `seis.pick.seisbench`) not installed, or TauP Java (a TauP 2.x jar in `SEIS_TAUP_JAR`, and Java) SeisDvv.jl (a Julia project in `SEIS_SEISDVV_PROJECT`, and Julia) or pySATSI or SeismoStats (the Python of an environment of each, with `pysatsi==0.2.6` in `SEIS_PYSATSI_PYTHON` and `seismostats==1.0.1` in `SEIS_SEISMOSTATS_PYTHON`) missing. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `SEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
 
 Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no fixed CPU-time bounds (compare best-of-N ratios), skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere, and never rely on hypothesis's example sequence for statistics (hypothesis mixes in constants from local modules).
 

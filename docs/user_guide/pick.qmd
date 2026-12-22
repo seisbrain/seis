@@ -242,7 +242,7 @@ for event, origin in zip(ex.catalog, ex.truth.itertuples()):
             channel=f"XX.{sta.code}..HHZ",
         ))
 waveforms = seis.spool(records)
-catalog = ex.catalog.replace(events=[  # without the polarities
+cat = ex.catalog.replace(events=[  # without the polarities
     e.replace(picks=[p.replace(polarity=None) for p in e.picks]) for e in ex.catalog
 ])
 ```
@@ -254,7 +254,7 @@ import seis.source.hash as hash
 import seis.locate.hypoinverse as hypo
 from seis import core
 
-located = hypo.locate(catalog, ex.inventory, ex.model)
+located = hypo.locate(cat, ex.inventory, ex.model)
 with warnings.catch_warnings(record=True) as caught:
     with_polarities = pick.polarity(waveforms, located)  # S picks: left unchanged
     mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)

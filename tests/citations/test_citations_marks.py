@@ -40,6 +40,14 @@ REQUIRED = {
 #: of the functions named.
 PROGRAMS = {
     "seis.source.hash": {"hardebeck2002", "hardebeck2003", "hardebeck2008hash"},
+    "seis.source.satsi": {
+        "michael1984",
+        "michael1987",
+        "hardebeck2006",
+        "skoumal2026pysatsi",
+        "vavrycuk2014",
+        "lund2007",
+    },
     "seis.locate.growclust": {"trugman2017", "trugman2023"},
     "seis.locate.hypoinverse": {"klein2002"},
     "seis.locate.nonlinloc": {"lomax2000", "lomax2014"},
@@ -67,6 +75,7 @@ PROGRAMS = {
         "zahradnik2025isolababoo",
         "vackar2017",
     },
+    "seis.catalog": {"wiemer2000", "woessner2005", "aki1965", "vanderelst2021"},
     "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},
     "seis.surface": {"herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007"},
     "seis.greens": {"aki2002"},
@@ -75,6 +84,7 @@ PROGRAMS = {
 }
 #: For packages of several methods: the functions that carry the papers.
 FUNCTIONS = {
+    "seis.catalog": ["completeness_magnitude", "b_value", "b_positive"],
     "seis.pick": ["filterpicker", "trigger", "baer", "model_pick"],
     "seis.waveform": ["correlation_differential_times", "cluster", "mwcs"],
     "seis.source": ["spectra", "local_magnitudes"],

@@ -9,10 +9,11 @@ from typing import TYPE_CHECKING
 
 from seis._patch import _convert, _write
 from seis._patch._patch import Patch, _writer
-from seis._patch._processing import Processing
+from seis._patch._processing import Processing, _restored
 from seis._seis import patch as _bindings
 from seis.citations import cite
 from seis.citations._bib import OBSPY
+from seis.warnings import FileSkippedWarning
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -24,12 +25,19 @@ class Spool(Processing):
     Patches in order, to select from, join and iterate over.
 
     It has the names and the semantics of DASCore's spool. A spool never
-    changes: each method returns a new one. The samples of patches from
-    files are read when a patch's `seis.Patch.data` is first used. Use
-    `seis.spool()` to open files.
+    changes: each method returns a new one. Use `seis.spool()` to open files.
 
-    The processing methods are those of `seis.Patch`, for every patch. An
-    error says which patch it is about.
+    The processing methods are those of `seis.Patch`, for every patch. They
+    check their arguments and return at once; no samples are read. What
+    uses the samples of a patch reads and computes them then: its
+    `seis.Patch.data`, a picker or another function of seis that takes the
+    spool, `write()` and `load()`. The spool does not keep them, so a loop
+    holds one patch at a time and a second loop computes them again;
+    `load()` holds them all. On ``spool.set_backend("numpy")`` each step
+    computes when it is called.
+
+    An error says which patch it is about. What depends on the samples, such
+    as a file that cannot be read, is met when they are used.
 
     Parameters
     ----------
@@ -44,7 +52,7 @@ class Spool(Processing):
     spool = seis.spool(["day1.mseed", "day2.mseed"])
     anmo = spool.select(station="ANMO").chunk(time=None)
     for patch in anmo.detrend("time").pass_filter(time=(1.0, 10.0)):
-        print(patch)
+        print(abs(patch.data).max())
     ```
     """
 
@@ -87,7 +95,8 @@ class Spool(Processing):
         return Spool._of(self._raw.run(step))
 
     def _of_channels(self, step: Callable, *args, **kwargs) -> Spool:
-        return Spool(step(self, *args, **kwargs))
+        patches = step(self, *args, **kwargs)
+        return Spool._of(self._raw.holding([patch._raw for patch in patches]))
 
     def get_channels(self) -> pd.DataFrame:
         """
@@ -188,8 +197,9 @@ class Spool(Processing):
             labels.
         **queries
             What to keep of each attr or coordinate by name: for a
-            coordinate as in `seis.Patch.select()`; for an attr its value,
-            a pattern or a list of values. A name that some patch holds as
+            coordinate a range, and for one of text a label, a pattern, or
+            a list or array of labels; for an attr its value, a pattern, or
+            a list or array of values. A name that some patch holds as
             an attr is looked up among the attrs of every patch. One that
             no patch holds is an error, unless the spool is empty.
 
@@ -207,9 +217,11 @@ class Spool(Processing):
         """
         return Spool._of(self._raw.select(queries, samples))
 
-    def chunk(self, **dims) -> Spool:
+    def chunk(
+        self, *, overlap=None, keep_partial=False, conflict="raise", **dims
+    ) -> Spool:
         """
-        Join the patches that follow one another along a dimension.
+        Join the patches that follow one another, or cut them to a length.
 
         Patches join where the next one starts within a fifth of a step of
         where the last one ends, as DASCore's do. The joined patch has one
@@ -229,18 +241,32 @@ class Spool(Processing):
         channels, as a cable's, join as a whole where all their channels are
         the same.
 
+        Chunk before processing, so that filters see no seams: patches with a
+        processing step that waits are refused.
+
         Parameters
         ----------
         **dims
-            The dimension and None: ``time=None`` joins all patches without
-            a gap between them. Chunks of a given length are not supported
-            yet.
+            The dimension and the length of the new patches, in seconds along
+            time and in the units of the coordinate along others, or with its
+            units, as ``time=(1, "h")``. ``time=None`` gives one patch for
+            each stretch without gaps. Lengths count from the first sample of
+            each stretch, not from midnight.
+        overlap : float or tuple, optional
+            How far each patch reaches into the one before it, as the length
+            is given. A negative one leaves samples out between them.
+        keep_partial : bool
+            Whether to keep the end of a stretch that does not fill a patch,
+            as a shorter one. The default leaves it out.
+        conflict : {"raise", "drop", "keep_first"}
+            What to do with an attr in which the parts differ: refuse, leave
+            it out, or keep that of the first part.
 
         Returns
         -------
         Spool
-            One patch for each stretch without gaps. Samples of one channel
-            that overlap are kept once. Patches of different dtypes or
+            The new patches, channel by channel. Samples of one channel that
+            overlap in the parts are kept once. Patches of different dtypes or
             dimensions stay apart, as do those whose channels differ in
             another coordinate, such as ``distance``, or whose attrs say that
             they are of another kind (such as ``tag`` and
@@ -249,28 +275,50 @@ class Spool(Processing):
         Raises
         ------
         ValueError
-            If patches that follow one another differ in another attr. The parts
-            of one recording can differ in ``mseed_encoding`` or
+            If a processing step waits, or if patches that follow one another
+            differ in another attr and `conflict` is ``"raise"``. The parts of
+            one recording can differ in ``mseed_encoding`` or
             ``mseed_record_length``, where the digitizer's settings were
-            changed; clear it first, as in the example.
+            changed.
 
         Examples
         --------
         ```python
-        joined = spool.chunk(time=None)
-        patches = [patch.update_attrs(mseed_encoding=None) for patch in spool]
-        joined = seis.Spool(patches).chunk(time=None)
+        joined = spool.chunk(time=None, conflict="drop")
+        hours = spool.chunk(time=3600, overlap=60, keep_partial=True)
         ```
         """
         if len(dims) != 1:
             raise TypeError("chunk takes one dimension, as chunk(time=None)")
         ((dim, length),) = dims.items()
-        if length is not None and length is not ...:
-            raise NotImplementedError(
-                f"chunks of a given length ({dim}={length!r}) are not supported "
-                f"yet; use spool.to_dascore().chunk({dim}={length!r})"
-            )
-        return Spool._of(self._raw.merge(dim))
+        length = None if length is ... else length
+        return Spool._of(self._raw.merge(dim, length, overlap, keep_partial, conflict))
+
+    def update(self) -> Spool:
+        """
+        Look for new, changed and removed files in the spool's directory.
+
+        Returns
+        -------
+        Spool
+            The spool of the directory as it is now. Only new and changed
+            files are opened. A spool that is not of a directory is returned
+            as it is.
+
+        Raises
+        ------
+        ValueError
+            If the spool was made from that of a directory, by a selection, a
+            slice, `chunk()`, a processing step or `load()`: update the spool
+            of the directory, and make this one of it again.
+
+        Examples
+        --------
+        ```python
+        archive = seis.spool("archive").update()
+        ```
+        """
+        return _indexed(self._raw.update())
 
     def load(self) -> Spool:
         """
@@ -279,13 +327,13 @@ class Spool(Processing):
         Returns
         -------
         Spool
-            The same patches in memory.
+            The same patches in memory, on the same `backend`.
 
         Raises
         ------
         MemoryError
-            If the samples take more than the free memory. None is read
-            then.
+            If the samples, and the steps that make them, take more than
+            the free memory. None is read then.
 
         Examples
         --------
@@ -293,8 +341,7 @@ class Spool(Processing):
         held = seis.spool(["day1.mseed", "day2.mseed"]).load()
         ```
         """
-        _write.fitting(list(self), "the patches")
-        return Spool._of(self._raw.load())
+        return Spool._of(_write.load(self))
 
     def write(
         self, path, file_format: str, file_version=None, *, name=None, **options
@@ -302,21 +349,22 @@ class Spool(Processing):
         """
         Write the patches to a file each in a folder, or all to one file.
 
-        Where `path` is a folder, or `name` is given, each patch goes to a
-        file there, a few at a time as the free memory allows. One that
-        cannot be written, as its samples cannot be read or the format does
-        not hold them, is left out, and a warning lists these at the end. No
-        file is written over: where one of the files is there, none is
-        written.
+        Where `path` is a folder, each patch goes to a file there, a few at a
+        time as the free memory allows. One that cannot be written, as its
+        samples cannot be read or the format does not hold them, is left out,
+        and a warning lists these at the end. No file is written over: where
+        one of the files is there, none is written.
 
-        Any other `path` is one miniSEED file of every patch, in order,
-        which replaces a file that is there once it is complete.
+        A `path` that is not there is a folder where it has no extension,
+        where `name` is given or where the format is SAC, and is made. Any
+        other `path` is one miniSEED file of every patch, in order, which
+        replaces a file that is there once it is complete.
 
         Parameters
         ----------
         path : str or path
-            The folder, made where it is not there and `name` is given or the
-            format is SAC; or the file.
+            The folder, as in ``"archive"``, or the file, as in
+            ``"days.mseed"``.
         file_format : {"MSEED", "SAC"}
             The format. SAC holds one channel a file, so it needs a folder,
             where each channel of a patch has a file.
@@ -346,7 +394,8 @@ class Spool(Processing):
         Examples
         --------
         ```python
-        spool.write("days.mseed", "MSEED")
+        spool.write("days.mseed", "MSEED")  # one file
+        spool.write("days", "MSEED")  # a file for each patch
         band = spool.pass_filter(time=(1.0, 10.0))
         band.write("filtered", "MSEED", name="{station}/{index:04d}.mseed")
         sds = "{network}.{station}.{location}.{channel}.D.{time_min:%Y.%j}"
@@ -355,7 +404,9 @@ class Spool(Processing):
         """
         writer = _writer(file_format, file_version, options)
         path = os.path.expanduser(path)
-        if name is not None or writer.one_channel or os.path.isdir(path):
+        folder = name is not None or writer.one_channel or os.path.isdir(path)
+        new = not os.path.splitext(path)[1] and not os.path.exists(path)
+        if folder or new:
             _write.write_folder(self, path, writer, name)
         else:
             self._raw.write(path, writer)
@@ -367,7 +418,7 @@ class Spool(Processing):
         Returns
         -------
         dascore.BaseSpool
-            The spool of the patches, all read into memory.
+            The spool of the patches, all read and computed into memory.
         """
         return _convert.import_dascore().spool([p.to_dascore() for p in self])
 
@@ -437,7 +488,8 @@ class Spool(Processing):
     def __eq__(self, other) -> bool:
         """Whether the two hold equal patches in the same order, as DASCore
         compares spools: no file is read, patches of files are compared by
-        what they are read from."""
+        what they are read from and the steps since. Only what
+        `remove_response()` makes is read and computed for it."""
         if not isinstance(other, Spool):
             return NotImplemented
         return len(self) == len(other) and all(
@@ -447,7 +499,7 @@ class Spool(Processing):
     __hash__ = None  # holds patches
 
     def __reduce__(self):
-        return Spool, (list(self),)
+        return _restored, (Spool, (list(self),), self.backend)
 
     def __repr__(self) -> str:
         n = len(self)
@@ -462,6 +514,18 @@ def spool(obj) -> Spool:
     Files of the formats that seis's Rust readers know are read without
     ObsPy or DASCore: miniSEED, SAC and the common DAS formats. Their
     samples are read when first used.
+
+    A directory gives the patches of every file under it, in order of time.
+    The first call opens all files and keeps an index of them in the
+    directory (``.dasrust_index.sqlite3``, the one that the Python package
+    dasrust keeps), or in the user's cache folder where the directory cannot
+    be written. Later calls read the index alone, so they are fast however
+    many files there are, and do not see what has changed since:
+    `seis.Spool.update()` does. The patches are made from the index too: a
+    file is opened when its samples are used, and before that only the first
+    of each distinct set of channels (and one more where files hold a single
+    patch). A file that has changed since it was indexed is refused when its
+    samples are used. Files that are no waveforms are left out.
 
     In a miniSEED file, records join into one patch where the next one
     starts within half a sample of where the last one ends, as in ObsPy.
@@ -480,7 +544,8 @@ def spool(obj) -> Spool:
     Parameters
     ----------
     obj : path, Patch, obspy.Stream, obspy.Trace, dascore.Patch or dascore.BaseSpool
-        What to make the spool of, or a list of these.
+        What to make the spool of, or a list of these: the path of a file or
+        of a directory, which goes alone.
 
     Returns
     -------
@@ -494,10 +559,12 @@ def spool(obj) -> Spool:
         it: ``seis.spool(obspy.read(path))``,
         ``seis.spool(dascore.spool(path))``.
     FileNotFoundError
-        If there is no such file.
+        If there is no such file or directory.
 
     Warns
     -----
+    FileSkippedWarning
+        Where files of a directory are left out, when it is indexed.
     ChannelSkippedWarning
         For ObsPy's traces of log channels, which are left out
         (`Spool.from_obspy()`).
@@ -509,6 +576,7 @@ def spool(obj) -> Spool:
 
     spool = seis.spool("2024.001.mseed")
     patch = spool[0]
+    day = seis.spool("archive").select(time=("2024-01-01", "2024-01-02"))
     ```
     """
     skipped: list[str] = []
@@ -525,7 +593,10 @@ def _spool(obj, skipped: list[str]) -> Spool:
     if isinstance(obj, Patch):
         return Spool([obj])
     if isinstance(obj, str | os.PathLike):
-        return _read([obj])
+        path = os.path.expanduser(os.fspath(obj))
+        if os.path.isdir(path):
+            return _indexed(_bindings.Spool.open(path))
+        return _read([path])
     for module, names, make in (
         (
             "obspy",
@@ -550,14 +621,28 @@ def _spool(obj, skipped: list[str]) -> Spool:
     return Spool(patch for item in items for patch in _spool(item, skipped))
 
 
+def _indexed(raw: _bindings.Spool) -> Spool:
+    """The spool of a directory, with a warning of the files that it is
+    without where they were just looked at."""
+    if files := raw.left_out():
+        from seis.core import _warn
+
+        _warn.warn_events(
+            FileSkippedWarning,
+            "left out, as seis reads no waveforms from them",
+            [f"{path} ({why})" for path, why in files],
+            noun="file(s)",
+        )
+    return Spool._of(raw)
+
+
 def _read(paths: list) -> Spool:
     """The spool of these files."""
     paths = [os.path.expanduser(os.fspath(path)) for path in paths]
     for path in paths:
         if os.path.isdir(path):
             raise ValueError(
-                f"{path} is a directory; give its files, as "
-                "seis.spool(sorted(pathlib.Path(folder).glob('*.mseed')))"
+                f"{path} is a directory, which goes alone: seis.spool({path!r})"
             )
         open(path, "rb").close()  # a missing file is refused by its name
     return Spool._of(_bindings.Spool.read(paths))

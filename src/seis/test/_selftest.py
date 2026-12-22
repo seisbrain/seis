@@ -698,6 +698,30 @@ def _check_isola(data: _Data) -> str:
     )
 
 
+def _check_satsi(data: _Data) -> str:
+    import seis.source.satsi as satsi
+
+    # Faults that slip along their shear traction: S1 north, S2 down, S3 east.
+    rng = np.random.default_rng(0)
+    strike, dip = rng.uniform(0, 360, 40), rng.uniform(20, 90, 40)
+    (sin, cos), (sin_d, cos_d) = (
+        (np.sin(a), np.cos(a)) for a in (np.radians(strike), np.radians(dip))
+    )
+    along = np.stack([cos, sin, 0 * sin], axis=1)
+    down = np.stack([-sin * cos_d, cos * cos_d, sin_d], axis=1)
+    traction = np.cross(down, along) * [-1.0, 0.0, -0.4]  # phi = 0.4
+    rake = np.degrees(
+        np.arctan2(-(traction * down).sum(axis=1), (traction * along).sum(axis=1))
+    )
+    out = satsi.stress_tensor_arrays(
+        strike, dip, rake, fault_plane_probability=1.0, n_bootstrap=200
+    )
+    error = min(out["s1_azimuth"] % 180, -out["s1_azimuth"] % 180)
+    _expect(max(error, out["s1_plunge"]) < 10.0, f"S1 {error:.0f} deg from north")
+    _expect(abs(out["phi"] - 0.4) < 0.1, f"phi {out['phi']:.2f}, not 0.4")
+    return f"S1 {error:.1f} deg from the truth, phi {out['phi']:.2f} (truth 0.4)"
+
+
 def _check_spectra(data: _Data) -> str:
     from seis import source
 
@@ -745,6 +769,31 @@ def _check_magnitudes(data: _Data) -> str:
     )
 
 
+def _check_catalog(data: _Data) -> str:
+    from seis import catalog
+
+    # The quantiles of the law of b = 1 from 0.95 on, in a mixed order: most
+    # events are at 1.0, to which 0.2 is added.
+    ranks = np.random.default_rng(0).permutation(5000)
+    hours = pd.to_timedelta(np.arange(5000), "h")
+    events = pd.DataFrame(
+        {
+            "event_id": [f"event {i}" for i in range(5000)],
+            "time": pd.Timestamp("2024-01-01") + hours,
+            "latitude": 0.0,
+            "longitude": 0.0,
+            "magnitude": 0.95 - np.log10(1 - (ranks + 0.5) / 5000),
+        }
+    )
+    mc = catalog.completeness_magnitude({"events": events})
+    _expect(mc == 1.2, f"complete from {mc}, not 1.2")
+    b = catalog.b_value({"events": events}, mc)["b_value"]
+    _expect(abs(b - 1.0) < 0.01, f"b {b:.3f}, not 1")
+    plus = catalog.b_positive({"events": events})["b_value"]
+    _expect(abs(plus - 1.0) < 0.1, f"b-positive {plus:.3f}, not 1")
+    return f"complete from {mc}, b {b:.3f} and {plus:.3f} (truth 1)"
+
+
 #: The checks in the order of the documentation's tasks.
 CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("example data", _check_examples),
@@ -769,8 +818,10 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("HypoDD relocation", _check_hypodd),
     ("HASH mechanisms", _check_hash),
     ("ISOLA moment tensor", _check_isola),
+    ("SATSI stress tensor", _check_satsi),
     ("spectra, Mw and fc", _check_spectra),
     ("ML and PGV", _check_magnitudes),
+    ("catalog statistics", _check_catalog),
 )
 
 
@@ -845,10 +896,10 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     `seis.waveform.cluster`, dv/v, `seis.io` round trips, the pickers and
     polarities, SeisBench's conversions (skipped without SeisBench), TauP,
     surface-wave dispersion, Octo, REAL, Hypoinverse, NonLinLoc,
-    GrowClust, HypoDD, HASH, ISOLA (on hspec96's Green's functions), and
-    source spectra and magnitudes. The deep-learning pickers are not run,
-    as their weights are downloaded: nothing is downloaded here, and no
-    original program runs.
+    GrowClust, HypoDD, HASH, ISOLA (on hspec96's Green's functions), SATSI,
+    source spectra and magnitudes, and catalog statistics. The
+    deep-learning pickers are not run, as their weights are downloaded:
+    nothing is downloaded here, and no original program runs.
 
     A failed check does not stop the others and raises nothing: it is
     reported with its error. The full test suite is not installed with

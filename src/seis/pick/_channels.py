@@ -183,7 +183,7 @@ def one_at_a_time(
     lane, _, count = parts.T
     if np.array_equal(count, lanes.npts[lane]):
         return lanes.take(np.sort(lane))
-    return _lanes.lanes(lanes.pieces(_lanes.Piece(*x) for x in parts.tolist()))
+    return lanes.stretches(*parts.T)
 
 
 def _annotated(

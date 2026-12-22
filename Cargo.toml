@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "crates/seis-catalog",
   "crates/seis-check",
   "crates/seis-core",
   "crates/seis-dvv",
@@ -21,6 +22,7 @@ members = [
   "crates/seis-octo",
   "crates/seis-py",
   "crates/seis-response",
+  "crates/seis-satsi",
   "crates/seis-source",
   "crates/seis-stationxml",
   "crates/seis-surface",
@@ -39,7 +41,7 @@ license = "GPL-3.0-only"
 rust-version = "1.91"
 
 [workspace.dependencies]
-dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "c71a3b34e6469f44577df9c6d42cfbc586df4e30", default-features = false, features = ["kernels"] }
+dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "de8bbeec27f2574bfae94a23b16e81177647c71d", default-features = false, features = ["kernels"] }
 ndarray = "0.17"
 rayon = "1.12"
 thiserror = "2"

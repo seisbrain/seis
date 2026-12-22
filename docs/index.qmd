@@ -52,9 +52,13 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Moment tensors · ISOLA]{.gd-cta-title} [Waveform inversion, uncertainty]{.gd-cta-desc}](user-guide/isola.qmd){.gd-cta-card}
 
+[[Stress · SATSI]{.gd-cta-title} [Stress tensor from mechanisms]{.gd-cta-desc}](user-guide/satsi.qmd){.gd-cta-card}
+
 [[Measure · Source]{.gd-cta-title} [Mw, stress drop, ML, peak motion]{.gd-cta-desc}](user-guide/source.qmd){.gd-cta-card}
 
 [[Measure · dv/v]{.gd-cta-title} [Velocity changes from codas and noise]{.gd-cta-desc}](user-guide/dvv.qmd){.gd-cta-card}
+
+[[Measure · Catalogs]{.gd-cta-title} [Completeness, b-values]{.gd-cta-desc}](user-guide/catalog.qmd){.gd-cta-card}
 
 [[Synthetics · Green's functions]{.gd-cta-title} [Seismograms for moment tensors, forces]{.gd-cta-desc}](user-guide/greens.qmd){.gd-cta-card}
 
@@ -69,6 +73,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 - **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with Octo or [REAL](user-guide/real.qmd), then locate.
 - **I have a catalog to locate or relocate:** the [Tutorial](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
 - **I want magnitudes or stress drops:** [Source parameters](user-guide/source.qmd).
+- **I want a b-value:** [Catalog statistics](user-guide/catalog.qmd).
 - **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd), in a whole space or a layered model ([QSEIS](user-guide/qseis.qmd) or [hspec96](user-guide/hspec96.qmd)).
 - **I want travel times of any phase (P, PcP, PKiKP, ...):** [TauP](user-guide/taup.qmd).
 - **I want the dispersion of surface waves in a model:** [Surface waves](user-guide/surface.qmd).

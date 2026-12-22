@@ -207,7 +207,7 @@ for event in ex.catalog:
                 sampling_rate=100.0, starttime=start,
             )
             st += obspy.Trace(x, header=header)
-catalog = ex.catalog.replace(events=[  # picks with 30 ms of noise
+cat = ex.catalog.replace(events=[  # picks with 30 ms of noise
     e.replace(picks=[p.replace(time=p.time + rng.normal(0.0, 0.03)) for p in e.picks])
     for e in ex.catalog
 ])
@@ -215,8 +215,8 @@ filtered = seis.spool(st).pass_filter(time=(1.0, 15.0))
 ```
 
 ```{python}
-cc = wf.correlation_differential_times(catalog, filtered)
-ct = locate.catalog_differential_times(catalog)
+cc = wf.correlation_differential_times(cat, filtered)
+ct = locate.catalog_differential_times(cat)
 key = ["event_id_1", "event_id_2", "network", "station", "phase"]
 exact = locate.catalog_differential_times(ex.catalog)[[*key, "dt"]]  # noise-free picks
 both = exact.merge(ct, on=key, suffixes=("", "_ct")).merge(cc, on=key, suffixes=("", "_cc"))

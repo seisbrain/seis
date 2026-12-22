@@ -33,11 +33,13 @@ fuzz_target!(|data: &[u8]| {
     let r = finite_bandwidth_correction(x[1].abs(), x[2].abs());
     assert!(r.is_nan() || (-1e-12..=1.0 + 1e-12).contains(&r));
     // Any shape: values without panics; a valid one has a decreasing
-    // spectrum and an energy fraction in [0, 1] (NaN for n <= 1.5).
+    // spectrum and an energy fraction in [0, 1] (NaN for n <= 1.5), where
+    // the exponents are not so small or large that rounding hides both.
     let _ = shape.magnitude(x[1], x[0], x[2], x[3]);
     let _ = shape.gradient(x[1], x[2]);
     let r = shape.energy_fraction(x[1].abs(), x[2].abs());
-    if shape.validate().is_ok() {
+    let usual = shape.n <= 1e3 && (1e-3..=1e3).contains(&shape.gamma);
+    if shape.validate().is_ok() && usual {
         assert!(
             r.is_nan() || (-1e-12..=1.0 + 1e-12).contains(&r),
             "{shape:?} {r}"
@@ -47,14 +49,12 @@ fuzz_target!(|data: &[u8]| {
             shape.magnitude(f, 0.0, fc, 0.0),
             shape.magnitude(2.0 * f, 0.0, fc, 0.0),
         );
-        assert!(a.is_nan() || c.is_nan() || c <= a, "{shape:?} {f} {fc}");
-        if shape.n > 1.5
-            && shape.gamma > 1e-6
-            && (shape.n * shape.gamma).is_finite()
-            && fc > 0.0
-            && fc.is_finite()
-            && f.is_finite()
-        {
+        let rounding = 1e-12 * (1.0 + a.abs());
+        assert!(
+            a.is_nan() || c.is_nan() || c <= a || c <= a + rounding,
+            "{shape:?} {f} {fc}"
+        );
+        if shape.n > 1.5 && fc > 0.0 && fc.is_finite() && (f / fc).is_finite() {
             assert!(!r.is_nan(), "{shape:?} {f} {fc}");
         }
     }

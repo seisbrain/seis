@@ -17,7 +17,8 @@ fuzz_target!(|data: &[u8]| {
         // Written to hundredths: layers whose velocities round together
         // merge, so compare the velocity at each original layer top.
         for (v, z) in m.velocity().iter().zip(m.top()) {
-            let k = again.top().iter().rposition(|t| *t <= z + 0.0051).unwrap();
+            let written: f64 = format!("{z:.2}").parse().unwrap();
+            let k = again.top().iter().rposition(|t| *t <= written + 1e-6).unwrap();
             assert!((again.velocity()[k] - v).abs() <= 0.0051, "{m:?} {again:?}");
         }
     }

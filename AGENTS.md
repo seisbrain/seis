@@ -2,60 +2,11 @@
 
 seis is a complete earthquake seismology environment in Python: waveform processing, picking, association, location and relocation, focal mechanisms and magnitudes, on patches of waveforms, ObsPy objects, pandas tables or numpy arrays. Established programs are rewritten in Rust, exposed to Python through pyo3 with zero-copy numpy arrays, and wrapped in an ObsPy-level API.
 
-The public namespaces, by task:
+The docstring of `seis` (`src/seis/__init__.py`) lists the public namespaces, by task.
 
-| Namespace | What it holds |
-|---|---|
-| `seis.read_inventory`, `seis.Inventory` | station metadata |
-| `seis.Patch`, `seis.Spool`, `seis.spool`, `seis.get_coord`, `seis.Coord` | n-D arrays with labelled dimensions and spools of them (networks, DAS), thin classes (`src/seis/_patch`) over the Rust crate `dasrust` with DASCore's names and semantics; DASCore is optional |
-| `seis.waveform` | cross-correlation, windows, clustering, rotation of components, dv/v |
-| `seis.inventory` | StationXML and instrument responses |
-| `seis.io` | one reader and writer per kind of data |
-| `seis.taup` | travel times, ray parameters and angles of any seismic phase in spherical 1D models (TauP), and the tables and grids of first arrivals other programs take |
-| `seis.pick` | pickers, triggers, polarities, the deep-learning pickers PhaseNet and EQTransformer (`model_pick`; `seis.pick.weights` downloads their weights); `seis.pick.seisbench` runs SeisBench's models |
-| `seis.associate` | phase association: `seis.associate.octo`, `seis.associate.real` |
-| `seis.locate` | location and relocation: `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd`, and the differential times they share |
-| `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms, `seis.source.isola` for moment tensors, `seis.source.satsi` for the stress behind a group of mechanisms |
-| `seis.catalog` | statistics of catalogs: completeness magnitudes and b-values, declustering, and planes of events |
-| `seis.surface` | surface waves in layered models: phase and group velocities of the modes of Rayleigh and Love waves, and their partial derivatives; S velocities from measured curves (numpy) |
-| `seis.greens` | Green's-function stores and synthetic seismograms: `seis.greens.wholespace`, and for layered models `seis.greens.qseis` and `seis.greens.hspec96` |
-| `seis.core` | the tables, models, grids and projections users share between tasks; plumbing is private (`_name`) |
-| `seis.examples` | every example and synthetic dataset |
-| `seis.warnings`, `seis.exceptions` | every warning and exception class of seis |
-| `seis.test` | `seis.test.test()`, the self-test of an installation (`seis test`); test helpers; `seis.test.reference` runs the original programs as oracles |
-| `seis.benchmark` | the benchmarks against the originals (`seis benchmark`); `run` and `PROGRAMS` only, the harness is private |
-| `seis.citations` | what users should cite: the marks (`cite`), `of`, `scan` and `format` (`seis citations`) |
+`docs/programs.toml` is the one list of the programs: the package, crate, original and licence of each, what its results are compared with, its papers, its pages and its checks. `python scripts/programs.py` writes the lists of the docs from it (the sidebars, the licence table, the import aliases), and with `--check` it names what is out of date or missing anywhere else. The lint job and `tests/core/test_docs_programs.py` run the check. Keep no other list of the programs: read this one, or link to it.
 
 A task namespace holds its program subpackages and the code they share (such as `seis.locate.catalog_differential_times`), never a dispatch function (`locate(method=...)`).
-
-The programs:
-
-| Program | Rust crate | Python package | Original (reference oracle) |
-|---|---|---|---|
-| HASH v1.2 | `crates/seis-hash` | `seis.source.hash` | `vendor/hash` (Fortran 77, public domain) |
-| pySATSI 0.2.6 (stress inversion of focal mechanisms, undamped) | `crates/seis-satsi` | `seis.source.satsi` | not vendored: PyPI `pysatsi==0.2.6` (public domain, CC0), in an environment of its own (`SEIS_PYSATSI_PYTHON`) for the oracle tests |
-| GrowClust | `crates/seis-growclust` | `seis.locate.growclust` | `vendor/growclust` (Fortran 90, GPL-3) |
-| Hypoinverse 1.41 | `crates/seis-hypoinverse` | `seis.locate.hypoinverse` | `vendor/hypoinverse` (Fortran, public domain) |
-| NonLinLoc | `crates/seis-nonlinloc` | `seis.locate.nonlinloc` | `vendor/nonlinloc` (C, GPL-3) |
-| HypoDD | `crates/seis-hypodd` | `seis.locate.hypodd` | not vendored; black-box binary only (see Licensing) |
-| ISOLA-BaBoo 2024 | `crates/seis-isola` | `seis.source.isola` | not vendored: the Fortran release on Zenodo (doi:10.5281/zenodo.16745285, CC BY 4.0), downloaded and MD5-checked by `scripts/build_reference.sh`, with its Event20 example |
-| Pickers (FilterPicker, ObsPy triggers) | `crates/seis-pick` | `seis.pick` | not vendored: PyPI `filterpicker==1.1.0` (MIT, optional, installed locally) and `obspy.signal.trigger` (LGPL-3.0) |
-| SeisBench pickers | none (Python) | `seis.pick.seisbench` | not vendored: PyPI `seisbench==0.13.0` (GPL-3.0) with torch, installed locally for tests |
-| PhaseNet and EQTransformer (SeisBench 0.13.0's inference without PyTorch: `model_pick`, `model_detection`, `model_characteristic`, `weights`) | `crates/seis-ml` | `seis.pick` | not vendored: PyPI `seisbench==0.13.0` (GPL-3.0) with CPU torch, installed locally for tests; the weights are downloaded, never vendored |
-| Octo (port of PyOcto 0.2.2) | `crates/seis-octo` | `seis.associate.octo` | not vendored; the PyPI package `pyocto==0.2.2` (MIT), installed locally for tests |
-| REAL (GitHub master 6435ace) | `crates/seis-real` | `seis.associate.real` | `vendor/real` (C, MIT); demo picks fetched by `scripts/build_reference.sh` |
-| Waveform processing (the kernels of ObsPy's `Trace` and `Stream` methods: filters, windows, merging, resampling; patches process with dasrust) | `crates/seis-waveform` | `seis.waveform` | not vendored: ObsPy 1.5.2 (LGPL-3.0) and SciPy (BSD-3-Clause), run from Python as the oracle |
-| StationXML and instrument responses | `crates/seis-stationxml`, `crates/seis-response` | `seis.inventory` | not vendored: ObsPy 1.5.2 (LGPL-3.0), run from Python as the oracle |
-| Cross-correlation differential times and clustering (Detex's method) | `crates/seis-xcorr` | `seis.waveform` | not vendored: ObsPy 1.5.2 and SciPy, run from Python as the oracle |
-| dv/v measurements (stretching, MWCS, WCC, DTW) | `crates/seis-dvv` | `seis.waveform` | not vendored: SeisDvv.jl (MIT), run through Julia for the oracle tests (`SEIS_SEISDVV_PROJECT`) |
-| Source parameters and magnitudes (SourceSpec method, Wood-Anderson ML, peak ground motion) | `crates/seis-source` | `seis.source` | not vendored: SourceSpec 1.8 (reference; CeCILL-2.1), PyPI `sourcespec==1.8` installed locally for tests; ObsPy 1.5.2 (LGPL-3.0) for Wood-Anderson and ML |
-| TauP (port of ObsPy's `obspy.taup`) | `crates/seis-taup` | `seis.taup` | not vendored: ObsPy 1.5.2 (LGPL-3.0), run from Python as the oracle; TauP Java 2.x (LGPL-3.0) through `SEIS_TAUP_JAR` for the oracle tests |
-| Catalog statistics (completeness magnitude, b-value, b-positive, declustering) | `crates/seis-catalog` | `seis.catalog` | none, from the papers; for the oracle tests SeismoStats 1.0.1 (AGPL-3.0: run it, never read it) and bruces 0.5.0 in environments of their own (`SEIS_SEISMOSTATS_PYTHON`, `SEIS_BRUCES_PYTHON`), and CLUSTER2000 (no licence: run it, never read it), which `scripts/build_reference.sh` downloads |
-| Planes of events | `crates/seis-catalog` | `seis.catalog` | not vendored: hypo_fault_imaging 0.1.1 (GPL-3), run in an environment of its own (`SEIS_FAULT_IMAGING_PYTHON`) for the oracle tests |
-| Green's-function stores and the whole-space engine | `crates/seis-greens` | `seis.greens` | none: closed form (Aki and Richards, 2002) |
-| QSEIS 2006a (Pyrocko's `fomosto-qseis`, 48f2b6b) | `crates/seis-qseis` | `seis.greens.qseis` | `vendor/qseis` (Fortran 77, GPL-3), without its Numerical Recipes routines: `scripts/build_reference.sh` downloads them, and they are never ported or redistributed |
-| Surface-wave dispersion (srfdis96, srfdrr96 and srfdrl96 of Computer Programs in Seismology 3.30) | `crates/seis-surface` | `seis.surface` | `vendor/cps` (Fortran, MIT); disba 0.7.0 (BSD-3-Clause), PyPI `disba==0.7.0` installed locally for tests |
-| hspec96 (Computer Programs in Seismology 3.30) | `crates/seis-hspec96` | `seis.greens.hspec96` | `vendor/cps` (Fortran, MIT) |
 
 ## Layout
 
@@ -69,13 +20,13 @@ The programs:
 - `src/seis/<task>/<prog>/` (`<task>` is `pick`, `associate`, `locate` or `source`): the ObsPy-level Python API of one program (ObsPy or pydantic catalogs, event tables or arrays in; the same kind out) calling `seis._seis.<prog>`. `src/seis/<task>/__init__.py` holds the code its programs share.
 - `src/seis/core/`: shared Python: public modules users import (`tables`, `stations`, `select`, `velocity`, `traveltime`, `grid`, `proj`, `geo`, `times`) and private plumbing (`_lanes`, how functions take waveforms: the channels of patches, spools and streams as the bindings read them, one patch after the other, so that a patch that waits is computed once: `tests/core/test_waiting.py` lists every such function; `_params`, `_checks`, `_warn`, `_schema`, `_relative`, ...). Everything about ObsPy's event objects is in two of them: `_obspy` makes ordinary and frozen objects, `_frozen` holds the frozen classes.
 - `src/seis/examples/`: every example dataset: `load(name)` for the named ones, `make_synthetic`, `make_source` and `make_dvv_pair` for new ones.
-- `src/seis/_patch/`: `seis.Patch`, `seis.Spool` and their conversions, over `crates/seis-py/src/patch/`. What dasrust lacks is added there (DASDAE/dasrust), not here; what the bindings call of its unstable engine (`dasrust-core`) stays in `patch/engine.rs`.
-- `src/seis/test/`: the self-test `test()` (`_selftest.py`: one check per program that needs no download, a few seconds in all, through the public API on the example data, against known truth; a new program adds its check) and test helpers (`assert_strings_moved`, `assert_runs_on_seis_pool`); no datasets.
+- `src/seis/_patch/`: `seis.Patch`, `seis.Spool` and their conversions, thin classes with DASCore's names and semantics (DASCore itself is optional) over `crates/seis-py/src/patch/`. What dasrust lacks is added there (DASDAE/dasrust), not here; what the bindings call of its unstable engine (`dasrust-core`) stays in `patch/engine.rs`.
+- `src/seis/test/`: the self-test `test()` (`_selftest.py`: one check per program that needs no download, a few seconds in all, through the public API on the example data, against known truth) and test helpers (`assert_strings_moved`, `assert_runs_on_seis_pool`); no datasets.
 - `src/seis/test/reference/<prog>/`: wrappers that run the original compiled programs as subprocesses. They are the oracles for differential tests and stay working.
 - `tests/<prog>/`: Python tests. `tests/oracle_tests/test_<prog>.py`: the Python tests that compare with an original (see Testing). `fuzz/<prog>/`: a cargo-fuzz crate per program; its `Cargo.lock` is not committed.
 - `src/seis/citations/`: `references.bib`, the one bibliography (the docs cite its keys; `docs/great-docs.yml` points at it), and the marks that say what each function, class or module cites, read by `seis.citations` and `seis citations`.
 - `src/seis/_cli/`: the `seis` console script, one module per subcommand, registered in `COMMANDS`.
-- `src/seis/benchmark/`: the benchmark harness against the originals, installed with seis (`seis benchmark`, `--help` for the options). `_programs/<name>.py` describes one comparison; a missing original is reported and seis is timed alone. `seis benchmark --out docs/benchmarks/data` regenerates the data the Benchmarks pages draw their graphs from (`docs/benchmarks/_plots.py`).
+- `src/seis/benchmark/`: the benchmark harness against the originals, installed with seis (`seis benchmark`, `--help` for the options); `run` and `PROGRAMS` are public, the harness is private. `_programs/<name>.py` describes one comparison; a missing original is reported and seis is timed alone. `seis benchmark --out docs/benchmarks/data` regenerates the data the Benchmarks pages draw their graphs from (`docs/benchmarks/_plots.py`).
 - `vendor/`: original sources, built only for testing by `scripts/build_reference.sh` into `build/reference/seis/bin`. Never shipped in wheels.
 
 ## Worktrees
@@ -88,9 +39,22 @@ git worktree add --no-track -b <branch> worktrees/<name> origin/main
 git worktree remove worktrees/<name>                    # from the main checkout, once the branch is merged
 ```
 
+## Adding a program
+
+Work down this list. After step 1, `python scripts/programs.py --check` names what is still missing of the steps marked ✓.
+
+1. **The list:** an entry in `docs/programs.toml` (its header explains the keys), then `python scripts/programs.py`. Run it again whenever the entry changes.
+2. **The crate** (none for functions in numpy) `crates/seis-<prog>/` with its `PORTING.md`, and a `LICENSE-<ORIGINAL>` where the original's licence asks for one (named in `tests/core/test_licenses.py` too); the fuzz crate `fuzz/<prog>/` ✓; the crate's lines in `Cargo.toml` and `crates/seis-py/Cargo.toml` ✓.
+3. **The binding** `crates/seis-py/src/<prog>.rs`, with its `mod` and `add_submodule` lines in `crates/seis-py/src/lib.rs` ✓.
+4. **The package** `src/seis/<task>/<prog>/`; its name in `modules=` and in the docstring of `src/seis/<task>/__init__.py` ✓, and in the docstring of `src/seis/__init__.py` ✓; its papers in `src/seis/citations/references.bib` ✓; its check in `src/seis/test/_selftest.py` ✓.
+5. **The tests** `tests/<prog>/` and `tests/oracle_tests/test_<prog>.py` ✓. A program that takes a catalog and returns one adds a row to `tests/core/test_program_contract.py`. An original the tests do not run yet is added to `tests/shared.py` and to the table in `docs/developers/00-tests.qmd`; one that is compiled also to `vendor/` or `cmake/`, `CMakeLists.txt` and `src/seis/test/reference/`.
+6. **The docs:** the guide `docs/user_guide/<prog>.qmd` ✓, the about page `docs/about/<prog>.qmd` ✓, its functions in the reference of `docs/great-docs.yml` ✓, a card on the home page `docs/index.qmd` ✓ and, for a picker, associator, locator or source program, a row of "Which program?" in `docs/user_guide/workflow.qmd` ✓. One that takes a velocity model adds a row to "Velocity models by program" in `docs/user_guide/basics.qmd`; a new kind of quantity goes in `docs/about/conventions.qmd` first.
+7. **A benchmark**, if there is something to compare: `src/seis/benchmark/_programs/<prog>.py` and its name in `PROGRAMS` ✓, and its small size in `tests/benchmark/test_benchmark_programs.py`.
+8. **The changelog:** `changelog.d/<name>.md`.
+
 ## Rules for program work
 
-- A program lives in `crates/seis-<prog>/`, `crates/seis-py/src/<prog>.rs`, `src/seis/<task>/<prog>/`, `tests/<prog>/`, `tests/oracle_tests/test_<prog>.py` and `fuzz/<prog>/`. Before writing a helper, look for it in `crates/seis-core`, `src/seis/core/` and dasrust. What a second program needs moves there from the first, in a change that keeps the first one's results; it is never copied.
+- Before writing a helper, look for it in `crates/seis-core`, `src/seis/core/` and dasrust. What a second program needs moves there from the first, in a change that keeps the first one's results; it is never copied.
 - Do not commit, push, or add AI attribution anywhere.
 - Port the algorithm, not the accidents. Use f64 throughout. Where the rewrite deliberately differs from the original (bug fixes, NaN guards, removed fixed array limits, different RNG), record each difference in `crates/seis-<prog>/PORTING.md` with the original location (file and routine), the reason, and the test that demonstrates it. Everything else must match the original within stated tolerances.
 - Write a function in Rust when its work grows faster than its input (pairs of events, grid searches), when each step depends on the one before, when it is repeated many times (bootstraps, windows), when it decodes bytes, or when another crate needs it. Otherwise write it in numpy, in a private module of its namespace, with the checks of `seis.core._checks`, tests against known truth and, where one exists, an oracle. Such a function has no crate, binding, `PORTING.md` or fuzz target; its about page says where it differs from the papers.
@@ -139,7 +103,7 @@ Every program package has the same shape and the same names. A new program copie
 
 ## Documentation structure
 
-The docs in `docs/` follow [Diátaxis](https://diataxis.fr): each page is one kind, and each kind of content has one place. The navbar reads User Guide, About, Case Studies, Development, Benchmarks, API Reference: each entry of `sections:` in `docs/great-docs.yml` names the item it follows (`navbar_after`), so they are listed in that order. A section's navbar link opens its first page in file order, so its landing page carries a `00-` prefix (`about/00-seis.qmd`, `developers/00-tests.qmd`), which Great Docs strips from the published name; sidebars and links use the plain name. `docs/great-docs.yml` sets the user guide's sidebar (`user_guide:`) and the About section's, both grouped by task (Waveforms, Inventory, Files, Travel times, Picking, Association, Location, Source, Synthetics), and the API reference's sections in the same order. The Development section (`docs/developers/`) is for contributors: running the tests, building and the layout, and the conventions of this file in short (it links here rather than repeating it).
+The docs in `docs/` follow [Diátaxis](https://diataxis.fr): each page is one kind, and each kind of content has one place. The navbar reads User Guide, About, Case Studies, Development, Benchmarks, API Reference: each entry of `sections:` in `docs/great-docs.yml` names the item it follows (`navbar_after`), so they are listed in that order. A section's navbar link opens its first page in file order, so its landing page carries a `00-` prefix (`about/00-seis.qmd`, `developers/00-tests.qmd`), which Great Docs strips from the published name; sidebars and links use the plain name. `docs/great-docs.yml` has the user guide's sidebar (`user_guide:`) and the About section's, both by task in the order of `docs/programs.toml`, which their program pages are written from, and the API reference's sections, in about the same order. The Development section (`docs/developers/`) is for contributors: running the tests, building and the layout, and the conventions of this file in short (it links here rather than repeating it).
 
 The Case Studies section (`docs/case_studies/`) embeds the studies of the case-studies site (https://seisbrain.github.io/seis_studies/, repository `seisbrain/seis_studies`). Its pages are generated from `docs/case_studies/_studies.json`, a committed copy of that site's `studies.json`: refresh both with `python docs/case_studies/_refresh.py`, never edit them by hand (`tests/core/test_case_studies.py` checks they match). Refresh only after a new study's site has deployed; a refresh that would remove a study's page stops unless given `--prune`. `docs/assets/case-studies.html` sizes each frame, passes the theme to it, and connects the study's anchors to the page's address.
 
@@ -150,7 +114,7 @@ The Case Studies section (`docs/case_studies/`) embeds the studies of the case-s
 | Reference | API reference (generated from docstrings, sections in `great-docs.yml`), `docs/user_guide/basics.qmd` (Key concepts: inputs, units, names, import aliases; in Get started) | Every parameter, return value and unit, in the docstring. Guides link here instead of repeating parameters. |
 | Explanation | the About section, `docs/about/<prog>.qmd` ("About <Program>"), with `docs/about/00-seis.qmd` (published as `about/seis.html`) first (how seis is made, validation and limits, licences) | What the program is based on (authors, papers, versions), how the rewrite was made (from the original, or clean-room for HypoDD), validation (oracles, tolerances, example comparisons), differences from the original with a link to `crates/seis-<prog>/PORTING.md`, the original's control names, performance, licence and attribution, limits. |
 
-Never put porting, Rust/pyo3 or speed details, oracle comparisons, tolerances, Fortran/C quirks, file-format history or licences in a guide or the tutorial: they go in the program's about-note. A docstring's summary says what the function does; provenance goes in its `Notes` section or the about-note. A new program adds a guide, an about-note and their two sidebar entries, a card on the home page (`docs/index.qmd`) and a row in the licence table of `docs/about/00-seis.qmd` (`tests/core/test_docs_programs.py` checks the card and the row); guides link to their note as `../about/<prog>.qmd`, notes to their guide as `../user-guide/<prog>.qmd`. Guides stay short: prefer a code example to a paragraph and a table to a list of caveats. `docs/index.qmd` is task-first, with one line on what seis is.
+Never put porting, Rust/pyo3 or speed details, oracle comparisons, tolerances, Fortran/C quirks, file-format history or licences in a guide or the tutorial: they go in the program's about-note. A docstring's summary says what the function does; provenance goes in its `Notes` section or the about-note. [Adding a program](#adding-a-program) lists the pages a new program needs; guides link to their note as `../about/<prog>.qmd`, notes to their guide as `../user-guide/<prog>.qmd`. Guides stay short: prefer a code example to a paragraph and a table to a list of caveats. `docs/index.qmd` is task-first, with one line on what seis is.
 
 ## Imports in docs and examples
 
@@ -158,7 +122,7 @@ Docs (`docs/**/*.qmd`, `README.md`), docstring examples and example scripts impo
 
 Setup that a reader needs to run the next visible block (example data, files) goes in a folded cell (`#| code-fold: true` with a `#| code-summary:` such as "Setup: example data"), never in a hidden one (`#| echo: false`): folded cells are visible, so they follow these import rules. Where an example needs files, link them for download (`docs/user_guide/data/<program>/`, copied into the built site) or write them in a folded cell. Only build plumbing (changing into a data directory) and pure plotting or styling may be hidden.
 
-The table of the imports is in [Key concepts](docs/user_guide/basics.qmd) (Import aliases); a new module adds its alias there first. A program's readers and writers go through its alias (`grow.io.read_evlist_inputs(...)`). `import obspy`, then `obspy.UTCDateTime(...)`; import directly only what has no top-level name (`from obspy.imaging.beachball import beach`). numpy, pandas, xarray and matplotlib.pyplot are `np`, `pd`, `xr` and `plt`.
+The table of the imports is in [Key concepts](docs/user_guide/basics.qmd) (Import aliases); a new program's alias is in its entry of `docs/programs.toml`, which that table is written from. A program's readers and writers go through its alias (`grow.io.read_evlist_inputs(...)`). `import obspy`, then `obspy.UTCDateTime(...)`; import directly only what has no top-level name (`from obspy.imaging.beachball import beach`). numpy, pandas, xarray and matplotlib.pyplot are `np`, `pd`, `xr` and `plt`.
 
 An alias is the module's own name, except the short names of the programs and of `seis.waveform` (`hypo`, `nll`, `grow`, `hdd`, `octo`, `wf`), `sio`, so that `seis.io` never shadows the standard library's `io`, and `sw` and `se` (`seis.warnings` and `seis.exceptions`), which examples use beside the standard library's `warnings`. Module names shadow common names, so pages avoid the clashes: name no variable after an alias or an imported core submodule (`for p in event.picks`, `inv = seis.read_inventory(...)`, never `pick` or `inventory`); where a page also uses the SeisBench package, import its parts by name (`import seisbench.models as sbm`), so that `seisbench` is seis's module; the builtin `hash` is shadowed where `seis.source.hash` is imported, which is accepted. (Existing PyOcto scripts run unchanged with `import seis.associate.octo.compat as pyocto`, PyOcto's interface in its km; seis's own docs use `octo`, which is SI only.)
 
@@ -189,7 +153,7 @@ seis needs Python 3.14 or newer. gfortran and cmake, from a conda environment fo
 export SEIS_BIN_DIR=$SEIS_ROOT/build/reference/seis/bin  # reference binaries
 export SEIS_HYPODD_GOLDEN_DIR=$SEIS_ROOT/build/reference/golden/hypodd  # example pins, never committed
 uv venv --python 3.14 .venv && VIRTUAL_ENV=$PWD/.venv uv pip install -e . pytest pytest-cov hypothesis
-VIRTUAL_ENV=$PWD/.venv uv pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six disba==0.7.0   # the PyPI oracles (SourceSpec 1.8 imports six without requiring it)
+# the originals that the oracle tests run: docs/developers/00-tests.qmd
 VIRTUAL_ENV=$PWD/.venv uv pip install --group obsplus       # optional: the tests of obsplus's catalogs and tables
 VIRTUAL_ENV=$PWD/.venv uv pip install --group dascore       # optional: the comparisons of seis.Patch with DASCore
 cargo test -p seis-<prog>
@@ -202,6 +166,7 @@ SEIS_ORACLE=1 cargo test -p seis-<prog> --release      # Rust differential tests
 ruff check src tests docs/benchmarks docs/case_studies && ruff format --check src tests docs/benchmarks docs/case_studies
 seis test                                               # the self-test of the installation
 seis benchmark --quick --program hash                   # benchmarks (originals optional)
+python scripts/programs.py --check                      # every list of the programs agrees with docs/programs.toml
 cargo +nightly fuzz run --fuzz-dir fuzz/<prog> <target> -- -max_total_time=300
 ```
 
@@ -209,7 +174,7 @@ Optional test switches: `SEIS_GOLDEN_EXACT=1` asserts exact golden digests (Linu
 
 Every on/off switch (`SEIS_ORACLE`, `SEIS_SLOW_TESTS`, `SEIS_GOLDEN_EXACT`, `SEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`seis_core::env::flag`) and Python (`tests/shared.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers.
 
-The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it: a reference binary not in `SEIS_BIN_DIR`, the HypoDD examples (`SEIS_HYPODD_EXAMPLES`, else those of the HypoDD build next to `SEIS_BIN_DIR`), REAL's demo picks (`SEIS_REAL_DEMO_DIR`, else `real-demo` of the reference build next to `SEIS_BIN_DIR`, fetched by `scripts/build_reference.sh`), or `pyocto==0.2.2`, `filterpicker==1.1.0`, `sourcespec==1.8` with `six` (which SourceSpec 1.8 imports without requiring it), `disba==0.7.0`, or `seisbench==0.13.0` (with torch, for `seis.pick.seisbench`) not installed, or TauP Java (a TauP 2.x jar in `SEIS_TAUP_JAR`, and Java) SeisDvv.jl (a Julia project in `SEIS_SEISDVV_PROJECT`, and Julia) or pySATSI, SeismoStats, bruces or hypo_fault_imaging (the Python of an environment of each, with `pysatsi==0.2.6` in `SEIS_PYSATSI_PYTHON`, `seismostats==1.0.1` in `SEIS_SEISMOSTATS_PYTHON`, `bruces==0.5.0` and scikit-learn in `SEIS_BRUCES_PYTHON`, and what the tests page of the docs names in `SEIS_FAULT_IMAGING_PYTHON`) missing. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `SEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
+The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it. [Running the tests](docs/developers/00-tests.qmd) lists the originals and how to get each. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `SEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
 
 Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no fixed CPU-time bounds (compare best-of-N ratios), skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere, and never rely on hypothesis's example sequence for statistics (hypothesis mixes in constants from local modules).
 

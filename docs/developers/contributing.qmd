@@ -4,6 +4,8 @@ title: "Contributing"
 
 The conventions a contribution follows, in short. [AGENTS.md](https://github.com/seisbrain/seis/blob/main/AGENTS.md) in the repository has the full rules, for people and coding agents alike; where this page and it differ, AGENTS.md is right.
 
+A new program starts with an entry in [`docs/programs.toml`](https://github.com/seisbrain/seis/blob/main/docs/programs.toml), the one list of the programs; "Adding a program" in AGENTS.md has the steps after it, and `python scripts/programs.py --check` names what is still missing.
+
 ## API
 
 - **One thing well.** A function does one job. Compute functions do not filter, detrend or select data for the user: users call those steps first, and the docs show the calls composed.

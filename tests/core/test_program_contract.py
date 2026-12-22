@@ -6,9 +6,9 @@ parameters checked before the catalog is read, unknown keywords, read-only
 ``DEFAULTS``, and docstrings that document exactly the parameters of their
 signatures.
 
-A new program adds a row to :data:`PROGRAMS` (and its package to
-:data:`DOC_PACKAGES`). Program-specific cases stay in the program's own
-tests.
+A new program that takes a catalog adds a row to :data:`PROGRAMS`; the
+docstrings of every program in ``docs/programs.toml`` are checked.
+Program-specific cases stay in the program's own tests.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from typing import Any, NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from shared import Unreadable, as_kind, doc_sections, parameter_entries
+from shared import Unreadable, as_kind, doc_sections, parameter_entries, programs
 
 from seis.core import tables as T
 from seis.core._params import Defaults
@@ -268,12 +268,8 @@ PROGRAMS = {
     ),
 }
 
-#: The program packages whose docstrings are checked: the registry's and
-#: those without a catalog.
-DOC_PACKAGES = sorted(
-    {p.package for p in PROGRAMS.values()}
-    | {"seis.catalog", "seis.pick", "seis.source.satsi"}
-)
+#: The packages whose docstrings are checked: every program's.
+DOC_PACKAGES = sorted({program["package"] for program in programs().values()})
 
 
 def skip_unless_applies(p: Program, item: str) -> None:

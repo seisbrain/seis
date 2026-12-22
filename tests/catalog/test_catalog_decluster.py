@@ -4,6 +4,9 @@ limits of windows and links to 0.1 % are in the tests of the Rust crate."""
 
 from __future__ import annotations
 
+import warnings
+from statistics import NormalDist
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -13,7 +16,7 @@ from obspy.core import event as ev
 from shared import Unreadable
 
 from seis import catalog, core
-from seis.warnings import EventSkippedWarning
+from seis.warnings import EventSkippedWarning, PoorFitWarning
 
 DAY = 86400.0
 #: Every method, by the name of its function, with the arguments it needs.
@@ -216,6 +219,49 @@ def test_a_catalog_without_events(name):
     source = {"events": source["events"].iloc[:0]}
     found = decluster(name, source)
     assert len(found) == 0 and list(found)[:3] == COLUMNS
+
+
+@pytest.mark.parametrize("name", METHODS)
+def test_a_catalog_of_three_centuries(name):
+    table = events([(0.0, 0.0, 0.0, 5.0), (1.0, 2.0, 0.0, 3.0), (0.0, 900.0, 0.0, 8.7)])
+    table = table["events"].assign(
+        time=pd.to_datetime(["2024-01-01", "2024-01-02", "1700-01-26"])
+    )
+    for order in ([0, 1, 2], [2, 1, 0]):
+        found = decluster(name, {"events": table.iloc[order]})
+        assert found.sort_values("event_id")["cluster_id"].tolist() == [1, 1, 0]
+
+
+def test_a_threshold_that_divides_one_group():
+    """The logarithms of the distances in the first catalog are normally
+    distributed. The second is a Poisson process, without aftershocks."""
+    n = 100
+    normal = NormalDist(-5, 0.3)
+    km = [10 ** (normal.inv_cdf((i + 0.5) / n) + 3) for i in range(n)]
+    one_year_later = [(365.25, 0.0, x, 3.0) for x in km]
+    rng = np.random.default_rng(5)
+    columns = rng.uniform(0, 3650, 1000), *rng.uniform(-200, 200, (2, 1000))
+    magnitude = 2 + rng.exponential(1 / np.log(10), 1000)
+    for rows, dimension in [
+        ([(0.0, 0.0, 0.0, 3.0), *one_year_later], 1.0),
+        (list(zip(*columns, magnitude, strict=True)), 1.6),
+    ]:
+        with pytest.warns(PoorFitWarning, match="one group, not two") as caught:
+            found = catalog.decluster_nearest_neighbors(
+                events(rows), fractal_dimension=dimension
+            )
+        assert len(caught) == 1 and caught[0].filename == __file__
+        assert f"({found.attrs['threshold']:.2g})" in str(caught[0].message)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            catalog.decluster_nearest_neighbors(events(rows), threshold=1e-5)
+
+
+def test_a_threshold_between_two_groups():
+    table, _ = sequences(2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        catalog.decluster_nearest_neighbors({"events": table})
 
 
 def test_a_threshold_needs_two_groups():

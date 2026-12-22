@@ -123,6 +123,8 @@ pub struct Neighbors {
     pub rescaled_distance: Vec<f64>,
     /// The distance from which events belong to different clusters.
     pub threshold: f64,
+    /// Why a fitted threshold may divide nothing, if it may.
+    pub threshold_doubt: Option<&'static str>,
 }
 
 /// The events in the order of time, the larger first of those at one time.
@@ -419,12 +421,14 @@ pub fn nearest_neighbors(events: &Events, params: &Params) -> Result<Neighbors> 
     let e = Timeline::new(events)?;
     let nearest = nearest_earlier(&e, params);
     let found = || nearest.iter().flatten().map(Nearest::eta);
-    let threshold = match params.threshold {
-        Some(threshold) => threshold,
+    let (threshold, threshold_doubt) = match params.threshold {
+        Some(threshold) => (threshold, None),
         None => {
             let logs = found().filter(|&eta| eta > 0.0).map(f64::log10).collect();
             let rule = "cannot be found, as the distances do not fall into two groups: give one";
-            exp10(boundary(logs).ok_or_else(|| CheckError::value("threshold", rule))?)
+            let fit =
+                boundary(logs, MAX_STEPS).ok_or_else(|| CheckError::value("threshold", rule))?;
+            (exp10(fit.at), fit.doubt)
         }
     };
     let mut forest = Forest::new(e.len());
@@ -446,6 +450,7 @@ pub fn nearest_neighbors(events: &Events, params: &Params) -> Result<Neighbors> 
         rescaled_time: column(|x| x.time),
         rescaled_distance: column(|x| x.distance),
         threshold,
+        threshold_doubt,
     })
 }
 
@@ -457,11 +462,20 @@ const LEAST_GAIN: f64 = 1e-10;
 /// shrinks onto a few equal values.
 const LEAST_SPREAD: f64 = 0.01;
 
+/// The result of [`boundary`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Boundary {
+    at: f64,
+    /// Why it may divide nothing, if it may.
+    doubt: Option<&'static str>,
+}
+
 /// The value between two populations of `x` at which an event is as likely
 /// of the one as of the other: two normal distributions, fitted by
-/// expectation maximization from the split of the values that leaves the
-/// least variance on either side. `None` if there are no two populations.
-fn boundary(mut x: Vec<f64>) -> Option<f64> {
+/// expectation maximization, in `max_steps` at most, from the split of the
+/// values that leaves the least variance on either side. `None` if the two
+/// have no such value between their means.
+fn boundary(mut x: Vec<f64>, max_steps: usize) -> Option<Boundary> {
     x.sort_by(f64::total_cmp); // (a sum depends on its order)
     let (n, total) = (x.len() as f64, x.iter().sum::<f64>());
     let (mut below, mut apart, mut split) = (0.0, 0.0, 0);
@@ -479,7 +493,8 @@ fn boundary(mut x: Vec<f64>) -> Option<f64> {
     let part_of_low = |k: usize| f64::from(u8::from(k < split));
     let mut two = Normal::pair(x.iter().enumerate().map(|(k, &v)| (v, part_of_low(k))), n);
     let mut last = f64::NEG_INFINITY;
-    for _ in 0..MAX_STEPS {
+    let mut converged = false;
+    for _ in 0..max_steps {
         let [low, high] = two;
         let mut likelihood = 0.0;
         let parts = x.iter().map(|&v| {
@@ -488,7 +503,8 @@ fn boundary(mut x: Vec<f64>) -> Option<f64> {
             (v, 1.0 / (1.0 + (h - l).exp()))
         });
         two = Normal::pair(parts, n);
-        if likelihood / n - last < LEAST_GAIN {
+        converged = likelihood / n - last < LEAST_GAIN;
+        if converged {
             break;
         }
         last = likelihood / n;
@@ -507,7 +523,29 @@ fn boundary(mut x: Vec<f64>) -> Option<f64> {
             b = middle
         }
     }
-    Some(0.5 * (a + b))
+    let doubt = if !two_peaks(&low, &high) {
+        Some("the distances form one group, not two")
+    } else if !converged {
+        Some("the fit of two groups to the distances did not converge")
+    } else {
+        None
+    };
+    Some(Boundary {
+        at: 0.5 * (a + b),
+        doubt,
+    })
+}
+
+/// Whether the sum of the two densities falls and rises again between the
+/// means. If not, nothing shows that there are two populations.
+fn two_peaks(low: &Normal, high: &Normal) -> bool {
+    const STEPS: u32 = 1000;
+    let density = |k: u32| {
+        let v = low.mean + (high.mean - low.mean) * f64::from(k) / f64::from(STEPS);
+        low.log_density(v).exp() + high.log_density(v).exp()
+    };
+    let mut falls = (1..=STEPS).map(|k| density(k) < density(k - 1));
+    falls.any(|falls| falls) && falls.any(|falls| !falls)
 }
 
 /// A normal distribution, times the number of events in it.
@@ -861,13 +899,46 @@ mod tests {
                 variance: spread * spread,
             };
             let (a, b) = (part(n[0], low), part(n[1], high));
-            let found = boundary(x).unwrap();
-            let lead = a.log_density(found) - b.log_density(found);
-            assert!(lead.abs() < 0.15, "{found}: {lead}");
+            let found = boundary(x.clone(), MAX_STEPS).unwrap();
+            let lead = a.log_density(found.at) - b.log_density(found.at);
+            assert!(lead.abs() < 0.15, "{found:?}: {lead}");
+            assert_eq!(found.doubt, None);
+            let unfinished = boundary(x, 2).unwrap().doubt.unwrap();
+            assert!(unfinished.ends_with("did not converge"), "{unfinished}");
         }
-        assert_eq!(boundary(vec![]), None);
-        assert_eq!(boundary(vec![1.0]), None);
-        assert_eq!(boundary(vec![1.0; 9]), None);
+        for x in [vec![], vec![1.0], vec![1.0; 9]] {
+            assert_eq!(boundary(x, MAX_STEPS), None);
+        }
+    }
+
+    /// The fit gives a boundary for one population too, but doubts it.
+    #[test]
+    fn the_boundary_in_one_population() {
+        let mut rng = Rng::new(2);
+        let normal = (0..5000).map(|_| -5.0 + 0.3 * rng.normal()).collect();
+        // (as the distances in a Poisson process are distributed)
+        let poisson = (0..5000).map(|_| (-rng.uniform().ln()).log10()).collect();
+        for x in [normal, poisson] {
+            let doubt = boundary(x, MAX_STEPS).unwrap().doubt;
+            assert_eq!(doubt, Some("the distances form one group, not two"));
+        }
+    }
+
+    #[test]
+    fn two_peaks_or_one() {
+        let peaks = |events: f64, distance: f64, spread: f64| {
+            let part = |events, mean, spread: f64| Normal {
+                events,
+                mean,
+                variance: spread * spread,
+            };
+            two_peaks(&part(events, 0.0, 1.0), &part(1.0, distance, spread))
+        };
+        // Equal ones have two peaks if they are over two standard
+        // deviations apart.
+        assert!(peaks(1.0, 2.01, 1.0) && !peaks(1.0, 1.99, 1.0));
+        assert!(peaks(1.0, 5.0, 0.01) && peaks(1.0, 0.5, 0.01));
+        assert!(peaks(20.0, 5.0, 1.0) && !peaks(20.0, 2.5, 1.0));
     }
 
     #[test]

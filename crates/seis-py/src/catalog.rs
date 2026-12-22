@@ -292,7 +292,8 @@ fn decluster_links<'py>(
 /// Clusters by nearest neighbours. Returns what ``decluster_windows`` does
 /// and ``parent`` (int64, the position of the nearest earlier event, -1 for
 /// none), ``nearest_neighbor_distance`` (years km^d), ``rescaled_time``
-/// (years), ``rescaled_distance`` (km^d) and the float ``threshold``.
+/// (years), ``rescaled_distance`` (km^d), the float ``threshold`` and
+/// ``threshold_doubt``: why a fitted one may divide nothing, else None.
 #[pyfunction]
 #[pyo3(signature = (
     time, latitude, longitude, magnitude, _debug_input_addresses=false, **params
@@ -318,7 +319,7 @@ fn decluster_nearest_neighbors<'py>(
         |out, r| {
             put_clusters(out, r.clusters)?;
             columns!(into *out, r; parent, nearest_neighbor_distance, rescaled_time,
-                rescaled_distance, scalar threshold);
+                rescaled_distance, scalar threshold, scalar threshold_doubt);
             Ok(())
         },
     )

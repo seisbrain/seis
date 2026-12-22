@@ -160,7 +160,7 @@ Studies of the background seismicity, such as hazard, need a catalog without aft
 | `catalog.decluster_links` | near an event of the cluster and soon after it | are of the cluster | the completeness magnitude, and five settings with defaults for California |
 | `catalog.decluster_nearest_neighbors` | close to an earlier event in distance, time and magnitude taken together | are of the cluster | the b-value and the fractal dimension; it finds its threshold itself |
 
-Each takes the same catalogs as the functions above, and returns a table with a row for each event: its cluster (`cluster_id`), and whether it is the main shock, the largest event of the cluster (`is_mainshock`). No event is removed. The events with `is_mainshock` are the declustered catalog; an event on its own is a cluster of one.
+Each takes the same catalogs as the functions above, and returns a table with a row for each event that has a magnitude, a time and an epicentre: its cluster (`cluster_id`), and whether it is the main shock, the largest event of the cluster (`is_mainshock`). The events with `is_mainshock` are the declustered catalog; an event on its own is a cluster of one. A warning names the other events, and `tables.select()` below leaves them out too.
 
 A synthetic catalog of 400 main shocks and the aftershocks of the larger ones:
 
@@ -233,7 +233,7 @@ right.set(xlabel=r"$\log_{10}$ nearest-neighbour distance", ylabel="Number of ev
 plt.show()
 ```
 
-If there is one peak only, give a published `threshold` for the region, or use another method.
+If there is one peak only, the function gives a `PoorFitWarning`, or raises `ValueError` if it finds no threshold at all: give a published `threshold` for the region, or use another method. Do not rely on this in a catalog of fewer than about 300 events, where two peaks can come by chance.
 
 No method knows which events are aftershocks, and they do not agree. Compare the results of more than one:
 

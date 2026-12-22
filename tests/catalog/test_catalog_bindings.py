@@ -58,7 +58,7 @@ def test_events_are_read_without_a_copy(name):
         k: v.__array_interface__["data"][0] for k, v in given.items()
     }
     for key, column in out.items():
-        if key != "threshold":
+        if not key.startswith("threshold"):  # (these are no columns)
             assert len(column) == len(given["time"]), key
             assert column.flags.owndata is False and column.base is not None, key
     strided = {k: np.repeat(v, 2)[::2] for k, v in given.items()}

@@ -1,6 +1,6 @@
 """
 Declustering of catalogs (the Rust crate ``seis-catalog``): by windows, by
-links and by nearest neighbours, each with one row per event.
+links and by nearest neighbours, each with one row per event it can use.
 """
 
 from __future__ import annotations
@@ -12,14 +12,16 @@ from seis._seis import catalog as _catalog
 from seis.catalog._magnitudes import DEFAULTS, _skip
 from seis.citations import cite
 from seis.core import tables as T
+from seis.core._warn import warn
 from seis.core.select import preferred_magnitudes, usable_origins
+from seis.core.times import epoch_seconds
+from seis.warnings import PoorFitWarning
 
 
 def _events(catalog, *also: str) -> tuple[pd.Index, list[np.ndarray]]:
     """The ids of the events with a magnitude, a time and an epicentre, in
-    the order of the catalog, and their times (s after the first one's),
-    latitudes, longitudes, magnitudes and the columns ``also`` of their
-    origins."""
+    the order of the catalog, and their times (s since 1970), latitudes,
+    longitudes, magnitudes and the columns ``also`` of their origins."""
     tables = T.to_tables(catalog, read_picks=False)
     magnitudes = preferred_magnitudes(tables)
     origins, used, _ = usable_origins(tables, ("time", "latitude", "longitude"))
@@ -27,8 +29,7 @@ def _events(catalog, *also: str) -> tuple[pd.Index, list[np.ndarray]]:
     _skip("without a magnitude", magnitudes.index[~known])
     _skip("without an origin time or an epicentre", magnitudes.index[known & ~used])
     used &= known
-    time = origins["time"].to_numpy("datetime64[ns]")[used]
-    columns = [(time - time[:1]) / np.timedelta64(1, "s")]
+    columns = [epoch_seconds(origins["time"][used])]
     columns += [
         origins[c].to_numpy(np.float64)[used] for c in ("latitude", "longitude")
     ]
@@ -63,7 +64,8 @@ def decluster_windows(catalog) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        One row per event, in the order of the catalog:
+        One row per event that is not left out, in the order of the
+        catalog:
 
         - ``event_id``.
         - ``cluster_id``: the number of its cluster. Clusters count from 0
@@ -161,9 +163,9 @@ def decluster_links(
     Returns
     -------
     pandas.DataFrame
-        One row per event, in the order of the catalog, with the columns of
-        `decluster_windows()`: ``event_id``, ``cluster_id`` and
-        ``is_mainshock``.
+        One row per event that is not left out, in the order of the
+        catalog, with the columns of `decluster_windows()`: ``event_id``,
+        ``cluster_id`` and ``is_mainshock``.
 
     Warns
     -----
@@ -253,9 +255,9 @@ def decluster_nearest_neighbors(
     Returns
     -------
     pandas.DataFrame
-        One row per event, in the order of the catalog, with the columns of
-        `decluster_windows()`, ``event_id``, ``cluster_id`` and
-        ``is_mainshock``, and of each event:
+        One row per event that is not left out, in the order of the
+        catalog, with the columns of `decluster_windows()`, ``event_id``,
+        ``cluster_id`` and ``is_mainshock``, and of each event:
 
         - ``parent_event_id``: its parent, also one beyond the threshold;
           missing for the first event.
@@ -268,25 +270,31 @@ def decluster_nearest_neighbors(
     Raises
     ------
     ValueError
-        If no threshold is given and the distances do not fall into two
-        groups.
+        If no threshold is given and the two distributions do not cross, as
+        for some catalogs without aftershocks and those of two events.
 
     Warns
     -----
     EventSkippedWarning
         For events without a magnitude, an origin time or an epicentre,
         which are left out.
+    PoorFitWarning
+        If the fitted threshold may mean nothing: the distances form one
+        group, not two, or the fit did not converge. Give a threshold then,
+        or use another method.
 
     Notes
     -----
     $\eta$ and its factors are in years and km, not in SI units, so that
     published thresholds hold ($10^{-5}$ for southern California with the
     defaults). Always look at the histogram of $\log_{10} \eta$: a fitted
-    threshold means something only if it has two peaks.
+    threshold means something only if it has two peaks. In a catalog of
+    fewer than about 300 events these can come by chance, without a warning.
 
     Two events with the same epicentre are at the distance 0 and so of one
     cluster, however long the time between them. A catalog whose
-    coordinates are rounded to 0.01 degrees can have many.
+    coordinates are rounded to 0.01 degrees can have many: rounding those
+    of southern California (1981 to 2011) halves its main shocks.
 
     All pairs of events are compared: 10,000 events take 0.1 to 0.2 s and
     100,000 take 5 to 8 s on 24 threads, or a minute on one.
@@ -316,6 +324,12 @@ def decluster_nearest_neighbors(
     _catalog.check_decluster_params(**params)
     events, columns = _events(catalog)
     result = _catalog.decluster_nearest_neighbors(*columns, **params)
+    if result["threshold_doubt"]:
+        warn(
+            PoorFitWarning,
+            f"{result['threshold_doubt']}, so the fitted threshold "
+            f"({result['threshold']:.2g}) may mean nothing: give a threshold",
+        )
     table = _table(events, result)
     parents = events.array.take(result["parent"], allow_fill=True)
     table["parent_event_id"] = parents

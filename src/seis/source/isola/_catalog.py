@@ -151,9 +151,8 @@ DEPTH_OFFSETS = 1000.0 * np.arange(-5.0, 6.0)
 
 
 def check_trial_sources(trial) -> pd.DataFrame | None:
-    """``trial_sources`` as float columns latitude, longitude, depth and
-    ``edge``, whether a source is the farthest north, south, east or west
-    of several, or None; ``ValueError`` for a bad table."""
+    """``trial_sources`` as float columns latitude, longitude and depth, or
+    None; ``ValueError`` for a bad table."""
     if trial is None:
         return None
     if not isinstance(trial, pd.DataFrame):
@@ -171,13 +170,17 @@ def check_trial_sources(trial) -> pd.DataFrame | None:
     )
     if not len(out) or not np.isfinite(out.to_numpy()).all():
         raise ValueError("trial_sources must have rows of finite values")
-    lon = out["longitude"]
-    # (the longitudes around the first one, for sources across 180 degrees)
-    at = out[["latitude"]].assign(longitude=(lon - lon[0] + 180.0) % 360.0)
-    out["edge"] = (((at == at.min()) | (at == at.max())) & (at.min() < at.max())).any(
-        axis=1
-    )
     return out
+
+
+def with_edges(points: pd.DataFrame) -> pd.DataFrame:
+    """Trial sources of a table with ``edge``: whether one is the farthest
+    north, south, east or west of several."""
+    lon = points["longitude"]
+    # (the longitudes around the first one, for sources across 180 degrees)
+    at = points[["latitude"]].assign(longitude=(lon - lon.iloc[0] + 180.0) % 360.0)
+    ends = ((at == at.min()) | (at == at.max())) & (at.min() < at.max())
+    return points.assign(edge=ends.any(axis=1))
 
 
 @dataclass

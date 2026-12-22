@@ -17,7 +17,7 @@ The public namespaces, by task:
 | `seis.locate` | location and relocation: `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd`, and the differential times they share |
 | `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms, `seis.source.isola` for moment tensors, `seis.source.satsi` for the stress behind a group of mechanisms |
 | `seis.catalog` | statistics of catalogs: completeness magnitudes and b-values, and declustering |
-| `seis.surface` | surface waves in layered models: phase and group velocities of the modes of Rayleigh and Love waves, and their partial derivatives |
+| `seis.surface` | surface waves in layered models: phase and group velocities of the modes of Rayleigh and Love waves, and their partial derivatives; S velocities from measured curves (numpy) |
 | `seis.greens` | Green's-function stores and synthetic seismograms: `seis.greens.wholespace`, and for layered models `seis.greens.qseis` and `seis.greens.hspec96` |
 | `seis.core` | the tables, models, grids and projections users share between tasks; plumbing is private (`_name`) |
 | `seis.examples` | every example and synthetic dataset |

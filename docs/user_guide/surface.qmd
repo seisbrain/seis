@@ -2,7 +2,7 @@
 title: "Surface waves"
 ---
 
-`seis.surface` computes the dispersion of surface waves in a layered model: the phase and group velocities of the modes of Rayleigh and Love waves, and how each depends on the properties of each layer [@herrmann2013cps]. Background, validation and licence: [About surface waves](../about/surface.qmd).
+`seis.surface` computes the dispersion of surface waves in a layered model: the phase and group velocities of the modes of Rayleigh and Love waves, and how each depends on the properties of each layer [@herrmann2013cps]. It also finds the S velocities of the layers from measured curves. Background, validation and licence: [About surface waves](../about/surface.qmd).
 
 ## Compute dispersion curves
 
@@ -99,6 +99,106 @@ change = 0.01 * model.vs                      # 1 % faster S waves
 
 A thick layer has a larger derivative than a thin one at the same depth. For a kernel over depth, cut the model into thin layers of equal thickness, or divide by the thickness.
 
+## Find S velocities from measured curves
+
+The measured velocities are a table with a row for each. Here they are made from the model above, with errors of 1 %:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: example data"
+rng = np.random.default_rng(0)
+measured = np.geomspace(3.0, 50.0, 14)
+parts = [
+    surface.dispersion(model, measured, wave=wave)[f"{kind}_velocity"]
+    .sel(mode=0)
+    .to_dataframe("velocity")
+    .reset_index()
+    .assign(wave=wave, velocity_type=kind)
+    for wave in ("rayleigh", "love")
+    for kind in ("phase", "group")
+]
+curves = pd.concat(parts, ignore_index=True)
+curves["uncertainty"] = 0.01 * curves.velocity
+curves["velocity"] += curves.uncertainty * rng.normal(size=len(curves))
+```
+
+```{python}
+curves[["wave", "velocity_type", "mode", "period", "velocity", "uncertainty"]].head(3)
+```
+
+The inversion changes the S velocities of a start model and leaves its layers where they are. Make the layers at the top about a quarter of the shortest wavelength (velocity times period) thick, and let the start model be what is known without the curves:
+
+```{python}
+tops = np.arange(0.0, 60000.0, 2000.0)
+vs = np.interp(tops, [0.0, 40000.0], [3000.0, 4400.0])
+vp = velocity.vp_from_vs(vs)
+start = velocity.layered_model(tops, vp, vs, density=velocity.density_from_vp(vp))
+
+found, errors, fit = surface.invert_dispersion(
+    curves,
+    start,
+    vs_uncertainty=400.0,       # how wrong vs may be, m/s
+    smoothing_length=10000.0,   # and over what depth alike, m
+)
+errors.attrs["rms_misfit"], errors.attrs["converged"]
+```
+
+`found` is a model for the other programs of seis. `errors` has the uncertainty of each layer (`vs_uncertainty`) and the `resolution`, and `fit` the curves with what the model predicts and the residuals.
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| fig-alt: "S velocity against depth: the true model's steps, the straight start model, and the model found with a band of one standard deviation, which follows the steps smoothly and is wide between 15 and 50 km; and the measured group velocities with the curves of the model found."
+for ink, muted, paper, colors in themes.values():
+    fig, axes = plt.subplots(1, 2, figsize=(8, 3.8), facecolor=paper)
+    edges = np.append(tops, 70000.0) / 1000
+    v, sd = found.vs.values / 1000, errors.vs_uncertainty.values / 1000
+    ax = axes[0]
+    ax.fill_betweenx(edges, np.append(v - sd, v[-1] - sd[-1]), np.append(v + sd, v[-1] + sd[-1]), step="post", color=colors[0], alpha=0.25, lw=0)
+    ax.step(np.append(v, v[-1]), edges, where="pre", color=colors[0], lw=2, label="found")
+    ax.step(np.append(vs, vs[-1]) / 1000, edges, where="pre", color=muted, lw=1.2, ls="--", label="start")
+    ax.step(np.append(model.vs, model.vs[-1]) / 1000, np.append(model.depth, 70000.0) / 1000, where="pre", color=ink, lw=1.4, label="true")
+    ax.set_ylim(62, 0)
+    ax.set_xlabel("S velocity (km/s)", color=ink)
+    ax.set_ylabel("depth (km)", color=ink)
+    for wave, color in zip(("rayleigh", "love"), colors[1:]):
+        rows = fit[(fit.wave == wave) & (fit.velocity_type == "group")]
+        axes[1].errorbar(rows.period, rows.velocity / 1000, rows.uncertainty / 1000, fmt="o", ms=4, color=color, label=wave.capitalize())
+        axes[1].plot(rows.period, rows.predicted / 1000, color=color, lw=2)
+    axes[1].set_xscale("log")
+    axes[1].set_xticks([3, 5, 10, 20, 40], ["3", "5", "10", "20", "40"])
+    axes[1].minorticks_off()
+    axes[1].set_xlabel("period (s)", color=ink)
+    axes[1].set_ylabel("group velocity (km/s)", color=ink)
+    for ax in axes:
+        ax.set_facecolor(paper)
+        ax.legend(frameon=False, labelcolor=ink, fontsize=8)
+        ax.tick_params(colors=muted, which="both")
+        for side, spine in ax.spines.items():
+            spine.set_visible(side in ("left", "bottom"))
+            spine.set_color(muted)
+    fig.tight_layout()
+    plt.show()
+```
+
+| To say | Give |
+|---|---|
+| how far off the start model may be | `vs_uncertainty` in m/s, for all layers or each (default: 0.4 of its Vs) |
+| that a layer is known | a `vs_uncertainty` of 0 for it |
+| over what depth its errors are alike | `smoothing_length` in m; longer is smoother (default: 1/40 of the longest wave) |
+| that there is a sharp boundary | a jump in the start model there; it stays, as only the change is smooth |
+| that P velocity and density are known, or the ground is under water | `vp_rule="fixed"` |
+
+: What you know, and how to say it {tbl-colwidths="[45,55]"}
+
+Before you trust a result:
+
+- **Look for a `PoorFitWarning`.** A misfit above 1.2 usually means layers too thick at the top, a curve given the wrong mode, or uncertainties that are too small.
+- **Start from a second model.** Quite different models can fit equally well, and `vs_uncertainty` says nothing about the others. If the results differ by more than their uncertainties, the curves alone don't decide.
+- **Compare `vs_uncertainty` with `start_vs_uncertainty`.** Where they are the same share of Vs, the curves say nothing about the layer.
+
+[How far to trust the uncertainties](../about/surface.qmd#how-far-to-trust-the-uncertainties) has the numbers.
+
 ## Coming from Computer Programs in Seismology
 
 | `srfdis96`, `srfdrr96`, `srfdrl96` (which `surf96` runs) | `seis.surface` |
@@ -106,5 +206,6 @@ A thick layer has a larger derivative than a thin one at the same depth. For a k
 | km, km/s, g/cm³ | m, m/s, kg/m³ |
 | a search in steps of velocity, which misses two modes within a step | no step: every mode is found, under its own number |
 | Q in the model file | not used; the model is elastic |
+| `surf96` damps each step, so its model depends on when you stop | `invert_dispersion()` weighs the start model against the data and iterates to the end; give `vs_uncertainty` and `smoothing_length` instead of a damping |
 
 : Differences that change a script {tbl-colwidths="[45,55]"}

@@ -191,7 +191,7 @@ impl Model<'_> {
                 return Err(error("vs", i, rule, vs[i]));
             }
             if !top[i].is_finite() || (i > 0 && top[i] <= top[i - 1]) {
-                return Err(error("top", i, "must be finite and increase", top[i]));
+                return Err(error("depth", i, "must be finite and increase", top[i]));
             }
         }
         let layer = |i: usize| Layer {

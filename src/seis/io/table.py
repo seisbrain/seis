@@ -31,8 +31,9 @@ The columns of each kind:
   ``n_components`` where present (`seis.locate.check_differential_times()`;
   the [io guide](../user-guide/io.qmd#differential-times)). Other columns
   are not kept.
-- 1D velocity models: ``depth`` (m, top of each layer), ``vp``, ``vs``
-  (m/s), one row per layer (``model.to_dataframe().reset_index()`` of a
+- 1D velocity models: ``depth`` (m, top of each layer; a file may call it
+  ``top``), ``vp``, ``vs`` (m/s), optionally ``density`` (kg/m³), ``qp`` and
+  ``qs``, one row per layer (``model.to_dataframe().reset_index()`` of a
   `seis.core.velocity.layered_model()`); the model's ``name`` is not
   stored.
 """
@@ -51,6 +52,7 @@ from seis._seis import common as _common
 from seis.core._relative import DT_COLUMNS, check_differential_times
 from seis.core.stations import channel_table
 from seis.core.velocity import (
+    _OPTIONAL_LAYER_VARIABLES,
     check_layered_model,
     layered_model,
     require_1d,
@@ -78,7 +80,7 @@ _NUMERIC = {
         "lag",
         "n_components",
     ),
-    "velocity_model": ("depth", "vp", "vs"),
+    "velocity_model": ("depth", "vp", "vs", *_OPTIONAL_LAYER_VARIABLES),
 }
 
 
@@ -233,6 +235,8 @@ def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
 
 def _to_kind(df: pd.DataFrame, kind: str, name: str):
     """A table read from ``name`` as the shared type of ``kind``."""
+    if kind == "velocity_model" and "depth" not in df.columns:
+        df = df.rename(columns={"top": "depth"})
     missing = [c for c in _REQUIRED[kind] if c not in df.columns]
     if missing:
         raise ValueError(f"{name}: a {kind} table needs columns {missing}")
@@ -242,7 +246,9 @@ def _to_kind(df: pd.DataFrame, kind: str, name: str):
             return channel_table(df)
         if kind == "differential_times":
             return check_differential_times(df)
-        return layered_model(df["depth"], df["vp"], df["vs"])
+        return layered_model(
+            **{n: df[n] for n in _NUMERIC["velocity_model"] if n in df.columns}
+        )
     except (TypeError, ValueError) as e:
         raise ValueError(f"{name}: {e}") from e
 
@@ -255,7 +261,8 @@ def _from_kind(data, kind: str) -> pd.DataFrame:
         return check_differential_times(data)
     require_1d(data, "a table", "write 3D models as netcdf or zarr")
     model = check_layered_model(data)
-    return pd.DataFrame({n: model[n].values for n in ("depth", "vp", "vs")})
+    names = [n for n in _NUMERIC["velocity_model"] if n in model.variables]
+    return pd.DataFrame({n: model[n].values for n in names})
 
 
 def _sniff_csv(src: Source, kind: str | None) -> bool:

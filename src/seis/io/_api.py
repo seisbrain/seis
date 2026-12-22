@@ -235,7 +235,8 @@ def read_velocity_model(
     content):
 
     - ``csv``, ``parquet``: a table of layers (one row per layer, ``depth``
-      of its top in m, ``vp`` and ``vs`` in m/s), 1D.
+      of its top in m, ``vp`` and ``vs`` in m/s, optionally ``density`` in
+      kg/m³, ``qp`` and ``qs``), 1D.
     - ``netcdf``, ``zarr``: whatever model the file holds: a 1D model, read
       and checked, or a 3D one opened lazily (values load when first used;
       the variables, dimensions and projection are checked on reading, the

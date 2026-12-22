@@ -79,6 +79,28 @@ def test_1d_velocity_model_round_trip(tmp_path, fmt):
         assert isinstance(got["vp"].variable._data, np.ndarray)
 
 
+@pytest.mark.parametrize(
+    "fmt", ["csv", "parquet", "nc", pytest.param("zarr", marks=needs_zarr)]
+)
+def test_1d_velocity_model_keeps_density_and_quality_factors(tmp_path, fmt):
+    model = model_1d().assign(
+        density=("depth", [2600.0, 2800.0, 3300.0]),
+        qs=("depth", [100.0, 200.0, np.inf]),
+    )
+    sio.write_velocity_model(model, tmp_path / f"model.{fmt}")
+    got = sio.read_velocity_model(tmp_path / f"model.{fmt}")
+    xr.testing.assert_equal(got, model)
+
+
+def test_a_table_of_layers_may_call_the_depth_top():
+    text = "top,vp,vs,density\n0,5000,2900,2600\n4000,6000,3500,2700\n"
+    got = sio.read_velocity_model(text=text, format="csv")
+    assert got["depth"].values.tolist() == [0.0, 4000.0]
+    assert got["density"].values.tolist() == [2600.0, 2700.0]
+    with pytest.raises(ValueError, match="density must be positive"):
+        sio.read_velocity_model(text=text.replace("2700", "0"), format="csv")
+
+
 def test_1d_velocity_models_are_written_as_float64(tmp_path):
     model = model_1d().assign(vs=model_1d().vs.astype(np.float32))
     sio.write_velocity_model(model, tmp_path / "m.nc")

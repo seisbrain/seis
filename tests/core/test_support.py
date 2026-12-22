@@ -464,6 +464,33 @@ class TestVelocity:
         with pytest.raises(ValueError, match=match):
             layered_model(depth, vp, vs)
 
+    def test_density_and_quality_factors(self):
+        density, qp = np.array([2600.0, 2700.0]), [200.0, np.inf]
+        m = layered_model(
+            [0.0, 4.0], [5.0, 6.0], [3.0, 3.5], density=density, qp=qp, qs=[100, 200]
+        )
+        assert list(m) == ["vp", "vs", "density", "qp", "qs"]
+        assert m["qp"].values.tolist() == qp and m["qs"].dtype == np.float64
+        assert np.shares_memory(m["density"].values, density)
+        assert not m["density"].values.flags.writeable
+        assert velocity.check_layered_model(m) is m
+        only = layered_model([0.0, 4.0], [5.0, 6.0], [3.0, 3.5], density=density)
+        assert list(only) == ["vp", "vs", "density"]
+
+    @pytest.mark.parametrize(
+        "columns, match",
+        [
+            (dict(density=[2600.0]), "density must be non-empty and equally long"),
+            (dict(density=[2600.0, 0.0]), "density must be positive"),
+            (dict(density=[2600.0, np.inf]), "finite"),
+            (dict(qp=[np.nan, 100.0]), "finite"),
+            (dict(qs=[-np.inf, 100.0]), "qs must be positive"),
+        ],
+    )
+    def test_bad_density_and_quality_factors(self, columns, match):
+        with pytest.raises(ValueError, match=match):
+            layered_model([0.0, 4.0], [5.0, 6.0], [3.0, 3.5], **columns)
+
     def test_check_layered_model(self):
         check = velocity.check_layered_model
         m = layered_model([0.0, 4.0], [5.0, 6.0], [3.0, 3.5])

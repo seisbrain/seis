@@ -197,7 +197,7 @@ def make_synthetic(
     """
     given = check_layered_model(DEFAULT_MODEL if model is None else model)
     model = layered_model(
-        *(given[n].values.copy() for n in ("depth", "vp", "vs")),
+        **{str(n): v.values.copy() for n, v in given.variables.items()},
         name=given.attrs["name"],
     )
     rng = np.random.default_rng(seed)

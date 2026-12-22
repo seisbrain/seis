@@ -646,7 +646,7 @@ reference:
         - source.satsi.LIMITS
         - source.satsi.MAX_CONDITION_NUMBER
     - title: Catalog
-      desc: Completeness magnitudes, b-values and declustering of catalogs.
+      desc: Completeness magnitudes and b-values of catalogs, declustering, and planes of events.
       contents:
         - catalog.completeness_magnitude
         - catalog.completeness_magnitude_arrays
@@ -657,6 +657,7 @@ reference:
         - catalog.decluster_windows
         - catalog.decluster_links
         - catalog.decluster_nearest_neighbors
+        - catalog.event_planes
         - catalog.COMPLETENESS_METHODS
         - catalog.DEFAULTS
     - title: Green's functions

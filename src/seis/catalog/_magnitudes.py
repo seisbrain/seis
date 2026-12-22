@@ -22,12 +22,12 @@ from seis.warnings import EventSkippedWarning
 DEFAULTS = Defaults(_catalog.DEFAULTS)
 """
 Defaults of the keywords left ``None``, by function: ``"b_value"``,
-``"b_positive"``, ``"decluster_links"`` and
-``"decluster_nearest_neighbors"``, and for `completeness_magnitude()` by
-method:
-``"maximum_curvature"``, ``"goodness_of_fit"`` and
-``"b_value_stability"``. ``None`` for ``min_difference`` is one
-``magnitude_bin``, and for ``threshold`` one found from the catalog.
+``"b_positive"``, ``"decluster_links"``,
+``"decluster_nearest_neighbors"`` and ``"event_planes"``, and for
+`completeness_magnitude()` by method: ``"maximum_curvature"``,
+``"goodness_of_fit"`` and ``"b_value_stability"``. ``None`` for
+``min_difference`` is one ``magnitude_bin``, for ``threshold`` one found from
+the catalog, and for ``max_time_difference`` no limit.
 """
 
 COMPLETENESS_METHODS = tuple(_catalog.COMPLETENESS_METHODS)
@@ -54,7 +54,7 @@ def _magnitudes(catalog, *, in_time_order: bool = False) -> np.ndarray:
 
 
 def _skip(what: str, events) -> None:
-    _warn.warn_events(EventSkippedWarning, f"left out events {what}", events)
+    _warn.warn_events(EventSkippedWarning, f"{what} left out", events)
 
 
 def _array(magnitudes):

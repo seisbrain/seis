@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 import pytest
-from catalog_helpers import sample, sequences
+from catalog_helpers import located, on_fault, sample, sequences
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
@@ -84,6 +85,55 @@ def test_keywords():
         _catalog.check_decluster_params(radius_factor="10")
 
 
+def fault_columns() -> dict[str, np.ndarray]:
+    """What ``event_planes`` takes: 60 events on a fault, with errors."""
+    table = located(on_fault(np.random.default_rng(1), 60, 30.0, 60.0, 200.0))
+    names = ("latitude", "longitude", "depth")
+    given = {name: table[name].to_numpy(np.float64, copy=True) for name in names}
+    errors = {"major_error": 6.0, "minor_error": 4.0, "error_azimuth": 30.0}
+    errors |= {"depth_error": 9.0, "time": 0.0}
+    return given | {name: np.full(60, value) for name, value in errors.items()}
+
+
+def test_events_on_a_fault_are_read_without_a_copy():
+    given = fault_columns()
+    run = partial(_catalog.event_planes, max_distance=150.0, n_samples=20)
+    out = run(given, _debug_input_addresses=True)
+    assert out.pop("_input_addresses") == {
+        f"events['{k}']": v.__array_interface__["data"][0] for k, v in given.items()
+    }
+    for name, column in out.items():
+        assert len(column) == 60, name
+        assert column.flags.owndata is False and column.base is not None, name
+    strided = {k: np.repeat(v, 2)[::2] for k, v in given.items()}
+    np.testing.assert_equal(run(strided), out)
+    with pytest.raises(ValueError, match="latitude: must have length"):
+        run(given | {"latitude": given["latitude"][:-1]})
+    with pytest.raises(ValueError, match="events needs the column 'depth_error'"):
+        run({k: v for k, v in given.items() if k != "depth_error"})
+    with pytest.raises(TypeError, match="unexpected keyword argument 'r_nn'"):
+        _catalog.check_planes_params(100.0, r_nn=100.0)
+
+
+@settings(deadline=None, max_examples=200)
+@given(data=st.data(), distance=st.floats(0.1, 1e7), samples=st.integers(1, 9))
+def test_fuzz_of_event_planes(data, distance, samples):
+    n = data.draw(st.integers(0, 30))
+    value = st.floats(-90, 90) | st.sampled_from([0.0, np.nan, np.inf, 1e300])
+    columns = {
+        name: data.draw(hnp.arrays(np.float64, n, elements=value))
+        for name in fault_columns()
+    }
+    try:
+        out = _catalog.event_planes(columns, distance, n_samples=samples, min_events=4)
+    except ValueError:
+        return
+    found = ~np.isnan(out["strike"])
+    assert ((out["strike"][found] >= 0) & (out["strike"][found] < 360)).all()
+    assert ((out["dip"][found] >= 0) & (out["dip"][found] <= 90)).all()
+    np.testing.assert_array_equal(found, out["plane_fraction"] >= 0.8)
+
+
 @settings(deadline=None)
 @given(
     magnitudes=hnp.arrays(
@@ -111,7 +161,7 @@ def test_fuzz_never_crashes(magnitudes, name, magnitude_bin):
 
 SCRIPT = """
 import pickle, sys
-from catalog_helpers import sample, sequences
+from catalog_helpers import located, on_fault, sample, sequences
 import numpy as np
 from seis import catalog
 m = sample(np.random.default_rng(1), 50_000)
@@ -128,6 +178,10 @@ for table in (
 ):
     table = table.fillna({"parent_event_id": ""})
     out.append({k: table[k].to_numpy() for k in table} | table.attrs)
+events = {"events": located(on_fault(np.random.default_rng(1), 200, 30, 60, 300))}
+errors = {"horizontal_uncertainty": 5, "depth_uncertainty": 9}
+planes = catalog.event_planes(events, 150, n_samples=50, **errors)
+out.append({k: planes[k].to_numpy() for k in planes})
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 

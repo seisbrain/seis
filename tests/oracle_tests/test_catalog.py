@@ -23,6 +23,13 @@ take distances on the ellipsoid, up to 0.7 % off those of seis's sphere, and
 CLUSTER2000 adds 11 m to the reach of an event that is in no cluster, up to
 2.5 % of it at a radius factor of 10. Clusters are compared in the catalogs
 where seis finds the same ones with all distances changed by as much.
+
+**The planes of events** against hypo_fault_imaging 0.1.1
+(``SEIS_FAULT_IMAGING_PYTHON``), the program of the paper, on its catalog of the
+sequence at St. Léonard. Without location errors both give the same planes, to
+the 0.02 degrees by which the vertical turns across the sequence, as that
+program takes the Earth to be flat. With errors, the random numbers differ, and
+results agree within their scatter.
 """
 
 from __future__ import annotations
@@ -32,14 +39,18 @@ import pandas as pd
 import pytest
 from catalog_helpers import (
     LN10,
+    angle,
     bruces,
     cluster2000,
+    fault_imaging,
+    fault_imaging_release,
+    normal,
     rounded,
     sample,
     seismostats,
     sequences,
 )
-from shared import BRUCES, SEISMOSTATS, requires_reference
+from shared import BRUCES, FAULT_IMAGING, SEISMOSTATS, requires_reference
 
 from seis import catalog
 
@@ -264,3 +275,71 @@ def test_windows_and_nearest_neighbors():
         near = found["rescaled_distance"].to_numpy()[1:][same]
         np.testing.assert_allclose(near, distance[same], rtol=0.007 * d)
     assert n_compared >= 6 and n_others <= 3
+
+
+def st_leonard(scale: float) -> tuple[pd.DataFrame, dict]:
+    """The paper's catalog with ``scale`` times its location errors, with the
+    columns of its program, and as seis reads it."""
+    folder = fault_imaging_release() / "data_examples" / "StLeonard"
+    events = pd.read_csv(folder / "hypoDD_StLeonard.txt", sep="\t")
+    errors = ["EX", "EY", "EZ"]
+    # The program rounds the mean error to whole metres.
+    mean = events[errors].to_numpy().mean()
+    events[errors] *= scale * np.round(mean) / mean
+    # The same positions for both, not those of X, Y and Z, which differ by
+    # some decimetres.
+    lat, lon = np.radians(events["LAT"]), np.radians(events["LON"])
+    radius = 6378137.0 / np.sqrt(1 - 0.00669437999014 * np.sin(lat) ** 2)
+    r = radius - 1000.0 * events["DEPTH"]
+    z = (r - 0.00669437999014 * radius) * np.sin(lat)
+    xyz = np.stack([r * np.cos(lat) * np.cos(lon), r * np.cos(lat) * np.sin(lon), z])
+    xyz -= xyz.mean(axis=1, keepdims=True)
+    (s, c), (sl, cl) = ((np.sin(x.mean()), np.cos(x.mean())) for x in (lat, lon))
+    events["X"] = [-sl, cl, 0.0] @ xyz
+    events["Y"] = [-s * cl, -s * sl, c] @ xyz
+    events["Z"] = [-c * cl, -c * sl, -s] @ xyz
+    table = {
+        "event_id": events["ID"].astype(str),
+        "time": pd.Timestamp("2015-01-01"),
+        "latitude": events["LAT"],
+        "longitude": events["LON"],
+        "depth": 1000.0 * events["DEPTH"],
+        "max_horizontal_uncertainty": events["EY"],
+        "min_horizontal_uncertainty": events["EX"],
+        "azimuth_max_horizontal_uncertainty": 0.0,
+        "depth_uncertainty": events["EZ"],
+    }
+    return events, {"events": pd.DataFrame(table)}
+
+
+def both(scale: float, n_samples: int, **keywords):
+    """seis's table and the program's normals and fractions."""
+    events, source = st_leonard(scale)
+    reference = fault_imaging(events, n_mc=n_samples, r_nn=100.0, dt_nn=1e7)
+    planes = catalog.event_planes(
+        source, 100.0, min_events=5, n_samples=n_samples, **keywords
+    )
+    return planes, *reference
+
+
+@requires_reference(FAULT_IMAGING)
+def test_planes_of_exact_events():
+    exact = {"horizontal_uncertainty": 0.0, "depth_uncertainty": 0.0}
+    planes, normals, fractions = both(0.0, 1, **exact)
+    np.testing.assert_array_equal(planes["plane_fraction"], fractions)
+    assert fractions.sum() > 250
+    away = angle(normal(planes["strike"].to_numpy(), planes["dip"].to_numpy()), normals)
+    assert np.nanmax(away) < 0.02
+
+
+@requires_reference(FAULT_IMAGING)
+def test_planes_within_location_errors():
+    planes, normals, fractions = both(1.0, 300)
+    difference = np.abs(planes["plane_fraction"] - fractions)
+    # (Of 300 samples the fraction has a standard deviation of up to 0.029.)
+    assert difference.max() < 5 * 0.029 * np.sqrt(2) and difference.mean() < 0.025
+    away = angle(normal(planes["strike"].to_numpy(), planes["dip"].to_numpy()), normals)
+    assert np.isfinite(away).sum() > 200
+    # The means of two sets of 300 samples: apart by a small part of the cone,
+    # which holds 95 % of the samples (0.033 of it is one standard deviation).
+    assert np.nanmax(away / planes["normal_uncertainty"]) < 0.2

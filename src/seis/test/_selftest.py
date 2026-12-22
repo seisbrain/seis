@@ -820,7 +820,24 @@ def _check_catalog(data: _Data) -> str:
     }.items():
         clusters = found["cluster_id"].tolist()
         _expect(clusters == [0, 0, 0, 1, 2], f"clusters by {name}: {clusters}")
-    return f"complete from {mc}, b {b:.3f} and {plus:.3f} (truth 1), 3 clusters"
+
+    # A fault that strikes north and dips 45 degrees to the east.
+    north, east = np.random.default_rng(0).uniform(-200, 200, (2, 100))
+    fault = pd.DataFrame(
+        {
+            "event_id": [f"event {i}" for i in range(100)],
+            "time": pd.Timestamp("2024-01-01"),
+            "latitude": north / 111e3,
+            "longitude": east / 111e3,
+            "depth": 5000 + east,
+        }
+    )
+    errors = {"horizontal_uncertainty": 5.0, "depth_uncertainty": 5.0}
+    planes = catalog.event_planes({"events": fault}, 150.0, n_samples=100, **errors)
+    dip = planes["dip"].median()
+    _expect(abs(dip - 45.0) < 1.0, f"a fault with a dip of {dip:.1f}, not 45")
+    b_values = f"b {b:.3f} and {plus:.3f} (truth 1)"
+    return f"complete from {mc}, {b_values}, 3 clusters, a dip of {dip:.1f} (45)"
 
 
 #: The checks in the order of the documentation's tasks.

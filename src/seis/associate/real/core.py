@@ -15,12 +15,13 @@ from seis.associate._picks import (
     new_associations,
     prepare,
     relative_inputs,
+    unique_ids,
     usable_picks,
 )
 from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import as_1d, require_columns
+from seis.core._checks import as_1d, positive, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.select import rejected, warn_rejected
 from seis.core.stations import (
@@ -593,10 +594,7 @@ def associate_tables(
     settings = _check_model_params(params, "associate_tables")
     require_columns(stations, ("id", "latitude", "longitude", "elevation"), "stations")
     require_columns(picks, ("station", "phase", "time"), "picks")
-    index = pd.Index(stations["id"].astype(str))
-    if index.has_duplicates:
-        dup = sorted(set(index[index.duplicated()]))
-        raise ValueError(f"station ids must be unique; repeated: {dup}")
+    index = unique_ids(stations["id"].astype(str))
     picks = picks.reset_index(drop=True)
     kind, ns, ok = usable_picks(picks["phase"], picks["time"])
     pick_ids = picks["station"].astype(str)
@@ -1005,8 +1003,7 @@ def travel_time_table(
         ("distance_spacing", distance_spacing),
         ("depth_spacing", depth_spacing),
     ):
-        if not (np.isfinite(v) and v > 0):
-            raise ValueError(f"{name} must be positive and finite, got {v}")
+        positive(name, v)
     if isinstance(velocity_model, (tuple, list)) and len(velocity_model) == 2:
         vp, vs = (float(v) for v in velocity_model)
         if not (vp > 0 and vs > 0 and np.isfinite(vp + vs)):

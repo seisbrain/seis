@@ -16,6 +16,7 @@ from seis.associate._picks import (
     new_associations,
     prepare,
     relative_inputs,
+    unique_ids,
     usable_picks,
 )
 from seis.associate.octo.models import (
@@ -646,10 +647,7 @@ def associate_tables(
     _refuse_channel_table(stations)
     require_columns(stations, ("id", "x", "y", "depth"), "stations")
     require_columns(picks, ("station", "phase", "time"), "picks")
-    index = pd.Index(stations["id"].astype(str))
-    if index.has_duplicates:
-        dup = sorted(set(index[index.duplicated()]))
-        raise ValueError(f"station ids must be unique; repeated: {dup}")
+    index = unique_ids(stations["id"].astype(str))
     kind, ns, ok = usable_picks(picks["phase"], picks["time"])
     _warn_skipped(picks["phase"], ok)
     bad = rejected(picks)

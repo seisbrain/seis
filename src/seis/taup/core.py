@@ -24,14 +24,18 @@ from seis._seis import taup as _taup
 from seis.citations import cite
 from seis.core import _warn, geo
 from seis.core import grid as G
+from seis.core._checks import positive
 from seis.core._params import Defaults, reject_unknown
-from seis.core.proj import Projection, as_projection
+from seis.core.proj import _centre_projection, as_projection
 from seis.core.select import _located_origins
 from seis.core.stations import (
     StationsLike,
+    _depth_below,
+    _model_top,
     at_sea_level,
     channel_table,
     first_channels,
+    receiver_elevation,
     warn_split_positions,
 )
 from seis.core.tables import to_tables
@@ -503,25 +507,9 @@ def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray, np.ndarra
     `seis.greens` places them, and below sea level (m). Stations without an
     elevation are at sea level (`seis.core.stations.at_sea_level()`).
     """
-    ground = at_sea_level(table)["elevation"].to_numpy(dtype=np.float64)
-    if datum is None:
-        top = ground
-    else:
-        datum = float(datum)
-        if not math.isfinite(datum):
-            raise ValueError(f"datum must be finite, not {datum}")
-        top = np.full(len(table), datum)
-    height = ground - table["depth"].to_numpy(dtype=np.float64)
-    depth = top - height
-    above = np.flatnonzero(depth < 0)
-    if len(above):
-        i = above[0]
-        name = ".".join(str(table[c].iloc[i]) for c in ("network", "station"))
-        raise ValueError(
-            f"station {name}'s receiver is above the model's top ({top[i]} m "
-            "above sea level): give a higher datum"
-        )
-    return top, depth, 0.0 - height  # (no -0.0)
+    table = at_sea_level(table)
+    top = _model_top(table, datum)
+    return top, _depth_below(top, table), 0.0 - receiver_elevation(table)  # (no -0.0)
 
 
 @cite("buland1983", "crotwell1999")
@@ -1125,12 +1113,10 @@ def _merge(parts: list[dict]) -> dict:
 # ---------------------------------------------------------------- tables
 
 
-def _reach(name: str, value) -> float:
-    """The reach ``name`` of a table's axis (m), its default if None."""
-    value = float(DEFAULTS.value(name, value))
-    if not (math.isfinite(value) and value > 0):
-        raise ValueError(f"{name} must be finite and > 0, got {value!r}")
-    return value
+def _positive(name: str, value) -> float:
+    """The reach or spacing ``name`` of a table's axis (m), its default if
+    None."""
+    return positive(name, DEFAULTS.value(name, value))
 
 
 def _count(name: str, reach: float, spacing: float) -> int:
@@ -1152,14 +1138,14 @@ def _axes(
     model's top, which is from ``tops[0]`` to ``tops[1]`` m above sea level,
     down to ``max_depth`` m below sea level under every top), checked before
     they are made."""
-    nx = _count("max_distance", _reach("max_distance", max_distance), spacing)
+    nx = _count("max_distance", _positive("max_distance", max_distance), spacing)
     if (nx - 1) * spacing > math.pi * radius:
         raise ValueError(
             f"the distance axis reaches {(nx - 1) * spacing:g} m, past the antipode "
             f"({math.pi * radius:g} m along the model's surface), where distances "
             "wrap: give a smaller max_distance"
         )
-    bottom = _reach("max_depth", max_depth)
+    bottom = _positive("max_depth", max_depth)
     if not bottom + tops[0] > 0:
         raise ValueError(
             f"max_depth ({bottom:g} m below sea level) is above the model's top "
@@ -1172,13 +1158,6 @@ def _axes(
             f"{LIMITS['max_queries']} nodes; use a larger grid_spacing"
         )
     return np.arange(nx) * spacing, np.arange(nz) * spacing
-
-
-def _spacing(grid_spacing) -> float:
-    spacing = float(DEFAULTS.value("grid_spacing", grid_spacing))
-    if not (math.isfinite(spacing) and spacing > 0):
-        raise ValueError(f"grid_spacing must be finite and > 0, got {spacing!r}")
-    return spacing
 
 
 def _table(tm, labels, distance, depth, receiver_depth, skipped: list):
@@ -1279,7 +1258,7 @@ def travel_time_table(
     """
     tm = _model(velocity_model)
     labels = _grid_phases(grid_phases)
-    spacing = _spacing(grid_spacing)
+    spacing = _positive("grid_spacing", grid_spacing)
     distance, depth = _axes(max_distance, max_depth, spacing, tm.radius)
     rd = float(DEFAULTS.value("receiver_depth", receiver_depth))
     skipped: list = []
@@ -1312,16 +1291,6 @@ def _receivers(stations: StationsLike, datum):
         label: tuple(float(v) for v in row)
         for label, row in zip(dict.fromkeys(labels), rows, strict=True)
     }
-
-
-def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
-    """Azimuthal equidistant projection around the mean position (the mean
-    longitude circular, for networks across the antimeridian)."""
-    rad = np.radians(lon)
-    centre = math.degrees(math.atan2(np.sin(rad).mean(), np.cos(rad).mean()))
-    return Projection.from_trans(
-        f"AZIMUTHAL_EQUIDIST WGS-84 {float(lat.mean())!r} {centre!r} 0.0"
-    )
 
 
 @cite("buland1983", "crotwell1999")
@@ -1400,7 +1369,7 @@ def travel_time_grids(
     """
     tm = _model(velocity_model)
     labels = _grid_phases(grid_phases)
-    spacing = _spacing(grid_spacing)
+    spacing = _positive("grid_spacing", grid_spacing)
     rows = _receivers(stations, datum)
     if not rows:
         raise ValueError("no stations")

@@ -614,6 +614,16 @@ class TestChecks:
         ):
             checks.require_columns({"a": [1]}, ["a"], "picks")
 
+    def test_positive(self):
+        assert checks.positive("a", np.int64(2)) == 2.0
+        assert checks.not_negative("a", 0) == 0.0
+        for bad in (0.0, -1.0, np.nan, np.inf):
+            with pytest.raises(ValueError, match="a must be positive and finite, got"):
+                checks.positive("a", bad)
+        for bad in (-1.0, np.nan, np.inf):
+            with pytest.raises(ValueError, match="a must be finite and not negative"):
+                checks.not_negative("a", bad)
+
     def test_as_1d(self):
         x = np.arange(3.0)
         assert checks.as_1d(x, np.float64, "x") is x

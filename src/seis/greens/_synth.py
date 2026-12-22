@@ -502,25 +502,9 @@ def _stations(stations, receiver_depth, datum):
     if not len(table):
         raise ValueError("no stations given")
     table = cs.at_sea_level(table)
-    ground = table["elevation"].to_numpy(dtype=np.float64)
-    if datum is None:
-        top = ground
-    else:
-        datum = float(datum)
-        if not math.isfinite(datum):
-            raise ValueError(f"datum must be finite, not {datum}")
-        top = np.full(len(table), datum)
+    top = cs._model_top(table, datum)
     if receiver_depth is None:
-        # The receiver at its elevation less its burial depth.
-        depth = top - (ground - table["depth"].to_numpy(dtype=np.float64))
-        above = np.flatnonzero(depth < 0)
-        if len(above):
-            i = above[0]
-            name = ".".join(str(table[c].iloc[i]) for c in ("network", "station"))
-            raise ValueError(
-                f"station {name}'s receiver is above the model's top ({top[i]} m "
-                "above sea level): give a higher datum"
-            )
+        depth = cs._depth_below(top, table)
     else:
         depth = np.full(len(table), float(receiver_depth))
     return table, top, depth

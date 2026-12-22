@@ -1,6 +1,6 @@
 """
-Helpers the engines share: the sampling of a store as a function of
-distance (`rate_groups()`).
+Helpers the engines share: the nodes of a store (`axis()`) and its
+sampling as a function of distance (`rate_groups()`).
 """
 
 from __future__ import annotations
@@ -10,6 +10,14 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike
+
+
+def axis(values, name: str) -> np.ndarray:
+    """The nodes ``name`` of a store as a contiguous float64 array."""
+    arr = np.atleast_1d(np.asarray(values, dtype=np.float64))
+    if arr.ndim != 1 or not len(arr):
+        raise ValueError(f"{name} must be a non-empty 1-D sequence")
+    return np.ascontiguousarray(arr)
 
 
 def _per_distance(value, distances: np.ndarray, name: str) -> np.ndarray:

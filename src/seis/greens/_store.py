@@ -20,6 +20,7 @@ import pandas as pd
 
 from seis._patch import Patch, get_coord
 from seis._patch._coords import as_given
+from seis.core._checks import positive
 
 if TYPE_CHECKING:
     from seis.greens._io import StoredBlock
@@ -159,9 +160,7 @@ def layered_block(
         raise ValueError(
             f"data must have 5 dims {LAYERED_DIMS}, not shape {values.shape}"
         )
-    dt = float(dt)
-    if not (math.isfinite(dt) and dt > 0):
-        raise ValueError(f"dt must be positive and finite, not {dt}")
+    dt = positive("dt", dt)
     spatial = LAYERED_DIMS[:3]
     block = Patch(
         values,

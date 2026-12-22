@@ -20,6 +20,7 @@ import pandas as pd
 from seis._seis import octo as _po
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
+from seis.core._checks import positive
 from seis.core._keys import keys
 from seis.core.stations import (
     StationsLike,
@@ -48,8 +49,7 @@ _THREE_D_ALTERNATIVE = "give a 1D model, a (vp, vs) pair or travel-time tables"
 def _check_extent(**values: float) -> None:
     """``ValueError`` unless every value is positive and finite."""
     for name, v in values.items():
-        if not (np.isfinite(v) and v > 0):
-            raise ValueError(f"{name} must be positive and finite, not {v}")
+        positive(name, v)
 
 
 #: Relative rounding allowed in node counts (``extent / grid_spacing``).

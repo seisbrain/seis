@@ -25,6 +25,7 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
+from seis.core._checks import not_negative, positive
 from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, reject_unknown
 from seis.core.velocity import _checked_1d, velocity_at
@@ -186,15 +187,6 @@ _AVERAGED = (
 
 
 # ------------------------------------------------------------------ helpers
-
-
-def _positive(name: str, value, *, zero: bool = False) -> float:
-    """A finite positive (or non-negative) float, else ``ValueError``."""
-    v = float(value)
-    if not np.isfinite(v) or v < 0 or (v == 0 and not zero):
-        what = "non-negative" if zero else "positive"
-        raise ValueError(f"{name} must be finite and {what}, not {value!r}")
-    return v
 
 
 def _n_iqr(value) -> float | None:
@@ -1151,14 +1143,14 @@ def spectra(
     phase = PHASE if phase is None else phase
     if phase not in ("P", "S"):
         raise ValueError(f"phase must be 'P' or 'S', not {phase!r}")
-    window_length = _positive(
+    window_length = positive(
         "window_length", DEFAULTS.value("window_length", window_length)
     )
-    pre = _positive(
-        "signal_pre_time", DEFAULTS.value("signal_pre_time", signal_pre_time), zero=True
+    pre = not_negative(
+        "signal_pre_time", DEFAULTS.value("signal_pre_time", signal_pre_time)
     )
-    noise_pre = _positive(
-        "noise_pre_time", DEFAULTS.value("noise_pre_time", noise_pre_time), zero=True
+    noise_pre = not_negative(
+        "noise_pre_time", DEFAULTS.value("noise_pre_time", noise_pre_time)
     )
     clip = _clip_samples(clip_samples)
     T.check_input(catalog)
@@ -1620,7 +1612,7 @@ def fit_spectra(
     """
     reject_unknown("fit_spectra", kwargs, _REPLACED)
     params = DEFAULTS.collect(locals(), _FIT)
-    rho = _positive("density", DEFAULTS.value("density", density))
+    rho = positive("density", DEFAULTS.value("density", density))
     rows = _fit_rows(spectra)
     phase = spectra.attrs["phase"]
     _src.check_fit_params(phase=phase, **params)
@@ -2387,10 +2379,10 @@ def local_magnitudes(
     reject_unknown("local_magnitudes", kwargs)
     params = DEFAULTS.collect(locals(), ["distance_correction"])
     _src.check_local_params(**params)
-    pre = _positive(
-        "signal_pre_time", DEFAULTS.value("signal_pre_time", signal_pre_time), zero=True
+    pre = not_negative(
+        "signal_pre_time", DEFAULTS.value("signal_pre_time", signal_pre_time)
     )
-    length = _positive(
+    length = positive(
         "ml_window_length", DEFAULTS.value("ml_window_length", ml_window_length)
     )
     k = _n_iqr(n_iqr)

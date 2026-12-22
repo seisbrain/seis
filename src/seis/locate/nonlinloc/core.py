@@ -28,6 +28,7 @@ from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core import _warn
 from seis.core import tables as T
+from seis.core._checks import not_negative, positive
 from seis.core._params import Defaults, reject_unknown
 from seis.core.grid import (
     _nll_arrays,
@@ -37,7 +38,7 @@ from seis.core.grid import (
     station_label,
     time_grids,
 )
-from seis.core.proj import Projection, as_projection
+from seis.core.proj import Projection, _centre_projection, as_projection
 from seis.core.stations import (
     StationsLike,
     at_sea_level,
@@ -160,18 +161,6 @@ _REPLACED = {
     "octtree": "octree (with n_samples for the scatter count)",
     "default_uncertainty": "pick_uncertainty",
 }
-
-
-def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
-    """
-    Azimuthal equidistant projection around the mean position; the mean
-    longitude is circular, so networks across the antimeridian work.
-    """
-    rad = np.radians(lon)
-    centre = math.degrees(math.atan2(np.sin(rad).mean(), np.cos(rad).mean()))
-    return Projection.from_trans(
-        f"AZIMUTHAL_EQUIDIST WGS-84 {float(lat.mean())!r} {centre!r} 0.0"
-    )
 
 
 def _solver(solver: str | None) -> str:
@@ -752,11 +741,7 @@ def _layer_inputs(
             ).max()
             ny = math.ceil(float(reach) / spacing) + 2
         else:
-            reach = float(max_distance)
-            if not (math.isfinite(reach) and reach > 0):
-                raise ValueError(
-                    f"max_distance must be finite and > 0, got {max_distance!r}"
-                )
+            reach = positive("max_distance", max_distance)
             # nodes up to the first at or beyond max_distance (rounded so
             # that a multiple of the spacing is the last node), at least two
             ny = max(math.ceil(round(reach / spacing, 9)), 1) + 1
@@ -1286,13 +1271,6 @@ def _model_search_grid(bounds, search_grid, max_depth, spacing):
     return search_grid
 
 
-def _positive(name: str, value) -> float:
-    v = float(value)
-    if not (math.isfinite(v) and v > 0):
-        raise ValueError(f"{name} must be finite and > 0, got {value!r}")
-    return v
-
-
 def _projection(grids, projection: Projection | None) -> Projection | None:
     """
     The map projection of a location: that of the grids, which must agree
@@ -1618,18 +1596,16 @@ def locate(
         model, *bounds, projection = _velocity_model(velocity_model, projection)
     elif grids is None:
         velocity_model = check_velocity_model(velocity_model)
-    uncertainty = _positive(
+    uncertainty = positive(
         "pick_uncertainty", DEFAULTS.value("pick_uncertainty", pick_uncertainty)
     )
-    spacing = _positive(
+    spacing = positive(
         "search_spacing", DEFAULTS.value("search_spacing", search_spacing)
     )
-    grid_spacing = _positive(
+    grid_spacing = positive(
         "grid_spacing", DEFAULTS.value("grid_spacing", grid_spacing)
     )
-    margin = float(DEFAULTS.value("margin", margin))
-    if not (math.isfinite(margin) and margin >= 0):
-        raise ValueError(f"margin must be finite and >= 0, got {margin!r}")
+    margin = not_negative("margin", DEFAULTS.value("margin", margin))
     solver = _solver(solver)
     if max_depth is not None and not math.isfinite(float(max_depth)):
         raise ValueError(f"max_depth must be finite, got {max_depth!r}")

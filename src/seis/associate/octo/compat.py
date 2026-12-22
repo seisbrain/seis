@@ -43,6 +43,7 @@ from typing import Any, overload
 import numpy as np
 import pandas as pd
 
+from seis.associate._picks import unique_ids
 from seis.associate.octo.core import _associate, _merge_picks, _settings
 from seis.associate.octo.models import (
     StationTables,
@@ -476,10 +477,7 @@ def _pick_codes(picks: pd.DataFrame, station_ids) -> tuple[np.ndarray, np.ndarra
     unknown stations (`MissingStationWarning`) or of other phases
     (`PickSkippedWarning`) get station row -1, which leaves them out.
     """
-    index = pd.Index(list(station_ids))
-    if index.has_duplicates:
-        dup = sorted(set(index[index.duplicated()].astype(str)))
-        raise ValueError(f"station ids must be unique; repeated: {dup}")
+    index = unique_ids(list(station_ids))
     station = index.get_indexer(picks["station"].astype(str))
     first = picks["phase"].astype(str).str[:1].to_numpy()
     phase = np.select(

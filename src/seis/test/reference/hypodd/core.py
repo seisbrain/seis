@@ -228,11 +228,12 @@ class _Stations:
 
 def _phase_file(events, objects, stations: _Stations) -> tuple[str, int]:
     """phase.dat of the first P and S pick per event, station and phase
-    (first arrivals: no pP or PKP) at the known stations, read from the ObsPy
-    events: a repeated pick resource id keeps its first pick (before any
-    selection), a pick without a phase hint takes the phase of the last
-    arrival of the reference origin that names it, and every pick that
-    arrival's time_weight (1 without one); and the number of picks written."""
+    (first arrivals: no pP or PKP) at the known stations, rejected picks left
+    out, read from the ObsPy events: a repeated pick resource id keeps its
+    first pick (before any selection), a pick without a phase hint takes the
+    phase of the last arrival of the reference origin that names it, and every
+    pick that arrival's time_weight (1 without one); and the number of picks
+    written."""
     text, written = [], 0
     for e in events.itertuples():
         text.append(_phase_header(e))
@@ -249,6 +250,8 @@ def _phase_file(events, objects, stations: _Stations) -> tuple[str, int]:
             hint = hint.strip()
             wid = pick.waveform_id
             if not _FIRST_ARRIVAL.fullmatch(hint) or pick.time is None or wid is None:
+                continue
+            if pick.evaluation_status == "rejected":
                 continue
             phase = hint[0].upper()
             key = (wid.network_code or "", wid.station_code or "")

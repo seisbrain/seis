@@ -14,8 +14,19 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import require_columns
 from seis.core.geo import gps2dist_azimuth, metres_to_degrees
-from seis.core.select import NSLC, PHASE_CODES, phase_kind
-from seis.core.stations import StationLookup, StationsLike, warn_split_positions
+from seis.core.select import (
+    NSLC,
+    PHASE_CODES,
+    phase_kind,
+    rejected,
+    seed_ids,
+    warn_rejected,
+)
+from seis.core.stations import (
+    StationLookup,
+    StationsLike,
+    warn_split_positions,
+)
 from seis.core.times import from_seconds, seconds_since, to_datetime64
 from seis.warnings import SeisWarning
 
@@ -59,7 +70,8 @@ class Prepared:
     kind: np.ndarray
     #: Whether each pick is a P or S first arrival with a time.
     usable: np.ndarray
-    #: Whether it has coordinates too: the picks to associate.
+    #: Whether it has coordinates too, and was not rejected: the picks to
+    #: associate.
     use: np.ndarray
     #: The latitude and longitude of each pick's receiver (NaN for none).
     latitude: np.ndarray
@@ -92,13 +104,16 @@ def prepare(
     lookup = StationLookup(stations)
     joined, receiver = lookup.join_with_positions(picks, picks["time"])
     located = receiver >= 0
+    bad = rejected(picks)
+    warn_rejected(seed_ids(picks[usable & bad]))
+    candidate = usable & ~bad
     _warn.warn_events(
         missing,
         "without coordinates left out",
-        (picks["network"] + "." + picks["station"])[usable & ~located],
+        (picks["network"] + "." + picks["station"])[candidate & ~located],
         noun="station(s) with picks",
     )
-    use = usable & located
+    use = candidate & located
     channels = lookup.channels
     own = picks["network"] + "." + picks["station"] + "." + picks["location"]
     found = channels["network"] + "." + channels["station"] + "." + channels["location"]

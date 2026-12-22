@@ -670,6 +670,12 @@ class TestArraysAndFrames:
         with pytest.warns(PickSkippedWarning, match="without a time"):
             _, e = po.associate_tables(untimed, stations, (VP_M, VS_M), **kw)
         assert not {0, 1, 2} & set(e["pick_idx"])
+        status = np.where(picks.index < 3, "rejected", "")
+        with pytest.warns(PickSkippedWarning, match=r"^3 pick\(s\) with the eval"):
+            _, f = po.associate_tables(
+                picks.assign(evaluation_status=status), stations, (VP_M, VS_M), **kw
+            )
+        assert len(f) and not {0, 1, 2} & set(f["pick_idx"])
 
     def test_residual_columns(self, case_m):
         stations, picks, _ = case_m

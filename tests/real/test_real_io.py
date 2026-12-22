@@ -100,6 +100,7 @@ class TestPicks:
             {"network": ["X", "X"], "station": ["A", "A"], "phase_hint": ["Pg", "AMP"],
              "time": pd.to_datetime(["2016-10-14T00:00:01", "2016-10-14T00:00:02"])}
         )  # fmt: skip
+        pk = pd.concat([pk.assign(evaluation_status=s) for s in ("final", "rejected")])
         rio.write_picks(pk, tmp_path / "p", date=np.datetime64("2016-10-14"))
         assert sorted(p.name for p in (tmp_path / "p").iterdir()) == ["X.A.P.txt"]
         assert (tmp_path / "p" / "X.A.P.txt").read_text() == "1.0 1.0 0.0\n"

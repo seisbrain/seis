@@ -23,7 +23,7 @@ from seis.citations import cite
 from seis.core import _arrays, _lanes, _warn
 from seis.core._checks import require_columns
 from seis.core._params import Defaults
-from seis.core.select import phase_kind, phase_picks, timed_picks
+from seis.core.select import _keep, phase_kind, phase_picks, timed_picks
 from seis.core.tables import conform, to_tables
 from seis.warnings import MissingWindowWarning
 
@@ -379,7 +379,8 @@ def _pick_table(picks, phase: str) -> pd.DataFrame:
     if isinstance(picks, pd.DataFrame):
         require_columns(picks, ("network", "station", "time", "phase_hint"), "picks")
         table = conform(picks, "picks")
-        table = table[phase_kind(table["phase_hint"]) == phase]
+        hint = table["phase_hint"].to_numpy(dtype=object)
+        table = table[_keep(table, hint, phase_kind(hint), (phase,))]
     else:
         table = phase_picks(
             to_tables(picks, need_origin=False), (phase,), arrivals=False
@@ -604,6 +605,9 @@ def trim_to(
         One, counting the traces left out: without a pick of ``phase`` in
         their time span, with picks of more than one event in it, or with
         a window that is not all inside the trace.
+    PickSkippedWarning
+        Picks left out: rejected, without a time or a station code, or of a
+        phase that seis does not know (`seis.core.select.phase_picks()`).
 
     Notes
     -----

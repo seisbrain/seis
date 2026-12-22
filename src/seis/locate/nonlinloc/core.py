@@ -1591,7 +1591,8 @@ def locate(
     LocationFailedWarning
         One warning listing the events not located.
     PickSkippedWarning
-        Picks without a time or with an infinite or negative time
+        Rejected picks, picks without a station code or of a phase seis does
+        not know, without a time or with an infinite or negative time
         uncertainty, and picks dropped by the location.
     MissingStationWarning
         Picks on channels without coordinates.

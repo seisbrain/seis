@@ -33,7 +33,7 @@ from seis.associate.real.core import (
     _table_columns,
 )
 from seis.core._checks import require_columns
-from seis.core.select import phase_kind
+from seis.core.select import phase_kind, rejected
 from seis.core.times import to_datetime64
 from seis.io._source import creating_directory, open_source, write_text
 
@@ -242,7 +242,8 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
         Columns network, station, phase_hint and time, and optionally
         probability (written as REAL's pick weight; default 1) and
         amplitude (default 0). P and S first arrivals are written
-        (`seis.core.select.phase_kind()`); other picks are left out.
+        (`seis.core.select.phase_kind()`); other picks are left out, and
+        rejected ones (``evaluation_status``).
     directory : str or os.PathLike
         The directory of the files ``<NET>.<STA>.P.txt`` and
         ``<NET>.<STA>.S.txt``, written whole: it must not exist, and
@@ -275,7 +276,7 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
             "a": np.broadcast_to(np.asarray(amp, dtype=float), len(picks)),
         }
     )
-    rows = rows[(rows["kind"] != "") & np.isfinite(rows["t"])]
+    rows = rows[(rows["kind"] != "") & np.isfinite(rows["t"]) & ~rejected(picks)]
     for code in pd.unique(np.concatenate([rows["net"], rows["sta"]])):
         _check_code(code)
     with creating_directory(Path(directory)) as out:

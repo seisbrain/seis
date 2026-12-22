@@ -33,6 +33,7 @@ from seis.core._checks import as_1d, require_columns
 from seis.core._params import Defaults, reject_unknown
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
+from seis.core.select import rejected, warn_rejected
 from seis.core.stations import (
     StationsLike,
     receiver_elevation,
@@ -577,7 +578,8 @@ def associate_tables(
     for geographic stations, `associate()` projects them. Picks are
     classified as `associate()` classifies them: P and S first arrivals
     count (`seis.core.select.phase_kind()`: ``Pg``, ``Sn``, a lowercase
-    ``p`` ...); other picks, picks without a time and picks at unknown
+    ``p`` ...); other picks, rejected ones (``evaluation_status``, where
+    ``picks`` has it), picks without a time and picks at unknown
     stations are left out with a warning.
 
     Parameters
@@ -630,7 +632,8 @@ def associate_tables(
     Warns
     -----
     PickSkippedWarning
-        For picks that are not P or S first arrivals or have no time.
+        For picks that are not P or S first arrivals or have no time, and for
+        rejected picks.
     MissingStationWarning
         For picks at stations not in ``stations``.
 
@@ -652,6 +655,9 @@ def associate_tables(
         raise ValueError(f"station ids must be unique; repeated: {dup}")
     kind, ns, ok = usable_picks(picks["phase"], picks["time"])
     _warn_skipped(picks["phase"], ok)
+    bad = rejected(picks)
+    warn_rejected(picks.loc[ok & bad, "station"])
+    ok &= ~bad
     pick_ids = picks["station"].astype(str).reset_index(drop=True)
     station = index.get_indexer(pick_ids)
     _warn.warn_events(
@@ -802,8 +808,10 @@ def associate(
         ``resource_id``, ``time_errors``-style uncertainties, evaluation
         mode) are kept, extra columns (e.g. ``probability``) are ignored.
         P and S picks are associated, first arrivals such as ``Pg`` and
-        ``Sn`` included (`seis.core.select.phase_kind()`); others are left
-        out with a `PickSkippedWarning`.
+        ``Sn`` included (`seis.core.select.phase_kind()`); others, and
+        rejected ones (``evaluation_status``), are left
+        out with a `PickSkippedWarning`. Every reading of a station takes
+        part: which of them are of one event is what the association finds.
     stations
         An Inventory (seis's or ObsPy's) or a station DataFrame
         (`seis.core.stations.channel_table()`). A station of the

@@ -706,7 +706,8 @@ def locate(
     Warns
     -----
     PickSkippedWarning
-        Picks without a time or with an infinite or negative time
+        Rejected picks, picks without a station code or of a phase seis does
+        not know, without a time or with an infinite or negative time
         uncertainty, or more than 6 minutes from their event's reference
         minute (skipped as Hypoinverse does).
     MissingStationWarning

@@ -120,7 +120,8 @@ def trial_sources(
     level; the origin's depth plus `DEPTH_OFFSETS` if None) under every
     node of a square of half-width ``extent`` and spacing ``spacing`` (m)
     centred on the epicentre, the nodes ordered south to north, then
-    west to east, each with its depths in increasing order.
+    west to east, each with its depths in increasing order. ``edge`` is
+    whether a node is on the edge of the square (none of a single node).
     """
     if trial is not None:
         return trial
@@ -134,11 +135,13 @@ def trial_sources(
     lat, lon = proj.to_latlon(x.ravel(), y.ravel())
     lat[(x.ravel() == 0) & (y.ravel() == 0)] = origin.latitude
     lon[(x.ravel() == 0) & (y.ravel() == 0)] = origin.longitude
+    edge = (n > 0) & (np.maximum(abs(x), abs(y)) == axis[-1]).ravel()
     return pd.DataFrame(
         {
             "latitude": np.repeat(lat, len(depths)),
             "longitude": np.repeat(lon, len(depths)),
             "depth": np.tile(depths, len(lat)),
+            "edge": np.repeat(edge, len(depths)),
         }
     )
 
@@ -148,7 +151,7 @@ DEPTH_OFFSETS = 1000.0 * np.arange(-5.0, 6.0)
 
 
 def check_trial_sources(trial) -> pd.DataFrame | None:
-    """``trial_sources`` as float columns latitude, longitude, depth, or
+    """``trial_sources`` as float columns latitude, longitude and depth, or
     None; ``ValueError`` for a bad table."""
     if trial is None:
         return None
@@ -168,6 +171,16 @@ def check_trial_sources(trial) -> pd.DataFrame | None:
     if not len(out) or not np.isfinite(out.to_numpy()).all():
         raise ValueError("trial_sources must have rows of finite values")
     return out
+
+
+def with_edges(points: pd.DataFrame) -> pd.DataFrame:
+    """Trial sources of a table with ``edge``: whether one is the farthest
+    north, south, east or west of several."""
+    lon = points["longitude"]
+    # (the longitudes around the first one, for sources across 180 degrees)
+    at = points[["latitude"]].assign(longitude=(lon - lon.iloc[0] + 180.0) % 360.0)
+    ends = ((at == at.min()) | (at == at.max())) & (at.min() < at.max())
+    return points.assign(edge=ends.any(axis=1))
 
 
 @dataclass

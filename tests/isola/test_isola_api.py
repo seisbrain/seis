@@ -4,6 +4,7 @@ source, computed with a seis.greens store."""
 from __future__ import annotations
 
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import obspy
@@ -38,6 +39,7 @@ from seis.warnings import (
     MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
+    SearchEdgeWarning,
 )
 
 
@@ -365,6 +367,51 @@ def test_trial_grids_and_mapping_streams():
     assert o.get_referred_object().depth == TRUE_DEPTH
 
 
+def test_best_solution_at_an_end_of_the_search():
+    """A `SearchEdgeWarning` names each end of the search that the best
+    solution is at: the true depth as the shallowest trial depth, the
+    true shift as the last one, the epicentre as the southernmost trial
+    source. A search of one value has no ends, and the true source inside
+    of all of them gives no warning."""
+
+    def edges(**kw) -> list[str]:
+        kw = dict(n_samples=0, n_bootstrap=0) | kw
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            run(catalog(), STATIONS, dataset().stream, **kw)
+        return [str(w.message) for w in caught if w.category is SearchEdgeWarning]
+
+    (message,) = edges(depths=DEPTHS[2:])
+    assert message.endswith("smi:local/isola-test/0 (depth 8000 m)")
+    (message,) = edges(time_shift_max=TRUE_SHIFT)
+    assert message.endswith("(time shift 1 s)")
+    north = pd.DataFrame(
+        {"latitude": [0.0, 0.005, 0.01], "longitude": 0.0, "depth": TRUE_DEPTH}
+    )
+    (message,) = edges(trial_sources=north)
+    assert message.endswith("(edge of the trial sources)")
+    (message,) = edges(depths=DEPTHS[:3], time_shift_min=TRUE_SHIFT)
+    assert message.endswith("(time shift 1 s, depth 8000 m)")
+    assert edges() == []
+    one = dict(time_shift_min=TRUE_SHIFT, time_shift_max=TRUE_SHIFT)
+    assert edges(depths=[TRUE_DEPTH], **one) == []
+    around = pd.concat([north, north.assign(latitude=-0.005)])
+    assert edges(trial_sources=around) == []
+    # a source above the surface is not searched, and is no end
+    above = pd.DataFrame({"latitude": [-0.01], "longitude": 0.0, "depth": -100.0})
+    (message,) = edges(trial_sources=pd.concat([above, north]))
+    assert message.endswith("(edge of the trial sources)")
+    # the edge of a grid, and of sources on both sides of 180 degrees
+    grid = isola._catalog.trial_sources(
+        SimpleNamespace(latitude=60.0, longitude=20.0), None, [1e3, 2e3], 1e3, 2e3
+    )
+    edge = grid["edge"].to_numpy().reshape(5, 5, 2)
+    assert not edge[1:-1, 1:-1].any() and edge.sum() == 2 * 16
+    lon = pd.DataFrame({"latitude": 0.0, "longitude": [179.0, -180.0, -179.0]})
+    table = isola._catalog.with_edges(lon)
+    assert table["edge"].tolist() == [True, False, True]
+
+
 def test_store_from_the_velocity_model():
     """Without a store one is computed from the model (here for two
     stations and two depths, to keep it quick)."""
@@ -427,39 +474,32 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     # far, the wavelength sets the spacing (finer for a source at 3 km
     # than at 8 km, and at 1 km no finer than a third); near, the depth
     dist = np.linspace(500.0, 60e3, 500)
-    wave = MODEL["vs"].min() / 0.1 * isola.core.DISTANCE_SPACING
+    vs = MODEL["vs"].to_numpy()
+    wave = vs.min() / 0.1 * isola.core.DISTANCE_SPACING
     for height, scale in [(3000.0, 3 / 8), (1000.0, 1 / 3), (9000.0, 1.0)]:
-        got, how = isola.core._store_distances(dist, MODEL, 0.1, height)
+        got = isola.core._store_distances(dist, vs, 0.1, height)
         step = np.minimum(
             wave * scale, isola.core.GEOMETRY_SPACING * np.hypot(got[:-1], height)
         )
-        assert how == "linear" and np.all(np.diff(got) <= step + 1e-6)
+        assert len(got) < len(dist) and np.all(np.diff(got) <= step + 1e-6)
         assert np.isclose(np.diff(got)[-2], wave * scale)
         assert got[0] == dist[0] and got[-1] == dist[-1]
-    got, how = isola.core._store_distances(dist, MODEL, 0.1, 1000.0)
+    got = isola.core._store_distances(dist, vs, 0.1, 1000.0)
     assert np.diff(got)[0] < 200.0
-    wide = isola.core._store_distances(dist, MODEL, 0.1, 1000.0, shallow=False)[0]
+    wide = isola.core._store_distances(dist, vs, 0.1, 1000.0, shallow=False)
     assert np.isclose(np.diff(wide)[-2], wave)
-    for few in (dist[[0, 250, 499]], dist[:2], dist[:1]):
-        assert isola.core._store_distances(few, MODEL, 0.1, 3000.0)[1] is None
-    # a receiver at a source's depth: no larger steps than the geometry's
+    # a receiver at a source's depth: no larger steps than the geometry's,
+    # and no step at all from 0
     close = np.array([1.0, 1.5, 2.0])
-    assert isola.core._store_distances(close, MODEL, 0.1, 0.0)[1] is None
-    zero = np.r_[0.0, close]  # no step at all from 0
-    assert isola.core._store_distances(zero, MODEL, 0.1, 0.0)[1] is None
-
-    def too_big(*args, **kwargs):
-        raise ValueError("the request needs about 8e9 wavenumber evaluations")
-
-    monkeypatch.setattr(hspec96, "compute", too_big)
-    with pytest.raises(ValueError, match="store=") as e:
-        isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
-    assert "isola-test/0" in str(e.value) and "XX.A, XX.B" in str(e.value)
-    # a model without shear velocities: hspec96's error, not a skip
-    monkeypatch.setattr(hspec96, "compute", hspec)
-    for model in (MODEL.drop(columns="vs"), MODEL.assign(vs=np.nan)):
-        with pytest.raises(ValueError, match="store="):
-            isola.moment_tensors(catalog(), STATIONS, model, d.stream, **kw)
+    for few, height in [
+        (dist[[0, 250, 499]], 3000.0),
+        (dist[:2], 3000.0),
+        (dist[:1], 3000.0),
+        (close, 0.0),
+        (np.r_[0.0, close], 0.0),
+    ]:
+        got = isola.core._store_distances(few, vs, 0.1, height)
+        np.testing.assert_array_equal(got, few)
 
 
 def test_store_of_a_station_near_the_epicentre():
@@ -546,8 +586,220 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
     fail = True
     with pytest.raises(ValueError, match=r"isola-test/0.*XX\.A.*store=") as e:
         isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
-    message = str(e.value)  # both refusals
-    assert message.count("8e9") == 2 and f"on {asked[-1]} distances" in message
+    message = str(e.value)  # each refusal: of either band, on either distances
+    assert message.count("8e9") == 4 and f"at {asked[-1]} distances" in message
+
+
+@pytest.mark.parametrize(
+    "model", [MODEL.drop(columns="vs"), MODEL.assign(vs=np.nan)], ids=["none", "nan"]
+)
+def test_model_without_shear_velocities(model):
+    """An error that names them, not a skipped event."""
+    d = dataset()
+    with pytest.raises(ValueError, match="vs"):
+        isola.moment_tensors(catalog(), STATIONS, model, d.stream, **QUICK)
+
+
+@pytest.mark.parametrize("model", [MODEL[:0], MODEL.assign(top=[np.nan, 1.0, 2.0])])
+def test_model_without_layers(model):
+    d = dataset()
+    with pytest.raises(ValueError, match="velocity_model: must have layers"):
+        isola.moment_tensors(catalog(), STATIONS, model, d.stream, **QUICK)
+
+
+def test_store_depths():
+    """Depths 1/24 of the layer's S wavelength apart at most, from the top to
+    just above the bottom of each layer; near a receiver a tenth of the
+    distance to it; the depths themselves where they are fewer."""
+    top, vs = MODEL["top"].to_numpy(), MODEL["vs"].to_numpy()
+    depths, surface = np.linspace(1000.0, 12000.0, 500), np.zeros(1)
+    got = isola.core._store_depths(depths, surface, 50e3, top, vs, 0.1, 1e-3)
+    assert (got[0], got[-1]) == (1000.0, 12000.0) and len(got) < 20
+    assert {top[1] - 1e-3, top[1]} <= set(got)
+    above, below = got[got < top[1]], got[got >= top[1]]
+    assert np.diff(above).max() <= vs[0] / 0.1 / 24 + 1e-6
+    assert vs[0] / 0.1 / 24 < np.diff(below).max() <= vs[1] / 0.1 / 24 + 1e-6
+    near = isola.core._store_depths(depths, surface, 100.0, top, vs, 0.1, 1e-3)
+    assert np.isclose(near[1] - near[0], 0.1 * np.hypot(100.0, 1000.0))
+    # the deepest at an interface: the source just above it stays in its layer
+    ending = np.r_[np.linspace(2500.0, 2999.0, 9), 3000.0]
+    got = isola.core._store_depths(ending, surface, 20e3, top, vs, 0.1, 1e-3)
+    np.testing.assert_allclose(got, [2500.0, 2999.999, 3000.0])
+    for few in (depths[:2], depths[[0, 200, 499]]):
+        same = isola.core._store_depths(few, surface, 50e3, top, vs, 0.1, 1e-3)
+        np.testing.assert_array_equal(same, few)
+
+
+def test_stations_at_many_depths(monkeypatch):
+    """Stations of different elevations and burial depths (#138): the store
+    has few depths however many stations there are, and what hspec96 refuses
+    is asked for to a lower frequency: four times freqmax, or more where the
+    first arrival comes soon after the origin time."""
+    from seis.greens import hspec96
+
+    asked = []
+
+    def refused(*args, **kwargs):
+        asked.append(kwargs)
+        raise ValueError("the request needs about 8e9 wavenumber evaluations")
+
+    monkeypatch.setattr(hspec96, "compute", refused)
+    n = 60
+    trial = np.arange(3000.0, 13001.0, 1000.0)[:, None]
+    slant = np.hypot(20e3, 3000.0)
+    for nearest, bands in (
+        (60e3, {1.25, 0.4}),
+        (20e3, {1.25, 2.0 * MODEL["vp"].max() / slant}),
+        (5e3, {1.25}),
+    ):
+        asked.clear()
+        with pytest.raises(ValueError, match="store="):
+            isola.core._computed_store(
+                MODEL,
+                np.linspace(nearest, 90e3, n),
+                source_depths=trial + 17.0 * np.arange(n),
+                receiver_depths=np.resize([0.0, 1.0, 28.0], n),
+                sampling_rate=5.0,
+                duration=100.0,
+                freqmax=0.1,
+                where="event x",
+                names=["XX.A"],
+                coarse=[],
+            )
+        assert {kw["max_frequency"] for kw in asked} == bands
+        assert max(len(kw["source_depths"]) for kw in asked) < 20
+        assert len(asked[0]["receiver_depths"]) == 2
+
+
+@slow  # 90 s; test_stations_at_many_depths looks at the requests alone
+@pytest.mark.parametrize("narrow", [False, True])
+def test_tensor_of_stations_at_many_depths(monkeypatch, narrow):
+    """The case of #138: noise-free records of six stations, each from exact
+    Green's functions at its own depths, give the tensor to 2 % (measured 1
+    %), with the band that hspec96 is asked for first or the lower one."""
+    import seis
+    from seis import greens
+    from seis.core.geo import gps2dist_azimuth
+
+    n = 6
+    angle, radius = np.arange(n) * 2 * np.pi / n, np.linspace(0.2, 0.6, n)
+    stations = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": [f"S{k}" for k in range(n)],
+            "latitude": radius * np.cos(angle),
+            "longitude": radius * np.sin(angle),
+            "elevation": 100.0 * np.arange(n),
+            "depth": np.resize([0.0, 1.0, 28.0], n),
+        }
+    )
+    dist = gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])[0]
+    src = greens.source(0.0, 0.0, TRUE_DEPTH, T0, moment_tensor=TRUTH)
+    patches = []
+    for k in range(n):
+        one = stations.iloc[[k]].reset_index(drop=True)
+        exact = greens.hspec96.compute(
+            MODEL,
+            source_depths=[TRUE_DEPTH + 100.0 * k],
+            receiver_depths=one["depth"],
+            distances=dist[[k]],
+            sampling_rate=5.0,
+            duration=150.0,
+            lead=15.0,
+        )
+        patches += greens.seismograms(exact, src, one, quantity="velocity")
+    compute, bands = greens.hspec96.compute, []
+
+    def limited(*args, **kwargs):
+        if narrow and kwargs["max_frequency"] == 1.25:
+            raise ValueError("the request needs about 8e9 wavenumber evaluations")
+        bands.append(kwargs["max_frequency"])
+        return compute(*args, **kwargs)
+
+    monkeypatch.setattr(greens.hspec96, "compute", limited)
+    out = isola.moment_tensors(
+        catalog(),
+        stations,
+        MODEL,
+        seis.Spool(patches),
+        freqmin=0.02,
+        freqmax=0.1,
+        window_length=100.0,
+        mode="full",
+    )
+    fm = out[0].preferred_focal_mechanism()
+    error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
+    assert error < 0.02, error
+    (band,) = bands
+    assert 0.4 < band < 0.8 if narrow else band == 1.25
+
+
+def test_narrower_band_in_a_short_window(monkeypatch):
+    """The store of the narrower band starts two periods before the first
+    arrival, also where the window is short: the tensor is within 0.1 %
+    (measured 0.02 %; 0.18 % with hspec96's lead, a twentieth of the
+    window). A source shorter than the band gives no warning: what the band
+    lacks is filtered out."""
+    import seis
+    from seis import greens
+    from seis.core.geo import gps2dist_azimuth
+    from seis.warnings import ShortSourceWarning
+
+    angle = np.arange(6) * np.pi / 3
+    stations = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": [f"S{k}" for k in range(6)],
+            "latitude": 0.54 * np.cos(angle),
+            "longitude": 0.54 * np.sin(angle),
+            "elevation": 0.0,
+            "depth": 0.0,
+        }
+    )
+    dist = gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])[0]
+    stf = dict(source_time_function="triangle", duration=1.0)
+    src = greens.source(0.0, 0.0, TRUE_DEPTH, T0, moment_tensor=TRUTH, **stf)
+    compute, asked = greens.hspec96.compute, []
+    exact = compute(
+        MODEL,
+        source_depths=[TRUE_DEPTH],
+        receiver_depths=[0.0],
+        distances=[dist.min() - 1.0, dist.max() + 1.0],
+        sampling_rate=5.0,
+        duration=80.0,
+        lead=15.0,
+    )
+    patches = greens.seismograms(exact, src, stations, quantity="velocity")
+
+    def limited(*args, **kwargs):
+        if kwargs["max_frequency"] == 1.25:
+            raise ValueError("the request needs about 8e9 wavenumber evaluations")
+        asked.append(kwargs)
+        return compute(*args, **kwargs)
+
+    monkeypatch.setattr(greens.hspec96, "compute", limited)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ShortSourceWarning)
+        out = isola.moment_tensors(
+            catalog(),
+            stations,
+            MODEL,
+            seis.Spool(patches),
+            depths=[TRUE_DEPTH],
+            freqmin=0.03,
+            freqmax=0.1,
+            window_length=30.0,
+            source_time_function="triangle",
+            source_duration=1.0,
+            mode="full",
+            n_samples=0,
+            n_bootstrap=0,
+        )
+    fm = out[0].preferred_focal_mechanism()
+    error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
+    assert error < 0.001, error
+    (kw,) = asked
+    assert np.isclose(kw["max_frequency"], 0.4) and np.isclose(kw["lead"], 5.0)
 
 
 @slow  # half a minute; test_store_beyond_hspec96s_limit fakes the refusal
@@ -575,20 +827,19 @@ def test_regional_store_at_1_hz(monkeypatch):
         (r * np.sin(angle))[None, :] - y.ravel()[:, None],
     )
     coarse: list[str] = []
-    store, how = isola.core._computed_store(
+    store = isola.core._computed_store(
         MODEL,
         dist,
-        source_depths=np.arange(4000.0, 14001.0, 1000.0),
-        receiver_depths=[0.0],
+        source_depths=np.arange(4000.0, 14001.0, 1000.0)[:, None],
+        receiver_depths=np.zeros(20),
         sampling_rate=1.0,
         duration=300.0,
         freqmax=0.1,
-        height=4000.0,
         where="event x",
         names=["XX.A"],
         coarse=coarse,
     )
-    assert how == "linear" and coarse == ["event x"]
+    assert coarse == ["event x"]
     fine, wide = asked
     assert (len(fine), len(wide)) == (173, 96)
     assert (wide[0], wide[-1]) == (dist.min(), dist.max())

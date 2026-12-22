@@ -6,7 +6,9 @@ Every quantity is in SI base units (m, s, N·m, Hz; angles in degrees).
 
 from __future__ import annotations
 
+import itertools
 import math
+import re
 import warnings
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -33,6 +35,8 @@ from seis.warnings import (
     MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
+    SearchEdgeWarning,
+    ShortSourceWarning,
     StationPositionWarning,
 )
 
@@ -610,6 +614,12 @@ def moment_tensors(
     IllConditionedWarning, PoorFitWarning
         For solutions above ``max_condition_number`` or below
         ``min_variance_reduction``; the solutions are kept.
+    SearchEdgeWarning
+        For solutions whose best trial source or time shift is at an end
+        of the search: the shallowest or deepest trial depth, the edge of
+        the grid (the farthest north, south, east or west of
+        ``trial_sources``), or the first or last time shift. The
+        solutions are kept.
 
     Notes
     -----
@@ -745,6 +755,8 @@ def moment_tensors(
             skipped.append(f"{origin.event_id} (no trial source below the model's top)")
             continue
         points = points.reset_index(drop=True)
+        if trial is not None:  # (of those that are searched)
+            points = C.with_edges(points)
         try:
             out = _invert(
                 rec, points, origin, model, store, opts, motion_name, engine, coarse
@@ -849,15 +861,15 @@ def _catalog_options(**values) -> dict[str, Any]:
     return out
 
 
-def _model(velocity_model):
-    """A 1D model of `seis.greens.hspec96`."""
-    from seis.io import as_velocity_model
+def _model(velocity_model) -> pd.DataFrame:
+    """The layers of a 1D model, as `seis.greens.hspec96` takes them."""
+    from seis.core.velocity import _layer_table
+    from seis.greens._store import MODEL_COLUMNS
 
-    return as_velocity_model(
-        velocity_model,
-        program="seis.source.isola",
-        only_1d="ISOLA uses a 1D model; give a store for anything else",
-    )
+    model = _layer_table(velocity_model, MODEL_COLUMNS, program="seis.source.isola")
+    if not len(model) or not np.isfinite(model["top"]).all():
+        raise ValueError("velocity_model: must have layers, each with a finite top")
+    return model
 
 
 #: The largest spacing of the distances of a store computed from a model,
@@ -884,35 +896,99 @@ SHALLOW_DEPTH = 8000.0
 GEOMETRY_SPACING = 0.1
 
 
-def _store_distances(dist, model, freqmax: float, height: float, shallow=True):
-    """The distances of a store computed from ``model`` for the
-    source-station distances ``dist`` and the interpolation of the
-    elementary seismograms: ``dist`` themselves (``None``, nearest), or
-    distances at most `DISTANCE_SPACING` of the shortest S wavelength
-    (less for a ``height`` under `SHALLOW_DEPTH`) and `GEOMETRY_SPACING`
-    of ``sqrt(r^2 + height^2)`` apart, ``height`` the shallowest source's
-    depth below the receivers (``"linear"``), when those are fewer;
-    without ``shallow``, at most `DISTANCE_SPACING` whatever the
-    ``height``."""
-    exact = np.unique(dist)
-    vs = np.asarray(model.get("vs", []), dtype=np.float64)
-    vs = vs[np.isfinite(vs) & (vs > 0)]
-    if len(exact) < 3 or not len(vs):  # (hspec96 judges a model without vs)
-        return exact, None
+#: The largest spacing of the source and receiver depths of a store computed
+#: from a model, as a fraction of the S wavelength at ``freqmax`` in their
+#: layer. The tensor of noise-free records of 8 and 30 stations at 22 to 100
+#: km, elevations of 0 to 1.2 km and burial depths of 0, 1 and 28 m (0.02-0.1
+#: Hz) is within 1 % of the truth.
+DEPTH_SPACING = 1 / 24
+
+#: How far (m) above an interface the last source depth of the layer over it
+#: is: the Green's functions of a moment tensor jump there (the strains do),
+#: those of a receiver do not.
+JUMP = 1e-3
+
+#: The least band over ``freqmax`` of a store that hspec96 refuses to compute
+#: to a quarter of the sampling rate: the band-pass rolls off above
+#: ``freqmax``.
+BAND_FACTOR = 4.0
+
+#: The least periods of that band before the first arrival, from the origin
+#: time and from the start of the store's traces. Its onset is smooth over
+#: about one, and what falls before either is lost. Measured on rings of 8
+#: stations, 2.5 to 30 km from sources at 2, 8 and 15 km, against records of
+#: the full band (0.02-0.1 and 0.06-0.3 Hz): the error of the tensor is at most
+#: 0.6 % with 2 periods or more from the origin time, 1.7 % with 1.5, 9 % with
+#: 0.8 and up to 82 % with fewer. With 0.6 in the store of a window of 30 s,
+#: at 60 km, it is 0.33 %, and with 2 it is 0.06 %.
+BAND_PERIODS = 2.0
+
+
+def _nodes(lo: float, hi: float, step, most: int) -> list[float] | None:
+    """Nodes from ``lo`` to ``hi``, each at most ``step(x)`` after the one
+    at ``x``, or None for ``most`` of them or more."""
+    nodes = [lo]
+    while nodes[-1] < hi:
+        if len(nodes) >= most - 1:
+            return None
+        nodes.append(nodes[-1] + step(nodes[-1]))
+    nodes[-1] = hi
+    return nodes
+
+
+def _store_distances(dist, vs, freqmax: float, height: float, shallow=True):
+    """The distances of a store computed from a model of S velocities
+    ``vs`` for the source-station distances ``dist``: ``dist`` themselves,
+    or, when those are fewer, distances at most `DISTANCE_SPACING` of the
+    shortest S wavelength (less for a ``height`` under `SHALLOW_DEPTH`)
+    and `GEOMETRY_SPACING` of ``sqrt(r^2 + height^2)`` apart, ``height``
+    the shallowest source's depth below the receivers; without
+    ``shallow``, at most `DISTANCE_SPACING` whatever the ``height``."""
+    exact, vs = np.unique(dist), vs[vs > 0]  # (water has none)
+    if len(exact) < 3 or not len(vs):
+        return exact
     scale = min(max(height / SHALLOW_DEPTH, 1 / 3), 1.0) if shallow else 1.0
     wave = DISTANCE_SPACING * scale * vs.min() / freqmax
-    nodes = [float(exact[0])]
-    while nodes[-1] < exact[-1]:
-        if len(nodes) >= len(exact) - 1:
-            return exact, None
-        step = min(wave, GEOMETRY_SPACING * math.hypot(nodes[-1], height))
-        nodes.append(nodes[-1] + step)
-    nodes[-1] = float(exact[-1])
-    return np.array(nodes), "linear"
+
+    def step(r):
+        return min(wave, GEOMETRY_SPACING * math.hypot(r, height))
+
+    nodes = _nodes(float(exact[0]), float(exact[-1]), step, len(exact))
+    return exact if nodes is None else np.array(nodes)
+
+
+def _store_depths(depths, others, near, top, vs, freqmax: float, jump: float):
+    """The source depths of a store computed from a model (layers of S
+    velocities ``vs`` below ``top``) for the sources at ``depths`` and
+    receivers at the depths ``others``, the nearest ``near`` away: ``depths``
+    themselves, or, when those are fewer, in each layer depths from its top
+    to its bottom (``jump`` above it) at most `DEPTH_SPACING` of its S
+    wavelength and `GEOMETRY_SPACING` of the distance to the nearest
+    receiver apart. The receiver depths alike, without a ``jump``."""
+    exact = np.unique(depths)
+    if len(exact) < 3:
+        return exact
+    lo, hi = float(exact[0]), float(exact[-1])
+    cuts = [lo, *top[(top > lo) & (top <= hi)].tolist()]
+    if cuts[-1] < hi:
+        cuts.append(hi)
+    nodes = [hi] if hi in top else []
+    for a, b in itertools.pairwise(cuts):
+        wave = DEPTH_SPACING * vs[top <= a][-1] / freqmax
+
+        def step(z, wave=wave):
+            return min(wave, GEOMETRY_SPACING * math.hypot(near, abs(others - z).min()))
+
+        end = b - jump if b in top else b
+        layer = _nodes(a, max(a, end), step, len(exact) - len(nodes))
+        if layer is None:
+            return exact
+        nodes += layer
+    return np.unique(nodes)
 
 
 def _computed_store(
-    model,
+    model: pd.DataFrame,
     dist,
     *,
     source_depths,
@@ -920,51 +996,77 @@ def _computed_store(
     sampling_rate: float,
     duration: float,
     freqmax: float,
-    height: float,
     where: str,
     names: list[str],
     coarse: list[str],
 ):
     """The store hspec96 computes from ``model`` for the source-station
-    distances ``dist`` (`_store_distances()`) and its interpolation. A
-    request hspec96 refuses is tried again on the fewer distances
-    `DISTANCE_SPACING` of the wavelength apart whatever the depth (only
-    the distances differ, so if that works the refusal was their number:
-    the event, ``where``, is added to ``coarse``); a `GreensStoreError` naming
-    ``where``, the stations ``names`` and both refusals if not."""
+    distances ``dist`` and ``source_depths`` (trial source, station) and
+    the ``receiver_depths`` (station), on the grid of `_store_distances()`
+    and `_store_depths()`. A request hspec96 refuses is tried again on the
+    fewer distances `DISTANCE_SPACING` of the wavelength apart whatever the
+    depth (the event, ``where``, is then added to ``coarse``), and then with
+    the band of `BAND_FACTOR` and `BAND_PERIODS`, where that is narrower; a
+    `GreensStoreError` naming ``where``, the stations ``names`` and each
+    refusal if none is computed."""
     from seis.greens import hspec96
     from seis.greens._store import MOMENT_COMPONENTS
 
-    def compute(distances):
-        return hspec96.compute(
-            model,
-            source_depths=source_depths,
-            distances=distances,
-            receiver_depths=receiver_depths,
-            sampling_rate=sampling_rate,
-            duration=duration,
-            components=MOMENT_COMPONENTS,
-        )
+    vs = model["vs"].to_numpy()
+    top = model["top"].to_numpy() - model["top"].iloc[0]
+    layers = (float(dist.min()), top, vs, freqmax)
+    sources = _store_depths(source_depths, receiver_depths, *layers, jump=JUMP)
+    receivers = _store_depths(receiver_depths, source_depths, *layers, jump=0.0)
+    height = float(abs(source_depths - receiver_depths).min())
 
-    distances, interpolation = _store_distances(dist, model, freqmax, height)
-    try:
-        return compute(distances), interpolation
-    except ValueError as e:
-        error, reason = e, str(e)
-    wider, how = _store_distances(dist, model, freqmax, height, shallow=False)
-    if how is not None and len(wider) < len(distances):
-        try:
-            store = compute(wider)
-        except ValueError as e:
-            reason += f"; on {len(wider)} distances, not {len(distances)}: {e}"
-        else:
-            coarse.append(where)
-            return store, how
+    fine, wide = (
+        _store_distances(dist, vs, freqmax, height, shallow=shallow)
+        for shallow in (True, False)
+    )
+    # (no later than the first arrival, which no ray is ahead of)
+    first = math.hypot(dist.min(), height) / model["vp"].max()
+    bands = [sampling_rate / 4]
+    if first * bands[0] > BAND_PERIODS:
+        bands.append(max(BAND_FACTOR * freqmax, BAND_PERIODS / first))
+    bands = bands[: 1 + (bands[-1] < bands[0])]
+    refusals: list[tuple[str, ValueError]] = []
+    for band in bands:
+        # (by default hspec96 starts a twentieth of the duration before P)
+        lead = None if band == bands[0] else max(BAND_PERIODS / band, duration / 20)
+        for distances in (fine, wide) if len(wide) < len(fine) else (fine,):
+            try:
+                store = hspec96.compute(
+                    model,
+                    source_depths=sources,
+                    distances=distances,
+                    receiver_depths=receivers,
+                    sampling_rate=sampling_rate,
+                    duration=duration,
+                    components=MOMENT_COMPONENTS,
+                    max_frequency=band,
+                    lead=lead,
+                )
+            except ValueError as e:
+                asked = f"to {band:g} Hz at {len(distances)} distances"
+                refusals.append((f"{asked}, {_refusal(e)}", e))
+                continue
+            if distances is not fine:
+                coarse.append(where)
+            return store
+    reason = "; ".join(why for why, _ in refusals)
     raise GreensStoreError(
         f"{where}: the Green's functions of its trial sources at stations "
-        f"{', '.join(names)} cannot be computed: {reason}; compute a store "
-        "covering them (seis.greens.hspec96.compute) and give it as store="
-    ) from error
+        f"{', '.join(names)} cannot be computed: {reason}; take a lower freqmax or "
+        "leave out the farthest stations (station_settings), or compute a store "
+        "covering them, in parts if need be (seis.greens.hspec96.compute, "
+        "seis.greens.concat), and give it as store="
+    ) from refusals[0][1]
+
+
+def _refusal(error: ValueError) -> str:
+    """Why hspec96 refuses a request, without its advice, which names
+    parameters that `moment_tensors()` does not have."""
+    return re.split(r": lower |: split |, split ", str(error))[0]
 
 
 def _invert(
@@ -980,29 +1082,27 @@ def _invert(
     rdepth = rec.stations["receiver_depth"].to_numpy()
     rate, ns = rec.sampling_rate, len(rec.stations)
     n = rec.data.shape[-1]
-    if store is None:
+    computed = store is None
+    if computed:
         if opts["freqmax"] > rate / 4 or np.any(rec.freqmax > rate / 4):
             raise ValueError(
                 f"freqmax must be at most a quarter of the sampling rate ({rate} Hz), "
                 "the flat band of the computed store"
             )
-        height = float(np.abs(depth[:, None] + top[None, :] - rdepth[None, :]).min())
         names = [f"{a}.{b}" for a, b in rec.stations[["network", "station"]].values]
-        store, interpolation = _computed_store(
+        store = _computed_store(
             model,
             dist,
-            source_depths=np.unique(depth[:, None] + top[None, :]),
-            receiver_depths=np.unique(rdepth),
+            source_depths=depth[:, None] + top[None, :],
+            receiver_depths=rdepth,
             sampling_rate=rate,
             duration=(n - 1) / rate + float(np.max(rec.start)),
             freqmax=float(rec.freqmax.max()),
-            height=height,
             where=f"event {origin.event_id}",
             names=names,
             coarse=coarse,
         )
-    else:
-        interpolation = None
+    narrowed = computed and store.index["max_frequency"].min() < rate / 4
     stf = opts["source_time_function"]
     per_point = ns * 3 * 6 * n * 8
     chunk = max(1, CHUNK_BYTES // per_point)
@@ -1010,10 +1110,12 @@ def _invert(
     def elementary(start, stop):
         k = stop - start
         with warnings.catch_warnings():
-            if interpolation is not None:
-                # the computed store's nodes are spaced for the band, to
-                # which the elementary seismograms are filtered
+            if computed:
+                # its nodes are spaced for the band, to which the elementary
+                # seismograms are filtered
                 warnings.simplefilter("ignore", CoarseStoreWarning)
+            if narrowed:  # (what it lacks is filtered out)
+                warnings.simplefilter("ignore", ShortSourceWarning)
             out = greens.basis_seismograms_arrays(
                 store,
                 source_depth=(depth[start:stop, None] + top[None, :]).ravel(),
@@ -1029,7 +1131,6 @@ def _invert(
                 sampling_rate=rate,
                 start=np.tile(rec.start, k),
                 npts=n,
-                interpolation=interpolation,
             )
         return out["data"].reshape(k, ns, 3, 6, n)
 
@@ -1054,8 +1155,8 @@ def _invert(
 
 def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
     """The new origin, magnitude and focal mechanism rows of one event's
-    solution, and its notes for an `IllConditionedWarning` and a
-    `PoorFitWarning` (None if not)."""
+    solution, and its notes for an `IllConditionedWarning`, a
+    `PoorFitWarning` and a `SearchEdgeWarning` (None if not)."""
     from seis import source
 
     p, s = out["best_point"], out["best_shift"]
@@ -1146,13 +1247,31 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         ),
         "comments": (text,),
     }
-    return origin_row, magnitude_row, mechanism_row, ill, poor
+    ends = _search_ends(points, p, out["shifts"], s)
+    bound = f"{origin.event_id} ({', '.join(ends)})" if ends else None
+    return origin_row, magnitude_row, mechanism_row, ill, poor, bound
+
+
+def _search_ends(points: pd.DataFrame, p: int, shifts, s: int) -> list[str]:
+    """The ends of the search that trial source ``p`` and time shift ``s``
+    are at; a search of one value has none."""
+    depth = points["depth"].to_numpy()
+    ends = []
+    if len(shifts) > 1 and s in (0, len(shifts) - 1):
+        ends.append(f"time shift {shifts[s]:g} s")
+    if depth.min() < depth.max() and depth[p] in (depth.min(), depth.max()):
+        ends.append(f"depth {depth[p]:g} m")
+    if points["edge"][p]:
+        ends.append("edge of the trial sources")
+    return ends
 
 
 def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
     `_event_rows()`."""
-    origin_rows, magnitude_rows, mechanism_rows, ill, poor = zip(*events, strict=True)
+    origin_rows, magnitude_rows, mechanism_rows, ill, poor, bound = zip(
+        *events, strict=True
+    )
     _warn.warn_events(
         IllConditionedWarning,
         f"with a condition number above {opts['max_condition_number']:g}",
@@ -1162,6 +1281,13 @@ def _rows(events: list[tuple], opts) -> dict[str, pd.DataFrame]:
         PoorFitWarning,
         f"with a variance reduction below {opts['min_variance_reduction']:g}",
         [x for x in poor if x is not None],
+    )
+    _warn.warn_events(
+        SearchEdgeWarning,
+        "with the best solution at an end of the search, which bounds it: widen "
+        "the search (time_shift_min, time_shift_max, depths, horizontal_extent "
+        "or trial_sources)",
+        [x for x in bound if x is not None],
     )
     return {
         "origins": _new("origins", list(origin_rows)),

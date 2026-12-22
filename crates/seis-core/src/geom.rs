@@ -216,6 +216,48 @@ pub fn principal_axes(strike: f64, dip: f64, rake: f64) -> [(f64, f64); 3] {
     ]
 }
 
+/// Eigen-decomposition of a symmetric 3x3 matrix by cyclic Jacobi
+/// rotations. Returns eigenvalues, in no particular order, and unit
+/// eigenvectors as columns (`vectors[row][col]`).
+pub fn symmetric_eigen3(m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+    let mut a = m;
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..100 {
+        let off = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();
+        let diag = a[0][0].abs() + a[1][1].abs() + a[2][2].abs();
+        if off <= f64::EPSILON * 1e-3 * diag || off == 0.0 {
+            break;
+        }
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if a[p][q] == 0.0 {
+                continue;
+            }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let t = if theta == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            let mut b = a;
+            for k in 0..3 {
+                b[k][p] = c * a[k][p] - s * a[k][q];
+                b[k][q] = s * a[k][p] + c * a[k][q];
+            }
+            let mut d = b;
+            for k in 0..3 {
+                d[p][k] = c * b[p][k] - s * b[q][k];
+                d[q][k] = s * b[p][k] + c * b[q][k];
+            }
+            a = d;
+            for row in v.iter_mut() {
+                let (vp, vq) = (row[p], row[q]);
+                row[p] = c * vp - s * vq;
+                row[q] = s * vp + c * vq;
+            }
+        }
+    }
+    ([a[0][0], a[1][1], a[2][2]], v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,7 +427,44 @@ mod tests {
         );
     }
 
+    #[test]
+    fn eigenvectors_of_diagonal_matrices() {
+        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        for d in [[3.0, -1.0, 2.0], [0.0; 3]] {
+            let m = [[d[0], 0.0, 0.0], [0.0, d[1], 0.0], [0.0, 0.0, d[2]]];
+            assert_eq!(symmetric_eigen3(m), (d, identity));
+        }
+    }
+
     proptest! {
+        /// Orthonormal vectors that the matrix only stretches, for spreads
+        /// of the eigenvalues as wide as those of a thin plane of events.
+        #[test]
+        fn eigenvectors_diagonalize(a in prop::array::uniform6(-1.0f64..1.0),
+                                    scale in prop::array::uniform3(-6.0f64..3.0)) {
+            let s = scale.map(|e| 10f64.powf(e));
+            let [xx, yy, zz, xy, xz, yz] = a;
+            let mut m = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
+            for i in 0..3 {
+                for j in 0..3 {
+                    m[i][j] *= s[i] * s[j];
+                }
+            }
+            let size = m.iter().flatten().fold(0.0f64, |n, v| n.max(v.abs()));
+            let (w, v) = symmetric_eigen3(m);
+            let column = |k: usize| [v[0][k], v[1][k], v[2][k]];
+            for (k, w) in w.into_iter().enumerate() {
+                let u = column(k);
+                for l in 0..3 {
+                    let want = if k == l { 1.0 } else { 0.0 };
+                    prop_assert!((dot(&u, &column(l)) - want).abs() < 1e-13);
+                }
+                for (row, x) in m.iter().zip(u) {
+                    prop_assert!((dot(row, &u) - w * x).abs() < 1e-13 * size);
+                }
+            }
+        }
+
         #[test]
         fn sdr_round_trip(strike in 0.0f64..360.0, dip in 0.5f64..89.5, rake in -179.5f64..180.0) {
             let (n, s) = sdr_to_vectors(strike, dip, rake);

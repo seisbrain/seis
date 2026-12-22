@@ -7,11 +7,11 @@
 //! the double-difference solution with the mean-shift constraint is the
 //! truth itself.
 
+use seis_core::frame::LocalFrame;
 use seis_core::rng::Rng;
 
 use crate::data::{CatalogDt, CatalogObs, Events, Phase, Picks, Stations};
 use crate::error::{Error, Result};
-use crate::geo::LocalFrame;
 use crate::velocity::LayeredModel;
 
 /// Parameters of [`generate`].

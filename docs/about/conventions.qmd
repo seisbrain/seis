@@ -93,6 +93,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 |---|---|---|---|
 | Moment tensor | the 6 elements `(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)` in N·m, with r up, t south, p east: the components and order of QuakeML's `Tensor`. A 3 × 3 form is in r, t, p coordinates | catalogs (`MomentTensor.tensor` of ObsPy catalogs, kept as given in event tables) and every seis interface that takes or returns one: `greens.source(moment_tensor=...)`, `greens.seismograms_arrays`, the elements `Mrr` ... `Mtp` of `greens.basis_seismograms`, `examples.double_couple_tensor`, `examples.radiation` | `greens.source(..., moment_tensor=1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0))`; two more below |
 | Force | N, in the components east, north, up (E, N, Z) | `seis.greens` | a 1e9 N downward force is `(0, 0, -1e9)` |
+| Stress tensor of focal mechanisms | the 6 elements in the moment tensor's order `(rr, tt, pp, rt, rp, tp)`, tension positive, without its trace and scaled to S1 − S3 = 1 as sizes of compression, as mechanisms give no absolute stress. S1 is the most compressive principal stress, S3 the least; `phi` is (S2 − S3) / (S1 − S3); `shmax_azimuth` is the direction of the largest horizontal compression, from 0° to 180° | `seis.source.satsi` | S1 vertical over normal faults: `s1_plunge` near 90 |
 
 A tensor in Aki & Richards' north, east, down frame, as their formulas give it, converts as $m_{rr} = M_{dd}$, $m_{tt} = M_{nn}$, $m_{pp} = M_{ee}$, $m_{rt} = M_{nd}$, $m_{rp} = -M_{ed}$, $m_{tp} = -M_{ne}$.
 
@@ -172,6 +173,7 @@ The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/ma
 | Keywords are flat and keyword-only; `None` takes the default in `DEFAULTS` | `hash.DEFAULTS["n_trials"]` | |
 | An event's reference origin, where a program reads one origin per event, is its preferred origin, else its last. The preferred id is looked up among the event's own origins: an id that names none of them counts as not given | `select.reference_origins(core.to_tables(cat))` | `seis.core.select.reference_origins` |
 | An event's magnitude, where a function reads one per event, is its preferred magnitude, else its last. The preferred id is looked up as for origins | `select.preferred_magnitudes(core.to_tables(cat))` | `seis.core.select.preferred_magnitudes` |
+| An event's focal mechanism, where a program reads one per event, is its preferred one, else its first. As a source of `seis.greens`, an event whose preferred id names none of its own raises ([below](#greens-functions)); elsewhere the id counts as not given | `select.preferred_mechanisms(core.to_tables(cat))` | `seis.core.select.preferred_mechanisms` |
 
 ## Green's functions {#greens-functions}
 

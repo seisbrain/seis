@@ -19,6 +19,7 @@ What every program takes and returns, in which units. The location, relocation a
 | Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection) |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_models)`: one model or several |
 | Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, freqmin=..., freqmax=...)`: a 1D model (or None and `store=`) and records |
+| Stress | `satsi.stress_tensor(catalog)`: focal mechanisms only; returns a dict and a DataFrame, not a catalog |
 | Pick | `pick.filterpicker(waveforms)` and the other pickers: waveforms only |
 
 ## Events and picks
@@ -229,6 +230,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `from seis import source` | source parameters and magnitudes |
 | `import seis.source.hash as hash` | HASH focal mechanisms |
 | `import seis.source.isola as isola` | ISOLA moment tensors |
+| `import seis.source.satsi as satsi` | SATSI stress tensors |
 | `from seis import catalog` | completeness magnitudes and b-values |
 | `from seis import greens` | Green's functions and synthetic seismograms |
 | `from seis import citations` | what to cite |

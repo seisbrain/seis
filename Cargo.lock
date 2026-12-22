@@ -1663,6 +1663,7 @@ dependencies = [
  "seis-quakeml",
  "seis-real",
  "seis-response",
+ "seis-satsi",
  "seis-source",
  "seis-stationxml",
  "seis-taup",
@@ -1721,6 +1722,21 @@ dependencies = [
  "realfft",
  "rustfft",
  "seis-waveform",
+ "thiserror",
+]
+
+[[package]]
+name = "seis-satsi"
+version = "0.0.1"
+dependencies = [
+ "approx",
+ "nalgebra",
+ "ndarray",
+ "proptest",
+ "rayon",
+ "seis-check",
+ "seis-core",
+ "seis-source",
  "thiserror",
 ]
 

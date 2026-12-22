@@ -1136,6 +1136,19 @@ mod tests {
     /// events, coincident events and a MAXSEP of zero.
     #[test]
     fn neighbours_match_a_full_sort() {
+        let check = |geo: &[[f64; 3]], ok: &[bool], max_sep: f64, what: &str| {
+            let grid = event_grid(geo, ok, max_sep);
+            for i in (0..geo.len()).filter(|&i| ok[i]) {
+                let mut all: Vec<(usize, f64)> = (0..geo.len())
+                    .filter(|&j| ok[j] && j != i)
+                    .map(|j| (j, separation(&geo[i], &geo[j])))
+                    .filter(|p| p.1 <= max_sep)
+                    .collect();
+                all.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+                let found: Vec<(usize, f64)> = neighbours(&grid, geo, i).collect();
+                assert_eq!(found, all, "{what}, max_sep {max_sep}");
+            }
+        };
         let mut rng = seis_core::rng::Rng::new(11);
         // Centre and spread of the latitudes, of the longitudes (degrees),
         // and depth spread (km).
@@ -1163,17 +1176,26 @@ mod tests {
             geo[2] = geo[0];
             let ok: Vec<bool> = (0..n).map(|i| i % 17 != 5).collect();
             for max_sep in [0.0, 0.3, 2.0, 50.0, 1000.0] {
-                let grid = event_grid(&geo, &ok, max_sep);
-                for i in (0..n).filter(|&i| ok[i]) {
-                    let mut all: Vec<(usize, f64)> = (0..n)
-                        .filter(|&j| ok[j] && j != i)
-                        .map(|j| (j, separation(&geo[i], &geo[j])))
-                        .filter(|p| p.1 <= max_sep)
-                        .collect();
-                    all.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-                    let found: Vec<(usize, f64)> = neighbours(&grid, &geo, i).collect();
-                    assert_eq!(found, all, "shape {k}, max_sep {max_sep}");
-                }
+                check(&geo, &ok, max_sep, &format!("shape {k}"));
+            }
+        }
+        // Latitudes and depths on a lattice, and a column of depths. As they
+        // fill no volume, the cells are an eighth of MAXSEP wide: here one to
+        // three steps, so that events lie on their boundaries, and many
+        // separations tie at whole widths.
+        for step in [0.1, 0.3, 0.7, 1.0 / 3.0, 0.05] {
+            let lattice: Vec<[f64; 3]> = (0..64)
+                .map(|k| (f64::from(k / 8), f64::from(k % 8)))
+                .map(|(a, b)| [10.0 + a * step / KM_PER_DEGREE, 20.0, b * step])
+                .collect();
+            let column: Vec<[f64; 3]> = (0..400)
+                .rev()
+                .map(|k| [10.0, 20.0, f64::from(k) * step])
+                .collect();
+            for m in 1..=3 {
+                let max_sep = 8.0 * f64::from(m) * step;
+                check(&lattice, &[true; 64], max_sep, "lattice");
+                check(&column, &[true; 400], max_sep, "column");
             }
         }
     }

@@ -36,6 +36,8 @@ pub struct PointGrid {
     /// The non-empty cells and their points (indices in increasing order).
     occupied: Vec<([i64; 3], Vec<usize>)>,
     cell_of: Vec<[i64; 3]>,
+    /// Number of points in the cells: those that are finite.
+    n: usize,
     /// Number of cells around the first axis.
     nx: i64,
     /// Cell width (km).
@@ -145,6 +147,7 @@ impl PointGrid {
             .min(span(0).max(span(1)).max(span(2)));
         Self {
             cells,
+            n: occupied.iter().map(|(_, points)| points.len()).sum(),
             occupied,
             cell_of,
             nx,
@@ -173,6 +176,7 @@ impl PointGrid {
             i,
             distance,
             ring: 0,
+            unseen: self.n,
             pending: Vec::new(),
             ready: Vec::new(),
             next: 0,
@@ -240,6 +244,10 @@ struct Nearest<'a, D> {
     distance: D,
     /// Next ring to collect.
     ring: i64,
+    /// Points in the cells of the rings to come: none are left to collect
+    /// once this is 0, which on a closed axis can be long before the last
+    /// ring.
+    unseen: usize,
     /// Collected, not yet certain to come next.
     pending: Vec<(usize, f64)>,
     /// Sorted, to be returned from `next`.
@@ -252,10 +260,11 @@ impl<D: Fn(usize) -> f64> Iterator for Nearest<'_, D> {
     fn next(&mut self) -> Option<(usize, f64)> {
         while self.next == self.ready.len() {
             let g = self.grid;
-            if self.ring > g.last_ring {
+            if self.ring > g.last_ring || self.unseen == 0 {
                 return None;
             }
             g.visit_ring(self.i, self.ring, |points| {
+                self.unseen -= points.len();
                 for &j in points {
                     if j != self.i {
                         let d = (self.distance)(j);
@@ -267,17 +276,14 @@ impl<D: Fn(usize) -> f64> Iterator for Nearest<'_, D> {
             });
             // Points not yet collected are more than `ring` widths away
             // (less the slack for rounding).
-            let bound = if self.ring == g.last_ring {
-                f64::INFINITY
-            } else {
-                self.ring as f64 * g.width - g.slack
-            };
+            let all = self.ring == g.last_ring || self.unseen == 0;
+            let bound = self.ring as f64 * g.width - g.slack;
             self.ring += 1;
             self.ready.clear();
             self.next = 0;
             let mut k = 0;
             while k < self.pending.len() {
-                if self.pending[k].1 < bound {
+                if all || self.pending[k].1 < bound {
                     self.ready.push(self.pending.swap_remove(k));
                 } else {
                     k += 1;
@@ -372,6 +378,28 @@ mod tests {
             let grid = PointGrid::new(points, f64::INFINITY, None);
             check(points, &grid, f64::INFINITY, None, "at most one point");
         }
+    }
+
+    /// Without a longest distance the search ends when it has seen every
+    /// point, also where the points lie on both sides of the place where a
+    /// closed axis meets, in the first and the last of 10^12 cells.
+    #[test]
+    fn ends_when_all_are_seen() {
+        let points = [-500_000.0 - 1e-7, -500_000.0 + 1e-7, -500_000.0].map(|x| [x, 0.0, 0.0]);
+        let period = Some(1e6);
+        let grid = PointGrid::new(&points, f64::INFINITY, period);
+        assert!(grid.last_ring > 1_000_000_000);
+        check(&points, &grid, f64::INFINITY, period, "at the seam");
+        // Points so far apart that their distance is infinite.
+        let points = [[0.0; 3], [1e200, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        let grid = PointGrid::new(&points, f64::INFINITY, None);
+        check(
+            &points,
+            &grid,
+            f64::INFINITY,
+            None,
+            "beyond the largest number",
+        );
     }
 
     /// The same on lattices whose spacing is a fraction of the cell width,

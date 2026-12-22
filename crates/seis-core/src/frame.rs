@@ -1,13 +1,14 @@
-//! Local Cartesian coordinates.
+//! Local Cartesian coordinates: x east and y north (km) of an origin.
 //!
-//! HypoDD works in a flat Cartesian frame centred on each cluster: x east,
-//! y north (km) and z the depth (km, positive down). The original's map
-//! projection is not documented. Black-box probes of the reference binary
-//! (PORTING.md) show that distant stations east and west of a cluster are
-//! displaced northward as in a polyconic projection, so this module uses
-//! the ellipsoidal American polyconic projection (Snyder, 1987, USGS
-//! Professional Paper 1395, ch. 18) on the WGS-84 ellipsoid, with the
-//! frame origin on the central meridian.
+//! [`LocalFrame`] is the ellipsoidal American polyconic projection (Snyder,
+//! 1987, USGS Professional Paper 1395, ch. 18) on the WGS-84 ellipsoid, with
+//! the origin on the central meridian. seis's clean-room HypoDD needs this
+//! one: the original's map projection is not documented, and black-box
+//! probes of its binary (PORTING.md of `seis-hypodd`) show that distant
+//! stations east and west of a cluster are displaced northward as in a
+//! polyconic projection.
+
+use crate::geo::{mean_longitude, wrap_dlon};
 
 /// WGS-84 semi-major axis (km).
 const A: f64 = 6378.137;
@@ -33,8 +34,6 @@ fn sinc(u: f64) -> f64 {
     }
 }
 
-use seis_core::geo::{mean_longitude, wrap_dlon};
-
 /// A local east-north frame anchored at an origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LocalFrame {
@@ -52,7 +51,7 @@ impl LocalFrame {
 
     /// Frame at the centroid of points (`lat`, `lon`): the mean latitude
     /// and the antimeridian-safe mean longitude.
-    pub(crate) fn centroid(points: impl Iterator<Item = (f64, f64)> + Clone) -> Self {
+    pub fn centroid(points: impl Iterator<Item = (f64, f64)> + Clone) -> Self {
         let n = points.clone().count().max(1) as f64;
         let lat0 = points.clone().map(|p| p.0).sum::<f64>() / n;
         Self::new(lat0, mean_longitude(points.map(|p| p.1)))

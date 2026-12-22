@@ -26,7 +26,6 @@ pub mod cluster;
 pub mod control;
 pub mod data;
 pub mod error;
-pub mod geo;
 pub mod io;
 pub mod output;
 pub mod ph2dt;

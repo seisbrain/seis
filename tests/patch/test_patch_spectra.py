@@ -303,6 +303,12 @@ class TestSourcesOfText:
         for name in ("seed_id", "station", "channel"):
             assert out.get_coord(name) == patch.get_coord(name)
 
+    def test_a_label_of_the_patch(self):
+        """As `get_array` gives it, not only as a string."""
+        patch, _ = self.patches()
+        label = patch.get_array("seed_id")[1]
+        assert patch.correlate(seed_id=label) == patch.correlate(seed_id=self.IDS[1])
+
     def test_what_names_no_channel(self):
         patch, _ = self.patches()
         with pytest.raises(ValueError, match=r'seed_id: "XX\.A" is not one of its la'):

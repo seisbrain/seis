@@ -723,6 +723,10 @@ class TestCut:
         np.testing.assert_array_equal(out.data, patch.data[None, 2:5])
         bare = seis.Patch(noise(9), coords, ("time",))
         assert _lanes.lanes(bare).cut(0, 2, 3).dims == ("channel", "time")
+        numbered = seis.Patch(noise(9), {**coords, "channel": ((), 7)}, ("time",))
+        out = _lanes.lanes(numbered).cut(0, 2, 3)
+        assert out.dims == ("channel", "time")
+        assert out.get_array("channel").tolist() == [7]
 
 
 def test_coordinate():

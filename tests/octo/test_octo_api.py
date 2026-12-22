@@ -554,8 +554,9 @@ class TestResolveModel:
         with pytest.raises(TypeError, match="compat"):
             po.resolve_model(compat.VelocityModel0D(6, 3.5, 1))
         for key in ("max_station_distance", "max_location_station_distance"):
-            with pytest.raises(ValueError, match=f"^{key}: a TravelTimeModel carries"):
-                po.resolve_model(model, **{key: 10000.0})
+            for limit in (10000.0, math.inf):
+                with pytest.raises(ValueError, match=f"^{key}: a TravelTimeModel car"):
+                    po.resolve_model(model, **{key: limit})
 
     def test_table_starts_at_the_model_top(self):
         """A model whose top is above sea level (Bingham Canyon, story 8)

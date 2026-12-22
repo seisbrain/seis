@@ -335,19 +335,18 @@ def resolve_model(
         table.
     """
     model = _model_file(model)
-    cutoffs = {
+    given = {
         "max_station_distance": max_station_distance,
         "max_location_station_distance": max_location_station_distance,
     }
-    cutoffs = {
-        k: float(v) for k, v in cutoffs.items() if v is not None and v != math.inf
-    }
+    given = {k: float(v) for k, v in given.items() if v is not None}
     if isinstance(model, TravelTimeModel):
-        if cutoffs:
+        if given:
             raise ValueError(
-                f"{' and '.join(cutoffs)}: a TravelTimeModel carries its own cutoffs"
+                f"{' and '.join(given)}: a TravelTimeModel carries its own cutoffs"
             )
         return model
+    cutoffs = {k: v for k, v in given.items() if v != math.inf}
     tol = float(DEFAULTS.value("tolerance", tolerance))
     if isinstance(model, StationTables):
         if "max_location_station_distance" in cutoffs:

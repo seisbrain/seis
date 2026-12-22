@@ -25,7 +25,7 @@ import xarray as xr
 
 from seis._seis import qseis as _qseis
 from seis.core._params import Defaults
-from seis.core.velocity import _layers
+from seis.core.velocity import _layers, _with_depth
 from seis.greens._engine import rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 
@@ -120,9 +120,7 @@ def _model_table(velocity_model) -> pd.DataFrame:
     """
     if isinstance(velocity_model, str | os.PathLike):
         velocity_model = pd.read_csv(velocity_model)
-    table = _layers(velocity_model)
-    if "top" not in table.columns and "depth" in table.columns:
-        table = table.rename(columns={"depth": "top"})
+    table = _with_depth(_layers(velocity_model)).rename(columns={"depth": "top"})
     missing = [c for c in MODEL_COLUMNS if c not in table.columns]
     if missing:
         raise ValueError(

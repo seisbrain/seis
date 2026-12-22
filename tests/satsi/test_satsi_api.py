@@ -13,6 +13,7 @@ from seis.warnings import EventSkippedWarning
 
 STRESS = [
     "n_mechanisms",
+    "tensor",
     "s1_azimuth",
     "s1_plunge",
     "s1_uncertainty",
@@ -50,21 +51,21 @@ def group():
     return axes, planes
 
 
-def test_the_two_tables(group):
+def test_the_stress_and_the_planes(group):
     axes, given = group
     stress, planes = satsi.stress_tensor(tables(*given), n_bootstrap=200)
-    assert list(stress) == STRESS and len(stress) == 1
+    assert list(stress) == STRESS
     assert list(planes) == PLANES and len(planes) == 60
-    row = stress.iloc[0]
-    assert row["n_mechanisms"] == 60 and row["confidence_level"] == 95
-    s1 = directions(row["s1_azimuth"], row["s1_plunge"])
-    assert apart(s1, axes[0]) < row["s1_uncertainty"]
+    assert stress["n_mechanisms"] == 60 and stress["confidence_level"] == 95
+    s1 = directions(stress["s1_azimuth"], stress["s1_plunge"])
+    assert apart(s1, axes[0]) < stress["s1_uncertainty"]
     assert planes["event_id"].tolist() == [f"event/{i}" for i in range(60)]
     assert planes["focal_mechanism_id"][3] == "mechanism/3"
     np.testing.assert_array_equal(planes["strike"], given[0])
     # the numbers of the arrays
     out = satsi.stress_tensor_arrays(*given, n_bootstrap=200)
-    assert all(row[k] == out[k] for k in STRESS if k in out)
+    assert set(out) - set(stress) == {"planes", "samples"}
+    assert all(np.array_equal(stress[k], out[k]) for k in STRESS)
 
 
 @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
@@ -73,7 +74,8 @@ def test_catalogs_give_the_same(group, kind):
     convert = {"obspy": core.to_catalog, "pydantic": core.to_pydantic}[kind]
     want = satsi.stress_tensor(given, n_bootstrap=20)
     got = satsi.stress_tensor(convert(given), n_bootstrap=20)
-    pd.testing.assert_frame_equal(got[0], want[0], rtol=1e-6)
+    for name in STRESS:
+        np.testing.assert_allclose(got[0][name], want[0][name], rtol=1e-6)
     numbers = ["fault_plane", "strike", "dip", "rake", "misfit_angle"]
     pd.testing.assert_frame_equal(got[1][numbers], want[1][numbers], rtol=1e-6)
 
@@ -91,7 +93,7 @@ def test_the_preferred_plane_is_the_one_given(group):
     )
     assert (planes["fault_plane"] == 2).all()
     np.testing.assert_array_equal(planes["dip"], second[1])
-    assert stress["phi"][0] == want["phi"]
+    assert stress["phi"] == want["phi"]
     # and known not to be: plane 1
     _, planes = satsi.stress_tensor(given, fault_plane_probability=0.0, n_bootstrap=0)
     assert (planes["fault_plane"] == 1).all()
@@ -110,7 +112,7 @@ def test_one_mechanism_per_event(group):
     catalog = core.EventTables(events=events, focal_mechanisms=rows)
     with pytest.warns(EventSkippedWarning, match="2 event.*event/4, event/none"):
         stress, planes = satsi.stress_tensor(catalog, n_bootstrap=0)
-    assert stress["n_mechanisms"][0] == len(planes) == 9
+    assert stress["n_mechanisms"] == len(planes) == 9
     assert planes["focal_mechanism_id"][:2].tolist() == ["other/0", "mechanism/1"]
     assert planes["strike"][0] == 5.0
     assert "event/4" not in set(planes["event_id"])
@@ -129,13 +131,15 @@ def test_hash_mechanisms():
     found = hash.focal_mechanisms(located, ex.inventory, ex.model)
     with pytest.warns(IllConditionedWarning, match="alike"):
         stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
-    assert stress["n_mechanisms"][0] == len(planes) == len(found)
+    assert stress["n_mechanisms"] == len(planes) == len(found)
 
 
 def test_errors_come_before_the_catalog_is_read(group):
     with pytest.raises(ValueError, match="n_bootstrap"):
         satsi.stress_tensor(None, n_bootstrap=-1)
-    with pytest.raises(ValueError, match="stress_tensor_arrays takes one per"):
+    with pytest.raises(ValueError, match="fault_plane_probability: must be from 0"):
+        satsi.stress_tensor(None, fault_plane_probability=2.0)
+    with pytest.raises(ValueError, match="fault_plane_probability: expected a number"):
         satsi.stress_tensor(None, fault_plane_probability=[0.5, 1.0])
     with pytest.raises(ValueError, match="the 2 mechanisms do not determine"):
         satsi.stress_tensor(tables(*(x[:2] for x in group[1])))

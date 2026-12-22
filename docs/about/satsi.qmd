@@ -42,9 +42,11 @@ $$
 P' = P + w_i \Big(\frac{1}{2} + \frac{d}{2\,\big(1 - w_s (1 - |d|)\big)} - P\Big),
 $$
 
-with $w_i$ = `iteration_weight` and $w_s$ = `instability_weight`. After each update the samples are drawn again, with the same random numbers. The updates stop after `n_iterations`, or when the probabilities change by less than `convergence_threshold` on average.
+with $w_i = 0.5$ and $w_s$ = `instability_weight`. After each update the samples are drawn again, with the same random numbers. The updates stop after `n_iterations`, or when the probabilities change by less than 0.01 on average.
 
-**Condition number.** The ratio of the largest to the smallest eigenvalue of the normal equations of all mechanisms, with both nodal planes weighted by $P$ and $1 - P$. The unknowns are the parts of the stress along five orthogonal tensors of equal size, so the number does not depend on the coordinates. It is 1 where the planes constrain every part of the stress equally, and grows where their directions are alike.
+**Condition number.** The ratio of the largest to the smallest singular value of the equations of all mechanisms, on both nodal planes with the weights $P$ and $1 - P$: the square root of the ratio of the eigenvalues of the normal equations, as [ISOLA's](isola.qmd) is. The unknowns are the parts of the stress along five orthogonal tensors of equal size, so the number does not depend on the coordinates. It is 1 where the planes constrain every part of the stress equally, and grows where their directions are alike.
+
+**No stress.** Fewer than three different mechanisms do not determine a stress, nor do mechanisms whose slips cancel out, such as each beside its opposite: what remains is rounding error. Both are an error, and a bootstrap sample whose slips cancel out is left out.
 
 ## How it was made
 
@@ -87,26 +89,26 @@ It is worse where the faults are all close to failure (instability above 0.9) an
 
 ### Alike mechanisms
 
-Where the faults have one or two directions, the inversion finds a stress that explains them, with a small uncertainty, but often the wrong one. Every mechanism moves in the same way in all samples, so the bootstrap cannot show it. The condition number tells the worst cases: 8 is the largest that faults of random directions, or faults close to failure in the stress, reach with 20 mechanisms or more, with few exceptions, and above it S1 and S3 are rarely right for faults about one or two directions. 2000 groups of 20, 40 or 100 mechanisms for each kind of fault; "held" is the share of the groups whose 95 % uncertainties hold both S1 and S3 (about 90 % would be right):
+Where the faults have one or two directions, the inversion finds a stress that explains them, with a small uncertainty, but often the wrong one. Every mechanism moves in the same way in all samples, so the bootstrap cannot show it. The condition number tells the worst cases: 2.8 is the largest that faults of random directions, or faults close to failure in the stress, reach with 20 mechanisms or more, with few exceptions, and above it S1 and S3 are rarely right for faults about one or two directions. 2000 groups of 20, 40 or 100 mechanisms for each kind of fault; "held" is the share of the groups whose 95 % uncertainties hold both S1 and S3 (about 90 % would be right):
 
 | Faults | Condition number | Faults known: groups | Held | Error of S1 | Either plane: groups | Held | Error of S1 |
 |---|---|---|---|---|---|---|---|
-| Random directions | below 2 | 73 % | 89 % | 3° | 82 % | 93 % | 4° |
-| | 2 to 4 | 27 % | 86 % | 5° | 18 % | 93 % | 7° |
-| Close to failure (instability above 0.7 to 0.95) | below 2 | 8 % | 90 % | 3° | 26 % | 90 % | 10° |
-| | 2 to 4 | 71 % | 89 % | 4° | 48 % | 91 % | 7° |
-| | 4 to 8 | 20 % | 86 % | 2° | 22 % | 94 % | 3° |
-| | above 8 | 1 % | | | 4 % | 94 % | 2° |
-| About one direction (scatter up to 30°) | below 2 | | | | 12 % | 48 % | 8° |
-| | 2 to 4 | 30 % | 74 % | 5° | 42 % | 34 % | 12° |
-| | 4 to 8 | 28 % | 49 % | 8° | 20 % | 10 % | 21° |
-| | above 8 | 42 % | 13 % | 18° | 27 % | 3 % | 25° |
-| About two directions (scatter up to 20°) | below 2 | | | | 7 % | 40 % | 10° |
-| | 2 to 4 | 20 % | 53 % | 5° | 54 % | 26 % | 13° |
-| | 4 to 8 | 35 % | 37 % | 8° | 31 % | 10 % | 20° |
-| | above 8 | 45 % | 15 % | 15° | 8 % | 5 % | 22° |
+| Random directions | below 1.4 | 71 % | 89 % | 3° | 79 % | 94 % | 4° |
+| | 1.4 to 2 | 29 % | 86 % | 5° | 21 % | 93 % | 7° |
+| Close to failure (instability above 0.7 to 0.95) | below 1.4 | 7 % | 90 % | 3° | 23 % | 90 % | 10° |
+| | 1.4 to 2 | 73 % | 89 % | 4° | 51 % | 92 % | 7° |
+| | 2 to 2.8 | 20 % | 86 % | 2° | 21 % | 94 % | 3° |
+| | above 2.8 | 1 % | | | 5 % | 95 % | 2° |
+| About one direction (scatter up to 30°) | below 1.4 | | | | 11 % | 48 % | 8° |
+| | 1.4 to 2 | 30 % | 74 % | 5° | 43 % | 34 % | 12° |
+| | 2 to 2.8 | 28 % | 50 % | 8° | 20 % | 10 % | 21° |
+| | above 2.8 | 42 % | 13 % | 18° | 27 % | 3 % | 25° |
+| About two directions (scatter up to 20°) | below 1.4 | | | | 6 % | 41 % | 10° |
+| | 1.4 to 2 | 20 % | 53 % | 5° | 55 % | 26 % | 13° |
+| | 2 to 2.8 | 34 % | 38 % | 8° | 30 % | 10 % | 20° |
+| | above 2.8 | 46 % | 15 % | 15° | 9 % | 5 % | 22° |
 
-So a warning means that the uncertainties are most likely wrong, but no warning does not mean that they are right: below 8 too, a group of one or two narrow families of faults needs a wide margin, unless the two families are those that the stress itself would choose. With five mechanisms, the number often exceeds 8 for varied faults as well; their uncertainties are then wide and still hold the truth.
+So a warning means that the uncertainties are most likely wrong, but no warning does not mean that they are right: below 2.8 too, a group of one or two narrow families of faults needs a wide margin, unless the two families are those that the stress itself would choose. With five mechanisms, the number often exceeds 2.8 for varied faults as well; their uncertainties are then wide and still hold the truth.
 
 The usual measure of variety, the RMS rotation of the mechanisms from their average (`mech_rms` in pySATSI), was tried first and separates these cases less well: faults close to failure in the stress differ from their average by only 25° to 30° and give the right answer, while faults about two directions can differ by 50° and do not.
 

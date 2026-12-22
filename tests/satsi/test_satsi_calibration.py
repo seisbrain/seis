@@ -101,7 +101,7 @@ def test_the_warning_marks_uncertainties_that_are_too_small():
     alike = condition > satsi.MAX_CONDITION_NUMBER
     assert alike.sum() > 30
     assert held[alike].mean() < 0.3
-    assert held[condition < 2].mean() > 0.6
+    assert held[condition < 1.4].mean() > 0.6
 
 
 @pytest.mark.parametrize("known", [True, False])

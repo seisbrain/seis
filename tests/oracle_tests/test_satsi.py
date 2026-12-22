@@ -4,10 +4,10 @@ own (``SEIS_PYSATSI_PYTHON``, ``tests/satsi/satsi_helpers.py``).
 
 Where nothing is random, the numbers agree. pySATSI solves the normal
 equations by LSMR, whose stopping tolerances (1e-6) leave its tensors up to
-about 1e-6 off the least-squares solution, times the condition number of the
-equations (3 to 10 here); seis solves them directly. So tensors and ``phi``
-are compared to 1e-5 and angles to 1e-3 degrees, but ``phi`` near 0 or 1,
-where two axes turn freely, is not used.
+about 1e-6 off the least-squares solution, times their condition number (3 to
+10 here); seis solves them directly. So tensors and ``phi`` are compared to
+1e-5 and angles to 1e-3 degrees, but ``phi`` near 0 or 1, where two axes turn
+freely, is not used.
 
 The bootstrap draws from another generator, so pySATSI's averages and
 uncertainties are compared as one more draw of seis's: they must lie within
@@ -95,12 +95,8 @@ def test_the_mechanisms_as_given(cases):
 def test_one_update_of_the_probabilities(cases, weight):
     """The instability of both planes and the probabilities after one update
     from the same stress."""
-    ours = dict(
-        n_bootstrap=0, n_iterations=1, iteration_weight=0.7, instability_weight=weight
-    )
-    theirs = dict(
-        nboot=1, niterations=1, iteration_weight=0.7, instability_weight=weight
-    )
+    ours = dict(n_bootstrap=0, n_iterations=1, instability_weight=weight)
+    theirs = dict(nboot=1, niterations=1, instability_weight=weight)
     for out, other in both(cases, ours, theirs):
         first = out["planes"]["fault_plane"] == 1
         p = out["planes"]["probability"]
@@ -125,8 +121,8 @@ def statistics(samples: dict, azimuth: str, plunge: str) -> tuple:
 def test_the_bootstrap(cases, n_iterations):
     """The averages and the uncertainties over the samples. pySATSI takes the
     stress of the probabilities before its last update, so its ``k + 1``
-    iterations give the stress of seis's ``k``."""
-    ours = dict(n_bootstrap=N_BOOTSTRAP - 1, convergence_threshold=0.0)
+    iterations give the stress of seis's ``k``, here before either stops."""
+    ours = dict(n_bootstrap=N_BOOTSTRAP - 1)
     theirs = dict(nboot=N_BOOTSTRAP, convergence_threshold=0.0)
     theirs["niterations"] = n_iterations + 1 if n_iterations else 0
     for case, other in zip(cases, pysatsi([c | theirs for c in cases]), strict=True):

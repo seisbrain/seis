@@ -118,6 +118,16 @@ def test_known_planes_stay():
     assert (out["planes"]["probability"] == 1).all()
 
 
+def test_one_probability_for_all_is_the_same_as_one_for_each():
+    _, planes, _ = group(swap=0.5)
+    out, each = (
+        satsi.stress_tensor_arrays(*planes, fault_plane_probability=p, n_bootstrap=20)
+        for p in (0.3, np.full(40, 0.3))
+    )
+    np.testing.assert_array_equal(out["samples"]["tensor"], each["samples"]["tensor"])
+    assert (out["planes"]["probability"] == 0.7).all()
+
+
 def test_the_samples_and_their_averages():
     _, planes, _ = group(swap=0.5)
     out = satsi.stress_tensor_arrays(*planes, n_bootstrap=499, confidence_level=80)
@@ -151,7 +161,7 @@ def test_mechanisms_that_are_alike_warn():
     *planes, _ = mechanisms(rng, axes, 0.5, 50, normals=normal, noise=4.0)
     with pytest.warns(IllConditionedWarning, match="alike"):
         out = satsi.stress_tensor_arrays(*planes, fault_plane_probability=1.0)
-    assert out["condition_number"] > 20
+    assert out["condition_number"] > 4.5
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         varied = satsi.stress_tensor_arrays(*group()[1])
@@ -192,13 +202,12 @@ def test_outputs_are_moved_not_copied():
         (dict(n_bootstrap=satsi.LIMITS["max_bootstrap"] + 1), "n_bootstrap"),
         (dict(confidence_level=0.0), "confidence_level"),
         (dict(n_iterations=1.5), "n_iterations"),
-        (dict(iteration_weight=2.0), "iteration_weight"),
         (dict(instability_weight=math.nan), "instability_weight"),
-        (dict(convergence_threshold=-1.0), "convergence_threshold"),
         (dict(friction=0.6), "friction: expected a sequence"),
         (dict(friction=[]), "friction"),
-        (dict(fault_plane_probability=1.2), "fault_plane_probability"),
-        (dict(fault_plane_probability=[0.5, 0.5]), "fault_plane_probability"),
+        (dict(fault_plane_probability=1.2), "fault_plane_probability: must be"),
+        (dict(fault_plane_probability=[0.5, 0.5]), "fault_plane_probability: must h"),
+        (dict(fault_plane_probability=[1.2] * 40), r"fault_plane_probability\[0\]"),
     ],
 )
 def test_bad_parameters(kwargs, match):
@@ -235,7 +244,6 @@ def build(d: SatsiDraws):
         n_bootstrap=d.integer(0, 8),
         confidence_level=d.real(0, 100),
         n_iterations=d.integer(0, 3),
-        iteration_weight=d.real(0, 1),
         instability_weight=d.choice([0.0, 0.5, 1.0]),
         friction=d.choice([[0.6], [0.0, 1.0], [1e300]]),
     )

@@ -42,6 +42,5 @@ pub mod planes;
 pub mod stress;
 
 pub use driver::{
-    FAULT_PLANE_PROBABILITY, MAX_BOOTSTRAP, MAX_MECHANISMS, MeanAxis, Mechanisms, Output, Params,
-    Planes, SatsiError, run,
+    MAX_BOOTSTRAP, MAX_MECHANISMS, MeanAxis, Mechanisms, Output, Params, Planes, SatsiError, run,
 };

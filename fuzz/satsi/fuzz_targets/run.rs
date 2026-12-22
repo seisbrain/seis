@@ -30,6 +30,7 @@ fuzz_target!(|data: &[u8]| {
     let probability = column(&mut b, n, 0.0, 1.0);
     let n_friction = 1 + b.below(3);
     let params = Params {
+        fault_plane_probability: b.f64(0.0, 1.0),
         n_bootstrap: b.below(9),
         confidence_level: b.f64(1.0, 99.0),
         seed: u64::from(b.u8()),
@@ -43,7 +44,7 @@ fuzz_target!(|data: &[u8]| {
         strike: strike.view(),
         dip: dip.view(),
         rake: rake.view(),
-        fault_plane_probability: probability.view(),
+        fault_plane_probability: b.bool().then(|| probability.view()),
     };
     let Ok(out) = run(&mechanisms, &params) else {
         return;

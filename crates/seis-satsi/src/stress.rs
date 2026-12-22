@@ -15,10 +15,9 @@ use seis_source::tensor::{Axis, decompose, ned, use_order};
 /// 5 by 5 matrix by rows, then the right-hand side.
 pub type Products = [f64; 20];
 
-/// An eigenvalue of the normal matrix below this fraction of the largest is
-/// zero: the planes do not constrain that combination of elements. Rounding
-/// leaves about 1e-16.
-const RANK_TOLERANCE: f64 = 1e-10;
+/// What is below this fraction of the size it can have is zero: rounding
+/// leaves about 1e-16 of it.
+const ROUNDING: f64 = 1e-10;
 
 /// The elements nn, ne, nd, ee, ed and dd of the unknown tensors (n north, e
 /// east, d down).
@@ -102,12 +101,15 @@ impl Stress {
     /// compression, SHmax: the horizontal direction with the most pressure
     /// on the vertical plane across it (Lund & Townend, 2007, equation 11,
     /// here in the elements of the tensor). 0 where the pressure is the same
-    /// in every horizontal direction.
+    /// in every horizontal direction, but for rounding.
     #[must_use]
     pub fn shmax_azimuth(&self) -> f64 {
         let t = ned(&self.tensor);
-        let twice = f64::atan2(-2.0 * t[(0, 1)], t[(1, 1)] - t[(0, 0)]);
-        half_circle(0.5 * twice.to_degrees())
+        let (y, x) = (-2.0 * t[(0, 1)], t[(1, 1)] - t[(0, 0)]);
+        if y.hypot(x) <= ROUNDING {
+            return 0.0; // (the size of the tensor is 1)
+        }
+        half_circle(0.5 * f64::atan2(y, x).to_degrees())
     }
 
     /// The traction on the plane of unit `normal`: its component along the
@@ -127,9 +129,11 @@ pub(crate) fn half_circle(azimuth: f64) -> f64 {
 }
 
 /// The least-squares stress of the planes whose [`Products`] add up to
-/// `sum` (`None` for no stress), and the condition number of the equations.
-/// It is infinite where the planes do not determine the stress, which is
-/// then the smallest tensor that fits as well as any.
+/// `sum`, and the condition number of the equations (one for each part of
+/// each slip vector), the square root of that of the normal equations. It is
+/// infinite where the planes do not determine the stress, which is then the
+/// smallest tensor that fits as well as any. The stress is `None` where the
+/// slips cancel out, so that the solution is only rounding error.
 #[must_use]
 pub fn solve(sum: &Products) -> (Option<Stress>, f64) {
     let mut a = SMatrix::<f64, 5, 5>::zeros();
@@ -147,12 +151,16 @@ pub fn solve(sum: &Products) -> (Option<Stress>, f64) {
     let mut x = SVector::<f64, 5>::zeros();
     let mut condition = 1.0f64;
     for (value, vector) in eig.eigenvalues.iter().zip(eig.eigenvectors.column_iter()) {
-        if *value > RANK_TOLERANCE * largest {
+        if *value > ROUNDING * largest {
             x += vector * (vector.dot(&b) / value);
-            condition = condition.max(largest / value);
+            condition = condition.max((largest / value).sqrt());
         } else {
             condition = f64::INFINITY;
         }
+    }
+    // each plane adds 1 to the trace of `a`, and up to 0.7 to the size of `b`
+    if b.norm() <= ROUNDING * a.trace() {
+        return (None, condition);
     }
     let mut elements = [0.0; 6];
     for (unit, size) in UNIT_TENSORS.iter().zip(&x) {
@@ -265,6 +273,24 @@ mod tests {
         assert_eq!(half_circle(-1e-20), 0.0);
     }
 
+    /// Normal faults that strike all around: S1 is vertical and S2 equals
+    /// S3, but for rounding.
+    #[test]
+    fn shmax_without_a_direction_is_zero() {
+        for n in [4, 6] {
+            let mut sum = [0.0; 20];
+            for k in 0..n {
+                let (normal, slip) = sdr_to_vectors(f64::from(360 * k / n), 45.0, -90.0);
+                for (a, b) in sum.iter_mut().zip(products(&normal, &slip)) {
+                    *a += b;
+                }
+            }
+            let stress = solve(&sum).0.unwrap();
+            assert_abs_diff_eq!(stress.axes[0].plunge, 90.0, epsilon = 1e-6);
+            assert_eq!(stress.shmax_azimuth(), 0.0, "{n} faults");
+        }
+    }
+
     #[test]
     fn one_plane_does_not_determine_a_stress() {
         let (n, s) = sdr_to_vectors(33.0, 48.0, -71.0);
@@ -294,7 +320,7 @@ mod tests {
                 }
             }
             let (got, condition) = solve(&sum);
-            prop_assume!(condition < 1e6);
+            prop_assume!(condition < 1e3);
             let got = got.unwrap();
             for (a, b) in got.tensor.iter().zip(&truth.tensor) {
                 prop_assert!((a - b).abs() < 1e-8, "{got:?} {truth:?}");

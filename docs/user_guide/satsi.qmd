@@ -52,7 +52,7 @@ catalog = core.EventTables(
 import seis.source.satsi as satsi
 
 stress, planes = satsi.stress_tensor(catalog)
-stress.T.round(2)
+pd.Series(stress).drop("tensor").astype(float).round(2)
 ```
 
 S1 is the most compressive principal stress and S3 the least. `phi` is their relative size, `(S2 - S3) / (S1 - S3)`: 0 where S2 equals S3, 1 where it equals S1. Focal mechanisms do not give the absolute size of the stress.
@@ -65,7 +65,7 @@ Lower hemisphere; the principal stresses of every bootstrap sample, with the ave
 #| fig-alt: "Stereonet with three clouds of bootstrap samples: S1 at the edge toward 20 degrees and its opposite, S3 at the edge at a right angle to it, and S2 in the middle."
 import matplotlib.pyplot as plt
 
-out = satsi.stress_tensor_arrays(strike, dip, rake)
+out = satsi.stress_tensor_arrays(planes["strike"], planes["dip"], planes["rake"])
 
 
 def stereonet(azimuth, plunge):
@@ -113,19 +113,19 @@ Every option is in [`seis.source.satsi.stress_tensor`](../reference/source.satsi
 
 ## Read the results
 
-- **`stress`**, one row: `s1_azimuth`, `s1_plunge`, `s1_uncertainty` and the same for `s2` and `s3` (degrees; the uncertainty is the angle around the axis that holds 95 % of the samples), `shmax_azimuth` (0° to 180°), `phi`, `misfit_angle`, the mean angle between the slip of a mechanism and the slip that the stress predicts, and `condition_number` ([below](#check)).
-- **`planes`**, one row per mechanism: the nodal plane that is more likely the fault (`fault_plane` 1 or 2, `strike`, `dip`, `rake`), its `probability` and its `misfit_angle`. Without iterations the probability is the one you gave, and the choice means nothing at 0.5.
+- **`stress`**, a dict: `s1_azimuth`, `s1_plunge`, `s1_uncertainty` and the same for `s2` and `s3` (degrees; the uncertainty is the angle around the axis that holds 95 % of the samples), `shmax_azimuth` (0° to 180°), `phi`, `misfit_angle`, the mean angle between the slip of a mechanism and the slip that the stress predicts, `condition_number` ([below](#check)), and the stress `tensor` itself, `[rr, tt, pp, rt, rp, tp]` with tension positive and scaled to S1 − S3 = 1. All but the tensor are single numbers.
+- **`planes`**, one row per mechanism: the nodal plane that is more likely the fault (`fault_plane` 1 or 2, `strike`, `dip`, `rake`), its `probability` and its `misfit_angle`. The angles of the other plane are computed from the one given, so they can differ from the rounded ones of the catalog. Without iterations the probability is the one you gave, and the choice means nothing at 0.5.
 
-The tensor itself, and every bootstrap sample, are in the result of [`stress_tensor_arrays`](../reference/source.satsi.stress_tensor_arrays.qmd), which takes one nodal plane per mechanism:
+Every bootstrap sample is in the result of [`stress_tensor_arrays`](../reference/source.satsi.stress_tensor_arrays.qmd), which takes one nodal plane per mechanism, such as those of `planes`:
 
 ```{python}
-out = satsi.stress_tensor_arrays(strike, dip, rake)
-out["tensor"].round(2), out["samples"]["phi"].std().round(2)
+out = satsi.stress_tensor_arrays(planes["strike"], planes["dip"], planes["rake"])
+out["samples"]["phi"].std().round(2)
 ```
 
 ## Check what the mechanisms constrain {#check}
 
-- **Alike mechanisms.** Earthquakes on one fault slip alike, and many stresses explain them. The bootstrap cannot show this: it gives a small uncertainty around a wrong answer. `condition_number` does: near 1, the mechanisms constrain every part of the stress; above 8, they are too alike or too few, and an `IllConditionedWarning` says so. Faults of only one or two directions are risky below 8 too ([numbers](../about/satsi.qmd#alike-mechanisms)). More events of the same kind do not help; events on other faults do.
+- **Alike mechanisms.** Earthquakes on one fault slip alike, and many stresses explain them. The bootstrap cannot show this: it gives a small uncertainty around a wrong answer. `condition_number` does: near 1, the mechanisms constrain every part of the stress; above 2.8, they are too alike or too few, and an `IllConditionedWarning` says so. Faults of only one or two directions are risky below 2.8 too ([numbers](../about/satsi.qmd#alike-mechanisms)). More events of the same kind do not help; events on other faults do.
 - **`phi`.** The method takes the shear stress to be equal on all faults. This draws `phi` toward 0.5, by up to 0.1, which `phi_uncertainty` does not include. Where all faults are close to failure and their planes are not known, `phi` can come out 0.3 too large; `n_iterations` helps ([numbers](../about/satsi.qmd#how-well-it-recovers-a-known-stress)).
 - **Equal stresses.** Where S1 and S2 are nearly equal (`phi` near 1), or S2 and S3 (`phi` near 0), the two axes turn freely about the third, and their uncertainties are large.
 - **A large misfit.** Where either plane may be the fault, mechanisms with errors of 10° give a `misfit_angle` of about 28° (21° if the faults are known). A much larger one can mean that the group holds more than one stress: split it by place or time and compare.
@@ -148,10 +148,11 @@ If you know the faults, from aftershocks or the surface, give the fault plane as
 | In pySATSI | In seis |
 |---|---|
 | `nboot`, which counts the mechanisms as given | `n_bootstrap`, which does not |
-| `fracplane`, `fault_probability`, `convergence_threshold` in percent | `fault_plane_probability` and `convergence_threshold` from 0 to 1 |
+| `fracplane` and `fault_probability` in percent | `fault_plane_probability` from 0 to 1 |
 | `az1`, `pl1`, `az1_uncert`, `pl1_uncert` | `s1_azimuth`, `s1_plunge` and one angle, `s1_uncertainty` |
 | `uncert_phi`, the uncertainty of the mean, which shrinks with `nboot` | `phi_uncertainty`, the range of the samples |
 | `ddir`, the dip direction | the strike |
+| `iteration_weight`, `convergence_threshold` | pySATSI's defaults, 0.5 and 1 % |
 
 Grids in space and time, and damping, are not included yet: run one group at a time.
 

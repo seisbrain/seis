@@ -34,7 +34,7 @@ impl Group {
             strike: self.strike.view(),
             dip: self.dip.view(),
             rake: self.rake.view(),
-            fault_plane_probability: self.probability.view(),
+            fault_plane_probability: Some(self.probability.view()),
         }
     }
 
@@ -213,6 +213,47 @@ fn too_few_or_equal_mechanisms_are_an_error() {
     }
 }
 
+/// The same plane with the slip the other way.
+fn opposite((strike, dip, rake): (f64, f64, f64)) -> (f64, f64, f64) {
+    (strike, dip, rake + 180.0)
+}
+
+/// Each mechanism beside its opposite: what is left of the slips is
+/// rounding error, which depends on the order of the rows.
+#[test]
+fn slips_that_cancel_are_an_error() {
+    let mut planes = vec![
+        (0.0, 45.0, 0.0),
+        (60.0, 60.0, 30.0),
+        (120.0, 30.0, 60.0),
+        (180.0, 45.0, 90.0),
+        (240.0, 60.0, 120.0),
+        (300.0, 30.0, 150.0),
+    ];
+    planes.extend(planes.clone().into_iter().map(opposite));
+    for _ in 0..2 {
+        let error = run(&Group::new(&planes, 1.0).view(), &params(0)).unwrap_err();
+        assert_eq!(error, SatsiError::Undetermined(12));
+        planes.reverse();
+    }
+}
+
+/// Of four mechanisms, two are opposite: the samples that hold only these
+/// two, equally often, have no stress (6 of the 256 possible draws).
+#[test]
+fn samples_whose_slips_cancel_are_left_out() {
+    let first = (0.0, 45.0, 0.0);
+    let planes = [
+        first,
+        opposite(first),
+        (60.0, 60.0, 30.0),
+        (120.0, 30.0, 60.0),
+    ];
+    let out = Group::new(&planes, 1.0).run(&params(1000));
+    let left_out = 1001 - out.samples.len();
+    assert!((5..50).contains(&left_out), "{left_out}");
+}
+
 /// Nearly equal mechanisms give a stress with a small stated uncertainty
 /// that is wrong: only the condition number shows it.
 #[test]
@@ -223,10 +264,10 @@ fn the_condition_number_tells_mechanisms_that_are_alike() {
         .map(|_| (near(33.0), near(48.0), near(-71.0)))
         .collect();
     let alike = Group::new(&planes, 1.0).run(&params(100));
-    assert!(alike.condition_number > 50.0, "{}", alike.condition_number);
+    assert!(alike.condition_number > 7.0, "{}", alike.condition_number);
     assert!(alike.axes[0].uncertainty < 15.0);
     let varied = faults(&oblique(0.5), 50, 0.0, 0.0, false).run(&params(0));
-    assert!(varied.condition_number < 4.0, "{}", varied.condition_number);
+    assert!(varied.condition_number < 2.0, "{}", varied.condition_number);
 }
 
 #[test]
@@ -245,7 +286,7 @@ fn invalid_input_is_an_error() {
         run(&group.view(), &p).unwrap_err().to_string()
     };
     type Change<'a> = &'a dyn Fn(&mut Group, &mut Params);
-    let cases: [(Change, &str); 14] = [
+    let cases: [(Change, &str); 15] = [
         (&|g, _| g.strike[2] = f64::NAN, "strike[2]"),
         (&|g, _| g.dip[1] = 91.0, "dip[1]"),
         (&|g, _| g.rake[0] = f64::INFINITY, "rake[0]"),
@@ -258,6 +299,10 @@ fn invalid_input_is_an_error() {
         (
             &|g, _| g.probability = Array1::zeros(3),
             "fault_plane_probability: must have length 10",
+        ),
+        (
+            &|_, p| p.fault_plane_probability = 1.5,
+            "fault_plane_probability: must be",
         ),
         (&|_, p| p.n_bootstrap = MAX_BOOTSTRAP + 1, "n_bootstrap"),
         (&|_, p| p.confidence_level = 100.0, "confidence_level"),

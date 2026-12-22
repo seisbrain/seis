@@ -18,8 +18,6 @@ use crate::stress::{Products, Stress, half_circle, products, solve};
 pub const MAX_MECHANISMS: usize = 1_000_000;
 /// Most bootstrap samples of a call.
 pub const MAX_BOOTSTRAP: usize = 1_000_000;
-/// The probability that the plane given is the fault where nothing is known.
-pub const FAULT_PLANE_PROBABILITY: f64 = 0.5;
 
 /// What went wrong.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -30,7 +28,7 @@ pub enum SatsiError {
     /// The mechanisms do not determine a stress tensor.
     #[error(
         "the {0} mechanisms do not determine a stress tensor: it takes at least three \
-         that differ"
+         that differ, and whose slips do not cancel out"
     )]
     Undetermined(usize),
 }
@@ -43,15 +41,18 @@ pub struct Mechanisms<'a> {
     pub strike: ArrayView1<'a, f64>,
     pub dip: ArrayView1<'a, f64>,
     pub rake: ArrayView1<'a, f64>,
-    /// The probability that the plane given, not the auxiliary one, is the
-    /// fault.
-    pub fault_plane_probability: ArrayView1<'a, f64>,
+    /// One probability for each, in place of
+    /// [`Params::fault_plane_probability`].
+    pub fault_plane_probability: Option<ArrayView1<'a, f64>>,
 }
 
 /// The parameters; the defaults are pySATSI's, but for the number of
 /// bootstrap samples, which is the one its manual recommends.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Params {
+    /// The probability that the plane given, not the auxiliary one, is the
+    /// fault.
+    pub fault_plane_probability: f64,
     /// Bootstrap samples, beside the mechanisms themselves.
     pub n_bootstrap: usize,
     /// Percent of the samples that the uncertainties hold.
@@ -73,6 +74,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
+            fault_plane_probability: 0.5,
             n_bootstrap: 1000,
             confidence_level: 95.0,
             seed: 0,
@@ -88,6 +90,8 @@ impl Default for Params {
 impl Params {
     /// Error naming the first parameter that is out of range.
     pub fn validate(&self) -> std::result::Result<(), CheckError> {
+        let prior = self.fault_plane_probability;
+        within("fault_plane_probability", prior, 0.0, 1.0)?;
         check_size("n_bootstrap", self.n_bootstrap, MAX_BOOTSTRAP)?;
         let level = self.confidence_level;
         let rule = "must be above 0 and below 100";
@@ -156,8 +160,9 @@ pub struct Output {
     pub phi_uncertainty: f64,
     /// The mean misfit angle of the planes (degrees).
     pub misfit_angle: f64,
-    /// The condition number of the equations of all mechanisms, on both
-    /// planes by their probabilities: large where the mechanisms are alike.
+    /// The condition number of the equations of all mechanisms ([`solve`]),
+    /// on both planes by their probabilities: large where the mechanisms are
+    /// alike.
     pub condition_number: f64,
     pub planes: Planes,
     /// The stress of each sample: first the mechanisms themselves, on their
@@ -185,18 +190,20 @@ pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
     let n = check_size("strike", strike.len(), MAX_MECHANISMS)?;
     require_len("dip", dip.len(), n)?;
     require_len("rake", rake.len(), n)?;
-    require_len("fault_plane_probability", prior.len(), n)?;
     all_finite("strike", strike)?;
     each("dip", dip, "must be from 0 to 90", |d| {
         (0.0..=90.0).contains(d)
     })?;
     all_finite("rake", rake)?;
-    each(
-        "fault_plane_probability",
-        prior,
-        "must be from 0 to 1",
-        |p| (0.0..=1.0).contains(p),
-    )?;
+    let mut first = vec![params.fault_plane_probability; n];
+    if let Some(prior) = prior {
+        let name = "fault_plane_probability";
+        require_len(name, prior.len(), n)?;
+        each(name, prior, "must be from 0 to 1", |p| {
+            (0.0..=1.0).contains(p)
+        })?;
+        first = prior.to_vec();
+    }
 
     let mechs: Vec<Mechanism> = (0..n)
         .into_par_iter()
@@ -209,7 +216,6 @@ pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
             }
         })
         .collect();
-    let mut first: Vec<f64> = prior.to_vec();
     let (mut samples, mut mean) = sample(&mechs, &first, params)?;
     for _ in 0..params.n_iterations {
         let new: Vec<f64> = mechs

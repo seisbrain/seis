@@ -2,7 +2,7 @@
 # only the agent instructions (AGENTS.md); release.yaml calls it before
 # publishing, so a release ships the wheels tested here.
 #
-# - lint: ruff, ty, rustfmt, clippy.
+# - lint: ruff, ty, rustfmt, clippy, and a check that the fuzz targets compile.
 # - coverage: Python and Rust line coverage with floors.
 #   The coverage of seis-qseis and seis-hspec96 is in slow_tests.yaml; the
 #   rust job runs their own tests here.
@@ -87,6 +87,14 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The fuzz crates are not in the workspace: nothing else compiles them.
+      # Its lock file keeps what they share with it at the versions tested here.
+      - name: fuzz targets compile
+        run: |
+          for crate in fuzz/*/Cargo.toml; do
+            cp Cargo.lock "$(dirname "$crate")"
+            cargo check --manifest-path "$crate" --target-dir target
+          done
       - name: Third-party notices are up to date
         run: python3 scripts/third_party_notices.py --check
       # ty resolves imports against an environment with seis's dependencies.

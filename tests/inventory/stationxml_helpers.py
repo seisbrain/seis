@@ -3,18 +3,15 @@ small documents to edit, and comparisons with ``obspy.read_inventory``."""
 
 from __future__ import annotations
 
-import functools
-import glob
 import io
-import os
-import re
+import math
 import warnings
 from pathlib import Path
 
 import obspy
+import pandas as pd
 import pytest
-from inventory_helpers import OBSPY, _require_data
-from obspy.io.stationxml.core import _is_stationxml
+from inventory_helpers import OBSPY
 
 import seis
 
@@ -108,145 +105,57 @@ def example() -> bytes:
     )
 
 
-@functools.cache
-def stationxml_files() -> tuple[str, ...]:
-    """ObsPy's bundled files it detects as StationXML."""
-    files = sorted(
-        f
-        for f in glob.glob(os.path.join(OBSPY, "**/tests/data/**/*"), recursive=True)
-        if os.path.isfile(f)
+def table(inv) -> pd.DataFrame:
+    """The channels of an ObsPy inventory as `seis.Inventory.channels` has
+    them, for times within the range of datetime64[ns]."""
+    rows = [(net, sta, cha) for net in inv for sta in net for cha in sta]
+
+    def date(time) -> pd.Timestamp:
+        inside = time is not None and 1678 < time.year < 2262
+        return pd.Timestamp(time._ns) if inside else pd.NaT
+
+    def numbers(*names: str) -> list[float]:
+        values = [getattr(cha, name) for name in names for *_, cha in rows]
+        return [math.nan if v is None else float(v) for v in values]
+
+    columns: dict = {
+        "network": pd.Series([n.code for n, _, _ in rows], dtype="str"),
+        "station": pd.Series([s.code for _, s, _ in rows], dtype="str"),
+        "location": pd.Series([c.location_code for *_, c in rows], dtype="str"),
+        "channel": pd.Series([c.code for *_, c in rows], dtype="str"),
+    }
+    for name in ("latitude", "longitude", "elevation", "depth", "azimuth", "dip"):
+        columns[name] = numbers(name)
+    columns["sampling_rate"] = numbers("sample_rate")
+    for name in ("start_date", "end_date"):
+        times = [date(getattr(cha, name)) for *_, cha in rows]
+        columns[name] = pd.Series(times, dtype="datetime64[ns]")
+    has = [has_response(cha.response) for *_, cha in rows]
+    columns["has_response"] = pd.Series(has, dtype=bool)
+    return pd.DataFrame(columns)
+
+
+def has_response(response) -> bool:
+    """Whether there is anything in an ObsPy response."""
+    return response is not None and bool(
+        response.response_stages
+        or response.instrument_polynomial
+        or response.instrument_sensitivity
     )
-    out = []
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        for f in files:
-            try:
-                if _is_stationxml(f):
-                    out.append(f)
-            except Exception:
-                pass
-    return tuple(out)
 
 
-def corpus_ids() -> list[str]:
-    return [os.path.relpath(f, OBSPY) for f in stationxml_files()]
+def assert_same_channels(inv: seis.Inventory, want) -> None:
+    """The channel tables of seis's inventory and of ObsPy's are equal."""
+    got, want = inv.channels, table(want)
+    assert set(got) == set(want)
+    pd.testing.assert_frame_equal(got[list(want)], want)
 
 
-def require_corpus() -> None:
-    _require_data()
-
-
-def message(e: BaseException) -> str:
-    """An exception's text without object addresses and temporary names
-    (addresses are upper case on Windows; ObsPy's temporary files live in
-    the platform's temporary directory)."""
-    text = re.sub(r"0x[0-9A-Fa-f]+", "0x", str(e))
-    text = re.sub(r"\S*obspy-\w+\.tmp", "<obspy temporary file>", text)
-    return re.sub(r"/tmp/\S+", "/tmp/...", text)
-
-
-def outcome(f):
-    """``f()`` or ``(type, message)`` of what it raised."""
-    try:
-        return f()
-    except Exception as e:
-        return type(e), message(e)
-
-
-def read_both(*args, **kwargs):
-    """``(obspy result or exception, obspy warnings, seis result or
-    exception, seis warnings)`` for the same input."""
-    out = []
-    for reader in (obspy.read_inventory, seis.read_inventory):
-        source = args[0] if args else None
-        if isinstance(source, io.BytesIO):
-            source = io.BytesIO(source.getvalue())
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            try:
-                result = reader(source, *args[1:], **kwargs)
-            except Exception as e:
-                result = e
-        out += [result, [(x.category, message(x.message)) for x in w]]
-    return tuple(out)
-
-
-def same_outcome(source, **kwargs) -> tuple:
-    """Assert that seis reads ``source`` as ObsPy does (equal inventory,
-    header, text and warnings, or the same exception); return both."""
-    a, wa, b, wb = read_both(source, **kwargs)
-    if isinstance(a, Exception):
-        assert type(b) is type(a) and message(b) == message(a), (a, b)
-        assert wa == wb
-        return a, b
-    assert isinstance(b, seis.Inventory), b
-    assert wa == wb
-    assert outcome(lambda: str(a)) == outcome(lambda: str(b))
-    assert len(a) == len(b)
-    assert a.get_contents() == b.get_contents()
-    header = {k: v for k, v in a.__dict__.items() if k != "_networks"}
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        equal = a == b
-        assert b.__dict__ == {**header, "_networks": b.networks}
-    assert not w, [str(x.message) for x in w]
-    if not equal:
-        # Only with NaN values, where ObsPy's inventory is not equal to
-        # another reading of the same file: compare what each writes.
-        assert a != read_both(source, **kwargs)[0]
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            assert outcome(lambda: written(a)) == outcome(lambda: written(b))
-    return a, b
-
-
-def written(inv) -> bytes:
+def written(inv: seis.Inventory) -> bytes:
+    """The file of an inventory."""
     buf = io.BytesIO()
-    inv.write(buf, format="STATIONXML")
+    inv.write(buf)
     return buf.getvalue()
-
-
-def same_columns(a: dict, b: dict) -> bool:
-    """Whether two sets of response columns are equal, bit for bit."""
-    if set(a) != set(b):
-        return False
-    for k in a:
-        if k == "input_units":
-            if list(a[k]) != list(b[k]):
-                return False
-        elif a[k].dtype != b[k].dtype or a[k].tobytes() != b[k].tobytes():
-            return False
-    return True
-
-
-def compiled_like_obspy(obspy_inv, lazy_inv, selections=((None, None),)) -> int:
-    """Assert that every response the reader compiles from the document
-    equals the one compiled from ObsPy's objects (or both raise); return
-    how many were compared."""
-    import numpy as np
-
-    from seis.inventory._compile import compile_responses
-
-    src = lazy_inv.__dict__["_lazy"].source
-    channels = [c for n in obspy_inv for s in n for c in s]
-    assert len(channels) == len(src.compilable)
-    compared = 0
-    for i, cha in enumerate(channels):
-        if not src.compilable[i]:
-            continue
-        for start, end in selections:
-            try:
-                want = compile_responses([cha.response], ["x"], start, end)
-            except ValueError:
-                want = None
-            try:
-                got = src.doc.response_columns(np.array([i]), start, end)
-            except ValueError:
-                got = None
-            assert (want is None) == (got is None), (i, start, end)
-            assert want is None or same_columns(want, got), (i, start, end)
-            compared += 1
-    return compared
 
 
 def _files():

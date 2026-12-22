@@ -159,16 +159,17 @@ def _xml(size):
 
 def setup(case, size):
     if case == "remove_response":
-        stream = response_stream(size, NPTS)
-        return response_inventory(size), seis.spool(stream), stream
+        stream, inventory = response_stream(size, NPTS), response_inventory(size)
+        mine = seis.Inventory.from_obspy(inventory)
+        return (mine, inventory), seis.spool(stream), stream
     path = _data.cached(f"inventory-xml-{size}", lambda: _xml(size))
     trace = _trace(obspy.read_inventory(path).get_contents()["channels"][0])
-    return path, seis.spool(trace), trace
+    return (path, path), seis.spool(trace), trace
 
 
 def prepare(case, inputs, impl):
-    inventory, spool, stream = inputs  # (or the path of one)
-    return inventory, (spool if impl == "seis" else stream.copy())
+    (mine, theirs), spool, stream = inputs  # (inventories, or a file's path)
+    return (mine, spool) if impl == "seis" else (theirs, stream.copy())
 
 
 def _trace(channel) -> obspy.Trace:

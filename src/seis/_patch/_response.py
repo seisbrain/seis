@@ -1,11 +1,9 @@
 """Instrument responses taken out of patches: each channel's is found in the
-inventory by its codes, at the start of the patch. The deconvolution and the
-spectra of the responses are in Rust (`seis._seis.response`); the polynomial
-responses are ObsPy's few lines, here."""
+inventory by its codes, at the start of the patch, and removed in Rust
+(`seis._seis.response`)."""
 
 from __future__ import annotations
 
-import copy
 import math
 from collections.abc import Callable
 from functools import partial
@@ -82,11 +80,11 @@ def _options(
 
 
 class Channel(NamedTuple):
-    """A channel of a patch: its codes, start (a ``UTCDateTime``), sampling
+    """A channel of a patch: its codes, start (ns since 1970), sampling
     interval (s) and number of samples."""
 
     id: str
-    start: Any
+    start: int
     delta: float
     count: int
 
@@ -128,13 +126,12 @@ def remove_response(patches, inventory, output, *, stages, **options) -> list:
     """Each patch (of a `Spool`, or of a list of one) without the responses of
     its channels. They are found now; the samples may wait, as those of every
     step."""
-    from seis.inventory._compile import inventories
-
     kernel = _options(output, stages=stages, **options)
-    given = inventories(inventory)
     held = _channels(patches, "remove_response")
+    found = _Responses(list(chain(*held)), inventory)
     hide = bool(stages.get(_STAGES[2], False))
-    removal = _Removal(list(chain(*held)), given, kernel, hide)
+    removal = _removal(found, kernel, hide)
+    motion = removal.report["ground_motion"]
     said = sorted({"output": output, **options, **stages}.items())
     call = ",".join(f"{name}='{value}'" for name, value in said)
     # (with stages left in, a result is in none of the units of an output)
@@ -142,9 +139,8 @@ def remove_response(patches, inventory, output, *, stages, **options) -> list:
     kind = _OUTPUTS.get(kernel["output"], "") if whole else ""
     made, first = [], 0
     for patch, own in zip(patches, held, strict=True):
-        moves = all(removal.motion[first : first + len(own)])
-        run = partial(removal, first)
-        named = kind if moves else ""
+        named = kind if motion[first : first + len(own)].all() else ""
+        run = partial(_removed, removal, first)
         made.append(_made(patch, run, named, "remove_response", f"({call})"))
         first += len(own)
     return made
@@ -154,16 +150,18 @@ def remove_sensitivity(patches, inventory) -> list:
     """Each patch (of a `Spool`, or of a list of one), each channel divided by
     the overall sensitivity of its instrument. The samples may wait, as with
     `remove_response()`."""
-    from seis.inventory._compile import inventories, resolve
-    from seis.inventory._diagnostics import warn
-
-    given = inventories(inventory)
     held = _channels(patches, "remove_sensitivity")
-    channels = list(chain(*held))
-    responses, which, several = resolve(channels, given)
+    found = _Responses(list(chain(*held)), inventory)
     gains = []
-    for k, one in zip(which, channels, strict=True):
-        value, units = _sensitivity(responses[k], one.id)
+    for one, inv, row in zip(found.channels, found.which, found.rows, strict=True):
+        value, units = found.inventories[inv]._contents.doc.sensitivity(row)
+        if value is None:
+            raise ValueError(
+                f"{one.id}: the response has no instrument sensitivity; "
+                "remove_response() takes its stages"
+            )
+        if not (math.isfinite(value) and value):
+            raise ValueError(f"{one.id}: an instrument sensitivity of {value}")
         kind, si = _rs.ground_motion(units) or ("", 1.0)
         gains.append((value / si, kind))
     made, first = [], 0
@@ -175,8 +173,14 @@ def remove_sensitivity(patches, inventory) -> list:
         dtype = "float32" if patch.dtype == np.float32 else "float64"
         made.append(_made(patch, run, kind, "remove_sensitivity", "()", dtype))
         first += len(own)
-    warn("several", several, 4)
+    found.warn(4)
     return made
+
+
+def _removed(removal: _rs.Removal, first: int, rows: np.ndarray) -> list[np.ndarray]:
+    """The samples of the channels from place ``first`` on."""
+    given = rows if rows.dtype in _READ else rows.astype(np.float64)
+    return removal.process(first, list(given))
 
 
 def _divided(gains: list[float], rows: np.ndarray) -> list[np.ndarray]:
@@ -195,7 +199,6 @@ def _made(patch, change, kind: str, step: str, call: str, dtype: str = "float64"
     def run(data: np.ndarray) -> np.ndarray:
         rows = change(np.atleast_2d(data if axis == data.ndim - 1 else data.T))
         out = rows[0] if data.ndim == 1 else np.stack(rows, axis=1 - axis)
-        # (a polynomial response leaves float32 samples in float32)
         return out.astype(dtype, copy=False)
 
     return type(patch)._of(patch._raw.computed(step, attrs, dtype, run))
@@ -204,130 +207,76 @@ def _made(patch, change, kind: str, step: str, call: str, dtype: str = "float64"
 # ------------------------------------------------------------- responses
 
 
-class _Removal:
-    """
-    The removal of the responses of channels whose samples come later, those
-    of a patch at a time and as often as needed.
+class _Responses:
+    """The responses of channels: for each the place of its inventory in
+    `inventories` (``which``) and its row there (``rows``). The first match is
+    used, of the first inventory with one; `warn()` names those with more. An
+    epoch that ends as the channel starts counts where no other contains it,
+    and one whose station or network is closed where no other is open in full."""
 
-    Attributes
-    ----------
-    motion : list of bool
-        Whether each channel records ground motion, in SI units.
-    """
+    def __init__(self, channels: list[Channel], inventory):
+        from seis.inventory._diagnostics import every
+        from seis.inventory._inventory import inventories
 
-    def __init__(
-        self,
-        channels: list[Channel],
-        inventories: list,
-        options: dict,
-        hide_mismatch: bool,
-    ):
-        """Finds the responses and compiles them. Warnings are attributed to
-        the caller of the method of the patch or spool."""
-        from seis.inventory._compile import compile_any, resolve
-        from seis.inventory._diagnostics import warn, warn_diagnostics
-
-        responses, which, several = resolve(channels, inventories)
-        no_gain: list[str] = []
-        self._polynomials = {}
-        for i, one in enumerate(channels):
-            if apply := _polynomial(responses[which[i]], one.id, no_gain):
-                self._polynomials[i] = apply
-        rest = [i for i in range(len(channels)) if i not in self._polynomials]
-        self._place = {i: k for k, i in enumerate(rest)}
-        self.motion = [False] * len(channels)
-        if rest:
-            used = sorted({which[i] for i in rest})
-            names = [channels[i].id for i in rest]
-            # Each response is named after the first channel that uses it.
-            first: dict[int, str] = {}
-            for i in rest:
-                first.setdefault(which[i], channels[i].id)
-            stages = options["start_stage"], options["end_stage"]
-            self._removal = _rs.Removal(
-                [channels[i].count for i in rest],
-                compile_any(
-                    [responses[k] for k in used], [first[k] for k in used], *stages
-                ),
-                np.searchsorted(used, [which[i] for i in rest]).astype(np.int64),
-                np.array([channels[i].delta for i in rest], dtype=np.float64),
-                names=names,
-                **options,
+        ids, starts = [c.id for c in channels], [c.start for c in channels]
+        self.channels, self.inventories = channels, inventories(inventory, ids)
+        none = np.empty(0, dtype=np.int64)
+        found = [(none, none, none, none.astype(bool), none.astype(bool))]
+        for k, inv in enumerate(self.inventories):
+            rows, of, whole, ends = inv._responses(ids, starts)
+            found.append((np.full(len(rows), k), rows, of, ~ends, whole))
+        which, rows, of, *rules = map(np.concatenate, zip(*found, strict=True))
+        use = np.ones(len(of), dtype=bool)
+        for rule in rules:
+            use &= rule | ~np.isin(of, of[use & rule])
+        which, rows, of = which[use], rows[use], of[use]
+        matches = np.bincount(of, minlength=len(ids))
+        self._several = [ids[k] for k in np.flatnonzero(matches > 1)]
+        # (each channel without one, at the start of its first record)
+        missing: dict[str, np.datetime64] = {}
+        for k in np.flatnonzero(matches == 0):
+            missing.setdefault(ids[k], np.datetime64(starts[k], "ns"))
+        if missing:
+            raise ValueError(
+                "no response in the inventory for "
+                + every([f"{name} at {start}" for name, start in missing.items()])
+                + ": leave out such channels with select() first "
+                "(inventory.channels has the column has_response)"
             )
-            report = self._removal.report
-            for i, moves in zip(rest, report["ground_motion"], strict=True):
-                self.motion[i] = bool(moves)
-            warn_diagnostics(report, names, hide_mismatch, 5)
-        warn("several", several, 5)
-        warn("gain", no_gain, 5)
+        first = np.unique(of, return_index=True)[1]
+        self.which, self.rows = which[first], rows[first]
 
-    def __call__(self, first: int, rows: np.ndarray) -> list[np.ndarray]:
-        """The samples of the channels from place ``first`` on without their
-        responses."""
-        outs: list = [None] * len(rows)
-        rest = []
-        for k, row in enumerate(rows):
-            if apply := self._polynomials.get(first + k):
-                outs[k] = apply(row)
-            else:
-                rest.append(k)
-        if rest:
-            given = rows if rows.dtype in _READ else rows.astype(np.float64)
-            made = self._removal.process(
-                self._place[first + rest[0]], [given[k] for k in rest]
-            )
-            for k, out in zip(rest, made, strict=True):
-                outs[k] = out
-        return outs
+    def warn(self, stacklevel: int) -> None:
+        from seis.inventory._diagnostics import warn
+
+        warn("several", self._several, stacklevel + 1)
 
 
-def _polynomial(response, name: str, no_gain: list[str]) -> Callable | None:
-    """ObsPy's way with a polynomial response as a function of the samples;
-    None for the others, which are divided out of the spectrum."""
-    from obspy.core.inventory import PolynomialResponseStage
+def _removal(found: _Responses, options: dict, hide_mismatch: bool) -> _rs.Removal:
+    """The removal of these responses from samples that come later, those of a
+    patch at a time and as often as needed. Warnings are attributed to the
+    caller of the method of the patch or spool."""
+    from seis.inventory._diagnostics import warn_diagnostics
 
-    from seis.inventory._inventory import RustResponse
-
-    if isinstance(response, RustResponse):
-        # (only responses whose first stage is not a polynomial)
-        return None
-    if not response.response_stages:
-        if response.instrument_polynomial:
-            coefficients = response.instrument_polynomial.coefficients
-            return np.poly1d(coefficients[::-1])
-        raise ValueError(f"{name}: the response has no stages")
-    first = response.response_stages[0]
-    if not isinstance(first, PolynomialResponseStage):
-        return None
-    if len(response.response_stages) > 1:
-        gain, _ = _sensitivity(response, name)
-    elif first.stage_gain is None:
-        no_gain.append(name)
-        gain = 1
-    else:
-        gain = first.stage_gain
-    offset = first.coefficients[0] if len(first.coefficients) else 0
-    return lambda data: data / gain + offset
-
-
-def _sensitivity(response, name: str) -> tuple[float, str | None]:
-    """The overall sensitivity of a response and the units it is for; of a
-    polynomial first stage without one it is calculated, on a copy."""
-    from obspy.core.inventory import PolynomialResponseStage
-
-    from seis.inventory._inventory import RustResponse
-
-    if isinstance(response, RustResponse):
-        value, units = response.sensitivity()
-    else:
-        stages, overall = response.response_stages, response.instrument_sensitivity
-        if stages and isinstance(stages[0], PolynomialResponseStage) and not overall:
-            response = copy.copy(response)
-            response.recalculate_overall_sensitivity()
-            overall = response.instrument_sensitivity
-        value, units = overall and overall.value, overall and overall.input_units
-    if value is None:
-        raise ValueError(f"{name}: the response has no instrument sensitivity")
-    if not (math.isfinite(value) and value):
-        raise ValueError(f"{name}: an instrument sensitivity of {value}")
-    return float(value), units
+    stages = {name: options[name] for name in _STAGES[:2]}
+    # (one removal for all inventories: it bounds the spectra that it holds)
+    columns, before = [], 0
+    place = np.empty(len(found.channels), dtype=np.int64)
+    for k, inv in enumerate(found.inventories):
+        of = found.which == k
+        rows, position = np.unique(found.rows[of], return_inverse=True)
+        columns.append(inv._contents.doc.response_columns(rows, **stages))
+        place[of] = before + position
+        before += len(rows)
+    names = [one.id for one in found.channels]
+    removal = _rs.Removal(
+        [one.count for one in found.channels],
+        columns,
+        place,
+        np.array([one.delta for one in found.channels], dtype=np.float64),
+        names=names,
+        **options,
+    )
+    warn_diagnostics(removal.report, names, hide_mismatch, 5)
+    found.warn(5)
+    return removal

@@ -287,7 +287,7 @@ def test_of_plumbing_cites_seis_only():
         "virtanen2020",
         *_bib.OBSPY,
     }
-    assert keys(citations.of("seis.inventory._compile.Response")) == [
+    assert keys(citations.of("seis.core._obspy.UTCDateTime")) == [
         "seis",
         *_bib.OBSPY,
     ]

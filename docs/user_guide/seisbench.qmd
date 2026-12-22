@@ -66,7 +66,7 @@ The table has the columns of the shared pick schema, as `seis.pick`'s tables do,
 
 ## Instruments and missing components {#instruments}
 
-SeisBench picks per instrument, the channels of one network, station and location code: a pick has no channel, and two location codes at one station (a borehole and a surface sensor, say) are two instruments, each with its own picks. By default (`strict=False`) a missing component is filled with zeros, so a vertical-only station (`EHZ`) still gets S picks, from its vertical record alone. Find those instruments, and pass `strict=True` to pick only where every component is recorded:
+SeisBench picks per instrument, the channels of one network, station and location code: a pick has no channel, and two location codes at one station (a borehole and a surface sensor, say) are two instruments, each with its own picks. Two sensors with one location code (`HH*` and `LH*`) are one to SeisBench: the last by code overwrites the others, which can lose all picks. seis warns about these stations; select one sensor before picking (`seis.pick.model_pick` with the name of a model does it for you). By default (`strict=False`) a missing component is filled with zeros, so a vertical-only station (`EHZ`) still gets S picks, from its vertical record alone. Find those instruments, and pass `strict=True` to pick only where every component is recorded:
 
 ```python
 from collections import defaultdict

@@ -24,7 +24,7 @@ use seis_waveform::window::cosine_taper_apply;
 use crate::error::{ResponseError, Result};
 use crate::grid::Grid;
 use crate::model::{C, Response};
-use crate::plan::{Options, plan};
+use crate::plan::{Options, Polynomial, plan};
 use crate::shape::cdiv;
 use crate::spectrum::{Diagnostics, Plans, product};
 
@@ -228,14 +228,30 @@ impl FftGrid {
     }
 }
 
+/// What removes the response from a trace.
+enum Work {
+    /// The inverse spectrum of this key, times a factor.
+    Spectrum { key: usize, multiplier: f64 },
+    /// A polynomial of the samples themselves: no mean is subtracted, and
+    /// nothing is tapered or filtered.
+    Polynomial(Arc<Polynomial>),
+}
+
+/// How the traces of one response are processed.
+#[derive(Clone)]
+enum Way {
+    /// By the plan of this index.
+    Plan(usize),
+    Polynomial(Arc<Polynomial>),
+}
+
 /// A prepared ``remove_response`` of many traces.
 pub struct Removal {
     opts: RemoveOptions,
     plans: Plans,
     grids: Vec<FftGrid>,
     keys: Vec<Key>,
-    trace_key: Vec<usize>,
-    multiplier: Vec<f64>,
+    work: Vec<Work>,
     slots: Vec<Mutex<Slot>>,
     /// Shared stage spectra, by (shape, grid).
     cached: HashMap<(usize, usize), Arc<Vec<C>>>,
@@ -319,9 +335,8 @@ impl Removal {
         let mut grid_index: HashMap<(usize, u64), usize> = HashMap::new();
         let mut grids: Vec<FftGrid> = Vec::new();
         let mut trace_grid = Vec::with_capacity(traces.len());
-        let mut plan_of: Vec<Option<usize>> = vec![None; responses.len()];
+        let mut way_of: Vec<Option<Way>> = vec![None; responses.len()];
         let mut plans = Vec::new();
-        let mut plan_response = Vec::new();
         for (t, spec) in traces.iter().enumerate() {
             let err = |m: String| ResponseError::Trace {
                 index: t,
@@ -349,22 +364,35 @@ impl Removal {
                 }
             };
             trace_grid.push(g);
-            if plan_of[spec.response].is_none() {
-                let p = plan(&responses[spec.response], &opts.eval)
-                    .map_err(|e| err(e.message().into()))?;
-                plans.push(p);
-                plan_response.push(spec.response);
-                plan_of[spec.response] = Some(plans.len() - 1);
+            if way_of[spec.response].is_none() {
+                let response = &responses[spec.response];
+                let way = Polynomial::of(response, &opts.eval).and_then(|p| match p {
+                    Some(polynomial) => Ok(Way::Polynomial(Arc::new(polynomial))),
+                    None => {
+                        plans.push(plan(response, &opts.eval)?);
+                        Ok(Way::Plan(plans.len() - 1))
+                    }
+                });
+                way_of[spec.response] = Some(way.map_err(|e| err(e.message().into()))?);
             }
         }
         let plans = Plans::from_plans(plans);
         let mut key_index: HashMap<Key, usize> = HashMap::new();
         let mut keys = Vec::new();
-        let mut trace_key = Vec::with_capacity(traces.len());
-        let mut multiplier = Vec::with_capacity(traces.len());
+        let mut work = Vec::with_capacity(traces.len());
         let mut diagnostics = Vec::with_capacity(traces.len());
         for (t, spec) in traces.iter().enumerate() {
-            let p = plan_of[spec.response].expect("planned above");
+            let p = match way_of[spec.response].clone().expect("planned above") {
+                Way::Plan(p) => p,
+                Way::Polynomial(polynomial) => {
+                    diagnostics.push(Diagnostics {
+                        sensitivity_mismatch: polynomial.sensitivity_mismatch,
+                        ..Diagnostics::default()
+                    });
+                    work.push(Work::Polynomial(polynomial));
+                    continue;
+                }
+            };
             let plan = &plans.plans[p];
             let nfft = grids[trace_grid[t]].nfft as f64;
             let divisible = plan.scalar.is_finite() && plan.scalar != 0.0;
@@ -378,11 +406,10 @@ impl Removal {
                 keys.push(key);
                 keys.len() - 1
             });
-            trace_key.push(k);
-            multiplier.push(if divisible {
-                1.0 / plan.scalar / nfft
-            } else {
-                1.0 / nfft
+            let scalar = if divisible { plan.scalar } else { 1.0 };
+            work.push(Work::Spectrum {
+                key: k,
+                multiplier: 1.0 / scalar / nfft,
             });
             diagnostics.push(Diagnostics::of(
                 plan,
@@ -391,11 +418,11 @@ impl Removal {
             ));
         }
         let mut slots: Vec<Mutex<Slot>> = keys.iter().map(|_| Mutex::default()).collect();
-        for &k in &trace_key {
-            slots[k]
-                .get_mut()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remaining += 1;
+        for w in &work {
+            if let Work::Spectrum { key, .. } = w {
+                let slot = slots[*key].get_mut();
+                slot.unwrap_or_else(PoisonError::into_inner).remaining += 1;
+            }
         }
         let largest = grids.iter().map(|grid| grid.nfft).max().unwrap_or(0);
         let concurrent = (CONCURRENT_FFT_BYTES / fft_bytes(largest).max(1)).max(2);
@@ -404,8 +431,7 @@ impl Removal {
             plans,
             grids,
             keys,
-            trace_key,
-            multiplier,
+            work,
             slots,
             cached: HashMap::new(),
             ffts: Mutex::default(),
@@ -429,8 +455,11 @@ impl Removal {
     /// spectrum is needed by one stretch of traces.
     #[must_use]
     pub fn order(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.trace_key.len()).collect();
-        order.sort_by_key(|&t| self.trace_key[t]);
+        let mut order: Vec<usize> = (0..self.work.len()).collect();
+        order.sort_by_key(|&t| match self.work[t] {
+            Work::Spectrum { key, .. } => key,
+            Work::Polynomial(_) => usize::MAX,
+        });
         order
     }
 
@@ -568,7 +597,10 @@ impl Removal {
     /// Removes the response from trace `t`, whose float64 samples `data`
     /// (as many as the trace's `npts`) are replaced by the result.
     pub fn process(&self, t: usize, data: &mut [f64]) {
-        let k = self.trace_key[t];
+        let (k, mult) = match &self.work[t] {
+            Work::Spectrum { key, multiplier } => (*key, *multiplier),
+            Work::Polynomial(polynomial) => return polynomial.apply(data),
+        };
         let nfft = self.grids[self.keys[k].grid].nfft;
         let n = data.len();
         assert!(
@@ -598,7 +630,6 @@ impl Removal {
         forward
             .process_with_scratch(buf, spec, &mut scratch[..forward.get_scratch_len()])
             .expect("buffer lengths from the plan");
-        let mult = self.multiplier[t];
         for (z, v) in spec.iter_mut().zip(inv.iter()) {
             *z = *z * v * mult;
         }
@@ -694,6 +725,7 @@ mod tests {
                 value: gain,
                 frequency: 1.0,
             }),
+            polynomial: vec![],
         }
     }
 
@@ -892,7 +924,12 @@ mod tests {
             .collect();
         let mut r = Removal::new(&responses, &traces, &RemoveOptions::default()).unwrap();
         assert_eq!(r.keys.len(), 2);
-        assert_eq!(r.trace_key, vec![0, 1, 1, 0]);
+        let key = |w: &Work| match w {
+            Work::Spectrum { key, .. } => Some(*key),
+            Work::Polynomial(_) => None,
+        };
+        let of: Vec<_> = r.work.iter().filter_map(key).collect();
+        assert_eq!(of, vec![0, 1, 1, 0]);
         assert_eq!(r.order(), vec![0, 3, 1, 2]);
         r.precompute(false);
         // Three distinct stage spectra on one grid: sensor, sensor, FIR.
@@ -957,7 +994,10 @@ mod tests {
                 let mut d = base[t].clone();
                 kept.process(t, &mut d);
                 assert_eq!(d, once[t], "trace {t}, {budget} bytes");
-                assert!(held(&kept)[kept.trace_key[t]]);
+                let Work::Spectrum { key, .. } = kept.work[t] else {
+                    panic!("no spectrum");
+                };
+                assert!(held(&kept)[key]);
             }
             let spectra = held(&kept).into_iter().filter(|&held| held).count();
             assert_eq!(spectra, left, "{budget} bytes");
@@ -977,6 +1017,7 @@ mod tests {
         let zero_gain = vec![Response {
             stages: vec![sensor(0.0, 1.0)],
             sensitivity: None,
+            polynomial: vec![],
         }];
         let mut d = vec![data(64, 1)];
         let opts = RemoveOptions::default();
@@ -992,6 +1033,7 @@ mod tests {
         let zero = vec![Response {
             stages: vec![st],
             sensitivity: None,
+            polynomial: vec![],
         }];
         remove_response(&zero, &traces, &mut d, &opts, false).unwrap();
         assert!(d[0].iter().all(|&v| v == 0.0));
@@ -1150,5 +1192,44 @@ mod tests {
         p.release();
         waiter.join().unwrap();
         assert_eq!(*lock(&p.free), 1);
+    }
+
+    /// Traces of polynomial responses among others: each is processed as it is
+    /// alone, whatever the options for the spectra say.
+    #[test]
+    fn polynomials_beside_spectra() {
+        let sensor = Filter::Polynomial {
+            coefficients: vec![3.0, 0.5],
+        };
+        let barometer = Response {
+            stages: vec![Stage::new(1, sensor)],
+            sensitivity: None,
+            polynomial: vec![],
+        };
+        let responses = [response(1500.0, 0.1), barometer];
+        let specs: Vec<TraceSpec> = [1, 0, 1, 0]
+            .map(|response| TraceSpec {
+                response,
+                npts: 300,
+                delta: 0.01,
+            })
+            .to_vec();
+        let raw: Vec<Vec<f64>> = (0..4).map(|k| data(300, k)).collect();
+        let opts = RemoveOptions::default();
+        for parallel in [false, true] {
+            let mut d = raw.clone();
+            let seen = remove_response(&responses, &specs, &mut d, &opts, parallel).unwrap();
+            let moves: Vec<bool> = seen.iter().map(|d| d.ground_motion).collect();
+            assert_eq!(moves, [false, true, false, true]);
+            for k in 0..4 {
+                let mut alone = vec![raw[k].clone()];
+                remove_response(&responses, &specs[k..=k], &mut alone, &opts, false).unwrap();
+                assert_eq!(d[k], alone[0]);
+            }
+            let want: Vec<f64> = raw[2].iter().map(|x| 3.0 + 0.5 * x).collect();
+            for (got, want) in d[2].iter().zip(&want) {
+                assert!((got - want).abs() <= 1e-12 * want.abs());
+            }
+        }
     }
 }

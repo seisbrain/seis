@@ -2,26 +2,100 @@
 title: "Inventories and instrument responses"
 ---
 
-`seis.read_inventory` reads FDSN StationXML fast into an ObsPy `Inventory`. `remove_response` of `seis.Patch` and `seis.Spool`, and `seis.inventory.response_spectrum`, evaluate ObsPy `Response` objects [@krischer2015] fast, in parallel over the channels. Background, validation and licence: [About instrument responses](../about/inventory.qmd).
+`seis.read_inventory` reads FDSN StationXML into a `seis.Inventory`: tables of stations and channels, and the instrument response of each channel [@krischer2015]. `remove_response` of `seis.Patch` and `seis.Spool` takes one, and every program takes it as its `stations`. Background, validation and licence: [About instrument responses](../about/inventory.qmd).
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: example data"
+import tempfile
+from pathlib import Path
+
+import obspy
+
+stations = Path(tempfile.mkdtemp()) / "stations.xml"
+obspy.read_inventory().write(stations, format="STATIONXML")  # ObsPy's example
+```
+
+## Read an inventory
+
+```{python}
+import seis
+
+inv = seis.read_inventory(stations)
+inv
+```
+
+The file may be compressed (`.gz`, `.bz2`, `.xz`, `.zst`), and `bytes` or a binary file object serve as well. Other formats (`SC3ML`, `STATIONTXT`, `RESP`, dataless SEED) are read by ObsPy, if it is installed.
+
+`stations` and `channels` are pandas tables:
+
+```{python}
+inv.channels[["network", "station", "channel", "latitude", "sampling_rate", "start_date"]].head()
+```
+
+## Select stations and channels
+
+`select` gives another inventory. Codes take wildcards (`*`, `?`, `[ZN]`):
+
+```{python}
+part = inv.select(network="BW", channel="EH?", time="2009-08-24")
+part.channels[["station", "channel", "start_date", "end_date"]]
+```
+
+A time also selects by `starttime` and `endtime`, a place by `minlatitude`, `maxlatitude`, `minlongitude` and `maxlongitude`. For anything else select in the tables with pandas.
+
+```{python}
+part.get_coordinates("BW.RJOB..EHZ")
+```
+
+## Which picks have a response, and which stations ran?
+
+`channels` has a row for each epoch of a channel, so one merge with a table of picks answers for all of them at once, without a loop over `select` or `get_response`:
+
+```{python}
+import pandas as pd
+
+picks = pd.DataFrame({
+    "pick": [0, 1, 2],
+    "network": ["BW", "GR", "GR"], "station": ["RJOB", "FUR", "WET"],
+    "location": "", "channel": ["EHZ", "HHZ", "HHN"],
+    "time": pd.to_datetime(["2009-08-24T00:20:08", "2004-12-26T01:10:02", "2009-08-24T00:20:31"]),
+})
+
+
+def running(epochs):
+    """The rows of `epochs` whose channel ran at their time."""
+    began = epochs["start_date"].isna() | (epochs["start_date"] <= epochs["time"])
+    return epochs[began & ~(epochs["end_date"] <= epochs["time"])]
+
+
+picked = running(picks.merge(inv.channels, on=["network", "station", "location", "channel"]))
+picks["has_response"] = picks["pick"].isin(picked.loc[picked["has_response"], "pick"])
+picks
+```
+
+The station of the second pick did not run yet. Merged with every channel instead, the table names the stations that ran at the time of each pick:
+
+```{python}
+everywhere = running(picks[["pick", "time"]].merge(inv.channels, how="cross"))
+everywhere.groupby("pick")["station"].unique()
+```
 
 ## Remove the instrument response
 
 ```{python}
-import obspy
-
-import seis
-
 raw = seis.spool(obspy.read())    # ObsPy's example record, a patch for each trace
-inv = obspy.read_inventory()      # and its inventory
 out = raw.remove_response(inv, output="VEL", water_level=60)
 for patch in out:
     print(patch.get_array("seed_channel")[0], f"peak {abs(patch.data).max():.3g}",
           patch.attrs["data_units"])
 ```
 
-The arguments are ObsPy's. A patch gives a patch and a spool a spool; the input and the inventory are never modified. `inventory` is an `Inventory`, a `Network` or a list of them; read a file first, with `seis.read_inventory(path)`.
+The arguments are those of ObsPy's `remove_response`. A patch gives a patch and a spool a spool; the input is never modified. Several inventories are given as a list.
 
 Every channel is checked before any is changed: channels without a matching response raise one `ValueError` that names them all.
+
+Sensors whose response is a polynomial (air pressure, temperature, mass positions) give what they measured, in its units; they have no spectrum, so the filter options do not apply.
 
 ### Leave out records without a response
 
@@ -33,11 +107,13 @@ partial = inv.select(channel="EH[ZN]")  # an inventory that lacks a channel
 
 def has_response(patch):
     """Whether the inventory has a response of the one channel of `patch` at its start."""
-    codes = [patch.get_array(name)[0].as_py()
-             for name in ("network", "station", "location", "seed_channel")]
-    start = obspy.UTCDateTime(str(patch.get_array("time")[0]))
-    found = partial.select(*codes, time=start)
-    return any(cha.response is not None for net in found for sta in net for cha in sta)
+    network, station, location, channel = (
+        patch.get_array(name)[0].as_py()
+        for name in ("network", "station", "location", "seed_channel")
+    )
+    found = partial.select(network=network, station=station, location=location,
+                           channel=channel, time=patch.get_array("time")[0])
+    return found.channels["has_response"].any()
 
 
 # A patch of a file can hold several channels: one patch for each
@@ -47,69 +123,58 @@ print(f"{len(single) - len(kept)} of {len(single)} records left out")
 out = kept.remove_response(partial, output="VEL", water_level=60)
 ```
 
-## Read StationXML
-
-`seis.read_inventory` takes what `obspy.read_inventory` takes (a path, URL, file object or bytes) and returns a `seis.Inventory`, a subclass of ObsPy's `Inventory`:
-
-```python
-inv = seis.read_inventory("stations.xml")
-```
-
-The result equals ObsPy's. Here the example inventory, written to StationXML in memory, is read both ways:
+## Look at a response
 
 ```{python}
-import io
-
-xml = io.BytesIO()
-inv.write(xml, format="STATIONXML")
-lazy = seis.read_inventory(xml.getvalue())
-print(type(lazy).__name__, len(lazy), sorted(set(lazy.get_contents()["channels"]))[:3])
-print("equal to ObsPy's:", lazy == obspy.read_inventory(io.BytesIO(xml.getvalue())))
+response = inv.get_response("BW.RJOB..EHZ", "2009-08-24")
+print(response.sensitivity, response.output_units, "per", response.input_units)
+response.stages[["kind", "input_units", "output_units", "gain", "input_sampling_rate"]]
 ```
 
-The inventory is lazy, so a large file is quick to read: `len`, `get_contents`, `select`, `get_response`, `get_coordinates` and `remove_response` work without building ObsPy's network objects ([details](../about/inventory.qmd#the-lazy-inventory)). Files may be compressed (`.gz`, `.bz2`, `.xz`, `.zst`). Other formats and URLs are read by ObsPy.
-
-## Write StationXML
-
-An inventory read from StationXML, or a selection of it, is written with everything its file has:
-
-```python
-seis.read_inventory("stations.xml").select(station="A*").write("part.xml.gz", "STATIONXML")
-```
-
-Write before you iterate over the inventory, index it or take a response from it: from then on ObsPy writes it, and leaves out [some of what the file has](../about/inventory.qmd#the-lazy-inventory).
-
-## Evaluate a response spectrum
-
-`response_spectrum` evaluates one response, or a list of them (one row each), at any frequencies, as ObsPy's `Response.get_evalresp_response_for_frequencies`:
+`spectrum` evaluates it at any frequencies, for all stages or some of them:
 
 ```{python}
 import numpy as np
 
-from seis import inventory
-
-response = inv.get_response("BW.RJOB..EHZ", obspy.UTCDateTime(2009, 8, 24))
-f = inventory.evalresp_frequencies(t_samp=0.01, nfft=1024)
-h = inventory.response_spectrum(response, f, output="VEL")
+f = np.fft.rfftfreq(1024, d=0.01)
+h = response.spectrum(f, output="VEL")
 print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
 ```
 
-`evalresp_frequencies` gives the grid of ObsPy's `get_evalresp_response`: `nfft // 2 + 1` points up to the Nyquist frequency, the real FFT's bins only for an even `nfft`.
+## Write StationXML
+
+An inventory, or a selection of it, is written with everything its file has:
+
+```python
+inv.select(station="A*").write("part.xml.gz")
+```
+
+## Inventories from tables and from ObsPy
+
+```{python}
+table = pd.DataFrame({"network": "XX", "station": ["A", "B"], "latitude": [47.1, 47.2],
+                      "longitude": 11.5, "elevation": [900.0, 1200.0]})
+seis.Inventory.from_table(table)
+```
+
+`seis.Inventory.from_obspy(obspy_inventory)` takes ObsPy's, and `inv.to_obspy()` gives one, for `plot` and whatever else ObsPy has. `remove_response` and the programs also take ObsPy's inventories as they are. Each call of `remove_response` then converts the channels it needs: before a loop over many patches, convert the inventory once with `from_obspy`.
 
 ## Coming from ObsPy
 
 | ObsPy and evalresp | seis |
 |---|---|
+| an inventory of `Network`, `Station` and `Channel` objects | tables; `inv.to_obspy()` for the objects |
+| changing an inventory, `extend`, `+=` | an inventory never changes: edit its table and make a new one, or pass a list of inventories |
+| `response.get_evalresp_response_for_frequencies(f)` | `response.spectrum(f)` |
+| `select(time=)` at the end of one epoch and the start of the next gives both | gives the one that starts |
 | `remove_response` changes the trace | returns a new patch or spool |
 | `remove_sensitivity` | the same; ground motion comes out in SI units, also where the sensitivity is for nm/s |
 | a response in `stats.response` | not kept in a patch: pass the inventory |
-| `extend`, `+=` and `+` add networks to the inventory | return a new inventory |
-| `output="DISP"` or `"ACC"` on a pressure, voltage or counts response integrates it as velocity | `ValueError`; use `output="DEF"` (`"VEL"` returns the response as it is) |
+| `output="DISP"` or `"ACC"` on a pressure, voltage or counts response integrates it as velocity | `ValueError`; use `output="DEF"` |
 | analog coefficient stages evaluated as digital filters; response-list phase with 360° spikes | evaluated correctly |
 | responses whose stages do not chain are refused | evaluated |
 | a warning per trace | one `seis.warnings.ResponseWarning` per kind and call |
-| changing a station's `site`, comments or equipment in a `select` result changes the inventory it came from | it does not (channels and responses are shared, as in ObsPy) |
 
-For ObsPy's own results, `raw.to_obspy().remove_response(inv)`. All differences: [About instrument responses](../about/inventory.qmd#differences-from-obspy).
+For ObsPy's own results, `raw.to_obspy().remove_response(inv.to_obspy())`. All differences: [About instrument responses](../about/inventory.qmd#differences-from-obspy).
 
 ## References

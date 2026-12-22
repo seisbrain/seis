@@ -47,7 +47,6 @@ def warn(kind: str, ids: Sequence[str], stacklevel: int) -> None:
         "mismatch": (
             "The computed and reported sensitivities differ by more than 5 percent"
         ),
-        "gain": "A polynomial stage has no gain; using 1.0",
     }[kind]
     warnings.warn(
         f"{text}: {_listing(ids)}.", ResponseWarning, stacklevel=stacklevel + 1

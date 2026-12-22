@@ -22,7 +22,7 @@ $$
 H_{\mathrm{out}}(f) = H(f)\,(2\pi i f)^{p},
 $$
 
-where $H(f)$ is the response from the input units of its first stage to counts, with input units in cm, mm, µm or nm (and their rates) scaled to m (a factor $10^2$, $10^3$, $10^6$ or $10^9$, also for `"DEF"`), and $p$ the number of time derivatives in the input units less that in the output's: for a velocity sensor (input m/s), $p = 1$ for `"DISP"` (m), $0$ for `"VEL"` (m/s) and $-1$ for `"ACC"` (m/s²). `"DEF"` keeps $p = 0$, as does `"VEL"` for inputs that are not motion (for which `"DISP"` and `"ACC"` are refused). The water level $w$ (`water_level`, dB) raises the amplitude of the response to at least a floor below its largest value on the grid, keeping its phase, before it is inverted:
+where $H(f)$ is the response from the input units of its first stage to counts, with input units in cm, mm, µm or nm (and their rates) scaled to m (a factor $10^2$, $10^3$, $10^6$ or $10^9$, also for `"DEF"`), and $p$ the number of time derivatives in the input units less that in the output's: for a velocity sensor (input m/s), $p = 1$ for `"DISP"` (m), $0$ for `"VEL"` (m/s) and $-1$ for `"ACC"` (m/s²). `"DEF"` keeps $p = 0$; inputs that are not motion have no other output. The water level $w$ (`water_level`, dB) raises the amplitude of the response to at least a floor below its largest value on the grid, keeping its phase, before it is inverted:
 
 $$
 h_w = 10^{-w/20} \max_m |H_{\mathrm{out}}(f_m)|, \qquad \tilde H(f) = \begin{cases} H_{\mathrm{out}}(f)\,\dfrac{h_w}{|H_{\mathrm{out}}(f)|} & \text{if } 0 < |H_{\mathrm{out}}(f)| < h_w, \\ H_{\mathrm{out}}(f) & \text{otherwise,} \end{cases}
@@ -42,44 +42,44 @@ $$
 
 with its value at the Nyquist frequency replaced by its modulus, and its inverse FFT, cut to the first $n$ samples, is the trace in the units of `output`: m, m/s or m/s² for a motion sensor, or the response's input units for `"DEF"` (cm, mm and nm scaled to m). Where seis's evaluation of $H(f)$ differs from evalresp's is listed under Differences from ObsPy below.
 
+**Polynomials.** A sensor that measures air pressure, temperature or the position of its mass is often described by a polynomial instead of a transfer function. Its first stage gives $\sum_i c_i v^i$ of the voltage $v$, and $v = x / g$ of the samples $x$, where $g$ is the product of the gains of the later stages (a digitizer). Where the polynomial is of counts, $v$ is in counts, and only later stages that take counts are in $g$. The result is in the units the first stage takes. There is no spectrum to divide by, so nothing is demeaned, tapered or filtered, and `output` does not matter. A response without stages that has a polynomial for the whole instrument applies that one to the samples.
+
 ## How it was made
 
 In Rust: the StationXML reader; every stage type ObsPy supports (poles and zeros, coefficients, FIR, response lists, polynomials, gains), the deconvolution, water level and pre-filter. The deconvolution pipeline and the StationXML reader follow ObsPy's code. evalresp's source code was not read or ported: its rules were established by black-box probes through ObsPy's public API, and each rule is tested against evalresp.
 
-The channels of a spool are processed in parallel; each distinct response is evaluated once per FFT length, and stage spectra that several responses share (the same datalogger filters in every channel) are computed once. Long FIR filters are evaluated with a chirp-z transform.
+The channels of a patch are processed in parallel, and so are the patches of a spool that is loaded or written. They share the spectra last used, up to 512 MB: within that each distinct response is evaluated once per FFT length. Stage spectra that several responses of a patch share (the same datalogger filters in every channel) are computed once for the patch. Long FIR filters are evaluated with a chirp-z transform.
 
-### The lazy inventory
+### The inventory
 
-FDSN StationXML 1.0 to 1.2 from a file name, path, bytes or binary file object, also compressed by gzip, bzip2, xz or zstd, is read in Rust, in parallel for large files. Everything else (other formats, other `level`s, URLs, several files, archives) is read by ObsPy, as are the few documents the Rust reader does not read exactly as ObsPy would (other encodings, values ObsPy warns about and drops); the result is the same either way, only slower.
+A `seis.Inventory` is the text of a StationXML file, parsed in Rust (in parallel for large files), and the networks, stations and channels of it that are selected. Its tables, coordinates and responses are read from the text when asked for; nothing can change it, so selections, copies and threads share it.
 
-The inventory holds the parsed document. ObsPy's `Network`, `Station` and `Channel` objects are built, by ObsPy's own reader functions on the XML of each part, the first time the networks are used (iterating, indexing, `plot`, comparing, `+=`). Until then these work on the document without building them: `len`, `str`, `get_contents`, `select` (which returns another lazy inventory), `get_response` (which builds only the channels it looks up), `get_channel_metadata`, `get_coordinates` and `get_orientation` (which return plain numbers, without the uncertainties ObsPy attaches to them), `seis.core.channel_table` (through which seis's programs read stations), writing StationXML, `copy`{.gd-no-link}, `deepcopy` and pickling (which carry the document, not ObsPy objects), and `remove_response` and `remove_sensitivity`, which take the responses straight from the document.
+`write` gives that text without the networks, stations and channels that are not in the inventory. Everything the file says is kept, also what ObsPy has no place for (comments, the schema version, the digits of numbers, elements of other namespaces), and elements out of the order of the FDSN schema are put into it. ObsPy reads from this file the inventory it reads from the original. A station or channel table is written with the elements ObsPy writes.
 
-**Writing StationXML.** An inventory read from StationXML, or a `select`ion of it, is written by seis as the text of the file it was read from, without the networks, stations and channels that are not in it. Everything the file says is kept, also what ObsPy has no place for (comments, the schema version, the digits of numbers), and elements out of the order of the FDSN schema are put into it. ObsPy reads from this file the inventory it reads from the original. A station or channel table is written by seis, with the elements ObsPy writes.
-
-ObsPy writes an inventory once its networks were used (iterating, indexing, comparing, `plot`), or a channel in it was handed out by `get_response`, because they may have been changed; it also writes every other format, and StationXML with options such as `level` or `validate`. ObsPy's StationXML is not a copy of the file: it leaves out the gains and decimations of polynomial stages, elements and attributes of other namespaces inside sites, equipment, comments and stages, elements ObsPy does not read (such as `StorageFormat`) and XML comments, and its schema version is always 1.2. For some files, ObsPy does not read an equal inventory from it. To keep everything, write before using the networks, or write a newly read inventory: `seis.read_inventory(path).select(...).write(...)`.
-
-**Changing a lazy inventory.** Channels and responses handed out (by `get_response`, `select(...)[0][0][0]` and the like) are shared by the inventory and every selection of it, as ObsPy's `select` shares them, and every lookup and `remove_response` uses them as they are: change a channel's code, epoch or response and the inventory sees the change. Network and station objects are made per inventory: `select` makes new ones, as ObsPy's makes shallow copies, but ObsPy's copies share their parts (a station's `Site`, comments, equipment), so changing `sub[0][0].site.name` in a selection changes the inventory it was selected from in ObsPy and not in seis. Once an inventory has built its networks, they are the inventory, exactly as in ObsPy. Objects are built under a lock, so threads using one inventory share them.
+seis reads FDSN StationXML 1.0 to 1.2. It checks what it keeps (codes, coordinates, epochs, responses), not the rest: an operator without an agency or an e-mail address that is none does not stop it. Other formats, and the few StationXML files it does not support (encodings other than UTF-8, ISO-8859-1 and ASCII, values that are not numbers, poles and zeros without a normalization factor), are read by ObsPy where it is installed; the inventory is then that of the StationXML ObsPy writes, with the gains and decimations of polynomial stages, which ObsPy's writer leaves out.
 
 ## Validation
 
-The tests compare with ObsPy and evalresp, in CI on Linux, macOS and Windows. On every response in ObsPy's test data, for every output, the spectra agree with evalresp within 1e-10 of the response's peak (worst 5e-13); `remove_response` agrees with ObsPy within 1e-9 of the output's largest sample for every water level, pre-filter and taper setting. `remove_sensitivity` and the polynomial paths are the same arithmetic as ObsPy's, to 1e-15 (float32 records stay in float32: 1e-7). A StationXML document is read either as ObsPy reads it or left to ObsPy.
+The tests compare with ObsPy and evalresp, in CI on Linux, macOS and Windows. On every response in ObsPy's test data, for every output, the spectra agree with evalresp within 1e-10 of the response's peak (worst 5e-13); `remove_response` agrees with ObsPy within 1e-9 of the output's largest sample for every water level, pre-filter and taper setting. `remove_sensitivity` is the same arithmetic as ObsPy's, to 1e-15 (float32 records stay in float32: 1e-7). The tables, responses and written files of ObsPy's own StationXML test files, and of generated documents, are those of the inventory ObsPy reads.
 
 ## Differences from ObsPy
 
 - **Analog coefficient stages** are evaluated as `N(s)/D(s)`. evalresp evaluates them as digital filters, and ObsPy refuses those without a denominator.
 - **Response-list phase** is unwrapped before interpolation and wrapped back. ObsPy interpolates the wrapped phase and gets spikes where it jumps by 360°.
-- **Non-motion input units** (counts, volts, pascals, unknown): `output="VEL"` returns the response as it is (like `"DEF"`, and the same numbers as ObsPy), while `"DISP"` and `"ACC"` raise `ValueError`. evalresp treats such input as velocity and integrates or differentiates it.
+- **Non-motion input units** (counts, volts, pascals, unknown): `"DISP"`, `"VEL"` and `"ACC"` of `Response.spectrum` raise `ValueError`, as do `"DISP"` and `"ACC"` of `remove_response`, whose `"VEL"` (the default) then is `"DEF"`. evalresp treats such input as velocity and integrates or differentiates it.
+- **Polynomials** are applied in full. ObsPy takes them for straight lines: it divides the samples by the overall sensitivity (which it calculates, and stores in the inventory, where the file has none; by the stage's own gain if it is the only stage) and adds the first coefficient.
+- **Epochs**: at a time where one epoch ends and another of the same codes starts, only the one that starts counts; where none starts, the one that ends does. Of several channels of the same codes, those count whose station and network are open too. ObsPy takes the first of all.
 - **Spellings of units**: a length is scaled to m, and known for ground motion, however the metadata spells it (`CM/SEC**2`, `NM/(S**2)`, `um/s`). ObsPy scales the common ones (`CM/S`, `MM/S**2`, `NM/SEC`) only: it takes `CM/SEC**2` for m/s², and `um/s` for no motion.
 - **FIR taps summing to zero** are used as given; evalresp divides by their sum.
 - **Singular digital filters**: a pole on the unit circle gives 0 at that frequency where evalresp gives NaN (which ObsPy's water level spreads over the whole trace).
 - **Lenient**: responses whose stage units do not chain, whose stage numbers have gaps, or with a FIR stage without a gain are evaluated; evalresp refuses them. A digital stage with a zero or negative sample rate raises `ValueError`.
-- **No in-place processing**: a new patch or spool is returned, as by every seis method, and the inventory is never modified; `extend`, `+=` and `+` return a new inventory.
+- **No in-place processing**: a new patch or spool is returned, as by every seis method, and an inventory never changes.
 - **Warnings** come as one `seis.warnings.ResponseWarning` per kind and call, listing the traces.
-- **Missing responses**: one `ValueError` names every channel without a response (each once, at the start of its first record); ObsPy stops at the first. The message for one channel is ObsPy's.
+- **Missing responses**: one `ValueError` names every channel without a response (each once, at the start of its first record); ObsPy stops at the first.
 - **Parameters** are checked before any trace is touched: `pre_filt` must be four increasing finite frequencies, `taper_fraction` between 0 and 1, `water_level` finite or `None`.
-- **Reading StationXML** with `UTCDateTime.DEFAULT_PRECISION` other than 6 is left to ObsPy. Objects built after it is changed take the new precision, where ObsPy's were built at reading. ObsPy's warnings and errors come when the file is read, as in ObsPy (the documents ObsPy warns about or refuses are passed to ObsPy). The reader checks well-formedness as lxml does, but it is not a validating XML parser: the few documents lxml refuses for non-ASCII characters it does not allow in names or text nodes over 10 MB are read, and lxml's error is raised when the ObsPy objects of the part concerned are built.
+- **Well-formedness** is checked as lxml does, but the reader is not a validating XML parser: the few documents lxml refuses for non-ASCII characters it does not allow in names or text nodes over 10 MB are read.
 
-`response_spectrum(legacy_obspy=True)` runs ObsPy's own code and reproduces it exactly. The full lists, with tests and tolerances, are in the PORTING.md of [responses](https://github.com/seisbrain/seis/blob/main/crates/seis-response/PORTING.md) and of [the StationXML reader](https://github.com/seisbrain/seis/blob/main/crates/seis-stationxml/PORTING.md).
+The full lists, with tests and tolerances, are in the PORTING.md of [responses](https://github.com/seisbrain/seis/blob/main/crates/seis-response/PORTING.md) and of [the StationXML reader](https://github.com/seisbrain/seis/blob/main/crates/seis-stationxml/PORTING.md).
 
 ## Performance
 
@@ -102,21 +102,18 @@ Wall clock, seconds; "first removal" is reading and then `remove_response` of on
 
 | 85 MB synthetic file | ObsPy | seis, 1 thread | seis, all threads | speedup |
 |---|---:|---:|---:|---:|
-| read | 4.27 | 0.361 | 0.197 | 22x |
-| first removal | 4.42 | 0.339 | 0.176 | 25x |
-| `select(station="S00*")` | 0.0011 | 0.00089 | 0.00088 | 1.3x |
-| 100 `get_response` | 0.0019 | 0.00079 | 0.00079 | 2.4x |
-| pickle and unpickle | 11.7 | 0.34 | 0.175 | 67x |
-| `deepcopy` | 7.15 | 0.000012 | 0.000012 | 600000x |
-| memory (MB) | 699 | 104 | 106 | 6.7x |
+| read | 5.20 | 0.420 | 0.264 | 20x |
+| first removal | 4.95 | 0.443 | 0.255 | 19x |
+| pickle and unpickle | 14.4 | 0.67 | 0.53 | 27x |
+| memory (MB) | 699 | 118 | 133 | 5.3x |
 
-| ObsPy's bundled files | size (MB) | read | first removal | `deepcopy` | memory (MB) |
-|---|---:|---:|---:|---:|---:|
-| `IM_IL31__BHZ.xml` | 0.47 | 0.030 / 0.0034 | 0.036 / 0.013 | 0.023 / 0.000012 | 11 / 2.2 |
-| `Modified_IRIS_response_level_station.xml` | 0.31 | 0.029 / 0.0021 | 0.035 / 0.0032 | 0.016 / 0.000012 | 8.6 / 2.1 |
-| `BW_GR_misc.xml` | 0.26 | 0.019 / 0.0013 | 0.028 / 0.0030 | 0.009 / 0.000011 | 7.0 / 2.0 |
+| ObsPy's bundled files | size (MB) | read | first removal | memory (MB) |
+|---|---:|---:|---:|---:|
+| `IM_IL31__BHZ.xml` | 0.47 | 0.037 / 0.0062 | 0.044 / 0.019 | 11 / 10 |
+| `Modified_IRIS_response_level_station.xml` | 0.31 | 0.032 / 0.0047 | 0.039 / 0.0083 | 8.0 / 10 |
+| `BW_GR_misc.xml` | 0.26 | 0.020 / 0.0040 | 0.030 / 0.0089 | 6.5 / 11 |
 
-(ObsPy / seis.) Copies and pickles carry the document, not ObsPy's objects: a pickle is the size of the file, larger than ObsPy's (45 MB) for the synthetic file. On small files, `select` and `get_response` take a few microseconds more than ObsPy's, the fixed cost of the lookup in Rust.
+(ObsPy / seis.) About 3 ms of each reading are for the tables `stations` and `channels`. A `select` takes 1 to 3 ms and a `get_response` 0.2 ms whatever the size of the file; ObsPy's take microseconds on small files. `remove_response` looks up all the channels of a patch or spool in one go. A pickle is the file itself: for the synthetic one 85 MB, ObsPy's 45 MB.
 
 ## Licence and attribution
 
@@ -124,7 +121,7 @@ ObsPy is Copyright The ObsPy Development Team, LGPL-3.0; the response-list splin
 
 ## Limits
 
-- Only FDSN StationXML is read in Rust; other formats are ObsPy's.
-- Masked or complex data and `plot=True` run ObsPy's code.
+- seis reads FDSN StationXML only; other formats need ObsPy.
+- A response with a second polynomial stage is refused.
 
 ## References

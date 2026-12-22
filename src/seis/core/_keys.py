@@ -109,10 +109,12 @@ def is_event(obj) -> bool:
     return is_obspy(obj, "Event") or is_pydantic(obj, "Event")
 
 
-def is_inventory(obj) -> bool:
-    """Whether ``obj`` is an ObsPy Inventory (seis's is one too). Does not
-    import ObsPy."""
-    return _of_schema(obj, "obspy.core.inventory", ("Inventory",))
+def is_inventory(obj, *names: str) -> bool:
+    """
+    Whether ``obj`` is an ObsPy Inventory, or one of ObsPy's inventory classes
+    ``names``. Does not import ObsPy.
+    """
+    return _of_schema(obj, "obspy.core.inventory", names or ("Inventory",))
 
 
 __all__ = [

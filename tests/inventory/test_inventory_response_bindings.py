@@ -23,14 +23,13 @@ from inventory_helpers import (
     polynomial,
     pz,
     response,
+    response_columns,
     response_list,
     seismometer,
 )
 from obspy.core.inventory import Response
 from shared import run_with_threads
 
-from seis.inventory import evalresp_frequencies
-from seis.inventory._compile import compile_responses
 from seis.test import assert_runs_on_seis_pool
 
 DTYPES = ("float64", "float32", "int64", "int32", "int16")
@@ -46,7 +45,7 @@ def moved(a: np.ndarray) -> bool:
 
 
 def columns(n: int = 2) -> dict:
-    return compile_responses([seismometer(1500.0 + i) for i in range(n)])
+    return response_columns([seismometer(1500.0 + i) for i in range(n)])
 
 
 def data(n: int = 3, length: int = 2000, dtype: str = "float64") -> list:
@@ -81,7 +80,7 @@ def test_inputs_reach_rust_without_copies(dtype):
 
 
 def test_spectra_read_the_frequencies_in_place():
-    f = evalresp_frequencies(0.01, 4000)
+    f = np.linspace(0.0, 50.0, 2001)
     out = rs.response_spectra(columns(), f, _debug_input_addresses=True)
     assert out["_input_addresses"] == [address(f)]
     for key in (
@@ -226,14 +225,17 @@ def test_bad_traces():
 
 def test_a_kept_removal():
     """The same results in any order, again and again, the same errors before
-    any sample, and the same diagnostics."""
-    cols = compile_responses([seismometer(), response([pz(1)], 1.0)])
-    index, delta = np.array([0, 1, 1], np.int64), np.full(3, 0.005)
+    any sample, and the same diagnostics, also of several sets of responses."""
+    barometer = response([polynomial(1, (3.0, 0.5))])
+    sets = [seismometer(), barometer], [response([pz(1)], 1.0)]
+    cols = response_columns([*sets[0], *sets[1]])
+    parts = list(map(response_columns, sets))
+    index, delta = np.array([0, 1, 2], np.int64), np.full(3, 0.005)
     xs = data(3)
     npts = [len(x) for x in xs]
     for kw in ({}, {"output": "DEF"}, {"end_stage": 1, "pre_filt": [1.0, 2, 30, 40]}):
         done = rs.remove_response_arrays(xs, cols, index, delta, **kw)
-        kept = rs.Removal(npts, cols, index, delta, **kw)
+        kept = rs.Removal(npts, parts, index, delta, **kw)
         assert kept.report.keys() == done.keys() - {"arrays"}
         for name, values in kept.report.items():
             np.testing.assert_array_equal(values, done[name])
@@ -244,23 +246,24 @@ def test_a_kept_removal():
         for first, arrays in ((0, [xs[0][1:]]), (3, xs[:1]), (2, xs[1:]), (9, xs)):
             with pytest.raises(ValueError, match="another length than was stated"):
                 kept.process(first, arrays)
-    for wrong, kw in (
-        ((npts, cols, index[:1], delta), {}),
-        ((npts, cols, index, np.zeros(3)), {"names": ["a", "b", "c"]}),
-        (([5, 0, 5], cols, index, delta), {}),
-        ((npts, cols, index, delta), {"start_stage": 2}),
-        ((npts, cols, index, delta), {"taper_fraction": 2.0}),
+    for lengths, wrong, kw in (
+        (npts, (index[:1], delta), {}),
+        (npts, (index + 1, delta), {}),
+        (npts, (index, np.zeros(3)), {"names": ["a", "b", "c"]}),
+        ([5, 0, 5], (index, delta), {}),
+        (npts, (index, delta), {"start_stage": 2}),
+        (npts, (index, delta), {"taper_fraction": 2.0}),
     ):
-        arrays = [np.zeros(n) for n in wrong[0]]
+        arrays = [np.zeros(n) for n in lengths]
         with pytest.raises(ValueError) as done:
-            rs.remove_response_arrays(arrays, *wrong[1:], **kw)
+            rs.remove_response_arrays(arrays, cols, *wrong, **kw)
         with pytest.raises(ValueError) as found:
-            rs.Removal(*wrong, **kw)
+            rs.Removal(lengths, parts, *wrong, **kw)
         assert str(found.value) == str(done.value)
 
 
 def test_errors_name_the_response():
-    cols = compile_responses([seismometer(), response([pz(1)], 1.0)])
+    cols = response_columns([seismometer(), response([pz(1)], 1.0)])
     with pytest.raises(ValueError, match=r"^second: no stages"):
         rs.response_spectra(cols, np.ones(2), start_stage=2, names=["first", "second"])
     with pytest.raises(ValueError, match=r"^response 1: no stages"):
@@ -366,7 +369,7 @@ FLOAT_COLUMNS = (
 def fuzz_case(d: Draws, outcomes: Counter):
     responses = [fuzz_response(d) for _ in range(d.integer(0, 3))]
     try:
-        cols = compile_responses(responses)
+        cols = response_columns(responses)
     except ValueError:
         outcomes["compile"] += 1
         return
@@ -388,7 +391,7 @@ def fuzz_case(d: Draws, outcomes: Counter):
             [d.choice([d.float(), 1.0, 10.0]) for _ in range(d.integer(0, 30))]
         )
         if d.integer(0, 1):
-            f = evalresp_frequencies(d.choice([0.01, 0.005, 1.0]), d.integer(0, 3000))
+            f = np.fft.rfftfreq(2 * d.integer(1, 1500), d.choice([0.01, 0.005, 1.0]))
 
         def call():
             return rs.response_spectra(cols, f, output=output, **stages)
@@ -453,13 +456,6 @@ def test_fuzz_inputs_reach_the_success_path():
     assert outcomes["spectra"] >= 150 and outcomes["remove"] >= 150
 
 
-def test_compile_rejects_partial_decimations():
-    st_ = fir(2)
-    st_.decimation_factor = None
-    with pytest.raises(ValueError, match="response 0: If a decimation is given"):
-        compile_responses([response([pz(1), st_], 1.0)])
-
-
 # --------------------------------------------------------------------------
 # threads
 # --------------------------------------------------------------------------
@@ -468,14 +464,14 @@ SCRIPT = """
 import pickle, sys, warnings
 import numpy as np
 warnings.simplefilter("ignore")
-from inventory_helpers import seismometer, response, response_list, gain
-from seis.inventory import response_spectrum, evalresp_frequencies
+from inventory_helpers import (
+    gain, response, response_columns, response_list, seismometer
+)
 import seis._seis.response as rs
-from seis.inventory._compile import compile_responses
 responses = [seismometer(1500.0 + i, fir_taps=64 + 50 * (i % 3)) for i in range(12)]
 responses.append(response([response_list(1), gain(2)], None))
-out = [response_spectrum(responses, evalresp_frequencies(0.005, 30000))]
-cols = compile_responses(responses)
+cols = response_columns(responses)
+out = [rs.response_spectra(cols, np.linspace(0.0, 100.0, 15001))["spectra"]]
 rng = np.random.default_rng(1)
 xs = [rng.standard_normal(500 + 997 * (i % 7)) for i in range(60)]
 index = np.arange(60, dtype=np.int64) % len(responses)
@@ -501,10 +497,11 @@ def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         f"import sys\nsys.path[:0] = [{os.path.dirname(here)!r}, {here!r}]\n"
         "import numpy as np\n"
-        "from inventory_helpers import seismometer, stream_like\n"
+        "from inventory_helpers import response_columns, seismometer, stream_like\n"
         "import seis\n"
-        "from seis.inventory import response_spectrum, evalresp_frequencies\n"
-        "response_spectrum([seismometer()] * 8, evalresp_frequencies(0.005, 100000))\n"
+        "import seis._seis.response as rs\n"
+        "cols = response_columns([seismometer()] * 8)\n"
+        "rs.response_spectra(cols, np.linspace(0.0, 100.0, 50001))\n"
         "st, inv = stream_like(40)\n"
         "seis.spool(st).remove_response(inv)\n",
         threads=3,

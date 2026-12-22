@@ -19,7 +19,6 @@ import seis.waveform as wf
 from seis import greens
 from seis.core import geo
 from seis.greens import wholespace
-from seis.inventory._model import Inventory as Model
 from seis.warnings import ChannelSkippedWarning
 
 T0 = obspy.UTCDateTime("2024-01-01")
@@ -199,7 +198,7 @@ class TestOrientations:
             }
         )
         same(wf.rotate(traces, "->ZNE", inventory=table), expected, rtol=1e-9)
-        model = Model.from_table(table)
+        model = seis.Inventory.from_table(table)
         same(wf.rotate(traces, "->ZNE", inventory=model), expected, rtol=1e-9)
 
     @given(

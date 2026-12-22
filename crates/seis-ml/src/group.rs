@@ -1,5 +1,5 @@
 //! SeisBench's ``GroupingHelper`` with ``grouping="instrument"``: the
-//! traces of each instrument (``NET.STA.LOC``) are aligned to the sample
+//! traces of each instrument ([`TraceId::instrument`]) are aligned to the sample
 //! grid, the times some component covers are split into intervals,
 //! intervals shorter than a window are merged or dropped by SeisBench's
 //! greedy rule, and each interval becomes one [`Stretch`]: an array, and
@@ -397,47 +397,96 @@ fn round_py2(x: f64) -> f64 {
     }
 }
 
-/// SeisBench's ``stream_slice``: the samples of each trace nearest to
-/// `t0..t1`, the times first snapped to the samples of the first trace.
-/// Traces left with fewer than two samples at the start are skipped.
-pub fn stream_slice(traces: &[Span], t0: i64, t1: i64) -> Result<Vec<Sliced>> {
-    let Some(first) = traces.first() else {
-        return Err(MlError::input("Stream is empty and cannot be sliced."));
-    };
-    if key(t0) >= key(t1) {
-        return Err(MlError::input("starttime must be earlier than endtime."));
-    }
-    let (fsr, fdelta) = (first.sampling_rate, time::delta(first.sampling_rate));
-    let start = time::add(
-        first.start,
-        round_py2(time::sub(t0, first.start) * fsr) * fdelta,
-    )?;
-    let fend = first.end()?;
-    let end = time::add(fend, round_py2(time::sub(t1, fend) * fsr) * fdelta)?;
-    let mut out = Vec::new();
-    for (trace, t) in traces.iter().enumerate() {
-        let sr = t.sampling_rate;
-        let npts = t.npts as i64;
-        let s0 = (round_py2(time::sub(start, t.start) * sr) as i64).max(0);
-        if s0 >= npts - 1 {
-            continue;
+/// The traces of an instrument, to be cut to one interval after the other
+/// without a look at all of them.
+#[derive(Debug)]
+pub struct Slicer<'a> {
+    traces: &'a [Span],
+    /// Those of each id by start: the position, the start and the last end so
+    /// far (ns), a sample wider than they are.
+    by_start: Vec<Vec<(usize, i64, i64)>>,
+}
+
+impl<'a> Slicer<'a> {
+    pub fn new(traces: &'a [Span]) -> Result<Self> {
+        let mut of: HashMap<usize, usize> = HashMap::new();
+        let mut by_start: Vec<Vec<(usize, i64, i64)>> = Vec::new();
+        for (i, t) in traces.iter().enumerate() {
+            let k = *of.entry(t.id).or_insert(by_start.len());
+            if k == by_start.len() {
+                by_start.push(Vec::new());
+            }
+            let sample = (1e9 * time::delta(t.sampling_rate)).ceil() as i64;
+            let (start, end) = (t.start, t.end()?);
+            by_start[k].push((i, start.saturating_sub(sample), end.saturating_add(sample)));
         }
-        let slice_start = time::add(t.start, s0 as f64 * time::delta(sr))?;
-        let s1 = (round_py2(time::sub(end, slice_start) * sr) as i64 + s0 + 1).min(npts);
-        if s1 - s0 <= 0 {
-            continue;
+        for traces in &mut by_start {
+            traces.sort_by_key(|t| t.1);
+            let mut last = i64::MIN;
+            for (_, _, end) in traces {
+                last = last.max(*end);
+                *end = last;
+            }
         }
-        out.push(Sliced {
-            trace,
-            first: s0 as usize,
-            span: Span {
-                start: slice_start,
-                npts: (s1 - s0) as usize,
-                ..*t
-            },
-        });
+        Ok(Self { traces, by_start })
     }
-    Ok(out)
+
+    /// The positions of the traces that may have samples in `t0..t1`, and some
+    /// that do not, in order.
+    fn within(&self, t0: i64, t1: i64) -> Vec<usize> {
+        let of = |traces: &Vec<(usize, i64, i64)>| {
+            let from = traces.partition_point(|t| t.2 < t0);
+            let to = traces.partition_point(|t| t.1 <= t1).max(from);
+            traces[from..to].iter().map(|t| t.0).collect::<Vec<_>>()
+        };
+        let mut out: Vec<usize> = self.by_start.iter().flat_map(of).collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// SeisBench's ``stream_slice``: the samples of each trace nearest to
+    /// `t0..t1`, the times first snapped to the samples of the first trace.
+    /// Traces left with fewer than two samples at the start are skipped.
+    pub fn slice(&self, t0: i64, t1: i64) -> Result<Vec<Sliced>> {
+        let Some(first) = self.traces.first() else {
+            return Err(MlError::input("Stream is empty and cannot be sliced."));
+        };
+        if key(t0) >= key(t1) {
+            return Err(MlError::input("starttime must be earlier than endtime."));
+        }
+        let (fsr, fdelta) = (first.sampling_rate, time::delta(first.sampling_rate));
+        let start = time::add(
+            first.start,
+            round_py2(time::sub(t0, first.start) * fsr) * fdelta,
+        )?;
+        let fend = first.end()?;
+        let end = time::add(fend, round_py2(time::sub(t1, fend) * fsr) * fdelta)?;
+        let mut out = Vec::new();
+        for trace in self.within(start, end) {
+            let t = &self.traces[trace];
+            let sr = t.sampling_rate;
+            let npts = t.npts as i64;
+            let s0 = (round_py2(time::sub(start, t.start) * sr) as i64).max(0);
+            if s0 >= npts - 1 {
+                continue;
+            }
+            let slice_start = time::add(t.start, s0 as f64 * time::delta(sr))?;
+            let s1 = (round_py2(time::sub(end, slice_start) * sr) as i64 + s0 + 1).min(npts);
+            if s1 - s0 <= 0 {
+                continue;
+            }
+            out.push(Sliced {
+                trace,
+                first: s0 as usize,
+                span: Span {
+                    start: slice_start,
+                    npts: (s1 - s0) as usize,
+                    ..*t
+                },
+            });
+        }
+        Ok(out)
+    }
 }
 
 /// Samples of a trace in a [`Stretch`].
@@ -549,8 +598,9 @@ pub fn stretches(
             continue;
         };
         notes.short_fragments |= cov.merge_short(min_len)?;
+        let slicer = Slicer::new(&aligned)?;
         for iv in cov.intervals()? {
-            let cut = stream_slice(&aligned, iv.t0, iv.t1)?;
+            let cut = slicer.slice(iv.t0, iv.t1)?;
             let Some(mut s) = stretch(&cut, ids, &comp)? else {
                 continue;
             };
@@ -622,7 +672,7 @@ mod tests {
         let ids = ids();
         let t = [tr(0, 0, 3), tr(1, 0, 3), tr(2, 0, 3)];
         let comp = comp_dict("ZNE", true);
-        assert_eq!(both_horizontals(&t, &ids, &comp, true), ["XX.A."]);
+        assert_eq!(both_horizontals(&t, &ids, &comp, true), ["XX.A..HH"]);
         assert!(both_horizontals(&t[..2], &ids, &comp, true).is_empty());
         assert!(both_horizontals(&t, &ids, &comp, false).is_empty());
     }
@@ -724,7 +774,8 @@ mod tests {
     #[test]
     fn slices_like_seisbench() {
         let t = [tr(0, 0, 100), tr(1, 10 * S, 5), tr(3, 50 * S, 100)];
-        let s = stream_slice(&t, 12 * S + 400_000_000, 60 * S).unwrap();
+        let of = Slicer::new(&t).unwrap();
+        let s = of.slice(12 * S + 400_000_000, 60 * S).unwrap();
         let got: Vec<(usize, i64, usize)> = s
             .iter()
             .map(|s| (s.span.id, s.span.start, s.span.npts))
@@ -732,11 +783,32 @@ mod tests {
         assert_eq!(got, [(0, 12 * S, 49), (1, 12 * S, 3), (3, 50 * S, 11)]);
         let first: Vec<(usize, usize)> = s.iter().map(|s| (s.trace, s.first)).collect();
         assert_eq!(first, [(0, 12), (1, 2), (2, 0)]);
-        assert!(stream_slice(&t, 5 * S, 5 * S).is_err());
-        assert!(stream_slice(&[], 0, S).is_err());
+        assert!(of.slice(5 * S, 5 * S).is_err());
+        assert!(Slicer::new(&[]).unwrap().slice(0, S).is_err());
         // A trace whose start index is its last sample is skipped.
-        let s = stream_slice(&t, 14 * S, 20 * S).unwrap();
+        let s = of.slice(14 * S, 20 * S).unwrap();
         assert!(s.iter().all(|s| s.span.id != 1));
+    }
+
+    #[test]
+    fn only_traces_within_are_sliced() {
+        // Ten of 5 s, the last first, and one of 43 s in another channel.
+        let mut t: Vec<Span> = (0..10).map(|k| tr(0, (9 - k) * 10 * S, 5)).collect();
+        t.push(tr(1, 20 * S + 300_000_000, 43));
+        let of = Slicer::new(&t).unwrap();
+        assert_eq!(of.within(41 * S, 52 * S), [4, 5, 10]);
+        assert_eq!(of.within(66 * S, 68 * S), [] as [usize; 0]);
+        let all = Slicer {
+            traces: &t,
+            by_start: vec![(0..t.len()).map(|k| (k, i64::MIN, i64::MAX)).collect()],
+        };
+        let quarter = |k: i64| k * S / 4;
+        for a in -8..400 {
+            for b in [1, 2, 5, 21, 60, 200] {
+                let (t0, t1) = (quarter(a), quarter(a + b));
+                assert_eq!(of.slice(t0, t1).unwrap(), all.slice(t0, t1).unwrap());
+            }
+        }
     }
 
     #[test]

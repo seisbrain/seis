@@ -72,8 +72,8 @@ class MissingStationWarning(SkippedWarning):
 
 class MissingWaveformWarning(SkippedWarning):
     """
-    Data left out for lack of usable waveforms: no trace of a station or
-    channel, a window outside its trace, missing components, traces of
+    Data left out for lack of usable waveforms: no record of a station or
+    channel, a window outside its record, missing components, records of
     different sampling rates, or samples that are not finite.
     """
 
@@ -115,7 +115,8 @@ class ModelDataSkippedWarning(SkippedWarning):
     """
     Parts of the waveforms that a picking model (`seis.pick.model_pick()`) does
     not annotate: fragments shorter than its window or misaligned, and
-    overlapping traces of one channel that disagree.
+    overlapping traces of one channel that disagree (by channel, with the
+    seconds that are missing).
     """
 
 
@@ -130,11 +131,14 @@ class StationSkippedWarning(SkippedWarning):
 class ChannelSkippedWarning(SkippedWarning):
     """
     Channels left out: those without a channel code by `seis.pick.trigger()`,
-    `filterpicker()` and `baer()`, which pick by component, the last letter
-    of the code; by `seis.waveform.rotate()` those without the other
-    components at the same times, or without an orientation; and by
-    `seis.spool()`, so by every function of an ObsPy stream, log channels
-    (text, or a sampling rate of 0 Hz).
+    `filterpicker()`, `baer()` and `model_pick()`, which pick by component, the
+    last letter of the code; by `model_pick()` also those sampled at 2 Hz or
+    less, and all but one instrument where a station has several at the same
+    time (the first named where it can, with the seconds in which none is
+    picked); by `seis.waveform.rotate()` those without the other components at
+    the same times, or without an orientation; and by `seis.spool()`, so by
+    every function of an ObsPy stream, log channels (text, or a sampling rate
+    of 0 Hz).
     """
 
 
@@ -346,7 +350,8 @@ class ModelComponentsWarning(QualityWarning):
     """
     Stations with both 1 and N (or 2 and E) components, which a picking
     model takes as one instrument. Select one, or pass
-    ``flexible_horizontal_components=False``.
+    ``flexible_horizontal_components=False``. Or stations with several
+    instruments at the same time, which a SeisBench model takes as one.
     """
 
 

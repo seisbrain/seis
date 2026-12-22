@@ -64,8 +64,12 @@ def time_seis(repeat: int) -> dict:
 
     out = {}
     for name, (n, npts) in WORKLOADS.items():
-        inv, st = make_inventory(n), seis.spool(make_stream(n, npts))
-        out[name] = best(lambda _, s=st, i=inv: s.remove_response(i, **KWARGS), repeat)
+        inv = seis.Inventory.from_obspy(make_inventory(n))
+        st = seis.spool(make_stream(n, npts))
+        # (the steps of a spool wait until its samples are used)
+        out[name] = best(
+            lambda _, s=st, i=inv: s.remove_response(i, **KWARGS).load(), repeat
+        )
     return out
 
 

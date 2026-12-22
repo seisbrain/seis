@@ -1,5 +1,5 @@
 """
-Station tables from ObsPy inventories or DataFrames, and the one rule that
+Station tables from inventories or DataFrames, and the one rule that
 finds the receiver of a pick.
 
 Receivers. A pick's channel (network, station, location and channel
@@ -47,7 +47,9 @@ from seis.core.times import _checked_ns, _scalar_ns
 from seis.warnings import StationPositionWarning
 
 if TYPE_CHECKING:
-    from obspy import Inventory
+    import obspy
+
+    from seis.inventory import Inventory
 
 #: Columns of a channel table. Elevation and depth are in meters; depth is
 #: the burial depth of the sensor below the surface, as in StationXML.
@@ -70,7 +72,7 @@ CHANNEL_COLUMNS = [
 #: elevation) are at one position.
 POSITION_TOLERANCE = 1.0
 
-type StationsLike = Inventory | pd.DataFrame
+type StationsLike = Inventory | obspy.Inventory | pd.DataFrame
 
 _CODES = ["network", "station", "location", "channel"]
 _EPOCH = ["start_date", "end_date"]
@@ -86,8 +88,8 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
 
     Parameters
     ----------
-    stations : obspy.Inventory or pandas.DataFrame
-        An ObsPy Inventory or a DataFrame with network, station, latitude,
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
+        An Inventory (seis's or ObsPy's) or a DataFrame with network, station, latitude,
         longitude and elevation (m) columns, and optionally location,
         channel, depth, start_date and end_date. Inventory stations without
         channels contribute one row with empty location and channel codes.
@@ -159,7 +161,7 @@ def _all_rows(stations: StationsLike) -> pd.DataFrame:
                 df[col] = None
         df = df[CHANNEL_COLUMNS]
     else:
-        raise TypeError("stations must be an obspy Inventory or a pandas DataFrame")
+        raise TypeError("stations must be an Inventory or a pandas DataFrame")
     for col in _CODES:
         df[col] = df[col].astype(object).where(df[col].notna(), "").astype(str)
     for col in ("latitude", "longitude", "elevation"):
@@ -401,7 +403,7 @@ def station_table(stations: StationsLike) -> pd.DataFrame:
 
     Parameters
     ----------
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Anything `channel_table()` accepts.
 
     Returns
@@ -448,7 +450,7 @@ class StationLookup:
 
     Parameters
     ----------
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Anything `channel_table()` accepts.
     """
 

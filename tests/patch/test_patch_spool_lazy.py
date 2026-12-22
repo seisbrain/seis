@@ -15,6 +15,7 @@ import seis
 import seis.warnings as sw
 from seis import pick
 from seis._patch import _response, _write
+from seis.core import _lanes
 
 
 def whole(patch) -> dict:
@@ -55,7 +56,7 @@ class TestBackend:
 
     def test_numpy_computes_at_the_call(self, folder):
         spool = files(folder).set_backend("numpy")
-        inventory = seis.read_inventory()
+        inventory = obspy.read_inventory()
         response = seis.Spool([seis.Patch.from_obspy(obspy.read())])
         for made in (
             spool.demean(),
@@ -176,13 +177,57 @@ class TestWaiting:
         )
         assert len(lazy) and lazy.equals(held)
 
+    def test_what_is_read_in_parts_is_computed_once(self, monkeypatch):
+        """A step makes a whole patch, of which functions of seis may read one
+        part after the other. Two patches are not held for each other."""
+        runs, removed = [], _response._removed
+
+        def counted(*args, **kwargs):
+            runs.append(1)
+            return removed(*args, **kwargs)
+
+        monkeypatch.setattr(_response, "_removed", counted)
+        monkeypatch.setattr(_lanes, "PART", 3000)
+        monkeypatch.setattr(_lanes, "PART_LANES", 1)
+        # (3 channels of 3000 samples each)
+        spool = seis.Spool(seis.Patch.from_obspy(obspy.read()) for _ in range(2))
+        spool = spool.remove_response(obspy.read_inventory())
+        data = np.concatenate([patch.data for patch in spool.load()])
+
+        def once(read):
+            runs.clear()
+            for lane, first, samples in read(_lanes.lanes(spool)):
+                part = data[lane, first : first + len(samples)]
+                np.testing.assert_array_equal(samples, part)
+            assert len(runs) == 2
+
+        def pieces(lanes):
+            for lane in (1, 3):
+                for first in (0, 1000, 2000):
+                    yield lane, first, lanes.read([lane], [first], [1000])[0]
+
+        def parts(lanes):
+            for first, part in lanes.parts():
+                assert len(part) == 1 and len(part._computed) <= 1
+                yield first, 0, part.data[0]
+            assert not lanes._computed
+
+        def cut(lanes):
+            wanted = [_lanes.Piece(k, i, 500) for k in (0, 4) for i in (0, 700, 1400)]
+            made = lanes.pieces(wanted)
+            for piece, patch in zip(wanted, made, strict=True):
+                yield piece.lane, piece.first, np.ravel(patch.data)
+
+        for read in (pieces, parts, cut):
+            once(read)
+
 
 class TestResponse:
     def test_it_waits(self):
         """The responses are found at the call, where the warnings are."""
         spool = seis.Spool(seis.Patch.from_obspy(trace) for trace in obspy.read())
         with pytest.warns(sw.ResponseWarning):
-            out = spool.remove_response(seis.read_inventory(), end_stage=1)
+            out = spool.remove_response(obspy.read_inventory(), end_stage=1)
         assert all(waits(patch) for patch in out)
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -192,7 +237,7 @@ class TestResponse:
     def test_the_sensitivity_waits(self):
         """In the type that the call states: float32 stays, whole numbers
         become float64."""
-        st, inventory = obspy.read(), seis.read_inventory()
+        st, inventory = obspy.read(), obspy.read_inventory()
         for dtype, made in (("f4", np.float32), ("i4", np.float64)):
             patch = seis.Patch.from_obspy(st)
             patch = patch.update(data=(patch.data * 100).astype(dtype))
@@ -240,7 +285,7 @@ class TestResponse:
 
     def test_its_error_names_the_patch(self, monkeypatch):
         spool = seis.Spool([seis.Patch.from_obspy(obspy.read())])
-        out = spool.remove_response(seis.read_inventory()).demean()
+        out = spool.remove_response(obspy.read_inventory()).demean()
 
         def fails(*args, **kwargs):
             raise MemoryError("no room")
@@ -255,7 +300,7 @@ class TestResponse:
             out.load()
         now = spool.set_backend("numpy")
         with pytest.raises(MemoryError, match=r"^no room$"):
-            now.remove_response(seis.read_inventory())
+            now.remove_response(obspy.read_inventory())
 
     def test_many_at_once(self):
         """Long enough for the threads, of the spool and of the channels."""
@@ -267,7 +312,7 @@ class TestResponse:
         patches = [
             seis.Patch(rng.normal(size=(3, n)), coords, like.dims) for _ in range(40)
         ]
-        inventory = seis.read_inventory()
+        inventory = obspy.read_inventory()
         held = seis.Spool(patches).remove_response(inventory).load()
         for a, b in zip(held, patches, strict=True):
             alone = b.remove_response(inventory)

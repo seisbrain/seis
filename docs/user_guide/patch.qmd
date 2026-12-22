@@ -4,7 +4,7 @@ title: "Work with patches"
 
 A `seis.Patch` is an array of samples whose dimensions have names and labels: a trace, a network over one time window, or a distributed acoustic sensing (DAS) recording. A `seis.Spool` holds many of them, from files or memory. Both have the names and the behaviour of [DASCore](https://dascore.org)'s `Patch` and spool, and run in Rust without DASCore or ObsPy. [Process waveforms](waveform.qmd) is the short way through them for seismic records, with a table of ObsPy's methods.
 
-A patch can hold several stations and channels, one row each: where the records of several stations of a network have one location and channel code and the same times, `seis.spool` puts them into one patch. So go through all its channels, and never take the first one for the patch.
+A patch can hold several stations and channels, one row each: where the records of several stations of a network have one location and channel code and the same times, `seis.spool` puts them into one patch. So go through all its channels, and never take the first one for the patch. Records downloaded from a data centre usually give a patch for each channel, since they seldom start and end at exactly the same times. seis finds a channel by its codes, whichever patch it is in. For one array of them all, take them to common times with `interpolate(time=times)`, within the span that every record covers, and make a patch of the rows with `seis.Patch.from_timeseries`.
 
 ## Make a patch
 
@@ -155,7 +155,7 @@ Each channel's response is found in the inventory by its codes, at the start of 
 ```{python}
 recorded = seis.Patch.from_obspy(obspy.read())
 velocity = recorded.remove_response(
-    seis.read_inventory(), output="VEL", pre_filt=(0.05, 0.1, 30, 35)
+    obspy.read_inventory(), output="VEL", pre_filt=(0.05, 0.1, 30, 35)
 )
 velocity
 ```

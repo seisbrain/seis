@@ -529,7 +529,7 @@ def located_picks(tables, stations: StationsLike, *, phases=("P", "S")) -> Locat
     ----------
     tables : seis.core.tables.EventTables
         The event tables (`seis.core.tables.to_tables()` of a catalog).
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Anything `seis.core.stations.channel_table()` reads.
     phases : tuple of str, default ("P", "S")
         The phase kinds of the picks to keep (`phase_picks()`).
@@ -649,7 +649,7 @@ def missing_stations(rows: pd.DataFrame, stations: StationsLike) -> list[str]:
     rows : pandas.DataFrame
         Rows with ``network``, ``station``, ``location`` and ``channel``
         columns, and optionally ``time``, e.g. a pick table.
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Anything `seis.core.stations` reads: an inventory, or a station or
         channel table (`seis.core.channel_table()`).
 

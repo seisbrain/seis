@@ -28,7 +28,7 @@ use seis_quakeml::store::{
     Cell, ColKind, Column, ExtraItem, ExtraValue, Store, Table, Time, Warning, columns,
 };
 
-use crate::waveform::{detach_if, pool_threads};
+use crate::common;
 
 /// Documents at least this large are read in parallel.
 const PARALLEL_BYTES: usize = 1 << 22;
@@ -303,10 +303,10 @@ fn read<'py>(
     let bytes = data.as_bytes();
     let parallel = match parallel {
         Some(p) => p,
-        None => bytes.len() >= PARALLEL_BYTES && pool_threads(py)? > 1,
+        None => bytes.len() >= PARALLEL_BYTES && common::pool_threads(py)? > 1,
     };
-    let store =
-        detach_if(py, parallel, || seis_quakeml::read(bytes, parallel))?.map_err(|e| error(&e))?;
+    let store = common::detach_if(py, parallel, || seis_quakeml::read(bytes, parallel))?
+        .map_err(|e| error(&e))?;
     to_py(py, &store)
 }
 

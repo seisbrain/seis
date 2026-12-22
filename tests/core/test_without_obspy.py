@@ -33,8 +33,6 @@ BOUNDARY = {"seis.core._frozen", "seis.core._obspy"}
 UNTIL_MIGRATED = {
     "seis.examples",
     "seis.examples._synthetic",
-    "seis.inventory._compile",
-    "seis.inventory._inventory",
 }
 #: Tools that compare seis with the original programs, ObsPy among them.
 COMPARISONS = ("seis.benchmark", "seis.test.reference")
@@ -279,19 +277,18 @@ def test_station_tables(tmp_path):
 
 
 INVENTORY = """
+import seis
 from seis import core
-from seis.inventory._model import Inventory, read_inventory
 
-inv = read_inventory(sys.argv[1]).select(network="BW", channel="EH?")
+inv = seis.read_inventory(sys.argv[1]).select(network="BW", channel="EH?")
 inv.write(sys.argv[2])
-print(Inventory.from_table(core.channel_table(inv)))
+print(seis.Inventory.from_table(core.channel_table(inv)))
 response = inv.get_response("BW.RJOB..EHZ", "2008-01-01")
 print(abs(response.spectrum([1.0]))[0] / response.sensitivity)
 """
 
 
 def test_inventory(tmp_path):
-    """The inventory that is to replace `seis.Inventory`."""
     example = obspy.read_inventory()
     example.write(tmp_path / "in.xml", format="STATIONXML")
     out = _blocked(INVENTORY, str(tmp_path / "in.xml"), str(tmp_path / "out.xml"))
@@ -313,13 +310,7 @@ from seis import core, io
 with open(sys.argv[1], "rb") as f:
     pickled, quakeml = pickle.load(f)
 tables = io.read_events(quakeml)
-calls = {
-    "events": [lambda: pickle.loads(pickled), lambda: core.to_catalog(tables)],
-    "inventories": [
-        lambda: seis.Inventory,
-        lambda: seis.inventory.response_spectrum([], [1.0]),
-    ],
-}[sys.argv[2]] * 4
+calls = [lambda: pickle.loads(pickled), lambda: core.to_catalog(tables)] * 4
 start, errors = threading.Barrier(len(calls)), []
 
 def run(call):
@@ -339,8 +330,7 @@ assert not errors, errors
 """
 
 
-@pytest.mark.parametrize("what", ["events", "inventories"])
-def test_first_use_from_several_threads(tmp_path, what):
+def test_first_use_from_several_threads(tmp_path):
     """The modules of ObsPy's objects do not import each other in a cycle:
     threads that enter them from either end find them whole."""
     data = quakeml.quakeml_bytes(rich_catalog(1))
@@ -348,4 +338,4 @@ def test_first_use_from_several_threads(tmp_path, what):
     frozen = pickle.dumps(quakeml.read_quakeml(data))
     path.write_bytes(pickle.dumps((frozen, data)))
     for _ in range(3):
-        subprocess.run([sys.executable, "-c", THREADS, str(path), what], check=True)
+        subprocess.run([sys.executable, "-c", THREADS, str(path)], check=True)

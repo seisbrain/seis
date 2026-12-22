@@ -157,11 +157,6 @@ fn error_messages() {
             "invalid StationXML: <Network> without code (at byte 58)",
         ),
         (
-            "a comment in an extension",
-            "{H}<a:b xmlns:a='u'><!-- c --></a:b>{T}",
-            "unsupported StationXML: a comment, processing instruction or element without a namespace in an extension (at byte 58)",
-        ),
-        (
             "the version of XML",
             "<?xml version='1.1'?>{H}{T}",
             "unsupported StationXML: XML version other than 1.0 (at byte 0)",

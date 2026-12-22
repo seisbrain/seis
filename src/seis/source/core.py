@@ -1474,7 +1474,7 @@ def fit_spectra(
     catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
         The events of ``spectra`` (their reference origins give the
         distances and travel times).
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Station coordinates.
     velocity_model : xarray.Dataset or path
         1D velocity model (m, m/s): the phase velocities at the source
@@ -2329,7 +2329,7 @@ def local_magnitudes(
     ----------
     catalog : obspy.core.event.Catalog, pydantic catalog or EventTables
         Events with picks.
-    stations : obspy.Inventory or pandas.DataFrame
+    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Station coordinates.
     stream : obspy.Stream, Patch or Spool
         Wood-Anderson displacement (m), from `wood_anderson()`.

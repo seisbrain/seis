@@ -247,12 +247,11 @@ reference:
         - get_coord
         - Coord
     - title: Inventory
-      desc: StationXML read in Rust into a lazy ObsPy Inventory, and ObsPy responses evaluated in Rust; remove_response is on Patch and Spool.
+      desc: StationXML as tables of stations and channels and their instrument responses; remove_response is on Patch and Spool.
       contents:
         - inventory.read_inventory
         - inventory.Inventory
-        - inventory.response_spectrum
-        - inventory.evalresp_frequencies
+        - inventory.Response
     - title: Files
       desc: One reader and writer per kind of data (seis.io), whatever the file format.
       contents:

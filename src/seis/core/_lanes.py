@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Callable, Collection, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from functools import cached_property
 from typing import Any, NamedTuple
@@ -112,6 +112,8 @@ class Lanes:
         self._lone = lone
         #: The samples read of each patch, and its row that is their first.
         self._blocks: dict[int, tuple[int, np.ndarray]] = {}
+        #: Of the patches read last, those that a step had still to make.
+        self._computed: dict[int, Patch] = {}
 
     def __len__(self) -> int:
         return len(self.start)
@@ -120,7 +122,7 @@ class Lanes:
         """These lanes (positions or a mask), in this order."""
         columns = {name: getattr(self, name)[lanes] for name in self._columns}
         out = Lanes(columns, self._grids, self._spool, self._lone)
-        out._blocks = self._blocks
+        out._blocks, out._computed = self._blocks, self._computed
         return out
 
     def used(self, chosen) -> tuple[Lanes, np.ndarray]:
@@ -138,6 +140,20 @@ class Lanes:
             self._block(p)
         first, block = self._blocks[p]
         return block[row - first]
+
+    def _patches(self, wanted: Collection[int]) -> dict[int, Patch]:
+        """These patches of the spool, to read parts of. A step that waits
+        makes a whole patch, and would again for each part: what it makes is
+        held until other patches are read."""
+        held = {p: self._computed[p] for p in wanted if p in self._computed}
+        self._computed.clear()
+        self._computed.update(held)
+        out = {}
+        for p in wanted:
+            out[p] = held[p] if p in held else self._spool[p]
+            if out[p]._raw.is_pending:
+                out[p] = self._computed[p] = out[p].load()
+        return out
 
     def _holds(self, p: int, first: int, last: int) -> bool:
         """Whether these rows of patch ``p`` have been read."""
@@ -161,21 +177,22 @@ class Lanes:
         if self._holds(p, first, last):
             return self._blocks[p]
         self._blocks.pop(p, None)  # (before more is read)
-        self._blocks[p] = first, _rows(patch, where)
+        self._blocks[p] = first, _rows(self._patches([p])[p], where)
         return self._blocks[p]
 
     def read(self, lane, first, count) -> list[np.ndarray]:
         """``count[i]`` samples from sample ``first[i]`` on of lane
         ``lane[i]``, as they are stored. Of a file only those are read, and
-        nothing is kept."""
+        nothing is kept but what a step made (`_patches()`)."""
         lane = np.asarray(lane, dtype=np.int64)
         of_patch: dict[tuple[int, int, int], list[int]] = {}
         wanted = zip(self.patch[lane].tolist(), first, count, strict=True)
         for i, (p, begin, n) in enumerate(wanted):
             of_patch.setdefault((p, int(begin), int(n)), []).append(i)
         out: list = [None] * len(lane)
+        patches = self._patches({p for p, _, _ in of_patch})
         for (p, begin, n), places in of_patch.items():
-            patch = self._spool[p]
+            patch = patches[p]
             time, dim = _axes(patch)
             rows = self.row[lane[places]]
             order = np.argsort(rows)
@@ -226,6 +243,7 @@ class Lanes:
             next_patch = self.patch[last] if last < len(self) else None
             for p in set(self.patch[first:last].tolist()) - {next_patch}:
                 self._blocks.pop(p, None)
+                self._computed.pop(p, None)
             if last >= len(self):
                 return
             first = last
@@ -301,17 +319,22 @@ class Lanes:
             place = int(self.patch[piece.lane]), piece.first, piece.count
             key = (*place, time, float(self.step[at[0]]))
             groups.setdefault(key, []).append(piece)
-        out = [self._piece(groups[key]) for key in sorted(groups)]
+        patches = {p: self._spool[p] for p, *_ in groups}
+        taken = [p for (p, *_), of in groups.items() if of[0].samples is None]
+        for p, count in Counter(taken).items():
+            if count > 1 and patches[p]._raw.is_pending:
+                patches[p] = patches[p].load()  # (or each would compute it all)
+        out = [self._piece(patches[key[0]], groups[key]) for key in sorted(groups)]
         if not self._lone:
             return Spool(out)
         # (the lanes of one patch have its times, so there is one)
         return out[0] if out else _like(self._spool[0], np.arange(0), [], {})
 
-    def _piece(self, pieces: list[Piece]) -> Patch:
-        """These stretches, of the same times, of one patch."""
+    def _piece(self, whole: Patch, pieces: list[Piece]) -> Patch:
+        """These stretches of one patch, of the same times."""
         of, rows = [x.lane for x in pieces], self.row[[x.lane for x in pieces]]
         first, count = pieces[0].first, pieces[0].count
-        patch = whole = self._spool[int(self.patch[of[0]])]
+        patch = whole
         if count < self.npts[of[0]]:
             patch = patch.select(time=(first, first + count), samples=True)
         if all(x.samples is None for x in pieces) and (np.diff(rows) == 1).all():

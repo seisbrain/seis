@@ -94,13 +94,18 @@ SEISDVV = "seisdvv"
 #: the Java executable (else ``java`` on PATH).
 TAUP_JAVA = "taup-java"
 
+#: pySATSI (``tests/satsi/satsi_helpers.py``) is the oracle of
+#: ``seis.source.satsi``, in an environment of its own, as it needs numpy
+#: below 2: ``SEIS_PYSATSI_PYTHON`` names its Python.
+PYSATSI = "pysatsi"
+
 
 def requires_reference(*names: str):
     """Mark a test that compares with the named oracles: reference programs
     (:data:`seis.test.reference._programs.PROGRAMS`, built by
     ``scripts/build_reference.sh`` and found through ``SEIS_BIN_DIR``),
     :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES`, :data:`ISOLA_EXAMPLE`,
-    :data:`SEISDVV` or :data:`TAUP_JAVA`.
+    :data:`SEISDVV`, :data:`TAUP_JAVA` or :data:`PYSATSI`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
     them unless pytest runs with ``--oracle``, and then refuses to run when
@@ -109,7 +114,7 @@ def requires_reference(*names: str):
     known = (
         set(PROGRAMS)
         | set(ORACLE_PACKAGES)
-        | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA}
+        | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA, PYSATSI}
     )
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
@@ -205,6 +210,14 @@ def missing_oracles(names) -> list[str]:
                 f"TauP Java is missing: set {th.JAR_VARIABLE} to a TauP 2.x jar "
                 f"(such as TauP-2.1.1.jar) and {th.JAVA_VARIABLE} to Java unless "
                 "java is on PATH"
+            )
+    if PYSATSI in names:
+        import satsi_helpers as sh
+
+        if not sh.have_pysatsi():
+            problems.append(
+                f"pySATSI is missing: set {sh.PYSATSI_VARIABLE} to the Python of an "
+                f"environment with pysatsi=={sh.PYSATSI_VERSION}"
             )
     return problems
 

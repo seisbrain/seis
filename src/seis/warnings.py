@@ -320,7 +320,8 @@ class IllConditionedWarning(QualityWarning):
     """
     Moment tensors whose Gram matrix has a condition number above
     ``max_condition_number``: the stations constrain some elements of the
-    tensor poorly (ISOLA's CN).
+    tensor poorly (ISOLA's CN). Or focal mechanisms too alike to constrain
+    the stress tensor (SATSI).
     """
 
 

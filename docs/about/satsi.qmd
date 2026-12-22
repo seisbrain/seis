@@ -1,0 +1,131 @@
+---
+title: "About SATSI"
+---
+
+Background on `seis.source.satsi`; to use it, see [SATSI](../user-guide/satsi.qmd).
+
+## Based on
+
+pySATSI 0.2.6 by Robert Skoumal, Jeanne Hardebeck and Andrew Michael (U.S. Geological Survey) [@skoumal2026pysatsi], the Python successor of SATSI [@hardebeck2006]. Its inversion is Michael's [-@michael1984], and its bootstrap, which takes either nodal plane as the fault, is that of Michael [-@michael1987]. seis has the inversion of one group of mechanisms. The damped inversion over a grid in space and time, for which SATSI is named, is planned.
+
+## Method
+
+**Inversion.** A fault with unit normal $\mathbf{n}$ (into the hanging wall) slips along the shear traction of the stress $\boldsymbol\sigma$ (tension positive) on it. If the shear traction is as large on every fault, its size can be set to 1, and the unit slip vector $\mathbf{s}$ is linear in the stress [@michael1984]:
+
+$$
+\mathbf{s}_k = \boldsymbol\sigma \mathbf{n}_k - \mathbf{n}_k \big(\mathbf{n}_k^T \boldsymbol\sigma \mathbf{n}_k\big), \qquad \operatorname{tr} \boldsymbol\sigma = 0.
+$$
+
+The five unknown elements follow from the slip of all mechanisms $k$ by least squares. The trace, which moves no fault, is set to zero, and the size of the tensor means nothing, so it is scaled to $S_1 - S_3 = 1$. Its eigenvectors are the principal axes: $S_1$ is the most compressive, $S_3$ the least. Their relative size is $\phi = (S_2 - S_3)/(S_1 - S_3)$, which is $1 - R$ for the $R = (S_1 - S_2)/(S_1 - S_3)$ of other programs.
+
+**Bootstrap.** Each sample draws as many mechanisms as there are, with replacement. For each one drawn, the nodal plane given is the fault with probability $P_k$ (`fault_plane_probability`), otherwise the auxiliary plane is [@michael1987]. The mechanisms as given, on their more probable planes, count as one more sample.
+
+**Averages and uncertainties.** The mean of an axis over the samples is the principal eigenvector of $\sum_r \mathbf{v}_r \mathbf{v}_r^T$, as an axis has no sense. With $N$ samples ordered by their angle from the mean, the largest first, the uncertainty is the angle of the sample at rank $\lfloor (N - 1)(100 - C)/100 \rfloor$ (counting from 0), where $C$ is `confidence_level`. `phi` is the mean over the samples and its uncertainty has the same rank. The tensor returned is the mean of the samples' scaled tensors, scaled again.
+
+**Largest horizontal compression.** The azimuth $\alpha$ of SHmax has the largest compression on the vertical plane across it [@lund2007, eq. 11]:
+
+$$
+\tan 2\alpha = \frac{2\,(s_{1N} s_{1E} + \phi\, s_{2N} s_{2E})}{s_{1N}^2 - s_{1E}^2 + \phi\,(s_{2N}^2 - s_{2E}^2)},
+$$
+
+with the north and east components of the directions of $S_1$ and $S_2$, in the quadrant of the maximum. It is computed for each sample, and averaged as vectors at $2\alpha$. SHmax is not the azimuth of $S_1$ unless one axis is vertical.
+
+**Fault planes.** The instability of a plane is 1 for the plane that friction $\mu$ holds least and 0 for the one it holds most [@vavrycuk2014, eq. 16]. For the scaled mean tensor, with $\tau$ the shear traction and $\sigma_n$ the normal traction (tension positive) on the plane, it is
+
+$$
+I = \frac{2\,\big(\tau + \mu\,(\sigma_n - \sigma_1)\big)}{\mu + \sqrt{1 + \mu^2}},
+$$
+
+where $\sigma_1$ is the traction along $S_1$. The median over `friction` is taken. From the instabilities $I_1$ and $I_2$ of the two nodal planes, with $d = I_1^2 - I_2^2$, the probability of the first becomes
+
+$$
+P' = P + w_i \Big(\frac{1}{2} + \frac{d}{2\,\big(1 - w_s (1 - |d|)\big)} - P\Big),
+$$
+
+with $w_i$ = `iteration_weight` and $w_s$ = `instability_weight`. After each update the samples are drawn again, with the same random numbers. The updates stop after `n_iterations`, or when the probabilities change by less than `convergence_threshold` on average.
+
+**Condition number.** The ratio of the largest to the smallest eigenvalue of the normal equations of all mechanisms, with both nodal planes weighted by $P$ and $1 - P$. The unknowns are the parts of the stress along five orthogonal tensors of equal size, so the number does not depend on the coordinates. It is 1 where the planes constrain every part of the stress equally, and grows where their directions are alike.
+
+## How it was made
+
+The Rust crate `seis-satsi` ports the undamped inversion, the bootstrap and the averages of pySATSI. The instability was written from Vavryčuk's paper and SHmax from that of Lund and Townend, not from pySATSI's code. Samples run in parallel, each with a random stream of its own, so results are identical for any number of threads. The crate's `PORTING.md` lists every difference with its reason and its test.
+
+## Validation
+
+**Against pySATSI 0.2.6**, which runs in an environment of its own (`SEIS_PYSATSI_PYTHON`, as it needs numpy below 2):
+
+- Its published example `0D` (100 synthetic mechanisms): the tensor and `phi` agree in all 6 decimals, the axes in the one decimal given.
+- Six groups of 12 to 100 synthetic mechanisms, on the planes given: tensor and `phi` within 1e-5, axes, SHmax and misfit angles within 0.001°, and the probabilities after one update within 1e-4. pySATSI solves the equations iteratively to a relative tolerance of 1e-6, which sets these limits.
+- The bootstrap draws from another random generator, so distributions are compared: the averages, the uncertainties and the spread of `phi` differ by no more than two sets of samples with different seeds do, with and without iterations.
+
+**Against a known stress**, next. `tests/satsi/test_satsi_calibration.py` repeats these studies on fewer groups.
+
+## How well it recovers a known stress {#how-well-it-recovers-a-known-stress}
+
+Mechanisms were made from random stress tensors: faults slip along the shear traction, and each mechanism is then turned at random by 5° or 10° (standard deviation about each axis). The planes given are the faults (`fault_plane_probability=1`), or either plane at random (0.5, the default).
+
+**Directions.** For faults of random directions, the 95 % uncertainties of S1, S2 and S3 hold the truth in 90 to 99 % of the groups, even for few mechanisms, where they are wide. 200 groups for each row, errors of 10°, medians over the groups:
+
+| Mechanisms | Faults known: held | Uncertainty of S1 | Error of S1 | Either plane: held | Uncertainty of S1 | Error of S1 |
+|---|---|---|---|---|---|---|
+| 5 | 95 to 97 % | 52° | 13° | 98 to 99 % | 66° | 15° |
+| 10 | 94 to 97 % | 20° | 9° | 94 to 98 % | 28° | 11° |
+| 20 | 90 to 92 % | 12° | 6° | 94 to 97 % | 19° | 8° |
+| 50 | 94 to 95 % | 8° | 4° | 96 to 98 % | 12° | 5° |
+| 100 | 95 to 97 % | 5° | 3° | 97 to 98 % | 8° | 3° |
+
+**`phi`.** The shear traction is not equal on all faults, as the inversion takes it to be, and this draws `phi` toward 0.5. More mechanisms do not help, and `phi_uncertainty` does not include it. For 100 mechanisms with errors of 5° on random planes, `phi` comes out 0.07 too large at 0.1, right at 0.5 and 0.07 too small at 0.9; with known faults, whose uncertainty is only 0.05, the interval then holds the truth in 13 to 32 % of the groups away from 0.5, and with either plane in 82 to 97 %.
+
+It is worse where the faults are all close to failure (instability above 0.9) and either plane may be the fault: `phi` comes out 0.17 too large on average, and 0.31 for a true 0.5. SHmax, which depends on `phi`, is then held in 67 to 80 % of the groups. With `n_iterations=10` the excess falls to 0.09 (0.14 for 0.5) and the error of S1 from 4.1° to 2.6°. The iterations help less if the faults are less close to failure: for an instability above 0.7, from 0.21 to 0.18.
+
+**Misfit.** The mean misfit angle grows with the errors of the mechanisms. For 50 mechanisms of one stress on random planes:
+
+| Error of the mechanisms | 0° | 5° | 10° | 20° |
+|---|---|---|---|---|
+| Faults known | 4° | 12° | 21° | 41° |
+| Either plane | 19° | 23° | 28° | 44° |
+
+### Alike mechanisms
+
+Where the faults have one or two directions, the inversion finds a stress that explains them, with a small uncertainty, but often the wrong one. Every mechanism moves in the same way in all samples, so the bootstrap cannot show it. The condition number tells the worst cases: 8 is the largest that faults of random directions, or faults close to failure in the stress, reach with 20 mechanisms or more, with few exceptions, and above it S1 and S3 are rarely right for faults about one or two directions. 2000 groups of 20, 40 or 100 mechanisms for each kind of fault; "held" is the share of the groups whose 95 % uncertainties hold both S1 and S3 (about 90 % would be right):
+
+| Faults | Condition number | Faults known: groups | Held | Error of S1 | Either plane: groups | Held | Error of S1 |
+|---|---|---|---|---|---|---|---|
+| Random directions | below 2 | 73 % | 89 % | 3° | 82 % | 93 % | 4° |
+| | 2 to 4 | 27 % | 86 % | 5° | 18 % | 93 % | 7° |
+| Close to failure (instability above 0.7 to 0.95) | below 2 | 8 % | 90 % | 3° | 26 % | 90 % | 10° |
+| | 2 to 4 | 71 % | 89 % | 4° | 48 % | 91 % | 7° |
+| | 4 to 8 | 20 % | 86 % | 2° | 22 % | 94 % | 3° |
+| | above 8 | 1 % | | | 4 % | 94 % | 2° |
+| About one direction (scatter up to 30°) | below 2 | | | | 12 % | 48 % | 8° |
+| | 2 to 4 | 30 % | 74 % | 5° | 42 % | 34 % | 12° |
+| | 4 to 8 | 28 % | 49 % | 8° | 20 % | 10 % | 21° |
+| | above 8 | 42 % | 13 % | 18° | 27 % | 3 % | 25° |
+| About two directions (scatter up to 20°) | below 2 | | | | 7 % | 40 % | 10° |
+| | 2 to 4 | 20 % | 53 % | 5° | 54 % | 26 % | 13° |
+| | 4 to 8 | 35 % | 37 % | 8° | 31 % | 10 % | 20° |
+| | above 8 | 45 % | 15 % | 15° | 8 % | 5 % | 22° |
+
+So a warning means that the uncertainties are most likely wrong, but no warning does not mean that they are right: below 8 too, a group of one or two narrow families of faults needs a wide margin, unless the two families are those that the stress itself would choose. With five mechanisms, the number often exceeds 8 for varied faults as well; their uncertainties are then wide and still hold the truth.
+
+The usual measure of variety, the RMS rotation of the mechanisms from their average (`mech_rms` in pySATSI), was tried first and separates these cases less well: faults close to failure in the stress differ from their average by only 25° to 30° and give the right answer, while faults about two directions can differ by 50° and do not.
+
+## Differences from the original
+
+The crate's `PORTING.md` lists all of them, each with its reason and test. Those that a user of pySATSI may notice:
+
+- **Uncertainty of `phi`:** pySATSI gives the uncertainty of the mean of the samples, which goes to zero as samples are added (0.006 for its example with 500 samples). seis gives the range that holds the samples (0.13).
+- **Uncertainty of an axis:** pySATSI gives the differences in azimuth and in plunge between the average and one sample. seis gives the angle between them.
+- **Misfit angles:** with more than 16 mechanisms, pySATSI writes the misfit angles in another order than the mechanisms, so most stand beside the wrong mechanism. Its published example has the same angles as seis, in another order. seis also gives the misfit in the average stress, not in that of the first sample.
+- **SHmax near 135°:** pySATSI averages the samples as if 134° and 316° were far apart, though they are nearly the same direction, and its average can then be wrong by tens of degrees.
+- **Iterations:** in pySATSI, the last update of the probabilities no longer changes the stress. In seis it does, so `n_iterations=k` gives the stress of pySATSI's `niterations=k + 1`.
+
+## Licence and attribution
+
+pySATSI is a work of the U.S. Government and in the public domain in the United States; elsewhere its authors waive their rights by CC0 1.0. seis is GPL-3.0-only.
+
+## Limits
+
+One group of mechanisms and one stress: no grid in space or time and no damping. pySATSI's noise on the mechanisms, `Aphi`, plots, checkerboard tests and files are not included. Only the directions and the relative size of the principal stresses can be found from focal mechanisms, not the pressure or the size of the stress.
+
+## References

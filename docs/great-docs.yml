@@ -110,6 +110,7 @@ user_guide:
     contents:
       - hash.qmd
       - isola.qmd
+      - satsi.qmd
       - source.qmd
   - section: Synthetics
     contents:
@@ -170,6 +171,7 @@ sections:
         contents:
           - hash.qmd
           - isola.qmd
+          - satsi.qmd
           - source.qmd
       - section: Synthetics
         contents:
@@ -615,6 +617,14 @@ reference:
         - source.isola.io.CORR_COLUMNS
         - source.isola.io.INV1_COLUMNS
         - source.isola.io.MODES
+    - subtitle: SATSI
+      desc: The stress tensor of a group of focal mechanisms, with bootstrap uncertainties.
+      contents:
+        - source.satsi.stress_tensor
+        - source.satsi.stress_tensor_arrays
+        - source.satsi.DEFAULTS
+        - source.satsi.LIMITS
+        - source.satsi.MAX_CONDITION_NUMBER
     - title: Green's functions
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:

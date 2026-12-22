@@ -94,6 +94,7 @@ mod qseis;
 mod quakeml;
 mod real;
 mod response;
+mod satsi;
 mod source;
 mod stationxml;
 mod taup;
@@ -139,6 +140,7 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "real", real::register)?;
     add_submodule(m, "quakeml", quakeml::register)?;
     add_submodule(m, "response", response::register)?;
+    add_submodule(m, "satsi", satsi::register)?;
     add_submodule(m, "source", source::register)?;
     add_submodule(m, "stationxml", stationxml::register)?;
     add_submodule(m, "taup", taup::register)?;

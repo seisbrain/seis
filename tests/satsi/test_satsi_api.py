@@ -1,0 +1,141 @@
+"""`seis.source.satsi.stress_tensor` on catalogs of every kind."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from satsi_helpers import apart, directions, mechanisms, random_axes, tables
+
+import seis.source.satsi as satsi
+from seis import core
+from seis.warnings import EventSkippedWarning
+
+STRESS = [
+    "n_mechanisms",
+    "s1_azimuth",
+    "s1_plunge",
+    "s1_uncertainty",
+    "s2_azimuth",
+    "s2_plunge",
+    "s2_uncertainty",
+    "s3_azimuth",
+    "s3_plunge",
+    "s3_uncertainty",
+    "shmax_azimuth",
+    "shmax_uncertainty",
+    "phi",
+    "phi_uncertainty",
+    "confidence_level",
+    "misfit_angle",
+    "condition_number",
+]
+PLANES = [
+    "event_id",
+    "focal_mechanism_id",
+    "fault_plane",
+    "strike",
+    "dip",
+    "rake",
+    "probability",
+    "misfit_angle",
+]
+
+
+@pytest.fixture(scope="module")
+def group():
+    rng = np.random.default_rng(5)
+    axes = random_axes(rng)
+    *planes, _ = mechanisms(rng, axes, 0.4, 60, swap=0.5)
+    return axes, planes
+
+
+def test_the_two_tables(group):
+    axes, given = group
+    stress, planes = satsi.stress_tensor(tables(*given), n_bootstrap=200)
+    assert list(stress) == STRESS and len(stress) == 1
+    assert list(planes) == PLANES and len(planes) == 60
+    row = stress.iloc[0]
+    assert row["n_mechanisms"] == 60 and row["confidence_level"] == 95
+    s1 = directions(row["s1_azimuth"], row["s1_plunge"])
+    assert apart(s1, axes[0]) < row["s1_uncertainty"]
+    assert planes["event_id"].tolist() == [f"event/{i}" for i in range(60)]
+    assert planes["focal_mechanism_id"][3] == "mechanism/3"
+    np.testing.assert_array_equal(planes["strike"], given[0])
+    # the numbers of the arrays
+    out = satsi.stress_tensor_arrays(*given, n_bootstrap=200)
+    assert all(row[k] == out[k] for k in STRESS if k in out)
+
+
+@pytest.mark.parametrize("kind", ["obspy", "pydantic"])
+def test_catalogs_give_the_same(group, kind):
+    given = tables(*group[1])
+    convert = {"obspy": core.to_catalog, "pydantic": core.to_pydantic}[kind]
+    want = satsi.stress_tensor(given, n_bootstrap=20)
+    got = satsi.stress_tensor(convert(given), n_bootstrap=20)
+    pd.testing.assert_frame_equal(got[0], want[0], rtol=1e-6)
+    numbers = ["fault_plane", "strike", "dip", "rake", "misfit_angle"]
+    pd.testing.assert_frame_equal(got[1][numbers], want[1][numbers], rtol=1e-6)
+
+
+def test_the_preferred_plane_is_the_one_given(group):
+    """With plane 2 preferred and known to be the fault, the result is that
+    of the second planes."""
+    given = tables(*group[1], preferred_plane=2.0)
+    stress, planes = satsi.stress_tensor(
+        given, fault_plane_probability=1.0, n_bootstrap=0
+    )
+    second = given.focal_mechanisms[["strike_2", "dip_2", "rake_2"]].to_numpy().T
+    want = satsi.stress_tensor_arrays(
+        *second.copy(), fault_plane_probability=1.0, n_bootstrap=0
+    )
+    assert (planes["fault_plane"] == 2).all()
+    np.testing.assert_array_equal(planes["dip"], second[1])
+    assert stress["phi"][0] == want["phi"]
+    # and known not to be: plane 1
+    _, planes = satsi.stress_tensor(given, fault_plane_probability=0.0, n_bootstrap=0)
+    assert (planes["fault_plane"] == 1).all()
+    np.testing.assert_allclose(planes["dip"], group[1][1], atol=1e-6)
+
+
+def test_one_mechanism_per_event(group):
+    """The preferred mechanism, else the first; events without are left out."""
+    strike, dip, rake = (x[:10] for x in group[1])
+    rows = tables(strike, dip, rake).focal_mechanisms
+    more = rows.iloc[[0, 1]].assign(resource_id=["other/0", "other/1"], strike_1=5.0)
+    rows = pd.concat([rows, more], ignore_index=True)
+    rows.loc[4, "strike_1"] = np.nan
+    events = pd.DataFrame({"event_id": [*rows["event_id"][:10], "event/none"]})
+    events["preferred_focal_mechanism_id"] = ["other/0", *[""] * 10]
+    catalog = core.EventTables(events=events, focal_mechanisms=rows)
+    with pytest.warns(EventSkippedWarning, match="2 event.*event/4, event/none"):
+        stress, planes = satsi.stress_tensor(catalog, n_bootstrap=0)
+    assert stress["n_mechanisms"][0] == len(planes) == 9
+    assert planes["focal_mechanism_id"][:2].tolist() == ["other/0", "mechanism/1"]
+    assert planes["strike"][0] == 5.0
+    assert "event/4" not in set(planes["event_id"])
+
+
+def test_hash_mechanisms():
+    """What HASH returns goes in as it is. The example's events share one
+    mechanism, so they are too alike to determine a stress well."""
+    import seis.locate.hypoinverse as hypo
+    import seis.source.hash as hash
+    from seis import examples
+    from seis.warnings import IllConditionedWarning
+
+    ex = examples.load()
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    found = hash.focal_mechanisms(located, ex.inventory, ex.model)
+    with pytest.warns(IllConditionedWarning, match="alike"):
+        stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
+    assert stress["n_mechanisms"][0] == len(planes) == len(found)
+
+
+def test_errors_come_before_the_catalog_is_read(group):
+    with pytest.raises(ValueError, match="n_bootstrap"):
+        satsi.stress_tensor(None, n_bootstrap=-1)
+    with pytest.raises(ValueError, match="stress_tensor_arrays takes one per"):
+        satsi.stress_tensor(None, fault_plane_probability=[0.5, 1.0])
+    with pytest.raises(ValueError, match="the 2 mechanisms do not determine"):
+        satsi.stress_tensor(tables(*(x[:2] for x in group[1])))

@@ -1,0 +1,115 @@
+"""How often the stated 95 % uncertainties hold the truth, over many groups
+of mechanisms of random stresses: the numbers of the About note."""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pytest
+from satsi_helpers import apart, directions, mechanisms, random_axes
+
+import seis.source.satsi as satsi
+from seis.warnings import IllConditionedWarning
+
+
+def azimuth_apart(a, b):
+    return np.abs((a - b + 90) % 180 - 90)
+
+
+def shmax(axes, phi):
+    """Lund & Townend's (2007) equation 11."""
+    (n1, e1, _), (n2, e2, _) = axes[:2]
+    y = 2 * (n1 * e1 + phi * n2 * e2)
+    x = n1**2 - e1**2 + phi * (n2**2 - e2**2)
+    return np.degrees(np.arctan2(y, x)) / 2
+
+
+def study(n_groups, n, *, known, scatter=None, seed=0, phi=(0.1, 0.9), **kwargs):
+    """
+    For ``n_groups`` groups of ``n`` mechanisms, one row each: the errors of
+    S1, S2, S3, SHmax and phi, their uncertainties, the condition number
+    and the error of phi with its sign. The
+    faults are ``known``, or given by either plane. With ``scatter``, they
+    are turned at random by that many degrees from one plane.
+    """
+    rng = np.random.default_rng(seed)
+    options = {k: kwargs.pop(k) for k in ("noise", "min_instability") if k in kwargs}
+    rows = []
+    for _ in range(n_groups):
+        axes, shape = random_axes(rng), rng.uniform(*phi)
+        if scatter is not None:
+            normal = rng.normal(size=3)
+            spread = np.radians(rng.uniform(*scatter)) * rng.normal(size=(n, 3))
+            normals = normal / np.linalg.norm(normal) + spread
+            normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+            options["normals"] = normals
+        *planes, _ = mechanisms(
+            rng, axes, shape, n, swap=0.0 if known else 0.5, **options
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", IllConditionedWarning)
+            out = satsi.stress_tensor_arrays(
+                *planes,
+                fault_plane_probability=1.0 if known else 0.5,
+                **{"n_bootstrap": 300} | kwargs,
+            )
+        names = ("s1", "s2", "s3")
+        found = np.array(
+            [directions(out[f"{k}_azimuth"], out[f"{k}_plunge"]) for k in names]
+        )
+        rows.append(
+            [
+                *apart(found, axes),
+                azimuth_apart(out["shmax_azimuth"], shmax(axes, shape)),
+                abs(out["phi"] - shape),
+                *(out[f"{k}_uncertainty"] for k in (*names, "shmax", "phi")),
+                out["condition_number"],
+                out["phi"] - shape,
+            ]
+        )
+    rows = np.array(rows)
+    return rows[:, :5], rows[:, 5:10], rows[:, 10], rows[:, 11]
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("n", [20, 100])
+def test_the_axes_are_within_their_uncertainty(known, n):
+    """95 % cones hold S1, S2, S3 and SHmax in at least 86 % of 150 groups
+    on random planes, with 10 degrees of noise (a true 95 % gives fewer than
+    86 % once in 10^5)."""
+    errors, stated, _, _ = study(150, n, known=known, noise=10.0)
+    assert ((errors <= stated)[:, :4].mean(axis=0) >= 0.86).all()
+
+
+def test_phi_is_drawn_towards_the_middle():
+    """The inversion takes the shear traction to be equal on all faults,
+    which draws phi towards 0.5 by up to 0.1: its interval holds the
+    scatter, not this."""
+    low = study(60, 100, known=True, noise=5.0, phi=(0.1, 0.1))[3]
+    high = study(60, 100, known=True, noise=5.0, phi=(0.9, 0.9))[3]
+    assert 0.03 < low.mean() < 0.12 and -0.12 < high.mean() < -0.03
+
+
+def test_the_warning_marks_uncertainties_that_are_too_small():
+    """Faults scattered about one plane: above `MAX_CONDITION_NUMBER` the
+    cones miss S1 or S3 in most groups, well below it they hold both."""
+    errors, stated, condition, _ = study(
+        300, 40, known=False, noise=5.0, scatter=(0.0, 50.0)
+    )
+    held = (errors <= stated)[:, [0, 2]].all(axis=1)
+    alike = condition > satsi.MAX_CONDITION_NUMBER
+    assert alike.sum() > 30
+    assert held[alike].mean() < 0.3
+    assert held[condition < 2].mean() > 0.6
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_faults_that_suit_the_stress_do_not_warn(known):
+    """Faults close to failure form two families in most stresses. They are
+    less varied than random ones, yet the cones hold."""
+    errors, stated, condition, _ = study(
+        150, 40, known=known, noise=5.0, min_instability=0.9
+    )
+    assert ((errors <= stated)[:, :3].mean(axis=0) >= 0.86).all()
+    assert (condition > satsi.MAX_CONDITION_NUMBER).mean() < 0.1

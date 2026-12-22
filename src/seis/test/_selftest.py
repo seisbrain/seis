@@ -672,6 +672,30 @@ def _check_isola(data: _Data) -> str:
     )
 
 
+def _check_satsi(data: _Data) -> str:
+    import seis.source.satsi as satsi
+
+    # Faults that slip along their shear traction: S1 north, S2 down, S3 east.
+    rng = np.random.default_rng(0)
+    strike, dip = rng.uniform(0, 360, 40), rng.uniform(20, 90, 40)
+    (sin, cos), (sin_d, cos_d) = (
+        (np.sin(a), np.cos(a)) for a in (np.radians(strike), np.radians(dip))
+    )
+    along = np.stack([cos, sin, 0 * sin], axis=1)
+    down = np.stack([-sin * cos_d, cos * cos_d, sin_d], axis=1)
+    traction = np.cross(down, along) * [-1.0, 0.0, -0.4]  # phi = 0.4
+    rake = np.degrees(
+        np.arctan2(-(traction * down).sum(axis=1), (traction * along).sum(axis=1))
+    )
+    out = satsi.stress_tensor_arrays(
+        strike, dip, rake, fault_plane_probability=1.0, n_bootstrap=200
+    )
+    error = min(out["s1_azimuth"] % 180, -out["s1_azimuth"] % 180)
+    _expect(max(error, out["s1_plunge"]) < 10.0, f"S1 {error:.0f} deg from north")
+    _expect(abs(out["phi"] - 0.4) < 0.1, f"phi {out['phi']:.2f}, not 0.4")
+    return f"S1 {error:.1f} deg from the truth, phi {out['phi']:.2f} (truth 0.4)"
+
+
 def _check_spectra(data: _Data) -> str:
     from seis import source
 
@@ -742,6 +766,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("HypoDD relocation", _check_hypodd),
     ("HASH mechanisms", _check_hash),
     ("ISOLA moment tensor", _check_isola),
+    ("SATSI stress tensor", _check_satsi),
     ("spectra, Mw and fc", _check_spectra),
     ("ML and PGV", _check_magnitudes),
 )
@@ -818,7 +843,7 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     `seis.waveform.cluster`, dv/v, `seis.io` round trips, the pickers and
     polarities, SeisBench's conversions (skipped without SeisBench), TauP,
     Octo, REAL, Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, ISOLA (on
-    hspec96's Green's functions), and source spectra and magnitudes. The
+    hspec96's Green's functions), SATSI, and source spectra and magnitudes. The
     deep-learning pickers are not run, as their weights are downloaded:
     nothing is downloaded here, and no original program runs.
 

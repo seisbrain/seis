@@ -901,7 +901,7 @@ def locate_arrays(
     *,
     weight=None,
     instrument=None,
-    stream=None,
+    random_stream=None,
     search: str | None = None,
     octree=None,
     num_scatter: int | None = None,
@@ -962,7 +962,7 @@ def locate_arrays(
     instrument : sequence of str, optional
         Instrument of each pick; a leading ``*`` marks a pick without
         absolute timing.
-    stream : array_like of int, optional
+    random_stream : array_like of int, optional
         Random stream of each event (by default its position); see
         `seis.core.tables.stream_ids()`.
     search : str, default "octree"
@@ -1022,7 +1022,7 @@ def locate_arrays(
         ``LOCEXCLUDE`` ``(station prefix, phase or "*")`` arrivals to ignore.
     seed : int, default 0
         Random seed of the scatter samples and the oct-tree statistics
-        computed from them (each event's stream is ``stream``).
+        computed from them (each event's stream is ``random_stream``).
     keep_scatter : bool, default False
         Return the scatter samples.
     keep_pdf : bool, default False
@@ -1160,7 +1160,7 @@ def locate_arrays(
         search_grid,
         weight=weight,
         instrument=instrument,
-        stream=stream,
+        random_stream=random_stream,
         _debug_input_addresses=_debug_input_addresses,
         **DEFAULTS.collect(locals(), _ENGINE_KEYWORDS),
     )
@@ -1212,7 +1212,7 @@ def _locate(
     *,
     weight,
     instrument,
-    stream,
+    random_stream,
     _debug_input_addresses: bool = False,
     **params,
 ) -> dict:
@@ -1230,7 +1230,9 @@ def _locate(
         **_search_inputs(search_grid),
         weight=None if weight is None else np.asarray(weight, dtype=np.float64),
         instrument=instrument,
-        stream=None if stream is None else np.asarray(stream, dtype=np.int64),
+        random_stream=None
+        if random_stream is None
+        else np.asarray(random_stream, dtype=np.int64),
         _debug_input_addresses=_debug_input_addresses,
         **params,
     )
@@ -1803,7 +1805,7 @@ def locate(
     )
     event = picks["event"].to_numpy(dtype=np.int64)
     offsets = np.append(np.searchsorted(event, order), len(picks))
-    stream = T.stream_ids(tables)[order]
+    random_stream = T.stream_ids(tables)[order]
     result = _locate(
         picks["label"].tolist(),
         phase.tolist(),
@@ -1814,7 +1816,7 @@ def locate(
         search_grid,
         weight=None,
         instrument=None,
-        stream=stream,
+        random_stream=random_stream,
         projection=projection,
         **params,
     )

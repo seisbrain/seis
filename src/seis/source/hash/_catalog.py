@@ -96,7 +96,7 @@ class Inputs:
     ``event_id``, ``origin_id`` (the reference origin), ``latitude``,
     ``longitude``, ``depth`` (m below sea level), ``horizontal_error`` (m,
     0 when unknown), ``depth_error`` (standard deviation in m, from the
-    uncertainty and its confidence level, NaN when unknown) and ``stream``
+    uncertainty and its confidence level, NaN when unknown) and ``random_stream``
     (the event's random stream, from its picks: `seis.core.tables.stream_ids()`).
     ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
@@ -153,7 +153,7 @@ def _events(tables: T.EventTables, bottom: float | None):
             "depth": coords[keep, 2],
             "horizontal_error": np.where(_known(h_err), h_err, 0.0),
             "depth_error": np.where(_known(d_err), d_err, np.nan),
-            "stream": T.stream_ids(tables)[keep],
+            "random_stream": T.stream_ids(tables)[keep],
         }
     )
     return events, skipped

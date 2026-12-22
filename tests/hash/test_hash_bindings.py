@@ -82,7 +82,7 @@ def test_inputs_reach_rust_without_copies(table):
     ones included, through the public array API."""
     ev = events(n_events=2, n_obs=12)
     ev["log_sp_ratio"] = np.zeros(24)
-    ev["stream"] = np.array([5, 9], np.int64)
+    ev["random_stream"] = np.array([5, 9], np.int64)
     for arrays in (ev, {k: strided(v) for k, v in ev.items()}):
         out = focal_mechanisms_arrays(**arrays, n_trials=2, _debug_input_addresses=True)
         seen = out["_input_addresses"]
@@ -182,7 +182,7 @@ def test_validation(table):
             ev,
             offsets=np.broadcast_to(np.zeros(1, np.int64), (LIMITS["max_events"] + 2,)),
         ),
-        dict(ev, stream=np.zeros(2, np.int64)),
+        dict(ev, random_stream=np.zeros(2, np.int64)),
         dict(ev, n_trials=-1),
         dict(ev, n_trials=0),
         dict(ev, seed=-1),
@@ -274,7 +274,7 @@ def test_invalid_observation_fails_only_its_event():
 # (bad values fail only their event) or raise ValueError.
 
 FUZZ_TABLE = TakeoffTable(*LAYERS, **SMALL_GRID)
-PER_EVENT = ("depth", "depth_sigma", "stream")
+PER_EVENT = ("depth", "depth_sigma", "random_stream")
 SPECIAL = [np.nan, np.inf, -np.inf, -1.0, 1e300]
 
 
@@ -324,7 +324,7 @@ def build_inputs(d: Draws):
         kw["log_sp_ratio"] = sp
         kw["use_sp_ratios"] = d.boolean()
     if d.boolean():
-        kw["stream"] = rng.integers(-(2**62), 2**62, n_events)
+        kw["random_stream"] = rng.integers(-(2**62), 2**62, n_events)
     kw["n_trials"] = d.integer(1, 4)
     kw["grid_spacing"] = d.choice([10.0, 15.0, 20.0])
     kw["max_mechanisms"] = d.integer(1, 60)

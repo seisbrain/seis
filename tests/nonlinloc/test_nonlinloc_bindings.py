@@ -65,7 +65,8 @@ def test_locate_inputs_reach_rust_without_copies(grids, picks):
     """Addresses Rust read are those of the caller's arrays, strided and
     float32 memory-mapped ones included, through ``locate_arrays``."""
     kw = dict(
-        weight=np.ones(len(picks["time"])), stream=np.array([3, 4, 5], dtype=np.int64)
+        weight=np.ones(len(picks["time"])),
+        random_stream=np.array([3, 4, 5], dtype=np.int64),
     )
     for p, g in (
         (picks, grids),
@@ -82,7 +83,7 @@ def test_locate_inputs_reach_rust_without_copies(grids, picks):
         assert a["error"] == _common._data_address(p["error"])
         assert a["offsets"] == _common._data_address(p["offsets"])
         assert a["weight"] == _common._data_address(kw["weight"])
-        assert a["stream"] == _common._data_address(kw["stream"])
+        assert a["random_stream"] == _common._data_address(kw["random_stream"])
         for i, x in enumerate(g.values()):
             # float32 grids: numpy's data pointer (common's helper takes
             # float64, int64 and bool)
@@ -267,8 +268,8 @@ def test_validation(grids, picks):
         dict(duplicates="sometimes"),
         dict(projection="LAMBERT"),
         dict(weight=np.ones(2)),
-        dict(stream=np.ones(1, np.int64)),
-        dict(min_phases=-1),
+        dict(random_stream=np.ones(1, np.int64)),
+        dict(min_picks=-1),
         dict(delays=[("A", "P", np.nan)]),
     ):
         with pytest.raises(ValueError):

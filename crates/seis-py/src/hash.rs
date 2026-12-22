@@ -277,7 +277,7 @@ fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// read it, for tests that check inputs are not copied.
 #[pyfunction]
 #[pyo3(signature = (
-    azimuth, distance, polarity, impulsive, offsets, *, log_sp_ratio=None, stream=None,
+    azimuth, distance, polarity, impulsive, offsets, *, log_sp_ratio=None, random_stream=None,
     takeoff=None, azimuth_sigma=None, takeoff_sigma=None,
     tables=None, depth=None, depth_sigma=None, _debug_input_addresses=false, **params
 ))]
@@ -290,7 +290,7 @@ fn focal_mechanisms<'py>(
     impulsive: PyReadonlyArray1<'py, bool>,
     offsets: PyReadonlyArray1<'py, i64>,
     log_sp_ratio: Option<PyReadonlyArray1<'py, f64>>,
-    stream: Option<PyReadonlyArray1<'py, i64>>,
+    random_stream: Option<PyReadonlyArray1<'py, i64>>,
     takeoff: Option<PyReadonlyArray1<'py, f64>>,
     azimuth_sigma: Option<PyReadonlyArray1<'py, f64>>,
     takeoff_sigma: Option<PyReadonlyArray1<'py, f64>>,
@@ -317,7 +317,7 @@ fn focal_mechanisms<'py>(
     };
     let events = Events {
         offsets: a.view(&offsets, "offsets")?,
-        stream: a.view_opt(&stream, "stream")?,
+        stream: a.view_opt(&random_stream, "random_stream")?,
     };
     let given = (
         a.view_opt(&takeoff, "takeoff")?,

@@ -495,7 +495,7 @@ class Lanes:
         for k in lanes:
             if rows[self.patch[k], self.ids[k]] > 1:
                 raise ValueError(
-                    f"stream: several channels of a patch have the codes "
+                    f"waveforms: several channels of a patch have the codes "
                     f"{self.ids[k]}, which do not say which of them is meant; "
                     "give them different codes, or select one"
                 )
@@ -514,7 +514,7 @@ class Lanes:
             stated = self._spool[p].attrs.get("data_units")
             if stated and not any(_bindings.same_units(str(stated), u) for u in units):
                 raise ValueError(
-                    f"stream: {self.ids[k]} is in {stated}, not in "
+                    f"waveforms: {self.ids[k]} is in {stated}, not in "
                     f"{' or '.join(units)}: {advice}, or correct the units with "
                     "patch.update_attrs(data_units=...)"
                 )

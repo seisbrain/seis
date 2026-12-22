@@ -173,7 +173,7 @@ def _square(values: np.ndarray, n: int, diagonal, sign: int = 1) -> np.ndarray:
 
 @cite("harris2006", "virtanen2020", "schaff2004", "cespedes1995")
 def cluster(
-    stream,
+    waveforms,
     *,
     max_lag: float | None = None,
     linkage: str | None = None,
@@ -190,7 +190,7 @@ def cluster(
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The traces, of one sampling rate (any lengths): a stream, or a
         `seis.Patch` or `seis.Spool` (anything `seis.spool()` reads), such as
         the windows of `trim_to()`. A trace with gaps is split at them.
@@ -229,7 +229,7 @@ def cluster(
         - Coordinates: ``trace`` and ``other`` (positions 0 to ``n - 1``,
           which keep duplicate traces apart), ``seed_id``, ``starttime``
           (datetime64[ns]) and ``patch`` (the place of the patch in
-          ``seis.spool(stream)``, from 0) on ``trace``; ``entry``:
+          ``seis.spool(waveforms)``, from 0) on ``trace``; ``entry``:
           ``cluster_1``, ``cluster_2``, ``distance``, ``count``.
         - ``cc``, ``lag``, ``status`` (``trace``, ``other``): each pair's
           peak correlation coefficient, its lag (s, the delay of trace
@@ -325,7 +325,7 @@ def cluster(
     """
     params = CLUSTER_DEFAULTS.collect(locals(), tuple(CLUSTER_DEFAULTS))
     _xcorr.check_cluster_params(**params)
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     ids, rates, n = lanes.ids, _lanes.equal_rates(lanes.rate), len(lanes)
     other = [ids[k] for k in np.flatnonzero(rates != rates[:1])]
     if other:
@@ -447,8 +447,8 @@ def _check_clustering(lanes: _lanes.Lanes, ds: xr.Dataset) -> None:
         )
     if len(lanes) != ds.sizes["trace"]:
         raise ValueError(
-            f"the stream has {len(lanes)} traces but the clustering "
-            f"{ds.sizes['trace']}: pass the stream that was clustered"
+            f"the waveforms have {len(lanes)} traces but the clustering "
+            f"{ds.sizes['trace']}: pass the waveforms that were clustered"
         )
     ids = ds["seed_id"].values
     starts = ds["starttime"].values.astype("datetime64[ns]")
@@ -459,13 +459,13 @@ def _check_clustering(lanes: _lanes.Lanes, ds: xr.Dataset) -> None:
         if name != ids[k] or start != starts[k]:
             raise ValueError(
                 f"trace {k} is {name} starting {start}, but the clustering's "
-                f"trace {k} is {ids[k]} starting {starts[k]}: pass the stream "
-                "that was clustered"
+                f"trace {k} is {ids[k]} starting {starts[k]}: pass the waveforms "
+                "that were clustered"
             )
         if not _lanes.same_rate(lanes.rate[k], rate):
             raise ValueError(
                 f"trace {k} ({name}) has {lanes.rate[k]} Hz but the clustering "
-                f"{rate} Hz: pass the stream that was clustered"
+                f"{rate} Hz: pass the waveforms that were clustered"
             )
     if np.isnat(ds["reference_time"].values).any():
         raise ValueError("the clustering has reference times that are not times")
@@ -509,7 +509,7 @@ def _window(
     own = {dim, *cut.attrs} | labels_kept
     if taken := sorted(own.intersection(WINDOW)):
         raise ValueError(
-            f"stream: {lanes.ids[k]} has its own {taken[0]!r}, a name that windows "
+            f"waveforms: {lanes.ids[k]} has its own {taken[0]!r}, a name that windows "
             "keep for where they were cut; give it another name in a new patch, "
             "seis.Patch(patch.data, coords, patch.dims, attrs)"
         )
@@ -523,7 +523,7 @@ def _window(
 
 
 def trim_to(
-    stream,
+    waveforms,
     references,
     *,
     pre: float,
@@ -541,7 +541,7 @@ def trim_to(
 
     Parameters
     ----------
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The traces: a stream, or a `seis.Patch` or `seis.Spool` (anything
         `seis.spool()` reads). A trace with gaps is split at them, and each
         part is a trace here.
@@ -555,7 +555,7 @@ def trim_to(
           ``event_id`` where known; the picks schema of
           `seis.core.tables`, as `seis.pick` returns). The reference is
           the trace's pick of ``phase`` (see Notes).
-        - a `cluster()` Dataset of this stream (the same traces, ids and
+        - a `cluster()` Dataset of these waveforms (the same traces, ids and
           start times, in order): the reference is its ``reference_time``,
           the trace's origin minus its ``time_shift``, so the windows of a cluster
           hold the same part of the waveform. A trace of a cluster of one
@@ -657,7 +657,7 @@ def trim_to(
     if pre + post < 0:
         raise ValueError(f"pre + post must not be negative, not {pre + post}")
     pre_ns, post_ns = round(float(pre) * _NS), round(float(post) * _NS)
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     reasons: list[str] = []
     windows: list[Patch | None] = [None] * len(lanes)
     if isinstance(references, xr.Dataset):

@@ -424,7 +424,7 @@ def moment_tensors(
     catalog,
     stations,
     velocity_model,
-    stream,
+    waveforms,
     *,
     freqmin: float,
     freqmax: float,
@@ -496,7 +496,7 @@ def moment_tensors(
         source apart, interpolated; if hspec96 refuses that store as too
         large, `DISTANCE_SPACING` apart whatever the depth, with a
         `seis.warnings.CoarseStoreWarning`.
-    stream : obspy.Stream, Patch, Spool or mapping
+    waveforms : obspy.Stream, Patch, Spool or mapping
         The records, corrected for the instrument response to ground
         ``motion`` (m/s or m) and sampled at one rate, a few times
         ``freqmax``: a stream, or a `seis.Patch` or `seis.Spool` (anything
@@ -515,7 +515,7 @@ def moment_tensors(
         The stations to use: columns network and station, and optionally
         ``use_z``, ``use_n``, ``use_e`` (bool, default True), ``weight``
         (default 1) and ``freqmin``, ``freqmax`` (Hz, NaN for the
-        function's). Every station of the stream if None.
+        function's). Every station of the waveforms if None.
     trial_sources : DataFrame, optional
         Columns latitude, longitude (degrees) and depth (m below sea
         level), the same for every event; else the grid of ``depths``,
@@ -704,11 +704,11 @@ def moment_tensors(
     logs: list[str] = []
     mode = DEFAULTS.value("mode", engine.get("mode"))
     events = []
-    shared = None if isinstance(stream, Mapping) else _lanes.lanes(stream)
+    shared = None if isinstance(waveforms, Mapping) else _lanes.lanes(waveforms)
     for origin in C.rows_of(refs):
         lanes = shared
         if lanes is None:
-            lanes = _lanes.lanes(_spool(stream.get(origin.event_id, []), logs))
+            lanes = _lanes.lanes(_spool(waveforms.get(origin.event_id, []), logs))
         rec = C.records(
             origin.event_id,
             lanes,

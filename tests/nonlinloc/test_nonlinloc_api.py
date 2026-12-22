@@ -200,7 +200,7 @@ def test_same_event_alone_or_in_a_catalog_gives_the_same_scatter():
     stream = np.array([12345, -678])
     kw = dict(num_scatter=40, keep_scatter=True, octree=(6, 6, 3, 50.0, 2000, True))
     both = nll.locate_arrays(
-        **arrays, grids=grids, search_grid=SEARCH, stream=stream, **kw
+        **arrays, grids=grids, search_grid=SEARCH, random_stream=stream, **kw
     )
     n0 = arrays["offsets"][1]
     alone = nll.locate_arrays(
@@ -211,7 +211,7 @@ def test_same_event_alone_or_in_a_catalog_gives_the_same_scatter():
         offsets=np.array([0, len(arrays["station"]) - n0]),
         grids=grids,
         search_grid=SEARCH,
-        stream=stream[1:],
+        random_stream=stream[1:],
         **kw,
     )
     np.testing.assert_array_equal(

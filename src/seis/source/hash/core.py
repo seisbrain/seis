@@ -216,7 +216,7 @@ def focal_mechanisms_arrays(
     depth=None,
     depth_sigma=None,
     log_sp_ratio=None,
-    stream=None,
+    random_stream=None,
     event_id=None,
     min_observations: int | None = None,
     max_azimuthal_gap: float | None = None,
@@ -278,7 +278,7 @@ def focal_mechanisms_arrays(
         per observation; read only where polarity is 0. (The `sp_ratio`
         column of the `sp_ratios` table of `focal_mechanisms()` is the
         linear ratio.)
-    stream : array_like of int, optional
+    random_stream : array_like of int, optional
         Random stream of each event (default: its index); the same stream
         gives the same result in any batch.
     event_id : array_like, optional
@@ -412,7 +412,7 @@ def focal_mechanisms_arrays(
         depth=as_1d(depth, np.float64, "depth"),
         depth_sigma=as_1d(depth_sigma, np.float64, "depth_sigma"),
         log_sp_ratio=as_1d(log_sp_ratio, np.float64, "log_sp_ratio"),
-        stream=as_1d(stream, np.int64, "stream"),
+        random_stream=as_1d(random_stream, np.int64, "random_stream"),
         **DEFAULTS.collect(locals(), _ENGINE_KEYWORDS),
         _debug_input_addresses=_debug_input_addresses,
     )
@@ -481,7 +481,7 @@ def focal_mechanism_inputs(
     dict
         `azimuth`, `distance`, `polarity`, `impulsive`, `offsets`,
         `log_sp_ratio` (log10 of the `sp_ratio` column of `sp_ratios`, 0
-        for polarities), `stream` (each event's random stream, from its
+        for polarities), `random_stream` (each event's random stream, from its
         picks: `seis.core.tables.stream_ids()`), `event_id` (the events'
         ids) and `use_sp_ratios` (whether `sp_ratios` were given), and the
         rays: `tables`, `depth`
@@ -583,7 +583,7 @@ def _gather(
         "impulsive": obs["impulsive"].to_numpy(dtype=np.bool_),
         "offsets": inputs.offsets,
         "log_sp_ratio": obs["log_sp"].to_numpy(dtype=np.float64),
-        "stream": ev["stream"].to_numpy(dtype=np.int64),
+        "random_stream": ev["random_stream"].to_numpy(dtype=np.int64),
         "event_id": ev["event_id"].to_numpy(dtype=object),
         "use_sp_ratios": sp_ratios is not None,
     }
@@ -783,7 +783,7 @@ def focal_mechanisms(
     from its picks (`seis.core.tables.stream_ids()`), not from resource
     ids, so its result does not depend on the other events in the catalog,
     their order or their ids. (`focal_mechanisms_arrays()` uses each
-    event's position unless given ``stream``.)
+    event's position unless given ``random_stream``.)
 
     ``sp_ratios`` has columns event_id (the event's resource id), network,
     station and sp_ratio (linear, corrected for site effects). With it,

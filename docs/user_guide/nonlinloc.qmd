@@ -59,7 +59,7 @@ arrays = nll.locate_arrays(
     grids,
     ((41, 41, 21), (-20000.0, -20000.0, 0.0), (1000.0, 1000.0, 1000.0)),  # shape, origin, spacing (m)
     projection=grid.projection_of(next(iter(grids.values()))),
-    stream=tables.stream_ids(event_tables),  # the random streams locate uses
+    random_stream=tables.stream_ids(event_tables),  # the random streams locate uses
     keep_scatter=True,
 )
 samples = arrays["scatter"]  # east, north, depth (m) in the grids' projection

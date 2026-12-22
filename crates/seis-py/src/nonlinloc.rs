@@ -690,7 +690,7 @@ fn check_params(
 /// Picks are columns: ``station`` labels, ``phase``, ``time`` (s since
 /// 1970-01-01), ``error`` (s), optional ``weight`` and ``instrument``;
 /// ``offsets`` (int64, length events + 1) delimit the events and
-/// ``stream`` (int64) optionally names each event's random stream.
+/// ``random_stream`` (int64) optionally names each event's random stream.
 /// Travel-time grids are parallel lists: ``grid_times`` (float32 or
 /// float64 3D arrays, borrowed), ``grid_station``, ``grid_phase``,
 /// ``grid_mode`` ("2D"/"3D"), ``grid_origin`` / ``grid_spacing`` /
@@ -703,7 +703,7 @@ fn check_params(
 #[pyo3(signature = (
     station, phase, time, error, offsets, grid_times, grid_station, grid_phase, grid_mode,
     grid_origin, grid_spacing, grid_source, search_shape, search_origin, search_spacing, *,
-    weight=None, instrument=None, stream=None, grid_angles=None,
+    weight=None, instrument=None, random_stream=None, grid_angles=None,
     _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -726,7 +726,7 @@ fn locate<'py>(
     search_spacing: Vec<f64>,
     weight: Option<PyReadonlyArray1<'py, f64>>,
     instrument: Option<&Bound<'py, PyAny>>,
-    stream: Option<PyReadonlyArray1<'py, i64>>,
+    random_stream: Option<PyReadonlyArray1<'py, i64>>,
     grid_angles: Option<Vec<Option<PyReadonlyArray3<'py, f32>>>>,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
@@ -755,7 +755,7 @@ fn locate<'py>(
     };
     let events = Events {
         offsets: addresses.view(&offsets, "offsets")?,
-        stream: addresses.view_opt(&stream, "stream")?,
+        stream: addresses.view_opt(&random_stream, "random_stream")?,
     };
 
     // Grids.

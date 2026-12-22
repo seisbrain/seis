@@ -214,7 +214,7 @@ def _text(values) -> list[str]:
 @cite("schaff2004", "cespedes1995")
 def correlation_differential_times(
     catalog,
-    stream,
+    waveforms,
     *,
     max_separation: float = 10000.0,
     min_links: int = 1,
@@ -230,8 +230,8 @@ def correlation_differential_times(
 
     The pairs of picks are those of
     `seis.locate.catalog_differential_times()`, whose docstring states the
-    rule (``max_separation`` and ``min_links`` are its options); each is
-    measured on the traces of ``stream`` that hold both picks. The table
+    rule (``max_separation`` and ``min_observations`` are its options); each is
+    measured on the traces of ``waveforms`` that hold both picks. The table
     goes to `seis.locate.growclust.relocate()` and
     `seis.locate.hypodd.relocate()` as ``differential_times``, alone or
     joined with the catalog's (``pd.concat``; ``kind`` tells the rows
@@ -242,7 +242,7 @@ def correlation_differential_times(
     catalog : Catalog or EventTables
         The events with their origins and picks: anything
         `seis.core.tables.to_tables()` accepts.
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         Waveforms holding the picks (event waveforms or continuous data):
         a stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
         reads). Traces with gaps are split at them. Measured as given:
@@ -317,7 +317,7 @@ def correlation_differential_times(
     times the slower rate by a zero-phase Butterworth filter of order 8,
     then interpolated at the slower rate's sample times from its own first
     sample, Lanczos with a = 20), so a 100 Hz and a 40 Hz record are
-    measured at 40 Hz with no time shift. Filter the stream first for a
+    measured at 40 Hz with no time shift. Filter the waveforms first for a
     narrower band.
 
     For each pair, the window from ``pre`` before to ``post`` after the
@@ -418,7 +418,7 @@ def correlation_differential_times(
     used = np.unique(np.concatenate([links.pick_1, links.pick_2]))
     letters = [rule[str(picks["phase"].iat[p])] for p in used]
     width = max((len(w) for w in letters), default=1) or 1
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     nslc = zip(
         *(_text(picks[c].to_numpy()[used]) for c in ("network", "station")),
         *(_text(picks[c].to_numpy()[used]) for c in ("location", "channel")),

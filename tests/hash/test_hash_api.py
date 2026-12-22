@@ -595,7 +595,7 @@ def test_events_without_a_resource_id_get_their_own_streams(dataset):
     inputs = collect(
         cat, dataset.inventory, True, sp_ratios=None, takeoff_uncertainty=10.0
     )
-    streams = inputs.events["stream"].tolist()
+    streams = inputs.events["random_stream"].tolist()
     assert len(set(streams)) == 3
     args = (dataset.inventory, dataset.model)
     full = mechanisms(focal_mechanisms(cat, *args, n_trials=6))

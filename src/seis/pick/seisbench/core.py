@@ -223,13 +223,13 @@ def detections_table(detections) -> pd.DataFrame:
     return _table(_pick_frame(detections))
 
 
-def annotations(stream) -> Spool:
+def annotations(waveforms) -> Spool:
     """
     SeisBench's annotations (``model.annotate(stream)``) as a spool.
 
     Parameters
     ----------
-    stream : obspy.Stream
+    waveforms : obspy.Stream
         The stream ``model.annotate()`` returns: one trace per instrument
         and model output, with the output named in the channel code.
 
@@ -244,7 +244,7 @@ def annotations(stream) -> Spool:
     Raises
     ------
     TypeError
-        If ``stream`` is not an ObsPy Stream.
+        If ``waveforms`` is not an ObsPy Stream.
 
     Examples
     --------
@@ -257,21 +257,21 @@ def annotations(stream) -> Spool:
     """
     import obspy
 
-    if not isinstance(stream, obspy.Stream):
-        raise TypeError(f"expected an obspy Stream, not {type(stream).__name__}")
-    return _annotations(stream)
+    if not isinstance(waveforms, obspy.Stream):
+        raise TypeError(f"expected an obspy Stream, not {type(waveforms).__name__}")
+    return _annotations(waveforms)
 
 
-def _annotations(stream: obspy.Stream, clocks: Clocks | None = None) -> Spool:
+def _annotations(waveforms: obspy.Stream, clocks: Clocks | None = None) -> Spool:
     """`annotations()`, with the times put back where the stream has those of
     `clocks`."""
-    codes = {name: [tr.stats[name] for tr in stream] for name in NSLC}
-    start = np.array([tr.stats.starttime.ns for tr in stream], dtype=np.int64)
-    rate = np.array([tr.stats.sampling_rate for tr in stream], dtype=float)
+    codes = {name: [tr.stats[name] for tr in waveforms] for name in NSLC}
+    start = np.array([tr.stats.starttime.ns for tr in waveforms], dtype=np.int64)
+    rate = np.array([tr.stats.sampling_rate for tr in waveforms], dtype=float)
     if clocks is not None:
-        npts = np.array([max(len(tr), 1) for tr in stream], dtype=np.int64)
+        npts = np.array([max(len(tr), 1) for tr in waveforms], dtype=np.int64)
         start, rate = clocks.stretches(codes, start, rate, npts)
-    data = [tr.data for tr in stream]
+    data = [tr.data for tr in waveforms]
     columns = (*codes.values(), start.tolist(), rate.tolist(), data)
     return annotation_spool(zip(*columns, strict=True))
 
@@ -310,7 +310,7 @@ def _recorded(found, clocks: Clocks) -> pd.DataFrame:
     return _table(frame)
 
 
-def characteristic(model, stream, **params) -> Spool:
+def characteristic(model, waveforms, **params) -> Spool:
     """
     Characteristic functions of waveforms from a SeisBench model.
 
@@ -322,7 +322,7 @@ def characteristic(model, stream, **params) -> Spool:
     model : seisbench.models.WaveformModel
         A SeisBench model, such as
         ``seisbench.models.PhaseNet.from_pretrained("original")``.
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The raw waveforms: a stream, or a `seis.Patch` or `seis.Spool`
         (anything `seis.spool()` reads). Traces are split at gaps (masked
         samples). The model filters and resamples the waveforms itself.
@@ -341,7 +341,7 @@ def characteristic(model, stream, **params) -> Spool:
         If SeisBench 0.5 or newer is not installed (the ``seis[seisbench]``
         extra).
     TypeError
-        If ``stream`` is no waveforms.
+        If ``waveforms`` are none.
     ValueError
         If several channels of a patch have the same codes.
 
@@ -375,11 +375,11 @@ def characteristic(model, stream, **params) -> Spool:
     ```
     """
     _require_seisbench()
-    plain, clocks = _plain(lanes_for_seisbench(model, params, stream), model)
+    plain, clocks = _plain(lanes_for_seisbench(model, params, waveforms), model)
     return _annotations(model.annotate(plain, **params), clocks)
 
 
-def pick(model, stream, **params) -> pd.DataFrame:
+def pick(model, waveforms, **params) -> pd.DataFrame:
     """
     Pick waveforms with a SeisBench model.
 
@@ -391,7 +391,7 @@ def pick(model, stream, **params) -> pd.DataFrame:
     model : seisbench.models.WaveformModel
         A SeisBench picker, such as
         ``seisbench.models.PhaseNet.from_pretrained("original")``.
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         The raw waveforms: a stream, or a `seis.Patch` or `seis.Spool`
         (anything `seis.spool()` reads). Traces are split at gaps (masked
         samples). The model filters and resamples the waveforms itself.
@@ -410,7 +410,7 @@ def pick(model, stream, **params) -> pd.DataFrame:
         If SeisBench 0.5 or newer is not installed (the ``seis[seisbench]``
         extra).
     TypeError
-        If ``stream`` is no waveforms.
+        If ``waveforms`` are none.
     ValueError
         If the model gives no picks (a detector, such as CRED: use
         ``model.classify`` and `detections_table()`), or several channels
@@ -437,7 +437,7 @@ def pick(model, stream, **params) -> pd.DataFrame:
     ```
     """
     _require_seisbench()
-    plain, clocks = _plain(lanes_for_seisbench(model, params, stream), model)
+    plain, clocks = _plain(lanes_for_seisbench(model, params, waveforms), model)
     output = model.classify(plain, **params)
     picks = getattr(output, "picks", None)
     if picks is None:

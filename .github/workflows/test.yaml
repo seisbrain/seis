@@ -93,7 +93,7 @@ jobs:
       - name: ty
         run: |
           uv venv --python 3.14 .venv
-          uv pip install --python .venv -e .
+          uv pip install --python .venv -e ".[obspy]"
           uvx "ty@${TY_VERSION}" check --python .venv
 
   coverage-python:
@@ -307,7 +307,7 @@ jobs:
         run: python -m pytest tests -ra -p no:cacheprovider
 
   test-musllinux:
-    name: smoke musllinux-x86_64 py${{ matrix.python }}
+    name: self-test musllinux-x86_64 py${{ matrix.python }}, no ObsPy
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -315,8 +315,8 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.15"]
-    # Only a smoke test: tables, obspy and blosc2 publish no musllinux wheels,
-    # so the full suite would build them (and HDF5) from source.
+    # Also the test of an installation without extras: ObsPy publishes no
+    # musllinux wheels, so the full suite would build it from source.
     env:
       IMAGE: public.ecr.aws/docker/library/python:${{ matrix.python }}-alpine
     steps:
@@ -332,25 +332,12 @@ jobs:
             sleep "$pause"
           done
           exit 1
-      - name: Load the extension in Alpine and run parallel work
+      - name: Install without extras in Alpine and run the self-test
         run: |
-          cat > smoke.py <<'EOF'
-          import glob, importlib.util, os, sysconfig
-          import numpy as np
-          platlib = sysconfig.get_paths()["platlib"]
-          path = glob.glob(os.path.join(platlib, "seis", "_seis*.so"))[0]
-          spec = importlib.util.spec_from_file_location("seis._seis", path)
-          m = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(m)
-          z = np.zeros(1000)
-          axes = m.common.principal_axes(z, np.full(1000, 45.0), z)
-          assert axes.shape == (1000, 6) and np.isfinite(axes).all()
-          print(path, sorted(n for n in dir(m) if not n.startswith("_")))
-          EOF
           docker run --rm -v "$PWD:/work" -w /work "$IMAGE" sh -euc '
-            python -m pip install --root-user-action=ignore --only-binary=:all: numpy
-            python -m pip install --root-user-action=ignore --no-deps dist/*.whl
-            python smoke.py'
+            python -m pip install --root-user-action=ignore --only-binary=:all: dist/*.whl
+            python -c "from importlib.util import find_spec; assert not find_spec(\"obspy\")"
+            seis test'
 
   rust:
     name: rust tests linux-x86_64

@@ -231,12 +231,9 @@ def characteristic(stream, method: str = "recursive", **params):
     Examples
     --------
     ```python
-    import obspy
+    from seis import examples, pick
 
-    import seis
-    from seis import pick
-
-    spool = seis.spool(obspy.read())  # ObsPy's example stream
+    spool = examples.make_source().waveforms  # a patch of three channels a record
     cf = pick.characteristic(spool, "classic", sta=0.5, lta=10.0)
     cf_z = pick.characteristic(spool.select(seed_channel="*Z"), "classic")
     ```

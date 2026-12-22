@@ -14,7 +14,8 @@ timing rules. The originals are found as `seis.test.reference` finds them:
 the reference binaries in ``SEIS_BIN_DIR``, the PyPI packages
 ``pyocto==0.2.2``, ``filterpicker==1.1.0`` and ``sourcespec==1.8`` (with
 ``six``), and Julia with ``SEIS_SEISDVV_PROJECT`` for SeisDvv.jl. A missing
-original's rows say so, with the reason, and seis is measured alone.
+original's rows say so, with the reason, and seis is measured alone; the
+programs whose inputs or original need ObsPy are not run without it.
 """
 
 from __future__ import annotations
@@ -63,6 +64,9 @@ TIMEOUT = 3600.0
 
 #: The status of the rows of an original that cannot run, before the reason.
 NOT_AVAILABLE = "original not available"
+
+#: Why a program is not run whose inputs or original need ObsPy.
+NO_OBSPY = "ObsPy is not installed (pip install 'seis[obspy]')"
 
 #: The code a worker process runs (`worker`), with the measurement's
 #: arguments after it.
@@ -449,6 +453,13 @@ def run(
     with tempfile.TemporaryDirectory(prefix="seis-bench-") as cache:
         # Inputs made once and shared by the workers (`_programs._data`).
         for name in programs:
+            try:
+                module(name)
+            except ModuleNotFoundError as e:
+                if e.name != "obspy":
+                    raise
+                print(f"{name}: not run, as {NO_OBSPY}", flush=True)
+                continue
             done, meta["programs"][name] = run_program(name, options, ncpu, cache)
             rows += done
             meta_path.write_text(json.dumps(meta, indent=2) + "\n")

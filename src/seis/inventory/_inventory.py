@@ -24,6 +24,7 @@ import pandas as pd
 from seis._seis import response as _rs
 from seis.citations import cite
 from seis.core._keys import is_inventory, keys
+from seis.core._optional import import_obspy
 from seis.core.stations import CHANNEL_COLUMNS, _bounds, split_positions
 from seis.core.times import MAX_SECONDS, _scalar_ns
 from seis.inventory import _diagnostics
@@ -408,9 +409,8 @@ class Inventory(_Immutable):
         obspy.Inventory
             The ObsPy inventory.
         """
-        import obspy
-
-        return obspy.read_inventory(io.BytesIO(self._text()), format="STATIONXML")
+        text = io.BytesIO(self._text())
+        return import_obspy().read_inventory(text, format="STATIONXML")
 
     def write(self, path) -> None:
         """

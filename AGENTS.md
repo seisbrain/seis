@@ -207,7 +207,7 @@ export PATH=~/mambaforge/envs/aseis/bin:$PATH         # gfortran, cmake (referen
 SEIS_ROOT=/home/derrick/Gits/aseis                      # the local main checkout; worktrees use its build/
 export SEIS_BIN_DIR=$SEIS_ROOT/build/reference/seis/bin  # reference binaries
 export SEIS_HYPODD_GOLDEN_DIR=$SEIS_ROOT/build/reference/golden/hypodd  # example pins, never committed
-uv venv --python 3.14 .venv && VIRTUAL_ENV=$PWD/.venv uv pip install -e . pytest pytest-cov hypothesis
+uv venv --python 3.14 .venv && VIRTUAL_ENV=$PWD/.venv uv pip install -e ".[test]"
 VIRTUAL_ENV=$PWD/.venv uv pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six   # the PyPI oracles (SourceSpec 1.8 imports six without requiring it)
 VIRTUAL_ENV=$PWD/.venv uv pip install --group obsplus       # optional: the tests of obsplus's catalogs and tables
 VIRTUAL_ENV=$PWD/.venv uv pip install --group dascore       # optional: the comparisons of seis.Patch with DASCore

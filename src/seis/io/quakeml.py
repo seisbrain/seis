@@ -27,6 +27,7 @@ from seis._seis import quakeml as _q
 from seis.core import _objects
 from seis.core._keys import is_event, is_obspy
 from seis.core._objects import kit, paused_gc
+from seis.core._optional import import_obspy
 from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
 from seis.io._source import Source, open_source, write_bytes
@@ -326,11 +327,10 @@ class _Builder:
 def _obspy_read(src: Source):
     import io
 
-    import obspy
-
     from seis.core import _frozen
 
-    return _frozen.freeze(obspy.read_events(io.BytesIO(src.data()), "QUAKEML"))
+    data = io.BytesIO(src.data())
+    return _frozen.freeze(import_obspy().read_events(data, "QUAKEML"))
 
 
 def _read_catalog(src: Source, legacy_obspy: bool = False):
@@ -600,11 +600,15 @@ def write_quakeml(catalog, path, *, legacy_obspy: bool = False) -> None:
 
 def _store(src: Source):
     """The store of a QuakeML source, its deferred values resolved, or None
-    for a document the Rust reader leaves to ObsPy."""
+    for a document the Rust reader leaves to ObsPy (an error if it is not
+    installed)."""
+    from seis.io._obspy import require
+
     try:
         store = _q.read(src.data())
     except ValueError as e:
         if str(e).startswith("unsupported QuakeML"):
+            require(f"{src.name}: {e}")
             return None
         raise ValueError(f"{src.name}: not readable as QuakeML: {e}") from None
     _resolve(store)

@@ -119,7 +119,9 @@ def obspy_bytes(obj, format: str, what: str, options: dict) -> bytes:
 
 #: What the error for a file or format seis does not read adds where ObsPy
 #: is missing.
-MISSING = " (ObsPy, which is not installed, reads and writes more)"
+MISSING = (
+    " (ObsPy, which is not installed, reads and writes more: pip install 'seis[obspy]')"
+)
 
 
 def installed() -> bool:

@@ -247,6 +247,62 @@ for wrong in (b"<FDSNStationXML/>", folder):
 """
 
 
+CONVERSIONS = """
+import pytest
+import seis
+from seis import core, examples
+from seis.core import times
+
+ex = examples.load()
+pydantic = core.to_pydantic(ex.catalog)
+text = "<!DOCTYPE q:quakeml><q:quakeml/>"
+for convert in (
+    lambda: core.to_catalog(ex.catalog),
+    lambda: core.to_obspy(ex.catalog),
+    pydantic.to_obspy,
+    ex.inventory.to_obspy,
+    lambda: times.to_utcdatetimes([0]),
+    lambda: seis.io.read_events(text=text),
+    lambda: seis.io.read_events(text=text, format="QUAKEML"),
+):
+    with pytest.raises((ImportError, ValueError), match="pip install 'seis.obspy.'"):
+        convert()
+"""
+
+
+def test_the_errors_where_obspy_is_needed():
+    _blocked(CONVERSIONS)
+
+
+SELF_TEST = """
+from seis.test import _selftest, test
+
+# (SeisBench needs ObsPy itself)
+_selftest.CHECKS = [c for c in _selftest.CHECKS if c[0] != "SeisBench conversions"]
+result = test(verbose=False)
+assert (result["status"] == "ok").all(), result.to_string()
+print(len(result))
+"""
+
+
+def test_the_self_test():
+    assert int(_blocked(SELF_TEST)) == 22
+
+
+BENCHMARK = """
+from seis.benchmark import run
+run(["xcorr"], quick=True, out=sys.argv[1])
+"""
+
+
+def test_benchmarks_of_obspy_are_not_run(tmp_path):
+    said = _blocked(BENCHMARK, str(tmp_path))
+    assert (
+        "xcorr: not run, as ObsPy is not installed (pip install 'seis[obspy]')" in said
+    )
+    assert not list(tmp_path.glob("*.csv"))
+
+
 def test_station_tables(tmp_path):
     inventory = examples.load().inventory.to_obspy()
     channel = inventory[0][0][0]

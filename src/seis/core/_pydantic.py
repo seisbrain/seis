@@ -28,6 +28,7 @@ from pydantic import (
     model_validator,
 )
 
+from seis.core._optional import import_obspy
 from seis.core._utc import parse_utc
 from seis.core.times import _MAX_NS, _scalar_ns, pydatetime
 
@@ -179,9 +180,7 @@ class _ObsPyModel(BaseModel):
 
     def to_obspy(self):
         """The ObsPy object of the same class name."""
-        from obspy.core import event
-
-        cls = getattr(event, type(self).__name__)
+        cls = getattr(import_obspy().core.event, type(self).__name__)
         # (Not model_dump, which is recursive.)
         out = {}
         for i in type(self).model_fields:

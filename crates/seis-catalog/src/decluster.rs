@@ -1054,7 +1054,9 @@ mod tests {
         let n = c.time.len();
         let mut mainshock = vec![true; n];
         let mut from_largest: Vec<usize> = (0..n).collect();
-        from_largest.sort_by(|&a, &b| c.magnitude[b].total_cmp(&c.magnitude[a]));
+        // (of equal ones the first in time)
+        let size = |k: usize| (-c.magnitude[k], c.time[k]);
+        from_largest.sort_by(|&a, &b| size(a).partial_cmp(&size(b)).unwrap());
         for (k, &i) in from_largest.iter().enumerate() {
             let (radius, duration) = gardner_knopoff(c.magnitude[i]);
             for &j in &from_largest[k + 1..] {

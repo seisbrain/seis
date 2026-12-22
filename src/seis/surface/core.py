@@ -5,12 +5,16 @@ from __future__ import annotations
 from types import MappingProxyType
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 
+import seis.warnings as sw
 from seis._seis import surface as _surface
 from seis.citations import cite
+from seis.core import _warn
 from seis.core._params import Defaults
-from seis.core.velocity import _layer_table
+from seis.core.velocity import _layer_table, layered_model
+from seis.surface import _inversion
 
 DEFAULTS = Defaults(_surface.DEFAULTS)
 """
@@ -222,3 +226,166 @@ def sensitivity(
     """
     keywords = DEFAULTS.collect(locals())
     return _compute(_surface.sensitivity, velocity_model, periods, keywords)
+
+
+@cite("herrmann2013cps", "herrmann2002inversion", "valentine2020", "brocher2005")
+def invert_dispersion(
+    curves: pd.DataFrame,
+    velocity_model,
+    *,
+    vs_uncertainty=None,
+    smoothing_length: float | None = None,
+    vp_rule: str | None = None,
+    spherical: bool | None = None,
+    max_iterations: int | None = None,
+) -> tuple[xr.Dataset, xr.Dataset, pd.DataFrame]:
+    """
+    The S velocities of the layers that explain measured dispersion curves.
+
+    The layers keep their depths. The answer is the model that best fits both
+    the curves and the start model, as far as the uncertainties of each ask.
+
+    Parameters
+    ----------
+    curves : pandas.DataFrame
+        A row per measured velocity: ``wave`` (``"rayleigh"`` or ``"love"``),
+        ``velocity_type`` (``"phase"`` or ``"group"``), ``period`` (s),
+        ``velocity`` (m/s), ``uncertainty`` (m/s, one standard deviation) and
+        ``mode`` (0, the fundamental, without the column). Rows that repeat a
+        wave, type, mode and period all count.
+    velocity_model : xarray.Dataset, pandas.DataFrame or path
+        The layers to start from, with densities, as for `dispersion()` but
+        without water on top. Make the first layer about a quarter of the
+        shortest wavelength thick.
+    vs_uncertainty : float or array_like, optional
+        How wrong the S velocities of the start model may be: one standard
+        deviation in m/s, for all layers or one for each. It is divided by the
+        start model's Vs, as the inversion solves for ln Vs. 0 holds a layer
+        fixed. The default is 0.4 of its Vs.
+    smoothing_length : float, optional
+        Over what depth (m) those errors stay alike: they correlate as
+        exp(-distance / length), with the distance between the middles of two
+        layers, and the half-space at its top. Jumps of the start model stay,
+        as only its change is smooth. The default is 1/40 of the longest wave
+        (velocity times period) in ``curves``.
+    vp_rule : str, default "brocher"
+        ``"brocher"`` changes P velocity and density with the S velocity, by
+        the ratios of Brocher's (2005) relations, which are extrapolated above
+        4500 m/s. ``"fixed"`` keeps those of the start model, as suits soft
+        ground below the water table.
+    spherical : bool, default False
+        Whether the layers are shells of a sphere, as for `dispersion()`.
+    max_iterations : int, default 100
+        The most steps to take. Most inversions need 10 to 30.
+
+    Returns
+    -------
+    model : xarray.Dataset
+        The new layers, as of `seis.core.velocity.layered_model()`.
+    errors : xarray.Dataset
+        ``vs_uncertainty`` (m/s, one standard deviation) and
+        ``start_vs_uncertainty`` (that of the start model, as used) on
+        ``depth``, and ``resolution`` on ``(depth, true_depth)``: by how many
+        percent the velocity found at ``depth`` changes for 1 % in the earth
+        at ``true_depth``. The attrs are the ``smoothing_length``, ``vp_rule``
+        and ``spherical`` used, the ``iterations``, whether they
+        ``converged``, and ``rms_misfit``, the root mean square of the
+        residuals over their uncertainties.
+    fit : pandas.DataFrame
+        ``curves`` with ``predicted``, the velocity of the model, and
+        ``residual``, observed minus predicted (m/s); NaN where the model has
+        no such mode.
+
+    Raises
+    ------
+    ValueError
+        If a column is missing, a value is not valid, water is on top, or
+        `dispersion()` refuses the start model or finds none of the modes in it.
+
+    Warns
+    -----
+    seis.warnings.MissingModeWarning
+        If data are left out, as the model has no such mode at their period.
+    seis.warnings.PoorFitWarning
+        If ``rms_misfit`` is above 1.2, or the iterations stop too early.
+    seis.warnings.ExtrapolationWarning
+        If ``vp_rule="brocher"`` changed a layer to more than 5000 m/s.
+
+    Notes
+    -----
+    ``vs_uncertainty`` of the result is the standard deviation of ln Vs times
+    the Vs found. It takes the doubt about the start model as true, and leaves
+    out a wrong ``vp_rule``, an interface inside a layer, and other models that
+    fit as well: try more than one start model.
+
+    Examples
+    --------
+    ```python
+    import numpy as np
+    import pandas as pd
+    from seis import surface
+    from seis.core import velocity
+
+    curves = pd.DataFrame({"period": [5, 15, 40], "velocity": [3010, 3360, 3930]})
+    curves = curves.assign(wave="rayleigh", velocity_type="phase", uncertainty=30.0)
+    vs = np.linspace(3200.0, 4400.0, 16)
+    vp = velocity.vp_from_vs(vs)
+    density = velocity.density_from_vp(vp)
+    start = velocity.layered_model(np.arange(16) * 3e3, vp, vs, density=density)
+    model, errors, fit = surface.invert_dispersion(curves, start)
+    ```
+    """
+    data = _inversion.check_curves(curves)
+    table = _layer_table(velocity_model, _COLUMNS, program="seis.surface")
+    dispersion(table, data["period"][:1], spherical=spherical)  # (checks the model)
+    top, _, vs, _ = layers = [table[c].to_numpy() for c in _COLUMNS]
+    if not (vs > 0).all():
+        raise ValueError("velocity_model: vs must be positive, so no water on top")
+    doubt = 0.4 * vs if vs_uncertainty is None else np.asarray(vs_uncertainty, float)
+    if doubt.shape not in ((), vs.shape) or not ((doubt >= 0) & (doubt < np.inf)).all():
+        raise ValueError("vs_uncertainty: must be one or one per layer, 0 or more")
+    doubt = np.array(np.broadcast_to(doubt, vs.shape))
+    if smoothing_length is None:
+        smoothing_length = (data["velocity"] * data["period"]).max() / 40.0
+    if not 0 < smoothing_length < np.inf:
+        raise ValueError("smoothing_length: must be finite and positive")
+    max_iterations = 100 if max_iterations is None else max_iterations
+    whole = isinstance(max_iterations, int | np.integer) and max_iterations is not True
+    if not whole or max_iterations < 1:
+        raise ValueError("max_iterations: must be a whole number of at least 1")
+    vp_rule = "brocher" if vp_rule is None else vp_rule
+    if vp_rule not in ("brocher", "fixed"):
+        raise ValueError(f"vp_rule: must be 'brocher' or 'fixed', not {vp_rule!r}")
+    spherical = DEFAULTS.value("spherical", spherical)
+
+    factor = _inversion.prior_factor(top, doubt / vs, smoothing_length)
+    out = _inversion.invert(layers, data, factor, vp_rule, spherical, max_iterations)
+    missing = np.isnan(out.predicted).sum()
+    if missing:
+        what = f"{missing} of {len(curves)} velocities left out: no such mode there"
+        _warn.warn(sw.MissingModeWarning, what)
+    misfit = float(np.sqrt(np.nanmean(out.residual**2)))
+    if misfit > 1.2 or not out.converged:
+        end = "" if out.converged else " and it stopped before its best model"
+        what = f"the misfit is {misfit:.2f} times the uncertainties of the data{end}"
+        _warn.warn(sw.PoorFitWarning, f"{what}: do not rely on vs_uncertainty")
+    if vp_rule == "brocher" and out.vs[doubt > 0].max(initial=0.0) > 5000.0:
+        what = "vs above 5000 m/s, where vp_rule='brocher' is far out of its range"
+        _warn.warn(sw.ExtrapolationWarning, what)
+    for v in (out.uncertainty, doubt, out.resolution):
+        v.flags.writeable = False
+    errors = xr.Dataset(
+        {
+            "vs_uncertainty": ("depth", out.uncertainty, {"units": "m/s"}),
+            "start_vs_uncertainty": ("depth", doubt, {"units": "m/s"}),
+            "resolution": (("depth", "true_depth"), out.resolution, {"units": "1"}),
+        },
+        coords={d: (d, top, {"units": "m"}) for d in ("depth", "true_depth")},
+        attrs=dict(vp_rule=vp_rule, spherical=spherical, rms_misfit=misfit),
+    )
+    errors.attrs["smoothing_length"] = float(smoothing_length)
+    errors.attrs |= dict(iterations=out.iterations, converged=bool(out.converged))
+    residual = data["velocity"] - out.predicted
+    fit = curves.assign(predicted=out.predicted, residual=residual)
+    model = layered_model(top, out.vp, out.vs, density=out.density)
+    return model, errors, fit

@@ -686,7 +686,7 @@ fn bad_input_is_named() {
     for (got, want) in [
         (
             with(0, 2, 2000.0),
-            "velocity_model.top[2]: must be finite and increase, got 2000",
+            "velocity_model.depth[2]: must be finite and increase, got 2000",
         ),
         (
             with(1, 1, f64::NAN),

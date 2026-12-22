@@ -490,6 +490,15 @@ def _check_surface(data: _Data) -> str:
     off = np.arctan2(stress[1], stress[0]) + np.pi * np.arange(3) - k * 3e4 * s1
     off = float(np.abs(off).max())
     _expect(off < 1e-9, f"Love waves of a crust {off:.1e} rad off")
+    # back from its curves to the crust, from a start model 10 % too fast
+    t = np.geomspace(4.0, 40.0, 10)
+    v = surface.dispersion(crust, t).phase_velocity.to_numpy()[0]
+    curves = pd.DataFrame({"period": t, "velocity": v, "uncertainty": v * 1e-4})
+    curves = curves.assign(wave="rayleigh", velocity_type="phase")
+    start = crust.assign(vs=crust.vs * 1.1)
+    found, *_ = surface.invert_dispersion(curves, start, vp_rule="fixed")
+    off = float(np.abs(found.vs / crust.vs - 1.0).max())
+    _expect(off < 1e-4, f"S velocities from dispersion curves {off:.1e} off")
     return f"Rayleigh and {len(c)} Love modes as their equations have them"
 
 

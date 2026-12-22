@@ -27,7 +27,7 @@ namespaces, by task (with the alias the documentation imports them as):
   `seis.source.hash` (``hash``) for focal mechanisms.
 - `seis.catalog` (``catalog``): completeness magnitudes and b-values.
 - `seis.surface` (``surface``): dispersion of surface waves in layered
-  models, and its partial derivatives.
+  models, its partial derivatives, and S velocities from measured curves.
 - `seis.core`: event and station tables, velocity models, grids and
   projections shared by every task.
 - `seis.greens` (``greens``): Green's-function stores and synthetic

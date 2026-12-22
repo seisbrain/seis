@@ -45,6 +45,9 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+import seis.warnings as sw
+from seis.citations import cite
+from seis.core import _warn
 from seis.core._arrays import unmasked
 from seis.core.grid import evenly_spaced, geometry, make_grid
 from seis.core.proj import Projection, as_projection
@@ -53,6 +56,7 @@ __all__ = [
     "check_layered_model",
     "check_velocity_grid",
     "check_velocity_model",
+    "density_from_vp",
     "is_layered",
     "layer_nodes",
     "layered_model",
@@ -61,11 +65,17 @@ __all__ = [
     "require_1d",
     "velocity_at",
     "velocity_grid",
+    "vp_from_vs",
 ]
 
 #: The variables of a 1D model: those it has, and those it may have.
 _LAYER_VARIABLES = ("vp", "vs")
 _OPTIONAL_LAYER_VARIABLES = ("density", "qp", "qs")
+# Brocher (2005), eq. 9 and eq. 1, in km/s and g/cm³
+_VP_FROM_VS = np.polynomial.Polynomial([0.9409, 2.0947, -0.8206, 0.2683, -0.0251])
+_DENSITY_FROM_VP = np.polynomial.Polynomial(
+    [0.0, 1.6612, -0.4721, 0.0671, -0.0043, 0.000106]
+)
 
 
 def layered_model(
@@ -223,6 +233,87 @@ def layered_model_from_profile(
         np.asarray(layer_vs)[keep],
         name=name,
     )
+
+
+def _relation(polynomial, values, name: str, low: float, high: float):
+    """A relation of Brocher (2005), with a warning outside its range (m/s)."""
+    values = np.asarray(values, dtype=np.float64)
+    if not np.all(np.isfinite(values) & (values > 0)):
+        raise ValueError(f"{name} must be finite and positive")
+    if np.any((values < low) | (values > high)):
+        what = f"{name} outside {low:g} to {high:g} m/s, the range of Brocher (2005)"
+        _warn.warn(sw.ExtrapolationWarning, what)
+    return 1000.0 * polynomial(values / 1000.0)
+
+
+@cite("brocher2005")
+def vp_from_vs(vs):
+    """
+    The P velocity that rocks with an S velocity have on average.
+
+    By Brocher (2005, eq. 9), for a first model where nothing better is known.
+    Soft ground below the water table has a higher one.
+
+    Parameters
+    ----------
+    vs : float or array_like
+        S velocity in m/s, up to 4500. Above 5800 the P velocity falls.
+
+    Returns
+    -------
+    numpy.ndarray or numpy.float64
+        P velocity in m/s.
+
+    Raises
+    ------
+    ValueError
+        If a velocity is not finite and positive.
+
+    Warns
+    -----
+    seis.warnings.ExtrapolationWarning
+        If a velocity is above 4500 m/s.
+
+    Examples
+    --------
+    ```python
+    from seis.core import velocity
+
+    vp = velocity.vp_from_vs([2500.0, 3500.0])
+    density = velocity.density_from_vp(vp)
+    ```
+    """
+    return _relation(_VP_FROM_VS, vs, "vs", 0.0, 4500.0)
+
+
+@cite("brocher2005")
+def density_from_vp(vp):
+    """
+    The density that rocks with a P velocity have on average.
+
+    By Brocher (2005, eq. 1). `vp_from_vs()` has an example.
+
+    Parameters
+    ----------
+    vp : float or array_like
+        P velocity in m/s, from 1500 to 8500.
+
+    Returns
+    -------
+    numpy.ndarray or numpy.float64
+        Density in kg/m³.
+
+    Raises
+    ------
+    ValueError
+        If a velocity is not finite and positive.
+
+    Warns
+    -----
+    seis.warnings.ExtrapolationWarning
+        If a velocity is outside 1500 to 8500 m/s.
+    """
+    return _relation(_DENSITY_FROM_VP, vp, "vp", 1500.0, 8500.0)
 
 
 def is_layered(model) -> TypeGuard[xr.Dataset]:

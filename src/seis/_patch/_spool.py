@@ -235,11 +235,9 @@ class Spool(Processing):
         some of its channels have another next piece than the others. The
         pieces must have one sampling rate, that which their files state
         (``sample_rate``): where the clock of the digitizer drifts, their
-        steps may differ, as far as the times allow. The numbers of
-        ``channel`` only count the channels of a file, and the joined patch
-        has those of its first part. Patches with one code for several
-        channels, as a cable's, join as a whole where all their channels are
-        the same.
+        steps may differ, as far as the times allow. Patches with one code for
+        several channels, as a cable's, join as a whole where all their
+        channels are the same.
 
         Chunk before processing, so that filters see no seams: patches with a
         processing step that waits are refused.
@@ -276,15 +274,12 @@ class Spool(Processing):
         ------
         ValueError
             If a processing step waits, or if patches that follow one another
-            differ in another attr and `conflict` is ``"raise"``. The parts of
-            one recording can differ in ``mseed_encoding`` or
-            ``mseed_record_length``, where the digitizer's settings were
-            changed.
+            differ in another attr and `conflict` is ``"raise"``.
 
         Examples
         --------
         ```python
-        joined = spool.chunk(time=None, conflict="drop")
+        joined = spool.chunk(time=None)
         hours = spool.chunk(time=3600, overlap=60, keep_partial=True)
         ```
         """

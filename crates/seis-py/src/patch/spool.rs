@@ -10,7 +10,7 @@ use pyo3::types::PyDict;
 use super::join::{by_channel, by_dtype};
 use super::process::{PyStep, amount, choice};
 use super::values::{self, raised, retold, unknown};
-use super::write::PyWriter;
+use super::write::{PyWriter, unwritten};
 use super::{PyPatch, backend_in, backend_name, blank, engine, named, refusal, size_engine};
 use crate::common::{detach_serial, value_error};
 
@@ -274,7 +274,7 @@ impl PySpool {
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
         let written = detach_serial(py, |_| writer.spool(&self.0, &path));
         let one = "file_format: a SAC file holds one channel";
-        written.ok_or_else(|| value_error(one))?.map_err(raised)
+        written.ok_or_else(|| value_error(one))?.map_err(unwritten)
     }
 
     /// The patches at these places, read or computed, several at once.

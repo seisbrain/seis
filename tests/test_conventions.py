@@ -785,7 +785,7 @@ def test_moment_tensor_frame(wholespace_store):
         warnings.simplefilter("ignore", CoarseStoreWarning)
         st = greens.seismograms(wholespace_store, src, stations)
     first = {}
-    for patch in st.select(seed_channel="*Z"):
+    for patch in st.select(channel="*Z"):
         (z,), (station,) = patch.data, patch.get_array("station").to_pylist()
         first[station] = z[np.flatnonzero(np.abs(z) > 1e-3 * np.abs(z).max())[0]]
     assert first["NE"] > 0 > first["SE"]

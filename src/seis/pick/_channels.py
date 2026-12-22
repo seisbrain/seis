@@ -76,7 +76,7 @@ def lanes_for_seisbench(model, params: dict, stream) -> _lanes.Lanes:
     _warn.warn_events(
         ModelComponentsWarning,
         "have several instruments at the same time, which SeisBench takes as "
-        "one, the last by code over the others (select one by seed_channel "
+        "one, the last by code over the others (select one by channel "
         "before picking)",
         [
             f"{'.'.join(site)} ({', '.join(sorted(name for _, _, _, name in found))})"
@@ -175,7 +175,7 @@ def one_at_a_time(
         ChannelSkippedWarning,
         "have several instruments at the same time, of which one is read, the "
         "first named where it has a record as long as the model's window (to "
-        "choose, select by seed_channel before picking)",
+        "choose, select by channel before picking)",
         several,
         noun="station(s)",
     )

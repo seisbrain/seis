@@ -115,7 +115,7 @@ class TestSameTable:
         table = function(stream)
         patch = seis.Patch.from_obspy(stream)
         assert patch.shape == (40, 300)
-        for given in (patch, patch.transpose("time", "channel")):
+        for given in (patch, patch.transpose("time", "seed_id")):
             same_rows(function(given), table, [0] * 40)
 
     def test_files(self, name, tmp_path):
@@ -241,7 +241,7 @@ class TestSamples:
             data = _lanes.lanes(network(2, dtype)).data
             assert [x.dtype for x in data] == [np.float64] * 2
         patch = seis.Patch.from_obspy(obspy.Stream(network(3)))
-        turned = _lanes.lanes(patch.transpose("time", "channel"))
+        turned = _lanes.lanes(patch.transpose("time", "seed_id"))
         assert turned.data.flags.c_contiguous
         np.testing.assert_array_equal(turned.data, patch.data)
         assert np.shares_memory(turned.samples(1), patch.data)
@@ -270,7 +270,7 @@ class TestParts:
             block[4, 0] = first
         coords = {"time": seis.get_coord(start="2024-01-01", step=0.01, shape=npts)}
         if codes:
-            coords["seed_channel"] = ("channel", [f"HH{k}" for k in range(rows)])
+            coords["channel"] = ("channel", [f"HH{k}" for k in range(rows)])
         patch = seis.Patch(block, coords, ("channel", "time"))
         return patch.transpose(*dims), block
 
@@ -497,9 +497,6 @@ class TestCodes:
         codes = ["HHZ", "HHN", "HHE"]
         assert self.ids(self.patch(channel=codes)) == ["...HHZ", "...HHN", "...HHE"]
         assert self.ids(self.patch(channel=[0, 1, 2])) == ["..."] * 3
-        seed = ("channel", ["BHZ", "BHN", "BHE"])
-        patch = self.patch(channel=codes, seed_channel=seed)
-        assert self.ids(patch) == ["...BHZ", "...BHN", "...BHE"]
 
     @pytest.mark.parametrize(
         "more",
@@ -702,7 +699,7 @@ class TestCut:
     def test_channels_of_a_patch(self):
         """A channel with its own labels; the samples are copies."""
         patch = seis.Patch.from_obspy(obspy.Stream(network(3, np.float32)))
-        for given in (patch, patch.transpose("time", "channel")):
+        for given in (patch, patch.transpose("time", "seed_id")):
             out = _lanes.lanes(given).cut(1, 20, 30)
             assert out.dims == given.dims and out.dtype == np.float32
             assert list(out.get_array("station")) == [patch.get_array("station")[1]]
@@ -713,15 +710,23 @@ class TestCut:
             assert dict(out.attrs) == dict(given.attrs)
 
     def test_time_alone(self):
-        """The channel it lacks is added; its other labels stay."""
+        """The channel it lacks is added, by its id where it has codes; its
+        other labels stay."""
         time = seis.get_coord(start="2024-01-01", step=0.01, shape=9)
         coords = {"time": time, "weight": (("time",), np.arange(9.0))}
         patch = seis.Patch(noise(9), coords, ("time",), {"station": "A"})
         out = _lanes.lanes([patch.update_attrs(tag="other"), patch]).cut(1, 2, 3)
-        assert out.dims == ("channel", "time") and out.shape == (1, 3)
+        assert out.dims == ("seed_id", "time") and out.shape == (1, 3)
+        assert out.get_array("seed_id").to_pylist() == [".A.."]
         assert out.get_array("weight").tolist() == [2.0, 3.0, 4.0]
         assert out.attrs["station"] == "A"
         np.testing.assert_array_equal(out.data, patch.data[None, 2:5])
+        bare = seis.Patch(noise(9), coords, ("time",))
+        assert _lanes.lanes(bare).cut(0, 2, 3).dims == ("channel", "time")
+        numbered = seis.Patch(noise(9), {**coords, "channel": ((), 7)}, ("time",))
+        out = _lanes.lanes(numbered).cut(0, 2, 3)
+        assert out.dims == ("channel", "time")
+        assert out.get_array("channel").tolist() == [7]
 
 
 def test_coordinate():
@@ -753,18 +758,18 @@ class TestLike:
     def test_patch(self):
         """A patch gives a patch: its coordinates, and the attrs changed."""
         patch = seis.Patch.from_obspy(obspy.Stream(network(3, np.float32)))
-        patch = patch.update_attrs(data_units="m/s")
+        patch = patch.update_attrs(data_units="m/s", gain=2.0)
         lanes = _lanes.lanes(patch)
         new = [2 * x for x in lanes.data]
         out = lanes.like(new, data_units="m")
         assert isinstance(out, seis.Patch) and out.dims == patch.dims
-        assert out.attrs["data_units"] == "m" and out.attrs["tag"] == patch.attrs["tag"]
+        assert out.attrs["data_units"] == "m" and out.attrs["gain"] == 2.0
         assert out._raw.same_coords(patch._raw)
         np.testing.assert_array_equal(out.data, new)
         # the samples of one array are not copied
         block = np.zeros((3, 300))
         assert np.shares_memory(lanes.like(block).data, block)
-        turned = patch.transpose("time", "channel")
+        turned = patch.transpose("time", "seed_id")
         out = _lanes.lanes(turned).like(new)
         assert out.dims == turned.dims and out._raw.same_coords(turned._raw)
         np.testing.assert_array_equal(out.data.T, new)
@@ -784,7 +789,8 @@ class TestLike:
         lanes = _lanes.lanes(patch).take(np.array([False, True, False, True]))
         out = lanes.like(lanes.data)
         assert out.get_array("station").to_pylist() == ["S001", "S003"]
-        assert out.get_array("channel").tolist() == [1, 3]
+        ids = patch.get_array("seed_id").to_pylist()
+        assert out.get_array("seed_id").to_pylist() == [ids[1], ids[3]]
         np.testing.assert_array_equal(out.data, patch.data[[1, 3]])
         none = lanes.take([])
         out = none.like(none.data)

@@ -134,7 +134,7 @@ def test_codes_and_coordinates():
     patch = seis.Patch.from_obspy(obspy.Stream(station()))
     found = wf.rotate(patch, "NE->RT", back_azimuth=30.0)
     assert found.dims == patch.dims and found.shape == patch.shape
-    assert found.get_array("seed_channel").to_pylist() == ["HHZ", "HHR", "HHT"]
+    assert found.get_array("channel").to_pylist() == ["HHZ", "HHR", "HHT"]
     if "source_id" in patch.coords:
         ids = found.get_array("source_id").to_pylist()
         assert [name[-1] for name in ids] == list("ZRT")
@@ -615,13 +615,14 @@ class TestPatches:
         """Those of a patch of one channel without a dimension for it."""
 
         def scalar(tr):
-            array = seis.Patch.from_obspy(tr).to_xarray().isel(channel=0)
+            array = seis.Patch.from_obspy(tr).to_xarray().isel(seed_id=0)
             return seis.Patch.from_xarray(array)
 
         spool = seis.Spool(map(scalar, station(letters="NE")))
         found = wf.rotate(spool, "NE->RT", back_azimuth=40.0)
         for patch, code in zip(found, "RT", strict=True):
-            assert patch.attrs["seed_channel"] == f"HH{code}"
+            assert patch.attrs["channel"] == f"HH{code}"
+            assert patch.attrs["seed_id"] == f"XX.A..HH{code}"
             assert patch.attrs["source_id"] == f"FDSN:XX_A__H_H_{code}"
 
 

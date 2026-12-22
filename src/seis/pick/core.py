@@ -224,7 +224,7 @@ def characteristic(stream, method: str = "recursive", **params):
 
     spool = seis.spool(obspy.read())  # ObsPy's example stream
     cf = pick.characteristic(spool, "classic", sta=0.5, lta=10.0)
-    cf_z = pick.characteristic(spool.select(seed_channel="*Z"), "classic")
+    cf_z = pick.characteristic(spool.select(channel="*Z"), "classic")
     ```
     """
     try:

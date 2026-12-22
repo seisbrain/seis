@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use dasrust::{Error, LabelKind, Labels, Patch, Result, Samples};
+use dasrust::{Coordinate, Error, LabelKind, Labels, Patch, Result, Samples};
 
 use super::engine;
 use super::lanes::{coded, codes_along};
@@ -184,7 +184,7 @@ fn near(mut parts: Vec<Part>, spans: &[(f64, f64, f64)]) -> Vec<Vec<Part>> {
 }
 
 /// The members with the first one's coordinates where the labels are the
-/// same, and its numbers of the channels, which only count those of a file.
+/// same, and its numbers of the channels, which only count those of a patch.
 /// (A channel cut from a patch of several keeps the step between the numbers
 /// and the width of the longest text, and dasrust joins only patches that
 /// have these alike.)
@@ -193,20 +193,15 @@ fn onto_first(members: &[Patch]) -> Result<Vec<Patch>> {
         .filter(|c| c.name() != "time")
         .map(|c| Ok((c.name(), (c, c.labels()?))))
         .collect::<Result<_>>()?;
-    let onto = |member: &Patch| {
-        let mut coords = vec![];
-        for c in member.coordinates() {
-            let counts = c.name() == "channel" && c.kind() == LabelKind::Int;
-            let alike = |labels: &Option<Labels>| Ok::<_, Error>(counts || *labels == c.labels()?);
-            let coord = match first.get(c.name()) {
-                Some((like, labels)) if like.kind() == c.kind() && alike(labels)? => like.coord(),
-                _ => c.coord(),
-            };
-            let on = (!member.dims().iter().any(|dim| dim == c.name())).then(|| c.dims().to_vec());
-            coords.push((c.name().to_string(), on, coord.clone()));
+    let onto = |c: &Coordinate<'_>| {
+        let counts = c.name() == "channel" && c.kind() == LabelKind::Int;
+        let alike = |labels: &Option<Labels>| Ok::<_, Error>(counts || *labels == c.labels()?);
+        Ok(match first.get(c.name()) {
+            Some((like, labels)) if like.kind() == c.kind() && alike(labels)? => like.coord(),
+            _ => c.coord(),
         }
-        let coords = engine::manager(member.dims().to_vec(), coords)?;
-        Patch::new(member.data().clone(), coords, member.attrs().clone())
+        .clone())
     };
+    let onto = |member| engine::relabelled(member, onto);
     members.iter().map(onto).collect()
 }

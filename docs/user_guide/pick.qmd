@@ -189,7 +189,7 @@ generic = pick.trigger(patch, "recursive", on=3.5, off=1.5, phases={"Z": None})
 generic[["time", "end_time", "channel", "phase_hint", "strength"]]
 ```
 
-The channels of a patch need codes: the component comes from the coordinate (or attr) `seed_channel`, and `station` tells them apart in the table. Channels without a channel code, such as those of a DAS cable, are left out with a `ChannelSkippedWarning`; `phases={"": "P"}` picks them, but the table does not say which channel a pick is on unless each has a `station`.
+The channels of a patch need codes: the component comes from the text coordinate (or attr) `channel`, and `station` tells them apart in the table. Channels without a channel code, such as those of a DAS cable, are left out with a `ChannelSkippedWarning`; `phases={"": "P"}` picks them, but the table does not say which channel a pick is on unless each has a `station`.
 
 ## Find first-motion polarities {#polarities}
 

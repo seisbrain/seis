@@ -499,8 +499,8 @@ class Processing(ABC):
         -------
         Patch or Spool
             The spectra, complex, with the frequencies where the dimension
-            was and the middles of the windows as the last one: ``(channel,
-            ft_time, time)`` of ``(channel, time)``.
+            was and the middles of the windows as the last one: ``(seed_id,
+            ft_time, time)`` of ``(seed_id, time)``.
 
         Examples
         --------
@@ -605,7 +605,8 @@ class Processing(ABC):
         samples : bool, default False
             Whether the sources are given by their positions along the
             dimension and not by their labels. The result then has the
-            positions for labels, unless all are sources.
+            positions for labels, unless all are sources or the labels are
+            text.
         lag_dim : str, optional
             The dimension to correlate along; a patch of more than two has
             to be told.
@@ -615,8 +616,10 @@ class Processing(ABC):
         **dim
             The dimension of the channels, and the sources to correlate with
             along it: one label, a list of them, or None for all. Give
-            labels that the dimension has: for another one the next channel
-            is taken, as in DASCore, and the result keeps the label given.
+            labels that the dimension has: for another number the next
+            channel is taken, as in DASCore, and the result keeps the number
+            given. Text, such as a SEED id, is a whole label and no pattern;
+            a label of several channels is refused, as it does not say which.
 
         Returns
         -------
@@ -624,17 +627,19 @@ class Processing(ABC):
             The correlations. Dimension ``time`` becomes ``lag_time``, zero
             in the middle and positive where the channel is later than the
             source, and the sources are a new last one:
-            ``source_distance`` for ``distance``.
+            ``source_distance`` for ``distance``, and ``source_seed_id``, with
+            the ids, for ``seed_id``.
 
         Examples
         --------
         ```python
-        lags = patch.correlate(distance=0.0)
-        pairs = patch.correlate(channel=None, normalize=True)
+        lags = patch.correlate(seed_id="IU.ANMO.00.BHZ")
+        pairs = patch.correlate(seed_id=None, normalize=True)
+        shot = fibre.correlate(distance=0.0)
         ```
         """
         self._along("correlate", dim)
-        sources = {name: _places(name, values) for name, values in dim.items()}
+        sources = {name: _places(name, at, text=True) for name, at in dim.items()}
         step = _bindings.Step.correlate(sources, samples, lag_dim, normalize)
         return self._run(step)
 
@@ -656,7 +661,7 @@ class Processing(ABC):
 
         The channels are found in the inventory by their codes (the
         coordinates or attrs ``network``, ``station``, ``location`` and
-        ``seed_channel``) at the start of the patch. The method is that of
+        ``channel``) at the start of the patch. The method is that of
         ObsPy's ``Trace.remove_response()``.
 
         Parameters

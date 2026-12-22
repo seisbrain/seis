@@ -238,7 +238,7 @@ def annotations(stream) -> Spool:
     Spool
         Probabilities between 0 and 1, as `seis.pick.model_characteristic()`
         gives them: a patch per instrument and interval whose channels are
-        the model's outputs (``seed_channel`` ``PhaseNet_P``, ``PhaseNet_S``,
+        the model's outputs (``channel`` ``PhaseNet_P``, ``PhaseNet_S``,
         ``PhaseNet_N``, ``EQTransformer_Detection``, ...).
 
     Raises
@@ -252,7 +252,7 @@ def annotations(stream) -> Spool:
     from seis.pick import seisbench
 
     cf = seisbench.annotations(model.annotate(st))
-    cf.select(seed_channel="PhaseNet_P")
+    cf.select(channel="PhaseNet_P")
     ```
     """
     import obspy

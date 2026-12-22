@@ -130,16 +130,16 @@ detections[["time", "end_time", "station", "strength"]].head(3)
 ```python
 cf = pick.model_characteristic(data.waveforms, "phasenet")
 print(cf[0])
-p = cf.select(seed_channel="PhaseNet_P", station="S000")
+p = cf.select(channel="PhaseNet_P", station="S000")
 ```
 
 ```
-<seis.Patch (channel: 3, time: 7499) float32>
-  channel: 3: 0, 1, 2
+<seis.Patch (seed_id: 3, time: 7499) float32>
+  seed_id: 3: XX.S000..PhaseNet_N, XX.S000..PhaseNet_P, XX.S000..PhaseNet_S
   network: 3: XX, XX, XX
   station: 3: S000, S000, S000
   location: 3: , ,
-  seed_channel: 3: PhaseNet_N, PhaseNet_P, PhaseNet_S
+  channel: 3: PhaseNet_N, PhaseNet_P, PhaseNet_S
   time: 7499: 2024-05-01T12:00:15.139474049 to 2024-05-01T12:01:30.119474049, step 0.01 s
 ```
 
@@ -150,7 +150,7 @@ Each patch of a spool is one contiguous record. Overlapping records of one chann
 - `ModelDataSkippedWarning`: parts shorter than the model's window (not annotated), and overlapping records that disagree (left out; the channels are named).
 - `ModelPreprocessingWarning`: a band-pass that reaches a record's Nyquist frequency (applied as a high-pass).
 - `ModelComponentsWarning`: stations with both 1 and N components (taken as one; select one, or pass `flexible_horizontal_components=False`).
-- `ChannelSkippedWarning`: stations with [several instruments](#several-instruments), of which one is read, channels sampled at 2 Hz or less, and channels without a channel code, whose component is not known. Give a patch the coordinate `seed_channel`.
+- `ChannelSkippedWarning`: stations with [several instruments](#several-instruments), of which one is read, channels sampled at 2 Hz or less, and channels without a channel code, whose component is not known. Give a patch the codes, as the text coordinate `channel`.
 
 By default a missing component is filled with zeros, so a vertical-only station still gets S picks, from its vertical record alone. Pass `strict=True` to annotate only where every component is recorded.
 
@@ -162,12 +162,12 @@ Where one location has several instruments at the same time (`HH*` and `BH*`), o
 1 station(s) have several instruments at the same time, of which one is read, ...: XX.ABC. (HH, BH; 35 s not picked)
 ```
 
-To read `BH*` at one station, pick it apart from the others. `select(seed_channel="BH*")` on the whole network would drop the stations without `BH*`:
+To read `BH*` at one station, pick it apart from the others. `select(channel="BH*")` on the whole network would drop the stations without `BH*`:
 
 ```python
 import pandas as pd
 
-abc = spool.select(station="ABC", seed_channel="BH*")
+abc = spool.select(station="ABC", channel="BH*")
 stations = set(spool.get_channels()["station"]) - {"ABC"}
 others = spool.select(station=sorted(stations))
 picks = pd.concat([pick.model_pick(abc), pick.model_pick(others)], ignore_index=True)
@@ -182,7 +182,7 @@ import numpy as np
 
 order = pick.weights.info("phasenet")["component_order"]  # "ENZ" for the original
 record = data.waveforms.select(station="S000")[0]
-x = np.concatenate([record.select(seed_channel=f"HH{c}").data for c in order])[:, :3001]
+x = np.concatenate([record.select(channel=f"HH{c}").data for c in order])[:, :3001]
 out = pick.model_characteristic_arrays(x, "phasenet")
 out["probability"].shape, out["label"].to_pylist()
 ```

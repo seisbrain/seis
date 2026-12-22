@@ -12,7 +12,7 @@ import pandas as pd
 import pyarrow as pa
 
 from seis._patch import Patch, Spool
-from seis._patch._convert import time_grid
+from seis._patch._convert import recorded, time_grid
 from seis._seis import ml as _ml
 from seis.citations import cite
 from seis.core import _lanes, _warn
@@ -477,13 +477,10 @@ def annotation_spool(rows: Iterable[tuple]) -> Spool:
     patches = []
     for (*site, start, rate, count), found in stretches.items():
         outputs, data = zip(*found, strict=True)
-        coords = {"channel": np.arange(len(data))}
-        for name, code in zip(NSLC[:3], site, strict=True):
-            coords[name] = ("channel", [code] * len(data))
-        coords["seed_channel"] = ("channel", list(outputs))
+        coords = recorded([[*site, output] for output in outputs])
         # (rounded as the times of ObsPy's traces are)
         time = {"time": time_grid(start, rate, count)}
-        patches.append(Patch(np.stack(data), coords | time, ("channel", "time")))
+        patches.append(Patch(np.stack(data), coords | time, ("seed_id", "time")))
     return Spool(patches)
 
 
@@ -597,7 +594,7 @@ def model_pick(stream, model="phasenet", *, weights=None, **params) -> pd.DataFr
     a gap too short for a window of them (some 20 s for PhaseNet, 40 s for
     EQTransformer): the warning says for how long nothing is picked. To choose
     otherwise, pick the station by itself:
-    ``spool.select(station="ABC", seed_channel="BH*")``.
+    ``spool.select(station="ABC", channel="BH*")``.
 
     A record whose rate is no whole multiple of the model's (40 or 125 Hz for
     100 Hz) is cut at its end, by less than a second, to a whole number of
@@ -727,7 +724,7 @@ def model_characteristic(stream, model="phasenet", *, weights=None, **params) ->
         probabilities from 0 to 1 (float32). All of them are held in memory,
         and the waveforms while the model runs: give it a day or so of a
         large archive at a time. Its channels are the model's
-        outputs, named as SeisBench names them: ``seed_channel``
+        outputs, named as SeisBench names them: ``channel``
         ``PhaseNet_P``, ``PhaseNet_S``, ``PhaseNet_N``,
         ``EQTransformer_Detection``, ...
 
@@ -760,7 +757,7 @@ def model_characteristic(stream, model="phasenet", *, weights=None, **params) ->
     from seis import pick
 
     cf = pick.model_characteristic("day.mseed", "phasenet")
-    cf.select(seed_channel="PhaseNet_P").to_obspy().plot()
+    cf.select(channel="PhaseNet_P").to_obspy().plot()
     ```
     """
     if _is_seisbench(model, weights):

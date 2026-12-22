@@ -51,7 +51,7 @@ class TestFolder:
     def test_a_patch_of_times_alone(self, tmp_path):
         """One channel, whose codes are attrs."""
         patch = trace()
-        attrs = {"station": "A", "seed_channel": "BHZ"}
+        attrs = {"station": "A", "channel": "BHZ"}
         one = seis.Patch(patch.data[0], {"time": patch.coords["time"]}, "time", attrs)
         (name,) = write([one], tmp_path, file_format="SAC")
         (back,) = seis.spool(tmp_path / name)
@@ -67,7 +67,7 @@ class TestFolder:
         """No name starts with a dot, which hides a file."""
         time = seis.get_coord(start=START, step=0.01, shape=50)
         bare = seis.Patch(np.zeros(50, "f4"), {"time": time}, "time")
-        bare = bare.update_attrs(seed_channel="BHZ")
+        bare = bare.update_attrs(channel="BHZ")
         assert write([bare], tmp_path, name=None) == ["BHZ__2024-01-01T00-00-00.mseed"]
 
     @pytest.mark.parametrize(
@@ -190,7 +190,7 @@ class TestFolder:
     def test_no_file_of_a_patch_left_out(self, tmp_path):
         """Nor of its first channels, where a later one is refused."""
         pair = make_patch(stations=["A", "TOOLONGNAME"])
-        none = make_patch().select(channel=(0, 0), samples=True)
+        none = make_patch().select(seed_id=(0, 0), samples=True)
         for patches in ([pair], [none]):
             with pytest.raises(ValueError, match=r"^patch 0: "):
                 write(patches, tmp_path, file_format="SAC", round_samples=True)

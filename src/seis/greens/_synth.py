@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from seis._patch import Patch, Spool
+from seis._patch import Patch, Spool, get_coord
+from seis._patch._convert import recorded
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._lanes import MOTION
@@ -618,13 +619,12 @@ def seismograms(
     Returns
     -------
     seis.Spool
-        A ``(channel, time)`` patch per station, its channels the three
+        A ``(seed_id, time)`` patch per station, its channels the three
         components, from the earliest first sample of the contributions;
         after the window the static value holds. The codes are the
         coordinates ``network``, ``station``, ``location`` and
-        ``seed_channel`` (``spool.select(station="A",
-        seed_channel="*Z")``), and the quantity and its units the attrs
-        ``data_type`` and ``data_units``.
+        ``channel`` (``spool.select(station="A", channel="*Z")``), and the
+        quantity and its units the attrs ``data_type`` and ``data_units``.
 
     Raises
     ------
@@ -699,16 +699,17 @@ def seismograms(
     )
     step = 1.0 / out["sampling_rate"]
     starts = from_seconds(out["start"], reference)
-    codes = table[["network", "station", "location"]].to_dict("records")
+    sites = table[["network", "station", "location"]].to_numpy().tolist()
     channels = [prefix + name for name in components]
+    attrs = {"data_units": MOTION[quantity], "data_type": quantity}
     return Spool(
-        Patch.from_timeseries(
+        Patch(
             out["data"][g, :, :n],
-            start=starts[g],
-            step=step,
-            units=MOTION[quantity],
-            coords={"seed_channel": channels, **codes[g]},
-        ).update_attrs(data_type=quantity)
+            recorded([[*sites[g], channel] for channel in channels])
+            | {"time": get_coord(start=starts[g], step=step, shape=n)},
+            ("seed_id", "time"),
+            attrs,
+        )
         for g, n in enumerate(out["n"])
     )
 

@@ -44,10 +44,11 @@ class Patch(Processing):
     coords : mapping
         The coordinate of each dimension by name: its labels, or a
         coordinate from `seis.get_coord()`. A coordinate that lies along a
-        dimension of another name is given with it, as ``"station":
-        ("channel", ["ANMO", "COLA"])``. A dimension without a coordinate
+        dimension of another name is given with it, as ``"depth":
+        ("distance", [10.0, 12.0])``. A dimension without a coordinate
         has no labels. Text comes back as pyarrow string arrays and times
-        as ``datetime64[ns]``.
+        as ``datetime64[ns]``. `from_timeseries()` makes those of channels
+        with SEED ids.
     dims : sequence of str
         The name of each axis of `data`.
     attrs : mapping, optional
@@ -63,14 +64,14 @@ class Patch(Processing):
     patch = seis.Patch(
         np.random.default_rng(0).normal(size=(2, 1000)),
         coords={
-            "channel": [0, 1],
+            "distance": seis.get_coord([0.0, 250.0], units="m"),
             "time": seis.get_coord(start="2024-01-01", step=0.01, shape=1000),
-            "station": ("channel", ["ANMO", "COLA"]),
+            "depth": ("distance", [10.0, 12.0]),
         },
-        dims=("channel", "time"),
+        dims=("distance", "time"),
         attrs={"data_units": "m/s"},
     )
-    one = patch.select(station="ANMO", time=("2024-01-01T00:00:02", None))
+    near = patch.select(distance=(0, 100), time=("2024-01-01T00:00:02", None))
     ```
     """
 
@@ -226,8 +227,9 @@ class Patch(Processing):
         --------
         ```python
         patch.select(time=("2024-01-01T00:00:02", "2024-01-01T00:00:04"))
-        patch.select(station="AN*", channel=(0, 10))
-        patch.select(channel=np.array([0, 3, 7]))
+        patch.select(station="AN*", channel=["BHN", "BHE"])
+        patch.select(seed_id="IU.ANMO.*")
+        patch.select(distance=np.array([0.0, 30.0, 70.0]))
         patch.select(distance=patch.get_array("distance") % 100 == 0)
         patch.select(time=(0, 100), samples=True)
         ```
@@ -355,8 +357,10 @@ class Patch(Processing):
         Write the patch to a miniSEED or SAC file.
 
         The file holds the samples, the times and the codes of the channels
-        (``network``, ``station``, ``location``, ``seed_channel``), from the
-        coordinates or the attrs of these names, and no other. A sample is
+        (``network``, ``station``, ``location``, ``channel``), from the
+        coordinates or the attrs of these names, and no other. The patch has
+        the dimensions ``seed_id`` and ``time``, or ``time`` alone: channels
+        that only have numbers, or places along a cable, are refused. A sample is
         written within a hundredth of a sampling interval of its time, or a
         microsecond where that is more. What the format cannot hold so raises
         an error that says so, unless an option rounds it. A file that is
@@ -451,7 +455,7 @@ class Patch(Processing):
         array : xarray.DataArray
             The array. Its samples are copied, unless they are read-only.
             Its ``units`` become ``data_units``, and text that labels the
-            whole array, such as the station of ``array.isel(channel=0)``,
+            whole array, such as the station of ``array.isel(seed_id=0)``,
             becomes an attr.
 
         Returns
@@ -467,7 +471,7 @@ class Patch(Processing):
 
         The patch needs an evenly sampled ``time`` and at most one other
         dimension. The codes are read from the coordinates ``network``,
-        ``station``, ``location`` and ``seed_channel`` along that
+        ``station``, ``location`` and ``channel`` along that
         dimension, else from the attrs of those names. The labels of a
         ``distance`` dimension become ``stats.distance``, in metres. What
         `seis.waveform.trim_to()` gave a window (``reference_time`` and the
@@ -515,10 +519,10 @@ class Patch(Processing):
             ``data_units``.
         channel : array_like, optional
             What the channels are called: numbers, names or ids. Ids of the
-            form ``NET.STA.LOC.CHA``, if all are, become the coordinates
-            ``network``, ``station``, ``location``, ``seed_channel`` and
-            ``source_id``, as in a patch of a miniSEED file. Without it the
-            channels are 0, 1, 2 and so on.
+            form ``NET.STA.LOC.CHA``, if all are, are the labels ``seed_id``,
+            and their codes the coordinates ``network``, ``station``,
+            ``location``, ``channel`` and ``source_id``, as in a patch of a
+            miniSEED file. Without it the channels are 0, 1, 2 and so on.
         distance : array_like, optional
             Where each channel lies along a fibre or a line (m), or a
             coordinate in units of its own (`seis.get_coord`).
@@ -530,8 +534,9 @@ class Patch(Processing):
         Returns
         -------
         Patch
-            The patch, of the dimensions ``channel`` and ``time``; or, where
-            each channel has a ``distance`` and `channel` is not given,
+            The patch, of the dimensions ``seed_id`` and ``time`` where
+            `channel` gives ids, else ``channel`` and ``time``; or, where each
+            channel has a ``distance`` and `channel` is not given,
             ``distance`` and ``time``, as patches of fibres have.
 
         Examples
@@ -563,7 +568,7 @@ class Patch(Processing):
     @classmethod
     def from_obspy(cls, trace) -> Patch:
         """
-        Make a ``(channel, time)`` patch of an ObsPy trace.
+        Make a ``(seed_id, time)`` patch of an ObsPy trace.
 
         Parameters
         ----------
@@ -577,8 +582,9 @@ class Patch(Processing):
         -------
         Patch
             The patch, as miniSEED files are read: one channel for each
-            trace, with the codes as the coordinates ``network``,
-            ``station``, ``location``, ``seed_channel`` and ``source_id``.
+            trace, labelled ``NET.STA.LOC.CHA`` along ``seed_id``, with the
+            codes as the coordinates ``network``, ``station``, ``location``,
+            ``channel`` and ``source_id``.
             Times are rounded to the nanosecond as ObsPy's are; those of
             files and of `seis.get_coord()` are rounded down, as DASCore's.
             The labels of a window (``stats.window`` with a

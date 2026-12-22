@@ -14,18 +14,19 @@ use crate::common::{Columns, detach_serial, value_error};
 /// The dimension of the lags of `Patch.correlate`.
 const LAG: &str = "lag_time";
 
-/// Each column of codes, and the coordinate that holds them.
-const CODES: [(&str, &str); 4] = [
-    ("network", "network"),
-    ("station", "station"),
-    ("location", "location"),
-    ("channel", "seed_channel"),
-];
+/// The columns of codes, and the coordinates that hold them.
+const CODES: [&str; 4] = ["network", "station", "location", "channel"];
+
+/// Whether a coordinate numbers the channels, which says where they are and
+/// not what they are called.
+fn counts(c: &Coordinate<'_>) -> bool {
+    c.name() == "channel" && c.kind() != LabelKind::Text
+}
 
 /// The codes of each channel of a patch, in the order of `CODES`. A code is
-/// text or an integer: labels along the channels (a coordinate of the name,
-/// or `channel` where it holds text: its numbers are positions), one label
-/// along no dimension, or an attr, for every channel. "" without one.
+/// text or an integer: labels along the channels (but for the numbers of
+/// `channel`), one label along no dimension, or an attr, for every channel.
+/// "" without one.
 pub(super) fn codes(patch: &Patch) -> Result<[Vec<String>; 4], String> {
     let others = patch.dims().iter().filter(|dim| *dim != "time");
     codes_along(patch, &others.cloned().collect::<Vec<_>>())
@@ -36,12 +37,8 @@ pub(super) fn codes(patch: &Patch) -> Result<[Vec<String>; 4], String> {
 /// one for the patch.
 pub(super) fn coded(patch: &Patch) -> Vec<String> {
     let named = |c: &Coordinate<'_>| {
-        let text = c.kind() == LabelKind::Text;
-        let mut names = CODES
-            .iter()
-            .flat_map(|(column, name)| [(column, text), (name, true)]);
         let along = !c.dims().is_empty() && !c.dims().iter().any(|dim| dim == "time");
-        along && names.any(|(name, counts)| counts && *name == c.name())
+        along && CODES.contains(&c.name()) && !counts(c)
     };
     let others = || patch.dims().iter().filter(|dim| *dim != "time");
     let found = patch.coordinates().find(named);
@@ -54,15 +51,10 @@ pub(super) fn codes_along(patch: &Patch, on: &[String]) -> Result<[Vec<String>; 
     let rows = sizes.filter(|(dim, _)| on.contains(dim)).map(|(_, n)| *n);
     let rows = rows.product::<usize>();
     let mut out: [Vec<String>; 4] = Default::default();
-    for (held, (column, name)) in out.iter_mut().zip(CODES) {
+    for (held, name) in out.iter_mut().zip(CODES) {
         let neither = || format!("its {name} is neither text nor an integer");
-        let found = patch.coordinates().find(|c| c.name() == name);
-        let named = || {
-            patch
-                .coordinates()
-                .find(|c| c.name() == column && c.kind() == LabelKind::Text)
-        };
-        let labels = match found.or_else(named) {
+        let mut named = patch.coordinates().filter(|c| !counts(c));
+        let labels = match named.find(|c| c.name() == name) {
             None => Vec::new(),
             // (several along no dimension, as a mean over the channels may
             // leave them, name none)
@@ -80,15 +72,13 @@ pub(super) fn codes_along(patch: &Patch, on: &[String]) -> Result<[Vec<String>; 
         *held = match labels.as_slice() {
             [code] => vec![code.clone(); rows],
             [] => {
-                let attr = |name: &str| match patch.attrs().get(name) {
-                    Some(Value::Str(code)) if code.is_empty() => Ok(None),
-                    Some(Value::Str(code)) => Ok(Some(code.to_string())),
-                    Some(Value::Int(code)) => Ok(Some(code.to_string())),
-                    Some(Value::Null) | None => Ok(None),
-                    Some(_) => Err(neither()),
+                let code = match patch.attrs().get(name) {
+                    Some(Value::Str(code)) => code.to_string(),
+                    Some(Value::Int(code)) => code.to_string(),
+                    Some(Value::Null) | None => String::new(),
+                    Some(_) => return Err(neither()),
                 };
-                let code = attr(name)?.map_or_else(|| attr(column), |code| Ok(Some(code)))?;
-                vec![code.unwrap_or_default(); rows]
+                vec![code; rows]
             }
             _ => labels,
         };
@@ -114,8 +104,8 @@ fn called(k: usize, patch: &Patch) -> String {
 pub(super) fn read_codes<'py>(py: Python<'py>, patch: &PyPatch) -> PyResult<Bound<'py, PyDict>> {
     let found = codes(&patch.patch).map_err(value_error)?;
     let out = PyDict::new(py);
-    for ((column, _), text) in CODES.into_iter().zip(found) {
-        out.set_item(column, text)?;
+    for (name, text) in CODES.into_iter().zip(found) {
+        out.set_item(name, text)?;
     }
     Ok(out)
 }
@@ -318,8 +308,8 @@ pub(super) fn read_lanes<'py>(
         .put("speed", found.speed)?
         .put("lag", found.lag)?
         .put_value("grids", Grids(found.grids))?;
-    for ((column, _), text) in CODES.into_iter().zip(codes) {
-        out.put_text(column, text)?;
+    for (name, text) in CODES.into_iter().zip(codes) {
+        out.put_text(name, text)?;
     }
     Ok(out.into_dict())
 }

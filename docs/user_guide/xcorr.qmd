@@ -91,7 +91,7 @@ import warnings
 import seis.warnings as sw
 
 others = filtered.select(station=["S00[!3]", "S01*"])  # every station but S003
-vertical = filtered.select(station="S003", seed_channel="HHZ")
+vertical = filtered.select(station="S003", channel="HHZ")
 partial = seis.Spool([*others, *vertical])
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always", sw.MissingWaveformWarning)

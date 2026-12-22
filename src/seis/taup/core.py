@@ -26,7 +26,7 @@ from seis.core import _warn, geo
 from seis.core import grid as G
 from seis.core._params import Defaults, reject_unknown
 from seis.core.proj import Projection, as_projection
-from seis.core.select import usable_origins
+from seis.core.select import _located_origins
 from seis.core.stations import (
     StationsLike,
     at_sea_level,
@@ -43,7 +43,7 @@ from seis.core.velocity import (
     layer_nodes,
     require_1d,
 )
-from seis.warnings import DepthClampedWarning, EventSkippedWarning, PhaseSkippedWarning
+from seis.warnings import DepthClampedWarning, PhaseSkippedWarning
 
 DEFAULTS = Defaults(_taup.DEFAULTS)
 """
@@ -425,18 +425,6 @@ def travel_times_arrays(
 # ---------------------------------------------------------------- catalogs
 
 
-def _event_rows(catalog):
-    """The events' reference origins with a time, position and depth."""
-    ref, usable, _ = usable_origins(to_tables(catalog, read_picks=False))
-    _warn.warn_events(
-        EventSkippedWarning,
-        "left out (no reference origin with a time, latitude, longitude and depth)",
-        ref.loc[~usable, "event_id"],
-        stacklevel=3,
-    )
-    return ref[usable].reset_index(drop=True)
-
-
 class _Pairs:
     """
     The queries of a catalog function: every event (its reference origin)
@@ -448,7 +436,7 @@ class _Pairs:
     """
 
     def __init__(self, catalog, stations, tm, datum):
-        ref = _event_rows(catalog)
+        ref = _located_origins(to_tables(catalog, read_picks=False))
         chans = first_channels(channel_table(stations)).reset_index(drop=True)
         top, receiver_depth, receiver_sea = _tops(chans, datum)
         ne, ns = len(ref), len(chans)

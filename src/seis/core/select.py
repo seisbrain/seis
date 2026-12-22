@@ -33,7 +33,11 @@ from seis.core._keys import isin, keys
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import seconds_since
-from seis.warnings import DuplicatePickWarning, PickSkippedWarning
+from seis.warnings import (
+    DuplicatePickWarning,
+    EventSkippedWarning,
+    PickSkippedWarning,
+)
 
 
 def preferred_origins(tables) -> pd.DataFrame:
@@ -154,6 +158,19 @@ def usable_origins(
     for lacks in missing.values():
         usable &= ~lacks
     return origins, usable, missing
+
+
+def _located_origins(tables) -> pd.DataFrame:
+    """The reference origin of each event with a time, latitude, longitude
+    and depth (`usable_origins()`), in the events' order and with a default
+    index; the other events are left out with one `EventSkippedWarning`."""
+    origins, usable, _ = usable_origins(tables)
+    _warn.warn_events(
+        EventSkippedWarning,
+        "have no reference origin with a time, position and depth",
+        origins.loc[~usable, "event_id"],
+    )
+    return origins[usable].reset_index(drop=True)
 
 
 FIRST_ARRIVALS = {"P": "P", "p": "P", "S": "S", "s": "S"} | {

@@ -13,16 +13,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from seis.core import _warn
-from seis.core import tables as T
 from seis.core._keys import pydantic_schema
 from seis.core._lanes import MOTION, Lanes, same_rate
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
-from seis.core.select import usable_origins
 from seis.core.stations import StationLookup, at_sea_level, split_positions
-from seis.warnings import EventSkippedWarning
 
 #: The program name of new rows and ids.
 PROGRAM = "isola"
@@ -59,20 +55,6 @@ ALIGNMENT = 0.01
 #: What matters is a tenth of the record against the noise's correlation,
 #: about ``sampling_rate / (freqmax - freqmin)`` samples.
 NOISE_WINDOWS = 4
-
-
-def origins(tables: T.EventTables) -> pd.DataFrame:
-    """
-    The reference origin of each event with a time, latitude, longitude
-    and depth (m); the others are left out with one `EventSkippedWarning`.
-    """
-    ref, usable, _ = usable_origins(tables)
-    _warn.warn_events(
-        EventSkippedWarning,
-        "have no reference origin with a time, position and depth",
-        ref.loc[~usable, "event_id"],
-    )
-    return ref[usable].reset_index(drop=True)
 
 
 def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None:
@@ -551,7 +533,6 @@ __all__ = [
     "check_trial_sources",
     "geometry",
     "moment_tensor",
-    "origins",
     "records",
     "rows_of",
     "trial_sources",

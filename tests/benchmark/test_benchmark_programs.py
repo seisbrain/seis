@@ -180,6 +180,32 @@ def test_original_side_of_hash_prints_no_planes(monkeypatch, cache):
     assert mod.reference.MAX_OUTPUT > 0
 
 
+@pytest.mark.parametrize("case", ["dispersion", "sensitivity"])
+def test_original_side_of_surface(monkeypatch, cache, case):
+    """srfdis96 gets the model and periods seis gets; srfdrr96 runs after it
+    for the derivatives, on what it found."""
+    mod, size = small(monkeypatch, "surface")
+    modes, partials = Recorder(result=lambda *args: (size, "modes")), Recorder()
+    monkeypatch.setattr(mod.reference, "_modes", modes)
+    monkeypatch.setattr(mod.reference, "_partials", partials)
+    got = measure(mod, case, size, "original")
+    check_rows(got, scopes=("call", "native"), untimed=("native",))
+    _, model, periods, wave, n_modes, *_, group, _ = modes.calls[0][0]
+    assert model.equals(mod.setup(case, size)) and periods is mod.PERIODS
+    assert (wave, n_modes, group) == ("rayleigh", 2, case == "sensitivity")
+    assert len(modes.calls) == 2
+    assert len(partials.calls) == (2 if group else 0)
+    if group:
+        assert partials.calls[0][0][1:] == (
+            "rayleigh",
+            size,
+            "modes",
+            (2, 50),
+            True,
+            None,
+        )
+
+
 @pytest.mark.parametrize("case", ["0d", "1d"])
 def test_original_side_of_octo(monkeypatch, cache, case):
     """seis's drop-in port stands in for PyOcto: the same API, n_threads

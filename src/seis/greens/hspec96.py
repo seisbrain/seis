@@ -20,12 +20,12 @@ import math
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis._seis import hspec96 as _hspec96
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._params import Defaults
+from seis.core.velocity import _layer_table
 from seis.greens._engine import rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 from seis.warnings import WavenumberCapWarning
@@ -59,40 +59,6 @@ def _axis(values, name: str) -> np.ndarray:
     if arr.ndim != 1 or not len(arr):
         raise ValueError(f"{name} must be a non-empty 1-D sequence")
     return np.ascontiguousarray(arr)
-
-
-def _model(velocity_model) -> pd.DataFrame:
-    """The model as a table of `MODEL_COLUMNS`: a DataFrame (``top`` or
-    ``depth``), a 1D Dataset on ``depth`` or a path."""
-    from seis import io as sio
-
-    model = sio.as_velocity_model(
-        velocity_model, program="hspec96", only_1d="give a layered model"
-    )
-    if isinstance(model, xr.Dataset):
-        if set(model.dims) != {"depth"}:
-            raise ValueError(
-                "hspec96 supports 1D velocity models only (a Dataset on depth); "
-                "give a layered model"
-            )
-        model = model.to_dataframe().reset_index()
-    if not isinstance(model, pd.DataFrame):
-        raise TypeError(
-            "velocity_model must be a DataFrame, an xarray Dataset or a path, "
-            f"not {type(model).__name__}"
-        )
-    if "top" not in model.columns and "depth" in model.columns:
-        model = model.rename(columns={"depth": "top"})
-    missing = [c for c in MODEL_COLUMNS if c not in model.columns]
-    if missing:
-        raise ValueError(
-            f"hspec96 needs the model columns {', '.join(MODEL_COLUMNS)}; it has no "
-            f"{', '.join(missing)} (density in kg/m³; qp and qs the quality factors, "
-            "inf for no attenuation)"
-        )
-    return pd.DataFrame(
-        {c: model[c].to_numpy(dtype=np.float64, copy=True) for c in MODEL_COLUMNS}
-    )
 
 
 def _json_value(value):
@@ -195,7 +161,7 @@ def compute_arrays(
     """
     params = DEFAULTS.collect(locals(), _NAMES)
     out = _arrays(
-        _model(velocity_model),
+        _layer_table(velocity_model, MODEL_COLUMNS, program=ENGINE),
         source_depths=_axis(source_depths, "source_depths"),
         receiver_depths=_axis(
             [0.0] if receiver_depths is None else receiver_depths, "receiver_depths"
@@ -310,7 +276,9 @@ def compute(
         Layers over a half-space: ``top`` (m, positive down, strictly
         increasing; ``depth`` is accepted too), ``vp``, ``vs`` (m/s),
         ``density`` (kg/m³), ``qp`` and ``qs`` (quality factors, ``inf``
-        for none), one row per layer, the last the half-space. Missing
+        for none), one row per layer, the last the half-space; a
+        `seis.core.velocity.layered_model()` with density and Q; or a
+        file of either (`seis.io.read_velocity_model()`). Missing
         density or Q raises; fluid layers (vs = 0) are not supported.
     source_depths, distances : array_like of float
         The grid (m): depths below the model's first top (the free
@@ -418,7 +386,7 @@ def compute(
     ```
     """
     params = DEFAULTS.collect(locals(), _NAMES)
-    model = _model(velocity_model)
+    model = _layer_table(velocity_model, MODEL_COLUMNS, program=ENGINE)
     d = _axis(distances, "distances")
     sd = _axis(source_depths, "source_depths")
     rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")

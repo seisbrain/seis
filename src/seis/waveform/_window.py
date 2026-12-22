@@ -23,7 +23,7 @@ from seis.citations import cite
 from seis.core import _arrays, _lanes, _warn
 from seis.core._checks import require_columns
 from seis.core._params import Defaults
-from seis.core.select import phase_kind, phase_picks
+from seis.core.select import phase_kind, phase_picks, timed_picks
 from seis.core.tables import conform, to_tables
 from seis.warnings import MissingWindowWarning
 
@@ -384,7 +384,7 @@ def _pick_table(picks, phase: str) -> pd.DataFrame:
         table = phase_picks(
             to_tables(picks, need_origin=False), (phase,), arrivals=False
         )
-    table = table[table["time"].notna()]
+    table = timed_picks(table)
     cols = ["network", "station", "location", "channel", "event_id", "resource_id"]
     out = pd.DataFrame(
         {c: table[c].fillna("").astype(str).to_numpy(dtype=object) for c in cols}
@@ -395,7 +395,8 @@ def _pick_table(picks, phase: str) -> pd.DataFrame:
 
 
 def _match(lanes: _lanes.Lanes, picks: pd.DataFrame):
-    """The pick of each lane (a row of ``picks``, or -1) and the lanes with
+    """The pick of each lane (a row of ``picks``, or -1): the first listed on
+    its own channel, else the first of its instrument; and the lanes with
     picks of several events."""
     order = picks.sort_values("time", kind="stable")
     groups = {
@@ -413,10 +414,9 @@ def _match(lanes: _lanes.Lanes, picks: pd.DataFrame):
         times, rows = groups.get((network, station), none)
         lo = np.searchsorted(times, lanes.start[k], side="left")
         hi = np.searchsorted(times, lanes.end[k], side="right")
-        # In time order (table order on ties).
         found = [
             p
-            for p in rows[lo:hi]
+            for p in np.sort(rows[lo:hi])
             if (not loc[p] or loc[p] == location)
             and (len(cha[p]) < 2 or cha[p][:2] == channel[:2])
         ]
@@ -620,8 +620,9 @@ def trim_to(
     within the trace (first to last sample), with the pick's location and
     band and instrument codes (``HH`` of ``HHZ``) where the pick has them,
     so every component of an instrument takes its P pick. A pick on the
-    trace's own channel is preferred; of the rest, the earliest. The picks
-    must all belong to one event (their ``event_id``; a pick without one is
+    trace's own channel is preferred, so a station picked on two channels
+    has the window of each around its own pick; else the first listed counts.
+    The picks must all belong to one event (their ``event_id``; a pick without one is
     an event of its own), else the trace is ambiguous and left out.
 
     Examples

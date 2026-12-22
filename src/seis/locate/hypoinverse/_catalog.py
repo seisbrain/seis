@@ -29,18 +29,16 @@ from seis.core.geo import metres_to_degrees
 from seis.core.select import (
     NSLC,
     PHASE_CODES,
-    LocatedPicks,
+    first_picks,
     located_picks,
     offsets,
     reference_origins,
-    seed_ids,
 )
 from seis.core.stations import StationsLike, receiver_elevation
 from seis.core.times import epoch_seconds, to_datetime64
 from seis.core.velocity import check_layered_model, require_1d
 from seis.locate import _delays
 from seis.warnings import (
-    DuplicatePickWarning,
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
@@ -362,18 +360,20 @@ class Inputs:
         return self.stations["site"].to_numpy(dtype=np.int64)
 
 
-def _channels(located: LocatedPicks) -> tuple[np.ndarray, pd.DataFrame]:
+def _channels(
+    picks: pd.DataFrame, channels: pd.DataFrame
+) -> tuple[np.ndarray, pd.DataFrame]:
     """
-    The receivers of the picks' channels: each pick's row (-1 without one)
-    in the table of channels with coordinates (one row per channel and
-    receiver, in order of first pick), and that table, whose ``elevation``
-    is the receiver's (`seis.core.stations.receiver_elevation()`).
+    The receivers of the channels of ``picks`` (their ``receiver``, a row of
+    ``channels``): each pick's row in the table of these channels (one row
+    per channel and receiver, in order of first pick), and that table, whose
+    ``elevation`` is the receiver's
+    (`seis.core.stations.receiver_elevation()`).
     """
-    picks, channels, receiver = located.picks, located.channels, located.receiver
-    found = receiver >= 0
-    channel = pd.factorize(keys(picks, *NSLC)[found])[0]
-    rows = pd.factorize(channel * (len(channels) + 1) + receiver[found])[0]
-    first = np.flatnonzero(found)[np.unique(rows, return_index=True)[1]]
+    receiver = picks["receiver"].to_numpy(dtype=np.int64)
+    channel = pd.factorize(keys(picks, *NSLC))[0]
+    rows = pd.factorize(channel * (len(channels) + 1) + receiver)[0]
+    first = np.unique(rows, return_index=True)[1]
     coords = channels.iloc[receiver[first]]
     table = picks.iloc[first][list(NSLC)].reset_index(drop=True)
     table["latitude"] = coords["latitude"].to_numpy(dtype=np.float64)
@@ -384,9 +384,7 @@ def _channels(located: LocatedPicks) -> tuple[np.ndarray, pd.DataFrame]:
         keys(table, "network", "station", "location", *_POSITION),
         use_na_sentinel=False,
     )[0]
-    station_row = np.full(len(picks), -1, dtype=np.int64)
-    station_row[found] = rows
-    return station_row, table
+    return rows.astype(np.int64), table
 
 
 _POSITION = ("latitude", "longitude", "elevation")
@@ -430,11 +428,13 @@ def collect(
 ) -> Inputs:
     """
     The picks and trials of every event of ``catalog`` (anything
-    `seis.core.tables.to_tables()` reads). Its P and S picks
-    (`seis.core.select.located_picks()`) are used, except picks without a
-    time, on channels without coordinates or with an infinite or negative
-    time uncertainty, and second P or S picks of a channel, which are named
-    in warnings. Each event's picks are ordered as the phase cards of a
+    `seis.core.tables.to_tables()` reads). Of its P and S picks
+    (`seis.core.select.located_picks()`) with a time, on channels with
+    coordinates and without an infinite or negative time uncertainty, the
+    first of each event, station and phase is used
+    (`seis.core.select.first_picks()`); warnings name the others. Its weight
+    code is that of its uncertainty as one standard deviation. Each event's
+    picks are ordered as the phase cards of a
     Hypoinverse phase file: one card per channel, in the order the channels
     first appear among the event's picks, with its P before its S. With
     ``use_catalog_trial`` the trial is the reference origin's epicenter,
@@ -447,11 +447,10 @@ def collect(
     # interleave the picks of several events, which does not matter.
     located = located_picks(tables, stations)
     located.warn(PickSkippedWarning, MissingStationWarning)
-    station_row, channels = _channels(located)
-    # (The weight codes are of the uncertainties as given; NaN is full weight.)
-    usable = located.picks.assign(station_row=station_row)[located.usable]
-    dup = usable.duplicated(["event", *NSLC, "phase"]).to_numpy()
-    used = usable[~dup]
+    used = located.picks.assign(sigma=located.sigma, receiver=located.receiver)
+    used = first_picks(used[located.usable])
+    station_row, channels = _channels(used, located.channels)
+    used = used.assign(station_row=station_row)
     # The phase cards of a Hypoinverse phase file, which the reference
     # minute, the trial station and the datum channel depend on: one per
     # channel, in the order the channels first appear among the event's
@@ -466,14 +465,6 @@ def collect(
             )
         )
     ]
-    duplicates = usable[dup]
-    _warn.warn_events(
-        DuplicatePickWarning,
-        "left out (the first P or S pick of a channel is used)",
-        duplicates["event_id"] + " " + duplicates["phase"] + " " + seed_ids(duplicates),
-        noun="duplicate pick(s)",
-        count=len(duplicates),
-    )
     event = used["event"].to_numpy(dtype=np.int64)
     event_offsets = offsets(event, len(ev))
     out = pd.DataFrame(

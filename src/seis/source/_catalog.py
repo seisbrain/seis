@@ -15,7 +15,14 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
-from seis.core.select import NSLC, join_stations, phase_picks, usable_origins
+from seis.core.select import (
+    NSLC,
+    first_picks,
+    join_stations,
+    phase_picks,
+    timed_picks,
+    usable_origins,
+)
 from seis.core.stations import channel_table, receiver_elevation
 from seis.core.velocity import check_layered_model
 from seis.warnings import (
@@ -58,22 +65,19 @@ def origins(tables: T.EventTables) -> pd.DataFrame:
     return ref[usable].set_index("event_id", drop=False)
 
 
-def station_picks(tables: T.EventTables) -> pd.DataFrame:
+def station_picks(tables: T.EventTables, refs: pd.DataFrame) -> pd.DataFrame:
     """
-    The earliest P and S pick of each event at each station: columns
-    event_id, network, station, p_time, s_time (``datetime64[ns]``, NaT
-    for none), p_id and s_id (the picks' resource ids).
+    The P and S pick (`seis.core.select.first_picks()`) of each event of
+    ``refs`` (`origins()`) at each station: columns event_id, network,
+    station, p_time, s_time (``datetime64[ns]``, NaT for none), p_id and s_id
+    (the picks' resource ids).
     """
     picks = phase_picks(tables, ("P", "S"), arrivals=False)
-    picks = picks[picks["time"].notna()]
+    picks = first_picks(timed_picks(picks[picks["event_id"].isin(refs.index)]))
     keys = ["event_id", "network", "station"]
     out = picks[keys].drop_duplicates().reset_index(drop=True)
     for phase in ("P", "S"):
-        p = (
-            picks[picks["phase"] == phase]
-            .sort_values("time", kind="stable")
-            .drop_duplicates(keys)
-        )
+        p = picks[picks["phase"] == phase]
         merged = out.merge(
             p[[*keys, "time", "resource_id"]], on=keys, how="left", validate="1:1"
         )

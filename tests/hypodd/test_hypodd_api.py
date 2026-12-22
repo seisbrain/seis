@@ -454,8 +454,8 @@ def test_picks_left_out_are_named(dataset):
         ),
         (
             DuplicatePickWarning,
-            "1 duplicate pick(s) left out (the first P or S pick of an event at a "
-            f"station is used): {event.resource_id} P XX.S000..HHZ",
+            "1 duplicate pick(s) left out (the first P and the first S pick of an "
+            f"event at a station are used): {event.resource_id} P XX.S000..HHZ",
         ),
     ]
     assert {w.filename for w in record} == {__file__}

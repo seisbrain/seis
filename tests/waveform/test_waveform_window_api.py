@@ -217,12 +217,12 @@ def test_matching_by_seed_id_band_location_and_time():
     t0 = T0
     traces = [
         trace(np.zeros(500), t0, channel="HHZ"),  # 0: exact P pick on HHZ
-        trace(np.zeros(500), t0, channel="HHE"),  # 1: band pick (HHZ/HHN): earliest
+        trace(np.zeros(500), t0, channel="HHE"),  # 1: band pick (HHZ/HHN): first
         trace(np.zeros(500), t0, channel="EHZ"),  # 2: other band: no pick
         trace(np.zeros(500), t0, channel="HHZ", location="10"),  # 3: band picks
         trace(np.zeros(500), t0 + 100, channel="HHZ"),  # 4: pick outside its span
         trace(np.zeros(500), t0, channel="HHZ", station="B"),  # 5: pick w/o channel
-        trace(np.zeros(500), t0, channel="HHN"),  # 6: exact HHN pick, not earliest
+        trace(np.zeros(500), t0, channel="HHN"),  # 6: exact HHN pick, not first
     ]
     picks = pd.DataFrame(
         [
@@ -248,8 +248,8 @@ def test_matching_by_seed_id_band_location_and_time():
     }
     assert refs == {
         ("A", "HHZ", ""): 2.0,
-        ("A", "HHE", ""): 1.9,
-        ("A", "HHZ", "10"): 1.9,
+        ("A", "HHE", ""): 2.0,
+        ("A", "HHZ", "10"): 2.0,
         ("B", "HHZ", ""): 2.2,
         ("A", "HHN", ""): 1.9,
     }
@@ -270,7 +270,7 @@ def test_ambiguous_missing_and_outside_traces_warn_once_and_are_dropped():
             pick_row(T0 + 5, event="e1"),
             pick_row(T0 + 30, event="e2"),
             pick_row(T0 + 61, event="e3"),
-            # Two picks of one event in one trace: the earliest is used.
+            # Two picks of one event in one trace: the first is used.
             pick_row(T0 + 61.5, event="e3"),
             # 0.2 s from the start: a window from 0.3 s before is outside.
             pick_row(T0 + 100.2, station="E", event="e4"),

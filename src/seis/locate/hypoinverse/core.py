@@ -552,8 +552,10 @@ def locate(
         tables (`seis.core.tables.EventTables`, or a mapping of
         table names to DataFrames) with P and S picks (by phase hint, else
         by the phase of the reference origin's arrival that uses the
-        pick). Picks on channels without coordinates or without a time,
-        and second P or S picks of a channel, are left out with a warning.
+        pick): the first P and the first S pick of each event at a station
+        (`seis.core.select.first_picks()`). The others, rejected picks
+        (``evaluation_status``), and picks on channels without coordinates
+        or without a time are left out with a warning.
     stations : Inventory or DataFrame
         Coordinates of the picked channels: the receiver of each pick
         (`seis.core.stations.StationLookup`: by channel, else location,
@@ -710,7 +712,7 @@ def locate(
     MissingStationWarning
         Picks on channels without coordinates.
     DuplicatePickWarning
-        Second P or S picks of a channel.
+        Second P or S picks of an event at a station.
     LocationFailedWarning
         Events that cannot be located, located with fewer than
         ``min_stations`` weighted readings, or whose iterations stopped far

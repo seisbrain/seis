@@ -431,8 +431,8 @@ class PickPairs(NamedTuple):
     (`pick_pairs()`).
     """
 
-    #: The P and S picks of the located events
-    #: (`seis.core.select.phase_picks()`, default index).
+    #: The P and S picks of the located events, one of each station and phase
+    #: (`seis.core.select.first_picks()`, default index).
     picks: pd.DataFrame
     #: Travel time of each pick (s): pick time minus origin time.
     travel_times: np.ndarray
@@ -499,8 +499,8 @@ def pick_pairs(
     empty = PickPairs(picks.iloc[:0].reset_index(drop=True), np.zeros(0), none, none)
     if len(origins) < 2:
         return empty
-    picks = picks[isin(picks["event_id"], set(origins.index))]
-    picks = picks.reset_index(drop=True)
+    picks = select.timed_picks(picks[isin(picks["event_id"], set(origins.index))])
+    picks = select.first_picks(picks).reset_index(drop=True)
     travel = select.relative_seconds(picks, origins)
     obs = pd.DataFrame(
         {
@@ -512,8 +512,6 @@ def pick_pairs(
             "row": np.arange(len(picks)),
         }
     )
-    obs = obs[np.isfinite(obs["travel"])]
-    obs = obs.drop_duplicates(["event", "network", "station", "phase"])
     depth = origins["depth"].to_numpy(dtype=np.float64)
     xyz = geo.ecef(origins["latitude"], origins["longitude"], depth)
     pairs = KDTree(xyz).query_pairs(max_separation, output_type="ndarray")
@@ -552,7 +550,8 @@ def catalog_differential_times(
     `seis.warnings.EventSkippedWarning`) lie within
     ``max_separation`` of each other, with the P and S phases picked at
     the same network and station by both events (the first pick of a
-    station and phase in an event counts), and at least ``min_links`` of
+    station and phase in an event counts, `seis.core.select.first_picks()`),
+    and at least ``min_links`` of
     them. This is the rule of every pair selection in seis except
     `seis.locate.hypodd.ph2dt_differential_times()`, which selects as
     HypoDD's ph2dt does; `seis.waveform.correlation_differential_times()`
@@ -601,6 +600,11 @@ def catalog_differential_times(
     -----
     EventSkippedWarning
         Events whose reference origin has no depth, left out.
+    PickSkippedWarning
+        Picks left out: rejected, without a time or a station code, or of a
+        phase that seis does not know (`seis.core.select.phase_picks()`).
+    DuplicatePickWarning
+        Second picks of a station and phase in an event, left out.
 
     Notes
     -----

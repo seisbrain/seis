@@ -18,7 +18,7 @@ from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import EARTH_RADIUS, metres_to_degrees
 from seis.core.grid import station_label
 from seis.core.proj import Projection
-from seis.core.select import located_picks
+from seis.core.select import first_picks, located_picks
 from seis.core.stations import StationsLike, warn_split_positions
 from seis.core.times import to_datetime64
 from seis.locate import _delays
@@ -33,8 +33,9 @@ M_PER_DEG = math.pi * EARTH_RADIUS / 180.0
 
 def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
     """
-    The usable P and S picks of the events of ``tables``
-    (`seis.core.select.located_picks()`, which names the others in
+    The first usable P and S pick of each station of the events of
+    ``tables`` (`seis.core.select.located_picks()` and
+    `seis.core.select.first_picks()`, which name the others in
     warnings), in event order and, within an event, in pick order, with
     ``label`` (the grid label of its receiver, so a pick keeps its own
     codes) and ``error`` (s): the pick's uncertainty as one standard
@@ -45,11 +46,11 @@ def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
     """
     located = located_picks(tables, stations)
     located.warn(PickSkippedWarning, MissingStationWarning)
-    use = located.usable
-    picks = located.picks[use].reset_index(drop=True)
-    sigma = located.sigma[use]
-    picks["error"] = np.where(sigma > 0, sigma, uncertainty)
-    picks["receiver"] = located.receiver[use]
+    sigma = located.sigma
+    picks = located.picks.assign(
+        error=np.where(sigma > 0, sigma, uncertainty), receiver=located.receiver
+    )
+    picks = first_picks(picks[located.usable]).reset_index(drop=True)
     return picks, grid_stations(located.channels, picks)
 
 

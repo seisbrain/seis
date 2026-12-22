@@ -1463,7 +1463,10 @@ def locate(
     catalog : Catalog, Event or EventTables
         Events with P and S picks (phase hints P, Pg, Pn, S...): an ObsPy or
         pydantic catalog or event, or event tables (anything
-        `seis.core.tables.to_tables()` reads).
+        `seis.core.tables.to_tables()` reads). The first P and the first S
+        pick of each event at a station are used
+        (`seis.core.select.first_picks()`), rejected picks
+        (``evaluation_status``) are not.
     stations : Inventory or DataFrame
         Coordinates of the picked channels.
     velocity_model : xarray.Dataset, str or PathLike, optional
@@ -1536,7 +1539,9 @@ def locate(
         Ignore stations nearer to the search grid centre (m; ≤ 0 turns it
         off).
     duplicates : str, default "reject"
-        Repeated station-phase picks, as in `locate_arrays()`.
+        Repeated station-phase picks, as in `locate_arrays()`. It changes
+        nothing here, as a catalog's second picks of a station and phase are
+        left out before.
     angles : bool, default True
         Report take-off angles from the grids' angle grids.
     phase_ids : sequence of (str, list of str), optional
@@ -1591,7 +1596,7 @@ def locate(
     MissingStationWarning
         Picks on channels without coordinates.
     DuplicatePickWarning
-        Picks dropped as duplicates.
+        Second P or S picks of an event at a station.
     EventSkippedWarning
         Events without usable picks.
     SearchEdgeWarning
@@ -1823,15 +1828,7 @@ def locate(
         for k, r in zip(result["dropped_pick"], result["dropped_reason"], strict=True)
     ]
     ids = picks["resource_id"].to_numpy(dtype=object)
-    repeated = [str(ids[k]) for k, r in dropped if r == "duplicate"]
-    _warn.warn_events(
-        DuplicatePickWarning,
-        "dropped as duplicates",
-        repeated,
-        noun="pick(s)",
-        count=len(repeated),
-    )
-    unused = [f"{ids[k]} ({r})" for k, r in dropped if r != "duplicate"]
+    unused = [f"{ids[k]} ({r})" for k, r in dropped]
     _warn.warn_events(
         PickSkippedWarning, "not used", unused, noun="pick(s)", count=len(unused)
     )

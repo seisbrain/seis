@@ -358,7 +358,7 @@ def test_events_and_picks_without_ids(synthetic, two):
 
 def test_duplicate_picks_and_missing_stations_are_named(synthetic, two):
     """
-    Duplicates dropped by the location and picks without station
+    Second picks of a station and phase, and picks without station
     coordinates each have their own warning.
     """
     ds = synthetic
@@ -375,7 +375,7 @@ def test_duplicate_picks_and_missing_stations_are_named(synthetic, two):
         warnings.simplefilter("always")
         nll.locate(cat, ds.inventory, ds.model, **KW)
     kinds = {type(w.message): str(w.message) for w in record}
-    assert "smi:x/dup" in kinds[DuplicatePickWarning]
+    assert kinds[DuplicatePickWarning].endswith(" P XX.S000..HHZ")
     assert "ZZ." in kinds[MissingStationWarning]
     assert PickSkippedWarning not in kinds
 

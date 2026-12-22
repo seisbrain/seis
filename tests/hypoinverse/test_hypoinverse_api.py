@@ -526,15 +526,13 @@ def test_depth_datum_counts_each_site_once(dataset):
 def test_skipped_picks_are_named(dataset):
     cat = to_obspy(dataset.catalog[:1])
     event = cat[0]
-    late = Pick(
-        time=event.picks[0].time + 700.0,
-        phase_hint="P",
-        waveform_id=WaveformStreamID("XX", "S000", "", "HHN"),
-    )
+    late = event.picks[-2]  # the only P pick of its station
+    assert late.phase_hint == "P"
+    late.time += 700.0
     timeless = Pick(
         phase_hint="S", waveform_id=WaveformStreamID("XX", "S001", "", "HHN")
     )
-    event.picks.extend([late, timeless])
+    event.picks.append(timeless)
     with pytest.warns(PickSkippedWarning) as rec:
         out = locate(cat, dataset.inventory, dataset.model)
     messages = sorted(str(r.message) for r in rec)
@@ -544,7 +542,7 @@ def test_skipped_picks_are_named(dataset):
     assert messages[1].startswith("1 pick(s) without a time")
     assert f"{timeless.resource_id} (no time)" in messages[1]
     origin = out[0].preferred_origin()
-    assert len(origin.arrivals) == 32
+    assert len(origin.arrivals) == 31
     assert horizontal(origin, dataset.truth.iloc[0]) < 10.0
 
 

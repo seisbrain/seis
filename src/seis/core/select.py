@@ -1,9 +1,10 @@
 """
 Vectorized selections on event tables (`seis.core.tables`): the
 reference origin of each event, first-arrival P and S phases
-(`FIRST_ARRIVALS`) and their integer codes (`PHASE_CODES`), polarity
-codes, pick times
-relative to a per-event reference, and picks joined to station coordinates.
+(`FIRST_ARRIVALS`) and their integer codes (`PHASE_CODES`), the one reading
+of each event, station and phase that programs use, polarity codes, pick
+times relative to a per-event reference, and picks joined to station
+coordinates.
 
 A typical pick input for a program::
 
@@ -12,6 +13,7 @@ A typical pick input for a program::
     t = tables.to_tables(catalog)
     origins = select.preferred_origins(t)                     # one per event
     picks = select.phase_picks(t)                             # P and S only
+    picks = select.first_picks(picks)                         # one per station
     picks = select.join_stations(picks, stations)             # + coordinates
     picks["t"] = select.relative_seconds(picks, origins)      # s after origin
 """
@@ -30,6 +32,7 @@ from seis.core._keys import isin, keys
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import seconds_since
+from seis.warnings import DuplicatePickWarning, PickSkippedWarning
 
 
 def preferred_origins(tables) -> pd.DataFrame:
@@ -400,7 +403,9 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
     bounds, else the one bound given, else NaN for missing; a negative or
     infinite value given stays visible as negative or infinite).
 
-    It is the one pick table of seis: every program reads its picks with it.
+    It is the one pick table of seis: every program reads its picks with it,
+    and most of them use one reading of each station and phase, the one that
+    `first_picks()` keeps.
 
     Parameters
     ----------
@@ -456,6 +461,67 @@ def phase_picks(tables, phases=("P", "S"), *, arrivals: bool = True) -> pd.DataF
         out["time_weight"] = weight[keep]
         out["arrival_id"] = pd.array(arrival_id[keep], dtype="str")
     return out.reset_index(drop=True)
+
+
+def first_picks(picks: pd.DataFrame) -> pd.DataFrame:
+    """
+    The one reading of each event, station and phase that programs use: the
+    first listed.
+
+    A station is a network and station code, whatever the location and
+    channel, and a phase is P or S, so that of a ``Pg`` and a ``Pn`` of one
+    station the first counts. A program leaves out what it cannot use (picks
+    without a time, or at stations without coordinates) before it calls this.
+
+    Parameters
+    ----------
+    picks : pandas.DataFrame
+        Picks of `phase_picks()`, in the order of the catalog.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The rows kept, in the same order and with their index.
+
+    Warns
+    -----
+    DuplicatePickWarning
+        The other picks, counted.
+
+    Examples
+    --------
+    >>> from seis import examples
+    >>> from seis.core import select, to_tables
+    >>> tables = to_tables(examples.make_synthetic(n_events=2).catalog)
+    >>> picks = select.phase_picks(tables)
+    >>> len(select.first_picks(picks)) == len(picks)
+    True
+    """
+    again = picks.duplicated(["event_id", "network", "station", "phase"])
+    extra = picks[again]
+    _warn.warn_events(
+        DuplicatePickWarning,
+        "left out (the first P and the first S pick of an event at a station are used)",
+        extra["event_id"] + " " + extra["phase"] + " " + seed_ids(extra),
+        noun="duplicate pick(s)",
+        count=len(extra),
+    )
+    return picks[~again]
+
+
+def timed_picks(picks: pd.DataFrame) -> pd.DataFrame:
+    """The rows of ``picks`` with a time; one
+    `seis.warnings.PickSkippedWarning` counts the others."""
+    timed = picks["time"].notna()
+    lost = picks[~timed]
+    _warn.warn_events(
+        PickSkippedWarning,
+        "without a time left out",
+        lost["resource_id"],
+        noun="pick(s)",
+        count=len(lost),
+    )
+    return picks[timed]
 
 
 def pick_errors(rows: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -704,6 +770,7 @@ __all__ = [
     "POLARITY_CODES",
     "LocatedPicks",
     "derived_uncertainty",
+    "first_picks",
     "join_stations",
     "located_picks",
     "missing_stations",
@@ -720,5 +787,6 @@ __all__ = [
     "reference_origins",
     "relative_seconds",
     "seed_ids",
+    "timed_picks",
     "usable_origins",
 ]

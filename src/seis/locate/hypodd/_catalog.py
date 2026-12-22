@@ -32,12 +32,13 @@ from seis.core._relative import (
     travel_time_differences,
 )
 from seis.core.select import (
+    first_picks,
     phase_codes,
     phase_picks,
     pick_weights,
     preferred_magnitudes,
     relative_seconds,
-    seed_ids,
+    timed_picks,
     usable_origins,
 )
 from seis.core.stations import (
@@ -52,10 +53,8 @@ from seis.core.velocity import check_layered_model, require_1d
 from seis.locate._relocated import carried_arrivals
 from seis.warnings import (
     DifferentialTimeSkippedWarning,
-    DuplicatePickWarning,
     EventSkippedWarning,
     MissingStationWarning,
-    PickSkippedWarning,
 )
 
 PROGRAM = "hypodd"
@@ -289,9 +288,10 @@ def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
 def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     """
     The P and S picks (`seis.core.select.phase_picks()`) of the
-    events of ``inputs``, the first per event, station and phase, as pick
-    columns (time: travel time in s from the event's reference origin;
-    weight: `seis.core.select.pick_weights()`), and their rows of
+    events of ``inputs``, the first per event, station and phase
+    (`seis.core.select.first_picks()`), as pick columns (time: travel time in
+    s from the event's reference origin; weight:
+    `seis.core.select.pick_weights()`), and their rows of
     `seis.core.select.phase_picks()`. Picks without a time, at stations
     without coordinates and, of these, second picks of a station and phase
     are left out with one warning each. The stations of ``inputs`` are put
@@ -299,16 +299,7 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     """
     picks = phase_picks(inputs.tables, ("P", "S"))
     event = pd.Index(inputs.event_ids).get_indexer(picks["event_id"])
-    picks = picks.assign(event=event)[event >= 0]
-    timed = picks["time"].notna().to_numpy()
-    _warn.warn_events(
-        PickSkippedWarning,
-        "without a time left out",
-        picks.loc[~timed, "resource_id"],
-        noun="pick(s)",
-        count=int((~timed).sum()),
-    )
-    picks = picks[timed]
+    picks = timed_picks(picks.assign(event=event)[event >= 0])
     station, receiver = _receivers(inputs, picks, picks["time"].to_numpy())
     known = station >= 0
     lost = picks[~known]
@@ -319,17 +310,7 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
         noun="pick(s)",
         count=len(lost),
     )
-    picks = picks.assign(row=station, receiver=receiver)[known]
-    again = picks.duplicated(["event", "row", "phase"]).to_numpy()
-    extra = picks[again]
-    _warn.warn_events(
-        DuplicatePickWarning,
-        "left out (the first P or S pick of an event at a station is used)",
-        extra["event_id"] + " " + extra["phase"] + " " + seed_ids(extra),
-        noun="duplicate pick(s)",
-        count=len(extra),
-    )
-    rows = picks[~again]
+    rows = first_picks(picks.assign(row=station, receiver=receiver)[known])
     station = rows["row"].to_numpy(np.int64)
     _place(inputs, station, rows["receiver"].to_numpy(np.int64))
     out = {

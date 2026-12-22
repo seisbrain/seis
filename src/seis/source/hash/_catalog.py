@@ -24,6 +24,7 @@ from seis.core._uncertainty import standard_deviation
 from seis.core.geo import degrees_to_metres, gps2dist_azimuth
 from seis.core.select import (
     _reference_arrivals,
+    first_picks,
     join_stations,
     offsets,
     phase_picks,
@@ -338,8 +339,9 @@ def collect(
     event's reference origin (preferred, else last) must have a latitude,
     longitude and depth, and with ``bottom`` (m below sea level) be no
     deeper; other events are listed in `Inputs.skipped` (``"<event
-    id> (<reason>)"``). P picks with a positive or negative polarity become
-    observations; the others are not used. With ``use_tables`` the azimuth
+    id> (<reason>)"``). The first P pick of each station with a positive or
+    negative polarity (`seis.core.select.first_picks()`) becomes an
+    observation; the others are not used. With ``use_tables`` the azimuth
     and distance of an observation come from the coordinates of its
     receiver (`seis.core.stations.StationLookup`); observations at stations
     without coordinates are left out with one `MissingStationWarning`.
@@ -369,7 +371,7 @@ def collect(
     )
     sp = None if sp_ratios is None else _sp_rows(events, sp_ratios, tables.events)
     if use_tables:
-        pol, lost = _station_rays(events, picks[polarity != 0], stations)
+        pol, lost = _station_rays(events, first_picks(picks[polarity != 0]), stations)
         if sp is not None:
             sp, lost_sp = _station_rays(events, sp, stations)
             lost += lost_sp
@@ -385,9 +387,10 @@ def collect(
         station = _station_ray(rays, by_station)
         for c in RAY:
             rays[c] = np.where(usable, rays[c].to_numpy(), station[c].to_numpy())
-        has_ray = rays["azimuth"].notna().to_numpy()
-        pol = rays[(polarity != 0) & has_ray]
-        rayless = [rays[(polarity != 0) & ~has_ray]]
+        pol = first_picks(rays[polarity != 0])
+        has_ray = pol["azimuth"].notna()
+        rayless = [pol[~has_ray]]
+        pol = pol[has_ray]
         if sp is not None:
             sp = sp.assign(**_station_ray(sp, by_station))
             rayless.append(sp[sp["azimuth"].isna()])

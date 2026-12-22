@@ -39,6 +39,7 @@ PROGRAMS = {
     "isola_gr_xyz": "ISOLA",
     "isola_elemse": "ISOLA",
     "REAL": "REAL",
+    "cluster2000x": "CLUSTER2000",
 }
 
 _HYPODD_HINT = (

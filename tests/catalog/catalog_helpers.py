@@ -1,18 +1,25 @@
-"""Helpers of the ``seis.catalog`` tests: catalogs of known b-value, and
-SeismoStats, the reference implementation."""
+"""Helpers of the ``seis.catalog`` tests: catalogs of known b-value and
+known sequences, and the reference implementations SeismoStats, CLUSTER2000
+and bruces."""
 
 from __future__ import annotations
 
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from seis.test.reference._programs import run_program
+
 #: The variable that names the Python of an environment with SeismoStats 1.0.1.
 SEISMOSTATS_VARIABLE = "SEIS_SEISMOSTATS_PYTHON"
+#: The variable that names the Python of an environment with bruces 0.5.0 and
+#: scikit-learn.
+BRUCES_VARIABLE = "SEIS_BRUCES_PYTHON"
 
 LN10 = np.log(10.0)
 
@@ -45,9 +52,53 @@ def event_table(magnitudes, minutes=None) -> dict[str, pd.DataFrame]:
     return {"events": pd.DataFrame(columns)}
 
 
-def have_seismostats() -> bool:
-    """Whether `SEISMOSTATS_VARIABLE` names a file."""
-    return Path(os.environ.get(SEISMOSTATS_VARIABLE, "")).is_file()
+def sequences(seed: int, n_mainshocks: int = 600, days: float = 3000.0):
+    """An event table of main shocks at random places and times and their
+    aftershocks, and the main shock (a row) each event belongs to. Rows are
+    in the order of time, and no two magnitudes are equal."""
+    rng = np.random.default_rng(seed)
+    n = n_mainshocks
+    main = {
+        "day": rng.uniform(0, days, n),
+        "north": rng.uniform(-200, 200, n),  # km
+        "east": rng.uniform(-200, 200, n),
+        "magnitude": 2.0 + rng.exponential(1 / LN10, n),
+        "of": np.arange(n),
+    }
+    of = np.repeat(np.arange(n), rng.poisson(0.5 * 10 ** (main["magnitude"] - 2.5)))
+    size = 0.02 * 10 ** (0.45 * main["magnitude"][of])  # km
+    away = size * rng.exponential(1.0, len(of))
+    angle = rng.uniform(0, 2 * np.pi, len(of))
+    # Omori's law, from 15 minutes to 30 days
+    day = main["day"][of] + 0.01 * (3000 ** rng.uniform(0, 1, len(of)))
+    after = {
+        "day": day,
+        "north": main["north"][of] + away * np.cos(angle),
+        "east": main["east"][of] + away * np.sin(angle),
+        "magnitude": 2.0 + (main["magnitude"][of] - 2.0) * rng.uniform(0, 0.8, len(of)),
+        "of": of,
+    }
+    rows = pd.concat([pd.DataFrame(main), pd.DataFrame(after)], ignore_index=True)
+    order = np.argsort(rows["day"].to_numpy())
+    rank = np.argsort(order)
+    rows = rows.iloc[order].reset_index(drop=True)
+    kilometres = 111.19
+    events = pd.DataFrame(
+        {
+            "event_id": [f"event {i}" for i in range(len(rows))],
+            "time": pd.Timestamp("2001-02-03") + pd.to_timedelta(rows["day"], "D"),
+            "latitude": rows["north"] / kilometres,
+            "longitude": (rows["east"] / kilometres) % 360 - 180,
+            "depth": 1000.0 * rng.uniform(3, 9, len(rows)),
+            "magnitude": rows["magnitude"],
+        }
+    )
+    return events, rank[rows["of"].to_numpy()]
+
+
+def have_python(variable: str) -> bool:
+    """Whether the environment variable names a file."""
+    return Path(os.environ.get(variable, "")).is_file()
 
 
 #: SeismoStats is AGPL-3, so it runs in a process of its own.
@@ -88,14 +139,87 @@ print(json.dumps(out))
 def seismostats(cases: list[dict]) -> list[dict]:
     """SeismoStats's results for ``cases`` of ``magnitudes``,
     ``magnitude_bin``, ``mc`` and ``dmc`` (its smallest difference)."""
-    text = json.dumps([{**c, "magnitudes": list(c["magnitudes"])} for c in cases])
-    python = os.environ[SEISMOSTATS_VARIABLE]
+    given = [{**c, "magnitudes": list(c["magnitudes"])} for c in cases]
+    return _run_elsewhere(SEISMOSTATS_VARIABLE, _SEISMOSTATS, given)
+
+
+def _run_elsewhere(variable: str, script: str, given):
+    """What ``script`` prints last, read as JSON, after the Python that
+    ``variable`` names has run it on ``given``."""
     run = subprocess.run(
-        [python, "-c", _SEISMOSTATS],
-        input=text,
+        [os.environ[variable], "-c", script],
+        input=json.dumps(given),
         capture_output=True,
         text=True,
         check=False,
     )
     assert run.returncode == 0, run.stderr[-4000:]
     return json.loads(run.stdout.splitlines()[-1])  # (it prints lines of its own)
+
+
+def cluster2000(events: pd.DataFrame, radius_factor: int) -> np.ndarray:
+    """The cluster of each event (0: none) by CLUSTER2000 without location
+    errors. It reads whole minutes of one year, hundredths of a minute of
+    northern latitude and western longitude, and hundredths of a kilometre
+    and of a magnitude, all of which ``events`` must have."""
+    lines = []
+    for e in events.itertuples():
+        north, west = round(e.latitude * 6000), round(-e.longitude * 6000)
+        line = f"{e.time:%Y%m%d%H%M}   0"
+        line += (
+            f"{north // 6000:2d}N{north % 6000:4d}{west // 6000:3d} {west % 6000:4d}"
+        )
+        line += f"{round(e.depth / 10):5d}"
+        lines.append(f"{line:85}   0   0".ljust(147) + f"{round(e.magnitude * 100):3d}")
+    # HYPOINVERSE-2000 format, all years, magnitudes from 0 on
+    answers = ["events.arc", "2", "0 99", "0", str(radius_factor), "1"]
+    with tempfile.TemporaryDirectory() as cwd:
+        Path(cwd, "events.arc").write_text("\n".join(lines) + "\n")
+        run_program("cluster2000x", cwd=cwd, stdin="\n".join(answers) + "\n")
+        lines = Path(cwd, "cluster.ano").read_text(errors="replace").splitlines()
+    assert len(lines) == len(events)
+    return np.array([int(line[136:-4]) for line in lines])
+
+
+_BRUCES = """
+import json, sys, warnings
+sys.tracebacklimit = 0
+import numpy as np
+import bruces
+from sklearn.mixture import GaussianMixture
+
+warnings.simplefilter("ignore")
+given = json.load(sys.stdin)
+d, w = given.pop("fractal_dimension"), given.pop("b_value")
+time = np.array(given.pop("time"), dtype="datetime64[ms]")
+catalog = bruces.Catalog(time, **{k: np.array(v) for k, v in given.items()})
+time, distance = catalog.time_space_distances(d=d, w=w, return_logs=False)
+x = np.log10(time * distance)[1:, None]
+mixture = GaussianMixture(2, tol=1e-9, max_iter=10_000, random_state=0).fit(x)
+low, high = sorted(mixture.means_[:, 0])
+between = np.linspace(low, high, 100_001)
+of = mixture.predict(between[:, None])
+print(json.dumps({
+    "threshold": 10 ** between[np.argmax(of != of[0])],
+    "rescaled_time": np.asarray(time, float).tolist(),
+    "rescaled_distance": np.asarray(distance, float).tolist(),
+    "mainshocks": np.asarray(
+        catalog.decluster("gardner-knopoff", return_indices=True)).tolist(),
+}))
+"""
+
+
+def bruces(events: pd.DataFrame, fractal_dimension: float, b_value: float) -> dict:
+    """The rescaled times and distances of bruces, the threshold where the
+    two groups of a Gaussian mixture of scikit-learn meet, and the rows of
+    the main shocks by bruces's windows of Gardner and Knopoff."""
+    given = {
+        "time": events["time"].to_numpy().astype("datetime64[ms]").astype(str).tolist(),
+        "latitudes": events["latitude"].tolist(),
+        "longitudes": events["longitude"].tolist(),
+        "depths": [0.0] * len(events),
+        "magnitudes": events["magnitude"].tolist(),
+        "fractal_dimension": fractal_dimension,
+        "b_value": b_value,
+    }
+    return _run_elsewhere(BRUCES_VARIABLE, _BRUCES, given)

@@ -1,26 +1,34 @@
 //! Bindings of the statistics of catalogs (``seis._seis.catalog``, crate
 //! ``seis-catalog``).
 //!
-//! Each function takes the magnitudes (1-D float64), read as a view without
-//! a copy. Parameters are keyword arguments (``**params``); those left
-//! ``None`` take the Rust defaults. ``DEFAULTS`` has a section for each
-//! function, with the parameters it reads, and for ``completeness_magnitude``
-//! one for each method; a function ignores the others. ``check_params``
-//! checks them without data. The work is serial and does not hold the GIL.
-//! Outputs are floats, ints and Rust vectors moved into numpy.
+//! Each function takes the magnitudes, and declustering also the times and
+//! places of the events (1-D float64), read as views without a copy.
+//! Parameters are keyword arguments (``**params``); those left ``None`` take
+//! the Rust defaults. ``DEFAULTS`` has a section for each function, with the
+//! parameters it reads, and for ``completeness_magnitude`` one for each
+//! method; a function ignores the others. ``check_params`` checks those of
+//! the statistics without data, and ``check_decluster_params`` those of
+//! declustering. The work does not hold the GIL. It is serial except in
+//! ``decluster_nearest_neighbors``. Outputs are floats, ints and Rust
+//! vectors moved into numpy.
 
 use numpy::Ix1;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use seis_catalog::decluster::{self, Clusters, Events, Params as DeclusterParams};
 use seis_catalog::{Method, Params, Result};
 
 use crate::common::settings::{apply, choice, dump};
 use crate::common::{
-    Addresses, Columns, array_arg, columns, functions, settings, slice, value_error,
+    self, Addresses, Columns, array_arg, columns, functions, settings, slice, value_error,
 };
 
 settings! { Params {
     magnitude_bin, correction, min_goodness, stability_range, min_difference,
+} }
+
+settings! { DeclusterParams {
+    tau_min, tau_max, p, xk, radius_factor, fractal_dimension, b_value, threshold,
 } }
 
 /// The parameters of each section of ``DEFAULTS``.
@@ -30,6 +38,14 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("b_value_stability", &["magnitude_bin", "stability_range"]),
     ("b_value", &["magnitude_bin"]),
     ("b_positive", &["magnitude_bin", "min_difference"]),
+    (
+        "decluster_links",
+        &["tau_min", "tau_max", "p", "xk", "radius_factor"],
+    ),
+    (
+        "decluster_nearest_neighbors",
+        &["fractal_dimension", "b_value", "threshold"],
+    ),
 ];
 
 const COMPLETENESS_METHODS: &[(&str, Method)] = &[
@@ -157,9 +173,162 @@ fn b_positive<'py>(
     )
 }
 
+fn decluster_params(
+    params: Option<&Bound<'_, PyDict>>,
+    function: &str,
+) -> PyResult<DeclusterParams> {
+    let mut p = DeclusterParams::default();
+    apply(&mut p, params, function)?;
+    p.validate().map_err(value_error)?;
+    Ok(p)
+}
+
+/// Check keyword parameters of declustering without data: ``TypeError`` for
+/// an unknown name, ``ValueError`` for a bad value.
+#[pyfunction]
+#[pyo3(signature = (**params))]
+fn check_decluster_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    decluster_params(params, "check_decluster_params").map(drop)
+}
+
+/// The result of `run`, on seis's threads, on the columns of the events
+/// (time, latitude, longitude and magnitude, then the others named), as a
+/// dict of the columns `fill` puts.
+fn declustered<'py, T: Send>(
+    columns: &[(&str, &Bound<'py, PyAny>)],
+    addresses: bool,
+    run: impl FnOnce(&Events, &[f64]) -> Result<T> + Send,
+    fill: impl FnOnce(&Columns<'py>, T) -> PyResult<()>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = columns[0].1.py();
+    let mut a = Addresses::new(addresses);
+    let arrays = columns
+        .iter()
+        .map(|&(name, x)| array_arg::<f64, Ix1>(x, name))
+        .collect::<PyResult<Vec<_>>>()?;
+    let values = arrays
+        .iter()
+        .zip(columns)
+        .map(|(x, &(name, _))| slice(a.view(x, name)?, name))
+        .collect::<PyResult<Vec<_>>>()?;
+    let events = Events {
+        time: &values[0],
+        latitude: &values[1],
+        longitude: &values[2],
+        magnitude: &values[3],
+    };
+    let depth = values.get(4).map_or(&[][..], |z| z);
+    let result = common::detach(py, || run(&events, depth))?.map_err(value_error)?;
+    let columns = Columns::new(py);
+    fill(&columns, result)?;
+    let out = columns.into_dict();
+    a.attach(&out)?;
+    Ok(out)
+}
+
+fn put_clusters(out: &Columns<'_>, clusters: Clusters) -> PyResult<()> {
+    columns!(into *out, clusters; cluster_id, is_mainshock);
+    Ok(())
+}
+
+/// Clusters by the windows of Gardner and Knopoff, from times (s), epicentres
+/// (degrees) and magnitudes. Returns a dict of ``cluster_id`` (int64) and
+/// ``is_mainshock`` (bool), one value per event.
+#[pyfunction]
+#[pyo3(signature = (time, latitude, longitude, magnitude, _debug_input_addresses=false))]
+fn decluster_windows<'py>(
+    time: &Bound<'py, PyAny>,
+    latitude: &Bound<'py, PyAny>,
+    longitude: &Bound<'py, PyAny>,
+    magnitude: &Bound<'py, PyAny>,
+    _debug_input_addresses: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    declustered(
+        &[
+            ("time", time),
+            ("latitude", latitude),
+            ("longitude", longitude),
+            ("magnitude", magnitude),
+        ],
+        _debug_input_addresses,
+        |events, _| decluster::windows(events),
+        put_clusters,
+    )
+}
+
+/// Clusters by the links of Reasenberg, with depths (m, NaN if unknown).
+/// Returns what ``decluster_windows`` does.
+#[pyfunction]
+#[pyo3(signature = (
+    time, latitude, longitude, magnitude, depth, completeness_magnitude,
+    _debug_input_addresses=false, **params
+))]
+#[allow(clippy::too_many_arguments)]
+fn decluster_links<'py>(
+    time: &Bound<'py, PyAny>,
+    latitude: &Bound<'py, PyAny>,
+    longitude: &Bound<'py, PyAny>,
+    magnitude: &Bound<'py, PyAny>,
+    depth: &Bound<'py, PyAny>,
+    completeness_magnitude: f64,
+    _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let p = decluster_params(params, "decluster_links")?;
+    declustered(
+        &[
+            ("time", time),
+            ("latitude", latitude),
+            ("longitude", longitude),
+            ("magnitude", magnitude),
+            ("depth", depth),
+        ],
+        _debug_input_addresses,
+        |events, depth| decluster::links(events, depth, completeness_magnitude, &p),
+        put_clusters,
+    )
+}
+
+/// Clusters by nearest neighbours. Returns what ``decluster_windows`` does
+/// and ``parent`` (int64, the position of the nearest earlier event, -1 for
+/// none), ``nearest_neighbor_distance`` (years km^d), ``rescaled_time``
+/// (years), ``rescaled_distance`` (km^d) and the float ``threshold``.
+#[pyfunction]
+#[pyo3(signature = (
+    time, latitude, longitude, magnitude, _debug_input_addresses=false, **params
+))]
+fn decluster_nearest_neighbors<'py>(
+    time: &Bound<'py, PyAny>,
+    latitude: &Bound<'py, PyAny>,
+    longitude: &Bound<'py, PyAny>,
+    magnitude: &Bound<'py, PyAny>,
+    _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let p = decluster_params(params, "decluster_nearest_neighbors")?;
+    declustered(
+        &[
+            ("time", time),
+            ("latitude", latitude),
+            ("longitude", longitude),
+            ("magnitude", magnitude),
+        ],
+        _debug_input_addresses,
+        |events, _| decluster::nearest_neighbors(events, &p),
+        |out, r| {
+            put_clusters(out, r.clusters)?;
+            columns!(into *out, r; parent, nearest_neighbor_distance, rescaled_time,
+                rescaled_distance, scalar threshold);
+            Ok(())
+        },
+    )
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; completeness_magnitude, b_value, b_positive, check_params);
+    functions!(m; completeness_magnitude, b_value, b_positive, check_params, decluster_windows,
+        decluster_links, decluster_nearest_neighbors, check_decluster_params);
     let all = dump(m.py(), &Params::default())?;
+    all.update(dump(m.py(), &DeclusterParams::default())?.as_mapping())?;
     let defaults = PyDict::new(m.py());
     for (section, names) in SECTIONS {
         let values = PyDict::new(m.py());

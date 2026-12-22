@@ -314,7 +314,8 @@ def test_defaults():
     m = sample(np.random.default_rng(8), 1000)
     given = {name: dict(section) for name, section in catalog.DEFAULTS.items()}
     methods = catalog.COMPLETENESS_METHODS
-    assert set(given) == {"b_value", "b_positive", *methods}
+    declustering = {"decluster_links", "decluster_nearest_neighbors"}
+    assert set(given) == {"b_value", "b_positive", *methods, *declustering}
     assert given["maximum_curvature"]["correction"] == 0.2
     assert given["goodness_of_fit"]["min_goodness"] == 95.0
     assert given["b_positive"].pop("min_difference") is None

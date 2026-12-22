@@ -56,7 +56,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Measure · dv/v]{.gd-cta-title} [Velocity changes from codas and noise]{.gd-cta-desc}](user-guide/dvv.qmd){.gd-cta-card}
 
-[[Measure · Catalogs]{.gd-cta-title} [Completeness, b-values]{.gd-cta-desc}](user-guide/catalog.qmd){.gd-cta-card}
+[[Measure · Catalogs]{.gd-cta-title} [Completeness, b-values, declustering]{.gd-cta-desc}](user-guide/catalog.qmd){.gd-cta-card}
 
 [[Synthetics · Green's functions]{.gd-cta-title} [Seismograms for moment tensors, forces]{.gd-cta-desc}](user-guide/greens.qmd){.gd-cta-card}
 

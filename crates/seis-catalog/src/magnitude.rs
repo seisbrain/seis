@@ -177,10 +177,13 @@ fn bin_from(x: f64, width: f64) -> i64 {
 
 fn check(magnitudes: &[f64], params: &Params) -> Result<()> {
     params.validate()?;
+    check_magnitudes("magnitudes", magnitudes)
+}
+
+/// Check magnitudes called `name`.
+pub(crate) fn check_magnitudes(name: &str, magnitudes: &[f64]) -> Result<()> {
     let rule = format!("must be from -{MAX_MAGNITUDE} to {MAX_MAGNITUDE}");
-    each("magnitudes", magnitudes, &rule, |m| {
-        m.abs() <= MAX_MAGNITUDE
-    })
+    each(name, magnitudes, &rule, |m| m.abs() <= MAX_MAGNITUDE)
 }
 
 /// The b-value and its standard deviation of `n` magnitudes whose offsets

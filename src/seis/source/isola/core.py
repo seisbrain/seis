@@ -913,12 +913,14 @@ JUMP = 1e-3
 #: ``freqmax``.
 BAND_FACTOR = 4.0
 
-#: The least periods of that band before the first arrival. Its onset is
-#: smooth over about one, and what falls before the origin time, where the
-#: elementary seismograms start, is lost. Measured on rings of 8 stations, 2.5
-#: to 30 km from sources at 2, 8 and 15 km, against records of the full band
-#: (0.02-0.1 and 0.06-0.3 Hz): the error of the tensor is at most 0.6 % with 2
-#: periods or more, 1.7 % with 1.5, 9 % with 0.8 and up to 82 % with fewer.
+#: The least periods of that band before the first arrival, from the origin
+#: time and from the start of the store's traces. Its onset is smooth over
+#: about one, and what falls before either is lost. Measured on rings of 8
+#: stations, 2.5 to 30 km from sources at 2, 8 and 15 km, against records of
+#: the full band (0.02-0.1 and 0.06-0.3 Hz): the error of the tensor is at most
+#: 0.6 % with 2 periods or more from the origin time, 1.7 % with 1.5, 9 % with
+#: 0.8 and up to 82 % with fewer. With 0.6 in the store of a window of 30 s,
+#: at 60 km, it is 0.33 %, and with 2 it is 0.06 %.
 BAND_PERIODS = 2.0
 
 
@@ -1029,6 +1031,8 @@ def _computed_store(
     bands = bands[: 1 + (bands[-1] < bands[0])]
     refusals: list[tuple[str, ValueError]] = []
     for band in bands:
+        # (by default hspec96 starts a twentieth of the duration before P)
+        lead = None if band == bands[0] else max(BAND_PERIODS / band, duration / 20)
         for distances in (fine, wide) if len(wide) < len(fine) else (fine,):
             try:
                 store = hspec96.compute(
@@ -1040,6 +1044,7 @@ def _computed_store(
                     duration=duration,
                     components=MOMENT_COMPONENTS,
                     max_frequency=band,
+                    lead=lead,
                 )
             except ValueError as e:
                 asked = f"to {band:g} Hz at {len(distances)} distances"

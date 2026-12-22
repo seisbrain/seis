@@ -734,6 +734,73 @@ def test_tensor_of_stations_at_many_depths(monkeypatch, narrow):
     assert 0.4 < band < 0.8 if narrow else band == 1.25
 
 
+def test_narrower_band_in_a_short_window(monkeypatch):
+    """The store of the narrower band starts two periods before the first
+    arrival, also where the window is short: the tensor is within 0.1 %
+    (measured 0.02 %; 0.18 % with hspec96's lead, a twentieth of the window). A source shorter
+    than the band gives no warning: what the band lacks is filtered out."""
+    import seis
+    from seis import greens
+    from seis.core.geo import gps2dist_azimuth
+    from seis.warnings import ShortSourceWarning
+
+    angle = np.arange(6) * np.pi / 3
+    stations = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": [f"S{k}" for k in range(6)],
+            "latitude": 0.54 * np.cos(angle),
+            "longitude": 0.54 * np.sin(angle),
+            "elevation": 0.0,
+            "depth": 0.0,
+        }
+    )
+    dist = gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])[0]
+    stf = dict(source_time_function="triangle", duration=1.0)
+    src = greens.source(0.0, 0.0, TRUE_DEPTH, T0, moment_tensor=TRUTH, **stf)
+    compute, asked = greens.hspec96.compute, []
+    exact = compute(
+        MODEL,
+        source_depths=[TRUE_DEPTH],
+        receiver_depths=[0.0],
+        distances=[dist.min() - 1.0, dist.max() + 1.0],
+        sampling_rate=5.0,
+        duration=80.0,
+        lead=15.0,
+    )
+    patches = greens.seismograms(exact, src, stations, quantity="velocity")
+
+    def limited(*args, **kwargs):
+        if kwargs["max_frequency"] == 1.25:
+            raise ValueError("the request needs about 8e9 wavenumber evaluations")
+        asked.append(kwargs)
+        return compute(*args, **kwargs)
+
+    monkeypatch.setattr(greens.hspec96, "compute", limited)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ShortSourceWarning)
+        out = isola.moment_tensors(
+            catalog(),
+            stations,
+            MODEL,
+            seis.Spool(patches),
+            depths=[TRUE_DEPTH],
+            freqmin=0.03,
+            freqmax=0.1,
+            window_length=30.0,
+            source_time_function="triangle",
+            source_duration=1.0,
+            mode="full",
+            n_samples=0,
+            n_bootstrap=0,
+        )
+    fm = out[0].preferred_focal_mechanism()
+    error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
+    assert error < 0.001, error
+    (kw,) = asked
+    assert np.isclose(kw["max_frequency"], 0.4) and np.isclose(kw["lead"], 5.0)
+
+
 @slow  # half a minute; test_store_beyond_hspec96s_limit fakes the refusal
 def test_regional_store_at_1_hz(monkeypatch):
     """20 stations 10 to 300 km away, a 5 x 5 grid at 2 km, 11 depths

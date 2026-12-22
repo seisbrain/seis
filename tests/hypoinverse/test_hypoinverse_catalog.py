@@ -490,7 +490,8 @@ def test_crust_model_catalog(dataset):
 def test_a_channel_without_coordinates_is_missing(dataset):
     """A channel without a finite latitude and longitude has no coordinates:
     its picks are left out with a warning. A channel that has them but no
-    elevation is at sea level, which one warning says."""
+    elevation has that of the station's others; a station without any is at
+    sea level, which one warning says."""
     from test_hypoinverse_api import station_table
 
     cat = dataset.catalog[:1]
@@ -515,6 +516,10 @@ def test_a_channel_without_coordinates_is_missing(dataset):
         assert used and str(cat[0].picks[0].resource_id) not in used
     bad = stations.copy()
     bad.loc[row, "elevation"] = np.nan
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MissingElevationWarning)
+        locate(cat, bad, dataset.model)
+    bad.loc[stations["station"] == first.station_code, "elevation"] = np.nan
     with pytest.warns(MissingElevationWarning, match=r"^1 station.*XX\.S000$"):
         out = locate(cat, bad, dataset.model)
     same = locate(cat, stations, dataset.model)[0].preferred_origin()

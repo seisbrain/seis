@@ -20,6 +20,9 @@ option(SEIS_REAL "Build REAL" ON)
 option(SEIS_HYPODD "Fetch and build HypoDD (local use only)" OFF)
 # ISOLA (CC BY 4.0) is fetched from Zenodo for the oracle tests only.
 option(SEIS_ISOLA "Fetch and build ISOLA (oracle tests)" OFF)
+# CLUSTER2000 (no terms stated) is fetched from the USGS for the oracle tests
+# only.
+option(SEIS_CLUSTER2000 "Fetch and build CLUSTER2000 (oracle tests)" OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -53,4 +56,7 @@ if(SEIS_HYPODD)
 endif()
 if(SEIS_ISOLA)
   add_subdirectory(cmake/isola)
+endif()
+if(SEIS_CLUSTER2000)
+  add_subdirectory(cmake/cluster2000)
 endif()

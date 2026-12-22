@@ -632,7 +632,7 @@ reference:
         - source.satsi.LIMITS
         - source.satsi.MAX_CONDITION_NUMBER
     - title: Catalog
-      desc: Completeness magnitudes and b-values of catalogs.
+      desc: Completeness magnitudes, b-values and declustering of catalogs.
       contents:
         - catalog.completeness_magnitude
         - catalog.completeness_magnitude_arrays
@@ -640,6 +640,9 @@ reference:
         - catalog.b_value_arrays
         - catalog.b_positive
         - catalog.b_positive_arrays
+        - catalog.decluster_windows
+        - catalog.decluster_links
+        - catalog.decluster_nearest_neighbors
         - catalog.COMPLETENESS_METHODS
         - catalog.DEFAULTS
     - title: Green's functions

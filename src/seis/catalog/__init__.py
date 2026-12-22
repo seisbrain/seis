@@ -1,13 +1,22 @@
 """
-Statistics of earthquake catalogs, in Rust.
+Statistics and declustering of earthquake catalogs, in Rust.
 
 `completeness_magnitude()` estimates the magnitude above which a catalog
 has every event, `b_value()` the slope and the level of its
 Gutenberg-Richter law from there on. `b_positive()` takes the slope from
 the differences between successive events and needs no completeness
 magnitude. Each has an ``*_arrays`` form for numpy arrays of magnitudes.
+
+`decluster_windows()`, `decluster_links()` and
+`decluster_nearest_neighbors()` tell main shocks from the events that
+belong to them, in a table with one row per event.
 """
 
+from seis.catalog._decluster import (
+    decluster_links,
+    decluster_nearest_neighbors,
+    decluster_windows,
+)
 from seis.catalog._magnitudes import (
     COMPLETENESS_METHODS,
     DEFAULTS,
@@ -28,4 +37,7 @@ __all__ = [
     "b_value_arrays",
     "completeness_magnitude",
     "completeness_magnitude_arrays",
+    "decluster_links",
+    "decluster_nearest_neighbors",
+    "decluster_windows",
 ]

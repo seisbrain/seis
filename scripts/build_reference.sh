@@ -4,7 +4,8 @@
 #
 # Needs cmake, gfortran and a C compiler. HypoDD is downloaded from its
 # upstream repository at build time and is never redistributed; ISOLA's
-# Fortran release is downloaded from Zenodo (MD5 checked).
+# Fortran release is downloaded from Zenodo (MD5 checked), and CLUSTER2000
+# from the USGS (SHA-256 checked).
 #
 #   scripts/build_reference.sh
 #   export SEIS_BIN_DIR="$PWD/build/reference/seis/bin"
@@ -14,6 +15,7 @@ cmake -S "$root" -B "$root/build/reference/cmake" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DSEIS_HYPODD="${SEIS_HYPODD:-ON}" \
   -DSEIS_QSEIS="${SEIS_QSEIS:-ON}" \
   -DSEIS_ISOLA="${SEIS_ISOLA:-ON}" \
+  -DSEIS_CLUSTER2000="${SEIS_CLUSTER2000:-ON}" \
   -DCMAKE_INSTALL_PREFIX="$root/build/reference"
 cmake --build "$root/build/reference/cmake" --parallel
 cmake --install "$root/build/reference/cmake"

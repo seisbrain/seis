@@ -21,11 +21,13 @@ from seis.warnings import EventSkippedWarning
 
 DEFAULTS = Defaults(_catalog.DEFAULTS)
 """
-Defaults of the keywords left ``None``, by function: ``"b_value"`` and
-``"b_positive"``, and for `completeness_magnitude()` by method:
+Defaults of the keywords left ``None``, by function: ``"b_value"``,
+``"b_positive"``, ``"decluster_links"`` and
+``"decluster_nearest_neighbors"``, and for `completeness_magnitude()` by
+method:
 ``"maximum_curvature"``, ``"goodness_of_fit"`` and
 ``"b_value_stability"``. ``None`` for ``min_difference`` is one
-``magnitude_bin``.
+``magnitude_bin``, and for ``threshold`` one found from the catalog.
 """
 
 COMPLETENESS_METHODS = tuple(_catalog.COMPLETENESS_METHODS)

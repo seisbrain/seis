@@ -124,6 +124,24 @@ pub fn mean_longitude(lon: impl IntoIterator<Item = f64>) -> f64 {
     wrap_dlon(first + sum / n)
 }
 
+/// The unit vector from the centre of a sphere to a point (latitude and
+/// longitude in degrees, the longitude in any turn).
+pub fn unit_vector(lat: f64, lon: f64) -> [f64; 3] {
+    let ((sin_lat, cos_lat), (sin_lon, cos_lon)) =
+        (lat.to_radians().sin_cos(), lon.to_radians().sin_cos());
+    [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat]
+}
+
+/// The angle (radians) between two unit vectors, from the chord between
+/// them: as exact for points metres apart as for antipodes, and much
+/// faster than [`wgs84_inverse`]. Times the radius of the sphere it is the
+/// great-circle distance.
+#[inline]
+pub fn angle_between(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let (x, y, z) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    2.0 * (0.5 * (x * x + y * y + z * z).sqrt()).min(1.0).asin()
+}
+
 /// Distance (m), azimuth and back azimuth (degrees) between two points
 /// (latitude and longitude in degrees) on the WGS84 ellipsoid, by Karney's
 /// geodesic algorithm (GeographicLib, through ``geographiclib-rs``), which
@@ -235,6 +253,24 @@ mod tests {
         assert_eq!(mean_longitude([]), 0.0);
         assert!((mean_longitude([179.0, -179.0]) + 180.0).abs() < 1e-9);
         assert!((mean_longitude([10.0, 20.0]) - 15.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn angles_on_the_sphere() {
+        let angle = |a: (f64, f64), b: (f64, f64)| {
+            angle_between(unit_vector(a.0, a.1), unit_vector(b.0, b.1)).to_degrees()
+        };
+        for (a, b, degrees) in [
+            ((0.0, 0.0), (0.0, 90.0), 90.0),
+            ((30.0, 10.0), (-30.0, -170.0), 180.0),
+            ((90.0, 0.0), (90.0, 77.0), 0.0),
+            ((60.0, 0.0), (60.0, 180.0), 60.0),
+            ((0.0, 179.0), (0.0, -179.0), 2.0),
+            ((0.0, 10.0), (0.0, 371.0), 1.0),
+            ((45.0, 7.0), (45.00001, 7.0), 1e-5),
+        ] {
+            assert!((angle(a, b) - degrees).abs() < 1e-8, "{a:?} {b:?}");
+        }
     }
 
     proptest! {

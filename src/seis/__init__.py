@@ -25,6 +25,7 @@ namespaces, by task (with the alias the documentation imports them as):
   (``hdd``), and the differential times they share.
 - `seis.source` (``source``): source parameters and magnitudes;
   `seis.source.hash` (``hash``) for focal mechanisms.
+- `seis.catalog` (``catalog``): completeness magnitudes and b-values.
 - `seis.core`: event and station tables, velocity models, grids and
   projections shared by every task.
 - `seis.greens` (``greens``): Green's-function stores and synthetic
@@ -60,6 +61,7 @@ __getattr__, __dir__ = _lazy.attributes(
     globals(),
     modules=(
         "associate",
+        "catalog",
         "citations",
         "core",
         "examples",

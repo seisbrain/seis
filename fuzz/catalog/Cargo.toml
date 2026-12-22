@@ -1,0 +1,26 @@
+[package]
+name = "seis-catalog-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+seis-catalog = { path = "../../crates/seis-catalog" }
+
+# Not part of the main workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "magnitude"
+path = "fuzz_targets/magnitude.rs"
+test = false
+doc = false
+bench = false

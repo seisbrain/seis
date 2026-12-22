@@ -32,10 +32,10 @@ from seis.core._relative import (
     travel_time_differences,
 )
 from seis.core.select import (
-    _preferred_rows,
     phase_codes,
     phase_picks,
     pick_weights,
+    preferred_magnitudes,
     relative_seconds,
     seed_ids,
     usable_origins,
@@ -93,18 +93,6 @@ def model_columns(model) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     model = check_layered_model(model)
     depth = model["depth"].values
     return depth - depth[0], model["vp"].values, model["vs"].values
-
-
-def _preferred_magnitudes(tables: T.EventTables) -> pd.Series:
-    """The magnitude of each event (preferred, else last; NaN for none),
-    indexed by event id."""
-    mags = tables.magnitudes
-    if not len(mags):
-        return pd.Series(np.nan, index=pd.Index(tables.events["event_id"]))
-    best = _preferred_rows(mags)
-    values = mags["mag"].to_numpy(dtype=np.float64)[best]
-    by_event = pd.Series(values, index=pd.Index(mags["event_id"].iloc[best]))
-    return by_event.reindex(pd.Index(tables.events["event_id"]))
 
 
 @dataclass
@@ -275,7 +263,7 @@ def collect(catalog, stations: StationsLike, read_picks: bool = True) -> Inputs:
         "latitude": lat[rows],
         "longitude": lon[rows],
         "depth": depth[rows],
-        "magnitude": _preferred_magnitudes(tables).to_numpy(dtype=np.float64)[rows],
+        "magnitude": preferred_magnitudes(tables).to_numpy(dtype=np.float64)[rows],
         "horizontal_error": value("horizontal_uncertainty")[rows],
         "depth_error": value("depth_uncertainty")[rows],
         "rms": value("standard_error")[rows],

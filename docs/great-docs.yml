@@ -112,6 +112,9 @@ user_guide:
       - isola.qmd
       - satsi.qmd
       - source.qmd
+  - section: Catalog
+    contents:
+      - catalog.qmd
   - section: Synthetics
     contents:
       - greens.qmd
@@ -173,6 +176,9 @@ sections:
           - isola.qmd
           - satsi.qmd
           - source.qmd
+      - section: Catalog
+        contents:
+          - catalog.qmd
       - section: Synthetics
         contents:
           - greens.qmd
@@ -625,6 +631,17 @@ reference:
         - source.satsi.DEFAULTS
         - source.satsi.LIMITS
         - source.satsi.MAX_CONDITION_NUMBER
+    - title: Catalog
+      desc: Completeness magnitudes and b-values of catalogs.
+      contents:
+        - catalog.completeness_magnitude
+        - catalog.completeness_magnitude_arrays
+        - catalog.b_value
+        - catalog.b_value_arrays
+        - catalog.b_positive
+        - catalog.b_positive_arrays
+        - catalog.COMPLETENESS_METHODS
+        - catalog.DEFAULTS
     - title: Green's functions
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:

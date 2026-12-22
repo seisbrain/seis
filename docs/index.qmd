@@ -56,6 +56,8 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Measure · dv/v]{.gd-cta-title} [Velocity changes from codas and noise]{.gd-cta-desc}](user-guide/dvv.qmd){.gd-cta-card}
 
+[[Measure · Catalogs]{.gd-cta-title} [Completeness, b-values]{.gd-cta-desc}](user-guide/catalog.qmd){.gd-cta-card}
+
 [[Synthetics · Green's functions]{.gd-cta-title} [Seismograms for moment tensors, forces]{.gd-cta-desc}](user-guide/greens.qmd){.gd-cta-card}
 
 [[Synthetics · QSEIS]{.gd-cta-title} [Layers, gradients, oceans]{.gd-cta-desc}](user-guide/qseis.qmd){.gd-cta-card}
@@ -69,6 +71,7 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 - **I have picks without event ids:** [associate them](user-guide/workflow.qmd#associate) with Octo or [REAL](user-guide/real.qmd), then locate.
 - **I have a catalog to locate or relocate:** the [Tutorial](user-guide/workflow.qmd), and [Which program?](user-guide/workflow.qmd#which-program) to choose.
 - **I want magnitudes or stress drops:** [Source parameters](user-guide/source.qmd).
+- **I want a b-value:** [Catalog statistics](user-guide/catalog.qmd).
 - **I want synthetic seismograms:** [Green's functions](user-guide/greens.qmd), in a whole space or a layered model ([QSEIS](user-guide/qseis.qmd) or [hspec96](user-guide/hspec96.qmd)).
 - **I want travel times of any phase (P, PcP, PKiKP, ...):** [TauP](user-guide/taup.qmd).
 - **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).

@@ -743,6 +743,31 @@ def _check_magnitudes(data: _Data) -> str:
     )
 
 
+def _check_catalog(data: _Data) -> str:
+    from seis import catalog
+
+    # The quantiles of the law of b = 1 from 0.95 on, in a mixed order: most
+    # events are at 1.0, to which 0.2 is added.
+    ranks = np.random.default_rng(0).permutation(5000)
+    hours = pd.to_timedelta(np.arange(5000), "h")
+    events = pd.DataFrame(
+        {
+            "event_id": [f"event {i}" for i in range(5000)],
+            "time": pd.Timestamp("2024-01-01") + hours,
+            "latitude": 0.0,
+            "longitude": 0.0,
+            "magnitude": 0.95 - np.log10(1 - (ranks + 0.5) / 5000),
+        }
+    )
+    mc = catalog.completeness_magnitude({"events": events})
+    _expect(mc == 1.2, f"complete from {mc}, not 1.2")
+    b = catalog.b_value({"events": events}, mc)["b_value"]
+    _expect(abs(b - 1.0) < 0.01, f"b {b:.3f}, not 1")
+    plus = catalog.b_positive({"events": events})["b_value"]
+    _expect(abs(plus - 1.0) < 0.1, f"b-positive {plus:.3f}, not 1")
+    return f"complete from {mc}, b {b:.3f} and {plus:.3f} (truth 1)"
+
+
 #: The checks in the order of the documentation's tasks.
 CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("example data", _check_examples),
@@ -769,6 +794,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("SATSI stress tensor", _check_satsi),
     ("spectra, Mw and fc", _check_spectra),
     ("ML and PGV", _check_magnitudes),
+    ("catalog statistics", _check_catalog),
 )
 
 
@@ -843,9 +869,10 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     `seis.waveform.cluster`, dv/v, `seis.io` round trips, the pickers and
     polarities, SeisBench's conversions (skipped without SeisBench), TauP,
     Octo, REAL, Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, ISOLA (on
-    hspec96's Green's functions), SATSI, and source spectra and magnitudes. The
-    deep-learning pickers are not run, as their weights are downloaded:
-    nothing is downloaded here, and no original program runs.
+    hspec96's Green's functions), SATSI, source spectra and magnitudes, and
+    catalog statistics. The deep-learning pickers are not run, as their
+    weights are downloaded: nothing is downloaded here, and no original
+    program runs.
 
     A failed check does not stop the others and raises nothing: it is
     reported with its error. The full test suite is not installed with

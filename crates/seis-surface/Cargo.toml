@@ -1,0 +1,18 @@
+[package]
+name = "seis-surface"
+description = "Dispersion of surface waves in layered models and its partial derivatives (Herrmann's srfdis96, srfdrr96 and srfdrl96)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+seis-check = { path = "../seis-check" }
+seis-core = { path = "../seis-core" }
+rayon.workspace = true
+
+[dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
+approx.workspace = true
+proptest.workspace = true

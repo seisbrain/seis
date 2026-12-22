@@ -14,7 +14,7 @@ The original is `obspy.taup` of ObsPy 1.5.2 (LGPL-3.0), itself a port of the Jav
 | `tau_model.py`: `TauModel` (`calc_tau_inc_from`, `depth_correct`, `split_branch`, `find_branch`) | `model::TauModel` |
 | `taup_create.py`: `TauPCreate` (the sampling parameters of `_DEFAULT_VALUES`) | `slowness::Sampling`, `travel::Model::from_profile` |
 | `seismic_phase.py`: `SeismicPhase` (`parse_name`, `add_to_branch`, `phase_conversion`, `sum_branches`, `calc_time`, `refine_arrival`, `shoot_ray`, `linear_interp_arrival`, `calc_takeoff_angle`, `calc_incident_angle`, `create_purist_name`), `leg_puller`; `inner_tau_loops.c`: `seismic_phase_calc_time_inner_loop` | `phase::SeismicPhase`, `phase::tokenize` |
-| `scipy.optimize.brentq` (the C `brentq` that `refine_arrival` calls) | `brent::brentq` |
+| `scipy.optimize.brentq` (the C `brentq` that `refine_arrival` calls) | `seis_core::brent::brentq` |
 | `utils.py`: `parse_phase_list`, `split_ttp_phase_names` (`ttp`, `tts`, `ttbasic`, `ttall` ...) | `travel::phase_names` |
 | `taup_time.py`: `TauPTime`; `tau.py`: `TauPyModel.get_travel_times` | `travel::travel_times` (many queries in parallel, one corrected model per source and receiver depth, cached), `travel::first_arrivals` (the earliest arrival of a list of phases on a distance by depth grid) |
 | `tau_branch.py`: `TauBranch.path`; `slowness_model.py`: `find_depth` (the form with depths) | `branch::TauBranch::path`, `slowness::SlownessModel::find_depth_from_depths` |

@@ -50,6 +50,7 @@ seis is licensed under the [GNU General Public License v3.0](https://github.com/
 | Catalog statistics, declustering | none (from the papers; SeismoStats, AGPL-3.0, CLUSTER2000, no licence stated, and bruces, BSD-3, are the tests' references) | — | [About catalog statistics](catalog.qmd) |
 | Green's functions, whole space | none (from Aki and Richards, 2002) | — | [About Green's-function stores](greens.qmd) |
 | QSEIS | QSEIS 2006a (Wang), from Pyrocko's `fomosto-qseis`, commit 48f2b6b | GPL-3 | [About QSEIS](qseis.qmd) |
+| Surface-wave dispersion | Computer Programs in Seismology 3.30 (Herrmann), with the search for modes and the derivatives from papers | MIT | [About surface waves](surface.qmd) |
 | hspec96 | Computer Programs in Seismology 3.30 (Herrmann) | MIT | [About hspec96](hspec96.qmd) |
 
 File handling is described in [About file handling](io.qmd).

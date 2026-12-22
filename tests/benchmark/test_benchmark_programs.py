@@ -41,6 +41,7 @@ SMALL = {
     "isola": (2, {"N_STATIONS": 3, "SAMPLES": 256}),
     "source": (2, {}),
     "taup": (1, {"DEPTHS": 2}),
+    "surface": (3, {"MODES": 2}),
 }
 
 #: The programs whose original is always installed.
@@ -92,6 +93,7 @@ def test_seis_side(monkeypatch, cache, name, case):
         "growclust",
         "hypodd",
         "isola",
+        "surface",
     )
     check_rows(got, reps=2, scopes=("call", "engine") if engine else ("call",))
 
@@ -176,6 +178,32 @@ def test_original_side_of_hash_prints_no_planes(monkeypatch, cache):
     measure(mod, "focal_mechanisms", size, "original")
     assert seen == [0, 0]
     assert mod.reference.MAX_OUTPUT > 0
+
+
+@pytest.mark.parametrize("case", ["dispersion", "sensitivity"])
+def test_original_side_of_surface(monkeypatch, cache, case):
+    """srfdis96 gets the model and periods seis gets; srfdrr96 runs after it
+    for the derivatives, on what it found."""
+    mod, size = small(monkeypatch, "surface")
+    modes, partials = Recorder(result=lambda *args: (size, "modes")), Recorder()
+    monkeypatch.setattr(mod.reference, "_modes", modes)
+    monkeypatch.setattr(mod.reference, "_partials", partials)
+    got = measure(mod, case, size, "original")
+    check_rows(got, scopes=("call", "native"), untimed=("native",))
+    _, model, periods, wave, n_modes, *_, group, _ = modes.calls[0][0]
+    assert model.equals(mod.setup(case, size)) and periods is mod.PERIODS
+    assert (wave, n_modes, group) == ("rayleigh", 2, case == "sensitivity")
+    assert len(modes.calls) == 2
+    assert len(partials.calls) == (2 if group else 0)
+    if group:
+        assert partials.calls[0][0][1:] == (
+            "rayleigh",
+            size,
+            "modes",
+            (2, 50),
+            True,
+            None,
+        )
 
 
 @pytest.mark.parametrize("case", ["0d", "1d"])
@@ -274,6 +302,7 @@ def write_programs(folder: Path, *names: str) -> Path:
         ("growclust", ["growclust"]),
         ("hypodd", ["ph2dt", "hypoDD"]),
         ("isola", ["isola_nocova"]),
+        ("surface", ["srfdis96", "srfdrr96"]),
         ("real", ["REAL"]),
     ],
 )

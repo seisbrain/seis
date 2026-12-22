@@ -32,7 +32,6 @@
 //! `PORTING.md` for the differences from ObsPy.
 
 pub mod branch;
-mod brent;
 pub mod error;
 pub mod model;
 pub mod phase;

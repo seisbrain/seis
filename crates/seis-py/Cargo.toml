@@ -34,6 +34,7 @@ seis-response = { path = "../seis-response" }
 seis-satsi = { path = "../seis-satsi" }
 seis-source = { path = "../seis-source" }
 seis-stationxml = { path = "../seis-stationxml" }
+seis-surface = { path = "../seis-surface" }
 seis-taup = { path = "../seis-taup" }
 seis-waveform = { path = "../seis-waveform" }
 seis-xcorr = { path = "../seis-xcorr" }

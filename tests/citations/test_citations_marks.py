@@ -80,6 +80,7 @@ PROGRAMS = {
         *("gardner1974", "reasenberg1985", "zaliapin2013"),
     },
     "seis.taup": {"buland1983", "crotwell1999", "krischer2015"},
+    "seis.surface": {"herrmann2013cps", "dunkin1965", "wittrick1971", "cercato2007"},
     "seis.greens": {"aki2002"},
     "seis.greens.qseis": {"wang1999"},
     "seis.greens.hspec96": {"herrmann2013cps", "bouchon1981", "wang1980"},
@@ -93,6 +94,7 @@ FUNCTIONS = {
     "seis.pick": ["filterpicker", "trigger", "baer", "model_pick"],
     "seis.waveform": ["correlation_differential_times", "cluster", "mwcs"],
     "seis.source": ["spectra", "local_magnitudes"],
+    "seis.surface": ["dispersion", "sensitivity"],
     "seis.greens.hspec96": ["compute"],
 }
 

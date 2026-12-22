@@ -91,6 +91,9 @@ user_guide:
   - section: Travel times
     contents:
       - taup.qmd
+  - section: Surface waves
+    contents:
+      - surface.qmd
   - section: Picking
     contents:
       - pick.qmd
@@ -155,6 +158,9 @@ sections:
       - section: Travel times
         contents:
           - taup.qmd
+      - section: Surface waves
+        contents:
+          - surface.qmd
       - section: Picking
         contents:
           - pick.qmd
@@ -323,6 +329,13 @@ reference:
         - taup.compat.Arrivals
         - taup.compat.Arrival
         - taup.compat.SeismicPhase
+    - title: Surface waves
+      desc: Phase and group velocities of the modes of Rayleigh and Love waves in layered models, and their partial derivatives.
+      contents:
+        - surface.dispersion
+        - surface.sensitivity
+        - surface.DEFAULTS
+        - surface.LIMITS
     - title: Picking
       desc: Characteristic functions, triggers and pickers on patches, spools, files and ObsPy streams.
       contents:

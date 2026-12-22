@@ -71,6 +71,7 @@ ORACLE_PACKAGES = {
     "filterpicker": "1.1.0",
     "sourcespec": "1.8",
     "seisbench": "0.13.0",
+    "disba": "0.7.0",
 }
 
 #: Undeclared requirements of the oracle packages: SourceSpec 1.8 imports

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c0236932801a7077cfe369421d829047adb51b88f8d8506b842a978f4a6e2fb4 # shrinks to stack = Stack { water: None, solid: [Layer { a: 0.02290999082908946, b: 0.012338605635956273, rho: 1.7367505302275523, d: 0.0020267770688773847 }, Layer { a: 0.9833104052214368, b: 0.6781451070492668, rho: 2.3719472719043835, d: 1.0 }, Layer { a: 0.0687704307994864, b: 0.04425486997329528, rho: 1.4, d: 0.08886054680814255 }], halfspace: Layer { a: 4.456065389951232, b: 2.47559188330624, rho: 3.0, d: 0.0 } }, log_period = -0.4469527211116323

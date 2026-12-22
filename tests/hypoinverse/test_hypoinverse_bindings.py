@@ -35,6 +35,7 @@ def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
     (its layer tops below the model top are a new array)."""
     from types import SimpleNamespace
 
+    from seis.core import velocity
     from seis.core.velocity import layered_model
     from seis.locate.hypoinverse import _catalog
 
@@ -47,7 +48,7 @@ def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
 
     proxy = SimpleNamespace(CrustModel=SimpleNamespace(layered=layered))
     monkeypatch.setattr(_catalog, "_hyp", proxy)
-    monkeypatch.setattr(_catalog, "check_layered_model", lambda model: model)
+    monkeypatch.setattr(velocity, "check_layered_model", lambda model: model)
     p, s = hp.layered_model(model, "P"), hp.layered_model(model, "S")
     assert p.parameters()["velocity"].tolist() == [5.0, 6.0, 6.6]
     assert s.parameters()["velocity"].tolist() == [2.9, 3.5, 3.8]

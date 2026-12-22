@@ -23,7 +23,6 @@ from seis.core.select import (
     timed_picks,
 )
 from seis.core.stations import at_sea_level, channel_table, receiver_elevation
-from seis.core.velocity import check_layered_model, require_1d
 from seis.warnings import (
     MissingStationWarning,
     MissingWaveformWarning,
@@ -34,16 +33,6 @@ PROGRAM = "source"
 
 #: Nanoseconds per second.
 NS = 1_000_000_000
-
-
-def checked_model(velocity_model) -> pd.DataFrame:
-    """A 1D velocity model, from a table or a file path."""
-    from seis.io import as_velocity_model
-
-    only_1d = "use a 1D model of the source region"
-    model = as_velocity_model(velocity_model, program="seis.source", only_1d=only_1d)
-    require_1d(model, "seis.source", only_1d)
-    return check_layered_model(model)
 
 
 def origins(tables: T.EventTables) -> pd.DataFrame:

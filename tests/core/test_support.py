@@ -565,6 +565,21 @@ class TestVelocity:
         ):
             velocity.require_1d(grid, "P", "alt")
 
+    def test_checked_1d(self, tmp_path):
+        """A table or a path of one, checked; a 3D model is refused."""
+        m = layered_model([0.0, 4.0], [5.0, 6.0], [3.0, 3.5])
+        m.to_csv(tmp_path / "model.csv", index=False)
+        for given in (m, tmp_path / "model.csv"):
+            got = velocity._checked_1d(given, "P", "alt")
+            pd.testing.assert_frame_equal(got[list(m.columns)], m)
+        with pytest.raises(ValueError, match="must be positive"):
+            velocity._checked_1d(m.assign(vp=-1.0), "P", "alt")
+        grid = velocity.layered_to_grid(
+            m, [0.0], [0.0], [0.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0", spacing=1.0
+        )
+        with pytest.raises(ValueError, match="P supports 1D velocity models only; alt"):
+            velocity._checked_1d(grid, "P", "alt")
+
 
 class TestTravelTime:
     model = layered_model([0.0, 10.0], [5.0, 8.0], [3.0, 4.6])

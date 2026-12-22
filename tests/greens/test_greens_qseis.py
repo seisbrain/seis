@@ -384,8 +384,8 @@ def test_a_fluid_layer_on_top():
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (dict(velocity_model=MODEL.drop(columns="density")), "lacks density"),
-        (dict(velocity_model=MODEL.drop(columns=["qp", "qs"])), "lacks qp, qs"),
+        (dict(velocity_model=MODEL.drop(columns="density")), "has no density"),
+        (dict(velocity_model=MODEL.drop(columns=["qp", "qs"])), "has no qp, qs"),
         (
             dict(velocity_model=MODEL.assign(depth=0.0, top=0.0)),
             "depth or top, not both",

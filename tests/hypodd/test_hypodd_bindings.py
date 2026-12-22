@@ -180,10 +180,9 @@ def test_model_arrays_reach_rust_without_a_copy(arrays, monkeypatch):
         np.array([5000.0, 6000.0, 6600.0]),
         np.array([2900.0, 3500.0, 3800.0]),
     )
-    from seis.locate.hypodd import _catalog, core
+    from seis.core import velocity
 
-    for module in (core, _catalog):
-        monkeypatch.setattr(module, "check_layered_model", lambda model: model)
+    monkeypatch.setattr(velocity, "check_layered_model", lambda model: model)
     own = {k: _data_address(model[k].to_numpy()) for k in ("depth", "vp", "vs")}
     seen = _recording(monkeypatch, "travel_times")
     hypodd.travel_times(model, "P", 0.0, 0.0, 5000.0, 10000.0, 0.0, 0.0)

@@ -37,12 +37,11 @@ from seis.core.stations import (
 )
 from seis.core.times import _checked_ns, epoch_seconds
 from seis.core.velocity import (
+    _checked_1d,
     check_layered_model,
-    check_velocity_model,
     is_layered,
     layer_nodes,
     layered_model,
-    require_1d,
 )
 from seis.locate._relocated import carried_arrivals, read_arrivals
 from seis.locate.growclust._catalog import PROGRAM, n_events, origin_rows
@@ -1172,14 +1171,10 @@ def _checked(options: Mapping, velocity_model, grids, projection):
     and ``grids``, and a 3D model refused with `THREE_D_ALTERNATIVE`."""
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
-    velocity_model = sio.as_velocity_model(
-        velocity_model, program="GrowClust", only_1d=THREE_D_ALTERNATIVE
-    )
-    require_1d(velocity_model, "GrowClust", THREE_D_ALTERNATIVE)
+    if velocity_model is not None:
+        velocity_model = _checked_1d(velocity_model, "GrowClust", THREE_D_ALTERNATIVE)
     with_grids = grids is not None
     config = _config(options, with_grids or projection is not None, with_grids)
-    if velocity_model is not None:
-        check_velocity_model(velocity_model)
     return velocity_model, config
 
 

@@ -27,7 +27,7 @@ from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, reject_unknown
-from seis.core.velocity import velocity_at
+from seis.core.velocity import _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
     ClippedWarning,
@@ -1624,7 +1624,9 @@ def fit_spectra(
     rows = _fit_rows(spectra)
     phase = spectra.attrs["phase"]
     _src.check_fit_params(phase=phase, **params)
-    model = C.checked_model(velocity_model)
+    model = _checked_1d(
+        velocity_model, "seis.source", "use a 1D model of the source region"
+    )
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)

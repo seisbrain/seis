@@ -21,11 +21,11 @@ from seis.core.velocity import layer_nodes
 from seis.source.hash._catalog import (
     Inputs,
     check_sp_ratios,
+    checked_model,
     collect,
     mechanism_rows,
     models,
 )
-from seis.source.hash._catalog import velocity_model as checked_model
 from seis.warnings import (
     DepthClampedWarning,
     EventSkippedWarning,

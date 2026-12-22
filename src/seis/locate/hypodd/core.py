@@ -19,21 +19,19 @@ from seis.core import tables as T
 from seis.core._params import Defaults, reject_unknown
 from seis.core.select import phase_codes
 from seis.core.stations import StationsLike
-from seis.core.velocity import check_layered_model, require_1d
 from seis.locate._relocated import read_arrivals
 from seis.locate.hypodd._catalog import (
     SKIPPED,
-    THREE_D_ALTERNATIVE,
     Inputs,
     catalog_picks,
     checked_differential_times,
+    checked_model,
     collect,
     data_kinds,
     differential_time_columns,
     dt_frame,
     events_input,
     model_columns,
-    model_path,
     results,
 )
 from seis.warnings import LocationFailedWarning, QualityWarning
@@ -416,7 +414,7 @@ def relocate_arrays(
     ``pd.array(m, dtype="str")`` gives pandas strings, ``m.to_pylist()`` a list and
     ``m[i].as_py()`` one ``str``; a pyarrow scalar never equals a ``str``.
     """
-    velocity_model = model_path(velocity_model)
+    velocity_model = checked_model(velocity_model)
     top, vp, vs = model_columns(velocity_model)
     datum = float(velocity_model["depth"].values[0])
     events = _to_datum(events, "depth", -datum, LIMITS["max_events"])
@@ -564,9 +562,7 @@ def travel_times(
     """
     # (Python names source_depth where source_z was given in its place.)
     reject_unknown("travel_times", kwargs)
-    velocity_model = model_path(velocity_model)
-    require_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
-    model = check_layered_model(velocity_model)
+    model = checked_model(velocity_model)
     # As given (no dtype conversion, so no copy of an array): the check
     # comes first.
     given = (source_x, source_y, source_depth, receiver_x, receiver_y, receiver_depth)
@@ -858,7 +854,7 @@ def _run(
     arrivals to carry (`read_arrivals()`), after the parameters are
     checked."""
     opt: dict[str, Any] = dict.fromkeys(_KEYWORDS) | options
-    velocity_model = model_path(velocity_model)
+    velocity_model = checked_model(velocity_model)
     table = _check(opt, velocity_model)
     read = keep_picks and read_arrivals(catalog)
     inputs = collect(catalog, stations, read_picks=read)

@@ -25,7 +25,7 @@ import pandas as pd
 from seis._patch import Patch
 from seis._seis import qseis as _qseis
 from seis.core._params import Defaults
-from seis.core.velocity import _layers, _with_depth
+from seis.core.velocity import _layer_table
 from seis.greens._engine import rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 
@@ -116,20 +116,12 @@ def _axis(values, name: str) -> np.ndarray:
 def _model_table(velocity_model) -> pd.DataFrame:
     """
     The model as a table of `MODEL_COLUMNS`: from a DataFrame with those
-    columns (``depth`` may stand for ``top``), or a CSV file of one.
+    columns (``depth`` may stand for ``top``), or a CSV file of one (which
+    `seis.io` would refuse for the layers of water that QSEIS takes).
     """
     if isinstance(velocity_model, str | os.PathLike):
         velocity_model = pd.read_csv(velocity_model)
-    table = _with_depth(_layers(velocity_model)).rename(columns={"depth": "top"})
-    missing = [c for c in MODEL_COLUMNS if c not in table.columns]
-    if missing:
-        raise ValueError(
-            f"the velocity model lacks {', '.join(missing)}: QSEIS needs "
-            f"{', '.join(MODEL_COLUMNS)} (m, m/s, kg/m³, quality factors)"
-        )
-    return pd.DataFrame(
-        {c: table[c].to_numpy(dtype=np.float64, copy=True) for c in MODEL_COLUMNS}
-    )
+    return _layer_table(velocity_model, MODEL_COLUMNS, program="QSEIS")
 
 
 def compute_arrays(

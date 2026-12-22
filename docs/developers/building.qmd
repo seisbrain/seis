@@ -68,7 +68,7 @@ The Python packages are grouped by task; a task namespace holds its programs and
 | `seis.pick` | pickers, triggers, polarities; PhaseNet and EQTransformer (`seis.pick.model_pick`); `seis.pick.seisbench` |
 | `seis.associate` | `seis.associate.octo`, `.real` |
 | `seis.locate` | `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd` |
-| `seis.source` | source parameters and magnitudes; `seis.source.hash`, `seis.source.isola` |
+| `seis.source` | source parameters and magnitudes; `seis.source.hash`, `seis.source.isola`, `seis.source.satsi` |
 | `seis.catalog` | completeness magnitudes and b-values |
 | `seis.greens` | Green's-function stores and synthetic seismograms; `seis.greens.wholespace`, `.qseis`, `.hspec96` |
 

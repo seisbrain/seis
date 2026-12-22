@@ -1,0 +1,223 @@
+"""Mechanisms of a known stress, and pySATSI in an environment of its own."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from seis._seis import common
+
+from seis.core import EventTables
+
+#: The environment variable naming the Python that has pySATSI, which needs
+#: numpy below 2.
+PYSATSI_VARIABLE = "SEIS_PYSATSI_PYTHON"
+PYSATSI_VERSION = "0.2.6"
+
+
+def directions(azimuth, plunge) -> np.ndarray:
+    """Unit vectors (north, east, down) of axes, one per row."""
+    a, p = np.radians(azimuth), np.radians(plunge)
+    return np.stack([np.cos(p) * np.cos(a), np.cos(p) * np.sin(a), np.sin(p)], -1)
+
+
+def apart(a, b) -> np.ndarray:
+    """The angles (degrees) between axes, given as unit vectors."""
+    return np.degrees(np.arccos(np.clip(np.abs((a * b).sum(-1)), 0, 1)))
+
+
+def random_axes(rng) -> np.ndarray:
+    """S1, S2 and S3 (rows) in random directions."""
+    q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    return q.T
+
+
+def _turned(rng, vectors, degrees):
+    """Pairs of vectors (n, 2, 3), each pair turned at random."""
+    w = np.radians(degrees) * rng.normal(size=(len(vectors), 1, 3))
+    angle = np.linalg.norm(w, axis=-1, keepdims=True)
+    axis = np.divide(w, angle, out=np.zeros_like(w), where=angle > 0)
+    along = (axis * vectors).sum(-1, keepdims=True)
+    return (
+        vectors * np.cos(angle)
+        + np.cross(axis, vectors) * np.sin(angle)
+        + axis * along * (1 - np.cos(angle))
+    )
+
+
+def _planes(normal, slip):
+    """Strike, dip and rake of unit normals and slips (Aki & Richards, 2002,
+    equations 4.83 to 4.89)."""
+    sign = np.where(normal[:, 2:] > 0, -1.0, 1.0)
+    normal, slip = normal * sign, slip * sign
+    strike = np.arctan2(-normal[:, 0], normal[:, 1])
+    dip = np.arccos(np.clip(-normal[:, 2], -1, 1))
+    along = slip[:, 0] * np.cos(strike) + slip[:, 1] * np.sin(strike)
+    rake = np.arctan2(-slip[:, 2] / np.sin(dip), along)
+    return np.degrees(strike) % 360, np.degrees(dip), np.degrees(rake)
+
+
+def instability(axes, phi, normals, friction=0.6):
+    """Vavryčuk's (2014) fault instability, by his equations 16 to 18: a
+    stress of 1, ``1 - 2 R`` and -1 (``R = 1 - phi``) along ``axes``."""
+    n = normals @ axes.T
+    middle = 2 * phi - 1
+    sigma = n[:, 0] ** 2 + middle * n[:, 1] ** 2 - n[:, 2] ** 2
+    total = n[:, 0] ** 2 + middle**2 * n[:, 1] ** 2 + n[:, 2] ** 2
+    tau = np.sqrt(np.maximum(total - sigma**2, 0))
+    return (tau - friction * (sigma - 1)) / (friction + np.hypot(1, friction))
+
+
+def mechanisms(
+    rng, axes, phi, n, *, noise=5.0, swap=0.0, min_instability=0.0, normals=None
+):
+    """
+    ``n`` faults that slip along the shear traction of the stress with these
+    ``axes`` (rows S1, S2, S3) and ``phi``: strike, dip and rake of a nodal
+    plane, and which are the auxiliary plane (a share ``swap``). The planes
+    are random ones of at least ``min_instability``, or ``normals``; each
+    mechanism is then turned at random by ``noise`` degrees about each axis.
+    """
+    while normals is None or len(normals) < n:
+        new = rng.normal(size=(10 * n, 3))
+        new /= np.linalg.norm(new, axis=1, keepdims=True)
+        new = new[instability(axes, phi, new) >= min_instability]
+        normals = new if normals is None else np.vstack([normals, new])
+    normals = normals[:n]
+    tensor = -axes.T @ np.diag([1.0, phi, 0.0]) @ axes  # tension positive
+    traction = normals @ tensor
+    shear = traction - (traction * normals).sum(1, keepdims=True) * normals
+    slip = shear / np.linalg.norm(shear, axis=1, keepdims=True)
+    pairs = _turned(rng, np.stack([normals, slip], axis=1), noise)
+    strike, dip, rake = _planes(pairs[:, 0], pairs[:, 1])
+    swapped = rng.random(n) < swap
+    other = common.auxiliary_plane(strike, dip, rake)
+    first = np.stack([strike, dip, rake])
+    given = np.where(swapped, np.stack(other), first)
+    return *given, swapped
+
+
+def tables(strike, dip, rake, **columns) -> EventTables:
+    """Event tables with one focal mechanism per event."""
+    ids = [f"event/{i}" for i in range(len(strike))]
+    second = common.auxiliary_plane(strike, dip, rake)
+    rows = {
+        "event_id": ids,
+        "resource_id": [f"mechanism/{i}" for i in range(len(strike))],
+        "strike_1": strike,
+        "dip_1": dip,
+        "rake_1": rake,
+        "strike_2": second[0],
+        "dip_2": second[1],
+        "rake_2": second[2],
+    }
+    return EventTables(
+        events=pd.DataFrame({"event_id": ids}),
+        focal_mechanisms=pd.DataFrame(rows | columns),
+    )
+
+
+def have_pysatsi() -> bool:
+    """Whether ``SEIS_PYSATSI_PYTHON`` runs pySATSI of the version compared."""
+    python = os.environ.get(PYSATSI_VARIABLE)
+    if not python:
+        return False
+    code = "import importlib.metadata as m; print(m.version('pysatsi'))"
+    run = subprocess.run([python, "-c", code], capture_output=True, text=True)
+    return run.stdout.strip() == PYSATSI_VERSION
+
+
+#: Runs pySATSI on the jobs of `pysatsi()`, with the Python of its own
+#: environment. It takes the steps of pySATSI's main program after the
+#: mechanisms are read: the bootstrap (and the iterations over the nodal
+#: planes), the averages with their uncertainties, SHmax, and the misfit of
+#: the mechanisms.
+_PYSATSI = """
+import contextlib
+import io
+import json
+import sys
+
+import numpy as np
+import pandas as pd
+import pySATSI  # puts its folder on the path
+from functions import bootmech, fun, stress
+from functions.default_params import p_dict as defaults
+
+#: Decimals of pySATSI's results, which it rounds to 1 (angles) and 6.
+PRECISION = 13
+
+
+def job(given):
+    parameters = {
+        **defaults,
+        "angle_precision": PRECISION,
+        "vector_precision": PRECISION,
+        "damp_param": 0.0,
+        **json.loads(str(given["parameters"])),
+    }
+    parameters["friction"] = np.asarray(parameters["friction"])
+    table = pd.DataFrame(
+        {
+            "ddir": (given["strike"] + 90) % 360,
+            "dip": given["dip"],
+            "rake": given["rake"],
+            "fault_plane_uncertainty": 0.0,
+            "fault_probability": float(parameters["fracplane"]),
+            "cluster_id": 0,
+        }
+    )
+    damp = pd.DataFrame(columns=["cluster_id1", "cluster_id2"])
+    samples, _ = bootmech.compute_boot(table, damp, parameters)
+    mean = bootmech.uncert(samples, parameters)
+    mean = fun.calc_shmax_uncert(samples, mean, parameters)
+    # without cluster_id, as it sorts by it, which reorders equal values
+    given = table.drop(columns="cluster_id")
+    misfit, _ = stress.slickenside(given, damp, 0.0, parameters, case="mech_misfit")
+    out = {f"samples_{c}": samples[c] for c in samples if c != "cluster_id"}
+    out |= {f"mean_{c}": mean[c] for c in mean if c != "cluster_id"}
+    return out | {
+        "misfit_angle": misfit,
+        "fault_probability": table["fault_probability"],
+    }
+
+
+folder, count = sys.argv[1], int(sys.argv[2])
+for k in range(count):
+    with (
+        np.load(f"{folder}/in{k}.npz") as given,
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        result = job(given)
+    arrays = {name: np.asarray(v, dtype=float) for name, v in result.items()}
+    np.savez(f"{folder}/out{k}.npz", **arrays)
+"""
+
+
+def pysatsi(jobs) -> list[dict]:
+    """
+    Run pySATSI on ``jobs``, each a dict of ``strike``, ``dip``, ``rake`` and
+    pySATSI's parameters by its own names, without its rounding. Returns, per
+    job, the arrays that `_PYSATSI` lists.
+    """
+    with tempfile.TemporaryDirectory(prefix="seis-pysatsi-") as tmp:
+        root = Path(tmp)
+        for k, job in enumerate(jobs):
+            planes = {key: job[key] for key in ("strike", "dip", "rake")}
+            parameters = {k: v for k, v in job.items() if k not in planes}
+            np.savez(root / f"in{k}.npz", **planes, parameters=json.dumps(parameters))
+        python = os.environ[PYSATSI_VARIABLE]
+        command = [python, "-c", _PYSATSI, str(root), str(len(jobs))]
+        run = subprocess.run(command, capture_output=True, text=True)
+        if run.returncode:
+            raise RuntimeError(f"pySATSI failed:\n{run.stderr[-3000:]}")
+        out = []
+        for k in range(len(jobs)):
+            with np.load(root / f"out{k}.npz") as arrays:
+                out.append({name: arrays[name] for name in arrays.files})
+        return out

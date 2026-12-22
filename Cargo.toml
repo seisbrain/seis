@@ -22,6 +22,7 @@ members = [
   "crates/seis-octo",
   "crates/seis-py",
   "crates/seis-response",
+  "crates/seis-satsi",
   "crates/seis-source",
   "crates/seis-stationxml",
   "crates/seis-taup",

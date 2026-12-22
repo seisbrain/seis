@@ -110,6 +110,7 @@ user_guide:
     contents:
       - hash.qmd
       - isola.qmd
+      - satsi.qmd
       - source.qmd
   - section: Catalog
     contents:
@@ -173,6 +174,7 @@ sections:
         contents:
           - hash.qmd
           - isola.qmd
+          - satsi.qmd
           - source.qmd
       - section: Catalog
         contents:
@@ -621,6 +623,14 @@ reference:
         - source.isola.io.CORR_COLUMNS
         - source.isola.io.INV1_COLUMNS
         - source.isola.io.MODES
+    - subtitle: SATSI
+      desc: The stress tensor of a group of focal mechanisms, with bootstrap uncertainties.
+      contents:
+        - source.satsi.stress_tensor
+        - source.satsi.stress_tensor_arrays
+        - source.satsi.DEFAULTS
+        - source.satsi.LIMITS
+        - source.satsi.MAX_CONDITION_NUMBER
     - title: Catalog
       desc: Completeness magnitudes and b-values of catalogs.
       contents:

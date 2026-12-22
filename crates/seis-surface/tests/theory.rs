@@ -470,20 +470,22 @@ fn a_thin_layer_changes_little() {
 fn a_thick_model_is_refused_before_its_derivatives_are_wrong() {
     // layers that are all alike are a half-space, whose derivatives are the
     // sums of theirs
-    let half_space = |rows: usize| Layers::new(&vec![[100.0, 6.0, 3.5, 2.7]; rows]);
-    let sums = |rows: usize, radians: f64| {
+    let sums = |vp: f64, rows: usize, radians: f64| {
+        let model = Layers::new(&vec![[100.0, vp, 3.5, 2.7]; rows]);
         let period = 2.0 * PI * 100.0 * (rows - 1).max(1) as f64 / 3.5 / radians;
-        let s = sensitivity(&half_space(rows).model(), &[period], &Params::default())?;
+        let s = sensitivity(&model.model(), &[period], &Params::default())?;
         let sum = |v: &Vec<f64>| v.iter().sum::<f64>();
         Ok::<_, CheckError>([sum(&s.phase.vs), sum(&s.group.vs)])
     };
-    let exact = sums(1, 1.0).unwrap();
-    for radians in [1e2, 1e3, 1e4, 1e5, 3e5, 0.99e6] {
-        let got = sums(2, radians).unwrap();
-        assert_relative_eq!(got[0], exact[0], max_relative = 1e-8);
-        assert_relative_eq!(got[1], exact[1], max_relative = 1e-2);
+    for (vp, tolerance) in [(6.0, 1e-4), (4.9, 1e-4), (3.55, 5e-2)] {
+        let exact = sums(vp, 1, 1.0).unwrap();
+        for radians in [1e2, 1e3, 1e4, 3e4, 0.99e5] {
+            let got = sums(vp, 2, radians).unwrap();
+            assert_relative_eq!(got[0], exact[0], max_relative = 1e-7);
+            assert_relative_eq!(got[1], exact[1], max_relative = tolerance);
+        }
     }
-    let error = sums(2, 1.01e6).unwrap_err().to_string();
+    let error = sums(6.0, 2, 1.01e5).unwrap_err().to_string();
     assert!(error.contains("too short for the thickness"), "{error}");
 }
 

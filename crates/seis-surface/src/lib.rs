@@ -87,8 +87,9 @@ pub const MAX_HALF_WAVES: f64 = 10_000.0;
 
 /// Largest thickness of a model in radians of its slowest wave, by which the
 /// waves can decay. The derivatives of the group velocity lose digits with
-/// its square: here they are good to a few parts in 1000.
-pub const MAX_RADIANS: f64 = 1e6;
+/// its square: here they are good to 1e-5 if vp is 1.4 vs or more, and to a
+/// few parts in 100 if it is hardly more than vs.
+pub const MAX_RADIANS: f64 = 1e5;
 
 /// The kind of surface wave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

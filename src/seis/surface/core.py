@@ -196,9 +196,10 @@ def sensitivity(
     by the thickness to compare them, or to draw a sensitivity kernel.
 
     The derivatives of the group velocity lose digits in a model that is very
-    thick for the period. They are good to about 1e-6 of the largest at 1000
-    wavelengths and to a few parts in 1000 at the limit, about 160,000
-    wavelengths (``LIMITS["max_radians"]``).
+    thick for the period. They are good to about 1e-7 of the largest at 1000
+    wavelengths and to 1e-5 at the limit, about 16,000 wavelengths
+    (``LIMITS["max_radians"]``), or to a few percent there where ``vp`` is
+    less than 1.4 ``vs``.
 
     Examples
     --------

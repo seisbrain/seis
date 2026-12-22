@@ -53,7 +53,7 @@ A finite-element model of the same layers, which shares no code with seis, has o
 - **Fast layers over a slower half-space.** `srfdis96` also searches above the half-space's S velocity and can return a leaking wave as a mode.
 - **Thickness on a sphere.** A thicker layer moves the layers below it down, which changes how they flatten. The derivatives to the thickness count that; the originals' leave it out.
 - **Precision.** The originals write single precision. They average the group velocity over two periods 1 % apart, and take its derivatives from the difference between those periods. seis works in double precision and computes both at the period itself.
-- **Limits.** Not 200 layers and 512 periods; a period is refused when the model is thicker than 10,000 half vertical wavelengths of its S waves (or 160,000 wavelengths of its slowest wave, where waves only decay).
+- **Limits.** Not 200 layers and 512 periods; a period is refused when the model is thicker than 10,000 half vertical wavelengths of its S waves (or 16,000 wavelengths of its slowest wave, where waves only decay).
 
 ## Validation
 
@@ -82,7 +82,7 @@ The original's times include starting its processes and reading and writing its 
 - Layers are isotropic and constant. Velocities that change with depth are cut into thin layers.
 - Water can only be on top.
 - On a sphere each layer is flattened as one, which is coarse for a thick layer. In a crust over a uniform upper mantle, a mantle cut into layers of 50 km gives phase velocities good to 0.04 %, of 100 km to 0.15 %, and one layer of 400 km to 1.5 %.
-- The derivatives of the group velocity lose digits in a model that is very thick for the period: they are good to about 1e-6 of the largest at 1000 wavelengths and to 2e-3 at 160,000, the thickest model taken. The other results keep nine digits there.
+- The derivatives of the group velocity lose digits in a model that is very thick for the period: they are good to about 1e-7 of the largest at 1000 wavelengths and to 1e-5 at 16,000, the thickest model taken. Where P velocities are below 1.4 times the S velocities, which is rare in rock, they can be off by a few percent there. The other results keep eight digits.
 - Where the group velocity of a mode is negative, which is rare, the mode has more than one phase velocity at that period. seis returns one of them.
 
 ## Licence

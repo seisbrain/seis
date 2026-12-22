@@ -144,7 +144,7 @@ def test_defaults_are_those_of_the_docstrings():
 
 def test_limits():
     limits = surface.LIMITS
-    assert limits["max_radians"] == 1e6 and limits["max_layers"] == 10_000
+    assert limits["max_radians"] == 1e5 and limits["max_layers"] == 10_000
     with pytest.raises(TypeError):
         limits["max_layers"] = 1
     n = limits["max_layers"] + 1

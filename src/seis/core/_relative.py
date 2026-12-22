@@ -57,7 +57,7 @@ from scipy.spatial import KDTree
 
 from seis.core import _objects, _warn, geo, select, tables
 from seis.core._checks import require_columns
-from seis.core._keys import id_strings, isin
+from seis.core._keys import id_strings
 from seis.warnings import EventSkippedWarning
 
 #: Required columns of a differential time table (see the module
@@ -494,13 +494,14 @@ def pick_pairs(
         origins["event_id"][located & ~usable],
     )
     origins = origins[usable].set_index("event_id", drop=False)
-    picks = select.phase_picks(t)
-    none = np.zeros(0, np.int64)
-    empty = PickPairs(picks.iloc[:0].reset_index(drop=True), np.zeros(0), none, none)
-    if len(origins) < 2:
-        return empty
-    picks = select.timed_picks(picks[isin(picks["event_id"], set(origins.index))])
+    if len(origins) < 2:  # no pair, so no picks to read (and to warn of)
+        origins = origins.iloc[:0]
+    picks = select.timed_picks(select.phase_picks(t.select(origins.index)))
     picks = select.first_picks(picks).reset_index(drop=True)
+    none = np.zeros(0, np.int64)
+    empty = PickPairs(picks.iloc[:0], np.zeros(0), none, none)
+    if not len(origins):
+        return empty
     travel = select.relative_seconds(picks, origins)
     obs = pd.DataFrame(
         {

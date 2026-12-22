@@ -157,6 +157,23 @@ def test_every_program_uses_the_first_reading(data, program):
         assert sum(m.startswith(text) for m in skipped) == 1, text
 
 
+@pytest.mark.parametrize(
+    "program", [_ph2dt, _catalog_times, _spectra, _hash], ids=lambda f: f.__name__
+)
+def test_picks_of_events_left_out_are_not_counted(data, program):
+    """The event with the added readings has no depth, so its picks are not
+    read; the one event left makes no pairs."""
+    tables = crowded(to_tables(data.catalog))
+    crowd = tables.origins["event_id"] == tables.picks["event_id"].iloc[0]
+    depth = tables.origins["depth"].mask(crowd)
+    tables = tables.replace(origins=tables.origins.assign(depth=depth))
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        program(data, tables)
+    kinds = {w.category for w in record}
+    assert not kinds & {DuplicatePickWarning, PickSkippedWarning}
+
+
 @pytest.mark.parametrize("program", [octo, real], ids=["octo", "real"])
 def test_association_takes_every_reading_but_the_rejected(data, program):
     """Picks without events have no first of an event; the rejected one,

@@ -72,8 +72,8 @@ def station_picks(tables: T.EventTables, refs: pd.DataFrame) -> pd.DataFrame:
     station, p_time, s_time (``datetime64[ns]``, NaT for none), p_id and s_id
     (the picks' resource ids).
     """
-    picks = phase_picks(tables, ("P", "S"), arrivals=False)
-    picks = first_picks(timed_picks(picks[picks["event_id"].isin(refs.index)]))
+    picks = phase_picks(tables.select(refs.index), ("P", "S"), arrivals=False)
+    picks = first_picks(timed_picks(picks))
     keys = ["event_id", "network", "station"]
     out = picks[keys].drop_duplicates().reset_index(drop=True)
     for phase in ("P", "S"):

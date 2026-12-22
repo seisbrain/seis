@@ -293,9 +293,9 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     are left out with one warning each. The stations of ``inputs`` are put
     at the receivers of these picks, at the picks' times (`_place()`).
     """
-    picks = phase_picks(inputs.tables, ("P", "S"))
+    picks = phase_picks(inputs.tables.select(inputs.event_ids), ("P", "S"))
     event = pd.Index(inputs.event_ids).get_indexer(picks["event_id"])
-    picks = timed_picks(picks.assign(event=event)[event >= 0])
+    picks = timed_picks(picks.assign(event=event))
     station, receiver = _receivers(inputs, picks, picks["time"].to_numpy())
     known = station >= 0
     lost = picks[~known]

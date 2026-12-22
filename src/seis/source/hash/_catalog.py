@@ -360,9 +360,8 @@ def collect(
     """
     tables = T.to_tables(catalog)
     events, skipped = _events(tables, bottom)
-    picks = phase_picks(tables, ("P",), arrivals=False)
+    picks = phase_picks(tables.select(events["event_id"]), ("P",), arrivals=False)
     picks["event"] = pd.Index(events["event_id"]).get_indexer(picks["event_id"])
-    picks = picks[picks["event"].to_numpy() >= 0]
     polarity = polarity_codes(picks["polarity"]).astype(np.int64)
     picks = picks.assign(
         polarity=polarity,

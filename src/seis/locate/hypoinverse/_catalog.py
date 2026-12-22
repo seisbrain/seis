@@ -728,14 +728,15 @@ def results(
             "from location",
         ).astype(object),
         # (ERH and ERZ: the largest projections of the principal standard
-        # errors, one sigma; not where a parameter was not solved for)
+        # errors, one sigma; not where a parameter was not solved for. ERH has
+        # no level: that of a horizontal uncertainty is a coverage in two
+        # dimensions, and without one it is read as one standard deviation)
         depth_uncertainty=np.where(solved(erz), erz, np.nan),
         depth_confidence_level=np.where(solved(erz), ONE_SIGMA, np.nan),
         horizontal_uncertainty=np.where(solved(erh), erh, np.nan),
         preferred_description=np.where(
             solved(erh), "horizontal uncertainty", ""
         ).astype(object),
-        confidence_level=np.where(solved(erh), ONE_SIGMA, np.nan),
         associated_phase_count=_per_origin(origin, n),
         used_phase_count=_per_origin(origin, n, used),
         associated_station_count=_per_origin(origin, n, None, net, sta),

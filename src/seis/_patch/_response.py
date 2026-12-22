@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from functools import partial
 from itertools import chain
 from numbers import Real
 from typing import Any, NamedTuple
@@ -79,12 +80,13 @@ def _options(
 
 
 class Channel(NamedTuple):
-    """A channel of a patch: its codes, start (ns since 1970) and sampling
-    interval (s)."""
+    """A channel of a patch: its codes, start (ns since 1970), sampling
+    interval (s) and number of samples."""
 
     id: str
     start: int
     delta: float
+    count: int
 
 
 def _each(patches, read: Callable) -> list:
@@ -108,8 +110,9 @@ def _channels(patches, method: str) -> list[list[Channel]]:
         if not patch.size:
             raise ValueError(f"{method}: the patch has no samples")
         codes, time = _convert.channels(patch, method)
-        # (the interval of a trace of this patch, to the bit)
-        times = _convert.start(time), 1.0 / float(1 / time.step_exact)
+        # (the interval of the rate that the file states, so files of one clock
+        # that drifts share the spectra of their responses)
+        times = _convert.start(time), 1.0 / patch._raw.rate, len(time)
         ids = map(".".join, zip(*(codes[c] for c in _convert.CODES), strict=True))
         return [Channel(name, *times) for name in ids]
 
@@ -121,12 +124,14 @@ def _channels(patches, method: str) -> list[list[Channel]]:
 
 def remove_response(patches, inventory, output, *, stages, **options) -> list:
     """Each patch (of a `Spool`, or of a list of one) without the responses of
-    its channels."""
+    its channels. They are found now; the samples may wait, as those of every
+    step."""
     kernel = _options(output, stages=stages, **options)
     held = _channels(patches, "remove_response")
     found = _Responses(list(chain(*held)), inventory)
     hide = bool(stages.get(_STAGES[2], False))
-    out, motion = _deconvolved(patches, found, kernel, hide)
+    removal = _removal(found, kernel, hide)
+    motion = removal.report["ground_motion"]
     said = sorted({"output": output, **options, **stages}.items())
     call = ",".join(f"{name}='{value}'" for name, value in said)
     # (with stages left in, a result is in none of the units of an output)
@@ -134,16 +139,17 @@ def remove_response(patches, inventory, output, *, stages, **options) -> list:
     kind = _OUTPUTS.get(kernel["output"], "") if whole else ""
     made, first = [], 0
     for patch, own in zip(patches, held, strict=True):
-        mine = slice(first, first + len(own))
-        named = kind if motion[mine].all() else ""
-        made.append(_made(patch, out[mine], named, f"remove_response({call})"))
-        first = mine.stop
+        named = kind if motion[first : first + len(own)].all() else ""
+        run = partial(_removed, removal, first)
+        made.append(_made(patch, run, named, "remove_response", f"({call})"))
+        first += len(own)
     return made
 
 
 def remove_sensitivity(patches, inventory) -> list:
     """Each patch (of a `Spool`, or of a list of one), each channel divided by
-    the overall sensitivity of its instrument."""
+    the overall sensitivity of its instrument. The samples may wait, as with
+    `remove_response()`."""
     held = _channels(patches, "remove_sensitivity")
     found = _Responses(list(chain(*held)), inventory)
     gains = []
@@ -159,27 +165,43 @@ def remove_sensitivity(patches, inventory) -> list:
         kind, si = _rs.ground_motion(units) or ("", 1.0)
         gains.append((value / si, kind))
     made, first = [], 0
-    for patch, data in zip(patches, _each(patches, _convert.rows), strict=True):
-        own = gains[first : first + len(data)]
-        kinds = {kind for _, kind in own}
+    for patch, own in zip(patches, held, strict=True):
+        mine = gains[first : first + len(own)]
+        kinds = {kind for _, kind in mine}
         kind = kinds.pop() if len(kinds) == 1 else ""
-        divided = [x / gain for x, (gain, _) in zip(data, own, strict=True)]
-        made.append(_made(patch, divided, kind, "remove_sensitivity()"))
-        first += len(data)
+        run = partial(_divided, [gain for gain, _ in mine])
+        dtype = "float32" if patch.dtype == np.float32 else "float64"
+        made.append(_made(patch, run, kind, "remove_sensitivity", "()", dtype))
+        first += len(own)
     found.warn(4)
     return made
 
 
-def _made(patch, rows: list, kind: str, call: str):
-    """The patch with these samples of its channels, which record the motion
-    ``kind`` (one of `MOTION`, or ``""``)."""
-    axis = patch.get_axis("time")
-    data = rows[0] if patch.ndim == 1 else np.stack(rows, axis=1 - axis)
+def _removed(removal: _rs.Removal, first: int, rows: np.ndarray) -> list[np.ndarray]:
+    """The samples of the channels from place ``first`` on."""
+    given = rows if rows.dtype in _READ else rows.astype(np.float64)
+    return removal.process(first, list(given))
+
+
+def _divided(gains: list[float], rows: np.ndarray) -> list[np.ndarray]:
+    return [row / gain for row, gain in zip(rows, gains, strict=True)]
+
+
+def _made(patch, change, kind: str, step: str, call: str, dtype: str = "float64"):
+    """The patch of what ``change`` makes of the rows of its channels, which
+    record the motion ``kind`` (one of `MOTION`, or ``""``)."""
     # (the samples are others: the id that names them goes)
     attrs = {name: v for name, v in patch.attrs.items() if name != "data_id"}
     attrs["data_units"], attrs["data_type"] = MOTION.get(kind, ""), kind
-    attrs["history"] = [*(attrs.get("history") or ()), call]
-    return type(patch)(data, patch.coords, patch.dims, attrs)
+    attrs["history"] = [*(attrs.get("history") or ()), step + call]
+    axis = patch.get_axis("time")
+
+    def run(data: np.ndarray) -> np.ndarray:
+        rows = change(np.atleast_2d(data if axis == data.ndim - 1 else data.T))
+        out = rows[0] if data.ndim == 1 else np.stack(rows, axis=1 - axis)
+        return out.astype(dtype, copy=False)
+
+    return type(patch)._of(patch._raw.computed(step, attrs, dtype, run))
 
 
 # ------------------------------------------------------------- responses
@@ -230,43 +252,31 @@ class _Responses:
         warn("several", self._several, stacklevel + 1)
 
 
-def _deconvolved(
-    patches, found: _Responses, options: dict, hide_mismatch: bool
-) -> tuple[list, np.ndarray]:
-    """The samples of each channel of the patches without its response, and
-    whether they are of ground motion, in SI units. Warnings are attributed to
-    the caller of the method of the patch or spool."""
+def _removal(found: _Responses, options: dict, hide_mismatch: bool) -> _rs.Removal:
+    """The removal of these responses from samples that come later, those of a
+    patch at a time and as often as needed. Warnings are attributed to the
+    caller of the method of the patch or spool."""
     from seis.inventory._diagnostics import warn_diagnostics
 
-    # What can fail without the samples does before any are read.
     stages = {name: options[name] for name in _STAGES[:2]}
-    work = []
+    # (one removal for all inventories: it bounds the spectra that it holds)
+    columns, before = [], 0
+    place = np.empty(len(found.channels), dtype=np.int64)
     for k, inv in enumerate(found.inventories):
-        of = np.flatnonzero(found.which == k)
+        of = found.which == k
         rows, position = np.unique(found.rows[of], return_inverse=True)
-        columns = inv._contents.doc.response_columns(rows, **stages)
-        work.append((of, columns, position.astype(np.int64)))
-    data = [
-        x if x.dtype in _READ else x.astype(np.float64)
-        for x in chain(*_each(patches, _convert.rows))
-    ]
+        columns.append(inv._contents.doc.response_columns(rows, **stages))
+        place[of] = before + position
+        before += len(rows)
     names = [one.id for one in found.channels]
-    out: list = [None] * len(data)
-    said: dict[str, np.ndarray] = {}
-    for of, columns, position in work:
-        res = _rs.remove_response_arrays(
-            [data[i] for i in of],
-            columns,
-            position,
-            np.array([found.channels[i].delta for i in of], dtype=np.float64),
-            names=[names[i] for i in of],
-            **options,
-        )
-        for i, samples in zip(of, res.pop("arrays"), strict=True):
-            out[i] = samples
-        for name, flags in res.items():
-            said.setdefault(name, np.zeros(len(data), dtype=bool))[of] = flags
-    if said:
-        warn_diagnostics(said, names, hide_mismatch, 5)
+    removal = _rs.Removal(
+        [one.count for one in found.channels],
+        columns,
+        place,
+        np.array([one.delta for one in found.channels], dtype=np.float64),
+        names=names,
+        **options,
+    )
+    warn_diagnostics(removal.report, names, hide_mismatch, 5)
     found.warn(5)
-    return out, said.get("ground_motion", np.zeros(0, dtype=bool))
+    return removal

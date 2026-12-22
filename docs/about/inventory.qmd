@@ -48,7 +48,7 @@ with its value at the Nyquist frequency replaced by its modulus, and its inverse
 
 In Rust: the StationXML reader; every stage type ObsPy supports (poles and zeros, coefficients, FIR, response lists, polynomials, gains), the deconvolution, water level and pre-filter. The deconvolution pipeline and the StationXML reader follow ObsPy's code. evalresp's source code was not read or ported: its rules were established by black-box probes through ObsPy's public API, and each rule is tested against evalresp.
 
-The channels of a spool are processed in parallel; each distinct response is evaluated once per FFT length, and stage spectra that several responses share (the same datalogger filters in every channel) are computed once. Long FIR filters are evaluated with a chirp-z transform.
+The channels of a patch are processed in parallel, and so are the patches of a spool that is loaded or written. They share the spectra last used, up to 512 MB: within that each distinct response is evaluated once per FFT length, with all of its stages, also those that it has in common with other responses (the same datalogger filters in every channel). Long FIR filters are evaluated with a chirp-z transform.
 
 ### The inventory
 

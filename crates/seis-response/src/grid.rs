@@ -39,6 +39,12 @@ impl Grid<'_> {
     /// The frequencies of a real FFT of `nfft` points at sample interval
     /// `delta`, as ObsPy's ``Response.get_evalresp_response`` computes them.
     pub fn fft(delta: f64, nfft: usize) -> Result<Grid<'static>> {
+        let (_, stop) = Grid::fft_span(delta, nfft)?;
+        Ok(Grid::linspace(stop, nfft / 2 + 1))
+    }
+
+    /// The lowest positive and the highest frequency of [`Grid::fft`].
+    pub fn fft_span(delta: f64, nfft: usize) -> Result<(f64, f64)> {
         if !(delta.is_finite() && delta > 0.0) {
             return Err(ResponseError::invalid(format!(
                 "the sample interval must be finite and positive, got {delta}"
@@ -50,7 +56,11 @@ impl Grid<'_> {
                 "an FFT of {nfft} points has more than {MAX_FREQUENCIES} frequencies"
             )));
         }
-        Ok(Grid::linspace(1.0 / (delta * 2.0), num))
+        let stop = 1.0 / (delta * 2.0);
+        Ok(match num {
+            1 => (f64::INFINITY, 0.0),
+            _ => (stop / (num - 1) as f64, stop),
+        })
     }
 
     /// A grid of the given frequencies (any order and values); it counts as

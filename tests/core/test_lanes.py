@@ -414,6 +414,36 @@ class TestParts:
             lanes.take([k]).samples(0)
             held.append(weakref.ref(lanes._blocks[0][1]))
 
+    def test_a_block_that_fails(self, monkeypatch):
+        """What a step made is let go with the next patch, also where making
+        the samples of it failed."""
+        monkeypatch.setattr(_lanes, "PART", 20)
+        blocks = [noise(60).reshape(3, 20) for _ in range(2)]
+        codes = ["XX.A..HHZ", "XX.A..HHN", "XX.A..HHE"]
+        patches = [
+            seis.Patch.from_timeseries(x, start=day, step=1.0, channel=codes)
+            for x, day in zip(blocks, ["2024-01-01", "2024-01-02"], strict=True)
+        ]
+        lanes = _lanes.lanes(seis.spool(patches).demean())
+        lanes.take(np.array([0])).samples(0)
+        with monkeypatch.context() as patched:
+            patched.setattr(_lanes, "_rows", lambda *_: 1 / 0)
+            with pytest.raises(ZeroDivisionError):
+                lanes.take(np.array([0, 2])).samples(1)
+        lanes.samples(3)
+        assert set(lanes._computed) == {1}
+
+    def test_stretches_of_stretches(self):
+        patch = seis.Patch.from_timeseries(
+            np.arange(20.0), start="2024-01-01", step=1.0, channel="XX.A..HHZ"
+        )
+        lanes = _lanes.lanes(patch)
+        for first, count in [(5, 10), (2, 3)]:
+            lanes = lanes.stretches(*np.array([[0], [first], [count]]))
+        assert lanes.samples(0).tolist() == [7, 8, 9]
+        assert (lanes.times([0]).astype(np.int64) == lanes.start).all()
+        assert lanes.take(np.array([0])).samples(0).tolist() == [7, 8, 9]
+
 
 class TestCodes:
     def test_other_patches(self):
@@ -819,6 +849,22 @@ class TestLike:
         assert out.get_coord("distance").units == "km"
         assert out.get_coord("of both").units == "m"
         assert out.get_coord("of both").shape == out.shape == (2, 9)
+
+    def test_pieces_of_other_codes_and_times(self):
+        """Also where they have the samples of the lane."""
+        codes = ["XX.A..HHN", "XX.A..HHE"]
+        block = noise(20).reshape(2, 10)
+        patch = seis.Patch.from_timeseries(
+            block, start="2024-01-01", step=1.0, channel=codes
+        )
+        lanes = _lanes.lanes(patch)
+        for channel, timed in [("HHR", None), (None, (0, 2)), ("HHR", (0, 2))]:
+            piece = _lanes.Piece(0, 0, 5, channel=channel, timed=timed)
+            out = lanes.pieces([piece])
+            np.testing.assert_array_equal(out.data, block[:1, :5])
+            made = _lanes.lanes(out)
+            assert made.channel.tolist() == [channel or "HHN"]
+            assert made.start[0] - lanes.start[0] == (2 * NS if timed else 0)
 
     def test_used(self):
         """Each lane once, and the place of each choice."""

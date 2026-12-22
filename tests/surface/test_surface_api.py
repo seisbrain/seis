@@ -8,6 +8,7 @@ and disba in ``tests/oracle_tests/test_surface.py``.
 from __future__ import annotations
 
 import inspect
+import sys
 
 import numpy as np
 import pandas as pd
@@ -178,7 +179,8 @@ sys.stdout.buffer.write(pickle.dumps({k: v.to_numpy() for k, v in s.items()}))
     )
 
 
-def test_runs_on_the_pool_of_seis():
+@pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
+def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         "import numpy as np\n"
         "from seis import surface\n"

@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+seis-check = { path = "../seis-check" }
 seis-waveform = { path = "../seis-waveform" }
 seis-xcorr = { path = "../seis-xcorr" }
 ndarray.workspace = true

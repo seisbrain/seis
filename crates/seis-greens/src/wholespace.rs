@@ -36,9 +36,10 @@
 
 use ndarray::{Array3, Array4, Array5};
 use rayon::prelude::*;
+use seis_check::{all_finite, nonnegative, positive};
 
 use crate::basis::{N_SLOTS, Tensor};
-use crate::error::{Result, finite, invalid};
+use crate::error::{Result, invalid};
 use crate::synth::MAX_SAMPLES;
 
 /// A homogeneous medium: P and S velocities (m/s) and density (kg/m³).
@@ -56,10 +57,9 @@ impl Medium {
     /// Checks that the medium is elastic and stable: positive, finite
     /// values and a positive bulk modulus (vp² > 4/3 vs²).
     pub fn validate(&self) -> Result<()> {
-        finite(&[self.vp, self.vs, self.density], "vp, vs and density")?;
-        if self.vp <= 0.0 || self.vs <= 0.0 || self.density <= 0.0 {
-            return Err(invalid("vp, vs and density must be positive"));
-        }
+        positive("vp", self.vp)?;
+        positive("vs", self.vs)?;
+        positive("density", self.density)?;
         if 3.0 * self.vp * self.vp <= 4.0 * self.vs * self.vs {
             return Err(invalid(
                 "vp must exceed vs * sqrt(4/3) (a positive bulk modulus)",
@@ -102,7 +102,7 @@ impl Ray {
     /// The ray to a receiver at `offset` (m, north, east, down) from the
     /// source.
     pub fn new(medium: &Medium, offset: [f64; 3]) -> Result<Self> {
-        finite(&offset, "offset")?;
+        all_finite("offset", &offset)?;
         let r = offset.iter().map(|x| x * x).sum::<f64>().sqrt();
         if !(r > 0.0 && r.is_finite()) {
             return Err(invalid(
@@ -306,7 +306,7 @@ fn check_axis(values: &[f64], name: &str) -> Result<()> {
     if values.is_empty() {
         return Err(invalid(format!("{name} must not be empty")));
     }
-    finite(values, name)?;
+    all_finite(name, values)?;
     if values.windows(2).any(|w| w[1] <= w[0]) {
         return Err(invalid(format!("{name} must increase strictly")));
     }
@@ -331,13 +331,8 @@ pub fn compute(medium: &Medium, grid: &Grid<'_>) -> Result<Output> {
             return Err(invalid("components must not repeat"));
         }
     }
-    if !(grid.dt.is_finite() && grid.dt > 0.0) {
-        return Err(invalid("dt must be positive and finite"));
-    }
-    let lead = grid.lead.unwrap_or(LEAD * grid.dt);
-    if !(lead.is_finite() && lead >= 0.0) {
-        return Err(invalid("lead must be finite and not negative"));
-    }
+    positive("dt", grid.dt)?;
+    let lead = nonnegative("lead", grid.lead.unwrap_or(LEAD * grid.dt))?;
     let (ns, nr, nd) = (
         grid.source_depths.len(),
         grid.receiver_depths.len(),

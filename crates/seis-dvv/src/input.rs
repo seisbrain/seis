@@ -2,6 +2,7 @@
 
 use ndarray::{ArrayView1, ArrayView2};
 use rayon::prelude::*;
+use seis_check::{finite, positive};
 
 use crate::error::{DvvError, Result};
 
@@ -116,17 +117,6 @@ impl Geometry {
     }
 }
 
-/// Checks `name`, a value that must be finite and positive.
-pub(crate) fn positive(name: &str, v: f64) -> Result<()> {
-    if v.is_finite() && v > 0.0 {
-        Ok(())
-    } else {
-        Err(DvvError::invalid(format!(
-            "{name} must be finite and positive, not {v}"
-        )))
-    }
-}
-
 /// The lag window `(min_lag, max_lag)`, required and checked.
 pub(crate) fn lag_window(window: Option<(f64, f64)>) -> Result<(f64, f64)> {
     let Some((lo, hi)) = window else {
@@ -164,12 +154,7 @@ impl Input<'_> {
     /// Checks the waveforms and returns the lag window in samples.
     pub(crate) fn geometry(&self, window: (f64, f64), side: Side) -> Result<Geometry> {
         positive("sampling_rate", self.sampling_rate)?;
-        if !self.start_lag.is_finite() {
-            return Err(DvvError::invalid(format!(
-                "start_lag must be finite, not {}",
-                self.start_lag
-            )));
-        }
+        finite("start_lag", self.start_lag)?;
         let n = self.reference.len();
         if n < 2 {
             return Err(DvvError::invalid(format!(

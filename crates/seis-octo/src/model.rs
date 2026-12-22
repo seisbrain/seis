@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::error::{PyOctoError, Result};
 use crate::table::TravelTimeTable;
 use crate::volume::{Volume, min_max_dist};
+use seis_check::nonnegative;
 use seis_core::units::in_m;
 
 /// The phase of a pick.
@@ -225,7 +226,7 @@ impl Homogeneous {
     pub fn checked(self) -> Result<Self> {
         positive("p_velocity", self.p_velocity)?;
         positive("s_velocity", self.s_velocity)?;
-        check_tolerance(self.tolerance)?;
+        nonnegative("tolerance", self.tolerance)?;
         non_negative("max_station_distance", self.association_cutoff_distance)?;
         non_negative(
             "max_location_station_distance",
@@ -287,16 +288,6 @@ impl Homogeneous {
         } else {
             dist / velocity + st.residual(phase)
         }
-    }
-}
-
-fn check_tolerance(tolerance: f64) -> Result<()> {
-    if tolerance.is_finite() && tolerance >= 0.0 {
-        Ok(())
-    } else {
-        Err(PyOctoError::Config(format!(
-            "tolerance must be finite and not negative, not {tolerance}"
-        )))
     }
 }
 
@@ -391,13 +382,8 @@ impl TableModel {
 
     /// The model, if its values are valid.
     pub fn checked(self) -> Result<Self> {
-        if !self.datum.is_finite() {
-            return Err(PyOctoError::Config(format!(
-                "datum must be finite, not {}",
-                self.datum
-            )));
-        }
-        check_tolerance(self.tolerance)?;
+        seis_check::finite("datum", self.datum)?;
+        nonnegative("tolerance", self.tolerance)?;
         non_negative("max_station_distance", self.association_cutoff_distance)?;
         non_negative(
             "max_location_station_distance",
@@ -435,7 +421,7 @@ impl TableModel {
 impl StationTables {
     /// The model, if its values are valid.
     pub fn checked(self) -> Result<Self> {
-        check_tolerance(self.tolerance)?;
+        nonnegative("tolerance", self.tolerance)?;
         non_negative("max_station_distance", self.association_cutoff_distance)?;
         Ok(self)
     }

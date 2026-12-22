@@ -6,6 +6,9 @@ pub enum GreensError {
     /// An input is malformed (shape, value, missing component).
     #[error("{0}")]
     Invalid(String),
+    /// A value is not finite or out of range.
+    #[error(transparent)]
+    Check(#[from] seis_check::CheckError),
     /// A requested point lies outside the store.
     #[error("{0}")]
     OutOfRange(String),
@@ -16,13 +19,4 @@ pub type Result<T> = std::result::Result<T, GreensError>;
 
 pub(crate) fn invalid(message: impl Into<String>) -> GreensError {
     GreensError::Invalid(message.into())
-}
-
-/// Checks that every value is finite.
-pub(crate) fn finite(values: &[f64], name: &str) -> Result<()> {
-    if values.iter().all(|v| v.is_finite()) {
-        Ok(())
-    } else {
-        Err(invalid(format!("{name} must be finite")))
-    }
 }

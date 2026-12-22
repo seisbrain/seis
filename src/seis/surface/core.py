@@ -6,7 +6,6 @@ from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.warnings as sw
 from seis._seis import surface as _surface
@@ -42,43 +41,43 @@ the number of its modes) and ``max_radians`` (radians of its slowest wave).
 
 _COLUMNS = ("depth", "vp", "vs", "density")
 
-_ATTRS = {
-    "phase_velocity": {"units": "m/s", "long_name": "phase velocity"},
-    "group_velocity": {"units": "m/s", "long_name": "group velocity"},
-    **{
-        f"d{of}_d{to}": {"units": units, "long_name": f"d({of} velocity)/d({to})"}
-        for of in ("phase", "group")
-        for to, units in {
-            "vp": "1",
-            "vs": "1",
-            "density": "m/s/(kg/m^3)",
-            "thickness": "1/s",
-        }.items()
-    },
-}
 
-
-def _compute(function, velocity_model, periods, keywords) -> xr.Dataset:
-    """What the binding's ``function`` returns, with its axes."""
+def _compute(function, velocity_model, periods, keywords) -> pd.DataFrame:
+    """The table of what the binding's ``function`` returns, whose arrays are
+    by mode and period, and the derivatives by layer too."""
     _surface.check_params(**keywords)
     table = _layer_table(velocity_model, _COLUMNS, program="seis.surface")
     columns = [table[c].to_numpy() for c in _COLUMNS]
     periods = np.atleast_1d(np.asarray(periods, dtype=np.float64))
     values = function(*columns, periods, **keywords)
-    for v in values.values():
-        v.flags.writeable = False
-    dims = ("mode", "period", "depth")
-    coords = {
-        "mode": np.arange(len(values["phase_velocity"])),
-        "period": ("period", periods, {"units": "s"}),
+    used = {k: DEFAULTS.value(k, keywords.get(k)) for k in ("wave", "spherical")}
+    return _mode_table(values, periods, columns[0], **used)
+
+
+def _mode_table(values, periods, depth, *, wave, spherical) -> pd.DataFrame:
+    """The table of `dispersion()` or `sensitivity()` of velocities by mode
+    and period and of their derivatives, which are by layer too."""
+    of = [k.removesuffix("_velocity") for k in values if k.endswith("_velocity")]
+    to = [k.removeprefix("dphase_d") for k in values if k.startswith("dphase_d")]
+    velocity = np.stack([values[f"{k}_velocity"] for k in of])
+    shape = (*velocity.shape, len(depth)) if to else velocity.shape
+    which, mode, period, *layer = (i.ravel() for i in np.indices(shape))
+    waves, types = (pd.Series(x, dtype="str").array for x in ([wave], of))
+    labels = {
+        "wave": waves[np.zeros_like(which)],
+        "velocity_type": types[which],
+        "mode": mode,
+        "period": periods[period],
     }
-    if any(v.ndim == 3 for v in values.values()):
-        coords["depth"] = ("depth", columns[0], {"units": "m"})
-    return xr.Dataset(
-        {k: (dims[: v.ndim], v, _ATTRS[k]) for k, v in values.items()},
-        coords=coords,
-        attrs={k: DEFAULTS.value(k, keywords.get(k)) for k in ("wave", "spherical")},
-    )
+    if to:
+        labels["depth"] = depth[layer[0]]
+    out = pd.DataFrame(labels)
+    out["velocity"] = np.repeat(velocity, len(depth) if to else 1)
+    for name in to:
+        parts = [values[f"d{k}_d{name}"].ravel() for k in of]
+        out[f"dvelocity_d{name}"] = np.concatenate(parts)
+    out.attrs["spherical"] = spherical
+    return out
 
 
 @cite(
@@ -92,7 +91,7 @@ def dispersion(
     wave: str | None = None,
     n_modes: int | None = None,
     spherical: bool | None = None,
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     The phase and group velocities of the surface waves of a layered model.
 
@@ -120,11 +119,14 @@ def dispersion(
 
     Returns
     -------
-    xarray.Dataset
-        ``phase_velocity`` and ``group_velocity`` (m/s) on dims
-        ``(mode, period)``, float64 and read-only; NaN where the model has
-        no such mode, as higher modes have none at long periods. The attrs
-        are ``wave`` and ``spherical``.
+    pandas.DataFrame
+        A row for each velocity: ``wave``, ``velocity_type`` (``"phase"`` or
+        ``"group"``), ``mode`` (0 is the fundamental), ``period`` (s) and
+        ``velocity`` (m/s), NaN where the model has no such mode, as higher
+        modes have none at long periods. The rows go by velocity type, mode
+        and period, the periods in the order given. The attr is
+        ``spherical``. Without the rows of NaN (``dropna()``), and with a
+        column ``uncertainty``, it is what `invert_dispersion()` takes.
 
     Raises
     ------
@@ -152,7 +154,7 @@ def dispersion(
         density=[2700.0, 2900.0, 3300.0],
     )
     waves = surface.dispersion(model, np.arange(5.0, 60.0), n_modes=2)
-    waves.group_velocity.sel(mode=0, period=20.0)
+    waves.query("velocity_type == 'group' and mode == 0")
     ```
     """
     keywords = DEFAULTS.collect(locals(), _surface.DEFAULTS)
@@ -170,7 +172,7 @@ def sensitivity(
     wave: str | None = None,
     n_modes: int | None = None,
     spherical: bool | None = None,
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     How the velocities of the surface waves depend on each layer.
 
@@ -189,15 +191,14 @@ def sensitivity(
 
     Returns
     -------
-    xarray.Dataset
-        The velocities of `dispersion()`, and on dims
-        ``(mode, period, depth)`` their partial derivatives to the
-        properties of the layer whose top is at ``depth``: ``dphase_dvp``,
-        ``dphase_dvs``, ``dphase_ddensity`` (m/s per kg/m³) and
-        ``dphase_dthickness`` (m/s per m, the layers below moving with it; 0
-        for the half-space), and ``dgroup_dvp``, ``dgroup_dvs``,
-        ``dgroup_ddensity`` and ``dgroup_dthickness``. They are float64 and
-        read-only, and NaN where the model has no such mode.
+    pandas.DataFrame
+        The columns of `dispersion()`, with a row for each velocity and layer:
+        ``depth`` is the top of the layer (m), and ``dvelocity_dvp``,
+        ``dvelocity_dvs``, ``dvelocity_ddensity`` (m/s per kg/m³) and
+        ``dvelocity_dthickness`` (m/s per m, the layers below moving with it;
+        0 for the half-space) are the partial derivatives of ``velocity`` to
+        the properties of that layer. They are NaN where the model has no such
+        mode.
 
     Raises
     ------
@@ -231,8 +232,9 @@ def sensitivity(
         [3400.0, 3800.0, 4500.0],
         density=[2700.0, 2900.0, 3300.0],
     )
-    s = surface.sensitivity(model, [10.0, 20.0, 40.0])
-    (s.dphase_dvs * 0.01 * model.vs.to_numpy()).sum("depth")
+    s = surface.sensitivity(model, [10.0, 20.0, 40.0]).merge(model, on="depth")
+    s["change"] = s.dvelocity_dvs * 0.01 * s.vs
+    s.groupby(["velocity_type", "mode", "period"])["change"].sum()
     ```
     """
     keywords = DEFAULTS.collect(locals(), _surface.DEFAULTS)
@@ -249,7 +251,7 @@ def invert_dispersion(
     vp_rule: str | None = None,
     spherical: bool | None = None,
     max_iterations: int | None = None,
-) -> tuple[pd.DataFrame, xr.Dataset, pd.DataFrame]:
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
     The S velocities of the layers that explain measured dispersion curves.
 
@@ -259,7 +261,8 @@ def invert_dispersion(
     Parameters
     ----------
     curves : pandas.DataFrame
-        A row per measured velocity: ``wave`` (``"rayleigh"`` or ``"love"``),
+        A row per measured velocity, as in the table of `dispersion()`:
+        ``wave`` (``"rayleigh"`` or ``"love"``),
         ``velocity_type`` (``"phase"`` or ``"group"``), ``period`` (s),
         ``velocity`` (m/s), ``uncertainty`` (m/s, one standard deviation) and
         ``mode`` (0, the fundamental, without the column). Rows that repeat a
@@ -293,13 +296,16 @@ def invert_dispersion(
     -------
     model : pandas.DataFrame
         The new layers, as of `seis.core.velocity.layered_model()`.
-    errors : xarray.Dataset
-        ``vs_uncertainty`` (m/s, one standard deviation) and
-        ``start_vs_uncertainty`` (that of the start model, as used) on
-        ``depth``, and ``resolution`` on ``(depth, true_depth)``: by how many
-        percent the velocity found at ``depth`` changes for 1 % in the earth
-        at ``true_depth``. The attrs are the ``smoothing_length``, ``vp_rule``
-        and ``spherical`` used, the ``iterations``, whether they
+    errors : pandas.DataFrame
+        A row for each layer: ``depth`` (m), ``vs_uncertainty`` (m/s, one
+        standard deviation), ``start_vs_uncertainty`` (that of the start
+        model, as used), ``vs_resolution``, how much of the velocity comes from
+        the curves (near 1) rather than from the start model (near 0), and
+        ``resolution``, an array for each layer: by how many percent its
+        velocity changes for 1 % in each layer of the earth.
+        ``np.stack(errors.resolution)`` is the resolution matrix. The attrs
+        are the ``smoothing_length``, ``vp_rule`` and ``spherical`` used, the
+        ``iterations``, whether they
         ``converged``, and ``rms_misfit``, the root mean square of the
         residuals over their uncertainties.
     fit : pandas.DataFrame
@@ -383,17 +389,20 @@ def invert_dispersion(
     if vp_rule == "brocher" and out.vs[doubt > 0].max(initial=0.0) > 5000.0:
         what = "vs above 5000 m/s, where vp_rule='brocher' is far out of its range"
         _warn.warn(sw.ExtrapolationWarning, what)
-    for v in (out.uncertainty, doubt, out.resolution):
-        v.flags.writeable = False
-    errors = xr.Dataset(
+    # (of ln Vs, as the inversion has them; a layer held fixed has 0 of both)
+    before = np.where(doubt > 0, doubt / vs, 1.0)
+    left = np.where(doubt > 0, (out.uncertainty / out.vs / before) ** 2, 1.0)
+    out.resolution.flags.writeable = False
+    errors = pd.DataFrame(
         {
-            "vs_uncertainty": ("depth", out.uncertainty, {"units": "m/s"}),
-            "start_vs_uncertainty": ("depth", doubt, {"units": "m/s"}),
-            "resolution": (("depth", "true_depth"), out.resolution, {"units": "1"}),
-        },
-        coords={d: (d, top, {"units": "m"}) for d in ("depth", "true_depth")},
-        attrs=dict(vp_rule=vp_rule, spherical=spherical, rms_misfit=misfit),
+            "depth": top,
+            "vs_uncertainty": out.uncertainty,
+            "start_vs_uncertainty": doubt,
+            "vs_resolution": 1.0 - left,
+            "resolution": list(out.resolution),
+        }
     )
+    errors.attrs = dict(vp_rule=vp_rule, spherical=spherical, rms_misfit=misfit)
     errors.attrs["smoothing_length"] = float(smoothing_length)
     errors.attrs |= dict(iterations=out.iterations, converged=bool(out.converged))
     residual = data["velocity"] - out.predicted

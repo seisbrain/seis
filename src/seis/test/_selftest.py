@@ -476,7 +476,7 @@ def _check_surface(data: _Data) -> str:
     rock = velocity.layered_model(
         [0.0], [np.sqrt(3.0) * 3000.0], [3000.0], density=[2700.0]
     )
-    c = surface.dispersion(rock, [10.0]).phase_velocity.item()
+    [c, _] = surface.dispersion(rock, [10.0]).velocity
     off = abs(c / (3000.0 * np.sqrt(2.0 - 2.0 / np.sqrt(3.0))) - 1.0)
     _expect(off < 1e-9, f"Rayleigh wave of a half-space {off:.1e} off")
     # a crust's Love waves: mu1 s1 tan(k h s1) = mu2 s2
@@ -484,7 +484,7 @@ def _check_surface(data: _Data) -> str:
         [0.0, 3e4], [6200.0, 8100.0], [3500.0, 4600.0], density=[2700.0, 3300.0]
     )
     love = surface.dispersion(crust, [5.0], wave="love", n_modes=3)
-    c = love.phase_velocity.to_numpy()[:, 0]
+    c = love.velocity[love.velocity_type == "phase"].to_numpy()
     s1, s2 = np.sqrt((c / 3500.0) ** 2 - 1.0), np.sqrt(1.0 - (c / 4600.0) ** 2)
     k = 2.0 * np.pi / 5.0 / c
     stress = 2700.0 * 3500.0**2 * s1, 3300.0 * 4600.0**2 * s2
@@ -492,10 +492,9 @@ def _check_surface(data: _Data) -> str:
     off = float(np.abs(off).max())
     _expect(off < 1e-9, f"Love waves of a crust {off:.1e} rad off")
     # back from its curves to the crust, from a start model 10 % too fast
-    t = np.geomspace(4.0, 40.0, 10)
-    v = surface.dispersion(crust, t).phase_velocity.to_numpy()[0]
-    curves = pd.DataFrame({"period": t, "velocity": v, "uncertainty": v * 1e-4})
-    curves = curves.assign(wave="rayleigh", velocity_type="phase")
+    curves = surface.dispersion(crust, np.geomspace(4.0, 40.0, 10))
+    curves = curves[curves.velocity_type == "phase"]
+    curves = curves.assign(uncertainty=curves.velocity * 1e-4)
     start = crust.assign(vs=crust.vs * 1.1)
     found, *_ = surface.invert_dispersion(curves, start, vp_rule="fixed")
     off = float(np.abs(found.vs / crust.vs - 1.0).max())

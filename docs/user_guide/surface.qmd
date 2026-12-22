@@ -22,10 +22,15 @@ model = velocity.layered_model(
 periods = np.geomspace(1.0, 60.0, 80)       # s
 rayleigh = surface.dispersion(model, periods, n_modes=3)
 love = surface.dispersion(model, periods, wave="love", n_modes=3)
-rayleigh.sel(mode=0).interp(period=20.0).phase_velocity.item()
+rayleigh.head(3)
 ```
 
-The result is an `xarray.Dataset` on `mode` (0 is the fundamental) and `period`. A higher mode exists only below a period of its own; beyond it, its velocities are NaN.
+The result has a row for each velocity: of the `velocity_type` `phase` or `group`, of each `mode` (0 is the fundamental) and of each `period`. A higher mode exists only below a period of its own; beyond it, its velocities are NaN. For one curve, take its rows:
+
+```{python}
+curve = rayleigh.query("velocity_type == 'phase' and mode == 0")
+np.interp(20.0, curve.period, curve.velocity)
+```
 
 ```{python}
 #| echo: false
@@ -41,9 +46,9 @@ for ink, muted, paper, colors in themes.values():
     fig, axes = plt.subplots(1, 2, figsize=(8, 3.4), sharey=True, facecolor=paper)
     for ax, waves, title in zip(axes, (rayleigh, love), ("Rayleigh", "Love")):
         ax.set_facecolor(paper)
-        for m, color in enumerate(colors):
-            ax.plot(periods, waves.phase_velocity[m] / 1000, color=color, lw=2, label=f"mode {m}")
-            ax.plot(periods, waves.group_velocity[m] / 1000, color=color, lw=1.4, ls="--")
+        for (of, m), curve in waves.groupby(["velocity_type", "mode"]):
+            style = dict(lw=2, label=f"mode {m}") if of == "phase" else dict(lw=1.4, ls="--")
+            ax.plot(curve.period, curve.velocity / 1000, color=colors[m], **style)
         ax.set_xscale("log")
         ax.set_title(title, color=ink, fontsize=10)
         ax.set_xlabel("period (s)", color=ink)
@@ -78,52 +83,47 @@ ocean = pd.DataFrame({
     "vs": [0.0, 600.0, 3700.0, 4500.0],
     "density": [1030.0, 1900.0, 2900.0, 3300.0],
 })
-surface.dispersion(ocean, [5.0, 10.0, 30.0], n_modes=2).phase_velocity.round(1).values
+waves = surface.dispersion(ocean, [5.0, 10.0, 30.0], n_modes=2)
+waves.pivot(index="period", columns=["velocity_type", "mode"], values="velocity").round(1)
 ```
 
 ## See which depths a period samples
 
-`sensitivity` adds the partial derivatives of both velocities to `vp`, `vs`, `density` and the thickness of each layer:
+`sensitivity` has a row for each velocity and layer, with the partial derivatives of the velocity to `vp`, `vs`, `density` and the thickness of the layer whose top is at `depth`:
 
 ```{python}
 s = surface.sensitivity(model, [5.0, 15.0, 40.0])
-s.dphase_dvs.sel(mode=0).round(3).values
+phase = s[s.velocity_type == "phase"]
+phase.pivot(index="period", columns="depth", values="dvelocity_dvs").round(3)
 ```
 
-Each row is a period, each column a layer: at 5 s the wave feels the top 12 km, at 40 s the mantle. The change of the velocities for a small change of the model is their sum over the layers:
+At 5 s the wave feels the top 12 km, at 40 s the mantle. The change of the velocities for a small change of the model is the sum over the layers:
 
 ```{python}
-change = 0.01 * model.vs                      # 1 % faster S waves
-(s.dphase_dvs * change.to_numpy()).sum("depth").sel(mode=0).round(1).values
+s = s.merge(model, on="depth")
+s["change"] = s.dvelocity_dvs * 0.01 * s.vs   # 1 % faster S waves
+s.groupby(["velocity_type", "period"]).change.sum().round(1)
 ```
 
 A thick layer has a larger derivative than a thin one at the same depth. For a kernel over depth, cut the model into thin layers of equal thickness, or divide by the thickness.
 
 ## Find S velocities from measured curves
 
-The measured velocities are a table with a row for each. Here they are made from the model above, with errors of 1 %:
+The measured velocities are a table with a row for each, as `dispersion` gives them, with the `uncertainty` of each. Here they are made from the model above, with errors of 1 %:
 
 ```{python}
 #| code-fold: true
 #| code-summary: "Setup: example data"
 rng = np.random.default_rng(0)
 measured = np.geomspace(3.0, 50.0, 14)
-parts = [
-    surface.dispersion(model, measured, wave=wave)[f"{kind}_velocity"]
-    .sel(mode=0)
-    .to_dataframe("velocity")
-    .reset_index()
-    .assign(wave=wave, velocity_type=kind)
-    for wave in ("rayleigh", "love")
-    for kind in ("phase", "group")
-]
+parts = [surface.dispersion(model, measured, wave=wave) for wave in ("rayleigh", "love")]
 curves = pd.concat(parts, ignore_index=True)
 curves["uncertainty"] = 0.01 * curves.velocity
 curves["velocity"] += curves.uncertainty * rng.normal(size=len(curves))
 ```
 
 ```{python}
-curves[["wave", "velocity_type", "mode", "period", "velocity", "uncertainty"]].head(3)
+curves.head(3)
 ```
 
 The inversion changes the S velocities of a start model and leaves its layers where they are. Make the layers at the top about a quarter of the shortest wavelength (velocity times period) thick, and let the start model be what is known without the curves:
@@ -143,7 +143,18 @@ found, errors, fit = surface.invert_dispersion(
 errors.attrs["rms_misfit"], errors.attrs["converged"]
 ```
 
-`found` is a model for the other programs of seis. `errors` has the uncertainty of each layer (`vs_uncertainty`) and the `resolution`, and `fit` the curves with what the model predicts and the residuals.
+`found` is a model for the other programs of seis, and `fit` the curves with what the model predicts and the residuals. `errors` has a row for each layer:
+
+```{python}
+errors.drop(columns="resolution").iloc[::6].round(2)
+```
+
+`vs_uncertainty` is one standard deviation. `vs_resolution` says how much of the velocity comes from the curves (near 1) rather than from the start model (near 0). `resolution` holds an array for each layer: the weight of each layer of the earth in its value. The value at 20 km is a mean over some 15 km:
+
+```{python}
+resolution = np.stack(errors.resolution)       # a row and a column for each layer
+pd.Series(resolution[10], index=errors.depth).round(2)[:20]
+```
 
 ```{python}
 #| echo: false
@@ -152,7 +163,7 @@ errors.attrs["rms_misfit"], errors.attrs["converged"]
 for ink, muted, paper, colors in themes.values():
     fig, axes = plt.subplots(1, 2, figsize=(8, 3.8), facecolor=paper)
     edges = np.append(tops, 70000.0) / 1000
-    v, sd = found.vs.values / 1000, errors.vs_uncertainty.values / 1000
+    v, sd = found.vs.to_numpy() / 1000, errors.vs_uncertainty.to_numpy() / 1000
     ax = axes[0]
     ax.fill_betweenx(edges, np.append(v - sd, v[-1] - sd[-1]), np.append(v + sd, v[-1] + sd[-1]), step="post", color=colors[0], alpha=0.25, lw=0)
     ax.step(np.append(v, v[-1]), edges, where="pre", color=colors[0], lw=2, label="found")

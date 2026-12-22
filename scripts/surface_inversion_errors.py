@@ -47,12 +47,11 @@ def runs(rng, between, top, bottom, periods, data, deepest, line):
         vs[i] = vs[i - 1] * rng.uniform(0.8, 0.95)
     earth, periods = layers(tops, vs), np.geomspace(*periods, 16)
     curves = [
-        surface.dispersion(earth, periods, wave=wave)[f"{of}_velocity"][0]
-        .to_dataframe("velocity").reset_index()
-        .assign(wave=wave, velocity_type=of)
+        table[table.velocity_type == of]
         for wave, of in data
-    ]  # fmt: skip
-    d = pd.concat(curves, ignore_index=True).dropna().assign(mode=0)
+        for table in [surface.dispersion(earth, periods, wave=wave)]
+    ]
+    d = pd.concat(curves, ignore_index=True).dropna()
     d["uncertainty"] = 0.01 * d.velocity
     d["velocity"] += d.uncertainty * rng.normal(size=len(d))
     first = min((d.velocity * d.period).min() / 4, deepest / 19)

@@ -7,9 +7,9 @@ from itertools import pairwise
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from scipy.io import FortranFile
 
+from seis.surface.core import _mode_table
 from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 from seis.test.reference.hspec96.core import _model96
@@ -103,7 +103,7 @@ def dispersion(
     velocity_step: float = 5.0,
     workdir: str | os.PathLike | None = None,
     timeout: float | None = 60.0,
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     The phase velocities of srfdis96 alone, as `seis.surface.dispersion()`.
 
@@ -133,19 +133,16 @@ def dispersion(
 
     Returns
     -------
-    xarray.Dataset
-        ``phase_velocity`` (m/s) on ``(mode, period)``.
+    pandas.DataFrame
+        As `seis.surface.dispersion()`, of phase velocities.
     """
     periods = np.asarray(periods, dtype=np.float64)
     args = (velocity_model, periods, wave, n_modes, spherical, (velocity_step, 0.0))
     with working_directory(workdir) as wd:
         _, modes = _modes(wd, *args, False, timeout)
     c = np.where(modes["exists"], 1000.0 * modes["velocity"][:, 0], np.nan)
-    return xr.Dataset(
-        {"phase_velocity": (("mode", "period"), c.reshape(n_modes, -1))},
-        coords={"mode": np.arange(n_modes), "period": periods},
-        attrs={"wave": wave, "spherical": spherical},
-    )
+    out = {"phase_velocity": c.reshape(n_modes, -1)}
+    return _mode_table(out, periods, None, wave=wave, spherical=spherical)
 
 
 def sensitivity(
@@ -159,7 +156,7 @@ def sensitivity(
     period_step: float = 0.005,
     workdir: str | os.PathLike | None = None,
     timeout: float | None = 60.0,
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     What srfdis96 and srfdrr96 or srfdrl96 give for a model, as
     `seis.surface.sensitivity()` (without the derivatives to the density,
@@ -192,7 +189,7 @@ def sensitivity(
 
     Returns
     -------
-    xarray.Dataset
+    pandas.DataFrame
         As `seis.surface.sensitivity()`.
     """
     periods = np.asarray(periods, dtype=np.float64)
@@ -209,13 +206,5 @@ def sensitivity(
     out |= {k: v for k, v in both.items() if "group" in k}
     for of in ("phase", "group"):
         out[f"{of}_velocity"] *= 1000.0
-    dims = ("mode", "period", "depth")
-    return xr.Dataset(
-        {k: (dims[: v.ndim], v) for k, v in out.items()},
-        coords={
-            "mode": np.arange(n_modes),
-            "period": periods,
-            "depth": velocity_model["top"].to_numpy(),
-        },
-        attrs={"wave": wave, "spherical": spherical},
-    )
+    depth = velocity_model["top"].to_numpy()
+    return _mode_table(out, periods, depth, wave=wave, spherical=spherical)

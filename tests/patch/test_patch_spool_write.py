@@ -288,6 +288,93 @@ class TestFolder:
         assert (tmp_path / "out").is_dir()
 
 
+class TestInsideTheArchive:
+    """What is made of a directory's patches is not written into it (#171)."""
+
+    @pytest.fixture
+    def archive(self, tmp_path):
+        folder = tmp_path / "archive"
+        write([trace("A"), trace("A", 1), trace("B")], folder)
+        return folder
+
+    @pytest.mark.parametrize(
+        "made",
+        [
+            lambda spool: spool,
+            lambda spool: spool.select(station="A"),
+            lambda spool: spool[:2],
+            lambda spool: spool.detrend("time"),
+            lambda spool: spool.chunk(time=1),
+            lambda spool: spool.update().set_backend("numpy").load(),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("into", "name"),
+        [
+            ("archive/new", None),
+            ("archive", "new/{index}.mseed"),
+            (".", "archive/new/{index}.mseed"),
+            ("archive/new.mseed", None),
+        ],
+    )
+    def test_refused(self, archive, made, into, name):
+        """By any way there, with both named and nothing written."""
+        spool = made(seis.spool(archive))
+        before = names(archive.parent)
+        with pytest.raises(ValueError, match="opened from") as refused:
+            spool.write(archive.parent / into, "MSEED", name=name)
+        assert str(archive) in str(refused.value)
+        assert str(archive / "new") in str(refused.value) or into == "archive"
+        assert names(archive.parent) == before
+        assert not (archive / "new").exists()
+
+    def test_other_spellings(self, archive, monkeypatch):
+        """A directory opened by a relative path."""
+        monkeypatch.chdir(archive.parent)
+        spool = seis.spool("archive")
+        monkeypatch.chdir(archive)
+        with pytest.raises(ValueError, match="opened from"):
+            spool.write("new", "MSEED")
+
+    def test_links(self, archive):
+        """One into the archive, and one in it to a folder elsewhere, which
+        the index follows."""
+        spool = seis.spool(archive)
+        inside, elsewhere = archive / "inside", archive.parent / "elsewhere"
+        inside.mkdir()
+        elsewhere.mkdir()
+        into, out = archive.parent / "into", archive / "out"
+        try:
+            into.symlink_to(inside, target_is_directory=True)
+            out.symlink_to(elsewhere, target_is_directory=True)
+        except OSError:
+            pytest.skip("no links can be made here")
+        for folder in (into / "new", out / "new"):
+            with pytest.raises(ValueError, match="opened from"):
+                spool.write(folder, "MSEED")
+
+    def test_refused_before_the_patches_are_read(self, archive):
+        def name(patch):
+            raise AssertionError("asked for a name")
+
+        with pytest.raises(ValueError, match="opened from"):
+            seis.spool(archive).write(archive / "new", "MSEED", name=name)
+
+    def test_beside_it(self, archive):
+        """A folder of a name that starts alike, and one above."""
+        spool = seis.spool(archive)
+        for folder in ("archive2", "a/b"):
+            spool.write(archive.parent / folder, "MSEED")
+            assert len(seis.spool(archive.parent / folder)) == 3
+        spool.select(station="B").write(archive.parent / "b.mseed", "MSEED")
+
+    def test_patches_given(self, archive):
+        """An archive is added to with patches that are not of it."""
+        spool = seis.spool(archive)
+        seis.Spool([trace("C")]).write(archive / "new", "MSEED")
+        assert (len(spool), len(spool.update())) == (3, 4)
+
+
 def test_batches_fit_the_memory(monkeypatch):
     """As many as there is room for, and one that has none by itself."""
     sizes = [40, 40, 40, 500, 10, 95, 1]

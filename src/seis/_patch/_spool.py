@@ -360,6 +360,10 @@ class Spool(Processing):
         other `path` is one miniSEED file of every patch, in order, which
         replaces a file that is there once it is complete.
 
+        The patches of a directory, and what is made of them, are not written
+        into that directory: its next `update()` would take the new files for
+        recordings, and `chunk()` would join them with the others.
+
         Parameters
         ----------
         path : str or path
@@ -409,6 +413,7 @@ class Spool(Processing):
         if folder or new:
             _write.write_folder(self, path, writer, name)
         else:
+            _write.outside(self._raw.root, [path])
             self._raw.write(path, writer)
 
     def to_dascore(self):
@@ -595,7 +600,7 @@ def _spool(obj, skipped: list[str]) -> Spool:
     if isinstance(obj, str | os.PathLike):
         path = os.path.expanduser(os.fspath(obj))
         if os.path.isdir(path):
-            return _indexed(_bindings.Spool.open(path))
+            return _indexed(_bindings.Spool.open(os.path.abspath(path)))
         return _read([path])
     for module, names, make in (
         (

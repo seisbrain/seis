@@ -25,12 +25,12 @@ const CONFLICTS: [(&str, Conflict); 3] = [
 const MOVED: f64 = 1.0;
 
 /// What a spool is of, which `update()` goes by.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Of {
     /// Every patch of a directory.
-    Directory,
+    Directory(PathBuf),
     /// What was selected from or made of those.
-    Part,
+    Part(PathBuf),
     /// Files or patches that were given.
     Given,
 }
@@ -47,9 +47,9 @@ impl PySpool {
 
     /// What was made of this spool, on its backend.
     fn made(&self, spool: &Spool) -> PySpool {
-        let of = match self.1 {
+        let of = match &self.1 {
             Of::Given => Of::Given,
-            Of::Directory | Of::Part => Of::Part,
+            Of::Directory(root) | Of::Part(root) => Of::Part(root.clone()),
         };
         PySpool(spool.set_backend(self.on()), of)
     }
@@ -121,7 +121,10 @@ impl PySpool {
     }
 
     fn set_backend(&self, backend: &str) -> PyResult<PySpool> {
-        Ok(PySpool(self.0.set_backend(backend_in(backend)?), self.1))
+        Ok(PySpool(
+            self.0.set_backend(backend_in(backend)?),
+            self.1.clone(),
+        ))
     }
 
     /// A spool of these patches, on the backend of this one.
@@ -151,28 +154,41 @@ impl PySpool {
         Ok(PySpool(spool.set_backend(Backend::Lazy), Of::Given))
     }
 
-    /// The patches of the files under a directory, as its index has them,
-    /// which is made where there is none.
+    /// The patches of the files under a directory (an absolute path), as its
+    /// index has them, which is made where there is none.
     #[staticmethod]
     fn open(py: Python<'_>, directory: PathBuf) -> PyResult<PySpool> {
         size_engine();
+        let root = directory.clone();
         let spool = detach_serial(py, |_| Spool::open(directory)).map_err(raised)?;
-        Ok(PySpool(spool.set_backend(Backend::Lazy), Of::Directory))
+        Ok(PySpool(
+            spool.set_backend(Backend::Lazy),
+            Of::Directory(root),
+        ))
+    }
+
+    /// The directory whose files the patches are of or made of, or None.
+    #[getter]
+    fn root(&self) -> Option<PathBuf> {
+        match &self.1 {
+            Of::Given => None,
+            Of::Directory(root) | Of::Part(root) => Some(root.clone()),
+        }
     }
 
     /// The spool with the index of its directory brought up to date.
     fn update(&self, py: Python<'_>) -> PyResult<PySpool> {
-        let spool = match self.1 {
-            Of::Directory => detach_serial(py, |_| self.0.update()).map_err(raised)?,
+        let spool = match &self.1 {
+            Of::Directory(_) => detach_serial(py, |_| self.0.update()).map_err(raised)?,
             Of::Given => self.0.clone(),
-            Of::Part => {
+            Of::Part(_) => {
                 return Err(value_error(
                     "update: the spool was selected from that of a directory or processed; \
                      update that of the directory and make this one of it again",
                 ));
             }
         };
-        Ok(PySpool(spool, self.1))
+        Ok(PySpool(spool, self.1.clone()))
     }
 
     /// The files of which the spool has no patch, and why, where its index

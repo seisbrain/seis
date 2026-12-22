@@ -136,7 +136,15 @@ def test_bad_input_is_a_value_error(model, table):
 
 
 def test_defaults_are_those_of_the_docstrings():
-    assert surface.DEFAULTS == {"wave": "rayleigh", "n_modes": 1, "spherical": False}
+    assert surface.DEFAULTS == {
+        "wave": "rayleigh",
+        "n_modes": 1,
+        "spherical": False,
+        "vs_uncertainty": None,
+        "smoothing_length": None,
+        "vp_rule": "brocher",
+        "max_iterations": 100,
+    }
     for function in (surface.dispersion, surface.sensitivity):
         sections = doc_sections(inspect.getdoc(function))
         names = [e.split(" : ")[0] for e in parameter_entries(sections)]

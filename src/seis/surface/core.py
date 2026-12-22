@@ -16,10 +16,20 @@ from seis.core._params import Defaults
 from seis.core.velocity import _layer_table, layered_model
 from seis.surface import _inversion
 
-DEFAULTS = Defaults(_surface.DEFAULTS)
+DEFAULTS = Defaults(
+    {
+        **_surface.DEFAULTS,
+        "vs_uncertainty": None,
+        "smoothing_length": None,
+        "vp_rule": "brocher",
+        "max_iterations": 100,
+    }
+)
 """
 Defaults of the keywords left ``None`` (read-only): ``wave``, ``n_modes``
-and ``spherical``.
+and ``spherical`` of all functions, the others of `invert_dispersion()`. It
+works out those that are None here (``vs_uncertainty`` and
+``smoothing_length``) from the start model and the curves.
 """
 
 LIMITS = MappingProxyType(dict(_surface.LIMITS))
@@ -144,7 +154,7 @@ def dispersion(
     waves.group_velocity.sel(mode=0, period=20.0)
     ```
     """
-    keywords = DEFAULTS.collect(locals())
+    keywords = DEFAULTS.collect(locals(), _surface.DEFAULTS)
     return _compute(_surface.dispersion, velocity_model, periods, keywords)
 
 
@@ -224,7 +234,7 @@ def sensitivity(
     (s.dphase_dvs * 0.01 * model.vs).sum("depth")
     ```
     """
-    keywords = DEFAULTS.collect(locals())
+    keywords = DEFAULTS.collect(locals(), _surface.DEFAULTS)
     return _compute(_surface.sensitivity, velocity_model, periods, keywords)
 
 
@@ -349,11 +359,11 @@ def invert_dispersion(
         smoothing_length = (data["velocity"] * data["period"]).max() / 40.0
     if not 0 < smoothing_length < np.inf:
         raise ValueError("smoothing_length: must be finite and positive")
-    max_iterations = 100 if max_iterations is None else max_iterations
+    max_iterations = DEFAULTS.value("max_iterations", max_iterations)
     whole = isinstance(max_iterations, int | np.integer) and max_iterations is not True
     if not whole or max_iterations < 1:
         raise ValueError("max_iterations: must be a whole number of at least 1")
-    vp_rule = "brocher" if vp_rule is None else vp_rule
+    vp_rule = DEFAULTS.value("vp_rule", vp_rule)
     if vp_rule not in ("brocher", "fixed"):
         raise ValueError(f"vp_rule: must be 'brocher' or 'fixed', not {vp_rule!r}")
     spherical = DEFAULTS.value("spherical", spherical)

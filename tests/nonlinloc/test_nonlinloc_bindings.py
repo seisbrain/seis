@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from nll_helpers import SEARCH, Draws, is_mapped, pick_arrays, small_grids
 from seis._seis import common as _common
@@ -777,8 +777,21 @@ def check_grids(case, seed: int, outcomes: Counter) -> None:
     assert np.all((q >= 0) & (q <= 10))
 
 
+#: A station on the grid's bottom edge (10 m), which in km rounds to just
+#: below it.
+EDGE_CASE = (
+    None,
+    np.array([[-1.0, 2.0, 0.0, 2.0 / 1.75, 0.0, 2700.0, 0.0]]),
+    [2, 3, 12],
+    1.0,
+    np.array([[0.0, 0.0, 10.0]]),
+    "2D",
+)
+
+
 @settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(grid_inputs(), st.integers(0, 2**31))
+@example(EDGE_CASE, 0)
 def test_fuzz_grids(case, seed):
     check_grids(case, seed, Counter())
 

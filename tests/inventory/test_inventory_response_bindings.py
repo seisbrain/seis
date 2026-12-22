@@ -76,7 +76,7 @@ def remove(xs, cols=None, index=None, delta=None, **kw) -> list:
 
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_samples_reach_rust_without_copies(dtype, monkeypatch):
-    """Those of a patch, as they are in it."""
+    """Rust is given those of a patch as they are in it (and borrows them)."""
     seen, removed = [], _response._removed
 
     def noted(removal, first, rows):

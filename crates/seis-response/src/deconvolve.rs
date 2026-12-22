@@ -493,9 +493,9 @@ impl Removal {
         let process = std::process::id();
         if made.0 != process {
             let own = Shared::new(made.1.spectra.len(), &self.grids);
-            let inherited = std::mem::replace(&mut *made, (process, Arc::new(own)));
-            // (a thread of the parent may have been changing it)
-            std::mem::forget(inherited);
+            // (what was inherited goes, unless a thread of the parent was using
+            // it: that thread's own Arc then stays for good)
+            *made = (process, Arc::new(own));
         }
         Arc::clone(&made.1)
     }
@@ -987,6 +987,11 @@ mod tests {
         let r = Removal::new(&responses, &trace, &RemoveOptions::default()).unwrap();
         let mut once = data(100, 1);
         r.process(&r.shared(), 0, &mut once);
+        // What no thread is using is not kept beside the child's own.
+        let idle = Arc::downgrade(&r.shared());
+        lock(&r.shared).0 += 1;
+        drop(r.shared());
+        assert!(idle.upgrade().is_none());
         let parent = r.shared();
         let _spectrum = lock(&parent.spectra[0].0);
         let _transforms = lock(&parent.ffts);

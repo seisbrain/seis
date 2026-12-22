@@ -92,7 +92,7 @@ Writing over an existing zarr store raises `FileExistsError`: remove it first.
 
 ## Read and write velocity models
 
-A table of layers (`depth` of each layer's top in m below sea level, `vp` and `vs` in m/s) is a 1D model; NetCDF and zarr hold 1D or 3D models:
+A table of layers (`depth` of each layer's top in m below sea level, `vp` and `vs` in m/s, optionally `density` in kg/m³, `qp` and `qs`) is a 1D model; NetCDF and zarr hold 1D or 3D models:
 
 ```{python}
 from seis.core import velocity

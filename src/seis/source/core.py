@@ -1483,7 +1483,8 @@ def fit_spectra(
         Spectra of `spectra()` (in any order of its dims ``spectrum`` and
         ``frequency``); its combined spectra are fitted.
     density : float, optional
-        Density at the source and the stations (kg/m³, default 2500).
+        Density at the source and the stations (kg/m³, default 2500); one in
+        ``velocity_model`` is not used.
     free_surface : float, optional
         Free-surface amplification (default 2).
     p_radiation, s_radiation : float, optional

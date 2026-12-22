@@ -235,7 +235,8 @@ def read_velocity_model(
     content):
 
     - ``csv``, ``parquet``: a table of layers (one row per layer, ``depth``
-      of its top in m, ``vp`` and ``vs`` in m/s), 1D.
+      of its top in m, ``vp`` and ``vs`` in m/s, optionally ``density`` in
+      kg/m³, ``qp`` and ``qs``), 1D.
     - ``netcdf``, ``zarr``: whatever model the file holds: a 1D model, read
       and checked, or a 3D one opened lazily (values load when first used;
       the variables, dimensions and projection are checked on reading, the
@@ -268,7 +269,8 @@ def read_velocity_model(
       1D. Their velocities are linear between points: gradients are refused
       unless ``gradient_step=`` (m) is given, which cuts them into layers
       that thin (each at its mean velocity); fluid layers (an ocean, a core)
-      are refused. `seis.taup` takes the files themselves, whole.
+      are refused, and density and Q are dropped. `seis.taup` takes the
+      files themselves, whole.
 
     Parameters
     ----------

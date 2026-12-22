@@ -15,6 +15,8 @@ from seis._seis.common import _data_address
 from shared import Draws, run_fuzz, run_with_threads, slow
 
 from seis import greens
+from seis import io as sio
+from seis.core.velocity import layered_model
 from seis.greens import hspec96
 from seis.test import assert_runs_on_seis_pool
 from seis.warnings import WavenumberCapWarning
@@ -167,6 +169,32 @@ def test_inf_parameters_are_kept_as_text_and_default_duration():
     # (the default duration adds the lead, a fraction of the longest one)
     want += hspec96.LEAD_FRACTION * want
     assert store.blocks()[0].shape[-1] == round(want * 4.0) + 1
+
+
+@pytest.mark.parametrize("name", ["top.csv", "depth.csv", "model.nc"])
+def test_a_model_file(tmp_path, name):
+    kw = dict(source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0)
+    kw |= dict(duration=8.0, components=["ZDD"])
+    m, path = crust(), tmp_path / name
+    if name == "model.nc":
+        columns = {c: m[c] for c in m.columns if c != "top"}
+        sio.write_velocity_model(layered_model(m["top"], **columns), path)
+    else:
+        m.rename(columns={"top": path.stem}).to_csv(path, index=False)
+    got, want = hspec96.compute(path, **kw), hspec96.compute(m, **kw)
+    assert got.store_id == want.store_id
+    xr.testing.assert_identical(got.blocks()[0], want.blocks()[0])
+
+
+def test_a_model_file_without_density(tmp_path):
+    crust().drop(columns=["density"]).to_csv(tmp_path / "m.csv", index=False)
+    with pytest.raises(ValueError, match="it has no density"):
+        hspec96.compute(
+            tmp_path / "m.csv",
+            source_depths=[8000.0],
+            distances=[1e4],
+            sampling_rate=4.0,
+        )
 
 
 def test_model_forms():

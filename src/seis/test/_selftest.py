@@ -359,6 +359,22 @@ def _check_dvv(data: _Data) -> str:
     return f"stretching: {len(out)} dv/v values, error {error:.0e}"
 
 
+def _check_slopes(data: _Data) -> str:
+    import seis
+    import seis.waveform as wf
+
+    truth = 2e-4  # (s/m: 5 km/s)
+    distance, time = np.arange(20) * 10.0, np.arange(400) * 1e-3
+    phase = 2.0 * np.pi * 30.0 * (time - truth * distance[:, None])
+    patch = seis.Patch.from_timeseries(
+        np.sin(phase), start="2024-01-01", step=1e-3, distance=distance
+    )
+    slopes, _ = wf.local_slopes(patch, -5e-4, 5e-4, distance=80.0, time=0.05)
+    error = float(np.nanmax(np.abs(slopes.data - truth)))
+    _expect(error < 5e-6, f"slopes off by {error:.1e} s/m, not 5e-6")
+    return f"{np.isfinite(slopes.data).sum()} local slopes, error {error:.0e} s/m"
+
+
 def _check_io(data: _Data) -> str:
     import seis.io as sio
     from seis import core
@@ -945,6 +961,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("cross-correlation dt", _check_correlation),
     ("trim_to and cluster", _check_cluster),
     ("dv/v", _check_dvv),
+    ("local slopes", _check_slopes),
     ("seis.io round trips", _check_io),
     ("STA/LTA and Baer picks", _check_classic),
     ("FilterPicker", _check_filterpicker),

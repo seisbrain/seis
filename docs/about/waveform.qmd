@@ -10,6 +10,8 @@ Patches and spools have the names and the semantics of DASCore (<https://github.
 
 The velocity-change (dv/v) measurements are coda wave interferometry [@snieder2002]: stretching [@lobkis2003; @sensschonfelder2006] with the error of @weaver2011, the moving-window cross-spectrum [@poupinet1984; @clarke2011] as in MSNoise [@lecocq2014], windowed cross-correlation, and dynamic time warping [@hale2013; @mikesell2015]. SeisDvv.jl (Tim Clements, with SeisNoise.jl) is the reference implementation; @mikesell2015 and @yuan2021 compare the methods.
 
+Local slopes on dense arrays are a scan of the semblance of @neidell1971.
+
 ## Method
 
 The equations below are those the Rust code computes. $\Delta t$ is the sample interval (s) and $f_s = 1/\Delta t$ the sampling rate (Hz). The removal of instrument responses is described in [About instrument responses](inventory.qmd#method).
@@ -153,6 +155,31 @@ $$
 where $e$ is the alignment error (where $i + \ell$ falls outside the lag window, $e(i, \ell)$ is that of the nearest $i$ for which it does not), $d$ the accumulated distance, $i - b$ is replaced by 0 near the start, and $\ell \pm 1$ are held at $\pm L$. The path is backtracked from $\hat\ell_{n-1} = \arg\min_\ell d(n - 1, \ell)$ at the window's last sample [@mikesell2015, eq. 9], taking at each step the term of the minimum (a change of shift holds for $b$ samples); the shifts $s_i = \hat\ell_i \Delta t$ (s, positive when the current waveform arrives later) are fitted by least squares, $s_i = a + b' t_i$, and $\mathrm{d}v/v = -b'$; with `side="both"` each side has its own path and both are fitted together. @mikesell2015 [eq. 7] write the error with the traces exchanged, $(u(t) - u_0(t + \tau))^2$ for the current $u$ and the reference $u_0$; here a positive shift is a later current arrival, as for MWCS and WCC.
 
 Where seis differs from SeisDvv.jl, the reference implementation, is listed in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-dvv/PORTING.md).
+
+### Local slopes
+
+`wf.local_slopes` compares the records of the channels around each sample along a range of slopes. With $d$ the samples and $M$ the channels of a window that have a sample, the semblance of the slope $p$ (s/m) at the channel at $x$ (m) and the time $t$ (s) is [@neidell1971]:
+
+$$
+S(p) = \frac{\sum_{\tau} \big(\sum_{k} d(x + k,\, t + \tau + p k)\big)^2}{\sum_{\tau} M \sum_{k} d(x + k,\, t + \tau + p k)^2},
+$$
+
+where $k$ (m) runs over the channels of the window and $\tau$ (s) over its samples; samples between two are interpolated linearly. $S$ is 1 for records that are the same, and $1/M$ on average for noise that differs from channel to channel. The slopes tried lie so close that the farthest channel of a window moves by one sample at most from one to the next. The result is the top of the parabola through the largest semblance and its two neighbours, or the end of the range where that is the best; the semblance given is that of the best slope tried.
+
+All slopes are compared over the same window, so there is no result (NaN) where the window leaves the start or the end of the record along any of them. Missing samples are left out of $M$ and of the sums. More than half of the channels must have a sample, at more than half of the times of the window: the first and the last channels are measured with the channels to one side.
+
+**Why a scan.** Plane-wave destruction, a filter that predicts each channel from the one before, is the other common way to local slopes. It was compared as `pyseistr` 0.0.4.4.2 has it (`dip2dc`) on two records of cables under open licences: an earthquake of 2021 off Chile (20.4 m, 62.5 Hz, doi:10.5281/zenodo.17422886) and an icequake on the Rutford Ice Stream (10 m, 1,000 Hz, doi:10.5281/zenodo.4778368). Slopes were made from every second channel, and the channels left out predicted from two others along them. The table has the median correlation of the prediction with the record:
+
+| Record | Between channels | No slope | Plane-wave destruction | Scan |
+|---|---|---:|---:|---:|
+| Icequake, 20 to 150 Hz | 50 m apart | 0.08 | 0.69 | 0.71 |
+| | 190 m | 0.01 | 0.14 | 0.67 |
+| Chile, S waves, 1 to 4 Hz | 20 m | 0.85 | 0.81 | 0.79 |
+| | 102 m | 0.04 | 0.18 | 0.33 |
+| | 225 m | 0.06 | 0.05 | 0.23 |
+| Chile, S waves, 2 to 10 Hz | 102 m | -0.07 | 0.06 | 0.09 |
+
+In noise, plane-wave destruction leaned towards a slope of zero (0.14 s/km for the icequake, where the picked arrival has 0.24 and the scan 0.26), and it needs a good first guess where arrivals move by more than half a period from one channel to the next. It took less time than a scan in numpy, and was as good without noise. This is one earthquake and one icequake, with a few settings of each method.
 
 ## How it was made
 
@@ -303,6 +330,10 @@ The dv/v methods were written in Rust from the papers. SeisDvv.jl fixed what the
 
 : dv/v methods {tbl-colwidths="[16,84]"}
 
+### Local slopes of arrivals
+
+The scan is written from the definition of the semblance; there is no original program. The choices (the step of the scan, the parabola, sums that keep no rounding error of loud arrivals) and what they are worth are in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-slopes/PORTING.md) of the crate `seis-slopes`. The tests compare it with a scan written out in numpy and with records of known slopes, which it finds to a fifth of the step of the scan without noise (5e-6 s/m for channels 10 m and samples 1 ms apart).
+
 ## Validation
 
 The processing is compared with ObsPy on the same records, in CI on Linux, macOS and Windows (`tests/patch/test_patch_obspy.py`). Tolerances, relative to the largest sample of ObsPy's result:
@@ -383,6 +414,8 @@ dv/v on 1000 current traces of 4000 samples (200 s at 20 Hz, lags 20 to 180 s), 
 | MWCS | 10 s windows, 5 s apart, 0.5-2 Hz | 4.78 | 0.16 | 0.03 |
 | WCC | 10 s windows, 5 s apart | 2.12 | 0.16 | 0.03 |
 | DTW | shifts up to ±72 samples | 6.26 | 2.86 | 0.41 |
+
+Local slopes: 1000 channels of 1050 samples with 51 slopes and windows of 9 channels take 0.11 s on 16 threads and 0.53 s on one, however long the window in time.
 
 ## Licence and attribution
 

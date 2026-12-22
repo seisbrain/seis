@@ -23,6 +23,7 @@ members = [
   "crates/seis-py",
   "crates/seis-response",
   "crates/seis-satsi",
+  "crates/seis-slopes",
   "crates/seis-source",
   "crates/seis-stationxml",
   "crates/seis-surface",

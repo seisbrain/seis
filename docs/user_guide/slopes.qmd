@@ -1,0 +1,66 @@
+---
+title: "Find local slopes (DAS)"
+---
+
+`wf.local_slopes` measures, at each sample of a DAS recording or another line of closely spaced sensors, the slope of the arrival there: its delay per metre along the array, one over its apparent velocity. Filter the record to the band of the arrivals first.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: a made-up recording of 60 channels, 10 m apart"
+import numpy as np
+
+import seis
+
+rng = np.random.default_rng(1)
+distance, time = np.arange(60) * 10.0, np.arange(1000) * 1e-3
+delay = time - 0.4 - 2.5e-4 * distance[:, None]  # an arrival at 4 km/s
+arrival = (1 - 2 * (np.pi * 40 * delay) ** 2) * np.exp(-((np.pi * 40 * delay) ** 2))
+das = seis.Patch.from_timeseries(
+    arrival + rng.normal(scale=0.2, size=arrival.shape),
+    start="2024-01-01",
+    step=1e-3,
+    distance=distance,
+)
+```
+
+```{python}
+import seis.waveform as wf
+
+slopes, semblance = wf.local_slopes(das, -5e-4, 5e-4, distance=80.0, time=0.02)
+sure = semblance.data > 0.6
+print(f"{sure.mean():.1%} of the samples, median {np.median(slopes.data[sure]):.2e} s/m")
+```
+
+| Argument | Meaning |
+|---|---|
+| `min_slope`, `max_slope` | the range of slopes (s/m), positive for arrivals that come later at larger distances. Take the slowest wave you expect: 2e-3 for 500 m/s |
+| `distance`, `time` | the window around each sample (m, s), or numbers of samples with `samples=True`. Some 9 channels, and one or two periods of the waves |
+
+: {tbl-colwidths="[24,76]"}
+
+Both results are patches like the record (spools for a spool or files), NaN where there is nothing to measure: near its start and end, where most channels of a window are missing (NaN), and in silence. Set dead channels to NaN first: zeros count as records.
+
+## Keep only the slopes that are sure
+
+There is a slope wherever there are samples, in noise too. The semblance says how well the channels agree along it (along the slope of the scan nearest to it), from 0 to 1. On a DAS recording of an earthquake off Chile (1 to 4 Hz, channels 20 m apart), the slopes were measured twice, from the even and from the odd channels, and each odd channel was predicted from even ones along the slopes:
+
+| Semblance | Share of the samples | Median difference of the two slopes (s/km) | Median correlation of prediction and record, 102 m between the channels used |
+|---|---:|---:|---:|
+| below 0.2 | 21 % | 1.00 | 0.04 |
+| 0.2 to 0.3 | 32 % | 0.60 | 0.09 |
+| 0.3 to 0.4 | 24 % | 0.27 | 0.19 |
+| 0.4 to 0.5 | 13 % | 0.15 | 0.34 |
+| 0.5 to 0.7 | 9 % | 0.09 | 0.55 |
+| above 0.7 | 1 % | 0.05 | 0.82 |
+
+: Slopes by their semblance {tbl-colwidths="[16,20,32,32]"}
+
+A low limit is not enough: before the icequake below, 29 % of the noise has scattered slopes with a semblance above 0.3, and 0.4 % with one above 0.5. Start at 0.5, look at the slopes that stay, and raise the limit until those in the noise before the first arrival are gone. The outermost channels have fewer neighbours, so noise there reaches a higher semblance.
+
+![An icequake on a fibre on the Rutford Ice Stream, Antarctica: the record (20 to 150 Hz), and its slopes where the semblance is above 0.3 and above 0.5. Data: Hudson and others (2021), [doi:10.5281/zenodo.4778368](https://doi.org/10.5281/zenodo.4778368), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), filtered and cut.](images/local-slopes-icequake.png)
+
+## Choose the range for steep arrivals
+
+An arrival that moves by more than half a period from one channel to the next (frequency × slope × channel spacing above 0.5) nearly fits a slope that is one over frequency × spacing away too, the better the narrower its band, and noise can then decide between the two. For waves of 40 Hz at channels 10 m apart those are slopes above 1.25e-3 s/m. Keep the range below that, or, where you know the waves are slower, to slopes on one side of it.
+
+How it works, and how it compares with plane-wave destruction: [About waveform processing](../about/waveform.qmd#local-slopes).

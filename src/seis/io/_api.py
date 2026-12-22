@@ -269,7 +269,8 @@ def read_velocity_model(
       1D. Their velocities are linear between points: gradients are refused
       unless ``gradient_step=`` (m) is given, which cuts them into layers
       that thin (each at its mean velocity); fluid layers (an ocean, a core)
-      are refused. `seis.taup` takes the files themselves, whole.
+      are refused, and density and Q are dropped. `seis.taup` takes the
+      files themselves, whole.
 
     Parameters
     ----------

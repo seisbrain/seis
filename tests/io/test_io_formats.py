@@ -99,6 +99,8 @@ def test_a_table_of_layers_may_call_the_depth_top():
     assert got["density"].values.tolist() == [2600.0, 2700.0]
     with pytest.raises(ValueError, match="density must be positive"):
         sio.read_velocity_model(text=text.replace("2700", "0"), format="csv")
+    with pytest.raises(ValueError, match="depth or top, not both"):
+        sio.read_velocity_model(text=text.replace("density", "depth"), format="csv")
 
 
 def test_1d_velocity_models_are_written_as_float64(tmp_path):

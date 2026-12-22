@@ -485,6 +485,7 @@ class TestVelocity:
             (dict(density=[2600.0, np.inf]), "finite"),
             (dict(qp=[np.nan, 100.0]), "finite"),
             (dict(qs=[-np.inf, 100.0]), "qs must be positive"),
+            (dict(density=np.ma.array([2600.0, 2700.0], mask=[0, 1])), "finite"),
         ],
     )
     def test_bad_density_and_quality_factors(self, columns, match):

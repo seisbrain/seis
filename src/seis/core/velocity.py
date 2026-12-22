@@ -45,6 +45,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+from seis.core._arrays import unmasked
 from seis.core.grid import evenly_spaced, geometry, make_grid
 from seis.core.proj import Projection, as_projection
 
@@ -122,12 +123,13 @@ def layered_model(
     float(model.vp.sel(depth=4000.0)), model.attrs["name"]  # (6000.0, 'crust')
     ```
     """
-    given = dict(depth=depth, vp=vp, vs=vs, density=density, qp=qp, qs=qs)
-    arrays = {
-        n: _floats(np.atleast_1d(np.asarray(v)), n).view()
-        for n, v in given.items()
-        if v is not None
-    }
+    given = dict(depth=depth, vp=vp, vs=vs)
+    more = dict(density=density, qp=qp, qs=qs)
+    given |= {n: v for n, v in more.items() if v is not None}
+    arrays = {}
+    for n, v in given.items():
+        v = unmasked(v) if np.ma.isMaskedArray(v) else np.asarray(v)
+        arrays[n] = _floats(np.atleast_1d(v), n).view()
     if any(a.ndim != 1 for a in arrays.values()):
         raise ValueError(f"{', '.join(arrays)} must be one-dimensional")
     for a in arrays.values():
@@ -732,6 +734,14 @@ def require_1d(velocity_model, program: str, alternative: str) -> None:
         raise ValueError(f"{program} supports 1D velocity models only; {alternative}")
 
 
+def _with_depth(layers: pd.DataFrame) -> pd.DataFrame:
+    """A table with a row per layer, their tops as ``depth``: it may call them
+    ``top``, as the tables of `seis.greens` do."""
+    if "top" in layers.columns and "depth" in layers.columns:
+        raise ValueError("the tops of the layers are depth or top, not both")
+    return layers.rename(columns={"top": "depth"})
+
+
 def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:
     """The ``columns`` (float64) of a layered model, for a program that needs
     more than ``vp`` and ``vs``: of a 1D Dataset, of a table with a row per
@@ -750,8 +760,9 @@ def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:
             "velocity_model must be a DataFrame, an xarray.Dataset or a path, not "
             f"{type(model).__name__}"
         )
-    if ("top" if "top" in columns else "depth") not in model.columns:
-        model = model.rename(columns={"depth": "top", "top": "depth"})
+    model = _with_depth(model)
+    if "top" in columns:
+        model = model.rename(columns={"depth": "top"})
     missing = [c for c in columns if c not in model.columns]
     if missing:
         raise ValueError(

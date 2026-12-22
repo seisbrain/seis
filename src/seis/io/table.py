@@ -53,6 +53,7 @@ from seis.core._relative import DT_COLUMNS, check_differential_times
 from seis.core.stations import channel_table
 from seis.core.velocity import (
     _OPTIONAL_LAYER_VARIABLES,
+    _with_depth,
     check_layered_model,
     layered_model,
     require_1d,
@@ -235,8 +236,8 @@ def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
 
 def _to_kind(df: pd.DataFrame, kind: str, name: str):
     """A table read from ``name`` as the shared type of ``kind``."""
-    if kind == "velocity_model" and "depth" not in df.columns:
-        df = df.rename(columns={"top": "depth"})
+    if kind == "velocity_model":
+        df = _with_depth(df)
     missing = [c for c in _REQUIRED[kind] if c not in df.columns]
     if missing:
         raise ValueError(f"{name}: a {kind} table needs columns {missing}")

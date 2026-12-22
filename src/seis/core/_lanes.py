@@ -185,6 +185,7 @@ class Lanes:
         if self._holds(p, first, last):
             return self._blocks[p]
         self._blocks.pop(p, None)  # (before more is read)
+        self._loose.add(p)  # (until its block is there, which may fail)
         self._blocks[p] = first, _rows(self._patch(p), where)
         self._loose.discard(p)
         return self._blocks[p]
@@ -266,6 +267,7 @@ class Lanes:
             for p in set(self.patch[first:last].tolist()) - {next_patch}:
                 self._blocks.pop(p, None)
                 self._computed.pop(p, None)
+                self._loose.discard(p)
             if last >= len(self):
                 return
             first = last
@@ -358,13 +360,14 @@ class Lanes:
         """``count[i]`` samples from sample ``first[i]`` on of lane
         ``lane[i]`` as lanes, in the order of `pieces()`, to read: they stay in
         their patches, so not to make patches of (`like()`, `cut()`)."""
-        order = np.lexsort((self.row[lane], count, first, self.patch[lane]))
-        lane, first, count = lane[order], first[order], count[order]
+        begin = first if self.first is None else self.first[lane] + first
+        order = np.lexsort((self.row[lane], count, begin, self.patch[lane]))
+        lane, first, begin, count = (x[order] for x in (lane, first, begin, count))
         out = self.take(lane)
         ends = {"start": first, "end": first + count - 1}
         times = {k: self.times(at, lane).astype(np.int64) for k, at in ends.items()}
-        vars(out).update(times, npts=count, first=first)
-        out._columns = (*self._columns, "first")
+        vars(out).update(times, npts=count, first=begin)
+        out._columns = tuple(dict.fromkeys((*self._columns, "first")))
         return out
 
     def _piece(self, whole: Patch, pieces: list[Piece]) -> Patch:

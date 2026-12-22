@@ -144,7 +144,7 @@ def test_fuzz_never_crashes(call):
     st.sampled_from([50.0, 100.0]),
 )
 def test_fuzz_streams(offsets, rate):
-    """Streams of one or more traces, empty ones included: a Dataset back
+    """Streams of one or more traces, empty ones included: clusters back
     or ValueError, and windows of one sample (empty traces left out)."""
     traces = [
         obspy.Trace(
@@ -154,19 +154,19 @@ def test_fuzz_streams(offsets, rate):
         for k, o in enumerate(offsets)
     ]
     try:
-        ds = wf.cluster(obspy.Stream(traces), max_lag=0.05)
+        clusters = wf.cluster(obspy.Stream(traces), max_lag=0.05)
     except ValueError as e:
         assert "sampling rate" in str(e)
         return
-    assert ds.sizes["trace"] == len(traces)
-    assert ds.linkage.shape == (max(len(traces) - 1, 0), 4)
+    assert len(clusters.traces) == len(traces) == len(clusters.pairs.data)
+    assert clusters.linkage.shape == (max(len(traces) - 1, 0), 4)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", MissingWindowWarning)  # empty traces
-        out = wf.trim_to(obspy.Stream(traces), ds, pre=0.0, post=0.0)
+        out = wf.trim_to(obspy.Stream(traces), clusters, pre=0.0, post=0.0)
     # A trace not moved keeps its first sample; one moved, the sample
     # nearest its reference time, if inside.
     kept = iter(out)
-    for tr, shift in zip(traces, ds.time_shift.values, strict=True):
+    for tr, shift in zip(traces, clusters.traces.time_shift.to_numpy(), strict=True):
         ns = round(shift * 1e9)  # (as times hold it: half a sample is one then)
         k = int(np.floor(-ns * tr.stats.sampling_rate / 1e9 + 0.5))
         if 0 <= k < len(tr.data):

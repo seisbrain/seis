@@ -48,6 +48,8 @@ spec = source.spectra(data.catalog, data.waveforms)
 spec
 ```
 
+It is a [patch](patch.qmd) of the signals, by `spectrum` and `frequency`. The coordinates `noise` and `weight` lie along both, and those along `spectrum` say which each is, so a selection cuts all of them: `spec.select(station="S001")` takes the spectra of a station.
+
 ```{python}
 #| code-fold: true
 #| code-summary: "Plot code"
@@ -55,11 +57,12 @@ spec
 import matplotlib.pyplot as plt
 
 fig, ax = plt.subplots(figsize=(6, 3.5), layout="constrained")
-combined = spec.where(spec.combined, drop=True)
-for k in range(combined.sizes["spectrum"]):
-    color = "C0" if combined.event_id.values[k] == data.truth.event_id[0] else "C1"
-    ax.loglog(spec.frequency, combined.signal[k], color=color, lw=1)
-    ax.loglog(spec.frequency, combined.noise[k], color=color, lw=0.5, ls=":")
+combined = spec.select(combined=spec.get_array("combined"))
+frequency = combined.get_array("frequency")
+for event_id, color in zip(data.truth.event_id, ("C0", "C1")):
+    event = combined.select(event_id=event_id)
+    ax.loglog(frequency, event.data.T, color=color, lw=1)
+    ax.loglog(frequency, event.get_array("noise").T, color=color, lw=0.5, ls=":")
 ax.set_xlabel("Frequency (Hz)")
 ax.set_ylabel("Displacement amplitude (m·s)")
 ax.set_title("Mw 2.5 (blue) and 3.5 (orange); noise dotted")
@@ -109,16 +112,17 @@ Options (windows, frequency band, fc and t* bounds, density, spreading, radius c
 ```{python}
 t_min, t_max = source.DEFAULTS["t_star_min"], source.DEFAULTS["t_star_max"]  # or your own
 keys = ["event_id", "network", "station", "location", "channel"]
-combined = spec.where(spec.combined, drop=True)
-fitted = combined.frequency.where(np.isfinite(combined.signal) & (combined.weight > 0.2))
-band = pd.DataFrame({k: combined[k].values for k in keys}).assign(
-    band_low=fitted.min("frequency").values,
-    band_high=fitted.max("frequency").values,
-    weight=list(combined.weight.values),
+combined = spec.select(combined=spec.get_array("combined"))
+frequency, weight = combined.get_array("frequency"), combined.get_array("weight")
+fitted = np.where(np.isfinite(combined.data) & (weight > 0.2), frequency, np.nan)
+band = pd.DataFrame({k: combined.get_array(k).to_pylist() for k in keys}).assign(
+    band_low=np.nanmin(fitted, axis=1),
+    band_high=np.nanmax(fitted, axis=1),
+    weight=list(weight),
 )
 qc = fits[[*keys, "status", "energy_status", "snr", "n_frequencies", "fc", "t_star"]]
 qc = qc.merge(band, on=keys, how="left")
-log_f = np.log10(spec.frequency.values)
+log_f = np.log10(frequency)
 qc["fc_weight"] = [
     np.interp(np.log10(fc), log_f, w) for fc, w in zip(qc.fc, qc.pop("weight"))
 ]

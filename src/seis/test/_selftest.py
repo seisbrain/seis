@@ -293,14 +293,14 @@ def _check_cluster(data: _Data) -> str:
     )
     _expect(len(windows) == len(vertical), f"{len(windows)} of {len(vertical)} cut")
     clusters = wf.cluster(windows, max_lag=0.2)
-    _expect(clusters.sizes["trace"] == len(windows), "a window is missing")
-    n = len(set(clusters["cluster"].values.tolist()))
+    _expect(len(clusters.traces) == len(windows), "a window is missing")
+    n = clusters.traces["cluster"].nunique()
     _expect(n == 1, f"{n} clusters of one waveform shape")
     # lined up, every reference time is the same time after its true P
     true_p = np.array(
         [p.time.ns for event in src.catalog for p in event.picks if p.phase_hint == "P"]
     )
-    reference = clusters["reference_time"].values.astype("datetime64[ns]").astype(int)
+    reference = clusters.traces["reference_time"].to_numpy("datetime64[ns]").astype(int)
     offsets = (reference[:, None] - true_p[None, :]) * 1e-9  # s
     after = offsets[np.arange(len(offsets)), np.abs(offsets).argmin(axis=1)]
     spread = float(after.max() - after.min())

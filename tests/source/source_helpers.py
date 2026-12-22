@@ -5,10 +5,12 @@ from __future__ import annotations
 import warnings
 from functools import cache
 
+import numpy as np
 import pandas as pd
 from obspy import UTCDateTime
 from shared import source_example
 
+import seis
 from seis import source
 from seis.core import tables as T
 
@@ -28,6 +30,30 @@ def dataset():
 def s_spectra():
     d = dataset()
     return source.spectra(d.catalog, d.stream)
+
+
+def labels(spectra: seis.Patch, name: str) -> np.ndarray:
+    """A coordinate of spectra, text as an array of objects."""
+    return np.asarray(spectra.get_array(name))
+
+
+def with_coords(spectra: seis.Patch, **changes) -> seis.Patch:
+    """The spectra with other coordinates, or without one (None)."""
+    on = spectra.coords.dim_map
+    coords = {k: (on[k], c) for k, c in spectra.coords.items()} | changes
+    coords = {k: c for k, c in coords.items() if c is not None}
+    return seis.Patch(spectra.data, coords, spectra.dims, dict(spectra.attrs))
+
+
+def assert_same_spectra(got: seis.Patch, want: seis.Patch) -> None:
+    """The same samples, labels and attrs, NaN where the other is NaN, but for
+    the ``spectrum``, the place among the spectra a selection was taken of."""
+    for name in ("phase", "data_units"):
+        assert got.attrs[name] == want.attrs[name]
+    assert got.dims == want.dims and got.coords.dim_map == want.coords.dim_map
+    np.testing.assert_array_equal(got.data, want.data)
+    for name in set(want.coords) - {"spectrum"}:
+        np.testing.assert_array_equal(labels(got, name), labels(want, name), name)
 
 
 @cache

@@ -289,9 +289,10 @@ clusters = wf.cluster(windows, max_lag=0.2)
 arrived = np.array([at.ns for at in arrival_times], dtype="datetime64[ns]")
 at_picks = np.concatenate([w.get_array("reference_time") for w in windows])
 pick_err = (at_picks - arrived) / np.timedelta64(1, "s")
-reference = (clusters.reference_time.values - arrived) / np.timedelta64(1, "s")
-for c in np.unique(clusters.cluster):
-    k = clusters.cluster.values == c
+traces = clusters.traces
+reference = (traces.reference_time.to_numpy() - arrived) / np.timedelta64(1, "s")
+for c in traces.cluster.unique():
+    k = traces.cluster == c
     print(f"cluster {c}: arrivals spread {(pick_err[k] - pick_err[k].mean()).std() * 1e3:.0f} ms "
           f"from the picks, {(reference[k] - reference[k].mean()).std() * 1e3:.2f} ms "
           "from the reference times")

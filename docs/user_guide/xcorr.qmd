@@ -221,25 +221,25 @@ Each window says where it was cut in its coordinates: `reference_time` (the pick
 ```{python}
 filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
 clusters = wf.cluster(wf.trim_to(filtered, picks, pre=2.0, post=6.0), max_lag=0.2)
-print(clusters[["cluster", "time_shift", "stack_cc"]].to_dataframe().head(3))
+clusters.traces[["seed_id", "cluster", "time_shift", "stack_cc"]].head(3)
 ```
 
-`cluster` numbers the groups of similar waveforms: groups whose correlation stays below `min_cc` (0.5) are not lined up with each other. `stack_cc` is a waveform's correlation with the others of its group, lined up; a low one flags one that does not belong. The result is an `xarray.Dataset`, with each pair's `cc` and `lag` and the dendrogram as a SciPy linkage matrix:
+`cluster` numbers the groups of similar waveforms: groups whose correlation stays below `min_cc` (0.5) are not lined up with each other. `stack_cc` is a waveform's correlation with the others of its group, lined up; a low one flags one that does not belong. Beside the table `traces`, the result has `pairs`, a [patch](patch.qmd) of each pair's correlation with its `lag` as a coordinate, and `linkage`, the dendrogram as a SciPy linkage matrix:
 
 ```{python}
 import matplotlib.pyplot as plt
 from scipy.cluster.hierarchy import dendrogram
 
 fig, ax = plt.subplots(figsize=(6, 3), layout="constrained")
-dendrogram(clusters.linkage.values, labels=list(picks.event_id),
-           color_threshold=1 - clusters.attrs["min_cc"], ax=ax)
+dendrogram(clusters.linkage, labels=list(picks.event_id),
+           color_threshold=1 - clusters.pairs.attrs["min_cc"], ax=ax)
 ax.set_ylabel("1 - cc")
 plt.show()
 ```
 
 ### Cut lined-up windows
 
-With a clustering, each waveform's reference time is its pick less its shift (`clusters.reference_time = origin - time_shift`, the origin being the pick the window was cut at, or the start time of a record not cut by `trim_to`), so a cluster's windows hold the same part of the waveform. The clustering here is of filtered windows and the new windows are cut from unfiltered ones, which works as long as they are the same records, with the same start times:
+With a clustering, each waveform's reference time is its pick less its shift (`reference_time = origin - time_shift` in `clusters.traces`, the origin being the pick the window was cut at, or the start time of a record not cut by `trim_to`), so a cluster's windows hold the same part of the waveform. The clustering here is of filtered windows and the new windows are cut from unfiltered ones, which works as long as they are the same records, with the same start times:
 
 ```{python}
 lined_up = wf.trim_to(windows, clusters, pre=0.5, post=1.5)
@@ -257,14 +257,14 @@ for ax, spool, title in ((axes[0], windows, "At the picks"),
                          (axes[1], lined_up, "Lined up")):
     for k, window in enumerate(spool):
         x = window.data[0]
-        color = f"C{int(clusters.cluster[k])}"
+        color = f"C{clusters.traces.cluster[k]}"
         ax.plot(from_reference(window), x / abs(x).max() - k, lw=0.8, color=color)
     ax.set(xlim=(-0.5, 1.5), title=title, xlabel="Time from the reference (s)")
 axes[0].set_yticks([])
 plt.show()
 ```
 
-Windows hold whole samples: each starts at the sample nearest the reference time less `pre` (within half a sample; `offset` is the difference), with `floor((pre + post) * sampling_rate + 0.5) + 1` samples. For the lags between samples, use `clusters.time_shift` (and each pair's `lag`), or `wf.correlation_differential_times` for the differential times of pick pairs.
+Windows hold whole samples: each starts at the sample nearest the reference time less `pre` (within half a sample; `offset` is the difference), with `floor((pre + post) * sampling_rate + 0.5) + 1` samples. For the lags between samples, use the `time_shift` of each trace (and each pair's `lag`), or `wf.correlation_differential_times` for the differential times of pick pairs.
 
 | Keyword | Default | Use |
 |---|---|---|

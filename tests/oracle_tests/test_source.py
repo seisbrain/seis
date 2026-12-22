@@ -86,19 +86,23 @@ def window_data(event: int = 0):
     (noise ending 1 s before the P pick)."""
     d = dataset()
     spec = source.spectra(d.catalog, d.stream)
-    rows = (spec.station == "S003").values & ~spec.combined.values
-    rows &= spec.event_id.values == d.truth.event_id[event]
-    k = int(np.flatnonzero(rows)[1])  # HHN
+    spec = spec.select(combined=~spec.get_array("combined"))
+    spec = spec.select(
+        station="S003",
+        event_id=d.truth.event_id[event],
+        channel="HHN",
+    )
+    [pick], [signal_start], [noise_start] = (
+        spec.get_array(name) for name in ("pick_time", "signal_start", "noise_start")
+    )
     tr = next(
         t
-        for t in d.stream.select(station="S003", channel=str(spec.channel.values[k]))
-        if t.stats.starttime.ns
-        <= spec.pick_time.values[k].astype(np.int64)
-        <= t.stats.endtime.ns
+        for t in d.stream.select(station="S003", channel="HHN")
+        if t.stats.starttime.ns <= pick.astype(np.int64) <= t.stats.endtime.ns
     )
     start = np.datetime64(tr.stats.starttime.ns, "ns")
-    first = round((spec.signal_start.values[k] - start) / np.timedelta64(10, "ms"))
-    noise = round((spec.noise_start.values[k] - start) / np.timedelta64(10, "ms"))
+    first = round((signal_start - start) / np.timedelta64(10, "ms"))
+    noise = round((noise_start - start) / np.timedelta64(10, "ms"))
     return np.ascontiguousarray(tr.data, dtype=np.float64), first, noise
 
 

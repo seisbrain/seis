@@ -235,6 +235,7 @@ reference:
         - waveform.trim_to
         - waveform.rotate
         - waveform.cluster
+        - waveform.Clusters
         - waveform.cluster_arrays
         - waveform.stretching
         - waveform.stretching_arrays

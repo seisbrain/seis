@@ -17,8 +17,8 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
+from seis._patch import Patch, get_coord
 from seis._seis import common
 from seis._seis import source as _src
 from seis.citations import cite
@@ -1056,7 +1056,7 @@ def spectra(
     motion=None,
     clip_samples=None,
     **kwargs,
-) -> xr.Dataset:
+) -> Patch:
     """
     Signal and noise displacement spectra of the picked phase at every
     station, as SourceSpec computes them.
@@ -1115,17 +1115,20 @@ def spectra(
 
     Returns
     -------
-    xarray.Dataset
-        ``signal``, ``noise`` (displacement amplitude, m·s) and ``weight``
-        (SourceSpec's noise weighting, 0 to 1) on dims ``(spectrum,
-        frequency)``, NaN outside a spectrum's band; coordinates
-        ``frequency`` (Hz), and per spectrum ``event_id``, ``network``,
-        ``station``, ``location``, ``channel``, ``combined``, ``snr``
-        (mean spectral signal-to-noise ratio), ``n_samples``,
-        ``pick_time`` and the window bounds ``signal_start``,
-        ``signal_end``, ``noise_start``, ``noise_end`` (``datetime64[ns]``,
-        UTC); ``attrs``
-        ``phase``. Windows without a spectrum are left out with a
+    Patch
+        The signal's displacement amplitude (m·s) with the dimensions
+        ``spectrum`` (its number) and ``frequency`` (Hz), NaN outside a
+        spectrum's band. The coordinates ``noise`` (m·s) and ``weight``
+        (SourceSpec's noise weighting, 0 to 1) lie along both dimensions:
+        ``spec.get_array("noise")`` is an array like ``spec.data``. Along
+        ``spectrum`` are ``event_id``, ``network``, ``station``,
+        ``location``, ``channel``, ``combined``, ``snr`` (mean spectral
+        signal-to-noise ratio), ``n_samples``, ``pick_time`` and the window
+        bounds ``signal_start``, ``signal_end``, ``noise_start``,
+        ``noise_end`` (``datetime64[ns]``, UTC). The attr ``phase`` is the
+        phase. ``spec.select(station="S01")`` takes the spectra of a station,
+        ``spec.select(combined=spec.get_array("combined"))`` the combined
+        ones. Windows without a spectrum are left out with a
         `SpectrumSkippedWarning`.
 
     Examples
@@ -1134,7 +1137,7 @@ def spectra(
     >>> from seis import examples
     >>> data = examples.make_source(n_events=1, n_stations=4)
     >>> spec = source.spectra(data.catalog, data.waveforms)
-    >>> int(spec.combined.sum())
+    >>> int(spec.get_array("combined").sum())
     4
     """
     reject_unknown("spectra", kwargs, _REPLACED)
@@ -1175,7 +1178,7 @@ def spectra(
         np.array([r["group"] for r in rows], dtype=np.int64),
         **params,
     )
-    return _spectra_dataset(rows, out, phase)
+    return _spectra_patch(rows, out, phase)
 
 
 def _check_motion(lanes: _lanes.Lanes, used, motion: str | None) -> None:
@@ -1221,8 +1224,8 @@ def _unclipped(rows: list[dict], lanes: _lanes.Lanes, clip: int) -> list[dict]:
     return [dict(r, group=groups[r["group"]]) for r in kept]
 
 
-def _spectra_dataset(rows, out, phase) -> xr.Dataset:
-    """The Dataset of `spectra()` from its rows and the binding's output."""
+def _spectra_patch(rows, out, phase) -> Patch:
+    """The patch of `spectra()` from its rows and the binding's output."""
     first = {}
     for k, r in enumerate(rows):
         first.setdefault(r["group"], k)
@@ -1248,75 +1251,75 @@ def _spectra_dataset(rows, out, phase) -> xr.Dataset:
     )
     meta = [m for m, keep in zip(meta, ok, strict=True) if keep]
 
-    def times(k):
-        return np.array([m["times"][k] for m in meta], dtype=np.int64).view(
-            "datetime64[ns]"
-        )
+    def times(values) -> np.ndarray:
+        return np.array(list(values), dtype=np.int64).view("datetime64[ns]")
 
-    def text(name):
-        return ("spectrum", np.array([m[name] for m in meta], dtype=object).astype(str))
-
-    dims = ("spectrum", "frequency")
-    return xr.Dataset(
+    ends = ("signal_start", "signal_end", "noise_start", "noise_end")
+    per_spectrum = {
+        "spectrum": np.arange(len(meta)),
+        **{k: np.array([m[k] for m in meta], dtype=str) for k in _SPECTRUM_CODES},
+        "combined": np.array([m["combined"] for m in meta], dtype=bool),
+        "snr": out["snr"][ok],
+        "n_samples": out["n_samples"][ok],
+        "pick_time": times(m["pick_time"] for m in meta),
+        **{end: times(m["times"][k] for m in meta) for k, end in enumerate(ends)},
+    }
+    return Patch(
+        out["signal"][ok],
         {
-            "signal": (dims, out["signal"][ok]),
-            "noise": (dims, out["noise"][ok]),
-            "weight": (dims, out["weight"][ok]),
+            "frequency": get_coord(out["frequency"], units="Hz"),
+            "noise": (_SPECTRA_DIMS, get_coord(out["noise"][ok], units="m s")),
+            "weight": (_SPECTRA_DIMS, out["weight"][ok]),
+            **{k: ("spectrum", values) for k, values in per_spectrum.items()},
         },
-        coords={
-            "frequency": out["frequency"],
-            "event_id": text("event_id"),
-            "network": text("network"),
-            "station": text("station"),
-            "location": text("location"),
-            "channel": text("channel"),
-            "combined": ("spectrum", np.array([m["combined"] for m in meta], bool)),
-            "snr": ("spectrum", out["snr"][ok]),
-            "n_samples": ("spectrum", out["n_samples"][ok]),
-            "pick_time": (
-                "spectrum",
-                np.array([m["pick_time"] for m in meta], np.int64).view(
-                    "datetime64[ns]"
-                ),
-            ),
-            "signal_start": ("spectrum", times(0)),
-            "signal_end": ("spectrum", times(1)),
-            "noise_start": ("spectrum", times(2)),
-            "noise_end": ("spectrum", times(3)),
-        },
-        attrs={"phase": phase},
+        _SPECTRA_DIMS,
+        {"phase": phase, "data_units": "m s"},
     )
 
 
 # --------------------------------------------------------------------- fits
 
+#: The dimensions of the patch of `spectra()`, and the codes that name a
+#: spectrum.
+_SPECTRA_DIMS = ("spectrum", "frequency")
+_SPECTRUM_CODES = ("event_id", "network", "station", "location", "channel")
 
-def _fit_rows(spec: xr.Dataset) -> pd.DataFrame:
+
+def _fit_rows(spectra: Patch) -> pd.DataFrame:
     """
-    The combined spectra of a `spectra()` Dataset, as a table, after
-    checking the variables and dimensions the fit reads.
+    The combined spectra of the patch of `spectra()`, as a table, after
+    checking the dimensions and coordinates the fit reads.
     """
-    names = ["event_id", "network", "station", "location", "channel", "snr"]
-    wanted = {
-        **dict.fromkeys(
-            ("signal", "noise", "weight"), frozenset({"spectrum", "frequency"})
-        ),
-        "frequency": frozenset({"frequency"}),
-        **dict.fromkeys([*names, "combined", "pick_time"], frozenset({"spectrum"})),
-    }
-    for name, dims in wanted.items():
-        if name not in spec.variables:
-            raise ValueError(f"spectra must be a Dataset of spectra(); no {name!r}")
-        if set(spec[name].dims) != dims:
+    if not isinstance(spectra, Patch):
+        raise TypeError(
+            "spectra must be the patch that seis.source.spectra() gives, not "
+            f"{type(spectra).__name__}"
+        )
+    if set(spectra.dims) != set(_SPECTRA_DIMS):
+        raise ValueError(
+            "spectra must have the dimensions spectrum and frequency, as "
+            f"seis.source.spectra() gives them, not {list(spectra.dims)}"
+        )
+    labels = (*_SPECTRUM_CODES, "snr", "pick_time")
+    for name in ("noise", "weight", "combined", *labels):
+        dims = _SPECTRA_DIMS if name in ("noise", "weight") else _SPECTRA_DIMS[:1]
+        if set(spectra.coords.dim_map.get(name, ())) != set(dims):
             raise ValueError(
-                f"spectra[{name!r}] must have the dims {sorted(dims)}, "
-                f"not {list(spec[name].dims)}"
+                f"spectra must have the coordinate {name!r} along "
+                f"{' and '.join(dims)}, as seis.source.spectra() gives it"
             )
-    if spec.attrs.get("phase") not in ("P", "S"):
+    if spectra.attrs.get("phase") not in ("P", "S"):
         raise ValueError("spectra must have attrs['phase'], 'P' or 'S'")
-    table = pd.DataFrame({n: spec[n].to_numpy() for n in [*names, "pick_time"]})
+    codes = {
+        k: pd.Series(spectra.get_array(k).to_pylist(), dtype="str")
+        for k in _SPECTRUM_CODES
+    }
+    table = pd.DataFrame({k: codes.get(k, spectra.get_array(k)) for k in labels})
     table["position"] = np.arange(len(table))
-    return table[np.asarray(spec["combined"], dtype=bool)].reset_index(drop=True)
+    # (a patch without spectra does not keep the types of its labels)
+    table["pick_time"] = table["pick_time"].astype("datetime64[ns]")
+    combined = spectra.get_array("combined").astype(bool)
+    return table[combined].reset_index(drop=True)
 
 
 @cite(*_CITE_FIT)
@@ -1473,9 +1476,9 @@ def fit_spectra(
     velocity_model : pandas.DataFrame or path
         1D velocity model (m, m/s): the phase velocities at the source
         and below each station.
-    spectra : xarray.Dataset
-        Spectra of `spectra()` (in any order of its dims ``spectrum`` and
-        ``frequency``); its combined spectra are fitted.
+    spectra : Patch
+        Spectra of `spectra()`, or some of them (a `select()` of the patch);
+        its combined spectra are fitted.
     density : float, optional
         Density at the source and the stations (kg/m³, default 2500); one in
         ``velocity_model`` is not used.
@@ -1630,15 +1633,17 @@ def fit_spectra(
     pick_ns = rows["pick_time"].to_numpy().astype("datetime64[ns]").view(np.int64)
     pos = rows["position"].to_numpy()
 
-    def block(name):
-        values = spectra[name].transpose("spectrum", "frequency").to_numpy()
+    def block(values, dims):
+        values = values if dims == _SPECTRA_DIMS else values.T
         return np.ascontiguousarray(values[pos], dtype=np.float64)
 
     out = _src.fit_spectra(
-        np.ascontiguousarray(spectra["frequency"].to_numpy(), dtype=np.float64),
-        block("signal"),
-        block("noise"),
-        block("weight"),
+        np.ascontiguousarray(spectra.get_array("frequency"), dtype=np.float64),
+        block(spectra.data, spectra.dims),
+        *(
+            block(spectra.get_array(k), spectra.coords.dim_map[k])
+            for k in ("noise", "weight")
+        ),
         geo.distance,
         (pick_ns - geo.origin_ns) / C.NS,
         np.full(n, rho),

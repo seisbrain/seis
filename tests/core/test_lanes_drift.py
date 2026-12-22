@@ -293,10 +293,10 @@ class TestSource:
         want, found = (
             source.spectra(catalog, spool, phase=phase) for spool, catalog in events[1]
         )
-        numbers = [name for name, x in want.items() if x.dtype.kind == "f"]
-        assert numbers
-        for name in numbers:
-            np.testing.assert_allclose(found[name], want[name], rtol=1e-9, err_msg=name)
+        np.testing.assert_allclose(found.data, want.data, rtol=1e-9)
+        for name in ("noise", "weight", "snr"):
+            ours, theirs = (spec.get_array(name) for spec in (found, want))
+            np.testing.assert_allclose(ours, theirs, rtol=1e-9, err_msg=name)
 
     def test_local_magnitudes(self, events):
         inventory, pairs = events
@@ -377,8 +377,8 @@ class TestComponents:
         spool = seis.spool(paths)
         assert len(steps(spool)) == 2
         found = wf.cluster(spool)
-        assert found.attrs["sampling_rate"] == 100.0
-        assert (found["cc"].values > 0.9).all()
+        assert found.pairs.attrs["sampling_rate"] == 100.0
+        assert (found.pairs.data > 0.9).all()
         assert len(wf.trim_to(spool, found, pre=-1.0, post=50.0)) == 4
 
     @pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (2, 1, 0)])
@@ -388,4 +388,4 @@ class TestComponents:
         parts = [stretch(noise(500), 100.0 + 0.0008 * k) for k in order]
         with pytest.raises(ValueError, match="must share one sampling rate"):
             wf.cluster(seis.Spool(parts))
-        assert wf.cluster(seis.Spool(parts[:2])).sizes["trace"] == 2
+        assert len(wf.cluster(seis.Spool(parts[:2])).traces) == 2

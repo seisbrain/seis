@@ -599,7 +599,8 @@ def locate(
         uncertainty follows seis's shared rule
         (`seis.core.select.derived_uncertainty()`): its
         ``time_errors.uncertainty``, else the mean of the lower and upper
-        uncertainties, else the one given. Picks without uncertainty get
+        uncertainties, else the one given, as one standard deviation: one
+        at a confidence level is converted. Picks without uncertainty get
         full weight; picks with an infinite or negative one are left out
         with a `PickSkippedWarning`.
     delays : sequence of (str, str, float), default ()

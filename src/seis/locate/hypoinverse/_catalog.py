@@ -477,7 +477,7 @@ def collect(
             "seconds": epoch_seconds(used["time"].to_numpy()),
             "onset": used["onset"].to_numpy(dtype=object),
             "polarity": used["polarity"].to_numpy(dtype=object),
-            "code": weight_codes(used["derived_uncertainty"], weight_thresholds),
+            "code": weight_codes(used["sigma"], weight_thresholds),
             "station_row": used["station_row"].to_numpy(dtype=np.int64),
             "listed": used["listed"].to_numpy(dtype=np.int64),
         }

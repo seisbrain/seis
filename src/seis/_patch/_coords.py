@@ -333,9 +333,10 @@ def _labels(data):
 def _places(name: str, values, text: bool = False):
     """
     Places along dimension `name` as the bindings take them: int64, float64
-    or times of nanoseconds, the units of numbers, and whether `values` is
-    one and not a list. None for None. With `text`, text that is no time is
-    given as it is, for a dimension whose labels are text.
+    or times of nanoseconds, the units of numbers, whether `values` is one
+    and not a list, and None. None for None. With `text`, text is given as it
+    is, and in place of the last None the times it reads as, if it does: the
+    step tells from the labels of its dimension which are meant.
     """
     units = None
     if values is None:
@@ -355,21 +356,24 @@ def _places(name: str, values, text: bool = False):
     if not isinstance(labels, np.ndarray):
         from seis.core.times import to_datetime64
 
+        given = np.asarray(labels).tolist()
         try:
             labels = to_datetime64(labels)
         except ValueError as e:
             if text:
-                return np.asarray(labels).tolist(), None, alone
+                return given, None, alone, None
             raise ValueError(f"{name}: {e}") from None
+        if text:
+            return given, None, alone, None if np.isnat(labels).any() else labels
     kind = labels.dtype.kind
     if labels.ndim != 1 or kind not in "iufmM":
         raise ValueError(f"{name}: {values!r} is not a list of numbers or times")
     if kind != "i" and not np.isfinite(labels).all():
         raise ValueError(f"{name}: a label is missing or not finite")
     if kind in "mM":  # (their units are their dtype's)
-        return labels, None, alone
+        return labels, None, alone, None
     whole = np.can_cast(labels.dtype, np.int64)
-    return labels.astype(np.int64 if whole else np.float64), units, alone
+    return labels.astype(np.int64 if whole else np.float64), units, alone, None
 
 
 def _named(coords, dims: tuple[str, ...], shape: tuple[int, ...]) -> list:

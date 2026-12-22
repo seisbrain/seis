@@ -150,6 +150,8 @@ fn along(dims: &Bound<'_, PyAny>) -> PyResult<Dims> {
 /// Places along a dimension, as `_places` of `_coords.py` gives them.
 struct Places {
     labels: Labels,
+    /// The times that labels of text are, None where they are none.
+    times: Option<Labels>,
     units: Option<String>,
     /// Whether one was given, not a list.
     alone: bool,
@@ -157,21 +159,24 @@ struct Places {
 
 impl Places {
     /// Those of a numpy array of int64, float64 or times of nanoseconds, or
-    /// a list of text, with their units and whether there is one; None for
-    /// None.
+    /// a list of text, with their units, whether there is one and the times
+    /// that text is; None for None.
     fn of(given: &Bound<'_, PyAny>) -> PyResult<Option<Places>> {
         type Times<'py> = PyReadonlyArray1<'py, Datetime<Nanoseconds>>;
         type Durations<'py> = PyReadonlyArray1<'py, Timedelta<Nanoseconds>>;
         if given.is_none() {
             return Ok(None);
         }
-        let (values, units, alone): (Bound<'_, PyAny>, _, _) = given.extract()?;
+        let read =
+            |held: Times<'_>| Labels::Time(held.as_array().iter().map(|&t| t.into()).collect());
+        let (values, units, alone, times): (Bound<'_, PyAny>, _, _, Option<Times<'_>>) =
+            given.extract()?;
         let labels = if let Ok(held) = values.extract::<PyReadonlyArray1<'_, f64>>() {
             Labels::Float(held.as_array().to_vec())
         } else if let Ok(held) = values.extract::<PyReadonlyArray1<'_, i64>>() {
             Labels::Int(held.as_array().to_vec())
         } else if let Ok(held) = values.extract::<Times<'_>>() {
-            Labels::Time(held.as_array().iter().map(|&t| t.into()).collect())
+            read(held)
         } else if let Ok(held) = values.extract::<Durations<'_>>() {
             Labels::Duration(held.as_array().iter().map(|&t| t.into()).collect())
         } else {
@@ -179,6 +184,7 @@ impl Places {
         };
         Ok(Some(Places {
             labels,
+            times: times.map(read),
             units,
             alone,
         }))
@@ -191,6 +197,9 @@ impl Places {
         let refuse = |why: String| Err(engine::refused(format!("{name}: {why}")));
         let kind = coord.kind();
         let timed = matches!(kind, LabelKind::Time | LabelKind::Duration);
+        if let (Some(times), LabelKind::Time) = (&self.times, kind) {
+            return Ok(times.clone());
+        }
         let numbers: Vec<f64> = match (&self.labels, kind) {
             (_, LabelKind::Text) => return refuse("its labels are text, not numbers".into()),
             (Labels::Text(text), _) => {
@@ -268,6 +277,7 @@ fn correlate_text(
         Some(given) => Sources::Each(match &given.labels {
             labels if samples => labels.clone(),
             Labels::Text(names) => Labels::Int(names.iter().map(place).collect::<Result<_>>()?),
+            Labels::Float(none) if none.is_empty() => Labels::Int(vec![]), // (of any kind)
             _ => given.along(&patch.coordinate(dim)?)?,
         }),
     };

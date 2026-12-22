@@ -35,6 +35,22 @@ class TestTimeseries:
         assert again.get_array("seed_id").to_pylist() == ids
         assert again.get_array("station").to_pylist() == ["A.B%2E"]
 
+    @pytest.mark.parametrize(
+        ("name", "codes"),
+        [
+            ("XX.A%2EB.0.0.HHZ", ("XX", "A.B", "0.0", "HHZ")),
+            ("XX.50%25..HZ", ("XX", "50%", "", "HZ")),
+            ("XX.A.0%25.HHZ", ("XX", "A", "0%25", "HHZ")),  # (as the reader's label)
+            ("...", ("", "", "", "")),
+        ],
+    )
+    def test_ids_of_rare_codes(self, name, codes):
+        """Read back as they are written: the location keeps its dots."""
+        patch = self.make(channel=["IU.ANMO.00.BHZ", name])
+        assert patch.get_array("seed_id").to_pylist() == ["IU.ANMO.00.BHZ", name]
+        names = ("network", "station", "location", "channel")
+        assert tuple(patch.get_array(n).to_pylist()[1] for n in names) == codes
+
     def test_ids_make_the_patch_of_a_file(self):
         """The one of ObsPy's traces, which is the reader's."""
         data = np.arange(20, dtype="i4").reshape(2, 10)

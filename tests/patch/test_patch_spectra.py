@@ -264,6 +264,7 @@ class TestDetection:
         patch = numbered(make_patch())
         out = patch.correlate(time=1704067200.13)
         assert out == patch.correlate(time=START + np.timedelta64(130, "ms"))
+        assert out == patch.correlate(time="2024-01-01T00:00:00.13")
         np.testing.assert_array_equal(
             out.data, patch.correlate(samples=True, time=13).data
         )
@@ -319,6 +320,25 @@ class TestSourcesOfText:
             patch.correlate(samples=True, seed_id=3)
         with pytest.raises(ValueError, match="seed_id: "):
             patch.correlate(samples=True, seed_id=self.IDS[0])
+
+    @pytest.mark.parametrize("given", ["2020", ["NaT", "2019"], []])
+    def test_names_that_read_as_times(self, given):
+        """Names along a dimension of text, one patch or a spool's chain."""
+        names = ["2019", "2020", "NaT"]
+        patch, numbers = self.patches(names)
+        out = patch.correlate(channel=given)
+        at = [names.index(name) for name in np.atleast_1d(given)]
+        sources = np.asarray(out.get_array("source_channel")).tolist()
+        assert sources == [names[k] for k in at]
+        there = numbers.correlate(samples=True, channel=np.array(at, dtype=int))
+        np.testing.assert_array_equal(out.data, there.data)
+        chain = seis.Spool([patch]).detrend("time").correlate(channel=given)
+        assert chain[0] == patch.detrend("time").correlate(channel=given)
+
+    def test_text_along_numbers(self):
+        _, numbers = self.patches()
+        with pytest.raises(ValueError, match=r'channel: \["2019"\] are neither num'):
+            numbers.correlate(channel="2019")
 
     def test_a_label_of_two_channels(self):
         """Refused by its name; all channels and positions stay clear."""

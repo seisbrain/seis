@@ -227,7 +227,7 @@ def _check_patches(data: _Data) -> str:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "day.mseed"
         stream.write(path, "MSEED", encoding="FLOAT64")
-        spool = seis.spool(path).select(seed_channel="EH[NE]")
+        spool = seis.spool(path).select(channel="EH[NE]")
         back = {trace.id: trace for trace in spool.to_obspy()}
     for trace in stream[1:]:
         same = trace.id in back and np.array_equal(back[trace.id].data, trace.data)
@@ -286,7 +286,7 @@ def _check_cluster(data: _Data) -> str:
     import seis.waveform as wf
 
     src = data.source
-    vertical = src.waveforms.select(seed_channel="HHZ")
+    vertical = src.waveforms.select(channel="HHZ")
     late = _late_picks(src.catalog, 0.05)
     windows = wf.trim_to(
         vertical.pass_filter(time=(1.0, 15.0)), late, pre=0.5, post=1.5
@@ -465,6 +465,32 @@ def _check_taup(data: _Data) -> str:
     off = float(np.abs(out["time"] - truth).max())
     _expect(off < 1e-6, f"P and S {off:.1e} s from ObsPy's")
     return f"iasp91 P and S at 30 degrees within {off:.0e} s of ObsPy's"
+
+
+def _check_surface(data: _Data) -> str:
+    from seis import surface
+    from seis.core import velocity
+
+    # Rayleigh's own case: vp = sqrt(3) vs has c = sqrt(2 - 2 / sqrt(3)) vs
+    rock = velocity.layered_model(
+        [0.0], [np.sqrt(3.0) * 3000.0], [3000.0], density=[2700.0]
+    )
+    c = surface.dispersion(rock, [10.0]).phase_velocity.item()
+    off = abs(c / (3000.0 * np.sqrt(2.0 - 2.0 / np.sqrt(3.0))) - 1.0)
+    _expect(off < 1e-9, f"Rayleigh wave of a half-space {off:.1e} off")
+    # a crust's Love waves: mu1 s1 tan(k h s1) = mu2 s2
+    crust = velocity.layered_model(
+        [0.0, 3e4], [6200.0, 8100.0], [3500.0, 4600.0], density=[2700.0, 3300.0]
+    )
+    love = surface.dispersion(crust, [5.0], wave="love", n_modes=3)
+    c = love.phase_velocity.to_numpy()[:, 0]
+    s1, s2 = np.sqrt((c / 3500.0) ** 2 - 1.0), np.sqrt(1.0 - (c / 4600.0) ** 2)
+    k = 2.0 * np.pi / 5.0 / c
+    stress = 2700.0 * 3500.0**2 * s1, 3300.0 * 4600.0**2 * s2
+    off = np.arctan2(stress[1], stress[0]) + np.pi * np.arange(3) - k * 3e4 * s1
+    off = float(np.abs(off).max())
+    _expect(off < 1e-9, f"Love waves of a crust {off:.1e} rad off")
+    return f"Rayleigh and {len(c)} Love modes as their equations have them"
 
 
 def _check_octo(data: _Data) -> str:
@@ -803,6 +829,7 @@ CHECKS: tuple[tuple[str, Callable[[_Data], str]], ...] = (
     ("polarity", _check_polarity),
     ("SeisBench conversions", _check_seisbench),
     ("TauP travel times", _check_taup),
+    ("surface-wave dispersion", _check_surface),
     ("Octo association", _check_octo),
     ("REAL association", _check_real),
     ("Hypoinverse location", _check_hypoinverse),
@@ -888,11 +915,11 @@ def test(*, verbose: bool = True) -> pd.DataFrame:
     differential times, `seis.waveform.trim_to` and
     `seis.waveform.cluster`, dv/v, `seis.io` round trips, the pickers and
     polarities, SeisBench's conversions (skipped without SeisBench), TauP,
-    Octo, REAL, Hypoinverse, NonLinLoc, GrowClust, HypoDD, HASH, ISOLA (on
-    hspec96's Green's functions), SATSI, source spectra and magnitudes, and
-    catalog statistics. The deep-learning pickers are not run, as their
-    weights are downloaded: nothing is downloaded here, and no original
-    program runs.
+    surface-wave dispersion, Octo, REAL, Hypoinverse, NonLinLoc,
+    GrowClust, HypoDD, HASH, ISOLA (on hspec96's Green's functions), SATSI,
+    source spectra and magnitudes, and catalog statistics. The
+    deep-learning pickers are not run, as their weights are downloaded:
+    nothing is downloaded here, and no original program runs.
 
     A failed check does not stop the others and raises nothing: it is
     reported with its error. The full test suite is not installed with

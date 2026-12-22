@@ -25,6 +25,7 @@ ORIGINALS = {
     "octo": (5, ("pyocto",)),
     "real": (3, ("REAL",)),
     "source": (2, ("sourcespec",)),
+    "surface": (3, ("srfdis96", "srfdrr96")),
     "dvv": (2, (SEISDVV,)),
 }
 

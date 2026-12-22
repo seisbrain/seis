@@ -8,7 +8,8 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
-use crate::brent::brentq;
+use seis_core::brent::brentq;
+
 use crate::error::{Result, TaupError, tau_err};
 use crate::model::TauModel;
 use crate::slowness::pymin;

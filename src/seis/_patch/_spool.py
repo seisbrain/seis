@@ -235,11 +235,9 @@ class Spool(Processing):
         some of its channels have another next piece than the others. The
         pieces must have one sampling rate, that which their files state
         (``sample_rate``): where the clock of the digitizer drifts, their
-        steps may differ, as far as the times allow. The numbers of
-        ``channel`` only count the channels of a file, and the joined patch
-        has those of its first part. Patches with one code for several
-        channels, as a cable's, join as a whole where all their channels are
-        the same.
+        steps may differ, as far as the times allow. Patches with one code for
+        several channels, as a cable's, join as a whole where all their
+        channels are the same.
 
         Chunk before processing, so that filters see no seams: patches with a
         processing step that waits are refused.
@@ -276,15 +274,12 @@ class Spool(Processing):
         ------
         ValueError
             If a processing step waits, or if patches that follow one another
-            differ in another attr and `conflict` is ``"raise"``. The parts of
-            one recording can differ in ``mseed_encoding`` or
-            ``mseed_record_length``, where the digitizer's settings were
-            changed.
+            differ in another attr and `conflict` is ``"raise"``.
 
         Examples
         --------
         ```python
-        joined = spool.chunk(time=None, conflict="drop")
+        joined = spool.chunk(time=None)
         hours = spool.chunk(time=3600, overlap=60, keep_partial=True)
         ```
         """
@@ -360,6 +355,10 @@ class Spool(Processing):
         other `path` is one miniSEED file of every patch, in order, which
         replaces a file that is there once it is complete.
 
+        The patches of a directory, and what is made of them, are not written
+        into that directory: its next `update()` would take the new files for
+        recordings, and `chunk()` would join them with the others.
+
         Parameters
         ----------
         path : str or path
@@ -409,6 +408,7 @@ class Spool(Processing):
         if folder or new:
             _write.write_folder(self, path, writer, name)
         else:
+            _write.outside(self._raw.root, [path])
             self._raw.write(path, writer)
 
     def to_dascore(self):
@@ -595,7 +595,7 @@ def _spool(obj, skipped: list[str]) -> Spool:
     if isinstance(obj, str | os.PathLike):
         path = os.path.expanduser(os.fspath(obj))
         if os.path.isdir(path):
-            return _indexed(_bindings.Spool.open(path))
+            return _indexed(_bindings.Spool.open(os.path.abspath(path)))
         return _read([path])
     for module, names, make in (
         (

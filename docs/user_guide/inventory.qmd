@@ -87,7 +87,7 @@ everywhere.groupby("pick")["station"].unique()
 raw = seis.spool(obspy.read())    # ObsPy's example record, a patch for each trace
 out = raw.remove_response(inv, output="VEL", water_level=60)
 for patch in out:
-    print(patch.get_array("seed_channel")[0], f"peak {abs(patch.data).max():.3g}",
+    print(patch.get_array("channel")[0], f"peak {abs(patch.data).max():.3g}",
           patch.attrs["data_units"])
 ```
 
@@ -109,7 +109,7 @@ def has_response(patch):
     """Whether the inventory has a response of the one channel of `patch` at its start."""
     network, station, location, channel = (
         patch.get_array(name)[0].as_py()
-        for name in ("network", "station", "location", "seed_channel")
+        for name in ("network", "station", "location", "channel")
     )
     found = partial.select(network=network, station=station, location=location,
                            channel=channel, time=patch.get_array("time")[0])
@@ -117,7 +117,9 @@ def has_response(patch):
 
 
 # A patch of a file can hold several channels: one patch for each
-single = [patch.select(channel=(k, k)) for patch in raw for k in patch.get_array("channel")]
+single = [
+    patch.select(seed_id=(k, k + 1), samples=True) for patch in raw for k in range(len(patch.data))
+]
 kept = seis.Spool(patch for patch in single if has_response(patch))
 print(f"{len(single) - len(kept)} of {len(single)} records left out")
 out = kept.remove_response(partial, output="VEL", water_level=60)

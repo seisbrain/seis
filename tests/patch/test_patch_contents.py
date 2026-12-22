@@ -269,3 +269,23 @@ def test_no_waveforms():
     for name in ("get_channels", "get_gaps"):
         with pytest.raises(ValueError, match="patch 0: waveforms have time"):
             getattr(seis.Spool([spectrum]), name)()
+
+
+def test_a_station_that_goes_on_alone():
+    """Stations A and B, then B alone: B is whole, though its row changes."""
+    patches = [
+        seis.Patch.from_timeseries(
+            np.arange(first, first + 300.0) + np.array(offsets)[:, None],
+            start=np.datetime64("2026-01-01") + np.timedelta64(10 * first, "ms"),
+            step=0.01,
+            channel=ids,
+        )
+        for ids, offsets, first in [
+            (["XX.A..HHZ", "XX.B..HHZ"], [0, 1000], 0),
+            (["XX.B..HHZ"], [1000], 300),
+        ]
+    ]
+    a, b = seis.spool(patches).chunk(time=None)
+    for patch, name, samples in ((a, "XX.A..HHZ", 300), (b, "XX.B..HHZ", 600)):
+        assert patch.get_array("seed_id").to_pylist() == [name]
+        assert np.array_equal(patch.data[0], np.arange(samples) + 1000 * (patch is b))

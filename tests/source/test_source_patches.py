@@ -99,7 +99,7 @@ class TestSameValues:
         patches = three_rows()
         assert {patch.shape[0] for patch in patches} == {3}
         self.check(name, patches, dataset().stream)
-        turned = [patch.transpose("time", "channel") for patch in patches]
+        turned = [patch.transpose("time", "seed_id") for patch in patches]
         self.check(name, seis.Spool(turned), dataset().stream)
 
     def test_files(self, name, tmp_path):
@@ -114,11 +114,11 @@ class TestSameValues:
 
 
 class TestWoodAnderson:
-    def patch(self, dims=("channel", "time")) -> seis.Patch:
+    def patch(self, dims=("seed_id", "time")) -> seis.Patch:
         patch = three_rows()[0].update_attrs(data_units="m/s", data_type="velocity")
         return patch.transpose(*dims)
 
-    @pytest.mark.parametrize("dims", [("channel", "time"), ("time", "channel")])
+    @pytest.mark.parametrize("dims", [("seed_id", "time"), ("time", "seed_id")])
     def test_patch(self, dims):
         """A patch gives a patch of its channels and times, in metres."""
         patch = self.patch(dims)
@@ -130,7 +130,7 @@ class TestWoodAnderson:
             assert wa.get_coord(name) == patch.get_coord(name)
         want = source.wood_anderson(dataset().stream[:3])
         np.testing.assert_array_equal(
-            wa.transpose("channel", "time").data, [tr.data for tr in want.to_obspy()]
+            wa.transpose("seed_id", "time").data, [tr.data for tr in want.to_obspy()]
         )
 
     def test_clipped_channels(self):
@@ -142,7 +142,7 @@ class TestWoodAnderson:
         one[1] = held[1]
         with pytest.warns(ClippedWarning, match="1 record"):
             wa = source.wood_anderson(with_data(patch, one))
-        assert wa.get_array("seed_channel").to_pylist() == ["HHZ", "HHE"]
+        assert wa.get_array("channel").to_pylist() == ["HHZ", "HHE"]
         np.testing.assert_array_equal(wa.data, source.wood_anderson(patch).data[[0, 2]])
         every = with_data(patch, held)
         with pytest.warns(ClippedWarning, match="3 record"):

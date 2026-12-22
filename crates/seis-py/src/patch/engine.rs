@@ -11,8 +11,8 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 use dasrust::{
-    Coord, CoordManager, EngineError, LabelKind, MAX_INDEX_RUNS, Num, Patch, Ratio, Result, Value,
-    same_coords,
+    Coord, CoordManager, Coordinate, EngineError, LabelKind, MAX_INDEX_RUNS, Num, Patch, Ratio,
+    Result, Value, same_coords,
 };
 use dasrust_core::coords::build;
 use dasrust_core::coords::request::{self, Data, Held, Request};
@@ -312,6 +312,26 @@ pub(super) fn source_id(codes: [String; 4]) -> Option<String> {
         codes: codes.map(Some),
     };
     seed.then(|| mseed::write::source_id(&codes, 3).ok())?
+}
+
+/// The label of a channel by its network, station, location and channel code,
+/// as the readers of miniSEED and SAC give it: `NET.STA.LOC.CHA`.
+pub(super) fn seed_id(codes: &[String; 4]) -> String {
+    mseed::seed_id(codes.each_ref().map(String::as_str))
+}
+
+/// The patch with the coordinate that `of` gives for each of its own.
+pub(super) fn relabelled(
+    patch: &Patch,
+    of: impl Fn(&Coordinate<'_>) -> Result<Coord>,
+) -> Result<Patch> {
+    let mut coords = vec![];
+    for c in patch.coordinates() {
+        let on = (!patch.dims().iter().any(|dim| dim == c.name())).then(|| c.dims().to_vec());
+        coords.push((c.name().to_string(), on, of(&c)?));
+    }
+    let coords = manager(patch.dims().to_vec(), coords)?;
+    Patch::new(patch.data().clone(), coords, patch.attrs().clone())
 }
 
 /// The manager of these coordinates, each on the dimensions named, or a

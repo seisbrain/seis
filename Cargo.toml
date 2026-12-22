@@ -25,6 +25,7 @@ members = [
   "crates/seis-satsi",
   "crates/seis-source",
   "crates/seis-stationxml",
+  "crates/seis-surface",
   "crates/seis-taup",
   "crates/seis-testsupport",
   "crates/seis-waveform",
@@ -40,7 +41,7 @@ license = "GPL-3.0-only"
 rust-version = "1.91"
 
 [workspace.dependencies]
-dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "de8bbeec27f2574bfae94a23b16e81177647c71d", default-features = false, features = ["kernels"] }
+dasrust-core = { git = "https://github.com/DASDAE/dasrust", rev = "d30ef62078bd6a1d8a155de7130265349997c45d", default-features = false, features = ["kernels"] }
 ndarray = "0.17"
 rayon = "1.12"
 thiserror = "2"

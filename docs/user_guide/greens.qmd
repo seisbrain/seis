@@ -54,7 +54,7 @@ spool = greens.seismograms(store, event, stations, quantity="velocity")
 spool[0]
 ```
 
-The result is a `seis.Spool` with a patch per station, its channels the three components ([Work with patches](patch.qmd)). `spool.select(station="FAR", seed_channel="*Z")` takes one channel, and `spool.to_obspy()` gives an ObsPy stream.
+The result is a `seis.Spool` with a patch per station, its channels the three components ([Work with patches](patch.qmd)). `spool.select(station="FAR", channel="*Z")` takes one channel, and `spool.to_obspy()` gives an ObsPy stream.
 
 ```{python}
 #| code-fold: true

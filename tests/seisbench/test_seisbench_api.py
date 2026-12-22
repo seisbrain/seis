@@ -200,7 +200,7 @@ def test_annotations(stream):
     plain[0].stats.channel = "PhaseNet_P"
     cf = seisbench.annotations(plain)
     assert isinstance(cf, seis.Spool)
-    assert cf[0].get_array("seed_channel").to_pylist() == ["PhaseNet_P"]
+    assert cf[0].get_array("channel").to_pylist() == ["PhaseNet_P"]
     with pytest.raises(TypeError, match="obspy Stream"):
         seisbench.annotations(plain[0])
 
@@ -215,7 +215,7 @@ def test_characteristic(fake_seisbench, stream):
     assert given[0].data.flags.writeable
     assert not np.shares_memory(given[0].data, stream[0].data)
     assert isinstance(cf, seis.Spool)
-    assert cf[0].get_array("seed_channel").to_pylist() == ["PhaseNet_P"]
+    assert cf[0].get_array("channel").to_pylist() == ["PhaseNet_P"]
     assert list(seisbench.characteristic(model, stream[0])) == list(cf)
 
 
@@ -235,7 +235,7 @@ def test_characteristic_of_patches(fake_seisbench, stream):
     model.annotate = annotate
     [cf] = seisbench.characteristic(model, seis.spool(stream))
     assert cf.shape == (2, 500)
-    assert cf.get_array("seed_channel").to_pylist() == ["PhaseNet_P", "PhaseNet_S"]
+    assert cf.get_array("channel").to_pylist() == ["PhaseNet_P", "PhaseNet_S"]
     assert cf.get_array("station").to_pylist() == ["A", "A"]
     np.testing.assert_array_equal(cf.data[0], np.linspace(0, 1, 500, dtype="f4"))
     with pytest.raises(TypeError):

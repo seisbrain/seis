@@ -130,7 +130,7 @@ def test_trim_to_picks_cuts_windows_at_true_times():
         late = (w.start.ns - pick.ns) / 1e9 + 1.0
         assert late == pytest.approx(w.offset, abs=1e-9)
         assert w.labels["pick_id"].endswith("/A/HHZ/P")
-        assert w.labels["seed_channel"] == orig.stats.channel
+        assert w.labels["channel"] == orig.stats.channel
     # The input is unchanged.
     for tr, (start, data) in zip(st, before, strict=True):
         assert tr.stats.starttime == start and "window" not in tr.stats
@@ -138,7 +138,7 @@ def test_trim_to_picks_cuts_windows_at_true_times():
         np.testing.assert_array_equal(tr.data, data)
     # The wavelets peak at the picks: 1 s into each window, less the offset.
     for w in out[::3]:
-        assert w.labels["seed_channel"] == "HHZ"
+        assert w.labels["channel"] == "HHZ"
         peak = np.argmax(w.data) / RATE + w.offset
         assert peak == pytest.approx(1.0, abs=0.6 / RATE)
     # The labels choose windows.
@@ -241,7 +241,7 @@ def test_matching_by_seed_id_band_location_and_time():
         "XX.A..EHZ, XX.A..HHZ"
     )
     refs = {
-        tuple(w.labels[c] for c in ("station", "seed_channel", "location")): (
+        tuple(w.labels[c] for c in ("station", "channel", "location")): (
             w.reference_time - t0
         )
         for w in out
@@ -501,7 +501,7 @@ def test_picks_then_cluster_refines_the_reference_times():
         assert abs(w.start - (a - 0.5)) < 0.06
         # They keep what the first cut said, but for the times.
         assert w.labels["cluster"] == 0
-        for name in ("event_id", "pick_id", "seed_channel"):
+        for name in ("event_id", "pick_id", "channel"):
             assert w.labels[name] == at_pick.labels[name]
 
 
@@ -631,7 +631,7 @@ def labelled(stream, name, values):
     patches = []
     for patch, value in zip(seis.spool(stream), values, strict=True):
         coords = {n: (patch.coords.dim_map[n], c) for n, c in patch.coords.items()}
-        coords[name] = (("channel",), value)
+        coords[name] = (("seed_id",), value)
         patches.append(seis.Patch(patch.data, coords, patch.dims, dict(patch.attrs)))
     return patches
 

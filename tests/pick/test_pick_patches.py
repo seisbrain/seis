@@ -76,7 +76,7 @@ class TestSamePicks:
         patch = seis.Patch.from_obspy(st)
         assert patch.shape == (3, 6000)
         self.check(name, st, patch)
-        self.check(name, st, patch.transpose("time", "channel"))
+        self.check(name, st, patch.transpose("time", "seed_id"))
 
     @pytest.mark.parametrize("size", [1, 4_000])
     def test_in_parts(self, name, size, monkeypatch):
@@ -170,14 +170,14 @@ class TestCharacteristic:
     def test_no_samples(self):
         """The channels of a patch without samples stay."""
         three = seis.Patch.from_obspy(network(np.int32)[:3])
-        for patch in (three, three.transpose("time", "channel")):
+        for patch in (three, three.transpose("time", "seed_id")):
             empty = patch.select(time=(0, 0), samples=True)
             none = patch.select(time=("2000-01-01", "2000-01-02"))
             for given in (empty, none):
                 cf = pick.characteristic(given)
                 assert cf.shape == given.shape and 0 in cf.shape
                 assert cf.data.dtype == np.float64
-                codes = cf.get_array("seed_channel").to_pylist()
+                codes = cf.get_array("channel").to_pylist()
                 assert codes == ["HHZ", "HHN", "HHE"]
         time = np.array([], dtype="M8[ns]")
         line = seis.Patch(np.array([], dtype=np.int32), {"time": time}, ("time",))
@@ -278,7 +278,7 @@ def nodes(order, **coords) -> list[seis.Patch]:
     for rows in order:
         data = [np.roll(three_component(4)[c], 200 * node) for node, c in rows]
         time = seis.get_coord(start="2024-01-01", step=1 / RATE, shape=len(data[0]))
-        own = {"seed_channel": (("channel",), ["HH" + "ZNE"[c] for _, c in rows])}
+        own = {"channel": (("channel",), ["HH" + "ZNE"[c] for _, c in rows])}
         own |= {
             k: (("channel",), [v[node] for node, _ in rows]) for k, v in coords.items()
         }

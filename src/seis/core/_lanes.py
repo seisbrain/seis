@@ -81,7 +81,7 @@ class Lanes:
     array with one value per lane; text is ``str``.
     """
 
-    #: The codes (``channel`` is the coordinate ``seed_channel``).
+    #: The codes.
     network: np.ndarray
     station: np.ndarray
     location: np.ndarray
@@ -407,16 +407,22 @@ class Lanes:
     def cut(self, lane: int, first: int, count: int) -> Patch:
         """``count`` samples of a lane from sample ``first`` on, copied, as a
         patch of one channel: its labels are those of the lane along the
-        dimension of the channels (``channel`` in a patch of time alone)."""
+        dimension of the channels. That of a patch of time alone is
+        ``seed_id``, or ``channel`` where it has no codes."""
         patch, row = self._spool[int(self.patch[lane])], int(self.row[lane])
-        (dim,) = [d for d in patch.dims if d != "time"] or ["channel"]
+        codes = [getattr(self, name)[lane] for name in NSLC]
+        (dim,) = [d for d in patch.dims if d != "time"] or [
+            "seed_id" if any(codes) else "channel"
+        ]
         where = {dim: (row, row + 1)} if dim in patch.dims else {}
         part = patch.select(time=(first, first + count), **where, samples=True)
         coords = {n: (part.coords.dim_map[n], c) for n, c in part.coords.items()}
         dims = part.dims
         if dim not in dims:
             dims = (dim, "time")
-            if dim in coords:  # (the code of the one channel)
+            if dim == "seed_id":
+                coords[dim] = (dim,), _bindings.seed_ids([codes])
+            elif dim in coords:  # (the number of the one channel)
                 coords[dim] = ((dim,), np.atleast_1d(coords[dim][1].values).tolist())
         samples = self.samples(lane)[first : first + count].copy()
         data = np.expand_dims(samples, dims.index(dim))
@@ -656,25 +662,26 @@ def _lane_count(patch: Patch) -> int:
 
 
 def _recoded(coords: dict, attrs: dict, codes: dict[str, np.ndarray]) -> dict:
-    """``attrs`` with these channel codes of the lanes of a patch, or
-    ``coords``, changed, where the codes are coordinates."""
+    """``attrs`` with these channel codes of the lanes of a patch, and the ids
+    made of them, or ``coords``, changed, where they are coordinates."""
     channels = codes["channel"].tolist()
-    names = [name for name in ("seed_channel", "channel") if name in coords]
-    name = next((n for n in names if n[0] == "s" or coords[n][1]._raw.is_text), None)
-    if name is None:  # (one code for the patch)
-        attrs = attrs | {
-            "seed_channel" if "seed_channel" in attrs else "channel": channels[0]
-        }
-    else:
-        on = coords[name][0]
-        coords[name] = on, channels if on else channels[0]
-    ids = _bindings.source_ids(list(zip(*codes.values(), strict=True)))
-    if "source_id" in coords:
-        on = coords.pop("source_id")[0]
-        if ids:
-            coords["source_id"] = on, ids if on else ids[0]
-    if attrs.pop("source_id", None) and ids:
-        attrs["source_id"] = ids[0]
+    if "channel" in coords and coords["channel"][1]._raw.is_text:
+        on = coords["channel"][0]
+        coords["channel"] = on, channels if on else channels[0]
+    else:  # (one code for the patch)
+        attrs = attrs | {"channel": channels[0]}
+    rows = list(zip(*codes.values(), strict=True))
+    made = {
+        "seed_id": _bindings.seed_ids(rows),
+        "source_id": _bindings.source_ids(rows),
+    }
+    for name, ids in made.items():
+        if name in coords:
+            on = coords.pop(name)[0]
+            if ids:
+                coords[name] = on, ids if on else ids[0]
+        if attrs.pop(name, None) and ids:
+            attrs[name] = ids[0]
     return attrs
 
 

@@ -1229,7 +1229,6 @@ def test_records_of_a_patch():
     k = np.arange(420, dtype=np.int32)
     step = np.timedelta64(500, "ms")
     labels = {
-        "channel": [0, 1, 2],
         "time": seis.get_coord(
             start=np.datetime64(T0.ns, "ns") - 9 * step - np.timedelta64(200, "ms"),
             step=step,
@@ -1239,7 +1238,7 @@ def test_records_of_a_patch():
             name: ("channel", [code] * 3)
             for name, code in (("network", "XX"), ("station", "A"), ("location", ""))
         },
-        "seed_channel": ("channel", ["HHE", "HHZ", "HHN"]),
+        "channel": ("channel", ["HHE", "HHZ", "HHN"]),
     }
     patch = seis.Patch([k, 1000 + k, 2000 + k], labels, ("channel", "time"))
     missing: list[str] = []
@@ -1265,9 +1264,9 @@ def test_records_of_a_patch():
                 missing,
                 motion=motion,
             )
-    labels["seed_channel"] = ("channel", ["HHE", "HHZ", "HHZ"])
+    labels["channel"] = ("channel", ["HHE", "HHZ", "HHZ"])
     twice = seis.Patch(patch.data, labels, ("channel", "time"))
-    north = patch.select(seed_channel="HHN")
+    north = patch.select(channel="HHN")
     with pytest.raises(ValueError, match=r"codes XX\.A\.\.HHZ"):
         _records([twice, north], STATIONS.iloc[:1], missing)
 

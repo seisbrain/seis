@@ -9,7 +9,7 @@ import numpy as np
 import obspy
 import pytest
 import xarray as xr
-from patch_helpers import START, make_patch
+from patch_helpers import START, make_patch, numbered
 
 import seis
 from seis.warnings import ChannelSkippedWarning
@@ -22,6 +22,34 @@ class TestTimeseries:
         data = np.arange(20.0).reshape(2, 10) if data is None else data
         kwargs = {"start": "2024-01-01", "step": 0.01} | kwargs
         return seis.Patch.from_timeseries(data, **kwargs)
+
+    def test_ids_of_codes_with_a_dot(self):
+        """The label of a channel gives back its codes."""
+        stats = {"network": "XX", "station": "A.B%2E", "channel": "HHZ"}
+        patch = seis.Patch.from_obspy(obspy.Trace(np.arange(8.0), stats))
+        ids = patch.get_array("seed_id").to_pylist()
+        again = seis.Patch.from_timeseries(
+            patch.data, start="2024-01-01", step=1.0, channel=ids
+        )
+        assert ids == ["XX.A%2EB%252E..HHZ"]
+        assert again.get_array("seed_id").to_pylist() == ids
+        assert again.get_array("station").to_pylist() == ["A.B%2E"]
+
+    @pytest.mark.parametrize(
+        ("name", "codes"),
+        [
+            ("XX.A%2EB.0.0.HHZ", ("XX", "A.B", "0.0", "HHZ")),
+            ("XX.50%25..HZ", ("XX", "50%", "", "HZ")),
+            ("XX.A.0%25.HHZ", ("XX", "A", "0%25", "HHZ")),  # (as the reader's label)
+            ("...", ("", "", "", "")),
+        ],
+    )
+    def test_ids_of_rare_codes(self, name, codes):
+        """Read back as they are written: the location keeps its dots."""
+        patch = self.make(channel=["IU.ANMO.00.BHZ", name])
+        assert patch.get_array("seed_id").to_pylist() == ["IU.ANMO.00.BHZ", name]
+        names = ("network", "station", "location", "channel")
+        assert tuple(patch.get_array(n).to_pylist()[1] for n in names) == codes
 
     def test_ids_make_the_patch_of_a_file(self):
         """The one of ObsPy's traces, which is the reader's."""
@@ -70,7 +98,7 @@ class TestTimeseries:
         assert patch.coords.dim_map["station"] == ("distance",)
         coord = seis.get_coord([0.0, 1.0], units="km")
         patch = self.make(distance=coord, channel=self.IDS)
-        assert patch.dims == ("channel", "time")
+        assert patch.dims == ("seed_id", "time")
         assert patch.get_coord("distance").units == "km"
         assert self.make(distance=3.0).dims == ("channel", "time")
         coord = seis.get_coord(start=0, step=Fraction(3, 2), shape=2)
@@ -132,7 +160,7 @@ class TestObsPy:
     def test_round_trip_of_a_stream(self):
         stream = obspy.read()
         spool = seis.Spool.from_obspy(stream)
-        assert [p.dims for p in spool] == [("channel", "time")] * 3
+        assert [p.dims for p in spool] == [("seed_id", "time")] * 3
         for a, b in zip(spool.to_obspy(), stream, strict=True):
             assert type(a) is obspy.Trace
             assert a.id == b.id and a.stats.starttime.ns == b.stats.starttime.ns
@@ -199,9 +227,10 @@ class TestObsPy:
         stream = obspy.read()
         patch = seis.Patch.from_obspy(stream)
         assert patch.shape == (3, 3000)
-        assert patch.get_array("seed_channel").to_pylist() == ["EHZ", "EHN", "EHE"]
+        assert patch.get_array("channel").to_pylist() == ["EHZ", "EHN", "EHE"]
         assert patch.get_array("source_id")[0].as_py() == "FDSN:BW_RJOB__E_H_Z"
-        assert patch.attrs["tag"] == "BW..EHZ"
+        ids = patch.get_array("seed_id").to_pylist()
+        assert ids == [trace.id for trace in stream]
         assert patch.get_coord("time").step_exact == Fraction(1, 100)
         assert seis.Patch.from_obspy(patch.to_obspy()) == patch
 
@@ -345,7 +374,7 @@ class TestXarray:
     def test_round_trip(self):
         patch = make_patch(data_units="m/s", gain=None).transpose()
         array = patch.to_xarray()
-        assert array.dims == ("time", "channel")
+        assert array.dims == ("time", "seed_id")
         assert np.shares_memory(array.values, patch.data)
         assert array.attrs["units"] == "m/s"
         assert "gain" not in array.attrs and "data_units" not in array.attrs
@@ -368,7 +397,7 @@ class TestXarray:
 
     def test_one_channel_of_an_array(self):
         array = seis.Patch.from_obspy(obspy.read()).to_xarray()
-        patch = seis.Patch.from_xarray(array.isel(channel=1))
+        patch = seis.Patch.from_xarray(array.isel(seed_id=1))
         assert patch.dims == ("time",) and patch.attrs["station"] == "RJOB"
         (trace,) = patch.to_obspy()
         assert trace.id == "BW.RJOB..EHN"
@@ -453,7 +482,7 @@ class TestDascore:
             )
 
     def test_the_same_selections(self, dascore):
-        patch = make_patch(stations=("ANMO", "COLA", "ANTO"))
+        patch = numbered(make_patch(stations=("ANMO", "COLA", "ANTO")))
         there = patch.to_dascore()
         for query in (
             {"time": (START + np.timedelta64(101, "ms"), None)},

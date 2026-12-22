@@ -19,7 +19,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
 from obspy import Stream, Trace, UTCDateTime
-from patch_helpers import START, make_patch
+from patch_helpers import START, make_patch, numbered
 
 import seis
 
@@ -114,7 +114,7 @@ class TestData:
 class TestMetadata:
     def test_shape_and_dims(self):
         patch = make_patch(n=10)
-        assert patch.dims == ("channel", "time")
+        assert patch.dims == ("seed_id", "time")
         assert patch.shape == (2, 10)
         assert (patch.ndim, patch.size) == (2, 20)
         assert patch.get_axis("time") == 1
@@ -124,17 +124,17 @@ class TestMetadata:
     def test_coords(self):
         patch = make_patch(n=10)
         assert patch.coords is patch.coords
-        assert list(patch.coords)[:2] == ["channel", "time"]
+        assert list(patch.coords)[:2] == ["seed_id", "time"]
         assert len(patch.coords) == 6 and "station" in patch.coords
         assert patch.coords.dims == patch.dims
-        assert patch.coords.dim_map["station"] == ("channel",)
+        assert patch.coords.dim_map["station"] == ("seed_id",)
         with pytest.raises(KeyError):
             patch.coords["depth"]
         with pytest.raises(TypeError):
             patch.coords["time"] = 1
         with pytest.raises(ValueError, match="depth"):
             patch.get_coord("depth")
-        assert "station (channel) 2: ANMO, COLA" in repr(patch.coords)
+        assert "station (seed_id) 2: ANMO, COLA" in repr(patch.coords)
 
     def test_times(self):
         time = make_patch(n=10).get_array("time")
@@ -187,7 +187,7 @@ class TestMetadata:
         assert "gain" not in patch.attrs
         assert np.shares_memory(new.data, patch.data)
         # A code is a coordinate: an attr beside it would change nothing.
-        with pytest.raises(ValueError, match="station is a coordinate of channel,"):
+        with pytest.raises(ValueError, match="station is a coordinate of seed_id,"):
             patch.update_attrs(station="ABC", gain=2.0)
 
     def test_update(self):
@@ -210,7 +210,7 @@ class TestMetadata:
 
     def test_repr(self):
         text = repr(make_patch())
-        assert text.splitlines()[0] == "<seis.Patch (channel: 2, time: 100) float32>"
+        assert text.splitlines()[0] == "<seis.Patch (seed_id: 2, time: 100) float32>"
         time = "time: 100: 2024-01-01T00:00:00 to 2024-01-01T00:00:00.99, step 0.01 s"
         assert time in text
         assert "tag='IU.00.BHZ'" in text
@@ -343,7 +343,7 @@ class TestSelect:
             patch.select(station=3)
 
     def test_numbers(self):
-        patch = make_patch(stations=tuple("ABCDE"))
+        patch = numbered(make_patch(stations=tuple("ABCDE")))
         assert patch.select(channel=(1, 2.5)).shape == (2, 100)
         assert patch.select(channel=(np.int64(1), np.float32(3))).shape == (3, 100)
 
@@ -359,11 +359,11 @@ class TestSelect:
         patch = make_patch()
         assert patch.select(time=(10, 20), samples=True).shape == (2, 10)
         assert patch.select(time=(-10, None), samples=True).shape == (2, 10)
-        assert patch.select(channel=1, samples=True).shape == (1, 100)
-        assert patch.select(channel=None, samples=True).shape == (2, 100)
+        assert patch.select(seed_id=1, samples=True).shape == (1, 100)
+        assert patch.select(seed_id=None, samples=True).shape == (2, 100)
         with pytest.raises(ValueError, match="samples are an int"):
             patch.select(time="1", samples=True)
-        assert patch.select(channel=7, samples=True).shape == (0, 100)
+        assert patch.select(seed_id=7, samples=True).shape == (0, 100)
         with pytest.raises(ValueError, match="does not fit a 64-bit integer"):
             patch.select(time=(0, 2**63), samples=True)
 
@@ -396,7 +396,7 @@ class TestSelect:
             ({"channel": np.array(["0"])}, TypeError),
             ({"time": np.array([0.0])}, TypeError),
             ({"time": np.array(["2500-01-01"], "datetime64[s]")}, ValueError),
-            ({"station": np.array([1])}, TypeError),
+            ({"station": np.array([1])}, ValueError),
             ({"station": 1}, ValueError),
             ({"samples": True, "time": np.array([True])}, ValueError),
             ({"samples": True, "time": "x"}, ValueError),
@@ -404,12 +404,12 @@ class TestSelect:
     )
     def test_wrong_queries(self, query, error):
         with pytest.raises(error):
-            make_patch().select(**query)
+            numbered(make_patch()).select(**query)
 
     @pytest.mark.parametrize("labels", [[], [1], [0, 1, 1]])
     def test_a_list_of_numbers_is_no_list_of_labels(self, labels):
         with pytest.raises(ValueError, match=r"in an array, np\.array"):
-            make_patch().select(channel=labels)
+            numbered(make_patch()).select(channel=labels)
 
     @pytest.mark.parametrize(
         ("query", "kept"),
@@ -430,7 +430,7 @@ class TestSelect:
     def test_arrays_and_masks(self, query, kept):
         """What an array holds is kept, in the order of the patch; its text is
         no pattern."""
-        patch = make_patch(stations=("A", "B", "C", "D", "*"))
+        patch = numbered(make_patch(stations=("A", "B", "C", "D", "*")))
         for a, b in [(patch, patch.data), (patch.transpose(), patch.data.T)]:
             out = a.select(**query)
             at = out.dims.index("channel")
@@ -456,9 +456,9 @@ class TestSelect:
 class TestTranspose:
     def test_orders(self):
         patch = make_patch()
-        for dims in [("time", "channel"), ("time", ...), ()]:
+        for dims in [("time", "seed_id"), ("time", ...), ()]:
             out = patch.transpose(*dims)
-            assert out.dims == ("time", "channel")
+            assert out.dims == ("time", "seed_id")
             assert np.shares_memory(out.data, patch.data)
             np.testing.assert_array_equal(out.data, patch.data.T)
         with pytest.raises(ValueError):
@@ -632,7 +632,7 @@ class TestCoord:
         time = seis.get_coord(start="2024-01-01", step=0.01, shape=50)
         patch = seis.Patch(np.zeros((3, 50)), {"time": time}, ("channel", "time"))
         why = "channel has no labels: give positions with samples=True"
-        spool = seis.Spool([make_patch(), patch])
+        spool = seis.Spool([numbered(make_patch()), patch])
         for held, values in ((patch, (0, (0, 1), "ANMO")), (spool, (0, "ANMO"))):
             for value in values:
                 with pytest.raises(ValueError, match=why):

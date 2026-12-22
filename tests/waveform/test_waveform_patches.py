@@ -95,7 +95,7 @@ def same(a, b):
             np.testing.assert_array_equal(np.ravel(x.data), np.ravel(y.data))
             own = {"event_id", "pick_id", "cluster"} & set(x.coords)
             assert own and own == {"event_id", "pick_id", "cluster"} & set(y.coords)
-            names = ["time", "reference_time", "offset", "station", "seed_channel"]
+            names = ["time", "reference_time", "offset", "station", "channel"]
             for name in (*names, *own):
                 assert list(x.get_array(name)) == list(y.get_array(name))
 
@@ -147,7 +147,7 @@ def test_a_patch_of_channels(name):
     patch = seis.Patch.from_obspy(st)
     assert patch.shape == (4, 800)
     want = function(st)
-    for given in (patch, patch.transpose("time", "channel"), seis.spool(st)):
+    for given in (patch, patch.transpose("time", "seed_id"), seis.spool(st)):
         same(function(given), want)
 
 
@@ -165,7 +165,7 @@ def test_dvv(method, params):
     [one] = seis.spool(reference)
     line = seis.Patch(one.data[0], {"time": one.get_coord("time")}, ("time",))
     for first in (one, seis.spool(reference), line):
-        for given in (patch, patch.transpose("time", "channel"), seis.spool(current)):
+        for given in (patch, patch.transpose("time", "seed_id"), seis.spool(current)):
             got = function(first, given, **LAGS, **params)
             places = [0, 0, 0] if isinstance(given, seis.Patch) else [0, 1, 2]
             assert got["patch"].tolist() == places
@@ -219,7 +219,7 @@ def test_only_the_lanes_of_picks_are_read(tmp_path):
     )
     spool = seis.spool(paths)
     for path, patch in zip(paths, spool, strict=True):
-        if patch.get_array("seed_channel")[0].as_py() != "HHZ":
+        if patch.get_array("channel")[0].as_py() != "HHZ":
             path.unlink()
     got = wf.correlation_differential_times(
         SOURCE.catalog, spool, max_separation=1e6, channels={"S": ""}
@@ -261,7 +261,7 @@ class TestPatches:
         time = self.patch().get_coord("time")
         line = seis.Patch(self.X, {"time": time}, ("time",), {"station": "A"})
         [w] = wf.trim_to(line, self.PICKS, pre=1.0, post=2.0)
-        assert w.dims == ("channel", "time") and w.shape == (1, 301)
+        assert w.dims == ("seed_id", "time") and w.shape == (1, 301)
         assert str(w.get_array("event_id")[0]) == "e"
         assert w.attrs["station"] == "A"
 
@@ -270,8 +270,8 @@ class TestPatches:
         coords = {"time": self.patch().get_coord("time"), "channel": ((), ["HHZ"])}
         line = seis.Patch(self.X, coords, ("time",), {"station": "A"})
         [w] = wf.trim_to(line, self.PICKS, pre=1.0, post=2.0)
-        assert w.dims == ("channel", "time")
-        assert w.get_array("channel").to_pylist() == ["HHZ"]
+        assert w.dims == ("seed_id", "time")
+        assert w.get_array("seed_id").to_pylist() == [".A..HHZ"]
         assert wf.cluster(w).seed_id.values.tolist() == [".A..HHZ"]
 
     @pytest.mark.parametrize(
@@ -335,7 +335,7 @@ class TestPatches:
         pick = catalog[0].picks[0]
         stats = SOURCE.stream.select(station=pick.waveform_id.station_code)[0].stats
         time = seis.get_coord(start=str(stats.starttime), step=0.01, shape=stats.npts)
-        coords = {"time": time, "seed_channel": (("channel",), ["HHZ", "HHZ"])}
+        coords = {"time": time, "channel": (("channel",), ["HHZ", "HHZ"])}
         attrs = {"network": stats.network, "station": stats.station}
         patch = seis.Patch(np.ones((2, stats.npts)), coords, ("channel", "time"), attrs)
         with pytest.raises(ValueError, match="several channels of a patch"):

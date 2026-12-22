@@ -24,7 +24,7 @@ patch = seis.Patch.from_timeseries(
 patch
 ```
 
-Each row is a channel. Ids of the form `NET.STA.LOC.CHA` become the coordinates `network`, `station`, `location` and `seed_channel`. Other names and numbers label the channels as they are. `coords` takes more coordinates along them: `coords={"station": ["A", "B"], "depth": [10.0, 250.0]}`. A DAS recording takes the `distance` of each channel, in metres:
+Each row is a channel. Ids of the form `NET.STA.LOC.CHA` label the rows along the dimension `seed_id`, as in a patch of a miniSEED file, and their codes become the coordinates `network`, `station`, `location` and `channel`. Other names and numbers label the channels as they are, along a dimension `channel`. `coords` takes more coordinates along them: `coords={"station": ["A", "B"], "depth": [10.0, 250.0]}`. A DAS recording takes the `distance` of each channel, in metres:
 
 ```{python}
 fibre = seis.Patch.from_timeseries(
@@ -36,23 +36,19 @@ fibre
 `seis.Patch` itself takes any dimensions and coordinates:
 
 ```{python}
-n = 6000
-patch = seis.Patch(
-    rng.normal(size=(3, n)).astype("f4"),
+seis.Patch(
+    rng.normal(size=(3, 6000)).astype("f4"),
     coords={
-        "channel": [0, 1, 2],
-        "time": seis.get_coord(start="2024-01-01", step=0.01, shape=n),
-        "network": ("channel", ["IU", "IU", "IU"]),
-        "station": ("channel", ["ANMO", "COLA", "ANTO"]),
-        "seed_channel": ("channel", ["BHZ", "BHZ", "BHZ"]),
+        "distance": seis.get_coord([0.0, 10.0, 25.0], units="m"),
+        "time": seis.get_coord(start="2024-01-01", step=0.01, shape=6000),
+        "depth": ("distance", [1.5, 1.5, 2.0]),
     },
-    dims=("channel", "time"),
+    dims=("distance", "time"),
     attrs={"data_units": "m/s"},
 )
-patch
 ```
 
-Each dimension has a coordinate of its name; other coordinates name the dimension they lie along, as `station` does. `seis.get_coord` keeps evenly spaced labels as their start and exact step, so times do not drift; it also takes the labels themselves (`seis.get_coord([0.0, 10.0, 25.0], units="m")`). The step of times is in seconds: `step=1` is 1 s, where DASCore's `get_coord` takes the integer 1 as 1 ns.
+Each dimension has a coordinate of its name; other coordinates name the dimension they lie along, as `depth` does. `seis.get_coord` keeps evenly spaced labels as their start and exact step, so times do not drift; it also takes the labels themselves, as for `distance` here. The step of times is in seconds: `step=1` is 1 s, where DASCore's `get_coord` takes the integer 1 as 1 ns.
 
 ::: {.callout-important}
 ## A patch reads your array, it does not copy it
@@ -84,7 +80,7 @@ For a patch of each channel, select them one by one by position, which needs no 
 
 ```{python}
 single = seis.Spool(
-    patch.select(channel=(k, k + 1), samples=True) for k in range(len(patch.data))
+    patch.select(seed_id=(k, k + 1), samples=True) for k in range(len(patch.data))
 )
 print(single)
 ```
@@ -98,12 +94,12 @@ patch.select(time=("2024-01-01T00:00:10", "2024-01-01T00:00:20"), station="AN*")
 | To keep | Write |
 |---|---|
 | a range of times or numbers, both ends kept | `time=(t1, t2)`, `distance=(100, None)` |
-| one label, or those a pattern matches | `station="ANMO"`, `station="AN*"` |
+| one label, or those a pattern matches | `seed_id="IU.ANMO.00.BHZ"`, `station="AN*"`, `channel="*Z"` |
 | several labels | `station=["ANMO", "COLA"]` |
-| several numbers, or every label where a condition holds | `channel=np.array([0, 3])`, `distance=d > 50.0` (an array of bools) |
+| several numbers, or every label where a condition holds | `distance=np.array([0.0, 30.0])`, `distance=d > 50.0` (an array of bools) |
 | samples by position, as a Python slice or an array | `time=(0, 100), samples=True` |
 
-Two numbers are always the ends of a range, as a list too: `channel=[3, 7]` keeps channels 3 to 7, not those two, as in DASCore. For those two, give an array: `channel=np.array([3, 7])`. Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "channel")` reorders the dimensions, `patch.update_attrs(data_units="m")` returns a patch with other attrs, and `patch.update(data=x)` one with other samples of the same shape, such as `patch.update(data=np.abs(patch.data))`.
+Two numbers are always the ends of a range, as a list too: `distance=[3, 7]` keeps the channels from 3 to 7 m, not those two, as in DASCore. For those two, give an array: `distance=np.array([3, 7])`. Times are `datetime64`, `datetime`, ObsPy's `UTCDateTime`, text or seconds since 1970. `patch.transpose("time", "seed_id")` reorders the dimensions, `patch.update_attrs(data_units="m")` returns a patch with other attrs, and `patch.update(data=x)` one with other samples of the same shape, such as `patch.update(data=np.abs(patch.data))`.
 
 ## Process
 
@@ -128,7 +124,7 @@ band.attrs["history"]
 | sample at other times or places | `interpolate(time=times)`, `interpolate(distance=[0.0, 5.0, 10.0])` |
 | find the envelope, or the analytic signal | `envelope("time")`, `hilbert("time")` |
 | find onsets | `envelope("time").stalta(time=(0.5, 10.0))` |
-| correlate channels with one another | `correlate(channel=0)`, `correlate(channel=None, normalize=True)` |
+| correlate channels with one another | `correlate(seed_id="IU.ANMO.00.BHZ")`, `correlate(seed_id=None, normalize=True)` (all with all) |
 
 Numbers are in the units of the coordinate: seconds along `time`, and Hz for a band. Give a number its units to use others, as in `pass_filter(time=((0.1, "s"), (1.0, "s")))`, a band of periods. `pass_filter` runs forward and back unless you ask for `zerophase=False`.
 
@@ -168,7 +164,7 @@ velocity
 import seis.waveform as wf
 
 zrt = wf.rotate(velocity, "NE->RT", back_azimuth={"BW.RJOB": 57.1})  # degrees
-zrt.get_array("seed_channel").to_pylist()
+zrt.get_array("channel").to_pylist()
 ```
 
 `seis.core.geo.gps2dist_azimuth()` gives the back azimuth from the coordinates. Channels named 1, 2 and 3, or those of a sensor that is not aligned with north, are turned first, by the orientations in the inventory: `wf.rotate(velocity, "->ZNE", inventory=inv)`. Only the times that all components of a station cover are rotated; what has no partner is left out with a warning.
@@ -200,11 +196,11 @@ joined[0]
 
 A spool has a length, is iterated over and indexed, and `spool.select` takes attrs and coordinates: it leaves patches out, and cuts the others. Files that seis does not read itself open through ObsPy, `seis.spool(obspy.read(path))`, or through DASCore, where it is installed: `seis.spool(dascore.spool(path))`.
 
-The stations of one network in a miniSEED file share a patch for each location and channel code, where their records cover the same times; a station with a gap has patches of its own. Each continuous recording is one row of one patch, as it is one trace in ObsPy: records join where the next one starts within half a sample of where the last one ends. A gap or a longer overlap starts a new patch. Records out of order join in order of time, where ObsPy starts a trace. Where `mseed_encoding` changes within a recording, the patch has no such attr, and `mseed_record_length` is that of the longest record. Records that state different sampling rates do not join in a file, however close the rates; `chunk(time=None)` joins them where the rates are the same to 1 part in 100,000. Where two windows of one recording overlap, each is a patch.
+The stations of one network in a miniSEED file share a patch for each location and channel code, where their records cover the same times; a station with a gap has patches of its own. Each continuous recording is one row of one patch, as it is one trace in ObsPy: records join where the next one starts within half a sample of where the last one ends. A gap or a longer overlap starts a new patch. Records out of order join in order of time, where ObsPy starts a trace. Records that state different sampling rates do not join in a file, however close the rates; `chunk(time=None)` joins them where the rates are the same to 1 part in 100,000. Where two windows of one recording overlap, each is a patch.
 
 The patch has the start of the first record and the step between samples that the file states, as in ObsPy. Where the last record ends more than a fifth of a sample off that step, because the digitizer's clock drifts or was set, the patch has the even step from the start of the first record to the end of the last one. In ObsPy the last labels are off by the drift: 86 ms after a day for a clock 1 ppm off. The drift is spread evenly from the first to the last record, so after a jump, labels in between can be off by part of a sample. `patch.attrs["sample_rate"]` stays the rate that the file states: it is what tells one channel from another, and what filters, windows and pickers go by. Only the times follow the clock.
 
-Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, which moves no time by more than one interval, and keeps samples that overlap once. Pieces of other sample types, such as integers beside floats, stay apart, as do patches of different `tag`, `acquisition_key` or `data_category`. Where the parts differ in an attr, such as `mseed_encoding` or `mseed_record_length`, it stops and names the attr; `conflict="drop"` leaves such attrs out.
+Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts all samples on one even grid, which moves no time by more than one interval, and keeps samples that overlap once. Pieces of other sample types, such as integers beside floats, stay apart, as do patches of different `tag`, `acquisition_key` or `data_category`. Where the parts differ in another attr, it stops and names the attr; `conflict="drop"` leaves such attrs out.
 
 With a length, `chunk` gives patches of that length instead, across the files: `spool.chunk(time=3600, overlap=60)` gives hours, each with the last minute of the one before. They count from the first sample of each stretch without a gap, and the rest at its end is left out, unless `keep_partial=True`.
 
@@ -268,15 +264,16 @@ one = seis.spool(folder / "network.mseed").select(station="ANMO")
 one.write(folder / "anmo.mseed", "MSEED", record_length=512)
 ```
 
-A file holds the samples, the times and the codes of the channels, nothing else of the patch. A sample is written within a hundredth of a sampling interval of its time, or a microsecond where that is more. The times of a clock that drifted are read back within a fifth of a sample (miniSEED 2) or closer (`patch.write(path, "MSEED", 3)`). What the format cannot hold so stops with an error that says so, such as records of a spool that follow one another a tenth of a sample late in one file, unless you round it (`round_times=True`). SAC holds one channel a file: `patch.write("folder", "SAC")` writes one for each channel into a folder that is there, where the next record of a channel replaces it.
+A file holds the samples, the times and the codes of the channels, nothing else of the patch. A patch whose channels only have numbers, such as one of a DAS cable, is refused: give the channels ids first, as `channel` of `seis.Patch.from_timeseries`. A sample is written within a hundredth of a sampling interval of its time, or a microsecond where that is more. The times of a clock that drifted are read back within a fifth of a sample (miniSEED 2) or closer (`patch.write(path, "MSEED", 3)`). What the format cannot hold so stops with an error that says so, such as records of a spool that follow one another a tenth of a sample late in one file, unless you round it (`round_times=True`). SAC holds one channel a file: `patch.write("folder", "SAC")` writes one for each channel into a folder that is there, where the next record of a channel replaces it.
 
-A spool written to a folder has a file for each patch, as in `spool.write("archive", "MSEED")`: a path without an extension is a folder, which is made where it is not there. `spool.write("days.mseed", "MSEED")` is one file of every patch. The patches are written a few at a time, as the memory allows. What cannot be written, as a file that cannot be read, is left out and listed in one warning at the end, and no file is written over.
+A spool written to a folder has a file for each patch, as in `spool.write("archive", "MSEED")`: a path without an extension is a folder, which is made where it is not there. `spool.write("days.mseed", "MSEED")` is one file of every patch. The patches are written a few at a time, as the memory allows. What cannot be written, as a file that cannot be read, is left out and listed in one warning at the end, and no file is written over. What was opened as a directory is not written into that directory, where its next `update()` would take the new files for recordings.
 
 ```{python}
 days = seis.spool(sorted(folder.glob("[ab].mseed"))).detrend("time")
 name = "{station}/{time_min:%Y.%j.%H%M%S}.mseed"
-days.write(folder / "archive", "MSEED", name=name)
-sorted(str(path.relative_to(folder)) for path in folder.glob("archive/*/*"))
+results = Path(tempfile.mkdtemp()) / "archive"  # not in the folder opened above
+days.write(results, "MSEED", name=name)
+sorted(str(path.relative_to(results)) for path in results.glob("*/*"))
 ```
 
 `name` takes the codes, `time_min`, `time_max`, the attrs and the `index` of a patch, or is a function that gets the patch. Without it, names are like `IU.ANMO.00.BHZ__2024-01-01T00-00-00.mseed`.

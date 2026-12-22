@@ -39,7 +39,7 @@ def spool(*lengths) -> seis.Spool:
         ("stft", (), {"time": 0.5}),
         ("hilbert", ("time",), {}),
         ("stalta", (), {"time": (0.1, 1.0)}),
-        ("correlate", (), {"channel": 0}),
+        ("correlate", (), {"seed_id": "IU.COLA.00.BHZ"}),
     ],
 )
 def test_each_patch_is_processed(name, args, kwargs):
@@ -110,7 +110,7 @@ def test_the_patch_refused_is_named():
 def test_a_keyword_that_is_no_dimension():
     """Refused with the dimensions there are; where only some patches lack
     it, the first of them is named."""
-    with pytest.raises(TypeError, match=r"'tiem' .* of the spool \(channel, time\)"):
+    with pytest.raises(TypeError, match=r"'tiem' .* of the spool \(seed_id, time\)"):
         spool(300).pass_filter(tiem=(1.0, 10.0))
     along = seis.Patch(np.zeros(9), {"depth": np.arange(9.0)}, "depth")
     with pytest.raises(ValueError, match=r"^patch 1: "):
@@ -120,7 +120,7 @@ def test_a_keyword_that_is_no_dimension():
 
 def test_nothing_is_selected_from_nothing():
     """A loop goes on where a step found nothing."""
-    for queries in ({"seed_channel": "BHZ"}, {"time": (None, START)}):
+    for queries in ({"channel": "BHZ"}, {"time": (None, START)}):
         assert len(seis.Spool().select(**queries)) == 0
         nothing = spool(300).select(time=(None, START - np.timedelta64(1, "D")))
         assert len(nothing.select(**queries)) == 0
@@ -176,7 +176,5 @@ class TestResponse:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", sw.ResponseWarning)
             out = seis.Spool(patches).remove_response(inventory)
-        units = {
-            p.get_array("seed_channel")[0].as_py(): p.attrs["data_units"] for p in out
-        }
+        units = {p.get_array("channel")[0].as_py(): p.attrs["data_units"] for p in out}
         assert units == {"EHZ": "", "EHN": "m/s", "EHE": "m/s"}

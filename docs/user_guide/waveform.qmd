@@ -14,7 +14,7 @@ raw = examples.make_source(n_events=1, n_stations=4).waveforms  # or seis.spool(
 raw[0]
 ```
 
-`channel` numbers the rows of a patch; the channel code, such as `HHZ`, is the coordinate `seed_channel`, beside `network`, `station` and `location`. (The tables that seis returns, such as picks, call the code `channel`.) The samples are in the units that `data_units` states, here m/s. Downloaded records usually give a patch for each channel, since they seldom start and end at exactly the same times: the steps below work on them in the same way, and [Work with patches](patch.qmd) says how to put them into one.
+Each row of a patch is a channel, labelled along `seed_id` by its id, such as `XX.S000..HHZ`. The codes of the id are the coordinates `network`, `station`, `location` and `channel`, as in the tables that seis returns. The samples are in the units that `data_units` states, here m/s. Downloaded records usually give a patch for each channel, since they seldom start and end at exactly the same times: the steps below work on them in the same way, and [Work with patches](patch.qmd) says how to put them into one.
 
 ## Join records that follow one another
 
@@ -67,7 +67,7 @@ For ground motion from counts, [remove the instrument response](inventory.qmd).
 ## Select channels and times
 
 ```{python}
-vertical = band.select(station="S00[0-2]", seed_channel="*Z")  # text takes patterns
+vertical = band.select(station="S00[0-2]", channel="*Z")  # text takes patterns
 print(len(vertical), vertical[0].shape)
 ```
 
@@ -88,7 +88,7 @@ print([window.shape[1] for window in windows])
 | A stream of ObsPy | A spool of seis |
 |---|---|
 | `st = obspy.read("day.mseed")` | `spool = seis.spool("day.mseed")` |
-| `select(station="ANMO", component="Z")` | `select(station="ANMO", seed_channel="*Z")` |
+| `select(station="ANMO", component="Z")` | `select(station="ANMO", channel="*Z")` |
 | `trim(t1, t2)`, `slice(t1, t2)` | `select(time=(t1, t2))`: the samples from `t1` to `t2`, where ObsPy starts and ends at the samples nearest to them; no padding |
 | `merge()` | `chunk(time=None)`: joins over overlaps, not over gaps |
 | `detrend("linear")`, `detrend("demean")` | `detrend("time")`, `demean("time")` |
@@ -106,7 +106,7 @@ print([window.shape[1] for window in windows])
 | `trigger("recstalta", sta=1, lta=10)` | [`pick.characteristic(spool, "recursive", sta=1.0, lta=10.0)`](pick.qmd#classic-pickers) |
 | `for tr in st` | [go through the channels](patch.qmd#go-through-the-channels) of every patch: a patch can hold several stations |
 | `tr.data`, `tr.times()` | `patch.data`, a row for each channel; `patch.get_array("time")` (dates, not seconds) |
-| `tr.stats.station`, `tr.stats.channel` | `patch.get_array("station")`, `patch.get_array("seed_channel")`, one for each channel |
+| `tr.stats.station`, `tr.stats.channel` | `patch.get_array("station")`, `patch.get_array("channel")`, one for each channel |
 | `tr.stats.sampling_rate` (Hz) | `patch.tr.sampling_rate` |
 | `tr.stats.starttime` | `patch.get_coord("time").min()`, a `datetime64` |
 | `tr.data = x` | `patch = patch.update(data=x)` |

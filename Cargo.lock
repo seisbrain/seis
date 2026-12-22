@@ -365,7 +365,7 @@ dependencies = [
 [[package]]
 name = "dasrust"
 version = "0.0.1"
-source = "git+https://github.com/DASDAE/dasrust?rev=de8bbeec27f2574bfae94a23b16e81177647c71d#de8bbeec27f2574bfae94a23b16e81177647c71d"
+source = "git+https://github.com/DASDAE/dasrust?rev=d30ef62078bd6a1d8a155de7130265349997c45d#d30ef62078bd6a1d8a155de7130265349997c45d"
 dependencies = [
  "arrow-buffer",
  "dasrust-core",
@@ -376,7 +376,7 @@ dependencies = [
 [[package]]
 name = "dasrust-core"
 version = "0.0.1"
-source = "git+https://github.com/DASDAE/dasrust?rev=de8bbeec27f2574bfae94a23b16e81177647c71d#de8bbeec27f2574bfae94a23b16e81177647c71d"
+source = "git+https://github.com/DASDAE/dasrust?rev=d30ef62078bd6a1d8a155de7130265349997c45d#d30ef62078bd6a1d8a155de7130265349997c45d"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -395,6 +395,7 @@ dependencies = [
  "rusqlite",
  "rustc-hash",
  "rustfft",
+ "serde_json",
 ]
 
 [[package]]
@@ -1666,6 +1667,7 @@ dependencies = [
  "seis-satsi",
  "seis-source",
  "seis-stationxml",
+ "seis-surface",
  "seis-taup",
  "seis-waveform",
  "seis-xcorr",
@@ -1769,6 +1771,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-surface"
+version = "0.0.1"
+dependencies = [
+ "approx",
+ "proptest",
+ "rayon",
+ "seis-check",
+ "seis-core",
+ "seis-testsupport",
+]
+
+[[package]]
 name = "seis-taup"
 version = "0.0.1"
 dependencies = [
@@ -1776,6 +1790,7 @@ dependencies = [
  "dasrust-core",
  "proptest",
  "rayon",
+ "seis-core",
  "thiserror",
 ]
 

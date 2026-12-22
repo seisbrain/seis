@@ -288,7 +288,7 @@ inv = obspy.read_inventory()  # ObsPy's example inventory, with these stations
 
 # A patch can hold channels of several stations: make one for each channel.
 single = seis.Spool(
-    patch.select(channel=(k, k + 1), samples=True) for patch in raw for k in range(len(patch.data))
+    patch.select(seed_id=(k, k + 1), samples=True) for patch in raw for k in range(len(patch.data))
 )
 table = source.clipped_traces(single)  # so a row for each patch
 good = seis.Spool(patch for patch, bad in zip(single, table.clipped, strict=True) if not bad)

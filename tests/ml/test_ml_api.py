@@ -140,7 +140,7 @@ def test_eqtransformer_picks_and_characteristic(synthetic, data):
     assert list(picks.columns) == COLUMNS
     cf = model_characteristic(data, "eqtransformer", weights="synthetic")
     for patch in cf:
-        assert sorted(patch.get_array("seed_channel").to_pylist()) == [
+        assert sorted(patch.get_array("channel").to_pylist()) == [
             "EQTransformer_Detection",
             "EQTransformer_P",
             "EQTransformer_S",
@@ -152,7 +152,7 @@ def test_characteristic_patches(synthetic, data):
     assert len(cf) == 4  # 2 stations, 2 records each
     names = {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
     for patch in cf:
-        assert set(patch.get_array("seed_channel").to_pylist()) == names
+        assert set(patch.get_array("channel").to_pylist()) == names
         assert patch.dtype == np.float32 and patch.shape[0] == 3
         assert patch.tr.sampling_rate == 100.0
         np.testing.assert_allclose(patch.data.sum(axis=0), 1, atol=1e-5)  # softmax
@@ -229,7 +229,7 @@ def test_patches_and_files(synthetic, records, tmp_path, model):
             )
         cf = model_characteristic(given, model, **kw)
         assert isinstance(cf, seis.Spool)
-        assert {p.dims for p in cf} == {("channel", "time")}
+        assert {p.dims for p in cf} == {("seed_id", "time")}
         assert {p.shape[0] for p in cf} == {3}
         pairs = (in_order(st.to_obspy(), given) for st in (cf, want))
         for one, two in zip(*pairs, strict=True):
@@ -589,7 +589,7 @@ def test_what_is_read_goes_by_the_stated_rate(switching, rate, step):
             step=np.timedelta64(step, "ns"),
             shape=patch.shape[-1],
         )
-        attrs = {"sample_rate": rate, "tag": patch.attrs["tag"]}
+        attrs = {"sample_rate": rate}
         drifted.append(seis.Patch(patch.data, coords, patch.dims, attrs))
     got = model_pick(seis.Spool(drifted), "phasenet", **kw)
     want = model_pick(st, "phasenet", **kw)
@@ -662,12 +662,12 @@ def test_a_patch_of_components(synthetic, data):
     assert len({(tr.stats.starttime.ns, tr.stats.npts) for tr in st}) == 1
     [want] = model_characteristic(st, "phasenet", weights="synthetic")
     patch = seis.Patch.from_obspy(st)
-    for given in (patch, patch.transpose("time", "channel")):
+    for given in (patch, patch.transpose("time", "seed_id")):
         [cf] = model_characteristic(given, "phasenet", weights="synthetic")
         names = ["PhaseNet_P", "PhaseNet_S", "PhaseNet_N"]
-        assert set(cf.get_array("seed_channel").to_pylist()) == set(names)
+        assert set(cf.get_array("channel").to_pylist()) == set(names)
         np.testing.assert_array_equal(cf.data, want.data)
-        [p] = seis.spool(cf).select(seed_channel="PhaseNet_P")
+        [p] = seis.spool(cf).select(channel="PhaseNet_P")
         assert p.shape == (1, cf.shape[1])
 
 

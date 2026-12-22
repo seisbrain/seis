@@ -1,15 +1,15 @@
 //! Brent's root finder as SciPy's `brentq` computes it (Brent, 1973,
 //! *Algorithms for Minimization Without Derivatives*, ch. 4), so that the
-//! refined ray parameters agree with ObsPy's.
+//! refined ray parameters of `seis-taup` agree with ObsPy's.
 
 /// Relative tolerance SciPy uses by default: four machine epsilons.
-pub(crate) const RTOL: f64 = 4.0 * f64::EPSILON;
+const RTOL: f64 = 4.0 * f64::EPSILON;
 
 /// A root of `f` between `xa` and `xb`, where `f` changes sign, to within
 /// `xtol + RTOL * |x|`, after at most `maxiter` iterations (the last
 /// estimate when it does not converge). `None` when `f(xa)` and `f(xb)`
 /// have the same sign. Errors of `f` end the search.
-pub(crate) fn brentq<E>(
+pub fn brentq<E>(
     mut f: impl FnMut(f64) -> Result<f64, E>,
     xa: f64,
     xb: f64,

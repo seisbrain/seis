@@ -2376,7 +2376,7 @@ def local_magnitudes(
     >>> data = examples.make_source(n_events=1, n_stations=4)
     >>> wa = source.wood_anderson(data.waveforms)
     >>> cat = source.local_magnitudes(data.catalog, data.inventory, wa)
-    >>> cat[0].preferred_magnitude().magnitude_type
+    >>> cat.magnitudes["magnitude_type"].iloc[0]
     'ML'
     """
     reject_unknown("local_magnitudes", kwargs)

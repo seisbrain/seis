@@ -289,11 +289,10 @@ class EventTables:
     --------
     ```python
     import seis.locate.hypoinverse as hypo
-    from seis import core, examples
+    from seis import examples
 
     ex = examples.load()
-    tables = core.to_tables(ex.catalog)
-    located = hypo.locate(tables, ex.inventory, ex.model)  # EventTables too
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model)  # EventTables too
     origins = located.origins.query("preferred")
     print(origins[["event_id", "latitude", "longitude", "depth"]].head(2))
     ```
@@ -409,9 +408,9 @@ class EventTables:
         Edit a table with pandas, then make tables with it:
 
         ```python
-        from seis import core, examples
+        from seis import examples
 
-        tables = core.to_tables(examples.load().catalog)
+        tables = examples.load().catalog
         picks = tables.picks
         picks.loc[picks["phase_hint"] == "S", "uncertainty"] = 0.05
         tables = tables.replace(picks=picks)
@@ -476,9 +475,9 @@ class EventTables:
         Examples
         --------
         ```python
-        from seis import core, examples
+        from seis import examples
 
-        tables = core.to_tables(examples.load().catalog)
+        tables = examples.load().catalog
         deep = tables.origins.query("preferred and depth > 5000")["event_id"]
         tables.select(deep)
         ```
@@ -536,8 +535,9 @@ def concat_tables(tables) -> EventTables:
     ```python
     from seis import core, examples
 
-    cat = examples.load().catalog
-    both = core.concat_tables([cat[:6], core.to_tables(cat[6:])])
+    tables = examples.load().catalog
+    ids = tables.events["event_id"]
+    both = core.concat_tables([tables.select(ids[:6]), tables.select(ids[6:])])
     len(both.events)  # 12
     ```
     """
@@ -1271,7 +1271,7 @@ def to_catalog(obj):
     ```python
     from seis import core, examples
 
-    cat = core.to_catalog(core.to_tables(examples.load().catalog))
+    cat = core.to_catalog(examples.load().catalog)
     event = cat[0]
     first = event.picks[0]
     cat2 = cat.substitute(first, first.replace(time=first.time + 0.05))
@@ -2025,11 +2025,10 @@ def stream_ids(tables: EventTables) -> np.ndarray:
     Examples
     --------
     ```python
-    from seis import core, examples
+    from seis import examples
     from seis.core import tables
 
-    t = core.to_tables(examples.load().catalog)
-    tables.stream_ids(t)[:2]
+    tables.stream_ids(examples.load().catalog)[:2]
     ```
     """
     events, picks = tables.events, tables.picks

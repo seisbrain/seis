@@ -16,11 +16,11 @@ import pytest
 from growclust_helpers import with_arrays
 from obspy import UTCDateTime
 from obspy.core.event import Origin, ResourceIdentifier
+from shared import make_synthetic
 
-from seis import locate
+from seis import Inventory, locate
 from seis.core import to_obspy
 from seis.core.tables import to_tables
-from seis.examples import make_synthetic
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import relocate, relocate_tables
 from seis.warnings import (
@@ -643,6 +643,7 @@ def test_reference_inputs_are_built_independently(dataset):
     inv[0].stations.append(Station("BARE", 40.5, -120.5, 12.0))
     rows = _station_rows(inv)
     pd.testing.assert_frame_equal(rows, station_table(inv))
+    pd.testing.assert_frame_equal(_station_rows(Inventory.from_obspy(inv)), rows)
     assert rows.iloc[-1].tolist() == ["XX", "BARE", 40.5, -120.5, 12.0]
     table = station_table(inv)
     pd.testing.assert_frame_equal(_station_rows(pd.concat([table, table])), table)

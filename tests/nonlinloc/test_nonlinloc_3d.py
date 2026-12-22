@@ -17,7 +17,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from nll_helpers import MODEL, PROJECTION, is_mapped, stations, with_arrays
-from shared import run_with_threads
+from shared import load, run_with_threads
 
 from seis import examples
 from seis.core.grid import geometry, projection_of
@@ -31,11 +31,11 @@ from seis.warnings import GridFailedWarning, PickSkippedWarning
 
 @pytest.fixture(scope="module")
 def ex():
-    return examples.load("synthetic3d")
+    return load("synthetic3d")
 
 
 def fresh():
-    return examples.load("synthetic3d")
+    return load("synthetic3d")
 
 
 def xy(projection, lat, lon):

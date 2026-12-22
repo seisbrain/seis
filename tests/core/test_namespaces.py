@@ -112,9 +112,9 @@ def test_one_public_pick_table():
     conversion, on the canonical event tables: the P and S first arrivals,
     with their phase kind and the arrival's weight."""
     from seis import examples
-    from seis.core import select, tables
+    from seis.core import select
 
-    t = tables.to_tables(examples.load().catalog)
+    t = examples.load().catalog
     picks = select.phase_picks(t)
     assert not hasattr(seis.core, "pick_table")
     assert set(picks["phase"]) == {"P", "S"}

@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from real_helpers import FAST, M_PER_DEGREE, VP, VS, arc, arrays, picks, stations
+from shared import make_synthetic
 
 import seis.associate.real as real
 from seis import core, taup
@@ -17,7 +18,6 @@ from seis.associate.real import core as real_core
 from seis.associate.real import io as rio
 from seis.core.geo import gps2dist_azimuth
 from seis.core.velocity import layered_model
-from seis.examples import make_synthetic
 from seis.warnings import MissingStationWarning, PickSkippedWarning
 
 MODEL = layered_model([0.0], [VP], [VS])

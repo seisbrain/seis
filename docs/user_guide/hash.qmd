@@ -19,10 +19,9 @@ from seis import examples
 ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
 cat = hash.focal_mechanisms(located, ex.inventory, ex.model)
-fm = cat[0].preferred_focal_mechanism()
-p = fm.nodal_planes.nodal_plane_1
-print(f"strike {p.strike:.0f}, dip {p.dip:.0f}, rake {p.rake:.0f}")
-print(fm.comments[0].text)
+fm = cat.focal_mechanisms.query("preferred").iloc[0]
+print(f"strike {fm.strike_1:.0f}, dip {fm.dip_1:.0f}, rake {fm.rake_1:.0f}")
+print(fm.comments[0])
 ```
 
 With 16 P polarities and no S/P ratios, many planes fit: HASH reports the average of the acceptable set, and the fault plane uncertainty in the comment is that set's spread (the RMS angle between its fault planes and the average's), so an average up to about 15° from 30/60/90 (the rotation angles [below](#compare-mechanisms)) is within what the data allow; it is not a bound on the error of each of strike, dip and rake. Compare mechanisms by the rotation angle between them (`source.kagan_angle`), not by strike, dip and rake.
@@ -37,26 +36,21 @@ import matplotlib.pyplot as plt
 import numpy as np
 from obspy.imaging.beachball import beach
 
-event = cat[0]
-picks = {pk.resource_id: pk for pk in event.picks}
-x, y, up = [], [], []
-for arrival in event.preferred_origin().arrivals:
-    pk = picks[arrival.pick_id]
-    if arrival.phase != "P" or pk.polarity not in ("positive", "negative"):
-        continue
-    azimuth, takeoff = arrival.azimuth, arrival.takeoff_angle
-    if takeoff > 90:  # upgoing ray: plot its lower-hemisphere antipode
-        azimuth, takeoff = azimuth + 180, 180 - takeoff
-    r = np.sqrt(2) * np.sin(np.radians(takeoff) / 2)  # equal-area radius
-    x.append(r * np.sin(np.radians(azimuth)))
-    y.append(r * np.cos(np.radians(azimuth)))
-    up.append(pk.polarity == "positive")
-x, y, up = np.array(x), np.array(y), np.array(up)
+picks = cat.picks[["resource_id", "polarity"]].rename(columns={"resource_id": "pick_id"})
+origin = cat.origins.query("preferred").iloc[0]
+rays = cat.arrivals[cat.arrivals["origin_id"] == origin.resource_id].merge(picks)
+rays = rays[(rays["phase"] == "P") & rays["polarity"].isin(["positive", "negative"])]
+up = (rays["polarity"] == "positive").to_numpy()
+upgoing = rays["takeoff_angle"] > 90  # plotted at its lower-hemisphere antipode
+takeoff = rays["takeoff_angle"].where(~upgoing, 180 - rays["takeoff_angle"])
+azimuth = np.radians(rays["azimuth"] + 180 * upgoing).to_numpy()
+r = np.sqrt(2) * np.sin(np.radians(takeoff.to_numpy()) / 2)  # equal-area radius
+x, y = r * np.sin(azimuth), r * np.cos(azimuth)
 
 fig, axes = plt.subplots(1, 2, figsize=(6, 3.2), layout="constrained")
 for ax, (s, d, r), title in [
     (axes[0], (30, 60, 90), "True"),
-    (axes[1], (p.strike, p.dip, p.rake), "HASH"),
+    (axes[1], (fm.strike_1, fm.dip_1, fm.rake_1), "HASH"),
 ]:
     ax.add_collection(
         beach(
@@ -120,17 +114,14 @@ A grade measures how well the acceptable mechanisms agree, not whether a double 
 import warnings
 
 import seis.warnings as sw
-from seis import core
 
-implosion = located.replace(events=[  # every P pick negative
-    e.replace(picks=[p.replace(polarity="negative") if p.phase_hint == "P" else p
-                     for p in e.picks])
-    for e in located
-])
+picks = located.picks
+picks.loc[picks["phase_hint"] == "P", "polarity"] = "negative"
+implosion = located.replace(picks=picks)
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always", sw.PolarityCoverageWarning)
     graded = hash.focal_mechanisms(implosion, ex.inventory, ex.model)
-print(core.to_tables(graded).focal_mechanisms.query("preferred")["quality"].value_counts().to_dict())
+print(graded.focal_mechanisms.query("preferred")["quality"].value_counts().to_dict())
 coverage = [w for w in caught if w.category is sw.PolarityCoverageWarning]
 print(str(coverage[0].message)[:120], "...")
 ```
@@ -143,9 +134,8 @@ For a mining district, check the polarities' signs before trusting a mechanism, 
 
 ```{python}
 from seis import source
-from seis import core
 
-fms = core.to_tables(cat).focal_mechanisms.query("preferred")
+fms = cat.focal_mechanisms.query("preferred")
 source.kagan_angle(fms["strike_1"], fms["dip_1"], fms["rake_1"], 30.0, 60.0, 90.0).round(1)
 ```
 

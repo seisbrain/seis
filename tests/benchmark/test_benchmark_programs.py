@@ -142,7 +142,7 @@ def test_original_side_of_the_reference_programs(monkeypatch, cache, name, entry
     assert len(record.calls) == 2
     args, kwargs = record.calls[0]
     catalog = inputs[0].catalog if hasattr(inputs[0], "catalog") else inputs[0]
-    assert [e.resource_id for e in args[0]] == [e.resource_id for e in catalog]
+    assert args[0].events["event_id"].equals(catalog.events["event_id"])
     if name == "growclust":
         assert kwargs.keys() == {"differential_times", "n_bootstrap"}
         assert kwargs["n_bootstrap"] == mod.BOOTSTRAP[case]
@@ -250,7 +250,7 @@ def test_nonlinloc_searches_the_originals_volume_without_it(monkeypatch, cache):
     monkeypatch.setenv("SEIS_BIN_DIR", str(cache / "empty"))
     mod = program("nonlinloc")
     ds, projection, (shape, origin, spacing) = mod.setup("locate", 3)
-    assert len(ds.catalog) == 3
+    assert len(ds.catalog.events) == 3
     assert spacing == [1000.0, 1000.0, 1000.0]
     assert all(n > 10 for n in shape) and origin[2] < 0
     assert projection.to_string().startswith("aeqd")

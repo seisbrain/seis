@@ -14,6 +14,7 @@ import xarray as xr
 from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import OriginUncertainty, QuantityError
 
+import seis
 from seis.core import to_catalog, to_obspy
 from seis.core._relative import (
     check_differential_times,
@@ -133,6 +134,8 @@ def _station_rows(stations) -> pd.DataFrame:
     which the rewrite uses.
     """
     rows = {}
+    if isinstance(stations, seis.Inventory):
+        stations = stations.to_obspy()
     if isinstance(stations, Inventory):
         for net in stations:
             for sta in net:
@@ -151,7 +154,7 @@ def _station_rows(stations) -> pd.DataFrame:
                 (r.latitude, r.longitude, _number(r.elevation) - depth),
             )
     else:
-        raise TypeError("stations must be an obspy Inventory or a pandas DataFrame")
+        raise TypeError("stations must be an Inventory or a pandas DataFrame")
     return pd.DataFrame(
         [(*key, *map(_number, value)) for key, value in rows.items()],
         columns=["network", "station", "latitude", "longitude", "elevation"],
@@ -205,7 +208,7 @@ def datum_model(velocity_model: xr.Dataset, datum_km: float) -> xr.Dataset:
 def write_inputs(
     workdir,
     catalog: Catalog,
-    stations: Inventory | pd.DataFrame,
+    stations: seis.Inventory | Inventory | pd.DataFrame,
     differential_times: pd.DataFrame,
     velocity_model: xr.Dataset,
 ) -> tuple[dict[str, int], float, float]:
@@ -397,7 +400,7 @@ def control_file(
 
 def relocate(
     catalog: Catalog,
-    stations: Inventory | pd.DataFrame,
+    stations: seis.Inventory | Inventory | pd.DataFrame,
     velocity_model: xr.Dataset,
     *,
     differential_times: pd.DataFrame,

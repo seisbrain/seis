@@ -8,10 +8,10 @@ import pandas as pd
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from shared import make_synthetic
 
 import seis.io as sio
 from seis.core import EventTables, to_tables
-from seis.examples import make_synthetic
 from seis.io._ids import event_numbers, integer_ids
 from seis.locate.hypodd import io as hio
 

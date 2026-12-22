@@ -22,7 +22,6 @@ import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.test as stest
 import seis.waveform as wf
-from seis import core
 from seis.exceptions import _SelfTestFailed, _SelfTestSkipped
 from seis.test import _selftest
 
@@ -194,7 +193,7 @@ def test_relocations_start_300_m_off():
     up and down in turn, and nothing else."""
     from seis import examples
 
-    located = core.to_tables(examples.load().catalog)
+    located = examples.load().catalog
     start = _selftest._perturbed(located)
     before, after = located.origins, start.origins
     preferred = before["preferred"].to_numpy()

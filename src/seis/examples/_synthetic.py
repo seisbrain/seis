@@ -8,25 +8,15 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 import xarray as xr
-from obspy import Catalog, Inventory, UTCDateTime
-from obspy.core.event import (
-    Event,
-    Origin,
-    Pick,
-    QuantityError,
-    ResourceIdentifier,
-    WaveformStreamID,
-)
-from obspy.core.inventory import Channel, Network, Station
-from obspy.geodetics import gps2dist_azimuth
 
 from seis._patch import Patch, Spool
-from seis.core._frozen import freeze
-from seis.core._keys import id_string
 from seis.core._mechanism import tensor_from_planes
-from seis.core.geo import wrap_longitude
+from seis.core.geo import gps2dist_azimuth, wrap_longitude
+from seis.core.tables import EventTables
+from seis.core.times import to_datetime64
 from seis.core.traveltime import first_arrival
 from seis.core.velocity import check_layered_model, layered_model, velocity_at
+from seis.inventory import Inventory
 
 #: A simple crustal model used by default (each dataset gets its own copy):
 #: layer tops in m, velocities in m/s, Vp/Vs 1.75.
@@ -46,11 +36,10 @@ class SyntheticExample:
 
     Parameters
     ----------
-    catalog : obspy.Catalog
+    catalog : seis.core.EventTables
         Events with P and S picks (P with polarities) and starting origins
-        a few kilometres from the true locations; immutable, as every
-        catalog seis returns (`seis.core.to_catalog()`).
-    inventory : obspy.Inventory
+        a few kilometres from the true locations.
+    inventory : seis.Inventory
         The stations (network ``XX``).
     model : xarray.Dataset
         The 1D velocity model the picks were computed in.
@@ -59,7 +48,7 @@ class SyntheticExample:
         ``latitude``, ``longitude`` and ``depth`` (m below sea level).
     """
 
-    catalog: Catalog
+    catalog: EventTables
     inventory: Inventory
     model: xr.Dataset
     truth: pd.DataFrame
@@ -147,7 +136,7 @@ def make_synthetic(
     mechanism: tuple[float, float, float] = (30.0, 60.0, 90.0),
     pick_noise: float = 0.0,
     seed: int = 42,
-    start: UTCDateTime | None = None,
+    start="2024-05-01T12:00:00",
 ) -> SyntheticExample:
     """
     Make events, stations and exact first-arrival picks in a layered model.
@@ -185,8 +174,8 @@ def make_synthetic(
         0 gives exact picks.
     seed : int, default 42
         Seed of the random generator.
-    start : obspy.UTCDateTime, optional
-        Time of the first hour of events (default 2024-05-01T12:00:00).
+    start : time, default "2024-05-01T12:00:00"
+        Time of the first hour of events (UTC).
 
     Returns
     -------
@@ -201,7 +190,12 @@ def make_synthetic(
         name=given.attrs["name"],
     )
     rng = np.random.default_rng(seed)
-    start = start or UTCDateTime(2024, 5, 1, 12, 0, 0)
+    (first,) = to_datetime64([start])
+    if np.isnat(first):
+        raise ValueError("start: must be a time")
+    start_ns = int(first.astype(np.int64))
+    if n_events < 1:
+        raise ValueError(f"n_events: must be at least 1, got {n_events}")
     lat0, lon0 = center
     m_lat = 111190.0  # metres per degree of latitude
     m_lon = m_lat * math.cos(math.radians(lat0))
@@ -214,74 +208,86 @@ def make_synthetic(
     ys = list(radii * np.cos(np.radians(angles)))
     xs += list(rng.uniform(-0.3, 0.3, n_inner) * station_radius)
     ys += list(rng.uniform(-0.3, 0.3, n_inner) * station_radius)
-    stations = []
-    for k, (x, y) in enumerate(zip(xs, ys, strict=True)):
-        lat = lat0 + y / m_lat
-        lon = wrap_longitude(lon0 + x / m_lon)
-        channels = [
-            Channel(
-                code, "", lat, lon, 0.0, 0.0, azimuth=az, dip=dip, sample_rate=100.0
-            )
-            for code, az, dip in (("HHZ", 0, -90), ("HHN", 0, 0), ("HHE", 90, 0))
-        ]
-        stations.append(Station(f"S{k:03d}", lat, lon, 0.0, channels=channels))
-    inventory = Inventory(networks=[Network("XX", stations=stations)], source="seis")
+    channels = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": [f"S{k:03d}" for k in range(len(xs))],
+            "latitude": lat0 + np.array(ys) / m_lat,
+            "longitude": wrap_longitude(lon0 + np.array(xs) / m_lon),
+            "elevation": 0.0,
+            "depth": 0.0,
+            "sampling_rate": 100.0,
+        }
+    )
+    codes = {
+        "channel": ["HHZ", "HHN", "HHE"],
+        "azimuth": [0, 0, 90],
+        "dip": [-90, 0, 0],
+    }
+    inventory = Inventory.from_table(channels.merge(pd.DataFrame(codes), how="cross"))
 
     tensor = double_couple_tensor(*mechanism)
-    catalog, truth = Catalog(), []
+    events, origins, picks, truth = [], [], [], []
     for e in range(n_events):
+        event_id = f"smi:local/seis/examples/event/{e}"
         r = event_radius * math.sqrt(rng.uniform())
         th = rng.uniform(0, 2 * math.pi)
         lat = lat0 + r * math.cos(th) / m_lat
         lon = wrap_longitude(lon0 + r * math.sin(th) / m_lon)
         depth = float(rng.uniform(*depth_range))
-        time = start + 3600 * e + float(rng.uniform(0, 60))
-        event = Event(
-            resource_id=ResourceIdentifier(f"smi:local/seis/examples/event/{e}")
-        )
-        for sta in stations:
-            dist_m, az, _ = gps2dist_azimuth(lat, lon, sta.latitude, sta.longitude)
-            for phase, cha in (("P", "HHZ"), ("S", "HHE")):
+        time = start_ns + _ns(3600 * e) + _ns(rng.uniform(0, 60))
+        away = gps2dist_azimuth(lat, lon, channels["latitude"], channels["longitude"])
+        for station, dist_m, az in zip(channels["station"], *away[:2], strict=True):
+            for phase, channel in (("P", "HHZ"), ("S", "HHE")):
                 tt, takeoff = first_arrival(model, depth, dist_m, phase)
-                noise = float(rng.normal(0, pick_noise)) if pick_noise else 0.0
+                noise = rng.normal(0, pick_noise) if pick_noise else 0.0
                 p_amp, _ = radiation(tensor, az, takeoff)
-                event.picks.append(
-                    Pick(
-                        time=time + tt + noise,
-                        waveform_id=WaveformStreamID("XX", sta.code, "", cha),
-                        phase_hint=phase,
-                        onset="impulsive",
-                        polarity=(
-                            ("positive" if p_amp > 0 else "negative")
-                            if phase == "P"
-                            else None
-                        ),
-                        time_errors=QuantityError(uncertainty=0.02),
-                        evaluation_mode="manual",
-                    )
+                sign = "positive" if p_amp > 0 else "negative"
+                picks.append(
+                    {
+                        "event_id": event_id,
+                        "resource_id": event_id + f"/pick/{station}/{phase}",
+                        "station": station,
+                        "channel": channel,
+                        "phase_hint": phase,
+                        "time": time + _ns(tt) + _ns(noise),
+                        "polarity": sign if phase == "P" else "",
+                    }
                 )
         # A perturbed starting origin, as from a coarse catalog.
         shift = rng.normal(0, 2000.0, 2)
-        start_origin = Origin(
-            time=time + float(rng.normal(0, 0.3)),
-            latitude=lat + shift[0] / m_lat,
-            longitude=wrap_longitude(lon + shift[1] / m_lon),
-            depth=depth + float(rng.normal(0, 2000.0)),
+        origins.append(
+            {
+                "event_id": event_id,
+                "resource_id": event_id + "/origin",
+                "time": time + _ns(rng.normal(0, 0.3)),
+                "latitude": lat + shift[0] / m_lat,
+                "longitude": wrap_longitude(lon + shift[1] / m_lon),
+                "depth": depth + float(rng.normal(0, 2000.0)),
+            }
         )
-        event.origins.append(start_origin)
-        event.preferred_origin_id = start_origin.resource_id
-        catalog.append(event)
-        truth.append(
-            dict(
-                event_id=id_string(event.resource_id),
-                time=time,
-                latitude=lat,
-                longitude=lon,
-                depth=depth,
-            )
+        events.append(
+            {"event_id": event_id, "preferred_origin_id": event_id + "/origin"}
         )
-    catalog = freeze(catalog)
-    return SyntheticExample(catalog, inventory, model, pd.DataFrame(truth))
+        place = {"latitude": lat, "longitude": lon, "depth": depth}
+        truth.append({"event_id": event_id, "time": time, **place})
+    catalog = EventTables(
+        events=pd.DataFrame(events),
+        origins=_timed(origins).assign(preferred=True),
+        picks=_timed(picks).assign(
+            network="XX", uncertainty=0.02, onset="impulsive", evaluation_mode="manual"
+        ),
+    )
+    return SyntheticExample(catalog, inventory, model, _timed(truth))
+
+
+def _ns(seconds) -> int:
+    return round(float(seconds) * 1e9)
+
+
+def _timed(rows: list[dict]) -> pd.DataFrame:
+    """The rows as a table, their ``time`` (ns since 1970) as datetime64."""
+    return pd.DataFrame(rows).astype({"time": "datetime64[ns]"})
 
 
 @dataclass
@@ -292,9 +298,9 @@ class SourceExample:
 
     Parameters
     ----------
-    catalog : obspy.Catalog
+    catalog : seis.core.EventTables
         The events, with P and S picks, as `make_synthetic()` makes them.
-    inventory : obspy.Inventory
+    inventory : seis.Inventory
         The stations, with HHZ, HHN and HHE channels.
     model : xarray.Dataset
         The 1D velocity model.
@@ -306,7 +312,7 @@ class SourceExample:
         and ``t_star`` (s).
     """
 
-    catalog: Catalog
+    catalog: EventTables
     inventory: Inventory
     model: xr.Dataset
     waveforms: Spool
@@ -384,13 +390,11 @@ def make_source(
     (4, 2.5)
     """
     from seis._seis import source as _src
-    from seis.core import tables as T
     from seis.source import _catalog as C
 
     ds = make_synthetic(n_events=n_events, n_stations=n_stations, seed=seed)
-    tables = T.to_tables(ds.catalog)
-    refs = C.origins(tables)
-    picks = C.station_picks(tables)
+    refs = C.origins(ds.catalog)
+    picks = C.station_picks(ds.catalog)
     n_ev = len(refs)
     mws = np.broadcast_to(np.asarray(mw, dtype=np.float64), (n_ev,))
     fcs = np.broadcast_to(np.asarray(fc, dtype=np.float64), (n_ev,))

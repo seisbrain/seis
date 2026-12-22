@@ -766,7 +766,7 @@ class TestGeo:
             test.thread_census()
 
     def test_synthetic_dataset_across_antimeridian(self):
-        from seis.examples import make_synthetic
+        from shared import make_synthetic
 
         data = make_synthetic(n_events=2, n_stations=6, center=(35.0, 179.95))
         lons = [s.longitude for s in data.inventory[0]]

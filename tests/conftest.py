@@ -12,8 +12,7 @@ from pathlib import Path
 
 import pytest
 import shared
-
-from seis.examples import make_synthetic
+from shared import make_synthetic
 
 TESTS = Path(__file__).resolve().parent
 ORACLE_TESTS = TESTS / "oracle_tests"

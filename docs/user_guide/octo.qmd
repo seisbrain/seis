@@ -12,7 +12,7 @@ import seis.associate.octo as octo
 from seis import core, examples
 
 ds = examples.make_synthetic()
-picks = core.to_tables(ds.catalog).picks.drop(columns="event_id")  # unassociated
+picks = ds.catalog.picks.drop(columns="event_id")  # unassociated
 events = octo.associate(picks, ds.inventory, ds.model, depth_range=(0, 30000.0),
                         # stricter than the defaults (3): 4 or more stations with P, S and both
                         n_p_picks=4, n_s_picks=4, n_p_and_s_picks=4)

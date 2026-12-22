@@ -34,11 +34,10 @@ import pandas as pd
 import pytest
 from growclust_helpers import COMMENT, read_vzmodel, with_arrays
 from obspy import UTCDateTime
-from shared import requires_reference
+from shared import make_synthetic, requires_reference
 
 from seis.core import to_obspy
 from seis.core.velocity import layered_model
-from seis.examples import make_synthetic
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import io, relocate, relocate_tables
 from seis.test.reference._programs import run_program

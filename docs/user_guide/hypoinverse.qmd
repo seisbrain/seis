@@ -15,9 +15,9 @@ from seis import examples
 
 ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-o, t = located[0].preferred_origin(), ex.truth.iloc[0]
+o, t = located.origins.query("preferred").iloc[0], ex.truth.iloc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
-print(f"RMS residual {o.quality.standard_error:.4f} s")
+print(f"RMS residual {o.standard_error:.4f} s")
 ```
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); pick uncertainties become weight codes 0-4 through `weight_thresholds`; picks with an infinite or negative uncertainty are left out.
@@ -74,22 +74,17 @@ An event that fails, has fewer than `min_stations` readings or stops beyond `d2f
 import warnings
 
 import seis.warnings as sw
-from seis import core
 
-event = ex.catalog[1]
-cat = ex.catalog.substitute(event, event.replace(picks=event.picks[:3]))  # too few
+picks = ex.catalog.picks
+event, number = picks["event_id"].factorize()[0], picks.groupby("event_id").cumcount()
+cat = ex.catalog.replace(picks=picks[(event != 1) | (number < 3)])  # 3 of one event
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", sw.LocationFailedWarning)
     out = hypo.locate(cat, ex.inventory, ex.model)
 
 
-def preferred(catalog):
-    events = core.to_tables(catalog).events
-    return events.set_index("event_id")["preferred_origin_id"]
-
-
-before, after = preferred(cat), preferred(out)
-print(list(after.index[after == before]))
+kept = out.events["preferred_origin_id"] == cat.events["preferred_origin_id"]
+print(out.events.loc[kept, "event_id"].tolist())
 ```
 
 A located event's preferred origin has a new id and method `smi:local/seis/method/hypoinverse`.
@@ -130,24 +125,16 @@ print(f"largest spread {spread.max():.0f} m")
 A 1D model leaves out structure under the stations, such as slow sediments in a basin. The picks at those stations come late by the same amount for every event, and a location absorbs them by moving the hypocentre: depths can be off by kilometres at a small RMS. Look at each station's median residual: large residuals of one sign, often at the closest stations and larger for S, are station delays the model misses. Here two stations read late (a simulation):
 
 ```{python}
-late = {"S012": (0.25, 0.45), "S013": (0.30, 0.55)}  # P and S delays (s)
-
-
-def delayed(p):
-    if (code := p.waveform_id.station_code) not in late:
-        return p
-    p_delay, s_delay = late[code]
-    return p.replace(time=p.time + (s_delay if p.phase_hint == "S" else p_delay))
-
-
+late = {("S012", "P"): 0.25, ("S012", "S"): 0.45, ("S013", "P"): 0.30, ("S013", "S"): 0.55}
+picks = ex.catalog.picks
+delay = [late.get(key, 0.0) for key in zip(picks["station"], picks["phase_hint"])]  # s
 slow = ex.catalog.replace(
-    events=[e.replace(picks=[delayed(p) for p in e.picks]) for e in ex.catalog]
+    picks=picks.assign(time=picks["time"] + pd.to_timedelta(delay, unit="s"))
 )
 
 
-def station_residuals(catalog):
+def station_residuals(tables):
     """Residuals of the preferred origins' arrivals, with their station."""
-    tables = core.to_tables(catalog)
     preferred = tables.origins.loc[tables.origins["preferred"], "resource_id"]
     arrivals = tables.arrivals[tables.arrivals["origin_id"].isin(preferred)]
     picks = tables.picks[["resource_id", "station"]]
@@ -196,6 +183,7 @@ Each arrival's `time_correction` is its delay (none where 0). A station is named
 A layered or table model (not a gradient model, CRL or CRV, whose depths are below sea level) has no absolute elevation: its top is hung at each event's depth datum, the mean elevation of the closest stations (at or above `min_datum_elevation`), and the stations sit on it (station delays stand in for elevation corrections). So shifting every layer of the model changes nothing, and no source can be shallower than `-depth_datum` m below sea level:
 
 ```{python}
+from seis import core
 from seis.core import velocity
 
 stations = core.station_table(ex.inventory).assign(elevation=2000.0)

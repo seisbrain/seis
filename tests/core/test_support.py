@@ -349,7 +349,7 @@ class TestRelative:
         assert 0 < len(dt) < len(full)
 
     def test_catalog_differential_times_brute_force(self):
-        from seis.examples import make_synthetic
+        from shared import make_synthetic
 
         cat = to_obspy(make_synthetic(n_events=8, n_stations=5, seed=7).catalog)
         e = cat.events

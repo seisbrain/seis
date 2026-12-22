@@ -46,7 +46,7 @@ Where seis is slower:
 print(bp.why("hypoinverse", "locate", (
     "- **Hypoinverse** ({one} on one thread): hyp2000 takes {original_per} per "
     "event in its own run. seis's location itself takes a few percent of its "
-    "call; reading the ObsPy catalog and building the located one take the "
+    "call; reading the catalog and building the located one take the "
     "rest, and dominate at this size."
 )))
 ```

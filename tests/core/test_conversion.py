@@ -541,7 +541,7 @@ def test_the_catalog_functions_need_no_obsplus():
         "from seis.source import hash\n"
         "from seis.source.isola import _catalog\n"
         "data = examples.load()\n"
-        "cat = core.to_pydantic(data.catalog[:2])\n"
+        "cat = core.to_pydantic(data.catalog.select(data.truth['event_id'][:2]))\n"
         "out = hash.focal_mechanisms(cat, data.inventory, data.model, n_trials=2)\n"
         "ids = _catalog.waveform_ids([('XX', 'A', '', 'HHZ')])\n"
         "print(type(out).__module__, type(core.to_catalog(out)).__name__,\n"

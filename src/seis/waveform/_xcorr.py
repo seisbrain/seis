@@ -389,17 +389,16 @@ def correlation_differential_times(
     import seis.waveform as wf
     from seis import examples
 
-    catalog = examples.load().catalog[:2]
-    records = []
-    for event in catalog:
-        start = event.preferred_origin().time - 5.0
-        for p in event.picks:
-            if p.phase_hint == "P":
-                x = np.arange(3000) / 100.0 - (p.time - start)
-                data = np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
-                records.append(seis.Patch.from_timeseries(
-                    data, start=start.datetime, step=0.01,
-                    channel=f"XX.{p.waveform_id.station_code}..HHZ"))
+    ex = examples.load()
+    catalog = ex.catalog.select(ex.truth["event_id"][:2])
+    x = np.arange(2000) / 100.0 - 10.0  # s from the pick
+    wavelet = np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
+    records = [
+        seis.Patch.from_timeseries(
+            wavelet, start=p.time - np.timedelta64(10, "s"), step=0.01,
+            channel=f"XX.{p.station}..HHZ")
+        for p in catalog.picks.query("phase_hint == 'P'").itertuples()
+    ]
     cc = wf.correlation_differential_times(catalog, records, channels={"S": ""})
     print(len(cc), "delays, median cc", round(cc["cc"].median(), 3))  # 16 ... 1.0
     ```

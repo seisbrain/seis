@@ -145,18 +145,18 @@ What is guaranteed, and what is not:
 ::: {.callout-important}
 ## Catalogs are immutable
 
-Every ObsPy catalog seis returns is immutable: a program's result, `core.to_catalog` of any catalog or event tables, and the examples' catalogs. Setting an attribute (`pick.time = t`) or changing a list (`event.picks.append(p)`) raises `TypeError`, at any depth: events, picks, origins, arrivals, their errors, waveform ids, comments and `extra`. `replace(**changes)` returns a new object with the changes and shares everything else; `catalog.substitute(old, new)` returns a new catalog with one object swapped for another wherever it is. Since nothing can change, a result shares the input's unchanged objects (picks, earlier origins) without copying, and so does a replaced object. Nothing else differs: ObsPy's methods (`write`, `filter`, slicing, `count`), pickling, `copy` and obsplus's `events_to_df` and `picks_to_df` work as before.
+Every ObsPy catalog seis returns is immutable: a program's result and `core.to_catalog` of any catalog or event tables. Setting an attribute (`pick.time = t`) or changing a list (`event.picks.append(p)`) raises `TypeError`, at any depth: events, picks, origins, arrivals, their errors, waveform ids, comments and `extra`. `replace(**changes)` returns a new object with the changes and shares everything else; `catalog.substitute(old, new)` returns a new catalog with one object swapped for another wherever it is. Since nothing can change, a result shares the input's unchanged objects (picks, earlier origins) without copying, and so does a replaced object. Nothing else differs: ObsPy's methods (`write`, `filter`, slicing, `count`), pickling, `copy` and obsplus's `events_to_df` and `picks_to_df` work as before.
 
 ```{python}
 from seis import core, examples
 
 ex = examples.load()
-event = ex.catalog[0]
-first = event.picks[0]
+catalog = core.to_catalog(ex.catalog)
+first = catalog[0].picks[0]
 later = first.replace(time=first.time + 0.1)  # a new pick; `first` is unchanged
-cat = ex.catalog.substitute(first, later)  # a new catalog sharing the rest
+cat = catalog.substitute(first, later)  # a new catalog sharing the rest
 cat = cat.replace(events=[e for e in cat if len(e.picks) >= 8])
-print(cat[0].picks[0].time - ex.catalog[0].picks[0].time, len(cat))
+print(cat[0].picks[0].time - catalog[0].picks[0].time, len(cat))
 ```
 
 | ObsPy | seis |
@@ -176,12 +176,10 @@ Event tables are pandas tables of events, origins, picks, arrivals, focal mechan
 
 ```{python}
 import seis.locate.hypoinverse as hypo
-from seis import core, examples
+from seis import examples
 
 ex = examples.load()
-tables = hypo.locate(
-    core.to_tables(ex.catalog), ex.inventory, ex.model
-)
+tables = hypo.locate(ex.catalog, ex.inventory, ex.model)
 origins = tables.origins.query("preferred").sort_values("time")
 origins[["event_id", "latitude", "longitude", "depth"]].head(3)
 ```

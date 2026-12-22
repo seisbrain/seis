@@ -168,15 +168,15 @@ def _pick_errors(found: pd.DataFrame, truth: pd.DataFrame) -> np.ndarray:
 
 def _check_examples(data: _Data) -> str:
     ex, src = data.example, data.source
-    stations = {(net.code, s.code) for net in ex.inventory for s in net}
-    picks = sum(len(event.picks) for event in ex.catalog)
-    _expect(len(ex.catalog) == len(ex.truth) == 12, f"{len(ex.catalog)} events")
-    _expect(len(stations) == 16, f"{len(stations)} stations, not 16")
+    events, stations = len(ex.catalog.events), len(ex.inventory.stations)
+    picks = len(ex.catalog.picks)
+    _expect(events == len(ex.truth) == 12, f"{events} events, not 12")
+    _expect(stations == 16, f"{stations} stations, not 16")
     _expect(picks == 2 * 12 * 16, f"{picks} picks, not {2 * 12 * 16}")
     channels = [len(patch.data) for patch in src.waveforms]
     _expect(channels == [3] * 2 * 4, f"records of {channels} channels, not 8 of 3")
     return (
-        f"{len(ex.catalog)} events, {len(stations)} stations, {picks} picks; "
+        f"{events} events, {stations} stations, {picks} picks; "
         f"{len(channels)} three-component records"
     )
 
@@ -251,12 +251,12 @@ def _check_response(data: _Data) -> str:
     return f"{len(out)} channels to m/s (peak {peak:.2g} m/s): ObsPy's to {diff:.0e}"
 
 
-def _late_picks(catalog, seconds: float):
-    """A copy of ``catalog`` with the picks of its second event ``seconds``
-    late."""
-    event = catalog[1]
-    picks = [p.replace(time=p.time + seconds) for p in event.picks]
-    return catalog.substitute(event, event.replace(picks=picks))
+def _late_picks(tables, seconds: float):
+    """``tables`` with the picks of their second event ``seconds`` late."""
+    picks = tables.picks
+    late = picks["event_id"] == tables.events["event_id"].iloc[1]
+    picks.loc[late, "time"] += pd.Timedelta(seconds, "s")
+    return tables.replace(picks=picks)
 
 
 def _check_correlation(data: _Data) -> str:
@@ -297,9 +297,8 @@ def _check_cluster(data: _Data) -> str:
     n = len(set(clusters["cluster"].values.tolist()))
     _expect(n == 1, f"{n} clusters of one waveform shape")
     # lined up, every reference time is the same time after its true P
-    true_p = np.array(
-        [p.time.ns for event in src.catalog for p in event.picks if p.phase_hint == "P"]
-    )
+    picks = src.catalog.picks
+    true_p = picks.loc[picks["phase_hint"] == "P", "time"].to_numpy().astype(int)
     reference = clusters["reference_time"].values.astype("datetime64[ns]").astype(int)
     offsets = (reference[:, None] - true_p[None, :]) * 1e-9  # s
     after = offsets[np.arange(len(offsets)), np.abs(offsets).argmin(axis=1)]
@@ -357,7 +356,7 @@ def _check_io(data: _Data) -> str:
         )
         sio.write_events(ex.catalog, d / "events.xml")
         picks = sio.read_events(d / "events.xml").picks
-    before = core.to_tables(ex.catalog).picks.set_index("resource_id")["time"]
+    before = ex.catalog.picks.set_index("resource_id")["time"]
     after = picks.set_index("resource_id")["time"]
     _expect(len(after) == len(before), f"{len(after)} of {len(before)} picks read")
     error = (after.loc[before.index] - before).abs().max()
@@ -469,10 +468,9 @@ def _check_taup(data: _Data) -> str:
 
 def _check_octo(data: _Data) -> str:
     import seis.associate.octo as octo
-    from seis import core
 
     ex = data.example
-    picks = core.to_tables(ex.catalog).picks
+    picks = ex.catalog.picks
     out = octo.associate(picks.drop(columns="event_id"), ex.inventory, ex.model)
 
     def groups(table):
@@ -492,13 +490,13 @@ def _check_octo(data: _Data) -> str:
 
 def _check_real(data: _Data) -> str:
     import seis.associate.real as real
-    from seis import core, examples
+    from seis import examples
     from seis.core import velocity
 
     # REAL takes constant velocities: the example's events in a half-space
     half_space = velocity.layered_model([0.0], [6000.0], [3500.0])
     ex = examples.make_synthetic(model=half_space)
-    picks = core.to_tables(ex.catalog).picks
+    picks = ex.catalog.picks
     out = real.associate(picks.drop(columns="event_id"), ex.inventory, (6000.0, 3500.0))
 
     def groups(table):
@@ -535,8 +533,8 @@ def _check_nonlinloc(data: _Data) -> str:
     import seis.locate.nonlinloc as nll
 
     ex = data.example
-    catalog = ex.catalog[:3]  # (three events: the grid search takes time)
-    truth = ex.truth[ex.truth["event_id"].isin([str(e.resource_id) for e in catalog])]
+    truth = ex.truth[:3]  # (three events: the grid search takes time)
+    catalog = ex.catalog.select(truth["event_id"])
     origins = _preferred(nll.locate(catalog, ex.inventory, ex.model))
     errors = _location_errors(origins, truth)
     _expect((origins["program"] == "nonlinloc").all(), "an event was not located")
@@ -695,14 +693,9 @@ def _check_magnitudes(data: _Data) -> str:
     src = data.source
     wa = source.wood_anderson(src.waveforms)
     cat = source.local_magnitudes(src.catalog, src.inventory, wa)
-    found = {
-        str(e.resource_id): m.mag
-        for e in cat
-        for m in e.magnitudes
-        if m.magnitude_type == "ML"
-    }
+    found = cat.magnitudes.query("magnitude_type == 'ML'").set_index("event_id")["mag"]
     _expect(len(found) == len(src.truth), f"{len(found)} of {len(src.truth)} ML")
-    ml = np.array([found[i] for i in src.truth["event_id"]])
+    ml = found.loc[src.truth["event_id"]].to_numpy()
     mw = src.truth["mw"].to_numpy()  # 2.5 and 3.5
     _expect(np.isfinite(ml).all(), "ML not finite")
     off = float(np.abs(ml - mw).max())

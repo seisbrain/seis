@@ -17,9 +17,9 @@ dt = hdd.ph2dt_differential_times(ex.catalog, ex.inventory)
 relocated = hdd.relocate(
     ex.catalog, ex.inventory, ex.model, differential_times=dt
 )
-o, t = relocated[0].preferred_origin(), ex.truth.iloc[0]
+o, t = relocated.origins.query("preferred").iloc[0], ex.truth.iloc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
-print(o.comments[0].text)
+print(o.comments[0])
 ```
 
 Here HypoDD starts from the example's perturbed starting catalog on purpose, so the cluster keeps its offset from the truth (its centre about 440 m away, 400 m of it in depth): relative positions are recovered, absolute ones are not. Start from located events (e.g. [Hypoinverse](hypoinverse.qmd)), as the [tutorial](workflow.qmd) does.
@@ -39,8 +39,8 @@ def xyz(lat, lon, depth):
 
 
 def origins(catalog):
-    o = [e.preferred_origin() for e in catalog]
-    return xyz([p.latitude for p in o], [p.longitude for p in o], [p.depth for p in o])
+    o = catalog.origins.query("preferred")
+    return xyz(o.latitude, o.longitude, o.depth)
 
 
 fig, (top, side) = plt.subplots(1, 2, figsize=(8, 3.6), layout="constrained")

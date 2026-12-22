@@ -14,7 +14,7 @@ from seis.core import velocity
 
 model = velocity.layered_model([0.0], [6000.0], [3500.0])  # constant velocities (m/s)
 ds = examples.make_synthetic(model=model)
-picks = core.to_tables(ds.catalog).picks.drop(columns="event_id")  # unassociated
+picks = ds.catalog.picks.drop(columns="event_id")  # unassociated
 events = real.associate(picks, ds.inventory, (6000.0, 3500.0))
 print(len(events.events), len(events.picks))  # 6 192
 located = hypo.locate(events, ds.inventory, model)

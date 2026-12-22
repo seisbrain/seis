@@ -15,7 +15,7 @@ from obspy import UTCDateTime
 
 import seis
 import seis.associate.octo as octo
-from seis import core, examples
+from seis import examples
 from seis.core import tables as T
 from seis.core._schema import PICK_SCHEMA
 from seis.pick import model_detection, seisbench
@@ -362,7 +362,7 @@ def test_picks_associate():
     """The table goes to octo.associate as it is: the example's P and S
     picks as SeisBench picks give its events."""
     ex = examples.load()
-    known = core.to_tables(ex.catalog).picks
+    known = ex.catalog.picks
     picks = [
         Pick(
             f"{r.network}.{r.station}.{r.location}",

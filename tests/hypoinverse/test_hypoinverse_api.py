@@ -15,14 +15,13 @@ from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
 from obspy import UTCDateTime
 from obspy.core.event import Pick, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth
-from shared import doc_sections, parameter_entries, written
+from shared import doc_sections, make_synthetic, parameter_entries, written
 
 import seis.locate.hypoinverse as hp
 from seis.core import tables as T
 from seis.core import to_obspy, velocity
 from seis.core.geo import metres_to_degrees
 from seis.core.traveltime import first_arrival
-from seis.examples import make_synthetic
 from seis.locate.hypoinverse import (
     DEFAULTS,
     HYPOINVERSE_DEFAULTS,

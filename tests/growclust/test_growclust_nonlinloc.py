@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 import pytest
 from growclust_helpers import VPVS, heterogeneous_dataset, relative_error, with_arrays
+from shared import load
 
 from seis import examples
 from seis.core.grid import station_label, travel_time
@@ -169,7 +170,7 @@ def test_a_three_d_velocity_model():
     clustered events' centroid-relative errors: 294 m (67 m horizontally;
     P residual RMS 33 ms), against 297 m (105 m; 38 ms) for the sampled
     layered model and 353 m (107 m; 43 ms) for the 1D path."""
-    ex = examples.load("synthetic3d")
+    ex = load("synthetic3d")
     one_d = examples.load("synthetic").model
     projection = Projection.from_string(ex.model.attrs["projection"])
     args, dts = (ex.catalog, ex.inventory), ex.differential_times
@@ -241,7 +242,7 @@ def test_a_three_d_velocity_model():
 def test_no_station_inside_a_three_d_model():
     """No station inside the model, or no differential times: nothing
     relocated, in the model's frame (given: no grid in use gives it)."""
-    ex = examples.load("synthetic3d")
+    ex = load("synthetic3d")
     frame = ex.model.attrs["projection"]
     far = ex.inventory.copy()
     for s in far[0]:
@@ -277,7 +278,7 @@ def test_a_three_d_velocity_model_is_refused(tmp_path):
     """A 3D velocity model, given or as a file, is refused before any work,
     naming the grids that replace it; GrowClust3D's reading of the model's
     frame works on its grids."""
-    ex = examples.load("synthetic3d")
+    ex = load("synthetic3d")
     args, dts = (ex.catalog, ex.inventory), ex.differential_times
     path = tmp_path / "model.nc"
     ex.model.to_netcdf(path)

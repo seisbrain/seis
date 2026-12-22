@@ -245,9 +245,9 @@ class _Frozen:
         Examples
         --------
         ```python
-        from seis import examples
+        from seis import core, examples
 
-        cat = examples.load().catalog
+        cat = core.to_catalog(examples.load().catalog)
         event = cat[0]
         first = event.picks[0]
         moved = first.replace(time=first.time + 0.05)
@@ -375,9 +375,9 @@ class Event(_Frozen, _ev.Event):
         Examples
         --------
         ```python
-        from seis import examples
+        from seis import core, examples
 
-        event = examples.load().catalog[0]
+        event = core.to_catalog(examples.load().catalog)[0]
         first = event.picks[0]
         event2 = event.substitute(first, first.replace(phase_hint="Pg"))
         ```
@@ -519,9 +519,9 @@ class Catalog(_Frozen, _ev.Catalog):
         Examples
         --------
         ```python
-        from seis import examples
+        from seis import core, examples
 
-        cat = examples.load().catalog
+        cat = core.to_catalog(examples.load().catalog)
         first = cat[0].picks[0]
         cat2 = cat.substitute(first, first.replace(time=first.time + 0.05))
         ```

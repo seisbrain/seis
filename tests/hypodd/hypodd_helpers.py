@@ -8,10 +8,10 @@ from functools import cache
 
 import numpy as np
 from obspy.core.event import Arrival, Origin
+from shared import make_synthetic
 
 from seis.core import to_obspy
 from seis.core.velocity import layered_model
-from seis.examples import make_synthetic
 from seis.locate.hypodd._catalog import catalog_picks, collect
 
 #: ph2dt parameters for the small synthetic catalogs.

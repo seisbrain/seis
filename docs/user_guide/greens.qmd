@@ -105,7 +105,7 @@ basis = greens.basis_seismograms(
     source_time_function="triangle", duration=1.0,
     elements=["Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp"],
 )
-m = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
+m = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
 seismograms = np.einsum("scet,e->sct", basis.data, m)
 basis
 ```

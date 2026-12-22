@@ -323,9 +323,10 @@ class Patch(Processing):
         """
         Read and compute the samples now, where they are not there yet.
 
-        What is made of a patch that is not loaded (by `select()`, say, or a
-        processing step that waits) reads the file and computes for itself
-        and leaves the patch as it is. Load a patch first to use it several
+        A patch keeps what a step that waits made of it, once something has
+        used its samples, also something made of it (by `select()`, say, or
+        another step). What is made of a patch whose samples are in a file
+        reads them for itself: load such a patch first to use it several
         times.
 
         Returns

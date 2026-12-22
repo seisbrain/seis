@@ -24,20 +24,39 @@ const CONFLICTS: [(&str, Conflict); 3] = [
 /// The most intervals a sample is moved by where patches join in time.
 const MOVED: f64 = 1.0;
 
+/// What a spool is of, which `update()` goes by.
+#[derive(Clone, Copy)]
+enum Of {
+    /// Every patch of a directory.
+    Directory,
+    /// What was selected from or made of those.
+    Part,
+    /// Files or patches that were given.
+    Given,
+}
+
 /// Patches in order, read from files as they are used. A backend is always
 /// set: the lazy one, unless the caller chose another.
 #[pyclass(frozen, name = "Spool", module = "seis._seis.patch")]
-pub(super) struct PySpool(Spool);
+pub(super) struct PySpool(Spool, Of);
 
 impl PySpool {
     fn on(&self) -> Backend {
         self.0.backend().expect("a spool's backend is set")
     }
 
+    /// What was made of this spool, on its backend.
+    fn made(&self, spool: &Spool) -> PySpool {
+        let of = match self.1 {
+            Of::Given => Of::Given,
+            Of::Directory | Of::Part => Of::Part,
+        };
+        PySpool(spool.set_backend(self.on()), of)
+    }
+
     /// A spool of other patches, on the backend of this one.
     fn of(&self, patches: Vec<Patch>) -> PyResult<PySpool> {
-        let spool = Spool::new(patches).map_err(raised)?;
-        Ok(PySpool(spool.set_backend(self.on())))
+        Ok(self.made(&Spool::new(patches).map_err(raised)?))
     }
 
     /// The patch at `k`.
@@ -93,7 +112,7 @@ impl PySpool {
     fn make(patches: Vec<PyRef<'_, PyPatch>>) -> PyResult<PySpool> {
         let patches = patches.iter().map(|p| p.patch.clone());
         let spool = Spool::new(patches).map_err(raised)?;
-        Ok(PySpool(spool.set_backend(Backend::Lazy)))
+        Ok(PySpool(spool.set_backend(Backend::Lazy), Of::Given))
     }
 
     #[getter]
@@ -102,7 +121,7 @@ impl PySpool {
     }
 
     fn set_backend(&self, backend: &str) -> PyResult<PySpool> {
-        Ok(PySpool(self.0.set_backend(backend_in(backend)?)))
+        Ok(PySpool(self.0.set_backend(backend_in(backend)?), self.1))
     }
 
     /// A spool of these patches, on the backend of this one.
@@ -129,7 +148,7 @@ impl PySpool {
             })
         };
         let spool = detach_serial(py, |_| read())?;
-        Ok(PySpool(spool.set_backend(Backend::Lazy)))
+        Ok(PySpool(spool.set_backend(Backend::Lazy), Of::Given))
     }
 
     /// The patches of the files under a directory, as its index has them,
@@ -138,20 +157,22 @@ impl PySpool {
     fn open(py: Python<'_>, directory: PathBuf) -> PyResult<PySpool> {
         size_engine();
         let spool = detach_serial(py, |_| Spool::open(directory)).map_err(raised)?;
-        Ok(PySpool(spool.set_backend(Backend::Lazy)))
+        Ok(PySpool(spool.set_backend(Backend::Lazy), Of::Directory))
     }
 
     /// The spool with the index of its directory brought up to date.
     fn update(&self, py: Python<'_>) -> PyResult<PySpool> {
-        let waits = |k| self.0.get(k).is_ok_and(|patch| processed(&patch));
-        if !self.0.is_empty().map_err(raised)? && waits(0) {
-            let why = "update: the spool has processing steps; update the spool of the directory \
-                       and process it then";
-            return Err(value_error(why));
-        }
-        Ok(PySpool(
-            detach_serial(py, |_| self.0.update()).map_err(raised)?,
-        ))
+        let spool = match self.1 {
+            Of::Directory => detach_serial(py, |_| self.0.update()).map_err(raised)?,
+            Of::Given => self.0.clone(),
+            Of::Part => {
+                return Err(value_error(
+                    "update: the spool was selected from that of a directory or processed; \
+                     update that of the directory and make this one of it again",
+                ));
+            }
+        };
+        Ok(PySpool(spool, self.1))
     }
 
     /// The files of which the spool has no patch, and why, where its index
@@ -229,7 +250,7 @@ impl PySpool {
             let out = detach_serial(py, |_| spool.select(&named(&queries)));
             out.map_err(|error| refuse(raised(error)))?
         };
-        Ok(PySpool(out))
+        Ok(self.made(&out))
     }
 
     /// The spool of what a processing step makes of each patch, several at
@@ -247,8 +268,7 @@ impl PySpool {
                 at(k, refusal(&patches[k], error))
             })
         };
-        let spool = detach_serial(py, |_| run())?;
-        Ok(PySpool(spool.set_backend(self.on())))
+        Ok(self.made(&detach_serial(py, |_| run())?))
     }
 
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {

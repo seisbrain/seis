@@ -7,4 +7,5 @@
 
 ### Changed
 
+- A processing step of a `seis.Spool` computes when its samples are used, not at its call: an array changed after the call gives the changed samples, and a file that was removed or replaced after it is refused. `spool.load()` computes at once what waits, and `spool.set_backend("numpy")` every step at its call.
 - `seis.Spool.write()` to a path without an extension that is not there makes a folder with a file for each patch, as it did with `name=`. It made one file of that name ([#141](https://github.com/seisbrain/seis/issues/141)). One file of every patch needs an extension, as in `"days.mseed"`, or a file that is there.

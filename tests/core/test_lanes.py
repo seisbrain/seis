@@ -820,6 +820,22 @@ class TestLike:
         assert out.get_coord("of both").units == "m"
         assert out.get_coord("of both").shape == out.shape == (2, 9)
 
+    def test_pieces_of_other_codes_and_times(self):
+        """Also where they have the samples of the lane."""
+        codes = ["XX.A..HHN", "XX.A..HHE"]
+        block = noise(20).reshape(2, 10)
+        patch = seis.Patch.from_timeseries(
+            block, start="2024-01-01", step=1.0, channel=codes
+        )
+        lanes = _lanes.lanes(patch)
+        for channel, timed in [("HHR", None), (None, (0, 2)), ("HHR", (0, 2))]:
+            piece = _lanes.Piece(0, 0, 5, channel=channel, timed=timed)
+            out = lanes.pieces([piece])
+            np.testing.assert_array_equal(out.data, block[:1, :5])
+            made = _lanes.lanes(out)
+            assert made.channel.tolist() == [channel or "HHN"]
+            assert made.start[0] - lanes.start[0] == (2 * NS if timed else 0)
+
     def test_used(self):
         """Each lane once, and the place of each choice."""
         patch = seis.Patch(

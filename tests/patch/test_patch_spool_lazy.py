@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pickle
+import re
 import warnings
 
 import numpy as np
@@ -33,6 +34,19 @@ def folder(tmp_path):
         patch = seis.Patch(data, whole(patch), patch.dims)
         patch.write(tmp_path / f"{k}.mseed", "MSEED")
     return tmp_path
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    """An entry for each patch that a response is removed from."""
+    runs, removed = [], _response._removed
+
+    def counted(*args, **kwargs):
+        runs.append(1)
+        return removed(*args, **kwargs)
+
+    monkeypatch.setattr(_response, "_removed", counted)
+    return runs
 
 
 def files(folder) -> seis.Spool:
@@ -116,6 +130,10 @@ class TestWaiting:
         assert all(waits(patch) for patch in band)
         loaded = band.load()
         assert loaded == band and not any(waits(patch) for patch in loaded)
+        # (nor does a patch keep what a function reads of its file)
+        patch = files(folder)[0]
+        pick.trigger(patch, "classic", sta=0.1, lta=1.0)
+        assert not patch._raw.is_loaded
 
     def test_a_folder_write_counts_what_is_read(self, folder, monkeypatch):
         """Not only the few samples that a patch gives."""
@@ -177,16 +195,27 @@ class TestWaiting:
         )
         assert len(lazy) and lazy.equals(held)
 
-    def test_what_is_read_in_parts_is_computed_once(self, monkeypatch):
+    def test_a_patch_is_computed_once_for_all_that_use_it(self, runs):
+        """It keeps what its steps make, whatever asks for it first."""
+        spool = seis.Spool([seis.Patch.from_obspy(obspy.read())])
+        spool = spool.remove_response(obspy.read_inventory())
+        uses = [
+            lambda patch: pick.trigger(patch, "classic", sta=0.1, lta=1.0),
+            pick.filterpicker,
+            lambda patch: patch.data,
+            lambda patch: patch.demean().data,
+            lambda patch: patch.select(time=(0, 9), samples=True).data,
+        ]
+        for first in range(len(uses)):
+            patch = spool[0]
+            runs.clear()
+            for use in uses[first:] + uses[:first]:
+                use(patch)
+            assert len(runs) == 1
+
+    def test_what_is_read_in_parts_is_computed_once(self, runs, monkeypatch):
         """A step makes a whole patch, of which functions of seis may read one
         part after the other. Two patches are not held for each other."""
-        runs, removed = [], _response._removed
-
-        def counted(*args, **kwargs):
-            runs.append(1)
-            return removed(*args, **kwargs)
-
-        monkeypatch.setattr(_response, "_removed", counted)
         monkeypatch.setattr(_lanes, "PART", 3000)
         monkeypatch.setattr(_lanes, "PART_LANES", 1)
         # (3 channels of 3000 samples each)
@@ -218,8 +247,81 @@ class TestWaiting:
             for piece, patch in zip(wanted, made, strict=True):
                 yield piece.lane, piece.first, np.ravel(patch.data)
 
-        for read in (pieces, parts, cut):
+        def apart(lanes):  # (rows that are not neighbours)
+            wanted = [_lanes.Piece(k, i, 500) for k in (0, 2, 3, 5) for i in (0, 700)]
+            places = [(k, i) for k in (0, 3) for i in (0, 700)]
+            for (k, first), patch in zip(places, lanes.pieces(wanted), strict=True):
+                yield k, first, patch.data[0]
+                yield k + 2, first, patch.data[1]
+
+        def beside(lanes):  # (new samples for the first row)
+            wanted, new = [], np.zeros(500)
+            for k in (0, 3):
+                wanted.append(_lanes.Piece(k, 0, 500, new))
+                wanted += [_lanes.Piece(k + 1, i, 500) for i in (0, 700)]
+            places = [(k, i) for k in (1, 4) for i in (0, 700)]
+            for (k, first), patch in zip(places, lanes.pieces(wanted), strict=True):
+                yield k, first, patch.data[-1]
+
+        def after(lanes):  # (what was read of both before)
+            for k in (0, 3):
+                yield k, 0, lanes.samples(k)
+            wanted = [_lanes.Piece(k, 0, 500) for k in (1, 4)]
+            for piece, patch in zip(wanted, lanes.pieces(wanted), strict=True):
+                yield piece.lane, 0, np.ravel(patch.data)
+
+        for read in (pieces, parts, cut, apart, beside, after):
             once(read)
+
+    def test_stretches_hold_one_patch_at_a_time(self, runs, monkeypatch):
+        """However many a picker reads at once: a short stretch of each day of
+        an archive is little, the days are not."""
+        spool = seis.Spool(seis.Patch.from_obspy(obspy.read()) for _ in range(4))
+        spool = spool.remove_response(obspy.read_inventory())
+        data = np.concatenate([patch.data for patch in spool.load()])
+        lane, first = np.repeat(np.arange(12), 2), np.tile([100, 2000], 12)
+        count = np.tile([500, 1000], 12)
+        lanes = _lanes.lanes(spool).stretches(lane, first, count)
+        held, load = [], seis.Patch.load
+        monkeypatch.setattr(
+            seis.Patch, "load", lambda p: held.append(len(lanes._computed)) or load(p)
+        )
+
+        def check(read, skipped):
+            for i, samples in enumerate(read):
+                begin = lanes.first[i] + skipped[i]
+                want = data[3 * lanes.patch[i] + lanes.row[i]][begin:]
+                np.testing.assert_array_equal(samples, want[: len(samples)])
+
+        everything, half = np.arange(len(lanes)), lanes.npts // 2
+        runs.clear()
+        read = lanes.data
+        check(read, 0 * half)
+        assert len(runs) == 4 and max(held) == 0 and len(lanes._computed) == 1
+        assert all(samples.base is None for samples in read)  # (or it holds the patch)
+        # Those that go on are held, as the components of one long record.
+        lanes._computed.clear()
+        runs.clear()
+        check(lanes.read(everything, 0 * half, half), 0 * half)
+        assert len(lanes._computed) == 4
+        check(lanes.read(everything, half, half), half)
+        assert len(runs) == 4
+
+    def test_stretches_are_lanes(self):
+        """As those of the patches that `pieces()` makes of them."""
+        lanes = _lanes.lanes(seis.Patch.from_obspy(obspy.read()))
+        wanted = [(2, 10, 50), (0, 10, 50), (1, 0, 3000), (0, 500, 7)]
+        got = lanes.stretches(*np.array(wanted).T)
+        made = [lanes.pieces([_lanes.Piece(*wanted[k])]) for k in (2, 1, 0, 3)]
+        want = _lanes.lanes(seis.Spool(made))
+        for name in ("network", "channel", "start", "end", "npts", "rate", "speed"):
+            np.testing.assert_array_equal(getattr(got, name), getattr(want, name))
+        assert got.dtype.tolist() == want.dtype.tolist() and got.ids == want.ids
+        last = got.times(got.npts - 1).astype(np.int64)
+        np.testing.assert_array_equal(last, got.end)
+        assert np.isnat(got.times([-1], [0])).all()
+        for k, samples in enumerate(want.data):
+            np.testing.assert_array_equal(got.samples(k), samples)
 
 
 class TestResponse:
@@ -301,6 +403,20 @@ class TestResponse:
         now = spool.set_backend("numpy")
         with pytest.raises(MemoryError, match=r"^no room$"):
             now.remove_response(obspy.read_inventory())
+
+    def test_an_error_that_takes_no_text_is_kept(self, monkeypatch):
+        """That of numpy's `MemoryError` is made of a shape and a dtype."""
+        spool = seis.Spool([seis.Patch.from_obspy(obspy.read())])
+        monkeypatch.setattr(_response, "_divided", lambda *_: np.empty((10**9, 10**7)))
+        out = spool.remove_sensitivity(obspy.read_inventory())
+        for use, named in (
+            (lambda: out[0].data, r"\(patch BW\.RJOB\.\.EHZ and 2 more "),
+            (out.load, "^patch 0: "),
+        ):
+            with pytest.raises(MemoryError, match=r"^Unable to allocate") as e:
+                use()
+            assert any(n.startswith("remove_sensitivity: ") for n in e.value.__notes__)
+            assert any(re.search(named, n) for n in e.value.__notes__)
 
     def test_many_at_once(self):
         """Long enough for the threads, of the spool and of the channels."""

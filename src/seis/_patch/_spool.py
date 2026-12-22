@@ -308,8 +308,9 @@ class Spool(Processing):
         Raises
         ------
         ValueError
-            If the spool was selected from or processed: update the spool of
-            the directory, and make the selection again.
+            If the spool was made from that of a directory, by a selection, a
+            slice, `chunk()`, a processing step or `load()`: update the spool
+            of the directory, and make this one of it again.
 
         Examples
         --------

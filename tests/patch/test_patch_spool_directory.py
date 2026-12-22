@@ -115,8 +115,38 @@ class TestIndex:
         for made in (now.select(station="ANMO"), now.demean()):
             with pytest.raises(ValueError, match="update"):
                 made.update()
-        patches = seis.Spool([make_patch()])
-        assert patches.update() == patches
+
+    def test_update_of_what_was_made_of_it(self, archive):
+        """Refused, or it would be without the new file and say nothing."""
+        spool = seis.spool(archive)
+        write(archive / "ANMO" / "5.mseed", "ANMO", 5)
+        for made in (
+            spool.select(station="ANMO"),
+            spool[:3],
+            spool.chunk(time=None),
+            spool.select(time=(hour(1), None)).chunk(time=None),
+            spool.demean(),
+            spool.set_backend("numpy").demean(),
+            spool.load(),
+        ):
+            for each in (made, made.set_backend("numpy")):
+                with pytest.raises(ValueError, match="update that of the directory"):
+                    each.update()
+        now = spool.set_backend("numpy").update()
+        assert len(now) == 7 and now.backend == "numpy"
+
+    def test_update_of_other_spools(self, archive):
+        """As they are, whatever waits on their patches and in any order."""
+        patch, path = make_patch(), archive / "ANMO" / "0.mseed"
+        (waiting,) = seis.Spool([patch]).demean()
+        for spool in (
+            seis.Spool([patch, waiting]),
+            seis.Spool([waiting, patch]),
+            seis.Spool([patch]).select(network="*"),
+            seis.spool(path),
+            seis.spool(path)[:1].demean(),
+        ):
+            assert spool.update() == spool
 
     def test_files_left_out(self, archive):
         """One warning, when they are looked at."""

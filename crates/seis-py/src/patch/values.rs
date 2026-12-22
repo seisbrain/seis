@@ -45,11 +45,20 @@ macro_rules! typed {
     };
 }
 
-/// An exception of the class of `why`, with another text made of its own.
+/// An exception of the class of `why`, with another text made of its own; or
+/// `why` with that text as a note, where the class is not made of one text, as
+/// numpy's `MemoryError`.
 pub(super) fn retold(why: PyErr, text: impl FnOnce(String) -> String) -> PyErr {
     Python::attach(|py| {
-        let own = why.value(py).to_string();
-        PyErr::from_type(why.get_type(py), text(own))
+        let value = why.value(py);
+        let text = text(value.to_string());
+        if let Ok(told) = why.get_type(py).call1((&text,)) {
+            return PyErr::from_value(told);
+        }
+        match value.call_method1("add_note", (text,)) {
+            Ok(_) => why,
+            Err(e) => e,
+        }
     })
 }
 

@@ -140,12 +140,14 @@ _ENGINE_KEYWORDS = (
     "keep_pdf",
     "legacy_nonlinloc",
 )
-#: Those that `locate()` passes on as they are (it sets the projection,
-#: uses every pick's weight and returns no pdf).
+#: Those that `locate()` passes on as they are (it sets the projection, gives
+#: one pick of each station and phase, uses every pick's weight and returns no
+#: pdf).
 _CATALOG_KEYWORDS = tuple(
     k
     for k in _ENGINE_KEYWORDS
-    if k not in ("projection", "use_prior_weights", "keep_scatter", "keep_pdf")
+    if k
+    not in ("projection", "duplicates", "use_prior_weights", "keep_scatter", "keep_pdf")
 )
 
 #: Keywords of `seis.test.reference.nonlinloc.locate()` and their names here.
@@ -1430,7 +1432,6 @@ def locate(
     vp_vs_ratio: float | None = None,
     max_station_distance: float | None = None,
     min_station_distance: float | None = None,
-    duplicates: str | None = None,
     angles: bool | None = None,
     phase_ids=None,
     delays=None,
@@ -1539,10 +1540,6 @@ def locate(
     min_station_distance : float, default -1000.0
         Ignore stations nearer to the search grid centre (m; ≤ 0 turns it
         off).
-    duplicates : str, default "reject"
-        Repeated station-phase picks, as in `locate_arrays()`. It changes
-        nothing here, as a catalog's second picks of a station and phase are
-        left out before.
     angles : bool, default True
         Report take-off angles from the grids' angle grids.
     phase_ids : sequence of (str, list of str), optional

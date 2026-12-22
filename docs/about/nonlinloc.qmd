@@ -141,7 +141,7 @@ The keywords of `locate` and `travel_time_grids` and the NonLinLoc statements th
 | `min_phases`, `max_phases`, `min_s_phases` | `LOCMETH` `minNumberPhases`, `maxNumberPhases`, `minNumberSphases` |
 | `vp_vs_ratio` | `LOCMETH` `VpVsRatio` |
 | `max_station_distance`, `min_station_distance` | `LOCMETH` `maxDistStaGrid`, `minDistStaGrid` |
-| `duplicates` | `LOCMETH` `iRejectDuplicateArrivals` |
+| `duplicates` (`locate_arrays`) | `LOCMETH` `iRejectDuplicateArrivals` |
 | `angles` | `LOCANGLES` |
 | `phase_ids` | `LOCPHASEID` |
 | `delays` | `LOCDELAY` |

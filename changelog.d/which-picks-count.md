@@ -5,6 +5,10 @@
 - Picks without a station code or a time, or whose phase hint names no phase (`?`), are counted in a `PickSkippedWarning`. Most were left out in silence.
 - A station without an elevation is taken at sea level by every program that takes a station table, with one `MissingElevationWarning` that counts the stations. A channel without one has that of another channel of its station at the same latitude and longitude. Before, Hypoinverse, HypoDD, Octo and REAL raised, NonLinLoc failed, GrowClust left the station out, and ISOLA, `seis.taup`, `seis.greens` and `seis.source` used sea level in silence.
 
+### Removed
+
+- The keyword `duplicates` of `seis.locate.nonlinloc.locate`, which gives NonLinLoc one pick of each station and phase. `locate_arrays` keeps it.
+
 ### Fixed
 
 - Hypoinverse (`seis.locate.hypoinverse.locate`) converts a pick uncertainty with a confidence level to one standard deviation before it gives the weight code, as NonLinLoc does: 0.15 s at 95 % is code 1, not 2.

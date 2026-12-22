@@ -24,7 +24,6 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import xarray as xr
 
 from seis._seis import growclust as _growclust
 from seis.core import _warn
@@ -359,7 +358,7 @@ def read_clusters(path=None, *, text: str | None = None) -> pd.DataFrame:
 
 def _velocity_model_of(
     text: str, name: str, datum: float, vpvs_factor: float, gradient_step: float
-) -> xr.Dataset:
+) -> pd.DataFrame:
     """
     A GrowClust velocity model (``fin_vzmdl``) as a 1D seis model
     (`seis.core.velocity.layered_model()`): the reader of
@@ -397,7 +396,7 @@ def _velocity_model_of(
         raise ValueError(f"{name}: velocity model depths must not decrease")
     model = layered_model_from_profile(depth, vp, vs, gradient_step=gradient_step)
     # (the datum subtracted from the layer tops, as GrowClust's depths are)
-    return layered_model(model["depth"].values - datum, model["vp"], model["vs"])
+    return layered_model(model["depth"] - datum, model["vp"], model["vs"])
 
 
 __all__ = [

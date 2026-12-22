@@ -7,7 +7,6 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import (
     Event,
@@ -52,7 +51,7 @@ class SyntheticExample:
         catalog seis returns (`seis.core.to_catalog()`).
     inventory : obspy.Inventory
         The stations (network ``XX``).
-    model : xarray.Dataset
+    model : pandas.DataFrame
         The 1D velocity model the picks were computed in.
     truth : pandas.DataFrame
         The true origins, one row per event: ``event_id``, ``time``,
@@ -61,7 +60,7 @@ class SyntheticExample:
 
     catalog: Catalog
     inventory: Inventory
-    model: xr.Dataset
+    model: pd.DataFrame
     truth: pd.DataFrame
 
 
@@ -139,7 +138,7 @@ def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
 def make_synthetic(
     n_events: int = 6,
     n_stations: int = 16,
-    model: xr.Dataset | None = None,
+    model: pd.DataFrame | None = None,
     center: tuple[float, float] = (40.0, -120.0),
     station_radius: float = 40000.0,
     event_radius: float = 8000.0,
@@ -164,10 +163,10 @@ def make_synthetic(
         Number of events, one per hour from ``start``.
     n_stations : int, default 16
         Number of stations (network ``XX``).
-    model : xarray.Dataset, optional
+    model : pandas.DataFrame, optional
         Layered velocity model (default `DEFAULT_MODEL`). It is copied: each
-        dataset's ``model`` is its own, with its own arrays, so changing it
-        changes neither the model given nor any other dataset.
+        dataset's ``model`` is its own, so changing it changes neither the
+        model given nor any other dataset.
     center : tuple of float, default (40.0, -120.0)
         Latitude and longitude (degrees) of the center of the station ring and
         of the event cluster.
@@ -195,12 +194,7 @@ def make_synthetic(
         event: ``event_id``, ``time``, ``latitude``, ``longitude`` and
         ``depth`` (m below sea level)).
     """
-    given = check_layered_model(DEFAULT_MODEL if model is None else model)
-    model = layered_model(
-        given["depth"].values.copy(),
-        **{str(n): v.values.copy() for n, v in given.data_vars.items()},
-        name=given.attrs["name"],
-    )
+    model = check_layered_model(DEFAULT_MODEL if model is None else model)
     rng = np.random.default_rng(seed)
     start = start or UTCDateTime(2024, 5, 1, 12, 0, 0)
     lat0, lon0 = center
@@ -297,7 +291,7 @@ class SourceExample:
         The events, with P and S picks, as `make_synthetic()` makes them.
     inventory : obspy.Inventory
         The stations, with HHZ, HHN and HHE channels.
-    model : xarray.Dataset
+    model : pandas.DataFrame
         The 1D velocity model.
     waveforms : seis.Spool
         Velocity records (m/s): a patch of three channels for every event at
@@ -309,7 +303,7 @@ class SourceExample:
 
     catalog: Catalog
     inventory: Inventory
-    model: xr.Dataset
+    model: pd.DataFrame
     waveforms: Spool
     truth: pd.DataFrame
 

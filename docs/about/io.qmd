@@ -72,7 +72,7 @@ The files keep their own units (a CRH file's km/s and km below), and the readers
 | `hypodd.inp` | the layered model of a `hypoDD.inp` control file (its first layer top is the surface) |
 | `hash.velocity` | HASH velocity profiles (`vz.socal`; two numbers a line, depth and vp): the points become layers at the mean of each interval; `seis.source.hash.io.read_velocity` gives the points |
 
-A program's `velocity_model` path is read once at the start of the call with `seis.io.as_velocity_model`: a Dataset passes through as the same object, a path is read and checked, and the 1D-only programs (HASH, Hypoinverse, HypoDD, Octo) refuse a 3D file before reading its values.
+A program's `velocity_model` path is read once at the start of the call with `seis.io.as_velocity_model`: a model passes through as the same object, a path is read and checked, and the 1D-only programs (HASH, Hypoinverse, HypoDD, Octo) refuse a 3D file before reading its values.
 
 ## Event ids
 

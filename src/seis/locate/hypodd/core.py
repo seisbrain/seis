@@ -10,7 +10,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from numpy.lib.array_utils import byte_bounds
 
 from seis._seis import hypodd as _hypodd
@@ -261,7 +260,7 @@ def _iterations(iterations) -> np.ndarray | None:
 def relocate_arrays(
     events: dict,
     stations: dict,
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | str | os.PathLike,
     *,
     catalog_dt: dict | None = None,
     cross_dt: dict | None = None,
@@ -295,7 +294,7 @@ def relocate_arrays(
         ``latitude``, ``longitude`` and ``elevation`` (m above sea level, which a
         station with data needs; stations
         below the top of ``velocity_model`` are put on it).
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, str or PathLike
         1D model (`seis.core.velocity.layered_model()`, layer tops in m below sea
         level), or the path of a 1D model file (`seis.io.as_velocity_model()`); its
         top is HypoDD's surface (see Notes).
@@ -515,7 +514,7 @@ def _ray_shape(arrays: list[np.ndarray]) -> tuple[int, ...]:
 
 
 def travel_times(
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | str | os.PathLike,
     phase,
     source_x,
     source_y,
@@ -530,7 +529,7 @@ def travel_times(
 
     Parameters
     ----------
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), layer tops in m below
         sea level, or the path of a 1D model file (`seis.io.as_velocity_model()`).
     phase : str or array_like
@@ -810,7 +809,7 @@ _HYPODD_KEYWORDS = (
 _KEYWORDS = ("differential_times", *_HYPODD_KEYWORDS)
 
 
-def _check(opt: dict, velocity_model: xr.Dataset) -> pd.DataFrame:
+def _check(opt: dict, velocity_model) -> pd.DataFrame:
     """
     Raise TypeError or ValueError for invalid parameters (the bindings'
     ``check_params`` with the model, and the check of the table given),
@@ -999,7 +998,7 @@ def _origin_frame(inputs: Inputs, result: dict) -> pd.DataFrame:
 def relocate_tables(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | str | os.PathLike,
     *,
     differential_times: pd.DataFrame,
     phases: str | None = None,
@@ -1028,7 +1027,7 @@ def relocate_tables(
         Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), layer tops in m below
         sea level, or the path of a 1D model file
         (`seis.io.as_velocity_model()`); its top is HypoDD's surface.
@@ -1107,8 +1106,7 @@ def relocate_tables(
     TypeError
         A keyword that the function does not take (the pair selection keywords of
         `ph2dt_differential_times()` among them), ``differential_times`` that is not
-        a DataFrame, or a ``velocity_model`` that is neither an `xarray.Dataset`
-        nor a path.
+        a DataFrame, or a ``velocity_model`` that is neither a table nor a path.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as
         ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D
@@ -1216,7 +1214,7 @@ def relocate_tables(
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | str | os.PathLike,
     *,
     differential_times: pd.DataFrame,
     phases: str | None = None,
@@ -1241,7 +1239,7 @@ def relocate(
         The events, with their reference origins and picks (see Notes).
     stations : Inventory or DataFrame
         Station coordinates (see Notes).
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), layer tops in m below
         sea level, or the path of a 1D model file
         (`seis.io.as_velocity_model()`); its top is HypoDD's surface.
@@ -1310,8 +1308,7 @@ def relocate(
     TypeError
         A keyword that the function does not take (the pair selection keywords of
         `ph2dt_differential_times()` among them), ``differential_times`` that is not
-        a DataFrame, or a ``velocity_model`` that is neither an `xarray.Dataset`
-        nor a path.
+        a DataFrame, or a ``velocity_model`` that is neither a table nor a path.
     ValueError
         Invalid parameters or tables (checked before the catalog is read), such as
         ``solver="svd"`` with more than ``LIMITS["max_svd_events"]`` events; a 3D

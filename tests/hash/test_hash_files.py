@@ -284,9 +284,9 @@ def test_registered_kinds():
     assert {"network", "station", "location", "channel"} <= set(stations.columns)
     assert len(sio.read_stations(HASH / "scsn.stations")) == 9944
     model = sio.read_velocity_model(HASH / "vz.socal", vp_vs=1.75)
-    assert model.attrs["name"] == "hash" and model.sizes["depth"] == 61
-    assert float(model["vp"][0]) == pytest.approx((4700.0 + 4990.9) / 2)
-    assert float(model["vs"][-1]) == pytest.approx(float(model["vp"][-1]) / 1.75)
+    assert model.attrs["name"] == "hash" and len(model) == 61
+    assert model["vp"][0] == pytest.approx((4700.0 + 4990.9) / 2)
+    assert model["vs"].iloc[-1] == pytest.approx(model["vp"].iloc[-1] / 1.75)
     with pytest.raises(ValueError, match="give vp_vs="):
         sio.read_velocity_model(HASH / "vz.socal")
     # a catalog of the phase file runs through HASH

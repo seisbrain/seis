@@ -12,7 +12,6 @@ import os
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis.core import tables as T
 from seis.core._params import reject_unknown
@@ -115,7 +114,7 @@ def _origin_rows(table: pd.DataFrame) -> pd.DataFrame:
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike | None = None,
+    velocity_model: pd.DataFrame | str | os.PathLike | None = None,
     *,
     differential_times: pd.DataFrame,
     grids=None,
@@ -170,7 +169,7 @@ def relocate(
     stations : Inventory or pandas.DataFrame
         An Inventory (seis's or ObsPy's), or a station or channel table
         (elevations in m).
-    velocity_model : xarray.Dataset, str or PathLike, optional
+    velocity_model : pandas.DataFrame, str or PathLike, optional
         1D model (`seis.core.velocity.layered_model()`, depths in m
         below sea level), or the path of a 1D model file, read with
         `seis.io.as_velocity_model()`; give this or ``grids``. A 3D

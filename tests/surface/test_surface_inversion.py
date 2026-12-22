@@ -141,7 +141,7 @@ def test_layers_below_the_reach_of_the_data_stay():
     vs = np.interp(tops, [0.0, 30e3], [3200.0, 4200.0])
     table = curves(layers(vs * 1.05, tops), PERIODS[:4])
     model, errors, _ = surface.invert_dispersion(table, layers(vs, tops))
-    assert model.vs[-1].item() == pytest.approx(vs[-1], rel=1e-6)
+    assert model.vs.iloc[-1] == pytest.approx(vs[-1], rel=1e-6)
     doubt = errors.vs_uncertainty / errors.start_vs_uncertainty
     assert doubt[-1].item() == pytest.approx(1.0, rel=1e-3) and doubt[0] < 0.1
     assert np.abs(errors.resolution[-1]).max() < 1e-3
@@ -222,7 +222,7 @@ def test_very_thin_layers_have_an_answer(data):
     model, errors, _ = _quietly(data, start)
     thick, *_ = _quietly(data, layers(START))
     assert np.isfinite(errors.vs_uncertainty).all()
-    below = model.vs.sel(depth=TOPS[1:-1] + 0.01)
+    below = model.set_index("depth").vs.loc[TOPS[1:-1] + 0.01]
     np.testing.assert_allclose(below, thick.vs[1:-1], rtol=0.01)
 
 
@@ -368,7 +368,7 @@ def test_bad_input_is_an_error_that_names_it(data):
     ]:
         with pytest.raises(ValueError, match=message):
             surface.invert_dispersion(data, start, **keywords)
-    water = start.to_dataframe().reset_index()
+    water = start.copy()
     water.loc[0, "vs"] = 0.0
     with pytest.raises(ValueError, match="no water on top"):
         surface.invert_dispersion(data, water)
@@ -377,7 +377,7 @@ def test_bad_input_is_an_error_that_names_it(data):
     with pytest.raises(ValueError, match="finite and increase"):
         surface.invert_dispersion(data, water.assign(depth=np.nan, vs=START))
     with pytest.raises(ValueError, match="no density"):
-        surface.invert_dispersion(data, start.drop_vars("density"))
+        surface.invert_dispersion(data, start.drop(columns="density"))
     with pytest.raises(ValueError, match="no rows"):
         surface.invert_dispersion(data.iloc[:0], start)
     with pytest.raises(ValueError, match="uncertainty"):

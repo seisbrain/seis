@@ -18,6 +18,7 @@ from seis._seis import surface as _surface
 from shared import (
     Draws,
     doc_sections,
+    layers_dataset,
     parameter_entries,
     run_fuzz,
     run_with_threads,
@@ -43,7 +44,7 @@ def model():
 
 @pytest.fixture(scope="module")
 def table(model):
-    return model.to_dataframe().reset_index()
+    return pd.DataFrame(dict(model))
 
 
 def test_dispersion_is_a_labelled_dataset(model):
@@ -71,7 +72,7 @@ def test_sensitivity_predicts_a_change_of_the_model(model):
     new = surface.dispersion(faster, PERIODS, wave="love")
     for of in ("phase", "group"):
         change = new[f"{of}_velocity"] - d[f"{of}_velocity"]
-        predicted = (s[f"d{of}_dvs"] * 0.001 * model.vs).sum("depth")
+        predicted = (s[f"d{of}_dvs"] * 0.001 * model.vs.to_numpy()).sum("depth")
         np.testing.assert_allclose(predicted, change, rtol=5e-3)
 
 
@@ -80,8 +81,9 @@ def test_models_as_tables_and_files(model, table, tmp_path):
     top = table.rename(columns={"depth": "top"})
     top.to_csv(tmp_path / "top.csv", index=False)
     sio.write_velocity_model(model, tmp_path / "model.csv")
-    sio.write_velocity_model(model, tmp_path / "model.nc")
-    for name in ("top.csv", "model.csv", "model.nc"):
+    sio.write_velocity_model(model, tmp_path / "model.parquet")
+    layers_dataset(model).to_netcdf(tmp_path / "old.nc", engine="scipy")
+    for name in ("top.csv", "model.csv", "model.parquet", "old.nc"):
         xr.testing.assert_identical(surface.dispersion(tmp_path / name, PERIODS), want)
     for value in (table, top):
         xr.testing.assert_identical(surface.dispersion(value, PERIODS), want)
@@ -110,7 +112,7 @@ def test_a_spherical_earth_is_faster_at_long_periods(model):
 
 
 def test_bad_input_is_a_value_error(model, table):
-    bare = model.drop_vars("density")
+    bare = model.drop(columns="density")
     buried = table.assign(vs=[3400.0, 0.0, 4500.0])
     cases = [
         ("the density is missing", (bare, PERIODS), {}, "no density .*takes density="),
@@ -128,7 +130,9 @@ def test_bad_input_is_a_value_error(model, table):
                 function(*args, **keywords)
                 pytest.fail(case)
     with pytest.raises(ValueError, match="1D velocity models only"):
-        surface.dispersion(model.expand_dims(x=2), PERIODS)
+        surface.dispersion(layers_dataset(model).expand_dims(x=2), PERIODS)
+    with pytest.raises(TypeError, match=r"layered_model\(\)"):
+        surface.dispersion(layers_dataset(model), PERIODS)
     with pytest.raises(TypeError, match="not list"):
         surface.dispersion([1.0, 2.0], PERIODS)
     with pytest.raises(ValueError, match="wave: expected a str"):

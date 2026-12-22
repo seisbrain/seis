@@ -412,10 +412,11 @@ def _check_leads(index: pd.DataFrame) -> None:
 def _model_table(model) -> pd.DataFrame:
     if model is None:
         return pd.DataFrame({c: np.empty(0) for c in MODEL_COLUMNS})
-    if isinstance(model, xr.Dataset):
-        model = model.to_dataframe().reset_index()
     if not isinstance(model, pd.DataFrame):
-        raise TypeError(f"model must be a DataFrame, not {type(model).__name__}")
+        raise TypeError(
+            "model must be a DataFrame of layers (seis.core.velocity.layered_model()), "
+            f"not {type(model).__name__}"
+        )
     missing = [c for c in MODEL_COLUMNS if c not in model.columns]
     if missing:
         raise ValueError(f"model: it has no column {', '.join(missing)}")

@@ -1,6 +1,6 @@
 """
 Every program's ``velocity_model`` (HASH's ``velocity_models``) takes a
-path: the same result as the Dataset read from it, bit for bit.
+path: the same result as the model read from it, bit for bit.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
+from shared import layers_dataset
 
 import seis.associate.octo as octo
 import seis.io as sio
@@ -40,18 +41,18 @@ def dataset():
 
 @pytest.fixture(scope="module")
 def files(tmp_path_factory) -> dict[str, Path]:
-    """The dataset's model as a CSV table and a NetCDF file, and a 3D model."""
+    """The dataset's model as a CSV table and an old NetCDF file, and a 3D model."""
     folder = tmp_path_factory.mktemp("models")
     model = dataset().model
     out = {"csv": folder / "model.csv", "nc": folder / "model.nc"}
     sio.write_velocity_model(model, out["csv"])
-    sio.write_velocity_model(model, out["nc"])
+    layers_dataset(model).to_netcdf(out["nc"], engine="scipy")
     out["3d"] = folder / "model3d.nc"
     sio.write_velocity_model(_model_3d(model), out["3d"])
     return out
 
 
-def _model_3d(model: xr.Dataset) -> xr.Dataset:
+def _model_3d(model: pd.DataFrame) -> xr.Dataset:
     x = np.arange(-80000.0, 81000.0, 4000.0)
     depth = np.arange(-2000.0, 41000.0, 4000.0)
     return velocity.layered_to_grid(
@@ -75,10 +76,9 @@ def same_tables(a, b) -> None:
 
 def test_the_files_hold_the_model(files):
     for path in (files["csv"], files["nc"]):
-        # (a table keeps no model name)
-        xr.testing.assert_equal(
-            sio.as_velocity_model(path, program="X"), dataset().model
-        )
+        # (CSV keeps no model name)
+        got = sio.as_velocity_model(path, program="X")
+        pd.testing.assert_frame_equal(got, dataset().model, check_exact=True)
 
 
 # --------------------------------------------------------------------- HASH

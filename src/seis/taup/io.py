@@ -4,13 +4,16 @@ TauP's model files: ``.nd`` (named discontinuities) and ``.tvel``.
 Both list points of a whole planet from its surface (depth 0) to its
 centre, velocities linear between points, a repeated depth a
 discontinuity. The readers return a TauP profile, which every
-`seis.taup` function takes as its ``velocity_model``: an `xarray.Dataset`
-on the dim ``point`` with the coordinate ``depth`` (m), ``vp`` and ``vs``
-(m/s), and ``density`` (kg/m³), ``qp`` and ``qs`` when the file has them,
-and attrs ``name`` (the file's name up to its first dot, or ``"seis"``)
-and, for the discontinuities an ``.nd`` file names, ``moho``, ``cmb`` and
-``iocb`` (m). A profile of your own is the same Dataset; its deepest point
-is the planet's centre, so its depth is the radius.
+`seis.taup` function takes as its ``velocity_model``: a `pandas.DataFrame`
+with a row for each point and the columns ``depth`` (m), ``vp`` and ``vs``
+(m/s), ``density`` (kg/m³), ``qp`` and ``qs`` when the file has them, and
+``discontinuity``, the name of the discontinuity at the point's depth
+(``moho``, ``cmb`` or ``iocb``, on the first point of that depth) where the
+file names one, else empty; ``attrs["name"]`` is the file's name up to its
+first dot, or ``"seis"``. A profile of your own is such a table: its column
+``discontinuity``, which may be all empty, tells it from a layered model
+(`seis.core.velocity.layered_model()`), and its deepest point is the
+planet's centre, so its depth is the radius.
 `seis.io.read_velocity_model()` reads the same files as layered models
 for the location programs (formats ``taup.nd`` and ``taup.tvel``).
 """
@@ -19,13 +22,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import xarray as xr
+import pandas as pd
 
 from seis._seis import taup as _taup
 from seis.io._source import open_source
-from seis.taup.core import PROFILE_DIM
-
-_UNITS = {"depth": "m", "vp": "m/s", "vs": "m/s", "density": "kg/m3"}
+from seis.taup.core import _DISCONTINUITIES
 
 
 def _name(source) -> str:
@@ -35,24 +36,22 @@ def _name(source) -> str:
     return Path(source.name).name.split(".")[0] or "seis"
 
 
-def _profile(points: dict, name: str) -> xr.Dataset:
-    """The profile Dataset of the binding's points, its arrays read-only."""
-    for k in ("depth", "vp", "vs", "density", "qp", "qs"):
-        if k in points:
-            points[k].flags.writeable = False
-    data = {}
-    for k in ("vp", "vs", "density", "qp", "qs"):
-        if k in points:
-            attrs = {"units": _UNITS[k]} if k in _UNITS else {}
-            data[k] = (PROFILE_DIM, points[k], attrs)
-    attrs: dict[str, object] = {"name": name}
-    named = ("moho", "cmb", "iocb")
-    attrs.update({k: points[k] for k in named if points[k] is not None})
-    depth = (PROFILE_DIM, points["depth"], {"units": "m"})
-    return xr.Dataset(data, coords={"depth": depth}, attrs=attrs)
+def _profile(points: dict, name: str) -> pd.DataFrame:
+    """The profile table of the binding's points."""
+    columns = ("depth", "vp", "vs", "density", "qp", "qs")
+    profile = pd.DataFrame({k: points[k] for k in columns if k in points})
+    names = [""] * len(profile)
+    depths = points["depth"].tolist()
+    for k in _DISCONTINUITIES:
+        if points[k] is not None:
+            first = depths.index(points[k])
+            names[first] = f"{names[first]} {k}".strip()
+    profile["discontinuity"] = pd.Series(names, dtype="str")
+    profile.attrs["name"] = name
+    return profile
 
 
-def read_nd(path=None, *, text: str | None = None) -> xr.Dataset:
+def read_nd(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
     Read a TauP ``.nd`` model file as written.
 
@@ -72,10 +71,10 @@ def read_nd(path=None, *, text: str | None = None) -> xr.Dataset:
 
     Returns
     -------
-    xarray.Dataset
-        The profile (see `seis.taup.io`): ``depth`` (m), ``vp``, ``vs``
-        (m/s) and the other columns on the dim ``point``; attrs ``name`` and
-        the named discontinuities' depths (m).
+    pandas.DataFrame
+        The profile (see `seis.taup.io`), a row for each point: ``depth``
+        (m), ``vp``, ``vs`` (m/s), the file's other columns and
+        ``discontinuity``.
 
     Raises
     ------
@@ -86,7 +85,7 @@ def read_nd(path=None, *, text: str | None = None) -> xr.Dataset:
     return _profile(_taup.parse_nd(src.text()), _name(src))
 
 
-def read_tvel(path=None, *, text: str | None = None) -> xr.Dataset:
+def read_tvel(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
     Read a TauP ``.tvel`` model file as written.
 
@@ -104,10 +103,10 @@ def read_tvel(path=None, *, text: str | None = None) -> xr.Dataset:
 
     Returns
     -------
-    xarray.Dataset
-        The profile (see `seis.taup.io`): ``depth`` (m), ``vp``, ``vs``
-        (m/s) and ``density`` (kg/m³, when the file has it) on the dim
-        ``point``; attr ``name``.
+    pandas.DataFrame
+        The profile (see `seis.taup.io`), a row for each point: ``depth``
+        (m), ``vp``, ``vs`` (m/s), ``density`` (kg/m³, when the file has it)
+        and ``discontinuity``, which is empty.
 
     Raises
     ------

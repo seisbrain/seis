@@ -73,10 +73,10 @@ class Example:
         every catalog seis returns (`seis.core.to_catalog()`).
     inventory : obspy.Inventory
         ObsPy inventory with the station coordinates.
-    model : xarray.Dataset
-        Velocity model the picks were computed in, a Dataset: 1D
-        (`seis.core.velocity.layered_model()`), or for
-        ``"synthetic3d"`` 3D (`seis.core.velocity.velocity_grid()`).
+    model : pandas.DataFrame or xarray.Dataset
+        Velocity model the picks were computed in: a 1D model, a table
+        (`seis.core.velocity.layered_model()`), or for ``"synthetic3d"`` a 3D
+        one, a Dataset (`seis.core.velocity.velocity_grid()`).
     differential_times : pandas.DataFrame
         Catalog differential times between event pairs of ``catalog``
         (`seis.locate.catalog_differential_times()`), relative to
@@ -89,7 +89,7 @@ class Example:
 
     catalog: Catalog
     inventory: Inventory
-    model: xr.Dataset
+    model: pd.DataFrame | xr.Dataset
     differential_times: pd.DataFrame
     truth: pd.DataFrame
 

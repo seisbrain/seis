@@ -97,7 +97,7 @@ def compute_arrays(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame, xarray.Dataset or path
+    velocity_model : pandas.DataFrame or path
         As for `seis.greens.hspec96.compute()`.
     source_depths, distances, receiver_depths : array_like of float
         The grid (m; depths below the model top); receivers at the top if

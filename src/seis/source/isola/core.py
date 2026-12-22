@@ -485,8 +485,8 @@ def moment_tensors(
         mapping of table names to DataFrames).
     stations : Inventory or DataFrame
         Station coordinates (see `seis.core.stations.channel_table()`).
-    velocity_model : xarray.Dataset, DataFrame, path or None
-        A 1D model with density and Q (`seis.greens.hspec96.compute()`;
+    velocity_model : pandas.DataFrame, path or None
+        A 1D model with density and Q (as for `seis.greens.hspec96.compute()`;
         ISOLA's ``crustal.dat`` by `seis.source.isola.io.read_crustal()`);
         None with ``store``. The store computed from it holds every
         source-station distance or, where fewer, distances at most

@@ -1476,7 +1476,7 @@ def fit_spectra(
         distances and travel times).
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         Station coordinates.
-    velocity_model : xarray.Dataset or path
+    velocity_model : pandas.DataFrame or path
         1D velocity model (m, m/s): the phase velocities at the source
         and below each station.
     spectra : xarray.Dataset

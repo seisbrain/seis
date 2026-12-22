@@ -865,7 +865,7 @@ def test_travel_time_grids_options():
     p = G.projection_of(g)
     assert p.kind == "aeqd_sphere" and p.rotation == 0.0
     assert (p.latitude, p.longitude) == pytest.approx((40.0, -120.0), abs=0.05)
-    with pytest.raises(TypeError, match=r"1D \(.*\) or 3D"):
+    with pytest.raises(TypeError, match=r"layered_model\(\)\) or a 3D"):
         nll.travel_time_angle_grids(sta, 1)
     # transverse Mercator: stations beyond its domain (85 degrees from the
     # central meridian on the equator) are refused

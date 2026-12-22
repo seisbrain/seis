@@ -31,11 +31,10 @@ The columns of each kind:
   ``n_components`` where present (`seis.locate.check_differential_times()`;
   the [io guide](../user-guide/io.qmd#differential-times)). Other columns
   are not kept.
-- 1D velocity models: ``depth`` (m, top of each layer; a file may call it
-  ``top``), ``vp``, ``vs`` (m/s), optionally ``density`` (kg/m³), ``qp`` and
-  ``qs``, one row per layer (``model.to_dataframe().reset_index()`` of a
-  `seis.core.velocity.layered_model()`); the model's ``name`` is not
-  stored.
+- 1D velocity models (`seis.core.velocity.layered_model()`): ``depth`` (m,
+  top of each layer; a file may call it ``top``), ``vp``, ``vs`` (m/s),
+  optionally ``density`` (kg/m³), ``qp`` and ``qs``, one row per layer. Other
+  columns are not kept, nor is the model's ``name`` in CSV.
 """
 
 from __future__ import annotations
@@ -52,10 +51,10 @@ from seis._seis import common as _common
 from seis.core._relative import DT_COLUMNS, check_differential_times
 from seis.core.stations import channel_table
 from seis.core.velocity import (
-    _OPTIONAL_LAYER_VARIABLES,
+    _LAYER_COLUMNS,
+    _OPTIONAL_LAYER_COLUMNS,
     _with_depth,
     check_layered_model,
-    layered_model,
     require_1d,
 )
 from seis.io._format import Format
@@ -67,7 +66,7 @@ __all__ = ["read_csv", "read_parquet", "write_csv", "write_parquet"]
 _REQUIRED = {
     "stations": ("network", "station", "latitude", "longitude", "elevation"),
     "differential_times": tuple(DT_COLUMNS),
-    "velocity_model": ("depth", "vp", "vs"),
+    "velocity_model": _LAYER_COLUMNS,
 }
 _NUMERIC = {
     "stations": ("latitude", "longitude", "elevation", "depth"),
@@ -81,7 +80,7 @@ _NUMERIC = {
         "lag",
         "n_components",
     ),
-    "velocity_model": ("depth", "vp", "vs", *_OPTIONAL_LAYER_VARIABLES),
+    "velocity_model": (*_LAYER_COLUMNS, *_OPTIONAL_LAYER_COLUMNS),
 }
 
 
@@ -247,9 +246,7 @@ def _to_kind(df: pd.DataFrame, kind: str, name: str):
             return channel_table(df)
         if kind == "differential_times":
             return check_differential_times(df)
-        return layered_model(
-            **{n: df[n] for n in _NUMERIC["velocity_model"] if n in df.columns}
-        )
+        return check_layered_model(df)
     except (TypeError, ValueError) as e:
         raise ValueError(f"{name}: {e}") from e
 
@@ -261,9 +258,7 @@ def _from_kind(data, kind: str) -> pd.DataFrame:
     if kind == "differential_times":
         return check_differential_times(data)
     require_1d(data, "a table", "write 3D models as netcdf or zarr")
-    model = check_layered_model(data)
-    names = [n for n in _NUMERIC["velocity_model"] if n in model.variables]
-    return pd.DataFrame({n: model[n].values for n in names})
+    return check_layered_model(data)
 
 
 def _sniff_csv(src: Source, kind: str | None) -> bool:

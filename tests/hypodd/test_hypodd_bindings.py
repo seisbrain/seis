@@ -171,7 +171,7 @@ def test_array_depths_are_below_sea_level(arrays):
 
 
 def test_model_arrays_reach_rust_without_a_copy(arrays, monkeypatch):
-    """The model Dataset's own vp and vs buffers (and, for travel_times, its
+    """The vp and vs buffers of the checked model (and, for travel_times, its
     depth) are the arrays Rust reads; relocate's layer tops below the datum
     are a new array."""
     inputs, _, _ = arrays
@@ -180,7 +180,11 @@ def test_model_arrays_reach_rust_without_a_copy(arrays, monkeypatch):
         np.array([5000.0, 6000.0, 6600.0]),
         np.array([2900.0, 3500.0, 3800.0]),
     )
-    own = {k: _data_address(model[k].values) for k in ("depth", "vp", "vs")}
+    from seis.locate.hypodd import _catalog, core
+
+    for module in (core, _catalog):
+        monkeypatch.setattr(module, "check_layered_model", lambda model: model)
+    own = {k: _data_address(model[k].to_numpy()) for k in ("depth", "vp", "vs")}
     seen = _recording(monkeypatch, "travel_times")
     hypodd.travel_times(model, "P", 0.0, 0.0, 5000.0, 10000.0, 0.0, 0.0)
     assert seen == {"top": own["depth"], "vp": own["vp"], "vs": own["vs"]}

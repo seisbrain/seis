@@ -94,7 +94,7 @@ Each row is a period, each column a layer: at 5 s the wave feels the top 12 km, 
 
 ```{python}
 change = 0.01 * model.vs                      # 1 % faster S waves
-(s.dphase_dvs * change).sum("depth").sel(mode=0).round(1).values
+(s.dphase_dvs * change.to_numpy()).sum("depth").sel(mode=0).round(1).values
 ```
 
 A thick layer has a larger derivative than a thin one at the same depth. For a kernel over depth, cut the model into thin layers of equal thickness, or divide by the thickness.
@@ -157,7 +157,7 @@ for ink, muted, paper, colors in themes.values():
     ax.fill_betweenx(edges, np.append(v - sd, v[-1] - sd[-1]), np.append(v + sd, v[-1] + sd[-1]), step="post", color=colors[0], alpha=0.25, lw=0)
     ax.step(np.append(v, v[-1]), edges, where="pre", color=colors[0], lw=2, label="found")
     ax.step(np.append(vs, vs[-1]) / 1000, edges, where="pre", color=muted, lw=1.2, ls="--", label="start")
-    ax.step(np.append(model.vs, model.vs[-1]) / 1000, np.append(model.depth, 70000.0) / 1000, where="pre", color=ink, lw=1.4, label="true")
+    ax.step(np.append(model.vs, model.vs.iloc[-1]) / 1000, np.append(model.depth, 70000.0) / 1000, where="pre", color=ink, lw=1.4, label="true")
     ax.set_ylim(62, 0)
     ax.set_xlabel("S velocity (km/s)", color=ink)
     ax.set_ylabel("depth (km)", color=ink)

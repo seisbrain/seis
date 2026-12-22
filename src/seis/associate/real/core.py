@@ -27,7 +27,7 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.core.times import from_seconds
-from seis.core.velocity import check_layered_model
+from seis.core.velocity import check_layered_model, is_layered, require_1d
 from seis.warnings import MissingStationWarning, PickSkippedWarning
 
 DEFAULTS = Defaults(dict(_real.DEFAULTS))
@@ -45,6 +45,9 @@ machine-learning picks (Zhang et al., 2022).
 
 #: Metres of a degree of arc (REAL's 111.19 km).
 _M_PER_DEGREE = float(_real.M_PER_DEGREE)
+
+#: What to do instead of giving REAL a 3D velocity model.
+_ONLY_1D = "give a (vp, vs) pair"
 
 #: Where a layered model goes: its table.
 _LAYERED = (
@@ -104,9 +107,16 @@ def _settings(params: Mapping, function: str) -> dict:
     return {k: v for k, v in params.items() if v is not None}
 
 
-def _constant(model: xr.Dataset) -> tuple[float, float]:
+def _constant(model) -> tuple[float, float]:
     """The velocities of a 1D model with constant ``vp`` and ``vs``;
-    ``ValueError`` for a layered one."""
+    ``ValueError`` for a layered or a 3D one."""
+    require_1d(model, "REAL", _ONLY_1D)
+    if not is_layered(model):
+        raise TypeError(
+            "velocity_model must be a (vp, vs) pair (m/s), a constant 1D model "
+            "(seis.core.velocity.layered_model()) or, to associate, a travel-time "
+            f"table Dataset, not {type(model).__name__}"
+        )
     model = check_layered_model(model)
     vp, vs = model["vp"].to_numpy(), model["vs"].to_numpy()
     if (vp != vp[0]).any() or (vs != vs[0]).any():
@@ -264,21 +274,13 @@ def _model(velocity_model, legacy: bool):
     if isinstance(velocity_model, (tuple, list)) and len(velocity_model) == 2:
         vp, vs = (float(v) for v in velocity_model)
         return (vp, vs), {}
-    model = sio.as_velocity_model(
-        velocity_model, program="REAL", only_1d="give a (vp, vs) pair"
-    )
+    model = sio.as_velocity_model(velocity_model, program="REAL", only_1d=_ONLY_1D)
     if isinstance(model, xr.Dataset) and "time" in model:
         attrs = {k: float(model.attrs[k]) for k in ("vp0", "vs0") if k in model.attrs}
         return _table_model(model, legacy), attrs
-    if isinstance(model, xr.Dataset):
-        return _constant(model), {}
-    raise TypeError(
-        "velocity_model must be a (vp, vs) pair (m/s), a constant 1D model or a "
-        f"travel-time table Dataset, not {type(velocity_model).__name__}"
-    )
+    return _constant(model), {}
 
 
-@cite("zhang2019real", "zhang2022locflow", "ingber1989")
 def associate_arrays(
     station_latitude,
     station_longitude,
@@ -318,7 +320,7 @@ def associate_arrays(
     pick_weight : array_like of float, optional
         The weight of each pick (default 1): of two picks of a station and
         phase closer than a window, the one of larger weight is kept.
-    velocity_model : tuple or xarray.Dataset
+    velocity_model : tuple, pandas.DataFrame or xarray.Dataset
         A ``(vp, vs)`` pair (m/s; straight rays), a 1D model with constant
         velocities, or a travel-time table (`travel_time_table()`,
         `seis.associate.real.io.read_travel_time_table()`, or a table of
@@ -546,7 +548,7 @@ def associate_tables(
         Columns id, latitude, longitude (degrees) and elevation (m), and
         optionally network and code (compared by the legacy mode; default
         the id).
-    velocity_model : tuple or xarray.Dataset
+    velocity_model : tuple, pandas.DataFrame or xarray.Dataset
         As for `associate_arrays()`.
     **params
         The settings of `associate()`.
@@ -737,8 +739,8 @@ def associate(
         are left out with a `MissingStationWarning`.
     velocity_model
         A ``(vp, vs)`` pair of velocities (m/s; straight rays), a 1D model
-        with constant velocities (a Dataset or the path of a model file,
-        `seis.io.as_velocity_model()`), or a travel-time table
+        with constant velocities (`seis.core.velocity.layered_model()`, or the
+        path of a model file), or a travel-time table
         (`travel_time_table()`, or REAL's own table file through
         `seis.associate.real.io.read_travel_time_table()`). Layered models
         raise ``ValueError``: give their table,
@@ -954,7 +956,8 @@ def travel_time_table(
     ----------
     velocity_model
         A ``(vp, vs)`` pair of velocities (m/s), or a 1D model with
-        constant velocities (a Dataset or the path of a model file).
+        constant velocities (`seis.core.velocity.layered_model()`, or the path
+        of a model file).
     max_distance : float
         Largest epicentral distance (m along the surface, at REAL's
         111.19 km a degree).
@@ -995,14 +998,7 @@ def travel_time_table(
         if not (vp > 0 and vs > 0 and np.isfinite(vp + vs)):
             raise ValueError(f"velocities must be positive and finite, got {vp}, {vs}")
     else:
-        model = sio.as_velocity_model(
-            velocity_model, program="REAL", only_1d="give a (vp, vs) pair"
-        )
-        if not isinstance(model, xr.Dataset):
-            raise TypeError(
-                "velocity_model must be a (vp, vs) pair or a 1D model, not "
-                f"{type(velocity_model).__name__}"
-            )
+        model = sio.as_velocity_model(velocity_model, program="REAL", only_1d=_ONLY_1D)
         vp, vs = _constant(model)
     nx = int(np.floor(max_distance / distance_spacing + 1e-9)) + 1
     nz = int(np.floor(max_depth / depth_spacing + 1e-9)) + 1

@@ -26,7 +26,13 @@ from typing import Any, NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from shared import Unreadable, as_kind, doc_sections, parameter_entries
+from shared import (
+    Unreadable,
+    as_kind,
+    doc_sections,
+    layers_dataset,
+    parameter_entries,
+)
 
 from seis.core import tables as T
 from seis.core._params import Defaults
@@ -393,12 +399,20 @@ def test_a_model_may_have_density_and_quality_factors(prog):
     data = prog.data()
     if not hasattr(data, "model"):
         pytest.skip("its registry row has no velocity model")
-    model = data.model.assign(
-        {n: ("depth", np.full(data.model.sizes["depth"], v)) for n, v in _MORE.items()}
-    )
+    model = data.model.assign(**_MORE)
     more = prog._replace(data=lambda: SimpleNamespace(**vars(data) | {"model": model}))
     want = prog.summary(prog.run(data.input))
     assert_same_summary(prog.summary(more.run(data.input)), want)
+
+
+def test_a_layered_model_is_a_table(prog):
+    """The error for the Dataset a 1D model once was says how to make one."""
+    data = prog.data()
+    if not hasattr(data, "model"):
+        pytest.skip("its registry row has no velocity model")
+    data = SimpleNamespace(**vars(data) | {"model": layers_dataset(data.model)})
+    with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
+        prog._replace(data=lambda: data).run(data.input)
 
 
 def test_inplace_is_gone(prog):

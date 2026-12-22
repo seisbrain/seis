@@ -110,7 +110,7 @@ def compute_arrays(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame, xarray.Dataset or path
+    velocity_model : pandas.DataFrame or path
         As for `compute()`.
     source_depths, distances, receiver_depths : array_like of float
         As for `compute()`; float64 arrays are read without a copy.
@@ -272,13 +272,13 @@ def compute(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame, xarray.Dataset or path
+    velocity_model : pandas.DataFrame or path
         Layers over a half-space: ``top`` (m, positive down, strictly
         increasing; ``depth`` is accepted too), ``vp``, ``vs`` (m/s),
         ``density`` (kg/m³), ``qp`` and ``qs`` (quality factors, ``inf``
         for none), one row per layer, the last the half-space; a
         `seis.core.velocity.layered_model()` with density and Q; or a
-        file of either (`seis.io.read_velocity_model()`). Missing
+        file of one (`seis.io.read_velocity_model()`). Missing
         density or Q raises; fluid layers (vs = 0) are not supported.
     source_depths, distances : array_like of float
         The grid (m): depths below the model's first top (the free

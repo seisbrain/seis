@@ -320,7 +320,7 @@ def _same_frame(frame: Projection, projection: Projection) -> bool:
         return False
 
 
-def model_nodes(velocity_model: xr.Dataset, max_depth: float, datum: float = 0.0):
+def model_nodes(velocity_model: pd.DataFrame, max_depth: float, datum: float = 0.0):
     """
     Depth, Vp and Vs points of a layered model as GrowClust reads them.
 
@@ -383,7 +383,7 @@ def table_grid(max_depth: float, max_distance: float) -> dict[str, float]:
 
 
 def travel_time_tables(
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | str | os.PathLike,
     max_depth: float,
     max_distance: float,
     *,
@@ -396,7 +396,7 @@ def travel_time_tables(
 
     Parameters
     ----------
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, or the path of a 1D model file
         (`seis.io.as_velocity_model()`).
@@ -1205,7 +1205,7 @@ def _checked(options: Mapping, velocity_model, grids, projection):
 def relocate_tables(
     events: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike | None = None,
+    velocity_model: pd.DataFrame | str | os.PathLike | None = None,
     *,
     differential_times: pd.DataFrame,
     grids=None,
@@ -1265,7 +1265,7 @@ def relocate_tables(
         An Inventory (seis's or ObsPy's), or a station or channel table with
         ``network``, ``station``, ``latitude``, ``longitude`` and ``elevation``
         (m).
-    velocity_model : xarray.Dataset, str or PathLike, optional
+    velocity_model : pandas.DataFrame, str or PathLike, optional
         1D model (`seis.core.velocity.layered_model()`, depths in m
         below sea level) for the travel-time tables, or the path of a 1D
         model file, read with `seis.io.as_velocity_model()`; give this

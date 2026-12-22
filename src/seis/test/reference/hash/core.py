@@ -10,7 +10,6 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis.core import _warn
 from seis.core import tables as T
@@ -65,7 +64,7 @@ class Mechanism:
     quality: str
 
 
-def _velocity_file(path, model: xr.Dataset) -> None:
+def _velocity_file(path, model: pd.DataFrame) -> None:
     """MK_TABLE's velocity file (km, km/s) of a seis 1D model (m, m/s)."""
     model = km_model(model)
     tops = model["depth"].values
@@ -167,7 +166,7 @@ def read_output(path) -> tuple[list[Mechanism], pd.DataFrame, pd.DataFrame]:
 def focal_mechanisms(
     catalog,
     stations: StationsLike | None = None,
-    velocity_models: xr.Dataset | Sequence[xr.Dataset] | None = None,
+    velocity_models: pd.DataFrame | Sequence[pd.DataFrame] | None = None,
     *,
     sp_ratios: pd.DataFrame | None = None,
     min_observations: int | None = None,
@@ -298,7 +297,7 @@ def _whole(name: str, value) -> int:
 
 def _run(
     inputs: Inputs,
-    model_list: list[xr.Dataset],
+    model_list: list[pd.DataFrame],
     top: float,
     use_amp: bool,
     *,

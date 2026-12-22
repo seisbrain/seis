@@ -1135,9 +1135,9 @@ def test_table_and_type_errors(dataset):
         hypodd.relocate_tables([1], stations, m, **kw)
     with pytest.raises(TypeError):
         hypodd.relocate_tables(tables, [1], m, **kw)
-    with pytest.raises(TypeError, match="1D velocity model is an xarray"):
+    with pytest.raises(TypeError, match=r"layered_model\(\) makes it"):
         hypodd.relocate_tables(tables, stations, 1, **kw)
-    with pytest.raises(TypeError, match="1D velocity model is an xarray"):
+    with pytest.raises(TypeError, match=r"layered_model\(\) makes it"):
         hypodd.travel_times(1, "P", 0.0, 0.0, 1.0, 1.0, 0.0, 0.0)
     with pytest.raises(TypeError, match="inplace"):
         hypodd.relocate(tables, stations, m, inplace=True, **kw)

@@ -37,7 +37,6 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from scipy.stats import chi2
 
 from seis.core import tables as T
@@ -336,7 +335,7 @@ def _dt_file(table, numbers, events, stations: _Stations, kind: str) -> tuple[st
     return "".join(f"{line}\n" for line in out), len(table)
 
 
-def _hypodd_inp(files: dict, model: xr.Dataset, data: str, opt: dict) -> str:
+def _hypodd_inp(files: dict, model: pd.DataFrame, data: str, opt: dict) -> str:
     """hypoDD.inp in the version 2 format."""
     iterations = opt["iterations"]
     if iterations is None:
@@ -465,7 +464,7 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset,
+    velocity_model: pd.DataFrame,
     *,
     catalog_dt: pd.DataFrame | None = None,
     cross_dt: pd.DataFrame | None = None,

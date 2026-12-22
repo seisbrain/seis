@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import xarray as xr
+import pandas as pd
 
 from seis.core.velocity import _velocities, _velocity_at, check_layered_model
 
@@ -54,7 +54,7 @@ def _direct(h: np.ndarray, v: np.ndarray, distance: float) -> tuple[float, float
 
 
 def first_arrival(
-    model: xr.Dataset,
+    model: pd.DataFrame,
     source_depth: float,
     distance: float,
     wave: str = "P",
@@ -76,7 +76,7 @@ def first_arrival(
 
     Parameters
     ----------
-    model : xarray.Dataset
+    model : pandas.DataFrame
         A 1D velocity model (`seis.core.velocity.layered_model()`).
     source_depth : float
         Source depth (m below sea level).

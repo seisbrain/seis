@@ -344,10 +344,10 @@ def _check_io(data: _Data) -> str:
             sio.read_stations(d / "stations.csv").equals(stations),
             "CSV stations changed",
         )
-        sio.write_velocity_model(ex.model, d / "model.nc")
+        sio.write_velocity_model(ex.model, d / "model.csv")
         _expect(
-            sio.read_velocity_model(d / "model.nc").equals(ex.model),
-            "NetCDF velocity model changed",
+            sio.read_velocity_model(d / "model.csv").equals(ex.model),
+            "CSV velocity model changed",
         )
         dt = ex.differential_times
         sio.write_differential_times(dt, d / "dt.parquet")
@@ -362,7 +362,7 @@ def _check_io(data: _Data) -> str:
     _expect(len(after) == len(before), f"{len(after)} of {len(before)} picks read")
     error = (after.loc[before.index] - before).abs().max()
     _expect(error <= pd.Timedelta("1us"), f"QuakeML pick times moved by {error}")
-    return "stations (StationXML, CSV), model (NetCDF), dt (Parquet), QuakeML"
+    return "stations (StationXML, CSV), model (CSV), dt (Parquet), QuakeML"
 
 
 def _check_classic(data: _Data) -> str:

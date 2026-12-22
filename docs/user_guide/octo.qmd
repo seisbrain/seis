@@ -31,7 +31,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 
 | `model` | Travel times |
 |---|---|
-| 1D model `xarray.Dataset` (`seis.core.velocity.layered_model`) or its file path | a table computed by seis's 2D eikonal solver |
+| 1D model (`seis.core.velocity.layered_model`) or its file path | a table computed by seis's 2D eikonal solver |
 | `(vp, vs)` pair (m/s) | homogeneous |
 | `octo.TravelTimeTable.read(path)` | a PyOcto table file: the table class that [`octo.travel_time_table`](../reference/associate.octo.travel_time_table.qmd) returns, with its `read` and `write` |
 | `octo.station_tables(model, stations, ...)` | one table per station ([below](#one-table-per-station)) |
@@ -104,6 +104,7 @@ import seis.associate.octo.compat as pyocto  # in place of: import pyocto
 |---|---|
 | km and km/s | `seis.associate.octo`: m, m/s and s; `seis.associate.octo.compat` keeps km |
 | `phase` by its first letter, times in s | `associate_tables`: first arrivals (`Pg`, `p`, ...; not `PKP`), datetimes or seconds |
+| `VelocityModel1D.create_model` reads the velocities as linear between the model's rows | a row is a layer of constant velocities; `compat` reads a model as PyOcto does |
 | a table serves less than `xdist` and `zdist` | `travel_time_table` and `station_tables` serve their whole extent; `compat` keeps PyOcto's sizes |
 | tables by pyrocko | tables by seis's eikonal solvers: travel times differ slightly ([details](../about/octo.qmd#differences-from-the-original)) |
 | a search above a station's table runs with no travel times there | `associate` raises; `OctoAssociator` keeps PyOcto's behaviour |

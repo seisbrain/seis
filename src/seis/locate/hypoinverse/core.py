@@ -7,7 +7,6 @@ from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.io as sio
 from seis._seis import hypoinverse as _hyp
@@ -16,7 +15,7 @@ from seis.core import tables as T
 from seis.core._checks import as_1d
 from seis.core._params import Defaults, reject_unknown
 from seis.core.stations import StationsLike
-from seis.core.velocity import require_1d
+from seis.core.velocity import is_layered, require_1d
 from seis.locate.hypoinverse import _catalog
 from seis.locate.hypoinverse._catalog import (
     STATUS,
@@ -479,19 +478,19 @@ def _model_path(velocity_model, s_velocity_model, vp_vs):
 
 def _models(velocity_model, s_velocity_model, vp_vs, s_offset):
     """The P model and the S model keywords of ``locate_arrays``; none for a
-    1D model (Dataset), whose S model `locate()` builds when needed."""
+    1D model (a table), whose S model `locate()` builds when needed."""
     for model in (velocity_model, s_velocity_model):
         require_1d(model, "Hypoinverse", _catalog.THREE_D_ALTERNATIVE)
-    if isinstance(velocity_model, xr.Dataset):
+    if is_layered(velocity_model):
         if s_velocity_model is not None or vp_vs is not None or s_offset is not None:
             raise ValueError(
-                "a 1D velocity model (Dataset) has its own S velocities; "
+                "a 1D velocity model (a table) has its own S velocities; "
                 "s_velocity_model, vp_vs and s_offset apply to CrustModel models"
             )
         return layered_model(velocity_model, "P"), {}
     if not isinstance(velocity_model, CrustModel):
         raise TypeError(
-            "velocity_model must be a 1D velocity model (an xarray.Dataset, "
+            "velocity_model must be a 1D velocity model (a table, "
             "seis.core.velocity.layered_model), an "
             "seis.locate.hypoinverse.CrustModel "
             f"or a read_crh result, not "
@@ -504,7 +503,7 @@ def _models(velocity_model, s_velocity_model, vp_vs, s_offset):
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | CrustModel | str | os.PathLike,
+    velocity_model: pd.DataFrame | CrustModel | str | os.PathLike,
     *,
     s_velocity_model: CrustModel | str | os.PathLike | None = None,
     vp_vs: float | None = None,
@@ -559,7 +558,7 @@ def locate(
         (`seis.core.stations.StationLookup`: by channel, else location,
         else station, in the epoch of the pick time), at the elevation of
         its sensor (`seis.core.stations.receiver_elevation()`).
-    velocity_model : xarray.Dataset, CrustModel, str or PathLike
+    velocity_model : pandas.DataFrame, CrustModel, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), whose top is
         placed at each event's depth datum (stations are on the model
         surface; the depth of the first layer top is not used, only the
@@ -779,7 +778,7 @@ def locate(
         weight_thresholds=thresholds,
         use_catalog_trial=use_catalog_trial,
     )
-    if isinstance(velocity_model, xr.Dataset) and (inputs.picks["phase"] == "S").any():
+    if is_layered(velocity_model) and (inputs.picks["phase"] == "S").any():
         # Built only when needed, so a model without usable S velocities
         # still locates P-only catalogs.
         s_kw = {"s_model": layered_model(velocity_model, "S")}

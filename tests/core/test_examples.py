@@ -1,8 +1,8 @@
 """The example datasets the documentation uses."""
 
 import numpy as np
+import pandas as pd
 import pytest
-import xarray as xr
 
 import seis
 import seis.locate.growclust
@@ -39,8 +39,7 @@ def test_loads_are_independent():
     with pytest.raises(TypeError, match="immutable"):  # so are catalogs
         first.catalog.events.clear()
     assert first.catalog is not second.catalog
-    with pytest.raises(ValueError, match="read-only"):  # models are immutable
-        first.model.vp[0] += 1.0
+    first.model.loc[0, "vp"] += 1.0  # its own table
     assert len(second.catalog) == 12
     assert second.model.vp[0] == vp
     assert examples.load().model.vp[0] == vp
@@ -111,12 +110,12 @@ def test_every_program_runs_on_the_synthetic_example():
 
 
 def test_the_model_keeps_what_it_holds():
-    """Density too; a coordinate beside ``depth`` is none of the model's."""
+    """Density too; another column is none of the model's."""
     model = layered_model(
         [0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0], density=[2600.0, 2700.0]
     )
-    got = examples.make_synthetic(model=model.assign_coords(label="crust"))
-    xr.testing.assert_identical(got.model, model)
+    got = examples.make_synthetic(model=model.assign(rock="granite"))
+    pd.testing.assert_frame_equal(got.model, model)
 
 
 def test_synthetic3d_has_a_laterally_varying_model():

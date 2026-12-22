@@ -45,20 +45,20 @@ THREE_D_ALTERNATIVE = (
 )
 
 
-def velocity_model(model) -> xr.Dataset:
-    """A 1D velocity model (a Dataset, or a path read with
+def velocity_model(model) -> pd.DataFrame:
+    """A 1D velocity model (a table, or a path read with
     `seis.io.as_velocity_model()`), checked; 3D models refused."""
     model = sio.as_velocity_model(model, program="HASH", only_1d=THREE_D_ALTERNATIVE)
     require_1d(model, "HASH", THREE_D_ALTERNATIVE)
     return check_layered_model(model)
 
 
-def models(velocity_models) -> list[xr.Dataset]:
+def models(velocity_models) -> list[pd.DataFrame]:
     """The checked 1D velocity models as a list (empty for None); a model is
-    a Dataset or a path (`velocity_model()`)."""
+    a table or a path (`velocity_model()`)."""
     if velocity_models is None:
         return []
-    if isinstance(velocity_models, xr.Dataset | str | os.PathLike):
+    if isinstance(velocity_models, pd.DataFrame | xr.Dataset | str | os.PathLike):
         velocity_models = [velocity_models]
     out = [velocity_model(model) for model in velocity_models]
     if not out:

@@ -11,9 +11,10 @@ The tables, models and helpers shared by every task.
 - `seis.core.select`: preferred origins, P/S picks
   (`~~seis.core.select.phase_picks()`), polarity codes, relative times,
   picks joined to stations.
-- `seis.core.velocity`: velocity models as xarray Datasets:
-  `~~seis.core.velocity.layered_model()` makes 1D models and
-  `~~seis.core.velocity.velocity_grid()` 3D ones.
+- `seis.core.velocity`: velocity models:
+  `~~seis.core.velocity.layered_model()` makes 1D models, tables with a row
+  for each layer, and `~~seis.core.velocity.velocity_grid()` 3D ones, xarray
+  Datasets.
 - `seis.core.traveltime`: first-arrival travel times and takeoff angles
   in 1D models.
 - `seis.core.grid`: evenly sampled grids as xarray DataArrays (read and

@@ -34,7 +34,13 @@ from seis.core.stations import (
 )
 from seis.core.tables import to_tables
 from seis.core.times import from_seconds
-from seis.core.velocity import check_layered_model, is_layered, layer_nodes, require_1d
+from seis.core.velocity import (
+    _PROFILE_COLUMN,
+    check_layered_model,
+    is_layered,
+    layer_nodes,
+    require_1d,
+)
 from seis.warnings import DepthClampedWarning, EventSkippedWarning, PhaseSkippedWarning
 
 DEFAULTS = Defaults(_taup.DEFAULTS)
@@ -64,14 +70,11 @@ unless it has more than an eighth of that in layers; then 8 per layer).
 MODELS = tuple(_taup.BUILTIN)
 """The bundled models, by name (any case): ``ak135``, ``iasp91``, ``prem``."""
 
-PROFILE_DIM = "point"
-"""The dim of a TauP profile (`seis.taup.io.read_nd()`): its points."""
-
 # Smallest planet (radius, m) a TauP profile may describe unless its attrs
 # state the radius: a profile runs from the surface to the planet's centre,
 # so a crustal model read as one would be a planet tens of km across.
 _MIN_RADIUS = 1.0e6
-_PROFILE_VARIABLES = ("depth", "vp", "vs")
+_PROFILE_COLUMNS = ("depth", "vp", "vs")
 _DISCONTINUITIES = ("moho", "cmb", "iocb")
 _CACHE: OrderedDict[bytes, object] = OrderedDict()
 _CACHE_SIZE = 16
@@ -82,8 +85,10 @@ _CACHE_SIZE = 16
 
 def is_profile(model) -> bool:
     """
-    Whether ``model`` is a TauP profile: a Dataset on the single dim
-    ``point`` (`PROFILE_DIM`).
+    Whether ``model`` is a TauP profile (`seis.taup.io`).
+
+    A profile is a table with a column ``discontinuity``, which a layered
+    model (`seis.core.velocity.layered_model()`) does not have.
 
     Parameters
     ----------
@@ -93,19 +98,35 @@ def is_profile(model) -> bool:
     Returns
     -------
     bool
-        True for an `xarray.Dataset` whose only dim is ``point``.
+        True for a `pandas.DataFrame` with a column ``discontinuity``.
     """
-    return isinstance(model, xr.Dataset) and tuple(model.dims) == (PROFILE_DIM,)
+    return isinstance(model, pd.DataFrame) and _PROFILE_COLUMN in model.columns
 
 
-def _floats(model: xr.Dataset, name: str) -> np.ndarray:
-    values = model[name].values
+def _floats(model: pd.DataFrame, name: str) -> np.ndarray:
+    values = model[name].to_numpy()
     if values.dtype.kind not in "iuf":
         raise ValueError(f"profile {name} must be real numbers, not {values.dtype}")
     return np.ascontiguousarray(values, dtype=np.float64)
 
 
-def _check_radius(model: xr.Dataset, depth: np.ndarray) -> None:
+def _bounds(model: pd.DataFrame, depth: np.ndarray) -> list[float | None]:
+    """The depths (m) of the discontinuities a profile names, None for the
+    others."""
+    found: dict[str, float] = {}
+    for z, names in zip(depth, model[_PROFILE_COLUMN].fillna(""), strict=True):
+        for name in str(names).split():
+            if name not in _DISCONTINUITIES:
+                raise ValueError(
+                    f"profile discontinuity must be {', '.join(_DISCONTINUITIES)} "
+                    f"or empty, not {name!r}"
+                )
+            if found.setdefault(name, float(z)) != z:
+                raise ValueError(f"profile discontinuity {name} is at two depths")
+    return [found.get(name) for name in _DISCONTINUITIES]
+
+
+def _check_radius(model: pd.DataFrame, depth: np.ndarray) -> None:
     """Refuse a profile of a planet under ``_MIN_RADIUS``, unless its attrs
     state that radius (the binding refuses depths that are not finite or
     too few)."""
@@ -131,20 +152,20 @@ def _check_radius(model: xr.Dataset, depth: np.ndarray) -> None:
         )
 
 
-def _profile_model(model: xr.Dataset):
-    """The binding's model of a TauP profile, built once per content."""
-    missing = [n for n in _PROFILE_VARIABLES if n not in model.variables]
+def _profile_model(model: pd.DataFrame):
+    """The binding's model of a TauP profile."""
+    missing = [n for n in _PROFILE_COLUMNS if n not in model.columns]
     if missing:
-        raise ValueError(f"a TauP profile needs {missing} on the dim point")
-    if any(model[n].dims != (PROFILE_DIM,) for n in _PROFILE_VARIABLES):
-        raise ValueError("a TauP profile has depth, vp and vs on the single dim point")
-    depth, vp, vs = (_floats(model, n) for n in _PROFILE_VARIABLES)
+        raise ValueError(f"a TauP profile needs the columns {missing}")
+    depth, vp, vs = (_floats(model, n) for n in _PROFILE_COLUMNS)
     _check_radius(model, depth)
-    name = str(model.attrs.get("name", "seis"))
-    bounds = []
-    for k in _DISCONTINUITIES:
-        v = model.attrs.get(k)
-        bounds.append(None if v is None else float(v))
+    return _build(model.attrs.get("name", "seis"), depth, vp, vs, _bounds(model, depth))
+
+
+def _build(name, depth, vp, vs, bounds):
+    """The binding's model of a profile's arrays and the depths of its Moho
+    and core boundaries, built once per content."""
+    name = str(name)
     digest = hashlib.blake2b(digest_size=20)
     for a in (depth, vp, vs):
         digest.update(a.tobytes())
@@ -162,9 +183,9 @@ def _profile_model(model: xr.Dataset):
     return found
 
 
-def _layered_profile(model: xr.Dataset) -> xr.Dataset:
+def _layered_model(model: pd.DataFrame):
     """
-    The TauP profile of a layered model: each layer's velocities from its
+    The binding's model of a layered model: each layer's velocities from its
     top to the next layer's (a discontinuity there), the first up to the
     surface (as `seis.core.velocity.velocity_at()` extends it) and the last
     down to the centre of a planet of `seis.core.geo.EARTH_RADIUS`, cut at
@@ -173,21 +194,17 @@ def _layered_profile(model: xr.Dataset) -> xr.Dataset:
     """
     model = check_layered_model(model)
     radius = geo.EARTH_RADIUS
-    if model["depth"].values[-1] >= radius:
+    deepest = float(model["depth"].iloc[-1])
+    if deepest >= radius:
         raise ValueError(
-            f"a layer top at {model['depth'].values[-1]} m is below the centre of "
-            f"the planet ({radius} m)"
+            f"a layer top at {deepest} m is below the centre of the planet ({radius} m)"
         )
     depth, vp = layer_nodes(model, radius, "P")
     _, vs = layer_nodes(model, radius, "S")
     keep = np.repeat(depth[1::2] > 0.0, 2)
     depth, vp, vs = np.maximum(depth[keep], 0.0), vp[keep], vs[keep]
     depth[0] = 0.0
-    return xr.Dataset(
-        {"vp": (PROFILE_DIM, vp), "vs": (PROFILE_DIM, vs)},
-        coords={"depth": (PROFILE_DIM, depth)},
-        attrs={"name": model.attrs.get("name", "seis"), "cmb": radius, "iocb": radius},
-    )
+    return _build(model.attrs["name"], depth, vp, vs, [None, radius, radius])
 
 
 _ONLY_1D = (
@@ -235,7 +252,7 @@ def _model(velocity_model=None):
     if is_profile(value):
         return _profile_model(value)
     if is_layered(value):
-        return _profile_model(_layered_profile(value))
+        return _layered_model(value)
     require_1d(value, "TauP", _ONLY_1D)
     raise TypeError(
         "velocity_model is a bundled model's name "
@@ -344,15 +361,16 @@ def travel_times_arrays(
         name ends with a leg that reaches the receiver, a P or S leg
         (``Pv410p``, not ``Pv410``, which ends at the reflector), or is a
         surface-wave speed (``4kmps``).
-    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+    velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         A bundled model by name (`MODELS`, any case); the path of a TauP
         ``.nd`` or ``.tvel`` file (by its extension, read with
         `seis.taup.io.read_nd()` or `seis.taup.io.read_tvel()`) or of any
         1D model file `seis.io.read_velocity_model()` reads; a TauP profile
-        (a Dataset on the dim ``point``, as those readers return), which
-        runs from the surface to the planet's centre, so a profile of a
-        planet under 1000 km is refused unless its attrs state the radius
-        (``radius``, m); or a 1D layered model
+        (a table with a column ``discontinuity``, as those readers return),
+        whose velocities are linear between its points and which runs from
+        the surface to the planet's centre, so a profile of a planet under
+        1000 km is refused unless its attrs state the radius (``radius``,
+        m); or a 1D layered model, a table without that column
         (`seis.core.velocity.layered_model()`, which a crustal ``.nd`` file
         read with `seis.io.read_velocity_model()` is), which becomes a planet
         of `seis.core.geo.EARTH_RADIUS` m, each layer constant and the last
@@ -551,7 +569,7 @@ def travel_times(
         Station coordinates (`seis.core.stations.channel_table()`); one
         receiver per network and station, at its first channel's elevation
         less its burial depth (missing ones count as 0).
-    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+    velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
     phases : str or sequence of str, default ("ttall",)
         TauP phase names or groups, as for `travel_times_arrays()`.
@@ -670,7 +688,7 @@ def ray_paths_arrays(
         Receiver depths (m below the model's surface).
     phases : str or sequence of str, default ("ttall",)
         TauP phase names or groups, as for `travel_times_arrays()`.
-    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+    velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
 
     Returns
@@ -755,7 +773,7 @@ def pierce_points_arrays(
         extra depth within 1 mm of a discontinuity is at the
         discontinuity, and an extra depth within 1 mm of the source's, the
         receiver's or an earlier extra depth is that depth.
-    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+    velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
     **extra
         No other keywords: an unknown one raises ``TypeError``, as Python
@@ -958,7 +976,7 @@ def ray_paths(
         `travel_times()`.
     stations : Inventory or DataFrame
         Station coordinates, as for `travel_times()`.
-    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+    velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
     phases : str or sequence of str, default ("ttall",)
         TauP phase names or groups, as for `travel_times_arrays()`.
@@ -1024,7 +1042,7 @@ def pierce_points(
         `travel_times()`.
     stations : Inventory or DataFrame
         Station coordinates, as for `travel_times()`.
-    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+    velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
     phases : str or sequence of str, default ("ttall",)
         TauP phase names or groups, as for `travel_times_arrays()`.
@@ -1224,7 +1242,7 @@ def travel_time_table(
 
     Parameters
     ----------
-    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+    velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
     grid_phases : mapping, default {"P": ("ttp",), "S": ("tts",)}
         Each label (str) of the table's ``phase`` dim and the TauP phase
@@ -1354,7 +1372,7 @@ def travel_time_grids(
         (elevation less burial depth; missing ones count as 0); a label
         whose channels or epochs are at different positions gives a
         `seis.warnings.StationPositionWarning`.
-    velocity_model : str, os.PathLike or xarray.Dataset, default "iasp91"
+    velocity_model : str, os.PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times_arrays()`.
     projection : Projection or str, optional
         Map projection (`seis.core.proj.Projection` or its text) of the
@@ -1438,7 +1456,6 @@ __all__ = [
     "DEFAULTS",
     "LIMITS",
     "MODELS",
-    "PROFILE_DIM",
     "is_profile",
     "pierce_points",
     "pierce_points_arrays",

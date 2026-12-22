@@ -17,7 +17,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from io_helpers import model_1d, model_3d
 from seis._seis import hypoinverse as _hyp
-from shared import written
+from shared import assert_same_layers, layers_dataset, written
 
 import seis.io as sio
 from seis.core import grid as G
@@ -91,11 +91,11 @@ def test_crh_with_a_vp_vs_ratio(tmp_path):
         [5000.0, 6000.0, 6600.0],
         np.array([5000.0, 6000.0, 6600.0]) / 1.75,
     )
-    xr.testing.assert_identical(got, want)
+    assert_same_layers(got, want)
     # the same by content alone (no extension), from bytes and text
     assert sio.detect_format(CRH.encode(), "velocity_model") == "hypoinverse.crh"
-    xr.testing.assert_identical(sio.read_velocity_model(CRH.encode(), vp_vs=1.75), got)
-    xr.testing.assert_identical(sio.read_velocity_model(text=CRH, vp_vs=1.75), got)
+    assert_same_layers(sio.read_velocity_model(CRH.encode(), vp_vs=1.75), got)
+    assert_same_layers(sio.read_velocity_model(text=CRH, vp_vs=1.75), got)
 
 
 def test_crh_round_trips_the_hypoinverse_model():
@@ -124,10 +124,10 @@ def test_crh_with_an_s_file(tmp_path):
         [5000.0, 6000.0, 6000.0, 6600.0],
         [2900.0, 2900.0, 3500.0, 3500.0],
     )
-    xr.testing.assert_identical(got, want)
+    assert_same_layers(got, want)
     # the S file as bytes or a file object
     got = sio.read_velocity_model(CRH.encode(), s_source=io.BytesIO(S_CRH.encode()))
-    xr.testing.assert_identical(got, want)
+    assert_same_layers(got, want)
 
 
 def test_crh_errors(tmp_path):
@@ -180,12 +180,12 @@ def test_vzmodel_reads_as_growclust_reads_it(tmp_path):
     path = tmp_path / "vzmodel.txt"
     path.write_text(text)
     assert sio.detect_format(path, "velocity_model") == "growclust.vzmodel"
-    xr.testing.assert_identical(
+    assert_same_layers(
         sio.read_velocity_model(path),
         gio._velocity_model_of(text, "vzmodel.txt", 0.0, 1.732, 250.0),
     )
     options = dict(datum=0.5, vpvs_factor=1.8, gradient_step=1.0)
-    xr.testing.assert_identical(
+    assert_same_layers(
         sio.read_velocity_model(text=text, format="growclust.vzmodel", **options),
         gio._velocity_model_of(text, "vzmodel.txt", 0.5, 1.8, 1.0),
     )
@@ -201,7 +201,7 @@ def test_profile_layers():
         [3.0, 3.0, 3.7, 3.7],
         gradient_step=1.0,
     )
-    xr.testing.assert_identical(
+    assert_same_layers(
         got, velocity.layered_model([0.0, 1.0, 2.0], [5.25, 5.75, 6.5], [3.0, 3.0, 3.7])
     )
     with pytest.raises(ValueError, match="positive"):
@@ -225,12 +225,12 @@ def test_layer_statements(tmp_path):
     want = velocity.layered_model(
         [0.0, 4000.0, 15000.0], [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
     )
-    xr.testing.assert_identical(got, want)
+    assert_same_layers(got, want)
     # a file of LAYER lines alone, with a comment
     lines = "# model\n" + "\n".join(
         line for line in _layer_text().splitlines() if line.startswith("LAYER")
     )
-    xr.testing.assert_identical(sio.read_velocity_model(text=lines), want)
+    assert_same_layers(sio.read_velocity_model(text=lines), want)
 
 
 def test_layer_gradients_need_a_step(tmp_path):
@@ -246,7 +246,7 @@ def test_layer_gradients_need_a_step(tmp_path):
         [5000.0, *(6000.0 + 0.1 * thick * (k + 0.5) for k in range(3)), 6600.0],
         [2900.0, 3500.0, 3500.0, 3500.0, 3800.0],
     )
-    xr.testing.assert_allclose(got, want, rtol=1e-15, atol=0)
+    pd.testing.assert_frame_equal(got, want, rtol=1e-15, atol=0)
     with pytest.raises(ValueError, match="half-space"):
         sio.read_velocity_model(text=_layer_text(last=0.1), gradient_step=1000.0)
 
@@ -274,7 +274,7 @@ def test_layer_detection_past_the_prefix():
     that is not a control file is not read whole."""
     text = "# model comment\n" * 4600 + "LAYER 0 5 0 3 0 2.7 0\n"
     got = sio.read_velocity_model(text=text)
-    xr.testing.assert_identical(got, velocity.layered_model([0.0], [5000.0], [3000.0]))
+    assert_same_layers(got, velocity.layered_model([0.0], [5000.0], [3000.0]))
     with pytest.raises(FormatError):
         sio.read_velocity_model(text="x y\n" * 20000 + "LAYER 0 5 0 3 0 2.7 0\n")
     with pytest.raises(FormatError):
@@ -429,7 +429,7 @@ def test_hypodd_inp(tmp_path):
     got = sio.read_velocity_model(path, format="hypodd.inp")
     inp = hio.read_hypodd_inp(path)
     want = velocity.layered_model([0.0, 3.0], inp["model_vp"], inp["model_vs"])
-    xr.testing.assert_identical(got, want)
+    assert_same_layers(got, want)
     with pytest.raises(ValueError, match=r"not a hypoDD\.inp file"):
         sio.read_velocity_model(text="x\n", format="hypodd.inp")
     hio.write_hypodd_inp(
@@ -481,7 +481,7 @@ def test_formats_table_lists_the_model_formats():
 # ----------------------------------------------------------------- resolver
 
 
-def test_a_dataset_passes_untouched():
+def test_a_model_passes_untouched():
     for model in (model_1d(), model_3d()):
         assert sio.as_velocity_model(model, program="X") is model
         assert sio.as_velocity_model(model, program="X", only_1d="y") is model
@@ -497,14 +497,14 @@ def test_a_dataset_passes_untouched():
 def test_a_path_is_read_and_checked(tmp_path):
     sio.write_velocity_model(model_1d(), tmp_path / "m.csv")
     got = sio.as_velocity_model(str(tmp_path / "m.csv"), program="X")
-    xr.testing.assert_identical(got, sio.read_velocity_model(tmp_path / "m.csv"))
+    assert_same_layers(got, sio.read_velocity_model(tmp_path / "m.csv"))
     (tmp_path / "p.crh").write_text(CRH)
     got = sio.as_velocity_model(tmp_path / "p.crh", program="X", vp_vs=1.75)
-    assert got.sizes["depth"] == 3
+    assert len(got) == 3
     got = sio.as_velocity_model(
         tmp_path / "p.crh", program="X", format="hypoinverse.crh", vp_vs=1.75
     )
-    assert got.sizes["depth"] == 3
+    assert len(got) == 3
     with pytest.raises(TypeError, match=r"read as csv, which takes no vp_vs="):
         sio.as_velocity_model(tmp_path / "m.csv", program="X", vp_vs=1.7)
     with pytest.raises(ValueError, match="one wave"):
@@ -531,10 +531,10 @@ def test_3d_models(tmp_path):
     (tmp_path / "g.P.mod.buf").write_bytes(b"")  # (never read)
     with pytest.raises(ValueError, match=message):
         sio.as_velocity_model(tmp_path / "g", program="HASH", only_1d="do this")
-    # a 1D NetCDF model for a 1D-only program
-    sio.write_velocity_model(model_1d(), tmp_path / "one.nc")
+    # an old 1D NetCDF model for a 1D-only program
+    layers_dataset(model_1d()).to_netcdf(tmp_path / "one.nc", engine="scipy")
     got = sio.as_velocity_model(tmp_path / "one.nc", program="HASH", only_1d="x")
-    xr.testing.assert_identical(got, model_1d())
+    assert_same_layers(got, model_1d())
 
 
 # ------------------------------------------------------------------ fuzzing
@@ -569,7 +569,7 @@ def test_model_readers_take_any_text(text, fmt, options):
         got = sio.read_velocity_model(text=text, format=fmt, **options)
     except (ValueError, TypeError):
         return
-    assert velocity.check_layered_model(got) is got
+    assert_same_layers(velocity.check_layered_model(got), got)
 
 
 def test_program_formats_name_their_io_modules():

@@ -316,7 +316,6 @@ reference:
         - taup.DEFAULTS
         - taup.LIMITS
         - taup.MODELS
-        - taup.PROFILE_DIM
     - subtitle: TauP files
       desc: TauP's model files, read as written into a profile of points.
       contents:

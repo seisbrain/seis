@@ -31,18 +31,14 @@ TESTONE = Path(__file__).parents[2] / "vendor" / "hypoinverse" / "testone"
 
 
 def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
-    """``layered_model`` gives Rust the model Dataset's own vp and vs buffers
+    """``layered_model`` gives Rust the vp and vs buffers of the checked model
     (its layer tops below the model top are a new array)."""
     from types import SimpleNamespace
 
     from seis.core.velocity import layered_model
     from seis.locate.hypoinverse import _catalog
 
-    model = layered_model(
-        np.array([-1.0, 4.0, 15.0]),
-        np.array([5.0, 6.0, 6.6]),
-        np.array([2.9, 3.5, 3.8]),
-    )
+    model = layered_model([-1.0, 4.0, 15.0], [5.0, 6.0, 6.6], [2.9, 3.5, 3.8])
     seen = []
 
     def layered(velocity, top):
@@ -51,13 +47,14 @@ def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
 
     proxy = SimpleNamespace(CrustModel=SimpleNamespace(layered=layered))
     monkeypatch.setattr(_catalog, "_hyp", proxy)
+    monkeypatch.setattr(_catalog, "check_layered_model", lambda model: model)
     p, s = hp.layered_model(model, "P"), hp.layered_model(model, "S")
     assert p.parameters()["velocity"].tolist() == [5.0, 6.0, 6.6]
     assert s.parameters()["velocity"].tolist() == [2.9, 3.5, 3.8]
     (vp, top_p), (vs, top_s) = seen
-    assert vp == common._data_address(model["vp"].values)
-    assert vs == common._data_address(model["vs"].values)
-    assert common._data_address(model["depth"].values) not in (top_p, top_s)
+    assert vp == common._data_address(model["vp"].to_numpy())
+    assert vs == common._data_address(model["vs"].to_numpy())
+    assert common._data_address(model["depth"].to_numpy()) not in (top_p, top_s)
 
 
 def table_model(v0=4000.0, k=0.05, redv=0.000125):

@@ -25,6 +25,7 @@ import xarray as xr
 
 from seis._seis import qseis as _qseis
 from seis.core._params import Defaults
+from seis.core.velocity import _layers
 from seis.greens._engine import rate_groups
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 
@@ -115,24 +116,11 @@ def _axis(values, name: str) -> np.ndarray:
 def _model_table(velocity_model) -> pd.DataFrame:
     """
     The model as a table of `MODEL_COLUMNS`: from a DataFrame with those
-    columns (``depth`` may stand for ``top``), an `xarray.Dataset` with
-    ``vp``, ``vs``, ``density``, ``qp`` and ``qs`` on the dim ``depth``
-    (layer tops), or a CSV file of the table.
+    columns (``depth`` may stand for ``top``), or a CSV file of one.
     """
     if isinstance(velocity_model, str | os.PathLike):
         velocity_model = pd.read_csv(velocity_model)
-    if isinstance(velocity_model, xr.Dataset):
-        if "depth" not in velocity_model.dims:
-            raise ValueError("a model Dataset needs its layers on the dim depth")
-        table = velocity_model.to_dataframe().reset_index()
-    elif isinstance(velocity_model, pd.DataFrame):
-        table = velocity_model
-    else:
-        raise TypeError(
-            "velocity_model must be a DataFrame or xarray.Dataset with columns "
-            f"{', '.join(MODEL_COLUMNS)}, or a CSV path, not "
-            f"{type(velocity_model).__name__}"
-        )
+    table = _layers(velocity_model)
     if "top" not in table.columns and "depth" in table.columns:
         table = table.rename(columns={"depth": "top"})
     missing = [c for c in MODEL_COLUMNS if c not in table.columns]
@@ -337,7 +325,7 @@ def p_times(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame, xarray.Dataset or path
+    velocity_model : pandas.DataFrame or path
         As for `compute()`.
     source_depths, distances, receiver_depths : array_like of float
         The grid (m), as for `compute()`.
@@ -429,13 +417,13 @@ def compute(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame, xarray.Dataset or path
+    velocity_model : pandas.DataFrame or path
         Layers over a half-space: a table with columns ``top`` (m, the
         first the free surface; ``depth`` is accepted too), ``vp``, ``vs``
         (m/s; vs below 5% of vp is a fluid), ``density`` (kg/m³), ``qp``
-        and ``qs`` (``inf`` for no attenuation); a Dataset of those on the
-        dim ``depth``; or a CSV file of the table. Density and Q are
-        required.
+        and ``qs`` (``inf`` for no attenuation), such as a
+        `seis.core.velocity.layered_model()` with density and Q; or a CSV file
+        of one. Density and Q are required.
     source_depths, distances : array_like of float
         The grid (m), each strictly increasing: depths from the model's
         top, distances horizontal and positive.

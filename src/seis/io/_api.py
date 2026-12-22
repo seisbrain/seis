@@ -11,7 +11,7 @@ import xarray as xr
 
 from seis.core._params import reject_unknown
 from seis.core.tables import EventTables
-from seis.core.velocity import check_velocity_model, require_1d
+from seis.core.velocity import _is_3d, check_velocity_model, require_1d
 from seis.exceptions import FormatError
 from seis.io import _obspy, _registry
 from seis.io._format import Format
@@ -221,13 +221,13 @@ def read_differential_times(
 
 def read_velocity_model(
     source=None, format=None, *, text=None, **options
-) -> xr.Dataset:
+) -> pd.DataFrame | xr.Dataset:
     """
-    Read a 1D or 3D velocity model as an `xarray.Dataset`.
+    Read a 1D or 3D velocity model.
 
-    The model (`seis.core.velocity`) is a 1D model
-    (`seis.core.velocity.layered_model()`) or a 3D model of ``vp`` (and
-    ``vs``) grids (`seis.core.velocity.velocity_grid()`). Whether it is 1D
+    A 1D model is a table of layers (`seis.core.velocity.layered_model()`), a
+    3D model an `xarray.Dataset` of ``vp`` (and ``vs``) grids
+    (`seis.core.velocity.velocity_grid()`). Whether the model is 1D
     or 3D depends on the file, never on a keyword. A conversion that loses
     information happens only with the option that asks for it.
 
@@ -237,11 +237,10 @@ def read_velocity_model(
     - ``csv``, ``parquet``: a table of layers (one row per layer, ``depth``
       of its top in m, ``vp`` and ``vs`` in m/s, optionally ``density`` in
       kg/m³, ``qp`` and ``qs``), 1D.
-    - ``netcdf``, ``zarr``: whatever model the file holds: a 1D model, read
-      and checked, or a 3D one opened lazily (values load when first used;
-      the variables, dimensions and projection are checked on reading, the
-      values by `seis.core.velocity.check_velocity_grid()`). Option
-      ``engine`` (NetCDF).
+    - ``netcdf``, ``zarr``: a 3D model, opened lazily (values load when first
+      used; the variables, dimensions and projection are checked on reading, the
+      values by `seis.core.velocity.check_velocity_grid()`), or the 1D model
+      of an older file. Option ``engine`` (NetCDF).
     - ``hypoinverse.crh`` (``.crh``): the layers of one wave, 1D. Needs
       ``vp_vs=`` (S velocities are P / ``vp_vs``) or ``s_source=`` (a CRH
       file of the S layers: the model's layers are split at the tops of
@@ -287,7 +286,7 @@ def read_velocity_model(
 
     Returns
     -------
-    xarray.Dataset
+    pandas.DataFrame or xarray.Dataset
         The 1D or 3D velocity model.
 
     Raises
@@ -322,7 +321,7 @@ def as_velocity_model(
     only_1d: str | None = None,
     format: str | None = None,
     **options,
-) -> xr.Dataset: ...
+) -> pd.DataFrame | xr.Dataset: ...
 
 
 @overload
@@ -342,8 +341,8 @@ def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
 
     A path is read with `read_velocity_model()` and checked
     (`seis.core.velocity.check_velocity_model()`), its values loaded and
-    the file closed; anything else, a Dataset included, is returned as
-    given (the same object, not copied: the program checks it).
+    the file closed; anything else is returned as given (the same object, not
+    copied: the program checks it).
 
     Parameters
     ----------
@@ -367,7 +366,7 @@ def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
 
     Returns
     -------
-    xarray.Dataset or object
+    pandas.DataFrame, xarray.Dataset or object
         The checked model read from a path, else ``value`` itself.
 
     Raises
@@ -408,10 +407,11 @@ def as_velocity_model(value, *, program, only_1d=None, format=None, **options):
     if only_1d is not None and fmt.name in THREE_D_ONLY:
         raise ValueError(f"{program} supports 1D velocity models only; {only_1d}")
     model = fmt.read(src, "velocity_model", **options)
-    with model:  # (a lazily opened file is closed, read or refused)
-        if only_1d is not None:
-            require_1d(model, program, only_1d)
-        model.load()
+    if _is_3d(model):
+        with model:  # (a lazily opened file is closed, read or refused)
+            if only_1d is not None:
+                require_1d(model, program, only_1d)
+            model.load()
     return check_velocity_model(model)
 
 
@@ -610,13 +610,12 @@ def write_velocity_model(model, path, format=None, **options) -> None:
     """
     Write a 1D or 3D velocity model as a table, NetCDF or zarr.
 
-    A 1D model is written as ``csv``, ``parquet``, ``netcdf`` or ``zarr``, a
-    3D model as ``netcdf`` or ``zarr`` (a new store: ``FileExistsError`` if
-    ``path`` exists).
+    A 1D model is written as ``csv`` or ``parquet``, a 3D model as ``netcdf``
+    or ``zarr`` (a new store: ``FileExistsError`` if ``path`` exists).
 
     Parameters
     ----------
-    model : xarray.Dataset
+    model : pandas.DataFrame or xarray.Dataset
         A velocity model that `seis.core.velocity.check_velocity_model()`
         accepts.
     path : str, os.PathLike or file object

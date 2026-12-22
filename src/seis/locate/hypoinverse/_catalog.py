@@ -17,7 +17,6 @@ from typing import TypedDict
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.io as sio
 from seis._seis import hypoinverse as _hyp
@@ -190,14 +189,14 @@ THREE_D_ALTERNATIVE = (
 
 
 def layered_model(
-    velocity_model: xr.Dataset | str | os.PathLike, wave: str = "P"
+    velocity_model: pd.DataFrame | str | os.PathLike, wave: str = "P"
 ) -> _hyp.CrustModel:
     """
     The P or S velocities of a layered model as a Hypoinverse CRH model.
 
     Parameters
     ----------
-    velocity_model : xarray.Dataset or path
+    velocity_model : pandas.DataFrame or path
         A 1D model (`seis.core.velocity.layered_model()`), or a file of
         one (`seis.io.read_velocity_model()`).
     wave : str, default "P"
@@ -222,7 +221,7 @@ def layered_model(
     wave = wave.upper()
     if wave not in ("P", "S"):
         raise ValueError(f"wave must be 'P' or 'S', got {wave!r}")
-    depth = model["depth"].values
+    depth = model["depth"].to_numpy()
     # the velocities as they are (float64, contiguous); the tops are new
     return _hyp.CrustModel.layered(
         model["vp" if wave == "P" else "vs"].values, depth - depth[0]

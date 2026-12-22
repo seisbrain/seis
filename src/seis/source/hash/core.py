@@ -9,7 +9,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis._seis import hash as _hash
 from seis.core import _warn
@@ -34,7 +33,7 @@ from seis.warnings import (
 )
 
 #: A 1D velocity model or a file of one.
-ModelLike = xr.Dataset | str | os.PathLike
+ModelLike = pd.DataFrame | str | os.PathLike
 
 TakeoffTable = _hash.TakeoffTable
 """
@@ -137,7 +136,7 @@ def kernel() -> str:
 
 
 def takeoff_table(
-    model: xr.Dataset | str | os.PathLike,
+    model: ModelLike,
     *,
     max_depth: float | None = None,
     max_distance: float | None = None,
@@ -155,7 +154,7 @@ def takeoff_table(
 
     Parameters
     ----------
-    model : xarray.Dataset or path
+    model : pandas.DataFrame or path
         1D model (`seis.core.velocity.layered_model()`) whose P
         velocities the rays are traced in, or a file of one
         (`seis.io.read_velocity_model()`).
@@ -455,7 +454,7 @@ def focal_mechanism_inputs(
         Located events, as for `focal_mechanisms()`.
     stations : Inventory or DataFrame, optional
         Station coordinates, needed with `velocity_models`.
-    velocity_models : xarray.Dataset, path, or sequence of them, optional
+    velocity_models : pandas.DataFrame, path, or sequence of them, optional
         1D models, or files of them (`seis.io.read_velocity_model()`), to
         compute takeoff angles in; without them the arrivals' rays are used.
     sp_ratios : DataFrame, optional
@@ -541,7 +540,7 @@ def _gather(
     `EventSkippedWarning`) and the keywords of `focal_mechanisms_arrays()`
     they make, for `focal_mechanisms()` and `focal_mechanism_inputs()`.
 
-    The models (Datasets or files), the S/P ratio table and the search
+    The models (tables or files), the S/P ratio table and the search
     parameters ``params`` are checked first, before the catalog is read.
     """
     model_list = models(velocity_models)
@@ -682,7 +681,7 @@ def focal_mechanisms(
     stations : Inventory or DataFrame, optional
         Station coordinates, needed with ``velocity_models`` (see
         `seis.core.stations.channel_table()`).
-    velocity_models : xarray.Dataset, path, or sequence of them, optional
+    velocity_models : pandas.DataFrame, path, or sequence of them, optional
         1D models (`seis.core.velocity.layered_model()`), or files of
         them (`seis.io.read_velocity_model()`), to compute takeoff
         angles in; without them the arrivals' rays are used. HASH

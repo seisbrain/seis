@@ -8,7 +8,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any, cast
 
 import numpy as np
-import xarray as xr
+import pandas as pd
 from obspy import UTCDateTime
 
 from seis.core import tables as T
@@ -39,7 +39,7 @@ def write_inputs(
     workdir,
     inputs: _catalog.Inputs,
     stations: StationsLike,
-    velocity_model: xr.Dataset,
+    velocity_model: pd.DataFrame,
     *,
     trials_on_terminator: bool,
     fix_depth: bool,
@@ -197,7 +197,7 @@ def command_file(
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset,
+    velocity_model: pd.DataFrame,
     *,
     trial_depth: float | None = None,
     fix_depth: bool | None = None,

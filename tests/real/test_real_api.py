@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from real_helpers import FAST, M_PER_DEGREE, VP, VS, arc, arrays, picks, stations
+from shared import layers_dataset
 
 import seis.associate.real as real
 from seis import core, taup
@@ -133,6 +134,11 @@ class TestAssociate:
             real.associate(pk, ds.inventory, 6000.0)
         with pytest.raises(TypeError, match="velocity_model"):
             real.travel_time_table(6000.0, max_distance=1e5, max_depth=1e4)
+        old = layers_dataset(layered_model([0.0], [VP], [VS]))
+        with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
+            real.associate(pk, ds.inventory, old)
+        with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
+            real.travel_time_table(old, max_distance=1e5, max_depth=1e4)
         bad = xr.Dataset({"time": (("depth", "x"), np.zeros((2, 2)))})
         with pytest.raises(ValueError, match="travel-time table"):
             real.associate(pk, ds.inventory, bad)

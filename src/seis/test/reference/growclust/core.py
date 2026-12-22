@@ -10,7 +10,6 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import OriginUncertainty, QuantityError
 
@@ -182,7 +181,7 @@ def _max_distance_km(events, coords) -> float:
     return best
 
 
-def datum_model(velocity_model: xr.Dataset, datum_km: float) -> xr.Dataset:
+def datum_model(velocity_model: pd.DataFrame, datum_km: float) -> pd.DataFrame:
     """
     The part of a layered model (depths km below sea level) below the datum
     (km above sea level), starting at it: the layer the datum lies in
@@ -207,7 +206,7 @@ def write_inputs(
     catalog: Catalog,
     stations: Inventory | pd.DataFrame,
     differential_times: pd.DataFrame,
-    velocity_model: xr.Dataset,
+    velocity_model: pd.DataFrame,
 ) -> tuple[dict[str, int], float, float]:
     """
     Write the event list, station list, cross-correlation data and velocity
@@ -398,7 +397,7 @@ def control_file(
 def relocate(
     catalog: Catalog,
     stations: Inventory | pd.DataFrame,
-    velocity_model: xr.Dataset,
+    velocity_model: pd.DataFrame,
     *,
     differential_times: pd.DataFrame,
     min_cc: float | None = None,

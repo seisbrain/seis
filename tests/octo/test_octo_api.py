@@ -24,12 +24,12 @@ from octo_helpers import (
     match,
     synthetic_picks,
 )
+from shared import layers_dataset
 
 import seis
 import seis.associate.octo as po
 from seis.associate.octo import compat
 from seis.associate.octo import core as core_module
-from seis.associate.octo.models import _adjust_depth_velocity, _node_velocities
 from seis.core import tables as T
 from seis.core import velocity
 from seis.core.proj import Projection
@@ -126,22 +126,24 @@ class TestTables:
         far = x > 20000.0
         np.testing.assert_allclose(t.p_times[far, 0], analytic[far], rtol=5e-3)
 
-    def test_dataframe_profile(self):
+    def test_rows_are_constant_layers(self, tmp_path):
+        """A table's rows are layers, as `layered_model()`'s are, not PyOcto's
+        points of velocities linear between them (which compat reads)."""
         df = pd.DataFrame(
             {"depth": [0.0, 10000.0], "vp": [5000.0, 7000.0], "vs": [3000.0, 4000.0]}
         )
         t = po.travel_time_table(df, xdist=20000.0, zdist=15000.0)
         assert (t.nx, t.nz) == (22, 17)
+        same = po.travel_time_table(layered_model(**df), xdist=20000.0, zdist=15000.0)
+        np.testing.assert_array_equal(t.p_times, same.p_times)
+        assert t.p_times[0, 1] == pytest.approx(1000.0 / 5000.0, rel=1e-4)
+        assert t.p_times[0, 12] == pytest.approx(2.0 + 2000.0 / 7000.0, rel=1e-3)
+        compat.VelocityModel1D.create_model(df / 1000, 1.0, 21.0, 16.0, tmp_path / "t")
+        linear = po.TravelTimeTable.read(tmp_path / "t")
         # a 1000 m step down from the surface at 5100 m/s (harmonic mean)
         want = 1000.0 / (2 / (1 / 5000.0 + 1 / 5200.0))
-        assert t.p_times[0, 1] == pytest.approx(want, rel=1e-4)
-        # constant below the last row
-        layered = po.travel_time_table(
-            pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]}),
-            xdist=5000.0,
-            zdist=5000.0,
-        )
-        assert layered.p_times[0, 5] == pytest.approx(5 / 6.0, rel=1e-4)
+        assert linear.p_times[0, 1] == pytest.approx(want, rel=1e-4)
+        assert linear.p_times[0, 12] < t.p_times[0, 12] - 0.2
 
     @pytest.mark.parametrize(
         "model, err",
@@ -153,9 +155,10 @@ class TestTables:
                 ValueError,
             ),
             (3.0, TypeError),
+            (layers_dataset(layered_model([0.0], [6000.0], [3500.0])), TypeError),
         ],
     )
-    def test_bad_profiles(self, model, err):
+    def test_bad_models(self, model, err):
         with pytest.raises(err):
             po.travel_time_table(model, delta=1.0, xdist=5.0, zdist=5.0)
 
@@ -193,23 +196,25 @@ class TestTables:
     def test_profile_nodes_are_pyoctos(self):
         """create_model's node sampling, quirks included: node 2 (2 km)
         takes the next interval's first velocity, the last fills below."""
-        nodes = _node_velocities(
+        nodes = compat._node_velocities(
             np.array([0.0, 2.5, 5.0]), np.array([5.0, 6.0, 6.0]), 1.0, 7, 6.0
         )
         np.testing.assert_array_equal(nodes, [5.0, 5.5, 6.0, 6.0, 6.0, 6.0, 6.0])
         # a deeper first row fills above; a step has no slope; clipped
         # profiles end at zdist's velocity
-        nodes = _node_velocities(
+        nodes = compat._node_velocities(
             np.array([2.0, 4.0, 4.0, 20.0]), np.array([5.0, 6.0, 7.0, 9.0]), 1.0, 7, 6.0
         )
         np.testing.assert_allclose(nodes, [5.0, 5.0, 5.0, 5.5, 7.0, 7.125, 7.25])
         assert (
-            _node_velocities(np.array([3.0]), np.array([4.0]), 1.0, 3, 2.0).tolist()
+            compat._node_velocities(
+                np.array([3.0]), np.array([4.0]), 1.0, 3, 2.0
+            ).tolist()
             == [4.0] * 3
         )
 
     def test_adjust_depth_velocity_is_pyoctos(self):
-        assert _adjust_depth_velocity(-10.0, 10.0, 4.0, 6.0, 2.0, 3.0, 5.0) == (
+        assert compat._adjust_depth_velocity(-10.0, 10.0, 4.0, 6.0, 2.0, 3.0, 5.0) == (
             0.0,
             5.0,
             5.0,
@@ -217,7 +222,8 @@ class TestTables:
             2.5,
             2.75,
         )
-        assert compat.VelocityModel1D._adjust_depth_velocity is _adjust_depth_velocity
+        original = compat.VelocityModel1D._adjust_depth_velocity
+        assert original is compat._adjust_depth_velocity
 
 
 class TestModelClasses:
@@ -254,18 +260,19 @@ class TestModelClasses:
         assert np.isnan(short.interpolate(np.array([10000.0]), np.zeros(1), "P")).all()
 
     def test_create_model_takes_pyoctos_frames_only(self, tmp_path):
-        """A seis model (m) is no PyOcto model (km): no units that change
-        with the input's type."""
+        """A seis model (m) is no PyOcto model (km): both are tables, so its
+        velocities tell."""
         layered = layered_model(depth=[0.0], vp=[6000.0], vs=[3500.0])
-        with pytest.raises(TypeError, match="travel_time_table"):
-            compat.VelocityModel1D.create_model(
-                layered, 1.0, 50.0, 30.0, tmp_path / "m"
-            )
         stations = pd.DataFrame({"id": ["A"], "elevation": [0.0]})
-        with pytest.raises(TypeError, match="station_tables"):
-            compat.StationSpecificVelocityModel1D.create_model(
-                layered, 1.0, 50.0, 30.0, 1.0, stations, tmp_path
-            )
+        for model, error in ((layered, ValueError), ("model.csv", TypeError)):
+            with pytest.raises(error, match="travel_time_table"):
+                compat.VelocityModel1D.create_model(
+                    model, 1.0, 50.0, 30.0, tmp_path / "m"
+                )
+            with pytest.raises(error, match="station_tables"):
+                compat.StationSpecificVelocityModel1D.create_model(
+                    model, 1.0, 50.0, 30.0, 1.0, stations, tmp_path
+                )
 
     def test_station_specific(self, tmp_path):
         stations = pd.DataFrame({"id": ["A", "B"], "elevation": [0.0, 1500.0]})
@@ -464,7 +471,7 @@ class TestStationTables:
             )
         with pytest.raises(ValueError, match="xdist"):
             po.station_tables(model, one, xdist=0.0, depth_range=(0.0, 3000.0))
-        with pytest.raises(TypeError, match="station_tables: model"):
+        with pytest.raises(TypeError, match=r"layered_model\(\) makes it, not float"):
             po.station_tables(3.0, one, xdist=5000.0, depth_range=(0.0, 3000.0))
         with pytest.raises(ValueError, match="negative"):
             po.StationTables({}, -1)
@@ -499,8 +506,8 @@ class TestResolveModel:
                 po.resolve_model(path)
         kw = dict(xdist=20000.0, zdist=10000.0)
         assert po.resolve_model(layered, **kw).kind == "table"
-        # an attr is no model method
-        tagged = layered.assign_attrs(to_model="v1")
+        # a column is no model method
+        tagged = layered.assign(to_model="v1")
         assert po.resolve_model(tagged, **kw).kind == "table"
         assert po.resolve_model(frame, **kw).kind == "table"
         # PyOcto's classes (km) belong to compat's associator only
@@ -519,20 +526,17 @@ class TestResolveModel:
         )
         z = np.array([-1500.0, -1000.0, -500.0, 0.0, 500.0, -1600.0])
         x, y = np.full_like(z, 5000.0), np.zeros_like(z)
-        frame = model.to_dataframe().reset_index()[["depth", "vp", "vs"]]
         # the same profile moved down to start at sea level, with sources
         # and the station moved alike, has the same table
         moved = layered_model(model["depth"].values + 1500.0, model.vp, model.vs)
-        moved_frame = frame.assign(depth=frame["depth"] + 1500.0)
-        for form, same in ((model, moved), (frame, moved_frame)):
-            table = po.resolve_model(form, ["UU.CFS.01"], xdist=100e3, zdist=60e3)
-            assert table.datum == -1500.0
-            tt = table.travel_time(x, y, z, "P", 0.0, 0.0, -1654.0)
-            assert np.all(np.isfinite(tt[:-1])) and np.isnan(tt[-1])
-            ref = po.resolve_model(same, xdist=100e3, zdist=61.5e3)
-            assert ref.datum == 0.0
-            want = ref.travel_time(x, y, z + 1500.0, "P", 0.0, 0.0, -1654.0 + 1500.0)
-            np.testing.assert_allclose(tt[:-1], want[:-1], rtol=1e-12)
+        table = po.resolve_model(model, ["UU.CFS.01"], xdist=100e3, zdist=60e3)
+        assert table.datum == -1500.0
+        tt = table.travel_time(x, y, z, "P", 0.0, 0.0, -1654.0)
+        assert np.all(np.isfinite(tt[:-1])) and np.isnan(tt[-1])
+        ref = po.resolve_model(moved, xdist=100e3, zdist=61.5e3)
+        assert ref.datum == 0.0
+        want = ref.travel_time(x, y, z + 1500.0, "P", 0.0, 0.0, -1654.0 + 1500.0)
+        np.testing.assert_allclose(tt[:-1], want[:-1], rtol=1e-12)
         # stations go to the model's top at its top velocity (3400 m/s)
         table = po.resolve_model(model, xdist=100e3, zdist=60e3)
         top = table.travel_time(x[:1], y[:1], z[:1], "P", 0.0, 0.0, -1500.0)
@@ -1475,20 +1479,15 @@ class TestOctoAssociator:
         part = assoc.inventory_to_df(ours.select(channel="BHZ"))
         assert part["id"].tolist() == ["XX.AAA.", "XX.BBB."]  # (AAA had none)
 
-    @pytest.mark.parametrize("form", ["dataset", "frame", "file", "pair"])
+    @pytest.mark.parametrize("form", ["model", "file", "pair"])
     def test_models_are_pyoctos(self, case, form, tmp_path):
         """seis's own models (in m) are refused: the associator is PyOcto's,
         in km, and takes PyOcto's model classes only (finding 23)."""
         stations, picks, _ = case
         model = layered_model(depth=[0.0], vp=[VP_M], vs=[VS_M])
-        if form == "frame":
-            model = model.to_dataframe().reset_index()[["depth", "vp", "vs"]]
-        elif form == "file":
-            path = tmp_path / "model.csv"
-            model.to_dataframe().reset_index()[["depth", "vp", "vs"]].to_csv(
-                path, index=False
-            )
-            model = path
+        if form == "file":
+            model.to_csv(tmp_path / "model.csv", index=False)
+            model = tmp_path / "model.csv"
         elif form == "pair":
             model = (VP, VS)
         config = limits(stations) | SMALL

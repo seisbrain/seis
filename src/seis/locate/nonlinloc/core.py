@@ -17,9 +17,9 @@ import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
-from typing import TypeGuard
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 
 import seis.io as sio
@@ -46,7 +46,12 @@ from seis.core.stations import (
     warn_split_positions,
 )
 from seis.core.times import epoch_seconds
-from seis.core.velocity import check_velocity_grid, check_velocity_model, is_layered
+from seis.core.velocity import (
+    _is_3d,
+    check_velocity_grid,
+    check_velocity_model,
+    is_layered,
+)
 from seis.locate import _delays
 from seis.locate.nonlinloc._catalog import collect, label_delays, result_rows
 from seis.warnings import (
@@ -177,23 +182,18 @@ def _solver(solver: str | None) -> str:
 # ------------------------------------------------------------- grids
 
 
-def _is_3d(model) -> TypeGuard[xr.Dataset]:
-    """Whether ``model`` is a Dataset that is not a 1D model (a 3D model)."""
-    return isinstance(model, xr.Dataset) and not is_layered(model)
-
-
-def _layers(model: xr.Dataset, z_top: float) -> np.ndarray:
+def _layers(model: pd.DataFrame, z_top: float) -> np.ndarray:
     """``(n, 7)`` layer table (new) of a checked 1D model; the first layer is
     extended up to ``z_top``."""
-    depth = model["depth"].values.copy()
+    depth = model["depth"].to_numpy(copy=True)
     depth[0] = min(depth[0], z_top)
     n = len(depth)
     return np.column_stack(
         [
             depth,
-            model["vp"].values,
+            model["vp"],
             np.zeros(n),
-            model["vs"].values,
+            model["vs"],
             np.zeros(n),
             np.full(n, 2700.0),  # density (kg/m³)
             np.zeros(n),
@@ -324,7 +324,7 @@ def _model_inputs(model: xr.Dataset, phases: list[str], projection, mode):
 @cite(*EIKONAL)
 def travel_time_grids(
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | xr.Dataset | str | os.PathLike,
     *,
     projection=None,
     phases: Sequence[str] = ("P", "S"),
@@ -359,7 +359,7 @@ def travel_time_grids(
         elevation less the burial depth); a label whose channels or epochs
         are at different positions gives a
         `seis.warnings.StationPositionWarning`.
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, xarray.Dataset, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
         station. Or a 3D model grid
@@ -481,7 +481,7 @@ def travel_time_grids(
 @cite(*EIKONAL)
 def travel_time_angle_grids(
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike,
+    velocity_model: pd.DataFrame | xr.Dataset | str | os.PathLike,
     *,
     projection=None,
     phases: Sequence[str] = ("P", "S"),
@@ -518,7 +518,7 @@ def travel_time_angle_grids(
         elevation less the burial depth); a label whose channels or epochs
         are at different positions gives a
         `seis.warnings.StationPositionWarning`.
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, xarray.Dataset, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, velocities in m/s; the top layer is extended up to the highest
         station. Or a 3D model grid
@@ -614,8 +614,7 @@ def _travel_time_grids(
     """`travel_time_grids()`, with angles `travel_time_angle_grids()`
     (``warn``: warn about labels with channels at several positions)."""
     velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
-    three_d = _is_3d(velocity_model)
-    if three_d:
+    if _is_3d(velocity_model):
         given = [
             n
             for n, v in zip(
@@ -646,7 +645,7 @@ def _travel_time_grids(
     phases = list(phases)
     if not phases:
         raise ValueError("no phases")
-    if three_d:
+    if _is_3d(velocity_model):
         models, origin, spacings, projection = _model_inputs(
             velocity_model, phases, projection, mode
         )
@@ -682,7 +681,7 @@ def _travel_time_grids(
             f"{outside or 'other channels or epochs'}"
         )
     xyz = np.column_stack([sx, sy, sources[:, 2]])
-    if not three_d:
+    if is_layered(velocity_model):
         models, origin, spacings = _layer_inputs(
             velocity_model,
             x,
@@ -738,7 +737,7 @@ def _travel_time_grids(
 
 
 def _layer_inputs(
-    model: xr.Dataset,
+    model: pd.DataFrame,
     x,
     y,
     z,
@@ -1405,7 +1404,7 @@ def _check_sources(velocity_model, grids, **grid_options) -> None:
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike | None = None,
+    velocity_model: pd.DataFrame | xr.Dataset | str | os.PathLike | None = None,
     *,
     grids=None,
     projection=None,
@@ -1466,7 +1465,7 @@ def locate(
         `seis.core.tables.to_tables()` reads).
     stations : Inventory or DataFrame
         Coordinates of the picked channels.
-    velocity_model : xarray.Dataset, str or PathLike, optional
+    velocity_model : pandas.DataFrame, xarray.Dataset, str or PathLike, optional
         1D model (`seis.core.velocity.layered_model()`, depths m below
         sea level), or a 3D model grid
         (`seis.core.velocity.velocity_grid()`), whose travel-time grids

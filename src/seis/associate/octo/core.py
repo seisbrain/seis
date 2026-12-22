@@ -23,6 +23,7 @@ from seis.associate.octo.models import (
     StationTables,
     TravelTimeModel,
     TravelTimeTable,
+    _as_model,
     _velocity_table,
 )
 from seis.citations import cite
@@ -38,7 +39,7 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.core.times import from_seconds
-from seis.core.velocity import check_layered_model, require_1d, velocity_at
+from seis.core.velocity import velocity_at
 from seis.exceptions import FormatError
 from seis.warnings import MissingStationWarning, PickSkippedWarning
 
@@ -281,14 +282,13 @@ def resolve_model(
         A `TravelTimeModel` (returned as is); a pair of P and S velocities
         (m/s, homogeneous); a `TravelTimeTable` (``TravelTimeTable.read(path)``
         of a table file); `StationTables` (one table per station,
-        `station_tables()`); or a 1D seis velocity model (a Dataset,
-        `seis.core.velocity.layered_model()`, or the path of a model file
+        `station_tables()`); or a 1D velocity model
+        (`seis.core.velocity.layered_model()`, or the path of a model file
         that `seis.io.as_velocity_model()` reads: a path is always a
-        velocity model) or a DataFrame with depth (m), vp and vs (m/s),
-        whose table is built. A built table starts at the model's top, or
-        at sea level if the model starts below it; the stations are moved
-        to that depth (the table's ``datum``) at the model's velocities
-        there (a Dataset) or 5300 and 3100 m/s (a DataFrame, as PyOcto).
+        velocity model), whose table is built. A built table starts at the
+        model's top, or at sea level if the model starts below it; the
+        stations are moved to that depth (the table's ``datum``) at the
+        model's velocities there.
     station_ids : sequence of str, optional
         The stations, in station order: required for `StationTables`.
     tolerance : float, optional
@@ -355,18 +355,15 @@ def resolve_model(
         return TravelTimeModel.homogeneous(vp, vs, tol, **cutoffs)
     surface = {}
     if isinstance(model, xr.Dataset | pd.DataFrame):
-        if isinstance(model, xr.Dataset):
-            require_1d(model, "Octo", _THREE_D_ALTERNATIVE)
-            model = check_layered_model(model)
+        model = _as_model(model)
         if xdist is None or zdist is None:
             raise ValueError("a table from a velocity model needs xdist and zdist")
-        datum = min(_model_top(model), 0.0)
-        surface = {"datum": datum}
-        if isinstance(model, xr.Dataset):
-            surface |= {
-                "surface_p_velocity": float(velocity_at(model, datum, "P")),
-                "surface_s_velocity": float(velocity_at(model, datum, "S")),
-            }
+        datum = min(float(model["depth"].iloc[0]), 0.0)
+        surface = {
+            "datum": datum,
+            "surface_p_velocity": float(velocity_at(model, datum, "P")),
+            "surface_s_velocity": float(velocity_at(model, datum, "S")),
+        }
         model = _velocity_table(
             model,
             float(DEFAULTS.value("table_spacing", table_spacing)),
@@ -374,23 +371,15 @@ def resolve_model(
             zdist - datum,
             solver=DEFAULTS.value("solver", solver),
             shift=-datum,
-            function="resolve_model",
         )
     if isinstance(model, TravelTimeTable):
         return TravelTimeModel.table(model, tol, **cutoffs, **surface)
     raise TypeError(
         "model must be a TravelTimeModel, a (vp, vs) pair, a TravelTimeTable, "
-        "StationTables, a 1D seis velocity model (xarray.Dataset or its file) or a "
-        f"velocity DataFrame, not {type(model).__name__} (PyOcto's model classes "
+        "StationTables or a 1D velocity model (seis.core.velocity.layered_model() or "
+        f"a file), not {type(model).__name__} (PyOcto's model classes "
         "belong to seis.associate.octo.compat.OctoAssociator)"
     )
-
-
-def _model_top(model: xr.Dataset | pd.DataFrame) -> float:
-    """The depth (m) of the top of a 1D Dataset or a velocity DataFrame
-    (its first row; the table builder checks the columns)."""
-    depth = np.asarray(model["depth"], dtype=float) if "depth" in model else []
-    return float(depth[0]) if len(depth) else 0.0
 
 
 def _check_search_depths(
@@ -814,7 +803,7 @@ def associate(
         depth); picks without coordinates are
         left out with a `MissingStationWarning`.
     velocity_model
-        The association model: a 1D seis model (a Dataset,
+        The association model: a 1D model (a table of constant layers,
         `seis.core.velocity.layered_model()`; a travel-time table is
         built with seis's eikonal ``solver``, ``table_spacing`` m, from
         the model's top (or sea level, if the model starts below it) down

@@ -22,7 +22,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis._seis import hypodd as _hypodd
 from seis.core import _warn
@@ -519,7 +518,7 @@ def write_hypodd_inp(
     )
 
 
-def _velocity_model_of(inp: dict, name: str) -> xr.Dataset:
+def _velocity_model_of(inp: dict, name: str) -> pd.DataFrame:
     """
     The 1D model of hypoDD.inp (`read_hypodd_inp()`'s ``inp``; ``name``
     names the file in error messages), with the first layer top at 0, where

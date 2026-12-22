@@ -9,7 +9,7 @@ title: "Files and formats"
 | stations | `read_stations` | channel table (network, station, location, channel, latitude, longitude, elevation and depth in m, epoch start_date and end_date) | `write_stations` |
 | events | `read_events` | `seis.core.EventTables` (picks are its `picks` table) | `write_events` |
 | differential times | `read_differential_times` | the table of `seis.locate.check_differential_times` | `write_differential_times` |
-| velocity models | `read_velocity_model` | an `xarray.Dataset`, 1D or 3D | `write_velocity_model` |
+| velocity models | `read_velocity_model` | a `DataFrame` with a row per layer (1D), or an `xarray.Dataset` (3D) | `write_velocity_model` |
 | grids | `read_grid` | an `xarray.DataArray`, or a `Dataset` for a file of several grids | `write_grid` |
 
 Waveforms are read by `seis.spool` ([Work with patches](patch.qmd#read-files)), inventories by `seis.read_inventory` ([Instrument responses](inventory.qmd)), everything else by `seis.io`. Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs, NonLinLoc observations) are read by each program's own `io` module ([below](#read-and-write-a-programs-own-files)).
@@ -92,7 +92,7 @@ Writing over an existing zarr store raises `FileExistsError`: remove it first.
 
 ## Read and write velocity models
 
-A table of layers (`depth` of each layer's top in m below sea level, `vp` and `vs` in m/s, optionally `density` in kg/m³, `qp` and `qs`) is a 1D model; NetCDF and zarr hold 1D or 3D models:
+A table of layers (`depth` of each layer's top in m below sea level, `vp` and `vs` in m/s, optionally `density` in kg/m³, `qp` and `qs`) is a 1D model, a CSV or Parquet file; NetCDF and zarr hold 3D models (and are read where they hold a 1D one):
 
 ```{python}
 from seis.core import velocity
@@ -122,7 +122,7 @@ Program model files read the same way; a conversion that would lose information 
 
 ```{python}
 (folder / "model.crh").write_text("P model\n 5.50 0.00\n 6.20 5.00\n 8.00 25.00\n")
-print(sio.read_velocity_model(folder / "model.crh", vp_vs=1.73).to_dataframe())
+print(sio.read_velocity_model(folder / "model.crh", vp_vs=1.73))
 ```
 
 Every program's `velocity_model` also takes a path. Reading options go to the program call where it has them (Hypoinverse's `vp_vs=` and `s_velocity_model=`); otherwise read the file with `read_velocity_model` first.

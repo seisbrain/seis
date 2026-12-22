@@ -36,6 +36,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 
 from seis._seis import common as _common
@@ -105,7 +106,7 @@ def _at(tops: np.ndarray, values: np.ndarray, depth: np.ndarray) -> np.ndarray:
     return values[np.searchsorted(tops, depth, side="right") - 1]
 
 
-def _read_crh(src: Source, kind: str, vp_vs=None, s_source=None) -> xr.Dataset:
+def _read_crh(src: Source, kind: str, vp_vs=None, s_source=None) -> pd.DataFrame:
     if (vp_vs is None) == (s_source is None):
         given = "not both" if vp_vs is not None else "to seis.io.read_velocity_model"
         raise ValueError(
@@ -122,7 +123,7 @@ def _read_crh(src: Source, kind: str, vp_vs=None, s_source=None) -> xr.Dataset:
     return layered_model(tops, _at(top, vp, tops), _at(s_top, vs, tops))
 
 
-def _read_crt(src: Source, kind: str) -> xr.Dataset:
+def _read_crt(src: Source, kind: str) -> pd.DataFrame:
     raise ValueError(
         f"{src.name}: a Hypoinverse CRT file is a travel-time table, not a "
         "velocity model; seis.locate.hypoinverse.locate takes it as a CrustModel "
@@ -152,7 +153,7 @@ def _read_vzmodel(
     datum: float = 0.0,
     vpvs_factor: float = 1.732,
     gradient_step: float = 250.0,
-) -> xr.Dataset:
+) -> pd.DataFrame:
     from seis.locate.growclust.io import _velocity_model_of
 
     return _velocity_model_of(src.text(), src.name, datum, vpvs_factor, gradient_step)
@@ -248,7 +249,7 @@ def _sniff_layer(src: Source, kind: str | None) -> bool:
     return True
 
 
-def _read_layer(src: Source, kind: str, gradient_step=None) -> xr.Dataset:
+def _read_layer(src: Source, kind: str, gradient_step=None) -> pd.DataFrame:
     try:
         layers = _layers(src.text())
     except ValueError as e:
@@ -385,7 +386,7 @@ def _sniff_model(src: Source, kind: str | None) -> bool:
 # ------------------------------------------------------------------ HypoDD
 
 
-def _read_hypodd_inp(src: Source, kind: str) -> xr.Dataset:
+def _read_hypodd_inp(src: Source, kind: str) -> pd.DataFrame:
     from seis.locate.hypodd.io import _velocity_model_of
 
     try:
@@ -401,7 +402,7 @@ def _read_hypodd_inp(src: Source, kind: str) -> xr.Dataset:
 def _taup_reader(parse):
     """The reader of a TauP model format, with ``parse`` its points."""
 
-    def read(src: Source, kind: str, gradient_step=None) -> xr.Dataset:
+    def read(src: Source, kind: str, gradient_step=None) -> pd.DataFrame:
         try:
             points = parse(src.text())
         except ValueError as e:

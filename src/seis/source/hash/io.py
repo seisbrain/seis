@@ -53,7 +53,6 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis._seis import common as _common
 from seis._seis import hash as _hash
@@ -589,7 +588,7 @@ def _layers(depth: np.ndarray, vp: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return tops, vps
 
 
-def _read_velocity(src: Source, kind: str, vp_vs=None) -> xr.Dataset:
+def _read_velocity(src: Source, kind: str, vp_vs=None) -> pd.DataFrame:
     if vp_vs is None:
         raise ValueError(
             f"{src.name}: a HASH velocity file holds P velocities only; give "

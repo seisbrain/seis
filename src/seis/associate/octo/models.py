@@ -16,7 +16,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 import seis.io as sio
 from seis._seis import octo as _po
@@ -29,7 +28,7 @@ from seis.core.stations import (
     receiver_elevation,
     warn_split_positions,
 )
-from seis.core.velocity import require_1d, velocity_at
+from seis.core.velocity import check_layered_model, require_1d, velocity_at
 
 #: A 1D travel-time table (`seis._seis.octo.TravelTimeTable`):
 #: P and S times on ``nx`` x ``nz`` nodes spaced ``delta`` m by epicentral
@@ -69,27 +68,16 @@ def _nodes(delta: float, extent: float) -> int:
     return math.floor(extent / delta + _ROUNDING) + 2
 
 
-def _as_model(model, function: str):
-    """A path read as a 1D velocity model file; a Dataset checked as 1D;
-    a DataFrame as given (its columns are checked when sampled)."""
-    if isinstance(model, str | os.PathLike):
-        model = sio.as_velocity_model(
-            model, program="Octo", only_1d=_THREE_D_ALTERNATIVE
-        )
-    if isinstance(model, xr.Dataset):
-        require_1d(model, "Octo", _THREE_D_ALTERNATIVE)
-    elif not isinstance(model, pd.DataFrame):
-        raise TypeError(
-            f"{function}: model must be a 1D seis velocity model (an xarray.Dataset "
-            "or its file) or a DataFrame with depth, vp and vs columns, not "
-            f"{type(model).__name__}"
-        )
-    return model
+def _as_model(model) -> pd.DataFrame:
+    """A 1D velocity model, or the path of a file of one, checked."""
+    model = sio.as_velocity_model(model, program="Octo", only_1d=_THREE_D_ALTERNATIVE)
+    require_1d(model, "Octo", _THREE_D_ALTERNATIVE)
+    return check_layered_model(model)
 
 
 @cite(*EIKONAL)
 def travel_time_table(
-    model: xr.Dataset | pd.DataFrame | str | os.PathLike,
+    model: pd.DataFrame | str | os.PathLike,
     *,
     delta: float = 1000.0,
     xdist: float,
@@ -107,12 +95,12 @@ def travel_time_table(
 
     Parameters
     ----------
-    model : xarray.Dataset, pandas.DataFrame, str or os.PathLike
-        A 1D seis model (a Dataset, `seis.core.velocity.layered_model()`),
-        whose cells take the velocity at their centre, a DataFrame with
-        depth (m), vp and vs (m/s) columns (velocities linear between rows,
-        as PyOcto's ``create_model`` reads them), or a file of a 1D model
-        (`seis.io.read_velocity_model()`).
+    model : pandas.DataFrame, str or os.PathLike
+        A 1D model (`seis.core.velocity.layered_model()`) or a file of one
+        (`seis.io.read_velocity_model()`). Its layers are constant: each
+        cell of the solver takes the velocity at its centre. (PyOcto reads a
+        model's rows as points with velocities linear between them, as
+        `seis.associate.octo.compat` does.)
     delta : float, default 1000.0
         Node spacing (m).
     xdist : float
@@ -134,10 +122,9 @@ def travel_time_table(
     ------
     ValueError
         If ``delta``, ``xdist`` or ``zdist`` is not positive and finite, the
-        model (or the file's) is not 1D, or the DataFrame lacks a column or
-        has decreasing depths.
+        model (or the file's) is not 1D or not valid.
     TypeError
-        If ``model`` is neither a Dataset, a DataFrame nor a path.
+        If ``model`` is neither a table nor a path.
     """
     return _velocity_table(model, delta, xdist, zdist, solver=solver)
 
@@ -150,111 +137,40 @@ def _velocity_table(
     *,
     solver: str,
     shift: float = 0.0,
-    function: str = "travel_time_table",
 ) -> TravelTimeTable:
     """`travel_time_table()` with table depth ``z`` at model depth
     ``z - shift``."""
-    model = _as_model(model, function)
+    model = _as_model(model)
     _check_extent(delta=delta, xdist=xdist, zdist=zdist)
     nx, nz = _nodes(delta, xdist), _nodes(delta, zdist)
-    return _table(model, delta, nx, nz, (nz - 1) * delta, solver=solver, shift=shift)
-
-
-def _adjust_depth_velocity(depth1, depth2, vp1, vp2, vs1, vs2, zdist):
-    """PyOcto's ``VelocityModel1D._adjust_depth_velocity``: the interval
-    clipped to ``[0, zdist]``, with the velocities interpolated linearly."""
-    slope_p = (vp2 - vp1) / (depth2 - depth1)
-    slope_s = (vs2 - vs1) / (depth2 - depth1)
-    d1 = min(max(depth1, 0), zdist)
-    d2 = min(max(depth2, 0), zdist)
-    return (
-        d1,
-        d2,
-        vp1 + (d1 - depth1) * slope_p,
-        vp1 + (d2 - depth1) * slope_p,
-        vs1 + (d1 - depth1) * slope_s,
-        vs1 + (d2 - depth1) * slope_s,
-    )
+    velocities = _cell_velocities(model, delta, nz, shift)
+    return _table(velocities, delta, nx, nz, solver=solver)
 
 
 def _cell_velocities(
-    model: pd.DataFrame | xr.Dataset,
-    delta: float,
-    nz: int,
-    zdist: float,
-    shift: float = 0.0,
+    model: pd.DataFrame, delta: float, nz: int, shift: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """
-    P and S velocities of the ``nz - 1`` cells between the depth nodes of
-    a table whose depth ``z`` is model depth ``z - shift``. A 1D seis
-    model (Dataset) gives the velocity at each cell's centre. A DataFrame
-    (``depth``, ``vp``, ``vs``) gives node velocities as PyOcto's
-    ``create_model`` samples it down to ``zdist`` (`_node_velocities()`),
-    and a cell takes the harmonic mean of its two nodes (their mean
-    slowness).
-    """
-    if isinstance(model, xr.Dataset):
-        centres = (np.arange(nz - 1) + 0.5) * delta - shift
-        return velocity_at(model, centres, "P"), velocity_at(model, centres, "S")
-    missing = {"depth", "vp", "vs"} - set(model.columns)
-    if missing:
-        raise ValueError(f"velocity model is missing columns {sorted(missing)}")
-    depth = model["depth"].to_numpy(float) + shift
-    if len(depth) == 0 or np.any(np.diff(depth) < 0):
-        raise ValueError("velocity model depths must be given and not decrease")
-
-    def cells(v: str) -> np.ndarray:
-        at = _node_velocities(depth, model[v].to_numpy(float), delta, nz, zdist)
-        return 2.0 / (1.0 / at[:-1] + 1.0 / at[1:])
-
-    return cells("vp"), cells("vs")
-
-
-def _node_velocities(depth, values, delta: float, nz: int, zdist: float):
-    """
-    Velocities at ``nz`` depth nodes ``delta`` apart of a profile linear
-    between rows (``depth`` in table depth), sampled as PyOcto's
-    ``create_model`` does: each interval, clipped to ``[0, zdist]``, fills
-    nodes ``int(top / delta)`` to ``int(bottom / delta)`` (exclusive) with
-    evenly spaced values, and the last value fills the nodes below. Nodes
-    the original leaves at its initial 1 km/s (above the first row in
-    ``VelocityModel1D.create_model``, and its last node when the profile
-    reaches below ``zdist``) take the nearest sampled velocity instead.
-    """
-    nodes = np.full(nz, np.nan)
-    for i in range(len(depth) - 1):
-        d1, d2, v1, v2 = depth[i], depth[i + 1], values[i], values[i + 1]
-        if d2 > d1:
-            d1, d2, v1, v2, _, _ = _adjust_depth_velocity(d1, d2, v1, v2, 0, 0, zdist)
-        else:  # a step: no nodes inside, nor a slope
-            d1 = d2 = min(max(d1, 0.0), zdist)
-        k1, k2 = int(d1 / delta), int(d2 / delta)
-        nodes[k1:k2] = np.linspace(v1, v2, k2 - k1, endpoint=False)
-        if i == len(depth) - 2:
-            nodes[k2:] = v2
-    if len(depth) == 1:
-        nodes[:] = values[0]
-    return pd.Series(nodes).bfill().ffill().to_numpy()
+    """P and S velocities at the centres of the ``nz - 1`` cells between the
+    depth nodes of a table whose depth ``z`` is model depth ``z - shift``."""
+    centres = (np.arange(nz - 1) + 0.5) * delta - shift
+    return velocity_at(model, centres, "P"), velocity_at(model, centres, "S")
 
 
 def _table(
-    model: pd.DataFrame | xr.Dataset,
+    velocities: tuple[np.ndarray, np.ndarray],
     delta: float,
     nx: int,
     nz: int,
-    zdist: float,
     *,
     solver: str,
-    shift: float = 0.0,
     source: int = 0,
 ) -> TravelTimeTable:
     """
-    The ``nx`` x ``nz`` travel-time table of a checked 1D model (a
-    Dataset, or a DataFrame in m and m/s sampled down to ``zdist``),
-    whose depth ``z`` is model depth ``z - shift``, with the station at
-    depth node ``source``.
+    The ``nx`` x ``nz`` travel-time table of the P and S ``velocities`` of
+    the cells between its depth nodes, with the station at depth node
+    ``source``.
     """
-    vp, vs = _cell_velocities(model, delta, nz, zdist, shift)
+    vp, vs = velocities
     return TravelTimeTable.from_velocities(
         np.ascontiguousarray(vp, dtype=float),
         np.ascontiguousarray(vs, dtype=float),
@@ -456,7 +372,7 @@ def _station_depths(stations) -> tuple[list[str], np.ndarray]:
 
 @cite(*EIKONAL)
 def station_tables(
-    model: xr.Dataset | pd.DataFrame | str | os.PathLike,
+    model: pd.DataFrame | str | os.PathLike,
     stations: StationsLike,
     *,
     xdist: float,
@@ -477,7 +393,7 @@ def station_tables(
 
     Parameters
     ----------
-    model : xarray.Dataset, pandas.DataFrame, str or os.PathLike
+    model : pandas.DataFrame, str or os.PathLike
         A 1D model, as for `travel_time_table()` (depths below sea level).
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         The stations of `associate()` (`seis.core.stations.channel_table()`):
@@ -510,7 +426,7 @@ def station_tables(
         station, a station has no elevation, station ids repeat, or the
         model is not 1D.
     TypeError
-        If ``model`` is neither a Dataset, a DataFrame nor a path.
+        If ``model`` is neither a table nor a path.
 
     Warns
     -----
@@ -528,7 +444,7 @@ def station_tables(
                                  depth_range=(-2000.0, 30000.0))
     ```
     """
-    model = _as_model(model, "station_tables")
+    model = _as_model(model)
     _check_extent(delta=delta, xdist=xdist)
     top, bottom = (float(z) for z in depth_range)
     if not (np.isfinite(top) and np.isfinite(bottom) and top < bottom):
@@ -552,16 +468,8 @@ def station_tables(
     for sid, sz in zip(ids, depth, strict=True):
         above = n_padding * delta
         nz = _nodes(delta, above + bottom - sz)
-        tables[sid] = _table(
-            model,
-            delta,
-            nx,
-            nz,
-            (nz - 1) * delta,
-            solver=solver,
-            shift=above - sz,
-            source=n_padding,
-        )
+        velocities = _cell_velocities(model, delta, nz, above - sz)
+        tables[sid] = _table(velocities, delta, nx, nz, solver=solver, source=n_padding)
     return StationTables(tables, n_padding)
 
 

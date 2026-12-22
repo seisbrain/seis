@@ -12,7 +12,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from obspy import Catalog
 from obspy.core.event import ResourceIdentifier
 from obspy.io.nlloc.core import read_nlloc_hyp
@@ -63,7 +62,7 @@ def station_label(network: str, station: str, location: str) -> str:
     return f"{network}_{station}_{location or '--'}"
 
 
-def _layer_lines(model: xr.Dataset, z_top: float) -> list[str]:
+def _layer_lines(model: pd.DataFrame, z_top: float) -> list[str]:
     model = km_model(model)
     lines = []
     columns = (model[n].values for n in ("depth", "vp", "vs"))
@@ -124,7 +123,7 @@ def _size_grid(lookup, picks, catalog, margin_km, max_depth_km) -> Grid:
 
 def control_file(
     grid: Grid,
-    model: xr.Dataset,
+    model: pd.DataFrame,
     stations: dict[str, tuple[float, float, float, float]],
     phase: str,
     *,
@@ -277,7 +276,7 @@ def read_hypocenters(loc_dir) -> list[tuple[int, str, str]]:
 def locate(
     catalog: Catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset,
+    velocity_model: pd.DataFrame,
     *,
     grid_spacing: float = 500.0,
     search_spacing: float = 1000.0,

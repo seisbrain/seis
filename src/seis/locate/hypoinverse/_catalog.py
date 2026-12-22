@@ -34,7 +34,7 @@ from seis.core.select import (
     offsets,
     reference_origins,
 )
-from seis.core.stations import StationsLike, receiver_elevation
+from seis.core.stations import StationsLike, at_sea_level, receiver_elevation
 from seis.core.times import epoch_seconds, to_datetime64
 from seis.core.velocity import check_layered_model, require_1d
 from seis.locate import _delays
@@ -374,7 +374,7 @@ def _channels(
     channel = pd.factorize(keys(picks, *NSLC))[0]
     rows = pd.factorize(channel * (len(channels) + 1) + receiver)[0]
     first = np.unique(rows, return_index=True)[1]
-    coords = channels.iloc[receiver[first]]
+    coords = at_sea_level(channels.iloc[receiver[first]])
     table = picks.iloc[first][list(NSLC)].reset_index(drop=True)
     table["latitude"] = coords["latitude"].to_numpy(dtype=np.float64)
     table["longitude"] = coords["longitude"].to_numpy(dtype=np.float64)

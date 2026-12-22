@@ -1097,7 +1097,7 @@ def test_stations_without_coordinates_are_dropped(dataset, dts):
 
     stations = station_table(dataset.inventory)
     first = stations["station"].iloc[0]
-    for column in ("latitude", "longitude", "elevation"):
+    for column in ("latitude", "longitude"):
         bad = stations.copy()
         bad.loc[bad["station"] == first, column] = np.nan
         with pytest.warns(MissingStationWarning, match=first):
@@ -1114,6 +1114,28 @@ def test_stations_without_coordinates_are_dropped(dataset, dts):
         assert used <= expected < len(dts)
         assert np.isfinite(table["latitude"]).all()
         assert np.isfinite(res["datum"])
+
+
+def test_stations_without_an_elevation_are_at_sea_level(dataset, dts):
+    from seis.core.stations import station_table
+    from seis.locate.growclust import relocate_tables
+    from seis.warnings import MissingElevationWarning
+
+    stations = station_table(dataset.inventory)
+    first = stations["station"] == stations["station"].iloc[0]
+
+    def relocate(elevation):
+        return relocate_tables(
+            locate.events_table(dataset.catalog),
+            stations.assign(elevation=stations["elevation"].mask(first, elevation)),
+            dataset.model,
+            differential_times=dts,
+            **SHIFTS,
+        )
+
+    with pytest.warns(MissingElevationWarning, match=r"^1 station.*: XX\.S000$"):
+        out = relocate(np.nan)
+    pd.testing.assert_frame_equal(out, relocate(0.0))
 
 
 def test_large_differential_times_are_skipped(dataset, dts, monkeypatch):

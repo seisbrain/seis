@@ -23,7 +23,7 @@ from seis.core.select import (
     timed_picks,
     usable_origins,
 )
-from seis.core.stations import channel_table, receiver_elevation
+from seis.core.stations import at_sea_level, channel_table, receiver_elevation
 from seis.core.velocity import check_layered_model
 from seis.warnings import (
     EventSkippedWarning,
@@ -174,8 +174,7 @@ def geometry(rows: pd.DataFrame, refs: pd.DataFrame, stations) -> Geometry:
     depth = refs["depth"].to_numpy(dtype=np.float64)[p]
     st_lat = joined["latitude"].to_numpy(dtype=np.float64)[keep]
     st_lon = joined["longitude"].to_numpy(dtype=np.float64)[keep]
-    # a missing elevation is sea level
-    elevation = receiver_elevation(joined.fillna({"elevation": 0.0}))[keep]
+    elevation = receiver_elevation(at_sea_level(joined[keep]))
     epi, az, _ = gps2dist_azimuth(lat, lon, st_lat, st_lon)
     return Geometry(
         keep=keep,

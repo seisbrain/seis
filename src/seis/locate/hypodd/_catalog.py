@@ -44,6 +44,7 @@ from seis.core.select import (
 from seis.core.stations import (
     StationLookup,
     StationsLike,
+    at_sea_level,
     receiver_elevation,
     split_positions,
     warn_split_positions,
@@ -144,19 +145,14 @@ def _station_columns(rows: pd.DataFrame) -> dict[str, np.ndarray]:
     }
 
 
-def _require_elevations(inputs: Inputs, station: np.ndarray) -> None:
-    """A ValueError for the stations (rows ``station``) without an
-    elevation: one at the top of the model would move the events."""
+def _at_sea_level(inputs: Inputs, station: np.ndarray) -> None:
+    """Put the stations of the rows ``station`` that have no elevation at sea
+    level (`seis.core.stations.at_sea_level()`)."""
     used = np.unique(station)
-    lost = used[~np.isfinite(inputs.stations["elevation"][used])]
-    if len(lost):
-        names = [".".join(inputs.station_keys[k]) for k in lost]
-        more = f" and {len(names) - 5} more" if len(names) > 5 else ""
-        raise ValueError(
-            f"stations: no elevation for {', '.join(names[:5])}{more}; give it in m "
-            "above sea level (0 for sea level), or leave out the differential "
-            "times at the station"
-        )
+    rows = inputs.lookup.channels.iloc[inputs.receivers[used]]
+    elevation = inputs.stations["elevation"].copy()
+    elevation[used] = receiver_elevation(at_sea_level(rows))
+    inputs.stations = {**inputs.stations, "elevation": elevation}
 
 
 def _receivers(inputs: Inputs, rows: pd.DataFrame, times: np.ndarray):
@@ -445,8 +441,8 @@ def differential_time_columns(
     ``travel_time_1``, so hypoDD gets no correction of its own. Rows of
     events or stations not in ``inputs`` are dropped, and the stations of
     ``inputs`` are put at the receivers of the others, at the origin times
-    of their first events (`_place()`); one that needs an elevation and has
-    none is a ValueError. Rows with a negative weight, or one
+    of their first events (`_place()`), those without an elevation at sea
+    level. Rows with a negative weight, or one
     above 0 but below 1e-5, are kept, and counted: the crate drops them when
     it reads them (no weight below 1e-5; the original drops them at its
     first iteration set with a cutoff, PORTING.md). Returns the columns by
@@ -463,7 +459,7 @@ def differential_time_columns(
     unknown = table.loc[no_station, ["network", "station"]].drop_duplicates()
     stations = sorted(f"{n}.{c}" for n, c in unknown.itertuples(index=False))
     weight = table["weight"].to_numpy(np.float64)
-    _require_elevations(inputs, sta[keep & (weight >= 1e-5)])
+    _at_sea_level(inputs, sta[keep & (weight >= 1e-5)])
     dropped = Dropped(
         events=events.unknown,
         event_rows=int((~events_ok).sum()),

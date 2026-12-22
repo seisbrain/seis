@@ -19,7 +19,7 @@ from seis.core.geo import EARTH_RADIUS, metres_to_degrees
 from seis.core.grid import station_label
 from seis.core.proj import Projection
 from seis.core.select import first_picks, located_picks
-from seis.core.stations import StationsLike, warn_split_positions
+from seis.core.stations import StationsLike, at_sea_level, warn_split_positions
 from seis.core.times import to_datetime64
 from seis.locate import _delays
 from seis.warnings import MissingStationWarning, PickSkippedWarning
@@ -51,7 +51,7 @@ def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
         error=np.where(sigma > 0, sigma, uncertainty), receiver=located.receiver
     )
     picks = first_picks(picks[located.usable]).reset_index(drop=True)
-    return picks, grid_stations(located.channels, picks)
+    return picks, at_sea_level(grid_stations(located.channels, picks))
 
 
 def grid_stations(channels: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:

@@ -21,7 +21,7 @@ from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
 from seis.core.select import usable_origins
-from seis.core.stations import StationLookup, split_positions
+from seis.core.stations import StationLookup, at_sea_level, split_positions
 from seis.warnings import EventSkippedWarning
 
 #: The program name of new rows and ids.
@@ -294,6 +294,7 @@ def records(
     split_stations: list,
     missing_noise: list,
     short_noise: list,
+    no_elevation: list,
 ) -> Records | None:
     """
     The usable records of an event: every station of ``lanes`` (or of
@@ -310,7 +311,8 @@ def records(
     whose window is covered but not the noise before it, to
     ``missing_noise``. Without a ``noise_duration``, the station that
     cuts the others' noise to less than they have is added to
-    ``short_noise``. Patches that state other units than those of
+    ``short_noise``, those without an elevation, taken at sea level, to
+    ``no_elevation``. Patches that state other units than those of
     ``motion`` are refused, as are used channels of one patch with the same
     codes.
     """
@@ -403,11 +405,9 @@ def records(
                     f"{name} ({event_id}: {least} samples, others up to {most}; "
                     f"a window is {data[0].shape[-1]})"
                 )
-    table = lookup.channels.iloc[rows].reset_index(drop=True)
-    # (a missing elevation or burial depth is 0)
-    ground, burial = (
-        table[c].fillna(0.0).to_numpy(dtype=np.float64) for c in ("elevation", "depth")
-    )
+    table = at_sea_level(lookup.channels.iloc[rows], no_elevation)
+    table = table.reset_index(drop=True)
+    ground, burial = (table[c].to_numpy(np.float64) for c in ("elevation", "depth"))
     infinite = np.flatnonzero(~np.isfinite(ground - burial))
     if len(infinite):
         i = infinite[0]

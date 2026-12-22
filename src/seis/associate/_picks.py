@@ -25,6 +25,7 @@ from seis.core.select import (
 from seis.core.stations import (
     StationLookup,
     StationsLike,
+    at_sea_level,
     warn_split_positions,
 )
 from seis.core.times import from_seconds, seconds_since, to_datetime64
@@ -93,8 +94,10 @@ def prepare(
     (`seis.core.stations.StationLookup`; the location of the receiver, also
     where the pick's own code fell back to the station's), else of the
     pick. Usable picks at stations without coordinates give one ``missing``
-    warning, and stations whose picks have receivers at different positions
-    one `seis.warnings.StationPositionWarning`.
+    warning, stations whose picks have receivers at different positions
+    one `seis.warnings.StationPositionWarning`, and those without an elevation,
+    taken at sea level, one `seis.warnings.MissingElevationWarning`. Rejected
+    picks are not associated, with one `seis.warnings.PickSkippedWarning`.
     """
     require_columns(picks, (*NSLC, "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
@@ -119,7 +122,7 @@ def prepare(
     found = channels["network"] + "." + channels["station"] + "." + channels["location"]
     key = np.where(receiver >= 0, np.append(found, "")[receiver], own)
     warn_split_positions(key[use], joined[use], "network, station and location")
-    first = joined[use].assign(key=key[use]).drop_duplicates("key")
+    first = at_sea_level(joined[use].assign(key=key[use]).drop_duplicates("key"))
     station = pd.Index(first["key"]).get_indexer(key).astype(np.int64)
     return Prepared(
         picks=picks.assign(time=ns),

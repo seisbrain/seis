@@ -35,6 +35,7 @@ from seis.warnings import (
     CoarseStoreWarning,
     EventSkippedWarning,
     IllConditionedWarning,
+    MissingElevationWarning,
     MissingStationWarning,
     MissingWaveformWarning,
     PoorFitWarning,
@@ -725,6 +726,20 @@ def test_infinite_elevations_are_errors(column, value, shown):
         run(catalog(), stations, dataset().stream, n_samples=0, n_bootstrap=0)
 
 
+def test_stations_without_an_elevation_are_at_sea_level(result):
+    """One warning counts them for all events."""
+    stations = channel_table(STATIONS)
+    stations["elevation"] = stations["elevation"].mask(stations["station"] == "B")
+    d = dataset()
+    with pytest.warns(MissingElevationWarning, match=r"^1 station.*: XX\.B$") as w:
+        out = isola.moment_tensors(
+            catalog(), stations, None, d.stream, store=d.store, mode="full", **QUICK
+        )
+    assert [r.category for r in w].count(MissingElevationWarning) == 1
+    fm, want = (x[0].preferred_focal_mechanism() for x in (out, result))
+    np.testing.assert_array_equal(tensor_of(fm), tensor_of(want))
+
+
 def test_records_need_one_rate_and_aligned_components():
     """A station whose components differ in rate or start is left out."""
     d = dataset()
@@ -775,6 +790,7 @@ def _records(traces, inventory, missing, split=None, **kw):
         missing_stations=missing,
         split_stations=[] if split is None else split,
         missing_noise=missing,
+        no_elevation=[],
         short_noise=[],
         **({"noise": False, "noise_duration": None, "motion": "velocity"} | kw),
     )
@@ -836,6 +852,7 @@ def test_noise_records():
             missing_stations=[],
             split_stations=[],
             missing_noise=lacking,
+            no_elevation=[],
             short_noise=short,
         )
         if rec is None:

@@ -560,7 +560,8 @@ def locate(
         Coordinates of the picked channels: the receiver of each pick
         (`seis.core.stations.StationLookup`: by channel, else location,
         else station, in the epoch of the pick time), at the elevation of
-        its sensor (`seis.core.stations.receiver_elevation()`).
+        its sensor (`seis.core.stations.receiver_elevation()`; at sea level
+        without an elevation).
     velocity_model : xarray.Dataset, CrustModel, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), whose top is
         placed at each event's depth datum (stations are on the model
@@ -713,6 +714,8 @@ def locate(
         minute (skipped as Hypoinverse does).
     MissingStationWarning
         Picks on channels without coordinates.
+    MissingElevationWarning
+        Stations without an elevation, taken at sea level.
     DuplicatePickWarning
         Second P or S picks of an event at a station.
     LocationFailedWarning

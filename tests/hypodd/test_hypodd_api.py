@@ -30,6 +30,7 @@ from seis.warnings import (
     DuplicateWarning,
     EventSkippedWarning,
     LocationFailedWarning,
+    MissingElevationWarning,
     MissingStationWarning,
     PickSkippedWarning,
     QualityWarning,
@@ -693,9 +694,9 @@ def test_data_of_a_station_without_coordinates(dataset, column, value):
     assert [c for c, _ in messages] == [MissingStationWarning]
 
 
-def test_an_elevation_is_needed_where_there_are_data(dataset):
-    """A station with differential times and no elevation is an error that
-    names it (it was put at the top of the model); one without data is not."""
+def test_stations_without_an_elevation_are_at_sea_level(dataset):
+    """A station with differential times and no elevation is at sea level,
+    which a warning that names it says; one without data needs none."""
     table = channel_table(dataset.inventory)
     first = table["station"] == table["station"][0]
     dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
@@ -707,8 +708,10 @@ def test_an_elevation_is_needed_where_there_are_data(dataset):
             dataset.catalog, stations, dataset.model, differential_times=rows, **SMALL
         )
 
-    with pytest.raises(ValueError, match=rf"no elevation for {name};.*0 for sea level"):
-        relocate(lost, dt)
+    with pytest.warns(MissingElevationWarning, match=rf"^1 station.*: {name}$"):
+        out = relocate(lost, dt)
+    sea = table.assign(elevation=table["elevation"].mask(first, 0.0))
+    pd.testing.assert_frame_equal(out, relocate(sea, dt))
     others = dt[dt["station"] != table["station"][0]]
     pd.testing.assert_frame_equal(relocate(lost, others), relocate(table, others))
 

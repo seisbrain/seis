@@ -29,7 +29,8 @@ receiver.
 
 The receiver's elevation is the station elevation less the channel's
 burial depth (`receiver_elevation()`): the sensor's position, which every
-program uses.
+program uses. A station without an elevation is taken at sea level
+(`at_sea_level()`).
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from seis.core import _warn
 from seis.core._checks import require_columns
 from seis.core._keys import is_inventory, keys
 from seis.core.times import _checked_ns, _scalar_ns
-from seis.warnings import StationPositionWarning
+from seis.warnings import MissingElevationWarning, StationPositionWarning
 
 if TYPE_CHECKING:
     import obspy
@@ -270,7 +271,7 @@ def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
     """
     The elevation of each row's sensor: its ``elevation`` less its burial
     ``depth`` (m above sea level; a missing depth counts as 0, a missing
-    elevation gives NaN).
+    elevation gives NaN, which programs replace first, `at_sea_level()`).
 
     Every program places receivers at this elevation. Programs with one
     elevation per station take it from the station's first channel
@@ -306,6 +307,34 @@ def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
     elevation = channels["elevation"].to_numpy(dtype=np.float64)
     depth = channels["depth"].to_numpy(dtype=np.float64)
     return elevation - np.where(np.isnan(depth), 0.0, depth)
+
+
+def at_sea_level(rows: pd.DataFrame, names: list[str] | None = None) -> pd.DataFrame:
+    """
+    ``rows`` of a channel table, those without an elevation at sea level:
+    what every program does with the stations it uses. One
+    `warn_sea_level()` names their stations, or the caller, from the list
+    ``names`` they are added to.
+    """
+    lost = rows[rows["elevation"].isna()]
+    if not len(lost):
+        return rows
+    stations = lost["network"] + "." + lost["station"]
+    if names is None:
+        warn_sea_level(stations)
+    else:
+        names.extend(stations)
+    return rows.fillna({"elevation": 0.0})
+
+
+def warn_sea_level(stations: Iterable[str]) -> None:
+    """One `seis.warnings.MissingElevationWarning` counting ``stations``."""
+    _warn.warn_events(
+        MissingElevationWarning,
+        "without an elevation taken at sea level",
+        stations,
+        noun="station(s)",
+    )
 
 
 def _seed_ids(rows: pd.DataFrame) -> list[str]:

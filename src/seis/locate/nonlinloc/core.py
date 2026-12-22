@@ -41,6 +41,7 @@ from seis.core.grid import (
 from seis.core.proj import Projection, as_projection
 from seis.core.stations import (
     StationsLike,
+    at_sea_level,
     channel_table,
     receiver_elevation,
     warn_split_positions,
@@ -204,14 +205,14 @@ def _layers(model: xr.Dataset, z_top: float) -> np.ndarray:
 def _station_rows(stations: StationsLike, *, warn: bool = True):
     """
     label: (latitude, longitude, z m) of each grid label (``NET_STA_LOC``),
-    at its first channel's receiver (`seis.core.stations.receiver_elevation()`),
-    with one warning (unless not ``warn``) for labels whose channels are at
-    different positions; and the ``(n, 3)`` latitude, longitude and z of
-    the distinct receivers of every channel epoch (sorted), which size and
-    centre the grids and the search: a station counts once, however many
-    channels it lists, in any order.
+    at its first channel's receiver (`seis.core.stations.receiver_elevation()`,
+    at sea level without an elevation), with one warning (unless not ``warn``)
+    for labels whose channels are at different positions; and the ``(n, 3)``
+    latitude, longitude and z of the distinct receivers of every channel epoch
+    (sorted), which size and centre the grids and the search: a station counts
+    once, however many channels it lists, in any order.
     """
-    table = channel_table(stations)
+    table = at_sea_level(channel_table(stations))
     labels = [
         station_label(n, s, loc)
         for n, s, loc in zip(
@@ -1596,6 +1597,8 @@ def locate(
         uncertainty, and picks dropped by the location.
     MissingStationWarning
         Picks on channels without coordinates.
+    MissingElevationWarning
+        Stations without an elevation, taken at sea level.
     DuplicatePickWarning
         Second P or S picks of an event at a station.
     EventSkippedWarning

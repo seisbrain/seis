@@ -25,6 +25,7 @@ from seis.citations._bib import EIKONAL
 from seis.core._keys import keys
 from seis.core.stations import (
     StationsLike,
+    at_sea_level,
     channel_table,
     receiver_elevation,
     warn_split_positions,
@@ -435,8 +436,7 @@ def _station_depths(stations) -> tuple[list[str], np.ndarray]:
     cols = set(stations.columns) if isinstance(stations, pd.DataFrame) else set()
     if {"id", "z"} <= cols:
         raise ValueError(_Z_RENAMED)
-    projected = {"id", "depth"} <= cols and not {"latitude", "longitude"} & cols
-    if projected:
+    if {"id", "depth"} <= cols and not {"latitude", "longitude"} & cols:
         ids = stations["id"].astype(str).tolist()
         depth = stations["depth"].to_numpy(dtype=float)
     else:
@@ -445,12 +445,11 @@ def _station_depths(stations) -> tuple[list[str], np.ndarray]:
         warn_split_positions(key, channels, "network, station and location")
         first = channels.assign(_key=key).drop_duplicates("_key")
         ids = [k.replace("\x00", ".") for k in first["_key"]]
-        depth = -receiver_elevation(first)
+        depth = -receiver_elevation(at_sea_level(first))
     if len(set(ids)) != len(ids):
         raise ValueError("station ids must be unique")
     if np.isnan(depth).any():
-        what = "a depth" if projected else "an elevation"
-        raise ValueError(f"every station needs {what} for its table")
+        raise ValueError("every station needs a depth for its table")
     return ids, depth
 
 
@@ -507,8 +506,8 @@ def station_tables(
     ValueError
         If ``delta`` or ``xdist`` is not positive and finite, ``depth_range`` is not
         an increasing pair of finite depths or does not reach below a
-        station, a station has no elevation, station ids repeat, or the
-        model is not 1D.
+        station, a row of a DataFrame with ids has no depth, station ids
+        repeat, or the model is not 1D.
     TypeError
         If ``model`` is neither a Dataset, a DataFrame nor a path.
 
@@ -516,6 +515,8 @@ def station_tables(
     -----
     StationPositionWarning
         For stations whose channels are at different positions.
+    MissingElevationWarning
+        For stations without an elevation, taken at sea level.
 
     Examples
     --------

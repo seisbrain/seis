@@ -502,12 +502,8 @@ def _stations(stations, receiver_depth, datum):
     table = cs.first_channels(cs.channel_table(stations)).reset_index(drop=True)
     if not len(table):
         raise ValueError("no stations given")
-
-    def column(name):
-        x = table[name].to_numpy(dtype=np.float64)
-        return np.where(np.isnan(x), 0.0, x)
-
-    ground = column("elevation")
+    table = cs.at_sea_level(table)
+    ground = table["elevation"].to_numpy(dtype=np.float64)
     if datum is None:
         top = ground
     else:
@@ -517,7 +513,7 @@ def _stations(stations, receiver_depth, datum):
         top = np.full(len(table), datum)
     if receiver_depth is None:
         # The receiver at its elevation less its burial depth.
-        depth = top - (ground - column("depth"))
+        depth = top - (ground - table["depth"].to_numpy(dtype=np.float64))
         above = np.flatnonzero(depth < 0)
         if len(above):
             i = above[0]
@@ -603,7 +599,8 @@ def seismograms(
         distance, or ``"nearest"``.
     receiver_depth : float, optional
         Depth of every receiver below the model's top (m); if None, from
-        the station's elevation and burial depth (0 where missing):
+        the station's elevation and burial depth (0 where missing, with a
+        `MissingElevationWarning` for elevations):
         ``top - (elevation - depth)``.
     datum : float, optional
         Elevation of the model's top, the free surface (m above sea

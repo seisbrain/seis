@@ -1122,6 +1122,8 @@ def relocate_tables(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
+    MissingElevationWarning
+        Stations without an elevation, taken at sea level.
     StationPositionWarning
         Stations whose differential times are of sensors at different positions.
     DifferentialTimeSkippedWarning
@@ -1325,6 +1327,8 @@ def relocate(
         Events without a complete origin, skipped (named in one warning).
     MissingStationWarning
         Differential times at stations without coordinates, dropped.
+    MissingElevationWarning
+        Stations without an elevation, taken at sea level.
     StationPositionWarning
         Stations whose differential times are of sensors at different positions.
     DifferentialTimeSkippedWarning

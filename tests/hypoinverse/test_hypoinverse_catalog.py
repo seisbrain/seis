@@ -42,6 +42,7 @@ from seis.test.reference.hypoinverse.formats import PhaseLine
 from seis.warnings import (
     DuplicateWarning,
     LocationFailedWarning,
+    MissingElevationWarning,
     MissingStationWarning,
     PickSkippedWarning,
     SeisWarning,
@@ -488,8 +489,8 @@ def test_crust_model_catalog(dataset):
 
 def test_a_channel_without_coordinates_is_missing(dataset):
     """A channel without a finite latitude and longitude has no coordinates:
-    its picks are left out with a warning. A missing elevation of a channel
-    that has them is an error."""
+    its picks are left out with a warning. A channel that has them but no
+    elevation is at sea level, which one warning says."""
     from test_hypoinverse_api import station_table
 
     cat = dataset.catalog[:1]
@@ -514,8 +515,11 @@ def test_a_channel_without_coordinates_is_missing(dataset):
         assert used and str(cat[0].picks[0].resource_id) not in used
     bad = stations.copy()
     bad.loc[row, "elevation"] = np.nan
-    with pytest.raises(ValueError, match=r"stations\.elevation\[0\]: must be "):
-        locate(cat, bad, dataset.model)
+    with pytest.warns(MissingElevationWarning, match=r"^1 station.*XX\.S000$"):
+        out = locate(cat, bad, dataset.model)
+    same = locate(cat, stations, dataset.model)[0].preferred_origin()
+    assert out[0].preferred_origin().latitude == same.latitude
+    assert out[0].preferred_origin().depth == same.depth
 
 
 def test_errors_are_one_sigma(dataset):

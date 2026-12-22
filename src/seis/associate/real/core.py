@@ -26,6 +26,7 @@ from seis.core.select import rejected, warn_rejected
 from seis.core.stations import (
     StationsLike,
     receiver_elevation,
+    warn_sea_level,
 )
 from seis.core.times import from_seconds
 from seis.core.velocity import check_layered_model
@@ -580,6 +581,8 @@ def associate_tables(
         2,700,000 s.
     MissingStationWarning
         For picks at stations not in ``stations``.
+    MissingElevationWarning
+        For stations without an elevation, taken at sea level.
 
     See Also
     --------
@@ -611,6 +614,7 @@ def associate_tables(
     # of the search grid and cutoff come from them)
     used = np.unique(station[use])
     kept = stations.iloc[used]
+    warn_sea_level(index[used][kept["elevation"].isna()])
     row = np.full(len(index), -1, dtype=np.int64)
     row[used] = np.arange(len(used))
     codes = {
@@ -624,7 +628,7 @@ def associate_tables(
     out = _arrays(
         kept["latitude"].to_numpy(dtype=np.float64),
         kept["longitude"].to_numpy(dtype=np.float64),
-        kept["elevation"].to_numpy(dtype=np.float64),
+        kept["elevation"].fillna(0.0).to_numpy(dtype=np.float64),
         seconds[use],
         row[station[use]],
         phase[use],
@@ -851,6 +855,8 @@ def associate(
         2,700,000 s.
     MissingStationWarning
         For picks at stations without coordinates.
+    MissingElevationWarning
+        For stations without an elevation, taken at sea level.
 
     Examples
     --------

@@ -819,7 +819,8 @@ def associate(
         channel its picks resolve to, at the receiver of its first pick
         (`seis.core.stations.StationLookup`: by channel, else location,
         else station, in the epoch of the pick time; elevation less burial
-        depth); picks without coordinates are
+        depth, at sea level without an elevation, with a
+        `MissingElevationWarning`); picks without coordinates are
         left out with a `MissingStationWarning`.
     velocity_model
         The association model: a 1D seis model (a Dataset,

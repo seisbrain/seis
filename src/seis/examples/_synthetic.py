@@ -7,7 +7,6 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import (
     Event,
@@ -52,7 +51,7 @@ class SyntheticExample:
         catalog seis returns (`seis.core.to_catalog()`).
     inventory : obspy.Inventory
         The stations (network ``XX``).
-    model : xarray.Dataset
+    model : pandas.DataFrame
         The 1D velocity model the picks were computed in.
     truth : pandas.DataFrame
         The true origins, one row per event: ``event_id``, ``time``,
@@ -61,36 +60,8 @@ class SyntheticExample:
 
     catalog: Catalog
     inventory: Inventory
-    model: xr.Dataset
+    model: pd.DataFrame
     truth: pd.DataFrame
-
-
-def double_couple_tensor(strike: float, dip: float, rake: float) -> np.ndarray:
-    """
-    Moment tensor of a double couple of unit seismic moment.
-
-    Parameters
-    ----------
-    strike, dip, rake : float
-        The fault plane (degrees, Aki & Richards' convention).
-
-    Returns
-    -------
-    numpy.ndarray
-        The 6 elements ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` (N·m, for a
-        seismic moment of 1 N·m), r up, t south, p east: the order of
-        QuakeML's ``Tensor`` and of `seis.greens.source()`.
-
-    Examples
-    --------
-    ```python
-    from seis import examples, greens
-
-    tensor = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
-    src = greens.source(35.0, -117.0, 8000.0, "2020-01-01", moment_tensor=tensor)
-    ```
-    """
-    return tensor_from_planes(strike, dip, rake, 1.0)
 
 
 def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
@@ -101,7 +72,7 @@ def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
     ----------
     tensor : array_like, shape (6,)
         The moment tensor ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` (N·m), r
-        up, t south, p east (`double_couple_tensor()`).
+        up, t south, p east (`seis.source.double_couple_tensor()`).
     azimuth : float
         Ray azimuth (degrees clockwise from north).
     takeoff : float
@@ -139,7 +110,7 @@ def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
 def make_synthetic(
     n_events: int = 6,
     n_stations: int = 16,
-    model: xr.Dataset | None = None,
+    model: pd.DataFrame | None = None,
     center: tuple[float, float] = (40.0, -120.0),
     station_radius: float = 40000.0,
     event_radius: float = 8000.0,
@@ -164,10 +135,10 @@ def make_synthetic(
         Number of events, one per hour from ``start``.
     n_stations : int, default 16
         Number of stations (network ``XX``).
-    model : xarray.Dataset, optional
+    model : pandas.DataFrame, optional
         Layered velocity model (default `DEFAULT_MODEL`). It is copied: each
-        dataset's ``model`` is its own, with its own arrays, so changing it
-        changes neither the model given nor any other dataset.
+        dataset's ``model`` is its own, so changing it changes neither the
+        model given nor any other dataset.
     center : tuple of float, default (40.0, -120.0)
         Latitude and longitude (degrees) of the center of the station ring and
         of the event cluster.
@@ -195,12 +166,7 @@ def make_synthetic(
         event: ``event_id``, ``time``, ``latitude``, ``longitude`` and
         ``depth`` (m below sea level)).
     """
-    given = check_layered_model(DEFAULT_MODEL if model is None else model)
-    model = layered_model(
-        given["depth"].values.copy(),
-        **{str(n): v.values.copy() for n, v in given.data_vars.items()},
-        name=given.attrs["name"],
-    )
+    model = check_layered_model(DEFAULT_MODEL if model is None else model)
     rng = np.random.default_rng(seed)
     start = start or UTCDateTime(2024, 5, 1, 12, 0, 0)
     lat0, lon0 = center
@@ -228,7 +194,7 @@ def make_synthetic(
         stations.append(Station(f"S{k:03d}", lat, lon, 0.0, channels=channels))
     inventory = Inventory(networks=[Network("XX", stations=stations)], source="seis")
 
-    tensor = double_couple_tensor(*mechanism)
+    tensor = tensor_from_planes(*mechanism, 1.0)
     catalog, truth = Catalog(), []
     for e in range(n_events):
         r = event_radius * math.sqrt(rng.uniform())
@@ -297,7 +263,7 @@ class SourceExample:
         The events, with P and S picks, as `make_synthetic()` makes them.
     inventory : obspy.Inventory
         The stations, with HHZ, HHN and HHE channels.
-    model : xarray.Dataset
+    model : pandas.DataFrame
         The 1D velocity model.
     waveforms : seis.Spool
         Velocity records (m/s): a patch of three channels for every event at
@@ -309,7 +275,7 @@ class SourceExample:
 
     catalog: Catalog
     inventory: Inventory
-    model: xr.Dataset
+    model: pd.DataFrame
     waveforms: Spool
     truth: pd.DataFrame
 
@@ -540,7 +506,6 @@ __all__ = [
     "DEFAULT_MODEL",
     "SourceExample",
     "SyntheticExample",
-    "double_couple_tensor",
     "make_dvv_pair",
     "make_source",
     "make_synthetic",

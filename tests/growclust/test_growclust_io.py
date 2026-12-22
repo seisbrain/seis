@@ -139,20 +139,20 @@ def test_read_velocity_model(tmp_path):
     model = read_vzmodel(path, gradient_step=500.0)
     # The file's km and km/s in m and m/s: 0-1000 m constant, 1000-2000 m
     # a gradient in two layers of their mean velocities, then the
-    # half-space; a Vs of 0 is Vp / vpvs_factor.
+    # half-space; a Vs of 0 is Vp / vp_vs_ratio.
     np.testing.assert_allclose(model.depth, [0.0, 1000.0, 1500.0, 2000.0])
     np.testing.assert_allclose(model.vp, [3000.0, 4750.0, 5250.0, 6000.0])
     np.testing.assert_allclose(model.vs, [3000.0 / 1.732, 2625.0, 2875.0, 3500.0])
     # Depths below the datum (m) become depths below sea level.
-    shifted = read_vzmodel(path, datum=1250.0, vpvs_factor=2.0)
+    shifted = read_vzmodel(path, datum=1250.0, vp_vs_ratio=2.0)
     np.testing.assert_allclose(shifted.depth[:2], [-1250.0, -250.0])
     assert shifted.vs[0] == 1500.0
     # A factor below 0.01 is GrowClust's sqrt(3); one above is used as is.
     for factor in (0.0, 0.005):
-        model = read_vzmodel(path, vpvs_factor=factor)
+        model = read_vzmodel(path, vp_vs_ratio=factor)
         assert model.vs[0] == pytest.approx(3000.0 / np.sqrt(3.0))
     with pytest.raises(ValueError, match="point 1"):
-        read_vzmodel(path, vpvs_factor=0.5)  # Vs 6 > Vp 3
+        read_vzmodel(path, vp_vs_ratio=0.5)  # Vs 6 > Vp 3
     # The default step (250 m, GrowClust's 0.25 km) splits the 1000 m
     # gradient in four.
     assert len(read_vzmodel(path).depth) == 6

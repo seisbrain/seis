@@ -10,8 +10,10 @@ import seis.associate.octo.compat as pyocto
 in place of ``import pyocto``. `OctoAssociator` takes PyOcto's arguments
 and returns its ``(events, assignments)`` DataFrames; `VelocityModel0D`,
 `VelocityModel1D` and `StationSpecificVelocityModel1D` take PyOcto's and
-write its table files, with PyOcto's table sizes. Everything else of
-`seis.associate.octo` is in SI units (m, m/s).
+write its table files, with PyOcto's table sizes and its reading of a
+model: velocities linear between the rows. Everything else of
+`seis.associate.octo` is in SI units (m, m/s) and reads a model's rows as
+constant layers.
 
 Differences: coordinate reference systems are seis
 `~~seis.core.proj.Projection` objects (``get_crs`` and ``from_area``
@@ -46,7 +48,6 @@ from seis.associate.octo.models import (
     StationTables,
     TravelTimeModel,
     TravelTimeTable,
-    _adjust_depth_velocity,
     _check_extent,
     _table,
     _write_padding,
@@ -83,7 +84,80 @@ def _si_frame(model, function: str) -> pd.DataFrame:
             "model, use seis.associate.octo.travel_time_table() or station_tables()"
         )
     columns = [c for c in ("depth", "vp", "vs") if c in model.columns]
+    if "vp" in columns and (model["vp"] >= _M_PER_KM).any():
+        raise ValueError(
+            f"{function}: vp must be in km/s, as in PyOcto, and this model's looks "
+            "like m/s; for a seis velocity model, use "
+            "seis.associate.octo.travel_time_table() or station_tables()"
+        )
     return model.assign(**{c: model[c] * _M_PER_KM for c in columns})
+
+
+def _adjust_depth_velocity(depth1, depth2, vp1, vp2, vs1, vs2, zdist):
+    """PyOcto's ``VelocityModel1D._adjust_depth_velocity``: the interval
+    clipped to ``[0, zdist]``, with the velocities interpolated linearly."""
+    slope_p = (vp2 - vp1) / (depth2 - depth1)
+    slope_s = (vs2 - vs1) / (depth2 - depth1)
+    d1 = min(max(depth1, 0), zdist)
+    d2 = min(max(depth2, 0), zdist)
+    return (
+        d1,
+        d2,
+        vp1 + (d1 - depth1) * slope_p,
+        vp1 + (d2 - depth1) * slope_p,
+        vs1 + (d1 - depth1) * slope_s,
+        vs1 + (d2 - depth1) * slope_s,
+    )
+
+
+def _cell_velocities(
+    model: pd.DataFrame, delta: float, nz: int, zdist: float, shift: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    P and S velocities of the ``nz - 1`` cells between the depth nodes of a
+    table whose depth ``z`` is model depth ``z - shift``: the harmonic mean
+    of a cell's two nodes (their mean slowness), whose velocities PyOcto's
+    ``create_model`` samples down to ``zdist`` (`_node_velocities()`).
+    """
+    missing = {"depth", "vp", "vs"} - set(model.columns)
+    if missing:
+        raise ValueError(f"velocity model is missing columns {sorted(missing)}")
+    depth = model["depth"].to_numpy(float) + shift
+    if len(depth) == 0 or np.any(np.diff(depth) < 0):
+        raise ValueError("velocity model depths must be given and not decrease")
+
+    def cells(v: str) -> np.ndarray:
+        at = _node_velocities(depth, model[v].to_numpy(float), delta, nz, zdist)
+        return 2.0 / (1.0 / at[:-1] + 1.0 / at[1:])
+
+    return cells("vp"), cells("vs")
+
+
+def _node_velocities(depth, values, delta: float, nz: int, zdist: float):
+    """
+    Velocities at ``nz`` depth nodes ``delta`` apart of a profile linear
+    between rows (``depth`` in table depth), sampled as PyOcto's
+    ``create_model`` does: each interval, clipped to ``[0, zdist]``, fills
+    nodes ``int(top / delta)`` to ``int(bottom / delta)`` (exclusive) with
+    evenly spaced values, and the last value fills the nodes below. Nodes
+    the original leaves at its initial 1 km/s (above the first row in
+    ``VelocityModel1D.create_model``, and its last node when the profile
+    reaches below ``zdist``) take the nearest sampled velocity instead.
+    """
+    nodes = np.full(nz, np.nan)
+    for i in range(len(depth) - 1):
+        d1, d2, v1, v2 = depth[i], depth[i + 1], values[i], values[i + 1]
+        if d2 > d1:
+            d1, d2, v1, v2, _, _ = _adjust_depth_velocity(d1, d2, v1, v2, 0, 0, zdist)
+        else:  # a step: no nodes inside, nor a slope
+            d1 = d2 = min(max(d1, 0.0), zdist)
+        k1, k2 = int(d1 / delta), int(d2 / delta)
+        nodes[k1:k2] = np.linspace(v1, v2, k2 - k1, endpoint=False)
+        if i == len(depth) - 2:
+            nodes[k2:] = v2
+    if len(depth) == 1:
+        nodes[:] = values[0]
+    return pd.Series(nodes).bfill().ffill().to_numpy()
 
 
 def _pyocto_table(
@@ -99,20 +173,13 @@ def _pyocto_table(
     """The table of a velocity DataFrame (m and m/s), in m, for PyOcto's
     ``delta``, ``xdist`` and ``zdist`` (km), with ``n_padding`` nodes above
     the station, sized as PyOcto sizes it, in km: ``int(extent / delta) +
-    1`` nodes, plus the padding (the last node is not served); ``shift``
-    (m) as for `seis.associate.octo.models._table`."""
+    1`` nodes, plus the padding (the last node is not served), whose depth
+    ``z`` is model depth ``z - shift`` (m)."""
     _check_extent(delta=delta, xdist=xdist, zdist=zdist)
     nx, nz = int(xdist / delta) + 1, int(zdist / delta) + 1 + n_padding
-    return _table(
-        model,
-        _metres(delta),
-        nx,
-        nz,
-        _metres(zdist + n_padding * delta),
-        solver=solver,
-        shift=shift,
-        source=n_padding,
-    )
+    step, bottom = _metres(delta), _metres(zdist + n_padding * delta)
+    velocities = _cell_velocities(model, step, nz, bottom, shift)
+    return _table(velocities, step, nx, nz, solver=solver, source=n_padding)
 
 
 class VelocityModel0D:
@@ -163,7 +230,7 @@ class VelocityModel0D:
             _metres(self.p_velocity),
             _metres(self.s_velocity),
             float(self.tolerance),
-            association_cutoff_distance=_metres(self.association_cutoff_distance),
+            max_station_distance=_metres(self.association_cutoff_distance),
         )
 
 
@@ -227,7 +294,7 @@ class VelocityModel1D:
         return TravelTimeModel.table(
             TravelTimeTable.read(str(self.path)),
             float(self.tolerance),
-            association_cutoff_distance=_metres(self.association_cutoff_distance),
+            max_station_distance=_metres(self.association_cutoff_distance),
             **surface,
         )
 
@@ -452,8 +519,8 @@ def _run(
     require_columns(stations, ("id", "x", "y", "z"), "stations")
     require_columns(picks, ("station", "phase", "time"), "picks")
     station, phase = _pick_codes(picks, stations["id"].astype(str))
-    residuals = {
-        f"station_{p}_residual": np.nan_to_num(
+    delays = {
+        f"station_{p}_delay": np.nan_to_num(
             stations[f"{p}_residual"].to_numpy(dtype=np.float64), nan=0.0
         )
         for p in "ps"
@@ -472,7 +539,7 @@ def _run(
         location_model=location_model,
         function="OctoAssociator",
         _km=True,
-        **residuals,
+        **delays,
         **settings,
     )
     events = pd.DataFrame(
@@ -515,6 +582,13 @@ _ARGUMENTS = {
     "location_split_depth": 6,
     "location_split_return": 4,
     "min_pick_fraction": 0.25,
+}
+#: The core's names of the settings that PyOcto names otherwise.
+_CORE_NAMES = {
+    "n_picks": "min_picks",
+    "n_p_picks": "min_p_picks",
+    "n_s_picks": "min_s_picks",
+    "n_p_and_s_picks": "min_p_and_s_picks",
 }
 
 
@@ -947,6 +1021,7 @@ class OctoAssociator:
                     )
         out.pop("n_threads", None)
         out.pop("node_log_interval", None)
+        out = {_CORE_NAMES.get(k, k): v for k, v in out.items()}
         _settings(out, "OctoAssociator")
         limits["depth_range"] = limits.pop("zlim")  # the core's name
         return limits | out

@@ -80,17 +80,17 @@ The programs:
 
 ## Worktrees
 
-Work in a git worktree, never by switching the branch of the main checkout (`/home/derrick/Gits/aseis`), and put every worktree in that checkout's `worktrees/` folder (gitignored), one folder per branch. Do not create worktrees in `.agents/worktrees/`, `.scratch/`, `/tmp` or next to the repository; those already in `.agents/worktrees/` stay there until their branches are merged.
+Work in a git worktree, never by switching the branch of the main checkout (`$SEIS_ROOT`), and put every worktree in that checkout's `worktrees/` folder (gitignored), one folder per branch. Do not create worktrees in `.agents/worktrees/`, `.scratch/`, `/tmp` or next to the repository; those already in `.agents/worktrees/` stay there until their branches are merged.
 
 ```bash
-cd /home/derrick/Gits/aseis && git fetch origin
+cd $SEIS_ROOT && git fetch origin
 git worktree add --no-track -b <branch> worktrees/<name> origin/main
 git worktree remove worktrees/<name>                    # from the main checkout, once the branch is merged
 ```
 
 ## Rules for program work
 
-- Stay inside your program's paths: `crates/seis-<prog>/`, `crates/seis-py/src/<prog>.rs`, `src/seis/<task>/<prog>/`, `tests/<prog>/`, `tests/oracle_tests/test_<prog>.py`, `fuzz/<prog>/`. You may add dependencies to your own crate's `Cargo.toml`. Do not edit shared files (root `Cargo.toml`, `crates/seis-core`, `crates/seis-py/src/lib.rs`, `crates/seis-py/Cargo.toml`, `pyproject.toml`, `src/seis/core/`, `src/seis/<task>/__init__.py`, `src/seis/examples/`, `src/seis/test/`, `AGENTS.md`); describe needed shared changes in your report instead.
+- A program lives in `crates/seis-<prog>/`, `crates/seis-py/src/<prog>.rs`, `src/seis/<task>/<prog>/`, `tests/<prog>/`, `tests/oracle_tests/test_<prog>.py` and `fuzz/<prog>/`. Before writing a helper, look for it in `crates/seis-core`, `src/seis/core/` and dasrust. What a second program needs moves there from the first, in a change that keeps the first one's results; it is never copied.
 - Do not commit, push, or add AI attribution anywhere.
 - Port the algorithm, not the accidents. Use f64 throughout. Where the rewrite deliberately differs from the original (bug fixes, NaN guards, removed fixed array limits, different RNG), record each difference in `crates/seis-<prog>/PORTING.md` with the original location (file and routine), the reason, and the test that demonstrates it. Everything else must match the original within stated tolerances.
 - Write a function in Rust when its work grows faster than its input (pairs of events, grid searches), when each step depends on the one before, when it is repeated many times (bootstraps, windows), when it decodes bytes, or when another crate needs it. Otherwise write it in numpy, in a private module of its namespace, with the checks of `seis.core._checks`, tests against known truth and, where one exists, an oracle. Such a function has no crate, binding, `PORTING.md` or fuzz target; its about page says where it differs from the papers.
@@ -126,7 +126,7 @@ Every program package has the same shape and the same names. A new program copie
 | Keywords | flat, keyword-only, default `None` (the binding fills the Rust default, exported read-only as `DEFAULTS`); the catch-all is `**params`; no `config=` dicts | `n_trials=None`, `DEFAULTS["n_trials"]` |
 | Gathering keywords | `DEFAULTS.collect(locals(), names)` (`seis.core._params`), not hand-written dicts | |
 | Positional inputs | `catalog`, `stations` (anything `seis.core.stations` reads), `velocity_model`, then program data (`differential_times`, `picks`) | `associate(picks, stations, velocity_model)` |
-| Velocity models | `velocity_model`: an `xr.Dataset`, 1D (`vp` and `vs`, optionally `density` (kg/m³), `qp` and `qs`, on the dim `depth`, `seis.core.velocity.layered_model`) or, where supported, 3D (dims `x`, `y`, `depth`, `seis.core.velocity.velocity_grid`) (NonLinLoc takes one; GrowClust takes travel-time grids of one through `grids=`). 1D-only programs (HASH, Hypoinverse, HypoDD) raise `ValueError("<program> supports 1D velocity models only; ...")` naming the alternative (`seis.core.velocity.require_1d`); a program checks a model at its boundary with `check_layered_model` or `check_velocity_model`. Every `velocity_model` (HASH's `velocity_models`, Hypoinverse's `s_velocity_model`) also takes a file path: the program resolves it once at its boundary with `seis.io.as_velocity_model(value, program=..., only_1d=...)`, which passes a Dataset through as the same object and reads a path with `seis.io.read_velocity_model` (a 1D-only program refuses a 3D file before reading its values) | `velocity.layered_model([0.0, 4.0], [5.0, 6.0], [2.9, 3.5])`; `hypo.locate(cat, inv, "model.csv")` |
+| Velocity models | `velocity_model`: 1D, a `pandas.DataFrame` with a row per constant layer (`depth`, `vp`, `vs`, optionally `density` (kg/m³), `qp` and `qs`, `seis.core.velocity.layered_model`) or, where supported, 3D, an `xr.Dataset` (dims `x`, `y`, `depth`, `seis.core.velocity.velocity_grid`) (NonLinLoc takes one; GrowClust takes travel-time grids of one through `grids=`). 1D-only programs (HASH, Hypoinverse, HypoDD) raise `ValueError("<program> supports 1D velocity models only; ...")` naming the alternative (`seis.core.velocity.require_1d`); a program checks a model at its boundary with `check_layered_model` or `check_velocity_model` and works on the table that returns, a copy. Every `velocity_model` (HASH's `velocity_models`, Hypoinverse's `s_velocity_model`) also takes a file path: the program resolves it once at its boundary with `seis.io.as_velocity_model(value, program=..., only_1d=...)`, which passes a model through as the same object and reads a path with `seis.io.read_velocity_model` (a 1D-only program refuses a 3D file before reading its values) | `velocity.layered_model([0.0, 4.0], [5.0, 6.0], [2.9, 3.5])`; `hypo.locate(cat, inv, "model.csv")` |
 | Units | SI base units everywhere in the public API: m, s, m/s, kg/m³, N·m, J, Pa, Hz. This covers keywords and `DEFAULTS`, catalogs and event tables, `*_tables` and `*_arrays` inputs and outputs, velocity models (depth m below sea level, vp/vs m/s), xarray grids and projections (x, y, depth m), the results of every file reader and the inputs of every writer. Angles stay degrees (latitude, longitude, strike/dip/rake, takeoff from the downward vertical, azimuth clockwise from north), as does QuakeML's epicentral `distance`; times are `UTCDateTime`/`datetime64` in catalogs and tables, float seconds in arrays. No unit suffixes: the convention fixes them. Rust crates may keep a program's own units internally; the binding converts at the boundary, in one place per quantity, and file text stays in its format's units. Each docstring states the unit. | `max_station_distance=120000.0` (m), not `max_station_distance_km=120`; `datum`, not `datum_km`; `layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])` |
 | Original names | A keyword with no cross-program concept keeps the original program's name, lower-case | Hypoinverse `dxfix`, GrowClust `distmax` |
 | Legacy switches | `legacy_<original>: bool = None` (default off) reproduces the original where the rewrite fixes a bug | `legacy_hash_v12`, `legacy_hypoinverse141`, `legacy_obspy` |
@@ -158,37 +158,9 @@ Docs (`docs/**/*.qmd`, `README.md`), docstring examples and example scripts impo
 
 Setup that a reader needs to run the next visible block (example data, files) goes in a folded cell (`#| code-fold: true` with a `#| code-summary:` such as "Setup: example data"), never in a hidden one (`#| echo: false`): folded cells are visible, so they follow these import rules. Where an example needs files, link them for download (`docs/user_guide/data/<program>/`, copied into the built site) or write them in a folded cell. Only build plumbing (changing into a data directory) and pure plotting or styling may be hidden.
 
-| Module | Import |
-|---|---|
-| top-level names (`read_inventory`, `Inventory`, `Patch`, `Spool`, `spool`, `get_coord`) | `import seis`, then `seis.spool(...)` |
-| `seis.locate.hypoinverse` | `import seis.locate.hypoinverse as hypo` |
-| `seis.locate.nonlinloc` | `import seis.locate.nonlinloc as nll` |
-| `seis.locate.growclust` | `import seis.locate.growclust as grow` |
-| `seis.locate.hypodd` | `import seis.locate.hypodd as hdd` |
-| `seis.source.hash` | `import seis.source.hash as hash` |
-| `seis.source.isola` | `import seis.source.isola as isola` |
-| `seis.source.satsi` | `import seis.source.satsi as satsi` |
-| `seis.associate.octo` | `import seis.associate.octo as octo` |
-| `seis.associate.real` | `import seis.associate.real as real` |
-| `seis.pick` | `from seis import pick` |
-| `seis.waveform` | `import seis.waveform as wf` |
-| `seis.inventory` | `from seis import inventory` |
-| `seis.io` | `import seis.io as sio` |
-| `seis.taup` | `from seis import taup` |
-| `seis.source` | `from seis import source` |
-| `seis.catalog` | `from seis import catalog` |
-| `seis.surface` | `from seis import surface` |
-| `seis.greens` | `from seis import greens` |
-| `seis.pick.seisbench` | `from seis.pick import seisbench` |
-| `seis.citations` | `from seis import citations` |
-| `seis.core`, `seis.examples`, `seis.locate`, `seis.test` | `from seis import core, examples, locate, test`, then `core.to_tables(...)`, `examples.load()`, `locate.catalog_differential_times(...)` |
-| `seis.warnings`, `seis.exceptions` | `import seis.warnings as sw`, `import seis.exceptions as se` |
-| `seis.core` submodules | by module name: `from seis.core import grid, proj, velocity`, then `proj.Projection(...)` |
-| a program's file readers and writers | through the alias: `grow.io.read_evlist_inputs(...)`, `hdd.io.read_inputs(...)`, `hash.io.read_fpfit_phase(...)` |
-| ObsPy | `import obspy`, then `obspy.UTCDateTime(...)`; import directly only what has no top-level name (`from obspy.imaging.beachball import beach`) |
-| numpy, pandas, xarray, matplotlib.pyplot | `np`, `pd`, `xr`, `plt` |
+The table of the imports is in [Key concepts](docs/user_guide/basics.qmd) (Import aliases); a new module adds its alias there first. A program's readers and writers go through its alias (`grow.io.read_evlist_inputs(...)`). `import obspy`, then `obspy.UTCDateTime(...)`; import directly only what has no top-level name (`from obspy.imaging.beachball import beach`). numpy, pandas, xarray and matplotlib.pyplot are `np`, `pd`, `xr` and `plt`.
 
-An alias is the module's own name, except the short names of the programs and of `seis.waveform` (`hypo`, `nll`, `grow`, `hdd`, `octo`, `wf`), `sio`, so that `seis.io` never shadows the standard library's `io`, and `sw` and `se` (`seis.warnings` and `seis.exceptions`), which examples use beside the standard library's `warnings`. Module names shadow common names, so pages avoid the clashes: name no variable after an alias or an imported core submodule (`for p in event.picks`, `inv = seis.read_inventory(...)`, never `pick` or `inventory`); where a page also uses the SeisBench package, import its parts by name (`import seisbench.models as sbm`), so that `seisbench` is seis's module; the builtin `hash` is shadowed where `seis.source.hash` is imported, which is accepted. A new module adds its alias here first. (Existing PyOcto scripts run unchanged with `import seis.associate.octo.compat as pyocto`, PyOcto's interface in its km; seis's own docs use `octo`, which is SI only.)
+An alias is the module's own name, except the short names of the programs and of `seis.waveform` (`hypo`, `nll`, `grow`, `hdd`, `octo`, `wf`), `sio`, so that `seis.io` never shadows the standard library's `io`, and `sw` and `se` (`seis.warnings` and `seis.exceptions`), which examples use beside the standard library's `warnings`. Module names shadow common names, so pages avoid the clashes: name no variable after an alias or an imported core submodule (`for p in event.picks`, `inv = seis.read_inventory(...)`, never `pick` or `inventory`); where a page also uses the SeisBench package, import its parts by name (`import seisbench.models as sbm`), so that `seisbench` is seis's module; the builtin `hash` is shadowed where `seis.source.hash` is imported, which is accepted. (Existing PyOcto scripts run unchanged with `import seis.associate.octo.compat as pyocto`, PyOcto's interface in its km; seis's own docs use `octo`, which is SI only.)
 
 ## Bindings and zero copy
 
@@ -210,11 +182,10 @@ Every program needs:
 
 ## Commands
 
-seis needs Python 3.14 or newer. The conda env provides gfortran and cmake for the reference binaries only.
+seis needs Python 3.14 or newer. gfortran and cmake, from a conda environment for example, are for the reference binaries only.
 
 ```bash
-export PATH=~/mambaforge/envs/aseis/bin:$PATH         # gfortran, cmake (reference builds; the local conda env's name)
-SEIS_ROOT=/home/derrick/Gits/aseis                      # the local main checkout; worktrees use its build/
+# gfortran and cmake must be on PATH for the reference builds; SEIS_ROOT is the main checkout, whose build/ the worktrees use
 export SEIS_BIN_DIR=$SEIS_ROOT/build/reference/seis/bin  # reference binaries
 export SEIS_HYPODD_GOLDEN_DIR=$SEIS_ROOT/build/reference/golden/hypodd  # example pins, never committed
 uv venv --python 3.14 .venv && VIRTUAL_ENV=$PWD/.venv uv pip install -e . pytest pytest-cov hypothesis

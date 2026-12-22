@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from real_helpers import FAST, M_PER_DEGREE, VP, VS, arc, arrays, picks, stations
+from shared import layers_dataset
 
 import seis.associate.real as real
 from seis import core, taup
@@ -137,6 +138,11 @@ class TestAssociate:
             real.associate(pk, ds.inventory, 6000.0)
         with pytest.raises(TypeError, match="velocity_model"):
             real.travel_time_table(6000.0, max_distance=1e5, max_depth=1e4)
+        old = layers_dataset(layered_model([0.0], [VP], [VS]))
+        with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
+            real.associate(pk, ds.inventory, old)
+        with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
+            real.travel_time_table(old, max_distance=1e5, max_depth=1e4)
         bad = xr.Dataset({"time": (("depth", "x"), np.zeros((2, 2)))})
         with pytest.raises(ValueError, match="travel-time table"):
             real.associate(pk, ds.inventory, bad)
@@ -150,7 +156,7 @@ class TestAssociate:
 
     def test_settings_pass_through(self, synthetic):
         ds, pk = synthetic
-        ev = real.associate(pk, ds.inventory, (VP, VS), n_picks=40)
+        ev = real.associate(pk, ds.inventory, (VP, VS), min_picks=40)
         assert len(ev.events) == 0
         ev = real.associate(pk, ds.inventory, (VP, VS), sanum=0, legacy_real=True)
         assert len(ev.events) == 6
@@ -513,16 +519,14 @@ class TestTravelTimeTable:
             real.associate_arrays(**arrays(st, pk), velocity_model=twice, **FAST)
         # the cutoff at the table's own reach, rounded apart in degrees
         out = real.associate_arrays(
-            **arrays(st, pk), velocity_model=t, association_cutoff_distance=150_000.0,
+            **arrays(st, pk), velocity_model=t, max_station_distance=150_000.0,
             **FAST,
         )  # fmt: skip
-        assert out["resolved"]["association_cutoff_distance"] == pytest.approx(
-            150_000.0
-        )
+        assert out["resolved"]["max_station_distance"] == pytest.approx(150_000.0)
         with pytest.raises(ValueError, match="beyond the travel-time table"):
             real.associate_arrays(
                 **arrays(st, pk), velocity_model=t,
-                association_cutoff_distance=151_000.0, **FAST,
+                max_station_distance=151_000.0, **FAST,
             )  # fmt: skip
         # a table too large is refused before it is read
         ones = np.broadcast_to(1.0, (2, 2048, 1024))

@@ -17,9 +17,10 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import qseis as _qseis
 from seis._seis.common import _data_address
-from shared import run_with_threads
+from shared import layers_dataset, run_with_threads
 
 from seis import greens
+from seis.core.velocity import layered_model
 from seis.test import assert_runs_on_seis_pool
 
 #: A crust over a mantle, with attenuation.
@@ -315,19 +316,14 @@ def test_legacy_qseis_takes_qseis_wavelet():
         arrays(legacy_qseis=True, wavelet_duration_samples=0.5)
 
 
-def test_models_from_a_dataset_a_csv_file_and_a_depth_column(tmp_path):
+def test_models_from_layered_model_a_csv_file_and_a_depth_column(tmp_path):
     kw = dict(**GRID, sampling_rate=5.0, duration=8.0)
     want = greens.qseis.compute(MODEL, **kw)
-    ds = xr.Dataset(
-        {
-            c: ("depth", MODEL[c].to_numpy())
-            for c in ("vp", "vs", "density", "qp", "qs")
-        },
-        coords={"depth": MODEL["top"].to_numpy()},
-    )
+    by_depth = MODEL.rename(columns={"top": "depth"})
+    layered = layered_model(**by_depth)
     path = tmp_path / "model.csv"
-    MODEL.rename(columns={"top": "depth"}).to_csv(path, index=False)
-    for model in (ds, path, str(path)):
+    by_depth.to_csv(path, index=False)
+    for model in (layered, path, str(path)):
         got = greens.qseis.compute(model, **kw)
         assert got.store_id == want.store_id
         xr.testing.assert_identical(got.blocks()[0], want.blocks()[0])
@@ -436,11 +432,10 @@ def test_compute_arrays_checks_its_sampling_and_model():
 
 
 def test_bad_model_kinds():
-    with pytest.raises(TypeError, match=r"DataFrame or xarray\.Dataset"):
-        greens.qseis.compute([1.0], **GRID, sampling_rate=5.0)
-    ds = xr.Dataset({"vp": ("z", [1.0])})
-    with pytest.raises(ValueError, match="dim depth"):
-        greens.qseis.compute(ds, **GRID, sampling_rate=5.0)
+    old = layers_dataset(layered_model([0.0], [5000.0], [2900.0], density=[2600.0]))
+    for other in ([1.0], old):
+        with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
+            greens.qseis.compute(other, **GRID, sampling_rate=5.0)
     with pytest.raises(TypeError, match="unexpected keyword"):
         greens.qseis.compute(MODEL, **GRID, sampling_rate=5.0, supp_factor=0.1)
 

@@ -1,14 +1,14 @@
 """
-NetCDF and zarr: grids and velocity models as xarray objects
+NetCDF and zarr: grids and 3D velocity models as xarray objects
 (`seis.core.grid`, `seis.core.velocity`).
 
 Reading is lazy: `read_netcdf()` and `read_zarr()` open the file
 with `xarray.open_dataset()` (no dask), and values are read when first
-used (a 1D velocity model, a few numbers, is read whole and checked
-when it is opened). Call ``.load()`` before passing a grid to a function that checks it
+used. Call ``.load()`` before passing a grid to a function that checks it
 (`seis.core.grid.check_grid()` refuses lazy values), and ``.close()``
 (or use a ``with`` block) to release the file, which on Windows cannot be
-replaced or deleted while open.
+replaced or deleted while open. A 1D velocity model, which older files may
+hold, is read whole, as its table; new ones are CSV or Parquet files.
 
 The grid attrs that are tuples (``spacing``, ``source``) come back as
 tuples of floats (NetCDF stores them as arrays and zarr as lists), so a
@@ -32,6 +32,7 @@ import io
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 
 from seis.core.velocity import check_layered_model, check_velocity_model, is_layered
@@ -274,15 +275,18 @@ def write_zarr(data, path) -> None:
 
 def _as_kind(ds: xr.Dataset, kind: str, name: str):
     """A grid file of one variable as its DataArray (as written), of
-    several as the Dataset; a velocity model always as the Dataset: a 1D
-    model read and checked (`seis.core.velocity.check_layered_model()`),
-    a 3D one after the checks that need no values (they stay lazy; see
+    several as the Dataset; a 1D velocity model as its table, checked
+    (`seis.core.velocity.check_layered_model()`), a 3D one as the Dataset
+    after the checks that need no values (they stay lazy; see
     `seis.core.velocity.check_velocity_grid()` for the rest)."""
-    if kind == "velocity_model" and is_layered(ds):
+    if kind == "velocity_model" and tuple(ds.dims) == ("depth",):
         with ds:
-            ds.load()
+            layered = {n: v for n, v in ds.variables.items() if v.dims == ("depth",)}
+            columns = {str(n): v.values for n, v in layered.items()}
         try:
-            return check_layered_model(ds)
+            model = pd.DataFrame(columns)
+            model.attrs["name"] = str(ds.attrs.get("name", "seis"))
+            return check_layered_model(model)
         except ValueError as e:
             raise ValueError(f"{name}: not a 1D velocity model: {e}") from e
     if kind == "velocity_model":
@@ -312,9 +316,16 @@ def _model_problem(ds: xr.Dataset) -> str:
 
 
 def _check_kind(data, kind: str):
-    """``data`` to write as ``kind``: a velocity model as checked (a 1D one
-    with its values float64)."""
-    return check_velocity_model(data) if kind == "velocity_model" else data
+    """``data`` to write as ``kind``: a 3D velocity model as checked, a grid
+    as given."""
+    if kind != "velocity_model":
+        return data
+    if is_layered(data):
+        raise ValueError(
+            "a 1D velocity model is a table, written as csv or parquet; netcdf and "
+            "zarr hold 3D models"
+        )
+    return check_velocity_model(data)
 
 
 def _read_netcdf(src: Source, kind: str, engine: str | None = None):
@@ -348,7 +359,7 @@ _FORMATS = (
     Format(
         name="netcdf",
         module="seis.io.xarray",
-        description="NetCDF 3 or 4 (HDF5) grids and velocity models",
+        description="NetCDF 3 or 4 (HDF5) grids and 3D velocity models",
         reads=_KINDS,
         writes=_KINDS,
         read=_read_netcdf,
@@ -362,7 +373,7 @@ _FORMATS = (
     Format(
         name="zarr",
         module="seis.io.xarray",
-        description="zarr store (a directory) of grids and velocity models",
+        description="zarr store (a directory) of grids and 3D velocity models",
         reads=_KINDS,
         writes=_KINDS,
         read=_read_zarr,

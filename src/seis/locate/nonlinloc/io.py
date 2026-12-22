@@ -342,7 +342,7 @@ def write_obs(
     ValueError
         If the columns differ in length, the offsets are invalid, an event
         has no picks (the format has no empty events) or more than 2,000
-        (``LIMITS["max_phases"]``), a text field is empty or not printable
+        (``LIMITS["max_picks"]``), a text field is empty or not printable
         ASCII, a station is named ``PUBLIC_ID``, ``QUALITY`` or
         ``FOCALMECH`` (read as directives), a number is not finite or too
         large for the format, a ``GAU`` error is negative (the format reads

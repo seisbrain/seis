@@ -550,7 +550,11 @@ pub fn associate(
     // table (REAL: 0.05 degrees inside its -G extent, REAL.c:316; by
     // default the table's own extent), within the stations' extent
     // (REAL caps a given cutoff too; the default mode uses it as given)
-    let given = config.association_cutoff_distance;
+    // Infinite is no limit: REAL's 180 degrees too, as its time windows are
+    // multiples of the cutoff.
+    let given = config
+        .association_cutoff_distance
+        .map(|d| if d.is_infinite() { 180.0 } else { d });
     let mut gcarc0 = given.unwrap_or(180.0);
     if legacy {
         if let Some(trx) = model.trx()
@@ -569,7 +573,7 @@ pub fn associate(
         // (the cutoff and the reach in m, rounded apart in degrees)
         if given.is_some_and(|g| g > reach * (1.0 + 1e-9)) {
             return Err(RealError::Config(
-                "association_cutoff_distance is beyond the travel-time table; give at most \
+                "max_station_distance is beyond the travel-time table; give at most \
                  the table's largest distance"
                     .into(),
             ));

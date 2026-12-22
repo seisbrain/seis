@@ -73,7 +73,7 @@ model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 | `polarity`, `onset` | For HASH: `positive`/`negative` and `impulsive`/`emergent`. |
 
 - Stations: a DataFrame with `network`, `station`, `latitude`, `longitude`, `elevation` (m), or an inventory.
-- Model: a 1D velocity model, an `xarray.Dataset` ([Velocity models](basics.qmd#velocity-models-and-grids)).
+- Model: a 1D velocity model, a table with a row per layer ([Velocity models](basics.qmd#velocity-models-and-grids)).
 
 Picks can come from an analyst or from waveforms. The [deep-learning pickers](model_pick.qmd) take raw waveforms; for the [classic pickers](pick.qmd), [process the waveforms](waveform.qmd) first, filtering causally (`zerophase=False`) so the picks are not early.
 
@@ -142,7 +142,7 @@ relocated = grow.relocate(located, stations, model, differential_times=dt)
 check(relocated)
 ```
 
-The table grows with the square of the event density; for thousands of events lower `max_separation` and raise `min_links` ([Large catalogs](growclust.qmd#prepare-differential-times)). Events that no cluster takes keep their Hypoinverse origin. HypoDD instead selects its pairs first, then relocates them (`import seis.locate.hypodd as hdd`): `dt = hdd.ph2dt_differential_times(located, stations)`, then `hdd.relocate(located, stations, model, differential_times=dt)`.
+The table grows with the square of the event density; for thousands of events lower `max_separation` and raise `min_observations` ([Large catalogs](growclust.qmd#prepare-differential-times)). Events that no cluster takes keep their Hypoinverse origin. HypoDD instead selects its pairs first, then relocates them (`import seis.locate.hypodd as hdd`): `dt = hdd.ph2dt_differential_times(located, stations)`, then `hdd.relocate(located, stations, model, differential_times=dt)`.
 
 ## 4. Focal mechanisms
 

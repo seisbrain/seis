@@ -19,7 +19,7 @@ $$
 Z_{ij} = \sum_{k} c_{ij,k} \qquad \text{over } c_{ij,k} \ge c_{\min} \text{ and } \Delta_k \le \Delta_{\max},
 $$
 
-where $c_{ij,k}$ is the correlation coefficient (`cc`, the paper's $r_{ij,k}$) of events $i$ and $j$ at observation $k$, $c_{\min}$ is `min_cc`, $\Delta_k$ is the epicentral distance (m) of the station from the pair's mean epicentre and $\Delta_{\max}$ is `max_station_distance`; these are the good observations. A pair with no good observation has $Z_{ij} = 0$ and comes last. GrowClust3D ranks by the mean of the `nbeststa` ($n_b$) largest correlations of all of a pair's kept observations instead, filling a pair with fewer than $n_b$ with `min_cc_keep`/2, as GrowClust3D.jl does [@trugman2023]:
+where $c_{ij,k}$ is the correlation coefficient (`cc`, the paper's $r_{ij,k}$) of events $i$ and $j$ at observation $k$, $c_{\min}$ is `min_cc`, $\Delta_k$ is the epicentral distance (m) of the station from the pair's mean epicentre and $\Delta_{\max}$ is `max_pair_station_distance`; these are the good observations. A pair with no good observation has $Z_{ij} = 0$ and comes last. GrowClust3D ranks by the mean of the `nbeststa` ($n_b$) largest correlations of all of a pair's kept observations instead, filling a pair with fewer than $n_b$ with `min_cc_keep`/2, as GrowClust3D.jl does [@trugman2023]:
 
 $$
 Z_{ij}^{\mathrm{3D}} = \frac{1}{n_b} \sum_{m=1}^{n_b} c_{ij,(m)},
@@ -33,7 +33,7 @@ $$
 r_k = \left[ T_k(\mathbf{c}_A + \mathbf{o}^i) + \delta t^i - T_k(\mathbf{c}_B + \mathbf{o}^j) - \delta t^j \right] - \mathrm{dt}_k^{ij},
 $$
 
-the predicted minus the observed differential time, as GrowClust computes it, where event $i$ is in $A$ and $j$ in $B$, $\mathrm{dt}_k^{ij}$ is the observed differential time of event $i$ minus event $j$ (s; `dt` less any `origin_time_correction`, with the pair's events swapped and the sign changed where event 1 is in $B$), $T_k$ is the travel time (s) to the station of observation $k$, $\mathbf{c}_A$ and $\mathbf{c}_B$ are trial centroids of the two clusters (m), and $\mathbf{o}$ and $\delta t$ are an event's offsets from its cluster's centroid (m) and origin time (s), which the merger does not change. The two centroids move symmetrically, $\mathbf{c}_A = \mathbf{c}_0 + \boldsymbol{\delta}$ and $\mathbf{c}_B = \mathbf{c}_0 - \boldsymbol{\delta}$ about the midpoint $\mathbf{c}_0$ of the current centroids, and $\boldsymbol{\delta}$ is found by a grid search of 27 trials about the best so far, with half-widths that start at `boxwid`/2 (adjusted in depth near the surface) and shrink by a factor 0.67 (GrowClust3D: 2/3) in each of `nit` steps. With `norm=1` (the default) each trial's misfit is the L1 norm [@trugman2017, eq. 2]:
+the predicted minus the observed differential time, as GrowClust computes it, where event $i$ is in $A$ and $j$ in $B$, $\mathrm{dt}_k^{ij}$ is the observed differential time of event $i$ minus event $j$ (s; `dt` less any `origin_time_correction`, with the pair's events swapped and the sign changed where event 1 is in $B$), $T_k$ is the travel time (s) to the station of observation $k$, $\mathbf{c}_A$ and $\mathbf{c}_B$ are trial centroids of the two clusters (m), and $\mathbf{o}$ and $\delta t$ are an event's offsets from its cluster's centroid (m) and origin time (s), which the merger does not change. The two centroids move symmetrically, $\mathbf{c}_A = \mathbf{c}_0 + \boldsymbol{\delta}$ and $\mathbf{c}_B = \mathbf{c}_0 - \boldsymbol{\delta}$ about the midpoint $\mathbf{c}_0$ of the current centroids, and $\boldsymbol{\delta}$ is found by a grid search of 27 trials about the best so far, with half-widths that start at `boxwid`/2 (adjusted in depth near the surface) and shrink by a factor 0.67 (GrowClust3D: 2/3) in each of `n_iterations` steps. With `norm=1` (the default) each trial's misfit is the L1 norm [@trugman2017, eq. 2]:
 
 $$
 \Phi = \sum_k \left\lvert r_k - \tau \right\rvert, \qquad \tau = \operatorname{med}_k(r_k),
@@ -149,13 +149,14 @@ The keyword for each control-file, `grow_params.f90` or GrowClust3D.jl name. A k
 | `fin_vzmdl` | `velocity_model` |
 | `ttabsrc = nllgrid`, `fdir_ttab` | `grids` |
 | `proj`, `lat0`, `lon0`, `rotANG` | `projection` |
-| `rmin`, `delmax`, `rmincut` | `min_cc`, `max_station_distance`, `min_cc_keep` |
+| `rmin`, `delmax`, `rmincut` | `min_cc`, `max_pair_station_distance`, `min_cc_keep` |
 | `rpsavgmin`, `ngoodmin`, `iponly` | `min_pair_cc`, `min_good`, `p_only` |
 | `tdifmax`, `rmsmax`, `rmedmax` | `tdifmax`, `max_rms`, `rmedmax` |
 | `distmax`, `distmax2`, `hshiftmax`, `vshiftmax`, `nclustshiftmin` | same names |
-| `boxwid`, `nit`, `irelonorm` | `boxwid`, `nit`, `norm` |
-| `rayparam_min`, `vpvs_factor` | `min_ray_parameter`, `vpvs_factor` |
-| `tt_dep0`, `tt_dep1`, `tt_ddep`, `tt_del0`, `tt_del1`, `tt_ddel` | same names, in m |
+| `boxwid`, `nit`, `irelonorm` | `boxwid`, `n_iterations`, `norm` |
+| `rayparam_min`, `vpvs_factor` | `min_ray_parameter`, `vp_vs_ratio` |
+| `tt_dep0`, `tt_dep1`, `tt_ddep` | `min_depth`, `max_depth`, `depth_spacing` (m) |
+| `tt_del0`, `tt_del1`, `tt_ddel` | `min_distance`, `max_distance`, `distance_spacing` (m) |
 | `nboot`, `samp_type`, `iseed` | `n_bootstrap`, `samp_type`, `seed` |
 | `maxlink`, `nbeststa`, `torgdifmax`, `shallowmode` (GrowClust3D) | `maxlink`, `nbeststa`, `torgdifmax`, `shallow` |
 

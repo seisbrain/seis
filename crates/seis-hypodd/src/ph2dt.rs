@@ -28,7 +28,7 @@ use crate::data::{
     phase_at,
 };
 use crate::error::Result;
-use seis_check::{CheckError, Kind, finite};
+use seis_check::{CheckError, Kind, finite, not_nan};
 use seis_core::frame::LocalFrame;
 use seis_core::geo::{KM_PER_DEG_HYPODD, flat_xy_km, wrap_dlon};
 use seis_core::neighbors::PointGrid;
@@ -86,8 +86,8 @@ impl Ph2dtConfig {
     /// Check the parameters.
     pub fn validate(&self) -> Result<()> {
         finite("MINWGHT", self.min_weight)?;
-        finite("MAXDIST", self.max_dist)?;
-        finite("MAXSEP", self.max_sep)?;
+        not_nan("MAXDIST", self.max_dist)?;
+        not_nan("MAXSEP", self.max_sep)?;
         if self.max_dist < 0.0 {
             let rule = "must not be negative (it would keep no station)";
             let got = format!(

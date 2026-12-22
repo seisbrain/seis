@@ -176,7 +176,7 @@ Each difference, with the original routine and the test that shows it: [PORTING.
 | `max_mechanisms` | `nmax0` (`param.inc`) | |
 | `max_output` | `maxout` | arrays layer only |
 | `bad_fraction` | `badfrac` | |
-| `max_distance` | `delmax` | m, not km |
+| `max_station_distance` | `delmax` | m, not km |
 | `cutoff_angle` | `cangle` | |
 | `min_multiple_probability` | `prob_max` | |
 | `sp_noise` | `qbadfac` | |
@@ -197,13 +197,13 @@ The controls of the three example drivers:
 | `nmax0` | 500 | 500 | 500 | `max_mechanisms` |
 | `badfrac` | 0.1 | 0.1 | 0.1 | `bad_fraction` |
 | `qbadfac` | | | 0.3 | `sp_noise` |
-| `delmax` | 120 | 120 | 120 (unused) | `max_distance` in m, e.g. 120000 (ex. 3: beyond every distance) |
+| `delmax` | 120 | 120 | 120 (unused) | `max_station_distance` in m, e.g. 120000 (ex. 3: beyond every distance) |
 | `cangle` | 45 | 45 | 45 | `cutoff_angle` |
 | `prob_max` | 0.25 | 0.25 | 0.25 | `min_multiple_probability` |
 | `ratmin` | | | 3 | none: applied when [preparing S/P ratios](../user-guide/hash.qmd#sp-ratios) |
 | S/P ratios | | | yes | `use_sp_ratios=True` (arrays), `sp_ratios` (catalogs) |
 
-`maxout` is not `max_mechanisms`: the drivers search with `nmax0` (500) mechanisms and write only `maxout` of them to the `.out2` file. Driver 3 reads `npolmin` and `delmax` but never applies them, and has no gap test; to run with driver 3's controls, use `min_observations=0`, a `max_distance` beyond every station and gap limits of 360 and 180.
+`maxout` is not `max_mechanisms`: the drivers search with `nmax0` (500) mechanisms and write only `maxout` of them to the `.out2` file. Driver 3 reads `npolmin` and `delmax` but never applies them, and has no gap test; to run with driver 3's controls, use `min_observations=0`, a `max_station_distance` beyond every station and gap limits of 360 and 180.
 
 ### HASH's files
 

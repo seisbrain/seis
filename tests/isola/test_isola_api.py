@@ -116,9 +116,9 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
     """The double-couple label (deviatoric where the constraint was
     refused), and the centroid time of a triangle: half its duration
     after the time shift it starts at."""
-    from seis.examples import double_couple_tensor
+    from seis.source import double_couple_tensor
 
-    dc = 1e15 * double_couple_tensor(30.0, 60.0, 90.0)
+    dc = double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     out = run(
         catalog(),
         STATIONS,
@@ -200,9 +200,9 @@ def test_fixed_mechanism_and_its_reverse():
     """The fixed mechanism's moment; reversed (rake + 180), it fits only
     with a negative moment at the true depth and shift: no solution, the
     event skipped."""
-    from seis.examples import double_couple_tensor
+    from seis.source import double_couple_tensor
 
-    dc = 1e15 * double_couple_tensor(30.0, 60.0, 90.0)
+    dc = double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     kw = dict(mode="fixed", n_samples=0, n_bootstrap=0)
     out = run(catalog(), STATIONS, records(dc), mechanism=(30.0, 60.0, 90.0), **kw)
     fm = out[0].preferred_focal_mechanism()
@@ -352,7 +352,7 @@ def test_trial_grids_and_mapping_streams():
             catalog(),
             STATIONS,
             {"smi:local/isola-test/0": d.stream},
-            horizontal_extent=1000.0,
+            search_radius=1000.0,
             horizontal_spacing=1000.0,
             depths=[TRUE_DEPTH],
             n_samples=0,
@@ -446,7 +446,7 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     kw = QUICK | dict(
         depths=[TRUE_DEPTH],
         horizontal_spacing=1500.0,
-        horizontal_extent=3000.0,
+        search_radius=3000.0,
         n_samples=0,
         n_bootstrap=0,
         mode="full",
@@ -534,7 +534,7 @@ def test_store_of_a_station_near_the_epicentre():
     stream = spool.to_obspy().trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
     kw = QUICK | dict(
         horizontal_spacing=1500.0,
-        horizontal_extent=3000.0,
+        search_radius=3000.0,
         n_samples=0,
         n_bootstrap=0,
         mode="full",
@@ -566,7 +566,7 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
 
     d = dataset()
     kw = QUICK | dict(depths=[4000.0, TRUE_DEPTH], n_samples=0, n_bootstrap=0)
-    kw |= dict(horizontal_spacing=1500.0, horizontal_extent=1500.0, mode="full")
+    kw |= dict(horizontal_spacing=1500.0, search_radius=1500.0, mode="full")
     hspec = hspec96.compute
     asked = []
 
@@ -855,7 +855,7 @@ def test_regional_store_at_1_hz(monkeypatch):
         (dict(freqmin=0.2), "below freqmax"),
         (dict(horizontal_spacing=0.0), "horizontal_spacing"),
         (dict(noise_duration=-1.0), "noise_duration"),
-        (dict(horizontal_extent=-1.0), "horizontal_extent"),
+        (dict(search_radius=-1.0), "search_radius"),
         (dict(depths=[np.nan]), "depths"),
         (dict(window_length=0.0), "window_length"),
         (dict(source_time_function="ramp"), "source_time_function"),

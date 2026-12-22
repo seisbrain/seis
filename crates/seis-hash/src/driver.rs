@@ -479,7 +479,7 @@ fn check_params(p: &HashParams) -> Result<(), HashError> {
     for (name, v) in [
         ("max_azimuthal_gap", p.max_azimuthal_gap),
         ("max_takeoff_gap", p.max_takeoff_gap),
-        ("max_distance", p.max_distance),
+        ("max_station_distance", p.max_distance),
     ] {
         require(name, v, !v.is_nan(), "must be a number")?;
     }

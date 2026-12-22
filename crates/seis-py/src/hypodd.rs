@@ -174,7 +174,7 @@ fn events_dict<'py>(py: Python<'py>, mut e: Events) -> PyResult<Bound<'py, PyDic
 
 // The ph2dt parameters (keyword arguments of :func:`ph2dt`).
 settings! { Ph2dtConfig {
-    min_weight, "max_distance" => max_dist as Metres, "max_separation" => max_sep as Metres,
+    min_weight, "max_pair_station_distance" => max_dist as Metres, "max_separation" => max_sep as Metres,
     "max_neighbors" => max_ngh, "min_links" => min_lnk, "min_observations" => min_obs,
     "max_observations" => max_obs,
 } }
@@ -334,12 +334,6 @@ const MAX_ITERATIONS: f64 = 1e5;
 
 /// Iteration sets of an (n, 10) array (NITER WTCCP WTCCS WRCC WDCC WTCTP
 /// WTCTS WRCT WDCT DAMP; the distance cutoffs WDCC and WDCT in m).
-/// A WDCC/WDCT distance cutoff (m) in km; one that is not positive is off,
-/// hypoDD's -9 (which reads other negative values, e.g. -0.009, as cutoffs).
-fn cutoff_km(x: f64) -> f64 {
-    if x > 0.0 { km(x) } else { -9.0 }
-}
-
 fn iteration_sets(a: ArrayView2<'_, f64>) -> PyResult<Vec<IterationSet>> {
     if a.ncols() != 10 || a.nrows() == 0 {
         return Err(value_error(format!(
@@ -370,11 +364,11 @@ fn iteration_sets(a: ArrayView2<'_, f64>) -> PyResult<Vec<IterationSet>> {
             wt_ccp: r[1],
             wt_ccs: r[2],
             wr_cc: r[3],
-            wd_cc: cutoff_km(r[4]),
+            wd_cc: km(r[4]),
             wt_ctp: r[5],
             wt_cts: r[6],
             wr_ct: r[7],
-            wd_ct: cutoff_km(r[8]),
+            wd_ct: km(r[8]),
             damp: r[9],
         });
     }
@@ -405,9 +399,9 @@ fn iteration_array(sets: &[IterationSet]) -> Array2<f64> {
 
 // The hypoDD parameters (keyword arguments of :func:`relocate`).
 settings! { HypoddConfig {
-    phases, "max_distance" => max_dist as Metres, "min_obs_cc" => obs_cc,
+    phases, "max_centroid_distance" => max_dist as Metres, "min_obs_cc" => obs_cc,
     "min_obs_ct" => obs_ct, "min_pair_station_distance" => min_ds as Metres,
-    "max_pair_station_distance" => max_ds as Metres, max_gap,
+    "max_pair_station_distance" => max_ds as Metres, "max_azimuthal_gap" => max_gap,
     start, solver, remove_airquakes, cluster, lsqr_errors,
 } }
 
@@ -959,12 +953,12 @@ fn parse_hypodd_inp<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyD
     d.set_item("model_vp", metres(p.model.vp()).into_pyarray(py))?;
     d.set_item("model_vs", metres(p.model.vs()).into_pyarray(py))?;
     d.set_item("phases", p.phases.put(py)?)?;
-    d.set_item("max_distance", m(p.max_dist))?;
+    d.set_item("max_centroid_distance", m(p.max_dist))?;
     d.set_item("min_obs_cc", p.obs_cc)?;
     d.set_item("min_obs_ct", p.obs_ct)?;
     d.set_item("min_pair_station_distance", m(p.min_ds))?;
     d.set_item("max_pair_station_distance", m(p.max_ds))?;
-    d.set_item("max_gap", p.max_gap)?;
+    d.set_item("max_azimuthal_gap", p.max_gap)?;
     d.set_item("start", p.start.put(py)?)?;
     d.set_item("solver", p.solver.put(py)?)?;
     d.set_item("remove_airquakes", p.remove_airquakes)?;

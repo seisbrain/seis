@@ -12,7 +12,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from obspy import Catalog
 from obspy.core.event import ResourceIdentifier
 from obspy.io.nlloc.core import read_nlloc_hyp
@@ -64,7 +63,7 @@ def station_label(network: str, station: str, location: str) -> str:
     return f"{network}_{station}_{location or '--'}"
 
 
-def _layer_lines(model: xr.Dataset, z_top: float) -> list[str]:
+def _layer_lines(model: pd.DataFrame, z_top: float) -> list[str]:
     model = km_model(model)
     lines = []
     columns = (model[n].values for n in ("depth", "vp", "vs"))
@@ -125,14 +124,14 @@ def _size_grid(lookup, picks, catalog, margin_km, max_depth_km) -> Grid:
 
 def control_file(
     grid: Grid,
-    model: xr.Dataset,
+    model: pd.DataFrame,
     stations: dict[str, tuple[float, float, float, float]],
     phase: str,
     *,
     grid_spacing: float,
     search_spacing: float,
     method: str,
-    min_phases: int,
+    min_picks: int,
     sigma_time: float,
     gau2: tuple[float, float, float],
     octtree: tuple[int, int, int, float, int, int],
@@ -177,7 +176,7 @@ def control_file(
         f"LOCGRID {nx_loc} {ny_loc} {nz_loc} {grid.x_min:.4f} {grid.y_min:.4f} "
         f"{grid.z_min:.4f} {search_spacing} {search_spacing} {search_spacing} "
         "PROB_DENSITY SAVE",
-        f"LOCMETH {method} 9999.0 {min_phases} -1 -1 -1 6 -1.0 1",
+        f"LOCMETH {method} 9999.0 {min_picks} -1 -1 -1 6 -1.0 1",
         f"LOCGAU {sigma_time} 0.0",
         f"LOCGAU2 {gau2[0]} {gau2[1]} {gau2[2]}",
         "LOCPHASEID P P p Pn Pg",
@@ -278,14 +277,14 @@ def read_hypocenters(loc_dir) -> list[tuple[int, str, str]]:
 def locate(
     catalog: Catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset,
+    velocity_model: pd.DataFrame,
     *,
     grid_spacing: float = 500.0,
     search_spacing: float = 1000.0,
     margin: float = 30000.0,
     max_depth: float | None = None,
     method: str = "EDT_OT_WT",
-    min_phases: int = 4,
+    min_picks: int = 4,
     sigma_time: float = 0.2,
     gau2: tuple[float, float, float] = (0.02, 0.05, 2.0),
     octtree: tuple[int, int, int, float, int, int] = (10, 10, 5, 10.0, 20000, 1000),
@@ -327,8 +326,8 @@ def locate(
         deepest catalog depth plus 10000 m.
     method
         LOCMETH method (EDT_OT_WT, EDT, GAU_ANALYTIC, ...).
-    min_phases
-        Minimum number of phases to locate an event.
+    min_picks
+        Minimum number of picks to locate an event.
     sigma_time
         LOCGAU travel-time error (s).
     gau2
@@ -386,7 +385,7 @@ def locate(
                         grid_spacing=grid_spacing,
                         search_spacing=search_spacing,
                         method=method,
-                        min_phases=min_phases,
+                        min_picks=min_picks,
                         sigma_time=sigma_time,
                         gau2=gau2,
                         octtree=octtree,

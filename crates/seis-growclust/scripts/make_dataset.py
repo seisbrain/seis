@@ -41,14 +41,14 @@ tabs = TravelTimeTables(
     vz[:, 0].copy(),
     vz[:, 1].copy(),
     vz[:, 2].copy(),
-    vpvs_factor=1.732,
-    rayparam_min=0.0,
-    tt_dep0=0.0,
-    tt_dep1=26.0,
-    tt_ddep=1.0,
-    tt_del0=0.0,
-    tt_del1=200.0,
-    tt_ddel=2.0,
+    vp_vs_ratio=1.732,
+    min_ray_parameter=0.0,
+    min_depth=0.0,
+    max_depth=26.0,
+    depth_spacing=1.0,
+    min_distance=0.0,
+    max_distance=200.0,
+    distance_spacing=2.0,
 )
 D, Z = np.asarray(tabs.distance), np.asarray(tabs.depth)
 TP, TS = np.asarray(tabs.p), np.asarray(tabs.s)

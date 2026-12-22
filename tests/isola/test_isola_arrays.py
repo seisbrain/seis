@@ -66,9 +66,9 @@ def test_noise_free_truth(mode, truth):
 def test_double_couple_and_fixed():
     """A double couple is recovered by both double-couple modes; the fixed
     mode with the true planes gives the true moment."""
-    from seis.examples import double_couple_tensor
+    from seis.source import double_couple_tensor
 
-    dc = 2e15 * double_couple_tensor(120.0, 40.0, -70.0)
+    dc = double_couple_tensor(120.0, 40.0, -70.0, 2e15)
     g = elementary_arrays()
     data = synthetic_data(g, 2, dc)
     for kw in (
@@ -81,7 +81,7 @@ def test_double_couple_and_fixed():
         assert np.isnan(out["probability"]).all()
     assert out["constrained"].dtype == bool
     # A strike of 0 is used as given (ISOLA makes it 0.1; PORTING.md).
-    north = 1e15 * double_couple_tensor(0.0, 90.0, 0.0)
+    north = double_couple_tensor(0.0, 90.0, 0.0, 1e15)
     out = run(synthetic_data(g, 0, north), g, mode="fixed", mechanism=(0, 90, 0))
     np.testing.assert_array_equal(best(out)[:3], 0.0)
     np.testing.assert_allclose(best(out), north, atol=1e-6 * 1e15)

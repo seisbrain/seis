@@ -38,12 +38,12 @@ Two engines compute stores of layered, attenuating models with the same model ta
 ## Compute seismograms
 
 ```{python}
-from seis import examples
+from seis import source
 
 event = greens.source(
     latitude=0.0, longitude=0.0, depth=10000.0, time="2024-01-01T00:00:00",
     # Mrr Mtt Mpp Mrt Mrp Mtp (N·m), of strike 30°, dip 60°, rake 90°
-    moment_tensor=1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0),
+    moment_tensor=source.double_couple_tensor(30.0, 60.0, 90.0, 1e15),
     source_time_function="brune", duration=1.0,
 )
 stations = pd.DataFrame({

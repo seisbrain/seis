@@ -9,7 +9,6 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis.core import _warn
 from seis.core import tables as T
@@ -24,7 +23,7 @@ from seis.core.select import (
     usable_origins,
 )
 from seis.core.stations import at_sea_level, channel_table, receiver_elevation
-from seis.core.velocity import check_layered_model
+from seis.core.velocity import check_layered_model, require_1d
 from seis.warnings import (
     EventSkippedWarning,
     MissingStationWarning,
@@ -38,15 +37,13 @@ PROGRAM = "source"
 NS = 1_000_000_000
 
 
-def checked_model(velocity_model) -> xr.Dataset:
-    """A 1D velocity model, from a Dataset or a file path."""
+def checked_model(velocity_model) -> pd.DataFrame:
+    """A 1D velocity model, from a table or a file path."""
     from seis.io import as_velocity_model
 
-    model = as_velocity_model(
-        velocity_model,
-        program="seis.source",
-        only_1d="use a 1D model of the source region",
-    )
+    only_1d = "use a 1D model of the source region"
+    model = as_velocity_model(velocity_model, program="seis.source", only_1d=only_1d)
+    require_1d(model, "seis.source", only_1d)
     return check_layered_model(model)
 
 

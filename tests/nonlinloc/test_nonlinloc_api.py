@@ -181,7 +181,7 @@ def test_stream_does_not_depend_on_ids(synthetic):
         events=[e.replace(resource_id=ResourceIdentifier()) for e in cat]
     )
     args = (synthetic.inventory, synthetic.model)
-    kw = dict(num_scatter=40)
+    kw = dict(n_samples=40)
     a, b = nll.locate(cat, *args, **kw), nll.locate(renamed, *args, **kw)
     for x, y in zip(a, b, strict=True):
         assert x.resource_id != y.resource_id
@@ -198,9 +198,9 @@ def test_same_event_alone_or_in_a_catalog_gives_the_same_scatter():
         grids, [(1000.0, 2000.0, 6000.0), (-3000.0, 1000.0, 9000.0)], [100.0, 300.0]
     )
     stream = np.array([12345, -678])
-    kw = dict(num_scatter=40, keep_scatter=True, octree=(6, 6, 3, 50.0, 2000, True))
+    kw = dict(n_samples=40, keep_scatter=True, octree=(6, 6, 3, 50.0, 2000, True))
     both = nll.locate_arrays(
-        **arrays, grids=grids, search_grid=SEARCH, stream=stream, **kw
+        **arrays, grids=grids, search_grid=SEARCH, random_stream=stream, **kw
     )
     n0 = arrays["offsets"][1]
     alone = nll.locate_arrays(
@@ -211,7 +211,7 @@ def test_same_event_alone_or_in_a_catalog_gives_the_same_scatter():
         offsets=np.array([0, len(arrays["station"]) - n0]),
         grids=grids,
         search_grid=SEARCH,
-        stream=stream[1:],
+        random_stream=stream[1:],
         **kw,
     )
     np.testing.assert_array_equal(
@@ -640,7 +640,7 @@ def test_location_without_projection_has_no_latitude():
     only: latitude and longitude are NaN, not NLLoc's y and x."""
     grids = small_grids()
     arrays = pick_arrays(grids, [(2000.0, -1500.0, 6000.0)], [500.0])
-    kw = dict(num_scatter=100, octree=(6, 6, 3, 50.0, 2000, True))
+    kw = dict(n_samples=100, octree=(6, 6, 3, 50.0, 2000, True))
     with_proj = nll.locate_arrays(
         **arrays, grids=grids, search_grid=SEARCH, projection=PROJECTION, **kw
     )
@@ -657,8 +657,8 @@ def test_location_without_projection_has_no_latitude():
 
 
 def test_scatter_count_and_prob_max():
-    """As in NLLoc, each cell's share of ``num_scatter`` is rounded at
-    random: the oct-tree draws at most ``num_scatter`` samples, the grid
+    """As in NLLoc, each cell's share of ``n_samples`` is rounded at
+    random: the oct-tree draws at most ``n_samples`` samples, the grid
     search about as many. ``prob_max`` is the largest value of the
     normalized pdf for both searches (with the default EDT_OT_WT too);
     ``legacy_nonlinloc`` gives NLLoc's values, unnormalized for the
@@ -671,8 +671,8 @@ def test_scatter_count_and_prob_max():
     ]
     arrays = pick_arrays(grids, hypos, [500.0, 900.0, 1300.0])
     kw = dict(grids=grids, search_grid=SEARCH, keep_scatter=True, keep_pdf=True)
-    oct_ = nll.locate_arrays(**arrays, num_scatter=1000, **kw)
-    grid = nll.locate_arrays(**arrays, num_scatter=1000, search="grid", **kw)
+    oct_ = nll.locate_arrays(**arrays, n_samples=1000, **kw)
+    grid = nll.locate_arrays(**arrays, n_samples=1000, search="grid", **kw)
     for res in (oct_, grid):
         counts = np.bincount(res["scatter_event"], minlength=3)
         assert np.all(np.abs(counts - 1000) < 60), counts
@@ -866,7 +866,7 @@ def test_travel_time_grids_options():
     p = G.projection_of(g)
     assert p.kind == "aeqd_sphere" and p.rotation == 0.0
     assert (p.latitude, p.longitude) == pytest.approx((40.0, -120.0), abs=0.05)
-    with pytest.raises(TypeError, match=r"1D \(.*\) or 3D"):
+    with pytest.raises(TypeError, match=r"layered_model\(\)\) or a 3D"):
         nll.travel_time_angle_grids(sta, 1)
     # transverse Mercator: stations beyond its domain (85 degrees from the
     # central meridian on the equator) are refused
@@ -1054,7 +1054,7 @@ def test_scatter_values(synthetic, search):
         ds.model,
         search=search,
         method="GAU_ANALYTIC",
-        num_scatter=500,
+        n_samples=500,
         keep_scatter=True,
         keep_pdf=True,
         search_spacing=2000.0,

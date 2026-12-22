@@ -62,13 +62,12 @@ _MAX_DISTANCE_NODES = 501
 #: Keyword names that differ from the binding's (Rust) parameter names.
 _RUST_NAMES = {
     "min_cc": "rmin",
-    "max_station_distance": "delmax",
+    "max_pair_station_distance": "delmax",
     "max_rms": "rmsmax",
     "min_pair_cc": "rpsavgmin",
     "min_cc_keep": "rmincut",
     "min_good": "ngoodmin",
     "n_bootstrap": "nboot",
-    "min_ray_parameter": "rayparam_min",
 }
 
 #: The keywords of `relocate_tables()` (and `seis.locate.growclust.relocate()`)
@@ -76,7 +75,7 @@ _RUST_NAMES = {
 #: parameter of each.
 _KEYWORDS = (
     "min_cc",  # rmin: correlation used for event-pair similarity
-    "max_station_distance",  # delmax
+    "max_pair_station_distance",  # delmax
     "max_rms",  # rmsmax (s): maximum RMS residual of a merge
     "min_pair_cc",  # rpsavgmin
     "min_cc_keep",  # rmincut
@@ -91,23 +90,32 @@ _KEYWORDS = (
     "vshiftmax",
     "rmedmax",
     "boxwid",
-    "nit",
+    "n_iterations",  # nit
     "norm",  # irelonorm: 1 = L1, 2 = L2, 3 = robust L2
     "tdifmax",
     "seed",  # iseed
     "samp_type",  # 1 = resample each pair, 2 = resample all at once
-    "vpvs_factor",  # Vp/Vs: S ray-parameter cut, a station's missing grid
+    "vp_vs_ratio",  # vpvs_factor: S ray-parameter cut, a station's missing grid
     "maxlink",  # GrowClust3D only
     "nbeststa",  # GrowClust3D only
     "torgdifmax",  # GrowClust3D only
     "shallow",  # GrowClust3D shallowmode
 )
 
-#: The 1D travel-time grid (GrowClust's control file names, m): depths
-#: below the datum ``tt_dep0`` to ``tt_dep1`` every ``tt_ddep`` (also the
-#: interpolation step of the velocity model), distances ``tt_del0`` to
-#: ``tt_del1`` every ``tt_ddel``. None: `table_grid()`'s.
-_GRID_KEYWORDS = ("tt_dep0", "tt_dep1", "tt_ddep", "tt_del0", "tt_del1", "tt_ddel")
+#: The 1D travel-time grid (m) and GrowClust's control file names of it:
+#: depths below the datum ``min_depth`` to ``max_depth`` every
+#: ``depth_spacing`` (also the interpolation step of the velocity model),
+#: distances ``min_distance`` to ``max_distance`` every
+#: ``distance_spacing``. None: `table_grid()`'s.
+_GRID_NAMES = {
+    "min_depth": "tt_dep0",
+    "max_depth": "tt_dep1",
+    "depth_spacing": "tt_ddep",
+    "min_distance": "tt_del0",
+    "max_distance": "tt_del1",
+    "distance_spacing": "tt_ddel",
+}
+_GRID_KEYWORDS = tuple(_GRID_NAMES)
 
 #: Keywords of the Python layer alone (not parameters of the binding).
 _PYTHON_KEYWORDS = ("legacy_growclust",)
@@ -122,7 +130,7 @@ Defaults of the options of `relocate_tables()` and `relocate()`.
 
 The values come from the Rust crate. The mapping is read-only;
 ``dict(DEFAULTS)`` is an editable copy. None given as a keyword means the
-default. ``vpvs_factor`` is a Vp/Vs ratio used in two places. With a
+default. ``vp_vs_ratio`` is a Vp/Vs ratio used in two places. With a
 velocity model it scales the S ray-parameter cut of the travel-time tables
 (``min_ray_parameter`` x factor for S, GrowClust's ``rayparam_min`` rule),
 and None means the model's mean Vp/Vs, not the value here; it has no other
@@ -130,7 +138,7 @@ effect there, since the model's Vs is always given. With grids it converts
 a station's only grid to its missing phase (S = P x factor, P = S /
 factor), and None means the value here. ``legacy_growclust`` is the one
 default of the Python layer (GrowClust3D's reading of grid projections).
-The grid keywords ``tt_dep0`` ... ``tt_ddel`` default to None: the grid of
+The grid keywords ``min_depth`` ... ``distance_spacing`` default to None: the grid of
 `table_grid()` for the events and stations of the call.
 """
 
@@ -147,7 +155,10 @@ _REPLACED = {
     "iseed": "use seed",
     "shallowmode": "use shallow",
     "iponly": "use p_only",
-    **{rust: f"use {flat}" for flat, rust in _RUST_NAMES.items()},
+    "rayparam_min": "use min_ray_parameter",
+    "vpvs_factor": "use vp_vs_ratio",
+    "nit": "use n_iterations",
+    **{old: f"use {new}" for new, old in (_RUST_NAMES | _GRID_NAMES).items()},
 }
 #: The keywords of `relocate_arrays()` that are options of the relocation:
 #: those of `relocate_tables()` but the travel-time tables' own, and the
@@ -157,14 +168,14 @@ _ARRAY_KEYWORDS = (*(k for k in _KEYWORDS if k != "min_ray_parameter"), "datum")
 #: original given to `relocate_arrays()` is replaced by.
 _TABLE_SETTING = (
     "a setting of the travel-time tables, given when they are built: "
-    "travel_time_tables(model, ..., {}=...) or TravelTimeTables(depth, vp, vs, "
-    "{}=...)"
+    "travel_time_tables(model, ..., {0}=...) or TravelTimeTables(depth, vp, vs, "
+    "{0}=...)"
 )
 _ARRAY_REPLACED = {
     **_REPLACED,
     **{
-        k: _TABLE_SETTING.format(k, _RUST_NAMES.get(k, k))
-        for k in ("min_ray_parameter", "rayparam_min", "vzmodel_type", *_GRID_KEYWORDS)
+        k: _TABLE_SETTING.format(k)
+        for k in ("min_ray_parameter", "vzmodel_type", *_GRID_KEYWORDS)
     },
     **{
         k: "build tables=travel_time_tables(model, ...) or TravelTimeTables(depth, "
@@ -228,9 +239,9 @@ Build them with `travel_time_tables()`. The class is the Rust
 binding's: ``TravelTimeTables(depth, vp, vs, **params)`` takes the model's
 points (``depth`` in m below the model top, or radius with
 ``vzmodel_type=2``; ``vp`` and ``vs`` in m/s, a Vs of 0 meaning
-``vp / vpvs_factor``) and the grid and ray-parameter cut as keywords
-(``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``, ``tt_del1``,
-``tt_ddel`` in m, ``rayparam_min`` in s/m, ``vpvs_factor``,
+``vp / vp_vs_ratio``) and the grid and ray-parameter cut as keywords
+(``min_depth``, ``max_depth``, ``depth_spacing``, ``min_distance``, ``max_distance``,
+``distance_spacing`` in m, ``min_ray_parameter`` in s/m, ``vp_vs_ratio``,
 ``vzmodel_type``); other keywords are accepted and ignored. Its
 ``depth`` and ``distance`` arrays (m) are the table axes, ``p`` and
 ``s`` the travel times (s), ``fine_model`` the interpolated model and
@@ -321,12 +332,14 @@ def _same_frame(frame: Projection, projection: Projection) -> bool:
         return False
 
 
-def model_nodes(velocity_model: xr.Dataset, max_depth: float, datum: float = 0.0):
+def model_nodes(
+    velocity_model: pd.DataFrame, max_source_depth: float, datum: float = 0.0
+):
     """
     Depth, Vp and Vs points of a layered model as GrowClust reads them.
 
     Interfaces are repeated depths, and the points extend below
-    ``max_depth`` (m below sea level) as the reference wrapper does.
+    ``max_source_depth`` (m below sea level) as the reference wrapper does.
     The model's depths are m below sea level and its velocities m/s, as
     everywhere in seis. GrowClust measures its model's depths from the
     datum, the top of its model, where its stations are: ``datum`` (m
@@ -337,7 +350,7 @@ def model_nodes(velocity_model: xr.Dataset, max_depth: float, datum: float = 0.0
     """
     given = check_layered_model(velocity_model)
     tops, vp, vs = (given[n].values for n in ("depth", "vp", "vs"))
-    bottom = max(max_depth * 2 + 20000.0, float(tops[-1]) + 10000.0)
+    bottom = max(max_source_depth * 2 + 20000.0, float(tops[-1]) + 10000.0)
     top = -float(datum)
     # The layer at the datum and those below it, the first from the datum.
     first = max(int(np.searchsorted(tops, top, side="right")) - 1, 0)
@@ -348,45 +361,48 @@ def model_nodes(velocity_model: xr.Dataset, max_depth: float, datum: float = 0.0
     return depth - top, vp, vs
 
 
-def table_grid(max_depth: float, max_distance: float) -> dict[str, float]:
+def table_grid(
+    max_source_depth: float, max_station_distance: float
+) -> dict[str, float]:
     """
     Travel-time table grid parameters with the reference wrapper's spacing.
 
     Parameters
     ----------
-    max_depth : float
+    max_source_depth : float
         Deepest source (m); the tables reach 1.5 times this plus 10000 m,
         up to the next whole km.
-    max_distance : float
+    max_station_distance : float
         Farthest station (m); the tables reach this plus 20000 m, up to the
         next whole km.
 
     Returns
     -------
     dict of str to float
-        ``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``, ``tt_del1`` and
-        ``tt_ddel`` (m, whole multiples of 100 m), the keywords of
-        `TravelTimeTables`.
+        ``min_depth``, ``max_depth``, ``depth_spacing``, ``min_distance``,
+        ``max_distance`` and ``distance_spacing`` (m, whole multiples of 100 m), the
+        keywords of `TravelTimeTables`.
     """
     # The reference wrapper's grid, computed in whole km and steps of
     # 0.1 km as its control file has them: in whole multiples of 100 m,
     # these become the same km in the binding.
-    dep1 = math.ceil(max_depth / 1000.0 * 1.5 + 10.0)
-    del1 = math.ceil(max_distance / 1000.0 + 20.0)
+    dep1 = math.ceil(max_source_depth / 1000.0 * 1.5 + 10.0)
+    del1 = math.ceil(max_station_distance / 1000.0 + 20.0)
     return {
-        "tt_dep0": 0.0,
-        "tt_dep1": 1000.0 * dep1,
-        "tt_ddep": 100.0 * max(5, math.ceil(dep1 / (_MAX_DEPTH_NODES - 1) * 10)),
-        "tt_del0": 0.0,
-        "tt_del1": 1000.0 * del1,
-        "tt_ddel": 100.0 * max(10, math.ceil(del1 / (_MAX_DISTANCE_NODES - 1) * 10)),
+        "min_depth": 0.0,
+        "max_depth": 1000.0 * dep1,
+        "depth_spacing": 100.0 * max(5, math.ceil(dep1 / (_MAX_DEPTH_NODES - 1) * 10)),
+        "min_distance": 0.0,
+        "max_distance": 1000.0 * del1,
+        "distance_spacing": 100.0
+        * max(10, math.ceil(del1 / (_MAX_DISTANCE_NODES - 1) * 10)),
     }
 
 
 def travel_time_tables(
-    velocity_model: xr.Dataset | str | os.PathLike,
-    max_depth: float,
-    max_distance: float,
+    velocity_model: pd.DataFrame | str | os.PathLike,
+    max_source_depth: float,
+    max_station_distance: float,
     *,
     datum: float = 0.0,
     min_ray_parameter: float | None = None,
@@ -397,13 +413,13 @@ def travel_time_tables(
 
     Parameters
     ----------
-    velocity_model : xarray.Dataset, str or PathLike
+    velocity_model : pandas.DataFrame, str or PathLike
         1D model (`seis.core.velocity.layered_model()`), depths in m
         below sea level, or the path of a 1D model file
         (`seis.io.as_velocity_model()`).
-    max_depth : float
+    max_source_depth : float
         Deepest source (m below sea level); see `table_grid()`.
-    max_distance : float
+    max_station_distance : float
         Farthest station (m); see `table_grid()`.
     datum : float, default 0.0
         Datum (m above sea level) where the stations are; see `model_nodes()`.
@@ -411,9 +427,9 @@ def travel_time_tables(
         Smallest P ray parameter (s/m), GrowClust's ``rayparam_min``.
     **params
         Keywords of `TravelTimeTables`, which override these: the grid
-        (``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``, ``tt_del1``,
-        ``tt_ddel``, m; `table_grid()`'s by default), ``vpvs_factor`` and
-        others.
+        (``min_depth``, ``max_depth``, ``depth_spacing``, ``min_distance``,
+        ``max_distance``, ``distance_spacing``, m; `table_grid()`'s by default),
+        ``vp_vs_ratio`` and others.
 
     Returns
     -------
@@ -423,16 +439,16 @@ def travel_time_tables(
 
     Notes
     -----
-    The S ray-parameter cut is ``min_ray_parameter`` x ``vpvs_factor``,
+    The S ray-parameter cut is ``min_ray_parameter`` x ``vp_vs_ratio``,
     which defaults here to the model's mean Vp/Vs.
     """
     velocity_model = sio.as_velocity_model(velocity_model, program="GrowClust")
     model = check_layered_model(velocity_model)
-    depth, vp, vs = model_nodes(model, max_depth, datum)
+    depth, vp, vs = model_nodes(model, max_source_depth, datum)
     kwargs = {
-        **table_grid(max_depth, max_distance),
-        "vpvs_factor": float((model["vp"].values / model["vs"].values).mean()),
-        "rayparam_min": min_ray_parameter,
+        **table_grid(max_source_depth, max_station_distance),
+        "vp_vs_ratio": float((model["vp"].values / model["vs"].values).mean()),
+        "min_ray_parameter": min_ray_parameter,
         **params,
     }
     return TravelTimeTables(depth, vp, vs, **kwargs)
@@ -459,7 +475,7 @@ def relocate_arrays(
     s_grid=None,
     projection=None,
     min_cc: float | None = None,
-    max_station_distance: float | None = None,
+    max_pair_station_distance: float | None = None,
     max_rms: float | None = None,
     min_pair_cc: float | None = None,
     min_cc_keep: float | None = None,
@@ -473,12 +489,12 @@ def relocate_arrays(
     vshiftmax: float | None = None,
     rmedmax: float | None = None,
     boxwid: float | None = None,
-    nit: int | None = None,
+    n_iterations: int | None = None,
     norm: int | None = None,
     tdifmax: float | None = None,
     seed: int | None = None,
     samp_type: int | None = None,
-    vpvs_factor: float | None = None,
+    vp_vs_ratio: float | None = None,
     maxlink: int | None = None,
     nbeststa: int | None = None,
     torgdifmax: float | None = None,
@@ -535,13 +551,13 @@ def relocate_arrays(
     projection : Projection or str, optional
         The GrowClust3D frame (`seis.core.proj.Projection` or its
         text); selects GrowClust3D.
-    min_cc, max_station_distance, max_rms, min_pair_cc : optional
+    min_cc, max_pair_station_distance, max_rms, min_pair_cc : optional
         As in `relocate_tables()`.
     min_cc_keep, min_good, p_only, n_bootstrap, tdifmax : optional
         As in `relocate_tables()`.
     distmax, distmax2, nclustshiftmin, hshiftmax, vshiftmax : optional
         As in `relocate_tables()`.
-    rmedmax, boxwid, nit, norm, seed, samp_type, vpvs_factor : optional
+    rmedmax, boxwid, n_iterations, norm, seed, samp_type, vp_vs_ratio : optional
         As in `relocate_tables()`.
     maxlink, nbeststa, torgdifmax, shallow : optional
         As in `relocate_tables()`; GrowClust3D only.
@@ -565,16 +581,16 @@ def relocate_arrays(
         within one cluster, NaN without any), ``bootstrap`` (None or
         resampled locations of shape ``(n_bootstrap, n_events)``),
         ``datum``, ``warnings`` and ``settings`` (every parameter as the
-        relocation resolved it, by the keywords' names; ``tt_dep0`` ...
-        ``tt_ddel`` are the grid of the tables used, None with ``grids``;
-        ``vpvs_factor`` is the relocation's, which converts a station's
+        relocation resolved it, by the keywords' names; ``min_depth`` ...
+        ``distance_spacing`` are the grid of the tables used, None with ``grids``;
+        ``vp_vs_ratio`` is the relocation's, which converts a station's
         only grid, not the tables'). Missing values are NaN.
 
     Raises
     ------
     TypeError
         For a setting of the travel-time tables (``min_ray_parameter``,
-        ``tt_dep0`` ... ``tt_ddel``), the binding's model arrays
+        ``min_depth`` ... ``distance_spacing``), the binding's model arrays
         (``model_depth``, ``model_vp``, ``model_vs``), ``nbranch_min``,
         ``tdif_fmt``, ``weight`` (HypoDD's column), or a name of the original
         (``rmin``, ``nboot``, ...): the message names the replacement.
@@ -597,8 +613,8 @@ def relocate_arrays(
 
     The travel-time tables carry their own grid and ray-parameter cut
     (``tables.grid``; build them with `travel_time_tables()` or
-    `TravelTimeTables` and the keywords ``tt_dep0`` to ``tt_ddel`` and
-    ``min_ray_parameter`` or ``rayparam_min``). The tables must reach the
+    `TravelTimeTables` and the keywords ``min_depth`` to ``distance_spacing`` and
+    ``min_ray_parameter``). The tables must reach the
     deepest event (below the datum) and the farthest station of a used
     differential time.
 
@@ -679,7 +695,7 @@ def _named_settings(results: dict) -> dict:
     results["settings"] = {
         _SETTING_NAMES.get(k, k): v
         for k, v in results["settings"].items()
-        if k not in ("nbranch_min", "tdif_fmt", "vzmodel_type", "rayparam_min")
+        if k not in ("nbranch_min", "tdif_fmt", "vzmodel_type", "min_ray_parameter")
     }
     return results
 
@@ -735,8 +751,8 @@ def _check_grid(grid: Mapping) -> None:
         if not math.isfinite(value):
             raise ValueError(f"{name}: must be finite, got {value}")
     for start, end, step in (
-        ("tt_dep0", "tt_dep1", "tt_ddep"),
-        ("tt_del0", "tt_del1", "tt_ddel"),
+        ("min_depth", "max_depth", "depth_spacing"),
+        ("min_distance", "max_distance", "distance_spacing"),
     ):
         if step in grid and not grid[step] > 0:
             raise ValueError(f"{step}: the spacing must be positive, got {grid[step]}")
@@ -1208,13 +1224,13 @@ def _checked(options: Mapping, velocity_model, grids, projection):
 def relocate_tables(
     events: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike | None = None,
+    velocity_model: pd.DataFrame | str | os.PathLike | None = None,
     *,
     differential_times: pd.DataFrame,
     grids=None,
     projection=None,
     min_cc: float | None = None,
-    max_station_distance: float | None = None,
+    max_pair_station_distance: float | None = None,
     max_rms: float | None = None,
     min_pair_cc: float | None = None,
     min_cc_keep: float | None = None,
@@ -1222,12 +1238,12 @@ def relocate_tables(
     p_only: bool | None = None,
     n_bootstrap: int | None = None,
     min_ray_parameter: float | None = None,
-    tt_dep0: float | None = None,
-    tt_dep1: float | None = None,
-    tt_ddep: float | None = None,
-    tt_del0: float | None = None,
-    tt_del1: float | None = None,
-    tt_ddel: float | None = None,
+    min_depth: float | None = None,
+    max_depth: float | None = None,
+    depth_spacing: float | None = None,
+    min_distance: float | None = None,
+    max_distance: float | None = None,
+    distance_spacing: float | None = None,
     distmax: float | None = None,
     distmax2: float | None = None,
     nclustshiftmin: int | None = None,
@@ -1235,12 +1251,12 @@ def relocate_tables(
     vshiftmax: float | None = None,
     rmedmax: float | None = None,
     boxwid: float | None = None,
-    nit: int | None = None,
+    n_iterations: int | None = None,
     norm: int | None = None,
     tdifmax: float | None = None,
     seed: int | None = None,
     samp_type: int | None = None,
-    vpvs_factor: float | None = None,
+    vp_vs_ratio: float | None = None,
     maxlink: int | None = None,
     nbeststa: int | None = None,
     torgdifmax: float | None = None,
@@ -1268,7 +1284,7 @@ def relocate_tables(
         An Inventory (seis's or ObsPy's), or a station or channel table with
         ``network``, ``station``, ``latitude``, ``longitude`` and ``elevation``
         (m).
-    velocity_model : xarray.Dataset, str or PathLike, optional
+    velocity_model : pandas.DataFrame, str or PathLike, optional
         1D model (`seis.core.velocity.layered_model()`, depths in m
         below sea level) for the travel-time tables, or the path of a 1D
         model file, read with `seis.io.as_velocity_model()`; give this
@@ -1292,7 +1308,7 @@ def relocate_tables(
         must equal it.
     min_cc : float, default 0.6
         Smallest correlation of a "good" observation (``rmin``).
-    max_station_distance : float, default 80000.0
+    max_pair_station_distance : float, default 80000.0
         Largest station distance (m) of a good observation (``delmax``).
     max_rms : float, default 0.2
         Largest RMS residual (s) of a cluster merge (``rmsmax``).
@@ -1308,12 +1324,12 @@ def relocate_tables(
         Number of bootstrap resamples for uncertainties (0: none; ``nboot``).
     min_ray_parameter : float, default 0.0
         Smallest P ray parameter (s/m) of a velocity model's tables.
-    tt_dep0, tt_dep1, tt_ddep : float, optional
+    min_depth, max_depth, depth_spacing : float, optional
         Depths of the travel-time tables of a 1D velocity model (m below
         the datum): first, last and spacing, which is also the velocity
         model's interpolation step. None: `seis.locate.growclust.table_grid()`'s
         (0, 1.5 x the deepest event + 10000 m, at least 500 m).
-    tt_del0, tt_del1, tt_ddel : float, optional
+    min_distance, max_distance, distance_spacing : float, optional
         Distances of the travel-time tables (m): first, last and spacing.
         None: `seis.locate.growclust.table_grid()`'s (0, the farthest station
         + 20000 m, at least 1000 m).
@@ -1331,7 +1347,7 @@ def relocate_tables(
         Largest median absolute residual (s) of a merge.
     boxwid : float, default 3000.0
         Initial width (m) of the shrinking search box.
-    nit : int, default 15
+    n_iterations : int, default 15
         Number of shrinking-box iterations.
     norm : int, default 1
         Misfit norm: 1 = L1, 2 = L2, 3 = robust L2 (``irelonorm``).
@@ -1341,7 +1357,7 @@ def relocate_tables(
         Seed of the bootstrap's random streams (``iseed``).
     samp_type : int, default 2
         Resampling: 1 = within each event pair, 2 = all differential times.
-    vpvs_factor : float, default 1.732
+    vp_vs_ratio : float, default 1.732
         Vp/Vs of the S ray-parameter cut, or of a station's missing grid.
     maxlink : int, default 12
         GrowClust3D: largest number of event pairs linking two clusters.
@@ -1372,11 +1388,11 @@ def relocate_tables(
         ``cluster_size``, ``n_pairs``, ``n_dt_p`` and ``n_dt_s`` (the
         event's P and S differential times in its cluster's residuals: its
         data with a correlation of at least ``min_cc`` at stations within
-        ``max_station_distance``), ``rms_p`` and ``rms_s``.
+        ``max_pair_station_distance``), ``rms_p`` and ``rms_s``.
         `relocate_arrays()` gives the raw arrays (cluster merges and
         bootstrap samples included). ``attrs["travel_time_grid"]`` is the
         grid of the 1D travel-time tables used, a dict of the keywords
-        ``tt_dep0`` ... ``tt_ddel`` (m) that gives it again, or None with
+        ``min_depth`` ... ``distance_spacing`` (m) that gives it again, or None with
         travel-time grids.
 
     Raises
@@ -1436,9 +1452,9 @@ def relocate_tables(
     different travel times and can change merges. As in the original, the
     tables must reach the deepest event and the farthest station of a used
     differential time (``ValueError`` otherwise), while an event above
-    ``tt_dep0`` only warns (`OutsideModelWarning`), and a relocation
+    ``min_depth`` only warns (`OutsideModelWarning`), and a relocation
     that moves an event outside the tables stops with ``ValueError``.
-    ``vpvs_factor`` with a velocity model scales the S ray-parameter cut
+    ``vp_vs_ratio`` with a velocity model scales the S ray-parameter cut
     (``min_ray_parameter`` x factor; None: the model's mean Vp/Vs), and
     with grids converts a station's only grid to its missing phase (None:
     1.732).
@@ -1474,7 +1490,7 @@ def relocate_tables(
 
     Grids are in the projected frame of ``projection``, depths in m below
     sea level; a station with only one phase uses it scaled by
-    ``vpvs_factor`` for the other. A station takes the grids whose label
+    ``vp_vs_ratio`` for the other. A station takes the grids whose label
     has its network and station: of the one location there is, or else of
     the location of its first channel (the one whose coordinates are
     used); a grid whose ``source`` is more than 1 m from the station warns.
@@ -1503,7 +1519,7 @@ def relocate_tables(
 
     ``standard_error``, ``rms_p`` and ``rms_s`` are root mean squares (s) of an
     event's final residuals over its good observations (correlation at least
-    ``min_cc``, station within ``max_station_distance``) with events of its own
+    ``min_cc``, station within ``max_pair_station_distance``) with events of its own
     cluster, all, P and S, observed less predicted:
 
     $$
@@ -1564,8 +1580,8 @@ def relocate_tables(
         top = min((float(g["depth"].min()) for g in unique), default=-math.inf)
     else:
         assert is_layered(velocity_model)  # (checked above)
-        max_depth = float(arrays["depth"].max()) if len(rows) else 10000.0
-        table_kw = {} if vpvs_factor is None else {"vpvs_factor": vpvs_factor}
+        deepest = float(arrays["depth"].max()) if len(rows) else 10000.0
+        table_kw = {} if vp_vs_ratio is None else {"vp_vs_ratio": vp_vs_ratio}
         # GrowClust's datum (its stations and model top) is the mean
         # elevation of the stations used, as its station format 2; given
         # explicitly so that the tables and the relocation share it.
@@ -1573,7 +1589,7 @@ def relocate_tables(
         datum = 0.0 if projection is not None else _mean_elevation(arrays)
         tables = travel_time_tables(
             velocity_model,
-            max_depth,
+            deepest,
             _max_station_distance(arrays),
             datum=datum,
             min_ray_parameter=min_ray_parameter,

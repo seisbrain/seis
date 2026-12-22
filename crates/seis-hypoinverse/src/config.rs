@@ -206,7 +206,7 @@ impl Config {
             return Err(e.got(format!("{} depths", depths.len())).into());
         }
         require(
-            "min_stations",
+            "min_picks",
             self.min_stations,
             self.min_stations >= 4,
             "must be 4 or more",

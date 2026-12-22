@@ -317,7 +317,7 @@ def both(scale: float, n_samples: int, **keywords):
     events, source = st_leonard(scale)
     reference = fault_imaging(events, n_mc=n_samples, r_nn=100.0, dt_nn=1e7)
     planes = catalog.event_planes(
-        source, 100.0, min_events=5, n_samples=n_samples, **keywords
+        source, 100.0, min_events=5, n_trials=n_samples, **keywords
     )
     return planes, *reference
 

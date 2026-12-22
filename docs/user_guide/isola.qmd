@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 import seis.source.isola as isola
-from seis import core, examples, greens
+from seis import core, greens, source
 
 model = pd.DataFrame({
     "top": [0.0, 3000.0, 25000.0], "vp": [5000.0, 6200.0, 7800.0],
@@ -35,7 +35,7 @@ store = greens.hspec96.compute(
     lead=15.0,  # the records start before the origin time, as the records must
 )
 t0 = np.datetime64("2024-01-01")
-truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
+truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
 src = greens.source(0.0, 0.0, 8000.0, t0 + np.timedelta64(1, "s"), moment_tensor=truth)
 spool = greens.seismograms(store, src, stations, quantity="velocity")
 
@@ -55,7 +55,7 @@ print(fm["comments"][0])
 out.origins[["origin_type", "time", "latitude", "longitude", "depth"]]
 ```
 
-- **Trial sources:** `depths` under the epicentre (by default the origin's depth and 1 to 5 km above and below it), on a square grid of `horizontal_spacing` out to `horizontal_extent` (0, the epicentre only, by default), or any `trial_sources` table (latitude, longitude, depth). Without `store=`, the Green's functions of a grid are computed on distances an eighth of the shortest S wavelength apart (down to a 24th for trial sources shallower than 8 km), closer near the epicentre (a tenth of the distance from the shallowest trial source), and on depths a 24th of the S wavelength of their layer apart where the stations' elevations and burial depths make more, and interpolated; for many events on one network, compute a store once and pass it.
+- **Trial sources:** `depths` under the epicentre (by default the origin's depth and 1 to 5 km above and below it), on a square grid of `horizontal_spacing` out to `search_radius` (0, the epicentre only, by default), or any `trial_sources` table (latitude, longitude, depth). Without `store=`, the Green's functions of a grid are computed on distances an eighth of the shortest S wavelength apart (down to a 24th for trial sources shallower than 8 km), closer near the epicentre (a tenth of the distance from the shallowest trial source), and on depths a 24th of the S wavelength of their layer apart where the stations' elevations and burial depths make more, and interpolated; for many events on one network, compute a store once and pass it.
 - **Window:** `window_length` seconds from the origin time (ISOLA's 1024 samples by default). The records must cover it; a station without three components at one sampling rate covering it is left out with a `MissingWaveformWarning`.
 - **Stations:** every station of the records with coordinates, or those of `station_settings` (columns `network`, `station`, and optionally `use_z`, `use_n`, `use_e`, `weight`, `freqmin`, `freqmax`).
 - **Filter:** both records and Green's functions are band-passed between `freqmin` and `freqmax` (ISOLA's causal 4th-order Butterworth) and integrated to displacement.

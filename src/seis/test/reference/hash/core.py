@@ -10,7 +10,6 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis.core import _warn
 from seis.core import tables as T
@@ -65,7 +64,7 @@ class Mechanism:
     quality: str
 
 
-def _velocity_file(path, model: xr.Dataset) -> None:
+def _velocity_file(path, model: pd.DataFrame) -> None:
     """MK_TABLE's velocity file (km, km/s) of a seis 1D model (m, m/s)."""
     model = km_model(model)
     tops = model["depth"].values
@@ -167,7 +166,7 @@ def read_output(path) -> tuple[list[Mechanism], pd.DataFrame, pd.DataFrame]:
 def focal_mechanisms(
     catalog,
     stations: StationsLike | None = None,
-    velocity_models: xr.Dataset | Sequence[xr.Dataset] | None = None,
+    velocity_models: pd.DataFrame | Sequence[pd.DataFrame] | None = None,
     *,
     sp_ratios: pd.DataFrame | None = None,
     min_observations: int | None = None,
@@ -176,7 +175,7 @@ def focal_mechanisms(
     grid_spacing: float | None = None,
     n_trials: int | None = None,
     bad_fraction: float | None = None,
-    max_distance: float | None = None,
+    max_station_distance: float | None = None,
     cutoff_angle: float | None = None,
     min_multiple_probability: float | None = None,
     sp_noise: float | None = None,
@@ -210,7 +209,7 @@ def focal_mechanisms(
     grid_spacing = DEFAULTS.value("grid_spacing", grid_spacing)
     n_trials = DEFAULTS.value("n_trials", n_trials)
     bad_fraction = DEFAULTS.value("bad_fraction", bad_fraction)
-    max_distance = DEFAULTS.value("max_distance", max_distance)
+    max_station_distance = DEFAULTS.value("max_station_distance", max_station_distance)
     cutoff_angle = DEFAULTS.value("cutoff_angle", cutoff_angle)
     min_multiple_probability = DEFAULTS.value(
         "min_multiple_probability", min_multiple_probability
@@ -260,7 +259,7 @@ def focal_mechanisms(
             sp_ratios is not None,
             control=f"{min_observations} {max_azimuthal_gap} {max_takeoff_gap} "
             f"{grid_spacing} {n_trials} {MAX_OUTPUT} {bad_fraction} "
-            f"{max_distance / 1000.0} "
+            f"{max_station_distance / 1000.0} "
             f"{cutoff_angle} {min_multiple_probability}",
             sp_noise=sp_noise,
             azimuth_uncertainty=azimuth_uncertainty,
@@ -298,7 +297,7 @@ def _whole(name: str, value) -> int:
 
 def _run(
     inputs: Inputs,
-    model_list: list[xr.Dataset],
+    model_list: list[pd.DataFrame],
     top: float,
     use_amp: bool,
     *,

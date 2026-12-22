@@ -10,8 +10,8 @@
 //! Units are SI (m, m/s, s; degrees for angles and positions), converted
 //! here to and from the crate's REAL units: km for depths and elevations,
 //! km/s for velocities, and degrees of arc for horizontal distances, at
-//! REAL's 111.19 km a degree (``search_radius``, ``grid_spacing`` and
-//! ``association_cutoff_distance`` are m along the surface). ``associate``,
+//! REAL's 111.19 km a degree (``search_radius``, ``horizontal_spacing`` and
+//! ``max_station_distance`` are m along the surface). ``associate``,
 //! ``check_params`` and ``TravelTimeTable`` also take ``_native=True``,
 //! used only by ``seis.associate.real.compat``: REAL's own units passed
 //! through unconverted, so that the compatibility layer reproduces REAL
@@ -38,18 +38,20 @@ const M_PER_DEG: f64 = 111_190.0;
 
 // The settings of :func:`associate` (keyword arguments).
 settings! { Config {
-    search_radius, max_depth, grid_spacing, depth_spacing, min_interevent_time, max_gap,
-    association_cutoff_distance, search_center, latitude_center, vp0, vs0,
-    surface_p_velocity, surface_s_velocity, use_elevation, n_p_picks, n_s_picks, n_picks,
-    n_p_and_s_picks, std0, dtps, nrt, drt, nxd, rsel, rweig, rnps, sacoef, sanum, seed,
+    search_radius, max_depth, "horizontal_spacing" => grid_spacing, depth_spacing,
+    min_interevent_time, "max_azimuthal_gap" => max_gap,
+    "max_station_distance" => association_cutoff_distance, search_center, latitude_center,
+    vp0, vs0, surface_p_velocity, surface_s_velocity, use_elevation, "min_p_picks" => n_p_picks,
+    "min_s_picks" => n_s_picks, "min_picks" => n_picks,
+    "min_p_and_s_picks" => n_p_and_s_picks, std0, dtps, nrt, drt, nxd, rsel, rweig, rnps, sacoef, sanum, seed,
     legacy_real,
 } }
 
 /// Settings in m that the crate takes in degrees of arc.
 const ARCS: [&str; 3] = [
     "search_radius",
-    "grid_spacing",
-    "association_cutoff_distance",
+    "horizontal_spacing",
+    "max_station_distance",
 ];
 /// Settings in m (m/s) that the crate takes in km (km/s).
 const KMS: [&str; 6] = [
@@ -449,13 +451,10 @@ fn associate<'py>(
     let resolved = PyDict::new(py);
     for (name, v) in [
         ("search_radius", arc(r.search_radius)),
-        ("grid_spacing", arc(r.grid_spacing)),
+        ("horizontal_spacing", arc(r.grid_spacing)),
         ("longitude_spacing", r.longitude_spacing),
         ("latitude_center", r.latitude_center),
-        (
-            "association_cutoff_distance",
-            arc(r.association_cutoff_distance),
-        ),
+        ("max_station_distance", arc(r.association_cutoff_distance)),
         ("vp0", to_m(r.vp0)),
         ("vs0", to_m(r.vs0)),
         ("surface_p_velocity", to_m(r.surface_p_velocity)),

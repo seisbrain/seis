@@ -82,7 +82,7 @@ between `tau_min` and `tau_max`: the time within which the next aftershock is ex
 
 **Samples.** In each sample, every event is moved by three normal random numbers: along the two axes of the error ellipse of its epicentre and in depth. Positions are Earth-centred ones on WGS84, so distances are right across any catalog, and north is that at each event.
 
-**A plane.** The events up to `max_distance` from an event, itself included, have the covariance of their positions with the eigenvalues $\lambda_1 \ge \lambda_2 \ge \lambda_3$. They make a plane if there are at least `min_events`, if $\lambda_2 / \lambda_3$ is above `min_planarity`, and if $\lambda_2 > \bar{\sigma}^2$ for the mean $\bar{\sigma}$ of the location errors of all events in all three directions. The last rule keeps out events along a line. The normal is the eigenvector of $\lambda_3$.
+**A plane.** The events up to `max_separation` from an event, itself included, have the covariance of their positions with the eigenvalues $\lambda_1 \ge \lambda_2 \ge \lambda_3$. They make a plane if there are at least `min_events`, if $\lambda_2 / \lambda_3$ is above `min_planarity`, and if $\lambda_2 > \bar{\sigma}^2$ for the mean $\bar{\sigma}$ of the location errors of all events in all three directions. The last rule keeps out events along a line. The normal is the eigenvector of $\lambda_3$.
 
 **The plane of an event.** If at least 80 % of the samples gave a plane, the mean normal is the main axis of their orientation tensor $\sum_s \mathbf{n}_s \mathbf{n}_s^T$, for which a normal and its opposite are the same. `normal_uncertainty` is the angle about it that holds `confidence_level` % of the $\mathbf{n}_s$. It counts the samples that gave a plane only.
 
@@ -94,7 +94,7 @@ A few events are often close to a plane by chance. The part of random groups of 
 |---|---|---|---|---|---|---|---|
 | Taken for a plane | 49 % | 33 % | 15 % | 6 % | 3 % | 0.8 % | 0.1 % |
 
-Location errors make this rarer, as the plane must be there in most samples. In a box of random events, with errors of 2 m (4 m in depth) and `max_distance=150`, up to 14 % of the events had a plane with `min_events=5`, up to 2.5 % with 8 and up to 1 % with 10, depending on how dense they were. With errors of 10 and 20 m it was up to 1 % with 5, and none with 8.
+Location errors make this rarer, as the plane must be there in most samples. In a box of random events, with errors of 2 m (4 m in depth) and `max_separation=150`, up to 14 % of the events had a plane with `min_events=5`, up to 2.5 % with 8 and up to 1 % with 10, depending on how dense they were. With errors of 10 and 20 m it was up to 1 % with 5, and none with 8.
 
 The default is 8, not the paper's 5. That loses planes on sparse faults, as in the two sequences of the paper:
 
@@ -188,6 +188,6 @@ The completeness magnitudes, b-values and declustering are seis's own code, from
 - A gradual fade-out of detection biases b-positive too; the guide shows how `min_difference` helps.
 - Declustering has one set of windows, and no random thinning of the nearest neighbours ([Zaliapin and Ben-Zion, 2020](https://doi.org/10.1029/2018JB017120)). Every pair of events is compared for the nearest neighbours: 100,000 events take 5 to 8 s on 24 threads, or a minute on one.
 - Two events with the same epicentre are nearest neighbours at the distance 0, and so always of one cluster. Coordinates rounded to 0.01 degrees make many of these.
-- `event_planes` has no choice of `max_distance`, takes the errors of location of different events as independent, and does not say which events are on the same fault.
+- `event_planes` has no choice of `max_separation`, takes the errors of location of different events as independent, and does not say which events are on the same fault.
 
 ## References

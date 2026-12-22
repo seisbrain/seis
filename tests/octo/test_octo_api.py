@@ -12,6 +12,7 @@ import pytest
 from obspy import Catalog, UTCDateTime
 from obspy.core.inventory import Channel, Inventory, Network, Station
 from octo_helpers import (
+    PYOCTO_SMALL,
     SMALL,
     VP,
     VP_M,
@@ -24,12 +25,12 @@ from octo_helpers import (
     match,
     synthetic_picks,
 )
+from shared import layers_dataset
 
 import seis
 import seis.associate.octo as po
 from seis.associate.octo import compat
 from seis.associate.octo import core as core_module
-from seis.associate.octo.models import _adjust_depth_velocity, _node_velocities
 from seis.core import tables as T
 from seis.core import velocity
 from seis.core.proj import Projection
@@ -104,8 +105,8 @@ def _above_sea_level():
 class TestTables:
     def test_layered_model_half_space(self):
         model = layered_model(depth=[0.0], vp=[6000.0], vs=[3500.0])
-        t = po.travel_time_table(model, xdist=60000.0, zdist=30000.0)
-        assert t.delta == 1000.0  # the default
+        t = po.travel_time_table(model, max_distance=60000.0, max_depth=30000.0)
+        assert t.grid_spacing == 1000.0  # the default
         x = np.arange(t.nx)[:, None] * 1000.0
         z = np.arange(t.nz)[None, :] * 1000.0
         np.testing.assert_allclose(t.p_times, np.hypot(x, z) / 6000.0, atol=1e-3)
@@ -117,7 +118,11 @@ class TestTables:
         h, v1, v2 = 10000.0, 5000.0, 8000.0
         model = layered_model(depth=[0.0, h], vp=[v1, v2], vs=[3000.0, 4600.0])
         t = po.travel_time_table(
-            model, delta=500.0, xdist=150000.0, zdist=20000.0, solver=solver
+            model,
+            grid_spacing=500.0,
+            max_distance=150000.0,
+            max_depth=20000.0,
+            solver=solver,
         )
         x = np.arange(t.nx) * 500.0
         head = x / v2 + 2 * h * np.sqrt(1 / v1**2 - 1 / v2**2)
@@ -126,22 +131,36 @@ class TestTables:
         far = x > 20000.0
         np.testing.assert_allclose(t.p_times[far, 0], analytic[far], rtol=5e-3)
 
-    def test_dataframe_profile(self):
+    def test_rows_are_constant_layers(self, tmp_path):
+        """A table's rows are layers, as `layered_model()`'s are, not PyOcto's
+        points of velocities linear between them (which compat reads)."""
         df = pd.DataFrame(
             {"depth": [0.0, 10000.0], "vp": [5000.0, 7000.0], "vs": [3000.0, 4000.0]}
         )
-        t = po.travel_time_table(df, xdist=20000.0, zdist=15000.0)
+        t = po.travel_time_table(df, max_distance=20000.0, max_depth=15000.0)
         assert (t.nx, t.nz) == (22, 17)
+        same = po.travel_time_table(
+            layered_model(**df), max_distance=20000.0, max_depth=15000.0
+        )
+        np.testing.assert_array_equal(t.p_times, same.p_times)
+        assert t.p_times[0, 1] == pytest.approx(1000.0 / 5000.0, rel=1e-4)
+        assert t.p_times[0, 12] == pytest.approx(2.0 + 2000.0 / 7000.0, rel=1e-3)
+        compat.VelocityModel1D.create_model(df / 1000, 1.0, 21.0, 16.0, tmp_path / "t")
+        linear = po.TravelTimeTable.read(tmp_path / "t")
         # a 1000 m step down from the surface at 5100 m/s (harmonic mean)
         want = 1000.0 / (2 / (1 / 5000.0 + 1 / 5200.0))
-        assert t.p_times[0, 1] == pytest.approx(want, rel=1e-4)
-        # constant below the last row
-        layered = po.travel_time_table(
-            pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]}),
-            xdist=5000.0,
-            zdist=5000.0,
-        )
-        assert layered.p_times[0, 5] == pytest.approx(5 / 6.0, rel=1e-4)
+        assert linear.p_times[0, 1] == pytest.approx(want, rel=1e-4)
+        assert linear.p_times[0, 12] < t.p_times[0, 12] - 0.2
+
+    def test_a_model_of_pyocto_is_checked(self, tmp_path):
+        """compat reads the rows as points, which may repeat a depth."""
+        good = pd.DataFrame({"depth": [0.0, 10.0], "vp": [5.0, 7.0], "vs": [3.0, 4.0]})
+        create = compat.VelocityModel1D.create_model
+        with pytest.raises(ValueError, match=r"missing columns \['vs'\]"):
+            create(good.drop(columns="vs"), 1.0, 20.0, 15.0, tmp_path / "t")
+        for bad in (good[::-1], good[:0]):
+            with pytest.raises(ValueError, match="must be given and not decrease"):
+                create(bad, 1.0, 20.0, 15.0, tmp_path / "t")
 
     @pytest.mark.parametrize(
         "model, err",
@@ -153,16 +172,21 @@ class TestTables:
                 ValueError,
             ),
             (3.0, TypeError),
+            (layers_dataset(layered_model([0.0], [6000.0], [3500.0])), TypeError),
         ],
     )
-    def test_bad_profiles(self, model, err):
+    def test_bad_models(self, model, err):
         with pytest.raises(err):
-            po.travel_time_table(model, delta=1.0, xdist=5.0, zdist=5.0)
+            po.travel_time_table(
+                model, grid_spacing=1.0, max_distance=5.0, max_depth=5.0
+            )
 
     def test_bad_extent(self):
         frame = pd.DataFrame({"depth": [0.0], "vp": [6.0], "vs": [3.5]})
-        with pytest.raises(ValueError, match="delta"):
-            po.travel_time_table(frame, delta=0.0, xdist=5.0, zdist=5.0)
+        with pytest.raises(ValueError, match="grid_spacing"):
+            po.travel_time_table(
+                frame, grid_spacing=0.0, max_distance=5.0, max_depth=5.0
+            )
 
     @pytest.mark.parametrize("extent", [10000.0, 10500.0])
     def test_tables_serve_their_whole_extent(self, extent):
@@ -170,7 +194,7 @@ class TestTables:
         for, both included: it ends a node past them (the interpolation
         serves no point at or beyond the last node)."""
         model = layered_model(depth=[0.0], vp=[6000.0], vs=[3500.0])
-        t = po.travel_time_table(model, xdist=extent, zdist=extent)
+        t = po.travel_time_table(model, max_distance=extent, max_depth=extent)
         assert (t.nx, t.nz) == (12, 12)
         far = np.array([extent])
         for phase in "PS":
@@ -179,37 +203,42 @@ class TestTables:
         assert np.isnan(t.interpolate(corner, corner * 0, "P")).all()
 
     @pytest.mark.parametrize(
-        ("extent", "delta"), [(2333.1, 333.3), (3000.0, 100.0 / 3), (300.0, 100.0)]
+        ("extent", "grid_spacing"),
+        [(2333.1, 333.3), (3000.0, 100.0 / 3), (300.0, 100.0)],
     )
-    def test_tables_serve_extents_of_whole_spacings(self, extent, delta):
+    def test_tables_serve_extents_of_whole_spacings(self, extent, grid_spacing):
         """An extent of a whole number of nodes is served whatever the
-        rounding of extent / delta and of the binding's km (2333.1 m of
+        rounding of extent / grid_spacing and of the binding's km (2333.1 m of
         333.3 m was not)."""
         frame = pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]})
-        t = po.travel_time_table(frame, delta=delta, xdist=extent, zdist=extent)
+        t = po.travel_time_table(
+            frame, grid_spacing=grid_spacing, max_distance=extent, max_depth=extent
+        )
         far = np.array([extent])
         assert np.isfinite(t.interpolate(far, far, "P")).all()
 
     def test_profile_nodes_are_pyoctos(self):
         """create_model's node sampling, quirks included: node 2 (2 km)
         takes the next interval's first velocity, the last fills below."""
-        nodes = _node_velocities(
+        nodes = compat._node_velocities(
             np.array([0.0, 2.5, 5.0]), np.array([5.0, 6.0, 6.0]), 1.0, 7, 6.0
         )
         np.testing.assert_array_equal(nodes, [5.0, 5.5, 6.0, 6.0, 6.0, 6.0, 6.0])
         # a deeper first row fills above; a step has no slope; clipped
-        # profiles end at zdist's velocity
-        nodes = _node_velocities(
+        # profiles end at max_depth's velocity
+        nodes = compat._node_velocities(
             np.array([2.0, 4.0, 4.0, 20.0]), np.array([5.0, 6.0, 7.0, 9.0]), 1.0, 7, 6.0
         )
         np.testing.assert_allclose(nodes, [5.0, 5.0, 5.0, 5.5, 7.0, 7.125, 7.25])
         assert (
-            _node_velocities(np.array([3.0]), np.array([4.0]), 1.0, 3, 2.0).tolist()
+            compat._node_velocities(
+                np.array([3.0]), np.array([4.0]), 1.0, 3, 2.0
+            ).tolist()
             == [4.0] * 3
         )
 
     def test_adjust_depth_velocity_is_pyoctos(self):
-        assert _adjust_depth_velocity(-10.0, 10.0, 4.0, 6.0, 2.0, 3.0, 5.0) == (
+        assert compat._adjust_depth_velocity(-10.0, 10.0, 4.0, 6.0, 2.0, 3.0, 5.0) == (
             0.0,
             5.0,
             5.0,
@@ -217,7 +246,8 @@ class TestTables:
             2.5,
             2.75,
         )
-        assert compat.VelocityModel1D._adjust_depth_velocity is _adjust_depth_velocity
+        original = compat.VelocityModel1D._adjust_depth_velocity
+        assert original is compat._adjust_depth_velocity
 
 
 class TestModelClasses:
@@ -239,14 +269,14 @@ class TestModelClasses:
         compat.VelocityModel1D.create_model(model, 1.0, 50.0, 30.0, path, solver="fmm")
         table = po.TravelTimeTable.read(path)
         # PyOcto's sizes: int(extent / delta) + 1 nodes
-        assert (table.nx, table.nz) == (51, 31) and table.delta == 1000.0
+        assert (table.nx, table.nz) == (51, 31) and table.grid_spacing == 1000.0
         # the file holds PyOcto's km
         assert struct.unpack("<d", path.read_bytes()[8:16]) == (1.0,)
         # 20 km along the surface at 6 to 7 km/s
         assert 20 / 7.0 < table.p_times[20, 0] <= 20 / 6.0 * (1 + 1e-3)
         m = compat.VelocityModel1D(path, 1.0, 40.0, surface_p_velocity=5.0)
         assert m.to_model().kind == "table"
-        assert m.to_model().association_cutoff_distance == pytest.approx(40000.0)
+        assert m.to_model().max_station_distance == pytest.approx(40000.0)
         # PyOcto's extent is not served (finding 25 is native only)
         compat.VelocityModel1D.create_model(model, 1.0, 10.5, 10.5, path)
         short = po.TravelTimeTable.read(path)
@@ -254,18 +284,19 @@ class TestModelClasses:
         assert np.isnan(short.interpolate(np.array([10000.0]), np.zeros(1), "P")).all()
 
     def test_create_model_takes_pyoctos_frames_only(self, tmp_path):
-        """A seis model (m) is no PyOcto model (km): no units that change
-        with the input's type."""
+        """A seis model (m) is no PyOcto model (km): both are tables, so its
+        velocities tell."""
         layered = layered_model(depth=[0.0], vp=[6000.0], vs=[3500.0])
-        with pytest.raises(TypeError, match="travel_time_table"):
-            compat.VelocityModel1D.create_model(
-                layered, 1.0, 50.0, 30.0, tmp_path / "m"
-            )
         stations = pd.DataFrame({"id": ["A"], "elevation": [0.0]})
-        with pytest.raises(TypeError, match="station_tables"):
-            compat.StationSpecificVelocityModel1D.create_model(
-                layered, 1.0, 50.0, 30.0, 1.0, stations, tmp_path
-            )
+        for model, error in ((layered, ValueError), ("model.csv", TypeError)):
+            with pytest.raises(error, match="travel_time_table"):
+                compat.VelocityModel1D.create_model(
+                    model, 1.0, 50.0, 30.0, tmp_path / "m"
+                )
+            with pytest.raises(error, match="station_tables"):
+                compat.StationSpecificVelocityModel1D.create_model(
+                    model, 1.0, 50.0, 30.0, 1.0, stations, tmp_path
+                )
 
     def test_station_specific(self, tmp_path):
         stations = pd.DataFrame({"id": ["A", "B"], "elevation": [0.0, 1500.0]})
@@ -282,7 +313,7 @@ class TestModelClasses:
         m = compat.StationSpecificVelocityModel1D(tmp_path, 1.0, 50.0)
         assert m.to_model(["B", "A"]).kind == "station_tables"
         # PyOcto's cutoff in km
-        cut = m.to_model(["A"]).association_cutoff_distance
+        cut = m.to_model(["A"]).max_station_distance
         assert cut == pytest.approx(50000.0)
         with pytest.raises(ValueError, match="station ids"):
             m.to_model()
@@ -354,7 +385,11 @@ class TestStationTables:
             depth=[-2500.0, 5000.0], vp=[4000.0, 6000.0], vs=[2300.0, 3500.0]
         )
         tables = po.station_tables(
-            model, channels, xdist=20000.0, depth_range=(-2500.0, 8000.0), delta=500.0
+            model,
+            channels,
+            max_distance=20000.0,
+            depth_range=(-2500.0, 8000.0),
+            grid_spacing=500.0,
         )
         assert sorted(tables.tables) == ["XX.A.", "XX.B."]
         # the deepest receiver (400 m above sea level) needs 2100 m above it
@@ -362,7 +397,7 @@ class TestStationTables:
         resolved = po.resolve_model(tables, ["XX.B.", "XX.A."], tolerance=1.0)
         assert resolved.kind == "station_tables"
         np.testing.assert_array_equal(resolved.z_padding_thickness, 2500.0)
-        # every depth of depth_range at every station, within xdist
+        # every depth of depth_range at every station, within max_distance
         z = np.array([-2500.0, 0.0, 8000.0])
         for i, sz in enumerate((-400.0, -2000.0)):
             for x in (0.0, 20000.0):
@@ -397,9 +432,9 @@ class TestStationTables:
         same = po.station_tables(
             model,
             channels.assign(id="X"),
-            xdist=20000.0,
+            max_distance=20000.0,
             depth_range=(-2500.0, 8000.0),
-            delta=500.0,
+            grid_spacing=500.0,
         )
         assert same.n_padding == 5 and sorted(same.tables) == ["XX.A.", "XX.B."]
 
@@ -410,7 +445,7 @@ class TestStationTables:
         frame = pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]})
         stations = pd.DataFrame({"id": ["A"], "depth": [800.0]})
         tables = po.station_tables(
-            frame, stations, xdist=5000.0, depth_range=(-200.0, 5000.0)
+            frame, stations, max_distance=5000.0, depth_range=(-200.0, 5000.0)
         )
         model = tables.model(["A"], 1.0)
         x = np.array([0.0, 5000.0])
@@ -424,7 +459,7 @@ class TestStationTables:
         would be read with the new padding."""
         frame = pd.DataFrame({"depth": [0.0], "vp": [6000.0], "vs": [3500.0]})
         two = pd.DataFrame({"id": ["A", "B"], "depth": [0.0, 0.0]})
-        kw = dict(xdist=5000.0, depth_range=(0.0, 5000.0))
+        kw = dict(max_distance=5000.0, depth_range=(0.0, 5000.0))
         po.station_tables(frame, two, **kw).write(tmp_path)
         (tmp_path / "notes.txt").write_text("kept")
         po.station_tables(
@@ -441,7 +476,7 @@ class TestStationTables:
             {"id": ["A", "B"], "x": 0.0, "y": 0.0, "depth": [-800.0, 200.0]}
         )
         tables = po.station_tables(
-            model, stations, xdist=5000.0, depth_range=(-1000.0, 3000.0)
+            model, stations, max_distance=5000.0, depth_range=(-1000.0, 3000.0)
         )
         assert tables.n_padding == 2  # 1200 m above the deepest, in 1000 m nodes
         assert (tables.tables["A"].nz, tables.tables["B"].nz) == (7, 6)
@@ -450,33 +485,45 @@ class TestStationTables:
         model = layered_model(depth=[0.0], vp=[6000.0], vs=[3500.0])
         stations = pd.DataFrame({"id": ["A", "A"], "depth": [0.0, 0.0]})
         with pytest.raises(ValueError, match="unique"):
-            po.station_tables(model, stations, xdist=5000.0, depth_range=(0.0, 3000.0))
+            po.station_tables(
+                model, stations, max_distance=5000.0, depth_range=(0.0, 3000.0)
+            )
         one = stations.iloc[:1]
         with pytest.raises(ValueError, match="increasing"):
-            po.station_tables(model, one, xdist=5000.0, depth_range=(3000.0, 0.0))
+            po.station_tables(
+                model, one, max_distance=5000.0, depth_range=(3000.0, 0.0)
+            )
         with pytest.raises(ValueError, match="deepest station"):
             po.station_tables(
-                model, one.assign(depth=4000.0), xdist=5000.0, depth_range=(0.0, 3000.0)
+                model,
+                one.assign(depth=4000.0),
+                max_distance=5000.0,
+                depth_range=(0.0, 3000.0),
             )
         with pytest.raises(ValueError, match="every station needs a depth"):
             po.station_tables(
-                model, one.assign(depth=np.nan), xdist=5000.0, depth_range=(0.0, 3000.0)
+                model,
+                one.assign(depth=np.nan),
+                max_distance=5000.0,
+                depth_range=(0.0, 3000.0),
             )
-        with pytest.raises(ValueError, match="xdist"):
-            po.station_tables(model, one, xdist=0.0, depth_range=(0.0, 3000.0))
-        with pytest.raises(TypeError, match="station_tables: model"):
-            po.station_tables(3.0, one, xdist=5000.0, depth_range=(0.0, 3000.0))
+        with pytest.raises(ValueError, match="max_distance"):
+            po.station_tables(model, one, max_distance=0.0, depth_range=(0.0, 3000.0))
+        with pytest.raises(TypeError, match=r"layered_model\(\) makes it, not float"):
+            po.station_tables(3.0, one, max_distance=5000.0, depth_range=(0.0, 3000.0))
         with pytest.raises(ValueError, match="negative"):
             po.StationTables({}, -1)
-        tables = po.station_tables(model, one, xdist=5000.0, depth_range=(0.0, 3000.0))
+        tables = po.station_tables(
+            model, one, max_distance=5000.0, depth_range=(0.0, 3000.0)
+        )
         with pytest.raises(ValueError, match="station ids"):
             po.resolve_model(tables)
         with pytest.raises(ValueError, match=r"\['B'\]"):
             po.resolve_model(tables, ["A", "B"])
-        with pytest.raises(ValueError, match="association_cutoff_distance only"):
-            po.resolve_model(tables, ["A"], location_cutoff_distance=1000.0)
-        cut = po.resolve_model(tables, ["A"], association_cutoff_distance=1000.0)
-        assert cut.association_cutoff_distance == pytest.approx(1000.0)
+        with pytest.raises(ValueError, match="max_station_distance only"):
+            po.resolve_model(tables, ["A"], max_location_station_distance=1000.0)
+        cut = po.resolve_model(tables, ["A"], max_station_distance=1000.0)
+        assert cut.max_station_distance == pytest.approx(1000.0)
 
 
 class TestResolveModel:
@@ -488,7 +535,7 @@ class TestResolveModel:
         model = po.TravelTimeModel.homogeneous(6000.0, 3500.0, 1.0)
         assert po.resolve_model(model) is model
         assert po.resolve_model((6000.0, 3500.0)).kind == "homogeneous"
-        cut = po.resolve_model(table, association_cutoff_distance=5000.0)
+        cut = po.resolve_model(table, max_station_distance=5000.0)
         assert cut.kind == "table"
         read = po.TravelTimeTable.read(tmp_path / "t")
         assert po.resolve_model(read).kind == "table"
@@ -497,16 +544,16 @@ class TestResolveModel:
         for path in (tmp_path / "t", str(tmp_path / "t"), tmp_path, Path(".")):
             with pytest.raises(FormatError, match=r"TravelTimeTable\.read"):
                 po.resolve_model(path)
-        kw = dict(xdist=20000.0, zdist=10000.0)
+        kw = dict(max_distance=20000.0, max_depth=10000.0)
         assert po.resolve_model(layered, **kw).kind == "table"
-        # an attr is no model method
-        tagged = layered.assign_attrs(to_model="v1")
+        # a column is no model method
+        tagged = layered.assign(to_model="v1")
         assert po.resolve_model(tagged, **kw).kind == "table"
         assert po.resolve_model(frame, **kw).kind == "table"
         # PyOcto's classes (km) belong to compat's associator only
         with pytest.raises(TypeError, match="compat"):
             po.resolve_model(compat.VelocityModel0D(6, 3.5, 1))
-        for key in ("association_cutoff_distance", "location_cutoff_distance"):
+        for key in ("max_station_distance", "max_location_station_distance"):
             with pytest.raises(ValueError, match=f"^{key}: a TravelTimeModel carries"):
                 po.resolve_model(model, **{key: 10000.0})
 
@@ -519,22 +566,21 @@ class TestResolveModel:
         )
         z = np.array([-1500.0, -1000.0, -500.0, 0.0, 500.0, -1600.0])
         x, y = np.full_like(z, 5000.0), np.zeros_like(z)
-        frame = model.to_dataframe().reset_index()[["depth", "vp", "vs"]]
         # the same profile moved down to start at sea level, with sources
         # and the station moved alike, has the same table
         moved = layered_model(model["depth"].values + 1500.0, model.vp, model.vs)
-        moved_frame = frame.assign(depth=frame["depth"] + 1500.0)
-        for form, same in ((model, moved), (frame, moved_frame)):
-            table = po.resolve_model(form, ["UU.CFS.01"], xdist=100e3, zdist=60e3)
-            assert table.datum == -1500.0
-            tt = table.travel_time(x, y, z, "P", 0.0, 0.0, -1654.0)
-            assert np.all(np.isfinite(tt[:-1])) and np.isnan(tt[-1])
-            ref = po.resolve_model(same, xdist=100e3, zdist=61.5e3)
-            assert ref.datum == 0.0
-            want = ref.travel_time(x, y, z + 1500.0, "P", 0.0, 0.0, -1654.0 + 1500.0)
-            np.testing.assert_allclose(tt[:-1], want[:-1], rtol=1e-12)
+        table = po.resolve_model(
+            model, ["UU.CFS.01"], max_distance=100e3, max_depth=60e3
+        )
+        assert table.datum == -1500.0
+        tt = table.travel_time(x, y, z, "P", 0.0, 0.0, -1654.0)
+        assert np.all(np.isfinite(tt[:-1])) and np.isnan(tt[-1])
+        ref = po.resolve_model(moved, max_distance=100e3, max_depth=61.5e3)
+        assert ref.datum == 0.0
+        want = ref.travel_time(x, y, z + 1500.0, "P", 0.0, 0.0, -1654.0 + 1500.0)
+        np.testing.assert_allclose(tt[:-1], want[:-1], rtol=1e-12)
         # stations go to the model's top at its top velocity (3400 m/s)
-        table = po.resolve_model(model, xdist=100e3, zdist=60e3)
+        table = po.resolve_model(model, max_distance=100e3, max_depth=60e3)
         top = table.travel_time(x[:1], y[:1], z[:1], "P", 0.0, 0.0, -1500.0)
         high = table.travel_time(x[:1], y[:1], z[:1], "P", 0.0, 0.0, -1654.0)
         np.testing.assert_allclose(high - top, 154.0 / 3400.0, rtol=1e-12)
@@ -547,10 +593,10 @@ class TestResolveModel:
         model = layered_model(
             depth=[top, 10000.0], vp=[5000.0, 6500.0], vs=[2900.0, 3700.0]
         )
-        table = po.resolve_model(model, xdist=60e3, zdist=30e3)
+        table = po.resolve_model(model, max_distance=60e3, max_depth=30e3)
         assert table.datum == 0.0
         expected = po.TravelTimeModel.table(
-            po.travel_time_table(model, xdist=60e3, zdist=30e3),
+            po.travel_time_table(model, max_distance=60e3, max_depth=30e3),
             2.0,
             surface_p_velocity=5000.0,
             surface_s_velocity=2900.0,
@@ -566,7 +612,7 @@ class TestResolveModel:
             )
 
     def test_errors(self):
-        with pytest.raises(ValueError, match="xdist"):
+        with pytest.raises(ValueError, match="max_distance"):
             po.resolve_model(layered_model(depth=[0.0], vp=[6000.0], vs=[3500.0]))
         with pytest.raises(TypeError, match="model must be"):
             po.resolve_model(3.0)
@@ -578,9 +624,9 @@ class TestResolveModel:
             "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
         )
         with pytest.raises(ValueError, match="Octo supports 1D velocity models"):
-            po.resolve_model(grid, xdist=20e3, zdist=10e3)
+            po.resolve_model(grid, max_distance=20e3, max_depth=10e3)
         with pytest.raises(ValueError, match="Octo supports 1D velocity models"):
-            po.travel_time_table(grid, xdist=20e3, zdist=10e3)
+            po.travel_time_table(grid, max_distance=20e3, max_depth=10e3)
 
 
 # ------------------------------------------------------------ arrays / df
@@ -603,11 +649,11 @@ class TestArraysAndFrames:
 
     def test_table_extent(self):
         """From every station to the farthest corner, plus the margin."""
-        xdist, zdist = po.core._table_extent(
+        max_distance, max_depth = po.core._table_extent(
             [0.0, 5.0], [0.0, 0.0], (100.0, 110.0), (100.0, 110.0), (0.0, 30.0), 5.0
         )
-        assert xdist == pytest.approx(np.hypot(110.0, 110.0) + 5.0)
-        assert zdist == 35.0
+        assert max_distance == pytest.approx(np.hypot(110.0, 110.0) + 5.0)
+        assert max_depth == 35.0
 
     def test_associate_tables(self, case_m):
         stations, picks, truth = case_m
@@ -679,7 +725,7 @@ class TestArraysAndFrames:
 
     def test_residual_columns(self, case_m):
         stations, picks, _ = case_m
-        stations = stations.assign(p_residual=np.nan, s_residual=0.0)
+        stations = stations.assign(p_delay=np.nan, s_delay=0.0)
         events, _ = po.associate_tables(
             picks, stations, (VP_M, VS_M), **limits_m(stations), **SMALL
         )
@@ -730,7 +776,11 @@ class TestArraysAndFrames:
         stations, picks, _ = _above_sea_level()
         frame = pd.DataFrame({"depth": [0.0], "vp": [VP_M], "vs": [VS_M]})
         model = po.station_tables(
-            frame, stations, xdist=60000.0, depth_range=(-3000.0, 13000.0), delta=500.0
+            frame,
+            stations,
+            max_distance=60000.0,
+            depth_range=(-3000.0, 13000.0),
+            grid_spacing=500.0,
         )
         tables = po.resolve_model(model, stations["id"].tolist())
         np.testing.assert_array_equal(tables.z_padding_thickness, 1500.0)
@@ -765,9 +815,9 @@ class TestArraysAndFrames:
         more_model = po.station_tables(
             frame,
             more_stations,
-            xdist=60000.0,
+            max_distance=60000.0,
             depth_range=(-3000.0, 13000.0),
-            delta=500.0,
+            grid_spacing=500.0,
         )
         events, _ = po.associate_tables(picks, stations, model, **config)
         more, _ = po.associate_tables(picks, more_stations, more_model, **config)
@@ -800,7 +850,7 @@ class TestArraysAndFrames:
                     po.associate_tables(picks, table, model, **lim)
                 else:
                     layers = layered_model([0.0], [VP_M], [VS_M])
-                    kw = dict(xdist=1e4, depth_range=(0.0, 1e4))
+                    kw = dict(max_distance=1e4, depth_range=(0.0, 1e4))
                     po.station_tables(layers, table, **kw)
 
     def test_channel_tables_are_refused(self, case_m):
@@ -832,9 +882,9 @@ class TestArraysAndFrames:
             ),
             (
                 lambda: po.TravelTimeModel.homogeneous(
-                    6000.0, 3500.0, 1.0, location_cutoff_distance=-2000.0
+                    6000.0, 3500.0, 1.0, max_location_station_distance=-2000.0
                 ),
-                "location_cutoff_distance must not be negative or NaN, not -2000 m",
+                "max_location_station_distance must not be negative or NaN, not -2000",
             ),
             (
                 lambda: po.TravelTimeTable.homogeneous(6000.0, -3500.0, 1000.0, 3, 3),
@@ -842,7 +892,7 @@ class TestArraysAndFrames:
             ),
             (
                 lambda: po.TravelTimeTable.homogeneous(6000.0, 3500.0, -1000.0, 3, 3),
-                "delta must be positive and finite$",
+                "grid_spacing must be positive and finite$",
             ),
         ):
             with pytest.raises(ValueError, match=expected):
@@ -944,7 +994,7 @@ def _unassociated(ds, n_false: int = 30, seed: int = 0) -> pd.DataFrame:
     return pd.concat([picks, false], ignore_index=True).sample(frac=1, random_state=1)
 
 
-STRICT = {"n_p_picks": 4, "n_s_picks": 4, "n_p_and_s_picks": 4}
+STRICT = {"min_p_picks": 4, "min_s_picks": 4, "min_p_and_s_picks": 4}
 
 
 class TestCatalog:
@@ -992,7 +1042,11 @@ class TestCatalog:
         channels = channels.assign(location="00")
         frame = pd.DataFrame({"depth": [0.0], "vp": [VP_M], "vs": [VS_M]})
         model = po.station_tables(
-            frame, channels, xdist=60000.0, depth_range=(-3500.0, 13000.0), delta=500.0
+            frame,
+            channels,
+            max_distance=60000.0,
+            depth_range=(-3500.0, 13000.0),
+            grid_spacing=500.0,
         )
         assert all(k.endswith(".00") for k in model.tables)
         kw = dict(projection=proj, depth_range=(-3500.0, 10000.0)) | SMALL | ABOVE
@@ -1014,7 +1068,11 @@ class TestCatalog:
         picks, channels, proj, t0, truth = _above_sea_level_tables()
         frame = pd.DataFrame({"depth": [0.0], "vp": [VP_M], "vs": [VS_M]})
         model = po.station_tables(
-            frame, channels, xdist=60000.0, depth_range=(top, 13000.0), delta=500.0
+            frame,
+            channels,
+            max_distance=60000.0,
+            depth_range=(top, 13000.0),
+            grid_spacing=500.0,
         )
         kw = dict(projection=proj, depth_range=(-3500.0, 10000.0)) | SMALL | ABOVE
         if top > -3500.0:
@@ -1044,7 +1102,7 @@ class TestCatalog:
         resolve = core_module.resolve_model
         monkeypatch.setattr(core_module, "resolve_model", spy)
         model = layered_model(depth=[-2000.0], vp=[VP_M], vs=[VS_M])
-        kw = dict(projection=proj, depth_range=(-2000.0, 9600.0), padding=0.0)
+        kw = dict(projection=proj, depth_range=(-2000.0, 9600.0), margin=0.0)
         po.associate(picks, channels, model, **kw, **SMALL, **ABOVE)
         z = np.array([9600.0])
         tt = built[0].travel_time(z * 0, z * 0, z, "P", 0.0, 0.0, -2000.0)
@@ -1139,7 +1197,7 @@ class TestCatalog:
         """Every corner of the volume is beyond the location cutoff; the
         overlap comes from points inside it."""
         model = po.TravelTimeModel.homogeneous(
-            6000.0, 3500.0, 1.0, location_cutoff_distance=20000.0
+            6000.0, 3500.0, 1.0, max_location_station_distance=20000.0
         )
         zero = np.zeros(1)
         lim = (-30000.0, 30000.0)
@@ -1195,7 +1253,7 @@ def _assoc(**kw):
     stations = grid_stations()
     return compat.OctoAssociator(
         velocity_model=compat.VelocityModel0D(VP, VS, 1.0),
-        **(limits(stations) | SMALL | kw),
+        **(limits(stations) | PYOCTO_SMALL | kw),
     )
 
 
@@ -1296,7 +1354,8 @@ class TestOctoAssociator:
             for k in ("xlim", "ylim", "time_before", "time_slicing")
         }
         settings |= {"depth_range": assoc.zlim, "min_interevent_time": -1.0}
-        settings |= {"n_picks": 1, "n_p_picks": 1, "n_s_picks": 0, "n_p_and_s_picks": 0}
+        settings |= {"min_picks": 1, "min_p_picks": 1}
+        settings |= {"min_s_picks": 0, "min_p_and_s_picks": 0}
         strict = picks.set_flags(allows_duplicate_labels=False)
         stations = stations.rename(columns={"z": "depth"})
         _, out = po.associate_tables(strict, stations, (VP_M, VS_M), **settings)
@@ -1347,7 +1406,7 @@ class TestOctoAssociator:
         limits_too = _assoc(
             **strict,
             second_pass_overwrites={"time_before": 50.0, "xlim": (-20.0, 100.0)}
-            | SMALL,
+            | PYOCTO_SMALL,
         )
         assert len(limits_too.associate(picks, stations)[0]) == len(truth)
         with pytest.raises(KeyError, match="overwrite"):
@@ -1481,23 +1540,18 @@ class TestOctoAssociator:
         part = assoc.inventory_to_df(ours.select(channel="BHZ"))
         assert part["id"].tolist() == ["XX.AAA.", "XX.BBB."]  # (AAA had none)
 
-    @pytest.mark.parametrize("form", ["dataset", "frame", "file", "pair"])
+    @pytest.mark.parametrize("form", ["model", "file", "pair"])
     def test_models_are_pyoctos(self, case, form, tmp_path):
         """seis's own models (in m) are refused: the associator is PyOcto's,
         in km, and takes PyOcto's model classes only (finding 23)."""
         stations, picks, _ = case
         model = layered_model(depth=[0.0], vp=[VP_M], vs=[VS_M])
-        if form == "frame":
-            model = model.to_dataframe().reset_index()[["depth", "vp", "vs"]]
-        elif form == "file":
-            path = tmp_path / "model.csv"
-            model.to_dataframe().reset_index()[["depth", "vp", "vs"]].to_csv(
-                path, index=False
-            )
-            model = path
+        if form == "file":
+            model.to_csv(tmp_path / "model.csv", index=False)
+            model = tmp_path / "model.csv"
         elif form == "pair":
             model = (VP, VS)
-        config = limits(stations) | SMALL
+        config = limits(stations) | PYOCTO_SMALL
         with pytest.raises(TypeError, match="PyOcto's model classes"):
             compat.OctoAssociator(velocity_model=model, **config).associate(
                 picks, stations
@@ -1525,7 +1579,7 @@ class TestOctoAssociator:
         events, _ = compat.OctoAssociator(
             velocity_model=model,
             second_pass_overwrites=unused,
-            **(limits(stations) | SMALL),
+            **(limits(stations) | PYOCTO_SMALL),
         ).associate(picks, stations)
         assert len(events) == len(truth)
 
@@ -1535,7 +1589,7 @@ class TestOctoAssociator:
         stations, picks, _ = case
         frame = pd.DataFrame({"depth": [0.0], "vp": [VP], "vs": [VS]})
         compat.VelocityModel1D.create_model(frame, 1.0, 200.0, 60.0, tmp_path / "t")
-        config = limits(stations, zlim=(-2.0, 40.0)) | SMALL
+        config = limits(stations, zlim=(-2.0, 40.0)) | PYOCTO_SMALL
         events, _ = compat.OctoAssociator(
             velocity_model=compat.VelocityModel1D(tmp_path / "t", 1.0), **config
         ).associate(picks, stations)
@@ -1612,8 +1666,8 @@ class TestOctoAssociator:
 def test_negative_counts_are_value_errors():
     """Unsigned settings refuse negative values with a ValueError (not an
     OverflowError), before the picks are read."""
-    with pytest.raises(ValueError, match="n_picks must not be negative"):
-        po.associate(pd.DataFrame(), None, (VP_M, VS_M), n_picks=-1)
+    with pytest.raises(ValueError, match="min_picks must not be negative"):
+        po.associate(pd.DataFrame(), None, (VP_M, VS_M), min_picks=-1)
 
 
 def test_event_ids_come_from_the_picks():

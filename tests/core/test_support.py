@@ -14,7 +14,6 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
 from _timing import best_times
 from obspy import UTCDateTime
 from obspy.core import event as ev
@@ -274,7 +273,7 @@ class TestRelative:
         assert (
             len(
                 relative.catalog_differential_times(
-                    cat, max_separation=1e6, min_links=100
+                    cat, max_separation=1e6, min_observations=100
                 )
             )
             == 0
@@ -300,14 +299,22 @@ class TestRelative:
             ({"max_separation": np.nan}, ValueError, "max_separation: must be"),
             ({"max_separation": "far"}, TypeError, "max_separation must be"),
             ({"max_separation": True}, TypeError, "max_separation must be"),
-            ({"min_links": 0}, ValueError, "min_links: must be at least 1"),
-            ({"min_links": 1.5}, TypeError, "min_links must be an integer"),
+            (
+                {"min_observations": 0},
+                ValueError,
+                "min_observations: must be at least 1",
+            ),
+            (
+                {"min_observations": 1.5},
+                TypeError,
+                "min_observations must be an integer",
+            ),
         ]
         for kw, error, match in bad:
             with pytest.raises(error, match=match):
                 relative.catalog_differential_times(one, **kw)
         ok = relative.catalog_differential_times(
-            cat, max_separation=np.float32(1e6), min_links=np.int64(1)
+            cat, max_separation=np.float32(1e6), min_observations=np.int64(1)
         )
         assert len(ok) == len(
             relative.catalog_differential_times(cat, max_separation=1e6)
@@ -394,14 +401,14 @@ class TestVelocity:
     def test_model(self):
         vp = np.array([5000.0, 6000.0])
         m = layered_model([0, 5000], vp, vp / 1.75, name="m")
-        assert isinstance(m, xr.Dataset) and m.attrs["name"] == "m"
-        assert m.sizes["depth"] == 2 and (m.vp / m.vs).values == pytest.approx(1.75)
-        assert all(m[n].dtype == np.float64 for n in ("depth", "vp", "vs"))
-        table = m.to_dataframe().reset_index()
-        assert list(table.columns) == ["depth", "vp", "vs"]
+        assert isinstance(m, pd.DataFrame) and m.attrs == {"name": "m"}
+        assert len(m) == 2 and (m.vp / m.vs).tolist() == pytest.approx([1.75] * 2)
+        assert list(m.columns) == ["depth", "vp", "vs"]
+        assert all(t == np.float64 for t in m.dtypes)
         # a table's columns make the same model
-        back = layered_model(table["depth"], table["vp"], table["vs"], name="m")
-        assert back.identical(m)
+        back = layered_model(m["depth"], m["vp"], m["vs"], name="m")
+        pd.testing.assert_frame_equal(back, m)
+        assert back.attrs == m.attrs
         depth, vel = layer_nodes(m, 10000.0, "S")
         assert depth.tolist() == [0, 5000, 5000, 10000]
         assert vel[0] == pytest.approx(5000 / 1.75)
@@ -425,28 +432,31 @@ class TestVelocity:
         assert velocity_at(m, 100.0, "p") == 5000.0
         assert velocity_at(m, 100.0, "s") == 2900.0
 
-    def test_float64_arrays_are_used_without_a_copy(self):
+    def test_a_checked_model_is_a_new_table(self):
         depth, vp = np.array([0.0, 4.0]), np.array([5.0, 6.0])
-        vs = vp / 1.7
-        m = layered_model(depth, vp, vs)
-        for got, given in ((m["vp"].values, vp), (m["vs"].values, vs)):
-            assert np.shares_memory(got, given) and not got.flags.writeable
-        assert velocity.check_layered_model(m) is m
-        # other dtypes and strides are converted, in a copy
-        ints = xr.Dataset(
-            {"vp": ("depth", [5, 6]), "vs": ("depth", [3, 4])}, coords={"depth": [0, 4]}
+        m = layered_model(depth, vp, vp / 1.7)
+        vp[0] = 1.0
+        assert m["vp"].tolist() == [5.0, 6.0]
+        got = velocity.check_layered_model(m)
+        got.loc[0, "vp"] = 5.5
+        assert m["vp"].tolist() == [5.0, 6.0] and got["vp"].tolist() == [5.5, 6.0]
+        # any table with the columns will do: other dtypes, order, rows and columns
+        ints = pd.DataFrame(
+            {"rock": ["a", "b"], "vs": [3, 4], "vp": [5, 6], "depth": [0, 4]},
+            index=[7, 3],
         )
         got = velocity.check_layered_model(ints)
-        assert got is not ints and all(
-            got[n].dtype == np.float64 for n in got.variables
-        )
-        assert got["vp"].values.tolist() == [5.0, 6.0] and ints["vp"].dtype == np.int64
-        strided = layered_model(
-            np.arange(6.0), np.arange(5.0, 11.0), np.arange(3.0, 9.0)
-        )
-        thin = strided.isel(depth=slice(None, None, 2))
-        assert not thin["vp"].values.flags.c_contiguous
-        assert velocity.check_layered_model(thin)["vp"].values.flags.c_contiguous
+        want = layered_model([0.0, 4.0], [5.0, 6.0], [3.0, 4.0])
+        pd.testing.assert_frame_equal(got, want)
+        assert list(ints.columns) == ["rock", "vs", "vp", "depth"]
+        # as are some of the rows of a model
+        thin = layered_model(np.arange(6.0), np.arange(5.0, 11), np.arange(3.0, 9))
+        got = velocity.check_layered_model(thin[::2])
+        assert got["depth"].tolist() == [0.0, 2.0, 4.0] and got.index.tolist() == [
+            0,
+            1,
+            2,
+        ]
 
     @pytest.mark.parametrize(
         "depth, vp, vs, match",
@@ -469,13 +479,11 @@ class TestVelocity:
         m = layered_model(
             [0.0, 4.0], [5.0, 6.0], [3.0, 3.5], density=density, qp=qp, qs=[100, 200]
         )
-        assert list(m) == ["vp", "vs", "density", "qp", "qs"]
-        assert m["qp"].values.tolist() == qp and m["qs"].dtype == np.float64
-        assert np.shares_memory(m["density"].values, density)
-        assert not m["density"].values.flags.writeable
-        assert velocity.check_layered_model(m) is m
+        assert list(m) == ["depth", "vp", "vs", "density", "qp", "qs"]
+        assert m["qp"].tolist() == qp and m["qs"].dtype == np.float64
+        pd.testing.assert_frame_equal(velocity.check_layered_model(m), m)
         only = layered_model([0.0, 4.0], [5.0, 6.0], [3.0, 3.5], density=density)
-        assert list(only) == ["vp", "vs", "density"]
+        assert list(only) == ["depth", "vp", "vs", "density"]
 
     @pytest.mark.parametrize(
         "columns, match",
@@ -495,54 +503,55 @@ class TestVelocity:
     def test_check_layered_model(self):
         check = velocity.check_layered_model
         m = layered_model([0.0, 4.0], [5.0, 6.0], [3.0, 3.5])
-        with pytest.raises(TypeError, match="1D velocity model is an xarray"):
-            check(m.to_dataframe())
-        with pytest.raises(ValueError, match="variables vp and vs"):
-            check(m.drop_vars("vs"))
-        with pytest.raises(ValueError, match="variables vp and vs"):
-            check(m.assign(rho=m.vp))
-        with pytest.raises(ValueError, match="single dim depth"):
-            check(m.expand_dims(x=[0.0]))
-        with pytest.raises(ValueError, match="single dim depth"):
-            check(m.assign(vp=5.0))
-        with pytest.raises(ValueError, match="depth coordinate"):
-            check(m.drop_vars("depth"))
+        for other in (m.to_xarray(), m["vp"], [5.0], None):
+            with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
+                check(other)
+        with pytest.raises(ValueError, match="columns depth, vp and vs, and may have"):
+            check(m.drop(columns="vs"))
+        with pytest.raises(ValueError, match=r"this table has \['top', 'vp', 'vs'\]"):
+            check(m.rename(columns={"depth": "top"}))
         with pytest.raises(ValueError, match="at least one layer"):
-            check(m.isel(depth=slice(0, 0)))
-        with pytest.raises(ValueError, match="vp must be real numbers, not <U1"):
-            check(m.assign(vp=("depth", ["a", "b"])))
-        with pytest.raises(ValueError, match="vs must be real numbers: "):
-            check(m.assign(vs=("depth", np.array([3.0, "x"], dtype=object))))
+            check(m[:0])
+        with pytest.raises(ValueError, match="vp must be real numbers, not"):
+            check(m.assign(vp=["a", "b"]))
+        with pytest.raises(ValueError, match="vs must be real numbers"):
+            check(m.assign(vs=np.array([3.0, "x"], dtype=object)))
+        with pytest.raises(ValueError, match="finite"):
+            check(m.assign(vs=[3.0, None]))
         with pytest.raises(ValueError, match="depth must be real numbers"):
             layered_model(np.array(["2020", "NaT"], "datetime64[ns]"), [5, 6], [3, 3])
         with pytest.raises(ValueError, match="vp must be real numbers"):
             layered_model([0.0], [5.0 + 1j], [3.0])
-        objects = check(m.assign(vs=("depth", np.array([3.0, 3.5], dtype=object))))
+        objects = check(m.assign(vs=np.array([3.0, 3.5], dtype=object)))
         assert objects["vs"].dtype == np.float64
-        # converted variables keep their attrs, the rest their buffers
-        given = m.assign(vs=m.vs.astype(np.float32).assign_attrs(units="km/s"))
-        got = check(given)
-        assert got["vs"].dtype == np.float64 and got["vs"].attrs == {"units": "km/s"}
-        assert got["vp"].values is given["vp"].values
-        assert got["depth"].values.ctypes.data == m["depth"].values.ctypes.data
         # a model without a name gets the default
-        unnamed = m.copy()
-        unnamed.attrs = {}
-        assert check(unnamed).attrs["name"] == "seis" and unnamed.attrs == {}
+        unnamed = pd.DataFrame(dict(m))
+        assert check(unnamed).attrs == {"name": "seis"} and unnamed.attrs == {}
+
+    def test_a_taup_profile_is_no_layered_model(self):
+        """Its velocities are linear between the rows."""
+        profile = pd.DataFrame(
+            {"depth": [0.0, 4.0], "vp": [5.0, 6.0], "vs": [3.0, 3.5]}
+        ).assign(discontinuity="")
+        for check in (velocity.check_layered_model, velocity.check_velocity_model):
+            with pytest.raises(ValueError, match=r"TauP profile.*from_profile\(\)"):
+                check(profile)
 
     def test_check_velocity_model(self):
         m = layered_model([0.0, 4.0], [5.0, 6.0], [3.0, 3.5])
-        assert velocity.check_velocity_model(m) is m
+        pd.testing.assert_frame_equal(velocity.check_velocity_model(m), m)
         grid = velocity.layered_to_grid(
             m, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
         )
         assert velocity.check_velocity_model(grid, cubic=True) is grid
         assert velocity.is_layered(m) and not velocity.is_layered(grid)
-        assert not velocity.is_layered(m.to_dataframe())
-        with pytest.raises(TypeError, match=r"1D .* or 3D"):
-            velocity.check_velocity_model((5.0, 3.0))
+        old = m.set_index("depth").to_xarray()
+        assert not velocity.is_layered(old)
+        for other in ((5.0, 3.0), old):  # a 1D model was a Dataset once
+            with pytest.raises(TypeError, match=r"layered_model\(\).*3D"):
+                velocity.check_velocity_model(other)
         with pytest.raises(ValueError, match="projection"):
-            velocity.check_velocity_model(m.expand_dims(x=[0.0]))
+            velocity.check_velocity_model(old.expand_dims(x=[0.0]))
 
     def test_require_1d(self):
         m = layered_model([0.0], [5.0], [3.0])

@@ -22,7 +22,8 @@ from shared import requires_reference, rotation
 
 from seis.core import to_obspy
 from seis.core._params import Defaults
-from seis.examples import double_couple_tensor, make_synthetic
+from seis.examples import make_synthetic
+from seis.source import double_couple_tensor
 from seis.source.hash import DEFAULTS, focal_mechanisms, focal_mechanisms_arrays
 from seis.source.hash import io as hio
 from seis.test.reference.hash import focal_mechanisms as reference
@@ -103,7 +104,7 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
         grid_spacing=4.0,
         n_trials=9,
         bad_fraction=0.2,
-        max_distance=110000.0,
+        max_station_distance=110000.0,
         cutoff_angle=40.0,
         min_multiple_probability=0.2,
         sp_noise=0.4,
@@ -123,7 +124,7 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
     for arrival in cat[0].preferred_origin().arrivals:
         arrival.takeoff_angle_errors.uncertainty = None
     reference(cat)
-    # max_distance in HASH's km
+    # max_station_distance in HASH's km
     assert seen["control"] == "7 80 50 4.0 9 500 0.2 110.0 40.0 0.2"
     assert (seen["sp_noise"], seen["azimuth_uncertainty"]) == (0.4, 3.0)
     assert seen["depth_uncertainty"] == 2500.0
@@ -146,7 +147,7 @@ def test_single_trial_matches(dataset, mode):
     if mode != "rays":
         kw.update(stations=dataset.inventory, velocity_models=dataset.model)
     if mode == "sp_ratios":
-        kw.update(sp_ratios=sp_ratios(dataset, double_couple_tensor(*MECHANISM)))
+        kw.update(sp_ratios=sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0)))
     ref, new = run_both(dataset, **kw)
     assert sum(r is not None for r in ref) >= 20
     rot = []
@@ -280,7 +281,7 @@ def test_example1_from_the_files():
         n_trials=30,
         max_output=300,
         bad_fraction=0.1,
-        max_distance=120000.0,
+        max_station_distance=120000.0,
         cutoff_angle=45,
         min_multiple_probability=0.25,
         legacy_hash_v12=True,

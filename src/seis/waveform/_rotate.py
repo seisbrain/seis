@@ -360,7 +360,7 @@ def _check_free(
     same = np.array([k for k in kept if lanes.ids[k] in codes], dtype=np.int64)
     for k in same[_overlap(lanes, same, group)]:
         raise ValueError(
-            f"stream: it has {lanes.ids[k]} beside {codes[lanes.ids[k]]}, which "
+            f"waveforms: it has {lanes.ids[k]} beside {codes[lanes.ids[k]]}, which "
             "would become it: select the components to rotate"
         )
 
@@ -372,6 +372,6 @@ def _check_units(lanes: _lanes.Lanes, group: list[int]) -> None:
         one = next(iter(stated))
         if not _bindings.same_units(units, stated[one]):
             raise ValueError(
-                f"stream: {lanes.ids[one]} is in {stated[one]} and {lanes.ids[k]} in "
-                f"{units}: rotate components of the same units"
+                f"waveforms: {lanes.ids[one]} is in {stated[one]} and {lanes.ids[k]} "
+                f"in {units}: rotate components of the same units"
             )

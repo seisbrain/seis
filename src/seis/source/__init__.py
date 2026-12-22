@@ -11,7 +11,8 @@ motion (`peak_ground_motion()`, `horizontal_peaks()`), and local
 magnitudes from Wood-Anderson amplitudes (`wood_anderson()`,
 `local_magnitudes()`), flat-topped (clipped) records
 (`clipped_traces()`), the Kagan angle between focal mechanisms
-(`kagan_angle()`) and the decomposition of moment tensors
+(`kagan_angle()`), the moment tensor of a double couple
+(`double_couple_tensor()`) and the decomposition of moment tensors
 (`decompose_moment_tensor()`). The spectral method follows SourceSpec (Satriano,
 2025). Every quantity is in SI base units.
 
@@ -36,6 +37,7 @@ if TYPE_CHECKING:  # the lazy names below, for type checkers
         averaged_fits,
         clipped_traces,
         decompose_moment_tensor,
+        double_couple_tensor,
         energy_magnitude,
         fit_spectra,
         fit_spectra_arrays,
@@ -69,6 +71,7 @@ __all__ = [
     "averaged_fits",
     "clipped_traces",
     "decompose_moment_tensor",
+    "double_couple_tensor",
     "energy_magnitude",
     "fit_spectra",
     "fit_spectra_arrays",

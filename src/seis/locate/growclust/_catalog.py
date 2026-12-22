@@ -12,7 +12,6 @@ import os
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis.core import tables as T
 from seis.core._params import reject_unknown
@@ -115,13 +114,13 @@ def _origin_rows(table: pd.DataFrame) -> pd.DataFrame:
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: xr.Dataset | str | os.PathLike | None = None,
+    velocity_model: pd.DataFrame | str | os.PathLike | None = None,
     *,
     differential_times: pd.DataFrame,
     grids=None,
     projection=None,
     min_cc: float | None = None,
-    max_station_distance: float | None = None,
+    max_pair_station_distance: float | None = None,
     max_rms: float | None = None,
     min_pair_cc: float | None = None,
     min_cc_keep: float | None = None,
@@ -129,12 +128,12 @@ def relocate(
     p_only: bool | None = None,
     n_bootstrap: int | None = None,
     min_ray_parameter: float | None = None,
-    tt_dep0: float | None = None,
-    tt_dep1: float | None = None,
-    tt_ddep: float | None = None,
-    tt_del0: float | None = None,
-    tt_del1: float | None = None,
-    tt_ddel: float | None = None,
+    min_depth: float | None = None,
+    max_depth: float | None = None,
+    depth_spacing: float | None = None,
+    min_distance: float | None = None,
+    max_distance: float | None = None,
+    distance_spacing: float | None = None,
     distmax: float | None = None,
     distmax2: float | None = None,
     nclustshiftmin: int | None = None,
@@ -142,12 +141,12 @@ def relocate(
     vshiftmax: float | None = None,
     rmedmax: float | None = None,
     boxwid: float | None = None,
-    nit: int | None = None,
+    n_iterations: int | None = None,
     norm: int | None = None,
     tdifmax: float | None = None,
     seed: int | None = None,
     samp_type: int | None = None,
-    vpvs_factor: float | None = None,
+    vp_vs_ratio: float | None = None,
     maxlink: int | None = None,
     nbeststa: int | None = None,
     torgdifmax: float | None = None,
@@ -170,7 +169,7 @@ def relocate(
     stations : Inventory or pandas.DataFrame
         An Inventory (seis's or ObsPy's), or a station or channel table
         (elevations in m).
-    velocity_model : xarray.Dataset, str or PathLike, optional
+    velocity_model : pandas.DataFrame, str or PathLike, optional
         1D model (`seis.core.velocity.layered_model()`, depths in m
         below sea level), or the path of a 1D model file, read with
         `seis.io.as_velocity_model()`; give this or ``grids``. A 3D
@@ -188,7 +187,7 @@ def relocate(
         to theirs).
     min_cc : float, default 0.6
         Smallest correlation of a "good" observation (``rmin``).
-    max_station_distance : float, default 80000.0
+    max_pair_station_distance : float, default 80000.0
         Largest station distance (m) of a good observation (``delmax``).
     max_rms : float, default 0.2
         Largest RMS residual (s) of a cluster merge (``rmsmax``).
@@ -204,12 +203,12 @@ def relocate(
         Number of bootstrap resamples for uncertainties (0: none; ``nboot``).
     min_ray_parameter : float, default 0.0
         Smallest P ray parameter (s/m) of a velocity model's tables.
-    tt_dep0, tt_dep1, tt_ddep : float, optional
+    min_depth, max_depth, depth_spacing : float, optional
         Depths of the travel-time tables of a 1D velocity model (m below
         the datum): first, last and spacing, which is also the velocity
         model's interpolation step. None: `seis.locate.growclust.table_grid()`'s
         (0, 1.5 x the deepest event + 10000 m, at least 500 m).
-    tt_del0, tt_del1, tt_ddel : float, optional
+    min_distance, max_distance, distance_spacing : float, optional
         Distances of the travel-time tables (m): first, last and spacing.
         None: `seis.locate.growclust.table_grid()`'s (0, the farthest station
         + 20000 m, at least 1000 m).
@@ -227,7 +226,7 @@ def relocate(
         Largest median absolute residual (s) of a merge.
     boxwid : float, default 3000.0
         Initial width (m) of the shrinking search box.
-    nit : int, default 15
+    n_iterations : int, default 15
         Number of shrinking-box iterations.
     norm : int, default 1
         Misfit norm: 1 = L1, 2 = L2, 3 = robust L2 (``irelonorm``).
@@ -237,7 +236,7 @@ def relocate(
         Seed of the bootstrap's random streams (``iseed``).
     samp_type : int, default 2
         Resampling: 1 = within each event pair, 2 = all differential times.
-    vpvs_factor : float, default 1.732
+    vp_vs_ratio : float, default 1.732
         Vp/Vs of the S ray-parameter cut, or of a station's missing grid.
     maxlink : int, default 12
         GrowClust3D: largest number of event pairs linking two clusters.

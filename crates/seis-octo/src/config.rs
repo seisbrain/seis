@@ -166,7 +166,7 @@ impl Config {
             }
         }
         if self.n_picks == 0 {
-            return err("n_picks must be at least 1".into());
+            return err("min_picks must be at least 1".into());
         }
         if self.refinement_iterations == 0 {
             return err("refinement_iterations must be at least 1".into());

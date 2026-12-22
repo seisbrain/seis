@@ -8,8 +8,8 @@ Two layers:
   `read_stations()` (a channel table), `read_events()`
   (`seis.core.EventTables`, whose ``picks`` is the picks table),
   `read_differential_times()` (the differential time table),
-  `read_velocity_model()` (an `xarray.Dataset`, a 1D or a 3D
-  model) and `read_grid()` (an
+  `read_velocity_model()` (a table of layers for a 1D model, an
+  `xarray.Dataset` for a 3D one) and `read_grid()` (an
   `xarray.DataArray` or Dataset), with a ``write_<kind>`` for each.
   Inventories are read by ``seis.read_inventory``. Green's-function
   stores (`seis.greens.Store`) are zarr stores: `read_greens()` and
@@ -21,7 +21,7 @@ Two layers:
 
 `formats()` lists the formats; `detect_format()` names the format
 of a file. A function's return type never depends on a keyword: where a
-kind has two types (grids), the file decides.
+kind has two types (velocity models, grids), the file decides.
 
 Sources. A reader's ``source`` is a path (``str`` or `os.PathLike`;
 a ``str`` is always a path), ``bytes``, or a binary or text file object;
@@ -51,7 +51,7 @@ UTF-8 bytes with ``\\n`` line endings on every platform. Writers return
 None. ``format=`` defaults to the format the extension names.
 
 Programs. Every program's ``velocity_model`` takes a path as well as a
-Dataset, read by `as_velocity_model()` (with
+model, read by `as_velocity_model()` (with
 `read_velocity_model()`, its formats detected as above, without
 options: a model that needs one, such as a CRH file's Vp/Vs, is read
 with `read_velocity_model()` first). The program formats of velocity

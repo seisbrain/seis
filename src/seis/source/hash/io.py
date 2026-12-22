@@ -44,7 +44,7 @@ Kinds (`seis.io.formats()`): `seis.io.read_events()` reads the phase files
 picks and rays, `seis.io.read_stations()` the station files
 (``hash.stations``, ``hash.stations_5char``) as channel tables and
 `seis.io.read_velocity_model()` a velocity file (``hash.velocity``, with
-``vp_vs=``) as a 1D model, each recognized by its content. The amplitude,
+``vp_vs_ratio=``) as a 1D model, each recognized by its content. The amplitude,
 correction and reversal files are no kind of their own and are read only
 here.
 """
@@ -53,7 +53,6 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from seis._seis import common as _common
 from seis._seis import hash as _hash
@@ -456,7 +455,7 @@ def read_velocity(path=None, *, text=None) -> pd.DataFrame:
         interpolates (an interface is two points at one depth).
         ``seis.source.hash.TakeoffTable(df.depth.values, df.vp.values)``
         tabulates the takeoff angles HASH computes from it;
-        `seis.io.read_velocity_model()` (``vp_vs=``) gives a 1D model
+        `seis.io.read_velocity_model()` (``vp_vs_ratio=``) gives a 1D model
         of constant layers.
 
     Raises
@@ -589,17 +588,19 @@ def _layers(depth: np.ndarray, vp: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return tops, vps
 
 
-def _read_velocity(src: Source, kind: str, vp_vs=None) -> xr.Dataset:
-    if vp_vs is None:
+def _read_velocity(src: Source, kind: str, vp_vs_ratio=None) -> pd.DataFrame:
+    if vp_vs_ratio is None:
         raise ValueError(
             f"{src.name}: a HASH velocity file holds P velocities only; give "
-            "vp_vs= (S = P / vp_vs) to seis.io.read_velocity_model"
+            "vp_vs_ratio= (S = P / vp_vs_ratio) to seis.io.read_velocity_model"
         )
     d = _parse(_hash.parse_velocity, src)
     try:
-        ratio = float(vp_vs)
+        ratio = float(vp_vs_ratio)
     except (TypeError, ValueError):
-        raise ValueError(f"{src.name}: vp_vs must be a number, got {vp_vs!r}") from None
+        raise ValueError(
+            f"{src.name}: vp_vs_ratio must be a number, got {vp_vs_ratio!r}"
+        ) from None
     try:
         tops, vp = _layers(d["depth"], d["vp"])
         return layered_model(tops, vp, vp / ratio, name="hash")
@@ -740,11 +741,11 @@ _FORMATS = (
         name="hash.velocity",
         module="seis.source.hash.io",
         description="HASH velocity profile, depth and P velocity (vz.socal; "
-        "needs vp_vs=)",
+        "needs vp_vs_ratio=)",
         reads=("velocity_model",),
         writes=(),
         read=_read_velocity,
         sniff=_sniff_velocity,
-        read_options=("vp_vs",),
+        read_options=("vp_vs_ratio",),
     ),
 )

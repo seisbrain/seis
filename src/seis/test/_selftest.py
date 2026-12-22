@@ -344,10 +344,10 @@ def _check_io(data: _Data) -> str:
             sio.read_stations(d / "stations.csv").equals(stations),
             "CSV stations changed",
         )
-        sio.write_velocity_model(ex.model, d / "model.nc")
+        sio.write_velocity_model(ex.model, d / "model.csv")
         _expect(
-            sio.read_velocity_model(d / "model.nc").equals(ex.model),
-            "NetCDF velocity model changed",
+            sio.read_velocity_model(d / "model.csv").equals(ex.model),
+            "CSV velocity model changed",
         )
         dt = ex.differential_times
         sio.write_differential_times(dt, d / "dt.parquet")
@@ -362,7 +362,7 @@ def _check_io(data: _Data) -> str:
     _expect(len(after) == len(before), f"{len(after)} of {len(before)} picks read")
     error = (after.loc[before.index] - before).abs().max()
     _expect(error <= pd.Timedelta("1us"), f"QuakeML pick times moved by {error}")
-    return "stations (StationXML, CSV), model (NetCDF), dt (Parquet), QuakeML"
+    return "stations (StationXML, CSV), model (CSV), dt (Parquet), QuakeML"
 
 
 def _check_classic(data: _Data) -> str:
@@ -638,7 +638,7 @@ def _check_isola(data: _Data) -> str:
     import pandas as pd
 
     import seis.source.isola as isola
-    from seis import core, examples, greens, source
+    from seis import core, greens, source
     from seis.greens import hspec96
 
     model = pd.DataFrame(
@@ -671,7 +671,7 @@ def _check_isola(data: _Data) -> str:
     )
     event = {"event_id": ["event"], "time": ["2024-01-01"], "depth": [8000.0]}
     event |= {"latitude": [0.0], "longitude": [0.0]}
-    truth = 1e15 * examples.double_couple_tensor(30.0, 60.0, 90.0)
+    truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
     spool = greens.seismograms(store, src, stations, quantity="velocity")
     out = isola.moment_tensors(
@@ -833,7 +833,7 @@ def _check_catalog(data: _Data) -> str:
         }
     )
     errors = {"horizontal_uncertainty": 5.0, "depth_uncertainty": 5.0}
-    planes = catalog.event_planes({"events": fault}, 150.0, n_samples=100, **errors)
+    planes = catalog.event_planes({"events": fault}, 150.0, n_trials=100, **errors)
     dip = planes["dip"].median()
     _expect(abs(dip - 45.0) < 1.0, f"a fault with a dip of {dip:.1f}, not 45")
     b_values = f"b {b:.3f} and {plus:.3f} (truth 1)"

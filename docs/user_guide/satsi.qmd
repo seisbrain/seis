@@ -104,7 +104,7 @@ plt.show()
 | Option | Default | Meaning |
 |---|---|---|
 | `fault_plane_probability` | 0.5 | The probability that the preferred nodal plane is the fault; 1 if the faults are known. |
-| `n_iterations` | 0 | Updates of these probabilities ([below](#fault-planes)). |
+| `max_iterations` | 0 | Updates of these probabilities ([below](#fault-planes)). |
 | `n_bootstrap` | 1000 | Bootstrap samples; 0 gives no uncertainties. |
 | `confidence_level` | 95 | Percentage of the samples that the uncertainties hold. |
 | `seed` | 0 | Random seed. |
@@ -126,16 +126,16 @@ out["samples"]["phi"].std().round(2)
 ## Check what the mechanisms constrain {#check}
 
 - **Alike mechanisms.** Earthquakes on one fault slip alike, and many stresses explain them. The bootstrap cannot show this: it gives a small uncertainty around a wrong answer. `condition_number` does: near 1, the mechanisms constrain every part of the stress; above 2.8, they are too alike or too few, and an `IllConditionedWarning` says so. Faults of only one or two directions are risky below 2.8 too ([numbers](../about/satsi.qmd#alike-mechanisms)). More events of the same kind do not help; events on other faults do.
-- **`phi`.** The method takes the shear stress to be equal on all faults. This draws `phi` toward 0.5, by up to 0.1, which `phi_uncertainty` does not include. Where all faults are close to failure and their planes are not known, `phi` can come out 0.3 too large; `n_iterations` helps ([numbers](../about/satsi.qmd#how-well-it-recovers-a-known-stress)).
+- **`phi`.** The method takes the shear stress to be equal on all faults. This draws `phi` toward 0.5, by up to 0.1, which `phi_uncertainty` does not include. Where all faults are close to failure and their planes are not known, `phi` can come out 0.3 too large; `max_iterations` helps ([numbers](../about/satsi.qmd#how-well-it-recovers-a-known-stress)).
 - **Equal stresses.** Where S1 and S2 are nearly equal (`phi` near 1), or S2 and S3 (`phi` near 0), the two axes turn freely about the third, and their uncertainties are large.
 - **A large misfit.** Where either plane may be the fault, mechanisms with errors of 10° give a `misfit_angle` of about 28° (21° if the faults are known). A much larger one can mean that the group holds more than one stress: split it by place or time and compare.
 
 ## Let the stress choose the fault planes {#fault-planes}
 
-Faults that are close to failure in the stress slip more easily. With `n_iterations`, each round makes the nodal plane that is closer to failure more probable, then finds the stress again [@vavrycuk2014]:
+Faults that are close to failure in the stress slip more easily. With `max_iterations`, each round makes the nodal plane that is closer to failure more probable, then finds the stress again [@vavrycuk2014]:
 
 ```{python}
-stress, planes = satsi.stress_tensor(catalog, n_iterations=10)
+stress, planes = satsi.stress_tensor(catalog, max_iterations=10)
 planes.head().round(2)
 ```
 

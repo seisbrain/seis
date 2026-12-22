@@ -59,7 +59,7 @@ arrays = nll.locate_arrays(
     grids,
     ((41, 41, 21), (-20000.0, -20000.0, 0.0), (1000.0, 1000.0, 1000.0)),  # shape, origin, spacing (m)
     projection=grid.projection_of(next(iter(grids.values()))),
-    stream=tables.stream_ids(event_tables),  # the random streams locate uses
+    random_stream=tables.stream_ids(event_tables),  # the random streams locate uses
     keep_scatter=True,
 )
 samples = arrays["scatter"]  # east, north, depth (m) in the grids' projection
@@ -231,7 +231,7 @@ shutil.copy("stations.in", "project/run/stations.in")
 shutil.copy("picks.obs", "project/obs/picks.obs")
 layer_lines = "".join(  # the control file's km and km/s
     f"LAYER {z / 1000} {vp / 1000} 0.0 {vs / 1000} 0.0 2.7 0.0\n"
-    for z, vp, vs in zip(ex.model.depth.values, ex.model.vp.values, ex.model.vs.values)
+    for z, vp, vs in zip(ex.model.depth, ex.model.vp, ex.model.vs)
 )
 text = Path("nlloc.in").read_text()
 text = text.replace("INCLUDE stations.in", "INCLUDE run/stations.in")

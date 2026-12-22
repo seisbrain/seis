@@ -3,7 +3,7 @@
 //! Inputs are borrowed numpy arrays (any strides that are whole multiples
 //! of the item size); outputs are Rust vectors moved into numpy, and the
 //! travel-time tables are lent to numpy from the table object. Algorithm
-//! parameters are keyword arguments (``**params``) named as the fields of
+//! parameters are keyword arguments (``**params``): the fields of
 //! ``seis_growclust::Config`` (and ``GrowClust3DOptions`` for
 //! ``relocate_3d``); a parameter that is omitted or None takes the Rust
 //! default, and ``check_params`` checks them without data. Invalid input,
@@ -72,18 +72,21 @@ impl Setting for PerMetre {
     }
 }
 
-// The parameters, named as the fields of `Config`, lengths in m and
-// `rayparam_min` in s/m. `norm`, `samp_type`, `vzmodel_type` and
+// The parameters, the relocation's named as the fields of `Config` and the
+// tables' as in the rest of seis, lengths in m and `min_ray_parameter` in
+// s/m. `norm`, `samp_type`, `vzmodel_type` and
 // `tdif_fmt` take the original's integer codes; `datum` is the elevation
 // of the model top: ``"zero"`` (the default), ``"stations"`` (the mean
 // elevation of the stations that the differential times use) or a value
 // in m; event depths stay below elevation 0.
 settings! { Config {
-    vpvs_factor, rayparam_min as PerMetre, tt_dep0 as Metres, tt_dep1 as Metres,
-    tt_ddep as Metres, tt_del0 as Metres, tt_del1 as Metres, tt_ddel as Metres, rmin,
+    "vp_vs_ratio" => vpvs_factor, "min_ray_parameter" => rayparam_min as PerMetre,
+    "min_depth" => tt_dep0 as Metres, "max_depth" => tt_dep1 as Metres,
+    "depth_spacing" => tt_ddep as Metres, "min_distance" => tt_del0 as Metres,
+    "max_distance" => tt_del1 as Metres, "distance_spacing" => tt_ddel as Metres, rmin,
     delmax as Metres, rmsmax, rpsavgmin, rmincut, distmax as Metres, distmax2 as Metres,
     hshiftmax as Metres, vshiftmax as Metres, rmedmax, boxwid as Metres, tdifmax, ngoodmin,
-    nboot, nbranch_min, nclustshiftmin, nit, norm, samp_type, vzmodel_type, tdif_fmt, p_only,
+    nboot, nbranch_min, nclustshiftmin, "n_iterations" => nit, norm, samp_type, vzmodel_type, tdif_fmt, p_only,
     seed, datum,
 } }
 
@@ -186,11 +189,11 @@ fn check_params(three_d: bool, params: Option<&Bound<'_, PyDict>>) -> PyResult<(
 /// Travel-time tables of a layered model (GrowClust VZFILLIN and DEPTABLE).
 ///
 /// ``depth`` (m below the model top, or radius with ``vzmodel_type=2``),
-/// ``vp`` and ``vs`` (m/s, 0 to use ``vp / vpvs_factor``) are points of
+/// ``vp`` and ``vs`` (m/s, 0 to use ``vp / vp_vs_ratio``) are points of
 /// the model. The grid and ray-parameter cut come from the keyword
-/// parameters (``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``,
-/// ``tt_del1``, ``tt_ddel`` in m, ``rayparam_min`` in s/m,
-/// ``vpvs_factor``, ``vzmodel_type``); other parameters are accepted and
+/// parameters (``min_depth``, ``max_depth``, ``depth_spacing``,
+/// ``min_distance``, ``max_distance``, ``distance_spacing`` in m,
+/// ``min_ray_parameter`` in s/m, ``vp_vs_ratio``, ``vzmodel_type``); other parameters are accepted and
 /// ignored. ``grid`` gives the six grid parameters the tables were built
 /// with.
 #[pyclass(frozen, name = "TravelTimeTables", module = "seis._seis.growclust")]
@@ -219,14 +222,19 @@ impl TableAxes {
     }
 }
 
-/// The grid parameters of a table build (``tt_dep0`` ... ``tt_ddel``, km
+/// The grid parameters of a table build (GrowClust's TT_DEP0 to TT_DDEL, km
 /// as the crate holds them), in the order of [`TableGrid::NAMES`].
 #[derive(Clone, Copy)]
 struct TableGrid([f64; 6]);
 
 impl TableGrid {
     const NAMES: [&'static str; 6] = [
-        "tt_dep0", "tt_dep1", "tt_ddep", "tt_del0", "tt_del1", "tt_ddel",
+        "min_depth",
+        "max_depth",
+        "depth_spacing",
+        "min_distance",
+        "max_distance",
+        "distance_spacing",
     ];
 
     fn of(c: &Config) -> Self {
@@ -313,8 +321,8 @@ impl PyTables {
     }
 
     /// The grid parameters the tables were built with: a dict of
-    /// ``tt_dep0``, ``tt_dep1``, ``tt_ddep``, ``tt_del0``, ``tt_del1`` and
-    /// ``tt_ddel`` (m), as given (``depth`` and ``distance`` are the nodes).
+    /// ``min_depth``, ``max_depth``, ``depth_spacing``, ``min_distance``,
+    /// ``max_distance`` and ``distance_spacing`` (m), as given (``depth`` and ``distance`` are the nodes).
     #[getter]
     fn grid<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let d = PyDict::new(py);

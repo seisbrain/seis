@@ -10,7 +10,6 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from obspy import Catalog, Inventory, UTCDateTime
 from obspy.core.event import OriginUncertainty, QuantityError
 
@@ -36,7 +35,7 @@ PROGRAM = "growclust"
 #: None are not written, so the values compiled into grow_params.f90 apply.
 DEFAULTS = {
     "min_cc": 0.6,
-    "max_station_distance": 80000.0,
+    "max_pair_station_distance": 80000.0,
     "max_rms": 0.2,
     "min_pair_cc": 0.0,
     "min_cc_keep": 0.0,
@@ -55,7 +54,7 @@ NAMELIST = {
     "vshiftmax": "vshiftmax",
     "rmedmax": "rmedmax",
     "boxwid": "boxwid",
-    "nit": "nit",
+    "n_iterations": "nit",
     "norm": "irelonorm",
     "tdifmax": "tdifmax",
     "seed": "iseed",
@@ -182,7 +181,7 @@ def _max_distance_km(events, coords) -> float:
     return best
 
 
-def datum_model(velocity_model: xr.Dataset, datum_km: float) -> xr.Dataset:
+def datum_model(velocity_model: pd.DataFrame, datum_km: float) -> pd.DataFrame:
     """
     The part of a layered model (depths km below sea level) below the datum
     (km above sea level), starting at it: the layer the datum lies in
@@ -207,7 +206,7 @@ def write_inputs(
     catalog: Catalog,
     stations: Inventory | pd.DataFrame,
     differential_times: pd.DataFrame,
-    velocity_model: xr.Dataset,
+    velocity_model: pd.DataFrame,
 ) -> tuple[dict[str, int], float, float]:
     """
     Write the event list, station list, cross-correlation data and velocity
@@ -351,7 +350,7 @@ def control_file(
     max_distance: float,
     *,
     min_cc: float,
-    max_station_distance: float,
+    max_pair_station_distance: float,
     max_rms: float,
     min_pair_cc: float,
     min_cc_keep: float,
@@ -363,7 +362,7 @@ def control_file(
 ) -> str:
     """Return the GrowClust control (.inp) file: ``max_depth`` and
     ``max_distance`` in km (as `write_inputs()` returns them),
-    ``max_station_distance`` in m and ``min_ray_parameter`` in s/m (seis's
+    ``max_pair_station_distance`` in m and ``min_ray_parameter`` in s/m (seis's
     units), written in GrowClust's km and s/km."""
     dep1 = math.ceil(max_depth * 1.5 + 10.0)
     ddep = max(0.5, math.ceil(dep1 / (MAX_DEPTH_NODES - 1) * 10) / 10)
@@ -384,7 +383,7 @@ def control_file(
         f"{vp_vs} {min_ray_parameter * 1000.0}",
         f"0.0 {dep1} {ddep}",
         f"0.0 {del1} {ddel}",
-        f"{min_cc} {max_station_distance / 1000.0} {max_rms}",
+        f"{min_cc} {max_pair_station_distance / 1000.0} {max_rms}",
         f"{min_pair_cc} {min_cc_keep} {min_good} {1 if p_only else 0}",
         f"{n_bootstrap} 1",
         "out.growclust_cat",
@@ -398,11 +397,11 @@ def control_file(
 def relocate(
     catalog: Catalog,
     stations: Inventory | pd.DataFrame,
-    velocity_model: xr.Dataset,
+    velocity_model: pd.DataFrame,
     *,
     differential_times: pd.DataFrame,
     min_cc: float | None = None,
-    max_station_distance: float | None = None,
+    max_pair_station_distance: float | None = None,
     max_rms: float | None = None,
     min_pair_cc: float | None = None,
     min_cc_keep: float | None = None,
@@ -417,7 +416,7 @@ def relocate(
     vshiftmax: float | None = None,
     rmedmax: float | None = None,
     boxwid: float | None = None,
-    nit: int | None = None,
+    n_iterations: int | None = None,
     norm: int | None = None,
     tdifmax: float | None = None,
     seed: int | None = None,
@@ -455,7 +454,7 @@ def relocate(
         dt; NaN none). Unlike the rewrite, no ``cc`` value is refused: the
         original reads what it is given. See
         `seis.locate.catalog_differential_times()`.
-    min_cc, max_station_distance, max_rms
+    min_cc, max_pair_station_distance, max_rms
         rmin, delmax and rmsmax of GrowClust: the correlation and station
         distance (m) used for event-pair similarity, and the maximum RMS
         residual allowed for a cluster merge.
@@ -467,10 +466,10 @@ def relocate(
         Minimum P ray parameter (s/m) for the travel-time tables, to avoid
         predicting head waves (rayparam_min; negative selects 1/7.5 s/km).
     distmax, distmax2, nclustshiftmin, hshiftmax, vshiftmax, rmedmax, boxwid, ...
-        ``nit``, ``norm``, ``tdifmax``, ``seed`` and ``samp_type`` too:
+        ``n_iterations``, ``norm``, ``tdifmax``, ``seed`` and ``samp_type`` too:
         The algorithm parameters compiled into grow_params.f90 (``norm`` is
-        irelonorm, ``seed`` iseed), written to a namelist when given;
-        lengths in m, written in km.
+        irelonorm, ``seed`` iseed, ``n_iterations`` nit), written to a namelist when
+        given; lengths in m, written in km.
     workdir
         Directory in which to keep the run files; a temporary one is used
         and deleted when None.

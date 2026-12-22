@@ -426,7 +426,7 @@ pub(crate) fn check_table_extent(
     if max_dist > del_max {
         return Err(GrowClustError::Inconsistent(format!(
             "station distance {} m exceeds the travel-time table's last distance {} m: \
-             extend tt_del1",
+             extend max_distance",
             in_m(max_dist),
             in_m(del_max)
         )));
@@ -435,7 +435,7 @@ pub(crate) fn check_table_extent(
     if max_dep > dep_max {
         return Err(GrowClustError::Inconsistent(format!(
             "event depth {} m (below the datum) exceeds the travel-time table's last depth \
-             {} m: extend tt_dep1",
+             {} m: extend max_depth",
             in_m(max_dep),
             in_m(dep_max)
         )));
@@ -988,7 +988,7 @@ pub(crate) mod tests {
                     assert_eq!(
                         e.to_string(),
                         "position outside the travel-time table (distance 8499.144 m, depth \
-                         21150 m below the datum); extend tt_del1 or tt_dep1"
+                         21150 m below the datum); extend max_distance or max_depth"
                     );
                 }
             }
@@ -1240,7 +1240,7 @@ pub(crate) mod tests {
         assert_eq!(
             message(d.run(&setup(&datum), &datum)),
             "inconsistent input: event depth 7150 m (below the datum) exceeds the travel-time \
-             table's last depth 7000 m: extend tt_dep1"
+             table's last depth 7000 m: extend max_depth"
         );
         // station beyond the table
         let small = Config {
@@ -1250,7 +1250,7 @@ pub(crate) mod tests {
         assert_eq!(
             message(d.run(&setup(&small), &small)),
             "inconsistent input: station distance 37796.859 m exceeds the travel-time table's \
-             last distance 20000 m: extend tt_del1"
+             last distance 20000 m: extend max_distance"
         );
         // event below the table
         let shallow = Config {

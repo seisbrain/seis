@@ -322,7 +322,7 @@ impl PyCrustModel {
 // (``as Metres``, ``TrialDepths`` and the distance weightings' cutoff);
 // ``min_datum_elevation`` is metres in the crate too.
 settings! { Config {
-    trial_depths as TrialDepths, fix_depth, min_stations, reading_error, rms_error_factor,
+    trial_depths as TrialDepths, fix_depth, "min_picks" => min_stations, reading_error, rms_error_factor,
     max_iterations, min_adjustment as Metres, min_rms_change, keep_weak_events, s_weight,
     code_weights, min_datum_elevation, legacy_hypoinverse141,
     "dxfix" => damping.dxfix as Metres, "dzmax" => damping.dzmax as Metres,
@@ -426,33 +426,35 @@ fn defaults(py: Python<'_>, hypoinverse: bool) -> PyResult<Bound<'_, PyDict>> {
 /// data: ``TypeError`` for an unknown name, ``ValueError`` for a bad value
 /// or an invalid combination (``Config::validate``, which :func:`locate`
 /// runs first). With ``p_model``, the models and the S model choice
-/// (``s_model``, ``vp_vs``, ``s_offset``) are checked too, in the order
+/// (``s_model``, ``vp_vs_ratio``, ``s_offset``) are checked too, in the order
 /// :func:`locate` checks them; those need ``p_model``.
 #[pyfunction]
 #[pyo3(signature = (
-    *, p_model=None, s_model=None, vp_vs=None, s_offset=None, hypoinverse_defaults=false,
+    *, p_model=None, s_model=None, vp_vs_ratio=None, s_offset=None, hypoinverse_defaults=false,
     **settings
 ))]
 fn check_params(
     p_model: Option<&Bound<'_, PyCrustModel>>,
     s_model: Option<&Bound<'_, PyCrustModel>>,
-    vp_vs: Option<f64>,
+    vp_vs_ratio: Option<f64>,
     s_offset: Option<f64>,
     hypoinverse_defaults: bool,
     settings: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<()> {
     let cfg = config(settings, hypoinverse_defaults, "check_params")?;
     match p_model {
-        Some(p) => seis_hypoinverse::check(&cfg, &crust_model(p, s_model, vp_vs, s_offset)?),
-        None if s_model.is_some() || vp_vs.is_some() || s_offset.is_some() => {
-            return Err(value_error("s_model, vp_vs and s_offset need p_model"));
+        Some(p) => seis_hypoinverse::check(&cfg, &crust_model(p, s_model, vp_vs_ratio, s_offset)?),
+        None if s_model.is_some() || vp_vs_ratio.is_some() || s_offset.is_some() => {
+            return Err(value_error(
+                "s_model, vp_vs_ratio and s_offset need p_model",
+            ));
         }
         None => cfg.validate(),
     }
     .map_err(value_error)
 }
 
-/// P/S velocity ratio when neither `s_model` nor `vp_vs` is given.
+/// P/S velocity ratio when neither `s_model` nor `vp_vs_ratio` is given.
 const DEFAULT_VP_VS: f64 = 1.73;
 
 /// Pick uncertainties (s) at or below which the catalog API assigns weight
@@ -460,11 +462,11 @@ const DEFAULT_VP_VS: f64 = 1.73;
 const WEIGHT_THRESHOLDS: [f64; 4] = [0.05, 0.1, 0.2, 0.4];
 
 /// ``DEFAULTS``: the settings of :func:`defaults`, the S model defaults
-/// ``vp_vs`` and ``s_offset``, and the catalog API's ``use_catalog_trial``,
+/// ``vp_vs_ratio`` and ``s_offset``, and the catalog API's ``use_catalog_trial``,
 /// ``weight_thresholds`` and ``delays`` (none).
 fn all_defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let out = defaults(py, false)?;
-    out.set_item("vp_vs", DEFAULT_VP_VS)?;
+    out.set_item("vp_vs_ratio", DEFAULT_VP_VS)?;
     out.set_item("s_offset", 0.0)?;
     out.set_item("use_catalog_trial", true)?;
     out.set_item("weight_thresholds", WEIGHT_THRESHOLDS.to_vec())?;
@@ -527,25 +529,27 @@ fn location_columns<'py>(
     Ok(out.into_dict())
 }
 
-/// The P and S models: S from ``s_model`` or from ``vp_vs`` and
+/// The P and S models: S from ``s_model`` or from ``vp_vs_ratio`` and
 /// ``s_offset``. The models are shared, not copied.
 fn crust_model(
     p_model: &Bound<'_, PyCrustModel>,
     s_model: Option<&Bound<'_, PyCrustModel>>,
-    vp_vs: Option<f64>,
+    vp_vs_ratio: Option<f64>,
     s_offset: Option<f64>,
 ) -> PyResult<CrustModel> {
     let p = Arc::clone(&p_model.get().0);
-    match (s_model, vp_vs, s_offset) {
+    match (s_model, vp_vs_ratio, s_offset) {
         (Some(s), None, None) => Ok(CrustModel::with_s_model(p, Arc::clone(&s.get().0))),
-        (None, vp_vs, offset) => Ok(CrustModel {
+        (None, ratio, offset) => Ok(CrustModel {
             p,
             s: SModel::Ratio {
-                vp_vs: vp_vs.unwrap_or(DEFAULT_VP_VS),
+                vp_vs: ratio.unwrap_or(DEFAULT_VP_VS),
                 offset: offset.unwrap_or(0.0),
             },
         }),
-        _ => Err(value_error("give either s_model or vp_vs and s_offset")),
+        _ => Err(value_error(
+            "give either s_model or vp_vs_ratio and s_offset",
+        )),
     }
 }
 
@@ -558,7 +562,7 @@ fn crust_model(
 /// ``pick_weight_code`` 0-9. Optional ``trial_*`` arrays have one value
 /// per event (NaN for none; ``trial_model_depth`` in m, model depth;
 /// ``trial_fix`` 0 free, 1 depth, 2 hypocenter, 3 hypocenter and origin
-/// time). S travel times come from ``s_model`` or from ``vp_vs`` and
+/// time). S travel times come from ``s_model`` or from ``vp_vs_ratio`` and
 /// ``s_offset``. The keyword ``settings`` override :func:`defaults` (see
 /// :func:`check_params`).
 /// Each event's picks are read as a phase file: an S directly after the P
@@ -571,7 +575,7 @@ fn crust_model(
 #[pyo3(signature = (
     station_latitude, station_longitude, station_elevation,
     event_offsets, pick_station, pick_phase, pick_time, pick_weight_code, *,
-    p_model, s_model=None, vp_vs=None, s_offset=None,
+    p_model, s_model=None, vp_vs_ratio=None, s_offset=None,
     station_p_delay=None, station_s_delay=None, station_weight=None, station_site=None,
     trial_latitude=None, trial_longitude=None, trial_model_depth=None, trial_origin_time=None,
     trial_fix=None, hypoinverse_defaults=false, _debug_input_addresses=false, **settings
@@ -589,7 +593,7 @@ fn locate<'py>(
     pick_weight_code: PyReadonlyArray1<'py, i64>,
     p_model: &Bound<'py, PyCrustModel>,
     s_model: Option<&Bound<'py, PyCrustModel>>,
-    vp_vs: Option<f64>,
+    vp_vs_ratio: Option<f64>,
     s_offset: Option<f64>,
     station_p_delay: Option<PyReadonlyArray1<'py, f64>>,
     station_s_delay: Option<PyReadonlyArray1<'py, f64>>,
@@ -605,7 +609,7 @@ fn locate<'py>(
     settings: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let cfg = config(settings, hypoinverse_defaults, "locate")?;
-    let model = crust_model(p_model, s_model, vp_vs, s_offset)?;
+    let model = crust_model(p_model, s_model, vp_vs_ratio, s_offset)?;
     let mut a = Addresses::new(_debug_input_addresses);
     let stations = Stations {
         latitude: a.view(&station_latitude, "station_latitude")?,

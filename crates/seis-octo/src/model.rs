@@ -226,11 +226,11 @@ impl Homogeneous {
         positive("p_velocity", self.p_velocity)?;
         positive("s_velocity", self.s_velocity)?;
         check_tolerance(self.tolerance)?;
+        non_negative("max_station_distance", self.association_cutoff_distance)?;
         non_negative(
-            "association_cutoff_distance",
-            self.association_cutoff_distance,
+            "max_location_station_distance",
+            self.location_cutoff_distance,
         )?;
-        non_negative("location_cutoff_distance", self.location_cutoff_distance)?;
         Ok(self)
     }
 
@@ -398,11 +398,11 @@ impl TableModel {
             )));
         }
         check_tolerance(self.tolerance)?;
+        non_negative("max_station_distance", self.association_cutoff_distance)?;
         non_negative(
-            "association_cutoff_distance",
-            self.association_cutoff_distance,
+            "max_location_station_distance",
+            self.location_cutoff_distance,
         )?;
-        non_negative("location_cutoff_distance", self.location_cutoff_distance)?;
         positive("surface_p_velocity", self.surface_p_velocity)?;
         positive("surface_s_velocity", self.surface_s_velocity)?;
         Ok(self)
@@ -436,10 +436,7 @@ impl StationTables {
     /// The model, if its values are valid.
     pub fn checked(self) -> Result<Self> {
         check_tolerance(self.tolerance)?;
-        non_negative(
-            "association_cutoff_distance",
-            self.association_cutoff_distance,
-        )?;
+        non_negative("max_station_distance", self.association_cutoff_distance)?;
         Ok(self)
     }
 

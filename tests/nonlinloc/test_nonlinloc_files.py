@@ -241,7 +241,7 @@ def test_control():
     )
     assert inputs["model_grid"][1:3] == ([0.0, 0.0, -1000.0], [500.0] * 3)
     assert inputs["locate"]["octree"][3] == 10.0
-    assert inputs["locate"]["max_station_distance"] == 9999000.0
+    assert inputs["locate"]["max_station_grid_distance"] == 9999000.0
     assert inputs["locate"]["search_grid"][1][0] == pytest.approx(-61903.2)
     layer = next(f for k, f in nll.io.read_control(text=CONTROL) if k == "LAYER")
     assert (layer["depth"], layer["vp"]) == (-1.0, 5.0)
@@ -479,8 +479,8 @@ def test_write_obs_refuses_what_the_format_cannot_hold(tmp_path):
 
 
 def test_write_obs_limits_the_picks_of_an_event_not_of_the_file(tmp_path):
-    """Up to 2000 picks (``max_phases``) an event, in a file of any size."""
-    limit = nll.LIMITS["max_phases"]
+    """Up to 2000 picks (``max_picks``) an event, in a file of any size."""
+    limit = nll.LIMITS["max_picks"]
 
     def columns(offsets):
         n = offsets[-1]

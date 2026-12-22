@@ -22,7 +22,9 @@ import textwrap
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
+import xarray as xr
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
@@ -732,3 +734,20 @@ def rotation(a, b) -> float:
         assert math.isfinite(c), (a, b)
         best = min(best, math.degrees(math.acos(max(-1.0, min(1.0, c)))))
     return best
+
+
+# --------------------------------------------------------------------------
+# velocity models
+# --------------------------------------------------------------------------
+
+
+def assert_same_layers(got: pd.DataFrame, want: pd.DataFrame) -> None:
+    """Two 1D velocity models are equal to the last bit, and their names."""
+    pd.testing.assert_frame_equal(got, want, check_exact=True)
+    assert got.attrs == want.attrs
+
+
+def layers_dataset(model: pd.DataFrame) -> xr.Dataset:
+    """A 1D velocity model as seis once held it, a Dataset: no program takes
+    it, but files of it are read."""
+    return model.set_index("depth").to_xarray().assign_attrs(model.attrs)

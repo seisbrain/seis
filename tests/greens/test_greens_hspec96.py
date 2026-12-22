@@ -12,7 +12,7 @@ import pytest
 import xarray as xr
 from seis._seis import hspec96 as _hspec96
 from seis._seis.common import _data_address
-from shared import Draws, run_fuzz, run_with_threads, slow
+from shared import Draws, layers_dataset, run_fuzz, run_with_threads, slow
 
 from seis import greens
 from seis import io as sio
@@ -171,12 +171,12 @@ def test_inf_parameters_are_kept_as_text_and_default_duration():
     assert store.blocks()[0].shape[-1] == round(want * 4.0) + 1
 
 
-@pytest.mark.parametrize("name", ["top.csv", "depth.csv", "model.nc"])
+@pytest.mark.parametrize("name", ["top.csv", "depth.csv", "model.parquet"])
 def test_a_model_file(tmp_path, name):
     kw = dict(source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0)
     kw |= dict(duration=8.0, components=["ZDD"])
     m, path = crust(), tmp_path / name
-    if name == "model.nc":
+    if name == "model.parquet":
         columns = {c: m[c] for c in m.columns if c != "top"}
         sio.write_velocity_model(layered_model(m["top"], **columns), path)
     else:
@@ -206,17 +206,15 @@ def test_model_forms():
     want = hspec96.compute_arrays(m, **kw)["data"]
     by_depth = m.rename(columns={"top": "depth"})
     np.testing.assert_array_equal(hspec96.compute_arrays(by_depth, **kw)["data"], want)
-    ds = xr.Dataset(
-        {c: ("depth", m[c].to_numpy()) for c in m.columns[1:]},
-        coords={"depth": m["top"]},
-    )
-    np.testing.assert_array_equal(hspec96.compute_arrays(ds, **kw)["data"], want)
+    model = layered_model(**by_depth)
+    np.testing.assert_array_equal(hspec96.compute_arrays(model, **kw)["data"], want)
     with pytest.raises(ValueError, match="no density, qs"):
         hspec96.compute_arrays(m.drop(columns=["density", "qs"]), **kw)
     with pytest.raises(ValueError, match="1D velocity models only"):
-        hspec96.compute_arrays(ds.expand_dims(x=[0.0, 1.0]), **kw)
-    with pytest.raises(TypeError, match="must be a DataFrame"):
-        hspec96.compute_arrays([1, 2, 3], **kw)
+        hspec96.compute_arrays(layers_dataset(model).expand_dims(x=[0.0, 1.0]), **kw)
+    for other in (layers_dataset(model), [1, 2, 3]):
+        with pytest.raises(TypeError, match=r"layered_model\(\)"):
+            hspec96.compute_arrays(other, **kw)
     fluid = m.assign(vs=[0.0, 3460.0, 4400.0])
     with pytest.raises(ValueError, match="fluid layers"):
         hspec96.compute_arrays(fluid, **kw)

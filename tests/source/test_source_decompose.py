@@ -8,18 +8,18 @@ import pandas as pd
 import pytest
 
 from seis import source
-from seis.examples import double_couple_tensor
+from seis.source import double_couple_tensor
 
 
 def plane_misfits(row, strike, dip, rake) -> list[float]:
     """The largest difference between the unit double couple of (strike,
     dip, rake) and that of each plane of ``row``."""
-    want = double_couple_tensor(strike, dip, rake)
+    want = double_couple_tensor(strike, dip, rake, 1.0)
     return [
         float(
             np.abs(
                 double_couple_tensor(
-                    row[f"strike_{k}"], row[f"dip_{k}"], row[f"rake_{k}"]
+                    row[f"strike_{k}"], row[f"dip_{k}"], row[f"rake_{k}"], 1.0
                 )
                 - want
             ).max()
@@ -34,7 +34,7 @@ def plane_misfits(row, strike, dip, rake) -> list[float]:
 )
 def test_double_couples(mechanism):
     m0 = 3.2e16
-    row = source.decompose_moment_tensor(m0 * double_couple_tensor(*mechanism)).iloc[0]
+    row = source.decompose_moment_tensor(double_couple_tensor(*mechanism, m0)).iloc[0]
     assert row["scalar_moment"] == pytest.approx(m0, rel=1e-12)
     assert row["moment_magnitude"] == pytest.approx((np.log10(m0) - 9.1) / 1.5)
     assert row["double_couple"] == pytest.approx(1.0, abs=1e-12)
@@ -100,3 +100,16 @@ def test_shapes_and_bad_tensors():
     for shape in ((5,), (2, 7), ()):
         with pytest.raises(ValueError, match="last dimension of 6"):
             source.decompose_moment_tensor(np.ones(shape))
+
+
+def test_double_couple_tensor():
+    """Left-lateral slip on a vertical fault striking north is m_tp = -M0
+    (conventions.qmd). Angles of a small NumPy type give the same
+    double-precision tensor (no float16 overflow)."""
+    np.testing.assert_allclose(
+        double_couple_tensor(0.0, 90.0, 0.0, 2e15), [0, 0, 0, 0, 0, -2e15], atol=1.0
+    )
+    want = double_couple_tensor(30.0, 60.0, 90.0, 1e15)
+    got = double_couple_tensor(*np.array([30, 60, 90], dtype=np.int8), 1e15)
+    assert got.dtype == np.float64
+    np.testing.assert_array_equal(got, want)

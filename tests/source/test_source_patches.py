@@ -207,7 +207,9 @@ def test_units_a_patch_states(units, accepts):
         if name in accepts:
             function(given)
             continue
-        with pytest.raises(ValueError, match=r"^stream: XX\.S000\.\.HH. is in .* not"):
+        with pytest.raises(
+            ValueError, match=r"^waveforms: XX\.S000\.\.HH. is in .* not"
+        ):
             function(given)
     if units in ("um/s", "counts"):
         with pytest.raises(ValueError, match=r"not in m or m/s or m/s\^2: remove"):

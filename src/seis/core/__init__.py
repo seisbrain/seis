@@ -11,9 +11,10 @@ The tables, models and helpers shared by every task.
 - `seis.core.select`: preferred origins, P/S picks
   (`~~seis.core.select.phase_picks()`), polarity codes, relative times,
   picks joined to stations.
-- `seis.core.velocity`: velocity models as xarray Datasets:
-  `~~seis.core.velocity.layered_model()` makes 1D models and
-  `~~seis.core.velocity.velocity_grid()` 3D ones.
+- `seis.core.velocity`: velocity models:
+  `~~seis.core.velocity.layered_model()` makes 1D models, tables with a row
+  for each layer, and `~~seis.core.velocity.velocity_grid()` 3D ones, xarray
+  Datasets.
 - `seis.core.traveltime`: first-arrival travel times and takeoff angles
   in 1D models.
 - `seis.core.grid`: evenly sampled grids as xarray DataArrays (read and
@@ -26,13 +27,15 @@ The tables, models and helpers shared by every task.
 
 Differential times are in `seis.locate`
 (`seis.locate.catalog_differential_times()`).
+
+Only what the API reference lists is stable. The rest of these modules serves
+the programs of seis and changes with them.
 """
 
 from seis.core.stations import channel_table, station_table
 from seis.core.tables import (
     EventTables,
     concat_tables,
-    output_results,
     to_catalog,
     to_obspy,
     to_pydantic,
@@ -43,7 +46,6 @@ __all__ = [
     "EventTables",
     "channel_table",
     "concat_tables",
-    "output_results",
     "station_table",
     "to_catalog",
     "to_obspy",

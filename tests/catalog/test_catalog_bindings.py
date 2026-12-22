@@ -97,7 +97,7 @@ def fault_columns() -> dict[str, np.ndarray]:
 
 def test_events_on_a_fault_are_read_without_a_copy():
     given = fault_columns()
-    run = partial(_catalog.event_planes, max_distance=150.0, n_samples=20)
+    run = partial(_catalog.event_planes, max_separation=150.0, n_trials=20)
     out = run(given, _debug_input_addresses=True)
     assert out.pop("_input_addresses") == {
         f"events['{k}']": v.__array_interface__["data"][0] for k, v in given.items()
@@ -125,7 +125,7 @@ def test_fuzz_of_event_planes(data, distance, samples):
         for name in fault_columns()
     }
     try:
-        out = _catalog.event_planes(columns, distance, n_samples=samples, min_events=4)
+        out = _catalog.event_planes(columns, distance, n_trials=samples, min_events=4)
     except ValueError:
         return
     found = ~np.isnan(out["strike"])
@@ -180,7 +180,7 @@ for table in (
     out.append({k: table[k].to_numpy() for k in table} | table.attrs)
 events = {"events": located(on_fault(np.random.default_rng(1), 200, 30, 60, 300))}
 errors = {"horizontal_uncertainty": 5, "depth_uncertainty": 9}
-planes = catalog.event_planes(events, 150, n_samples=50, **errors)
+planes = catalog.event_planes(events, 150, n_trials=50, **errors)
 out.append({k: planes[k].to_numpy() for k in planes})
 sys.stdout.buffer.write(pickle.dumps(out))
 """

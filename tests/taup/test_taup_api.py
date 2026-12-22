@@ -11,7 +11,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
+from shared import layers_dataset
 
 import seis.io as sio
 from seis import core, taup
@@ -99,14 +99,16 @@ def test_arrays_skipped_phases_warn_once():
 
 def _no_moho():
     """A two-layer planet without a Moho discontinuity near 35 km."""
-    return xr.Dataset(
+    profile = pd.DataFrame(
         {
-            "vp": ("point", [5000.0, 5000.0, 6000.0, 6000.0]),
-            "vs": ("point", [3000.0, 3000.0, 3500.0, 3500.0]),
-        },
-        coords={"depth": ("point", [0.0, 3000e3, 3000e3, R])},
-        attrs={"name": "two"},
+            "depth": [0.0, 3000e3, 3000e3, R],
+            "vp": [5000.0, 5000.0, 6000.0, 6000.0],
+            "vs": [3000.0, 3000.0, 3500.0, 3500.0],
+            "discontinuity": "",
+        }
     )
+    profile.attrs["name"] = "two"
+    return profile
 
 
 def test_p_prime_p_prime_is_pkppkp():
@@ -166,19 +168,31 @@ def _grid_path(tmp_path):
     return path
 
 
-def test_layered_model_above_sea_level_and_deep():
+def test_layered_model_above_sea_level_and_deep(monkeypatch):
+    built = []
+
+    def build(name, depth, vp, vs, bounds):
+        built.append((depth.tolist(), vp.tolist(), vs.tolist(), bounds))
+        return real(name, depth, vp, vs, bounds)
+
+    real = tcore._build
+    monkeypatch.setattr(tcore, "_build", build)
     shifted = velocity.layered_model(
         [-2000.0, 18000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
     )
-    profile = tcore._layered_profile(shifted)
-    assert profile.depth.values[:2].tolist() == [0.0, 18000.0]
+    tcore._model(shifted)
+    depth, vp, _, bounds = built.pop()
+    assert depth == [0.0, 18000.0, 18000.0, 35000.0, 35000.0, R]
+    assert vp == [5800.0, 5800.0, 6500.0, 6500.0, 8040.0, 8040.0]
+    assert bounds == [None, R, R]  # no Moho named, and no core
     above = velocity.layered_model(
         [-5000.0, -1000.0], [4000.0, 6000.0], [2000.0, 3500.0]
     )
-    assert tcore._layered_profile(above).depth.values.tolist() == [0.0, R]
+    tcore._model(above)
+    assert built.pop()[:3] == ([0.0, R], [6000.0, 6000.0], [3500.0, 3500.0])
     deep = velocity.layered_model([0.0, 7e6], [5000.0, 6000.0], [3000.0, 3500.0])
     with pytest.raises(ValueError, match="centre"):
-        tcore._layered_profile(deep)
+        tcore._model(deep)
     # a first layer below sea level reaches up to it (as velocity_at)
     low = velocity.layered_model(
         [1000.0, 20000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
@@ -211,20 +225,24 @@ def test_layered_models_have_no_core():
 
 def test_profile_checks():
     good = _no_moho()
-    with pytest.raises(ValueError, match="needs"):
-        tcore._model(good.drop_vars("vs"))
+    assert taup.is_profile(good) and not taup.is_profile(CRUST)
+    with pytest.raises(ValueError, match=r"needs the columns \['vs'\]"):
+        tcore._model(good.drop(columns="vs"))
     with pytest.raises(ValueError, match="real numbers"):
-        tcore._model(good.assign(vp=("point", ["a", "b", "c", "d"])))
-    bad = good.assign(vp=("point", [5000.0, 5000.0, -1.0, 6000.0]))
+        tcore._model(good.assign(vp=["a", "b", "c", "d"]))
     with pytest.raises(ValueError):
-        tcore._model(bad)
-    with pytest.raises(ValueError, match="single dim"):
-        tcore._model(good.assign(vp=5000.0))
+        tcore._model(good.assign(vp=[5000.0, 5000.0, -1.0, 6000.0]))
     # the binding, not the radius check, refuses depths that are not finite
-    nan = good.assign_coords(depth=("point", [0.0, np.nan, 3000e3, R]))
     with pytest.raises(ValueError, match=r"(?i)depth") as e:
-        tcore._model(nan)
+        tcore._model(good.assign(depth=[0.0, np.nan, 3000e3, R]))
     assert "radius" not in str(e.value)
+    with pytest.raises(ValueError, match="moho, cmb, iocb or empty, not 'crust'"):
+        tcore._model(good.assign(discontinuity=["", "crust", "", ""]))
+    with pytest.raises(ValueError, match="moho is at two depths"):
+        tcore._model(good.assign(discontinuity=["moho", "moho", "", ""]))
+    # a Dataset, as models were
+    with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
+        tcore._model(layers_dataset(CRUST))
 
 
 def test_model_cache_evicts_and_reuses():
@@ -232,7 +250,9 @@ def test_model_cache_evicts_and_reuses():
     tcore._CACHE.clear()
 
     def named(k):
-        return _no_moho().assign_attrs(name=f"m{k}")
+        profile = _no_moho()
+        profile.attrs["name"] = f"m{k}"
+        return profile
 
     oldest = tcore._model(named(0))
     for k in range(1, tcore._CACHE_SIZE):
@@ -250,9 +270,26 @@ def test_model_cache_evicts_and_reuses():
 
 
 def test_model_with_named_discontinuities():
-    m = tcore._model(_no_moho().assign_attrs(moho=3000e3, cmb=3000e3))
+    m = tcore._model(_no_moho().assign(discontinuity=["", "moho cmb", "", ""]))
     assert m.discontinuities["moho"] == 3000e3
     assert m.name == "two" and m.radius == R
+    # both points of a depth may name it, and an empty cell of a file is NaN
+    named = [None, "moho", "moho cmb", np.nan]
+    again = tcore._model(_no_moho().assign(discontinuity=named))
+    assert again is m
+
+
+def test_a_profile_is_a_table(tmp_path):
+    """It can be changed, and kept as any table."""
+    profile = taup.io.read_nd(_bundled("prem.nd"))
+    profile.to_csv(tmp_path / "prem.csv", index=False)
+    back = pd.read_csv(tmp_path / "prem.csv")
+    want = taup.travel_times_arrays(1e4, 5e6, phases="PcP", velocity_model=profile)
+    got = taup.travel_times_arrays(1e4, 5e6, phases="PcP", velocity_model=back)
+    assert got["time"].tolist() == want["time"].tolist() and len(want["time"]) == 1
+    # no name at all: an empty column read back is one of NaN
+    back = back.assign(discontinuity=np.nan)
+    assert tcore._model(back).radius == R
 
 
 # ---------------------------------------------------------------- catalogs
@@ -561,13 +598,11 @@ def test_small_planets_and_the_antipode(tmp_path, synthetic):
     t = taup.travel_time_table(layered, max_distance=300000.0, max_depth=10000.0)
     assert t.time.sel(phase="P", distance=300000.0, depth=0.0).item() > 40.0
     profile = taup.io.read_nd(crust)
+    profile.attrs["radius"] = 1.0
     with pytest.raises(ValueError, match="radius attr"):
-        taup.travel_times_arrays(
-            0.0, 1000.0, velocity_model=profile.assign_attrs(radius=1.0)
-        )
-    small = taup.travel_times_arrays(
-        0.0, 1000.0, phases="P", velocity_model=profile.assign_attrs(radius=60000.0)
-    )
+        taup.travel_times_arrays(0.0, 1000.0, velocity_model=profile)
+    profile.attrs["radius"] = 60000.0
+    small = taup.travel_times_arrays(0.0, 1000.0, phases="P", velocity_model=profile)
     assert len(small["time"]) and np.isfinite(small["time"]).all()
     with pytest.raises(ValueError, match="past the antipode"):
         taup.travel_time_table(max_distance=math.pi * R + 1.0)
@@ -599,11 +634,17 @@ def test_unknown_model_names():
 
 def test_read_nd_and_tvel(tmp_path):
     p = taup.io.read_nd(_bundled("prem.nd"))
-    assert p.attrs["name"] == "prem" and p.attrs["moho"] == 24400.0
-    assert set(p.data_vars) == {"vp", "vs", "density", "qp", "qs"}
-    assert p.density.values[0] == 2600.0 and p.vp.attrs["units"] == "m/s"
+    assert p.attrs == {"name": "prem"}
+    columns = ["depth", "vp", "vs", "density", "qp", "qs", "discontinuity"]
+    assert list(p.columns) == columns and p.density[0] == 2600.0
+    named = p[p.discontinuity != ""]
+    assert named.discontinuity.tolist() == ["moho", "cmb", "iocb"]
+    assert named.depth.tolist() == [24400.0, 2891000.0, 5149500.0]
+    # on the first point of each depth, with the velocities above it
+    assert (p.depth.shift(-1)[named.index] == named.depth).all()
     t = taup.io.read_tvel(text=TVEL)
-    assert t.attrs == {"name": "seis"} and t.depth.values[-1] == R
+    assert t.attrs == {"name": "seis"} and t.depth.iloc[-1] == R
+    assert t.discontinuity.tolist() == [""] * len(t)
     gz = tmp_path / "ak135.tvel.gz"
     gz.write_bytes(gzip.compress(_bundled("ak135.tvel").read_bytes()))
     assert taup.io.read_tvel(gz).attrs["name"] == "ak135"

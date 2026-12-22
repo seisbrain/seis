@@ -149,12 +149,7 @@ def test_check_velocity_grid():
     assert isinstance(cubic, xr.Dataset)
 
 
-def test_models_hold_read_only_arrays():
-    depth, vp = np.array([0.0, 4000.0]), np.array([5000.0, 6000.0])
-    model = layered_model(depth, vp, vp / 1.73)
-    assert np.shares_memory(model.vp.values, vp) and vp.flags.writeable
-    with pytest.raises(ValueError, match="read-only"):
-        model.vp.values[0] = 1.0
+def test_grids_hold_read_only_arrays():
     data = np.ones((2, 2, 2))
     grid = G.make_grid(data, origin=(0, 0, 0), spacing=(1e3,) * 3, grid_type="VELOCITY")
     assert not grid.values.flags.writeable and data.flags.writeable

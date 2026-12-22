@@ -214,10 +214,10 @@ def _text(values) -> list[str]:
 @cite("schaff2004", "cespedes1995")
 def correlation_differential_times(
     catalog,
-    stream,
+    waveforms,
     *,
     max_separation: float = 10000.0,
-    min_links: int = 1,
+    min_observations: int = 1,
     channels: Mapping[str, str] | None = None,
     pre: float | None = None,
     post: float | None = None,
@@ -230,8 +230,8 @@ def correlation_differential_times(
 
     The pairs of picks are those of
     `seis.locate.catalog_differential_times()`, whose docstring states the
-    rule (``max_separation`` and ``min_links`` are its options); each is
-    measured on the traces of ``stream`` that hold both picks. The table
+    rule (``max_separation`` and ``min_observations`` are its options); each is
+    measured on the traces of ``waveforms`` that hold both picks. The table
     goes to `seis.locate.growclust.relocate()` and
     `seis.locate.hypodd.relocate()` as ``differential_times``, alone or
     joined with the catalog's (``pd.concat``; ``kind`` tells the rows
@@ -242,7 +242,7 @@ def correlation_differential_times(
     catalog : Catalog or EventTables
         The events with their origins and picks: anything
         `seis.core.tables.to_tables()` accepts.
-    stream : obspy.Stream, Patch or Spool
+    waveforms : obspy.Stream, Patch or Spool
         Waveforms holding the picks (event waveforms or continuous data):
         a stream, or a `seis.Patch` or `seis.Spool` (anything `seis.spool()`
         reads). Traces with gaps are split at them. Measured as given:
@@ -250,7 +250,7 @@ def correlation_differential_times(
     max_separation : float, default 10000.0
         Largest distance between the hypocentres of a pair (m), as in
         `seis.locate.catalog_differential_times()`.
-    min_links : int, default 1
+    min_observations : int, default 1
         Pairs of events with fewer picks in common are left out (counted
         before correlation), as in
         `seis.locate.catalog_differential_times()`.
@@ -319,7 +319,7 @@ def correlation_differential_times(
     times the slower rate by a zero-phase Butterworth filter of order 8,
     then interpolated at the slower rate's sample times from its own first
     sample, Lanczos with a = 20), so a 100 Hz and a 40 Hz record are
-    measured at 40 Hz with no time shift. Filter the stream first for a
+    measured at 40 Hz with no time shift. Filter the waveforms first for a
     narrower band.
 
     For each pair, the window from ``pre`` before to ``post`` after the
@@ -377,7 +377,7 @@ def correlation_differential_times(
     ``channels`` for its phase, with the pick's location and band and
     instrument codes where it has them, and that hold the pick's time
     (of overlapping traces, the one in which the pick is farthest from
-    the ends; the first in stream order of equals). Rows run in parallel in Rust; the
+    the ends; the first in their order of equals). Rows run in parallel in Rust; the
     results do not depend on the number of threads.
 
     Examples
@@ -412,7 +412,9 @@ def correlation_differential_times(
     params = DEFAULTS.collect(locals(), _KEYWORDS)
     rule = _channels(channels)
     _xcorr.check_params(**params)
-    links = pick_pairs(catalog, max_separation=max_separation, min_links=min_links)
+    links = pick_pairs(
+        catalog, max_separation=max_separation, min_observations=min_observations
+    )
     picks, travel = links.picks, links.travel_times
     wanted = np.array([bool(rule[p]) for p in _text(picks["phase"])], dtype=bool)
     keep = wanted[links.pick_1]
@@ -420,7 +422,7 @@ def correlation_differential_times(
     used = np.unique(np.concatenate([links.pick_1, links.pick_2]))
     letters = [rule[str(picks["phase"].iat[p])] for p in used]
     width = max((len(w) for w in letters), default=1) or 1
-    lanes = _lanes.lanes(stream)
+    lanes = _lanes.lanes(waveforms)
     nslc = zip(
         *(_text(picks[c].to_numpy()[used]) for c in ("network", "station")),
         *(_text(picks[c].to_numpy()[used]) for c in ("location", "channel")),

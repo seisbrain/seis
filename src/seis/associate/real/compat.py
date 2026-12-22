@@ -101,21 +101,21 @@ def _settings(d, r, s, v) -> dict:
     settings = {
         "search_radius": r[0],
         "max_depth": r[1],
-        "grid_spacing": r[2],
+        "horizontal_spacing": r[2],
         "depth_spacing": r[3],
         "min_interevent_time": r[4],
-        "max_gap": r[5] if len(r) > 5 else 360.0,
-        "association_cutoff_distance": r[6] if len(r) > 6 else 180.0,
+        "max_azimuthal_gap": r[5] if len(r) > 5 else 360.0,
+        "max_station_distance": r[6] if len(r) > 6 else 180.0,
         "latitude_center": d[3] if len(d) > 3 else 0.0,
         "vp0": v[0],
         "vs0": v[1],
         "surface_p_velocity": v[2] if len(v) > 2 else 1.0e6,
         "surface_s_velocity": v[3] if len(v) > 3 else 1.0e6,
         "use_elevation": len(v) > 4 and v[4] != 0,
-        "n_p_picks": s[0],
-        "n_s_picks": s[1],
-        "n_picks": s[2],
-        "n_p_and_s_picks": s[3],
+        "min_p_picks": s[0],
+        "min_s_picks": s[1],
+        "min_picks": s[2],
+        "min_p_and_s_picks": s[3],
         "std0": s[4],
         "dtps": s[5],
         "nrt": s[6],
@@ -127,7 +127,7 @@ def _settings(d, r, s, v) -> dict:
     # and not its -10000 sentinels (REAL.c 523-525)
     if len(r) > 8 and not (r[7] < -999 and r[8] < -999):
         settings["search_center"] = (r[7], r[8])
-    for name in ("n_p_picks", "n_s_picks", "n_picks", "n_p_and_s_picks"):
+    for name in ("min_p_picks", "min_s_picks", "min_picks", "min_p_and_s_picks"):
         settings[name] = max(settings[name], 0)
     return settings
 

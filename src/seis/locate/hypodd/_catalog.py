@@ -7,7 +7,7 @@ HypoDD reads event depths, layer tops and station elevations in one
 frame whose surface is depth 0: stations below it are put on it, and the
 first layer extends upward (its top is not used); the port treats
 sources above it as air quakes. seis puts that surface at the top of
-the model (``velocity_model.depth[0]``, m below sea level), the datum.
+the model (``velocity_model.depth.iloc[0]``, m below sea level), the datum.
 Depths and elevations stay relative to sea level here, as in every
 interface of seis; `seis.locate.hypodd.relocate_arrays()` converts them to
 the datum once.
@@ -88,8 +88,8 @@ def model_path(model):
 
 
 def model_columns(model) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Layer tops (m below the datum, a new array), vp and vs (m/s, the
-    model's own arrays) of a 1D model; 3D models are refused."""
+    """Layer tops (m below the datum), vp and vs (m/s) of a 1D model; 3D
+    models are refused."""
     require_1d(model, "HypoDD", THREE_D_ALTERNATIVE)
     model = check_layered_model(model)
     depth = model["depth"].values

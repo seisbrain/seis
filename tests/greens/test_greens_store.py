@@ -216,16 +216,15 @@ def test_model_table():
     )
     s = _store(b, model=model)
     pd.testing.assert_frame_equal(s.model, model)
-    ds = xr.Dataset.from_dataframe(model.set_index("top"))
-    pd.testing.assert_frame_equal(_store(b, model=ds).model, model)
     with pytest.raises(ValueError, match="no column qs"):
         _store(b, model=model.drop(columns="qs"))
     with pytest.raises(ValueError, match="NaN"):
         _store(b, model=model.assign(qp=np.nan))
     with pytest.raises(ValueError, match="top must increase"):
         _store(b, model=model.assign(top=[1.0, 0.0]))
-    with pytest.raises(TypeError, match="DataFrame"):
-        _store(b, model=[1, 2])
+    for other in ([1, 2], xr.Dataset.from_dataframe(model.set_index("top"))):
+        with pytest.raises(TypeError, match=r"DataFrame of layers .*layered_model"):
+            _store(b, model=other)
     assert _store(b).model.empty
 
 

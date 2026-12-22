@@ -5,6 +5,7 @@
 
 use crate::error::{NllError, Result};
 use seis_core::geo::{fold180, wrap360};
+use seis_core::geom::symmetric_eigen3;
 
 /// 68% confidence delta chi-square, 3 degrees of freedom.
 pub const DELTA_CHI_SQR_68_3: f64 = 3.53;
@@ -54,48 +55,6 @@ pub fn invert(a: &mut [f64], n: usize) -> Result<()> {
     }
     a.copy_from_slice(&inv);
     Ok(())
-}
-
-/// Eigen-decomposition of a symmetric 3x3 matrix by cyclic Jacobi
-/// rotations. Returns eigenvalues and eigenvectors as columns
-/// (`vectors[row][col]`).
-pub fn symmetric_eigen3(m: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
-    let mut a = m;
-    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    for _ in 0..100 {
-        let off = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();
-        let diag = a[0][0].abs() + a[1][1].abs() + a[2][2].abs();
-        if off <= f64::EPSILON * 1e-3 * diag || off == 0.0 {
-            break;
-        }
-        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
-            if a[p][q] == 0.0 {
-                continue;
-            }
-            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
-            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-            let t = if theta == 0.0 { 1.0 } else { t };
-            let c = 1.0 / (t * t + 1.0).sqrt();
-            let s = t * c;
-            let mut b = a;
-            for k in 0..3 {
-                b[k][p] = c * a[k][p] - s * a[k][q];
-                b[k][q] = s * a[k][p] + c * a[k][q];
-            }
-            let mut d = b;
-            for k in 0..3 {
-                d[p][k] = c * b[p][k] - s * b[q][k];
-                d[q][k] = s * b[p][k] + c * b[q][k];
-            }
-            a = d;
-            for row in v.iter_mut() {
-                let (vp, vq) = (row[p], row[q]);
-                row[p] = c * vp - s * vq;
-                row[q] = s * vp + c * vq;
-            }
-        }
-    }
-    ([a[0][0], a[1][1], a[2][2]], v)
 }
 
 /// Mean of sample positions (`CalcExpectationSamples`).

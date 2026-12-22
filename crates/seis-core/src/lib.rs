@@ -2,10 +2,13 @@
 //! program is a crate of its own (``seis-hash``, ``seis-growclust``, ...)
 //! and uses these modules instead of private copies:
 //!
-//! * [`geom`]: vector geometry and focal mechanism parameterizations.
+//! * [`geom`]: vector geometry, the eigenvectors of a symmetric 3x3 matrix
+//!   and focal mechanism parameterizations.
 //! * [`geo`]: flat-earth distances, kilometres-per-degree constants and
 //!   angle wrapping, with each port's exact expressions; WGS84 geodesic
 //!   distances and azimuths.
+//! * [`frame`]: a local frame in kilometres.
+//! * [`neighbors`]: the neighbors of points in space, nearest first.
 //! * [`time`]: civil dates and times (proleptic Gregorian, UTC).
 //! * [`stats`]: median and MAD.
 //! * [`brent`]: Brent's root finder, as SciPy's `brentq`.
@@ -50,7 +53,8 @@
 //! [`geo`], [`stats`] and [`time`] keep the expressions and rules of each
 //! port (GrowClust, NonLinLoc, Hypoinverse, a US Government public domain
 //! work, and seis's clean-room HypoDD), with Howard Hinnant's public domain
-//! calendar algorithms. The projection formulas of [`proj`] follow Karney
+//! calendar algorithms. [`frame`] and [`neighbors`] are seis's own, from
+//! its clean-room HypoDD. The projection formulas of [`proj`] follow Karney
 //! (2011) and Snyder (1987), with PROJ's ellipsoid constants, and
 //! [`rng`] follows D. Blackman and S. Vigna's public domain xoshiro256**
 //! and SplitMix64 reference code. The parts from GPL-3 programs are
@@ -59,9 +63,11 @@
 
 pub mod brent;
 pub mod env;
+pub mod frame;
 pub mod geo;
 pub mod geom;
 pub mod grid;
+pub mod neighbors;
 pub mod proj;
 pub mod ray;
 pub mod rng;

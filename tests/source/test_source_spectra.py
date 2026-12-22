@@ -583,6 +583,72 @@ def test_a_gap_divides_a_flat_top():
         assert not _clips([held])[0][1] and not _clips([held])[2][1]
 
 
+def test_records_stuck_at_full_scale():
+    """Issue #91: a record at the rail of a 24-bit digitizer for its whole
+    length, with noise on it, has no flat top above its median. An offset
+    elsewhere is harmless, however large."""
+    rng = np.random.default_rng(0)
+    noise = rng.normal(0, 1, 6000)
+    rail = 2.0**23
+    for x in (
+        8.2e6 + 4e4 * noise,  # as CI.TOW2 HHZ in November 2025
+        rail + 3e3 * noise,
+        np.full(6000, rail - 1),
+        np.where(np.arange(6000) < 2500, 1e5 * noise, rail - 1),
+    ):
+        for sign in (1, -1):
+            ((flat, clipped),) = _clips([_counts(sign * x)])
+            assert clipped and flat == (np.abs(np.round(x)) >= 0.95 * rail).sum()
+    wave = 1e5 * np.sin(np.arange(6000) / 50.0)
+    for x in (
+        noise * 1e3,
+        3.5e6 + 4e4 * noise,  # the same channel, recording
+        7.5e6 + 4e4 * noise,
+        9.5e6 + 4e4 * noise,
+        np.full(6000, 3.5e6),
+        3.5e6 + wave + noise,
+    ):
+        for sign in (1, -1):
+            assert not _clips([_counts(sign * x)])[0][1]
+    # not in counts, or of a digitizer that goes beyond 24 bits
+    scaled = Trace(8.2e6 + 4e4 * noise, header=dict(sampling_rate=100.0))
+    assert not _clips([scaled])[0][1]
+    quiet, loud = _counts(8.2e6 + 100 * noise), _counts(8.2e6 + 20 * wave)
+    quiet = restated(quiet, station="A", channel="HHZ")
+    later = loud.stats.starttime + 1000
+    loud = restated(loud, station="A", channel="HHZ", starttime=later)
+    assert not any(clipped for _, clipped in _clips([quiet, loud]))
+    # a gap divides a constant one, and a stretch without samples has none
+    assert _clips([_gap(np.full(20, rail - 1), 7, 13)]) == [(14, True), (14, True)]
+    empty = Trace(np.full(50, np.nan), dict(station="A", channel="HHZ"))
+    assert _clips([_counts(np.full(50, rail)), empty])[1] == (0, False)
+
+
+@pytest.mark.parametrize("stuck", [True, False])
+def test_spectra_leave_out_an_instrument_stuck_at_full_scale(stuck):
+    """A signal window counts as its record does: one of a record stuck at
+    full scale is left out, one at the crest of a long wave that comes near
+    full scale is not."""
+    d = dataset()
+    records = d.stream.copy()
+    of = [tr for tr in records if tr.stats.station == "S001"]
+    ends = {}
+    for tr in of:
+        ends.setdefault(tr.stats.channel, []).append(tr)
+    rng = np.random.default_rng(1)
+    for tr in ends[min(ends)]:
+        n = len(tr)
+        after = (np.arange(n) - np.abs(tr.data).argmax()) / tr.stats.sampling_rate
+        crest = np.cos(2 * np.pi * after / 100.0)
+        level = 8.2e6 if stuck else 8.2e6 * crest
+        tr.data = np.round(level + rng.normal(0, 1e3, n))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        spec = source.spectra(d.catalog, records)
+    assert [w.category for w in caught].count(ClippedWarning) == stuck
+    assert ("S001" in labels(spec, "station")) is not stuck
+
+
 def test_half_cycle_searches_are_bounded(monkeypatch):
     """Each run's half-cycle search stops once the half cycle is too long
     for the run to count, so the work is linear in the record, also for

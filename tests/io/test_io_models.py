@@ -85,7 +85,7 @@ _LAYER = ("depth", "vp", "vp_grad", "vs", "vs_grad", "density", "density_grad")
 
 def test_crh_with_a_vp_vs_ratio(tmp_path):
     (tmp_path / "p.crh").write_text(CRH)
-    got = sio.read_velocity_model(tmp_path / "p.crh", vp_vs=1.75)
+    got = sio.read_velocity_model(tmp_path / "p.crh", vp_vs_ratio=1.75)
     want = velocity.layered_model(
         [0.0, 4000.0, 15000.0],
         [5000.0, 6000.0, 6600.0],
@@ -94,14 +94,18 @@ def test_crh_with_a_vp_vs_ratio(tmp_path):
     xr.testing.assert_identical(got, want)
     # the same by content alone (no extension), from bytes and text
     assert sio.detect_format(CRH.encode(), "velocity_model") == "hypoinverse.crh"
-    xr.testing.assert_identical(sio.read_velocity_model(CRH.encode(), vp_vs=1.75), got)
-    xr.testing.assert_identical(sio.read_velocity_model(text=CRH, vp_vs=1.75), got)
+    xr.testing.assert_identical(
+        sio.read_velocity_model(CRH.encode(), vp_vs_ratio=1.75), got
+    )
+    xr.testing.assert_identical(
+        sio.read_velocity_model(text=CRH, vp_vs_ratio=1.75), got
+    )
 
 
 def test_crh_round_trips_the_hypoinverse_model():
     """The model's P layers are the CRH file's (as Hypoinverse reads it)."""
     _, crust = hpf.read_crh(VENDOR_CRH)
-    model = sio.read_velocity_model(VENDOR_CRH, vp_vs=1.78)
+    model = sio.read_velocity_model(VENDOR_CRH, vp_vs_ratio=1.78)
     params = crust.parameters()
     np.testing.assert_array_equal(model["depth"], params["top"])
     np.testing.assert_array_equal(model["vp"], params["velocity"])
@@ -132,19 +136,21 @@ def test_crh_with_an_s_file(tmp_path):
 
 def test_crh_errors(tmp_path):
     (tmp_path / "p.crh").write_text(CRH)
-    with pytest.raises(ValueError, match=r"one wave; give vp_vs=.*read_velocity"):
+    with pytest.raises(ValueError, match=r"one wave; give vp_vs_ratio=.*read_velocity"):
         sio.read_velocity_model(tmp_path / "p.crh")
     with pytest.raises(ValueError, match="not both"):
-        sio.read_velocity_model(tmp_path / "p.crh", vp_vs=1.7, s_source=CRH.encode())
+        sio.read_velocity_model(
+            tmp_path / "p.crh", vp_vs_ratio=1.7, s_source=CRH.encode()
+        )
     with pytest.raises(ValueError, match="not a CRH file"):
         sio.read_velocity_model(tmp_path / "p.crh", s_source=b"x\n 0.00 0.00\n")
     with pytest.raises(ValueError, match="not a CRH file"):
         sio.read_velocity_model(
-            text="x\nfast slow\n", format="hypoinverse.crh", vp_vs=2
+            text="x\nfast slow\n", format="hypoinverse.crh", vp_vs_ratio=2
         )
     # a ratio that makes Vs at least Vp
     with pytest.raises(ValueError, match="smaller than vp"):
-        sio.read_velocity_model(tmp_path / "p.crh", vp_vs=0.9)
+        sio.read_velocity_model(tmp_path / "p.crh", vp_vs_ratio=0.9)
     with pytest.raises(TypeError, match="datum"):
         sio.read_velocity_model(tmp_path / "p.crh", datum=1.0)
 
@@ -454,7 +460,7 @@ def test_detection_lists_the_candidates():
     text = "1 2 3\n 5.00 0.00 3.0\n 6.00 4.00 3.5\n"
     with pytest.raises(FormatError, match=r"hypoinverse\.crh.*growclust\.vzmodel"):
         sio.read_velocity_model(text=text)
-    got = sio.read_velocity_model(text=text, format="hypoinverse.crh", vp_vs=2.0)
+    got = sio.read_velocity_model(text=text, format="hypoinverse.crh", vp_vs_ratio=2.0)
     assert list(got["depth"].values) == [0.0, 4000.0]
     with pytest.raises(FormatError, match="no format of velocity_model"):
         sio.read_velocity_model(b"\x00\x01")
@@ -489,7 +495,7 @@ def test_a_dataset_passes_untouched():
     assert sio.as_velocity_model(other, program="X") is other
     assert sio.as_velocity_model(None, program="X") is None
     with pytest.raises(TypeError, match="apply to a path"):
-        sio.as_velocity_model(model_1d(), program="X", vp_vs=1.7)
+        sio.as_velocity_model(model_1d(), program="X", vp_vs_ratio=1.7)
     with pytest.raises(TypeError, match="apply to a path"):
         sio.as_velocity_model(model_1d(), program="X", format="csv")
 
@@ -499,14 +505,14 @@ def test_a_path_is_read_and_checked(tmp_path):
     got = sio.as_velocity_model(str(tmp_path / "m.csv"), program="X")
     xr.testing.assert_identical(got, sio.read_velocity_model(tmp_path / "m.csv"))
     (tmp_path / "p.crh").write_text(CRH)
-    got = sio.as_velocity_model(tmp_path / "p.crh", program="X", vp_vs=1.75)
+    got = sio.as_velocity_model(tmp_path / "p.crh", program="X", vp_vs_ratio=1.75)
     assert got.sizes["depth"] == 3
     got = sio.as_velocity_model(
-        tmp_path / "p.crh", program="X", format="hypoinverse.crh", vp_vs=1.75
+        tmp_path / "p.crh", program="X", format="hypoinverse.crh", vp_vs_ratio=1.75
     )
     assert got.sizes["depth"] == 3
-    with pytest.raises(TypeError, match=r"read as csv, which takes no vp_vs="):
-        sio.as_velocity_model(tmp_path / "m.csv", program="X", vp_vs=1.7)
+    with pytest.raises(TypeError, match=r"read as csv, which takes no vp_vs_ratio="):
+        sio.as_velocity_model(tmp_path / "m.csv", program="X", vp_vs_ratio=1.7)
     with pytest.raises(ValueError, match="one wave"):
         sio.as_velocity_model(tmp_path / "p.crh", program="X")
     with pytest.raises(FileNotFoundError):
@@ -558,7 +564,12 @@ _LINES = st.lists(
         [None, "hypoinverse.crh", "growclust.vzmodel", "nonlinloc.layer", "hypodd.inp"]
     ),
     options=st.sampled_from(
-        [{}, {"vp_vs": 1.75}, {"s_source": b"x\n 3.00 0.00\n"}, {"gradient_step": 0.5}]
+        [
+            {},
+            {"vp_vs_ratio": 1.75},
+            {"s_source": b"x\n 3.00 0.00\n"},
+            {"gradient_step": 0.5},
+        ]
     ),
 )
 def test_model_readers_take_any_text(text, fmt, options):

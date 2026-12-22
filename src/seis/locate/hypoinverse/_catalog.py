@@ -50,7 +50,7 @@ PROGRAM = "hypoinverse"
 
 STATUS = {
     0: "located",
-    1: "located, but with fewer weighted readings than min_stations",
+    1: "located, but with fewer weighted readings than min_picks",
     2: "not enough usable readings",
     3: "travel time could not be computed",
     4: "invalid pick or trial",

@@ -101,6 +101,9 @@ pub fn parse_ph2dt_inp(text: &str) -> Result<Ph2dtControl> {
     })
 }
 
+/// Farther (km) than any two points of the Earth: ph2dt.inp's "no limit".
+const NO_LIMIT: f64 = 99999.0;
+
 /// Write ph2dt.inp.
 pub fn format_ph2dt_inp(c: &Ph2dtControl) -> String {
     let p = &c.config;
@@ -109,8 +112,8 @@ pub fn format_ph2dt_inp(c: &Ph2dtControl) -> String {
         c.station_file,
         c.phase_file,
         p.min_weight,
-        p.max_dist,
-        p.max_sep,
+        p.max_dist.min(NO_LIMIT),
+        p.max_sep.min(NO_LIMIT),
         p.max_ngh,
         p.min_lnk,
         p.min_obs,
@@ -197,6 +200,11 @@ pub fn parse_hypodd_inp(text: &str) -> Result<HypoddControl> {
     let phases = PhaseSelection::from_code(num(F, ln, f[1], "IPHA")?)
         .ok_or_else(|| Error::parse(F, ln, "IPHA must be 1, 2 or 3"))?;
     let max_dist = float(F, ln, f[2], "DIST")?;
+    let max_dist = if max_dist < 0.0 {
+        f64::INFINITY
+    } else {
+        max_dist
+    };
     let (ln, f) = l.fields("OBSCC OBSCT MINDS MAXDS MAXGAP", 5)?;
     let count = |s: &str, what: &str| -> Result<usize> {
         let v: f64 = float(F, ln, s, what)?;
@@ -204,9 +212,9 @@ pub fn parse_hypodd_inp(text: &str) -> Result<HypoddControl> {
     };
     let obs_cc = count(f[0], "OBSCC")?;
     let obs_ct = count(f[1], "OBSCT")?;
-    let min_ds = float(F, ln, f[2], "MINDS")?;
-    let max_ds = float(F, ln, f[3], "MAXDS")?;
-    let max_gap = float(F, ln, f[4], "MAXGAP")?;
+    let min_ds = float(F, ln, f[2], "MINDS")?.max(0.0);
+    let max_ds = from_nines(float(F, ln, f[3], "MAXDS")?);
+    let max_gap = from_nines(float(F, ln, f[4], "MAXGAP")?);
     let (ln, f) = l.fields("ISTART ISOLV IAQ NSET", 4)?;
     let start = StartLocations::from_code(num(F, ln, f[0], "ISTART")?)
         .ok_or_else(|| Error::parse(F, ln, "ISTART must be 1 or 2"))?;
@@ -226,12 +234,12 @@ pub fn parse_hypodd_inp(text: &str) -> Result<HypoddControl> {
             niter: num(F, ln, f[0], "NITER")?,
             wt_ccp: v[0],
             wt_ccs: v[1],
-            wr_cc: v[2],
-            wd_cc: v[3],
+            wr_cc: from_nines(v[2]),
+            wd_cc: from_nines(v[3]),
             wt_ctp: v[4],
             wt_cts: v[5],
-            wr_ct: v[6],
-            wd_ct: v[7],
+            wr_ct: from_nines(v[6]),
+            wd_ct: from_nines(v[7]),
             damp: v[8],
         });
     }
@@ -312,6 +320,21 @@ pub fn parse_hypodd_inp(text: &str) -> Result<HypoddControl> {
     })
 }
 
+/// The limit `x` of a control file, where one that is not positive is off.
+fn from_nines(x: f64) -> f64 {
+    if x > 0.0 { x } else { f64::INFINITY }
+}
+
+/// The limit `x` as a control file gives it: -9 for none (the original
+/// reads other negative values, e.g. -0.009, as limits).
+fn nines(x: f64) -> f64 {
+    if x > 0.0 && x < f64::INFINITY {
+        x
+    } else {
+        -9.0
+    }
+}
+
 /// Write hypoDD.inp in the version 2 format (velocity model as IMOD 1).
 pub fn format_hypodd_inp(c: &HypoddControl) -> String {
     let name = |f: &Option<String>| f.clone().unwrap_or_else(|| "-".to_string());
@@ -335,12 +358,21 @@ pub fn format_hypodd_inp(c: &HypoddControl) -> String {
         "* IDAT IPHA DIST\n{} {} {}",
         p.data.code(),
         p.phases.code(),
-        p.max_dist
+        // (0 is a limit: no station)
+        if p.max_dist == 0.0 {
+            0.0
+        } else {
+            nines(p.max_dist)
+        }
     );
     let _ = writeln!(
         s,
         "* OBSCC OBSCT MINDS MAXDS MAXGAP\n{} {} {} {} {}",
-        p.obs_cc, p.obs_ct, p.min_ds, p.max_ds, p.max_gap
+        p.obs_cc,
+        p.obs_ct,
+        nines(p.min_ds),
+        nines(p.max_ds),
+        nines(p.max_gap)
     );
     let _ = writeln!(
         s,
@@ -358,12 +390,12 @@ pub fn format_hypodd_inp(c: &HypoddControl) -> String {
             it.niter,
             it.wt_ccp,
             it.wt_ccs,
-            it.wr_cc,
-            it.wd_cc,
+            nines(it.wr_cc),
+            nines(it.wd_cc),
             it.wt_ctp,
             it.wt_cts,
-            it.wr_ct,
-            it.wd_ct,
+            nines(it.wr_ct),
+            nines(it.wd_ct),
             it.damp
         );
     }
@@ -446,6 +478,11 @@ hypoDD.res
         assert!(p.remove_airquakes);
         assert_eq!(p.iterations.len(), 2);
         assert_eq!(p.iterations[0].wr_ct, 20.0);
+        assert_eq!(
+            (p.min_ds, p.max_ds, p.max_gap),
+            (0.0, f64::INFINITY, f64::INFINITY)
+        );
+        assert_eq!(p.iterations[0].wr_cc, f64::INFINITY);
         assert_eq!(p.iterations[1].niter, 3);
         assert_eq!(p.model.top(), &[0.0, 0.25, 1.5]);
         assert_eq!(p.cluster, 1);
@@ -454,6 +491,7 @@ hypoDD.res
         assert_eq!(again.files, c.files);
         assert_eq!(again.config.iterations, c.config.iterations);
         assert_eq!(again.config.event_ids, c.config.event_ids);
+        assert_eq!(again.config.max_ds, f64::INFINITY);
         assert_eq!(again.config.model.top(), c.config.model.top());
         for (a, b) in again.config.model.vs().iter().zip(c.config.model.vs()) {
             assert!((a - b).abs() < 1e-12);

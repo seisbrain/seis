@@ -32,7 +32,7 @@ from seis.core.stations import (
 from seis.core.velocity import require_1d, velocity_at
 
 #: A 1D travel-time table (`seis._seis.octo.TravelTimeTable`):
-#: P and S times on ``nx`` x ``nz`` nodes spaced ``delta`` m by epicentral
+#: P and S times on ``nx`` x ``nz`` nodes spaced ``grid_spacing`` m by epicentral
 #: distance and depth below the station. ``TravelTimeTable.read(path)``
 #: and ``table.write(path)`` use PyOcto's binary file format.
 TravelTimeTable = _po.TravelTimeTable
@@ -53,20 +53,20 @@ def _check_extent(**values: float) -> None:
             raise ValueError(f"{name} must be positive and finite, not {v}")
 
 
-#: Relative rounding allowed in node counts (``extent / delta``).
+#: Relative rounding allowed in node counts (``extent / grid_spacing``).
 _ROUNDING = 1e-9
 
 
-def _nodes(delta: float, extent: float) -> int:
+def _nodes(grid_spacing: float, extent: float) -> int:
     """
-    Nodes ``delta`` apart along a table axis that covers ``[0, extent]``
+    Nodes ``grid_spacing`` apart along a table axis that covers ``[0, extent]``
     inclusively: the interpolation needs a node beyond any point it serves
     (the last node itself is not served), so the axis ends at the first node
     past ``extent``. A ratio within rounding of a whole number counts as
     that number, so the binding's conversion to km cannot put ``extent``
     on the last node.
     """
-    return math.floor(extent / delta + _ROUNDING) + 2
+    return math.floor(extent / grid_spacing + _ROUNDING) + 2
 
 
 def _as_model(model, function: str):
@@ -80,44 +80,44 @@ def _as_model(model, function: str):
         require_1d(model, "Octo", _THREE_D_ALTERNATIVE)
     elif not isinstance(model, pd.DataFrame):
         raise TypeError(
-            f"{function}: model must be a 1D seis velocity model (an xarray.Dataset "
-            "or its file) or a DataFrame with depth, vp and vs columns, not "
-            f"{type(model).__name__}"
+            f"{function}: velocity_model must be a 1D seis velocity model (an "
+            "xarray.Dataset or its file) or a DataFrame with depth, vp and vs "
+            f"columns, not {type(model).__name__}"
         )
     return model
 
 
 @cite(*EIKONAL)
 def travel_time_table(
-    model: xr.Dataset | pd.DataFrame | str | os.PathLike,
+    velocity_model: xr.Dataset | pd.DataFrame | str | os.PathLike,
     *,
-    delta: float = 1000.0,
-    xdist: float,
-    zdist: float,
+    grid_spacing: float = 1000.0,
+    max_distance: float,
+    max_depth: float,
     solver: str = "plfd",
 ) -> TravelTimeTable:
     """
     The travel-time table of a 1D model, computed by a 2D eikonal solver.
 
-    The table serves every epicentral distance from 0 to ``xdist`` and every
-    depth from 0 to ``zdist`` below the datum (depth 0 of the model),
+    The table serves every epicentral distance from 0 to ``max_distance`` and every
+    depth from 0 to ``max_depth`` below the datum (depth 0 of the model),
     both included: it ends at the first node past each extent, since
     travel times are interpolated between a node and the next. The station
     is at the datum.
 
     Parameters
     ----------
-    model : xarray.Dataset, pandas.DataFrame, str or os.PathLike
+    velocity_model : xarray.Dataset, pandas.DataFrame, str or os.PathLike
         A 1D seis model (a Dataset, `seis.core.velocity.layered_model()`),
         whose cells take the velocity at their centre, a DataFrame with
         depth (m), vp and vs (m/s) columns (velocities linear between rows,
         as PyOcto's ``create_model`` reads them), or a file of a 1D model
         (`seis.io.read_velocity_model()`).
-    delta : float, default 1000.0
+    grid_spacing : float, default 1000.0
         Node spacing (m).
-    xdist : float
+    max_distance : float
         Largest epicentral distance the table serves (m).
-    zdist : float
+    max_depth : float
         Largest depth the table serves (m below the datum).
     solver : str, default "plfd"
         The 2D eikonal solver: ``"plfd"`` (Podvin-Lecomte) or ``"fmm"``
@@ -126,27 +126,29 @@ def travel_time_table(
     Returns
     -------
     TravelTimeTable
-        P and S times on ``floor(xdist / delta) + 2`` by
-        ``floor(zdist / delta) + 2`` nodes. Times are stored in single
+        P and S times on ``floor(max_distance / grid_spacing) + 2`` by
+        ``floor(max_depth / grid_spacing) + 2`` nodes. Times are stored in single
         precision by the solvers.
 
     Raises
     ------
     ValueError
-        If ``delta``, ``xdist`` or ``zdist`` is not positive and finite, the
-        model (or the file's) is not 1D, or the DataFrame lacks a column or
+        If ``grid_spacing``, ``max_distance`` or ``max_depth`` is not positive and
+        finite, the model (or the file's) is not 1D, or the DataFrame lacks a column or
         has decreasing depths.
     TypeError
-        If ``model`` is neither a Dataset, a DataFrame nor a path.
+        If ``velocity_model`` is neither a Dataset, a DataFrame nor a path.
     """
-    return _velocity_table(model, delta, xdist, zdist, solver=solver)
+    return _velocity_table(
+        velocity_model, grid_spacing, max_distance, max_depth, solver=solver
+    )
 
 
 def _velocity_table(
     model,
-    delta: float,
-    xdist: float,
-    zdist: float,
+    grid_spacing: float,
+    max_distance: float,
+    max_depth: float,
     *,
     solver: str,
     shift: float = 0.0,
@@ -155,18 +157,22 @@ def _velocity_table(
     """`travel_time_table()` with table depth ``z`` at model depth
     ``z - shift``."""
     model = _as_model(model, function)
-    _check_extent(delta=delta, xdist=xdist, zdist=zdist)
-    nx, nz = _nodes(delta, xdist), _nodes(delta, zdist)
-    return _table(model, delta, nx, nz, (nz - 1) * delta, solver=solver, shift=shift)
+    _check_extent(
+        grid_spacing=grid_spacing, max_distance=max_distance, max_depth=max_depth
+    )
+    nx, nz = _nodes(grid_spacing, max_distance), _nodes(grid_spacing, max_depth)
+    return _table(
+        model, grid_spacing, nx, nz, (nz - 1) * grid_spacing, solver=solver, shift=shift
+    )
 
 
-def _adjust_depth_velocity(depth1, depth2, vp1, vp2, vs1, vs2, zdist):
+def _adjust_depth_velocity(depth1, depth2, vp1, vp2, vs1, vs2, max_depth):
     """PyOcto's ``VelocityModel1D._adjust_depth_velocity``: the interval
-    clipped to ``[0, zdist]``, with the velocities interpolated linearly."""
+    clipped to ``[0, max_depth]``, with the velocities interpolated linearly."""
     slope_p = (vp2 - vp1) / (depth2 - depth1)
     slope_s = (vs2 - vs1) / (depth2 - depth1)
-    d1 = min(max(depth1, 0), zdist)
-    d2 = min(max(depth2, 0), zdist)
+    d1 = min(max(depth1, 0), max_depth)
+    d2 = min(max(depth2, 0), max_depth)
     return (
         d1,
         d2,
@@ -179,9 +185,9 @@ def _adjust_depth_velocity(depth1, depth2, vp1, vp2, vs1, vs2, zdist):
 
 def _cell_velocities(
     model: pd.DataFrame | xr.Dataset,
-    delta: float,
+    grid_spacing: float,
     nz: int,
-    zdist: float,
+    max_depth: float,
     shift: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
@@ -189,12 +195,12 @@ def _cell_velocities(
     a table whose depth ``z`` is model depth ``z - shift``. A 1D seis
     model (Dataset) gives the velocity at each cell's centre. A DataFrame
     (``depth``, ``vp``, ``vs``) gives node velocities as PyOcto's
-    ``create_model`` samples it down to ``zdist`` (`_node_velocities()`),
+    ``create_model`` samples it down to ``max_depth`` (`_node_velocities()`),
     and a cell takes the harmonic mean of its two nodes (their mean
     slowness).
     """
     if isinstance(model, xr.Dataset):
-        centres = (np.arange(nz - 1) + 0.5) * delta - shift
+        centres = (np.arange(nz - 1) + 0.5) * grid_spacing - shift
         return velocity_at(model, centres, "P"), velocity_at(model, centres, "S")
     missing = {"depth", "vp", "vs"} - set(model.columns)
     if missing:
@@ -204,31 +210,35 @@ def _cell_velocities(
         raise ValueError("velocity model depths must be given and not decrease")
 
     def cells(v: str) -> np.ndarray:
-        at = _node_velocities(depth, model[v].to_numpy(float), delta, nz, zdist)
+        at = _node_velocities(
+            depth, model[v].to_numpy(float), grid_spacing, nz, max_depth
+        )
         return 2.0 / (1.0 / at[:-1] + 1.0 / at[1:])
 
     return cells("vp"), cells("vs")
 
 
-def _node_velocities(depth, values, delta: float, nz: int, zdist: float):
+def _node_velocities(depth, values, grid_spacing: float, nz: int, max_depth: float):
     """
-    Velocities at ``nz`` depth nodes ``delta`` apart of a profile linear
+    Velocities at ``nz`` depth nodes ``grid_spacing`` apart of a profile linear
     between rows (``depth`` in table depth), sampled as PyOcto's
-    ``create_model`` does: each interval, clipped to ``[0, zdist]``, fills
-    nodes ``int(top / delta)`` to ``int(bottom / delta)`` (exclusive) with
+    ``create_model`` does: each interval, clipped to ``[0, max_depth]``, fills
+    nodes ``int(top / grid_spacing)`` to ``int(bottom / grid_spacing)`` (exclusive) with
     evenly spaced values, and the last value fills the nodes below. Nodes
     the original leaves at its initial 1 km/s (above the first row in
     ``VelocityModel1D.create_model``, and its last node when the profile
-    reaches below ``zdist``) take the nearest sampled velocity instead.
+    reaches below ``max_depth``) take the nearest sampled velocity instead.
     """
     nodes = np.full(nz, np.nan)
     for i in range(len(depth) - 1):
         d1, d2, v1, v2 = depth[i], depth[i + 1], values[i], values[i + 1]
         if d2 > d1:
-            d1, d2, v1, v2, _, _ = _adjust_depth_velocity(d1, d2, v1, v2, 0, 0, zdist)
+            d1, d2, v1, v2, _, _ = _adjust_depth_velocity(
+                d1, d2, v1, v2, 0, 0, max_depth
+            )
         else:  # a step: no nodes inside, nor a slope
-            d1 = d2 = min(max(d1, 0.0), zdist)
-        k1, k2 = int(d1 / delta), int(d2 / delta)
+            d1 = d2 = min(max(d1, 0.0), max_depth)
+        k1, k2 = int(d1 / grid_spacing), int(d2 / grid_spacing)
         nodes[k1:k2] = np.linspace(v1, v2, k2 - k1, endpoint=False)
         if i == len(depth) - 2:
             nodes[k2:] = v2
@@ -239,10 +249,10 @@ def _node_velocities(depth, values, delta: float, nz: int, zdist: float):
 
 def _table(
     model: pd.DataFrame | xr.Dataset,
-    delta: float,
+    grid_spacing: float,
     nx: int,
     nz: int,
-    zdist: float,
+    max_depth: float,
     *,
     solver: str,
     shift: float = 0.0,
@@ -250,15 +260,15 @@ def _table(
 ) -> TravelTimeTable:
     """
     The ``nx`` x ``nz`` travel-time table of a checked 1D model (a
-    Dataset, or a DataFrame in m and m/s sampled down to ``zdist``),
+    Dataset, or a DataFrame in m and m/s sampled down to ``max_depth``),
     whose depth ``z`` is model depth ``z - shift``, with the station at
     depth node ``source``.
     """
-    vp, vs = _cell_velocities(model, delta, nz, zdist, shift)
+    vp, vs = _cell_velocities(model, grid_spacing, nz, max_depth, shift)
     return TravelTimeTable.from_velocities(
         np.ascontiguousarray(vp, dtype=float),
         np.ascontiguousarray(vs, dtype=float),
-        delta,
+        grid_spacing,
         nx,
         nz,
         source=source,
@@ -382,7 +392,7 @@ class StationTables:
         self,
         station_ids: Sequence[str],
         tolerance: float,
-        association_cutoff_distance: float | None = None,
+        max_station_distance: float | None = None,
     ) -> TravelTimeModel:
         """
         The model of the given stations' tables, in station order.
@@ -393,7 +403,7 @@ class StationTables:
             The station ids, in station order.
         tolerance : float
             Tolerance of the arrival windows (s).
-        association_cutoff_distance : float, optional
+        max_station_distance : float, optional
             Only stations up to this epicentral distance (m) take part in
             the octree search; None for no cutoff.
 
@@ -414,7 +424,7 @@ class StationTables:
             [self.tables[s] for s in station_ids],
             self.n_padding,
             float(tolerance),
-            association_cutoff_distance=association_cutoff_distance,
+            max_station_distance=max_station_distance,
         )
 
 
@@ -456,12 +466,12 @@ def _station_depths(stations) -> tuple[list[str], np.ndarray]:
 
 @cite(*EIKONAL)
 def station_tables(
-    model: xr.Dataset | pd.DataFrame | str | os.PathLike,
+    velocity_model: xr.Dataset | pd.DataFrame | str | os.PathLike,
     stations: StationsLike,
     *,
-    xdist: float,
+    max_distance: float,
     depth_range: tuple[float, float],
-    delta: float = 1000.0,
+    grid_spacing: float = 1000.0,
     solver: str = "plfd",
 ) -> StationTables:
     """
@@ -477,7 +487,7 @@ def station_tables(
 
     Parameters
     ----------
-    model : xarray.Dataset, pandas.DataFrame, str or os.PathLike
+    velocity_model : xarray.Dataset, pandas.DataFrame, str or os.PathLike
         A 1D model, as for `travel_time_table()` (depths below sea level).
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         The stations of `associate()` (`seis.core.stations.channel_table()`):
@@ -486,13 +496,13 @@ def station_tables(
         first channel (elevation less burial depth); or the stations of
         `associate_tables()`, a DataFrame with id and depth (m below sea
         level of the receiver) columns and no latitude or longitude.
-    xdist : float
+    max_distance : float
         Largest epicentral distance the tables serve (m): past the farthest
         corner of the search area from every station.
     depth_range : tuple of float
         The depths (m below sea level, negative above it) the tables serve
         at every station, both included: those of the search.
-    delta : float, default 1000.0
+    grid_spacing : float, default 1000.0
         Node spacing (m).
     solver : str, default "plfd"
         The 2D eikonal solver, ``"plfd"`` or ``"fmm"``.
@@ -505,12 +515,12 @@ def station_tables(
     Raises
     ------
     ValueError
-        If ``delta`` or ``xdist`` is not positive and finite, ``depth_range`` is not
-        an increasing pair of finite depths or does not reach below a
-        station, a station has no elevation, station ids repeat, or the
-        model is not 1D.
+        If ``grid_spacing`` or ``max_distance`` is not positive and finite,
+        ``depth_range`` is not an increasing pair of finite depths or does not reach
+        below a station, a station has no elevation, station ids repeat, or the model is
+        not 1D.
     TypeError
-        If ``model`` is neither a Dataset, a DataFrame nor a path.
+        If ``velocity_model`` is neither a Dataset, a DataFrame nor a path.
 
     Warns
     -----
@@ -524,12 +534,12 @@ def station_tables(
     from seis import examples
 
     ex = examples.load()
-    tables = octo.station_tables(ex.model, ex.inventory, xdist=150000.0,
+    tables = octo.station_tables(ex.model, ex.inventory, max_distance=150000.0,
                                  depth_range=(-2000.0, 30000.0))
     ```
     """
-    model = _as_model(model, "station_tables")
-    _check_extent(delta=delta, xdist=xdist)
+    velocity_model = _as_model(velocity_model, "station_tables")
+    _check_extent(grid_spacing=grid_spacing, max_distance=max_distance)
     top, bottom = (float(z) for z in depth_range)
     if not (np.isfinite(top) and np.isfinite(bottom) and top < bottom):
         raise ValueError(
@@ -545,19 +555,19 @@ def station_tables(
     # Padding nodes above the deepest station: one more than its height
     # over depth_range[0] needs, so the top source stays inside the table whatever
     # the rounding of the binding's conversion to km.
-    above = (float(depth.max()) - top) / delta
+    above = (float(depth.max()) - top) / grid_spacing
     n_padding = math.floor(above + _ROUNDING) + 1 if above > -_ROUNDING else 0
-    nx = _nodes(delta, xdist)
+    nx = _nodes(grid_spacing, max_distance)
     tables = {}
     for sid, sz in zip(ids, depth, strict=True):
-        above = n_padding * delta
-        nz = _nodes(delta, above + bottom - sz)
+        above = n_padding * grid_spacing
+        nz = _nodes(grid_spacing, above + bottom - sz)
         tables[sid] = _table(
-            model,
-            delta,
+            velocity_model,
+            grid_spacing,
             nx,
             nz,
-            (nz - 1) * delta,
+            (nz - 1) * grid_spacing,
             solver=solver,
             shift=above - sz,
             source=n_padding,

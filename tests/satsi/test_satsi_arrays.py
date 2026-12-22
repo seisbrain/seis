@@ -96,7 +96,7 @@ def test_the_choice_of_the_planes():
     """Unstable faults given by either plane: the iterations find them, and
     the planes returned are the mechanisms'."""
     _, planes, swapped = group(80, phi=0.5, swap=0.5, min_instability=0.9)
-    out = satsi.stress_tensor_arrays(*planes, n_iterations=10, n_bootstrap=200)
+    out = satsi.stress_tensor_arrays(*planes, max_iterations=10, n_bootstrap=200)
     chosen = out["planes"]
     assert np.mean((chosen["fault_plane"] == 2) == swapped) > 0.9
     assert (chosen["probability"] >= 0.5).all()
@@ -201,7 +201,7 @@ def test_outputs_are_moved_not_copied():
         (dict(n_bootstrap=-1), "n_bootstrap"),
         (dict(n_bootstrap=satsi.LIMITS["max_bootstrap"] + 1), "n_bootstrap"),
         (dict(confidence_level=0.0), "confidence_level"),
-        (dict(n_iterations=1.5), "n_iterations"),
+        (dict(max_iterations=1.5), "max_iterations"),
         (dict(instability_weight=math.nan), "instability_weight"),
         (dict(friction=0.6), "friction: expected a sequence"),
         (dict(friction=[]), "friction"),
@@ -243,7 +243,7 @@ def build(d: SatsiDraws):
         fault_plane_probability=d.choice([0.0, 0.5, 1.0, d.column(n, 0, 1)]),
         n_bootstrap=d.integer(0, 8),
         confidence_level=d.real(0, 100),
-        n_iterations=d.integer(0, 3),
+        max_iterations=d.integer(0, 3),
         instability_weight=d.choice([0.0, 0.5, 1.0]),
         friction=d.choice([[0.6], [0.0, 1.0], [1e300]]),
     )
@@ -271,7 +271,7 @@ SCRIPT = """
 import pickle, sys
 import seis.source.satsi as satsi
 from test_satsi_arrays import group
-out = satsi.stress_tensor_arrays(*group(swap=0.5)[1], n_iterations=4, seed=3)
+out = satsi.stress_tensor_arrays(*group(swap=0.5)[1], max_iterations=4, seed=3)
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 

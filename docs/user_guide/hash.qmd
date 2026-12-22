@@ -90,7 +90,7 @@ plt.show()
 | `min_observations` | 8 | Fewest polarities plus S/P ratios. |
 | `max_azimuthal_gap` | 90 | Largest azimuthal gap (°). |
 | `max_takeoff_gap` | 60 | Largest takeoff gap (°). |
-| `max_distance` | 120000 | Largest source-station distance (m). |
+| `max_station_distance` | 120000 | Largest source-station distance (m). |
 | `bad_fraction` | 0.1 | Assumed fraction of wrong polarities. |
 | `n_trials` | 30 | Monte-Carlo ray trials; the first is unperturbed. |
 | `seed` | 0 | Random seed. |

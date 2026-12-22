@@ -222,7 +222,7 @@ def test_parameters(dataset, dts):
             differential_times=dts,
             p_only=True,
             min_cc=0.5,
-            max_station_distance=100000.0,
+            max_pair_station_distance=100000.0,
             max_rms=0.3,
             min_pair_cc=0.1,
             min_cc_keep=0.1,
@@ -235,7 +235,7 @@ def test_parameters(dataset, dts):
             vshiftmax=3000.0,
             rmedmax=0.1,
             boxwid=3000.0,
-            nit=15,
+            n_iterations=15,
             norm=1,
             tdifmax=5.0,
             seed=1,
@@ -255,6 +255,9 @@ def test_parameters(dataset, dts):
             "argument 'shallowmode': use shallow",
         ),
         ({"nboot": 2}, "argument 'nboot': use n_bootstrap"),
+        ({"nit": 2}, "argument 'nit': use n_iterations"),
+        ({"vpvs_factor": 1.7}, "argument 'vpvs_factor': use vp_vs_ratio"),
+        ({"tt_ddel": 1.0}, "argument 'tt_ddel': use distance_spacing"),
     ]:
         with pytest.raises(TypeError, match=match):
             relocate(
@@ -379,17 +382,17 @@ def test_lower_level_functions():
     assert np.abs(err[:, 2]).max() < 350.0
     grid = table_grid(10000.0, 50000.0)
     assert grid == dict(
-        tt_dep0=0.0,
-        tt_dep1=25000.0,
-        tt_ddep=500.0,
-        tt_del0=0.0,
-        tt_del1=70000.0,
-        tt_ddel=1000.0,
+        min_depth=0.0,
+        max_depth=25000.0,
+        depth_spacing=500.0,
+        min_distance=0.0,
+        max_distance=70000.0,
+        distance_spacing=1000.0,
     )
     big = table_grid(200000.0, 1000000.0)
-    assert big["tt_ddep"] == 1600.0 and big["tt_ddel"] == 2100.0
+    assert big["depth_spacing"] == 1600.0 and big["distance_spacing"] == 2100.0
     # Up to the next whole km, as the reference wrapper's control file.
-    assert table_grid(10001.0, 50001.0)["tt_dep1"] == 26000.0
+    assert table_grid(10001.0, 50001.0)["max_depth"] == 26000.0
     # weight= (HypoDD's column) names cc, also next to cc; cc is
     # required (no correlation coefficient is made up).
     cc = arrays.pop("cc")
@@ -401,15 +404,15 @@ def test_lower_level_functions():
             relocate_arrays(**arrays, tables=small_tables(), **kw)
     from seis.examples import DEFAULT_MODEL
 
-    t = travel_time_tables(DEFAULT_MODEL, 10000.0, 50000.0, tt_ddel=5000.0)
+    t = travel_time_tables(DEFAULT_MODEL, 10000.0, 50000.0, distance_spacing=5000.0)
     assert t.p.shape == (15, 51)
     assert t.fine_model[0][0] == 0.0
 
 
 def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
-    """With a velocity model, ``vpvs_factor`` scales the S ray-parameter
+    """With a velocity model, ``vp_vs_ratio`` scales the S ray-parameter
     cut (``min_ray_parameter`` x factor) and None means the model's mean
-    Vp/Vs, not ``DEFAULTS["vpvs_factor"]`` (as DEFAULTS and the docstring
+    Vp/Vs, not ``DEFAULTS["vp_vs_ratio"]`` (as DEFAULTS and the docstring
     say)."""
     import seis.locate.growclust.core as core
     from seis.locate.growclust import DEFAULTS
@@ -418,12 +421,14 @@ def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
     model = layered_model([0.0, 4000.0, 15000.0, 30000.0], vp, vp / 2.0)
 
     def tables(**kw):
-        return travel_time_tables(model, 10000.0, 100000.0, tt_ddel=5000.0, **kw)
+        return travel_time_tables(
+            model, 10000.0, 100000.0, distance_spacing=5000.0, **kw
+        )
 
     none = tables(min_ray_parameter=0.16e-3)
-    mean = tables(min_ray_parameter=0.16e-3, vpvs_factor=2.0)
-    default = tables(min_ray_parameter=0.16e-3, vpvs_factor=DEFAULTS["vpvs_factor"])
-    s_cut = tables(min_ray_parameter=0.32e-3, vpvs_factor=1.0)  # S cut 0.32e-3 too
+    mean = tables(min_ray_parameter=0.16e-3, vp_vs_ratio=2.0)
+    default = tables(min_ray_parameter=0.16e-3, vp_vs_ratio=DEFAULTS["vp_vs_ratio"])
+    s_cut = tables(min_ray_parameter=0.32e-3, vp_vs_ratio=1.0)  # S cut 0.32e-3 too
     for a, b in ((none, mean), (none, s_cut)):
         np.testing.assert_array_equal(a.s, b.s)
     np.testing.assert_array_equal(none.p, default.p)  # the P cut is the same
@@ -433,7 +438,7 @@ def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
     built = []
     with pytest.MonkeyPatch.context() as m:
         m.setattr(core, "travel_time_tables", _recording(core, built))
-        for kw in ({}, {"vpvs_factor": 2.0}, {"vpvs_factor": 1.732}):
+        for kw in ({}, {"vp_vs_ratio": 2.0}, {"vp_vs_ratio": 1.732}):
             relocate(
                 dataset.catalog,
                 dataset.inventory,
@@ -480,8 +485,10 @@ def test_model_nodes_are_below_the_datum():
     # The tables follow: 4500 m below the datum is 500 m into the
     # 6000 m/s layer with the datum at sea level, still in the top layer
     # with the datum 1000 m up.
-    sea = travel_time_tables(model, 5000.0, 20000.0, tt_ddel=5000.0)
-    up = travel_time_tables(model, 5000.0, 20000.0, tt_ddel=5000.0, datum=1000.0)
+    sea = travel_time_tables(model, 5000.0, 20000.0, distance_spacing=5000.0)
+    up = travel_time_tables(
+        model, 5000.0, 20000.0, distance_spacing=5000.0, datum=1000.0
+    )
     k = sea.depth.tolist().index(4500.0)
     assert sea.p[0, k] == pytest.approx(4000.0 / 5000.0 + 500.0 / 6000.0, rel=1e-6)
     assert up.p[0, k] == pytest.approx(4500.0 / 5000.0, rel=1e-6)
@@ -799,7 +806,7 @@ def test_parameters_fail_fast(dataset, dts):
         relocate(bad, dataset.inventory, dataset.model, differential_times=dts)
     args = (dataset.inventory, dataset.model)
     for kw, err in [
-        (dict(nit=0), ValueError),
+        (dict(n_iterations=0), ValueError),
         (dict(max_rms="x"), ValueError),
         (dict(norm=7), ValueError),
         (dict(bogus=1), TypeError),
@@ -822,11 +829,11 @@ def test_defaults_are_the_defaults(dataset, dts):
 
     assert isinstance(DEFAULTS, Defaults)
     with pytest.raises(TypeError):
-        DEFAULTS["nit"] = 3  # read-only
+        DEFAULTS["n_iterations"] = 3  # read-only
     # The values are the Rust crate's (the binding's DEFAULTS), and those
     # the reference wrapper writes for None.
     assert DEFAULTS["max_rms"] == _gc.DEFAULTS["rmsmax"] == 0.2
-    assert DEFAULTS["vpvs_factor"] == 1.732 and DEFAULTS["shallow"] == "flat"
+    assert DEFAULTS["vp_vs_ratio"] == 1.732 and DEFAULTS["shallow"] == "flat"
     assert {k: DEFAULTS[k] for k in REFERENCE_DEFAULTS} == REFERENCE_DEFAULTS
     one_d = {
         k: v
@@ -857,7 +864,7 @@ def test_defaults_are_the_defaults(dataset, dts):
 #: with a projection), which the binding's settings report by its name.
 NON_DEFAULT = {
     "min_cc": 0.55,
-    "max_station_distance": 90000.0,
+    "max_pair_station_distance": 90000.0,
     "max_rms": 0.25,
     "min_pair_cc": 0.05,
     "min_cc_keep": 0.05,
@@ -871,12 +878,12 @@ NON_DEFAULT = {
     "vshiftmax": 8000.0,
     "rmedmax": 0.15,
     "boxwid": 2500.0,
-    "nit": 12,
+    "n_iterations": 12,
     "norm": 3,
     "tdifmax": 20.0,
     "seed": 7,
     "samp_type": 1,
-    "vpvs_factor": 1.8,
+    "vp_vs_ratio": 1.8,
     "maxlink": 5,
     "nbeststa": 7,
     "torgdifmax": 4.0,
@@ -909,11 +916,11 @@ def test_every_keyword_reaches_rust(dataset, dts):
             assert res["settings"]["datum"] == "zero"
         else:
             assert base["settings"][key] != value, key
-    # vpvs_factor reaches the GrowClust3D binding too.
+    # vp_vs_ratio reaches the GrowClust3D binding too.
     _, res = with_arrays(
-        relocate, *args, differential_times=dts, projection=proj, vpvs_factor=1.8
+        relocate, *args, differential_times=dts, projection=proj, vp_vs_ratio=1.8
     )
-    assert res["settings"]["vpvs_factor"] == 1.8
+    assert res["settings"]["vp_vs_ratio"] == 1.8
     # min_ray_parameter reaches the tables (GrowClust drops turning rays
     # with smaller ray parameters, so far first arrivals change).
     import seis.locate.growclust.core as core
@@ -929,7 +936,14 @@ def test_every_keyword_reaches_rust(dataset, dts):
 
 
 #: The travel-time grid keywords.
-GRID = ("tt_dep0", "tt_dep1", "tt_ddep", "tt_del0", "tt_del1", "tt_ddel")
+GRID = (
+    "min_depth",
+    "max_depth",
+    "depth_spacing",
+    "min_distance",
+    "max_distance",
+    "distance_spacing",
+)
 
 
 def test_grid_keywords_give_the_grid(dataset, dts):
@@ -945,11 +959,15 @@ def test_grid_keywords_give_the_grid(dataset, dts):
     with pytest.MonkeyPatch.context() as m:
         m.setattr(core, "travel_time_tables", _recording(core, built))
         auto = relocate_tables(*args, differential_times=dts, **SHIFTS)
-        grid = dict(tt_dep0=0.0, tt_dep1=20000.0, tt_ddep=1000.0)
-        grid |= dict(tt_del0=0.0, tt_del1=60000.0, tt_ddel=2000.0)
+        grid = dict(min_depth=0.0, max_depth=20000.0, depth_spacing=1000.0)
+        grid |= dict(min_distance=0.0, max_distance=60000.0, distance_spacing=2000.0)
         given = relocate_tables(*args, differential_times=dts, **SHIFTS, **grid)
         partial = relocate_tables(
-            *args, differential_times=dts, **SHIFTS, tt_ddep=1000.0, tt_ddel=None
+            *args,
+            differential_times=dts,
+            **SHIFTS,
+            depth_spacing=1000.0,
+            distance_spacing=None,
         )
         again = relocate_tables(
             *args, differential_times=dts, **SHIFTS, **given.attrs["travel_time_grid"]
@@ -958,19 +976,19 @@ def test_grid_keywords_give_the_grid(dataset, dts):
     # its distances for (an upper bound of) the farthest station.
     expected = auto.attrs["travel_time_grid"]
     deepest = float(args[0]["depth"].max())
-    dep = ("tt_dep0", "tt_dep1", "tt_ddep")
+    dep = ("min_depth", "max_depth", "depth_spacing")
     assert {k: expected[k] for k in dep} == {
         k: table_grid(deepest, 0.0)[k] for k in dep
     }
-    assert (expected["tt_del0"], expected["tt_ddel"]) == (0.0, 1000.0)
-    assert expected["tt_del1"] > 20000.0
+    assert (expected["min_distance"], expected["distance_spacing"]) == (0.0, 1000.0)
+    assert expected["max_distance"] > 20000.0
     np.testing.assert_array_equal(
-        built[0].depth, np.arange(0.0, expected["tt_dep1"] + 250.0, 500.0)
+        built[0].depth, np.arange(0.0, expected["max_depth"] + 250.0, 500.0)
     )
     assert given.attrs["travel_time_grid"] == grid
     np.testing.assert_array_equal(built[1].depth, np.arange(21.0) * 1000.0)
     np.testing.assert_array_equal(built[1].distance, np.arange(0.0, 61000.0, 2000.0))
-    assert partial.attrs["travel_time_grid"] == {**expected, "tt_ddep": 1000.0}
+    assert partial.attrs["travel_time_grid"] == {**expected, "depth_spacing": 1000.0}
     pd.testing.assert_frame_equal(given, again)
     np.testing.assert_array_equal(built[1].p, built[3].p)
     # A different grid gives different tables, so different locations.
@@ -980,18 +998,24 @@ def test_grid_keywords_give_the_grid(dataset, dts):
 @pytest.mark.parametrize(
     ("grid", "match"),
     [
-        ({"tt_ddep": 0.0}, "tt_ddep: the spacing must be positive"),
-        ({"tt_ddel": -2000.0}, "tt_ddel: the spacing must be positive"),
-        ({"tt_dep0": -1000.0}, "tt_dep0: must not be negative"),
-        ({"tt_del0": 5000.0, "tt_del1": 5000.0}, "tt_del1: must be beyond tt_del0"),
-        ({"tt_dep1": float("nan")}, "tt_dep1: must be finite"),
-        ({"tt_del1": "200"}, "tt_del1: must be a number"),
-        ({"tt_ddep": True}, "tt_ddep: must be a number"),
+        ({"depth_spacing": 0.0}, "depth_spacing: the spacing must be positive"),
+        (
+            {"distance_spacing": -2000.0},
+            "distance_spacing: the spacing must be positive",
+        ),
+        ({"min_depth": -1000.0}, "min_depth: must not be negative"),
+        (
+            {"min_distance": 5000.0, "max_distance": 5000.0},
+            "max_distance: must be beyond min_distance",
+        ),
+        ({"max_depth": float("nan")}, "max_depth: must be finite"),
+        ({"max_distance": "200"}, "max_distance: must be a number"),
+        ({"depth_spacing": True}, "depth_spacing: must be a number"),
         # the resolved grid, checked when the tables are built
-        ({"tt_dep1": 200.0}, "tt_dep0, tt_dep1, tt_ddep"),
+        ({"max_depth": 200.0}, "min_depth, max_depth, depth_spacing"),
         # the extent, checked by the relocation, as the original does
-        ({"tt_del1": 5000.0, "tt_ddel": 1000.0}, "extend tt_del1"),
-        ({"tt_dep1": 3000.0, "tt_ddep": 1000.0}, "extend tt_dep1"),
+        ({"max_distance": 5000.0, "distance_spacing": 1000.0}, "extend max_distance"),
+        ({"max_depth": 3000.0, "depth_spacing": 1000.0}, "extend max_depth"),
     ],
 )
 def test_bad_grids(dataset, dts, grid, match):
@@ -1000,7 +1024,7 @@ def test_bad_grids(dataset, dts, grid, match):
     args = (locate.events_table(dataset.catalog), dataset.inventory, dataset.model)
     with pytest.raises(ValueError, match=match):
         relocate_tables(*args, differential_times=dts, **grid)
-    if match.endswith(("positive", "negative", "tt_del0", "finite", "number")):
+    if match.endswith(("positive", "negative", "min_distance", "finite", "number")):
         # (checked before the catalog is read)
         with pytest.raises(ValueError, match=match):
             relocate(
@@ -1018,13 +1042,13 @@ def test_grid_keywords_need_a_1d_model(dataset, dts):
 
     grids = nll.travel_time_grids(dataset.inventory, dataset.model)
     events = locate.events_table(dataset.catalog)
-    with pytest.raises(ValueError, match=r"tt_ddep.*not to grids"):
+    with pytest.raises(ValueError, match=r"depth_spacing.*not to grids"):
         relocate_tables(
             events,
             dataset.inventory,
             differential_times=dts,
             grids=grids,
-            tt_ddep=1000.0,
+            depth_spacing=1000.0,
         )
     table = relocate_tables(
         events, dataset.inventory, differential_times=dts, grids=grids
@@ -1038,14 +1062,14 @@ def test_relocate_arrays_reports_the_tables_grid():
     names, the binding's model arrays and nbranch_min name their
     replacement."""
     data, _ = cluster_arrays()
-    tables = small_tables(tt_ddep=500.0)
+    tables = small_tables(depth_spacing=500.0)
     assert tables.grid == {
-        "tt_dep0": 0.0,
-        "tt_dep1": 30000.0,
-        "tt_ddep": 500.0,
-        "tt_del0": 0.0,
-        "tt_del1": 60000.0,
-        "tt_ddel": 2000.0,
+        "min_depth": 0.0,
+        "max_depth": 30000.0,
+        "depth_spacing": 500.0,
+        "min_distance": 0.0,
+        "max_distance": 60000.0,
+        "distance_spacing": 2000.0,
     }
     out = relocate_arrays(**data, tables=tables)
     assert {k: out["settings"][k] for k in GRID} == tables.grid
@@ -1056,9 +1080,15 @@ def test_relocate_arrays_reports_the_tables_grid():
     removed = {"rmin", "nboot", "nbranch_min", "tdif_fmt", "min_ray_parameter"}
     assert not removed & set(out["settings"])
     for kw, match in (
-        ({"tt_ddep": 500.0}, "'tt_ddep': a setting of the travel-time tables"),
+        (
+            {"depth_spacing": 500.0},
+            "'depth_spacing': a setting of the travel-time tables",
+        ),
         ({"min_ray_parameter": 0.0}, r"travel_time_tables\(model, ..., min_ray"),
-        ({"rayparam_min": 0.0}, r"TravelTimeTables\(depth, vp, vs, rayparam_min"),
+        (
+            {"min_ray_parameter": 0.0},
+            r"TravelTimeTables\(depth, vp, vs, min_ray_parameter",
+        ),
         ({"model_depth": np.zeros(2)}, "'model_depth': build tables="),
         ({"nbranch_min": 2}, "clusters of size >= nbranch_min"),
         ({"tdif_fmt": 21}, "travel time 1 minus travel time 2"),

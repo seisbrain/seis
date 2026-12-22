@@ -158,7 +158,7 @@ def command_file(
     trial_depth: float,
     fix_depth: bool,
     trials_on_terminator: bool,
-    min_stations: int,
+    min_picks: int,
     reading_error: float,
     commands: Sequence[str] = (),
 ) -> str:
@@ -176,7 +176,7 @@ def command_file(
         "CRH 2 'seis_s.crh'",
         "SAL 1 2",
         f"ZTR {trial_depth / 1000.0:.2f} {'T' if fix_depth else 'F'}",
-        f"MIN {min_stations}",
+        f"MIN {min_picks}",
         f"ERR {reading_error:.3f}",
         "ERF T",
         "REP F F",
@@ -202,7 +202,7 @@ def locate(
     trial_depth: float | None = None,
     fix_depth: bool | None = None,
     use_catalog_trial: bool | None = None,
-    min_stations: int | None = None,
+    min_picks: int | None = None,
     reading_error: float | None = None,
     weight_thresholds: Sequence[float] | None = None,
     delays: Sequence[tuple[str, str, float]] | None = None,
@@ -244,8 +244,8 @@ def locate(
         `seis.locate.hypoinverse.locate()` describes (the depth converted to
         a model depth with the depth datum at the origin's epicenter);
         otherwise Hypoinverse starts below the earliest station.
-    min_stations
-        Minimum number of stations for a location (MIN command).
+    min_picks
+        Minimum number of readings for a location (MIN command).
     reading_error
         Assumed reading and timing error in s (ERR command).
     weight_thresholds
@@ -277,7 +277,7 @@ def locate(
     trial_depth = float(DEFAULTS.value("trial_depth", trial_depth))
     fix_depth = bool(DEFAULTS.value("fix_depth", fix_depth))
     use_catalog_trial = DEFAULTS.value("use_catalog_trial", use_catalog_trial)
-    min_stations = int(DEFAULTS.value("min_stations", min_stations))
+    min_picks = int(DEFAULTS.value("min_picks", min_picks))
     reading_error = float(DEFAULTS.value("reading_error", reading_error))
     station_delays = _catalog.check_delays(DEFAULTS.value("delays", delays))
     for station, _ in station_delays:
@@ -318,7 +318,7 @@ def locate(
                     trial_depth=trial_depth,
                     fix_depth=fix_depth,
                     trials_on_terminator=trials_on_terminator,
-                    min_stations=min_stations,
+                    min_picks=min_picks,
                     reading_error=reading_error,
                     commands=commands,
                 )

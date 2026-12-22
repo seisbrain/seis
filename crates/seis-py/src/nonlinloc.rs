@@ -392,7 +392,7 @@ impl Setting for SearchKind {
 /// ``octree``: ``(nx, ny, nz, min_node_size, max_nodes,
 /// stop_on_min_node_size)`` of ``LOCSEARCH OCT``, ``min_node_size`` in m
 /// (the scatter count is
-/// ``num_scatter``). `given` records whether the caller set it, as only an
+/// ``n_samples``). `given` records whether the caller set it, as only an
 /// oct-tree search takes it.
 #[derive(Clone, Copy)]
 struct Octree {
@@ -574,7 +574,7 @@ impl Setting for Vec<Exclude> {
 
 /// The keyword parameters of ``locate`` (``**params``): NLLoc's location
 /// statements but the search grid. ``search``, ``octree`` and
-/// ``num_scatter`` together make ``LOCSEARCH`` ([`Params::config`]).
+/// ``n_samples`` together make ``LOCSEARCH`` ([`Params::config`]).
 struct Params {
     search: SearchKind,
     octree: Octree,
@@ -583,17 +583,17 @@ struct Params {
 }
 
 settings! { Params {
-    search, octree, num_scatter,
+    search, octree, "n_samples" => num_scatter,
     "method" => config.method,
     "sigma_time" => config.gaussian.sigma_t,
     "correlation_length" => config.gaussian.corr_len as Metres,
     "gau2" => config.gaussian2 as Gau2,
-    "min_phases" => config.min_num_arrivals,
-    "max_phases" => config.max_num_arrivals,
-    "min_s_phases" => config.min_num_s_arrivals,
+    "min_picks" => config.min_num_arrivals,
+    "max_picks" => config.max_num_arrivals,
+    "min_s_picks" => config.min_num_s_arrivals,
     "vp_vs_ratio" => config.vp_vs_ratio,
-    "max_station_distance" => config.max_dist_sta_grid as Metres,
-    "min_station_distance" => config.min_dist_sta_grid as Metres,
+    "max_station_grid_distance" => config.max_dist_sta_grid as Metres,
+    "min_station_grid_distance" => config.min_dist_sta_grid as Metres,
     "duplicates" => config.duplicates,
     "use_prior_weights" => config.use_prior_weights,
     "angles" => config.angles,
@@ -1672,7 +1672,7 @@ fn limits(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     limits.set_item("max_search_nodes", MAX_SEARCH_NODES)?;
     limits.set_item("max_octree_nodes", MAX_OCTREE_NODES)?;
     limits.set_item("max_scatter", MAX_SCATTER)?;
-    limits.set_item("max_phases", MAX_ARRIVALS)?;
+    limits.set_item("max_picks", MAX_ARRIVALS)?;
     limits.set_item("max_events", MAX_EVENTS)?;
     Ok(limits)
 }

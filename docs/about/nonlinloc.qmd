@@ -63,7 +63,7 @@ $$
 P_i = V_i \, \sigma(\mathbf{x}_i)
 $$
 
-(with its neighbours of at least its size), where $V_i$ is the cell volume (m³) and $\mathbf{x}_i$ its centre [@lomax2009]. The pdf (`keep_pdf`) is normalised to unit integral over the leaves (oct-tree) or grid nodes (grid search, cells of volume $\Delta V$). The scatter samples are drawn cell by cell, $N_s P_i / \sum_j P_j$ per cell (the fraction by a random draw), uniformly within the cell, $N_s$ being `num_scatter`. NonLinLoc's Metropolis-Gibbs sampler (`LOCSEARCH MET`) is not ported.
+(with its neighbours of at least its size), where $V_i$ is the cell volume (m³) and $\mathbf{x}_i$ its centre [@lomax2009]. The pdf (`keep_pdf`) is normalised to unit integral over the leaves (oct-tree) or grid nodes (grid search, cells of volume $\Delta V$). The scatter samples are drawn cell by cell, $N_s P_i / \sum_j P_j$ per cell (the fraction by a random draw), uniformly within the cell, $N_s$ being `n_samples`. NonLinLoc's Metropolis-Gibbs sampler (`LOCSEARCH MET`) is not ported.
 
 The expectation and covariance (`expectation`, `covariance`) are those of the $N$ samples $\mathbf{x}_n$ (oct-tree) or of the gridded pdf (grid search) [@lomax2000]:
 
@@ -104,7 +104,7 @@ The compiled Vel2Grid, Grid2Time and NLLoc are the reference: the same models, s
 - **NaN** for missing values; failures reported per event and station, not fatal.
 - **Search-grid edge:** a located event whose maximum likelihood is on the search grid's edge gives a `SearchEdgeWarning`. NLLoc's oct-tree rejects a maximum likelihood on a side or the bottom but not the top, and the grid search rejects none.
 - **Control files:** text after a statement's values must be a `#` comment (NLLoc ignores any); an `INCLUDE` inside an included file raises (NLLoc loses the rest of the outer control file).
-- **No fixed array limits**; sizes are capped in `seis.locate.nonlinloc.LIMITS` (`max_grid_nodes`, `max_search_nodes`, `max_octree_nodes`, `max_scatter`, `max_phases`, `max_events`), and several undefined or looping cases are fixed.
+- **No fixed array limits**; sizes are capped in `seis.locate.nonlinloc.LIMITS` (`max_grid_nodes`, `max_search_nodes`, `max_octree_nodes`, `max_scatter`, `max_picks`, `max_events`), and several undefined or looping cases are fixed.
 - **Projections:** `TRANS_MERC` uses Krüger's series, exact where the original's series drifts (3 mm at 500 000 m, 0.4 m at 1 000 000 m) and has a domain; degenerate `LAMBERT` cones are refused.
 - **Station delays:** `locate` takes `delays` by station code or `NET.STA`, as Hypoinverse's, and gives each the station's every grid label; a delay naming no station (in `locate_arrays`, no pick's or grid's label) raises `ValueError`, where `LOCDELAY` is ignored without a word.
 - **Catalogs:** arrivals keep the ray's take-off azimuth as seis's `takeoff_azimuth` (ObsPy `arrival.extra`), next to QuakeML's station `azimuth`; one-sigma uncertainties are recorded at confidence level 68.27, and so are the horizontal ellipse and the ellipsoid, whose levels are their coverage in two and three dimensions (NLLoc's Δχ² of 2.30 and 3.53 hold 68.34 % and 68.31 %).
@@ -134,13 +134,13 @@ The keywords of `locate` and `travel_time_grids` and the NonLinLoc statements th
 | `solver` | `GT_PLFD` |
 | `search` | `LOCSEARCH OCT`/`GRID` |
 | `octree` | `LOCSEARCH OCT` |
-| `num_scatter` | `LOCSEARCH` `num_scatter` |
+| `n_samples` | `LOCSEARCH` `num_scatter` |
 | `method` | `LOCMETH` method |
 | `sigma_time`, `correlation_length` | `LOCGAU` `SigmaT`, `CorrLen` |
 | `gau2` | `LOCGAU2` |
-| `min_phases`, `max_phases`, `min_s_phases` | `LOCMETH` `minNumberPhases`, `maxNumberPhases`, `minNumberSphases` |
+| `min_picks`, `max_picks`, `min_s_picks` | `LOCMETH` `minNumberPhases`, `maxNumberPhases`, `minNumberSphases` |
 | `vp_vs_ratio` | `LOCMETH` `VpVsRatio` |
-| `max_station_distance`, `min_station_distance` | `LOCMETH` `maxDistStaGrid`, `minDistStaGrid` |
+| `max_station_grid_distance`, `min_station_grid_distance` | `LOCMETH` `maxDistStaGrid`, `minDistStaGrid` |
 | `duplicates` | `LOCMETH` `iRejectDuplicateArrivals` |
 | `angles` | `LOCANGLES` |
 | `phase_ids` | `LOCPHASEID` |

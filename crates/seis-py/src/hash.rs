@@ -49,8 +49,8 @@ fn flip(angle: f64) -> f64 {
 /// (m/s) are points of a profile whose velocity varies exponentially
 /// between them. The table covers source depths ``min_depth`` to
 /// ``max_depth`` (m below sea level; ``min_depth`` must not be above the
-/// model's first depth) in ``depth_step`` steps and epicentral distances
-/// ``min_distance`` to ``max_distance`` (m) in ``distance_step`` steps;
+/// model's first depth) in ``depth_spacing`` steps and epicentral distances
+/// ``min_distance`` to ``max_distance`` (m) in ``distance_spacing`` steps;
 /// ``n_rays`` rays are traced. ``None`` uses the defaults of ``DEFAULTS``.
 #[pyclass(frozen, name = "TakeoffTable", module = "seis._seis.hash")]
 struct PyTakeoffTable {
@@ -88,8 +88,8 @@ fn lend<'py>(array: &[f64], owner: &Bound<'py, PyTakeoffTable>) -> Bound<'py, Py
 impl PyTakeoffTable {
     #[new]
     #[pyo3(signature = (
-        depth, velocity, *, min_depth=None, max_depth=None, depth_step=None,
-        min_distance=None, max_distance=None, distance_step=None, n_rays=None
+        depth, velocity, *, min_depth=None, max_depth=None, depth_spacing=None,
+        min_distance=None, max_distance=None, distance_spacing=None, n_rays=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -98,10 +98,10 @@ impl PyTakeoffTable {
         velocity: PyReadonlyArray1<'_, f64>,
         min_depth: Option<f64>,
         max_depth: Option<f64>,
-        depth_step: Option<f64>,
+        depth_spacing: Option<f64>,
         min_distance: Option<f64>,
         max_distance: Option<f64>,
-        distance_step: Option<f64>,
+        distance_spacing: Option<f64>,
         n_rays: Option<i64>,
     ) -> PyResult<Self> {
         let mut args = TableArgs {
@@ -110,10 +110,10 @@ impl PyTakeoffTable {
             grid: [
                 ("min_depth", min_depth),
                 ("max_depth", max_depth),
-                ("depth_step", depth_step),
+                ("depth_spacing", depth_spacing),
                 ("min_distance", min_distance),
                 ("max_distance", max_distance),
-                ("distance_step", distance_step),
+                ("distance_spacing", distance_spacing),
             ],
             n_rays,
         };
@@ -121,10 +121,10 @@ impl PyTakeoffTable {
         let grid = TableGrid {
             depth_min: min_depth.map_or(d.depth_min, km),
             depth_max: max_depth.map_or(d.depth_max, km),
-            depth_step: depth_step.map_or(d.depth_step, km),
+            depth_step: depth_spacing.map_or(d.depth_step, km),
             distance_min: min_distance.map_or(d.distance_min, km),
             distance_max: max_distance.map_or(d.distance_max, km),
-            distance_step: distance_step.map_or(d.distance_step, km),
+            distance_step: distance_spacing.map_or(d.distance_step, km),
             n_rays: n_rays.map_or(Ok(d.n_rays), |n| count("n_rays", n))?,
         };
         // checked before the km copies: broadcast inputs claim any length
@@ -236,7 +236,8 @@ fn columns(py: Python<'_>, r: FocalMechanisms) -> PyResult<Bound<'_, PyDict>> {
 // The keyword parameters (``**params``), by their Python names.
 settings! { HashParams {
     min_observations, max_azimuthal_gap, max_takeoff_gap, grid_spacing, n_trials,
-    max_mechanisms, max_output, bad_fraction, max_distance as Metres, cutoff_angle,
+    max_mechanisms, max_output, bad_fraction,
+    "max_station_distance" => max_distance as Metres, cutoff_angle,
     min_multiple_probability, use_sp_ratios, sp_noise, seed, legacy_hash_v12,
 } }
 
@@ -545,10 +546,10 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     d.set_item("depth_uncertainty", m(seis_hash::DEFAULT_DEPTH_SIGMA))?;
     d.set_item("table_min_depth", m(g.depth_min))?;
     d.set_item("table_max_depth", m(g.depth_max))?;
-    d.set_item("table_depth_step", m(g.depth_step))?;
+    d.set_item("table_depth_spacing", m(g.depth_step))?;
     d.set_item("table_min_distance", m(g.distance_min))?;
     d.set_item("table_max_distance", m(g.distance_max))?;
-    d.set_item("table_distance_step", m(g.distance_step))?;
+    d.set_item("table_distance_spacing", m(g.distance_step))?;
     d.set_item("table_n_rays", g.n_rays)?;
     Ok(d)
 }

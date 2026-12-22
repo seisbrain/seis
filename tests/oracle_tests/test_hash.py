@@ -103,7 +103,7 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
         grid_spacing=4.0,
         n_trials=9,
         bad_fraction=0.2,
-        max_distance=110000.0,
+        max_station_distance=110000.0,
         cutoff_angle=40.0,
         min_multiple_probability=0.2,
         sp_noise=0.4,
@@ -123,7 +123,7 @@ def test_defaults_come_from_the_port(dataset, monkeypatch):
     for arrival in cat[0].preferred_origin().arrivals:
         arrival.takeoff_angle_errors.uncertainty = None
     reference(cat)
-    # max_distance in HASH's km
+    # max_station_distance in HASH's km
     assert seen["control"] == "7 80 50 4.0 9 500 0.2 110.0 40.0 0.2"
     assert (seen["sp_noise"], seen["azimuth_uncertainty"]) == (0.4, 3.0)
     assert seen["depth_uncertainty"] == 2500.0
@@ -280,7 +280,7 @@ def test_example1_from_the_files():
         n_trials=30,
         max_output=300,
         bad_fraction=0.1,
-        max_distance=120000.0,
+        max_station_distance=120000.0,
         cutoff_angle=45,
         min_multiple_probability=0.25,
         legacy_hash_v12=True,

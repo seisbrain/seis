@@ -434,7 +434,7 @@ def test_settings():
     # Every setting round-trips; None means the default.
     out = _hyp.locate(**data, p_model=model, **c)
     assert out["status"][0] == 0
-    out = _hyp.locate(**data, p_model=model, min_stations=None)
+    out = _hyp.locate(**data, p_model=model, min_picks=None)
     assert out["status"][0] == 0
     out = _hyp.locate(**data, p_model=model, hypoinverse_defaults=True)
     assert out["trial_depth"][0] == 7000.0
@@ -450,8 +450,8 @@ def test_settings():
         with pytest.raises(TypeError, match=match):
             _hyp.locate(**data, p_model=model, **settings_)
     for settings_, match in (
-        ({"min_stations": "four"}, "min_stations"),
-        ({"min_stations": 3}, "min_stations"),
+        ({"min_picks": "four"}, "min_picks"),
+        ({"min_picks": 3}, "min_picks"),
         ({"residual_weighting": (1, 2.0)}, "residual_weighting"),
         ({"trial_depths": [1000.0, 2000.0], "fix_depth": True}, "fix"),
         ({"max_iterations": 2**62}, "iteration"),
@@ -461,18 +461,18 @@ def test_settings():
         with pytest.raises(ValueError, match=match):
             _hyp.locate(**data, p_model=model, **settings_)
     # check_params checks the models and the S model choice with p_model.
-    _hyp.check_params(p_model=model, s_model=model, min_stations=4)
+    _hyp.check_params(p_model=model, s_model=model, min_picks=4)
     for kw, match in (
-        ({"s_model": model, "vp_vs": 1.7}, "either s_model or vp_vs"),
+        ({"s_model": model, "vp_vs_ratio": 1.7}, "either s_model or vp_vs_ratio"),
         ({"trial_depths": [-1000.0]}, "above the model top"),
-        ({"vp_vs": -1.0}, "vp_vs"),
+        ({"vp_vs_ratio": -1.0}, "vp_vs_ratio"),
     ):
         with pytest.raises(ValueError, match=match):
             _hyp.check_params(p_model=model, **kw)
         with pytest.raises(ValueError, match=match):
             _hyp.locate(**data, p_model=model, **kw)
     with pytest.raises(ValueError, match="need p_model"):
-        _hyp.check_params(vp_vs=1.7)
+        _hyp.check_params(vp_vs_ratio=1.7)
 
 
 # Files.
@@ -680,7 +680,7 @@ def test_dataset_locates_testone():
     assert not set(lines) & set(data)
     assert len(lines["pick_line"]) == len(data["pick_time"])
     assert len(lines["skipped_event"]) == len(lines["skipped_line"])
-    out = locate_arrays(**data, p_model=crh, vp_vs=1.78)
+    out = locate_arrays(**data, p_model=crh, vp_vs_ratio=1.78)
     assert out["status"].tolist() == [0]
     # the two dicts split the binding's columns, values unchanged
     flat = _hyp.read_dataset(
@@ -966,7 +966,7 @@ PERTURBATIONS = [
     "coordinates",
     "length",
     "trials",
-    "vp_vs",
+    "vp_vs_ratio",
     "settings",
     "site",
     "weight",
@@ -1019,8 +1019,8 @@ def pick_sets(d: Draws):
             trial_origin_time=1.6e9 + d.wilds(m),
             trial_fix=d.integers(m, -1, 4),
         )
-    elif how == "vp_vs":
-        kw["vp_vs"] = d.choice([0.0, -1.0, np.nan, 1.0, 3.0])
+    elif how == "vp_vs_ratio":
+        kw["vp_vs_ratio"] = d.choice([0.0, -1.0, np.nan, 1.0, 3.0])
     elif how == "settings":
         kw.update(
             d.choice(
@@ -1028,7 +1028,7 @@ def pick_sets(d: Draws):
                     {"legacy_hypoinverse141": True},
                     {"max_iterations": 0},
                     {"keep_weak_events": True},
-                    {"min_stations": 20},
+                    {"min_picks": 20},
                     {"trial_depths": [0.0, 10000.0, 30000.0]},
                     {"reading_error": -1.0},
                 ]

@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from octo_helpers import (
+    PYOCTO_SMALL,
     SMALL,
     VP,
     VS,
@@ -112,7 +113,7 @@ def table_path(tmp_path_factory):
 @pytest.mark.parametrize("kind", ["0d", "1d"])
 def test_synthetic(synthetic, table_path, kind, legacy):
     stations, picks = synthetic
-    config = limits(stations) | SMALL | {"time_slicing": 300.0}
+    config = limits(stations) | PYOCTO_SMALL | {"time_slicing": 300.0}
     args = (VP, VS, 1.0) if kind == "0d" else (str(table_path), 1.0)
     orig = ref.associate(picks, stations, (kind, *args), **config)
     model = (compat.VelocityModel0D if kind == "0d" else compat.VelocityModel1D)(*args)
@@ -124,7 +125,7 @@ def test_synthetic(synthetic, table_path, kind, legacy):
 def test_second_pass_and_location_model(synthetic, table_path):
     stations, picks = synthetic
     config = limits(stations) | {"n_picks": 30, "time_slicing": 300.0}
-    config["second_pass_overwrites"] = {"n_picks": 8, "iterations": 2} | SMALL
+    config["second_pass_overwrites"] = {"n_picks": 8, "iterations": 2} | PYOCTO_SMALL
     orig = ref.associate(
         picks,
         stations,
@@ -148,7 +149,9 @@ def test_search_above_sea_level_with_a_1d_table(synthetic, table_path):
     docs say it does not allow such search spaces) but searches the rest of
     a volume that reaches up there; the port does the same, bit for bit."""
     stations, picks = synthetic
-    config = limits(stations, zlim=(-5.0, 40.0)) | SMALL | {"time_slicing": 300.0}
+    config = (
+        limits(stations, zlim=(-5.0, 40.0)) | PYOCTO_SMALL | {"time_slicing": 300.0}
+    )
     orig = ref.associate(picks, stations, ("1d", str(table_path), 1.0), **config)
     port = _port(
         picks, stations, compat.VelocityModel1D(table_path, 1.0), True, **config
@@ -171,7 +174,7 @@ def test_sources_above_sea_level_with_station_tables(tmp_path, legacy):
     compat.StationSpecificVelocityModel1D.create_model(
         frame, 0.5, 60.0, 15.0, 1.0, elevations, tmp_path
     )
-    config = limits(stations, zlim=(-2.5, 10.0)) | SMALL
+    config = limits(stations, zlim=(-2.5, 10.0)) | PYOCTO_SMALL
     config["min_node_size_location"] = 0.5
     original = ref.load().StationSpecificVelocityModel1D(str(tmp_path), 1.0)
     orig = ref.associate(picks, stations, original, **config)
@@ -197,7 +200,7 @@ def test_search_above_station_tables(tmp_path):
     compat.StationSpecificVelocityModel1D.create_model(
         frame, 0.5, 60.0, 15.0, 1.0, elevations, tmp_path
     )
-    config = limits(stations, zlim=(-3.5, 10.0)) | SMALL
+    config = limits(stations, zlim=(-3.5, 10.0)) | PYOCTO_SMALL
     config["min_node_size_location"] = 0.5
     original = ref.load().StationSpecificVelocityModel1D(str(tmp_path), 1.0)
     orig = ref.associate(picks, stations, original, **config)

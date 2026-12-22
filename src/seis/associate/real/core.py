@@ -34,7 +34,7 @@ DEFAULTS = Defaults(dict(_real.DEFAULTS))
 """
 Settings of the association, from the Rust binding (read-only;
 ``dict(DEFAULTS)`` is a mutable copy), in SI units: lengths in m
-(``search_radius``, ``grid_spacing`` and ``association_cutoff_distance``
+(``search_radius``, ``horizontal_spacing`` and ``max_station_distance``
 along the surface, at REAL's 111.19 km a degree; ``max_depth`` and
 ``depth_spacing`` below sea level), velocities in m/s, times in s, angles
 and positions in degrees. ``None`` is computed from the data (see
@@ -72,18 +72,18 @@ own (``max_broadcast_rows``). Read-only.
 #: The settings `associate()` names in its signature.
 _KEYWORDS = (
     "search_radius",
-    "grid_spacing",
+    "horizontal_spacing",
     "max_depth",
     "depth_spacing",
     "search_center",
     "latitude_center",
-    "association_cutoff_distance",
-    "max_gap",
+    "max_station_distance",
+    "max_azimuthal_gap",
     "min_interevent_time",
-    "n_p_picks",
-    "n_s_picks",
-    "n_picks",
-    "n_p_and_s_picks",
+    "min_p_picks",
+    "min_s_picks",
+    "min_picks",
+    "min_p_and_s_picks",
     "std0",
     "dtps",
     "nrt",
@@ -678,18 +678,18 @@ def associate(
     velocity_model,
     *,
     search_radius: float | None = None,
-    grid_spacing: float | None = None,
+    horizontal_spacing: float | None = None,
     max_depth: float | None = None,
     depth_spacing: float | None = None,
     search_center: tuple[float, float] | None = None,
     latitude_center: float | None = None,
-    association_cutoff_distance: float | None = None,
-    max_gap: float | None = None,
+    max_station_distance: float | None = None,
+    max_azimuthal_gap: float | None = None,
     min_interevent_time: float | None = None,
-    n_p_picks: int | None = None,
-    n_s_picks: int | None = None,
-    n_picks: int | None = None,
-    n_p_and_s_picks: int | None = None,
+    min_p_picks: int | None = None,
+    min_s_picks: int | None = None,
+    min_picks: int | None = None,
+    min_p_and_s_picks: int | None = None,
     std0: float | None = None,
     dtps: float | None = None,
     nrt: float | None = None,
@@ -748,7 +748,7 @@ def associate(
         station (m along the surface, at REAL's 111.19 km a degree; REAL's
         ``rx``). Default twice the median distance from a station to its
         nearest neighbour.
-    grid_spacing : float, optional
+    horizontal_spacing : float, optional
         Horizontal spacing of the grid (m; ``dx``). Default a fifth of
         ``search_radius``.
     max_depth : float, optional
@@ -761,20 +761,20 @@ def associate(
     latitude_center : float, optional
         Latitude whose parallel sets the longitude spacing (degrees;
         REAL's ``-D`` latitude). Default the stations' mean latitude.
-    association_cutoff_distance : float, optional
+    max_station_distance : float, optional
         Picks of stations farther from a node are not counted (m;
-        ``GCarc0``). Default the stations' extent (the distance across the
-        corners of their latitude and longitude ranges, the longitudes
-        taken about their mean), and at most the table's largest distance.
-        A value given is used as given; one beyond the table is refused.
-        With ``legacy_real``, as REAL: capped at the extent of REAL's
+        ``GCarc0``); ``inf`` is no limit (180 degrees), with constant velocities.
+        Default the stations' extent (the distance across the corners of their latitude
+        and longitude ranges, the longitudes taken about their mean), and at most the
+        table's largest distance. A value given is used as given; one beyond the table
+        is refused. With ``legacy_real``, as REAL: capped at the extent of REAL's
         corners and 0.05 degrees inside the table's ``-G`` extent.
-    max_gap : float, optional
+    max_azimuthal_gap : float, optional
         Largest azimuthal gap of an event (degrees; ``gap``).
     min_interevent_time : float, optional
         Of candidate events closer in time, the one with more weighted
         picks is kept (s; ``tint``; at least ``nrt`` times the S window).
-    n_p_picks, n_s_picks, n_picks, n_p_and_s_picks : int, optional
+    min_p_picks, min_s_picks, min_picks, min_p_and_s_picks : int, optional
         Fewest P picks, S picks, picks and stations with both of an event
         (``np0``, ``ns0``, ``nps0``, ``npsboth0``).
     std0 : float, optional

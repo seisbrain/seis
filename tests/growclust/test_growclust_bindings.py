@@ -221,7 +221,7 @@ def test_tables_are_lent_read_only(tables):
     assert tables.p[1, 0] == pytest.approx(tables.distance[1] / 5000.0, rel=1e-4)
     # Axes in m: the grid of small_tables (2000 m and 1000 m steps).
     assert tables.distance[1] == 2000.0 and tables.depth[1] == 1000.0
-    assert tables.grid["tt_ddel"] == 2000.0
+    assert tables.grid["distance_spacing"] == 2000.0
 
 
 def test_strided_inputs_match_contiguous(data, tables):
@@ -237,7 +237,12 @@ def test_strided_inputs_match_contiguous(data, tables):
 def test_model_and_tables_give_the_same_result(data, tables):
     depth, vp = layer_nodes(DEFAULT_MODEL, 60000.0, "P")
     _, vs = layer_nodes(DEFAULT_MODEL, 60000.0, "S")
-    grid = dict(tt_dep1=30000.0, tt_ddep=1000.0, tt_del1=60000.0, tt_ddel=2000.0)
+    grid = dict(
+        max_depth=30000.0,
+        depth_spacing=1000.0,
+        max_distance=60000.0,
+        distance_spacing=2000.0,
+    )
     a = run(data, tables, **grid)
     b = _gc.relocate(
         *positional(data), model_depth=depth, model_vp=vp, model_vs=vs, **grid
@@ -265,7 +270,7 @@ def test_config_parameters(data, tables):
         vshiftmax=2000.0,
         rmedmax=0.1,
         boxwid=2000.0,
-        nit=8,
+        n_iterations=8,
         norm=2,
         tdifmax=1.0,
         seed=7,
@@ -273,14 +278,14 @@ def test_config_parameters(data, tables):
         vzmodel_type=1,
         tdif_fmt=12,
         datum=100.0,
-        vpvs_factor=1.75,
-        rayparam_min=0.0,
-        tt_dep0=0.0,
-        tt_dep1=30000.0,
-        tt_ddep=1000.0,
-        tt_del0=0.0,
-        tt_del1=60000.0,
-        tt_ddel=2000.0,
+        vp_vs_ratio=1.75,
+        min_ray_parameter=0.0,
+        min_depth=0.0,
+        max_depth=30000.0,
+        depth_spacing=1000.0,
+        min_distance=0.0,
+        max_distance=60000.0,
+        distance_spacing=2000.0,
         nboot=0,
     )
     assert out["summary"]["n_dt_s"] == 0
@@ -326,7 +331,7 @@ BAD_PARAMS = [
     ({"datum": "sea"}, "datum"),
     ({"datum": [1]}, "datum"),
     ({"datum": float("nan")}, "datum"),
-    ({"nit": 0}, "nit"),
+    ({"n_iterations": 0}, "n_iterations"),
     ({"nboot": 10**9}, "nboot"),
     ({"bogus": 1}, "bogus"),
     ({"rms_nan": -1.0}, "rms_nan"),
@@ -370,10 +375,10 @@ def test_invalid_tables():
     depth, vp = layer_nodes(DEFAULT_MODEL, 60000.0, "P")
     _, vs = layer_nodes(DEFAULT_MODEL, 60000.0, "S")
     for kw in (
-        dict(tt_ddep=0.0),
-        dict(tt_ddel=-1000.0),
-        dict(tt_dep1=1e15, tt_ddep=1e-3),
-        dict(vpvs_factor=float("nan")),
+        dict(depth_spacing=0.0),
+        dict(distance_spacing=-1000.0),
+        dict(max_depth=1e15, depth_spacing=1e-3),
+        dict(vp_vs_ratio=float("nan")),
     ):
         with pytest.raises(ValueError):
             TravelTimeTables(depth, vp, vs, **kw)
@@ -521,7 +526,7 @@ TABLE_PERTURBATIONS = [None, None, None, None, "model", "values", "param"]
 
 def build_tables(d: Draws):
     """A valid layered model (depths from 0, Vs below Vp or 0 for
-    Vp/vpvs_factor) and table parameters, then at most one aspect broken
+    Vp/vp_vs_ratio) and table parameters, then at most one aspect broken
     (arbitrary model arrays, one model value, or one parameter set to any
     float). Returns ``(model, params)``."""
     n = d.integer(1, 6)
@@ -535,12 +540,12 @@ def build_tables(d: Draws):
     model = (depth, vp, vs)
     params = d.options(
         {
-            "tt_ddep": lambda d: d.real(500.0, 5000.0),
-            "tt_ddel": lambda d: d.real(1000.0, 10000.0),
-            "tt_dep1": lambda d: d.real(10000.0, 100000.0),
-            "tt_del1": lambda d: d.real(20000.0, 200000.0),
-            "rayparam_min": lambda d: d.real(0.0, 0.2e-3),
-            "vpvs_factor": lambda d: d.real(1.5, 2.0),
+            "depth_spacing": lambda d: d.real(500.0, 5000.0),
+            "distance_spacing": lambda d: d.real(1000.0, 10000.0),
+            "max_depth": lambda d: d.real(10000.0, 100000.0),
+            "max_distance": lambda d: d.real(20000.0, 200000.0),
+            "min_ray_parameter": lambda d: d.real(0.0, 0.2e-3),
+            "vp_vs_ratio": lambda d: d.real(1.5, 2.0),
             "vzmodel_type": lambda d: d.choice([1, 3]),
         }
     )
@@ -554,7 +559,14 @@ def build_tables(d: Draws):
         model = (*model[:k], values, *model[k + 1 :])
     elif what == "param":
         name = d.choice(
-            ["tt_ddep", "tt_ddel", "tt_dep1", "tt_del1", "rayparam_min", "vpvs_factor"]
+            [
+                "depth_spacing",
+                "distance_spacing",
+                "max_depth",
+                "max_distance",
+                "min_ray_parameter",
+                "vp_vs_ratio",
+            ]
         )
         params[name] = d.any_real()
         if d.boolean():
@@ -569,7 +581,7 @@ def table_cases(draw):
 
 def tables_outcome(model, params) -> str:
     depth, vp, vs = model
-    params = {"tt_ddep": 2000.0, "tt_ddel": 5000.0, **params}
+    params = {"depth_spacing": 2000.0, "distance_spacing": 5000.0, **params}
     try:
         t = TravelTimeTables(depth, vp, vs, **params)
     except ValueError:
@@ -649,7 +661,7 @@ BROADCAST_CASES = {
         "g.relocate(e, e, e, e, s, s, s, i, i, i, i, f, f, "
         "model_depth=B, model_vp=B6, model_vs=B3)"
     ),
-    "tables model": "g.TravelTimeTables(B, B6, B3, tt_dep1=5000.0)",
+    "tables model": "g.TravelTimeTables(B, B6, B3, max_depth=5000.0)",
     "relocate_3d p_grid": (
         "g.relocate_3d(e, e, e, e, s, s, s, i, i, i, i, f, f, projection=P, "
         "grids=[], p_grid=BM)"
@@ -740,8 +752,8 @@ POOL_CALLS = {
         "keys = ('time latitude longitude depth station_latitude station_longitude '\n"
         "        'station_elevation event_1 event_2 station phase dt cc').split()\n"
         "g.relocate(*(a[k] for k in keys), model_depth=depth, model_vp=vp, "
-        "model_vs=vs, tt_dep1=30000.0, tt_ddep=1000.0, tt_del1=60000.0, "
-        "tt_ddel=2000.0, nboot=4)"
+        "model_vs=vs, max_depth=30000.0, depth_spacing=1000.0, max_distance=60000.0, "
+        "distance_spacing=2000.0, nboot=4)"
     ),
     "relocate_3d": (
         "d = heterogeneous_dataset(n_events=6, n_stations=5)\n"

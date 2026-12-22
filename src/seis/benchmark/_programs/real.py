@@ -58,7 +58,7 @@ def _settings(date: pd.Timestamp) -> tuple[str, str, str, str]:
     """REAL's -D, -R, -V and -S of the same search as `run_seis`, for
     picks timed from the midnight of ``date``."""
     d = real.DEFAULTS
-    s = [d[k] for k in ("n_p_picks", "n_s_picks", "n_picks", "n_p_and_s_picks")]
+    s = [d[k] for k in ("min_p_picks", "min_s_picks", "min_picks", "min_p_and_s_picks")]
     s += [d[k] for k in ("std0", "dtps", "nrt", "drt", "nxd", "rsel")]
     return (
         f"{date.year}/{date.month}/{date.day}/{LATITUDE}",
@@ -103,10 +103,10 @@ def run_seis(case, inputs, threads):
         inventory,
         (VP, VS),
         search_radius=RADIUS * M_PER_DEGREE,
-        grid_spacing=SPACING * M_PER_DEGREE,
+        horizontal_spacing=SPACING * M_PER_DEGREE,
         max_depth=DEPTH * 1000.0,
         depth_spacing=DEPTH_SPACING * 1000.0,
-        association_cutoff_distance=CUTOFF * M_PER_DEGREE,
+        max_station_distance=CUTOFF * M_PER_DEGREE,
         latitude_center=LATITUDE,
     )
 

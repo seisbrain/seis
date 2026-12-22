@@ -239,11 +239,29 @@ OTHER_SPELLINGS = (
     "freq_max",
     *(f"{w}_{p}" for w in ("radiation", "lta", "sta", "window", "order") for p in "ps"),
 )
+#: Names that programs gave what conventions.qmd's table of shared names has
+#: under another.
+OTHER_NAMES = {
+    "stream",
+    "max_gap",
+    "association_cutoff_distance",
+    "depth_step",
+    "distance_step",
+    "n_p_picks",
+    "n_s_picks",
+    "min_phases",
+    "num_scatter",
+    "vp_vs",
+    "vpvs_factor",
+}
 
 
 def spelt_another_way(name: str) -> bool:
-    """Whether ``name`` holds one of `OTHER_SPELLINGS` as whole ``_`` parts."""
-    return any(f"_{o}_" in f"_{name}_" for o in OTHER_SPELLINGS)
+    """Whether ``name`` is one of `OTHER_NAMES` or holds one of `OTHER_SPELLINGS`
+    as whole ``_`` parts."""
+    return name in OTHER_NAMES or any(
+        f"_{o}_" in f"_{name}_" for o in OTHER_SPELLINGS
+    )
 
 
 @pytest.mark.parametrize(
@@ -255,11 +273,14 @@ def spelt_another_way(name: str) -> bool:
         ("radiation_p_value", True),
         ("lta_s", True),
         ("window_p", True),
+        ("max_gap", True),
+        ("vp_vs", True),
         ("freqmin", False),
         ("energy_freqmax", False),
         ("s_radiation", False),
         ("s_window", False),
         ("radiation_pattern", False),
+        ("vp_vs_ratio", False),
     ],
 )
 def test_spelt_another_way(name, other):
@@ -267,9 +288,12 @@ def test_spelt_another_way(name, other):
 
 
 def test_one_spelling_per_concept():
-    """Parameters and ``DEFAULTS`` entries spell a band and a phase one way."""
+    """Parameters and ``DEFAULTS`` entries spell a band and a phase one way.
+    (What ``from_obspy`` takes is an ObsPy ``Stream``.)"""
     bad = []
     for name, obj in OBJECTS + COMPILED:
+        if name.endswith(".from_obspy"):
+            continue
         names = parameter_names(obj)
         if name.rsplit(".", 1)[-1].endswith("DEFAULTS"):
             names += defaults_keys(obj)

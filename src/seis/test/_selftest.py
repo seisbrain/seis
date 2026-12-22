@@ -833,7 +833,7 @@ def _check_catalog(data: _Data) -> str:
         }
     )
     errors = {"horizontal_uncertainty": 5.0, "depth_uncertainty": 5.0}
-    planes = catalog.event_planes({"events": fault}, 150.0, n_samples=100, **errors)
+    planes = catalog.event_planes({"events": fault}, 150.0, n_trials=100, **errors)
     dip = planes["dip"].median()
     _expect(abs(dip - 45.0) < 1.0, f"a fault with a dip of {dip:.1f}, not 45")
     b_values = f"b {b:.3f} and {plus:.3f} (truth 1)"

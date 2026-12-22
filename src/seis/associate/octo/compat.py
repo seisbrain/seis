@@ -163,7 +163,7 @@ class VelocityModel0D:
             _metres(self.p_velocity),
             _metres(self.s_velocity),
             float(self.tolerance),
-            association_cutoff_distance=_metres(self.association_cutoff_distance),
+            max_station_distance=_metres(self.association_cutoff_distance),
         )
 
 
@@ -227,7 +227,7 @@ class VelocityModel1D:
         return TravelTimeModel.table(
             TravelTimeTable.read(str(self.path)),
             float(self.tolerance),
-            association_cutoff_distance=_metres(self.association_cutoff_distance),
+            max_station_distance=_metres(self.association_cutoff_distance),
             **surface,
         )
 
@@ -452,8 +452,8 @@ def _run(
     require_columns(stations, ("id", "x", "y", "z"), "stations")
     require_columns(picks, ("station", "phase", "time"), "picks")
     station, phase = _pick_codes(picks, stations["id"].astype(str))
-    residuals = {
-        f"station_{p}_residual": np.nan_to_num(
+    delays = {
+        f"station_{p}_delay": np.nan_to_num(
             stations[f"{p}_residual"].to_numpy(dtype=np.float64), nan=0.0
         )
         for p in "ps"
@@ -472,7 +472,7 @@ def _run(
         location_model=location_model,
         function="OctoAssociator",
         _km=True,
-        **residuals,
+        **delays,
         **settings,
     )
     events = pd.DataFrame(
@@ -515,6 +515,13 @@ _ARGUMENTS = {
     "location_split_depth": 6,
     "location_split_return": 4,
     "min_pick_fraction": 0.25,
+}
+#: The core's names of the settings that PyOcto names otherwise.
+_CORE_NAMES = {
+    "n_picks": "min_picks",
+    "n_p_picks": "min_p_picks",
+    "n_s_picks": "min_s_picks",
+    "n_p_and_s_picks": "min_p_and_s_picks",
 }
 
 
@@ -947,6 +954,7 @@ class OctoAssociator:
                     )
         out.pop("n_threads", None)
         out.pop("node_log_interval", None)
+        out = {_CORE_NAMES.get(k, k): v for k, v in out.items()}
         _settings(out, "OctoAssociator")
         limits["depth_range"] = limits.pop("zlim")  # the core's name
         return limits | out

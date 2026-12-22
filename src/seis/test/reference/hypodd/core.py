@@ -342,11 +342,13 @@ def _hypodd_inp(files: dict, model: xr.Dataset, data: str, opt: dict) -> str:
     if iterations is None:
         iterations = DEFAULTS[f"iterations_{data}"]
     # (a copy) The distance cutoffs WDCC and WDCT, m in seis, are km here;
-    # seis's "off" (not positive) is hypoDD's -9, as hypoDD reads other
-    # negative values as cutoffs (-0.009 changed its residuals).
+    # seis's "off" (infinite or not positive) is hypoDD's -9, as hypoDD reads
+    # other negative values as cutoffs (-0.009 changed its residuals).
     iterations = np.array(iterations, dtype=np.float64)
-    wd = iterations[:, [4, 8]]
-    iterations[:, [4, 8]] = np.where(wd > 0, wd / 1000.0, -9.0)
+    iterations[:, [4, 8]] /= 1000.0
+    cutoffs = iterations[:, [3, 4, 7, 8]]
+    on = (cutoffs > 0) & (cutoffs < np.inf)
+    iterations[:, [3, 4, 7, 8]] = np.where(on, cutoffs, -9.0)
     model = km_model(model)
     depth, vp, vs = (model[n].values for n in ("depth", "vp", "vs"))
     top = depth - depth[0]
@@ -355,7 +357,7 @@ def _hypodd_inp(files: dict, model: xr.Dataset, data: str, opt: dict) -> str:
     lines += ["hypoDD.loc", "hypoDD.reloc", "hypoDD.sta", "hypoDD.res", "hypoDD.src"]
     idat = {"cc": 1, "ct": 2, "both": 3}[data]
     lines += [
-        f"{idat} 3 {opt['max_distance'] / 1000.0}",
+        f"{idat} 3 {opt['max_centroid_distance'] / 1000.0}",
         f"{opt['min_obs_cc']} {opt['min_obs_ct']} -9 -9 -9",
         f"2 {1 if opt['solver'] == 'svd' else 2} "
         f"{1 if opt['remove_airquakes'] else 0} {len(iterations)}",
@@ -471,12 +473,13 @@ def relocate(
     cross_dt: pd.DataFrame | None = None,
     use_catalog: bool | None = None,
     min_weight: float | None = None,
-    max_distance: float | None = None,
+    max_pair_station_distance: float | None = None,
     max_separation: float | None = None,
     max_neighbors: int | None = None,
     min_links: int | None = None,
     min_observations: int | None = None,
     max_observations: int | None = None,
+    max_centroid_distance: float | None = None,
     min_obs_cc: int | None = None,
     min_obs_ct: int | None = None,
     solver: str | None = None,
@@ -524,13 +527,11 @@ def relocate(
     use_catalog
         Use catalog differential times (default True); False relocates
         with ``cross_dt`` alone (IDAT).
-    min_weight, max_separation, max_neighbors, min_links,
-    min_observations, max_observations
+    min_weight, max_pair_station_distance, max_separation, max_neighbors,
+    min_links, min_observations, max_observations
         As in `seis.locate.hypodd.ph2dt_differential_times()` (lengths in m).
-    max_distance, min_obs_cc, min_obs_ct, iterations, remove_airquakes
-        As in `seis.locate.hypodd.relocate()` (lengths in m); ``max_distance``
-        sets ph2dt's MAXDIST and hypoDD's DIST, by default 500000 and
-        150000 m.
+    max_centroid_distance, min_obs_cc, min_obs_ct, iterations, remove_airquakes
+        As in `seis.locate.hypodd.relocate()` (lengths in m).
     solver
         "svd" or "lsqr"; by default as `seis.locate.hypodd.relocate()`
         chooses. SVD takes at most `MAX_SVD_EVENTS` events.
@@ -553,7 +554,7 @@ def relocate(
         k: DEFAULTS["ph2dt"][k] if v is None else v
         for k, v in {
             "min_weight": min_weight,
-            "max_distance": max_distance,
+            "max_pair_station_distance": max_pair_station_distance,
             "max_separation": max_separation,
             "max_neighbors": max_neighbors,
             "min_links": min_links,
@@ -563,11 +564,13 @@ def relocate(
     }
     # ph2dt.inp's order; MAXDIST and MAXSEP (m in seis) in km
     ph2dt_values = [
-        v / 1000.0 if k in ("max_distance", "max_separation") else v
+        v / 1000.0 if k in ("max_pair_station_distance", "max_separation") else v
         for k, v in ph2dt_opt.items()
     ]
     opt = {
-        "max_distance": DEFAULTS.value("max_distance", max_distance),
+        "max_centroid_distance": DEFAULTS.value(
+            "max_centroid_distance", max_centroid_distance
+        ),
         "min_obs_cc": DEFAULTS.value("min_obs_cc", min_obs_cc),
         "min_obs_ct": DEFAULTS.value("min_obs_ct", min_obs_ct),
         "remove_airquakes": DEFAULTS.value("remove_airquakes", remove_airquakes),

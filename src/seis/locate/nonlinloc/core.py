@@ -87,8 +87,8 @@ LIMITS = MappingProxyType(dict(_nll.LIMITS))
 Largest inputs of a call (more are a ``ValueError``), read-only:
 ``max_grid_nodes`` nodes of a travel-time or 3D model grid,
 ``max_search_nodes`` nodes of a grid search, ``max_octree_nodes`` oct-tree
-cells, ``max_scatter`` scatter samples (``num_scatter``), ``max_phases``
-the largest ``max_phases`` (an event's arrivals beyond ``max_phases`` are
+cells, ``max_scatter`` scatter samples (``n_samples``), ``max_picks``
+the largest ``max_picks`` (an event's arrivals beyond ``max_picks`` are
 not used, not refused) and ``max_events`` events of a call.
 """
 
@@ -116,17 +116,17 @@ arrival was not used (0: used)."""
 _ENGINE_KEYWORDS = (
     "search",
     "octree",
-    "num_scatter",
+    "n_samples",
     "method",
     "sigma_time",
     "correlation_length",
     "gau2",
-    "min_phases",
-    "max_phases",
-    "min_s_phases",
+    "min_picks",
+    "max_picks",
+    "min_s_picks",
     "vp_vs_ratio",
-    "max_station_distance",
-    "min_station_distance",
+    "max_station_grid_distance",
+    "min_station_grid_distance",
     "duplicates",
     "use_prior_weights",
     "angles",
@@ -149,7 +149,7 @@ _CATALOG_KEYWORDS = tuple(
 
 #: Keywords of `seis.test.reference.nonlinloc.locate()` and their names here.
 _REPLACED = {
-    "octtree": "octree (with num_scatter for the scatter count)",
+    "octtree": "octree (with n_samples for the scatter count)",
     "default_uncertainty": "pick_uncertainty",
 }
 
@@ -874,7 +874,7 @@ def _check_octree(octree) -> None:
         raise TypeError(
             "octree is (nx, ny, nz, min_node_size, max_nodes, "
             "stop_on_min_node_size) with a bool last; the scatter count is "
-            f"num_scatter, got {octree!r}"
+            f"n_samples, got {octree!r}"
         )
 
 
@@ -904,17 +904,17 @@ def locate_arrays(
     random_stream=None,
     search: str | None = None,
     octree=None,
-    num_scatter: int | None = None,
+    n_samples: int | None = None,
     method: str | None = None,
     sigma_time: float | None = None,
     correlation_length: float | None = None,
     gau2=None,
-    min_phases: int | None = None,
-    max_phases: int | None = None,
-    min_s_phases: int | None = None,
+    min_picks: int | None = None,
+    max_picks: int | None = None,
+    min_s_picks: int | None = None,
     vp_vs_ratio: float | None = None,
-    max_station_distance: float | None = None,
-    min_station_distance: float | None = None,
+    max_station_grid_distance: float | None = None,
+    min_station_grid_distance: float | None = None,
     duplicates: str | None = None,
     use_prior_weights: bool | None = None,
     angles: bool | None = None,
@@ -970,8 +970,8 @@ def locate_arrays(
     octree : tuple, default (10, 10, 5, 10.0, 20000, True)
         ``(nx, ny, nz, min_node_size, max_nodes, stop_on_min_node_size)``,
         ``min_node_size`` in m; the last is a bool (the scatter count is
-        ``num_scatter``).
-    num_scatter : int, default 1000
+        ``n_samples``).
+    n_samples : int, default 1000
         Number of scatter samples requested (``LOCSEARCH``; see Notes).
     method : str, default "EDT_OT_WT"
         ``"EDT"``, ``"EDT_OT_WT"``, ``"EDT_OT_WT_ML"`` or ``"GAU_ANALYTIC"``
@@ -983,22 +983,22 @@ def locate_arrays(
     gau2 : tuple or bool, default (0.02, 0.05, 2.0)
         ``LOCGAU2`` ``(fraction, min, max)`` (min and max in s), or False
         for none.
-    min_phases : int, default 4
-        Fewest phases to locate an event (``LOCMETH``).
-    max_phases : int, default 2000
-        Most phases used (``LOCMETH``).
-    min_s_phases : int, default 0
-        Fewest S phases to locate an event (``LOCMETH``).
+    min_picks : int, default 4
+        Fewest picks to locate an event (``LOCMETH``).
+    max_picks : int, default 2000
+        Most picks used (``LOCMETH``).
+    min_s_picks : int, default 0
+        Fewest S picks to locate an event (``LOCMETH``).
     vp_vs_ratio : float, optional
         S travel times from the P grids: the P time times this ratio, as
         NLLoc's positive `LOCMETH` `VpVsRatio` (see Notes). None (the
         default) gives S picks their S grids.
-    max_station_distance : float, default 9999000.0
+    max_station_grid_distance : float, default inf
         Ignore stations farther from the search grid centre (m;
         ``LOCMETH``).
-    min_station_distance : float, default -1000.0
-        Ignore stations nearer to the search grid centre (m; ≤ 0 turns it
-        off; ``LOCMETH``).
+    min_station_grid_distance : float, default 0.0
+        Ignore stations nearer to the search grid centre (m;
+        ``LOCMETH``).
     duplicates : str, default "reject"
         Repeated station-phase picks: ``"reject"``, ``"same_time"`` (reject
         when within the mean error in the same minute) or ``"keep"``.
@@ -1087,9 +1087,9 @@ def locate_arrays(
 
     Notes
     -----
-    ``num_scatter``: as in NLLoc, each oct-tree leaf or grid node gets its
+    ``n_samples``: as in NLLoc, each oct-tree leaf or grid node gets its
     expected share of the samples rounded at random, so the count varies:
-    the oct-tree returns at most ``num_scatter`` (typically a few fewer),
+    the oct-tree returns at most ``n_samples`` (typically a few fewer),
     the grid search a few more or fewer.
 
     ``search_grid`` coverage: a 2D grid must reach the search grid's far
@@ -1130,7 +1130,7 @@ def locate_arrays(
     (\mathbf{x} - E(\mathbf{x}))^T\right]
     $$
 
-    (with ``num_scatter=0`` the oct-tree integrates over its leaves). The
+    (with ``n_samples=0`` the oct-tree integrates over its leaves). The
     ``ellipsoid`` semi-axes are $\sqrt{3.53\,\lambda_i}$ along the
     eigenvectors of $\mathbf{C}$ (eigenvalues $\lambda_i$, m²; 3.53 is the
     68% $\Delta\chi^2$ for 3 degrees of freedom), the ``ellipse`` those of
@@ -1420,17 +1420,17 @@ def locate(
     solver: str | None = None,
     search: str | None = None,
     octree=None,
-    num_scatter: int | None = None,
+    n_samples: int | None = None,
     method: str | None = None,
     sigma_time: float | None = None,
     correlation_length: float | None = None,
     gau2=None,
-    min_phases: int | None = None,
-    max_phases: int | None = None,
-    min_s_phases: int | None = None,
+    min_picks: int | None = None,
+    max_picks: int | None = None,
+    min_s_picks: int | None = None,
     vp_vs_ratio: float | None = None,
-    max_station_distance: float | None = None,
-    min_station_distance: float | None = None,
+    max_station_grid_distance: float | None = None,
+    min_station_grid_distance: float | None = None,
     duplicates: str | None = None,
     angles: bool | None = None,
     phase_ids=None,
@@ -1512,7 +1512,7 @@ def locate(
         ``"octree"`` or ``"grid"``, as in `locate_arrays()`.
     octree : tuple, default (10, 10, 5, 10.0, 20000, True)
         Oct-tree parameters, as in `locate_arrays()`.
-    num_scatter : int, default 1000
+    n_samples : int, default 1000
         Number of pdf samples, as in `locate_arrays()`.
     method : str, default "EDT_OT_WT"
         Likelihood, as in `locate_arrays()`.
@@ -1522,21 +1522,20 @@ def locate(
         Correlation length (m), as in `locate_arrays()`.
     gau2 : tuple or bool, default (0.02, 0.05, 2.0)
         ``LOCGAU2`` parameters, as in `locate_arrays()`.
-    min_phases : int, default 4
-        Fewest phases to locate an event.
-    max_phases : int, default 2000
-        Most phases used.
-    min_s_phases : int, default 0
-        Fewest S phases to locate an event.
+    min_picks : int, default 4
+        Fewest picks to locate an event.
+    max_picks : int, default 2000
+        Most picks used.
+    min_s_picks : int, default 0
+        Fewest S picks to locate an event.
     vp_vs_ratio : float, optional
         S travel times from the P grids times this ratio (NLLoc's `LOCMETH`
         `VpVsRatio`), as in `locate_arrays()`; computed grids are then P
         grids only.
-    max_station_distance : float, default 9999000.0
+    max_station_grid_distance : float, default inf
         Ignore stations farther from the search grid centre (m).
-    min_station_distance : float, default -1000.0
-        Ignore stations nearer to the search grid centre (m; ≤ 0 turns it
-        off).
+    min_station_grid_distance : float, default 0.0
+        Ignore stations nearer to the search grid centre (m).
     duplicates : str, default "reject"
         Repeated station-phase picks, as in `locate_arrays()`.
     angles : bool, default True

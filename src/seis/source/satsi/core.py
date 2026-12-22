@@ -57,7 +57,7 @@ def stress_tensor(
     n_bootstrap: int | None = None,
     confidence_level: float | None = None,
     seed: int | None = None,
-    n_iterations: int | None = None,
+    max_iterations: int | None = None,
     instability_weight: float | None = None,
     friction: Sequence[float] | None = None,
 ) -> tuple[dict[str, Any], pd.DataFrame]:
@@ -73,7 +73,7 @@ def stress_tensor(
     A focal mechanism does not tell which of its two nodal planes is the
     fault. The bootstrap samples therefore take either plane at random
     (Michael, 1987), and the uncertainties include the ambiguity. With
-    ``n_iterations`` above 0, the planes closer to failure in the stress
+    ``max_iterations`` above 0, the planes closer to failure in the stress
     found so far become more probable (Vavryčuk, 2014).
 
     Parameters
@@ -94,7 +94,7 @@ def stress_tensor(
         The percentage of the samples that the uncertainties hold.
     seed : int, default 0
         Seed of the bootstrap samples.
-    n_iterations : int, default 0
+    max_iterations : int, default 0
         Most updates of the probabilities of the planes by their fault
         instability. They stop when the probabilities change by less than
         0.01 on average, usually within 10.
@@ -182,7 +182,7 @@ def stress_tensor_arrays(
     n_bootstrap: int | None = None,
     confidence_level: float | None = None,
     seed: int | None = None,
-    n_iterations: int | None = None,
+    max_iterations: int | None = None,
     instability_weight: float | None = None,
     friction: Sequence[float] | None = None,
     _debug_input_addresses: bool = False,
@@ -200,7 +200,7 @@ def stress_tensor_arrays(
     fault_plane_probability : float or array_like of float, default 0.5
         The probability (0 to 1) that the plane given, not the auxiliary
         plane, is the fault: one for all mechanisms, or one for each.
-    n_bootstrap, seed, n_iterations : int
+    n_bootstrap, seed, max_iterations : int
         As in `stress_tensor()`.
     confidence_level, instability_weight : float
         As in `stress_tensor()`.

@@ -79,7 +79,7 @@ def test_three_d_grids_beat_a_one_d_model(data):
             data["stations"],
             differential_times=data["dts"],
             grids=data["grids"],
-            vpvs_factor=VPVS,
+            vp_vs_ratio=VPVS,
         )
     model = layered_model(depth=[0.0], vp=[VP], vs=[VP / VPVS])
     cat1, res1 = with_arrays(
@@ -114,7 +114,7 @@ def test_three_d_grids_beat_a_one_d_model(data):
         differential_times=data["dts"],
         grids=list(data["grids"].values()),
         projection=proj.to_string(),
-        vpvs_factor=VPVS,
+        vp_vs_ratio=VPVS,
     )
     for name in ("latitude", "longitude", "depth", "time_offset"):
         np.testing.assert_array_equal(again["events"][name], res3["events"][name])
@@ -167,12 +167,14 @@ def test_missing_grids_and_projection_checks(data):
     with pytest.raises(ValueError, match="need a projection"):
         relocate_arrays(*([np.zeros(0)] * 13), grids=[])
     # the parameters of travel-time tables belong to the tables
-    with pytest.raises(TypeError, match="'tt_ddep': a setting of the travel-time"):
+    with pytest.raises(
+        TypeError, match="'depth_spacing': a setting of the travel-time"
+    ):
         relocate_arrays(
             *([np.zeros(0)] * 13),
             grids=[],
             projection=data["projection"],
-            tt_ddep=250.0,
+            depth_spacing=250.0,
         )
     with pytest.raises(ValueError, match="NONE"):
         relocate(*args, differential_times=dts, grids=bare, projection="NONE")
@@ -397,7 +399,7 @@ def test_nonlinloc_grid_files(tmp_path, data):
     assert seen["grids[0]"] == g.data.ctypes.data
 
     def run(grids, **kw):
-        kw = dict(grids=grids, vpvs_factor=VPVS, n_bootstrap=3, **kw)
+        kw = dict(grids=grids, vp_vs_ratio=VPVS, n_bootstrap=3, **kw)
         _, r = with_arrays(relocate, *args, differential_times=dts, **kw)
         ev = r["events"]
         cols = ("latitude", "longitude", "depth", "time_offset", "mad_h")
@@ -478,7 +480,7 @@ def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind, legacy):
     assert p.kind == kind
     grids = {(k[0], "P"): g for k in data["grids"]}
     _, res = with_arrays(
-        relocate, *args, differential_times=dts, grids=grids, vpvs_factor=VPVS
+        relocate, *args, differential_times=dts, grids=grids, vp_vs_ratio=VPVS
     )
     assert res["summary"]["n_relocated"] >= 6
     if legacy is None:

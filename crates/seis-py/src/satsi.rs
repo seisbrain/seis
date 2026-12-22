@@ -21,7 +21,7 @@ use crate::common::{
 };
 
 settings! { Params {
-    fault_plane_probability, n_bootstrap, confidence_level, seed, n_iterations,
+    fault_plane_probability, n_bootstrap, confidence_level, seed, "max_iterations" => n_iterations,
     instability_weight, friction,
 } }
 

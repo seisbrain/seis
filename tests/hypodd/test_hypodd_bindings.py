@@ -23,7 +23,7 @@ from seis.core.velocity import layered_model
 from seis.locate.hypodd._catalog import model_columns
 from seis.test import assert_runs_on_seis_pool
 
-PH2DT = dict(min_links=2, min_observations=4, max_distance=200000.0)
+PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
 MODEL = layered_model(
     [0.0, 4000.0, 15000.0], [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
 )
@@ -238,7 +238,7 @@ def test_input_validation(arrays):
         (dict(iterations=np.full((1, 10), 0.5)), "whole number"),
         (dict(iterations=np.full((2, 10), 6e4)), "at most"),
         (dict(iterations=np.zeros((1, 10))), "at least one iteration"),
-        (dict(max_distance=np.inf), "finite"),
+        (dict(max_centroid_distance=np.inf), "finite"),
     ):
         with pytest.raises(ValueError, match=match):
             reloc(ev, st_, top, vp, vs, catalog_dt=ct, **kw)
@@ -489,7 +489,7 @@ def build_relocate_case(d: Draws):
     elif perturb == "parameter":
         params = d.choice(
             [
-                dict(max_distance=np.nan),
+                dict(max_centroid_distance=np.nan),
                 dict(min_obs_ct=-1),
                 dict(phases="X"),
                 dict(iterations=np.full((1, 10), 1.5)),
@@ -855,7 +855,7 @@ inputs = collect(d.catalog, d.inventory)
 picks, _ = catalog_picks(inputs)
 p = hypodd.ph2dt_differential_times_arrays(
     inputs.events, inputs.stations, picks, min_links=2, min_observations=4,
-    max_distance=200000.0)
+    max_pair_station_distance=200000.0)
 ct = {k: v for k, v in p["dt"].items() if k not in ("pick_1", "pick_2")}
 out = []
 for solver in ("svd", "lsqr"):
@@ -909,9 +909,9 @@ POOL_CODE = {
     + "h.io._hypodd.format_dt_ct(ct, i.events['id'], i.codes)\n",
     # The catalog API: ph2dt and hypoDD.
     "relocate": _POOL_SETUP + "dt = h.ph2dt_differential_times(d.catalog, d.inventory,"
-    " min_links=2, min_observations=4, max_distance=200000.0)\n"
+    " min_links=2, min_observations=4, max_pair_station_distance=200000.0)\n"
     "h.relocate(d.catalog, d.inventory, d.model, differential_times=dt,"
-    " min_obs_ct=4, max_distance=200000.0, solver='lsqr')\n",
+    " min_obs_ct=4, max_centroid_distance=200000.0, solver='lsqr')\n",
 }
 
 

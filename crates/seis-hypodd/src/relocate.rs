@@ -14,7 +14,7 @@
 //! fails only its cluster: every event gets an [`EventStatus`].
 
 use rayon::prelude::*;
-use seis_check::{CheckError, Kind, finite};
+use seis_check::{CheckError, Kind, finite, not_nan};
 use seis_core::frame::LocalFrame;
 use seis_core::geom;
 use seis_core::units::in_m;
@@ -173,7 +173,8 @@ pub struct IterationSet {
     /// WTCCS: weight of cross-correlation S data.
     pub wt_ccs: f64,
     /// WRCC: residual cutoff of cross-correlation data (s if below 1, else
-    /// a multiple of the MAD-based standard deviation).
+    /// a multiple of the MAD-based standard deviation). A cutoff that is
+    /// infinite or not positive is off.
     pub wr_cc: f64,
     /// WDCC: maximum inter-event distance (km) of cross-correlation data.
     pub wd_cc: f64,
@@ -197,12 +198,12 @@ impl Default for IterationSet {
             niter: 1,
             wt_ccp: 1.0,
             wt_ccs: 0.5,
-            wr_cc: -9.0,
-            wd_cc: -9.0,
+            wr_cc: f64::INFINITY,
+            wd_cc: f64::INFINITY,
             wt_ctp: 1.0,
             wt_cts: 0.5,
-            wr_ct: -9.0,
-            wd_ct: -9.0,
+            wr_ct: f64::INFINITY,
+            wd_ct: f64::INFINITY,
             damp: 0.0,
         }
     }
@@ -220,8 +221,13 @@ impl IterationSet {
     fn has_cutoff(&self) -> bool {
         [self.wr_cc, self.wd_cc, self.wr_ct, self.wd_ct]
             .iter()
-            .any(|&c| c > 0.0)
+            .any(|&c| is_on(c))
     }
+}
+
+/// Whether the cutoff `c` leaves anything out.
+fn is_on(c: f64) -> bool {
+    c > 0.0 && c < f64::INFINITY
 }
 
 /// Default iteration sets for the data used: three (catalog or
@@ -236,26 +242,27 @@ pub fn default_iterations(data: DataTypes) -> Vec<IterationSet> {
         wt_ccp: cc.0,
         wt_ccs: cc.1,
         wr_cc: cc.2,
-        wd_cc: -9.0,
+        wd_cc: f64::INFINITY,
         wt_ctp: ct.0,
         wt_cts: ct.1,
         wr_ct: ct.2,
-        wd_ct: -9.0,
+        wd_ct: f64::INFINITY,
         damp: 70.0,
     };
-    let off = (-9.0, -9.0, -9.0);
+    let none = f64::INFINITY;
+    let off = (0.0, 0.0, none);
     match data {
-        DataTypes::Catalog => [-9.0, 6.0, 4.0]
+        DataTypes::Catalog => [none, 6.0, 4.0]
             .iter()
             .map(|&wr| set(off, (1.0, 0.5, wr)))
             .collect(),
-        DataTypes::Cross => [-9.0, 6.0, 4.0]
+        DataTypes::Cross => [none, 6.0, 4.0]
             .iter()
             .map(|&wr| set((1.0, 0.5, wr), off))
             .collect(),
         DataTypes::Both => vec![
-            set((0.01, 0.005, -9.0), (1.0, 0.5, -9.0)),
-            set((0.01, 0.005, -9.0), (1.0, 0.5, 6.0)),
+            set((0.01, 0.005, none), (1.0, 0.5, none)),
+            set((0.01, 0.005, none), (1.0, 0.5, 6.0)),
             set((1.0, 0.5, 6.0), (0.01, 0.005, 6.0)),
             set((1.0, 0.5, 4.0), (0.01, 0.005, 4.0)),
         ],
@@ -271,8 +278,8 @@ pub struct HypoddConfig {
     /// IPHA: phases.
     pub phases: PhaseSelection,
     /// DIST: maximum distance (km) between the centroid of the selected
-    /// events (ID) and a station; negative: no limit, and 0: no station, as
-    /// the original reads them (probed; PORTING.md).
+    /// events (ID) and a station; infinite or negative: no limit, and 0: no
+    /// station, as the original reads them (probed; PORTING.md).
     pub max_dist: f64,
     /// OBSCC: minimum cross-correlation observations per linked pair.
     pub obs_cc: usize,
@@ -280,7 +287,7 @@ pub struct HypoddConfig {
     pub obs_ct: usize,
     /// MINDS: minimum pair-station distance (km; not positive: off).
     pub min_ds: f64,
-    /// MAXDS: maximum pair-station distance (km; not positive: off).
+    /// MAXDS: maximum pair-station distance (km; infinite or not positive: off).
     pub max_ds: f64,
     /// MAXGAP: maximum azimuthal gap (degrees) of the stations of a pair
     /// (not in (0, 360): off).
@@ -318,9 +325,9 @@ impl HypoddConfig {
             max_dist: 150.0,
             obs_cc: 0,
             obs_ct: 8,
-            min_ds: -9.0,
-            max_ds: -9.0,
-            max_gap: -9.0,
+            min_ds: 0.0,
+            max_ds: f64::INFINITY,
+            max_gap: f64::INFINITY,
             start: StartLocations::Catalog,
             solver: Solver::Lsqr,
             remove_airquakes: true,
@@ -334,22 +341,21 @@ impl HypoddConfig {
 
     /// Check the parameters.
     pub fn validate(&self) -> Result<()> {
-        finite("DIST", self.max_dist)?;
+        not_nan("DIST", self.max_dist)?;
         finite("MINDS", self.min_ds)?;
-        finite("MAXDS", self.max_ds)?;
-        finite("MAXGAP", self.max_gap)?;
+        not_nan("MAXDS", self.max_ds)?;
+        not_nan("MAXGAP", self.max_gap)?;
         if self.iterations.iter().all(|s| s.niter == 0) {
             return Err(Error::Config(
                 "at least one iteration is needed (NITER of every set is 0)".into(),
             ));
         }
         for (k, s) in self.iterations.iter().enumerate() {
-            let v = [
-                s.wt_ccp, s.wt_ccs, s.wr_cc, s.wd_cc, s.wt_ctp, s.wt_cts, s.wr_ct, s.wd_ct, s.damp,
-            ];
-            if v.iter().any(|x| !x.is_finite()) {
+            let weights = [s.wt_ccp, s.wt_ccs, s.wt_ctp, s.wt_cts, s.damp];
+            let cutoffs = [s.wr_cc, s.wd_cc, s.wr_ct, s.wd_ct];
+            if weights.iter().any(|x| !x.is_finite()) || cutoffs.iter().any(|x| x.is_nan()) {
                 return Err(Error::Config(format!(
-                    "iteration set {}: values must be finite",
+                    "iteration set {}: values must be finite (a cutoff may be infinite)",
                     k + 1
                 )));
             }
@@ -1799,7 +1805,7 @@ fn weigh(
         );
         let wd = if o.cc { set.wd_cc } else { set.wd_ct };
         let mut taper = 1.0;
-        if wd > 0.0 {
+        if is_on(wd) {
             let separation = geom::norm(&sub(&state.pos[o.ev1], &state.pos[o.ev2]));
             if separation > wd {
                 state.alive[l] = false;
@@ -1813,7 +1819,7 @@ fn weigh(
     }
     for is_cc in [true, false] {
         let wr = if is_cc { set.wr_cc } else { set.wr_ct };
-        if wr <= 0.0 {
+        if !is_on(wr) {
             continue;
         }
         let class: Vec<usize> = (0..m)
@@ -2833,6 +2839,8 @@ mod tests {
         cfg.max_dist = -1.0;
         let all = go(&cfg).selection.stations_used;
         assert!(all > 0);
+        cfg.max_dist = f64::INFINITY;
+        assert_eq!(go(&cfg).selection.stations_used, all);
         cfg.max_dist = 1e9;
         assert_eq!(go(&cfg).selection.stations_used, all);
         // The observations that DIST alone drops: all of them with DIST 0,
@@ -2888,6 +2896,15 @@ mod tests {
         assert_eq!(r.selection.cc_kept + r.selection.ct_kept, 0);
         cfg.max_gap = 359.0;
         assert_eq!(go(&cfg).selection.gap, 0);
+        // hypoDD's -9 is no limit and no cutoff, as an infinite one.
+        let mut nines = base.clone();
+        nines.min_ds = -9.0;
+        nines.max_ds = -9.0;
+        nines.max_gap = -9.0;
+        for set in &mut nines.iterations {
+            (set.wr_cc, set.wd_cc, set.wr_ct, set.wd_ct) = (-9.0, -9.0, -9.0, -9.0);
+        }
+        assert_eq!(format!("{:?}", go(&nines)), format!("{:?}", go(&base)));
         // Isolated events: OBSCT above the available count.
         let mut cfg = base.clone();
         cfg.data = DataTypes::Catalog;
@@ -3005,7 +3022,7 @@ mod tests {
         cfg.iterations[1].wt_ctp = f64::NAN;
         assert!(second(&cfg).contains("iteration set 2: values"));
         let mut cfg = base.clone();
-        cfg.max_dist = f64::INFINITY;
+        cfg.max_dist = f64::NAN;
         assert!(go(&cfg).is_err());
         let mut bad = ct.clone();
         bad.station[0] = 99;

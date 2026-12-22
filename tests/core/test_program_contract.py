@@ -99,7 +99,9 @@ def _catalog_data(**kw):
 def _growclust_data():
     from seis.locate import catalog_differential_times
 
-    data = _catalog_data(n_events=12, event_radius=2.0, depth_range=(8.0, 10.0), seed=5)
+    data = _catalog_data(
+        n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
+    )
     data.dts = catalog_differential_times(data.input)
     return data
 
@@ -155,11 +157,11 @@ def _real_data():
 
 
 #: ph2dt and hypoDD parameters for the small catalog.
-_PH2DT = dict(min_links=2, min_observations=4, max_distance=200000.0)
-_HYPODD = dict(min_obs_ct=4, max_distance=200000.0)
+_PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
+_HYPODD = dict(min_obs_ct=4, max_centroid_distance=200000.0)
 #: The synthetic catalog is about 2 km off, beyond GrowClust's default
 #: limits on cluster shifts.
-_GROWCLUST = dict(hshiftmax=10.0, vshiftmax=10.0)
+_GROWCLUST = dict(hshiftmax=10000.0, vshiftmax=10000.0)
 #: Coarse travel-time and search grids, for speed.
 _NONLINLOC = dict(grid_spacing=1000.0, search_spacing=2000.0)
 
@@ -319,6 +321,57 @@ def test_result_kind_is_fixed(prog):
     assert len(prog.summary(result)[0]) > 0
     if want == "tables":
         assert isinstance(result, T.EventTables)
+
+
+@pytest.mark.parametrize(
+    "name, key, beyond",
+    [
+        ("hash", "max_station_distance", 5e6),
+        ("hypodd", "max_pair_station_distance", 5e6),
+        ("hypodd", "max_azimuthal_gap", 360.0),
+        ("nonlinloc", "max_station_grid_distance", 5e6),
+        ("growclust", "max_pair_station_distance", 5e6),
+        ("growclust", "max_rms", 1e3),
+        ("growclust", "rmedmax", 1e3),
+        ("growclust", "distmax", 5e6),
+        ("growclust", "distmax2", 5e6),
+        ("growclust", "tdifmax", 1e6),
+        ("octo", "max_station_distance", 5e6),
+        ("octo", "max_location_station_distance", 5e6),
+        ("real", "max_station_distance", 180 * 111190.0),
+        ("real", "max_azimuthal_gap", 360.0),
+    ],
+)
+def test_inf_is_no_limit(name, key, beyond):
+    """``inf`` gives what a limit beyond everything gives (for REAL, whose time
+    windows grow with the limit, 180 degrees)."""
+    prog = PROGRAMS[name]
+    data_input = prog.data().input
+    result = prog.summary(prog.run(data_input, **{key: np.inf}))
+    assert len(result[0]) > 0
+    assert_same_summary(result, prog.summary(prog.run(data_input, **{key: beyond})))
+
+
+def test_inf_is_no_limit_for_pairs():
+    """The same for the functions that pair events."""
+    from seis.locate import catalog_differential_times
+    from seis.locate.hypodd import ph2dt_differential_times
+
+    d = _hypodd_data()
+    for function, args, keys in (
+        (catalog_differential_times, (d.input,), ("max_separation",)),
+        (
+            ph2dt_differential_times,
+            (d.input, d.inventory),
+            ("max_separation", "max_pair_station_distance"),
+        ),
+    ):
+        kw = dict(min_observations=4)
+        far, inf = (
+            function(*args, **kw, **dict.fromkeys(keys, v)) for v in (5e6, np.inf)
+        )
+        assert len(inf) > 0
+        pd.testing.assert_frame_equal(inf, far)
 
 
 @pytest.mark.parametrize("name", ["output", "return_arrays", "with_angles", "inplace"])

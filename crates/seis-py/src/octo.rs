@@ -34,7 +34,7 @@ use crate::common::{
 };
 
 /// A 1D travel-time table: P and S first-arrival times (s) on ``nx`` x
-/// ``nz`` nodes spaced ``delta`` m, by epicentral distance (first axis)
+/// ``nz`` nodes spaced ``grid_spacing`` m, by epicentral distance (first axis)
 /// and depth below the station (second axis). Build it with
 /// :meth:`read` (PyOcto's binary table files), :meth:`from_velocities`
 /// (2D eikonal solver), :meth:`from_times` or :meth:`homogeneous`.
@@ -63,15 +63,15 @@ impl PyTable {
     }
 
     /// A table of the given P and S times, arrays of shape ``(nx, nz)``
-    /// (at least 2 x 2), finite, on nodes spaced ``delta`` m.
+    /// (at least 2 x 2), finite, on nodes spaced ``grid_spacing`` m.
     #[staticmethod]
     fn from_times(
         py: Python<'_>,
         p_times: PyReadonlyArray2<'_, f64>,
         s_times: PyReadonlyArray2<'_, f64>,
-        delta: f64,
+        grid_spacing: f64,
     ) -> PyResult<Self> {
-        let delta = km(delta);
+        let delta = km(grid_spacing);
         let p = view(&p_times, "p_times")?;
         let s = view(&s_times, "s_times")?;
         if p.dim() != s.dim() {
@@ -99,34 +99,34 @@ impl PyTable {
     }
 
     /// The straight-ray table of a homogeneous half-space (``vp``, ``vs``
-    /// m/s, ``delta`` m).
+    /// m/s, ``grid_spacing`` m).
     #[staticmethod]
-    fn homogeneous(vp: f64, vs: f64, delta: f64, nx: usize, nz: usize) -> PyResult<Self> {
-        let t =
-            TravelTimeTable::homogeneous(km(vp), km(vs), km(delta), nx, nz).map_err(value_error)?;
+    fn homogeneous(vp: f64, vs: f64, grid_spacing: f64, nx: usize, nz: usize) -> PyResult<Self> {
+        let t = TravelTimeTable::homogeneous(km(vp), km(vs), km(grid_spacing), nx, nz)
+            .map_err(value_error)?;
         Ok(Self(Arc::new(t)))
     }
 
     /// First-arrival times through a laterally homogeneous model: ``vp``
     /// and ``vs`` (m/s) are the velocities of the ``nz - 1`` cells
-    /// between consecutive depth nodes ``delta`` m apart; the station is at distance 0 and
+    /// between consecutive depth nodes ``grid_spacing`` m apart; the station is at distance 0 and
     /// depth node ``source``; ``solver`` is ``"plfd"`` (Podvin-Lecomte) or
     /// ``"fmm"`` (fast marching).
     #[staticmethod]
-    #[pyo3(signature = (vp, vs, delta, nx, nz, *, source=0, solver="plfd"))]
+    #[pyo3(signature = (vp, vs, grid_spacing, nx, nz, *, source=0, solver="plfd"))]
     #[allow(clippy::too_many_arguments)]
     fn from_velocities(
         py: Python<'_>,
         vp: PyReadonlyArray1<'_, f64>,
         vs: PyReadonlyArray1<'_, f64>,
-        delta: f64,
+        grid_spacing: f64,
         nx: usize,
         nz: usize,
         source: usize,
         solver: &str,
     ) -> PyResult<Self> {
         let solver = self::solver(solver)?;
-        let delta = km(delta);
+        let delta = km(grid_spacing);
         let (vp, vs) = (view(&vp, "vp")?, view(&vs, "vs")?);
         // (sizes before the km copies)
         TravelTimeTable::check_dims(nx, nz, delta).map_err(value_error)?;
@@ -162,7 +162,7 @@ impl PyTable {
 
     /// Node spacing (m).
     #[getter]
-    fn delta(&self) -> f64 {
+    fn grid_spacing(&self) -> f64 {
         m(self.0.delta())
     }
 
@@ -206,7 +206,7 @@ impl PyTable {
 
     fn __repr__(&self) -> String {
         format!(
-            "TravelTimeTable(nx={}, nz={}, delta={})",
+            "TravelTimeTable(nx={}, nz={}, grid_spacing={})",
             self.0.nx(),
             self.0.nz(),
             m(self.0.delta())
@@ -234,12 +234,20 @@ fn parse_phase(phase: &str) -> PyResult<Phase> {
 
 /// A velocity model of the associator: :meth:`homogeneous` (PyOcto's
 /// ``VelocityModel0D``), :meth:`table` (``VelocityModel1D``) or
-/// :meth:`station_tables` (``StationSpecificVelocityModel1D``). Cutoffs of
-/// ``None`` are none (PyOcto's 1e9 km).
+/// :meth:`station_tables` (``StationSpecificVelocityModel1D``). Largest
+/// distances of ``None`` or ``inf`` are no limit (PyOcto's 1e9 km).
 #[pyclass(frozen, name = "TravelTimeModel", module = "seis._seis.octo")]
 struct PyModel(VelocityModel);
 
 const NO_CUTOFF: f64 = 1e9;
+
+/// The cutoff (km) of a largest distance in m; None and ``inf`` are none.
+fn cutoff(max_distance: Option<f64>) -> f64 {
+    match max_distance {
+        Some(d) if d < f64::INFINITY || d.is_nan() => km(d),
+        _ => NO_CUTOFF,
+    }
+}
 
 #[pymethods]
 impl PyModel {
@@ -247,20 +255,20 @@ impl PyModel {
     /// windows of the octree search; cutoffs (m, hypocentral) limit the
     /// stations of the search and of the travel times.
     #[staticmethod]
-    #[pyo3(signature = (p_velocity, s_velocity, tolerance, *, association_cutoff_distance=None, location_cutoff_distance=None))]
+    #[pyo3(signature = (p_velocity, s_velocity, tolerance, *, max_station_distance=None, max_location_station_distance=None))]
     fn homogeneous(
         p_velocity: f64,
         s_velocity: f64,
         tolerance: f64,
-        association_cutoff_distance: Option<f64>,
-        location_cutoff_distance: Option<f64>,
+        max_station_distance: Option<f64>,
+        max_location_station_distance: Option<f64>,
     ) -> PyResult<Self> {
         let h = Homogeneous {
             p_velocity: km(p_velocity),
             s_velocity: km(s_velocity),
             tolerance,
-            association_cutoff_distance: association_cutoff_distance.map_or(NO_CUTOFF, km),
-            location_cutoff_distance: location_cutoff_distance.map_or(NO_CUTOFF, km),
+            association_cutoff_distance: cutoff(max_station_distance),
+            location_cutoff_distance: cutoff(max_location_station_distance),
         }
         .checked()
         .map_err(value_error)?;
@@ -274,15 +282,15 @@ impl PyModel {
     /// points above it have no travel times.
     #[staticmethod]
     #[pyo3(signature = (
-        table, tolerance, *, association_cutoff_distance=None, location_cutoff_distance=None,
+        table, tolerance, *, max_station_distance=None, max_location_station_distance=None,
         surface_p_velocity=5300.0, surface_s_velocity=3100.0, datum=0.0
     ))]
     #[allow(clippy::too_many_arguments)]
     fn table(
         table: &PyTable,
         tolerance: f64,
-        association_cutoff_distance: Option<f64>,
-        location_cutoff_distance: Option<f64>,
+        max_station_distance: Option<f64>,
+        max_location_station_distance: Option<f64>,
         surface_p_velocity: f64,
         surface_s_velocity: f64,
         datum: f64,
@@ -290,8 +298,8 @@ impl PyModel {
         let t = TableModel {
             table: table.0.clone(),
             tolerance,
-            association_cutoff_distance: association_cutoff_distance.map_or(NO_CUTOFF, km),
-            location_cutoff_distance: location_cutoff_distance.map_or(NO_CUTOFF, km),
+            association_cutoff_distance: cutoff(max_station_distance),
+            location_cutoff_distance: cutoff(max_location_station_distance),
             surface_p_velocity: km(surface_p_velocity),
             surface_s_velocity: km(surface_s_velocity),
             datum: km(datum),
@@ -304,18 +312,18 @@ impl PyModel {
     /// One table per station (by station row), each with the station
     /// ``n_padding`` nodes below its top; the cutoff is in m.
     #[staticmethod]
-    #[pyo3(signature = (tables, n_padding, tolerance, *, association_cutoff_distance=None))]
+    #[pyo3(signature = (tables, n_padding, tolerance, *, max_station_distance=None))]
     fn station_tables(
         tables: Vec<PyRef<'_, PyTable>>,
         n_padding: u32,
         tolerance: f64,
-        association_cutoff_distance: Option<f64>,
+        max_station_distance: Option<f64>,
     ) -> PyResult<Self> {
         let s = StationTables {
             tables: tables.iter().map(|t| t.0.clone()).collect(),
             n_padding,
             tolerance,
-            association_cutoff_distance: association_cutoff_distance.map_or(NO_CUTOFF, km),
+            association_cutoff_distance: cutoff(max_station_distance),
         }
         .checked()
         .map_err(value_error)?;
@@ -332,15 +340,16 @@ impl PyModel {
         }
     }
 
-    /// The association cutoff distance (m), None without one.
+    /// The largest distance (m) of a station in the octree search, ``inf``
+    /// without a limit.
     #[getter]
-    fn association_cutoff_distance(&self) -> Option<f64> {
+    fn max_station_distance(&self) -> f64 {
         let d = match &self.0 {
             VelocityModel::Homogeneous(h) => h.association_cutoff_distance,
             VelocityModel::Table(t) => t.association_cutoff_distance,
             VelocityModel::StationTables(s) => s.association_cutoff_distance,
         };
-        (d != NO_CUTOFF).then(|| m(d))
+        if d == NO_CUTOFF { f64::INFINITY } else { m(d) }
     }
 
     /// The depth (m below sea level) of a table model's top, above which
@@ -373,11 +382,11 @@ impl PyModel {
     /// Travel times (s) of ``phase`` from points ``(x, y, depth)`` (m,
     /// depths below sea level; 1-D arrays of one length) to station
     /// ``(station_x, station_y, station_depth)`` with corrections
-    /// ``station_residual``; ``station`` is the station's table row for
+    /// ``station_delay``; ``station`` is the station's table row for
     /// station-specific models.
     #[pyo3(signature = (
         x, y, depth, phase, station_x, station_y, station_depth, *,
-        station_residual=0.0, station=0
+        station_delay=0.0, station=0
     ))]
     #[allow(clippy::too_many_arguments)]
     fn travel_time<'py>(
@@ -390,7 +399,7 @@ impl PyModel {
         station_x: f64,
         station_y: f64,
         station_depth: f64,
-        station_residual: f64,
+        station_delay: f64,
         station: usize,
     ) -> PyResult<Bound<'py, PyAny>> {
         let phase = parse_phase(phase)?;
@@ -409,8 +418,8 @@ impl PyModel {
             x: km(station_x),
             y: km(station_y),
             z: km(station_depth),
-            p_residual: station_residual,
-            s_residual: station_residual,
+            p_residual: station_delay,
+            s_residual: station_delay,
         };
         let mut stations = vec![st; n_stations];
         stations[station] = st;
@@ -438,8 +447,9 @@ impl PyModel {
 // The settings of :func:`associate` (keyword arguments).
 settings! { Config {
     time_slicing, min_node_size, min_node_size_location, pick_match_tolerance,
-    min_interevent_time, exponential_edt, edt_pick_std, max_pick_overlap, n_picks, n_p_picks,
-    n_s_picks, n_p_and_s_picks, refinement_iterations, queue_memory_protection_dfs_size,
+    min_interevent_time, exponential_edt, edt_pick_std, max_pick_overlap, "min_picks" => n_picks,
+    "min_p_picks" => n_p_picks, "min_s_picks" => n_s_picks,
+    "min_p_and_s_picks" => n_p_and_s_picks, refinement_iterations, queue_memory_protection_dfs_size,
     location_split_depth, location_split_return, min_pick_fraction, legacy_pyocto,
 } }
 
@@ -533,7 +543,7 @@ fn check_params(
 /// Associate picks into events.
 ///
 /// Stations are rows of the ``station_*`` arrays (x, y in m, depth in m
-/// below sea level, i.e. minus the elevation; residuals in s, added to the
+/// below sea level, i.e. minus the elevation; delays in s, added to the
 /// predicted times, default 0). Picks are rows of ``pick_time`` (s, any
 /// epoch), ``pick_station`` (station row, or -1 to leave the pick out) and
 /// ``pick_phase`` (0 for P, 1 for S). ``model`` is the association model
@@ -551,7 +561,7 @@ fn check_params(
 #[pyo3(signature = (
     station_x, station_y, station_depth, pick_time, pick_station, pick_phase, *,
     model, xlim, ylim, depth_range, time_before, location_model=None,
-    station_p_residual=None, station_s_residual=None, _debug_input_addresses=false,
+    station_p_delay=None, station_s_delay=None, _debug_input_addresses=false,
     _km=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -569,8 +579,8 @@ fn associate<'py>(
     depth_range: (f64, f64),
     time_before: f64,
     location_model: Option<&PyModel>,
-    station_p_residual: Option<PyReadonlyArray1<'py, f64>>,
-    station_s_residual: Option<PyReadonlyArray1<'py, f64>>,
+    station_p_delay: Option<PyReadonlyArray1<'py, f64>>,
+    station_s_delay: Option<PyReadonlyArray1<'py, f64>>,
     _debug_input_addresses: bool,
     _km: bool,
     params: Option<&Bound<'py, PyDict>>,
@@ -589,18 +599,18 @@ fn associate<'py>(
     let sx = addr.view(&station_x, "station_x")?;
     let sy = addr.view(&station_y, "station_y")?;
     let sz = addr.view(&station_depth, "station_depth")?;
-    let sp = addr.view_opt(&station_p_residual, "station_p_residual")?;
-    let ss = addr.view_opt(&station_s_residual, "station_s_residual")?;
+    let sp = addr.view_opt(&station_p_delay, "station_p_delay")?;
+    let ss = addr.view_opt(&station_s_delay, "station_s_delay")?;
     let mut lens = vec![
         ("station_x", sx.len()),
         ("station_y", sy.len()),
         ("station_depth", sz.len()),
     ];
     if let Some(a) = &sp {
-        lens.push(("station_p_residual", a.len()));
+        lens.push(("station_p_delay", a.len()));
     }
     if let Some(a) = &ss {
-        lens.push(("station_s_residual", a.len()));
+        lens.push(("station_s_delay", a.len()));
     }
     let n_stations = same_len(&lens, u32::MAX as usize)?;
     let time = addr.view(&pick_time, "pick_time")?;

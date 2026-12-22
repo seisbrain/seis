@@ -72,7 +72,7 @@ len(dt)
 | Option | Default | Meaning |
 |---|---|---|
 | `max_separation` | 10000 | Largest pair separation (m). |
-| `max_distance` | 500000 | Largest station distance (m) from a pair. |
+| `max_pair_station_distance` | 500000 | Largest station distance (m) from a pair. |
 | `max_neighbors` | 10 | Strong neighbors per event, nearest first. |
 | `min_links`, `min_observations` | 8, 8 | Observations of a strong link, and of a kept pair. |
 | `max_observations` | 50 | Kept per pair, nearest stations first. |
@@ -88,7 +88,7 @@ len(dt)
 |---|---|---|
 | `differential_times` | required | Catalog and cross-correlation differential times (the table `seis.locate.check_differential_times` checks, dt in s). |
 | `phases` | `"PS"` | `"P"`, `"S"` or `"PS"`. |
-| `max_distance` | 150000 | Largest station distance (m) from the cluster centroid. |
+| `max_centroid_distance` | 150000 | Largest station distance (m) from the cluster centroid. |
 | `min_obs_ct`, `min_obs_cc` | 8, 0 | Catalog and cross-correlation observations linking a pair into a cluster. |
 | `solver` | SVD up to 50 events, else LSQR | `"svd"` (errors; ≤ 200 events per call) or `"lsqr"`. |
 | `iterations` | for the data given | (n, 10) array ([below](#iteration-sets)). |
@@ -97,17 +97,17 @@ All options: [`seis.locate.hypodd.relocate`](../reference/locate.hypodd.relocate
 
 ### Set the iterations {#iteration-sets}
 
-One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. A cutoff that is not positive is off; with a weight of 0 that data does not move the events in the set, but still counts in `damp` and in the errors; -9 weighs 999, with a warning. A set with any cutoff on drops both for the rest of the run, and so does an iteration repeated without its air quakes.
+One row per set, as hypoDD.inp's iteration lines with WDCC and WDCT (the largest separation of a cross-correlation or catalog pair) in m. `inf` puts a cutoff off, as any value that is not positive does; with a weight of 0 that data does not move the events in the set, but still counts in `damp` and in the errors; -9 weighs 999, with a warning. A set with any cutoff on drops both for the rest of the run, and so does an iteration repeated without its air quakes.
 
 | Column | Meaning | Default, catalog data only |
 |---|---|---|
 | NITER | Iterations. | 4, 4, 4 |
-| WTCCP, WTCCS | Cross-correlation P, S weights. | -9 |
-| WRCC | Cross-correlation residual cutoff: < 1 in s, else × the residuals' spread. | -9 |
-| WDCC | Cross-correlation pair separation limit (m); once an iteration of the cluster has succeeded, it also weights the pairs it keeps down with their separation. | -9000 |
+| WTCCP, WTCCS | Cross-correlation P, S weights. | 0 |
+| WRCC | Cross-correlation residual cutoff: < 1 in s, else × the residuals' spread. | `inf` |
+| WDCC | Cross-correlation pair separation limit (m); once an iteration of the cluster has succeeded, it also weights the pairs it keeps down with their separation. | `inf` |
 | WTCTP, WTCTS | Catalog P, S weights. | 1, 0.5 |
-| WRCT | Catalog residual cutoff. | -9, 6, 4 |
-| WDCT | Catalog pair separation limit (m); once an iteration of the cluster has succeeded, it also weights the pairs it keeps down with their separation. | -9000 |
+| WRCT | Catalog residual cutoff. | `inf`, 6, 4 |
+| WDCT | Catalog pair separation limit (m); once an iteration of the cluster has succeeded, it also weights the pairs it keeps down with their separation. | `inf` |
 | DAMP | LSQR damping. | 70 |
 
 : The columns of an iteration set {tbl-colwidths="[22,53,25]"}
@@ -192,7 +192,7 @@ os.chdir("../..")
 
 | HypoDD | seis |
 |---|---|
-| Distances and separations in km (MAXSEP, DIST, WDCT, ...) | m: hypoDD's -9 is -9000 |
+| Distances and separations in km (MAXSEP, DIST, WDCT, ...) | m; hypoDD's -9 for no limit is `inf` |
 | LSQR errors | NaN unless `lsqr_errors=True`, and not comparable with the original's |
 
 All differences: [About HypoDD](../about/hypodd.qmd#differences-from-the-original).

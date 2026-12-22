@@ -26,8 +26,8 @@ Defaults of the keywords left ``None``, by function: ``"b_value"``,
 ``"decluster_nearest_neighbors"`` and ``"event_planes"``, and for
 `completeness_magnitude()` by method: ``"maximum_curvature"``,
 ``"goodness_of_fit"`` and ``"b_value_stability"``. ``None`` for
-``min_difference`` is one ``magnitude_bin``, for ``threshold`` one found from
-the catalog, and for ``max_time_difference`` no limit.
+``min_difference`` is one ``magnitude_bin`` and for ``threshold`` one found from
+the catalog.
 """
 
 COMPLETENESS_METHODS = tuple(_catalog.COMPLETENESS_METHODS)

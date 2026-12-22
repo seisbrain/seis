@@ -19,7 +19,7 @@ $$
 r_k = t_k - t_0 - T_k(\mathbf{x}) - d_k ,
 $$
 
-where $t_k$ is the arrival time (s) of pick $k$, $t_0$ the origin time (s), $T_k(\mathbf{x})$ the travel time (s) from the hypocentre $\mathbf{x} = (x, y, z)$ (east, north, depth; m) to the receiver of pick $k$ and $d_k$ its station delay (s) [@klein2002, p. 109]. Without an S model, an S travel time is `vp_vs` times the P time plus `s_offset`, its delay `vp_vs` times the P delay unless an S delay is given, and its derivatives below are `vp_vs` times the P derivatives.
+where $t_k$ is the arrival time (s) of pick $k$, $t_0$ the origin time (s), $T_k(\mathbf{x})$ the travel time (s) from the hypocentre $\mathbf{x} = (x, y, z)$ (east, north, depth; m) to the receiver of pick $k$ and $d_k$ its station delay (s) [@klein2002, p. 109]. Without an S model, an S travel time is `vp_vs_ratio` times the P time plus `s_offset`, its delay `vp_vs_ratio` times the P delay unless an S delay is given, and its derivatives below are `vp_vs_ratio` times the P derivatives.
 
 Each iteration solves, in the least-squares sense, the weighted linearised equations for the adjustment $\delta\mathbf{m} = (\delta t_0, \delta x, \delta y, \delta z)$:
 
@@ -112,7 +112,7 @@ _, crh = hypo.io.read_crh("gey.crh")
 out = hypo.locate_arrays(
     **data,
     p_model=crh,
-    vp_vs=1.78,
+    vp_vs_ratio=1.78,
     residual_weighting=(4, 0.1, 2, 3),
     distance_weighting=(4, 15000, 3.5, 7),
     initial_distance_weighting=(1, 50000, 3, 6),
@@ -162,8 +162,8 @@ Hypoinverse's commands and the keywords that replace them (lengths in m, not km)
 | Keyword | Command | Note |
 |---|---|---|
 | `trial_depth`, `fix_depth` | `ZTR` | Trial depth and its fix flag. |
-| `min_stations` | `MIN` | |
-| `vp_vs`{.gd-no-link}, `s_offset` | `POS` (`POSB`, `PSM`) | |
+| `min_picks` | `MIN` | |
+| `vp_vs_ratio`, `s_offset` | `POS` (`POSB`, `PSM`) | |
 | `s_velocity_model` | `SAL` | |
 | `use_catalog_trial` | trial in the phase file | |
 | `reading_error` | `ERR` | |

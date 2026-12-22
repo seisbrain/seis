@@ -151,7 +151,7 @@ def test_read_files_of_the_published_formats(formats):
         "station_file": "station.dat",
         "phase_file": "phase.dat",
         "min_weight": 0.0,
-        "max_distance": 500000.0,
+        "max_pair_station_distance": 500000.0,
         "max_separation": 10000.0,
         "max_neighbors": 10,
         "min_links": 8,
@@ -192,7 +192,7 @@ def test_relocation_outputs_round_trip(tmp_path, arrays):
         picks,
         min_links=2,
         min_observations=4,
-        max_distance=200000.0,
+        max_pair_station_distance=200000.0,
     )
     ct = {k: v for k, v in p["dt"].items() if k not in ("pick_1", "pick_2")}
     r = hypodd.relocate_arrays(

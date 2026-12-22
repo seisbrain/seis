@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Sequence
 from types import MappingProxyType
@@ -24,8 +25,8 @@ from seis.source.hash._catalog import (
     collect,
     mechanism_rows,
     models,
-    velocity_model,
 )
+from seis.source.hash._catalog import velocity_model as checked_model
 from seis.warnings import (
     DepthClampedWarning,
     EventSkippedWarning,
@@ -43,14 +44,14 @@ Takeoff angle table of a 1D P velocity model (HASH MK_TABLE).
 `takeoff_table()` builds one from a velocity model; the class itself
 takes the profile as arrays:
 ``TakeoffTable(depth, velocity, *, min_depth=None, max_depth=None,
-depth_step=None, min_distance=None, max_distance=None, distance_step=None,
+depth_spacing=None, min_distance=None, max_distance=None, distance_spacing=None,
 n_rays=None)``. ``depth`` (m below sea level, non-decreasing; the first is
 the surface where the rays arrive; equal depths mark interfaces) and
 ``velocity`` (m/s) are points of a profile whose velocity varies
 exponentially between them. The table covers source depths ``min_depth``
 (not above the first ``depth``) to ``max_depth`` (m below sea level) in
-``depth_step`` steps and epicentral distances ``min_distance`` to
-``max_distance`` (m) in ``distance_step`` steps, tracing ``n_rays`` rays;
+``depth_spacing`` steps and epicentral distances ``min_distance`` to
+``max_distance`` (m) in ``distance_spacing`` steps, tracing ``n_rays`` rays;
 ``None`` takes the ``table_*`` values of `DEFAULTS`.
 
 The table's ``depths`` and ``distances`` (read-only, not copied) label the
@@ -104,7 +105,7 @@ _ENGINE_KEYWORDS = (
     "max_mechanisms",
     "max_output",
     "bad_fraction",
-    "max_distance",
+    "max_station_distance",
     "cutoff_angle",
     "min_multiple_probability",
     "use_sp_ratios",
@@ -137,12 +138,12 @@ def kernel() -> str:
 
 
 def takeoff_table(
-    model: xr.Dataset | str | os.PathLike,
+    velocity_model: xr.Dataset | str | os.PathLike,
     *,
     max_depth: float | None = None,
     max_distance: float | None = None,
-    depth_step: float | None = None,
-    distance_step: float | None = None,
+    depth_spacing: float | None = None,
+    distance_spacing: float | None = None,
     n_rays: int | None = None,
 ) -> TakeoffTable:
     """
@@ -155,7 +156,7 @@ def takeoff_table(
 
     Parameters
     ----------
-    model : xarray.Dataset or path
+    velocity_model : xarray.Dataset or path
         1D model (`seis.core.velocity.layered_model()`) whose P
         velocities the rays are traced in, or a file of one
         (`seis.io.read_velocity_model()`).
@@ -163,9 +164,9 @@ def takeoff_table(
         Deepest source depth of the table (m below sea level).
     max_distance : float, default 300000
         Largest epicentral distance of the table (m).
-    depth_step : float, default 2000
+    depth_spacing : float, default 2000
         Spacing of the table's source depths (m).
-    distance_step : float, default 2000
+    distance_spacing : float, default 2000
         Spacing of the table's distances (m).
     n_rays : int, default 9000
         Number of rays traced.
@@ -181,7 +182,7 @@ def takeoff_table(
     Parameters left ``None`` take the ``table_*`` values of `DEFAULTS`.
     A 3D model raises ``ValueError``: HASH supports 1D models only.
     """
-    model = velocity_model(model)
+    model = checked_model(velocity_model)
     top = model["depth"].values
     deepest = DEFAULTS["table_max_depth"] if max_depth is None else max_depth
     bottom = max(200e3, float(top[-1]) + 100e3, float(deepest) + 100e3)
@@ -190,8 +191,8 @@ def takeoff_table(
     grid = dict(
         max_depth=max_depth,
         max_distance=max_distance,
-        depth_step=depth_step,
-        distance_step=distance_step,
+        depth_spacing=depth_spacing,
+        distance_spacing=distance_spacing,
         n_rays=n_rays,
     )
     return TakeoffTable(
@@ -226,7 +227,7 @@ def focal_mechanisms_arrays(
     max_mechanisms: int | None = None,
     max_output: int | None = None,
     bad_fraction: float | None = None,
-    max_distance: float | None = None,
+    max_station_distance: float | None = None,
     cutoff_angle: float | None = None,
     min_multiple_probability: float | None = None,
     use_sp_ratios: bool | None = None,
@@ -303,8 +304,9 @@ def focal_mechanisms_arrays(
         Most acceptable mechanisms returned per event.
     bad_fraction : float, default 0.1
         Assumed fraction of wrong polarities; sets the allowed misfits.
-    max_distance : float, default 120000
-        Largest source-station distance used (m).
+    max_station_distance : float, default 120000
+        Largest distance (m) from the event of a station used; ``inf`` for no
+        limit.
     cutoff_angle : float, default 45
         Angle (degrees) within which mechanisms count toward a solution's
         probability.
@@ -429,7 +431,7 @@ def focal_mechanism_inputs(
     velocity_models: ModelLike | Sequence[ModelLike] | None = None,
     *,
     sp_ratios: pd.DataFrame | None = None,
-    max_distance: float | None = None,
+    max_station_distance: float | None = None,
     azimuth_uncertainty: float | None = None,
     takeoff_uncertainty: float | None = None,
     depth_uncertainty: float | None = None,
@@ -440,7 +442,7 @@ def focal_mechanism_inputs(
 
     The arrays are returned as the keywords of `focal_mechanisms_arrays()`.
     `focal_mechanisms_arrays(**inputs, ...)`, with the search parameters of
-    the `focal_mechanisms()` call (`max_distance` again among them), gives
+    the `focal_mechanisms()` call (`max_station_distance` again among them), gives
     the result `focal_mechanisms()` turns into focal mechanisms, as named
     arrays: per event its `event_id`, `status`, `quality`, `azimuthal_gap`,
     `takeoff_gap`, `n_acceptable`; per solution its `probability`, plane
@@ -461,9 +463,10 @@ def focal_mechanism_inputs(
     sp_ratios : DataFrame, optional
         S/P ratio table (column `sp_ratio`, linear), as for
         `focal_mechanisms()`.
-    max_distance : float, default 120000
-        Largest source-station distance used (m); with velocity models,
-        the takeoff tables reach at least this far.
+    max_station_distance : float, default 120000
+        Largest distance (m) from the event of a station used, ``inf`` for no
+        limit; with velocity models, the takeoff tables reach at least
+        this far.
     azimuth_uncertainty : float, default 5
         Azimuth standard deviation without velocity models (degrees).
     takeoff_uncertainty : float, default 10
@@ -496,7 +499,7 @@ def focal_mechanism_inputs(
     Raises
     ------
     ValueError
-        If a model, the S/P ratio table or `max_distance` is invalid, or
+        If a model, the S/P ratio table or `max_station_distance` is invalid, or
         `velocity_models` are given without `stations`.
 
     Examples
@@ -513,9 +516,9 @@ def focal_mechanism_inputs(
         catalog,
         stations,
         velocity_models,
-        DEFAULTS.collect(locals(), ("max_distance",)),
+        DEFAULTS.collect(locals(), ("max_station_distance",)),
         sp_ratios=sp_ratios,
-        max_distance=max_distance,
+        max_station_distance=max_station_distance,
         azimuth_uncertainty=azimuth_uncertainty,
         takeoff_uncertainty=takeoff_uncertainty,
         depth_uncertainty=depth_uncertainty,
@@ -530,7 +533,7 @@ def _gather(
     params: dict[str, Any],
     *,
     sp_ratios,
-    max_distance,
+    max_station_distance,
     azimuth_uncertainty,
     takeoff_uncertainty,
     depth_uncertainty,
@@ -558,10 +561,9 @@ def _gather(
     )
     tables = []
     if model_list:
-        default = DEFAULTS["table_max_distance"]
-        reach = (
-            None if max_distance is None or max_distance <= default else max_distance
-        )
+        reach = DEFAULTS["table_max_distance"]
+        if max_station_distance not in (None, math.inf):
+            reach = max(reach, max_station_distance)
         tables = [
             takeoff_table(m, max_depth=max_depth, max_distance=reach)
             for m in model_list
@@ -576,6 +578,13 @@ def _gather(
     )
     _warn.warn_events(EventSkippedWarning, "skipped", inputs.skipped)
     ev, obs = inputs.events, inputs.observations
+    if tables and max_station_distance == math.inf:
+        farthest = float(obs["distance"].max())
+        if farthest > reach:
+            tables = [
+                takeoff_table(m, max_depth=max_depth, max_distance=farthest)
+                for m in model_list
+            ]
     arrays: dict[str, Any] = {
         "azimuth": obs["azimuth"].to_numpy(dtype=np.float64),
         "distance": obs["distance"].to_numpy(dtype=np.float64),
@@ -631,7 +640,7 @@ def focal_mechanisms(
     n_trials: int | None = None,
     max_mechanisms: int | None = None,
     bad_fraction: float | None = None,
-    max_distance: float | None = None,
+    max_station_distance: float | None = None,
     cutoff_angle: float | None = None,
     min_multiple_probability: float | None = None,
     sp_noise: float | None = None,
@@ -665,7 +674,7 @@ def focal_mechanisms(
       arrival has one (NonLinLoc's, which differs from the station azimuth
       in 3D models; ``takeoff_azimuth`` in the event tables, ``extra`` in
       ObsPy), else the station azimuth. An arrival without a distance counts
-      as 0 m, so ``max_distance`` never leaves it out. A pick without a
+      as 0 m, so ``max_station_distance`` never leaves it out. A pick without a
       usable arrival takes the ray of another P arrival at the same station.
       Relocated origins (`seis.locate.hypodd.relocate()`,
       `seis.locate.growclust.relocate()`) have arrivals without takeoff
@@ -706,8 +715,9 @@ def focal_mechanisms(
         beyond).
     bad_fraction : float, default 0.1
         Assumed fraction of wrong polarities; sets the allowed misfits.
-    max_distance : float, default 120000
-        Largest source-station distance used (m).
+    max_station_distance : float, default 120000
+        Largest distance (m) from the event of a station used; ``inf`` for no
+        limit.
     cutoff_angle : float, default 45
         Angle (degrees) within which mechanisms count toward a solution's
         probability.
@@ -878,7 +888,7 @@ def focal_mechanisms(
         velocity_models,
         params,
         sp_ratios=sp_ratios,
-        max_distance=max_distance,
+        max_station_distance=max_station_distance,
         azimuth_uncertainty=azimuth_uncertainty,
         takeoff_uncertainty=takeoff_uncertainty,
         depth_uncertainty=depth_uncertainty,

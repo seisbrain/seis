@@ -217,7 +217,7 @@ def correlation_differential_times(
     waveforms,
     *,
     max_separation: float = 10000.0,
-    min_links: int = 1,
+    min_observations: int = 1,
     channels: Mapping[str, str] | None = None,
     pre: float | None = None,
     post: float | None = None,
@@ -250,7 +250,7 @@ def correlation_differential_times(
     max_separation : float, default 10000.0
         Largest distance between the hypocentres of a pair (m), as in
         `seis.locate.catalog_differential_times()`.
-    min_links : int, default 1
+    min_observations : int, default 1
         Pairs of events with fewer picks in common are left out (counted
         before correlation), as in
         `seis.locate.catalog_differential_times()`.
@@ -375,7 +375,7 @@ def correlation_differential_times(
     ``channels`` for its phase, with the pick's location and band and
     instrument codes where it has them, and that hold the pick's time
     (of overlapping traces, the one in which the pick is farthest from
-    the ends; the first in stream order of equals). Rows run in parallel in Rust; the
+    the ends; the first in their order of equals). Rows run in parallel in Rust; the
     results do not depend on the number of threads.
 
     Examples
@@ -410,7 +410,9 @@ def correlation_differential_times(
     params = DEFAULTS.collect(locals(), _KEYWORDS)
     rule = _channels(channels)
     _xcorr.check_params(**params)
-    links = pick_pairs(catalog, max_separation=max_separation, min_links=min_links)
+    links = pick_pairs(
+        catalog, max_separation=max_separation, min_observations=min_observations
+    )
     picks, travel = links.picks, links.travel_times
     wanted = np.array([bool(rule[p]) for p in _text(picks["phase"])], dtype=bool)
     keep = wanted[links.pick_1]

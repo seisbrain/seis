@@ -87,15 +87,15 @@ def test_inputs_follow_the_selection(dataset):
     assert set(np.unique(inputs["polarity"])) <= {-1, 1}
     with pytest.raises(ValueError, match="stations are needed"):
         focal_mechanism_inputs(cat, velocity_models=dataset.model)
-    with pytest.raises(ValueError, match="max_distance"):
-        focal_mechanism_inputs(cat, max_distance=float("nan"))
-    # the takeoff table reaches max_distance
+    with pytest.raises(ValueError, match="max_station_distance"):
+        focal_mechanism_inputs(cat, max_station_distance=float("nan"))
+    # the takeoff table reaches max_station_distance
     far = _quiet(
         focal_mechanism_inputs,
         cat,
         dataset.inventory,
         dataset.model,
-        max_distance=400.0,
+        max_station_distance=400.0,
     )
     assert far["tables"][0].distances[-1] >= 400.0
 
@@ -190,7 +190,7 @@ def test_station_distances_and_azimuths_are_geodesic(monkeypatch):
         return focal_mechanisms_arrays(**kw)
 
     monkeypatch.setattr(hash_core, "focal_mechanisms_arrays", spy)
-    legacy = dict(legacy_hash_v12=True, n_trials=1, max_distance=250e3)
+    legacy = dict(legacy_hash_v12=True, n_trials=1, max_station_distance=250e3)
     _quiet(focal_mechanisms, catalog, shuffled, model, **legacy)
     assert engine["legacy_hash_v12"] is True
 

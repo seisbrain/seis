@@ -15,7 +15,7 @@ ds = examples.make_synthetic()
 picks = core.to_tables(ds.catalog).picks.drop(columns="event_id")  # unassociated
 events = octo.associate(picks, ds.inventory, ds.model, depth_range=(0, 30000.0),
                         # stricter than the defaults (3): 4 or more stations with P, S and both
-                        n_p_picks=4, n_s_picks=4, n_p_and_s_picks=4)
+                        min_p_picks=4, min_s_picks=4, min_p_and_s_picks=4)
 print(len(events.events), len(events.picks))  # 6 192
 located = hypo.locate(events, ds.inventory, ds.model)
 cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
@@ -43,13 +43,13 @@ Octo's defaults need 3 stations with an S pick and 3 with both phases, which P p
 ```{python}
 p_picks = picks[picks["phase_hint"] == "P"]
 events = octo.associate(p_picks, ds.inventory, ds.model, depth_range=(0, 30000.0),
-                        n_picks=6, n_p_picks=6, n_s_picks=0, n_p_and_s_picks=0)
+                        min_picks=6, min_p_picks=6, min_s_picks=0, min_p_and_s_picks=0)
 stations = events.origins["associated_station_count"]
 assert len(stations) > 0 and (stations >= 6).all()  # events, each at 6 or more stations
 print(len(events.events), "events")
 ```
 
-`n_picks` counts picks, the other three count stations, so `n_p_picks` guarantees distinct stations.
+`min_picks` counts picks, the other three count stations, so `min_p_picks` guarantees distinct stations.
 
 ## Search above sea level
 
@@ -61,13 +61,13 @@ A negative `depth_range[0]` searches above sea level. A table built from a 1D mo
 
 ```{python}
 depths = (-2000.0, 30000.0)  # m below sea level
-tables = octo.station_tables(ds.model, ds.inventory, xdist=150000.0, depth_range=depths)
+tables = octo.station_tables(ds.model, ds.inventory, max_distance=150000.0, depth_range=depths)
 events = octo.associate(picks, ds.inventory, tables, depth_range=depths,
-                        n_p_picks=4, n_s_picks=4, n_p_and_s_picks=4)
+                        min_p_picks=4, min_s_picks=4, min_p_and_s_picks=4)
 print(len(events.events), len(events.picks))  # 6 192
 ```
 
-- `xdist` (m) must reach past the farthest corner of the search area from every station.
+- `max_distance` (m) must reach past the farthest corner of the search area from every station.
 - Above the model's top the tables take its first layer: start the model at or above the highest station when the shallow velocity matters.
 - `tables.write(directory)` and `octo.StationTables.read(directory)` keep them, in PyOcto's directory layout.
 
@@ -81,10 +81,10 @@ Options left `None` take `seis.associate.octo.DEFAULTS`; lengths in m, times in 
 | `padding` | 20000 | Search margin around the stations (m). |
 | `tolerance` | 2.0 | Half-width of the model's arrival windows in the octree search (s). |
 | `pick_match_tolerance` | 1.5 | Largest residual of a matched pick against the predicted arrival (s). |
-| `n_picks`, `n_p_picks`, `n_s_picks`, `n_p_and_s_picks` | 10, 3, 3, 3 | Fewest picks, and stations with P, S and both, for an event. |
-| `association_cutoff_distance`, `location_cutoff_distance` | None | Only stations this close (m) take part. |
+| `min_picks`, `min_p_picks`, `min_s_picks`, `min_p_and_s_picks` | 10, 3, 3, 3 | Fewest picks, and stations with P, S and both, for an event. |
+| `max_station_distance`, `max_location_station_distance` | `inf` | Only stations this close (m) take part. |
 | `min_interevent_time`, `max_pick_overlap` | 3, 4 | Events closer in time (s), or sharing more picks, are merged. |
-| `table_spacing`, `solver` | 1000, `"plfd"` | Node spacing (m) and eikonal solver of tables from velocity models: `"plfd"` (Podvin–Lecomte finite differences) or `"fmm"` (fast marching). |
+| `grid_spacing`, `solver` | 1000, `"plfd"` | Node spacing (m) and eikonal solver of tables from velocity models: `"plfd"` (Podvin–Lecomte finite differences) or `"fmm"` (fast marching). |
 
 Set `tolerance` and `pick_match_tolerance` from how well the model and the location predict arrival times (larger for a crude model or a sparse network); they are not windows for scoring automatic picks against reviewed ones. `depth_range` bounds the association only: a locator run afterwards can move depths outside it. The other settings are documented with [`associate_arrays`](../reference/associate.octo.associate_arrays.qmd).
 
@@ -104,7 +104,7 @@ import seis.associate.octo.compat as pyocto  # in place of: import pyocto
 |---|---|
 | km and km/s | `seis.associate.octo`: m, m/s and s; `seis.associate.octo.compat` keeps km |
 | `phase` by its first letter, times in s | `associate_tables`: first arrivals (`Pg`, `p`, ...; not `PKP`), datetimes or seconds |
-| a table serves less than `xdist` and `zdist` | `travel_time_table` and `station_tables` serve their whole extent; `compat` keeps PyOcto's sizes |
+| a table serves less than `max_distance` and `max_depth` | `travel_time_table` and `station_tables` serve their whole extent; `compat` keeps PyOcto's sizes |
 | tables by pyrocko | tables by seis's eikonal solvers: travel times differ slightly ([details](../about/octo.qmd#differences-from-the-original)) |
 | a search above a station's table runs with no travel times there | `associate` raises; `OctoAssociator` keeps PyOcto's behaviour |
 | a rare cache bug regroups a few events | fixed; `legacy_pyocto=True` reproduces PyOcto exactly |

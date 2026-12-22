@@ -30,8 +30,8 @@ LAYERS = (
 SMALL_GRID = dict(
     max_depth=20000.0,
     max_distance=60000.0,
-    depth_step=4000.0,
-    distance_step=4000.0,
+    depth_spacing=4000.0,
+    distance_spacing=4000.0,
     n_rays=300,
 )
 
@@ -207,9 +207,9 @@ def test_validation(table):
     with pytest.raises(ValueError, match=r"starts at -2000 m, above the model's first"):
         TakeoffTable(*LAYERS, min_depth=-2000.0)
     with pytest.raises(ValueError, match="grid 0 to 1000 m by 0 m must be finite"):
-        TakeoffTable(*LAYERS, max_depth=1000.0, depth_step=0.0)
+        TakeoffTable(*LAYERS, max_depth=1000.0, depth_spacing=0.0)
     with pytest.raises(ValueError, match="grid 0 to 1000 m by 2000 m must have 2 to"):
-        TakeoffTable(*LAYERS, max_depth=1000.0, depth_step=2000.0)
+        TakeoffTable(*LAYERS, max_depth=1000.0, depth_spacing=2000.0)
     with pytest.raises(ValueError, match="depth has 3 elements but distance has 2"):
         table.takeoff(np.zeros(2), np.zeros(3))
     # Lookups are allocated per row: inputs that are all broadcast cannot ask
@@ -366,7 +366,7 @@ def build_inputs(d: Draws):
                 ("max_output", -1),
                 ("seed", -1),
                 ("min_observations", -1),
-                ("max_distance", np.nan),
+                ("max_station_distance", np.nan),
             ]
         )
         kw[name] = value
@@ -428,9 +428,9 @@ def build_model(d: Draws):
     grid = dict(
         min_depth=top,
         max_depth=top + d.real(8.0, 30.0) * 1000.0,
-        depth_step=d.real(1.0, 4.0) * 1000.0,
+        depth_spacing=d.real(1.0, 4.0) * 1000.0,
         max_distance=d.real(16.0, 80.0) * 1000.0,
-        distance_step=d.real(1.0, 8.0) * 1000.0,
+        distance_spacing=d.real(1.0, 8.0) * 1000.0,
         n_rays=d.integer(20, 300),
     )
     perturb = d.choice([None, None, "depth", "velocity", "grid"])

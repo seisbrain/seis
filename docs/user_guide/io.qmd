@@ -65,15 +65,15 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
 | `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it; `legacy_obspy=True` runs ObsPy |
-| `hypoinverse.crh` | 1D velocity models | one wave: give `vp_vs=` or a second CRH file (`s_source=`) |
-| `growclust.vzmodel` | 1D velocity models | `datum=`, `vpvs_factor=`, `gradient_step=` (default 250 m) |
+| `hypoinverse.crh` | 1D velocity models | one wave: give `vp_vs_ratio=` or a second CRH file (`s_source=`) |
+| `growclust.vzmodel` | 1D velocity models | `datum=`, `vp_vs_ratio=`, `gradient_step=` (default 250 m) |
 | `nonlinloc.layer` | 1D velocity models | `LAYER` statements; gradient layers need `gradient_step=` (m) |
 | `nonlinloc.model` | 3D velocity models | `<root>.P.mod` and `<root>.S.mod` grids |
 | `hypodd.inp` | 1D velocity models | only with `format="hypodd.inp"` |
 | `taup.nd`, `taup.tvel` | 1D velocity models | TauP's model files (`.nd`, `.tvel`), as layers; gradients need `gradient_step=` (m); for travel times in a whole-planet file give its path to [`seis.taup`](taup.qmd), which keeps the file's profile and core; a crustal file goes to it as the layered model read here |
 | `hash.fpfit_phase`, `hash.scedc_phase` | events | read only; see [HASH](hash.qmd) |
 | `hash.stations`, `hash.stations_5char` | stations | read only |
-| `hash.velocity` | 1D velocity models | read only, with `vp_vs=` |
+| `hash.velocity` | 1D velocity models | read only, with `vp_vs_ratio=` |
 
 ObsPy's other event and inventory formats work by name (`format="NORDIC"`, `format="STATIONTXT"`). Names are case-insensitive, with aliases such as `nc` for `netcdf`.
 
@@ -122,10 +122,10 @@ Program model files read the same way; a conversion that would lose information 
 
 ```{python}
 (folder / "model.crh").write_text("P model\n 5.50 0.00\n 6.20 5.00\n 8.00 25.00\n")
-print(sio.read_velocity_model(folder / "model.crh", vp_vs=1.73).to_dataframe())
+print(sio.read_velocity_model(folder / "model.crh", vp_vs_ratio=1.73).to_dataframe())
 ```
 
-Every program's `velocity_model` also takes a path. Reading options go to the program call where it has them (Hypoinverse's `vp_vs=` and `s_velocity_model=`); otherwise read the file with `read_velocity_model` first.
+Every program's `velocity_model` also takes a path. Reading options go to the program call where it has them (Hypoinverse's `vp_vs_ratio=` and `s_velocity_model=`); otherwise read the file with `read_velocity_model` first.
 
 ## Read NonLinLoc grids
 

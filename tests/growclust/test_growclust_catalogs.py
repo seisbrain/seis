@@ -852,7 +852,7 @@ def test_shared_result_columns(dataset, dts):
     assert table["cluster_size"].eq(12).all()
     np.testing.assert_array_equal(table["depth_uncertainty"], res["events"]["mad_z"])
     # One cluster, every correlation above min_cc and every station within
-    # max_station_distance: every differential time of an event counts.
+    # max_pair_station_distance: every differential time of an event counts.
     for phase, column in (("P", "n_dt_p"), ("S", "n_dt_s")):
         d = dts[dts["phase"] == phase]
         expected = [

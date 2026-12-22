@@ -442,9 +442,9 @@ class PickPairs(NamedTuple):
     pick_2: np.ndarray
 
 
-def check_pair_options(max_separation, min_links) -> tuple[float, int]:
+def check_pair_options(max_separation, min_observations) -> tuple[float, int]:
     """
-    ``max_separation`` (m, finite, not negative) and ``min_links`` (an
+    ``max_separation`` (m, not negative) and ``min_observations`` (an
     integer, at least 1) checked: ``TypeError`` for a value of the wrong
     type, ``ValueError`` for one out of range.
     """
@@ -454,19 +454,24 @@ def check_pair_options(max_separation, min_links) -> tuple[float, int]:
         raise TypeError(
             f"max_separation must be a number (m), not {type(max_separation).__name__}"
         )
-    if not (np.isfinite(max_separation) and max_separation >= 0):
-        raise ValueError(
-            f"max_separation: must be finite and not negative (m), not {max_separation}"
+    if not max_separation >= 0:
+        raise ValueError(f"max_separation: must be 0 m or more, not {max_separation}")
+    if isinstance(min_observations, bool) or not isinstance(
+        min_observations, int | np.integer
+    ):
+        raise TypeError(
+            "min_observations must be an integer, not "
+            f"{type(min_observations).__name__}"
         )
-    if isinstance(min_links, bool) or not isinstance(min_links, int | np.integer):
-        raise TypeError(f"min_links must be an integer, not {type(min_links).__name__}")
-    if min_links < 1:
-        raise ValueError(f"min_links: must be at least 1, not {min_links}")
-    return float(max_separation), int(min_links)
+    if min_observations < 1:
+        raise ValueError(
+            f"min_observations: must be at least 1, not {min_observations}"
+        )
+    return float(max_separation), int(min_observations)
 
 
 def pick_pairs(
-    catalog, *, max_separation: float = 10000.0, min_links: int = 1
+    catalog, *, max_separation: float = 10000.0, min_observations: int = 1
 ) -> PickPairs:
     """
     The pairs of picks of `catalog_differential_times()` (whose docstring
@@ -482,7 +487,9 @@ def pick_pairs(
         of each pair (int64), ordered by the events' order, then network,
         station and phase; event 1 comes first in the catalog.
     """
-    max_separation, min_links = check_pair_options(max_separation, min_links)
+    max_separation, min_observations = check_pair_options(
+        max_separation, min_observations
+    )
     t = tables.to_tables(catalog)
     origins, usable, missing = select.usable_origins(t)
     # Only the depth is missing: worth a warning. An event without a time
@@ -526,7 +533,7 @@ def pick_pairs(
         suffixes=("", "_2"),
     )
     counts = links.groupby(["event", "event_2"])["travel"].transform("size")
-    links = links[counts >= min_links].sort_values(
+    links = links[counts >= min_observations].sort_values(
         ["event", "event_2", "network", "station", "phase"]
     )
     return PickPairs(
@@ -541,7 +548,7 @@ def catalog_differential_times(
     catalog,
     *,
     max_separation: float = 10000.0,
-    min_links: int = 1,
+    min_observations: int = 1,
 ) -> pd.DataFrame:
     r"""
     Differential travel times between event pairs from catalog picks.
@@ -552,7 +559,7 @@ def catalog_differential_times(
     `seis.warnings.EventSkippedWarning`) lie within
     ``max_separation`` of each other, with the P and S phases picked at
     the same network and station by both events (the first pick of a
-    station and phase in an event counts), and at least ``min_links`` of
+    station and phase in an event counts), and at least ``min_observations`` of
     them. This is the rule of every pair selection in seis except
     `seis.locate.hypodd.ph2dt_differential_times()`, which selects as
     HypoDD's ph2dt does; `seis.waveform.correlation_differential_times()`
@@ -569,7 +576,7 @@ def catalog_differential_times(
     max_separation : float, default 10000.0
         Largest distance between the hypocentres of a pair (m, straight
         line on the 6371 km sphere).
-    min_links : int, default 1
+    min_observations : int, default 1
         Pairs with fewer observations are dropped.
 
     Returns
@@ -594,7 +601,7 @@ def catalog_differential_times(
     TypeError
         For an option of the wrong type.
     ValueError
-        For a negative or infinite ``max_separation`` or a ``min_links``
+        For a negative ``max_separation`` or a ``min_observations``
         below 1 (checked before the catalog is read).
 
     Warns
@@ -626,11 +633,11 @@ def catalog_differential_times(
     share. The pairs grow with the square of the event density (all
     $N (N - 1) / 2$ pairs of $N$ events within ``max_separation`` of each
     other), and so do the table and the relocation's run time: 2,658
-    aftershocks with ``max_separation=5000.0`` and ``min_links=8`` gave
+    aftershocks with ``max_separation=5000.0`` and ``min_observations=8`` gave
     306,705 pairs and 7.9 million rows, and GrowClust took about 40 s per
     bootstrap resample. For a large catalog, lower ``max_separation``
     (pairs farther apart than a few location errors add little), raise
-    ``min_links`` (8, ph2dt's default) and check ``len()`` on a subset
+    ``min_observations`` (8, ph2dt's default) and check ``len()`` on a subset
     first. There is no neighbour limit here:
     `seis.locate.hypodd.ph2dt_differential_times()` stops each event's own
     search at ``max_neighbors`` strong neighbours, nearest first, as ph2dt
@@ -654,7 +661,9 @@ def catalog_differential_times(
 
     More in the [GrowClust guide](../user-guide/growclust.qmd).
     """
-    links = pick_pairs(catalog, max_separation=max_separation, min_links=min_links)
+    links = pick_pairs(
+        catalog, max_separation=max_separation, min_observations=min_observations
+    )
     return dt_table(*links)
 
 

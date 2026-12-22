@@ -120,20 +120,25 @@ def test_hypoinverse(files, tmp_path):
         warnings.simplefilter("ignore")
         want = hypo.locate(tables, ds.inventory, ds.model)
         same_tables(hypo.locate(tables, ds.inventory, files["csv"]), want)
-        # a CRH file: P layers, S from vp_vs or an S CRH file
+        # a CRH file: P layers, S from vp_vs_ratio or an S CRH file
         (tmp_path / "p.crh").write_text(CRH)
         (tmp_path / "s.crh").write_text(S_CRH)
-        for kw in ({"vp_vs": 1.75}, {"s_source": tmp_path / "s.crh"}):
+        for kw in ({"vp_vs_ratio": 1.75}, {"s_source": tmp_path / "s.crh"}):
             model = sio.read_velocity_model(tmp_path / "p.crh", **kw)
-            mine = {"vp_vs": kw.get("vp_vs"), "s_velocity_model": kw.get("s_source")}
+            mine = {
+                "vp_vs_ratio": kw.get("vp_vs_ratio"),
+                "s_velocity_model": kw.get("s_source"),
+            }
             got = hypo.locate(tables, ds.inventory, tmp_path / "p.crh", **mine)
             same_tables(got, hypo.locate(tables, ds.inventory, model))
-    with pytest.raises(ValueError, match="one wave; give vp_vs="):
+    with pytest.raises(ValueError, match="one wave; give vp_vs_ratio="):
         hypo.locate(tables, ds.inventory, tmp_path / "p.crh")
-    with pytest.raises(TypeError, match="read as csv, which takes no vp_vs="):
-        hypo.locate(tables, ds.inventory, files["csv"], vp_vs=1.7)
+    with pytest.raises(TypeError, match="read as csv, which takes no vp_vs_ratio="):
+        hypo.locate(tables, ds.inventory, files["csv"], vp_vs_ratio=1.7)
     with pytest.raises(ValueError, match="s_offset apply to CrustModel"):
-        hypo.locate(tables, ds.inventory, tmp_path / "p.crh", vp_vs=1.7, s_offset=1.0)
+        hypo.locate(
+            tables, ds.inventory, tmp_path / "p.crh", vp_vs_ratio=1.7, s_offset=1.0
+        )
     with pytest.raises(ValueError, match="only with a path velocity_model"):
         _, crust = hpf.read_crh(text=CRH)
         hypo.locate(tables, ds.inventory, crust, s_velocity_model=tmp_path / "s.crh")
@@ -154,7 +159,7 @@ def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
 
     (tmp_path / "p.crh").write_text(CRH)
     _, crust = hpf.read_crh(text=CRH)
-    model = sio.read_velocity_model(tmp_path / "p.crh", vp_vs=1.75)
+    model = sio.read_velocity_model(tmp_path / "p.crh", vp_vs_ratio=1.75)
     for key, value in layered_model(model, "P").parameters().items():
         np.testing.assert_array_equal(value, crust.parameters()[key])
 
@@ -208,7 +213,7 @@ def test_hypodd(files):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         dt = hdd.ph2dt_differential_times(tables, ds.inventory)
-        kw = dict(differential_times=dt, max_distance=200000.0, solver="svd")
+        kw = dict(differential_times=dt, max_centroid_distance=200000.0, solver="svd")
         want = hdd.relocate(tables, ds.inventory, ds.model, **kw)
         same_tables(hdd.relocate(tables, ds.inventory, files["csv"], **kw), want)
         # relocate_tables takes a path too (its Raises section says so)

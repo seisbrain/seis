@@ -308,7 +308,7 @@ class TestCompat:
         s = compat._settings(
             [2016, 10, 14], [0.1, 20, 0.04, 2, 5], [-1, 2, 3, 4, 0.5, 0.1, 1.2], [6, 3]
         )
-        assert s["n_p_picks"] == 0 and s["latitude_center"] == 0.0
+        assert s["min_p_picks"] == 0 and s["latitude_center"] == 0.0
         assert s["use_elevation"] is False and s["surface_p_velocity"] == 1e6
 
     def test_centre_sentinels(self):

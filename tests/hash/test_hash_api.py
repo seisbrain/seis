@@ -279,7 +279,7 @@ def test_model_depths_are_below_sea_level(dataset):
 def test_far_stations_and_depth_errors_in_metres():
     """
     Arrival distances are in degrees and converted to m before
-    ``max_distance``; origin depth uncertainties are in metres.
+    ``max_station_distance``; origin depth uncertainties are in metres.
     """
     ds = add_arrivals(synthetic(n_events=2, n_stations=40, station_radius=240000.0))
     origin = ds.catalog[0].preferred_origin()
@@ -301,11 +301,32 @@ def test_far_stations_and_depth_errors_in_metres():
         )
     for cat in (given, tables):
         assert cat[0].preferred_focal_mechanism().station_polarity_count == within
-    # All stations within a larger max_distance; the tables then reach it.
+    # All stations within a larger max_station_distance; the tables then reach it.
     wide = focal_mechanisms(
-        ds.catalog, ds.inventory, ds.model, n_trials=2, max_distance=400000.0, **gaps
+        ds.catalog,
+        ds.inventory,
+        ds.model,
+        n_trials=2,
+        max_station_distance=400000.0,
+        **gaps,
     )
     assert wide[0].preferred_focal_mechanism().station_polarity_count == 40
+
+
+def test_no_distance_limit_reaches_the_farthest_station():
+    """With ``max_station_distance=inf`` the tables reach the stations beyond
+    their default reach (300 km)."""
+    ds = synthetic(n_events=1, n_stations=20, station_radius=350000.0)
+    cat = focal_mechanisms(
+        ds.catalog,
+        ds.inventory,
+        ds.model,
+        n_trials=2,
+        max_station_distance=np.inf,
+        max_azimuthal_gap=180.0,
+        max_takeoff_gap=90.0,
+    )
+    assert cat[0].preferred_focal_mechanism().station_polarity_count == 20
 
 
 def test_picks_use_the_coordinates_of_their_channel(dataset):
@@ -476,7 +497,7 @@ def test_missing_onset_and_distance(with_arrivals):
     """
     A P pick without an onset counts as emergent (left out with S/P
     ratios); an arrival without a distance counts as 0 m, so
-    max_distance never leaves it out.
+    max_station_distance never leaves it out.
     """
     base = to_obspy(with_arrivals.catalog)[:2]
     kw = dict(n_trials=4, seed=1)
@@ -499,13 +520,13 @@ def test_missing_onset_and_distance(with_arrivals):
     assert out[None] == out["emergent"]
     # Distances: none within 1000 m, unless missing.
     with pytest.warns(MechanismFailedWarning):
-        far = focal_mechanisms(base, max_distance=1000.0, **kw)
+        far = focal_mechanisms(base, max_station_distance=1000.0, **kw)
     assert not any(ev.focal_mechanisms for ev in far)
     cat = base.copy()
     for event in cat:
         for arrival in event.preferred_origin().arrivals:
             arrival.distance = None
-    near = focal_mechanisms(cat, max_distance=1000.0, **kw)
+    near = focal_mechanisms(cat, max_station_distance=1000.0, **kw)
     assert mechanisms(near) == mechanisms(focal_mechanisms(base, **kw))
 
 
@@ -807,7 +828,7 @@ def test_defaults_come_from_rust():
     assert DEFAULTS["depth_uncertainty"] == 1000.0
     assert catalog_only <= catalog_names - array_names
     assert hash_names - {"use_sp_ratios"} - catalog_only <= catalog_names & array_names
-    assert {"max_mechanisms", "max_distance"} <= catalog_names & array_names
+    assert {"max_mechanisms", "max_station_distance"} <= catalog_names & array_names
 
 
 @pytest.mark.parametrize(
@@ -924,8 +945,8 @@ def test_takeoff_table(dataset):
         dataset.model,
         max_depth=20e3,
         max_distance=40e3,
-        depth_step=4e3,
-        distance_step=5e3,
+        depth_spacing=4e3,
+        distance_spacing=5e3,
     )
     assert small.angles.shape == (9, 6)
 

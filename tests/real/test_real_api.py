@@ -146,7 +146,7 @@ class TestAssociate:
 
     def test_settings_pass_through(self, synthetic):
         ds, pk = synthetic
-        ev = real.associate(pk, ds.inventory, (VP, VS), n_picks=40)
+        ev = real.associate(pk, ds.inventory, (VP, VS), min_picks=40)
         assert len(ev.events) == 0
         ev = real.associate(pk, ds.inventory, (VP, VS), sanum=0, legacy_real=True)
         assert len(ev.events) == 6
@@ -492,16 +492,14 @@ class TestTravelTimeTable:
             real.associate_arrays(**arrays(st, pk), velocity_model=twice, **FAST)
         # the cutoff at the table's own reach, rounded apart in degrees
         out = real.associate_arrays(
-            **arrays(st, pk), velocity_model=t, association_cutoff_distance=150_000.0,
+            **arrays(st, pk), velocity_model=t, max_station_distance=150_000.0,
             **FAST,
         )  # fmt: skip
-        assert out["resolved"]["association_cutoff_distance"] == pytest.approx(
-            150_000.0
-        )
+        assert out["resolved"]["max_station_distance"] == pytest.approx(150_000.0)
         with pytest.raises(ValueError, match="beyond the travel-time table"):
             real.associate_arrays(
                 **arrays(st, pk), velocity_model=t,
-                association_cutoff_distance=151_000.0, **FAST,
+                max_station_distance=151_000.0, **FAST,
             )  # fmt: skip
         # a table too large is refused before it is read
         ones = np.broadcast_to(1.0, (2, 2048, 1024))

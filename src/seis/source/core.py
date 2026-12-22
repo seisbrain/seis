@@ -499,7 +499,7 @@ def clipped_traces(waveforms, *, clip_samples=None) -> pd.DataFrame:
     window, both with a `ClippedWarning`. In a window, the 1 % and 2 %
     bands are of the window's range, the samples at its extreme count
     wherever that lies, and a noisy plateau is found only among the samples
-    within 2 % of the channel's whole range (all its records in the stream)
+    within 2 % of the channel's whole range (all its records given)
     of the channel's extreme on that side: a quiet window's broad noisy
     trough is no clip. SourceSpec detects clipping from the shape of the
     amplitude distribution instead (About source parameters).

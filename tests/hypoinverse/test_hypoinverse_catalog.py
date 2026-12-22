@@ -270,7 +270,7 @@ def test_checks_come_before_the_catalog_is_read(dataset):
     with pytest.raises(ValueError, match="weight_thresholds"):
         call(weight_thresholds=[[0.1]])
     with pytest.raises(ValueError, match="own S velocities"):
-        call(vp_vs=1.7)
+        call(vp_vs_ratio=1.7)
     with pytest.raises(TypeError, match="velocity_model must be"):
         locate(Unreadable(), dataset.inventory, 1)
     with pytest.raises(TypeError, match="inplace"):
@@ -288,7 +288,7 @@ def test_defaults_are_read_only():
     }
     assert DEFAULTS["trial_depth"] == 5000.0
     assert DEFAULTS["weight_thresholds"] == (0.05, 0.1, 0.2, 0.4)
-    assert DEFAULTS["vp_vs"] == 1.73 and DEFAULTS["s_offset"] == 0.0
+    assert DEFAULTS["vp_vs_ratio"] == 1.73 and DEFAULTS["s_offset"] == 0.0
 
 
 def test_shared_filters_catch_hypoinverse_warnings(dataset):
@@ -471,7 +471,7 @@ def test_reference_takes_the_ports_defaults():
         "trial_depth",
         "fix_depth",
         "use_catalog_trial",
-        "min_stations",
+        "min_picks",
         "reading_error",
         "weight_thresholds",
     ):
@@ -480,9 +480,9 @@ def test_reference_takes_the_ports_defaults():
 
 
 def test_crust_model_catalog(dataset):
-    # A CrustModel without S velocities locates P picks with vp_vs.
+    # A CrustModel without S velocities locates P picks with vp_vs_ratio.
     p = layered_model(dataset.model, "P")
-    out = locate(dataset.catalog[:1], dataset.inventory, p, vp_vs=1.75)
+    out = locate(dataset.catalog[:1], dataset.inventory, p, vp_vs_ratio=1.75)
     assert out[0].preferred_origin().method_id is not None
 
 

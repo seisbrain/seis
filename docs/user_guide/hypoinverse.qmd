@@ -21,7 +21,7 @@ print(f"RMS residual {o.quality.standard_error:.4f} s")
 ```
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); pick uncertainties become weight codes 0-4 through `weight_thresholds`; picks with an infinite or negative uncertainty are left out.
-- **Model:** a 1D `xarray.Dataset` (`seis.core.velocity.layered_model`) or a file of one. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `s_velocity_model`, or by `vp_vs`{.gd-no-link} and `s_offset`.
+- **Model:** a 1D `xarray.Dataset` (`seis.core.velocity.layered_model`) or a file of one. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `s_velocity_model`, or by `vp_vs_ratio` and `s_offset`.
 
 ## Choose the main options
 
@@ -32,8 +32,8 @@ print(f"RMS residual {o.quality.standard_error:.4f} s")
 | `trial_depth` | 5000.0 | Trial depth (m below the model top; below sea level for gradient models); a list tries each and keeps the best. An event with a catalog depth starts there instead, unless `use_catalog_trial=False`. A start within 200 m of a layer top is moved to 500 m below it, or below the next top if the layer is thinner than 1 km, because depths can get stuck there. Where depth is poorly resolved, the result can depend on the start: give several trial depths with `use_catalog_trial=False`. |
 | `fix_depth` | False | Hold the depth at the trial depth. |
 | `use_catalog_trial` | True | Start at each event's origin, else below the station with the earliest weighted P. |
-| `min_stations` | 4 | Fewest weighted readings to locate. |
-| `vp_vs`{.gd-no-link} | 1.73 | S time = `vp_vs`{.gd-no-link} × P time + `s_offset`, for a `CrustModel` without `s_velocity_model`. |
+| `min_picks` | 4 | Fewest weighted readings to locate. |
+| `vp_vs_ratio` | 1.73 | S time = `vp_vs_ratio` × P time + `s_offset`, for a `CrustModel` without `s_velocity_model`. |
 | `weight_thresholds` | (0.05, 0.1, 0.2, 0.4) | Uncertainty limits (s) of weight codes 0-3; larger is code 4 (unused). |
 | `distance_weighting`, `residual_weighting` | see `DEFAULTS` | Down-weighting of far stations and large residuals. |
 
@@ -68,7 +68,7 @@ Warnings: `MissingStationWarning`, `PickSkippedWarning` (no time, or over 6 minu
 
 ## Find the events that were not located {#relocated-or-unchanged}
 
-An event that fails, has fewer than `min_stations` readings or stops beyond `d2far` (its second closest station farther than this, m) keeps its input preferred origin. `LocationFailedWarning` lists them; afterwards, compare the preferred origin ids:
+An event that fails, has fewer than `min_picks` readings or stops beyond `d2far` (its second closest station farther than this, m) keeps its input preferred origin. `LocationFailedWarning` lists them; afterwards, compare the preferred origin ids:
 
 ```{python}
 import warnings
@@ -226,7 +226,7 @@ _, crh = hypo.io.read_crh("gey.crh")
 out = hypo.locate_arrays(
     **data,
     p_model=crh,
-    vp_vs=1.78,  # the commands POS, RMS, DIS, DI1 and WET
+    vp_vs_ratio=1.78,  # the commands POS, RMS, DIS, DI1 and WET
     residual_weighting=(4, 0.1, 2, 3),
     distance_weighting=(4, 15000, 3.5, 7),  # distances in m
     initial_distance_weighting=(1, 50000, 3, 6),

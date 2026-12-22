@@ -130,7 +130,7 @@ def test_differential_times_match_the_core_table(dataset):
         dataset.inventory,
         min_links=2,
         min_observations=4,
-        max_distance=200000.0,
+        max_pair_station_distance=200000.0,
     )
     assert list(dt.columns[: len(DT_COLUMNS)]) == DT_COLUMNS
     assert len(dt) > 1000
@@ -199,7 +199,7 @@ def test_given_catalog_and_cross_correlation_times(dataset):
 def test_explicit_pair_selection_is_the_implicit_one(dataset):
     """The relocation of ``ph2dt_differential_times`` is that of the
     pairs ``relocate`` selected itself before (ph2dt run inside, with
-    ``max_distance`` for both MAXDIST and DIST): the same rows as the pairs
+    one distance for both MAXDIST and DIST): the same rows as the pairs
     of ph2dt's arrays from the picks, relocated by ``relocate_arrays``."""
     from seis.locate.hypodd._catalog import catalog_picks, collect
 
@@ -343,7 +343,7 @@ def test_phase_and_weight_fallbacks(dataset):
     uncertainty (the shared rule of seis.core._relative)."""
     from obspy.core.event import Arrival, QuantityError
 
-    kw = dict(min_links=2, min_observations=4, max_distance=200000.0)
+    kw = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
     base = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **kw)
     catalog = to_obspy(dataset.catalog)
     event = catalog[0]
@@ -477,7 +477,9 @@ def test_stations_are_read_at_the_time_of_the_data(dataset):
     not of its first; one whose data are in both epochs has that of the
     first datum's, with a warning."""
     times = [e.preferred_origin().time for e in dataset.catalog]
-    kw = dict(velocity_model=dataset.model, min_obs_ct=4, max_distance=200000.0)
+    kw = dict(
+        velocity_model=dataset.model, min_obs_ct=4, max_centroid_distance=200000.0
+    )
 
     def run(stations):
         dt = hypodd.ph2dt_differential_times(dataset.catalog, stations, **PH)
@@ -595,7 +597,7 @@ def test_pairs_of_picks_on_two_sensors_are_used(dataset):
     ):
         assert len(dt) == n and 0 < (dt["channel"] == "").sum() < n
         kw = dict(differential_times=dt, min_obs_ct=0, min_obs_cc=0) | {
-            "max_distance": SMALL["max_distance"]
+            "max_centroid_distance": SMALL["max_centroid_distance"]
         }
         with pytest.warns(StationPositionWarning, match="do not say which"):
             out = hypodd.relocate_tables(tables, both, dataset.model, **kw)
@@ -1153,8 +1155,8 @@ def test_table_and_type_errors(dataset):
         (dict(solver="qr"), ValueError, "solver"),
         (dict(phases="X"), ValueError, "phases"),
         (dict(iterations=[1, 2, 3]), ValueError, "iterations"),
-        (dict(max_distance=np.inf), ValueError, "must be finite"),
-        (dict(max_gap=np.nan), ValueError, "MAXGAP: must be finite"),
+        (dict(max_centroid_distance=np.inf), ValueError, "must be finite"),
+        (dict(max_azimuthal_gap=np.nan), ValueError, "MAXGAP: must be finite"),
         (dict(solver="lsqr", iterations=[[1] + [0] * 8 + [-1]]), ValueError, "DAMP"),
         (dict(differential_times=pd.DataFrame()), ValueError, "missing columns"),
         (dict(differential_times=None), TypeError, "must be a DataFrame"),
@@ -1178,8 +1180,8 @@ def test_parameters_are_checked_before_the_catalog_is_read(dataset, kw, error, m
     ("kw", "match"),
     [
         (dict(max_separation=np.nan), "MAXSEP: must be finite"),
-        (dict(max_distance=-1.0), "MAXDIST: must not be negative"),
-        (dict(max_distance=np.inf), "must be finite"),
+        (dict(max_pair_station_distance=-1.0), "MAXDIST: must not be negative"),
+        (dict(max_pair_station_distance=np.inf), "must be finite"),
     ],
 )
 def test_pair_selection_is_checked_before_the_catalog_is_read(dataset, kw, match):
@@ -1507,13 +1509,15 @@ def test_type_weights_of_minus_nine_are_announced(dataset):
     text = str(w[0].message)
     assert "weigh 999. Give 0" in text
     assert "any cutoff, WRCC, WDCC, WRCT or WDCT, removes data of either" in text
-    cc = hypodd.ph2dt_differential_times(*args[:2], min_links=2, max_distance=200000.0)
+    cc = hypodd.ph2dt_differential_times(
+        *args[:2], min_links=2, max_pair_station_distance=200000.0
+    )
     with pytest.warns(QualityWarning, match=r"set\(s\) 1 give a type weight"):
         hypodd.relocate_tables(
             *args,
             differential_times=cc.assign(cc=0.9, kind="cc"),
             iterations=PLAIN,
-            max_distance=200000.0,
+            max_centroid_distance=200000.0,
         )
 
 
@@ -1596,8 +1600,8 @@ def test_relocate_docstrings_share_their_sections():
 
 #: Parameters documented differently where they differ: the tables (dicts
 #: of arrays or DataFrames; relocate_tables's catalog may be an events
-#: table), and max_distance, solver and iterations, whose defaults or
-#: meaning depend on the function.
+#: table), and solver and iterations, whose defaults or meaning depend on the
+#: function.
 DIFFERING = {
     "catalog",
     "events",
@@ -1605,7 +1609,6 @@ DIFFERING = {
     "velocity_model",
     "catalog_dt",
     "cross_dt",
-    "max_distance",
     "solver",
     "iterations",
 }
@@ -1613,8 +1616,7 @@ DIFFERING = {
 
 def test_shared_parameters_are_documented_alike():
     """A parameter of several functions has the same entry (type line and
-    meaning) in each, unless it is one of DIFFERING; ph2dt's max_distance
-    (MAXDIST) is the same in ph2dt and ph2dt_differential_times."""
+    meaning) in each, unless it is one of DIFFERING."""
     functions = (
         hypodd.ph2dt_differential_times_arrays,
         hypodd.ph2dt_differential_times,
@@ -1635,10 +1637,7 @@ def test_shared_parameters_are_documented_alike():
             else:
                 seen[name] = (function.__name__, line, text)
     assert {"min_weight", "max_observations", "phases", "lsqr_errors"} <= shared
-    ph2dt = _doc_parameters(hypodd.ph2dt_differential_times_arrays)
-    cdt = _doc_parameters(hypodd.ph2dt_differential_times)
-    maxdist = [k for k in ph2dt if k.startswith("max_distance")]
-    assert ph2dt[maxdist[0]] == cdt[maxdist[0]]
+    assert {"max_pair_station_distance", "max_centroid_distance"} <= shared
 
 
 def test_cluster_status_codes():
@@ -1768,7 +1767,11 @@ def test_cluster_status_of_a_relocation(dataset):
     inputs = collect(dataset.catalog, dataset.inventory)
     cols, _ = catalog_picks(inputs)
     out = hypodd.ph2dt_differential_times_arrays(
-        inputs.events, inputs.stations, cols, min_links=2, max_distance=200000.0
+        inputs.events,
+        inputs.stations,
+        cols,
+        min_links=2,
+        max_pair_station_distance=200000.0,
     )
     dt = {k: v for k, v in out["dt"].items() if k not in ("pick_1", "pick_2")}
     args = (inputs.events, inputs.stations, dataset.model)
@@ -1810,12 +1813,14 @@ def test_max_distance_signs(dataset):
     with pytest.raises(
         ValueError, match=r"MAXDIST: must not be negative .*, got -1 m \(-0.001 km in a"
     ):
-        hypodd.ph2dt_differential_times(*args[:2], max_distance=-1.0)
+        hypodd.ph2dt_differential_times(*args[:2], max_pair_station_distance=-1.0)
     dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
     kw = dict(differential_times=dt, iterations=PLAIN, min_obs_ct=4)
-    assert hypodd.relocate_tables(*args, max_distance=-1.0, **kw)["relocated"].all()
+    assert hypodd.relocate_tables(*args, max_centroid_distance=-1.0, **kw)[
+        "relocated"
+    ].all()
     with pytest.warns(LocationFailedWarning):
-        none = hypodd.relocate_tables(*args, max_distance=0.0, **kw)
+        none = hypodd.relocate_tables(*args, max_centroid_distance=0.0, **kw)
     assert not none["relocated"].any()
     # Every observation is dropped by DIST alone, and counted.
     assert none.attrs["selection"]["station_distance"] == len(dt)

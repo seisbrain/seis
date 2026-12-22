@@ -3,7 +3,7 @@ The velocity model files of the programs, read as velocity models
 (`seis.io.read_velocity_model()`) by each program's own parser.
 
 - ``hypoinverse.crh``: a Hypoinverse CRH file holds one wave's layers, so
-  the 1D model needs ``vp_vs=`` (S = P / ``vp_vs``) or ``s_source=`` (a CRH
+  the 1D model needs ``vp_vs_ratio=`` (S = P / ``vp_vs_ratio``) or ``s_source=`` (a CRH
   file of the S layers; the model's layers are split at the tops of both).
 - ``hypoinverse.crt``: a travel-time table, not a velocity model: refused.
 - ``growclust.vzmodel``: GrowClust's ``depth vp vs`` points, read by
@@ -105,17 +105,19 @@ def _at(tops: np.ndarray, values: np.ndarray, depth: np.ndarray) -> np.ndarray:
     return values[np.searchsorted(tops, depth, side="right") - 1]
 
 
-def _read_crh(src: Source, kind: str, vp_vs=None, s_source=None) -> xr.Dataset:
-    if (vp_vs is None) == (s_source is None):
-        given = "not both" if vp_vs is not None else "to seis.io.read_velocity_model"
+def _read_crh(src: Source, kind: str, vp_vs_ratio=None, s_source=None) -> xr.Dataset:
+    if (vp_vs_ratio is None) == (s_source is None):
+        given = (
+            "not both" if vp_vs_ratio is not None else "to seis.io.read_velocity_model"
+        )
         raise ValueError(
             f"{src.name}: a Hypoinverse CRH file holds the layers of one wave; "
-            "give vp_vs= (S = P / vp_vs) or s_source= (the CRH file of the S "
-            f"layers), {given}"
+            "give vp_vs_ratio= (S = P / vp_vs_ratio) or s_source= (the CRH file of "
+            f"the S layers), {given}"
         )
     vp, top = _crh_layers(src)
-    if vp_vs is not None:
-        return layered_model(top, vp, vp / float(vp_vs))
+    if vp_vs_ratio is not None:
+        return layered_model(top, vp, vp / float(vp_vs_ratio))
     vs, s_top = _crh_layers(open_source(s_source))
     # every top of either file (both start at 0): no velocity is changed
     tops = np.union1d(top, s_top)
@@ -435,14 +437,14 @@ FORMATS = (
     Format(
         name="hypoinverse.crh",
         module="seis.locate.hypoinverse.io",
-        description="Hypoinverse CRH layered model (one wave: needs vp_vs= or "
+        description="Hypoinverse CRH layered model (one wave: needs vp_vs_ratio= or "
         "s_source=)",
         reads=_KIND,
         writes=(),
         read=_read_crh,
         sniff=lambda src, kind: _parses(src, _hyp.read_crh),
         extensions=(".crh",),
-        read_options=("vp_vs", "s_source"),
+        read_options=("vp_vs_ratio", "s_source"),
     ),
     Format(
         name="hypoinverse.crt",

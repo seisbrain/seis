@@ -214,7 +214,7 @@ def test_grid2time_phases_and_solvers(tmp_path):
 
 def test_outputs_are_moved_not_copied(grids, picks):
     out = nll.locate_arrays(
-        **picks, grids=grids, search_grid=SEARCH, keep_scatter=True, num_scatter=10
+        **picks, grids=grids, search_grid=SEARCH, keep_scatter=True, n_samples=10
     )
     arrays = [v for v in out.values() if isinstance(v, np.ndarray)]
     assert len(arrays) > 30
@@ -262,7 +262,7 @@ def test_validation(grids, picks):
         dict(search="grid", octree=(2, 2, 2, 100.0, 100, True)),
         dict(method="L1"),
         dict(octree=(0, 1, 1, 100.0, 10, True)),
-        dict(num_scatter=-1),
+        dict(n_samples=-1),
         dict(sigma_time=np.nan),
         dict(gau2=(0.1, -1.0, 2.0)),
         dict(duplicates="sometimes"),
@@ -519,7 +519,7 @@ def test_low_level_grid_functions():
 
 
 def test_defaults_and_control_kwargs():
-    assert _nll.DEFAULTS["search"] == "octree" and _nll.DEFAULTS["min_phases"] == 4
+    assert _nll.DEFAULTS["search"] == "octree" and _nll.DEFAULTS["min_picks"] == 4
     assert _nll.LIMITS["max_grid_nodes"] == nll.LIMITS["max_grid_nodes"] == 2**27
     assert "limits" not in _nll.DEFAULTS
     kw = _nll.control_inputs(
@@ -528,7 +528,7 @@ def test_defaults_and_control_kwargs():
         "LOCMETH EDT 9999.0 4 -1 -1 -1 6 -1.0 1\nLOCGAU 0.1 0.0\n"
     )["locate"]
     # LOCSEARCH's km minimum node size in m
-    assert kw["octree"] == (4, 4, 2, 100.0, 100, True) and kw["num_scatter"] == 50
+    assert kw["octree"] == (4, 4, 2, 100.0, 100, True) and kw["n_samples"] == 50
     assert kw["search_shape"] == [5, 5, 5]
     # a grid search takes no octree, so its keywords leave it out
     grid = _nll.control_inputs(
@@ -587,15 +587,15 @@ def locate_inputs(draw, grids, picks):
 
 
 LOCATE_PARAMS = [
-    ("num_scatter", -1),
+    ("n_samples", -1),
     ("sigma_time", np.nan),
     ("correlation_length", np.inf),
-    ("min_phases", -3),
-    ("max_phases", -1),
+    ("min_picks", -3),
+    ("max_picks", -1),
     ("octree", (1, 1, 1, np.nan, 10, True)),
     ("octree", (1, 1, 1, 0.1, -10, True)),
     ("seed", -1),
-    ("max_station_distance", np.nan),
+    ("max_station_grid_distance", np.nan),
 ]
 
 
@@ -616,12 +616,12 @@ def build_locate_inputs(d: Draws, picks):
             300,
             True,
         )
-    kw["num_scatter"] = d.integer(0, 30)
+    kw["n_samples"] = d.integer(0, 30)
     kw["keep_scatter"] = d.boolean()
     kw["keep_pdf"] = d.boolean()
     kw["method"] = d.choice(["EDT", "EDT_OT_WT", "EDT_OT_WT_ML", "GAU_ANALYTIC"])
     kw["legacy_nonlinloc"] = d.boolean()
-    kw["min_phases"] = d.integer(1, 10)
+    kw["min_picks"] = d.integer(1, 10)
     perturb = d.choice(
         [None, None, None, "value", "length", "offsets", "phase", "param"]
     )
@@ -839,7 +839,7 @@ hypos = [
 ]
 p = pick_arrays(grids, hypos, [10.0 * i for i in range(len(hypos))])
 out = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, keep_scatter=True,
-                        num_scatter=20,
+                        n_samples=20,
                         octree=(4, 4, 2, 100.0, 400, True))
 grid = nll.locate_arrays(**p, grids=grids, search_grid=SEARCH, search="grid",
                          keep_pdf=True, method="GAU_ANALYTIC")
@@ -855,7 +855,7 @@ def test_thread_count_does_not_change_results():
     here = os.path.dirname(os.path.abspath(__file__))
     path = (here, os.path.dirname(here))  # nll_helpers and shared
     (out, grid, _, _), _ = run_with_threads(SCRIPT, path=path)
-    # the oct-tree draws about num_scatter samples per event
+    # the oct-tree draws about n_samples samples per event
     assert len(out["scatter"]) > 12 * 15 and (out["status"] == 0).all()
     assert len(grid["pdf"]) == 12 * 21 * 21 * 13
 

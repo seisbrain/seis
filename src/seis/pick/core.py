@@ -32,7 +32,7 @@ Defaults of the parameters left ``None``, from the Rust binding, by
 method: ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"``,
 ``"z"`` and ``"filterpicker"`` (their parameters and trigger thresholds
 ``on`` and ``off``), ``"baer"``, ``"ar_aic"``, ``"refine"``,
-``"trigger"`` (``max_length`` in seconds, ``None`` for no limit, and
+``"trigger"`` (``max_length`` in seconds, ``inf`` for no limit, and
 ``delete_long``), ``"phases"``, the phase hint by component, and
 ``"polarity"`` (the keywords of `polarity()`).
 """
@@ -321,7 +321,7 @@ def trigger_arrays(
         Threshold below which a trigger switches off (``off <= on``); ``None``
         takes ``DEFAULTS[method]``.
     max_length : float, optional
-        Longest trigger (s); see `trigger()`. ``None``: no limit.
+        Longest trigger (s); see `trigger()`. Default ``inf``, no limit.
     delete_long : bool, optional
         Drop triggers longer than ``max_length`` instead of ending them there
         (``None`` takes ``DEFAULTS["trigger"]``).
@@ -394,7 +394,7 @@ def trigger(
     max_length
         Longest trigger (s); a longer one ends after ``max_length`` (a new
         one can start where the function is above ``on`` again), or with
-        ``delete_long`` is dropped. ``None``: no limit.
+        ``delete_long`` is dropped. Default ``inf``, no limit.
     delete_long
         Drop triggers longer than ``max_length`` instead of ending them
         there (``None`` takes ``DEFAULTS["trigger"]``).
@@ -483,7 +483,7 @@ def trigger_onset_arrays(
         Threshold below which a trigger switches off (``off <= on``).
     max_length : float, optional
         Longest trigger (s); a longer one ends after ``max_length``, or with
-        ``delete_long`` is dropped. ``None``: no limit. ObsPy's ``max_len``
+        ``delete_long`` is dropped. Default ``inf``, no limit. ObsPy's ``max_len``
         is in samples: ``max_length = max_len / sampling_rate``.
     delete_long : bool, optional
         Drop triggers longer than ``max_length`` instead of ending them

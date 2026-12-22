@@ -540,12 +540,12 @@ def _velocity_model_of(inp: dict, name: str) -> xr.Dataset:
 #: names of `seis.locate.hypodd.relocate_tables()`.
 INPUT_PARAMETERS = (
     "phases",
-    "max_distance",
+    "max_centroid_distance",
     "min_obs_cc",
     "min_obs_ct",
     "min_pair_station_distance",
     "max_pair_station_distance",
-    "max_gap",
+    "max_azimuthal_gap",
     "start",
     "solver",
     "remove_airquakes",

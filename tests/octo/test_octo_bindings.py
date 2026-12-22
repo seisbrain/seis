@@ -56,12 +56,12 @@ def _run(case, **kw):
 class TestTable:
     def test_homogeneous_is_straight_rays(self):
         t = R.TravelTimeTable.homogeneous(6000.0, 3000.0, 500.0, 21, 11)
-        assert (t.nx, t.nz, t.delta) == (21, 11, 500.0)
+        assert (t.nx, t.nz, t.grid_spacing) == (21, 11, 500.0)
         x = np.arange(21)[:, None] * 500.0
         z = np.arange(11)[None, :] * 500.0
         np.testing.assert_allclose(t.p_times, np.hypot(x, z) / 6000.0)
         np.testing.assert_allclose(t.s_times, np.hypot(x, z) / 3000.0)
-        assert "nx=21" in repr(t) and "delta=500)" in repr(t)
+        assert "nx=21" in repr(t) and "grid_spacing=500)" in repr(t)
 
     def test_interpolate(self):
         t = R.TravelTimeTable.homogeneous(5000.0, 3000.0, 1000.0, 11, 11)
@@ -80,10 +80,10 @@ class TestTable:
         path = tmp_path / "t.pyocto"
         t.write(path)
         back = R.TravelTimeTable.read(path)
-        assert back.delta == 2000.0
+        assert back.grid_spacing == 2000.0
         np.testing.assert_array_equal(back.p_times, p)
         np.testing.assert_array_equal(back.s_times, 2 * p)
-        # PyOcto's format: int32 nx, int32 nz, float64 delta (km), then P and S
+        # PyOcto's format: int32 nx, int32 nz, float64 grid_spacing (km), then P and S
         raw = path.read_bytes()
         assert np.frombuffer(raw[:8], "<i4").tolist() == [4, 3]
         assert np.frombuffer(raw[8:16], "<f8")[0] == 2.0
@@ -98,7 +98,10 @@ class TestTable:
                 "truncated",
             ),
             (np.array([1, 2], "<i4").tobytes() + np.array([1.0]).tobytes(), "2 nodes"),
-            (np.array([2, 2], "<i4").tobytes() + np.array([-1.0]).tobytes(), "delta"),
+            (
+                np.array([2, 2], "<i4").tobytes() + np.array([-1.0]).tobytes(),
+                "grid_spacing",
+            ),
             (
                 np.array([2, 2], "<i4").tobytes()
                 + np.array([1.0] + [np.nan] * 8).tobytes(),
@@ -129,7 +132,7 @@ class TestTable:
         [
             ((np.zeros((2, 2)), np.zeros((2, 3)), 1.0), "shape"),
             ((np.zeros((1, 2)), np.zeros((1, 2)), 1.0), "2 nodes"),
-            ((np.zeros((2, 2)), np.zeros((2, 2)), 0.0), "delta"),
+            ((np.zeros((2, 2)), np.zeros((2, 2)), 0.0), "grid_spacing"),
             ((np.full((2, 2), np.inf), np.zeros((2, 2)), 1.0), "finite"),
         ],
     )
@@ -153,12 +156,16 @@ class TestTable:
             (dict(solver="podvin"), "solver"),
             (dict(vp=np.full(3, 6.0)), "cell velocities"),
             (dict(vp=np.full(4, -6.0)), "velocit"),
-            (dict(delta=np.nan), "delta"),
+            (dict(grid_spacing=np.nan), "grid_spacing"),
         ],
     )
     def test_from_velocities_rejects(self, kw, match):
         args = dict(
-            vp=np.full(4, 6000.0), vs=np.full(4, 3500.0), delta=1000.0, nx=5, nz=5
+            vp=np.full(4, 6000.0),
+            vs=np.full(4, 3500.0),
+            grid_spacing=1000.0,
+            nx=5,
+            nz=5,
         )
         args |= kw
         solver = args.pop("solver", "plfd")
@@ -188,7 +195,7 @@ class TestModel:
             0.0,
             0.0,
             0.0,
-            station_residual=0.5,
+            station_delay=0.5,
         )
         assert tt[0] == pytest.approx(5 / 3 + 0.5)
 
@@ -223,7 +230,7 @@ class TestModel:
             lambda: R.TravelTimeModel.homogeneous(-5.0, 3.0, 1.0),
             lambda: R.TravelTimeModel.homogeneous(5.0, 3.0, np.nan),
             lambda: R.TravelTimeModel.homogeneous(
-                5.0, 3.0, 1.0, association_cutoff_distance=-1.0
+                5.0, 3.0, 1.0, max_station_distance=-1.0
             ),
             lambda: R.TravelTimeModel.table(
                 R.TravelTimeTable.homogeneous(5.0, 3.0, 1.0, 3, 3),
@@ -263,8 +270,8 @@ class TestAssociate:
     def test_inputs_are_not_copied(self, case):
         stations, picks, _ = case
         arrays = _arrays(stations, picks)
-        arrays["station_p_residual"] = np.zeros(len(stations))
-        arrays["station_s_residual"] = np.zeros(len(stations))
+        arrays["station_p_delay"] = np.zeros(len(stations))
+        arrays["station_s_delay"] = np.zeros(len(stations))
         out = R.associate(
             **arrays,
             model=R.TravelTimeModel.homogeneous(VP_M, VS_M, 1.0),
@@ -291,9 +298,7 @@ class TestAssociate:
         stations, _, _ = case
         n = len(stations)
         a = _run(case)
-        b = _run(
-            case, station_p_residual=np.full(n, 0.5), station_s_residual=np.zeros(n)
-        )
+        b = _run(case, station_p_delay=np.full(n, 0.5), station_s_delay=np.zeros(n))
         assert not np.array_equal(a["time"], b["time"])
 
     def test_location_model(self, case):
@@ -325,7 +330,7 @@ class TestAssociate:
     @pytest.mark.parametrize(
         "kw",
         [
-            dict(n_picks=0),
+            dict(min_picks=0),
             dict(refinement_iterations=0),
             dict(location_split_depth=4, location_split_return=4),
             dict(location_split_depth=21, location_split_return=4),
@@ -364,7 +369,7 @@ class TestAssociate:
             R.associate(**_arrays(stations, picks), model=model, **limits_m(stations))
 
     def test_defaults(self):
-        assert R.DEFAULTS["n_picks"] == 10
+        assert R.DEFAULTS["min_picks"] == 10
         assert R.DEFAULTS["time_slicing"] == 1200.0
         assert R.DEFAULTS["legacy_pyocto"] is False
         # lengths in m (the crate's 10 and 1.5 km)
@@ -385,7 +390,7 @@ def fuzz_case(draw):
         pick_time=draw(arrays(F, n_pk, elements=st.one_of(st.floats(0, 3000), floats))),
         pick_station=draw(arrays(INT, n_pk, elements=st.integers(-2, n_st))),
         pick_phase=draw(arrays(INT, n_pk, elements=st.integers(-1, 2))),
-        n_picks=draw(st.integers(0, 6)),
+        min_picks=draw(st.integers(0, 6)),
         min_node_size=draw(st.sampled_from([0.0, 1000.0, 10000.0, np.nan])),
         legacy_pyocto=draw(st.booleans()),
     )
@@ -402,9 +407,9 @@ def test_fuzz_never_crashes(kw):
             ylim=(-60000.0, 60000.0),
             depth_range=(0.0, 30000.0),
             time_before=30.0,
-            n_p_picks=1,
-            n_s_picks=1,
-            n_p_and_s_picks=1,
+            min_p_picks=1,
+            min_s_picks=1,
+            min_p_and_s_picks=1,
         )
     except ValueError:
         return
@@ -415,13 +420,13 @@ def test_fuzz_never_crashes(kw):
 @given(
     nx=st.integers(-3, 6),
     nz=st.integers(-3, 6),
-    delta=st.floats(allow_nan=True, allow_infinity=True),
+    grid_spacing=st.floats(allow_nan=True, allow_infinity=True),
     rest=st.binary(max_size=200),
 )
-def test_fuzz_table_files(nx, nz, delta, rest, tmp_path_factory):
+def test_fuzz_table_files(nx, nz, grid_spacing, rest, tmp_path_factory):
     path = tmp_path_factory.mktemp("fuzz") / "t"
     path.write_bytes(
-        np.array([nx, nz], "<i4").tobytes() + np.array([delta]).tobytes() + rest
+        np.array([nx, nz], "<i4").tobytes() + np.array([grid_spacing]).tobytes() + rest
     )
     try:
         t = R.TravelTimeTable.read(path)

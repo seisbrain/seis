@@ -243,7 +243,7 @@ def read_velocity_model(
       values by `seis.core.velocity.check_velocity_grid()`). Option
       ``engine`` (NetCDF).
     - ``hypoinverse.crh`` (``.crh``): the layers of one wave, 1D. Needs
-      ``vp_vs=`` (S velocities are P / ``vp_vs``) or ``s_source=`` (a CRH
+      ``vp_vs_ratio=`` (S velocities are P / ``vp_vs_ratio``) or ``s_source=`` (a CRH
       file of the S layers: the model's layers are split at the tops of
       both files); without either, ``ValueError``.
     - ``hypoinverse.crt`` (``.crt``): a travel-time table, not a velocity
@@ -297,7 +297,7 @@ def read_velocity_model(
     TypeError
         For a keyword the format does not take.
     ValueError
-        For a CRH file without ``vp_vs`` or ``s_source``, a CRT file,
+        For a CRH file without ``vp_vs_ratio`` or ``s_source``, a CRT file,
         NonLinLoc or TauP velocity gradients without ``gradient_step``, or
         a TauP model with fluid layers.
 
@@ -308,7 +308,7 @@ def read_velocity_model(
 
     model = sio.read_velocity_model("model.csv")
     model_3d = sio.read_velocity_model("model.nc")
-    p_only = sio.read_velocity_model("model.crh", vp_vs=1.78)
+    p_only = sio.read_velocity_model("model.crh", vp_vs_ratio=1.78)
     ```
     """
     return _read("velocity_model", "read_velocity_model", source, format, text, options)

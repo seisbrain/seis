@@ -517,7 +517,7 @@ impl CrustModel {
                     Ok(())
                 } else {
                     Err(bad_model(
-                        "vp_vs must be positive and at most MAX_VP_VS (100), and the offset at most \
+                        "vp_vs_ratio must be positive and at most MAX_VP_VS (100), and the offset at most \
                          MAX_DELAY (3600 s) in size",
                     ))
                 }

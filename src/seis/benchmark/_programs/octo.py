@@ -90,7 +90,7 @@ def make_table(delta=1.0, xdist=1200.0, zdist=300.0):
     """The travel-time table of `MODEL`; the arguments in km."""
     model = velocity.layered_model(MODEL["depth"], MODEL["vp"], MODEL["vs"])
     return octo.travel_time_table(
-        model, delta=delta * KM, xdist=xdist * KM, zdist=zdist * KM
+        model, grid_spacing=delta * KM, max_distance=xdist * KM, max_depth=zdist * KM
     )
 
 

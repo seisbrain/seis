@@ -17,9 +17,9 @@ from seis import catalog
 from seis.warnings import EventSkippedWarning
 
 #: Errors for events that have none, and few samples: enough for these tests.
-GIVEN = {"horizontal_uncertainty": 5.0, "depth_uncertainty": 10.0, "n_samples": 100}
+GIVEN = {"horizontal_uncertainty": 5.0, "depth_uncertainty": 10.0, "n_trials": 100}
 #: Exact locations.
-EXACT = {"horizontal_uncertainty": 0.0, "depth_uncertainty": 0.0, "n_samples": 1}
+EXACT = {"horizontal_uncertainty": 0.0, "depth_uncertainty": 0.0, "n_trials": 1}
 COLUMNS = ["event_id", "strike", "dip", "normal_uncertainty", "planarity"]
 COLUMNS += ["n_events", "plane_fraction"]
 
@@ -76,7 +76,7 @@ def test_the_cone_against_samples_drawn_here():
         plane = catalog.event_planes(
             {"events": located(points)},
             1000.0,
-            n_samples=n,
+            n_trials=n,
             confidence_level=level,
             **errors,
         ).iloc[0]
@@ -134,7 +134,7 @@ FORMS = {
 
 def test_the_forms_of_location_errors():
     results = {
-        name: catalog.event_planes({"events": fault(**form)}, 150.0, n_samples=50)
+        name: catalog.event_planes({"events": fault(**form)}, 150.0, n_trials=50)
         for name, form in FORMS.items()
     }
     first = results.pop("ellipse")
@@ -150,12 +150,12 @@ def test_the_forms_of_location_errors():
 
 def test_a_circle_is_the_keyword():
     circle = fault(horizontal_uncertainty=5.0, depth_uncertainty=10.0)
-    own = catalog.event_planes({"events": circle}, 150.0, n_samples=100)
+    own = catalog.event_planes({"events": circle}, 150.0, n_trials=100)
     planes = catalog.event_planes({"events": fault()}, 150.0, **GIVEN)
     pd.testing.assert_frame_equal(own, planes)
     # An event's own error comes before the keyword; 0 is not one.
     other = {"horizontal_uncertainty": 50.0, "depth_uncertainty": 80.0}
-    own = catalog.event_planes({"events": circle}, 150.0, n_samples=100, **other)
+    own = catalog.event_planes({"events": circle}, 150.0, n_trials=100, **other)
     pd.testing.assert_frame_equal(own, planes)
     none = fault(horizontal_uncertainty=0.0, depth_uncertainty=0.0)
     pd.testing.assert_frame_equal(
@@ -165,13 +165,13 @@ def test_a_circle_is_the_keyword():
 
 def test_events_that_cannot_be_used_are_left_out():
     events = fault(horizontal_uncertainty=5.0, depth_uncertainty=10.0)
-    whole = catalog.event_planes({"events": events}, 1e4, n_samples=10)
+    whole = catalog.event_planes({"events": events}, 1e4, n_trials=10)
     assert (whole["n_events"] == 150).all()
     events.loc[3, "horizontal_uncertainty"] = np.nan
     events.loc[4, "depth"] = np.nan
     events.loc[5, "time"] = pd.NaT
     with pytest.warns(EventSkippedWarning) as caught:
-        planes = catalog.event_planes({"events": events}, 1e4, n_samples=10)
+        planes = catalog.event_planes({"events": events}, 1e4, n_trials=10)
     messages = [str(w.message) for w in caught]
     assert len(messages) == 2 and caught[0].filename == __file__
     assert "or an origin time left out: event 4, event 5" in messages[0]
@@ -195,6 +195,18 @@ def test_max_time_difference_is_in_seconds():
     i = np.arange(150)
     near = np.abs(i[:, None] - i) <= 20
     assert planes["n_events"].tolist() == near.sum(axis=1).tolist()
+
+
+def test_no_limits_of_distance_and_time():
+    """``inf`` gives what limits beyond everything give, to rounding: the
+    neighbors are summed in another order."""
+    source = {"events": fault()}
+    none, far = (
+        catalog.event_planes(source, value, max_time_difference=value, **GIVEN)
+        for value in (np.inf, 1e12)
+    )
+    assert none["n_events"].max() == len(none)
+    pd.testing.assert_frame_equal(none, far, check_exact=False, rtol=1e-9)
 
 
 def test_the_order_of_the_events_does_not_matter():
@@ -233,7 +245,7 @@ def test_obspy_catalogs():
         )
         for e in fault().itertuples()
     ]
-    planes = catalog.event_planes(ev.Catalog(events), 150.0, n_samples=100)
+    planes = catalog.event_planes(ev.Catalog(events), 150.0, n_trials=100)
     assert planes["event_id"].tolist() == [str(e.resource_id) for e in events]
     expected = catalog.event_planes({"events": fault()}, 150.0, **GIVEN)
     pd.testing.assert_frame_equal(planes[COLUMNS[1:]], expected[COLUMNS[1:]])
@@ -246,25 +258,25 @@ def test_a_catalog_without_events():
 
 def test_keywords_are_checked_before_the_catalog_is_read():
     for name, value in {
-        "max_distance": 0.0,
+        "max_separation": 0.0,
         "max_time_difference": -1.0,
         "min_events": 3,
         "min_planarity": np.nan,
-        "n_samples": 0,
+        "n_trials": 0,
         "confidence_level": 0.0,
         "horizontal_uncertainty": -1.0,
         "depth_uncertainty": np.inf,
     }.items():
         with pytest.raises(ValueError, match=f"^{name}: "):
-            catalog.event_planes(Unreadable(), **{"max_distance": 1.0, name: value})
+            catalog.event_planes(Unreadable(), **{"max_separation": 1.0, name: value})
 
 
 def test_defaults():
     assert catalog.DEFAULTS["event_planes"] == {
-        "max_time_difference": None,
+        "max_time_difference": np.inf,
         "min_events": 8,
         "min_planarity": 5.0,
-        "n_samples": 1000,
+        "n_trials": 1000,
         "seed": 0,
         "confidence_level": 95.0,
     }

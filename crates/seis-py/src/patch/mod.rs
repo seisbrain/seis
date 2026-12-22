@@ -33,7 +33,7 @@ use lanes::{equal_rates, read_codes, read_lanes};
 use process::PyStep;
 use spool::of_patch;
 use values::{Scalar, epoch_ns, raised, scalar_in};
-use write::PyWriter;
+use write::{PyWriter, unwritten};
 
 /// Coordinates of a patch: each name, the dimensions it lies along (None:
 /// it is a dimension) and its labels.
@@ -539,7 +539,7 @@ impl PyPatch {
 
     fn write(&self, py: Python<'_>, path: PathBuf, writer: &PyWriter) -> PyResult<()> {
         writer.check(&self.patch, &path)?;
-        detach_serial(py, |_| writer.patch(&self.patch, &path)).map_err(raised)
+        detach_serial(py, |_| writer.patch(&self.patch, &path)).map_err(unwritten)
     }
 
     /// Whether the coordinates of the two are equal, as dascore compares
@@ -555,6 +555,13 @@ impl PyPatch {
 #[pyfunction]
 fn source_ids(codes: Vec<[String; 4]>) -> Option<Vec<String>> {
     codes.into_iter().map(engine::source_id).collect()
+}
+
+/// The label of each channel along ``seed_id`` by its codes
+/// (`engine::seed_id`).
+#[pyfunction]
+fn seed_ids(codes: Vec<[String; 4]>) -> Vec<String> {
+    codes.iter().map(engine::seed_id).collect()
 }
 
 /// Whether two texts name the same units (`"m/s"` and `"m / s"`).
@@ -580,7 +587,7 @@ fn scale(units: Option<&str>, to: &str) -> Option<f64> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(
-        m; source_ids, same_units, simplest_fraction, scale, read_codes, read_lanes, equal_rates,
+        m; source_ids, seed_ids, same_units, simplest_fraction, scale, read_codes, read_lanes, equal_rates,
         of_patch
     );
     m.add("SAME_RATE", engine::SAME_RATE)?;

@@ -227,7 +227,7 @@ def test_local_magnitudes_options_and_failures():
     assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
     # Without horizontal channels no event gets an ML.
     with pytest.warns(MagnitudeFailedWarning):
-        vertical = wa.select(seed_channel="HHZ")
+        vertical = wa.select(channel="HHZ")
         out = source.local_magnitudes(d.catalog, d.inventory, vertical)
     assert not sum(len(ev.magnitudes) for ev in out)
     # The input (a catalog or tables) is not changed.

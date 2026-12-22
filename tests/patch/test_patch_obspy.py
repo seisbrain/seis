@@ -190,8 +190,8 @@ def test_joined_records(seed):
     ("ours", "theirs"),
     [
         ({"station": "S0*"}, {"station": "S0*"}),
-        ({"station": "S0[1-2]", "seed_channel": "*Z"}, {"id": "XX.S0[1-2]..??Z"}),
-        ({"station": "S?1", "seed_channel": "HH[NE]"}, {"id": "*.S?1.*.HH[NE]"}),
+        ({"station": "S0[1-2]", "channel": "*Z"}, {"id": "XX.S0[1-2]..??Z"}),
+        ({"station": "S?1", "channel": "HH[NE]"}, {"id": "*.S?1.*.HH[NE]"}),
         ({"network": "YY"}, {"network": "YY"}),
     ],
 )

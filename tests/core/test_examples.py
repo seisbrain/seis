@@ -146,9 +146,9 @@ def test_source_waveforms_are_a_patch_per_record():
     picks = to_tables(data.catalog).picks
     origins = to_tables(data.catalog).origins.set_index("event_id")["time"]
     for patch in data.waveforms:
-        assert patch.dims == ("channel", "time") and patch.shape == (3, int(80 * rate))
+        assert patch.dims == ("seed_id", "time") and patch.shape == (3, int(80 * rate))
         assert patch.attrs["data_units"] == "m/s"
-        assert patch.get_array("seed_channel").to_pylist() == ["HHZ", "HHN", "HHE"]
+        assert patch.get_array("channel").to_pylist() == ["HHZ", "HHN", "HHE"]
         assert not patch.data.flags.writeable
         (station,) = set(patch.get_array("station").to_pylist())
         time = patch.get_array("time")

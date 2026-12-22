@@ -12,14 +12,9 @@ from seis._patch._coords import Coord, _of_grid, get_coord
 from seis._seis import patch as _bindings
 from seis.warnings import ChannelSkippedWarning
 
-#: ObsPy's name of each code and the coordinate that holds it, as the
-#: readers of miniSEED and SAC name them.
-CODES = {
-    "network": "network",
-    "station": "station",
-    "location": "location",
-    "channel": "seed_channel",
-}
+#: The codes of a channel: the names of the coordinates that hold them, as the
+#: readers of miniSEED and SAC give them, and ObsPy's in ``stats``.
+CODES = ("network", "station", "location", "channel")
 
 #: The units of each motion of the ground, as patches state them.
 MOTION = {"displacement": "m", "velocity": "m/s", "acceleration": "m/s^2"}
@@ -188,12 +183,15 @@ def start(time) -> int:
 def to_obspy(patch):
     obspy = import_obspy()
     header, time = channels(patch, "to_obspy")
+    coded = any(any(codes) for codes in header.values())
     header["sampling_rate"] = float(1 / time.step_exact)
     if len(time):
         header["starttime"] = obspy.UTCDateTime(ns=start(time))
     for dim in patch.dims:  # what tells the traces apart where no code does
         coord = patch.coords[dim]
         if dim == "time" or dim in header or coord._raw.is_blank:
+            continue
+        if dim == "seed_id" and coded:
             continue
         labels = coord.values
         if dim == "distance":
@@ -305,15 +303,14 @@ def from_obspy(cls, obj):
         data = data.astype(np.uint8)
     if not 0 < first.sampling_rate < np.inf:
         raise ValueError(f"from_obspy: a sampling rate of {first.sampling_rate} Hz")
-    coords, attrs = _recorded([[trace.stats[c] for c in CODES] for trace in traces])
+    coords = recorded([[trace.stats[c] for c in CODES] for trace in traces])
     windows = [_window(trace.stats) for trace in traces]
     for name in windows[0]:
         labels = np.array([window[name] for window in windows])
-        coords[name] = get_coord(labels, units="s" if name == "offset" else None)
-    coords = {name: ("channel", labels) for name, labels in coords.items()}
+        labels = get_coord(labels, units="s" if name == "offset" else None)
+        coords[name] = ("seed_id", labels)
     time = time_grid(first.starttime.ns, first.sampling_rate, data.shape[1])
-    dims = {"channel": np.arange(len(traces)), "time": time}
-    return cls(data, coords | dims, ("channel", "time"), attrs)
+    return cls(data, coords | {"time": time}, ("seed_id", "time"))
 
 
 def _shared(trace) -> dict:
@@ -340,14 +337,14 @@ def _window(stats) -> dict:
     return labels | {"reference_time": np.datetime64(ns, "ns")}
 
 
-def _recorded(ids: list) -> tuple[dict, dict]:
-    """The coordinates along the channels, and the attrs, that the miniSEED
-    reader gives a patch of channels of these codes."""
-    coords = dict(zip(CODES.values(), map(list, zip(*ids, strict=True)), strict=True))
+def recorded(ids: list) -> dict:
+    """The coordinates along the channels that the miniSEED reader gives a
+    ``(seed_id, time)`` patch of channels of these codes (`CODES`)."""
+    coords = {"seed_id": _bindings.seed_ids(ids)}
+    coords |= zip(CODES, map(list, zip(*ids, strict=True)), strict=True)
     if sources := _bindings.source_ids(ids):
         coords["source_id"] = sources
-    network, _, location, channel = ids[0]
-    return coords, {"tag": f"{network}.{location}.{channel}"}
+    return {name: ("seed_id", labels) for name, labels in coords.items()}
 
 
 def from_timeseries(cls, data, start, step, units, channel, distance, coords):
@@ -377,16 +374,17 @@ def from_timeseries(cls, data, start, step, units, channel, distance, coords):
     apart = channel is None and distance is not None and np.ndim(distance) > 0
     on = "distance" if apart else "channel"
     made = {name: _along(name, labels, rows) for name, labels in along.items()}
+    named = {}
     if on == "channel":
         channel = np.arange(rows) if channel is None else np.atleast_1d(channel)
-        made["channel"] = _along("channel", channel, rows)
-        if ids := _ids(made["channel"]):
-            named, recorded = _recorded(ids)
+        channel = _along("channel", channel, rows)
+        if ids := _ids(channel):
+            on, named = "seed_id", recorded(ids)
             if twice := sorted(named.keys() & along.keys()):
                 raise ValueError(f"{twice[0]}: the ids in `channel` state it already")
-            attrs |= recorded
-            made = made | named | {"channel": np.arange(rows)}
-    made = {name: (on, labels) for name, labels in made.items()}
+        else:
+            made["channel"] = channel
+    made = {name: (on, labels) for name, labels in made.items()} | named
     return cls(data, made | {"time": time}, (on, "time"), attrs)
 
 

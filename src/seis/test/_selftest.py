@@ -227,7 +227,7 @@ def _check_patches(data: _Data) -> str:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "day.mseed"
         stream.write(path, "MSEED", encoding="FLOAT64")
-        spool = seis.spool(path).select(seed_channel="EH[NE]")
+        spool = seis.spool(path).select(channel="EH[NE]")
         back = {trace.id: trace for trace in spool.to_obspy()}
     for trace in stream[1:]:
         same = trace.id in back and np.array_equal(back[trace.id].data, trace.data)
@@ -286,7 +286,7 @@ def _check_cluster(data: _Data) -> str:
     import seis.waveform as wf
 
     src = data.source
-    vertical = src.waveforms.select(seed_channel="HHZ")
+    vertical = src.waveforms.select(channel="HHZ")
     late = _late_picks(src.catalog, 0.05)
     windows = wf.trim_to(
         vertical.pass_filter(time=(1.0, 15.0)), late, pre=0.5, post=1.5

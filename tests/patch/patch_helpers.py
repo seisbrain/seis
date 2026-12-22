@@ -10,19 +10,30 @@ START = np.datetime64("2024-01-01T00:00:00", "ns")
 
 
 def make_patch(n=100, stations=("ANMO", "COLA"), step=0.01, start=START, **attrs):
-    """A ``(channel, time)`` patch of one 100 Hz channel at each station."""
+    """A ``(seed_id, time)`` patch of one 100 Hz channel at each station."""
     m = len(stations)
     data = np.arange(m * n, dtype=np.float32).reshape(m, n)
     coords = {
-        "channel": np.arange(m),
+        "seed_id": [f"IU.{station}.00.BHZ" for station in stations],
         "time": seis.get_coord(start=start, step=step, shape=n),
-        "network": ("channel", ["IU"] * m),
-        "station": ("channel", list(stations)),
-        "location": ("channel", ["00"] * m),
-        "seed_channel": ("channel", ["BHZ"] * m),
+        "network": ("seed_id", ["IU"] * m),
+        "station": ("seed_id", list(stations)),
+        "location": ("seed_id", ["00"] * m),
+        "channel": ("seed_id", ["BHZ"] * m),
     }
     attrs.setdefault("tag", "IU.00.BHZ")
-    return seis.Patch(data, coords, ("channel", "time"), attrs)
+    return seis.Patch(data, coords, ("seed_id", "time"), attrs)
+
+
+def numbered(patch, numbers=None):
+    """The ``(channel, time)`` patch of these samples and stations, its
+    channels numbered and without ids, as a cable's are."""
+    coords = {
+        "channel": np.arange(len(patch.data)) if numbers is None else numbers,
+        "time": patch.coords["time"],
+        "station": ("channel", patch.get_array("station")),
+    }
+    return seis.Patch(patch.data, coords, ("channel", "time"), patch.attrs)
 
 
 def verticals(inventory):

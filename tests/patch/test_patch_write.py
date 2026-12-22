@@ -5,11 +5,11 @@ from __future__ import annotations
 import numpy as np
 import obspy
 import pytest
-from patch_helpers import START, make_patch
+from patch_helpers import START, make_patch, numbered
 
 import seis
 
-CODES = ("network", "station", "location", "seed_channel")
+CODES = ("network", "station", "location", "channel")
 
 
 def whole(**kwargs) -> seis.Patch:
@@ -95,8 +95,8 @@ class TestMseed:
     def test_blank_codes(self, tmp_path):
         """Read back by seis as by ObsPy."""
         patch = make_patch(stations=["ANMO"])
-        coords = {name: patch.coords[name] for name in ("channel", "time")}
-        bare = seis.Patch(patch.data, coords, patch.dims, {"seed_channel": "BHZ"})
+        time = {"time": patch.coords["time"]}
+        bare = seis.Patch(patch.data[0], time, "time", {"channel": "BHZ"})
         bare.write(tmp_path / "a.mseed", "MSEED")
         assert_holds(tmp_path / "a.mseed", bare)
         (back,) = seis.spool(tmp_path / "a.mseed")
@@ -109,7 +109,7 @@ class TestMseed:
         for version in (2, 3):
             patch.write(tmp_path / "a.mseed", "MSEED", version)
             (back,) = seis.spool(tmp_path / "a.mseed")
-            assert back.get_array("seed_channel").to_pylist() == [channel]
+            assert back.get_array("channel").to_pylist() == [channel]
             if version == 2:  # (ObsPy reads no other)
                 (trace,) = obspy.read(tmp_path / "a.mseed")
                 assert trace.stats.channel == channel
@@ -204,24 +204,14 @@ class TestRefusals:
             make_patch().write(tmp_path / "a.sac", "SAC")
         with pytest.raises(ValueError, match="TOOLONG"):
             make_patch(stations=["TOOLONG"]).write(tmp_path / "a.mseed", "MSEED")
-        # (miniSEED refuses a channel without a code)
-        time = make_patch().coords["time"]
-        data, dims = np.ones((1, 100), "f4"), ("channel", "time")
-        patch = seis.Patch(data, {"channel": ["EHZ"], "time": time}, dims)
-        for file_format in ("SAC", "MSEED"):
-            with pytest.raises(ValueError, match="seed_channel"):
-                patch.write(tmp_path / "a", file_format)
-        for attrs in ({"channel": "EHZ"}, {"channel": "EHZ", "seed_channel": ""}):
-            with pytest.raises(ValueError, match="seed_channel"):
-                seis.Patch(data[0], {"time": time}, "time", attrs).write(
-                    tmp_path / "a", "SAC"
-                )
-        seis.Patch(data[0], {"time": time}, "time").write(tmp_path / "a", "SAC")
-        (tmp_path / "a").unlink()
         with pytest.raises(FileNotFoundError):
             make_patch().write(tmp_path / "missing" / "a.mseed", "MSEED")
+        # (miniSEED refuses a channel without a code)
+        data, time = np.ones(100, "f4"), make_patch().coords["time"]
+        nameless = seis.Patch(data, {"time": time}, "time")
+        nameless.write(tmp_path / "a", "SAC")
+        (tmp_path / "a").unlink()
         # in seis's names
-        nameless = seis.Patch(data[0], {"time": time}, "time")
         with pytest.raises(ValueError, match="no code names its file; give the path"):
             nameless.write(tmp_path, "SAC")
         far = np.array([[0, 2**31 - 1, -(2**31)] * 10], dtype="i4")
@@ -230,3 +220,13 @@ class TestRefusals:
         with pytest.raises(ValueError, match='; encoding="INT32" holds it, as does no'):
             jumps.write(tmp_path / "a", "MSEED", encoding="STEIM2")
         assert not list(tmp_path.iterdir())
+
+    @pytest.mark.parametrize("file_format", ["MSEED", "SAC"])
+    def test_channels_without_ids(self, tmp_path, file_format):
+        """Refused with what is missing, also in a spool, and no file is made."""
+        patch = numbered(make_patch(stations=["ANMO"]))
+        match = r"\(channel, time\).*channels with SEED ids.*from_timeseries\(\)"
+        for held in (patch, seis.Spool([patch])):
+            with pytest.raises(ValueError, match=match):
+                held.write(tmp_path / "a", file_format)
+        assert not [path for path in tmp_path.rglob("*") if path.is_file()]

@@ -9,7 +9,7 @@ import pickle
 import numpy as np
 import pytest
 import scipy.signal as sig
-from patch_helpers import START, make_patch
+from patch_helpers import START, make_patch, numbered
 from seis._seis import patch as _bindings
 
 import seis
@@ -128,8 +128,8 @@ class TestSampling:
             patch.interpolate(distance=["2024-01-01"])
         coords = {"channel": ["A", "B", "C"], "time": patch.coords["time"]}
         named = seis.Patch(patch.data, coords, ("channel", "time"))
-        with pytest.raises(ValueError, match=r"channel: .*'A'"):
-            named.correlate(channel="A")
+        lags = named.correlate(channel="B")
+        assert lags.get_array("source_channel").to_pylist() == ["B"]
         with pytest.raises(ValueError, match="channel: its labels are text"):
             named.correlate(channel=1)
         assert named.correlate(samples=True, channel=1).shape[-1] == 1
@@ -261,12 +261,90 @@ class TestDetection:
 
     def test_a_source_in_seconds(self):
         """The sample of that time, not the one after it."""
-        patch = make_patch()
+        patch = numbered(make_patch())
         out = patch.correlate(time=1704067200.13)
         assert out == patch.correlate(time=START + np.timedelta64(130, "ms"))
         np.testing.assert_array_equal(
             out.data, patch.correlate(samples=True, time=13).data
         )
+
+
+class TestSourcesOfText:
+    """Along labels of text, such as SEED ids, in whatever order they are."""
+
+    IDS = ("XX.B..HHZ", "XX.A..HHN", "XX.C..HHE")
+
+    def patches(self, ids=IDS) -> tuple[seis.Patch, seis.Patch]:
+        """Noise with these ids, and the same samples numbered."""
+        data = np.random.default_rng(3).normal(size=(len(ids), 300))
+        like = {"start": START, "step": 0.01}
+        numbers = seis.Patch.from_timeseries(data, **like)
+        return seis.Patch.from_timeseries(data, **like, channel=list(ids)), numbers
+
+    @pytest.mark.parametrize(
+        ("given", "samples", "at"),
+        [
+            (None, False, [0, 1, 2]),
+            ("XX.A..HHN", False, [1]),
+            (["XX.C..HHE", "XX.B..HHZ"], False, [2, 0]),
+            (None, True, [0, 1, 2]),
+            (1, True, [1]),
+            ([2, 0], True, [2, 0]),
+        ],
+    )
+    def test_the_samples_are_those_of_positions(self, given, samples, at):
+        patch, numbers = self.patches()
+        out = patch.correlate(samples, seed_id=given)
+        assert out.dims == ("seed_id", "lag_time", "source_seed_id")
+        np.testing.assert_array_equal(
+            out.data, numbers.correlate(samples=True, channel=at).data
+        )
+        assert out.get_array("source_seed_id").to_pylist() == [self.IDS[k] for k in at]
+        for name in ("seed_id", "station", "channel"):
+            assert out.get_coord(name) == patch.get_coord(name)
+
+    def test_what_names_no_channel(self):
+        patch, _ = self.patches()
+        with pytest.raises(ValueError, match=r'seed_id: "XX\.A" is not one of its la'):
+            patch.correlate(seed_id=[self.IDS[0], "XX.A"])
+        with pytest.raises(ValueError, match="seed_id: its labels are text"):
+            patch.correlate(seed_id=1)
+        with pytest.raises(ValueError, match=r"seed_id: \[3\] is out of bounds"):
+            patch.correlate(samples=True, seed_id=3)
+        with pytest.raises(ValueError, match="seed_id: "):
+            patch.correlate(samples=True, seed_id=self.IDS[0])
+
+    def test_a_label_of_two_channels(self):
+        """Refused by its name; all channels and positions stay clear."""
+        twice = [self.IDS[0], self.IDS[1], self.IDS[0]]
+        patch, _ = self.patches(twice)
+        match = r'seed_id: "XX\.B\.\.HHZ" labels several channels.*samples=True'
+        for given in (twice[0], [twice[1], twice[0]]):
+            with pytest.raises(ValueError, match=match):
+                patch.correlate(seed_id=given)
+        assert patch.correlate(seed_id=twice[1]).shape[-1] == 1
+        whole = patch.correlate(seed_id=None)
+        assert whole.get_array("source_seed_id").to_pylist() == twice
+        last = patch.correlate(samples=True, seed_id=2)
+        np.testing.assert_array_equal(last.data[..., 0], whole.data[..., 2])
+
+    def test_a_spool(self):
+        """Each patch finds the label where it has it."""
+        patches = [self.patches(ids)[0] for ids in (self.IDS, self.IDS[::-1])]
+        spool = seis.Spool(patches)
+        for given in (self.IDS[0], None):
+            out = spool.correlate(seed_id=given)
+            assert list(out) == [p.correlate(seed_id=given) for p in patches]
+        with pytest.raises(ValueError, match=r'patch 1: seed_id: "XX\.B\.\.HHZ" is n'):
+            later = self.patches(["XX.D..HHZ"])[0]
+            list(seis.Spool([patches[0], later]).correlate(seed_id=self.IDS[0]))
+
+    def test_lags_go_into_the_next_step(self):
+        patch, _ = self.patches()
+        out = patch.correlate(seed_id=None)
+        one = out.select(source_seed_id=self.IDS[2])
+        assert _lanes.lanes(one, lags=True).ids == list(self.IDS)
+        np.testing.assert_array_equal(one.data[..., 0], out.data[..., 2])
 
 
 class TestComplex:

@@ -13,7 +13,7 @@ use pyo3::prelude::*;
 
 use super::lanes::codes;
 use super::process::{choice, count};
-use super::values::raised;
+use super::values::{raised, retold};
 use crate::common::value_error;
 
 /// A format to write, and how.
@@ -26,8 +26,8 @@ enum Format {
 }
 
 impl PyWriter {
-    /// What dasrust lets pass, or says in the names of its own functions: a
-    /// SAC file holds one channel, and no channel code need be stated.
+    /// What dasrust says in the names of its own functions: a SAC file holds
+    /// one channel.
     pub(super) fn check(&self, patch: &Patch, path: &Path) -> PyResult<()> {
         if let Format::Mseed(_) = self.0 {
             return Ok(());
@@ -39,16 +39,6 @@ impl PyWriter {
                  that exists, for a file each",
                 channels.len()
             )));
-        }
-        let name = "seed_channel";
-        let attr = patch.attrs().get(name);
-        let named = patch.coordinates().any(|c| c.name() == name)
-            || attr.is_some_and(|code| !matches!(code, Value::Null) && *code != "".into());
-        if !named && channels.iter().any(|code| !code.is_empty()) {
-            return Err(value_error(
-                "seed_channel: the file would lose the channel codes; give them this name, as \
-                 a coordinate along channel or an attr",
-            ));
         }
         Ok(())
     }
@@ -113,7 +103,7 @@ impl PyWriter {
             match self.patch(&channel, path) {
                 Ok(()) => own.push(path),
                 Err(disk @ Error::Io(_)) => return Err(raised(disk)),
-                Err(refused) => return Ok(Some(raised(refused))),
+                Err(refused) => return Ok(Some(unwritten(refused))),
             }
         }
         Ok(None)
@@ -128,17 +118,28 @@ impl PyWriter {
     }
 }
 
+/// The exception for what no file holds: of rows by number, or of a cable, it
+/// says what they lack.
+pub(super) fn unwritten(error: Error) -> PyErr {
+    retold(raised(error), |why| {
+        match why.contains("or seed_id and time") {
+            true => format!(
+                "{}: a file is of channels with SEED ids; give those, as \
+                 channel=[\"XX.STA..HHZ\"] to seis.Patch.from_timeseries()",
+                why.trim_end_matches('.')
+            ),
+            false => why,
+        }
+    })
+}
+
 /// The writer of a format, its options refused where no file can have
 /// them: where a patch that every file holds is not written.
 fn writer(format: Format) -> PyResult<PyWriter> {
     let least = || {
         let time = exact_time(0, Ratio::from(1_000_000_000), 1)?;
         let coords = manager(&["time"], vec![("time", None, time)])?;
-        let codes = [
-            ("network", "XX"),
-            ("station", "XX"),
-            ("seed_channel", "BHZ"),
-        ];
+        let codes = [("network", "XX"), ("station", "XX"), ("channel", "BHZ")];
         let attrs: Attrs = codes
             .map(|(name, code)| (name, Value::from(code)))
             .into_iter()

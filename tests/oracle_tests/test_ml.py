@@ -289,15 +289,13 @@ def half_of_the_highest(cf) -> dict:
     """Thresholds of half the highest probability of each output: picks,
     whatever the weights."""
     return {
-        name: round(
-            0.5 * max(np.nanmax(tr.data) for tr in cf.select(seed_channel=of)), 4
-        )
+        name: round(0.5 * max(np.nanmax(tr.data) for tr in cf.select(channel=of)), 4)
         for name, of in (
             ("p_threshold", "*_P"),
             ("s_threshold", "*_S"),
             ("detection_threshold", "*_Detection"),
         )
-        if cf.select(seed_channel=of)
+        if cf.select(channel=of)
     }
 
 

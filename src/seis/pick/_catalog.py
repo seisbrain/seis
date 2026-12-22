@@ -92,8 +92,8 @@ def warn_unnamed(lanes: _lanes.Lanes, otherwise: str = "") -> None:
         _warn.warn(
             ChannelSkippedWarning,
             f"{unnamed} channel(s) left out: they have no channel code, which "
-            "gives the component to pick; give the patch the coordinate "
-            f"seed_channel{otherwise}",
+            "gives the component to pick; give the patch the codes, as the text "
+            f"coordinate channel{otherwise}",
         )
 
 

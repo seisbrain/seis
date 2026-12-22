@@ -44,7 +44,7 @@ def setup(case, size):
     spec = source.spectra(d.catalog, d.waveforms)
     k = int(np.flatnonzero(~spec.combined.values & (spec.channel.values == "HHN"))[0])
     (patch,) = d.waveforms.select(
-        station=str(spec.station.values[k]), seed_channel=str(spec.channel.values[k])
+        station=str(spec.station.values[k]), channel=str(spec.channel.values[k])
     )
     start = patch.get_array("time")[0]
     step = np.timedelta64(10, "ms")

@@ -51,7 +51,7 @@ def record(
         "time": seis.get_coord(
             start=start, step=np.timedelta64(round(S / rate), "ns"), shape=n
         ),
-        "seed_channel": ("channel", [channel]),
+        "channel": ("channel", [channel]),
     }
     attrs = {"network": "XX", "station": station}
     attrs |= {} if stated is None else {"sample_rate": stated}
@@ -84,7 +84,7 @@ def same(got, want):
 def duplicates():
     """Two channels of one patch with the same codes."""
     patch = record("LOG", 0, 20)
-    coords = {"time": patch.get_coord("time"), "seed_channel": ("channel", ["LOG"] * 2)}
+    coords = {"time": patch.get_coord("time"), "channel": ("channel", ["LOG"] * 2)}
     data = np.repeat(patch.data, 2, axis=0)
     return seis.Patch(data, coords, patch.dims, dict(patch.attrs))
 
@@ -310,12 +310,13 @@ def test_instruments_are_never_in_one_window(synthetic, tmp_path, kind):
     spool = seis.Spool(bh + hh)
     if kind == "patch":
         data = np.concatenate([p.data for p in bh])
-        coords = {"time": bh[0].get_coord("time"), "seed_channel": ("channel", [*BH])}
+        coords = {"time": bh[0].get_coord("time"), "channel": ("channel", [*BH])}
         patch = seis.Patch(data, coords, bh[0].dims, dict(bh[0].attrs))
         spool = seis.Spool([patch, *hh])
     if kind == "files":
         for k, part in enumerate((bh, hh)):
-            seis.Spool(part).write(tmp_path / f"{k}.mseed", "mseed")
+            part = seis.spool(seis.Spool(part).to_obspy())  # (which gives them ids)
+            part.write(tmp_path / f"{k}.mseed", "mseed")
         spool = seis.spool(sorted(tmp_path.glob("*.mseed")))
     waveforms = spool.to_obspy() if kind == "traces" else spool
     with pytest.warns(ChannelSkippedWarning, match=r"XX\.A\. \(HH, BH\)"):
@@ -329,7 +330,7 @@ def rows_of(found):
     rows = {}
     for p in found:
         start = int(p.get_array("time")[0].astype("int64"))
-        names = p.get_array("seed_channel").to_pylist()
+        names = p.get_array("channel").to_pylist()
         of = {(start, name): row for name, row in zip(names, p.data, strict=True)}
         assert len(of) == len(names) and not of.keys() & rows.keys()
         rows |= of

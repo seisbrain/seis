@@ -330,15 +330,18 @@ def _labels(data):
     return array.astype("m8[ns]") if array.dtype.kind == "m" else array
 
 
-def _places(name: str, values) -> tuple[np.ndarray, str | None, bool] | None:
+def _places(name: str, values, text: bool = False):
     """
     Places along dimension `name` as the bindings take them: int64, float64
     or times of nanoseconds, the units of numbers, and whether `values` is
-    one and not a list. None for None.
+    one and not a list. None for None. With `text`, text that is no time is
+    given as it is, for a dimension whose labels are text.
     """
     units = None
     if values is None:
         return None
+    if hasattr(values, "as_py"):  # (one label of Arrow's, as of a patch)
+        values = values.as_py()
     if isinstance(values, Coord):
         values, units = values.values, values.units
     elif (
@@ -355,6 +358,8 @@ def _places(name: str, values) -> tuple[np.ndarray, str | None, bool] | None:
         try:
             labels = to_datetime64(labels)
         except ValueError as e:
+            if text:
+                return np.asarray(labels).tolist(), None, alone
             raise ValueError(f"{name}: {e}") from None
     kind = labels.dtype.kind
     if labels.ndim != 1 or kind not in "iufmM":

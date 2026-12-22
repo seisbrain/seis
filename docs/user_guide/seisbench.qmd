@@ -72,7 +72,7 @@ SeisBench picks per instrument, the channels of one network, station and locatio
 from collections import defaultdict
 
 components = defaultdict(set)
-codes = ("network", "station", "location", "seed_channel")
+codes = ("network", "station", "location", "channel")
 for patch in data.waveforms:
     for *instrument, channel in zip(*(patch.get_array(c).to_pylist() for c in codes)):
         components[tuple(instrument)].add(channel[-1])
@@ -83,7 +83,7 @@ picks = seisbench.pick(model, data.waveforms, strict=True, P_threshold=0.1, S_th
 
 ## Plot the characteristic functions
 
-`characteristic(model, waveforms)` runs `model.annotate` and returns the model's probabilities: a `seis.Spool` with a patch for each instrument and interval and a channel for each output (`seed_channel`). The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
+`characteristic(model, waveforms)` runs `model.annotate` and returns the model's probabilities: a `seis.Spool` with a patch for each instrument and interval and a channel for each output (`channel`). The channel code names the output, as SeisBench does: `PhaseNet_P`, `PhaseNet_S` and `PhaseNet_N` (noise); EQTransformer gives `EQTransformer_P`, `EQTransformer_S` and `EQTransformer_Detection`.
 
 ```python
 cf = seisbench.characteristic(model, data.waveforms)
@@ -91,23 +91,23 @@ print(cf.select(station="S000")[0])
 ```
 
 ```
-<seis.Patch (channel: 3, time: 7499) float32>
-  channel: 3: 0, 1, 2
+<seis.Patch (seed_id: 3, time: 7499) float32>
+  seed_id: 3: XX.S000..PhaseNet_N, XX.S000..PhaseNet_P, XX.S000..PhaseNet_S
   network: 3: XX, XX, XX
   station: 3: S000, S000, S000
   location: 3: , ,
-  seed_channel: 3: PhaseNet_N, PhaseNet_P, PhaseNet_S
+  channel: 3: PhaseNet_N, PhaseNet_P, PhaseNet_S
   time: 7499: 2024-05-01T12:00:15.139474049 to 2024-05-01T12:01:30.119474049, step 0.01 s
 ```
 
 ```python
 import matplotlib.pyplot as plt
 
-z = data.waveforms.select(station="S003", seed_channel="HHZ")[0]
+z = data.waveforms.select(station="S003", channel="HHZ")[0]
 fig, (a, b) = plt.subplots(2, 1, sharex=True, figsize=(7, 3.5))
 a.plot(z.get_array("time"), z.data[0], lw=0.5, color="k")
 for phase, color in (("P", "C0"), ("S", "C3")):
-    p = cf.select(station="S003", seed_channel=f"PhaseNet_{phase}")[0]
+    p = cf.select(station="S003", channel=f"PhaseNet_{phase}")[0]
     b.plot(p.get_array("time"), p.data[0], color=color, label=phase)
 # (axis labels, limits and the pick lines left out)
 ```

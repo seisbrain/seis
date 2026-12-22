@@ -9,7 +9,7 @@ from fractions import Fraction
 import numpy as np
 import obspy
 import pytest
-from patch_helpers import START, make_patch
+from patch_helpers import START, make_patch, numbered
 
 import seis
 import seis.exceptions as se
@@ -202,14 +202,6 @@ class TestSelect:
             seis.Spool(hours(0)).select(depth=(0, 1))
 
 
-def renumbered(patch, numbers):
-    """The patch with other numbers of its channels."""
-    on = patch.coords.dim_map
-    coords = {name: (on[name], patch.coords[name]) for name in patch.coords}
-    coords["channel"] = numbers
-    return seis.Patch(patch.data, coords, patch.dims, patch.attrs)
-
-
 class TestChunk:
     def test_adjacent_patches_join(self):
         whole = make_patch(n=300)
@@ -254,11 +246,12 @@ class TestChunk:
         def patch(station, start):
             like = make_patch(start=START + np.timedelta64(start, "s"))
             coords, attrs = {"time": like.coords["time"]}, {}
+            dims = ("channel", "time")
             if held == "coordinate":
                 coords["station"] = ("channel", station)
             if held == "attr":
                 attrs["station"] = station[0]
-            return seis.Patch(like.data, coords, like.dims, attrs)
+            return seis.Patch(like.data, coords, dims, attrs)
 
         first, then = ["ANMO", "COLA"], ["COLA", "ANMO"]
         joined = seis.Spool([patch(first, 0), patch(first, 1)]).chunk(time=None)
@@ -331,10 +324,10 @@ class TestChunk:
 
     def test_the_numbers_of_channels_only_count(self):
         """B is the second channel of one file and the first of the next."""
-        whole = make_patch(n=200, stations="AB")
+        whole = numbered(make_patch(n=200, stations="AB"))
         first = whole.select(time=(0, 100), samples=True)
         then = whole.select(time=(100, 200), samples=True).select(station="B")
-        then = renumbered(then, [0])
+        then = numbered(then, [0])
         spool = seis.Spool([first, then]).chunk(time=None)
         assert [p.get_array("channel").tolist() for p in spool] == [[0], [1]]
         np.testing.assert_array_equal(spool[1].data, whole.data[1:])
@@ -356,7 +349,7 @@ class TestChunk:
         def patch(first, start):
             start = START + np.timedelta64(start, "s")
             like = make_patch(100, ["DAS"] * 3, start=start)
-            return renumbered(like, np.arange(first, first + 3))
+            return numbered(like, np.arange(first, first + 3))
 
         joined = seis.Spool([patch(0, 0), patch(0, 1)]).chunk(time=None)
         assert [p.shape for p in joined] == [(3, 200)]
@@ -537,7 +530,7 @@ class TestFiles:
             trace.data = trace.data.astype("i4" if encoding == "STEIM2" else "f8")
         stream.write(path, "MSEED", encoding=encoding)
         spool = seis.spool(path)
-        # one patch for each channel code, its stations along `channel`
+        # one patch for each channel code, its stations along `seed_id`
         assert [p.shape for p in spool] == [(2, 3000)] * 3
         expected = sorted(obspy.read(path), key=lambda tr: tr.id)
         back = sorted(spool.to_obspy(), key=lambda tr: tr.id)
@@ -546,7 +539,7 @@ class TestFiles:
             assert a.stats.starttime == b.stats.starttime
             assert a.stats.sampling_rate == b.stats.sampling_rate
             np.testing.assert_array_equal(a.data, b.data)
-        one = spool.select(station="FUR", seed_channel="EHZ")
+        one = spool.select(station="FUR", channel="EHZ")
         assert len(one) == 1 and one[0].shape == (1, 3000)
 
     def test_sac_is_read_as_obspy_reads_it(self, stream, tmp_path):
@@ -580,10 +573,7 @@ class TestFiles:
         before = trace.slice(endtime=middle - trace.stats.delta)
         before.write(paths[0], "MSEED", encoding="STEIM2", reclen=512)
         trace.slice(starttime=middle).write(paths[1], "MSEED", **changed)
-        spool = seis.spool(paths)
-        with pytest.raises(ValueError, match=r"mseed_.*`conflict`"):
-            spool.chunk(time=None)
-        (patch,) = spool.chunk(time=None, conflict="drop")
+        (patch,) = seis.spool(paths).chunk(time=None)
         np.testing.assert_array_equal(patch.data[0], trace.data)
 
     @pytest.mark.parametrize("rate", [(1, 3), (1, 60), (1000, 3)])
@@ -748,12 +738,8 @@ class TestRecords:
             patch.data[0], np.r_[np.arange(300, 600), np.arange(300)]
         )
 
-    @pytest.mark.parametrize(
-        ("changed", "encoding", "length"),
-        [({"encoding": "STEIM1"}, None, 512), ({"reclen": 4096}, "11", 4096)],
-    )
-    def test_a_digitizer_set_anew(self, tmp_path, changed, encoding, length):
-        """Joined, with no encoding where it changed, and the longest records."""
+    @pytest.mark.parametrize("changed", [{"encoding": "STEIM1"}, {"reclen": 4096}])
+    def test_a_digitizer_set_anew(self, tmp_path, changed):
         path = tmp_path / "day.mseed"
         counts = [100] * 6
         starts = record_starts(counts)
@@ -761,8 +747,6 @@ class TestRecords:
         write_records(path, starts[3:], counts[3:], first=300, **changed)
         (patch,) = assert_reads_as_obspy(path)
         np.testing.assert_array_equal(patch.data[0], np.arange(600))
-        assert patch.attrs.get("mseed_encoding") == encoding
-        assert patch.attrs["mseed_record_length"] == length
         assert patch.get_array("station").to_pylist() == ["ABC"]
 
     def test_samples_of_another_dtype_stay_apart(self, tmp_path):

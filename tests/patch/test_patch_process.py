@@ -249,7 +249,7 @@ class TestOthers:
         ("interpolate", {"time": None, "kind": "linear"}, "kind"),
         ("resample", {"time": 0.02, "window": "hann"}, "window"),
         ("stft", {"time": 0.5, "detrend": True}, "detrend"),
-        ("correlate", {"channel": 0, "other": None}, "other"),
+        ("correlate", {"seed_id": None, "other": None}, "other"),
         ("pass_filter", {"depth": (1.0, 10.0)}, "depth"),
         ("notch_filter", {"q": 30, "time": 5.0, "order": 2}, "order"),
         ("taper", {"time": 0.1, "p": 1}, "p"),
@@ -259,7 +259,7 @@ class TestOthers:
 )
 def test_an_argument_there_is_not(method, kwargs, name):
     """Named, and not taken for a dimension."""
-    match = rf"^{method}: '{name}' is neither an argument nor a dimension of .*channel"
+    match = rf"^{method}: '{name}' is neither an argument nor a dimension of .*seed_id"
     with pytest.raises(TypeError, match=match):
         getattr(make_patch(), method)(**kwargs)
 
@@ -442,13 +442,13 @@ class TestRemoveResponse:
         patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()
         out = patch.remove_response(inventory)
         turned = patch.transpose().remove_response(inventory)
-        assert turned.dims == ("time", "channel")
+        assert turned.dims == ("time", "seed_id")
         np.testing.assert_array_equal(turned.data.T, out.data)
         one = seis.Patch(
             patch.data[1],
             {"time": patch.get_coord("time")},
             "time",
-            {"network": "BW", "station": "RJOB", "seed_channel": "EHN"},
+            {"network": "BW", "station": "RJOB", "channel": "EHN"},
         )
         one = one.remove_response(inventory)
         assert one.dims == ("time",)
@@ -459,7 +459,8 @@ class TestRemoveResponse:
         patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()
         codes = {"channel": ["EHZ", "EHN", "EHE"], "station": ((), np.array(["RJOB"]))}
         coords = {"time": patch.get_coord("time"), **codes}
-        other = seis.Patch(patch.data, coords, patch.dims, {"network": "BW"})
+        dims = ("channel", "time")
+        other = seis.Patch(patch.data, coords, dims, {"network": "BW"})
         np.testing.assert_array_equal(
             other.remove_response(inventory).data, patch.remove_response(inventory).data
         )
@@ -501,7 +502,7 @@ class TestRemoveResponse:
             "network": ("channel", ["BW"] * 3),
             "station": ("channel", ["RJOB"] * 3),
             "location": ("channel", ["10", "", ""]),
-            "seed_channel": ("channel", ["EHZ", "EHN", "EHZ"]),
+            "channel": ("channel", ["EHZ", "EHN", "EHZ"]),
         }
         row = noise().data[0]
         for year, last in (("2019", 2), ("2021", 1)):

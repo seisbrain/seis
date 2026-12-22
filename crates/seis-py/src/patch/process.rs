@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use dasrust::{
     Amount, Antialias, Band, Coordinate, Correlate, Decimate, Detrend, Dft, Differentiate, Dims,
-    Edges, Integrate, LabelKind, Labels, Norm, Normalize, PassFilter, Patch, Resample, Result,
-    Sources, Stalta, Stft, Taper, Trend, Window,
+    Edges, Error, Integrate, LabelKind, Labels, Norm, Normalize, PassFilter, Patch, Resample,
+    Result, Sources, Stalta, Stft, Taper, Trend, Window, labels, range,
 };
 use numpy::PyReadonlyArray1;
 use numpy::datetime::{Datetime, Timedelta, units::Nanoseconds};
@@ -156,8 +156,9 @@ struct Places {
 }
 
 impl Places {
-    /// Those of a numpy array of int64, float64 or times of nanoseconds,
-    /// with their units and whether there is one; None for None.
+    /// Those of a numpy array of int64, float64 or times of nanoseconds, or
+    /// a list of text, with their units and whether there is one; None for
+    /// None.
     fn of(given: &Bound<'_, PyAny>) -> PyResult<Option<Places>> {
         type Times<'py> = PyReadonlyArray1<'py, Datetime<Nanoseconds>>;
         type Durations<'py> = PyReadonlyArray1<'py, Timedelta<Nanoseconds>>;
@@ -171,9 +172,10 @@ impl Places {
             Labels::Int(held.as_array().to_vec())
         } else if let Ok(held) = values.extract::<Times<'_>>() {
             Labels::Time(held.as_array().iter().map(|&t| t.into()).collect())
-        } else {
-            let held = values.extract::<Durations<'_>>()?;
+        } else if let Ok(held) = values.extract::<Durations<'_>>() {
             Labels::Duration(held.as_array().iter().map(|&t| t.into()).collect())
+        } else {
+            Labels::Text(values.extract()?)
         };
         Ok(Some(Places {
             labels,
@@ -191,6 +193,11 @@ impl Places {
         let timed = matches!(kind, LabelKind::Time | LabelKind::Duration);
         let numbers: Vec<f64> = match (&self.labels, kind) {
             (_, LabelKind::Text) => return refuse("its labels are text, not numbers".into()),
+            (Labels::Text(text), _) => {
+                return refuse(format!(
+                    "{text:?} are neither numbers nor times, as its labels are"
+                ));
+            }
             (Labels::Int(numbers), _) => numbers.iter().map(|&n| n as f64).collect(),
             (Labels::Float(numbers), _) => numbers.clone(),
             (Labels::Time(_), LabelKind::Time) | (Labels::Duration(_), LabelKind::Duration) => {
@@ -220,6 +227,75 @@ impl Places {
             _ => Labels::Duration(ns),
         })
     }
+}
+
+/// The error of a dimension whose name dasrust does not know there.
+fn on_its_labels(dim: &str, error: Error) -> Error {
+    let why = error.to_string();
+    if !why.contains(UNNAMED) {
+        return error;
+    }
+    let why = why
+        .trim_start_matches("Coord: ")
+        .trim_start_matches("Value: ")
+        .replace(" to use get_next_index, <coordinate> is not.", ".")
+        .replace(UNNAMED, "its labels");
+    engine::refused(format!("{dim}: {why}"))
+}
+
+/// `Patch::correlate` along a dimension of text, such as the SEED ids, whose
+/// labels stay in the result: dasrust looks up no text, and counts only along
+/// labels in order, so the channels have numbers while it correlates them.
+fn correlate_text(
+    patch: &Patch,
+    dim: &str,
+    text: &[String],
+    given: Option<&Places>,
+    options: &Correlate,
+    samples: bool,
+) -> Result<Patch> {
+    let place = |name: &String| {
+        let mut found = (0..).zip(text).filter(|(_, label)| *label == name);
+        let why = match (found.next(), found.next()) {
+            (Some((k, _)), None) => return Ok(k),
+            (None, _) => "is not one of its labels",
+            _ => "labels several channels: give the position of one, with samples=True",
+        };
+        Err(engine::refused(format!("{dim}: {name:?} {why}")))
+    };
+    let sources = match given {
+        None => Sources::All,
+        Some(given) => Sources::Each(match &given.labels {
+            labels if samples => labels.clone(),
+            Labels::Text(names) => Labels::Int(names.iter().map(place).collect::<Result<_>>()?),
+            _ => given.along(&patch.coordinate(dim)?)?,
+        }),
+    };
+    let numbers = range(0, 1, text.len(), None)?;
+    let numbered = engine::relabelled(patch, |c| match c.name() == dim {
+        true => Ok(numbers.clone()),
+        false => Ok(c.coord().clone()),
+    })?;
+    let made = numbered
+        .correlate(dim, sources, &options.clone().samples(true))
+        .map_err(|error| on_its_labels(dim, error))?;
+    let held = patch.coordinate(dim)?;
+    let source = format!("source_{dim}");
+    engine::relabelled(&made, |c| {
+        if c.name() == dim {
+            return Ok(held.coord().clone());
+        }
+        // (the labels of the others are not made: there are many lags)
+        let places = (c.name() == source).then(|| c.labels()).transpose()?;
+        match places.flatten() {
+            Some(Labels::Int(places)) => {
+                // (a place below zero counts from the end)
+                let named = |k: &i64| &text[k.rem_euclid(text.len() as i64) as usize];
+                labels(&places.iter().map(named).collect::<Vec<_>>())
+            }
+            _ => Ok(c.coord().clone()),
+        }
+    })
 }
 
 #[pymethods]
@@ -519,6 +595,10 @@ impl PyStep {
             options = options.lag_dim(lag_dim);
         }
         Ok(PyStep::new(move |p| {
+            let text = p.dims().contains(&dim) && p.coordinate(&dim)?.kind() == LabelKind::Text;
+            if text && let Some(Labels::Text(text)) = p.coordinate(&dim)?.labels()? {
+                return correlate_text(p, &dim, &text, given.as_ref(), &options, samples);
+            }
             let Some(given) = &given else {
                 return p.correlate(&dim, Sources::All, &options);
             };
@@ -537,18 +617,8 @@ impl PyStep {
                 Labels::Float(held) if given.alone => Sources::One(held[0].into()),
                 _ => Sources::Each(labels),
             };
-            p.correlate(&dim, sources, &options).map_err(|error| {
-                // (dasrust does not know the name of the coordinate)
-                let why = error.to_string();
-                if !why.contains(UNNAMED) {
-                    return error;
-                }
-                let why = why
-                    .trim_start_matches("Coord: ")
-                    .replace(" to use get_next_index, <coordinate> is not.", ".")
-                    .replace(UNNAMED, "its labels");
-                engine::refused(format!("{dim}: {why}"))
-            })
+            p.correlate(&dim, sources, &options)
+                .map_err(|error| on_its_labels(&dim, error))
         }))
     }
 }

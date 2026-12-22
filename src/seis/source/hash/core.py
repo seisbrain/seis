@@ -651,7 +651,8 @@ def focal_mechanisms(
     as emergent. Picks of other phases, without a polarity or undecidable
     are not used, nor are rejected ones (``evaluation_status``). A station
     counts once an event, with its first such pick
-    (`seis.core.select.first_picks()`). Rays come from one of two sources:
+    (`seis.core.select.first_picks()`), which needs no time: HASH reads none.
+    Rays come from one of two sources:
 
     * ``velocity_models`` given: takeoff angles are computed in these 1D
       models (see `takeoff_table()`; cycled through the trials) while

@@ -11,16 +11,20 @@
 //! declustering. The work does not hold the GIL. It is serial except in
 //! ``decluster_nearest_neighbors``. Outputs are floats, ints and Rust
 //! vectors moved into numpy.
+//!
+//! ``event_planes`` takes a dict of the columns of the events, has a check of
+//! its own, ``check_planes_params``, and runs on seis's threads.
 
 use numpy::Ix1;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_catalog::decluster::{self, Clusters, Events, Params as DeclusterParams};
+use seis_catalog::planes::{self, Params as PlanesParams};
 use seis_catalog::{Method, Params, Result};
 
 use crate::common::settings::{apply, choice, dump};
 use crate::common::{
-    self, Addresses, Columns, array_arg, columns, functions, settings, slice, value_error,
+    self, Addresses, Columns, Table, array_arg, columns, functions, settings, slice, value_error,
 };
 
 settings! { Params {
@@ -29,6 +33,10 @@ settings! { Params {
 
 settings! { DeclusterParams {
     tau_min, tau_max, p, xk, radius_factor, fractal_dimension, b_value, threshold,
+} }
+
+settings! { PlanesParams {
+    max_time_difference, min_events, min_planarity, n_samples, seed, confidence_level,
 } }
 
 /// The parameters of each section of ``DEFAULTS``.
@@ -325,9 +333,70 @@ fn decluster_nearest_neighbors<'py>(
     )
 }
 
+fn planes_params(
+    max_distance: f64,
+    params: Option<&Bound<'_, PyDict>>,
+    function: &str,
+) -> PyResult<PlanesParams> {
+    let mut p = PlanesParams::default();
+    apply(&mut p, params, function)?;
+    p.validate(max_distance).map_err(value_error)?;
+    Ok(p)
+}
+
+/// Check the parameters of ``event_planes`` without data: ``TypeError`` for
+/// an unknown name, ``ValueError`` for a bad value.
+#[pyfunction]
+#[pyo3(signature = (max_distance, **params))]
+fn check_planes_params(max_distance: f64, params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    planes_params(max_distance, params, "check_planes_params").map(drop)
+}
+
+/// The plane at each event through those up to ``max_distance`` (m) from it.
+///
+/// ``events`` is a dict of columns (float64): ``time`` (s, read with a
+/// ``max_time_difference`` only), ``latitude``, ``longitude``, ``depth`` (m)
+/// and one standard deviation of the location: the semi-axes ``major_error``
+/// and ``minor_error`` (m) of the epicentre's ellipse, the ``error_azimuth``
+/// (degrees) of the major one, and ``depth_error`` (m). Returns a dict of
+/// ``strike``, ``dip``, ``normal_uncertainty``, ``planarity``, ``n_events``
+/// (int64) and ``plane_fraction``, one value per event.
+#[pyfunction]
+#[pyo3(signature = (events, max_distance, _debug_input_addresses=false, **params))]
+fn event_planes<'py>(
+    events: &Bound<'py, PyDict>,
+    max_distance: f64,
+    _debug_input_addresses: bool,
+    params: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let py = events.py();
+    let p = planes_params(max_distance, params, "event_planes")?;
+    let table = Table::new("events", events);
+    let column = |name| slice(table.f64(name)?, name);
+    let events = planes::Events {
+        time: &column("time")?,
+        latitude: &column("latitude")?,
+        longitude: &column("longitude")?,
+        depth: &column("depth")?,
+        major_error: &column("major_error")?,
+        minor_error: &column("minor_error")?,
+        error_azimuth: &column("error_azimuth")?,
+        depth_error: &column("depth_error")?,
+    };
+    let run = || planes::event_planes(&events, max_distance, &p);
+    let r = common::detach(py, run)?.map_err(value_error)?;
+    let out = columns!(py, r; strike, dip, normal_uncertainty, planarity, n_events, plane_fraction)
+        .into_dict();
+    let mut a = Addresses::new(_debug_input_addresses);
+    table.record(&mut a);
+    a.attach(&out)?;
+    Ok(out)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; completeness_magnitude, b_value, b_positive, check_params, decluster_windows,
         decluster_links, decluster_nearest_neighbors, check_decluster_params);
+    functions!(m; event_planes, check_planes_params);
     let all = dump(m.py(), &Params::default())?;
     all.update(dump(m.py(), &DeclusterParams::default())?.as_mapping())?;
     let defaults = PyDict::new(m.py());
@@ -338,6 +407,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         }
         defaults.set_item(section, values)?;
     }
+    let planes = dump(m.py(), &PlanesParams::default())?;
+    defaults.set_item("event_planes", planes)?;
     m.add("DEFAULTS", defaults)?;
     let methods: Vec<&str> = COMPLETENESS_METHODS.iter().map(|(name, _)| *name).collect();
     m.add("COMPLETENESS_METHODS", methods)?;

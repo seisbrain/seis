@@ -31,3 +31,10 @@ path = "fuzz_targets/decluster.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "planes"
+path = "fuzz_targets/planes.rs"
+test = false
+doc = false
+bench = false

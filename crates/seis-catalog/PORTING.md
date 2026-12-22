@@ -1,6 +1,6 @@
 # Porting notes: seis-catalog
 
-Completeness magnitudes and b-values come first, [declustering](#declustering) after them.
+Completeness magnitudes and b-values come first, then [declustering](#declustering), all written from papers. The [planes of events](#planes-of-events) are ported from a program and come last.
 
 The methods are written from the papers: the b-value of Aki (1965) and Utsu (1966), its form for grouped magnitudes by Tinti and Mulargia (1987), the standard deviation of Shi and Bolt (1982), the completeness magnitudes of Wiemer and Wyss (2000), Cao and Gao (2002) and Woessner and Wiemer (2005), and b-positive by van der Elst (2021). There is no original program. SeismoStats 1.0.1 (AGPL-3.0) is the oracle of `tests/oracle_tests/test_catalog.py`: its results were compared, and its source files were not opened.
 
@@ -67,3 +67,37 @@ Depths are optional: with one missing, the distance is that of the epicentres. E
 ### Performance
 
 The nearest neighbours are found by comparing all pairs, on all threads: 0.05 s for 10,000 events and 5 s for 100,000 on 24 threads (64 s on one), without the reading of the catalog. A bound on the logarithm from the bits of the numbers, about 15 lines more, was ten times as fast with the same result (0.5 s) and is left out as long as nobody waits for it. Each event is a unit of work, so results do not depend on the number of threads. Windows and links look at most at the events of the next 3 years and 10 days, and are serial: 0.6 s each for 100,000 events with the reading.
+
+## Planes of events
+
+`planes.rs` ports `fault_network.py` of hypo_fault_imaging 0.1.1 (Sandro Truttmann, GPL-3.0, https://github.com/sandrotruttmann/hypo_fault_imaging), the program of Truttmann, Diehl and Herwegh (2023, doi:10.1029/2023JB026352): the samples of the locations, the neighbours, the rules for a plane and the 80 % of the samples. The rest of the program (classification, focal mechanisms, stress, plots) isn't ported, and neither are the files of others that it brings along: `spherecluster`, `spherical_stats.py` and the conversion to an auxiliary plane, which were not read.
+
+### Deliberate differences
+
+1. **Kent's distribution** of the normals (from the package `sphere`) is replaced by the main axis of their orientation tensor and by the angle about it that holds `confidence_level` % of them. Its `kappa` and `beta` are cut to whole numbers there, and set to -999 and then to the largest in the catalog where the fit fails. Mean normals agree within the scatter of the samples.
+2. **`min_events`** is 8 by default instead of 5; [the about page](../../docs/about/catalog.qmd) has the numbers.
+3. **Rounding.** The program rounds the mean location error to whole metres before it is squared for the smallest middle eigenvalue, and strike and dip to whole degrees. seis rounds nothing.
+4. **Times.** The program writes origin times with `%H:%H:%S`, so the minutes are lost, and compares differences cut to whole hours. seis takes seconds.
+5. **The resultant length** `R/N`, which the program divides by all samples, also those without a plane, isn't given. `plane_fraction` and `normal_uncertainty` tell the two apart.
+6. **Coordinates** are Earth-centred, on WGS84, where the program takes metres east, north and down of a flat Earth. `errors_have_their_directions` and `a_plane_without_errors` check them.
+7. **Location errors** are an ellipse in any direction for the epicentre. The program's are along the axes.
+8. **A mean location error below a millimetre** counts as one, so that events on an exact line are not a plane by rounding errors.
+
+### Random numbers and memory
+
+Sample `s` of the seed has a stream of its own (`Rng::for_stream(seed, s)`), drawn in the order of the events, and every result has a place of its own, so results don't depend on the number of threads. They depend on the order of the events and on which are given, by as much as on the seed.
+
+The planes of all samples are kept for the mean and the cone: 32 bytes each, up to 336 MB. A larger catalog is done in blocks of events. Every block moves all events again in the same way, which costs little beside the search. The table below has the memory of whole runs, which also holds Python (150 MB) and what the threads work with.
+
+### Performance
+
+`PointGrid::within` of `seis-core` visits the events within a distance without putting them in order, in the 27 cells around one.
+
+Measured through Python with 1000 samples, on a machine that had other work:
+
+| Events | Within reach of each | Threads | Time | Peak memory of the process |
+|---|---|---|---|---|
+| 314 (St. Léonard) | 17 | 1 | 0.4 s (the original: 83 s) | |
+| 10,000 | 9 | 1 | 10 s | 494 MB |
+| 10,000 | 9 | 8 | 1.8 s | 661 MB |
+| 100,000 | 82 | 8 | 53 s | 846 MB |

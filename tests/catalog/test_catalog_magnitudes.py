@@ -170,7 +170,9 @@ def test_obspy_catalogs():
             obspy_event(hour=4),
         ]
     )
-    with pytest.warns(EventSkippedWarning, match="left out events without a magnitude"):
+    with pytest.warns(
+        EventSkippedWarning, match=r"event\(s\) without a magnitude left out: "
+    ):
         fit = catalog.b_value(cat, 1.0)
     arrays = catalog.b_value_arrays([1.0, 1.5, 1.2, 2.0], 1.0)
     assert fit == arrays and isinstance(fit["n_events"], int)
@@ -314,8 +316,8 @@ def test_defaults():
     m = sample(np.random.default_rng(8), 1000)
     given = {name: dict(section) for name, section in catalog.DEFAULTS.items()}
     methods = catalog.COMPLETENESS_METHODS
-    declustering = {"decluster_links", "decluster_nearest_neighbors"}
-    assert set(given) == {"b_value", "b_positive", *methods, *declustering}
+    others = {"decluster_links", "decluster_nearest_neighbors", "event_planes"}
+    assert set(given) == {"b_value", "b_positive", *methods, *others}
     assert given["maximum_curvature"]["correction"] == 0.2
     assert given["goodness_of_fit"]["min_goodness"] == 95.0
     assert given["b_positive"].pop("min_difference") is None

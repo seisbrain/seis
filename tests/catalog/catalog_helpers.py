@@ -1,6 +1,6 @@
-"""Helpers of the ``seis.catalog`` tests: catalogs of known b-value and
-known sequences, and the reference implementations SeismoStats, CLUSTER2000
-and bruces."""
+"""Helpers of the ``seis.catalog`` tests: catalogs of known b-value, known
+sequences and known faults, and the reference implementations SeismoStats,
+CLUSTER2000, bruces and hypo_fault_imaging."""
 
 from __future__ import annotations
 
@@ -20,6 +20,9 @@ SEISMOSTATS_VARIABLE = "SEIS_SEISMOSTATS_PYTHON"
 #: The variable that names the Python of an environment with bruces 0.5.0 and
 #: scikit-learn.
 BRUCES_VARIABLE = "SEIS_BRUCES_PYTHON"
+#: The variable that names the Python of an environment for hypo_fault_imaging
+#: 0.1.1, whose release is unpacked in the environment's folder.
+FAULT_IMAGING_VARIABLE = "SEIS_FAULT_IMAGING_PYTHON"
 
 LN10 = np.log(10.0)
 
@@ -94,6 +97,50 @@ def sequences(seed: int, n_mainshocks: int = 600, days: float = 3000.0):
         }
     )
     return events, rank[rows["of"].to_numpy()]
+
+
+def normal(strike, dip) -> np.ndarray:
+    """The upward normals (north, east, up) of planes, shape ``(n, 3)``."""
+    strike, dip = np.radians(strike), np.radians(dip)
+    level = [-np.sin(dip) * np.sin(strike), np.sin(dip) * np.cos(strike)]
+    return np.stack([*level, np.broadcast_to(np.cos(dip), strike.shape)], axis=-1)
+
+
+def angle(one, other) -> np.ndarray:
+    """The angles (degrees) between planes given by their unit normals."""
+    away = np.linalg.norm(np.cross(one, other), axis=-1)
+    return np.degrees(np.arctan2(away, np.abs(np.sum(one * other, axis=-1))))
+
+
+def on_fault(rng, n: int, strike: float, dip: float, half: float) -> np.ndarray:
+    """``n`` random points (north, east, up, in m) of a fault, up to ``half``
+    from its middle along the strike and the dip."""
+    s, d = np.radians(strike), np.radians(dip)
+    along = np.array([np.cos(s), np.sin(s), 0.0])
+    down = np.array([-np.sin(s) * np.cos(d), np.cos(s) * np.cos(d), -np.sin(d)])
+    a, b = rng.uniform(-half, half, (2, n, 1))
+    return a * along + b * down
+
+
+def located(offsets, latitude=46.0, longitude=7.4, depth=5000.0, **columns):
+    """An event table with a row for each of ``offsets`` (north, east, up, in
+    m) from a place, a second apart. Lengths are those of WGS84."""
+    north, east, up = np.transpose(offsets)
+    sin, cos = np.sin(np.radians(latitude)), np.cos(np.radians(latitude))
+    w = 1 - 0.00669437999014 * sin**2
+    meridian = 6378137.0 * (1 - 0.00669437999014) / w**1.5 - depth
+    parallel = (6378137.0 / np.sqrt(w) - depth) * cos
+    n = len(north)
+    return pd.DataFrame(
+        {
+            "event_id": [f"event {i}" for i in range(n)],
+            "time": pd.Timestamp("2024-01-01") + pd.to_timedelta(np.arange(n), "s"),
+            "latitude": latitude + np.degrees(north / meridian),
+            "longitude": longitude + np.degrees(east / parallel),
+            "depth": depth - up,
+            **columns,
+        }
+    )
 
 
 def have_python(variable: str) -> bool:
@@ -223,3 +270,44 @@ def bruces(events: pd.DataFrame, fractal_dimension: float, b_value: float) -> di
         "b_value": b_value,
     }
     return _run_elsewhere(BRUCES_VARIABLE, _BRUCES, given)
+
+
+def fault_imaging_release() -> Path:
+    """The folder of the release of hypo_fault_imaging."""
+    python = Path(os.environ[FAULT_IMAGING_VARIABLE])
+    return python.parents[1] / "hypo_fault_imaging-0.1.1"
+
+
+_FAULT_IMAGING = """
+import contextlib, io, json, os, sys, tempfile
+sys.tracebacklimit = 0
+os.environ["OMP_NUM_THREADS"] = "1"  # (scikit-learn is 200 times slower with many)
+given = json.load(sys.stdin)
+sys.path.insert(0, given.pop("source"))
+import numba, numpy as np, pandas as pd
+import fault_network
+
+@numba.njit
+def seed():
+    np.random.seed(1)
+
+seed()
+with tempfile.TemporaryDirectory() as folder:
+    name = os.path.join(folder, "events.csv")
+    pd.DataFrame(given.pop("events")).to_csv(name, sep=";", index=False)
+    with contextlib.redirect_stdout(io.StringIO()):
+        _, table, *_ = fault_network.faultnetwork3D(
+            {"hypo_file": name, "hypo_sep": ";", "mag_type": "ML", **given})
+columns = table[["nor_x_mean", "nor_y_mean", "nor_z_mean", "nr_fits"]]
+print(json.dumps(columns.to_numpy(float).tolist()))
+"""
+
+
+def fault_imaging(events: pd.DataFrame, **parameters) -> tuple[np.ndarray, np.ndarray]:
+    """The mean normals (north, east, up; NaN without a plane) and the parts of
+    the samples with a plane of ``events``, which have the columns of the
+    release's catalogs."""
+    source = str(fault_imaging_release() / "src")
+    given = {"events": events.to_dict("list"), "source": source, **parameters}
+    result = np.array(_run_elsewhere(FAULT_IMAGING_VARIABLE, _FAULT_IMAGING, given))
+    return result[:, [1, 0, 2]], np.nan_to_num(result[:, 3])

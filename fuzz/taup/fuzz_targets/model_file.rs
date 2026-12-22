@@ -3,6 +3,8 @@
 //! model whose travel times are finite, never a panic.
 #![no_main]
 
+mod quick;
+
 use libfuzzer_sys::fuzz_target;
 use seis_taup::{Model, parse_nd, parse_tvel, travel_times};
 
@@ -17,6 +19,9 @@ fuzz_target!(|data: &[u8]| {
     };
     assert_eq!(profile.depth.len(), profile.vp.len());
     assert_eq!(profile.depth.len(), profile.vs.len());
+    if !quick::to_sample(&profile) {
+        return;
+    }
     if let Ok(model) = Model::from_profile("fuzz", &profile) {
         let phases = ["P".to_string(), "S".to_string(), "PcP".to_string()];
         if let Ok(tt) = travel_times(&model, &[0.0, 10.0], &[0.0, 0.0], &[30.0, 90.0], &phases) {

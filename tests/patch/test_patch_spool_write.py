@@ -353,6 +353,23 @@ class TestInsideTheArchive:
             with pytest.raises(ValueError, match="opened from"):
                 spool.write(folder, "MSEED")
 
+    def test_a_link_and_two_dots(self, archive):
+        """``link/../archive`` is the archive beside the link, as the index
+        takes it, and what is refused is within that one."""
+        elsewhere = archive.parent / "elsewhere"
+        (elsewhere / "sub").mkdir(parents=True)
+        link = archive.parent / "link"
+        try:
+            link.symlink_to(elsewhere / "sub", target_is_directory=True)
+        except OSError:
+            pytest.skip("no links can be made here")
+        write([trace("C")], elsewhere / "archive")
+        spool = seis.spool(os.path.join(link, "..", "archive"))
+        assert len(spool) == 3
+        with pytest.raises(ValueError, match="opened from"):
+            spool.write(archive / "new", "MSEED")
+        spool.write(elsewhere / "archive" / "new", "MSEED")
+
     def test_refused_before_the_patches_are_read(self, archive):
         def name(patch):
             raise AssertionError("asked for a name")

@@ -2,6 +2,10 @@
 # only the agent instructions (AGENTS.md); release.yaml calls it before
 # publishing, so a release ships the wheels tested here.
 #
+# Until the first release a pull request runs only lint, coverage (Python) and
+# rust. The rest runs on main, where a new push cancels the run before it, and
+# before a release. For all of it on a branch: gh workflow run test --ref BRANCH
+#
 # - lint: ruff, ty, rustfmt, clippy, and a check that the fuzz targets compile.
 # - coverage: Python and Rust line coverage with floors.
 #   The coverage of seis-qseis and seis-hspec96 is in slow_tests.yaml; the
@@ -140,6 +144,7 @@ jobs:
 
   coverage-rust:
     name: coverage (Rust)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -173,6 +178,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   sdist:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -208,6 +214,7 @@ jobs:
 
   build:
     name: build ${{ matrix.platform }}
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:

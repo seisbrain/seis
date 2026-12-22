@@ -163,8 +163,8 @@ Each item gives the original location, the reason, and the test that shows it. `
     - Tests: `angles::tests::split_round_trip`; `tests/nonlinloc/test_nonlinloc_grid.py::test_null_angles_are_nan`, `tests/oracle_tests/test_nonlinloc.py::test_grid_files_round_trip`.
 3. **Per-station errors.**
    - Original: Grid2Time main loop (a failing source is reported and skipped).
-   - Reason: a station outside the model grid, or with non-finite coordinates, fails alone with a typed error; the other stations' grids are returned.
-   - Test: `grid2time::tests::errors`.
+   - Reason: a station outside the model grid, or with non-finite coordinates, fails alone with a typed error; the other stations' grids are returned. A station on the grid's edge is inside, as in the original (`IsPointInsideGrid`); one within 1e-9 cells beyond it is there by roundoff, as when metres become km, and is put on the edge (the original refuses it).
+   - Tests: `grid2time::tests::errors`, `::stations_on_the_edge`.
 4. **2D default mode.**
    - Original: `GTMODE` has no default.
    - Reason: `TimeGridOptions::default()` uses `GRID2D`, since Vel2Grid models here are 1D.

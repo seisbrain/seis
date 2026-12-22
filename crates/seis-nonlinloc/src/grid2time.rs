@@ -8,6 +8,7 @@ use crate::GridGeometry;
 use crate::angles::{AngleGrid, angles_from_times};
 use crate::error::{NllError, Result};
 use crate::grid::{GridValues, TravelTimeGrid, check_alloc};
+use crate::interp::locate_cell;
 use crate::{Projection, Solver};
 use seis_core::units::in_m;
 
@@ -286,15 +287,19 @@ fn station_grid(
         TimeGridMode::Grid2D => [geometry.origin[0], geometry.origin[1], sta.z],
         TimeGridMode::Grid3D => sta.position(),
     };
-    if !geometry.contains(src) {
+    // The edge is inside, also where the conversion to km has moved the
+    // station a rounding error beyond it.
+    if locate_cell(geometry, src).is_none() {
         return Err(NllError::OutsideGrid(format!(
             "source {} at {:?} m is not inside the model grid",
             sta.label,
             src.map(in_m)
         )));
     }
-    let igrid: [f64; 3] =
-        std::array::from_fn(|a| (src[a] - geometry.origin[a]) / geometry.spacing[a]);
+    let igrid: [f64; 3] = std::array::from_fn(|a| {
+        let last = (geometry.shape[a] - 1) as f64;
+        ((src[a] - geometry.origin[a]) / geometry.spacing[a]).clamp(0.0, last)
+    });
     let two_d = opts.mode == TimeGridMode::Grid2D;
     let (times, geom) = if two_d {
         // the station's plane x = 0 (the source is on it)
@@ -332,6 +337,7 @@ fn station_grid(
 mod tests {
     use super::*;
     use crate::velocity::{Layer, ModelGridType, WaveType, vel2grid};
+    use approx::assert_abs_diff_eq;
     use seis_testsupport::on_threads;
 
     fn model2d() -> (Array3<f64>, GridGeometry) {
@@ -501,6 +507,51 @@ mod tests {
         assert!(grid2time(flat.view(), &gf, "P", sta, &opts2).is_err());
         let gbig = GridGeometry::new([2, 1 << 14, 1 << 14], [0.0; 3], [0.5; 3]).unwrap();
         assert!(grid2time(m.view(), &gbig, "P", sta, &opts2).is_err());
+    }
+
+    /// A station on the grid's last plane in metres is inside, whether the
+    /// rounding to km puts it on, before or beyond that plane.
+    #[test]
+    fn stations_on_the_edge() {
+        // nodes along z, their first depth and spacing (m)
+        let grids = [
+            (12, -1.0, 1.0),
+            (44, -3000.0, 100.0),
+            (4, -1000.0, 100.0),
+            (12, -1000.0, 1000.0),
+        ];
+        let mut beyond = 0;
+        for (nz, top, step) in grids {
+            let (origin, d) = ([0.0, 0.0, top / 1000.0], step / 1000.0);
+            let z = (top + (nz - 1) as f64 * step) / 1000.0;
+            for mode in [TimeGridMode::Grid2D, TimeGridMode::Grid3D] {
+                let shape = [2 + usize::from(mode == TimeGridMode::Grid3D), 3, nz];
+                let g = GridGeometry::new(shape, origin, [d; 3]).unwrap();
+                beyond += usize::from(!g.contains([0.0, 0.0, z]));
+                let model = Array3::from_elem(shape, 0.5 * d);
+                let stations = [z, z + 1e-6 * d].map(|z| Station {
+                    label: "S".into(),
+                    x: 0.0,
+                    y: 0.0,
+                    z,
+                });
+                for solver in [Solver::FastMarching, Solver::PodvinLecomte] {
+                    let opts = TimeGridOptions {
+                        mode,
+                        solver,
+                        ..Default::default()
+                    };
+                    let out = grid2time(model.view(), &g, "P", &stations, &opts).unwrap();
+                    let times = &out[0].as_ref().unwrap().times;
+                    for k in 0..nz {
+                        let exact = 0.5 * d * (nz - 1 - k) as f64;
+                        assert_abs_diff_eq!(f64::from(times[[0, 0, k]]), exact, epsilon = 1e-6);
+                    }
+                    assert!(matches!(out[1], Err(NllError::OutsideGrid(_))));
+                }
+            }
+        }
+        assert_eq!(beyond, 4);
     }
 
     /// A model in Fortran (or any non-standard) layout gives the same

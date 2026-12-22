@@ -44,7 +44,8 @@ permissions:
 # and sharing release.yaml's group would cancel the caller.
 concurrency:
   group: test-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  # On main a run is let to its end; of those that wait, the newest is kept.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Explicit bash runs with -o pipefail, so `cmd | tee` fails when cmd fails.
 defaults:

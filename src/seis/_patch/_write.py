@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from string import Formatter
 
 import numpy as np
@@ -110,12 +110,33 @@ def _apart(names: Iterator[str], extension: str) -> Iterator[str]:
         yield out
 
 
+def outside(root, places) -> None:
+    """Refuse to write to any of these files or folders that lies in the
+    directory `root` a spool was opened from (None: from none)."""
+    if root is None or not os.path.isdir(root):
+        return
+    seen: set[Path] = set()
+    for place in places:
+        # (as it is written too: the index follows a link out of the root)
+        ways = (Path(os.path.abspath(place)), Path(os.path.realpath(place)))
+        above = {p for way in ways for p in (way, *way.parents)} - seen
+        seen |= above
+        # (the same folder, not the same text: some systems take either case)
+        if any(p.exists() and p.samefile(root) for p in above):
+            raise ValueError(
+                f"path: {os.fspath(place)} is in {os.fspath(root)}, the directory that "
+                "the spool was opened from, whose next update would read the new files "
+                "as recordings of it; write to a folder outside it"
+            )
+
+
 def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
     """Each patch to a file of its own (`seis.Spool.write()`)."""
     from seis.core import _warn  # (it imports pandas)
     from seis.core._progress import Progress
     from seis.warnings import PatchSkippedWarning
 
+    outside(spool._raw.root, [folder])
     extension = writer.extension
     if not (name is None or isinstance(name, str) or callable(name)):
         raise TypeError(f"name: {name!r} is neither a format nor a function")
@@ -144,7 +165,9 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
             f"{len(there)} of the {len(paths)} files are there, the first "
             f"{there[0]}; nothing is written over them: give another folder or name"
         )
-    for path in {os.path.dirname(path) for path in paths} | {folder}:
+    into = {os.path.dirname(path) for path in paths} | {folder}
+    outside(spool._raw.root, sorted(into))
+    for path in into:
         os.makedirs(path, exist_ok=True)
     paths = iter(paths)
     jobs = [(k, [next(paths) for _ in range(n)]) for k, n in files]

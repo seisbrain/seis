@@ -41,6 +41,7 @@ SMALL = {
     "isola": (2, {"N_STATIONS": 3, "SAMPLES": 256}),
     "source": (2, {}),
     "taup": (1, {"DEPTHS": 2}),
+    "surface": (3, {"MODES": 2}),
 }
 
 #: The programs whose original is always installed.
@@ -92,6 +93,7 @@ def test_seis_side(monkeypatch, cache, name, case):
         "growclust",
         "hypodd",
         "isola",
+        "surface",
     )
     check_rows(got, reps=2, scopes=("call", "engine") if engine else ("call",))
 
@@ -274,6 +276,7 @@ def write_programs(folder: Path, *names: str) -> Path:
         ("growclust", ["growclust"]),
         ("hypodd", ["ph2dt", "hypoDD"]),
         ("isola", ["isola_nocova"]),
+        ("surface", ["srfdis96", "srfdrr96"]),
         ("real", ["REAL"]),
     ],
 )

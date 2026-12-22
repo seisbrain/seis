@@ -96,6 +96,7 @@ mod real;
 mod response;
 mod source;
 mod stationxml;
+mod surface;
 mod taup;
 mod waveform;
 mod xcorr;
@@ -141,6 +142,7 @@ fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_submodule(m, "response", response::register)?;
     add_submodule(m, "source", source::register)?;
     add_submodule(m, "stationxml", stationxml::register)?;
+    add_submodule(m, "surface", surface::register)?;
     add_submodule(m, "taup", taup::register)?;
     add_submodule(m, "waveform", waveform::register)?;
     add_submodule(m, "xcorr", xcorr::register)?;

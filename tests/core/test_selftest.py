@@ -44,6 +44,7 @@ REQUIRED = {
     "polarity",
     "SeisBench conversions",
     "TauP travel times",
+    "surface-wave dispersion",
     "Octo association",
     "REAL association",
     "Hypoinverse location",

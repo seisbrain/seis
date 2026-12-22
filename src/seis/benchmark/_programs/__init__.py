@@ -35,4 +35,5 @@ PROGRAMS = (
     "isola",
     "source",
     "taup",
+    "surface",
 )

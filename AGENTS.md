@@ -16,6 +16,7 @@ The public namespaces, by task:
 | `seis.associate` | phase association: `seis.associate.octo`, `seis.associate.real` |
 | `seis.locate` | location and relocation: `seis.locate.hypoinverse`, `.nonlinloc`, `.growclust`, `.hypodd`, and the differential times they share |
 | `seis.source` | source parameters and magnitudes; `seis.source.hash` for focal mechanisms, `seis.source.isola` for moment tensors |
+| `seis.surface` | surface waves in layered models: phase and group velocities of the modes of Rayleigh and Love waves, and their partial derivatives |
 | `seis.greens` | Green's-function stores and synthetic seismograms: `seis.greens.wholespace`, and for layered models `seis.greens.qseis` and `seis.greens.hspec96` |
 | `seis.core` | the tables, models, grids and projections users share between tasks; plumbing is private (`_name`) |
 | `seis.examples` | every example and synthetic dataset |
@@ -49,6 +50,7 @@ The programs:
 | TauP (port of ObsPy's `obspy.taup`) | `crates/seis-taup` | `seis.taup` | not vendored: ObsPy 1.5.2 (LGPL-3.0), run from Python as the oracle; TauP Java 2.x (LGPL-3.0) through `SEIS_TAUP_JAR` for the oracle tests |
 | Green's-function stores and the whole-space engine | `crates/seis-greens` | `seis.greens` | none: closed form (Aki and Richards, 2002) |
 | QSEIS 2006a (Pyrocko's `fomosto-qseis`, 48f2b6b) | `crates/seis-qseis` | `seis.greens.qseis` | `vendor/qseis` (Fortran 77, GPL-3), without its Numerical Recipes routines: `scripts/build_reference.sh` downloads them, and they are never ported or redistributed |
+| Surface-wave dispersion (srfdis96, srfdrr96 and srfdrl96 of Computer Programs in Seismology 3.30) | `crates/seis-surface` | `seis.surface` | `vendor/cps` (Fortran, MIT); disba 0.7.0 (BSD-3-Clause), PyPI `disba==0.7.0` installed locally for tests |
 | hspec96 (Computer Programs in Seismology 3.30) | `crates/seis-hspec96` | `seis.greens.hspec96` | `vendor/cps` (Fortran, MIT) |
 
 ## Layout
@@ -168,6 +170,7 @@ Setup that a reader needs to run the next visible block (example data, files) go
 | `seis.io` | `import seis.io as sio` |
 | `seis.taup` | `from seis import taup` |
 | `seis.source` | `from seis import source` |
+| `seis.surface` | `from seis import surface` |
 | `seis.greens` | `from seis import greens` |
 | `seis.pick.seisbench` | `from seis.pick import seisbench` |
 | `seis.citations` | `from seis import citations` |
@@ -208,7 +211,7 @@ SEIS_ROOT=/home/derrick/Gits/aseis                      # the local main checkou
 export SEIS_BIN_DIR=$SEIS_ROOT/build/reference/seis/bin  # reference binaries
 export SEIS_HYPODD_GOLDEN_DIR=$SEIS_ROOT/build/reference/golden/hypodd  # example pins, never committed
 uv venv --python 3.14 .venv && VIRTUAL_ENV=$PWD/.venv uv pip install -e . pytest pytest-cov hypothesis
-VIRTUAL_ENV=$PWD/.venv uv pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six   # the PyPI oracles (SourceSpec 1.8 imports six without requiring it)
+VIRTUAL_ENV=$PWD/.venv uv pip install pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six disba==0.7.0   # the PyPI oracles (SourceSpec 1.8 imports six without requiring it)
 VIRTUAL_ENV=$PWD/.venv uv pip install --group obsplus       # optional: the tests of obsplus's catalogs and tables
 VIRTUAL_ENV=$PWD/.venv uv pip install --group dascore       # optional: the comparisons of seis.Patch with DASCore
 cargo test -p seis-<prog>
@@ -228,7 +231,7 @@ Optional test switches: `SEIS_GOLDEN_EXACT=1` asserts exact golden digests (Linu
 
 Every on/off switch (`SEIS_ORACLE`, `SEIS_SLOW_TESTS`, `SEIS_GOLDEN_EXACT`, `SEIS_GOLDEN_PRINT`, ...) follows one rule, in Rust (`seis_core::env::flag`) and Python (`tests/shared.py::env_flag`): off when unset, empty, `0`, `false`, `no` or `off`; on for `1`, `true`, `yes` or `on` (case-insensitive); any other value fails the run. Read switches only through these helpers.
 
-The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it: a reference binary not in `SEIS_BIN_DIR`, the HypoDD examples (`SEIS_HYPODD_EXAMPLES`, else those of the HypoDD build next to `SEIS_BIN_DIR`), REAL's demo picks (`SEIS_REAL_DEMO_DIR`, else `real-demo` of the reference build next to `SEIS_BIN_DIR`, fetched by `scripts/build_reference.sh`), or `pyocto==0.2.2`, `filterpicker==1.1.0`, `sourcespec==1.8` with `six` (which SourceSpec 1.8 imports without requiring it), or `seisbench==0.13.0` (with torch, for `seis.pick.seisbench`) not installed, or TauP Java (a TauP 2.x jar in `SEIS_TAUP_JAR`, and Java) or SeisDvv.jl (a Julia project in `SEIS_SEISDVV_PROJECT`, and Julia) missing. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `SEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
+The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it: a reference binary not in `SEIS_BIN_DIR`, the HypoDD examples (`SEIS_HYPODD_EXAMPLES`, else those of the HypoDD build next to `SEIS_BIN_DIR`), REAL's demo picks (`SEIS_REAL_DEMO_DIR`, else `real-demo` of the reference build next to `SEIS_BIN_DIR`, fetched by `scripts/build_reference.sh`), or `pyocto==0.2.2`, `filterpicker==1.1.0`, `sourcespec==1.8` with `six` (which SourceSpec 1.8 imports without requiring it), `disba==0.7.0`, or `seisbench==0.13.0` (with torch, for `seis.pick.seisbench`) not installed, or TauP Java (a TauP 2.x jar in `SEIS_TAUP_JAR`, and Java) or SeisDvv.jl (a Julia project in `SEIS_SEISDVV_PROJECT`, and Julia) missing. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `SEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
 
 Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no fixed CPU-time bounds (compare best-of-N ratios), skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere, and never rely on hypothesis's example sequence for statistics (hypothesis mixes in constants from local modules).
 

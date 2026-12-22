@@ -1,0 +1,98 @@
+---
+title: "About surface waves"
+---
+
+Background on `seis.surface`; to use it, see [Surface waves](../user-guide/surface.qmd).
+
+## Based on
+
+`srfdis96`, `srfdrr96` and `srfdrl96` of Computer Programs in Seismology by Robert B. Herrmann [@herrmann2013cps], version 3.30, from the MIT-licensed copy at <https://github.com/rbherrmann/ComputerProgramsSeismology>. These are the programs that `surf96` runs to predict dispersion curves and their derivatives.
+
+`seis.surface` is a port in part only. The Rust crate `seis-surface` translates the equations of the waves in a layer from the Fortran. It finds the modes and differentiates them by published methods, not as the originals do:
+
+| Part | Source |
+|---|---|
+| Rayleigh waves in a layer, in water and in the half-space | Dunkin's compound matrices [@dunkin1965], from `srfdis96` |
+| Love waves in a layer | Haskell's matrices [@haskell1953], from `srfdis96` |
+| a spherical earth | flattened layers [@schwab1972; @biswas1972], from the three programs |
+| which velocities are modes, and their numbers | Wittrick and Williams's count [@wittrick1971], written for seis |
+| the derivatives of the phase velocity | the period equation differentiated [@novotny1970; @cercato2007], written for seis |
+| the group velocity and its derivatives | the same, along the dispersion curve; Rodi and others give the relation [@rodi1975] |
+
+: What comes from where {tbl-colwidths="[40,60]"}
+
+`nevill`, the routine with which `srfdis96` refines a root, doesn't say where it is from. It isn't ported; Brent's method takes its place.
+
+## Method
+
+At a mode, waves that die out downward in the half-space leave the surface free of traction (or match the water above it). A row vector carried up through the layers tells how far a trial velocity is from that, and a mode is a velocity at which it vanishes.
+
+The originals look for modes by raising the velocity in steps until the vector changes its sign. seis counts. If no layer is as thick as half a vertical wavelength of its S waves, the number of modes slower than a velocity is the number of negative eigenvalues of small stiffness matrices, one per interface, and thicker layers are cut until that holds [@wittrick1971]. Mode $n$ is where the count passes $n$. Halving finds an interval with that mode alone, and Brent's method finds the root in it.
+
+The period equation $F(c, \omega, p) = 0$ holds as a property $p$ of a layer changes, so $\partial c/\partial p = -F_p/F_c$, and the group velocity is $U = c/(1 - (\omega/c)\,dc/d\omega)$ with $dc/d\omega = -F_\omega/F_c$. The derivatives are exact: each number is carried through the matrices together with its derivatives.
+
+A mode must be slower than the S waves of the half-space. A faster wave loses energy downward and is no mode, so its velocity is NaN.
+
+## Differences from the originals
+
+**Modes the original misses.** `srfdis96` raises the velocity in steps, of 5 m/s in `surf96`, until the period equation changes its sign. Two modes within one step change it twice, and it misses both. The modes above them then come out under the wrong numbers.
+
+Take Love waves in a crust with two slow layers alike (S velocities of 2.8 km/s at 4 to 8 km and at 20 to 24 km). At a period of 0.5 s each layer guides a mode, and the two are less than 5 m/s apart, so `srfdis96` steps over both. It starts the search at each period from the velocity at the period before, so it stays on the wrong mode for the rest of the curve:
+
+| Love waves at 6 s | mode 0 | mode 1 | mode 2 |
+| --- | --- | --- | --- |
+| seis | 3351.5 m/s | 3733.2 m/s | 4396.0 m/s |
+| `srfdis96`, curve from 0.5 s, steps of 5 m/s | 4396.0 m/s | none | none |
+| `srfdis96`, the same with steps of 0.2 m/s | 3351.5 m/s | 3733.2 m/s | 4396.0 m/s |
+
+A finite-element model of the same layers, which shares no code with seis, has one mode below each of seis's three. The original also misses a mode that is within a step of the half-space's S velocity, as a mode is near its longest period.
+
+**Everything else**, with a test for each, is in the crate's `PORTING.md`. The main points:
+
+- **Periods stand alone.** `srfdis96` ends a mode at the first period without a root and gives nothing for the later ones. seis treats each period by itself, in any order.
+- **Fast layers over a slower half-space.** `srfdis96` also searches above the half-space's S velocity and can return a leaking wave as a mode.
+- **Thickness on a sphere.** A thicker layer moves the layers below it down, which changes how they flatten. The derivatives to the thickness count that; the originals' leave it out.
+- **Precision.** The originals write single precision. They average the group velocity over two periods 1 % apart, and take its derivatives from the difference between those periods. seis works in double precision and computes both at the period itself.
+- **Limits.** Not 200 layers and 512 periods; a period is refused when the model is more than 10,000 half wavelengths thick.
+
+## Validation
+
+**Against theory.** The Rayleigh wave of a half-space, Love waves of a layer over a half-space and Rayleigh waves of an ocean over a half-space match their closed equations to 1e-10 or better. Every derivative matches differences of the velocities to 1e-6, for both waves, flat and spherical.
+
+**The number of modes**, on which everything else rests, is checked with random models: up to 8 layers of 1 m to 200 km in any order, S velocities from 5 m/s to 5 km/s, some under water, at periods from 0.01 to 100 s. It agrees with the sign changes of the period equation in a fine scan, and with a finite-element model of the same layers, for all of 20,000 random models each. (The finite elements cover S velocities from 50 m/s and periods from 0.03 s.)
+
+**Against the originals and disba.** Four models (a crust, one with a slow layer, an ocean, soft sediments), three modes, flat and spherical:
+
+| | Agreement |
+|---|---|
+| phase velocity, `srfdis96` and disba 0.7.0 | 1.3e-6; both stop refining a root at 1e-6 |
+| its derivatives, `srfdrr96` and `srfdrl96` | 3.7e-4 of the largest in the model, most below 1e-4 |
+| group velocity, `srfdrr96` and `srfdrl96` | 1.5e-4, most below 1e-5 |
+| its derivatives | 9e-3 of the largest; the originals take a difference over 1 % in period, and at a few periods two runs of them differ by more |
+
+Periods within 3 % of a mode's longest are left out, because `srfdis96` can miss the mode there.
+
+## Speed
+
+Rayleigh waves, 5 modes at 50 periods, on one thread and with every core of a 24-thread machine:
+
+| | seis, one thread | seis, 24 threads | original |
+|---|---|---|---|
+| phase and group velocities, 5 layers | 0.9 ms | 0.2 ms | 1.6 ms (phase only) |
+| phase and group velocities, 50 layers | 5.6 ms | 0.7 ms | 7.7 ms (phase only) |
+| with derivatives, 5 layers | 1.6 ms | 0.3 ms | 3.5 ms |
+| with derivatives, 50 layers | 13 ms | 1.4 ms | 17 ms |
+
+The original's times include starting its processes and reading and writing its files, about 0.7 ms each. `seis benchmark --program surface` repeats the comparison.
+
+## Limits
+
+- The model is elastic. Attenuation changes velocities a little with the period (the originals ignore it too).
+- Layers are isotropic and constant. Velocities that change with depth are cut into thin layers.
+- Water can only be on top.
+- On a sphere each layer is flattened as one, which is coarse for a thick layer. In a crust over a uniform upper mantle, a mantle cut into layers of 50 km gives phase velocities good to 0.04 %, of 100 km to 0.15 %, and one layer of 400 km to 1.5 %.
+- Where the group velocity of a mode is negative, which is rare, the mode has more than one phase velocity at that period. seis returns one of them.
+
+## Licence
+
+Computer Programs in Seismology is under the MIT licence; the notice is in `crates/seis-surface/LICENSE-CPS`. The crate, as the rest of seis, is GPL-3.0-only.

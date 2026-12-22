@@ -1590,6 +1590,7 @@ dependencies = [
  "seis-response",
  "seis-source",
  "seis-stationxml",
+ "seis-surface",
  "seis-taup",
  "seis-waveform",
  "seis-xcorr",
@@ -1678,6 +1679,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "seis-surface"
+version = "0.0.1"
+dependencies = [
+ "approx",
+ "proptest",
+ "rayon",
+ "seis-check",
+ "seis-core",
+ "seis-testsupport",
+]
+
+[[package]]
 name = "seis-taup"
 version = "0.0.1"
 dependencies = [
@@ -1685,6 +1698,7 @@ dependencies = [
  "dasrust-core",
  "proptest",
  "rayon",
+ "seis-core",
  "thiserror",
 ]
 

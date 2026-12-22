@@ -23,6 +23,7 @@ members = [
   "crates/seis-response",
   "crates/seis-source",
   "crates/seis-stationxml",
+  "crates/seis-surface",
   "crates/seis-taup",
   "crates/seis-testsupport",
   "crates/seis-waveform",

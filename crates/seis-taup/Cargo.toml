@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 rayon.workspace = true
+seis-core = { path = "../seis-core" }
 dasrust-core.workspace = true
 thiserror.workspace = true
 

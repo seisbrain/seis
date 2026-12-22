@@ -25,6 +25,8 @@ namespaces, by task (with the alias the documentation imports them as):
   (``hdd``), and the differential times they share.
 - `seis.source` (``source``): source parameters and magnitudes;
   `seis.source.hash` (``hash``) for focal mechanisms.
+- `seis.surface` (``surface``): dispersion of surface waves in layered
+  models, and its partial derivatives.
 - `seis.core`: event and station tables, velocity models, grids and
   projections shared by every task.
 - `seis.greens` (``greens``): Green's-function stores and synthetic
@@ -70,6 +72,7 @@ __getattr__, __dir__ = _lazy.attributes(
         "locate",
         "pick",
         "source",
+        "surface",
         "taup",
         "test",
         "warnings",

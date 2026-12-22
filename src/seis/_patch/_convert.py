@@ -8,6 +8,7 @@ from fractions import Fraction
 
 import numpy as np
 
+from seis._optional import import_obspy
 from seis._patch._coords import Coord, _of_grid, get_coord
 from seis._seis import patch as _bindings
 from seis.warnings import ChannelSkippedWarning
@@ -32,14 +33,6 @@ def import_dascore():
             "this conversion needs DASCore: pip install 'dascore>=1.0.0b1'"
         ) from e
     return dascore
-
-
-def import_obspy():
-    try:
-        import obspy
-    except ImportError as e:
-        raise ImportError("this conversion needs ObsPy: pip install obspy") from e
-    return obspy
 
 
 def _kept(data) -> np.ndarray:

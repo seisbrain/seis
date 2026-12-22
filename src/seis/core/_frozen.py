@@ -42,12 +42,15 @@ import warnings
 from collections.abc import Iterable, Mapping
 from typing import Self
 
-from obspy import UTCDateTime
-from obspy.core import event as _ev
-from obspy.core.event.base import QuantityError as _QuantityError
-from obspy.core.util import AttribDict as _AttribDict
-
+from seis._optional import import_obspy
 from seis.core import _objects
+
+import_obspy()  # (its error names the extra)
+# isort: split
+from obspy import UTCDateTime  # noqa: E402
+from obspy.core import event as _ev  # noqa: E402
+from obspy.core.event.base import QuantityError as _QuantityError  # noqa: E402
+from obspy.core.util import AttribDict as _AttribDict  # noqa: E402
 
 _RID = _ev.ResourceIdentifier
 

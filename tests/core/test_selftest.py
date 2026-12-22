@@ -10,6 +10,7 @@ import importlib.util
 import io
 import sys
 import types
+from importlib import metadata
 
 import numpy as np
 import pandas as pd
@@ -92,6 +93,21 @@ def test_verbose_prints_each_check_and_the_link(capsys):
     assert lines[-1] == f"Run the full test suite: {_selftest.TESTS_URL}"
     assert loud["status"].tolist() == ["ok", "FAILED", "skipped"]
     assert "RuntimeError: boom" in loud["error"][1]
+
+
+@pytest.mark.parametrize(
+    ("method", "wrong", "said"),
+    [
+        ("detrend", lambda p, dim: p.demean(dim), "of a line"),
+        ("taper", lambda p, time: p, "taper is off"),
+        ("normalize", lambda p, dim, norm: p, "normalize is off"),
+    ],
+)
+def test_the_processing_check_sees_a_wrong_result(method, wrong, said):
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(seis.Patch, method, wrong)
+        with pytest.raises(_SelfTestFailed, match=said):
+            _selftest._check_processing(_selftest._Data())
 
 
 def test_a_failed_program_does_not_stop_the_others():
@@ -199,16 +215,14 @@ def test_a_relocation_that_does_not_move_fails():
 
 def test_nan_results_fail():
     def nan_filter(self, *args, **kwargs):
-        return seis.Spool(
-            seis.Patch(np.full(p.shape, np.nan), p.coords, p.dims) for p in self
-        )
+        return seis.Patch(np.full(self.shape, np.nan), self.coords, self.dims)
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(seis.Spool, "pass_filter", nan_filter)
+        mp.setattr(seis.Patch, "pass_filter", nan_filter)
         mp.setattr(_selftest, "CHECKS", only("waveform processing"))
         result = stest.test(verbose=False)
     assert result["status"].tolist() == ["FAILED"]
-    assert result["detail"][0].endswith(": data not finite")
+    assert "is off by nan" in result["detail"][0]
 
 
 def test_seisbench_is_optional():
@@ -373,3 +387,12 @@ class TestOsName:
 
         assert "generic" not in _selftest._os_name() or platform.system() != "Linux"
         assert _selftest._os_name() == _selftest._versions()["platform"]
+
+
+def test_versions_without_obspy(monkeypatch):
+    def version(name):
+        raise metadata.PackageNotFoundError(name)
+
+    assert _selftest._versions()["ObsPy"] == metadata.version("obspy")
+    monkeypatch.setattr(metadata, "version", version)
+    assert _selftest._versions()["ObsPy"] == "not installed"

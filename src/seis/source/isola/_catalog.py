@@ -313,28 +313,20 @@ def records(
     motion = "displacement" if moved else "velocity"
     advice = "the records of an event must all be velocity or all displacement"
     lanes.check_units(taken, (MOTION[motion],), advice)
-    # the three components of a station need a position, and the same one
+    # the three components of a station at one position
     at = np.full(len(taken), origin_ns, dtype="datetime64[ns]")
-    ids = pd.DataFrame(lanes.codes(taken))
-    receivers = lookup.resolve(ids, at).reshape(-1, 3)
-    whole = (receivers >= 0).all(axis=1)
-    split = split_positions(
-        np.repeat(np.flatnonzero(whole), 3),
-        lookup.channels.iloc[receivers[whole].ravel()],
-    )
-    names = [".".join(key) for key in chosen]
-    if split:
+    rows = lookup.resolve(pd.DataFrame(lanes.codes(taken)), at)
+    assert (rows >= 0).all(), "`known` has only stations with a position"
+    if split := split_positions(
+        np.repeat(np.arange(len(chosen)), 3), lookup.channels.iloc[rows]
+    ):
+        names = [".".join(key) for key in chosen]
         raise ValueError(
             "stations: all components of a station must be at one place, not those "
             f"of {', '.join(names[i] for i in split)} ({event_id})"
         )
-    missing_stations.extend(f"{names[i]} ({event_id})" for i in np.flatnonzero(~whole))
-    good = np.flatnonzero(whole).tolist()
-    if not good:
-        return None
-    rows, kept = receivers[good, 0], [list(chosen.values())[i] for i in good]
     data, offset, start, used = [], [], [], []
-    for trio in kept:
+    for trio in chosen.values():
         data.append([lanes.samples(k)[i - before : i + n] for k, i, _ in trio])
         quiet = [lanes.samples(k)[max(first - n, 0) : first] for k, first, _ in trio]
         # (the median, as a mean would take in a transient; of the samples that
@@ -344,7 +336,7 @@ def records(
         start.append(trio[0][2])
         used.extend(k for k, *_ in trio)
     samples = np.array(data, dtype=np.float64)
-    table = at_sea_level(lookup.channels.iloc[rows], no_elevation)
+    table = at_sea_level(lookup.channels.iloc[rows[::3]], no_elevation)
     table = table.reset_index(drop=True)
     ground, burial = (table[c].to_numpy(np.float64) for c in ("elevation", "depth"))
     infinite = np.flatnonzero(~np.isfinite(ground - burial))

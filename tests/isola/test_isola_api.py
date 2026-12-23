@@ -975,6 +975,11 @@ def test_records_take_traces_at_one_position():
         _records([z, n, e], rows, missing)
     rows["latitude"] = inventory["latitude"].iloc[0]
     assert _records([z, n, e], rows, missing) is not None
+    assert not missing
+    # no position at all
+    nowhere = rows.assign(latitude=np.nan)
+    assert _records([z, n, e], nowhere, missing) is None
+    assert missing == ["XX.A (x)"]
 
 
 def test_patches_spools_and_files_give_the_same_tensor(tmp_path):

@@ -202,6 +202,35 @@ def test_integers_in_netcdf3(tmp_path):
         write({"a": patch(np.array([1, 2, 2**40]))}, "3", tmp_path)
 
 
+@formats
+def test_axes_without_samples(fmt, tmp_path):
+    full = seis.Patch(
+        np.ones((2, 3)), {"x": [0.0, 1.0], "y": [0.0, 1.0, 2.0]}, ("x", "y")
+    )
+    for axes in ({"x": (0, 0)}, {"y": (0, 0)}, {"x": (0, 0), "y": (0, 0)}):
+        empty = full.select(**axes, samples=True)
+        if fmt == "3":
+            message = f"{min(axes)}: NetCDF 3 has no axis without samples; write NetCDF"
+            with pytest.raises(ValueError, match=message):
+                write({"a": empty}, fmt, tmp_path)
+            assert not list(tmp_path.iterdir())
+        else:
+            path = write({"a": empty}, fmt, tmp_path)
+            same({"a": empty}, read(path)[0])
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+
+def test_a_netcdf3_axis_that_grows_may_be_empty(tmp_path):
+    from scipy.io import netcdf_file
+
+    with netcdf_file(tmp_path / "f.nc", "w") as file:
+        file.createDimension("x", None)
+        file.createDimension("y", 3)
+        file.createVariable("v", "f8", ("x", "y"))
+    [got] = read(tmp_path / "f.nc")[0].values()
+    assert got.dims == ("x", "y") and got.shape == (0, 3)
+
+
 @pytest.mark.parametrize(
     "attrs",
     [

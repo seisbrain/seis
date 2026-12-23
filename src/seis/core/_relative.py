@@ -91,9 +91,11 @@ DT_PROVENANCE = [
     "n_components",
 ]
 
-#: The velocities (m/s) and the length of a degree (m) of `check_sign()`.
+#: The velocities (m/s) and the length of a degree (m) of `check_sign()`, and
+#: the smallest mean (s) of predicted times that says anything (6 mm of way).
 _VP, _VS = 6000.0, 3460.0
 METRES_PER_DEGREE = np.radians(6371000.0)
+_MIN_PREDICTED = 1e-6
 
 #: Every column of a differential time table, in order.
 DT_ALL_COLUMNS = [*DT_COLUMNS, *DT_OPTIONAL, *DT_PROVENANCE]
@@ -147,34 +149,53 @@ def check_sign(
     One `DifferentialTimeSignWarning` where differential times ``dt`` (s) run
     against those that the starting locations predict.
 
-    ``events`` and ``stations`` are (latitude, longitude, depth) arrays
-    (degrees, m below sea level), and the other arrays, one value a time, are
-    rows of them. The times are predicted along straight rays at one velocity:
-    only their pattern over the stations of a pair counts. Its mean is taken
-    out, as an error of the origin times shifts all times of a pair alike.
+    ``events`` are (latitude, longitude, depth) arrays (degrees, m below sea
+    level), ``stations`` (latitude, longitude), and the others, one value a time,
+    rows of them. Give only times that count in the relocation.
+
+    Of a pair, the event farther from a station arrives later there, by direct and
+    by refracted waves, however fast they are. So the times at the stations
+    farther from event 1 are compared with those at the stations farther from
+    event 2, each weighted with the difference in epicentral distance and both
+    sides alike: an error of the origin times cancels, and right times give a
+    positive sum whatever the speed at each station. Nothing is said of a pair
+    with all stations on one side, nor of one whose events are not at least twice
+    as far apart horizontally as in depth: deeper is later by direct waves and
+    earlier by refracted ones.
+
     Starting locations with errors as large as the cluster predict nothing, and
-    the correlation of N events scatters around 0 by about 1 / sqrt(3 N), three
-    unknowns an event: only three times that is a sign.
+    the correlation of N events scatters around 0: a limit of 3 / sqrt(3 N), or
+    0.2 if that is more, lets one or two in a hundred such cases warn.
     """
     if not len(dt):
         return
-    (elat, elon, edep), (slat, slon, sdep) = events, stations
+    used = len(dt)
+    (elat, elon, edep), (slat, slon) = events, stations
 
-    def time(event):
-        north = slat[station] - elat[event]
-        east = (slon[station] - elon[event] + 180.0) % 360.0 - 180.0
+    def distance(event, lat, lon):
+        north = lat - elat[event]
+        east = (lon - elon[event] + 180.0) % 360.0 - 180.0
         east = east * np.cos(np.radians(elat[event]))
-        up = (sdep[station] - edep[event]) / METRES_PER_DEGREE
-        distance = np.sqrt(north**2 + east**2 + up**2) * METRES_PER_DEGREE
-        return distance / np.where(is_s, _VS, _VP)
+        return np.hypot(north, east) * METRES_PER_DEGREE
 
+    at = slat[station], slon[station]
+    farther = distance(event_1, *at) - distance(event_2, *at)
+    farther = farther / np.where(is_s, _VS, _VP)
     pair, _ = pd.factorize(event_1 * len(elat) + event_2)
     count = np.bincount(pair)
-
-    def pattern(values):
-        return values - (np.bincount(pair, values) / count)[pair]
-
-    observed, predicted = pattern(dt), pattern(time(event_1) - time(event_2))
+    one = np.bincount(pair, np.maximum(farther, 0.0))
+    two = np.bincount(pair, np.maximum(-farther, 0.0))
+    apart = distance(event_1, elat[event_2], elon[event_2])
+    tells = apart > 2.0 * np.abs(edep[event_1] - edep[event_2])
+    tells &= (np.minimum(one, two) > _MIN_PREDICTED * count)[pair]
+    if not tells.any():
+        return
+    event_1, event_2, dt, farther, pair = (
+        values[tells] for values in (event_1, event_2, dt, farther, pair)
+    )
+    side = np.where(farther > 0, one[pair], two[pair])
+    predicted = farther * np.minimum(one, two)[pair] / side
+    observed = dt - (np.bincount(pair, dt, len(count)) / count)[pair]
     norm = np.sqrt((observed @ observed) * (predicted @ predicted))
     linked = np.zeros(len(elat), bool)
     linked[event_1] = linked[event_2] = True
@@ -184,7 +205,7 @@ def check_sign(
     ):
         _warn.warn(
             DifferentialTimeSignWarning,
-            f"the {len(dt)} cross-correlation differential times run against those "
+            f"the {used} cross-correlation differential times run against those "
             f"that the starting locations predict (correlation {r:.2f}): dt must be "
             "the travel time of event 1 less that of event 2. With the sign reversed "
             "the relocated cluster is wrong, yet compact and with small residuals",

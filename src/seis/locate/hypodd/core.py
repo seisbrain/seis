@@ -887,7 +887,7 @@ def _run(
         at, to = inputs.events, inputs.stations
         check_sign(
             (at["latitude"], at["longitude"], at["depth"]),
-            (to["latitude"], to["longitude"], -to["elevation"]),
+            (to["latitude"], to["longitude"]),
             cc["event_1"],
             cc["event_2"],
             cc["station"],

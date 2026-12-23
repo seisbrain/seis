@@ -207,6 +207,97 @@ def test_times_that_hypodd_leaves_out_are_not_judged(dataset, cc_times, rule):
             assert message.startswith(f"the {(~dropped).sum()} cross-correlation")
 
 
+class TestCheckSign:
+    """The check on made-up arrivals, without a relocation."""
+
+    @staticmethod
+    def told(east, depth, sign=1.0, head=True, near=True):
+        """Whether the times of events ``east`` (m) of a point at ``depth``
+        (m) warn: first arrivals of 5000 over 8000 m/s from 10 km on, or
+        direct waves alone. Four stations are 100 km to the west, and with
+        ``near`` four 4 km around."""
+        n = 4 if near else 0
+        x = np.r_[np.full(4, -1e5), [0.0, 4e3, 0.0, -4e3][:n]]
+        y = np.r_[[-3e4, -1e4, 1e4, 3e4], [4e3, 0.0, -4e3, 0.0][:n]]
+        h = np.hypot(x - np.asarray(east)[:, None], y)
+        z = np.asarray(depth, float)[:, None]
+        t = np.hypot(h, z) / 5000.0
+        if head:
+            down = np.sqrt(1 / 5000.0**2 - 1 / 8000.0**2)
+            t = np.minimum(t, h / 8000.0 + (20e3 - z) * down)
+        i, j = np.triu_indices(len(z), 1)
+        a, b, k = (
+            v.ravel()
+            for v in np.broadcast_arrays(i[:, None], j[:, None], np.arange(len(x)))
+        )
+        degree = relative.METRES_PER_DEGREE
+        events = np.zeros(len(z)), np.asarray(east) / degree, z[:, 0]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            relative.check_sign(
+                events,
+                (y / degree, x / degree),
+                a,
+                b,
+                k,
+                np.zeros(len(a), bool),
+                sign * (t[a, k] - t[b, k]),
+            )
+        return [w.category for w in caught] == [sw.DifferentialTimeSignWarning]
+
+    def test_deeper_events_arrive_earlier_by_head_waves(self):
+        """Events at one epicentre, 1000 to 1300 m deep, 100 km away: right
+        times, of which the straight ray says the opposite."""
+        depth = np.linspace(1000.0, 1300.0, 4)
+        for near in (True, False):
+            assert not self.told(np.zeros(4), depth, near=near)
+        # faults of all dips: the deeper events are farther from the stations in the
+        # west, where they arrive earlier
+        depth = np.linspace(1000.0, 8000.0, 40)
+        wobble = 100.0 * np.sin(np.arange(40.0) ** 2)
+        for east in (0.05, 0.4, 1.05, 3.0, -0.4, -1.05):
+            for off in (0.0, wobble):
+                assert not self.told(east * depth + off, depth)
+
+    def test_events_side_by_side_are_judged(self):
+        east = np.linspace(0.0, 3000.0, 12)
+        depth = 2000.0 + 0.3 * east
+        for head in (True, False):
+            assert self.told(east, depth, -1.0, head=head)
+            assert not self.told(east, depth, head=head)
+
+    def test_the_speed_at_a_station_may_be_anything(self):
+        """Right direct times of events 8 km deep, with stations in the east,
+        nearly above, and farther away in the northeast: the times grow the
+        faster the flatter the ray, which only a velocity model tells."""
+        rng = np.random.default_rng(1)
+        x, y, z = (rng.uniform(-w, w, 20) for w in (500.0, 50.0, 100.0))
+        sx = np.r_[np.linspace(1.5e3, 3e3, 4), np.linspace(1e4, 1.3e4, 4)]
+        sy = np.r_[np.zeros(4), np.linspace(1e4, 1.3e4, 4)]
+        i, j = np.triu_indices(20, 1)
+        a, b, k = np.repeat(i, 8), np.repeat(j, 8), np.tile(np.arange(8), len(i))
+        t = np.sqrt((sx - x[:, None]) ** 2 + (sy - y[:, None]) ** 2 + 8000.0**2)
+        t = np.sqrt(t**2 + z[:, None] * 16000.0) / 6000.0
+        degree = relative.METRES_PER_DEGREE
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            relative.check_sign(
+                (y / degree, x / degree, 8000.0 + z),
+                (sy / degree, sx / degree),
+                a,
+                b,
+                k,
+                np.zeros(len(a), bool),
+                t[a, k] - t[b, k],
+            )
+
+    def test_rounding_is_no_prediction(self):
+        """Epicentres that differ by rounding alone, at one depth."""
+        east = np.arange(40) * 1e-9
+        for sign in (1.0, -1.0):
+            assert not self.told(east, np.full(40, 2000.0), sign)
+
+
 class TestUnlinkedGroups:
     @pytest.fixture(scope="class")
     def apart(self, dataset, cc_times):

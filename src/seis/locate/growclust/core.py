@@ -1557,11 +1557,7 @@ def relocate_tables(
     counts = is_cc & _counting(arrays, projection, selecting)
     check_sign(
         (arrays["latitude"], arrays["longitude"], arrays["depth"]),
-        (
-            arrays["station_latitude"],
-            arrays["station_longitude"],
-            -arrays["station_elevation"],
-        ),
+        (arrays["station_latitude"], arrays["station_longitude"]),
         *(arrays[k][counts] for k in ("event_1", "event_2", "station")),
         arrays["phase"][counts] == PHASE_CODES["S"],
         arrays["dt"][counts],

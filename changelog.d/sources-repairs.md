@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- `seis.source.spectra` left a channel out when the first of two overlapping records had missing samples in its windows and the other had none.
 - `seis.source.fit_spectra` gave a negative `radius_upper`, and could give a negative `stress_drop_lower`, for a corner frequency below the band whose interval reaches 0. The radius has no upper bound then (`inf`).
 - `seis.source.hash.focal_mechanisms` failed with a `KeyError` for a missing `sp_ratio` (`pandas.NA`) in a column of one of pandas's nullable types. It is skipped with a `RatioSkippedWarning`, as NaN is. Text, dates and time spans in the column are a `ValueError` that names it; text was skipped.
 - A missing `use_z`, `use_n` or `use_e` in the `station_settings` of `seis.source.isola.moment_tensors` means the default, True, whatever the column's type. `pandas.NA` was an error that named neither the table nor the column, and `None` left the component out without a word.

@@ -305,7 +305,7 @@ def test_the_pieces_of_a_cable_are_counted_before_they_are_made(gauge):
         ),
         (
             {"receivers": sf2.cable([0, 1300], 1.0, spacing=100.0, gauge_length=10.0)},
-            r"the cable: x = 1205, depth = 1 m is not inside the mesh",
+            r"the cable: x = 1250, depth = 1 m is not inside the mesh",
         ),
         (
             {"sources": [sf2.source(0, 0, **SHOT), sf2.source(0.0, 700.0, **SHOT)]},
@@ -772,7 +772,7 @@ def test_quality_factors():
         ValueError, match=r"materials\[1\] \(vp 3000, .* to 124.5675 at"
     ):
         bad = sea(qp=[np.inf, 500.0], qs=[np.inf, 40.0])
-        sf2.simulate(bad, push, receivers, duration=0.5)
+        sf2.requirements(bad, push, receivers, duration=0.5)
     # SH waves know nothing of qp
     across = sf2.source(500.0, 500.0, force=[0.0, 1.0, 0.0])
     keys = {"duration": 0.5, "waves": "SH"}
@@ -785,7 +785,7 @@ def test_quality_factors():
         sf2.body([0, 1, 1], [0, 1, 2], vp=1500, vs=0, density=1000, qp=50.0)
     with pytest.raises(ValueError, match="must be at least 5"):
         bad = sea(qp=[np.inf, 0.5], qs=[np.inf, 0.5])
-        sf2.simulate(bad, push, receivers, duration=0.5)
+        sf2.requirements(bad, push, receivers, duration=0.5)
 
 
 ROCK = velocity.layered_model(
@@ -1043,6 +1043,14 @@ def test_a_cable_must_not_cross_a_valley():
     with pytest.raises(ValueError, match=r"the cable: x = 100, depth = 4\.5 m is not"):
         sf2.requirements(dented, shot, level[0], duration=0.1)
     sf2.requirements(dented, shot, level[1], duration=0.1)
+    # and in what is left over after its last gauge
+    end = sf2.cable([5.0, 65.0, 68.0], [0.0, 0.0, 1.0], spacing=10.0, gauge_length=10.0)
+    sf2.requirements(dented, shot, end, duration=0.1)
+    end = sf2.cable(
+        [5.0, 65.0, 68.0], [0.0, 0.0, -1.0], spacing=10.0, gauge_length=10.0
+    )
+    with pytest.raises(ValueError, match="the cable: x = 6"):
+        sf2.requirements(dented, shot, end, duration=0.1)
     along = sf2.cable(mesh.x[0], mesh.depth[0], **keys)
     patch = sf2.simulate(mesh, push, along, duration=0.1)
     assert np.isfinite(patch.data).all()

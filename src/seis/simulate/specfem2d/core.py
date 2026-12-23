@@ -822,6 +822,8 @@ def _plan(
 
     # whole samples before time 0, for the first source to begin
     size = mesh.check(waves=waves)
+    band = [middle / SPREAD, middle * SPREAD, middle]
+    _specfem2d.check_quality(*mesh._arrays(), sh=sh, band=band)
     every = max(math.ceil(1 / (rate * COURANT * size["crossing_time"]) - 1e-9), 1)
     first = min(_begin(k, s, fmax) for k, s in enumerate(sources))
     before = max(math.ceil(-first * rate - 1e-9), 0)
@@ -851,11 +853,8 @@ def _plan(
     for k, s in enumerate(sources):
         _check_samples(k, s, fmax)
     if isinstance(receivers, Cable):
-        bends = receivers._along()
-        reach = receivers.spacing * (traces - 1) + receivers.gauge_length
-        reach = min(reach, bends[-1])
-        way = np.append(bends[bends < reach], reach)
-        if (bad := _outside(mesh, *receivers.positions(way))).size:
+        way = receivers.positions(receivers._along())
+        if (bad := _outside(mesh, *way)).size:
             raise _not_inside("receivers: the cable", mesh, *bad[:, 0])
         dims = ("distance", "time")
         coords = receivers._coords
@@ -905,7 +904,7 @@ def _plan(
             "dt": dt,
             "every": every,
             "absorbing": [e in edges for e in EDGES],
-            "band": [middle / SPREAD, middle * SPREAD, middle],
+            "band": band,
         },
         rate=rate,
         before=before,

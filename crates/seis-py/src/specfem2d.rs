@@ -22,7 +22,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rayon::prelude::*;
 use seis_specfem2d::{Band, Material, Mesh, Probe, Quantity, Settings, Source, Waves};
-use seis_specfem2d::{memory, simulate};
+use seis_specfem2d::{check_quality as quality, memory, simulate};
 
 use crate::common::{
     Addresses, Columns, array_arg, count, detach, functions, offsets, slice, value_error, view,
@@ -110,6 +110,34 @@ fn rows<const N: usize>(
 
 fn waves(sh: bool) -> Waves {
     if sh { Waves::Sh } else { Waves::Psv }
+}
+
+fn frequencies([low, high, reference]: [f64; 3]) -> Band {
+    Band {
+        low,
+        high,
+        reference,
+    }
+}
+
+/// Check that the quality factors can be had for a kind of waves.
+#[pyfunction]
+#[pyo3(signature = (x, z, material, vp, vs, density, qp, qs, /, *, sh, band))]
+#[allow(clippy::too_many_arguments)] // the arguments of the Python function
+fn check_quality(
+    x: &Bound<'_, PyAny>,
+    z: &Bound<'_, PyAny>,
+    material: &Bound<'_, PyAny>,
+    vp: &Bound<'_, PyAny>,
+    vs: &Bound<'_, PyAny>,
+    density: &Bound<'_, PyAny>,
+    qp: &Bound<'_, PyAny>,
+    qs: &Bound<'_, PyAny>,
+    sh: bool,
+    band: [f64; 3],
+) -> PyResult<()> {
+    let mesh = mesh(x, z, material, [vp, vs, density, qp, qs])?;
+    quality(&mesh, waves(sh), &frequencies(band)).map_err(value_error)
 }
 
 /// Check a mesh and measure it. Returns a dict of ``elements``, ``points``,
@@ -262,11 +290,7 @@ fn simulate_py<'py>(
         steps,
         every: count("every", every)?,
         absorbing,
-        band: Band {
-            low: band[0],
-            high: band[1],
-            reference: band[2],
-        },
+        band: frequencies(band),
     };
     let data = detach(py, || {
         simulate(&mesh, &sources, series, &probes, quantity, &settings)
@@ -282,7 +306,7 @@ fn simulate_py<'py>(
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; check_mesh, inside, simulate_py);
+    functions!(m; check_mesh, check_quality, inside, simulate_py);
     m.add("MAX_ELEMENTS", seis_specfem2d::mesh::MAX_ELEMENTS)?;
     m.add("MAX_COURANT", seis_specfem2d::MAX_COURANT)?;
     Ok(())

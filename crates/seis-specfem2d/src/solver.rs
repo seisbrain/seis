@@ -417,6 +417,24 @@ pub struct Band {
     pub reference: f64,
 }
 
+/// Those of all materials of a mesh.
+fn moduli(mesh: &Mesh, waves: Waves, band: &Band, dt: f64) -> Result<Vec<Moduli>> {
+    let of = |(k, m): (usize, &Material)| {
+        Moduli::new(m, waves, band, dt)
+            .map_err(|e| Error::Attenuation(format!("materials[{k}] ({m}): {e}")))
+    };
+    mesh.materials().iter().enumerate().map(of).collect()
+}
+
+/// Check the quality factors of the materials, as [`crate::simulate`] does.
+///
+/// # Errors
+///
+/// If one is too low, or `qp` and `qs` do not go together.
+pub fn check_quality(mesh: &Mesh, waves: Waves, band: &Band) -> Result<()> {
+    moduli(mesh, waves, band, 1.0).map(|_| ())
+}
+
 impl Moduli {
     /// SH waves need no `bulk`.
     fn new(m: &Material, waves: Waves, band: &Band, dt: f64) -> Result<Self> {
@@ -507,15 +525,7 @@ impl Solver {
         dt: f64,
     ) -> Result<Self> {
         let g = Gll::default();
-        let moduli: Vec<Moduli> = mesh
-            .materials()
-            .iter()
-            .enumerate()
-            .map(|(k, m)| {
-                Moduli::new(m, waves, band, dt)
-                    .map_err(|e| Error::Attenuation(format!("materials[{k}] ({m}): {e}")))
-            })
-            .collect::<Result<_>>()?;
+        let moduli = moduli(mesh, waves, band, dt)?;
         let across = waves == Waves::Sh;
         let width = if across { 1 } else { 2 };
         let kinds = |fluid: bool| {

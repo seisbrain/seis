@@ -43,8 +43,9 @@ pub const LATE_SHARE: f64 = 0.3;
 
 /// How long before the expected onset such peaks are looked for (s), or
 /// [`WINDOW_SIGMAS`] pick-time deviations where that is longer: a late pick
-/// can have a small uncertainty. Longer finds noise before some true onsets.
-pub const LATE_REACH: f64 = 0.2;
+/// can have a small uncertainty. Longer takes the drift of some raw records
+/// for a peak before a true onset.
+pub const LATE_REACH: f64 = 0.1;
 
 /// The polarity of first differences with sum `sum` and absolute sum
 /// `abs_sum`: the sign of `sum` (1 up, -1 down) when `|sum|` exceeds
@@ -808,15 +809,15 @@ mod tests {
                 };
                 assert_eq!(at(pick, &p), late, "{pick}");
             }
-            // However certain the pick is said to be, up to 0.2 s after, on the
+            // However certain the pick is said to be, up to 0.1 s after, on the
             // peak itself (203) and on a clipped one (202 to 204).
             let clipped: Vec<f64> = x.iter().map(|v| v.clamp(-0.5, 0.5)).collect();
             for (x, uncertainty) in [(&x, 0.0), (&x, 0.001), (&clipped, 0.0), (&clipped, 0.01)] {
                 let at = |pick| polarity(x, 100.0, pick, uncertainty, &p).unwrap();
                 // (At 0.01 s, half the weight is on the flat peak, from 201 on.)
                 assert!(uncertainty == 0.01 || at(200.0).polarity == s as i8);
-                for pick in [203.0, 204.0, 205.0, 211.0, 217.0, 222.0] {
-                    assert_eq!(at(pick).status, Status::Late, "{pick} {uncertainty}");
+                for pick in [203.0, 204.0, 205.0, 207.0, 210.0] {
+                    assert_eq!(at(pick).polarity, 0, "{pick} {uncertainty}");
                 }
             }
             // An offset that says the pick is late.

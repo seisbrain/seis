@@ -12,3 +12,4 @@
 - `real.associate` has no limit `nxd` on the distance of the nearest station unless it is given, as the limit of 0.5 dropped most events under networks of a few km. `legacy_real=True` and `real.compat` keep REAL's 0.5.
 - `pick.polarity` leaves picks after the first motion `"undecidable"`, with a `SuspectPickWarning`: their polarities were those of a later swing. Refine such picks first (`pick.refine`).
 - `real.associate` refuses a `search_radius` below 100 m, which is one in REAL's degrees.
+- Of a station's picks of a phase within a window, `real.associate` takes the one of largest `probability`, whatever their order. REAL compares each only with the one before it, so that it could take a less probable one: `legacy_real=True` keeps that.

@@ -73,7 +73,6 @@ _ENGINE = tuple(_isola.DEFAULTS)
 DEFAULTS = Defaults(
     {
         **_isola.DEFAULTS,
-        "noise_duration": None,
         "depths": None,
         "horizontal_spacing": 1000.0,
         "search_radius": 0.0,
@@ -94,8 +93,7 @@ or None for ISOLA's guess, ``correlation_time`` and ``moving_window`` s
 or None for ISOLA's 100 and 301 samples, ``regularization``,
 ``covariance_iterations``) and the uncertainty (``n_samples``,
 ``n_bootstrap``, ``n_best``, ``jackknife``, ``seed``), and
-``legacy_isola``. Of `moment_tensors()`: ``noise_duration`` (s; None for one
-to `seis.source.isola._catalog.NOISE_WINDOWS` windows), the trial
+``legacy_isola``. Of `moment_tensors()`: the trial
 sources (``depths`` None for the origin's depth plus
 `seis.source.isola._catalog.DEPTH_OFFSETS`, ``horizontal_spacing`` and
 ``search_radius`` in m), the source time function
@@ -541,12 +539,9 @@ def moment_tensors(
         ``"nonstationary"`` and ``"noise"`` covariances are slow for windows
         of many samples: resample the records to a few times ``freqmax``.
     noise_duration : float, optional
-        The noise record of ``covariance="noise"``: the ``noise_duration``
-        (s, rounded to whole samples) before the window, stations without
-        it left out; if None,
-        as much as every station has up to
-        `seis.source.isola._catalog.NOISE_WINDOWS` windows, and at
-        least one.
+        Required with ``covariance="noise"``: the seconds before the origin
+        time to take the noise from, best four times ``window_length``.
+        Stations without it are left out.
     source_time_function : str, default "step"
         Of the elementary seismograms: ``"step"`` (a step of moment at
         the centroid time), ``"triangle"`` or ``"boxcar"`` of
@@ -592,8 +587,9 @@ def moment_tensors(
     Raises
     ------
     ValueError
-        If a parameter is invalid, ``window_length`` or both of
-        ``velocity_model`` and ``store`` are missing, a receiver lies above
+        If a parameter is invalid, ``window_length``, both of
+        ``velocity_model`` and ``store`` or (``covariance="noise"``)
+        ``noise_duration`` are missing, a receiver lies above
         the model's top, a
         ``noise_duration`` is under two samples, or the store of an
         event cannot be computed from ``velocity_model`` (a
@@ -617,9 +613,8 @@ def moment_tensors(
         components, with records that do not cover the window or have a
         gap or missing samples in it, at another sampling rate than most of the event's
         usable stations, or (``covariance="noise"``) without the noise before
-        the window; for the instruments of a used station that are not
-        used; and for the station whose shorter noise cuts the others'
-        when ``noise_duration`` is None.
+        the window; and for the instruments of a used station that are not
+        used.
     ShortWindowWarning
         For events whose window ends before the S waves at some stations.
     CoarseStoreWarning
@@ -734,8 +729,6 @@ def moment_tensors(
     missing_waveforms: dict[str, list[str]] = {}
     missing_stations: list[str] = []
     split_stations: list[str] = []
-    missing_noise: list[str] = []
-    short_noise: list[str] = []
     no_elevation: list[str] = []
     coarse: list[str] = []
     skipped: list[str] = []
@@ -764,8 +757,6 @@ def moment_tensors(
             missing_waveforms=missing_waveforms,
             missing_stations=missing_stations,
             split_stations=split_stations,
-            missing_noise=missing_noise,
-            short_noise=short_noise,
             no_elevation=no_elevation,
         )
         if rec is None:
@@ -823,19 +814,6 @@ def moment_tensors(
     )
     for why, names in missing_waveforms.items():
         _warn.warn_events(MissingWaveformWarning, why, names, noun="station(s)")
-    _warn.warn_events(
-        MissingWaveformWarning,
-        "without the noise before the window (noise_duration, else one window)",
-        missing_noise,
-        noun="station(s)",
-    )
-    _warn.warn_events(
-        MissingWaveformWarning,
-        "with the least noise of their event, to which every station's noise "
-        "is cut (noise_duration sets it; stations without it are left out)",
-        short_noise,
-        noun="station(s)",
-    )
     _warn.warn_events(
         CoarseStoreWarning,
         "whose store hspec96 refuses on distances as close as their shallow trial "

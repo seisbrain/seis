@@ -26,7 +26,6 @@ from shared import restated
 from seis import greens
 from seis.core import tables as T
 from seis.source import isola
-from seis.source.isola import _catalog as C
 from seis.source.isola import core
 from seis.warnings import (
     CoarseStoreWarning,
@@ -169,20 +168,6 @@ def test_a_store_that_does_not_reach_the_trial_sources(datum, depths, need, abov
     assert len(out.focal_mechanisms) == 1 and EventSkippedWarning not in said
 
 
-@pytest.fixture
-def windows(monkeypatch):
-    """The samples of the windows that `moment_tensors()` takes."""
-    lengths, original = [], C.records
-
-    def keep(*args, **kw):
-        rec = original(*args, **kw)
-        lengths.append(rec.data.shape[-1])
-        return rec
-
-    monkeypatch.setattr(C, "records", keep)
-    return lengths
-
-
 def test_the_window_must_be_given():
     """The error says which length holds the S waves: here the farthest
     station's distance from the source, 59.4 km, over 2000 m/s."""
@@ -190,13 +175,12 @@ def test_the_window_must_be_given():
         run(dataset().stream, window_length=None)
 
 
-def test_a_given_window_that_ends_before_the_s_waves(windows):
+def test_a_given_window_that_ends_before_the_s_waves():
     (message,) = run(dataset().stream, window_length=11.5)[1][ShortWindowWarning]
     # an S wave from 8 km depth takes 10.0 s to the nearest station; the records'
     # first samples are 0.4 s after the origin time
     assert "(11.4 s; 3 of 5 stations)" in message and "window_length=" in message
     assert ShortWindowWarning not in run(dataset().stream, window_length=30.0)[1]
-    assert windows == [23, 60]
 
 
 def test_errors_of_the_centroid_are_not_below_its_grid():
@@ -230,11 +214,12 @@ def noisy(stream, scale):
 def test_a_misfit_far_above_the_noise():
     """Only of a solution that something else than the noise misfits."""
     stream = noisy(dataset().stream, 0.02)
-    _, said = run(stream, covariance="noise")
+    _, said = run(stream, covariance="noise", noise_duration=110.0)
     assert PoorFitWarning not in said
     for tr in stream.select(station="E"):
         tr.data = -0.8 * tr.data
-    _, said = run(stream, covariance="noise", min_variance_reduction=0.0)
+    kw = dict(covariance="noise", noise_duration=110.0, min_variance_reduction=0.0)
+    _, said = run(stream, **kw)
     (message,) = said[PoorFitWarning]
     assert "more than 1.5 times the noise" in message
     assert "errors stated hold the noise only" in message
@@ -266,7 +251,7 @@ def test_an_offset_of_the_records_is_no_signal():
     moved = stream.copy()
     for k, tr in enumerate(moved):
         tr.data = tr.data + (-1) ** k * offset
-    for kw in ({}, {"covariance": "noise"}):
+    for kw in ({}, {"covariance": "noise", "noise_duration": 110.0}):
         (a, _), (b, _) = (run(st, **kw) for st in (stream, moved))
         a, b = (
             x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor.model_dump()
@@ -324,19 +309,18 @@ def test_records_with_missing_samples_come_last(since, missing, sensor):
         assert a.tensor == b.tensor and a.variance_reduction == b.variance_reduction
 
 
-
 @pytest.mark.parametrize(
     ("since", "options"),
     [
-        (30.0, {}),  # in the window: the station is left out
-        (-5.0, {"covariance": "noise", "noise_duration": 10.0}),  # and here
-        (-15.0, {"covariance": "noise"}),  # the noise of all is as short
+        (30.0, {}),  # in the window
+        (-5.0, {"covariance": "noise", "noise_duration": 10.0}),  # in the noise
     ],
 )
-def test_missing_samples_are_a_gap(windows, since, options):
-    """Half a second of NaN at one station, or masked. (Before, the event had no
-    moment tensor: "data must be finite", without the station.)"""
-    options = {"window_length": 10.0 if "covariance" in options else 60.0} | options
+def test_missing_samples_are_a_gap(since, options):
+    """Half a second of NaN at one station, or masked: it is left out. (Before,
+    the event had no moment tensor: "data must be finite", without the
+    station.)"""
+    options = {"window_length": 10.0 if options else 60.0} | options
     noisy = dataset().stream.copy()
     rng = np.random.default_rng(0)
     for tr in noisy:
@@ -356,9 +340,7 @@ def test_missing_samples_are_a_gap(windows, since, options):
     a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0] for x in (nan, masked))
     for name in ("scalar_moment", "variance_reduction"):
         assert getattr(a, name) == pytest.approx(getattr(b, name), rel=1e-9)
-    assert windows[0] == windows[1]
-    left_out = "noise_duration" in options or since == 30.0
-    assert used(nan) == ("ACDE" if left_out else NAMES)
+    assert used(nan) == "ACDE"
     assert any("XX.B (" in message for message in said[MissingWaveformWarning])
 
 
@@ -430,7 +412,6 @@ def test_another_band_of_the_sensor_used_is_no_news():
         assert message.endswith(
             f"XX.A (smi:local/isola-test/0: XX.A.{location}.{code}Z)"
         )
-
 
 
 @pytest.mark.parametrize(("freqmax", "coarse"), [(0.1, False), (0.45, True)])

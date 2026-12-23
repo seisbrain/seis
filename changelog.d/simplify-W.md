@@ -2,6 +2,7 @@
 
 - `seis.source.isola.moment_tensors`:
   - `window_length` must be given. The default was ISOLA's 1024 samples, lengthened to the farthest station's distance over 2000 m/s, but only as far as the shortest record went, so one short record gave all stations a short window. Write `window_length=60.0` for stations out to 120 km: the error says which length holds the S waves of your event. Stations with shorter records are left out.
+  - `covariance="noise"` needs a `noise_duration`. It took one to four windows of noise, as much as the station with the least had. Write four times the `window_length` (`noise_duration=240.0` for a window of 60 s) where the records begin that early before the origin time, else less, and the errors come out smaller. Stations without that much noise are left out.
 
 ### Removed
 

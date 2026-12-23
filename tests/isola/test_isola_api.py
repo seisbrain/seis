@@ -827,27 +827,14 @@ def test_noise_covariance_and_receiver_depth():
             for tr in padded
         ]
     )
-    out = run(catalog(), STATIONS, noisy, covariance="noise", n_bootstrap=0)
+    noise = dict(covariance="noise", noise_duration=110.0)
+    out = run(catalog(), STATIONS, noisy, **noise, n_bootstrap=0)
     fm = out[0].preferred_focal_mechanism()
     np.testing.assert_allclose(tensor_of(fm), TRUTH, atol=0.02 * np.linalg.norm(TRUTH))
-    # a station with less noise cuts the others': the warning says how much
-    first = noisy[0].stats.station
-    shorter = obspy.Stream(
-        [tr.slice(T0 - 110) if tr.stats.station == first else tr for tr in noisy]
-    )
-    with pytest.warns(
-        MissingWaveformWarning,
-        match=rf"XX\.{first} \(.*: 220 samples, others up to 241; a window is 200\)",
+    with pytest.raises(
+        ValueError, match=r"^noise_duration: needed .* window_length, 400"
     ):
-        isola.moment_tensors(
-            catalog(),
-            STATIONS,
-            None,
-            shorter,
-            store=d.store,
-            covariance="noise",
-            **QUICK | dict(n_samples=0, n_bootstrap=0),
-        )
+        run(catalog(), STATIONS, noisy, covariance="noise")
     with pytest.warns(MissingWaveformWarning, match=r"5 station.*noise before"):
         isola.moment_tensors(
             catalog(),
@@ -855,7 +842,7 @@ def test_noise_covariance_and_receiver_depth():
             None,
             d.stream,
             store=d.store,
-            covariance="noise",
+            **noise,
             **QUICK,
         )
     a = run(receiver_depth=0.0, n_samples=0, n_bootstrap=0)
@@ -949,9 +936,7 @@ def _records(traces, inventory, missing, split=None, **kw):
         missing_waveforms=reasons,
         missing_stations=missing,
         split_stations=[] if split is None else split,
-        missing_noise=missing,
         no_elevation=[],
-        short_noise=[],
         **({"noise": False, "noise_duration": None, "motion": "velocity"} | kw),
     )
     missing.extend(name for names in reasons.values() for name in names)
@@ -959,12 +944,8 @@ def _records(traces, inventory, missing, split=None, **kw):
 
 
 def test_noise_records():
-    """The noise before the window: ``noise_duration``, else as much as
-    the components and stations all have, from one to four windows; the
-    last samples before each window, aligned."""
-    from seis.core.stations import StationLookup
-    from seis.source.isola import _catalog as C
-
+    """``noise_duration`` of noise before the window, aligned; stations without
+    it are left out."""
     rate, window = 2.0, 200  # 100 s
 
     def ramp(station, c, before, offset):
@@ -980,46 +961,23 @@ def test_noise_records():
         )
         return obspy.Trace(np.arange(n) - before * rate + offset, header=stats)
 
-    short: list[str] = []
-    lacking: list[str] = []
-
-    def noise(histories, noise_duration=None, extra=()):
-        """The stations used and the length of the noise of stations A,
-        B (and C) whose Z N E traces start ``histories`` s before T0
-        (after the traces ``extra``), checked sample by sample; the
-        stations without the noise are added to ``lacking``, those
-        cutting the others' to ``short``."""
-        names = "ABC"[: len(histories)]
+    def noise(histories, noise_duration, extra=()):
+        """The stations used, the length of their noise and those left out, of
+        stations A and B whose Z N E traces start ``histories`` s before T0
+        (after the traces ``extra``), checked sample by sample."""
         traces = [*extra] + [
             ramp(station, c, before, 1000.0 * k + 100.0 * j)
-            for k, (station, starts) in enumerate(zip(names, histories, strict=True))
+            for k, (station, starts) in enumerate(zip("AB", histories, strict=True))
             for j, (c, before) in enumerate(zip("ZNE", starts, strict=True))
         ]
-        rec = C.records(
-            ORIGIN,
-            lanes(traces),
-            StationLookup(STATIONS.iloc[:3]),
-            None,
-            window_length=100.0,
-            freqmin=0.02,
-            freqmax=0.1,
-            noise=True,
-            noise_duration=noise_duration,
-            datum=0.0,
-            receiver_depth=None,
-            motion="velocity",
-            missing_waveforms={},
-            missing_stations=[],
-            split_stations=[],
-            missing_noise=lacking,
-            no_elevation=[],
-            short_noise=short,
-        )
+        lacking: list[str] = []
+        kw = dict(noise=True, noise_duration=noise_duration)
+        rec = _records(traces, STATIONS.iloc[:2], lacking, **kw)
         if rec is None:
-            return None
+            return None, 0, lacking
         # every station's window starts at T0, sample 0 of the ramps
         used = "".join(rec.stations["station"])
-        k = np.array(["ABC".index(x) for x in used])
+        k = np.array(["AB".index(x) for x in used])
         offsets = (1000.0 * k)[:, None] + (100.0 * np.arange(3))[None, :]
         np.testing.assert_array_equal(
             rec.data, offsets[..., None] + np.arange(window)[None, None, :]
@@ -1028,28 +986,14 @@ def test_noise_records():
         np.testing.assert_array_equal(
             rec.noise, offsets[..., None] + np.arange(-m, 0)[None, None, :]
         )
-        return used, m
+        return used, m, lacking
 
-    # the shortest history, B's N: 130 s, 260 samples, where A had 300 s
-    assert noise([(400.0, 300.0, 350.0), (200.0, 130.0, 900.0)]) == ("AB", 260)
-    assert short == ["XX.B (x: 260 samples, others up to 600; a window is 200)"]
-    assert noise([(900.0,) * 3, (1000.0,) * 3]) == ("AB", 4 * window)
-    # B has less than a window of noise: left out
-    assert noise([(120.0,) * 3, (80.0,) * 3]) == ("A", 240)
-    assert lacking == ["XX.B (x)"]
-    assert noise([(120.0,) * 3, (80.0,) * 3], noise_duration=30.0) == ("AB", 60)
-    assert noise([(900.0,) * 3] * 2, noise_duration=600.0) == ("AB", 1200)
-    assert noise([(120.0,) * 3] * 2, noise_duration=200.0) is None
-    assert lacking == ["XX.B (x)", "XX.A (x)", "XX.B (x)"]
-    # equal histories cut nothing; two stations tied for the least, both
-    assert noise([(150.0,) * 3] * 2) == ("AB", 300)
-    assert len(short) == 1
-    assert noise([(130.0,) * 3, (130.0,) * 3, (131.0,) * 3]) == ("ABC", 260)
-    assert short[1:] == [
-        f"XX.{s} (x: 260 samples, others up to 262; a window is 200)" for s in "AB"
-    ]
+    histories = [(400.0, 300.0, 350.0), (200.0, 130.0, 900.0)]
+    assert noise(histories, 130.0) == ("AB", 260, [])
+    assert noise(histories, 131.0) == ("A", 262, ["XX.B (x)"])
+    assert noise(histories, 600.0) == (None, 0, ["XX.A (x)", "XX.B (x)"])
     with pytest.raises(ValueError, match=r"0 sample.*2 or more"):
-        noise([(120.0,) * 3] * 2, noise_duration=0.2)
+        noise(histories, 0.2)
     # 1 s is 2 samples at the event's 2 Hz, though 1 at another
     # instrument's 1 Hz
     other = obspy.Trace(
@@ -1058,7 +1002,7 @@ def test_noise_records():
             network="XX", station="A", channel="BHZ", sampling_rate=1.0, starttime=T0
         ),
     )
-    assert noise([(120.0,) * 3] * 2, noise_duration=1.0, extra=[other]) == ("AB", 2)
+    assert noise(histories, 1.0, extra=[other]) == ("AB", 2, [])
 
 
 def test_records_take_aligned_traces_at_one_position():

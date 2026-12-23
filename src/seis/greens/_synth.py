@@ -282,9 +282,9 @@ def _max_frequency(plan: _Plan, used) -> float:
     return float(plan.store._index["max_frequency"].iloc[list(used)].min())
 
 
-def _warn_short(sources: list[Source], fmax: float, dt: float, highest: float) -> None:
-    """`RiskySettingWarning`s for a store to ``fmax`` (Hz) and seismograms used
-    to ``highest``."""
+def _warn_fine(sources: list[Source], dt: float) -> None:
+    """A `RiskySettingWarning` for time functions sampled more finely than the
+    output."""
     fine = [
         s
         for s in sources
@@ -303,26 +303,6 @@ def _warn_short(sources: list[Source], fmax: float, dt: float, highest: float) -
             "within one can vanish or come out with a wrong size); ask for a "
             "higher sampling_rate",
         )
-    short = [s for s in sources if 0 < s.stf_duration() < _shortest(s) / fmax]
-    if short and highest > fmax:
-        shortest = min(s.stf_duration() for s in short)
-        _warn.warn(
-            RiskySettingWarning,
-            f"{len(short)} source time functions (shortest {shortest:.6g} s) are too "
-            f"short for the store's max_frequency ({fmax:.6g} Hz): below "
-            f"{2.0 / fmax:.6g} s for a triangle or a boxcar, {1.0 / fmax:.6g} s for "
-            "others, the seismograms lack frequencies that these sources have: "
-            "filter them to that band, or compute the store with a higher one",
-        )
-
-
-def _shortest(source: Source) -> float:
-    """The shortest duration a source time function should have, in periods
-    of the store's ``max_frequency``. Triangles and boxcars have strong
-    sidelobes: twice the inverse duration is the first zero of a triangle's
-    spectrum (the second of a boxcar's)."""
-    stf = source.source_time_function
-    return 2.0 if isinstance(stf, str) and stf in ("triangle", "boxcar") else 1.0
 
 
 def _warn_coarse(
@@ -472,7 +452,7 @@ def _run(
             f"store: holds frequencies up to {held:g} Hz, and up to {highest:g} Hz "
             "are used; compute it with a higher max_frequency, or use lower ones"
         )
-    _warn_short(sources, held, dt, highest)
+    _warn_fine(sources, dt)
     _warn_coarse(plan, used, sources, interpolation, highest)
     terms = _terms(sources, dt, quantity)
     n_groups = len(groups) - 1
@@ -632,9 +612,8 @@ def seismograms(
     -----
     RiskySettingWarning
         Linear interpolation between nodes more than a tenth of the
-        shortest S wavelength apart. A triangle or boxcar shorter than 2
-        periods of the store's highest frequency, or another source time
-        function shorter than 1.
+        shortest S wavelength apart, or a source time function sampled more
+        finely than the seismograms.
 
     Examples
     --------

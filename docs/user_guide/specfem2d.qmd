@@ -31,7 +31,7 @@ patch
 
 Take `max_frequency` about 1.5 times the highest frequency you want to use: the source is weak near it ([more](#choose-the-mesh)). Call `requirements()` before a large run, as `simulate()` says nothing until it is done.
 
-The result is a [patch](patch.qmd) with a channel for each receiver and component: `Z` up and `X` along the section (`Y` for SH waves). Its times count from the source's time 0, which is 1970 unless you give [`time`](#settings). It begins before that, as the source's pulse does, and ends at `duration`.
+The result is a [patch](patch.qmd) with a channel for each receiver and component: `Z` up and `X` along the section (`Y` for SH waves). Its times count from the source's time 0, where the default pulse peaks: 1970 unless you give [`time`](#settings). It begins before that, as the pulse does, and ends at `duration`.
 
 ```{python}
 #| echo: false
@@ -151,7 +151,7 @@ Points in the air or in a cavity are NaN. `pictures.data[k]` is one picture. `re
 
 ## Choose the mesh
 
-`max_frequency` sets the size of the elements, and with it the cost: twice the frequency takes four times the elements and twice the steps. The spectrum of a Ricker wavelet peaks at `max_frequency / 2.5` unless you give a lower `frequency`, falls to half at two thirds of `max_frequency` and to 3 % at `max_frequency` itself. So for useful waves up to 40 Hz, take `max_frequency=60`.
+`max_frequency` sets the size of the elements, and with it the cost: twice the frequency takes four times the elements and twice the steps. The spectrum of a Ricker wavelet peaks at `max_frequency / 2.5` unless you give `sf2.source()` a lower `frequency`, falls to half at two thirds of `max_frequency` and to 3 % at `max_frequency` itself. So for useful waves up to 40 Hz, take `max_frequency=60`.
 
 | Elements per wavelength | Error of an explosion | of a force |
 |---|---|---|
@@ -201,9 +201,7 @@ The parameters of `settings=` of `simulate()`. `sf2.SETTINGS` has the defaults.
 | Setting | Default | Meaning |
 |---|---|---|
 | `time` | 1970-01-01 | The time of the sources' time 0 (UTC). |
-| `channel_prefix` | XX | The band and instrument codes of the channels: `"GP"` gives `GPZ` and `GPX`. |
+| `channel_prefix` | XX | The band and instrument codes of the channels: `"GP"` gives `GPZ` and `GPX`. Only for a table of receivers. |
 | `max_memory` | 4294967296 | A run that takes more memory (bytes) is refused. |
 
 : `simulate()` {tbl-colwidths="[22,18,60]"}
-
-More: the [API reference](../reference/index.qmd) has every parameter.

@@ -181,13 +181,13 @@ def _compute(
     blocks, groups, capped = [], [], []
     for idx, rate, dur in rates:
         near = d[idx]
+        before = lead  # from the first sample to the last first P wave
+        if (vred := settings.get("vred")) is not None:
+            tp = _qseis.first_p_times(layers, sd, rd, near, layers=True)
+            before += float(np.max(tp - near / vred))
         if dur is None:
-            total = default_duration(*layers[1:3], sd, rd, near, lead, rate)
+            total = default_duration(*layers[1:3], sd, rd, near, before, rate)
         else:
-            before = lead
-            if (vred := settings.get("vred")) is not None:
-                tp = _qseis.first_p_times(layers, sd, rd, near, layers=True)
-                before += float(np.max(tp - near / vred))
             total = before + dur
         n = max(round(total * rate) + 1, 2)
         out = _hspec96.compute(

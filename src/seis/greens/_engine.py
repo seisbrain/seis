@@ -14,8 +14,8 @@ from numpy.typing import ArrayLike
 
 from seis._seis import qseis as _qseis
 
-#: The highest ``max_frequency`` of an engine of layered media, and its
-#: default, as a fraction of a block's sampling rate: half the Nyquist
+#: The default ``max_frequency`` of a store as a fraction of a block's sampling
+#: rate, and the highest of an engine of layered media: half the Nyquist
 #: frequency, where the taper above it reaches the Nyquist frequency.
 MAX_FREQUENCY_FRACTION = float(_qseis.MAX_FREQUENCY_FRACTION)
 

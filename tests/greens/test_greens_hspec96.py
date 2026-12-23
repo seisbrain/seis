@@ -231,8 +231,17 @@ def test_inf_parameters_are_kept_as_text_and_default_duration():
     )
     params = json.loads(store.manifest["parameters"])
     assert params["vred"] == "inf"
-    # from the lead before the origin time, four periods of 1 Hz
-    want = 4.0 + 1.25 * np.hypot(10000.0, 8000.0) / 2600.0
+    # from the lead before the origin time, four periods of 1 Hz, and after the P
+    # wave as long as without vred
+    (plain,) = hspec96.compute(
+        crust(),
+        source_depths=[8000.0],
+        distances=[10000.0],
+        sampling_rate=4.0,
+        components=["ZEX"],
+    )
+    p = plain.get_array("t0").item() + 4.0
+    want = 4.0 + p + 1.25 * np.hypot(10000.0, 8000.0) / 2600.0
     assert store[0].shape[-1] == np.ceil(want * 4.0) + 1
 
 

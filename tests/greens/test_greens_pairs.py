@@ -132,7 +132,7 @@ def test_sources_and_stations_at_depth():
 
 def test_the_seismograms_are_good_to_the_frequency_asked_for():
     """`seismograms()` neither warns of the grid, though its traces go on to
-    four times the frequency, nor of a source long enough for it."""
+    four times the frequency, nor of a source shorter than its period."""
     distances = np.linspace(30e3, 50e3, 40)
     store = greens.compute_for_pairs(
         MODEL,
@@ -146,15 +146,12 @@ def test_the_seismograms_are_good_to_the_frequency_asked_for():
     assert len(store[0].get_array("distance")) < 10
     at = stations(np.zeros(40), np.linspace(0.3, 0.44, 40))
     step = greens.source(0.0, 0.0, 9e3, 0.0, moment_tensor=[1e15, -1e15, 0, 0, 0, 0])
-    long, short = (
-        step.replace(source_time_function="triangle", duration=t) for t in (20.0, 10.0)
-    )
+    long = step.replace(source_time_function="triangle", duration=20.0)
+    short = long.replace(duration=1.0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        for source in (step, long):
+        for source in (step, long, short):
             greens.seismograms(store, source, at)
-    with pytest.warns(RiskySettingWarning, match="too short"):
-        greens.seismograms(store, short, at)
 
 
 def test_single_pair():

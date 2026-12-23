@@ -22,6 +22,7 @@ MODEL = velocity.layered_model(
 )
 SHOT = {"moment_tensor": [1e9, 1e9, 1e9, 0.0, 0.0, 0.0]}
 RECEIVERS = pd.DataFrame({"x": [700.0, 900.0], "depth": 0.0})
+CABLE = sf2.cable([700.0, 900.0], 1.0, spacing=10.0, gauge_length=10.0)
 
 
 def small(**more) -> sf2.Mesh:
@@ -293,6 +294,10 @@ def test_the_pieces_of_a_cable_are_estimated_before_they_are_made(gauge):
         ({"absorbing": ["side"]}, "absorbing: must be some of"),
         ({"azimuth": np.nan}, "azimuth: must be finite"),
         ({"settings": {"channel_prefix": "HHZ"}}, "channel_prefix: must be 2"),
+        (
+            {"receivers": CABLE, "settings": {"channel_prefix": "HH"}},
+            r"'channel_prefix' has no effect with a cable\(\) or a grid\(\)",
+        ),
         ({"settings": {"max_memory": 0.0}}, "max_memory: must be"),
         ({"sources": []}, "sources: must be one or more"),
         ({"receivers": RECEIVERS.iloc[:0]}, "receivers: must have at least one row"),

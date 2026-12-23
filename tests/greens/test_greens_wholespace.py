@@ -138,11 +138,11 @@ def _low_pass(x, dt, corner):
     ],
 )
 def test_finite_sources_match_the_closed_form(name, duration, quantity, worst):
-    """Seismograms of finite sources, low-passed at the store's default
-    ``max_frequency``, against the exact solution, wherever S falls between
+    """Seismograms of finite sources, low-passed at a tenth of the
+    sampling rate, against the exact solution, wherever S falls between
     two samples: level with the source, S is 50 to 51 samples after P. (The
     samples of the store and the source's weights attenuate by sinc³(0.1),
-    4.8 %, at ``max_frequency``; with S on the nearest sample the errors were
+    4.8 %, at that frequency; with S on the nearest sample the errors were
     up to 10 % for displacement and 20 % for velocity.)"""
     rate = 50.0
     dt = 1 / rate

@@ -206,7 +206,7 @@ def test_store_id_is_stable():
     # store: a change here means stored ids change too.
     a = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
     b = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
-    assert a.store_id == b.store_id == "2d2c22b74ecc650d92198dec6b10e2dd"
+    assert a.store_id == b.store_id == "9b19e06905ea99696983dddf94b0c57f"
     c = small_store(distances=[0.0, 1000.0], components=["ZEX"])
     assert c.store_id != a.store_id
 
@@ -287,7 +287,7 @@ def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
     last digit."""
     distances, depths = [0.0, 0.1, 0.2, 0.3], np.arange(5, 9) * 333.3
     s = small_store(distances=distances, source_depths=depths, components=["ZEX"])
-    assert s.store_id == "68a27e13824854ab7ca0c9a2bcf7e923"
+    assert s.store_id == "5469970256fe2d7653aa8e6eab6e67f5"
     stores = [s]
     if importlib.util.find_spec("zarr"):
         sio.write_greens(s, tmp_path / "s.zarr")
@@ -314,8 +314,8 @@ def test_select_attributes():
     b = small_store(sampling_rate=20.0, lead=0.1)
     s = greens.concat([a, b])
     assert len(s.select(lead=0.1)) == 2
-    assert len(s.select(max_frequency=2.0)) == 1
-    assert len(s.select(max_frequency=[2.0, 5.0])) == 2
+    assert len(s.select(max_frequency=5.0)) == 1
+    assert len(s.select(max_frequency=[5.0, 12.5])) == 2
     assert len(s.select(geometry="lay*")) == 2
     assert len(s.select(geometry="3d")) == 0
     assert len(s.select(components="ZSS,*")) == 2

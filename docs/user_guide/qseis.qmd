@@ -2,7 +2,7 @@
 title: "Layered models (QSEIS)"
 ---
 
-`seis.greens.qseis` computes a [Green's-function store](greens.qmd) for a layered, attenuating half-space by the reflectivity method of QSEIS [@wang1999]. Layers may be fluid (an ocean on top), and the flat-earth transformation takes care of distant stations. The store then gives synthetic seismograms for any moment tensor or force, as for the whole space.
+`seis.greens.qseis` computes a [Green's-function store](greens.qmd) for a layered, attenuating half-space by the reflectivity method of QSEIS [@wang1999]. Layers may be fluid (an ocean on top), and the flat-earth transformation takes care of distant stations.
 
 Background, validation and licence: [About QSEIS](../about/qseis.qmd).
 
@@ -37,6 +37,7 @@ The traces are displacement for a step source, zero phase, flat to `max_frequenc
 
 - **Depths** are below the model's first top. A source on a layer boundary is in the layer below it.
 - **Distances** a tenth of the shortest S wavelength apart are enough to [interpolate](greens.qmd#compute-seismograms) between; give closer ones for shallow sources.
+- **Attenuation** leaves velocities the same at every frequency. In [hspec96](hspec96.qmd#compute-a-store-for-a-layered-model) it does not, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with its `causal_q` off by about 0.1 %.
 - **Stores join** (`greens.concat`) only with equal leads.
 
 ```{python}
@@ -75,7 +76,7 @@ Give one `max_frequency` for every block to keep the store's band the same throu
 
 ## Synthetic seismograms
 
-Use the store as any other, with [`greens.seismograms`](greens.qmd#compute-seismograms):
+With [`greens.seismograms`](greens.qmd#compute-seismograms):
 
 ```{python}
 event = greens.source(

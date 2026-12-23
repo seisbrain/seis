@@ -27,8 +27,8 @@ SETTINGS = Defaults(
 """
 The ``settings`` of `simulate()` and their defaults: ``time``, that of the
 sources' time 0 (UTC; text or a ``datetime64``), ``channel_prefix``, the band and
-instrument codes of the channels, and ``max_memory``: a run that takes more
-(bytes) is refused.
+instrument codes of the channels (for a table of receivers), and ``max_memory``:
+a run that takes more (bytes) is refused.
 """
 
 #: The edges of a section, as the binding orders them.
@@ -1079,7 +1079,9 @@ def simulate(
     patch = sf2.simulate(mesh, shot, receivers, duration=0.5)
     ```
     """
-    settings = SETTINGS | check_settings(settings, SETTINGS)
+    codes = isinstance(receivers, Cable | Grid)
+    unused, given = ["channel_prefix"] if codes else [], "a cable() or a grid()"
+    settings = SETTINGS | check_settings(settings, SETTINGS, unused, given)
     plan = _plan(
         mesh,
         sources,
